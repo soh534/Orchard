@@ -413,7 +413,7 @@ def _where_asks_stand(told, frames, now):
         where = " < ".join("%s %s:%d" % (x.name, os.path.basename(x.filename), x.lineno) for x in reversed(st[-12:]))
         out.append("%s [ask] pid %d %s stands at +%.0f s: %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), a["path"][:100], age, where))
     return out
-_BACKTESTS = Memo(24)                         # /backtest replies by (dataset mtime, config): the panel re-asks on every slider move; the engine runs once per config
+_BACKTESTS = Memo(24)                         # /backtest replies by what each read (strategy.served): the panel re-asks on every slider move; the engine runs once per run
 _SETUPS = Memo(24)                            # /setups replies by (dataset mtime, size, window, names)
 _WALLCASES = Memo(512)                        # a name's wall cases over the kept history, by (dataset mtime, name)
 _min_locks, _min_locks_guard = {}, Lock()   # (retired 2026-09-26: the minute store shares in-flight months itself; kept empty for _writes_in_flight's check)rows
@@ -2680,13 +2680,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/backtest"):
             from urllib.parse import urlparse, parse_qs
             import strategy as _eng
-            import dataset_query
             q = parse_qs(urlparse(self.path).query)
             job = (q.get("job") or [None])[0]                          # the backtest's job: bound so the engine's day loop ticks; a superseded run answers {aborted}
             import derivations                                          # (a local import: later routes in this method import it locally, which makes the name local to the whole method)
             g1 = lambda k, d=None: (q.get(k) or [d])[0]
             try:
-                ds = dataset_query._load()
                 t0, t1 = _window(q)                                 # THE PANE'S WINDOW IS TWO MOMENTS (step 4c): t0= / t1= epoch ms, at the candle size res=
                 if not g1("res"):
                     raise ValueError("the strategy pane runs at a candle size: res=<size>")
@@ -2698,20 +2696,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                        "view": g1("view", "pane")}
                 if cfg["strategy"] not in _eng.STRATEGIES:
                     raise RuntimeError("unknown strategy " + cfg["strategy"])
-                cfg = _eng.normalize(cfg)                          # the server owns the warm-up: the raw window clamps HERE, and the cache key is the effective window
-                mixv = ""
-                if cfg["strategy"] == "mix":                                                   # a replaced mix is a new run (2026-10-24): its content keys the cache
-                    import mix as _mix
-                    mixv = _mix.reads(cfg.get("name") or "")
-                import candles as _candles
-                key = (ds["mtime"], json.dumps(cfg, sort_keys=True), mixv, XT.reach(XT.Calendar.xnys(), XT.now_ns(), cfg["res"]) if cfg["view"] == "chart" else min(int(cfg["t1"]), int(_candles.known_by(XT.now_ns())[0])))
-                out = _BACKTESTS.get(key)
-                if out is None:
-                    try:
-                        out = json.dumps(_eng.run(cfg)).encode()
-                    finally:
-                        derivations._progdone(job)
-                    _BACKTESTS.put(key, out)
+                try:
+                    key, make = _eng.served(cfg)                   # A REPLY IS KEPT BY WHAT IT READ (strategy.served): the run's own key, the ask as normalized there (the warm-up and the window), what it reads beside the run - never the world file's version or a clamped end
+                    out = _BACKTESTS.get(key)
+                    if out is None:
+                        out = _BACKTESTS.put(key, json.dumps(make()).encode())
+                finally:
+                    derivations._progdone(job)
                 self._reply(out, code=200)
             except Exception as e:
                 self._reply(json.dumps({"error": _said_of(e)}).encode(), code=500)

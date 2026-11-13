@@ -429,7 +429,16 @@ def own_size(cfg):
 
 
 def run(cfg):
-    """One request: the saved mix's sleeves run by the engine through the data's end, accounted together over the window's candles."""
+    """One request's reply, made (served)."""
+    return served(cfg)[1]()
+
+
+def served(cfg):
+    """THE MIX'S REPLY AND THE KEY IT IS KEPT BY (strategy.served, the same shape; `cfg` normalized there): the saved mix's sleeves run by
+    the engine through the moment its asker reads - the Strategy pane's, the last close of the mix's own candles the data has reached past,
+    every sleeve read through that one moment; a chart's trades, each sleeve through the moment its data reaches (strategy.reads_through) -
+    accounted together over the window's candles. Kept by the ask, the mix as saved with every sleeve's rule (reads), every sleeve run's own
+    key and what the reply reads beside them (strategy.beside_read). -> (key, make)."""
     import derivations as D
     import strategy as S
     name = cfg.get("name") or ""
@@ -439,14 +448,18 @@ def run(cfg):
     check(M)
     res, t0, t1 = cfg["res"], int(cfg["t0"]), int(cfg["t1"])
     cal = XT.Calendar.xnys()
+    now = XT.now_ns()
     of_mix = sleeves_of(M)
-    runs = []
+    pane_at = S.reads_through(cal, S.own_size(cfg), "pane", now) if cfg["view"] == "pane" else None   # the pane: every sleeve read through the mix's own last close
+    runs, rkeys, reads_ = [], [], []
     for i_sl, sl in enumerate(of_mix):
         D.count(i_sl, len(of_mix))                                            # a first read of every pair counts its sleeves, and stops on a cancel between them
         for spec in sl["specs"]:
             cfg_s = S.normalize({"strategy": "signal", "view": "chart", "W": int(cfg.get("W") or 21), "t0": t0, "t1": t1, "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": res, "own": None})
-            books, halted, own = S._engine_run(cfg_s)
+            rk, (books, halted, own) = S._keyed_run(cfg_s, pane_at if pane_at is not None else S.reads_through(cal, S.own_size(cfg_s), "chart", now))
             runs.append((sl, cfg_s, books, halted, own))
+            rkeys.append(rk)
+            reads_.append(S._run_reads(S._run_cfg(cfg_s)))
     ds = dq._load()
     spy = S.bench_of(cfg, ds)                                                # THE BENCHMARK (2026-10-25; by its id, 2026-11-10): a security held outright, none when the ask names none
     g0 = XT.back(cal, t0, 2, res if cfg["view"] == "chart" else S.own_res(cal, [o_ for _s, _c, _b, _h, o_ in runs]))   # the pane's at its own candles: none of them cut where the history meets the span
@@ -454,6 +467,14 @@ def run(cfg):
     owns = [own for _sl, _c, _b, _h, own in runs]
     own_m = S.own_res(cal, owns)                                             # THE MIX'S OWN CANDLES: the finest of its sleeves'
     res_b = S.book_res(cal, res, owns) if cfg["view"] == "chart" else own_m
+    key = ("mix reply", json.dumps(cfg, sort_keys=True, default=str), reads(name), tuple(rkeys),
+           S.beside_read(reads_, set(whole) | set(inside) | ({spy} if spy else set()), {res_b} if cfg["view"] == "pane" else {res, res_b}, t1))
+    return key, lambda: _reply(cfg, M, name, of_mix, runs, ds, spy, g0, whole, inside, own_m, res_b, res, t0, t1, cal)
+
+
+def _reply(cfg, M, name, of_mix, runs, ds, spy, g0, whole, inside, own_m, res_b, res, t0, t1, cal):
+    """The mix's reply served() keeps, made from its sleeves' runs (served)."""
+    import strategy as S
     lines = {}                                                               # a sleeve over the lifelong clusters: the lines its instruments are priced by, as a strategy's own run (strategy._lineage_lines)
     for _sl, c_, _b, _h, _o in runs:
         lines.update(S._lineage_lines(c_) or {})

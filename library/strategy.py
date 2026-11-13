@@ -684,18 +684,39 @@ def _run_keep(path, key, out):
     KP.sweep(path.parent, ".json")
 
 
-def _engine_run(cfg):
-    """The strategy run by the engine over all the data (the books, the halt and the candle size it decided at - the finest its rows read,
-    the chart's when they name none; 2026-10-24), kept per config: the engine reads no candle before it closes, so the run through the
-    data's end holds, up to any window end, exactly the fills of the run cut there."""
+def _engine_run(cfg, cut):
+    """The strategy run by the engine over all the data through the moment `cut` (reads_through: what asks it says how far) - the books,
+    the halt and the candle size it decided at (the finest its rows read, the chart's when they name none; 2026-10-24): the engine reads no
+    candle before it closes, so the run through that moment holds, up to any window end before it, exactly the fills of the run cut there."""
+    return _keyed_run(cfg, cut)[1]
+
+
+def _run_cfg(cfg):
+    """The config a run is made from: a book over a universe is one run (_one_run), any other the config as asked."""
+    return _one_run(cfg) if _shares_of(cfg) != "one" else cfg
+
+
+def _run_reads(cfg):
+    """WHAT A RUN READS (rule_strategy.Reads), from the config it is made from (_run_cfg): a book over a universe, its rule over the
+    universe's names; a run on one chart, _one_reads - what the reply beside it reads is said against this (served)."""
+    if _shares_of(cfg) != "one":
+        import rule_strategy as RS
+        import selection as SEL
+        rule_ = _rule_of(cfg)
+        u = rule_.get("universe") or {}
+        return RS.Reads(rule_, [] if "lineages" in u else SEL.universe_names(u), cfg["res"])
+    return _one_reads(cfg)
+
+
+def _keyed_run(cfg, cut):
+    """THE RUN THROUGH `cut` AND THE KEY IT IS KEPT BY - what it read through that moment (Reads.whole), never the world's version: ->
+    (key, (books, halted, own))."""
     import kept as KP
     import timeline as TL
     cal = XT.Calendar.xnys()
-    own = own_size(cfg)                                                                    # the candles it decides at - its cut's and its window's (normalize) one definition
+    cut = int(cut)
     uni = _shares_of(cfg) != "one"                                                          # A BOOK OVER A UNIVERSE IS ONE RUN (2026-11-03): the chart's ticker, column and side name nothing of it - the Strategy pane and every chart's chip read the same run
-    if uni:
-        cfg = _one_run(cfg)
-    cut = _c.run_reach(own, _c.SESSION, XT.now_ns())                                       # THE MOMENT ITS DATA REACHES (candles.run_reach, the moment its newest candle is read through): a fill at the open of the candle under way is in it, nothing past the clock
+    cfg = _run_cfg(cfg)
     if uni:                                                                                # A RUN IS KEPT BY WHAT IT READ (2026-11-04): a rebuild of the world that moved no candle moves nothing; its slots are the book's accounting, no part of what each name did
         rule_ = _rule_of(cfg)
         kept_as = json.dumps({k_: v_ for k_, v_ in rule_.items() if k_ != "slots"}, sort_keys=True, default=str)
@@ -704,7 +725,7 @@ def _engine_run(cfg):
         key = (one_read_id(cfg, cut), ("reads", reads_key(cfg))) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "spec", "own", "ticker", "col", "signalExec", "side"))
     hit = _RUNS.get(key)
     if hit is not None:
-        return hit
+        return key, hit
 
     def make():
         src = TL.Truncated(TL.StoreSource(), cal, cut)
@@ -714,8 +735,8 @@ def _engine_run(cfg):
             return _netflow_runs(cfg, src, cal, cut) + (cfg["res"],)  # net-flow follow decides at the chart's candles
         raise ValueError("unknown strategy %r" % cfg["strategy"])
     if uni:
-        return _shared_run(key, _run_path(kept_as, reads_key(cfg), KP.run_code()), make)
-    return _RUNS.put(key, make())
+        return key, _shared_run(key, _run_path(kept_as, reads_key(cfg), KP.run_code()), make)
+    return key, _RUNS.put(key, make())
 
 
 def _book_path(key):
@@ -763,7 +784,7 @@ def book_fills(spec, chart_res):
     own = RS.decision_res(rule, chart_res)
     cfg = {"strategy": "signal", "W": 21, "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": own, "own": None}
     ds = dq._load()
-    cut = _c.run_reach(own, _c.SESSION, XT.now_ns())                # the moment its data reaches, as the run's
+    cut = reads_through(cal, own, "chart", XT.now_ns())             # a chart's trades: the moment its data reaches, as the run's
     key = (KP.run_code(), run_read_id(rule, own, cut), ("reads", reads_key(cfg)), spec)   # kept by what it read through that moment
     hit = _BOOKS.get(key)
     if hit is not None:
@@ -804,7 +825,7 @@ def _book_make(key, spec, chart_res, cfg, own, rule, ds, cut):
     kept = _book_kept(path, key)
     if kept is not None:
         return _BOOKS.put(key, kept)
-    books, halted, _own = _engine_run(cfg)
+    books, halted, _own = _engine_run(cfg, cut)
     names = [tk for tk, _f in books]
     Gb = grid(names_read(books, [], cut)[0], own, int(ds["matrix"]["starts"][0]), cut, _lineage_lines(cfg))   # the book's candles: its own size over the whole history, the names it traded
     acct = account(Gb, books, len(Gb["starts"]) - 1, _shares_of(cfg))
@@ -991,11 +1012,22 @@ def metadata():
 
 def run_end(cal, t1, own):
     """A RUN'S WINDOW ENDS AT ITS OWN LAST CLOSE (2026-11-07): the end of the last candle of `own` (the size it decides at) ended
-    by t1 - by now, when t1 lies past it - never the chart's candles, never the candle under way."""
-    e = XT.ended_by(cal, min(int(t1), XT.now_ns()), own)
+    by t1 - by the moment the market's data reaches, when t1 lies past it (candles.under_way: a candle whose end the data has not reached is
+    under way) - never the chart's candles, never the candle under way."""
+    e = XT.ended_by(cal, min(int(t1), int(_c.known_by(XT.now_ns())[0])), own)
     if e is None:
         raise ValueError("no candle of %s has ended by the window's end" % XT.words(own))
     return int(e[1])
+
+
+def reads_through(cal, own, view, t):
+    """THE MOMENT A RUN READS THROUGH, BY WHAT ASKS IT (A RUN VALUES AT ITS OWN CLOSES; A FILL KEEPS ITS OWN MOMENT): the Strategy pane's
+    run, the close of the last of its own candles the market's data has reached past (run_end) - never the candle under way, so its run,
+    its key and its reply stand until its next own candle ends or a candle it read moves; a chart's trades, the moment its data reaches
+    (candles.run_reach) - a fill at the open of the candle under way is in it."""
+    if view == "chart":
+        return _c.run_reach(own, _c.SESSION, t)
+    return run_end(cal, t, own)
 
 
 def run_start(cal, t0, own):
@@ -1051,13 +1083,38 @@ def _slice(bt, a, b):
 
 
 def run(cfg):
-    """One request: the strategy run by the engine through the data's end, its record accounted over the window's candles (bt), the
-    ledger and the count. The reply's arrays are the window's candles (bt.starts: their starts, epoch ms). A mix (several saved
-    strategies with allocations, 2026-10-24) is library/mix.py's run, the same shape."""
-    if cfg.get("strategy") == "mix":
-        import mix as _mix
-        return _mix.run(cfg)
+    """One request's reply, made (served)."""
+    return served(cfg)[1]()
+
+
+def beside_read(reads, names, sizes, through):
+    """WHAT A REPLY READS BESIDE ITS RUNS: the securities it prices (`names`) at the candle sizes its grids read (`sizes`), through the
+    window's end - each one a run read itself at that size (`reads`: the runs' rule_strategy.Reads, their names and every security a row
+    names, at the sizes their rows read) left out - by the identity a run is kept by (rule_strategy.Reads.whole). An instrument that is no
+    security (a lifelong cluster) is its run's to say (a run over the clusters is kept by the world's version)."""
+    import rule_strategy as RS
+    by_t = dq._load()["by_t"]
+    ids = sorted({n for n in names if n in by_t})
+    out = []
+    for size in sorted(sizes, key=str):
+        left = [n for n in ids if not any(size in R_.sizes and (n in R_.names or n in R_.others) for R_ in reads)]
+        if left:
+            out.append((str(size), RS.Reads({"buy": [], "sell": []}, left, size).whole(int(through))))
+    return tuple(out)
+
+
+def served(cfg):
+    """THE REPLY AND THE KEY IT IS KEPT BY (A KEPT DERIVATION IS KEYED BY WHAT IT READ): one request - the strategy run by the engine
+    through the moment its asker reads (reads_through: the Strategy pane's last own close, a chart's trades' reach), its record accounted
+    over the window's candles (bt), the ledger and the count; the reply's arrays are the window's candles (bt.starts: their starts, epoch
+    ms). A reply is a derivation of its run: kept by the ask as normalized (the window, the view, the strategy), the run's own key, and what
+    it reads beside the run (beside_read) - never the world file's version or a clamped end, so a reply stands exactly while what it read
+    stands. -> (key, make): make() builds the reply. A mix (several saved strategies with allocations, 2026-10-24) is library/mix.py's,
+    the same shape."""
     cfg = normalize(cfg)
+    if cfg["strategy"] == "mix":
+        import mix as _mix
+        return _mix.served(cfg)
     strat = STRATEGIES[cfg["strategy"]]
     cal = XT.Calendar.xnys()
     ds = dq._load()
@@ -1072,13 +1129,20 @@ def run(cfg):
             raise ValueError("the Signal test of an indicator trades one stock, and %s is a group's line" % cfg["ticker"].lstrip("\u2300"))
         elif cfg["ticker"] not in ds["by_t"]:
             raise dq.NoSuchSecurity(cfg["ticker"])
-    books, halted, own = _engine_run(cfg)
+    rkey, (books, halted, own) = _keyed_run(cfg, reads_through(cal, own_size(cfg), cfg["view"], XT.now_ns()))
     bench_id = bench_of(cfg, ds)
     bench = cfg["ticker"] if cfg["strategy"] == "signal" and cfg["ticker"] else bench_id
     beside = ([cfg["ticker"]] if cfg.get("ticker") else []) + ([bench] if bench else [])
     g0 = XT.back(cal, cfg["t0"], 2, cfg["res"] if cfg["view"] == "chart" else own)   # the candle before the window's first: the position held there is priced from it - the pane's at its own candles, so no candle of its own is cut where the history meets the span
     res_b = book_res(cal, cfg["res"], [own]) if cfg["view"] == "chart" else own
     whole, inside = names_read(books, beside, g0)
+    key = ("reply", json.dumps(cfg, sort_keys=True, default=str), rkey,
+           beside_read([_run_reads(_run_cfg(cfg))], set(whole) | set(inside) | set(beside), {res_b} if cfg["view"] == "pane" else {cfg["res"], res_b}, cfg["t1"]))
+    return key, lambda: _reply(cfg, strat, cal, ds, books, halted, own, bench, g0, res_b, whole, inside)
+
+
+def _reply(cfg, strat, cal, ds, books, halted, own, bench, g0, res_b, whole, inside):
+    """The reply served() keeps, made from its run (served)."""
     G, Gb = grids(whole, inside, cfg["res"], own, res_b, g0, int(ds["matrix"]["starts"][0]), cfg["t1"], _lineage_lines(cfg))   # the chart's candles (the view, the pane's span) and the book's (its own over the history, the finer inside the span)
     if cfg["view"] == "pane":
         G = Gb
@@ -1616,17 +1680,18 @@ def _selftest():
             globals()["_signal_runs"] = lambda cfg_, src_, cal_, end_: (made_c.append(KP_.run_code()), ([("X", [{"t": 1, "by": KP_.run_code()}])], None, "1D"))[1]
             try:
                 cfg_c = normalize({"strategy": "signal", "W": 21, "t0": None, "t1": None, "ticker": "", "spec": sp, "col": sp, "signalExec": "open", "side": "", "res": "1D", "own": None, "name": "", "benchmark": "X"})
+                at_c = reads_through(XT.Calendar.xnys(), own_size(cfg_c), cfg_c["view"], XT.now_ns())
                 KP_._RUN_CODE["code"] = "code A"
                 _RUNS.clear()
-                a1 = _engine_run(cfg_c)
+                a1 = _engine_run(cfg_c, at_c)
                 _RUNS.clear()
-                a2 = _engine_run(cfg_c)
+                a2 = _engine_run(cfg_c, at_c)
                 KP_._RUN_CODE["code"] = "code B"
                 _RUNS.clear()
-                b1 = _engine_run(cfg_c)
+                b1 = _engine_run(cfg_c, at_c)
                 KP_._RUN_CODE["code"] = "code A"
                 _RUNS.clear()
-                a3 = _engine_run(cfg_c)
+                a3 = _engine_run(cfg_c, at_c)
                 chk("A KEPT RUN NAMES THE CODE THAT MADE IT: read back under its own code, made again under another with the same reads and cut, and both stand side by side, so two versions serving at once never touch each other's",
                     made_c == ["code A", "code B"] and a2[0][0][1][0]["by"] == "code A" and b1[0][0][1][0]["by"] == "code B" and a3[0][0][1][0]["by"] == "code A", (made_c, a2[0][0][1], b1[0][0][1], a3[0][0][1]))
                 asked.clear(); _BOOKS.clear()
@@ -1757,15 +1822,22 @@ def _rig_run_reach(chk):
     td = Path(_tf.mkdtemp(prefix="orchard-reach-"))
 
     def at(now, reach):
+        """The Strategy pane's run, a chart's trades and a chart's book asked at `now` with the market's data reaching `reach`: -> (the pane's made,
+        the chart's made, the book made), the moment each made run's source was cut at in `made`."""
         XT.now_ns = lambda: int(now)
         _c.known_by = lambda t: (int(reach), None)
-        cfg = normalize({"strategy": "signal", "W": 21, "t0": None, "t1": None, "ticker": "", "spec": sp, "col": sp, "signalExec": "open", "side": "", "res": day, "own": None, "name": "", "benchmark": "X"})
-        n0, b0 = len(made), len(asked)
-        _engine_run(cfg)
+        ask = lambda view: normalize({"strategy": "signal", "W": 21, "t0": None, "t1": None, "ticker": "", "spec": sp, "col": sp, "signalExec": "open", "side": "", "res": day, "own": None, "name": "", "benchmark": "X", "view": view})
+        n0 = len(made)
+        cfg_p = ask("pane")
+        _engine_run(cfg_p, reads_through(cal, own_size(cfg_p), "pane", now))
+        n1 = len(made)
+        cfg_c = ask("chart")
+        _engine_run(cfg_c, reads_through(cal, own_size(cfg_c), "chart", now))
+        b0 = len(asked)
         book_fills(sp, day)
-        return len(made) > n0, len(asked) > b0
+        return n1 > n0, len(made) > n1, len(asked) > b0
     try:
-        dq._load = lambda: {"mtime": ("rig", 4.0), "matrix": {"starts": np.asarray([0], dtype=np.int64)}}
+        dq._load = lambda: {"mtime": ("rig", 4.0), "matrix": {"starts": np.asarray([0], dtype=np.int64)}, "by_t": {}}
         RUN_READ = lambda rule_, res_, cut_: repr(sorted((s_, v_) for s_, v_ in world.items() if s_ < int(cut_)))   # what it read: the cells of the slots begun before its moment
         BOOK_FROM = lambda spec_, res_: (asked.append(spec_), {"instruments": ["A@2018-01-02"], "fills": {}, "notTaken": {}, "own": day})[1]
         globals()["_signal_runs"] = lambda cfg_, src_, cal_, end_: (made.append(int(end_)), cuts.append(src_.latest()), ([("A@2018-01-02", [])], None, day))[2]
@@ -1781,19 +1853,44 @@ def _rig_run_reach(chk):
         world[int(thu[0])] = 3.0                                      # a record changed under an unchanged reach
         d = at(p3[1] + hour, p3[1] + hour)
         e = at(p3[1] + hour, p3[1] + hour)                            # asked again, nothing moved
+        world[int(thu[0])] = 4.0                                      # the day ended, its candle whole; the data reaches past its end
+        f = at(thu[1] + 2 * hour, thu[1])
+        cut_f = made[-1]
+        world[int(thu[0])] = 5.0                                      # a record changed under the pane's last close, after it ended
+        g = at(thu[1] + 2 * hour, thu[1])
+        # THE REPLY IS KEPT BY WHAT IT READ: served's key against its run's - the run's key stubbed, the world file rewritten under it
+        rk = ["run A"]
+        keyed_was = globals()["_keyed_run"]
+        globals()["_keyed_run"] = lambda cfg_, cut_: (rk[0], ([("A@2018-01-02", [])], None, day))
+        try:
+            XT.now_ns = lambda: int(thu[1] + 2 * hour)
+            _c.known_by = lambda t: (int(thu[1]), None)
+            q_ = {"strategy": "signal", "W": 21, "t0": None, "t1": None, "ticker": "", "spec": sp, "col": sp, "signalExec": "open", "side": "", "res": day, "own": None, "name": "", "benchmark": None, "view": "pane"}
+            k1 = served(dict(q_))[0]
+            dq._load = lambda: {"mtime": ("rig", 5.0), "matrix": {"starts": np.asarray([0], dtype=np.int64)}, "by_t": {}}   # the world file rewritten, nothing it read moved
+            k2 = served(dict(q_))[0]
+            rk[0] = "run B"                                           # what the run read moved
+            k3 = served(dict(q_))[0]
+        finally:
+            globals()["_keyed_run"] = keyed_was
     finally:
         XT.now_ns, _c.known_by, dq._load, RUN_READ, BOOK_FROM, globals()["_signal_runs"], paths.KEPT = saved
         _RUNS.clear()
         _BOOKS.clear()
         import shutil as _sh
         _sh.rmtree(td, ignore_errors=True)
-    chk("A RUN IS READ THROUGH THE MOMENT ITS DATA REACHES: two hours after midnight, the day before seen whole, its source is cut at that day's end - never the end of the day begun (the calendar's slot end it read through before, a day's data past a frozen clock)",
-        a == (True, True) and cut_a == int(wed[1]) and cuts[0] == int(wed[1]) and int(XT.reach(cal, thu[0] + 2 * hour, day)) == int(thu[1]), (a, cut_a, int(wed[1]), cuts[:1]))
-    chk("...AND KEPT BY WHAT IT READ: the pre-market seen, a day begun with no trade in it is nothing read - the run and the book found, not made",
-        b == (False, False), b)
-    chk("...the session's first candles move it: made again, read through what the data has seen; a record changed under an unchanged reach makes it again; asked again with nothing moved, found - the run and the book alike",
-        c == (True, True) and cut_c == int(p3[1] + hour) and d == (True, True) and e == (False, False), (c, cut_c, d, e))
-
+    chk("A RUN IS READ THROUGH THE MOMENT ITS DATA REACHES: two hours after midnight, the day before seen whole, its source is cut at that day's end - never the end of the day begun (the calendar's slot end it read through before, a day's data past a frozen clock); the pane's run and the chart's read one moment there, so they are one run",
+        a == (True, False, True) and cut_a == int(wed[1]) and cuts[0] == int(wed[1]) and int(XT.reach(cal, thu[0] + 2 * hour, day)) == int(thu[1]), (a, cut_a, int(wed[1]), cuts[:1]))
+    chk("...AND KEPT BY WHAT IT READ: the pre-market seen, a day begun with no trade in it is nothing read - the pane's run, the chart's and the book found, not made",
+        b == (False, False, False), b)
+    chk("...A CHART'S TRADES follow the session: its first candles make the chart's run and book again, read through what the data has seen; a record changed under an unchanged reach makes them again; asked again with nothing moved, found",
+        c[1:] == (True, True) and cut_c == int(p3[1] + hour) and d[1:] == (True, True) and e == (False, False, False), (c, cut_c, d, e))
+    chk("...THE STRATEGY PANE'S RUN stands inside the candle under way (A RUN VALUES AT ITS OWN CLOSES): through the session's first candles and a record changed under them, found, never made",
+        c[0] is False and d[0] is False, (c, d))
+    chk("...and moves at its own candle's end: the day ended and the data past it, the pane's run made again through that end (the chart's, reading the same moment, the same run); a record changed under that close after it ended makes it again - a pane can never stand past its own candle's end on what it no longer reads",
+        f[:2] == (True, False) and cut_f == int(thu[1]) and g[0] is True, (f, cut_f, g))
+    chk("THE REPLY IS KEPT BY WHAT IT READ: the world file rewritten with nothing the run read moved, the reply's key stands; the run's key moved, the reply's moves - its key is its run's, never the world file's version",
+        k1 == k2 and k3 != k2, (k1 == k2, k3 != k2))
 
 def _rig_one_rule_one_key(chk):
     """ONE RULE, ONE KEPT BOOK (THE WRITER WRITES EVERY FACT ONE WAY): a rule sent in the page's key order and in another, its numbers written two
