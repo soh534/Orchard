@@ -46,7 +46,7 @@ library/candle_store.py                  day-api            7
 library/candle_store.py                  day-word          13
 library/candle_store.py                  size-arg         165
 library/candle_strategy.py               size-arg          12
-library/candles.py                       day-api           56
+library/candles.py                       day-api           50
 library/candles.py                       day-key            3
 library/candles.py                       day-list           4
 library/candles.py                       day-word          32

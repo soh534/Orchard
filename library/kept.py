@@ -1006,19 +1006,18 @@ def _selftest():
             break
     root_s, store_s = Path(tempfile.mkdtemp(prefix="orchard-seen-")) / "runs", None
     R_s = RS_s.Reads({"buy": [], "sell": []}, ["T"], DAY)
-    stubs_was = C.seen_through
-    C.seen_through = lambda t_, size_, t0_, t1_: C.records_seen_through(tape_s.records(t_), size_, t0_, t1_)
-    read_s = lambda t_: R_s._seen_read("T", int(t_))
+    read_s = lambda t_, src_: R_s._seen_read("T", int(t_), src_)        # what a stage read of seen, through the source the piece reads
     reach_s = lambda i_: XT.stretch(cal, days_s[i_]["date"], None)[0]
     first_s = XT.stretch(cal, days_s[0]["date"], None)[0]
-    go_s = lambda i_, re_: piece(("piece", "seen"), make_one, LiveS(tape_s, cal, end_of(days_s[i_]["date"])), first_s, reach_s(re_), read_s, root=root_s, store=store_s)
+    src_at = lambda i_: LiveS(tape_s, cal, end_of(days_s[i_]["date"]))
+    go_s = lambda i_, re_: (lambda src_: piece(("piece", "seen"), make_one, src_, first_s, reach_s(re_), lambda t_: read_s(t_, src_), root=root_s, store=store_s))(src_at(i_))
     try:
         k_p = cal.index(days_s[pick]["date"])
         seen_cap[k_p] = short_of(days_s[pick]["date"])
         go_s(106, 104)                                                  # made with the session seen short: its decision before the close not made
         newest = _from_disk(("piece", "seen"), root_s)["stages"][-1]
         seen_cap[k_p] = int(post_s[k_p + 1])                           # the session asked again after its end: seen whole now
-        refused = newest["read"] != read_s(newest["at"])
+        refused = newest["read"] != read_s(newest["at"], src_at(110))
         as_kept = S.Run.loads(newest["run"])                             # the newest stage continued as if nothing moved
         as_kept.go(LiveS(tape_s, cal, end_of(days_s[110]["date"])))
         _MEM.clear()
@@ -1027,11 +1026,10 @@ def _selftest():
         newest2 = _from_disk(("piece", "seen"), root_s)["stages"][-1]
         k_w = cal.index(days_s[pick + 2]["date"])                       # a session already seen whole, asked again a day later
         seen_cap[k_w] = int(post_s[k_w + 2])
-        held_id = newest2["read"] == read_s(newest2["at"])
+        held_id = newest2["read"] == read_s(newest2["at"], src_at(111))
         _MEM.clear()
         again = go_s(111, 106)
     finally:
-        C.seen_through = stubs_was
         seen_cap.clear()
         import shutil as _sh_s
         _sh_s.rmtree(root_s.parent, ignore_errors=True)

@@ -495,6 +495,7 @@ def _empty_rows(flow=False, ok=False):
     for f in FIELDS + (("mfv", "lit") if flow else ()):
         out[f] = np.empty(0)
     if ok:
+        out["seen"] = np.empty(0, dtype=np.int64)
         out["ok"] = np.empty(0, dtype=bool)
     return out
 
@@ -533,43 +534,6 @@ def seen_of(records, size, cal, k0, k1, asking=True):
             break
         rest -= _record_seen(r, min(rest), max(rest), rest, None, seen, k0, asking)
     return seen
-
-
-def seen_through(sid, size, t0, t1):
-    """HOW FAR WHAT A SECURITY'S RECORDS SAY OVER THE MOMENTS [t0, t1) IS SEEN (seen is a fact of the replies a record was made of - the
-    stretch each covers and how far it reached): (each reply's stretch start, its end, how far it is seen) - moments, in order, from
-    the record's first when t0 is None. That a record keeps a reply per session is the record's own fact (records_seen_through, seen_of);
-    no reader names it. Read once per making (kept.making_memo): the stage a piece continues from and the series its run reads take the
-    one read."""
-    import kept as KP
-    memo = KP.making_memo()
-    mk = ("seen", sid, size, None if t0 is None else int(t0), int(t1))
-    got = memo.get(mk) if memo is not None else None
-    if got is None:
-        got = records_seen_through(store_records(sid), size, t0, t1)
-        if memo is not None:
-            memo[mk] = got
-    return got
-
-
-def records_seen_through(records, size, t0, t1):
-    """seen_through over the records given: their replies' stretches meeting [t0, t1) (from the first one's when t0 is None) - (their
-    starts, their ends, how far each is seen: seen_of), moments."""
-    cal = _cal()
-    if t0 is None:
-        firsts = [k for k in (r.first() for r in records if serves(r, size, cal)) if k is not None]
-        if not firsts:
-            e = np.empty(0, dtype=np.int64)
-            return e, e, e
-        k0 = min(firsts)
-    else:
-        k0 = XT.session_index(cal, int(t0))
-    k1 = XT.session_index(cal, int(t1) - 1)
-    if k1 < k0:
-        e = np.empty(0, dtype=np.int64)
-        return e, e, e
-    st, en = XT.session_stretches(cal, k0, k1)
-    return st, en, np.asarray(seen_of(records, size, cal, k0, k1), dtype=np.int64)
 
 
 def cover(records, size, cal, k0, k1, t1=None):
@@ -677,10 +641,12 @@ def reduce(cov, size, cal, t0=None, t1=None, parts=SESSION, pool=False):
     each by the rule: the first open, the highest high, the lowest low, the last close, the volume and trades summed, the VWAP weighted by
     volume over the candles that carry one (none when none does); a stored candle with no close is passed over; the parts of the trading day
     `parts` allows (`pool`: the pre-market and the after-hours one candle each a day). A series with its closes alone (a basket's line) has
-    no open, high, low or VWAP: none comes out. Columns {start, end, o h l c v vw n, fed, ok} - `ok`: THE DATA REACHES ITS END (every
-    trading day it spans seen whole, its last one up to the candle's end: cov.seen) - a candle is known once its end has passed and it is ok."""
+    no open, high, low or VWAP: none comes out. Columns {start, end, o h l c v vw n, fed, seen, ok} - `seen`: how far its data is seen
+    (candle_seen_of, the cover's word); `ok`: THE DATA REACHES ITS END, its seen at or past it - a candle is known once its end has passed
+    and it is ok."""
     out = reduce_rows(cov.cols, size, cal, t0, t1, parts, pool)
-    out["ok"] = _reaches(cov, cal, out["start"], out["end"])
+    out["seen"] = candle_seen_of(cov, cal, out["start"], out["end"])
+    out["ok"] = out["seen"] >= out["end"]
     return out
 
 
@@ -751,18 +717,14 @@ def _range_min(a, lo, hi):
     return out
 
 
-def _cover_replies(cov, cal):
-    """A cover's word on how far its sessions are seen as its replies: (their stretches' starts, ends, how far each is seen)."""
-    if not len(cov.seen):
-        e = np.empty(0, dtype=np.int64)
-        return e, e, e
-    st, en = XT.session_stretches(cal, cov.k0, cov.k0 + len(cov.seen) - 1)
-    return st, en, np.asarray(cov.seen, dtype=np.int64)
-
-
 def candle_seen_of(cov, cal, S, E):
-    """candle_seen over a cover's replies (cover's seen)."""
-    return candle_seen(*_cover_replies(cov, cal), S, E)
+    """candle_seen over a cover's word (cover's seen: how far each trading day it holds is seen, the record's own word) - each of its days
+    the stretch one reply covers."""
+    n = len(cov.seen)
+    if not n:
+        return np.full(len(S), NEVER, dtype=np.int64)
+    pre, _op, _cl, post = XT.day_parts(cal)
+    return candle_seen(pre[cov.k0:cov.k0 + n], post[cov.k0:cov.k0 + n], cov.seen, S, E)
 
 
 def days_for(cal, size, t0=None, t1=None):
@@ -825,8 +787,8 @@ _TAIL_LOCK = threading.Lock()
 def tail(sids, size, t, parts=SESSION, pool=False):
     """THE CANDLE UNDER WAY OF EVERY NAME ASKED, FROM THE MARKET'S ONE REPLY (A CANDLE IS THE SUM OF ITS RECORDS; THE SERVED FACTS ARE THE
     REPLY'S): the reply as of the moment `t` (candle_store.reply) holds one record per name, its stretch the session so far; it lands on the
-    candle of `size` that holds that whole stretch (serves: the record's candles lie inside it) and on no other. -> {sid: (the candle's
-    columns as reduce answers them, `ok` among them; how far each is seen - candle_seen over the replies it is made of)}: its records the name's candles ended inside it before the session (the one accessor: the world
+    candle of `size` that holds that whole stretch (serves: the record's candles lie inside it) and on no other. -> {sid: the candle's
+    columns as reduce answers them, `seen` and `ok` among them - candle_seen over the replies it is made of}: its records the name's candles ended inside it before the session (the one accessor: the world
     where it holds them) and the reply's record, as the name's own record reads it - the ticker it carries that day, its splits, how far the
     reply reached for it (StoreRecord) - summed by the one reducer. {} when the reply as of `t` lands on no candle of `size` (a candle that
     does not hold the session's stretch is summed from the name's own records: rows) or there is none (no session under way; a frozen
@@ -856,48 +818,41 @@ def tail(sids, size, t, parts=SESSION, pool=False):
 
 
 def _tail_made(sids, size, msz, rp, ds, cal, parts, pool):
-    """tail's candles for `sids` from the reply `rp` of the store's size `msz` (None for a name with no record in it)."""
+    """tail's candles for `sids` from the reply `rp` of the store's size `msz` (None for a name with no record in it), in moments: the
+    reply's record is the session under way's when its stretch - the market's candle holding where it begins (rp["since"]) - holds now less
+    the feed's delay, and a name's record in it is filed under the ticker the security carries now; the candle of `size` holding it is that
+    record summed with the name's candles before it inside the candle, as the one accessor answers them; its seen (candle_seen) is over
+    those candles, each with the seen the accessor answers, and the reply's own record, seen to its reach."""
     import candle_store as cs
+    since = int(rp["since"])                                      # where the reply's record begins
+    rsp, sp = XT.span(cal, since, msz), XT.span(cal, since, size)   # the stretch it covers; the candle of `size` holding it
+    under = XT.now_ns() - arc.FEED_DELAY                          # the moment the feed's reach lies at
+    if rsp is None or sp is None or not int(rsp[0]) <= under < int(rsp[1]):
+        return dict.fromkeys(sids)                                # no session under way is the reply's: no candle of it is under way
+    s0, e0, r_end = int(sp[0]), int(sp[1]), int(rsp[1])
     cols = cs.reply_columns(rp)
-    k = XT.session_index(cal, int(rp["since"]))                   # the session the reply is of: the one its record begins in
-    out = {}
-    if k < 0:
-        return dict.fromkeys(sids)
-    since = int(rp["since"])                                      # where the reply's record begins: the session's trading day
-    sp = XT.span(cal, since, size)                                # the candle of `size` holding it
-    if sp is None:
-        return dict.fromkeys(sids)
-    s0, e0 = int(sp[0]), int(sp[1])
     reach_all = rp["asked"] - arc.FEED_DELAY
+    out = {}
     for sid in sids:
-        if _rec(ds, sid) is None:
-            out[sid] = None
-            continue
-        r = StoreRecord(sid, msz, ds, cal)
-        scope = next((sc for lab, sc, lo, hi in r._labels(k, k) if r._under_way(lab) == k), None)   # the ticker it carries in the session under way, now
-        at = rp["index"].get(scope) if scope is not None else None
+        m = _rec(ds, sid)
+        lab = dq.ticker_now(m) if m is not None else None          # the ticker it carries now: its record's name in the reply
+        at = rp["index"].get(lab.replace("-", ".")) if lab else None
         if at is None:
             out[sid] = None
             continue
         rec = {f: v[at[0]:at[1]] for f, v in cols.items()}
-        if r.marks:                                               # its splits as its own record applies them (StoreRecord._read)
+        marks = _split_marks(sid, ds)
+        if marks:                                                 # its splits as its own record applies them (StoreRecord._read)
             f_ = np.ones(len(rec["start"]))
-            for tm, fac in r.marks:
+            for tm, fac in marks:
                 f_[rec["start"] < tm] *= fac
             rec = dict(rec, **{c: rec[c] * f_ for c in ("o", "h", "l", "c", "vw")}, v=rec["v"] / f_)
         reach = min(reach_all, int(np.max(rec["end"]))) if len(rec["end"]) else reach_all   # how far the reply reached for it (candle_store.tail_of)
-        k0 = XT.session_index(cal, s0)                              # the session the candle begins in
-        seen = np.full(k - k0 + 1, NEVER, dtype=np.int64)
-        seen[-1] = reach
-        if s0 < since:                                            # the candle began before the session: its ended candles inside it, as the one accessor answers them
-            before = rows(sid, msz, s0, since, EVERY_PART, False)
-            seen[:-1] = seen_of(store_records(sid, ds, cal), size, cal, k0, k - 1, asking=False)
-            rec = {f: np.concatenate([before[f], rec[f]]) for f in rec}
-        got = reduce_rows(rec, size, cal, s0, e0, parts, pool)
-        st_, en_ = XT.session_stretches(cal, k0, k)
-        cseen = candle_seen(st_, en_, seen, got["start"], got["end"])
-        got["ok"] = cseen >= got["end"]
-        out[sid] = (got, cseen)
+        before = rows(sid, msz, s0, since, EVERY_PART, False) if s0 < since else _empty_rows(ok=True)   # the candle began before the record: its candles there, as the one accessor answers them
+        got = reduce_rows({f: np.concatenate([before[f], rec[f]]) for f in rec} if len(before["start"]) else rec, size, cal, s0, e0, parts, pool)
+        got["seen"] = candle_seen(np.r_[before["start"], since], np.r_[before["end"], r_end], np.r_[before["seen"], reach], got["start"], got["end"])
+        got["ok"] = got["seen"] >= got["end"]
+        out[sid] = got
     return out
 
 
@@ -905,11 +860,11 @@ def _past_held(sid, ds, cal, size, t0, t1, parts, pool, progress):
     """A security's candles of `size` over [t0, t1) past what the world holds: the candle the market's one reply lands on read from its
     table (tail - the session under way's record, every name's at once), every other from the store (_stored)."""
     tb = tail([sid], size, t1, parts, pool).get(sid)
-    if tb is not None and len(tb[0]["start"]):
-        s0, e0 = int(tb[0]["start"][0]), int(tb[0]["end"][0])
+    if tb is not None and len(tb["start"]):
+        s0, e0 = int(tb["start"][0]), int(tb["end"][0])
         if (t0 is None or int(t0) < e0) and (t1 is None or int(t1) > s0):
             before = _stored(sid, ds, cal, size, t0, s0, parts, pool, False, progress) if (t0 is None or int(t0) < s0) else _empty_rows(ok=True)
-            return {k: np.concatenate([before[k], tb[0][k]]) for k in before}
+            return {k: np.concatenate([before[k], tb[k]]) for k in before}
     return _stored(sid, ds, cal, size, t0, t1, parts, pool, False, progress)
 
 
@@ -1750,7 +1705,7 @@ def _accessor_selftest(chk):
             fs_ = ("start", "end", "o", "h", "l", "c", "v", "vw", "n")
             got_one = one(newest(chart_), eng_) and all(np.array_equal(np.asarray(want_[f], dtype=float)[-1:], np.asarray(newest(chart_)[f], dtype=float), equal_nan=True) for f in fs_)
             if lands:
-                got_one = got_one and tab_ is not None and one(tab_[0], newest(chart_))
+                got_one = got_one and tab_ is not None and one(tab_, newest(chart_))
                 tabled.append(z_)
             else:
                 got_one = got_one and tab_ is None
@@ -1761,15 +1716,15 @@ def _accessor_selftest(chk):
         first_reach = int(cs.market_tail(msz)[1]) - arc.FEED_DELAY
         XT.now = lambda: XT.moment(XT.et(week[4], "11:30"))             # a newer reply: the day's record moved on
         asked2 = XT.now_ns()
-        moved = {"T": "F", "t": feed[0]["t"], "o": float(tab_d[0]["o"][0]), "h": float(tab_d[0]["h"][0]) + 1.0, "l": float(tab_d[0]["l"][0]), "c": float(tab_d[0]["c"][0]) + 0.5,
-                 "v": float(tab_d[0]["v"][0]) + 5000.0, "vw": float(tab_d[0]["vw"][0]), "n": float(tab_d[0]["n"][0]) + 10}
+        moved = {"T": "F", "t": feed[0]["t"], "o": float(tab_d["o"][0]), "h": float(tab_d["h"][0]) + 1.0, "l": float(tab_d["l"][0]), "c": float(tab_d["c"][0]) + 0.5,
+                 "v": float(tab_d["v"][0]) + 5000.0, "vw": float(tab_d["vw"][0]), "n": float(tab_d["n"][0]) + 10}
         cs.put_reply(msz, week[4], since_e, asked2, ["F"], cs.encode([moved], msz, "rig", cal))
         try:
             now_b = XT.now_ns()
             tab_b = tail(["F"], msz, now_b).get("F")
             as_of = tail(["F"], msz, first_reach).get("F")
-            newer_one = tab_b is not None and one(tab_b[0], newest(rows("F", msz, since_e, now_b)), engine_newest(msz, now_b)) and float(tab_b[0]["c"][0]) == moved["c"]
-            stood_one = as_of is not None and one(as_of[0], tab_d[0], newest(rows("F", msz, since_e, first_reach)), engine_newest(msz, first_reach))
+            newer_one = tab_b is not None and one(tab_b, newest(rows("F", msz, since_e, now_b)), engine_newest(msz, now_b)) and float(tab_b["c"][0]) == moved["c"]
+            stood_one = as_of is not None and one(as_of, tab_d, newest(rows("F", msz, since_e, first_reach)), engine_newest(msz, first_reach))
         finally:
             cs._REPLIES.clear()                                        # what maps the newer reply's rows let go first: a mapped file is not removed
             cs._KEPT_REPLIES.clear()

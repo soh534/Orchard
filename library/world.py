@@ -912,7 +912,7 @@ def held_rows(ds, name, size, t0, t1, parts):
     st, en = np.asarray(starts[i:j], dtype=np.int64), np.asarray(ends[i:j], dtype=np.int64)
     held = np.array(cells[row[name], i:j, :], dtype=np.float64)
     on = candles._keys(XT.Calendar.xnys(), st, en, size, parts, False)[2] & ~np.isnan(held[:, FIELDS.index("c")])     # the parts of the trading day asked, a slot with a candle in it
-    out = {"start": st[on], "end": en[on], "ok": np.ones(int(on.sum()), dtype=bool)}
+    out = {"start": st[on], "end": en[on], "seen": np.full(int(on.sum()), candles.WHOLE, dtype=np.int64), "ok": np.ones(int(on.sum()), dtype=bool)}   # the accessor's columns: what the world holds, it holds whole
     for k, f in enumerate(FIELDS):
         out[f] = held[on, k]
     return out, int(en[-1])
@@ -1921,8 +1921,8 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
                     cells[i] = C["cube"][C["row"][m["t"]], in_cube]
                     continue
                 got = tb.get(m["t"])
-                if got is not None and len(got[0]["start"]) and int(got[0]["start"][0]) == int(starts[0]):   # the stretch's first slot is the candle under way: the table's candle is the one accessor's whole answer
-                    lay(starts, got[0]["start"], got[0], cells[i], fields)
+                if got is not None and len(got["start"]) and int(got["start"][0]) == int(starts[0]):   # the stretch's first slot is the candle under way: the table's candle is the one accessor's whole answer
+                    lay(starts, got["start"], got, cells[i], fields)
                     continue
                 cols = candles.rows(m["t"], size, a, b, parts, False, flow)   # A READ IS TO THE STRETCH'S END, AND THE END NAMES ITS REPLY (2026-11-06): b cut at a reply's reach reads that reply for every name however many land mid-pass (candle_store.reply) - read to a moment past it, a later name took a newer reply's tail for a candle straddling the end and fell to its own feed ask, an hour on the sector map
                 on = (cols["start"] >= starts[0]) & (cols["start"] <= starts[-1])   # the accessor answers every candle overlapping [a, b); the matrix holds those begun in it
@@ -2122,7 +2122,7 @@ def _one_version_selftest(chk):
     def store(t_, size_, lo_, hi_, sl_=None):                                  # the store: the same slots, its numbers 1000 on: a rewrite the cube has not taken
         sl_ = (st, en) if sl_ is None else sl_
         on = (sl_[1] > (0 if lo_ is None else int(lo_))) & (sl_[0] < (2 ** 62 if hi_ is None else int(hi_)))
-        out = {"start": sl_[0][on], "end": sl_[1][on], "ok": np.ones(int(on.sum()), dtype=bool)}
+        out = {"start": sl_[0][on], "end": sl_[1][on], "seen": np.full(int(on.sum()), candles.WHOLE, dtype=np.int64), "ok": np.ones(int(on.sum()), dtype=bool)}
         for f_ in FIELDS:
             out[f_] = 1000.0 + np.arange(len(sl_[0]))[on]
         return out
