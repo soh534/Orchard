@@ -41,11 +41,6 @@ MAKE_S = 3 * 3600                                  # a making past this has stop
 REPLAY_S = 120                                     # what the old version answered in the last hour, asked of the new one: never a condition, a bound
 
 
-def _spec_of(recipe):
-    import rules as RL
-    return recipe.get("spec") or (RL.encode(recipe["rule"]) if recipe.get("rule") else None)
-
-
 def _own_size(spec):
     """The candles a strategy decides on, when its rows name them; the world's own when they read the chart's."""
     import dataset_query as dq
@@ -71,9 +66,7 @@ def what_can_load():
     window = "&W=126&t0=%d&t1=%d&benchmark=%s" % (first, now, urllib.parse.quote(any_chart))
     out = [("menu", "what each subject takes", "/vocab?subjects=1"), ("menu", "the saved strategies", "/saved"), ("menu", "the saved mixes", "/mixes")]
     for name, recipe in SS.every().items():
-        spec = _spec_of(recipe)
-        if not spec:
-            continue
+        spec = recipe["spec"]                                     # a saved strategy is its spec, asked as the page asks it (saved_strategies refuses a save without one)
         size, q = _own_size(spec), urllib.parse.quote(spec)
         u = recipe.get("universe") or {}
         if u:
@@ -100,7 +93,7 @@ def the_page_opens():
     import paths
     try:
         opens = fileio.read_json(paths.STATE / "opens.json")
-    except (OSError, ValueError):
+    except FileNotFoundError:                          # no page has opened here yet: nothing to ask; a file that cannot be read is an error, and travels up
         return []
     return [("open", "%s's page open" % browser, path) for browser, o in sorted(opens.items()) for path in o.get("asks", [])]
 
@@ -109,7 +102,7 @@ def _specs_to_make():
     """Every strategy a saved thing runs, once: what the eight processes make."""
     import mix as MX
     import saved_strategies as SS
-    specs = {_spec_of(r) for r in SS.every().values() if r.get("universe")}
+    specs = {r["spec"] for r in SS.every().values() if r.get("universe")}
     for M in MX.every().values():
         try:
             specs |= {s for sl in MX.sleeves_of(M) for s in sl["specs"]}
@@ -150,18 +143,34 @@ def make_all(log=print):
 
 # ---- the asks --------------------------------------------------------------------------------------------------------------------
 def ask(port, path, timeout=None):
-    """(seconds, status, the code the reply names, how many runs its process has made whole, the ask's own work in ms as the process that computed it says - X-Ask-Work). A reply with an error status is an answer; no reply is status 0."""
+    """(seconds, status, the code the reply names, how many runs its process has made whole, the ask's own work in ms as the process that computed it says - X-Ask-Work, the parts of the reply
+    it refuses - said.refusals over its own bytes, as the page reads them). A reply with an error status is an answer; no reply is status 0."""
+    import said
     req = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), headers={"X-Orchard-Machine": "1"})
     t0 = time.perf_counter()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            r.read()
-            return time.perf_counter() - t0, r.status, r.headers.get("X-Orchard-Code"), r.headers.get("X-Orchard-Made"), r.headers.get("X-Ask-Work")
+            body = r.read()
+            return time.perf_counter() - t0, r.status, r.headers.get("X-Orchard-Code"), r.headers.get("X-Orchard-Made"), r.headers.get("X-Ask-Work"), said.refusals(body, r.headers.get("Content-Type"))
     except urllib.error.HTTPError as e:
         e.read()
-        return time.perf_counter() - t0, e.code, e.headers.get("X-Orchard-Code"), e.headers.get("X-Orchard-Made"), e.headers.get("X-Ask-Work")
+        return time.perf_counter() - t0, e.code, e.headers.get("X-Orchard-Code"), e.headers.get("X-Orchard-Made"), e.headers.get("X-Ask-Work"), 0
     except OSError:
-        return time.perf_counter() - t0, 0, None, None, None
+        return time.perf_counter() - t0, 0, None, None, None, 0
+
+
+def answered(got):
+    """An ask answered: a reply, its status below 400, no part of it refused (a refusal inside a reply that answers the rest is the page's refusal at its pane)."""
+    return 0 < got[1] < 400 and not got[5]
+
+
+def _as(got):
+    """What a version said to an ask, in words."""
+    if got[1] == 0:
+        return "gives no reply"
+    if got[1] >= 400 or not got[5]:
+        return "answers %s" % got[1]
+    return "refuses %d part%s of its %s" % (got[5], "" if got[5] == 1 else "s", got[1])
 
 
 def _unread(path):
@@ -198,6 +207,25 @@ def _in_turn(path, new, old):
     return nw, ow, osecs
 
 
+def _refused_in_turn(path, new, old):
+    """A REFUSAL ASKED IN TURN: the new version refused where the old one answered - the two asked again in pairs, the new one first in one pair and
+    the old one first in the next, each under keys no ask has read. A refusal born outside the code under judgment (the broker's gateway, the
+    vendor's reply) follows the moment, so it stops, or reaches the old version too, within a pair or two; the code's own refuses in every one.
+    -> (the pairs asked, True: the new one answered in the last, None: both refused in it, False: the new one refused in every pair the old one answered)."""
+    for k in range(PAIRS):
+        if k % 2 == 0:
+            gn = new(_unread(path))
+            go = old(_unread(path))
+        else:
+            go = old(_unread(path))
+            gn = new(_unread(path))
+        if answered(gn):
+            return k + 1, True
+        if not answered(go):
+            return k + 1, None
+    return PAIRS, False
+
+
 def a_pass(asks, new, old, log=print):
     """One whole pass. new, old: path -> ask's answer. -> {stands, refused, refused_by_both, slower, slow_on_both, first_reads}. Over the standard is a person's experience, the clock, the ask asked again at once so its
     own memory is back (a whole pass evicts what each ask left: a real warm held a version on 9.3 s against the old one's 2.6 s, though the old one takes 10 s over the same whole pass). Slower than the old
@@ -207,16 +235,24 @@ def a_pass(asks, new, old, log=print):
     A PASS STANDS UNLESS THE NEW CODE REFUSES WHAT THE OLD ONE ANSWERS (2026-11-07: the bar held
     a correctness fix over 0.4 s): slower is said, never a hold."""
     import statistics
-    refused, refused_both, slower, both, first_reads = [], [], [], [], []
+    refused, refused_both, refused_once, slower, both, first_reads = [], [], [], [], [], []
     for kind, name, path in asks:
         got = new(path)
-        status = got[1]
-        if status == 0 or status >= 400:
+        if not answered(got):
             was = old(_unread(path))
-            if was[1] != 0 and was[1] < 400:
-                refused.append("%s %r: the new code answers %s, the old one %s" % (kind, name, status, was[1]))
-            else:
+            if not answered(was):
                 refused_both.append("%s %r" % (kind, name))
+            else:
+                pairs, how = _refused_in_turn(path, new, old)
+                again = new(path) if how else None
+                if how is False:
+                    refused.append("%s %r: the new code %s, the old one %s, in every one of %d pairs asked in turn" % (kind, name, _as(got), _as(was), pairs))
+                elif how and not answered(again):
+                    refused.append("%s %r: its own key %s while a fresh key answered in pair %d" % (kind, name, _as(again), pairs))
+                elif how:
+                    refused_once.append("%s %r: the new code %s where the old one %s; asked again in turn it answered in pair %d, and so did the ask itself" % (kind, name, _as(got), _as(was), pairs))
+                else:
+                    refused_once.append("%s %r: the new code %s where the old one %s; asked again in turn, both refused in pair %d, the new one alone in %d pairs before it" % (kind, name, _as(got), _as(was), pairs, pairs - 1))
         if got[0] <= ASK_STANDARD_S:
             continue
         mine = [got, new(_unread(path)), new(_unread(path))]
@@ -230,7 +266,7 @@ def a_pass(asks, new, old, log=print):
                           % (kind, name, secs, min(osecs), PAIRS, statistics.median(nw), statistics.median(ow)))
         else:
             both.append("%s %r: %.1f s, the old one %.1f s; its own work %.2f s against the old one's %.2f s in pair %d" % (kind, name, secs, min(osecs), nw[-1], ow[-1], len(nw)))
-    return {"stands": not refused, "refused": refused, "refused_by_both": refused_both, "slower": slower, "slow_on_both": both, "first_reads": first_reads}
+    return {"stands": not refused, "refused": refused, "refused_by_both": refused_both, "refused_once": refused_once, "slower": slower, "slow_on_both": both, "first_reads": first_reads}
 
 
 def until_it_stands(asks, new, old, passes=PASSES, log=print):
@@ -241,7 +277,7 @@ def until_it_stands(asks, new, old, passes=PASSES, log=print):
         last = a_pass(asks, new, old, log)
         log("pass %d: %d asks in %.0f s, %d refused, %d refused by the old version too, %d slower than the old version, %d slow on both" % (n, len(asks), time.time() - t0, len(last["refused"]), len(last["refused_by_both"]), len(last["slower"]), len(last["slow_on_both"])))
         if last["stands"]:
-            return {"ready": True, "why": "", "passes": n, "slower": last["slower"], "slow_on_both": last["slow_on_both"], "first_reads": last["first_reads"], "refused_by_both": last["refused_by_both"]}
+            return {"ready": True, "why": "", "passes": n, "slower": last["slower"], "slow_on_both": last["slow_on_both"], "first_reads": last["first_reads"], "refused_by_both": last["refused_by_both"], "refused_once": last["refused_once"]}
     said = last["refused"][:6]
     return {"ready": False, "why": "after %d passes: %s" % (passes, "; ".join(said)), "passes": passes, "slow_on_both": last["slow_on_both"]}
 
@@ -313,8 +349,9 @@ def watch(front, out, log=print):
         n += 1
         fresh = re.sub(r"&W=\d+", "&W=%d" % (200 + n), path)   # a W no ask has read: the reply's memo cannot answer it, the run underneath is the kept one
         fresh = fresh.replace("ticker=" + any_chart, "ticker=" + urllib.parse.quote(names[n % len(names)]))   # a chart no ask has read: the book underneath is the kept one
-        secs, status, code, made, _work = ask(front, fresh)
-        row = {"at": time.time(), "kind": kind, "name": name, "secs": round(secs, 2), "status": status, "code": code, "made": made, "first": first}
+        got = ask(front, fresh)
+        secs, status, code, made = got[:4]
+        row = {"at": time.time(), "kind": kind, "name": name, "secs": round(secs, 2), "status": status, "code": code, "made": made, "refused": got[5], "first": first}
         rows.append(row)
         with open(out, "a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
@@ -334,7 +371,7 @@ def watch(front, out, log=print):
     over = [r for r in firsts if r["secs"] > ASK_STANDARD_S]
     lost = [r for r in rows if r["status"] == 0]
     runs = [int(r["made"] or 0) for r in firsts if r["kind"] in ("strategy", "mix")]
-    verdict = {"asks": len(firsts), "slowest": max(r["secs"] for r in firsts), "over": [(r["kind"], r["name"], r["secs"]) for r in over], "wrong_code": len(wrong), "unanswered": len(lost), "refused": [(r["kind"], r["name"], r["status"]) for r in firsts if r["status"] >= 400], "runs_made_in_the_first_reads": max(runs) - min(runs) if runs else 0}
+    verdict = {"asks": len(firsts), "slowest": max(r["secs"] for r in firsts), "over": [(r["kind"], r["name"], r["secs"]) for r in over], "wrong_code": len(wrong), "unanswered": len(lost), "refused": [(r["kind"], r["name"], r["status"], r["refused"]) for r in firsts if r["status"] >= 400 or r["refused"]], "runs_made_in_the_first_reads": max(runs) - min(runs) if runs else 0}
     log("first reads after the switch: " + json.dumps(verdict))
     return not over and not wrong and not lost
 
@@ -488,8 +525,8 @@ def _selftest():
 
     asks = [("mix", "a", "/a"), ("mix", "b", "/b")]
 
-    def five(t, work=None):                            # an answer as ask() gives it: the work the process says, the clock's seconds unless told
-        return (t[0], t[1], None, None, "%.1f" % ((t[0] if work is None else work) * 1000))
+    def five(t, work=None):                            # an answer as ask() gives it: the work the process says, the clock's seconds unless told; a third number: the parts it refuses
+        return (t[0], t[1], None, None, "%.1f" % ((t[0] if work is None else work) * 1000), t[2] if len(t) > 2 else 0)
 
     def hand(table):
         return lambda p: five(table[p])
@@ -501,6 +538,57 @@ def _selftest():
     chk("the new code refuses what the old one answers: the pass does not stand, and says which", not v["stands"] and "'a'" in v["refused"][0], v)
     v = a_pass(asks, hand({"/a": (0.1, 500), "/b": fast}), hand({"/a": (0.1, 500), "/b": fast}))
     chk("a refusal the old code also gives is an answer, and is said", v["stands"] and v["refused_by_both"] == ["mix 'a'"], v)
+    hiccup = {"n": 0}
+
+    def gateway_once(p):                                  # the new version's reply carried another machine's refusal once (the broker's gateway at that second); asked again, it answered
+        if p.split("&W=")[0] == "/a":
+            hiccup["n"] += 1
+            return five((0.1, 200, 1) if hiccup["n"] == 1 else fast)
+        return five(fast)
+    vh = a_pass(asks, gateway_once, hand({"/a": fast, "/b": fast}))
+    own_key = "/backtest?a&W=126"
+    vo = until_it_stands([("mix", "a", own_key)], lambda p: five((0.1, 200, 1) if p == own_key else fast), lambda p: five(fast), passes=2, log=lambda *_: None)
+    chk("A PASS STANDS ON THE ASK A PERSON WILL MAKE: the ask's own key refusing on every ask while every fresh key answers - no pass stands, and the verdict says the ask's own key refused",
+        not vo["ready"] and "its own key refuses 1 part of its 200 while a fresh key answered in pair 1" in vo["why"], vo)
+    down = {"n": 0}
+
+    def old_goes_down(p):                                 # the other machine went down between the two versions' asks: the old version answered once, then refused too
+        if p.split("&W=")[0] == "/a":
+            down["n"] += 1
+            return five(fast if down["n"] == 1 else (0.1, 200, 1))
+        return five(fast)
+    vd = a_pass(asks, hand({"/a": (0.1, 200, 1), "/b": fast}), old_goes_down)
+    chk("A REFUSAL BORN OUTSIDE THE CODE FOLLOWS THE MOMENT: a reply refusing a part once where the old version answers, then answering when the two are asked again in turn - "
+        "the pass stands and says it; the other machine going down between the two asks - both refuse in a pair: said, it holds nothing",
+        vh["stands"] and "it answered in pair 1, and so did the ask itself" in (vh["refused_once"] or [""])[0]
+        and vd["stands"] and "both refused in pair 1, the new one alone in 0 pairs before it" in (vd["refused_once"] or [""])[0], (vh, vd))
+    v = a_pass(asks, hand({"/a": (0.1, 200, 1), "/b": fast}), hand({"/a": fast, "/b": fast}))
+    v2 = a_pass(asks, hand({"/a": (0.1, 200, 1), "/b": fast}), hand({"/a": (0.1, 200, 2), "/b": fast}))
+    chk("A REFUSAL INSIDE A REPLY IS A REFUSAL: a 200 that refuses a part where the old code answers it - the pass does not stand, and says the part; both refusing a part - said, it holds nothing",
+        not v["stands"] and "refuses 1 part of its 200" in v["refused"][0] and "in every one of %d pairs asked in turn" % PAIRS in v["refused"][0] and v2["stands"] and v2["refused_by_both"] == ["mix 'a'"], (v, v2))
+    import http.server as _hs
+
+    class _Replies(_hs.BaseHTTPRequestHandler):           # replies as a server writes them: a chip refused beside one drawn, a status with no error, a binary reply
+        BODIES = {"/chip": (b'{"meta": {"rule:a": {"error": "a while is a line"}, "rule:b": {"n": 3}}}', "application/json"),
+                  "/status": (b'{"state": "current", "error": null}', "application/json"), "/candles": (b'"error": 1', "application/octet-stream")}
+
+        def do_GET(self):
+            body, kind = self.BODIES[self.path]
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    hs_ = _hs.ThreadingHTTPServer(("127.0.0.1", 0), _Replies)
+    threading.Thread(target=hs_.serve_forever, daemon=True).start()
+    try:
+        read_ = {p_: ask(hs_.server_address[1], p_)[5] for p_ in ("/chip", "/status", "/candles")}
+    finally:
+        hs_.shutdown()
+    chk("the judge reads a reply as the page does: a chip refused inside a 200 is one refusal, an error holding nothing none, a binary reply none", read_ == {"/chip": 1, "/status": 0, "/candles": 0}, read_)
     v = a_pass(asks, hand({"/a": slow3, "/b": fast}), hand({"/a": fast, "/b": fast}))
     chk("over the standard and more of its own work than the old one: the pass stands, the ask said on the slower list", v["stands"] and len(v["slower"]) == 1, v)
     v = a_pass(asks, hand({"/a": slow3, "/b": fast}), hand({"/a": (ASK_STANDARD_S + 2, 200), "/b": fast}))
@@ -537,9 +625,9 @@ def _selftest():
     turns = {"n": 0}
 
     def warming(p):
-        if p == "/a":
+        if p.split("&W=")[0] == "/a":
             turns["n"] += 1
-            return five((0.1, 500) if turns["n"] < 2 else fast)
+            return five((0.1, 500) if turns["n"] <= 1 + PAIRS else fast)   # every ask of the first pass refused: its own and the new one's in each pair asked in turn
         return five(fast)
     v = until_it_stands(asks, warming, hand({"/a": fast, "/b": fast}), log=lambda *_: None)
     chk("passes until one stands: a first making refused through a whole pass, the next pass answered", v["ready"] and v["passes"] == 2, v)

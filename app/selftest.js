@@ -5521,6 +5521,40 @@
     finally { activeInds.length = n0; _ruleEdId = edWas; flush(); }
     log(ok, "a row offers no size its line names: a line at a set size has no size control, one with none has it, a pick carries no second size, and every saved rule opens so, unedited", note);
   });
+  // EVERY SAVED STRATEGY ASKS WHAT IT STORED (the seam between the store and the page): each one loaded as the page loads it (savedChip), its
+  // rule as the page asks it (indSpec through ruleServer), saved back as the page saves it (recipeOf) under a probe name of this instance's
+  // own store, and read back through the store's one writer: the spec it stores is the one the store holds for it, char for char. A recipe
+  // stored with no spec has nothing to agree with, and is named.
+  await step("every saved strategy asks what it stored: each one loaded as the page loads it and saved back as the page saves it stores the spec the store holds, char for char", async () => {
+    let ok = false, note = "";
+    const n0 = activeInds.length, PROBE = "the suite's probe of a saved strategy";
+    const post = (u, b2) => fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b2) }).then(r2 => r2.json());
+    const same = [], differ = [], none = [], unfinished = [], refused = [];
+    try {
+      const names = Object.keys(_savedStrats);
+      for (const nm of names) {
+        const m0 = activeInds.length, d = savedChip(nm); flush();
+        await until(() => { paint(); return indSpec(d, 0, 10) != null; }, 15000);
+        if (indSpec(d, 0, 10) == null) { unfinished.push(nm); activeInds.length = m0; flush(); continue; }
+        const got = await post("/saved?do=save&name=" + encodeURIComponent(PROBE), recipeOf(d));
+        activeInds.length = m0; flush();
+        if (!got.strategies) { refused.push(nm + ": " + got.error); continue; }
+        const stored = (got.strategies[nm] || {}).spec, asked = (got.strategies[PROBE] || {}).spec;
+        if (!stored) { none.push(nm); }
+        else if (stored === asked) { same.push(nm); }
+        else { let at = 0; while (at < stored.length && stored[at] === asked[at]) { at++; } differ.push(nm + " from char " + at); }
+      }
+      ok = names.length > 0 && same.length === names.length;
+      note = names.length + " saved strategies: " + same.length + " store what the page asks · " + differ.length + " differ " + JSON.stringify(differ)
+        + " · " + none.length + " stored with no spec " + JSON.stringify(none) + " · " + unfinished.length + " the page cannot ask " + JSON.stringify(unfinished)
+        + " · " + refused.length + " refused at the save " + JSON.stringify(refused.slice(0, 5));
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      activeInds.length = n0; flush();
+      await post("/saved?do=delete&name=" + encodeURIComponent(PROBE), {}).catch(() => null);
+    }
+    log(ok, "every saved strategy asks what it stored: each one loaded as the page loads it and saved back as the page saves it stores the spec the store holds, char for char", note);
+  });
   await step("a saved strategy stands once on the chart, a chip is one box: adding it again shows the one there, the Strategy pane's pick reads the same one, an edited one is another; a long chip keeps one border and its cross; the page's frame carries the chips", async () => {
     let ok = false, note = "";
     const n0 = activeInds.length, typeWas = $("indType").value, nm = Object.keys(_savedStrats).find(k => _savedStrats[k].rule && !_savedStrats[k].universe) || Object.keys(_savedStrats).find(k => _savedStrats[k].rule), tkWas = selectedTicker, chartWas = _dockOpen.chart;
@@ -6607,7 +6641,8 @@
         click($("sectorsBtn")); paint();
         const rankOk = rankAsked > 1500 && rankOff === 0, gridHad = $("monthGrid").textContent.length > 0;
         // A SAVED LIST READS BACK IN TICKERS: a security the page holds nothing of, in a mix saved and opened as a person opens one; the id says something else
-        const funds = await holders(["XLU", "XLRE", "XLP", "XLY", "XLI", "XLB", "XLC", "XLV"]), fresh = Object.keys(funds).find(t => funds[t] && !(INSTR[funds[t]] && INSTR[funds[t]].label) && !LABELS[funds[t]]);
+        const world = await fetch("/members?set=world").then(r => r.json()), pick = (world.members || []).find(m => m.holder && m.label && m.t.split("@")[0] === m.label && !(INSTR[m.t] && INSTR[m.t].label) && !LABELS[m.t]);   // the world's members as the server lists them: the first the page holds nothing of, whatever the steps before it loaded
+        const fresh = pick ? pick.label : undefined, funds = pick ? { [pick.label]: pick.t } : {};
         await fetch("/mixes?do=save&name=" + encodeURIComponent(MIX2), { method: "POST", body: JSON.stringify({ pairs: { universe: { list: [funds[fresh], ids[1]] }, n: 50, size: "1D", form: "log" }, reset: "never", borrowing: 0 }) });
         await mixesLoad();
         $("strategy").value = "mix:" + MIX2; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
@@ -7400,7 +7435,7 @@
       activeInds.push(r2, s200, d); flush(); _ruleEdId = d.id; flush();
       const ed = $("ruleEd"), box = () => ed.querySelector('[data-f="savename"]'), btn = act => ed.querySelector('button[data-act="' + act + '"]');
       const type = v => { box().value = v; box().dispatchEvent(new Event("input", { bubbles: true })); flush(); };
-      type(nm1); btn("save").click(); await until(() => nm1 in _savedStrats && d.saved === nm1, 15000);
+      type(nm1); await until(() => { flush(); return !btn("save").disabled; }, 15000); btn("save").click(); await until(() => nm1 in _savedStrats && d.saved === nm1, 15000);
       const sr0 = canon(ruleServer(d, 0, 10)), firstSaved = d.saved === nm1;
       type(nm0); const freshSays = btn("save").textContent === "save"; btn("save").click(); await until(() => nm0 in _savedStrats && d.saved === nm0, 15000);
       type(nm1); const takenSays = btn("save").textContent === "replace";

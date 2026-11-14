@@ -2740,9 +2740,9 @@ function addSaved(name) {                            // A SAVED STRATEGY ADDED (
   return d;
 }
 function savedHtml(d, esc) {
-  const nm = _saveName[d.id] != null ? _saveName[d.id] : (d.saved || ""), taken = nm.trim() in _savedStrats && nm.trim() !== d.saved;
+  const nm = _saveName[d.id] != null ? _saveName[d.id] : (d.saved || ""), taken = nm.trim() in _savedStrats && nm.trim() !== d.saved, spec = indSpec(d, 0, 10);   // A SAVED STRATEGY IS ITS SPEC: a rule the page cannot ask yet has nothing to save (the store refuses it)
   return `<div class="rsave" style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;margin-top:6px">`
-    + `<div><input data-f="savename" placeholder="name it" style="width:220px" value="${esc(nm)}"> <button data-act="save">${taken ? "replace" : "save"}</button></div>`
+    + `<div><input data-f="savename" placeholder="name it" style="width:220px" value="${esc(nm)}"> <button data-act="save"${spec ? "" : ' disabled title="the rule is not finished: a saved strategy is the rule as the page asks it"'}>${taken ? "replace" : "save"}</button></div>`
     + `<button data-act="delsaved"${nm.trim() in _savedStrats ? "" : " disabled"}>delete</button>`
     + (_saveSay[d.id] ? `<span class="rword">${esc(_saveSay[d.id])}</span>` : "") + `</div>`;
 }

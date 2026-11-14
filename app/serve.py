@@ -46,6 +46,7 @@ if os.environ.get("ORCHARD_LOG"):                        # A SERVER OUTLIVES THE
 import procs                                          # noqa: E402  (library/procs.py: the machine's process facts)
 import fileio                                         # noqa: E402  (library/fileio.py: whole-file writes, and the reads of files other processes replace)
 import exchange_time as XT                         # every exchange-time fact
+import said as _said                               # A REFUSAL INSIDE A REPLY: its one form (library/said.py)
 import kept                                        # THE KEPT LAYER IS THE PROCESS'S FROM ITS LOAD: every reply names how many runs the process made (kept.MADE), and a module read while another thread imports it is half made - every reply in a new child's first moments answered 500
 _VERIFY = "--verify" in sys.argv
 if _VERIFY:                                         # the sim standing in for every IBKR book, no data worker - dev/staging on the laptop, the suite's target in the supervisor's gate
@@ -505,7 +506,7 @@ def _books_forward(remote, path, method):
         try:
             return json.loads(body.decode("utf-8"))
         except Exception:
-            return {"books": [], "root": remote, "error": "the trader machine at %s did not answer: %s" % (remote, str(ex)[:120])}
+            return {"books": [], "root": remote, **_said.refused("the trader machine at %s did not answer: %s" % (remote, str(ex)[:120]))}
 
 
 _BROKER_READERS = {}
@@ -527,7 +528,7 @@ def _broker_word(key, read):
                 try:
                     w = read()
                 except Exception as ex:
-                    w = {"error": "%s: %s" % (type(ex).__name__, str(ex)[:200])}
+                    w = _said.refused("%s: %s" % (type(ex).__name__, str(ex)[:200]))
                 with _BROKER_LOCK:
                     ent["word"], ent["asking"] = w, None
             Thread(target=go, daemon=True, name="the broker's word").start()
@@ -676,7 +677,7 @@ def _books_view():
                 try:
                     out[-1]["broker"] = {"view": _broker_view(bk.mode, stand_in=None, book=bk.name), "verdict": None}
                 except Exception as ex2:
-                    out[-1]["broker"] = {"view": None, "error": str(ex2)[:200]}
+                    out[-1]["broker"] = {"view": None, **_said.refused(str(ex2)[:200])}
     for b in out:
         b["ret_now"] = _pct(b.get("equity_now"), b.get("capital"))   # THE PANE RENDERS, THE SERVER COMPUTES (2026-10-03): the returns, not the browser
     by_name = {b["name"]: b for b in out}
@@ -692,7 +693,7 @@ def _books_view():
             from brokers import session as _S              # THE SESSION FACT (2026-09-29): the owner's word, read - this process polls nothing and logs in nowhere
             gw = _S.summary(_S.read())
         except Exception as ex:
-            gw = {"up": False, "error": str(ex)[:120]}
+            gw = {"up": False, **_said.refused(str(ex)[:120])}
     sv = None                                                          # THE SUPERVISOR'S STATUS (2026-09-26): written every 2 s to .local/supervisor/status.json by app/supervisor.py on the trader machine; the pane's line reads it
     try:
         sv, sv_age = _supervisor_status()
@@ -701,7 +702,7 @@ def _books_view():
                   "gate": ((sv.get("code") or {}).get("gate") or {}).get("ok"), "children": {c["name"]: ("up %ds" % c["uptime_s"] if c.get("alive") else (c.get("blocked") or ("paused" if c.get("paused_s") else "starting"))) for c in sv.get("children", [])},
                   "active": (sv.get("notify") or {}).get("active", [])}
     except Exception as ex:
-        sv = {"error": str(ex)[:120]}
+        sv = _said.refused(str(ex)[:120])
     return {"books": out, "root": str(_books_root()), "gateway": gw, "supervisor": sv, "verify": _VERIFY}
 
 
@@ -896,14 +897,14 @@ def _ibkr_oauth_snapshot(cfg):
             _ib_discard()                            # stale session or mid-handshake failure: rebuild from scratch on the retry — through the one door that stops the old thread
     msg = str(last_err)
     if any(code in msg for code in ("502", "503", "504")):
-        return {"error": "IBKR gateway timeout (their side, transient — usually the nightly reset window around 23:45–01:00 ET). Try again in a minute."}
+        return _said.refused("IBKR gateway timeout (their side, transient — usually the nightly reset window around 23:45–01:00 ET). Try again in a minute.")
     raise last_err
 
 
 def _ibkr_snapshot_via(c):
     accts = c.portfolio_accounts().data or []
     if not accts:
-        return {"error": "OAuth connected but no accounts returned"}
+        return _said.refused("OAuth connected but no accounts returned")
     aid = accts[0].get("accountId") or accts[0].get("id")
     pos_raw = c.positions(aid).data or []
     def _f(x):
@@ -2238,7 +2239,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 import candles_archive as _arc
                 body = json.dumps(dict(refresh.status() if _VERIFY else refresh.served(), alerts=_alerts(), feed_behind=XT.words(_arc.FEED_BEHIND), feed_delay_ms=_arc.FEED_DELAY // 1_000_000, settle_ms=_arc.SETTLED_AFTER // 1_000_000)).encode()   # the alert bar, how far the feed trails the market (the one fact: in words for the reader, in milliseconds for the page's clock) and how long past a part's end its candles keep arriving ride the status poll; the refresh's process derives and writes the status (a verify instance has none: it derives it here)
             except Exception as e:
-                body = json.dumps({"state": "unknown", "error": {"where": "status", "msg": _said_of(e)}}).encode()
+                body = json.dumps({"state": "unknown", **_said.refused({"where": "status", "msg": _said_of(e)})}).encode()
             self._reply(body, code=200)
             return
         # MEMBERSHIP + METADATA — what the browser holds instead of a price matrix (every price fact it
@@ -3011,7 +3012,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if self.path.startswith("/portfolio"):
             if active_count() > 100:                 # leak tripwire, not a working limit (~12 threads healthy, ~30 under the suites): if the client lifecycle ever regresses, the dock says so within minutes instead of the machine silently saturating for hours (the 2026-08-24 incident ran invisible — no console, no log)
-                self._reply(json.dumps({"error": f"thread tripwire: {active_count()} threads alive — the server is leaking threads; restart it and investigate serve.py's IBKR client lifecycle"}).encode(), code=200)
+                self._reply(json.dumps(_said.refused(f"thread tripwire: {active_count()} threads alive — the server is leaking threads; restart it and investigate serve.py's IBKR client lifecycle")).encode(), code=200)
                 return
             with _ib_lock:
                 try:
@@ -3019,10 +3020,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     if ocfg:
                         data = _ibkr_oauth_snapshot(ocfg)
                     else:
-                        data = {"error": "IBKR OAuth not configured yet",
+                        data = {**_said.refused("IBKR OAuth not configured yet"),
                                 "hint": "Fill consumer_key / access_token / access_token_secret in .local/ibkr/config.json (the key files are already generated in that folder). The three values come from the IBKR Self-Service OAuth page — register under the read-only user. This app is read-only by design: it never places or changes orders."}
                 except Exception as e:
-                    data = {"error": "portfolio fetch failed: " + str(e)[:200]}
+                    data = _said.refused("portfolio fetch failed: " + str(e)[:200])
             body = json.dumps(data).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -3803,9 +3804,23 @@ def _selftest():
         half == (204, str(whole_kept.MADE[0])), half)
     import gzip as _gz
     import landing as _landing_mod
+    import paths as _pto
+    import tempfile as _tfp
+
+    rig_lives = ("abc123", "def456", "zz9999", "lzzz9999")
+
+    def _machine_state(st):
+        try:
+            opens_ = fileio.read_json(Path(st) / "opens.json")
+        except FileNotFoundError:
+            opens_ = {}
+        ring_ = Path(st) / "ring" / "pages"
+        return (sorted(k for k, o in opens_.items() if o.get("life") in rig_lives or any(k.endswith(l_) for l_ in rig_lives)),
+                sorted(q.name for q in ring_.glob("*/*.json.gz") if any(q.name.endswith("-%s.json.gz" % l_) for l_ in rig_lives)) if ring_.exists() else [])
+    state_was = _pto.STATE
+    _pto.STATE = Path(_tfp.mkdtemp(prefix="orchard-opens-"))   # THE RIG LAYS ITS OWN STATE: its pages' opens and frames in a folder of its own, never the machine's (it once wrote two hand-made browsers into the machine's opens and ring)
     opens_srv = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
     Thread(target=opens_srv.serve_forever, daemon=True).start()
-    _opens_file().unlink(missing_ok=True)
     _LIVES.clear()
 
     def _frame(browser, life):
@@ -3832,8 +3847,19 @@ def _selftest():
         _frame("desktop", "zz9999")
         after = fileio.read_json(_opens_file())
         warm_reads = _landing_mod.the_page_opens()
+        _opens_file().unlink()
+        none_yet = _landing_mod.the_page_opens()
+        _opens_file().write_text("{not json", encoding="utf-8")
+        try:
+            _landing_mod.the_page_opens()
+            unreadable = "read as no pages"
+        except ValueError as ex_:
+            unreadable = "travels up: %s" % type(ex_).__name__
     finally:
         opens_srv.shutdown()
+        _pto.STATE = state_was
+        _LIVES.clear()
+    machine_after = _machine_state(state_was)
     chk("THE PAGE OPENS (2026-11-07: a release is fit only once it answers what the page asks when it opens): each browser's newest open, its marked asks alone "
         "with their job left off; a new page life replaces the browser's older open; an ask whose life no frame has named yet waits under its job and moves "
         "to its browser when one does; the warm asks exactly those",
@@ -3842,6 +3868,9 @@ def _selftest():
         and sorted(after) == ["desktop", "laptop"]
         and warm_reads == [("open", "desktop's page open", "/vocab?subjects=1"), ("open", "laptop's page open", "/window?set=world")],
         (first, before_named, after, warm_reads))
+    chk("...the warm reads no file as no page opened yet, and a file it cannot read as an error that travels up; and the rig wrote nothing of the machine's - its opens file "
+        "and its page ring hold no page of the rig's", none_yet == [] and unreadable.startswith("travels up") and machine_after == ([], []),
+        (none_yet, unreadable, machine_after))
     # THE COMPUTE PROCESSES (2026-11-07): the pool's choice, on members made by hand, then members started for real
     started = []
     hp = _Pool(lambda family: (started.append(family), (9000 + len(started), None))[1], 4)
@@ -4122,7 +4151,10 @@ def _one_saved_work_rig(chk):
     own = one / "machine" / "OrchardData"
     (own / "books").mkdir(parents=True)
     local.mkdir(parents=True)
-    fileio.write_json(own / "saved_strategies_5.json", {"base": {"rule": {"buy": [], "sell": []}}})
+    import rules as _RLo
+    base_rule = {"buy": [{"exec": "next_open", "while": [{"src": "rsi:2~s/1D", "what": "below", "obj": {"num": 5}}]}], "sell": [{"exec": "next_open", "while": [{"src": "rsi:2~s/1D", "what": "above", "obj": {"num": 70}}]}]}
+    base_recipe = {"rule": base_rule, "spec": _RLo.encode(base_rule)}                 # a saved strategy is its rule and its spec
+    fileio.write_json(own / "saved_strategies_5.json", {"base": base_recipe})
     procs_, ports = {}, []
     for _ in range(2):
         s_ = socket.socket()
@@ -4155,7 +4187,7 @@ def _one_saved_work_rig(chk):
 
     def saver(port, who):
         for k in range(6):
-            ask(port, "/saved?do=save&name=%s%d" % (who, k), {"rule": {"buy": [], "sell": []}})
+            ask(port, "/saved?do=save&name=%s%d" % (who, k), base_recipe)
             ask(port, "/mixes?do=save&name=%s%d" % (who, k), {"sleeves": [{"name": "base", "allocation": 1}], "reset": "never", "borrowing": 0})
             ask(port, "/watchlist?add=%s%d" % (who.upper(), k), {})
     try:
