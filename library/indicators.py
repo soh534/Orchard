@@ -742,7 +742,8 @@ def _events(name, ps, cands, ticker, group, res, eth):
 
 
 EVENT_FN = {"earn": _events, "macro": _events}       # per-series event families: name -> fn(name, params, cands, ticker, group, res, eth) -> the events payload
-LAYERS = {"members": "a group's members' own lines in the line's units, at these candles (group_line.member_lines)"}   # THE MEMBERS' LINES ARE A LAYER (2026-10-30): per-series layers asked by name beside the indicators and the events, served as cols "members:<id>" + the ids
+NO_OTHERS = "each member \u00f7 the others reads a group's members: a name's chart is one name, with no others to divide by"   # said where the layer is asked of a name, and in the add row's menu (subjects)
+LAYERS = {"members": "a group's members' own lines in the line's units, at these candles (group_line.member_lines)", "others": "each member's own close over the geometric average of the others' growth, at these candles (group_line.others)"}   # THE MEMBERS' LINES ARE A LAYER (2026-10-30): per-series layers asked by name beside the indicators and the events, served as cols "members:<id>" + the ids
 WINDOW_FN = {n: _tape for n in ("consol", "coil", "setup", "absorb", "wallsig", "wallrev", "shelves", "ribbon")}   # window-relative shape families: name -> fn(name, params, cands, i0, i1) -> {marks, shades, rays, ribbon, meta}
 
 
@@ -1655,7 +1656,13 @@ _OPERAND = re.compile(r"^(.+?(?:~d)*)(?::([a-z][a-z0-9]*))?$")   # an operand = 
 
 def two_lines(va, vb, dist=False):
     """TWO LINES AS ONE VALUE (the one place, 2026-10-21): a / b, or - dist - a's distance above b as a share of b, a / b - 1; None where
-    either is unknown or b is 0 - never a guess. The RATIO machine, the chart's two-sided branch and the engine's pair all divide here."""
+    either is unknown or b is 0 - never a guess. The RATIO machine, the chart's two-sided branch and the engine's pair all divide here.
+    Whole columns too (numpy arrays): NaN where either is unknown or b is 0."""
+    if isinstance(va, np.ndarray) or isinstance(vb, np.ndarray):
+        a_, b_ = np.asarray(va, dtype=np.float64), np.asarray(vb, dtype=np.float64)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            q_ = np.where((b_ != 0) & ~np.isnan(a_) & ~np.isnan(b_), a_ / np.where(b_ == 0, 1.0, b_), np.nan)
+        return q_ - 1.0 if dist else q_
     if va is None or vb is None or vb == 0:
         return None
     return va / vb - 1.0 if dist else va / vb
@@ -2859,6 +2866,15 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                 for mid, arr in zip(members, ml["m"]):
                     cols["members:" + str(mid)] = arr
             continue
+        if name == "others":                                     # EACH MEMBER ÷ THE OTHERS: each member's own close over the geometric average of the others' growth, at these same candles (group_line.others on the same arguments)
+            if group is None:
+                meta[spec] = _said.refused(NO_OTHERS)           # a name's chart: its words, at the pane that asked
+                continue
+            import group_line as GL
+            ol = GL.others(group["recipe"], group["avg"], res, t0, t1, eth)
+            for mid, arr in zip(ol["members"], ol["m"]):
+                cols["others:" + str(mid)] = arr
+            continue
         if name in EVENT_FN:                                     # earnings markers + EPS bars / macro lines landed on these candles
             events[spec] = EVENT_FN[name](name, ps, cands, ticker, group, res, eth)
             continue
@@ -3366,6 +3382,15 @@ def _selftest():
     chk2("THE CHART'S NESTED RATIO: each source read where it lives at every depth (X and Y each asked of their own series), the inner ratio at the ends both have, each machine stepped once per ratio, the outer ratio of those: the same numbers by hand",
          ends_got == want_ends and all((a_ is None and b_ is None) or (a_ is not None and b_ is not None and abs(a_ - b_) < 1e-12) for a_, b_ in zip(col_got, want_col))
          and {c_[1] for c_ in calls_} == {"X", "Y"} and len(calls_) == 4 and {c_[2] for c_ in calls_} == {split_source(seam)[2]}, (ends_got, col_got, want_col, calls_))
+    was_o = globals()["series_candles"], dq._load
+    globals()["series_candles"], dq._load = (lambda tk, g, r, t0, t1, e, o: tape_[tk]), (lambda: {})
+    try:
+        on_name = indicators(["others"], ticker="X", group=None, res=XT.size_named(1, "day"))
+    finally:
+        globals()["series_candles"], dq._load = was_o
+    chk2("EACH MEMBER \u00f7 THE OTHERS ASKED OF A NAME'S CHART answers its words at the spec that asked (the pane says them), and no line of it",
+         (on_name["meta"].get("others") or {}).get(_said.KEY) == NO_OTHERS and not any(k_.startswith("others") for k_ in on_name["cols"]),
+         (on_name["meta"], sorted(on_name["cols"])))
     # A LINE'S REACH (2026-11-04): stepped over only the slots it says it can reach, a line's value at a candle is the whole history's - on series with gaps, a candle with no range, a candle with no volume
     import random as _rnd
     rnd_ = _rnd.Random(7)
