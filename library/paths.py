@@ -17,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LOCAL = Path(os.environ.get("ORCHARD_LOCAL") or (ROOT / ".local")).resolve()
 STATE = Path(os.environ.get("ORCHARD_STATE") or LOCAL).resolve()      # THE INSTANCE'S OWN STATE (2026-09-26, state vs data): books, ledgers, the broker's memory, the supervisor, logs.
+SUPERVISOR_PORT = 8700                                                  # THE MACHINE'S SUPERVISOR answers here: its page, its status, and the door's /review
                                                                        # ORCHARD_STATE relocates it ALONE - a verify instance keeps its state apart while reading the machine's price data
 IBKR = STATE / "ibkr"          # THE BROKER'S FILES (2026-10-02, one home): the gateway's paper login and config, the live account's
                                 #   read-only OAuth keys, the adapter's memory - the INSTANCE's, so a verify instance has none of the

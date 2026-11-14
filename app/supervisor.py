@@ -37,6 +37,7 @@ The supervisor's own code changes only by an explicit restart: the status says w
   python app/supervisor.py --selftest          the rigs: a constructed origin and live clone, fake children, the status server
   options: --port N (status, default 8700)  --server-port N (the app server, default 8770)  --no-trader (a machine that serves but does not trade)
 """
+import datetime
 import hashlib
 import re
 import json
@@ -60,9 +61,13 @@ import fileio
 import landing
 import paths
 import suite as _suite
+import review                                         # THE DOOR'S RECORDS (app/review.py): pointers at the lines that open the door
+sys.path.insert(0, str(ROOT / ".claude" / "hooks"))
+import roles                                          # who said a transcript line and the commit it names: one reading for the hook and the door
 
 LOCAL = paths.STATE                                   # the instance's state root (the rig points this at a temp dir)
-PORT = 8700                                           # the status page (8771-8774 are the app server's compute children - never those)
+HOME = Path.home()                                    # where the app keeps its own folders (~/.claude): the rig points this at a temp dir
+PORT = paths.SUPERVISOR_PORT                          # the status page, and the door's /review (8771-8774 are the app server's compute children - never those)
 SERVER_PORT = 8770
 QUEUE = "queue/"                                      # THE MERGE QUEUE: origin's queue/<name> branches, landed one at a time, the oldest first (Code._from_queue)
 JUDGE_PORT = 8760
@@ -76,7 +81,7 @@ ENDED_BY_WINDOWS = 0x40010004
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
 GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/swing_strategy.py", "library/engine_chart.py", "library/readers.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "app/serve.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/releases.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py",
-             "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", ".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest")
+             "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", ".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest", "app/review.py --selftest")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
 PY = str(_VENV) if _VENV.exists() else sys.executable
 
@@ -1069,6 +1074,10 @@ class Code:
         self.candidate = None                         # origin/candidate - THE CANDIDATE (2026-10-05): new work is pushed there, never to main
         self.candidate_ahead = False                  # the candidate has commits main has not (main its ancestor, or the two diverged)
         self.queue_refused = {}                       # queue branch -> (its tip, the files that would not apply on main): left until its tip moves
+        self.queue_held = {}                          # queue branch -> (its tip, why no line opens the door for it): held until one does
+        self.transcripts = transcripts_of(self.live)  # the app's own folder for this project: the one place the door reads a review
+        self.held = {}                                # "candidate" / "main" -> (its sha, why no line opens the door for it), at this look
+        self.records_lock = threading.Lock()          # the records' one writer: the status server's /review and the queue's builds
         self.promote = None                           # the last promotion attempt: {at, sha, ok, why, text}
         self.nightly_kept = sup_dir() / "nightly.json"
         self.nightly = kept_read(self.nightly_kept, {}, log)   # THE FULL SUITE ONCE PER FROZEN MOMENT (2026-10-31): {moment, sha, ok, at, secs, tail}
@@ -1096,7 +1105,7 @@ class Code:
     def fetch(self):
         self.fetch_at = time.time()
         try:
-            c, out, err = self.git("fetch", "-q", "origin", timeout=90)
+            c, out, err = self.git("fetch", "-q", "--prune", "origin", timeout=90)   # what origin no longer holds is gone here too: a deleted queue branch is no longer queued
             if c == 0:
                 self.fetch_ok_at = time.time()
                 self.fetch_err = None
@@ -1186,6 +1195,121 @@ class Code:
             got.append((ref[len("refs/remotes/origin/"):], sha))
         return got
 
+    def review_records(self):
+        """Every record app/review.py wrote, the rolled file first."""
+        out = []
+        for f in (sup_dir() / "reviews.jsonl.1", sup_dir() / "reviews.jsonl"):
+            if f.exists():
+                for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+                    try:
+                        out.append(json.loads(line))
+                    except ValueError:
+                        continue
+        return out
+
+    def door(self, sha, _from=()):
+        """THE DOOR (ROLES BY MODEL, part 2): the live checkout takes a commit only when the door opens for it - asked at the three places a
+        commit is acted on: the queue before a build, the promotion before a gate is spent on origin/candidate, the landing before the gate
+        of an origin/main the live head is not at. One rule for every commit; the supervisor's own restart, the nightly and the warm read
+        nothing of this. It opens when a kept pointer's line names the commit - a Fable model's accept or the owner's land, read from one line
+        of a transcript in the app's own folder for this project by roles.said_by and roles.named, the hook's own reading - or when the commit
+        is the queue's own build of a tip it opens for (a kept pointer too, followed to the tip's line each time it is asked; never a verdict
+        kept). Returns (the words saying what opened it, None), or (None, [why each record pointing at this commit is no review])."""
+        try:
+            since = review.commit_time(sha, self.live)
+        except ValueError:
+            return None, ["the commit's own moment cannot be read here"]
+        why = []
+        for rec in self.review_records():
+            if rec.get("sha") != sha:
+                continue
+            if rec.get("kind") == "built":
+                tip = rec.get("of") or ""
+                if tip == sha or tip in _from:
+                    why.append("its build names itself")
+                    continue
+                words, no = self.door(tip, _from + (sha,))
+                if words:
+                    return "built from %s, %s" % (tip[:7], words), None
+                why.append("its build's tip %s: %s" % (tip[:7], "; ".join(no)))
+                continue
+            words, no = self._read_review(rec, sha, since)
+            if words:
+                return words, None
+            why.append(no)
+        return None, why or ["no record points at it"]
+
+    def keep_record(self, rec):
+        """THE RECORDS' ONE WRITER: a pointer handed in once its line opens the door (take_review), or the queue's build of a tip."""
+        with self.records_lock:
+            fileio.append_line(sup_dir() / "reviews.jsonl", json.dumps(dict(rec, kept=now_s())))
+
+    def take_review(self, handed):
+        """THE ACCEPT'S ANSWER IS THE DOOR'S OWN READING: a pointer app/review.py hands in ({kind, written, transcript, offset}) is read as the
+        door reads it, against the one commit its sha names here, and kept only when its line opens the door for that commit. Returns
+        {"sha", "opened": the words} or {"why"} - what review.py prints and exits by."""
+        if handed.get("kind") not in ("accept", "word"):
+            return {"why": "a review is an accept or a word, not %r" % handed.get("kind")}
+        try:
+            sha = review.resolve(handed.get("written"), self.live)
+            since = review.commit_time(sha, self.live)
+        except (review.Refused, ValueError) as ex:
+            return {"why": "the supervisor cannot read the commit it names: %s" % ex}
+        ptr = {"kind": handed["kind"], "sha": sha, "transcript": handed.get("transcript"), "offset": handed.get("offset")}
+        words, why = self._read_review(ptr, sha, since)
+        if words is None:
+            return {"sha": sha, "why": why}
+        self.keep_record(ptr)
+        return {"sha": sha, "opened": words}
+
+    def _hold(self, where, sha, why):
+        """What the door holds back at this look, said once per commit."""
+        if self.held.get(where, (None,))[0] != sha:
+            self.log.write("%s %s: held - no review (%s); a review or the owner's `land %s` opens it" % (where, sha[:7], "; ".join(why), sha[:7]))
+        self.held[where] = (sha, why)
+
+    def _look_at_queue(self):
+        """What is held or refused in the queue is a fact of this look: a branch deleted, or moved on, takes its alert with it."""
+        queued = dict(self._queued())
+        self.queue_held = {n: v for n, v in self.queue_held.items() if queued.get(n) == v[0]}
+        self.queue_refused = {n: v for n, v in self.queue_refused.items() if queued.get(n) == v[0]}
+
+    def _read_review(self, rec, tip, since):
+        """One record's line, read: (the words saying it opens the door for tip, None) or (None, why it does not)."""
+        path = Path(rec.get("transcript") or "")
+        if os.path.normcase(str(path.resolve().parent)) != os.path.normcase(str(self.transcripts.resolve())):
+            return None, "its line is not in a transcript of this project's own folder (%s)" % path
+        try:
+            with open(path, "rb") as f:
+                f.seek(int(rec["offset"]))
+                d = json.loads(f.readline())
+        except (OSError, ValueError, KeyError, TypeError) as ex:
+            return None, "its line cannot be read at byte %s of %s (%s)" % (rec.get("offset"), path, ex)
+        who = roles.said_by(d)
+        if who is None:
+            return None, "its line is neither a model's nor the owner's own typing (a peer, a brief, a task notice, a scheduled prompt, a tool's result)"
+        try:
+            moment = datetime.datetime.fromisoformat(str(d.get("timestamp")).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None, "its line carries no moment"
+        if moment < since:
+            return None, "its line is older than the commit, so it cannot name it"
+        names = [(how, p_) for how, p_ in roles.named(d) if tip.startswith(p_)]
+        if not names:
+            return None, "its line names no accept and no land of %s" % tip[:7]
+        for how, p_ in names:
+            try:
+                review.resolve(p_, self.live)
+            except review.Refused as ex:
+                return None, "its line's %s %s: %s" % (how, p_, ex)
+            if how == "accept" and who[0] == "model":
+                if roles.is_fable(who[1]):
+                    return "accepted by %s at %s" % (who[1], d.get("timestamp")), None
+                return None, "its accept was written by %s, not a Fable model" % who[1]
+            if how == "land" and who[0] == "owner":
+                return "on the owner's word, said at %s on %s" % (d.get("timestamp"), who[1]), None
+        return None, "its line names %s, which this kind of line cannot say" % ", ".join("%s %s" % n for n in names)
+
     def _candidate_done(self):
         """The candidate went as far as it can: red at its gate, built on a main that has moved on, or a version that stayed out. Its work is the session's to push to the queue again; the queue goes on."""
         cand = self.candidate
@@ -1196,10 +1320,21 @@ class Code:
     def _from_queue(self):
         """THE MERGE QUEUE (2026-11-06, standard practice in place of each session's own landing: wait for the gate, compare the candidate's head with live's, rebase, push): a session pushes its work to
         queue/<name> whenever it is proven, on any base. When nothing waits on the candidate, the oldest is rebuilt on main here (the design log appends by union) and becomes the candidate; its branch goes.
-        One that does not apply on main is left, with an alert naming its files, until its tip moves."""
+        One that does not apply on main is left, with an alert naming its files, until its tip moves. The door is asked before a build; while
+        origin/main is a commit it does not open for, nothing is built on it. A build is kept as a pointer to its tip, so the door opens for it
+        as for its tip, whichever supervisor asks."""
+        if self.head and self.origin and self.head != self.origin and self.door(self.origin)[0] is None:
+            return
         for name, tip in self._queued():
             if self.queue_refused.get(name, (None,))[0] == tip:
                 continue
+            opened, why = self.door(tip)
+            if opened is None:
+                if self.queue_held.get(name, (None,))[0] != tip:
+                    self.log.write("queue %s (%s): held - no review (%s); a review or the owner's `land %s` opens it" % (name, tip[:7], "; ".join(why), tip[:7]))
+                self.queue_held[name] = (tip, why)
+                continue
+            self.queue_held.pop(name, None)
             wt = sup_dir() / "queue"
             self.git("worktree", "remove", "--force", str(wt))
             shutil.rmtree(wt, ignore_errors=True)
@@ -1218,7 +1353,9 @@ class Code:
                 continue
             built = here("rev-parse", "HEAD").stdout.strip()
             p = self.git("push", "-q", "origin", "+%s:refs/heads/candidate" % built, ":refs/heads/" + name, timeout=120)   # the candidate is the queue's own: one that went as far as it can is replaced
-            self.log.write("queue %s (%s) -> candidate %s on main %s: %s" % (name, tip[:7], built[:7], self.origin[:7], "ok" if p[0] == 0 else "REFUSED " + (p[2] or p[1])[:200]))
+            self.log.write("queue %s (%s) -> candidate %s on main %s: %s; %s" % (name, tip[:7], built[:7], self.origin[:7], "ok" if p[0] == 0 else "REFUSED " + (p[2] or p[1])[:200], opened))
+            if p[0] == 0:
+                self.keep_record({"kind": "built", "sha": built, "of": tip})
             self.queue_refused.pop(name, None)
             self.fetch()
             return
@@ -1233,6 +1370,7 @@ class Code:
             self._from_queue()
         cand, main = self.candidate, self.origin
         if not (cand and main and self.candidate_ahead):
+            self.held.pop("candidate", None)
             return
         if self.git("merge-base", "--is-ancestor", main, cand)[0] != 0:
             if not (self.promote and self.promote.get("sha") == cand and self.promote.get("why") == "diverged"):
@@ -1240,12 +1378,17 @@ class Code:
             self.promote = {"at": now_s(), "sha": cand, "ok": False, "why": "diverged",
                             "text": "the candidate %s is not built on main %s (main moved without it)" % (cand[:7], main[:7])}
             return
+        opened, why = self.door(cand)
+        if opened is None:
+            self._hold("candidate", cand, why)
+            return
+        self.held.pop("candidate", None)
         g = self.gate.get(cand) or self.run_gate(cand, main)
         if not g["ok"] or not self.stand(cand):
             return
         c, out, err = self.git("push", "-q", "origin", "%s:refs/heads/main" % cand, timeout=120)
         self.promote = {"at": now_s(), "sha": cand, "ok": c == 0, "why": "pushed" if c == 0 else "push refused", "text": (err or out)[:300]}
-        self.log.write("promote %s -> main: %s" % (cand[:7], "ok" if c == 0 else "REFUSED - " + (err or out)[:200]))
+        self.log.write("promote %s -> main: %s; %s" % (cand[:7], "ok" if c == 0 else "REFUSED - " + (err or out)[:200], opened))
         if c == 0:
             self.fetch()                              # origin/main now names the candidate: the landing below takes it on its kept verdict
 
@@ -1256,11 +1399,18 @@ class Code:
     def tick(self):
         """One minute's duty. True when a pull landed."""
         self.fetch()
+        self._look_at_queue()
         self._promote()
         if not (self.head and self.origin) or self.head == self.origin:
+            self.held.pop("main", None)
             if self.head:
                 self.stand(self.head)                  # a server found running on another commit is brought up to this checkout's
             return False
+        opened, why = self.door(self.origin)
+        if opened is None:
+            self._hold("main", self.origin, why)
+            return False
+        self.held.pop("main", None)
         g = self.gate.get(self.origin) or self.run_gate(self.origin, self.head)
         if not g["ok"] or not self.stand(self.origin):
             return False
@@ -1469,6 +1619,12 @@ class Notifier:
             return False
 
 
+def transcripts_of(live):
+    """THE APP'S OWN FOLDER FOR THIS PROJECT: where the app writes the transcripts of the sessions run in the checkout `live`, named by its
+    path with each character no name holds made '-' (as the app names its folders): the one folder the door reads a review from."""
+    return HOME / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(Path(live).resolve()))
+
+
 def alerts_file():
     """Every alert as it is first said, a line each: what --wait-alert wakes on."""
     return sup_dir() / "alerts.jsonl"
@@ -1603,6 +1759,9 @@ class Supervisor:
         """THE RUNBOOK LINE (2026-10-02: a halt nobody hears is a halt nobody resolves): what to do about an event, by its
         kind - sent under the event's own words, so the email says what happened and what resumes it."""
         t = text or ""
+        if key.startswith("held "):
+            return ("A Fable model reviews that exact commit and runs `python app/review.py accept <sha>` in its own session; or the owner says `land <sha>` "
+                    "and the session the owner said it in runs `python app/review.py word <sha>` in that turn. The queue takes it on its next look.")
         if key.startswith("queue ") and key.endswith(" does not apply"):
             return "Rebase that work on origin/main, resolve the files named, prove it again and push it to the same queue branch; the queue takes it once its tip moves."
         if key == "probe failing":
@@ -1666,6 +1825,10 @@ class Supervisor:
         cg = c.gate.get(c.candidate) if (c.candidate and c.candidate_ahead) else None
         if cg and not cg["ok"]:
             ev["gate red " + c.candidate[:7]] = Alert("\n".join(cg["tail"]), SESSIONS)
+        for name, (tip, why) in c.queue_held.items():
+            ev["held " + tip[:7]] = Alert("held: %s has no review; a review or the owner's `land %s` opens it (%s: %s)" % (tip[:7], tip[:7], name, "; ".join(why)), SESSIONS)
+        for where, (sha, why) in c.held.items():
+            ev["held " + sha[:7]] = Alert("held: %s has no review; a review or the owner's `land %s` opens it (origin/%s: %s)" % (sha[:7], sha[:7], where, "; ".join(why)), SESSIONS)
         for name, (tip, files) in c.queue_refused.items():
             ev["queue %s does not apply" % name] = Alert("%s (%s) does not apply on main %s: %s" % (name, tip[:7], (c.origin or "?")[:7], ", ".join(files) or "see supervisor.log"), SESSIONS)
         if c.candidate_ahead and c.promote and c.promote.get("sha") == c.candidate and not c.promote["ok"]:
@@ -1831,6 +1994,13 @@ class Supervisor:
                     sup.reload = "restart asked by %s" % self.client_address[0]
                     sup.log.write("supervisor: " + sup.reload)
                     self._send(json.dumps({"ok": True, "restarting": True}), "application/json")
+                elif u.path == "/review":                      # THE DOOR'S ONE WRITER: app/review.py hands a pointer in; its answer is the door's own reading
+                    try:
+                        handed = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8"))
+                        answer = sup.code.take_review(handed)
+                    except Exception as ex:
+                        answer = {"why": "the pointer could not be read (%s: %s)" % (type(ex).__name__, ex)}
+                    self._send(json.dumps(answer), "application/json")
                 elif u.path == "/retry-landing":               # what held a version has passed: the next minute's duty warms it again
                     if sup.code.versions is not None:
                         sup.code.versions.held.clear()
@@ -2313,6 +2483,7 @@ def _versions_rig(check, tmp, py):
         c_.git = lambda *a, **k: (merged.append(a), (0, "", ""))[1]
         c_.refresh_heads = lambda: None
         c_.head, c_.origin, c_.gate = "bbb", "ddd", {"ddd": {"ok": True}}
+        c_.door = lambda sha, _from=(): ("opened by the rig: this rig is the version's gate, the door's are its own", None)
         c_.versions = type("Out", (), {"stand": lambda self, sha: False})()
         check("the checkout does not move while the version stays out", c_.tick() is False and not any(a[0] == "merge" for a in merged), merged)
         c_.versions = type("In", (), {"stand": lambda self, sha: True})()
@@ -2364,7 +2535,7 @@ def _versions_rig(check, tmp, py):
 
 
 def _selftest():
-    global LOCAL, CRASH_WAIT, STORM_WINDOW
+    global LOCAL, HOME, CRASH_WAIT, STORM_WINDOW
     import tempfile
     import urllib.error
     import urllib.request
@@ -2431,6 +2602,7 @@ def _selftest():
 
     tmp = Path(tempfile.mkdtemp(prefix="orchard_sup_"))
     LOCAL = tmp / "local"
+    HOME = tmp / "home"                                   # the app's own folders, made here: the door's transcripts
     py = sys.executable
     gitc = ["git", "-c", "user.email=rig@orchard", "-c", "user.name=rig"]
 
@@ -2452,15 +2624,47 @@ def _selftest():
     g(tmp, "clone", "-q", str(origin), str(B))
     (B / "f.txt").write_text("two\n"); g(B, "commit", "-q", "-am", "two"); g(B, "push", "-q")
     slog = Log("rig")
+    door_tr = transcripts_of(A) / "s1.jsonl"                 # the app's own folder for this project, made here (HOME is the rig's): the one place the door reads
+
+    def said_line(obj, path=None):
+        """One line appended to a transcript the rig writes; the byte it begins at."""
+        path = path or door_tr
+        path.parent.mkdir(parents=True, exist_ok=True)
+        at = path.stat().st_size if path.exists() else 0
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(obj) + "\n")
+        return at
+
+    def now_z(shift=0.0):
+        return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() + shift))
+
+    def accept_line(model, sha, cid="c", written=None, shift=0.0):
+        return {"type": "assistant", "timestamp": now_z(shift), "message": {"id": "m_" + cid, "model": model, "content": [
+            {"type": "tool_use", "id": cid, "name": "Bash", "input": {"command": "python app/review.py accept %s" % (written or sha[:7])}}]}}
+
+    def owner_line(text, shift=0.0, **marks):
+        line = {"type": "user", "timestamp": now_z(shift), "turnPosition": {"promptIndex": 3}, "origin": {"kind": "human"}, "clientPlatform": "desktop_app",
+                "message": {"role": "user", "content": text}}
+        line.update(marks)
+        return {k: v for k, v in line.items() if v is not None}
+
+    def opened_by(obj, sha, path=None):
+        """The line written and the pointer at it kept, as the supervisor keeps one once its line opens the door."""
+        code.keep_record({"kind": "rig", "sha": sha, "transcript": str(path or door_tr), "offset": said_line(obj, path)})
+
+    def rev(cwd, ref="HEAD"):
+        return g(cwd, "rev-parse", ref).stdout.strip()
     green = [[py, "-c", "import sys; sys.exit(0)"]]
     red = [[py, "-c", "print('boom'); import sys; sys.exit(1)"]]
     code = Code(A, slog, gate_cmds=green)
-    landed = code.tick()
     sha_two = g(B, "rev-parse", "HEAD").stdout.strip()
+    opened_by(accept_line("claude-fable-x", sha_two), sha_two)
+    landed = code.tick()
     check("green gate: the live checkout fast-forwarded to origin", landed and code.head == sha_two and (A / "f.txt").read_text() == "two\n", (code.head, sha_two))
     check("the gate ran in a worktree of the live repo", code.gate[sha_two]["worktree"].startswith(str(sup_dir())) and code.gate[sha_two]["rigs"] == 1)
     (B / "f.txt").write_text("three\n"); g(B, "commit", "-q", "-am", "three"); g(B, "push", "-q")
     sha_three = g(B, "rev-parse", "HEAD").stdout.strip()
+    opened_by(accept_line("claude-fable-x", sha_three), sha_three)
     code.gate_cmds = red
     landed = code.tick()
     check("red gate: the live checkout did not move", (not landed) and code.head == sha_two and code.origin == sha_three)
@@ -2472,10 +2676,12 @@ def _selftest():
     check("a restarted supervisor keeps each commit's verdict: the red commit is not gated again (its verdict read from the folder)", (not code_b.tick()) and code_b.gate.get(sha_three, {}).get("ok") is False and code_b.gate[sha_three]["at"] == code.gate[sha_three]["at"], code_b.gate.get(sha_three))
     (B / "f.txt").write_text("four\n"); g(B, "commit", "-q", "-am", "four"); g(B, "push", "-q")
     sha_four = g(B, "rev-parse", "HEAD").stdout.strip()
+    opened_by(accept_line("claude-fable-x", sha_four), sha_four)
     landed = code.tick()
     check("the next commit is gated afresh and lands", landed and code.head == sha_four and (A / "f.txt").read_text() == "four\n")
     (A / "f.txt").write_text("dirty\n")                                  # a tracked file modified on the live machine
     (B / "f.txt").write_text("five\n"); g(B, "commit", "-q", "-am", "five"); g(B, "push", "-q")
+    opened_by(accept_line("claude-fable-x", rev(B)), rev(B))
     landed = code.tick()
     check("a pull that cannot fast-forward is left alone and said", (not landed) and code.head == sha_four and code.pull and code.pull["ok"] is False and code.pull["text"], code.pull)
     g(A, "checkout", "--", "f.txt")
@@ -2488,6 +2694,7 @@ def _selftest():
     g(B, "pull", "-q")
     (B / "f.txt").write_text("six\n"); g(B, "commit", "-q", "-am", "six"); g(B, "push", "-q", "origin", "HEAD:candidate")   # to the candidate, not to main
     sha_six = g(B, "rev-parse", "HEAD").stdout.strip()
+    opened_by(accept_line("claude-fable-x", sha_six), sha_six)
     main_before = g(origin, "rev-parse", "main").stdout.strip()
     landed = code.tick()
     main_after = g(origin, "rev-parse", "main").stdout.strip()
@@ -2498,6 +2705,7 @@ def _selftest():
     code.gate_cmds = red
     (B / "f.txt").write_text("seven\n"); g(B, "commit", "-q", "-am", "seven"); g(B, "push", "-q", "origin", "HEAD:candidate")
     sha_seven = g(B, "rev-parse", "HEAD").stdout.strip()
+    opened_by(accept_line("claude-fable-x", sha_seven), sha_seven)
     landed = code.tick()
     sv_ = Supervisor(live=A, children=[], code=code, notifier=Notifier(slog, send=lambda subj, body: None, popup=lambda t, b: None))
     ev_ = sv_.active_events()
@@ -2507,6 +2715,7 @@ def _selftest():
     code.gate_cmds = green
     (B / "f.txt").write_text("eight\n"); g(B, "commit", "-q", "-am", "eight"); g(B, "push", "-q", "origin", "HEAD:candidate")
     sha_eight = g(B, "rev-parse", "HEAD").stdout.strip()
+    opened_by(accept_line("claude-fable-x", sha_eight), sha_eight)
     landed = code.tick()
     check("the next candidate is gated in the red one's place and, green, lands with it (its parent included)",
           landed and code.head == sha_eight and g(origin, "rev-parse", "main").stdout.strip() == sha_eight and ("gate red " + sha_seven[:7]) not in sv_.active_events())
@@ -2514,6 +2723,7 @@ def _selftest():
     g(tmp, "clone", "-q", str(origin), str(C))
     (C / "g.txt").write_text("direct\n"); g(C, "add", "."); g(C, "commit", "-q", "-m", "direct"); g(C, "push", "-q", "origin", "HEAD:main")   # main moved by a direct push
     sha_direct = g(C, "rev-parse", "HEAD").stdout.strip()
+    opened_by(accept_line("claude-fable-x", sha_direct), sha_direct)
     g(B, "reset", "-q", "--hard", sha_eight)
     (B / "f.txt").write_text("nine\n"); g(B, "commit", "-q", "-am", "nine"); g(B, "push", "-q", "-f", "origin", "HEAD:candidate")   # a candidate built on the old main
     sha_nine = g(B, "rev-parse", "HEAD").stdout.strip()
@@ -2525,13 +2735,17 @@ def _selftest():
 
     # (a3) THE MERGE QUEUE (2026-11-06): work pushed to queue/<name> on any base is rebuilt on main and becomes the candidate, the oldest first; one that does not apply waits with an alert
     (C / ".gitattributes").write_text("log.md merge=union\n"); (C / "log.md").write_text("one\n"); g(C, "add", "."); g(C, "commit", "-q", "-m", "a log"); g(C, "push", "-q", "origin", "HEAD:main")
+    opened_by(accept_line("claude-fable-x", rev(C)), rev(C))
     code.tick()
     base = g(origin, "rev-parse", "main").stdout.strip()
     D = tmp / "fourth"
     g(tmp, "clone", "-q", str(origin), str(D))
     g(D, "checkout", "-q", "-b", "q1", base)
     (D / "log.md").write_text("one\nfrom q1\n"); (D / "q1.txt").write_text("q1\n"); g(D, "add", "."); g(D, "commit", "-q", "-m", "q1"); g(D, "push", "-q", "origin", "HEAD:queue/q1")
+    q1 = g(D, "rev-parse", "HEAD").stdout.strip()
+    opened_by(accept_line("claude-fable-x", q1), q1)
     (C / "log.md").write_text("one\nfrom main\n"); g(C, "commit", "-q", "-am", "main moves"); g(C, "push", "-q", "origin", "HEAD:main")   # main moves past the queued work's base
+    opened_by(accept_line("claude-fable-x", rev(C)), rev(C))
     code.tick()
     landed = code.tick()
     main_q = g(origin, "rev-parse", "main").stdout.strip()
@@ -2540,14 +2754,190 @@ def _selftest():
     check("THE MERGE QUEUE: work pushed on an old base is rebuilt on main, gated and landed, its queue branch gone, and two sessions' appends to the design log both stand",
           (A / "q1.txt").exists() and code.head == main_q and not heads and (C / "log.md").read_text().splitlines() == ["one", "from main", "from q1"], (heads, (C / "log.md").read_text()))
     (C / "f.txt").write_text("main's own\n"); g(C, "commit", "-q", "-am", "main writes f"); g(C, "push", "-q", "origin", "HEAD:main")
+    opened_by(accept_line("claude-fable-x", rev(C)), rev(C))
     code.tick()
     g(D, "checkout", "-q", "-b", "q2", base)
     (D / "f.txt").write_text("a clash\n"); g(D, "commit", "-q", "-am", "q2 clashes"); g(D, "push", "-q", "origin", "HEAD:queue/q2")
+    q2 = g(D, "rev-parse", "HEAD").stdout.strip()
+    opened_by(accept_line("claude-fable-x", q2), q2)
     head_was = code.head
     code.tick()
     ev_ = sv_.active_events()
     check("...and work that does not apply on main is left, the live code unmoved, with an alert naming its file and what to do",
           code.head == head_was and "queue queue/q2 does not apply" in ev_ and "f.txt" in ev_["queue queue/q2 does not apply"] and "Rebase that work" in ev_["queue queue/q2 does not apply"], list(ev_))
+    check("...a push a Fable model's accept opened is said so in the queue's own line", "accepted by claude-fable-x at" in slog.path.read_text(encoding="utf-8").split("queue queue/q1 (")[-1].splitlines()[0],
+          slog.path.read_text(encoding="utf-8")[-600:])
+    g(origin, "update-ref", "-d", "refs/heads/queue/q2")
+
+    # (a3b) THE DOOR (ROLES BY MODEL, part 2): nothing lands without a Fable model's review of that exact commit, or the owner's word for it
+    g(D, "fetch", "-q", "origin")
+    g(D, "checkout", "-q", "-b", "q3", "origin/main")
+    (D / "q3.txt").write_text("q3\n"); g(D, "add", "q3.txt"); g(D, "commit", "-q", "-m", "q3"); g(D, "push", "-q", "origin", "HEAD:queue/q3")
+    q3 = g(D, "rev-parse", "HEAD").stdout.strip()
+    head_was = code.head
+    code.tick()
+    ev_ = sv_.active_events()
+    held = ev_.get("held " + q3[:7]) or ""
+    check("THE DOOR: a push no line opens is held - the live code unmoved, its queue branch kept - and said by the alerts' road with the line that opens it",
+          code.head == head_was and "has no review" in held and "a review or the owner's `land %s` opens it" % q3[:7] in held and "no record points at it" in held
+          and "refs/heads/queue/q3" in g(origin, "for-each-ref", "--format=%(refname)", "refs/heads/queue").stdout, (held, list(ev_)))
+    since = review.commit_time(q3, A)
+
+    def read(obj, sha=q3, path=None):
+        return code._read_review({"sha": sha, "transcript": str(path or door_tr), "offset": said_line(obj, path)}, sha, since)
+    seen = {
+        "a Fable model's accept": read(accept_line("claude-fable-x", q3)),
+        "the owner's typing": read(owner_line("land %s" % q3[:7])),
+        "a sentence holding the words": read(owner_line("do not land %s" % q3[:7])),
+        "the owner's prompt sent while a turn ran": read({"type": "attachment", "timestamp": now_z(), "attachment": {"type": "queued_command", "origin": {"kind": "human"},
+                                                          "humanTurn": True, "prompt": "land %s" % q3[:7]}}),
+        "an Opus model's accept": read(accept_line("claude-opus-x", q3)),
+        "a peer's line": read(owner_line("land %s" % q3[:7], origin={"kind": "peer"}, clientPlatform=None)),
+        "a task notice": read(owner_line("land %s" % q3[:7], origin={"kind": "task-notification"}, clientPlatform=None)),
+        "a queued line of a peer": read({"type": "attachment", "timestamp": now_z(), "attachment": {"type": "queued_command", "origin": {"kind": "peer"}, "prompt": "land %s" % q3[:7]}}),
+        "a session's brief": read(owner_line("land %s" % q3[:7], origin=None, turnPosition={"promptIndex": 0})),
+        "an older brief marked human with no platform": read(owner_line("land %s" % q3[:7], clientPlatform=None, turnPosition={"promptIndex": 1})),
+        "a scheduled prompt": read(owner_line("land %s" % q3[:7], origin=None, turnOrigin="scheduled", promptSource="system")),
+        "a model's words": read({"type": "assistant", "timestamp": now_z(), "message": {"id": "m_t", "model": "claude-fable-x", "content": [{"type": "text", "text": "land %s" % q3[:7]}]}}),
+        "a tool's result": read({"type": "user", "timestamp": now_z(), "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c", "content": "land %s" % q3[:7]}]}}),
+        "the reminder's words in the owner's line": read(owner_line([{"type": "text", "text": "<system-reminder>land %s</system-reminder>" % q3[:7]}, {"type": "text", "text": "ok"}])),
+        "land naming another commit": read(owner_line("land %s" % q1[:7])),
+        "a line older than the commit": read(owner_line("land %s" % q3[:7], shift=-3600)),
+        "a subagent's line": read(accept_line("claude-fable-x", q3), path=code.transcripts / "s1" / "subagents" / "agent-x.jsonl"),
+    }
+    seen["a record whose line is not there"] = code._read_review({"sha": q3, "transcript": str(door_tr), "offset": 10 ** 9}, q3, since)
+    one_was = review._one_commit
+    review._one_commit = lambda prefix, repo: (_ for _ in ()).throw(review.Refused("%s names more than one commit: write more of its sha" % prefix))
+    try:
+        seen["a sha naming two commits"] = read(owner_line("land %s" % q3[:7]))
+    finally:
+        review._one_commit = one_was
+    want = {"a Fable model's accept": "accepted by claude-fable-x at", "the owner's typing": "on the owner's word, said at",
+            "the owner's prompt sent while a turn ran": "on sent while a turn ran", "an Opus model's accept": "written by claude-opus-x, not a Fable model",
+            "a peer's line": "neither a model's nor the owner's own typing", "a task notice": "neither a model's nor the owner's own typing",
+            "a queued line of a peer": "neither a model's nor the owner's own typing", "a session's brief": "neither a model's nor the owner's own typing",
+            "an older brief marked human with no platform": "neither a model's nor the owner's own typing", "a scheduled prompt": "neither a model's nor the owner's own typing",
+            "a model's words": "names no accept and no land", "a tool's result": "neither a model's nor the owner's own typing",
+            "the reminder's words in the owner's line": "names no accept and no land", "land naming another commit": "names no accept and no land",
+            "a sentence holding the words": "names no accept and no land",
+            "a line older than the commit": "older than the commit", "a subagent's line": "not in a transcript of this project's own folder",
+            "a record whose line is not there": "cannot be read", "a sha naming two commits": "more than one commit"}
+    opens = ("a Fable model's accept", "the owner's typing", "the owner's prompt sent while a turn ran")
+    check("...THE ONE SENTENCE: a commit is taken when a line names its sha and that line is a Fable model's accept or the owner's land - the owner's typing or prompt sent "
+          "while a turn ran, the whole prompt land <sha>; every other line refused in its own words (another model's accept, a peer, a task notice, a queued peer, a brief old "
+          "or new, a scheduled prompt, a model's words, a tool's result, the app's reminder in the owner's line, a sentence holding the words, another commit, a line older than "
+          "the commit, a subagent's file, a line not there, a sha naming two commits)",
+          all((seen[k][0] if k in opens else seen[k][1]) and want[k] in (seen[k][0] if k in opens else seen[k][1]) for k in want)
+          and all(seen[k][0] is None for k in want if k not in opens), {k: v for k, v in seen.items()})
+    seam_at = said_line(accept_line("claude-fable-x", q3, cid="seam1"))
+    seam_model = roles.model_of(door_tr, "seam1", 1.0, time.time())[0]
+    seam_door = code._read_review({"sha": q3, "transcript": str(door_tr), "offset": seam_at}, q3, since)[0] or ""
+    check("...THE SEAM: the hook's model_of and the door read the same line as the same model (both through roles.said_by)", seam_model == "claude-fable-x" and ("by %s at" % seam_model) in seam_door,
+          (seam_model, seam_door))
+    opened_by(owner_line("land %s" % q3[:7]), q3)
+    code.tick()
+    q_line = [x for x in slog.path.read_text(encoding="utf-8").splitlines() if "queue queue/q3 (%s) -> candidate" % q3[:7] in x]
+    ev_ = sv_.active_events()
+    check("...the owner's word opens it: the queue takes the push, and its line says the commit goes on the owner's word, said at that moment on that platform; the held alert gone",
+          q_line and "on the owner's word, said at" in q_line[-1] and "on desktop_app" in q_line[-1] and ("held " + q3[:7]) not in ev_, (q_line[-1:], list(ev_)))
+
+    # (a3c) THE DOOR ON EVERY ROAD: asked at the queue, the promotion and the landing; a restart between a build and its promotion strands nothing
+    gate_log = lambda: tail(Log("gate").path, 2000)
+    runs_of = lambda sha: sum(1 for ln in gate_log() if ln.endswith("gate for %s" % sha[:7]))
+    g(B, "fetch", "-q", "origin"); g(B, "checkout", "-q", "-B", "work", "origin/main")
+    (B / "c.txt").write_text("straight to the candidate\n"); g(B, "add", "c.txt"); g(B, "commit", "-q", "-m", "c1"); g(B, "push", "-q", "-f", "origin", "HEAD:candidate")
+    c1, head_was = rev(B), code.head
+    code.tick()
+    ev_ = sv_.active_events()
+    check("THE DOOR ON THE CANDIDATE'S ROAD: a commit pushed straight to origin/candidate with no record - no gate run on it, not promoted, the live code unmoved, held and said",
+          runs_of(c1) == 0 and code.head == head_was and rev(origin, "main") != c1 and "origin/candidate" in (ev_.get("held " + c1[:7]) or ""), (runs_of(c1), list(ev_)))
+    opened_by(accept_line("claude-fable-x", c1), c1)
+    landed = code.tick()
+    promo = [x for x in tail(slog.path, 400) if "promote %s -> main: ok" % c1[:7] in x]
+    check("...its accept of that exact commit opens it: gated once, promoted, landed, the alert gone, the promotion's line saying what opened it",
+          landed and code.head == c1 and runs_of(c1) == 1 and ("held " + c1[:7]) not in sv_.active_events() and promo and "accepted by claude-fable-x at" in promo[-1], (landed, promo[-1:]))
+    (B / "m.txt").write_text("straight to main\n"); g(B, "add", "m.txt"); g(B, "commit", "-q", "-m", "m1"); g(B, "push", "-q", "origin", "HEAD:main")
+    m1 = rev(B)
+    g(D, "fetch", "-q", "origin"); g(D, "checkout", "-q", "-B", "q4", "origin/main")
+    (D / "q4.txt").write_text("q4\n"); g(D, "add", "q4.txt"); g(D, "commit", "-q", "-m", "q4"); g(D, "push", "-q", "origin", "HEAD:queue/q4")
+    q4 = rev(D)
+    opened_by(accept_line("claude-fable-x", q4), q4)
+    head_was, cand_was = code.head, rev(origin, "candidate")
+    code.tick()
+    ev_ = sv_.active_events()
+    check("THE DOOR ON THE LANDING'S ROAD: a commit pushed straight to origin/main with no record - not landed, no gate run on it, held and said - and nothing is built on it "
+          "(a reviewed queue push waits, its branch kept)", code.head == head_was and runs_of(m1) == 0 and "origin/main" in (ev_.get("held " + m1[:7]) or "")
+          and rev(origin, "candidate") == cand_was and "refs/heads/queue/q4" in g(origin, "for-each-ref", "--format=%(refname)", "refs/heads/queue").stdout, (list(ev_), code.head))
+    opened_by(owner_line("land %s" % m1[:7]), m1)
+    landed = code.tick()
+    check("...the owner's land opens it: main landed, the alert gone, and the queue builds on it again",
+          landed and g(A, "merge-base", "--is-ancestor", m1, "HEAD").returncode == 0 and ("held " + m1[:7]) not in sv_.active_events()
+          and "refs/heads/queue/q4" not in g(origin, "for-each-ref", "--format=%(refname)", "refs/heads/queue").stdout, (landed, code.head, list(sv_.active_events())))
+    g(D, "fetch", "-q", "origin"); g(D, "checkout", "-q", "-B", "q5", base)    # on an old main: its build is a new commit, opened only through the kept build
+    (D / "q5.txt").write_text("q5\n"); g(D, "add", "q5.txt"); g(D, "commit", "-q", "-m", "q5"); g(D, "push", "-q", "origin", "HEAD:queue/q5")
+    q5 = rev(D)
+    opened_by(owner_line("land %s" % q5[:7]), q5)
+    code.fetch()
+    code._from_queue()                                    # the build, and nothing after it: the supervisor stops here
+    built = rev(origin, "candidate")
+    code_r = Code(A, slog, gate_cmds=green)               # a new supervisor on the same state, between the build and its promotion
+    landed = code_r.tick()
+    promo = [x for x in tail(slog.path, 400) if "promote %s -> main: ok" % built[:7] in x]
+    check("A NEW SUPERVISOR BETWEEN A BUILD AND ITS PROMOTION: the candidate goes on - gated, promoted, landed - its line saying what opened it, the kept build followed to its tip's line",
+          built != q5 and landed and code_r.head == built and promo and "built from %s, on the owner's word" % q5[:7] in promo[-1], (built[:7], landed, promo[-1:]))
+    code = code_r
+    sv_.code = code
+    g(D, "fetch", "-q", "origin"); g(D, "checkout", "-q", "-B", "q6", "origin/main")
+    (D / "q6.txt").write_text("q6\n"); g(D, "add", "q6.txt"); g(D, "commit", "-q", "-m", "q6"); g(D, "push", "-q", "origin", "HEAD:queue/q6")
+    q6 = rev(D)
+    g(D, "checkout", "-q", "-B", "q7", base)
+    (D / "f.txt").write_text("another clash\n"); g(D, "commit", "-q", "-am", "q7 clashes"); g(D, "push", "-q", "origin", "HEAD:queue/q7")
+    opened_by(accept_line("claude-fable-x", rev(D)), rev(D))
+    code.tick()
+    ev_ = sv_.active_events()
+    were = ("held " + q6[:7]) in ev_ and "queue queue/q7 does not apply" in ev_
+    g(origin, "update-ref", "-d", "refs/heads/queue/q6"); g(origin, "update-ref", "-d", "refs/heads/queue/q7")
+    code.tick()
+    ev_ = sv_.active_events()
+    check("A BRANCH DELETED TAKES ITS ALERT WITH IT: a held push and one that does not apply, each deleted from origin - both alerts gone at the next look",
+          were and ("held " + q6[:7]) not in ev_ and "queue queue/q7 does not apply" not in ev_, (were, list(ev_)))
+    import contextlib as _cl
+    import io as _io
+    sv_h = Supervisor(live=A, children=[], code=code, notifier=Notifier(slog, send=lambda s_, b_: None, popup=lambda t_, b_: None), port=0)
+    door_url = "http://127.0.0.1:%d/review" % sv_h.serve_http()
+    g(D, "fetch", "-q", "origin"); g(D, "checkout", "-q", "-B", "q8", "origin/main")
+    (D / "q8.txt").write_text("q8\n"); g(D, "add", "q8.txt"); g(D, "commit", "-q", "-m", "q8"); g(D, "push", "-q", "origin", "HEAD:queue/q8")
+    q8 = rev(D)
+    code.fetch()
+
+    def accept_via(path, written, model="claude-fable-x", shift=0.0):
+        """app/review.py's accept, for real, against the running supervisor's /review: (what it printed, why it was refused, records before, records after)."""
+        said_line(accept_line(model, q8, cid="r" + str(len(code.review_records())), written=written, shift=shift), path)
+        n0, out = len(code.review_records()), _io.StringIO()
+        with _cl.redirect_stdout(out):
+            try:
+                review.accept(written, path, door_url)
+                no = ""
+            except review.Refused as ex:
+                no = str(ex)
+        return out.getvalue(), no, n0, len(code.review_records())
+    folder = transcripts_of(A)
+    seen = {"opens": accept_via(folder / "r1.jsonl", q8[:9]),
+            "another folder": accept_via(folder / "r2" / "subagents" / "agent-r.jsonl", q8[:9]),
+            "older than the commit": accept_via(folder / "r3.jsonl", q8[:9], shift=-3600),
+            "a commit it cannot read": accept_via(folder / "r4.jsonl", "abcdef0123"),
+            "another model": accept_via(folder / "r5.jsonl", q8[:9], model="claude-opus-x")}
+    sv_h.http.shutdown()
+    want = {"another folder": "not in a transcript of this project's own folder", "older than the commit": "older than the commit",
+            "a commit it cannot read": "cannot read the commit it names", "another model": "not a Fable model"}
+    kept = [r for r in code.review_records() if r.get("sha") == q8]
+    check("THE ACCEPT'S ANSWER IS THE DOOR'S OWN READING: review.py hands its pointer to the running supervisor, which reads the line as the door does and keeps it only when it opens "
+          "- the door's words printed for an opening line, one pointer kept; each refusal (another folder, a line older than the commit, a commit it cannot read, another model) "
+          "printed and nothing kept", ("the door opens for %s: accepted by claude-fable-x" % q8) in seen["opens"][0] and not seen["opens"][1] and seen["opens"][3] == seen["opens"][2] + 1
+          and len(kept) == 1 and kept[0]["kind"] == "accept" and all(want[k] in seen[k][1] and "nothing is kept" in seen[k][1] and seen[k][3] == seen[k][2] for k in want),
+          {k: (v[1][:160], v[2], v[3]) for k, v in seen.items()})
+    landed = code.tick()
+    check("...and the pointer it kept opens the door: the push is built, gated and landed", landed and g(A, "merge-base", "--is-ancestor", q8, "HEAD").returncode == 0, (landed, code.head))
 
     # (a2) THE DEV SERVER (2026-10-08): none without its file; with it, the dev checkout's serve.py as the live server is run (a worker
     # that exits 3 on a code change), a verify instance on the live price data with its own state beside the dev checkout; a checkout
