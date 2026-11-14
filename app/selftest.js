@@ -4942,13 +4942,15 @@
     log(ok, "the chart pane scrolls as one: with the editor open over a stack one element scrolls - the room under the controls - and at its end it shows the stack's last chart; the chart area keeps the height it has with the editor closed", note);
   });
 
-  // EACH MEMBER \u00f7 THE OTHERS (the preset): each member's own close over the geometric average of the others' growth (group_line.others).
-  // A name's chart has no others: greyed, in words. A supercluster of two, charted from its header on the treemap: offered; its two lines each
-  // from the view's left edge, on a logarithmic axis (0 % the reference), each word and its % at its right end - and, a pair, each the other's
-  // mirror. With it on, the chart moved to a name: its pane says the same words (the layer's refusal, at the pane that asked).
-  await step("each member \u00f7 the others: on a name's chart the add row greys it with its words; on a supercluster of two, charted from its header, it is offered and its pane draws the two lines from the view's left edge on a logarithmic axis, each word with its % at its right end, mirror images about 0 %; the chart moved to a name with it on, its pane says those words", async () => {
+  // EACH MEMBER ÷ THE OTHERS (the preset): each member's own close over the geometric average of the others' growth (group_line.others).
+  // A name's chart has no others: greyed, in words. A supercluster of two, charted from its header on the treemap: offered, and added three
+  // times - at the chart's candles, at a set size equal to the chart's, and at the size after it (the cadence's menu, finest first). A chip
+  // with a size of its own is asked by another spec than the bare one, and its reply names its members under that spec: each pane draws the
+  // two lines from the view's left edge on a logarithmic axis (0 % the reference), each word and its % at its right end - and, a pair, each
+  // the other's mirror. With the three on, the chart moved to a name: each pane says the same words (the layer's refusal, at the pane that asked).
+  await step("each member ÷ the others: on a name's chart the add row greys it with its words; on a supercluster of two, charted from its header, it is offered, and at the chart's candles, at a set size equal to the chart's and at the size after it each pane draws the two lines from the view's left edge on a logarithmic axis, each word with its % at its right end, mirror images about 0 %; the chart moved to a name with them on, each pane says those words", async () => {
     let ok = false, note = "";
-    const n0 = activeInds.length, tkWas = selectedTicker, groupWas = $("mapGroup").value, mapWas = _dockOpen.map;
+    const n0 = activeInds.length, tkWas = selectedTicker, groupWas = $("mapGroup").value, mapWas = _dockOpen.map, sresWas = $("indSres").value;
     const opt = () => [...$("indType").options].find(o => o.value === "others");
     try {
       selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
@@ -4961,25 +4963,60 @@
       if (!hdr) { throw new Error("no supercluster of two on the map"); }
       hdr.dispatchEvent(new MouseEvent("click", { bubbles: true })); flush();
       await until(() => { flush(); return !!servedGroup(selectedTicker) && !!opt(); }, 30000);
-      const offered = !!opt() && !opt().disabled;
-      $("indType").value = "others"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click(); flush();
-      let pane = null;
-      const pctEnd = e => / [-\u2212]?[\d,]+(\.\d+)?%$/.test(e.textContent);   // the word and its % as the page writes every percent (fmtOf pct)
-      await until(() => { paint(); pane = [...$("stockBody").querySelectorAll("svg")].find(s => s.dataset.ylog === "1" && s !== $("priceChart") && [...s.querySelectorAll("text.lineEnd")].filter(pctEnd).length === 2); return !!pane; }, 60000);
-      if (!pane) { throw new Error("the preset's pane did not draw its two lines"); }
-      const words = [...pane.querySelectorAll("text.lineEnd")].filter(pctEnd), zero = [...pane.querySelectorAll("text.ytick")].find(e => /^[-\u2212]?0(\.0+)?%$/.test(e.textContent));
-      const yRef = zero ? +zero.getAttribute("y") - 3 : null, ends = words.map(e => +e.getAttribute("data-y0"));
-      const mirror = yRef != null && Math.abs((ends[0] + ends[1]) / 2 - yRef) <= 1;
-      selectedTicker = ID.AAPL; flush();                 // the chart moved to a name, the preset on
-      let saidAt = null;
-      await until(() => { paint(); saidAt = [...$("stockBody").querySelectorAll("svg")].find(s => s !== $("priceChart") && !!why && s.textContent.includes(why)); return !!saidAt; }, 60000);
-      ok = nameGrey && offered && words.length === 2 && !!zero && mirror && !!why && !!saidAt;
-      note = "on a name greyed " + nameGrey + (onName ? " (" + (onName.title || "").slice(0, 80) + ")" : "") + " · on " + tickerOf(selectedTicker) + " offered " + offered + " · its words " + JSON.stringify(words.map(e => e.textContent))
-        + " · 0 % the reference " + !!zero + " · the two ends " + ends.map(v => v.toFixed(1)).join(" and ") + " about " + (yRef == null ? "?" : yRef.toFixed(1)) + ": mirror images " + mirror
-        + " · moved to " + tickerOf(ID.AAPL) + ", its pane says " + JSON.stringify(saidAt ? [...saidAt.querySelectorAll("text")].map(e => e.textContent).filter(x => x.includes(why)).slice(0, 1) : null);
+      const offered = !!opt() && !opt().disabled, grp = tickerOf(selectedTicker);
+      const order = [...$("cmCad").options].map(o => o.value), own = view.res, after = order[order.indexOf(own) + 1];   // the sizes finest first: the chart's own, and the one after it
+      if (!after) { throw new Error("no size after the chart's " + own + " in " + JSON.stringify(order)); }
+      const sizes = ["", own, after];
+      for (const sz of sizes) { $("indType").value = "others"; $("indType").dispatchEvent(new Event("change")); flush(); $("indSres").value = sz; $("indAdd").click(); flush(); }
+      const asked = activeInds.slice(n0).map(d => d.sres || "");
+      const pctEnd = e => / [-−]?[\d,]+(\.\d+)?%$/.test(e.textContent);   // the word and its % as the page writes every percent (fmtOf pct)
+      const panesOf = () => [...$("stockBody").querySelectorAll("svg")].filter(s => s.dataset.ylog === "1" && s !== $("priceChart") && [...s.querySelectorAll("text.lineEnd")].filter(pctEnd).length === 2);
+      let panes = [];
+      await until(() => { paint(); panes = panesOf(); return panes.length === sizes.length; }, 90000);
+      if (panes.length !== sizes.length) { throw new Error("the preset drew " + panes.length + " of its " + sizes.length + " panes, asked at " + JSON.stringify(asked)); }
+      const reads = panes.map(pane => {
+        const words = [...pane.querySelectorAll("text.lineEnd")].filter(pctEnd), zero = [...pane.querySelectorAll("text.ytick")].find(e => /^[-−]?0(\.0+)?%$/.test(e.textContent));
+        const yRef = zero ? +zero.getAttribute("y") - 3 : null, ends = words.map(e => +e.getAttribute("data-y0"));
+        return { words: words.map(e => e.textContent), zero: !!zero, mirror: yRef != null && Math.abs((ends[0] + ends[1]) / 2 - yRef) <= 1 };
+      });
+      selectedTicker = ID.AAPL; flush();                 // the chart moved to a name, the three on
+      let saidAt = [];
+      await until(() => { paint(); saidAt = [...$("stockBody").querySelectorAll("svg")].filter(s => s !== $("priceChart") && !!why && s.textContent.includes(why)); return saidAt.length === sizes.length; }, 60000);
+      ok = nameGrey && offered && JSON.stringify(asked) === JSON.stringify(sizes) && reads.every(x => x.words.length === 2 && x.zero && x.mirror) && !!why && saidAt.length === sizes.length;
+      note = "on a name greyed " + nameGrey + (onName ? " (" + (onName.title || "").slice(0, 80) + ")" : "") + " · on " + grp + " offered " + offered + " · asked at " + JSON.stringify(asked)
+        + " · each pane's words, 0 % the reference, mirror images " + JSON.stringify(reads) + " · moved to " + tickerOf(ID.AAPL) + ", " + saidAt.length + " of " + sizes.length + " panes say " + JSON.stringify(why.slice(0, 60));
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
-    finally { activeInds.length = n0; selectedTicker = tkWas; _dockOpen.map = mapWas; $("mapGroup").value = groupWas; $("mapGroup").dispatchEvent(new Event("change", { bubbles: true })); flush(); }
-    log(ok, "each member \u00f7 the others: on a name's chart the add row greys it with its words; on a supercluster of two, charted from its header, it is offered and its pane draws the two lines from the view's left edge on a logarithmic axis, each word with its % at its right end, mirror images about 0 %; the chart moved to a name with it on, its pane says those words", note);
+    finally { activeInds.length = n0; $("indSres").value = sresWas; selectedTicker = tkWas; _dockOpen.map = mapWas; $("mapGroup").value = groupWas; $("mapGroup").dispatchEvent(new Event("change", { bubbles: true })); flush(); }
+    log(ok, "each member ÷ the others: on a name's chart the add row greys it with its words; on a supercluster of two, charted from its header, it is offered, and at the chart's candles, at a set size equal to the chart's and at the size after it each pane draws the two lines from the view's left edge on a logarithmic axis, each word with its % at its right end, mirror images about 0 %; the chart moved to a name with them on, each pane says those words", note);
+  });
+
+  // A MEMBER WITH NO CANDLE IN THE VIEW IS SAID, NEVER DRAWN AS AN ABSENT LINE: the S&P 500's ranks 22 to 24 by market cap at the end of its
+  // 21st trading day hold one whose life ended years before the view (its column all empty there); over the last 126 trading days the
+  // other two members' lines draw, each with its word and %, and that member is said in words in the pane - and in the price pane, where
+  // the members' lines lie beneath the group's (one reader of a layer's lines, one rule).
+  await step("each member ÷ the others: a group holding a member with no candle in the view draws the other members' lines, each with its word and %, and says that member in words in the pane, never an absent line - and so do the members' lines beneath the group's line", async () => {
+    let ok = false, note = "";
+    const n0 = activeInds.length, tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, sresWas = $("indSres").value;
+    try {
+      _dockOpen.chart = true;
+      const key = "⌀rig others";
+      chartGroupAvg("rig others", rigRecipe(20, 22, 24), "suite");
+      const mem = await groupLanded(key);
+      if (!mem || mem.length !== 3) { throw new Error("the group's members: " + JSON.stringify(mem)); }
+      setView(days(dates.length - 126, dates.length - 1, view.res), true); flush();
+      $("indType").value = "others"; $("indType").dispatchEvent(new Event("change")); flush(); $("indSres").value = ""; $("indAdd").click(); flush();
+      const pctEnd = e => / [-−]?[\d,]+(\.\d+)?%$/.test(e.textContent), SAID = " · no candle in this view";
+      let pane = null;
+      await until(() => { paint(); pane = [...$("stockBody").querySelectorAll("svg")].find(s => s.dataset.ylog === "1" && s !== $("priceChart") && s.textContent.includes(SAID) && [...s.querySelectorAll("text.lineEnd")].filter(pctEnd).length === 2); return !!pane; }, 60000);
+      if (!pane) { throw new Error("no pane drew two lines and said a member with no candle in the view"); }
+      const words = [...pane.querySelectorAll("text.lineEnd")].filter(pctEnd).map(e => e.textContent), names = mem.map(tickerOf);
+      const said = names.filter(w => pane.textContent.includes(w + SAID)), drawnW = names.filter(w => words.some(x => x.startsWith(w + " ")));
+      const inPrice = said.length === 1 && $("priceChart").textContent.includes(said[0] + SAID);   // the members' lines beneath the group's line say it too
+      ok = words.length === 2 && said.length === 1 && drawnW.length === 2 && !drawnW.includes(said[0]) && inPrice;
+      note = "members " + names.join(" ") + " · drawn " + JSON.stringify(words) + " · said " + JSON.stringify(said.map(w => w + SAID)) + " · said beneath the group's line " + inPrice;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.length = n0; $("indSres").value = sresWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); flush(); }
+    log(ok, "each member ÷ the others: a group holding a member with no candle in the view draws the other members' lines, each with its word and %, and says that member in words in the pane, never an absent line - and so do the members' lines beneath the group's line", note);
   });
 
   // EVERY SIZE IS LAID ON WHOLE PIXELS WHERE IT IS BORN (the room's box 281.55 px high was scrolled as 282, and its last chart ended 0.59 px
@@ -8319,7 +8356,7 @@
       const bp = MD.map(D => (D.find(c => c.tEnd === born) || {}).c);   // A CIRCLE IS BORN AT ITS CLOSE (2026-10-28): each member's 1-day close at the moment the group was chosen - one unit of each, worth 100 there
       const closesOnly = G.length > 20 && G.every(c => c.h == null && c.l == null && c.c != null && c.m === undefined) && G.some(c => c.o != null);   // a candle reply is candles: the members' lines are a layer of their own (2026-10-30)
       const ML = await fetch("/indicators?" + addr + "&ind=members").then(x => x.json());   // THE MEMBERS' LINES ARE A LAYER: on the same address as the candles, aligned by construction
-      const mcol = mem.map(t2 => (ML.cols || {})["members:" + t2] || null), layerOk = !ML.error && Array.isArray(ML.members) && ML.members.length === mem.length && mem.every(t2 => ML.members.includes(t2)) && mcol.every(a2 => Array.isArray(a2) && a2.length === G.length);
+      const msp = "members", named = ((ML.meta || {})[msp] || {}).members, mcol = mem.map(t2 => (ML.cols || {})[msp + ":" + t2] || null), layerOk = !ML.error && Array.isArray(named) && named.length === mem.length && mem.every(t2 => named.includes(t2)) && mcol.every(a2 => Array.isArray(a2) && a2.length === G.length);
       let n = 0, bad = 0, badM = 0, mSeen = 0, nO = 0, badO = 0;
       const sessions = new Set();
       for (const [kc, c] of G.entries()) {

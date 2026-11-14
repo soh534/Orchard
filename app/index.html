@@ -2435,7 +2435,7 @@ const _candleS = lazyStore(                           // THE candle source: one 
     } });
 const _indS = lazyStore(                              // THE indicator source (L2): server-computed values per candle for the SAME series a candle entry holds (same seriesQuery => aligned rows), plus the spec list (+ the visible bar range for window-relative specs); the browser draws the arrays, computes nothing
   (tk, res, a, b, eth, own, specs, i0, i1) => "/indicators?" + seriesQuery(tk, res, a, b, eth, own) + "&ind=" + specs + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : ""),
-  d => ({ n: d.n, cols: d.cols || {}, marks: d.marks || {}, vlines: d.vlines || {}, rects: d.rects || {}, ghosts: d.ghosts || {}, meta: d.meta || {}, shades: d.shades || {}, rays: d.rays || {}, ribbon: d.ribbon || {}, events: d.events || {}, members: d.members || [] }),   // members: THE MEMBERS' LINES ARE A LAYER (2026-10-30): the ids whose lines ride cols as "members:<id>"
+  d => ({ n: d.n, cols: d.cols || {}, marks: d.marks || {}, vlines: d.vlines || {}, rects: d.rects || {}, ghosts: d.ghosts || {}, meta: d.meta || {}, shades: d.shades || {}, rays: d.rays || {}, ribbon: d.ribbon || {}, events: d.events || {} }),
   null,                                                // a landing redraws what read it (A STORE IS DATA AT ADDRESSES, 2026-11-01)
   { progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own),
     lastKey: (tk, res, a, b, eth, own, specs) => _indSeriesKey([tk, res, a, b, eth, own]) + "|" + specs });   // AN INDICATOR HOLDS ITS LAST REPLY ON THESE CANDLES (the store's fact): a strategy re-asked as the window moves keeps its trades on screen   // CMF fine fetches the minute months under its candles cold — the store shows the server's real months-done bar; one indicator load per name
@@ -3362,6 +3362,15 @@ function onSlots(e, bv) {                          // A SERVED LAYER ON THE PANE
   e._on = on; e._onBv = bv;
   return on;
 }
+function layerLines(S, spec, key) {                // A LAYER'S LINES ARE THE REPLY'S OWN FACT FOR THE SPEC THAT ASKED: the ids it names under that spec (meta[spec][key]: a group's members in its order, the spectrum's lines in its ladder's), each one's column that spec and its id - never a column name of the page's own, never keys found by a prefix. A reply naming no member, or naming one with no line, is an error: thrown here, said at the pane that asked
+  const ids = ((S.meta || {})[spec] || {})[key], cols = S.cols || {};
+  if (!Array.isArray(ids) || !ids.length) { throw new Error("its reply names nothing to draw"); }
+  const lost = ids.filter(id => !Array.isArray(cols[spec + ":" + id]));
+  if (lost.length) { throw new Error("its reply names " + lost.map(tickerOf).join(", ") + " with no line"); }
+  return ids.map(id => ({ id, arr: cols[spec + ":" + id] }));
+}
+function candleIn(arr, a, b) { return arr.some((v, i) => v != null && i >= a && i <= b); }   // A MEMBER WITH NO CANDLE IN THE VIEW IS SAID IN WORDS, NEVER DRAWN AS AN ABSENT LINE: whether a layer's line has a value on the view's slots a..b
+const NO_CANDLE_IN_VIEW = " \u00b7 no candle in this view";
 function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its _args = the series it holds) + chip requests -> {lines (price-pane overlays), panes} from the server's aligned arrays; null while loading. Static specs = one request per series; windowed specs = one request per visible range
   if (!reqs.length) { return { lines: [], panes: [], markers: [], vlines: [], trades: [], shades: [], rays: [], shelves: [], ribbon: [], earn: [], earnBars: [], macro: [], vol: {} }; }
   const A = entry._args || [];                        // the candle entry's series args: (tk, res[, start, end, eth, own]) — always passed in their six slots so the spec lands in its own
@@ -3383,7 +3392,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
   if (st3) {
     if (st3.loading) { vol.offexNote = "loading"; vol.offexProg = st3.prog || null; }
     else if (st3.err) { vol.offexNote = "err"; }
-    else if (st3.cols) { const s3 = onSlots(st3, bv); vol.offexFrac = s3.cols["offex:20:frac"] || null; vol.offexHot = s3.cols["offex:20:hot"] || null; }
+    else if (st3.cols) { const s3 = onSlots(st3, bv); for (const r of flow) { vol.offexFrac = s3.cols[r.spec + ":frac"] || null; vol.offexHot = s3.cols[r.spec + ":hot"] || null; } }   // its two outputs, under the spec that asked
   }
   reqs = reqs.filter(r => r.kind !== "vol");
   const lines = [], panes = [], markers = [], vlines = [], trades = [], shades = [], rays = [], shelves = [], ribbon = [], earn = [], earnBars = [], macro = [], bands = [];
@@ -3478,9 +3487,10 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     }
     if (d.key === "rvwap") { const arr = C[r.spec] || [], rv = arr[b] != null ? arr[b] : null; if (rv != null) { lines.push({ name: "range VWAP " + fmtNum(rv), arr, color: d.color, w: 1.3, dash: "6,3" }); } continue; }
     if (d.key === "spectrum") {                     // the EMA spectrum: the server's ladder of periods, hue mapped to period — ordered colors = trend; the rainbow TWISTING = the whole family crossing at once. quiet: ~19 lines share ONE legend entry (per-line entries would flood the legend strip and the cursor box)
-      const pre = r.spec + ":", outs = Object.keys(C).filter(k => k.startsWith(pre)).map(k => k.slice(pre.length)), per = o => +o.replace(/^[a-z]+/, "");   /* each output named by the EMA it is (ema<period>): its period after the letters */
-      const ks = outs.sort((x, y) => per(x) - per(y)).map(per), byP = new Map(outs.map(o => [per(o), o]));
-      ks.forEach((p, i) => lines.push({ ...(i === ks.length - 1 ? { word: indLabel(d) } : {}), name: "EMA " + p, arr: C[pre + byP.get(p)] || [], color: "hsl(" + Math.round(ks.length > 1 ? 270 * i / (ks.length - 1) : 0) + ",85%,60%)", w: 1, quiet: true }));
+      let got = null;
+      try { got = layerLines(src(r), r.spec, "lines"); } catch (e) { lines.push({ word: indLabel(d), name: indLabel(d) + " \u00b7 " + e.message, arr: [], color: d.color, quiet: false }); continue; }   /* the lines its reply names under its spec, in the ladder's order, or its words */
+      const per = o => +o.replace(/^[a-z]+/, ""), ks = got.map(g => per(g.id));   /* each named by the EMA it is (ema<period>): its period after the letters */
+      got.forEach((g, i) => lines.push({ ...(i === got.length - 1 ? { word: indLabel(d) } : {}), name: "EMA " + per(g.id), arr: g.arr, color: "hsl(" + Math.round(got.length > 1 ? 270 * i / (got.length - 1) : 0) + ",85%,60%)", w: 1, quiet: true }));
       lines.push({ name: indLabel(d) + " \u00b7 red\u2192violet", arr: [], color: d.color, tip: "EMAs at every period of a geometric ladder up to the max (" + ks.join(", ") + "). Red = shortest, violet = longest. In a trend the colors stack in period order; the rainbow twisting is every crossover at once." });
       continue;
     }
@@ -3531,8 +3541,12 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       betaPane.opts.lines.push({ word: name, name: name + " \u00b7 cov(r, m) / var(m) of its candles' returns against SPY's over its window", arr: C[r.spec] || [], color: d.color, w: 1.2 });
     }
     else if (d.key === "others") {                   // EACH MEMBER \u00f7 THE OTHERS: every member's line, each from the view's left edge on a logarithmic axis (plotPane's rebase), 0 % the reference - its direction and steepness are the member's own move with the group's divided out
-      const ids = Object.keys(C).filter(k => k.startsWith("others:")).map(k => k.slice(7)), cols = memberColors(ids.length);
-      panes.push({ d, floor: [_paneDef("sub"), _paneDef("price")], opts: { lines: ids.map((id, j) => ({ word: tickerOf(id), name: tickerOf(id) + " \u00f7 the others", arr: C["others:" + id] || [], color: cols[j], w: 1.2 })), log: true, rebase: true, refs: [1], yfmt: { rebased: true } } });
+      let got = null, said = null;
+      try { got = layerLines(src(r), r.spec, "members"); } catch (e) { said = e.message; }
+      if (said != null) { panes.push({ d, opts: { lines: [{ word: name, name: name + " \u00b7 " + said, arr: [], color: d.color, quiet: false }] } }); continue; }
+      const cols = memberColors(got.length);   // each member keeps its colour by its place in the group; one with no candle in the view is said in words, never drawn as an absent line
+      const ln = got.map((g, j) => candleIn(g.arr, a, b) ? { word: tickerOf(g.id), name: tickerOf(g.id) + " \u00f7 the others", arr: g.arr, color: cols[j], w: 1.2 } : { name: tickerOf(g.id) + NO_CANDLE_IN_VIEW, arr: [], color: cols[j], quiet: false });
+      panes.push({ d, floor: [_paneDef("sub"), _paneDef("price")], opts: { lines: ln, log: true, rebase: true, refs: [1], yfmt: { rebased: true } } });
     }
     else if (d.key === "ratio") {
       if (!ratioPane) { ratioPane = { d, opts: { lines: [], refs: [1] } }; panes.push(ratioPane); }
@@ -4771,10 +4785,13 @@ function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {  
   const lines = ((useCandle || useCurves) ? [] : [{ name: vm === "vwap" ? "VWAP" : "price", arr: vm === "vwap" ? inst.vw : px, color: tone("ink-2"), w: 1.2 }]).concat(ind ? ind.lines : []);
   let members = null;                               // the members' lines drawn (null: not this chart's to draw)
   if (inst.synth && lead && !stack) {
-    const A = bv.src && bv.src._args, me = A ? _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], "members") : null;   // read (asked by the charts' need)
-    const ML = (me && !me.loading && !me.err && me.cols) ? onSlots(me, bv) : null, ids = ML ? (ML.members || []) : [];
-    members = ids.length;
-    if (ids.length) { const cols = memberColors(ids.length), op = +tone("context-line-opacity"); ids.forEach((id, j) => lines.push({ name: tickerOf(id), arr: ML.cols["members:" + id] || [], color: cols[j], w: 1, op, under: true })); }
+    const mspec = "members", A = bv.src && bv.src._args, me = A ? _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], mspec) : null;   // read (asked by the charts' need)
+    const ML = (me && !me.loading && !me.err && me.cols) ? onSlots(me, bv) : null;
+    let got = [], said = me && me.err ? String(me.err) : null;
+    if (ML) { try { got = layerLines(ML, mspec, "members"); } catch (e) { said = e.message; } }
+    members = got.length;
+    if (said != null) { lines.push({ name: "the members' lines \u00b7 " + said, arr: [], color: tone("ink-3"), quiet: false }); }   // said at the pane that asked
+    if (got.length) { const cols = memberColors(got.length), op = +tone("context-line-opacity"); got.forEach((g, j) => lines.push(candleIn(g.arr, a, b) ? { name: tickerOf(g.id), arr: g.arr, color: cols[j], w: 1, op, under: true } : { name: tickerOf(g.id) + NO_CANDLE_IN_VIEW, arr: [], color: cols[j], quiet: false })); }
   }
   const price = useCandle ? { lines, candles: { o: inst.o, h: inst.h, l: inst.l, c: px, vw: inst.vw }, hollow: vm === "hollow", gapless: vm === "gapless" } : useCurves ? { lines, curves: { o: inst.o, h: inst.h, l: inst.l, c: px } } : { lines };
   price.log = !!inst.synth;                        // an index line's axis is logarithmic (2026-10-27): equal moves are equal distances, so lines at different levels compare
