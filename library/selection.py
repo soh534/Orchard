@@ -39,7 +39,7 @@ import candles as _c
 import dataset_query as dq
 import exchange_time as XT
 
-KINDS = ("rank", "cluster", "sector", "super", "lineage")   # lineage (2026-10-30, library/lineage.py): a cluster followed through the periods of its cadence - {"kind": "lineage", "set", "as_of", "window", "res", "cadence", "id"}
+KINDS = ("rank", "cluster", "sector", "super", "lineage", "others")   # lineage (2026-10-30, library/lineage.py): a cluster followed through the periods of its cadence - {"kind": "lineage", "set", "as_of", "window", "res", "cadence", "id"}
 
 
 def packed(obj):
@@ -61,7 +61,13 @@ def encode(recipe):
 
 
 def check(r):
-    """A recipe whole, or ValueError naming what is missing - never a default filled in."""
+    """A recipe whole, or ValueError naming what is missing - never a default filled in. A group's others ({kind: 'others', of: a group's recipe,
+    member: one of its members}) are chosen from what their group is chosen from: its set, size and moment read from it, never kept beside it."""
+    if isinstance(r, dict) and r.get("kind") == "others":
+        if not isinstance(r.get("of"), dict) or r["of"].get("kind") == "others" or not isinstance(r.get("member"), str) or not r["member"]:
+            raise ValueError("a group's others are a group's recipe (of) less one of its members (member): %r" % (r,))
+        of = check(r["of"])
+        return dict(r, set=of.get("set"), res=of["res"], as_of=of["as_of"])
     if not isinstance(r, dict) or r.get("kind") not in KINDS:
         raise ValueError("a group's recipe is one of %s: %r" % (", ".join(KINDS), r))
     need = {"rank": ("set", "as_of", "measure", "window", "res", "lo", "hi"), "cluster": ("set", "as_of", "window", "res", "node", "own"),
@@ -112,6 +118,8 @@ def born(recipe):
     """THE MOMENT THE GROUP EXISTS (nanoseconds): the moment it is chosen - its recipe's own (the page names the end of the trading day
     it shows: when that day's candle is known) - its members from what had ended by then (chosen). Never a date's close."""
     r = check(recipe)
+    if r["kind"] == "others":                                         # a group's others exist when their group does
+        return born(r["of"])
     if r["kind"] == "lineage":                                        # a lineage exists from its first birth (2026-10-30): its line is 100 there
         import lineage as _ln
         return _ln.first_birth(r)
@@ -210,6 +218,11 @@ def members(recipe):
 def _members(recipe):
     import world as _world
     r = check(recipe)
+    if r["kind"] == "others":                                         # A GROUP'S OTHERS: its members less the one
+        mem = members(r["of"])
+        if r["member"] not in mem:
+            raise ValueError("%s is no member of the group" % r["member"])
+        return [t for t in mem if t != r["member"]]
     if r["kind"] == "lineage":                                        # THE LINEAGE'S MEMBERS AT ITS MOMENT (2026-10-30): the period in force then
         import lineage as _ln
         return _ln.members_at(r)

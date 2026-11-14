@@ -4942,6 +4942,46 @@
     log(ok, "the chart pane scrolls as one: with the editor open over a stack one element scrolls - the room under the controls - and at its end it shows the stack's last chart; the chart area keeps the height it has with the editor closed", note);
   });
 
+  // EACH MEMBER \u00f7 THE OTHERS (the preset): each member's own close over the geometric average of the others' growth (group_line.others).
+  // A name's chart has no others: greyed, in words. A supercluster of two, charted from its header on the treemap: offered; its two lines each
+  // from the view's left edge, on a logarithmic axis (0 % the reference), each word and its % at its right end - and, a pair, each the other's
+  // mirror. With it on, the chart moved to a name: its pane says the same words (the layer's refusal, at the pane that asked).
+  await step("each member \u00f7 the others: on a name's chart the add row greys it with its words; on a supercluster of two, charted from its header, it is offered and its pane draws the two lines from the view's left edge on a logarithmic axis, each word with its % at its right end, mirror images about 0 %; the chart moved to a name with it on, its pane says those words", async () => {
+    let ok = false, note = "";
+    const n0 = activeInds.length, tkWas = selectedTicker, groupWas = $("mapGroup").value, mapWas = _dockOpen.map;
+    const opt = () => [...$("indType").options].find(o => o.value === "others");
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
+      await until(() => { flush(); return !!_subjects && !!opt(); }, 15000);
+      const onName = opt(), nameGrey = !!onName && onName.disabled;
+      const why = ((((_subjects.kinds[addKind()] || {}).machines || []).find(m => m.key === "others")) || {}).why || "";   // the server's words for a name (subjects.NO_OTHERS)
+      _dockOpen.map = true; $("mapGroup").value = "super"; $("mapGroup").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      let hdr = null;
+      await until(() => { paint(); hdr = [...document.querySelectorAll("svg *")].find(el => { const d = el.__data__; return d && d.data && d.data.recipe && d.data.recipe.kind === "super" && typeof d.leaves === "function" && d.leaves().length === 2; }); return !!hdr; }, 180000);
+      if (!hdr) { throw new Error("no supercluster of two on the map"); }
+      hdr.dispatchEvent(new MouseEvent("click", { bubbles: true })); flush();
+      await until(() => { flush(); return !!servedGroup(selectedTicker) && !!opt(); }, 30000);
+      const offered = !!opt() && !opt().disabled;
+      $("indType").value = "others"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click(); flush();
+      let pane = null;
+      const pctEnd = e => / [-\u2212]?[\d,]+(\.\d+)?%$/.test(e.textContent);   // the word and its % as the page writes every percent (fmtOf pct)
+      await until(() => { paint(); pane = [...$("stockBody").querySelectorAll("svg")].find(s => s.dataset.ylog === "1" && s !== $("priceChart") && [...s.querySelectorAll("text.lineEnd")].filter(pctEnd).length === 2); return !!pane; }, 60000);
+      if (!pane) { throw new Error("the preset's pane did not draw its two lines"); }
+      const words = [...pane.querySelectorAll("text.lineEnd")].filter(pctEnd), zero = [...pane.querySelectorAll("text.ytick")].find(e => /^[-\u2212]?0(\.0+)?%$/.test(e.textContent));
+      const yRef = zero ? +zero.getAttribute("y") - 3 : null, ends = words.map(e => +e.getAttribute("data-y0"));
+      const mirror = yRef != null && Math.abs((ends[0] + ends[1]) / 2 - yRef) <= 1;
+      selectedTicker = ID.AAPL; flush();                 // the chart moved to a name, the preset on
+      let saidAt = null;
+      await until(() => { paint(); saidAt = [...$("stockBody").querySelectorAll("svg")].find(s => s !== $("priceChart") && !!why && s.textContent.includes(why)); return !!saidAt; }, 60000);
+      ok = nameGrey && offered && words.length === 2 && !!zero && mirror && !!why && !!saidAt;
+      note = "on a name greyed " + nameGrey + (onName ? " (" + (onName.title || "").slice(0, 80) + ")" : "") + " · on " + tickerOf(selectedTicker) + " offered " + offered + " · its words " + JSON.stringify(words.map(e => e.textContent))
+        + " · 0 % the reference " + !!zero + " · the two ends " + ends.map(v => v.toFixed(1)).join(" and ") + " about " + (yRef == null ? "?" : yRef.toFixed(1)) + ": mirror images " + mirror
+        + " · moved to " + tickerOf(ID.AAPL) + ", its pane says " + JSON.stringify(saidAt ? [...saidAt.querySelectorAll("text")].map(e => e.textContent).filter(x => x.includes(why)).slice(0, 1) : null);
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.length = n0; selectedTicker = tkWas; _dockOpen.map = mapWas; $("mapGroup").value = groupWas; $("mapGroup").dispatchEvent(new Event("change", { bubbles: true })); flush(); }
+    log(ok, "each member \u00f7 the others: on a name's chart the add row greys it with its words; on a supercluster of two, charted from its header, it is offered and its pane draws the two lines from the view's left edge on a logarithmic axis, each word with its % at its right end, mirror images about 0 %; the chart moved to a name with it on, its pane says those words", note);
+  });
+
   // EVERY SIZE IS LAID ON WHOLE PIXELS WHERE IT IS BORN (the room's box 281.55 px high was scrolled as 282, and its last chart ended 0.59 px
   // under its edge): a text line, a share of a box, a pane's share of its chart area. Every box the dock lays and every room in it that
   // scrolls stands on whole pixels - as the suite has laid the page, and again with the dock's first divider at a share no pixel holds.
@@ -5849,6 +5889,7 @@
         offers(kind + " swings", $("indInput"), S.kinds[kind].swings, [o => o.value === ""]);
       };
       check("name");
+      const nameGreys = JSON.stringify(addSet(S.kinds.name).filter(x => !x.taken).map(x => x.key));   // A NAME'S CHART TAKES ALL BUT WHAT READS A GROUP'S MEMBERS: each member \u00f7 the others, greyed in its words
       const rigged = JSON.parse(JSON.stringify(S));      // a rigged set moves the menu: the page holds no list of its own
       rigged.kinds.name.machines.find(x => x.key === "ema").taken = false; rigged.kinds.name.machines.find(x => x.key === "ema").why = "rigged reason";
       _subjects = rigged; flush();
@@ -5888,8 +5929,8 @@
       _subjects = S; flush();
       const funds = S.sector_funds.length === 11 && S.sector_funds.every(f => f.key && f.shown && f.words) && allThere && followsSet;
       stackMode = stackWas; flush();
-      ok = !bad.length && riggedOk && kindGroup && noAdd && onName && atPane && funds && seen.lifelong > 0 && seen.name === 0;
-      note = (bad.length ? bad.slice(0, 6).join(" | ") + " · " : "") + "greyed per kind " + JSON.stringify(seen) + " · a rigged set moves the menu " + riggedOk + " · on a group's chart the row reads as a group " + kindGroup + " · a greyed pick adds nothing and says why " + noAdd + " (" + said.slice(0, 80) + ") · on QQQ it is a name's " + onName + " · a refused indicator's words at its pane " + atPane + " (" + atrWords.slice(0, 50) + ") · the sector stack follows the set " + funds;
+      ok = !bad.length && riggedOk && kindGroup && noAdd && onName && atPane && funds && seen.lifelong > 0 && nameGreys === JSON.stringify(["others"]);
+      note = (bad.length ? bad.slice(0, 6).join(" | ") + " · " : "") + "greyed per kind " + JSON.stringify(seen) + " · a name greys " + nameGreys + " · a rigged set moves the menu " + riggedOk + " · on a group's chart the row reads as a group " + kindGroup + " · a greyed pick adds nothing and says why " + noAdd + " (" + said.slice(0, 80) + ") · on QQQ it is a name's " + onName + " · a refused indicator's words at its pane " + atPane + " (" + atrWords.slice(0, 50) + ") · the sector stack follows the set " + funds;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { _subjects = setNow || _subjects; stackMode = stackWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); activeInds.length = n0; $("indOn").value = onWas; $("indType").value = typeWas; selectedTicker = tkWas; flush(); }
     log(ok, NAME, note);

@@ -2422,7 +2422,7 @@ function seriesQuery(tk, res, a, b, eth, own) {     // the ONE addressing of a s
 // dependent request (indicators for THESE candles) mirrors the candle entry's `_args` slot for slot.
 const _candleS = lazyStore(                           // THE candle source: one ask at every size (tk, res, start, end, eth, own) - the stretch of moments the window needs; a synthetic group (⌀…) asks by its members and universe — the server computes the equal-weight index. An own-moves entry carries the lens's served metadata under .own (betas / peers / vintages for the header badge and the crosshair; .own.none = the lens is undefined for this name, and why)
   (tk, res, a, b, eth, own) => "/candles?" + seriesQuery(tk, res, a, b, eth, own),
-  d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [], newest: !!d.newest, v: d.v != null ? d.v : null, settled: d.settled != null ? d.settled : null, first: d.first != null ? d.first : null, own: d.own || null, recipe: d.recipe || null, members: d.members || null, born: d.born || null, bought: d.bought || null, chosen: d.chosen || null, avg: d.avg || null }),
+  d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [], newest: !!d.newest, v: d.v != null ? d.v : null, settled: d.settled != null ? d.settled : null, first: d.first != null ? d.first : null, own: d.own || null, recipe: d.recipe || null, members: d.members || null, born: d.born || null, bought: d.bought || null, chosen: d.chosen || null, avg: d.avg || null, others: d.others || null }),
   null,                                                // a landing redraws what read it (A STORE IS DATA AT ADDRESSES, 2026-11-01)
   { progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own),   // one candle load per name (and lens): a new period or bar size for the same name supersedes the old load
     lastKey: (tk, res, a, b, eth, own) => [tk, res, eth, own || ""].join("|"),   // THE SERIES HOLDS ITS LAST LANDED STRETCH (the store's fact): drawn while the next stretch is on its way
@@ -2504,7 +2504,7 @@ function profileRequest(t, bv, inst, a, b, size) {          // vpSrc + the view 
   const src = sel === "walls" ? "walls" : sel === "vwapd" ? "vwapd" : "vol";
   return { args: [A[0], A[1], A[2], A[3], A[4], A[5], src, i0, i1, 64, $("volDollar").checked, _impactInv, null] };
 }
-const IND_SERVER = { sweff: "pane", ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", boll: "overlay", kama: "overlay", hull: "overlay", rvwap: "overlay", rsi: "pane", crsi: "pane", ibs: "pane", atr: "pane", adx: "pane", chop: "pane", rangepct: "pane", dvol: "pane", beta: "pane", wiggle: "pane", ratio: "pane", rule: "overlay", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swturn: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay", sum: "pane", ret: "pane" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
+const IND_SERVER = { others: "pane", sweff: "pane", ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", boll: "overlay", kama: "overlay", hull: "overlay", rvwap: "overlay", rsi: "pane", crsi: "pane", ibs: "pane", atr: "pane", adx: "pane", chop: "pane", rangepct: "pane", dvol: "pane", beta: "pane", wiggle: "pane", ratio: "pane", rule: "overlay", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swturn: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay", sum: "pane", ret: "pane" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
 const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = new Set(["secavg", "subavg", "secspy", "subsec"]);
 // ---- THE STRATEGY CHIP'S RULE (library/rules.py the language, library/rule_strategy.py runs it; this is its editor's model). d.rule = { buy: [line], sell: [line] }:
 //   line = { when: clause | null, while: [cond] }     between lines OR, inside a line AND; a line with no when = in (or out) while its conditions hold
@@ -3214,7 +3214,7 @@ function stratNotes(d, meta, lines) {               // WHAT THE ENGINE SAID ABOU
 }
 function refusalWords(msg) {
   let out = String(msg);
-  for (const [sp, w] of activeInds.map(d => [indSpecLine(d, 0, 10), indLabel(d)]).filter(x => x[0] && x[1]).sort((x, y) => y[0].length - x[0].length)) { out = out.split(sp).join(w); }
+  for (const [sp, w] of activeInds.map(d => [indSpecLine(d, 0, 10), indLabel(d)]).filter(x => x[0] && x[1] && !/^[a-z]+$/i.test(x[0])).sort((x, y) => y[0].length - x[0].length)) { out = out.split(sp).join(w); }   // a spec of letters alone (others, group) is a word of the sentence too: the page cannot tell it there, and never replaces it
   return out;
 }
 function onSource(s, tag) {
@@ -3264,6 +3264,7 @@ function indSpecOwn(d, a, b) {
   if (daysMade(d)) { return null; }
   if (_language[d.key]) { return lineFill(d.key, d.period); }   // a saved line as a chip: by its name
   if (d.key === "gline") { return "group"; }         // a group's own line (subjectSpec names the group)
+  if (d.key === "others") { return "others"; }       // EACH MEMBER \u00f7 THE OTHERS: the group chart's layer (group_line.others), every member's line
   if (d.key === "breadth") { return d.period >= breadthLeast() ? "breadth:" + Math.round(d.period) : null; }
   if (partOf(d.key)) { return d.key; }   // a candle's part as a line of its own (2026-10-21: a line built in place may be the close or the dollar volume itself)
   if (d.key === "macd") { const [f, s, g] = macdLens(d); return "macd:" + f + "," + s + "," + g; }
@@ -3529,6 +3530,10 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       if (!betaPane) { betaPane = { d, opts: { lines: [], refs: [1] } }; panes.push(betaPane); }   // every beta window shares one pane, with 1 (the market's own beta) as the reference line
       betaPane.opts.lines.push({ word: name, name: name + " \u00b7 cov(r, m) / var(m) of its candles' returns against SPY's over its window", arr: C[r.spec] || [], color: d.color, w: 1.2 });
     }
+    else if (d.key === "others") {                   // EACH MEMBER \u00f7 THE OTHERS: every member's line, each from the view's left edge on a logarithmic axis (plotPane's rebase), 0 % the reference - its direction and steepness are the member's own move with the group's divided out
+      const ids = Object.keys(C).filter(k => k.startsWith("others:")).map(k => k.slice(7)), cols = memberColors(ids.length);
+      panes.push({ d, floor: [_paneDef("sub"), _paneDef("price")], opts: { lines: ids.map((id, j) => ({ word: tickerOf(id), name: tickerOf(id) + " \u00f7 the others", arr: C["others:" + id] || [], color: cols[j], w: 1.2 })), log: true, rebase: true, refs: [1], yfmt: { rebased: true } } });
+    }
     else if (d.key === "ratio") {
       if (!ratioPane) { ratioPane = { d, opts: { lines: [], refs: [1] } }; panes.push(ratioPane); }
       ratioPane.opts.lines.push({ name, arr: C[r.spec] || [], color: d.color, w: 1.2 });
@@ -3732,8 +3737,17 @@ function lineNearest(lines, t, py, y, opts) {         // the line nearest the cu
   if (best && px && opts.word && px.c[t] != null && Math.abs(y(px.c[t]) - py) < dist) { return { word: opts.word, color: tone("ink-2") }; }
   return best;
 }
+function rebased(lines, a, b, fmt) {               // A LINE FROM THE VIEW'S LEFT EDGE: each line over its own value at the first candle in view where it has one - the axis's origin, drawn by the page (a pan asks nothing of the server); its word carries its change at its right end
+  return lines.map(L => {
+    let t0 = a; while (t0 <= b && !(L.arr[t0] > 0)) { t0++; }
+    if (t0 > b) { return { ...L, arr: [] }; }
+    const base = L.arr[t0], arr = L.arr.map(v => (v == null ? null : v / base));
+    let t1 = b; while (t1 > t0 && arr[t1] == null) { t1--; }
+    return { ...L, arr, word: (L.word || L.name) + " " + fmt(arr[t1]) };
+  });
+}
 function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / refs / vol); draws axes + legend + cursor
-  const lines = opts.lines || [], hist = opts.hist, refs = opts.refs, bars = opts.bars, yfmt = fmtOf(opts.yfmt);   // the pane's number format, named in its plot
+  const yfmt = fmtOf(opts.yfmt), lines = opts.rebase ? rebased(opts.lines || [], a, b, yfmt) : (opts.lines || []), hist = opts.hist, refs = opts.refs, bars = opts.bars;   // the pane's number format, named in its plot; a rebased pane's lines from the view's left edge
   const PG = opts.page || {};                        // the page's switches the pane draws by - part of its plot, never read from the page (A PANE IS DRAWN FROM ITS PLOT ALONE, 2026-11-01)
   const tRead = performance.now(), box = svgEl._box || { w: svgEl.clientWidth, h: svgEl.clientHeight };   // the size the frame read it at (chartBoxTake; A FRAME WRITES, READS ONCE, THEN PAINTS: a read here, after the panes before it wrote, is a layout of the whole document); a pane no frame has read yet reads its own
   const svg = d3.select(svgEl), W0 = box.w || 256, H0 = box.h || 80;
@@ -4339,6 +4353,7 @@ function indLabel(d) {
 function indLabelOwn(d) {
   if (_language[d.key]) { return _language[d.key].words + (_language[d.key].holes.length ? " " + d.period : ""); }   // a saved line as a chip: its words, with its number when it has one
   if (d.key === "gline") { return "line"; }
+  if (d.key === "others") { const x = _subjects ? Object.values(_subjects.kinds).flatMap(k => k.machines || []).find(m => m.key === "others") : null; return x ? x.words : "…"; }   // its words are the server's set's (subjects): one word for one fact
   if (d.key === "breadth") { return "breadth above own SMA " + (d.period || "?"); }
   if (partOf(d.key)) { return partWords(d.key); }   // a candle's part as a line (2026-10-21)
   if (d.key === "trades") { return "trades"; }    // the backtested strategy's ▲ entries / hollow ▲ adds / ▼ exits + day-lines
@@ -4669,6 +4684,7 @@ function fmtOf(f) {                                // A PANE'S NUMBER FORMAT, na
   const q = (v, dec) => (dec != null ? d3.format(",." + dec + "f")(v) : fmtNum(v));   // an axis's tick carries the digits its step needs and no more; a hover's number the usual ones
   if (f.vol != null) { return f.vol ? ((v, dec) => (v < 0 ? "-$" : "$") + q(Math.abs(v), dec) + "M") : ((v, dec) => q(v, dec) + "M"); }
   if (f.pct) { return (v, dec) => d3.format(",." + (dec != null ? Math.max(0, dec - 2) : 1) + "f")(v * 100) + "%"; }   // a share (a return, a distance) in percent
+  if (f.rebased) { const pct = fmtOf({ pct: true }); return (v, dec) => pct(v - 1, dec); }   // a line over its value at the view's left edge: its change from there, in the page's one percent
   return fmtNum;
 }
 const STRIP_PITCH = 14;                            // a strip row: its 4 px band and its number above it
@@ -5447,7 +5463,8 @@ uiView("the add row's menu", () => {
   if (!_subjects) { return null; }
   const S = _subjects.kinds[addKind()], lines = new Map(S.lines.map(x => [x.key, x])), saidAs = {}, items = [], saved = [], byWords = (x, y) => x.words.localeCompare(y.words);
   for (const t of Object.values(_language)) { if (t.machine) { saidAs[t.machine] = t.words; } }
-  for (const m of S.machines) { items.push(saidAs[m.key] ? { ...m, words: saidAs[m.key] } : m); }
+  const sg = servedGroup(selectedTicker), alone = sg && sg.others;   // EACH MEMBER \u00f7 THE OTHERS IS A FACT OF THE RECIPE: the group's reply says whether its members ever stand beside one another
+  for (const m of S.machines) { items.push(m.key === "others" && alone ? { ...m, taken: false, why: alone } : saidAs[m.key] ? { ...m, words: saidAs[m.key] } : m); }
   for (const [k, t] of Object.entries(_language)) { if (!t.error && !t.machine && lines.has(k)) { (t.shipped ? items : saved).push(lines.get(k)); } }
   return { pick: addType(), inds: items.filter(x => !STRATEGY_KEYS.includes(x.key)).sort(byWords), strats: items.filter(x => STRATEGY_KEYS.includes(x.key)), saved: saved.sort(byWords), swings: S.swings, swing: $("indInput").value };
 }, V => {

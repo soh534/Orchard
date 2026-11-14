@@ -387,51 +387,59 @@ def _in_force(pbirths, pmems, ended_at, names, starts, ends):
     return mask
 
 
-class LineagePath(_gl.Path):
-    """THE LINEAGE'S LINE AT ITS CLUSTERING'S SIZE over the whole history to the moment b - a group_line.Path (A LINEAGE'S PATH IS A PATH,
-    2026-11-01: a copy of the shape lacked the byte weight the lines' memo reads, and every lineage line answered 500): its own construction
-    and its own inside rule, the rest of the shape the Path's - the members of each period at equal weight, rebalanced at every candle,
-    chained across the periods, 100 at the candle holding the first birth."""
+class LineageMembers(_gl.Members):
+    """A LINEAGE'S MEMBERS (the group_line.Members of a lifelong cluster) over the whole history to the moment b: the members of each period
+    it lived through (pbirths, pmems), each in force from the candle that begins at or after its birth (`kidx`: the period in force over
+    each candle), none after the re-forming that ended it (`ended_at`); its moment is its first birth. `cells`: the members' candles sliced
+    from one read of every lineage's (lineage.lines)."""
 
-    def __init__(self, recipe, avg, b, parts, cells=None):
+    def __init__(self, recipe, b, parts, cells=None):
         r = sel.check(recipe)
         T = table(_grouping(r))
         lid = r["id"]
         ks = [k for k, per in enumerate(T["periods"]) if lid in per]
         if not ks:
             raise ValueError("no lineage %s" % lid)
-        self.avg = _gl.check_avg(avg)                                # THE AVERAGING (2026-11-02): rebalanced each candle, when its members change, or bought and held
-        self.hold = self.avg == "hold"
-        self.born_at = int(T["births"][ks[0]])
         self.ended_at = T["ended"].get(lid)
-        pbirths = [int(T["births"][k]) for k in ks]
-        pmems = [list(T["periods"][k][lid]["members"]) for k in ks]
-        self.ids = sorted(set().union(*[set(m_) for m_ in pmems]))
-        row = {t: i for i, t in enumerate(self.ids)}
+        self.pbirths = np.asarray([int(T["births"][k]) for k in ks], dtype=np.int64)
+        self.pmems = [list(T["periods"][k][lid]["members"]) for k in ks]
+        ids = sorted(set().union(*[set(m_) for m_ in self.pmems]))
         if cells is not None:
-            cells = cells(self.ids)                                  # sliced from one read of every lineage's members (lineage.lines)
+            cells = cells(ids)                                       # sliced from one read of every lineage's members (lineage.lines)
         elif CELLS is not None:
-            cells = CELLS(self.ids, r["res"], None, int(b), parts)    # a rig's cells (the world is not read)
+            cells = CELLS(ids, r["res"], None, int(b), parts)         # a rig's cells (the world is not read)
         else:
             ds = dq._load()
-            cells = _gl._cells(ds, self.ids, r["res"], int(ds["matrix"]["starts"][0]), int(b), parts)
-        self.starts, self.ends, self.O, self.C, self.names = cells
+            cells = _gl._cells(ds, ids, r["res"], int(ds["matrix"]["starts"][0]), int(b), parts)
+        self._lay(ids, int(self.pbirths[0]), cells)
+        self.row = {t: i for i, t in enumerate(self.names)}
+        self.kidx = np.maximum(np.searchsorted(self.pbirths, self.starts, side="right") - 1, 0)   # the period in force when each candle began - the last birth at or before its start (A LINEAGE'S MEMBERS TAKE EFFECT FROM THE CANDLE AFTER THE RE-FORMING, 2026-10-31); before the first birth its past, with the first members
+
+    def periods(self):
+        """THE MEMBERS OVER TIME: [(the birth they take effect from, their names)] - one per re-forming the lineage lived through."""
+        return [(int(b), list(m)) for b, m in zip(self.pbirths.tolist(), self.pmems)]
+
+    def members_at(self, starts, ends):
+        """THE MEMBERS IN FORCE AT EACH CANDLE of `starts` / `ends` (epoch ns): (names, names x candles) - the period whose birth is the last
+        at or before the candle's start (before the first birth, the first members' picture, as the line has it); none for a candle ending
+        after the birth that ended the lineage. The members' own mask is this at their candles."""
+        return list(self.names), _in_force(self.pbirths, self.pmems, self.ended_at, self.names, starts, ends)
+
+
+class LineagePath(_gl.Path):
+    """THE LINEAGE'S LINE AT ITS CLUSTERING'S SIZE over the whole history to the moment b - a group_line.Path (A LINEAGE'S PATH IS A PATH,
+    2026-11-01: a copy of the shape lacked the byte weight the lines' memo reads, and every lineage line answered 500) built on its
+    members (LineageMembers): its own construction and its own inside rule, the rest of the shape the Path's - the members of each period at
+    equal weight, rebalanced at every candle, chained across the periods, 100 at the candle holding the first birth."""
+
+    def __init__(self, M, avg):
+        self._on(M)
+        self.ended_at, self.row, self.mask, self.pbirths, self.pmems, self.kidx = M.ended_at, M.row, M.mask, M.pbirths, M.pmems, M.kidx
+        self.avg = _gl.check_avg(avg)                                # THE AVERAGING (2026-11-02): rebalanced each candle, when its members change, or bought and held
+        self.hold = self.avg == "hold"
         C = np.asarray(self.C, dtype=np.float64)
         n, m = C.shape
-        self.row = {t: i for i, t in enumerate(self.names)}
-        kidx = np.searchsorted(np.asarray(pbirths, dtype=np.int64), self.starts, side="right") - 1   # the period in force when each candle began - the last birth at or before its start (A LINEAGE'S MEMBERS TAKE EFFECT FROM THE CANDLE AFTER THE RE-FORMING, 2026-10-31): -1 before the first birth (its past: the first members)
-        kidx = np.maximum(kidx, 0)
-        mask = np.zeros((n, m), dtype=bool)
-        for p_, mem in enumerate(pmems):
-            cols = kidx == p_
-            rows = [self.row[t] for t in mem if t in self.row]
-            if rows and cols.any():
-                mask[np.ix_(rows, np.flatnonzero(cols))] = True
-        if self.ended_at is not None:
-            mask[:, self.ends > int(self.ended_at)] = False               # after the birth that ended it: nothing (the candle ending at that birth is the last)
-        self.mask = mask
-        self.pbirths, self.pmems = np.asarray(pbirths, dtype=np.int64), pmems
-        self.kidx = kidx
+        mask, kidx = self.mask, self.kidx
         prev, cur = C[:, :-1], C[:, 1:]
         ok = mask[:, 1:] & (prev > 0) & (cur > 0)
         mean = _gl._mean_ratio(cur, prev, ok)
@@ -441,9 +449,7 @@ class LineagePath(_gl.Path):
             gg = np.cumprod(np.where(valid, np.nan_to_num(mean, nan=1.0), 1.0))
             eq[1:] = np.where(valid, 100.0 * gg, np.nan)
             eq[int(np.argmax(valid))] = 100.0
-        self.last = np.where(_gl._ffill_index(C) >= 0, np.take_along_axis(C, np.maximum(_gl._ffill_index(C), 0), axis=1), np.nan)
-        b0 = int(np.searchsorted(self.starts, self.born_at, side="left")) - 1   # THE BIRTH CANDLE HOLDS THE MOMENT: the last candle begun before the first birth
-        self.b0 = b0 if 0 <= b0 < m else None
+        b0 = self.b0                                                 # THE BIRTH CANDLE HOLDS THE MOMENT: the last candle begun before the first birth (its members')
         self.basej = np.full(m, -1, dtype=np.int64)                  # a held stretch's base close: the candle whose close the weights were set at (-1: none)
         if self.avg == "members" and valid.any():
             eq = self._held_levels(eq, int(np.argmax(valid)), np.concatenate([[False], kidx[1:] != kidx[:-1]]))
@@ -490,10 +496,6 @@ class LineagePath(_gl.Path):
             b = base
         return out
 
-    def periods(self):
-        """THE MEMBERS OVER TIME: [(the birth they take effect from, their names)] - one per re-forming the lineage lived through."""
-        return [(int(b), list(m)) for b, m in zip(self.pbirths.tolist(), self.pmems)]
-
     def _opens(self):
         """A LIFELONG CLUSTER'S OPEN (2026-11-02, an instrument with an open and a close: what a book buying it at the open buys into): at
         each candle j, the line's holdings set at the close before - rebalanced each candle: the level at j - 1 times the mean of each member
@@ -537,12 +539,6 @@ class LineagePath(_gl.Path):
         """Is candle q inside a held stretch (rebalanced when its members change: every candle after the line's first base; bought and
         held: after the birth)."""
         return self.avg != "rebal" and 0 <= q < len(self.basej) and self.basej[q] >= 0
-
-    def members_at(self, starts, ends):
-        """THE MEMBERS IN FORCE AT EACH CANDLE of `starts` / `ends` (epoch ns): (names, names x candles) - the period whose birth is the last
-        at or before the candle's start (before the first birth, the first members' picture, as the line has it); none for a candle ending
-        after the birth that ended the lineage. The line's own mask is this at its candles."""
-        return list(self.names), _in_force(self.pbirths, self.pmems, self.ended_at, self.names, starts, ends)
 
     def inside(self, q, px, traded):
         """The value inside candle q: the level at q - 1 times the mean of last price / the close at q - 1 over the members in force when
@@ -604,12 +600,12 @@ def lines(g, avg, parts=_c.SESSION):
         L, Lo = np.array(kept["L"]), np.array(kept["Lo"])
         for i, lid in enumerate(lids):
             if lid in alive:
-                P = LineagePath(recipe(lid), avg, b, parts, cells=cells)
+                P = LineagePath(LineageMembers(recipe(lid), b, parts, cells=cells), avg)
                 L[i], Lo[i] = P.L, P.Lo
         return _LINES.put(key, dict(kept, L=L, Lo=Lo, key=key))
     Ls, Los, born, ended = [], [], [], []
     for lid in lids:
-        P = LineagePath(recipe(lid), avg, b, parts, cells=cells)
+        P = LineagePath(LineageMembers(recipe(lid), b, parts, cells=cells), avg)
         Ls.append(P.L)
         Los.append(P.Lo)
         born.append(P.born_at)
@@ -851,7 +847,7 @@ def _selftest():
             [a_["name"] for a_ in al] == ["A", "D", "G"] and al[0]["n"] == 4 and al[0]["since"] == bs[0] // 1_000_000 and al[2]["since"] == bs[1] // 1_000_000 and alive(g, int(en[0])) == [], al)
         rX = {"kind": "lineage", "set": "sp500", "window": "all", "res": "1D", "cadence": "1W", "id": X, "as_of": int(en[5]) // 1_000_000}
         chk("THE RECIPE: the members at its moment are the period's (A B C F inside the second period), the first birth is X's", members_at(rX) == ["A", "B", "C", "F"] and first_birth(rX) == bs[0], members_at(rX))
-        P = LineagePath(rX, "rebal", int(en[7]), _c.SESSION)
+        P = LineagePath(LineageMembers(rX, int(en[7]), _c.SESSION), "rebal")
         # by hand: the step into candle j is the mean of close / previous close over the members in force when candle j began (the last birth at or before its start)
         # candles 0-1: period 1's members A B C (the past before the birth with the first members); the birth candle is 1 (ends at bs[0]) -> 100 there
         # candles 2, 3, 4: period 1 (candle 4 ends AT bs[1]: the members chosen at that close take effect from candle 5, which begins there); candles 5, 6: period 2 (A B C F); candle 7 (begins at bs[2]): period 3 (A B)
@@ -909,16 +905,16 @@ def _selftest():
         em += [em[4] * held_(["A", "B", "C", "F"], 4, j) for j in (5, 6)]
         em += [em[6] * held_(["A", "B"], 6, 7)]
         want_m = [100.0 * v / em[1] for v in em]
-        PM = LineagePath(rX, "members", int(en[7]), _c.SESSION)
+        PM = LineagePath(LineageMembers(rX, int(en[7]), _c.SESSION), "members")
         want_h = [hand[0] if hand[0] is not None else None, 100.0] + [100.0 * held_(["A", "B", "C"], 1, j) for j in range(2, 8)]
-        PH = LineagePath(rX, "hold", int(en[7]), _c.SESSION)
+        PH = LineagePath(LineageMembers(rX, int(en[7]), _c.SESSION), "hold")
         near = lambda a_, b_: all((x_ is None and y_ != y_) or (x_ is not None and y_ == y_ and abs(x_ - y_) < 1e-9) for x_, y_ in zip(a_, b_))
         chk("THE AVERAGING, BY HAND: rebalanced when its members change - equal at candle 0 over A B C, held; equal again at candle 4's close over A B C F and at candle 6's over A B; 100 at the birth (candle 1)",
             near(want_m, PM.L.tolist()) and PM.held(5) and int(PM.basej[5]) == 4 and int(PM.basej[7]) == 6, (want_m, PM.L.tolist()))
         chk("THE AVERAGING, BY HAND: bought and held - A B C at the birth's close, held through both re-formings (C kept after it left); the rebalanced past before the birth",
             near(want_h[1:], PH.L.tolist()[1:]) and not PH.held(1) and PH.held(2), (want_h, PH.L.tolist()))
         try:
-            LineagePath(rX, True, int(en[7]), _c.SESSION)
+            LineagePath(LineageMembers(rX, int(en[7]), _c.SESSION), True)
             refused = False
         except ValueError:
             refused = True
@@ -928,12 +924,12 @@ def _selftest():
         # level at its base (candle 6) times the mean of open 7 / close 6 over A B; bought and held, the open of candle 3 is 100 times the
         # mean of open 3 / close 1 over A B C
         mo = lambda mem, j_, b_: float(np.mean([col(t)[j_] / col(t)[b_] for t in mem if col(t)[b_] > 0]))
-        PRb = LineagePath(rX, "rebal", int(en[7]), _c.SESSION)
+        PRb = LineagePath(LineageMembers(rX, int(en[7]), _c.SESSION), "rebal")
         open_ok = (abs(PRb.Lo[5] - PRb.L[4] * mo(["A", "B", "C", "F"], 5, 4)) < 1e-9 and abs(PM.Lo[7] - PM.L[6] * mo(["A", "B"], 7, 6)) < 1e-9
                    and abs(PH.Lo[3] - 100.0 * mo(["A", "B", "C"], 3, 1)) < 1e-9 and np.isnan(PRb.Lo[0]))
         chk("A LIFELONG CLUSTER'S OPEN, BY HAND: following the line from the close before at the members' opens - rebalanced at candle 5, held from candle 6's close at 7, bought and held from the birth at 3; none before a level",
             open_ok, (PRb.Lo.tolist(), PM.Lo.tolist(), PH.Lo.tolist()))
-        PY = LineagePath(rY, "rebal", int(en[7]), _c.SESSION)
+        PY = LineagePath(LineageMembers(rY, int(en[7]), _c.SESSION), "rebal")
         _LINES.clear()
         _RANKS.clear()
         import tempfile as _tf
@@ -976,7 +972,7 @@ def _selftest():
         TABLE_DIR = was_dir
         _LINES.clear()
         XL = lines(g, "rebal", _c.SESSION)
-        same_lines = all(np.array_equal(XL["L"][XL["row"][lid_]], LineagePath(dict(rX, id=lid_), "rebal", int(en[7]), _c.SESSION).L, equal_nan=True) for lid_ in XL["ids"])
+        same_lines = all(np.array_equal(XL["L"][XL["row"][lid_]], LineagePath(LineageMembers(dict(rX, id=lid_), int(en[7]), _c.SESSION), "rebal").L, equal_nan=True) for lid_ in XL["ids"])
         XR = rank_table(g, "rebal", "ret:1", _c.SESSION)
         XRs = rank_table(g, "rebal", "ret:1~s/%s" % g["res"], _c.SESSION)   # THE LINE AS THE EDITOR WRITES IT (2026-11-03): its rows name their candles - at the clustering's own size it reads the same table
         sized_bad = []
