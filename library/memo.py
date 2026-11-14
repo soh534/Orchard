@@ -17,10 +17,22 @@ never made under that lock (a module that builds once per key keeps its own buil
   m.clear()                     every value out
   len(m), key in m              read without reordering
 
+A KEPT REPLY IS AN ANSWER. A reply kept whole is kept under what it read, and is served again for that key. A refusal inside a reply
+(said.py) is born of the moment it was made - a machine that did not answer, a part that could not be made then - and not of what the
+reply read, so a reply that holds one is never a fact of its key: kept, it would be served again after its cause is gone. A whole reply
+is kept by one way alone, which writes the reply itself and reads its refusals from those bytes:
+
+  r = Replies(cap)
+  r.reply(key, make) -> bytes   the reply kept under key, else make()'s value written as JSON - kept only when its bytes hold no refusal,
+                                so a reply that holds one is made again at the next ask; nothing is put into it by hand
+
 Run: python memo.py   the rig
 """
+import json
 import threading
 from collections import OrderedDict
+
+import said
 
 _MISS = object()
 
@@ -91,6 +103,28 @@ class Memo:
         """(keys oldest first, the running weight, the weights' true sum) - the rig's view."""
         with self._lock:
             return list(self._d), self._held, sum(self._w.values())
+
+
+class Replies:
+    """Whole replies kept by what each read: an answer is kept, a reply holding a refusal never is (see A KEPT REPLY IS AN ANSWER above)."""
+    __slots__ = ("_m",)
+
+    def __init__(self, cap):
+        self._m = Memo(cap)
+
+    def reply(self, key, make):
+        body = self._m.get(key)
+        if body is None:
+            body = json.dumps(make()).encode()
+            if said.refusals(body) == 0:
+                self._m.put(key, body)
+        return body
+
+    def __len__(self):
+        return len(self._m)
+
+    def __contains__(self, key):
+        return key in self._m
 
 
 def _selftest():
@@ -174,6 +208,32 @@ def _selftest():
     keys, held, true_sum = mm._state()
     chk("the same hammer on a memo: no error in 64,000 touches; the bound holds and the running weight is the kept weights' own sum",
         not errs and len(keys) <= 8 and held == true_sum and held <= 40 + 6, (errs[:2], len(keys), held, true_sum))
+
+    # A KEPT REPLY IS AN ANSWER
+    made = []
+    answer_now = {"ok": False}
+
+    def make_backtest():                                       # a run whose book's machine answers only once its cause is gone
+        made.append(1)
+        if answer_now["ok"]:
+            return {"trades": 3, "meta": {"book": {"fills": 2}}}
+        return {"trades": 3, "meta": {"book": said.refused("the trader machine did not answer")}}
+    R = Replies(4)
+    r1 = R.reply("run", make_backtest)
+    r2 = R.reply("run", make_backtest)
+    chk("a reply holding a refusal deep inside is not kept: the next ask makes it again, and says the same while its cause stands",
+        len(made) == 2 and "run" not in R and r1 == r2 and said.refusals(r1) == 1, (len(made), len(R)))
+    answer_now["ok"] = True
+    r3 = R.reply("run", make_backtest)
+    r4 = R.reply("run", make_backtest)
+    chk("once the cause is gone the answer is made, kept, and served from what was kept: the refusal does not outlive its moment",
+        len(made) == 3 and "run" in R and r3 == r4 and said.refusals(r3) == 0 and json.loads(r4)["meta"]["book"] == {"fills": 2}, len(made))
+    n0 = len(made)
+    R.reply("held", lambda: made.append(1) or {"state": "current", "error": None})
+    R.reply("held", lambda: made.append(1) or {"state": "current", "error": None})
+    chk("a key error holding nothing is an answer: kept, made once", len(made) == n0 + 1 and "held" in R)
+    chk("a whole reply has one way in: Replies offers no put, and holds its replies where no caller reaches",
+        not hasattr(Replies, "put") and not hasattr(Replies, "get") and Replies.__slots__ == ("_m",))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

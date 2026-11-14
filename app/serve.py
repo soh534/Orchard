@@ -205,7 +205,7 @@ class _Pool:
 
 _POOL = None           # the worker's compute processes (_Pool), made in _serve(); None inside a member (it answers its family itself) and under --compute-off
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
-from memo import Memo                         # A VALUE KEPT IN MEMORY (2026-10-31): the request threads share what is kept between requests
+from memo import Memo, Replies                # A VALUE KEPT IN MEMORY; A KEPT REPLY IS AN ANSWER (Replies: a whole reply is kept only when it holds no refusal) (2026-10-31): the request threads share what is kept between requests
 def _said_of(e):
     """AN EXCEPTION IN WORDS (2026-11-03: 'ValueError: ...' on the pane and inside a menu): a ValueError is the code refusing in its own words, and those are what is said; anything else is a failure, named by its class."""
     import dataset_query as _dq
@@ -414,8 +414,8 @@ def _where_asks_stand(told, frames, now):
         where = " < ".join("%s %s:%d" % (x.name, os.path.basename(x.filename), x.lineno) for x in reversed(st[-12:]))
         out.append("%s [ask] pid %d %s stands at +%.0f s: %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), a["path"][:100], age, where))
     return out
-_BACKTESTS = Memo(24)                         # /backtest replies by what each read (strategy.served): the panel re-asks on every slider move; the engine runs once per run
-_SETUPS = Memo(24)                            # /setups replies by (dataset mtime, size, window, names)
+_BACKTESTS = Replies(24)                      # /backtest replies by what each read (strategy.served): the panel re-asks on every slider move; the engine runs once per run
+_SETUPS = Replies(24)                         # /setups replies by (dataset mtime, size, window, names)
 _WALLCASES = Memo(512)                        # a name's wall cases over the kept history, by (dataset mtime, name)
 _min_locks, _min_locks_guard = {}, Lock()   # (retired 2026-09-26: the minute store shares in-flight months itself; kept empty for _writes_in_flight's check)rows
 _ib_lock = Lock()                           # /portfolio: one IBKR OAuth call at a time
@@ -2476,12 +2476,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 a0 = min(a_, _XT.back(cal, b_, max(sp for sp, _l in _tape.SPANS), res, parts))   # the detector reads its longest span of candles before the window's end
                 names = [t for t in (q.get("names") or [""])[0].split(",") if t] or None
                 key = ("setups", _dq._load()["mtime"], res, a_, b_, tuple(names or []))
-                out = _SETUPS.get(key)
-                if out is None:
+
+                def make():
                     M = _world.matrix(_dq._load(), "full" if names else "sp500", _dq.FLOOR, res, a0, b_, parts, ids=names)
                     j0, j1 = M.slots(a_, b_)
                     rows = _tape.setup_screen(M, j0, j1 - 1, names) if j1 > j0 else []
-                    out = _SETUPS.put(key, json.dumps({"rows": rows, **_laid(res, a_, b_, "0")}).encode())
+                    return {"rows": rows, **_laid(res, a_, b_, "0")}
+                out = _SETUPS.reply(key, make)
                 self._reply(out, code=200)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
@@ -2699,9 +2700,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     raise RuntimeError("unknown strategy " + cfg["strategy"])
                 try:
                     key, make = _eng.served(cfg)                   # A REPLY IS KEPT BY WHAT IT READ (strategy.served): the run's own key, the ask as normalized there (the warm-up and the window), what it reads beside the run - never the world file's version or a clamped end
-                    out = _BACKTESTS.get(key)
-                    if out is None:
-                        out = _BACKTESTS.put(key, json.dumps(make()).encode())
+                    out = _BACKTESTS.reply(key, make)
                 finally:
                     derivations._progdone(job)
                 self._reply(out, code=200)
