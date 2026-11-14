@@ -76,7 +76,7 @@ ENDED_BY_WINDOWS = 0x40010004
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
 GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/swing_strategy.py", "library/engine_chart.py", "library/readers.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "app/serve.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/releases.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py",
-             "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", ".claude/hooks/flight.py --selftest", "library/polygon_fetch.py")
+             "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", ".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
 PY = str(_VENV) if _VENV.exists() else sys.executable
 
@@ -1476,10 +1476,11 @@ def alerts_file():
 
 def wait_alert(start=None, every=5.0):
     """AN ALERT REACHES THE MAIN SESSION (2026-11-05: a red nightly sat six hours, a stuck script eleven, with nothing telling anyone; 'notify (not configured, recorded only)'): this process does nothing until an
-    alert is first said, prints it and exits, and the session that started it in the background is woken by its exit, at no cost until then. Its last line is how to wait again, from where this one stopped, so nothing said between two waits is lost."""
+    alert is first said, prints it and exits, and the session that started it in the background is woken by its exit, at no cost until then. Its last line is how to wait again, from where this one stopped, so nothing said between two waits is lost.
+    Its file names the session it runs in, as the app tells its processes (CLAUDE_CODE_HOST_SESSION_ID): the session holding the wait is the operations room, the one session a Fable model may message (.claude/hooks/roles.py)."""
     path = alerts_file()
     at = start if start is not None else (path.stat().st_size if path.exists() else 0)
-    kept_write(sup_dir() / "alerts.wait", {"pid": os.getpid(), "since": now_s()})
+    kept_write(sup_dir() / "alerts.wait", {"pid": os.getpid(), "since": now_s(), "session": os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")})   # the session the app runs this wait in: the operations room
     while True:
         size = path.stat().st_size if path.exists() else 0
         if size < at:
@@ -2196,12 +2197,14 @@ def _versions_rig(check, tmp, py):
         said.clear()
         check("...and is not warmed again each minute", not v.stand("ccc") and not said and fileio.read_json(v.held_kept)["ccc"]["why"].startswith("mix 'a'"))
         waiter = subprocess.Popen([py, str(Path(__file__).resolve()), "--wait-alert"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-                                  env=dict(os.environ, ORCHARD_STATE=str(LOCAL), PYTHONIOENCODING="utf-8"))
+                                  env=dict(os.environ, ORCHARD_STATE=str(LOCAL), PYTHONIOENCODING="utf-8", CLAUDE_CODE_HOST_SESSION_ID="local_the-rig-session"))
         t0 = time.time()
         while time.time() - t0 < 30 and not (sup_dir() / "alerts.wait").exists():
             time.sleep(0.2)
         time.sleep(0.5)
         check("the waiter waits, saying nothing, until an alert is said", waiter.poll() is None)
+        check("THE WAIT NAMES THE SESSION IT RUNS IN, as the app tells its processes: the operations room, read by the roles hook",
+              fileio.read_json(sup_dir() / "alerts.wait").get("session") == "local_the-rig-session", fileio.read_json(sup_dir() / "alerts.wait"))
         code_ = Code(tmp, Log("rig"), gate_cmds=[])
         code_.versions, code_.candidate, code_.head, code_.origin = v, "ccc", "bbb", "bbb"
         sup_ = Supervisor(live=tmp, children=[], code=code_, notifier=Notifier(Log("rig"), send=lambda s_, b_: None, popup=lambda t_, b_: None), port=0)
