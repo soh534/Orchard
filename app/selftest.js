@@ -4942,6 +4942,39 @@
     log(ok, "the chart pane scrolls as one: with the editor open over a stack one element scrolls - the room under the controls - and at its end it shows the stack's last chart; the chart area keeps the height it has with the editor closed", note);
   });
 
+  // EVERY SIZE IS LAID ON WHOLE PIXELS WHERE IT IS BORN (the room's box 281.55 px high was scrolled as 282, and its last chart ended 0.59 px
+  // under its edge): a text line, a share of a box, a pane's share of its chart area. Every box the dock lays and every room in it that
+  // scrolls stands on whole pixels - as the suite has laid the page, and again with the dock's first divider at a share no pixel holds.
+  await step("every pane lies on whole pixels: the dock's panes and every room in them that scrolls, their tops and heights, as the suite stands and with a divider at a share no pixel holds", async () => {
+    let ok = false, note = "";
+    const openWas = { map: _dockOpen.map, chart: _dockOpen.chart }, tkWas = selectedTicker;
+    _dockOpen.map = true; _dockOpen.chart = true; if (!selectedTicker) { selectedTicker = ID.AAPL; } flush();
+    await until(() => { paint(); return !!$("dock").querySelector(".drow, .dcol") && $("stockRoom").getBoundingClientRect().height > 0; }, 15000);   // the step opens what it reads: the treemap and the chart, split
+    const box = $("dock").querySelector(".drow, .dcol"), kids = box ? [...box.children].filter(c => !c.className.startsWith("dsplit")) : [], was = kids.map(k => k.dataset.share);
+    const off = () => {
+      const rooms = [...$("dock").querySelectorAll("*")].filter(e => { const o = getComputedStyle(e).overflowY; return o === "auto" || o === "scroll"; });
+      const bad = [];
+      for (const e of [...$("dock").querySelectorAll(".drow, .dcol, .dstack, .dbody")].concat(rooms)) {
+        const r = e.getBoundingClientRect();
+        if (r.height > 0 && (Math.abs(r.top - Math.round(r.top)) > 0.01 || Math.abs(r.height - Math.round(r.height)) > 0.01)) { bad.push((e.id || e.className) + " " + r.top.toFixed(2) + " +" + r.height.toFixed(2)); }
+      }
+      return [bad, rooms.length];
+    };
+    try {
+      const [asIs, nRooms] = off();
+      note = nRooms + " rooms that scroll in the dock · off whole pixels as laid: " + asIs.length + " " + JSON.stringify(asIs.slice(0, 6));
+      let moved = ["no split in the dock"];
+      if (kids.length >= 2) {
+        kids[0].dataset.share = 0.3337; kids[1].dataset.share = 0.6663; dockWhole(); await new Promise(r => requestAnimationFrame(() => r()));
+        moved = off()[0];
+      }
+      ok = nRooms > 0 && asIs.length === 0 && moved.length === 0;
+      note += " · with a divider at 0.3337: " + moved.length + " " + JSON.stringify(moved.slice(0, 6));
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { kids.forEach((k, i) => { if (was[i] != null) { k.dataset.share = was[i]; } else { delete k.dataset.share; } }); if (kids.length && typeof dockWhole === "function") { dockWhole(); } _dockOpen.map = openWas.map; _dockOpen.chart = openWas.chart; selectedTicker = tkWas; flush(); }
+    log(ok, "every pane lies on whole pixels: the dock's panes and every room in them that scrolls, their tops and heights, as the suite stands and with a divider at a share no pixel holds", note);
+  });
+
   // landed says "working..." on its row, then its total once it lands
   await step("the trade strip says working while a strategy's run is on its way, never no trades here; its total once it lands", async () => {
     const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
