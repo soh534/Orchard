@@ -20,6 +20,7 @@ everything a person can load; until then the one before it keeps answering. Port
   python app/landing.py --selftest                                the rig: the verdicts on hand asks, and two real servers handing over a port
 """
 import concurrent.futures
+import dataclasses
 import json
 import os
 import re
@@ -142,35 +143,48 @@ def make_all(log=print):
 
 
 # ---- the asks --------------------------------------------------------------------------------------------------------------------
+@dataclasses.dataclass(frozen=True)
+class Reply:
+    """WHAT AN ASK GOT, ONE NAMED THING: read by its names, never by position. It cannot be unpacked or indexed, so a reader of another
+    shape fails in every rig that reaches it, and a field added later breaks no reader. A reply with an error status is an answer; no
+    reply is status 0. Every rig's hand-made answer is one of these, so no rig hands a shape the real ask does not have."""
+    secs: float                                    # the clock's seconds of the ask
+    status: int                                    # the reply's status; 0: no reply came
+    code: str | None = None                        # the commit the reply names (X-Orchard-Code)
+    made: str | None = None                        # how many runs its process has made whole (X-Orchard-Made)
+    work: str | None = None                        # the ask's own work in ms, as the process that computed it says (X-Ask-Work)
+    refused: int = 0                               # the parts of the reply it refuses: said.refusals over its own bytes, as the page reads them
+
+
 def ask(port, path, timeout=None):
-    """(seconds, status, the code the reply names, how many runs its process has made whole, the ask's own work in ms as the process that computed it says - X-Ask-Work, the parts of the reply
-    it refuses - said.refusals over its own bytes, as the page reads them). A reply with an error status is an answer; no reply is status 0."""
+    """One ask through a server's own door, as the machine's: -> Reply."""
     import said
     req = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), headers={"X-Orchard-Machine": "1"})
     t0 = time.perf_counter()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             body = r.read()
-            return time.perf_counter() - t0, r.status, r.headers.get("X-Orchard-Code"), r.headers.get("X-Orchard-Made"), r.headers.get("X-Ask-Work"), said.refusals(body, r.headers.get("Content-Type"))
+            return Reply(secs=time.perf_counter() - t0, status=r.status, code=r.headers.get("X-Orchard-Code"), made=r.headers.get("X-Orchard-Made"), work=r.headers.get("X-Ask-Work"),
+                         refused=said.refusals(body, r.headers.get("Content-Type")))
     except urllib.error.HTTPError as e:
         e.read()
-        return time.perf_counter() - t0, e.code, e.headers.get("X-Orchard-Code"), e.headers.get("X-Orchard-Made"), e.headers.get("X-Ask-Work"), 0
+        return Reply(secs=time.perf_counter() - t0, status=e.code, code=e.headers.get("X-Orchard-Code"), made=e.headers.get("X-Orchard-Made"), work=e.headers.get("X-Ask-Work"))
     except OSError:
-        return time.perf_counter() - t0, 0, None, None, None, 0
+        return Reply(secs=time.perf_counter() - t0, status=0)
 
 
 def answered(got):
     """An ask answered: a reply, its status below 400, no part of it refused (a refusal inside a reply that answers the rest is the page's refusal at its pane)."""
-    return 0 < got[1] < 400 and not got[5]
+    return 0 < got.status < 400 and not got.refused
 
 
 def _as(got):
     """What a version said to an ask, in words."""
-    if got[1] == 0:
+    if got.status == 0:
         return "gives no reply"
-    if got[1] >= 400 or not got[5]:
-        return "answers %s" % got[1]
-    return "refuses %d part%s of its %s" % (got[5], "" if got[5] == 1 else "s", got[1])
+    if got.status >= 400 or not got.refused:
+        return "answers %s" % got.status
+    return "refuses %d part%s of its %s" % (got.refused, "" if got.refused == 1 else "s", got.status)
 
 
 def _unread(path):
@@ -184,7 +198,7 @@ _UNREAD = [0]
 
 def _work(got):
     """An answer's own work in seconds, as the process that computed it says: what its code cost, whatever else the machine was doing and at whatever standing the release stood (a release warming stands below normal, 2026-11-06). An answer that says none is judged by its time."""
-    return float(got[4]) / 1000 if got[4] else got[0]
+    return float(got.work) / 1000 if got.work else got.secs
 
 
 def _in_turn(path, new, old):
@@ -201,7 +215,7 @@ def _in_turn(path, new, old):
             gn = new(_unread(path))
         nw.append(_work(gn))
         ow.append(_work(go))
-        osecs.append(go[0])
+        osecs.append(go.secs)
         if nw[-1] <= ow[-1]:
             break
     return nw, ow, osecs
@@ -227,7 +241,7 @@ def _refused_in_turn(path, new, old):
 
 
 def a_pass(asks, new, old, log=print):
-    """One whole pass. new, old: path -> ask's answer. -> {stands, refused, refused_by_both, slower, slow_on_both, first_reads}. Over the standard is a person's experience, the clock, the ask asked again at once so its
+    """One whole pass. new, old: path -> its Reply. -> {stands, refused, refused_by_both, refused_once, slower, slow_on_both, first_reads}. Over the standard is a person's experience, the clock, the ask asked again at once so its
     own memory is back (a whole pass evicts what each ask left: a real warm held a version on 9.3 s against the old one's 2.6 s, though the old one takes 10 s over the same whole pass). Slower than the old
     version is the code's own work, never the clock: the new release warms below normal beside the old one in the foreground (a third real warm held one on 3.0 s against 2.8 s). Slower means the new
     one took more of its own work than the old one in every one of PAIRS pairs asked in turn (_in_turn): no margin set by hand, and the same code reads slower with a chance of 2^-PAIRS. A refusal the
@@ -253,12 +267,12 @@ def a_pass(asks, new, old, log=print):
                     refused_once.append("%s %r: the new code %s where the old one %s; asked again in turn it answered in pair %d, and so did the ask itself" % (kind, name, _as(got), _as(was), pairs))
                 else:
                     refused_once.append("%s %r: the new code %s where the old one %s; asked again in turn, both refused in pair %d, the new one alone in %d pairs before it" % (kind, name, _as(got), _as(was), pairs, pairs - 1))
-        if got[0] <= ASK_STANDARD_S:
+        if got.secs <= ASK_STANDARD_S:
             continue
         mine = [got, new(_unread(path)), new(_unread(path))]
-        secs = min(g[0] for g in mine)
+        secs = min(g.secs for g in mine)
         if secs <= ASK_STANDARD_S:
-            first_reads.append("%s %r: %.1f s, then %.1f s" % (kind, name, got[0], secs))
+            first_reads.append("%s %r: %.1f s, then %.1f s" % (kind, name, got.secs, secs))
             continue
         nw, ow, osecs = _in_turn(path, new, old)
         if len(nw) == PAIRS and nw[-1] > ow[-1]:
@@ -350,8 +364,7 @@ def watch(front, out, log=print):
         fresh = re.sub(r"&W=\d+", "&W=%d" % (200 + n), path)   # a W no ask has read: the reply's memo cannot answer it, the run underneath is the kept one
         fresh = fresh.replace("ticker=" + any_chart, "ticker=" + urllib.parse.quote(names[n % len(names)]))   # a chart no ask has read: the book underneath is the kept one
         got = ask(front, fresh)
-        secs, status, code, made = got[:4]
-        row = {"at": time.time(), "kind": kind, "name": name, "secs": round(secs, 2), "status": status, "code": code, "made": made, "refused": got[5], "first": first}
+        row = {"at": time.time(), "kind": kind, "name": name, "secs": round(got.secs, 2), "status": got.status, "code": got.code, "made": got.made, "refused": got.refused, "first": first}
         rows.append(row)
         with open(out, "a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
@@ -407,7 +420,7 @@ def _page_half(chk, until, folder, serve, set_releases, lives_of, free_ports, fr
     os.utime(c_dir / "library" / "paths.py", (1_600_000_000, 1_600_000_000))       # and of the code
     port_c = free_ports(1)[0]
     srv_c = serve(c_dir, port_c)
-    code_c, page_c = ask(port_c, "/ping")[2], _landing(port_c, "do=page")["page"]
+    code_c, page_c = ask(port_c, "/ping").code, _landing(port_c, "do=page")["page"]
     both = {port_b: ("b", page_b), port_c: ("c", page_c)}
     set_releases(port_b, both)
 
@@ -525,8 +538,8 @@ def _selftest():
 
     asks = [("mix", "a", "/a"), ("mix", "b", "/b")]
 
-    def five(t, work=None):                            # an answer as ask() gives it: the work the process says, the clock's seconds unless told; a third number: the parts it refuses
-        return (t[0], t[1], None, None, "%.1f" % ((t[0] if work is None else work) * 1000), t[2] if len(t) > 2 else 0)
+    def five(t, work=None):                            # an answer as ask() gives it, a Reply: the work the process says, the clock's seconds unless told; a third number: the parts it refuses
+        return Reply(secs=t[0], status=t[1], work="%.1f" % ((t[0] if work is None else work) * 1000), refused=t[2] if len(t) > 2 else 0)
 
     def hand(table):
         return lambda p: five(table[p])
@@ -585,7 +598,7 @@ def _selftest():
     hs_ = _hs.ThreadingHTTPServer(("127.0.0.1", 0), _Replies)
     threading.Thread(target=hs_.serve_forever, daemon=True).start()
     try:
-        read_ = {p_: ask(hs_.server_address[1], p_)[5] for p_ in ("/chip", "/status", "/candles")}
+        read_ = {p_: ask(hs_.server_address[1], p_).refused for p_ in ("/chip", "/status", "/candles")}
     finally:
         hs_.shutdown()
     chk("the judge reads a reply as the page does: a chip refused inside a 200 is one refusal, an error holding nothing none, a binary reply none", read_ == {"/chip": 1, "/status": 0, "/candles": 0}, read_)
@@ -676,7 +689,7 @@ def _selftest():
         procs_.append(p)
         deadline = time.time() + 60
         while time.time() < deadline:
-            if ask(port, "/ping", timeout=2)[1] != 0:
+            if ask(port, "/ping", timeout=2).status != 0:
                 return p
             time.sleep(0.2)
         raise RuntimeError("the server on %d did not answer: %s" % (port, (td / ("%s.log" % d.name)).read_text(encoding="utf-8", errors="replace")[-400:]))
@@ -684,9 +697,9 @@ def _selftest():
     try:
         srv_a = serve(a_dir, port_a, "--front", str(front))
         srv_b = serve(b_dir, port_b)
-        code_a, code_b = ask(port_a, "/ping")[2], ask(port_b, "/ping")[2]
+        code_a, code_b = ask(port_a, "/ping").code, ask(port_b, "/ping").code
         chk("two versions, each reply naming its own", code_a and code_b and code_a != code_b, (code_a, code_b))
-        chk("the port a person uses is the first one's", ask(front, "/ping")[2] == code_a)
+        chk("the port a person uses is the first one's", ask(front, "/ping").code == code_a)
         rel_file = td / "local" / "supervisor" / "releases.json"
 
         def set_releases(current, listed=None):        # the supervisor's set, as it writes it (whole, replaced): {port: (sha, page)}, oldest first
@@ -736,7 +749,8 @@ def _selftest():
 
         def hammer():                                  # a new connection after another, as a page's asks: none may be refused, whatever the moment
             while not stop.is_set():
-                replies.append((time.time(), ) + ask(front, "/ping", timeout=5)[1:3])
+                got_ = ask(front, "/ping", timeout=5)
+                replies.append((time.time(), got_.status, got_.code))
                 time.sleep(0.003)
         th = threading.Thread(target=hammer, daemon=True)
         th.start()

@@ -663,6 +663,17 @@ class Probe:
             return
         self.at = now
         try:
+            self.last = self._one()
+            failed = self.last["status"] == 0 or self.last["status"] in (502, 503, 504)
+        except Exception as ex:                         # A PROBE THAT CANNOT RUN IS A FAILING PROBE: counted like no answer, and its line holds why
+            self.last = {"at": now_s(), "error": "the probe could not run: %s: %s" % (type(ex).__name__, str(ex)[:200])}
+            failed = True
+        self.failing = self.failing + 1 if failed else 0
+        self.log_line(self.last)
+
+    def _one(self):
+        """The next thing a person can load, asked through a person's port under a key no ask has read: its line, the reply read by its names (landing.Reply)."""
+        try:
             if self.reads_list and (self.things is None or self.turn % len(self.things) == 0):
                 self.things = landing.what_can_load()
             kind, name, path = self.things[self.turn % len(self.things)]
@@ -670,11 +681,8 @@ class Probe:
             kind, name, path = "menu", "the saved strategies", "/saved"
             self.log_line({"error": "what a person can load could not be read: %s" % str(ex)[:160]})
         self.turn += 1
-        fresh = re.sub(r"&W=\d+", "&W=%d" % (1000 + self.turn % 9000), path)
-        secs, status, code, _made, _work = self.ask(fresh)
-        self.last = {"at": now_s(), "kind": kind, "name": name, "secs": round(secs, 2), "status": status, "code": (code or "")[:12]}
-        self.failing = self.failing + 1 if (status == 0 or status in (502, 503, 504)) else 0
-        self.log_line(self.last)
+        got = self.ask(re.sub(r"&W=\d+", "&W=%d" % (1000 + self.turn % 9000), path))
+        return {"at": now_s(), "kind": kind, "name": name, "secs": round(got.secs, 2), "status": got.status, "code": (got.code or "")[:12], "refused": got.refused}
 
     def log_line(self, d):
         try:
@@ -713,7 +721,7 @@ class Probe:
     def events(self, now=None):
         ev = {}
         if self.failing >= PROBE_FAILS:
-            ev["probe failing"] = Alert("%d probes running got no answer or a server's failure through port %d, the last: %s" % (self.failing, self.front, json.dumps(self.last)), SESSIONS)
+            ev["probe failing"] = Alert("%d probes running got no answer, a server's failure or could not run, through port %d, the last: %s" % (self.failing, self.front, json.dumps(self.last)), SESSIONS)
         sl = self.service_level(now)
         st = self.standing
         if sl["asks"] >= SLO_MIN_ASKS and sl["over"] > SLO_OVER * sl["asks"]:            # raised only from the answering release's own asks
@@ -941,7 +949,7 @@ class Versions:
     def _wait_up(self, port, limit=180):
         t0 = time.time()
         while time.time() - t0 < limit:
-            if landing.ask(port, "/ping", timeout=5)[1] != 0:
+            if landing.ask(port, "/ping", timeout=5).status != 0:
                 return
             time.sleep(0.5)
         raise RuntimeError("the new version's server did not answer on %d in %d s" % (port, limit))
@@ -999,7 +1007,7 @@ class Versions:
         self.slower = {sha: {"at": now_s(), "asks": verdict.get("slower") or [], "refused_once": verdict.get("refused_once") or []}} if (verdict.get("slower") or verdict.get("refused_once")) else {}   # what a person reads of a landing that held nothing: its slower asks, its refusals that stopped when asked again
         kept_write(self.slower_kept, self.slower)
         self._release_notes(sha, old_sha, time.time() - t0, verdict)
-        glog.write("%s answers now, %.0f s after the gate: %s" % (sha[:7], time.time() - t0, json.dumps({k: verdict[k] for k in ("passes", "secs", "slower", "slow_on_both", "refused_by_both", "refused_once") if k in verdict})[:900]))
+        glog.write("%s answers now, %.0f s after the gate: %s" % (sha[:7], time.time() - t0, json.dumps({k: verdict[k] for k in ("passes", "secs", "refused_once", "refused_by_both", "slower", "slow_on_both") if k in verdict})[:900]))
         self.log.write("landing %s: answers now" % sha[:7])
         return True
 
@@ -1543,9 +1551,7 @@ class Supervisor:
     # -- duties
     def _probe_thread(self):
         try:
-            self.probe.tick()
-        except Exception as ex:
-            self.log.write("probe failed: %s" % ex)
+            self.probe.tick()                          # a probe that cannot run counts itself failing and writes its own line (Probe.tick)
         finally:
             self.probe_busy = False
 
@@ -2016,14 +2022,26 @@ def run(port=PORT, server_port=SERVER_PORT, trader=True):
 # ---- rigs ---------------------------------------------------------------------------------------------------------------------------
 def _probe_rig(check, tmp):
     """The probe in turn over what a person can load, the alert after three silences, and the service level read from the server's minutes."""
-    asked, answers = [], iter([(0.4, 200, "c1", "0", "400"), (0.0, 0, None, None, None), (0.0, 0, None, None, None), (0.0, 502, None, None, None), (0.3, 200, "c1", "0", "300")])
+    R = landing.Reply                                  # every hand-made answer is the ask's own kind: no rig hands a shape the real ask does not have
+    asked, answers = [], iter([R(secs=0.4, status=200, code="c1", made="0", work="400"), R(secs=0.0, status=0), R(secs=0.0, status=0), R(secs=0.0, status=502), R(secs=0.3, status=200, code="c1", made="0", work="300", refused=1)])
     p = Probe(front=1, ask=lambda path: (asked.append(path), next(answers))[1], things=[("mix", "a", "/backtest?a&W=126"), ("menu", "b", "/saved")], slo=tmp / "slo_none.jsonl", kept=tmp / "slo_kept_p.json")
     for k_ in range(4):
         p.tick(now=1000.0 + k_ * PROBE_EVERY)
     check("THE PROBE asks the things a person can load in turn through a person's port, a reply's key no ask has read, and three running with no answer or a server's failure are an alert",
           asked[0].startswith("/backtest?a&W=") and "&W=126" not in asked[0] and asked[1] == "/saved" and "probe failing" in p.events(now=0.0), asked)
     p.tick(now=1000.0 + 4 * PROBE_EVERY)
-    check("...and one answer ends it", "probe failing" not in p.events(now=0.0) and len((logs_dir() / "probe.jsonl").read_text(encoding="utf-8").splitlines()) >= 5)
+    last_line = json.loads((logs_dir() / "probe.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    check("...and one answer ends it; its line records the parts the reply refuses, as the judge reads them",
+          "probe failing" not in p.events(now=0.0) and len((logs_dir() / "probe.jsonl").read_text(encoding="utf-8").splitlines()) >= 5 and last_line["status"] == 200 and last_line["refused"] == 1, last_line)
+
+    def raises(path):
+        raise ValueError("the reply has another shape")
+    pr = Probe(front=1, ask=raises, things=[("menu", "b", "/saved")], slo=tmp / "slo_none.jsonl", kept=tmp / "slo_kept_pr.json")
+    for k_ in range(3):
+        pr.tick(now=5000.0 + k_ * PROBE_EVERY)
+    raised_line = json.loads((logs_dir() / "probe.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    check("A PROBE THAT CANNOT RUN IS A FAILING PROBE: an ask that raises three times running is the alert, each tick's line holding why",
+          "probe failing" in pr.events(now=0.0) and pr.failing == 3 and "the reply has another shape" in raised_line.get("error", ""), (pr.failing, raised_line))
     slo = tmp / "slo_rig.jsonl"
     now = 2_000_000.0
     fixed, now_on = "a" * 40, "b" * 40
@@ -2033,7 +2051,7 @@ def _probe_rig(check, tmp):
              {"minute": now, "code": now_on, "asks": 9, "over": 9, "slowest": 60.0, "path": "/later", "routes": {"/later": [9, 9, 60.0]}}]
     slo.write_text("\n" + "\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
     answering = [now_on]
-    q = Probe(front=1, ask=lambda path: (0.1, 200, "c1", "0", "100"), things=[], answering=lambda: answering[0], slo=slo, kept=tmp / "slo_kept_q.json")
+    q = Probe(front=1, ask=lambda path: R(secs=0.1, status=200, code="c1", made="0", work="100"), things=[], answering=lambda: answering[0], slo=slo, kept=tmp / "slo_kept_q.json")
     sl = q.service_level(now=now)
     check("THE SERVICE LEVEL is the asks of the hour before now served by the release answering a person, by route too: an older hour no part of it, nor the release before it within the hour, nor a minute not yet ended",
           (sl["asks"], sl["over"], sl["slowest"], sl["path"], sl["release"], sl["routes"]) == (100, 2, 7.5, "/backtest?x", now_on, {"/backtest": [100, 2, 7.5]}), sl)
@@ -2053,13 +2071,13 @@ def _probe_rig(check, tmp):
     clock = [0.0]
     on = lambda: [c for t_, c in landed if t_ <= clock[0]][-1]
     kept_replay = tmp / "slo_kept_replay.json"
-    r = Probe(front=1, ask=lambda path: (0.1, 200, "c1", "0", "100"), things=[], answering=on, slo=replay, kept=kept_replay)
+    r = Probe(front=1, ask=lambda path: R(secs=0.1, status=200, code="c1", made="0", work="100"), things=[], answering=on, slo=replay, kept=kept_replay)
     moments = sorted({jst("12:41:00") + 60 * k for k in range(180)} | {jst("14:21:08"), jst("14:48:17"), jst("15:28:18")})
     seen, restarted = {}, None
     for t_ in moments:
         clock[0] = t_
         if t_ == jst("14:30:00"):                                    # the supervisor restarted while the alert is held: a new probe, the same kept file
-            r = Probe(front=1, ask=lambda path: (0.1, 200, "c1", "0", "100"), things=[], answering=on, slo=replay, kept=kept_replay)
+            r = Probe(front=1, ask=lambda path: R(secs=0.1, status=200, code="c1", made="0", work="100"), things=[], answering=on, slo=replay, kept=kept_replay)
             restarted = r.standing
         seen[t_] = r.events(now=t_).get("service level missed")
     raised = min(t_ for t_ in moments if seen[t_])
@@ -2228,7 +2246,7 @@ def _versions_rig(check, tmp, py):
         slo_r = Path(tmp) / "slo_reach.jsonl"
         t_r = time.time()
         fileio.write_text(slo_r, "\n" + json.dumps({"minute": t_r - 600, "code": "eeeeeee", "asks": 40, "over": 3, "slowest": 25.1, "path": "/backtest?strategy=mix", "routes": {"/backtest": [40, 3, 25.1]}}) + "\n")
-        sup_r.probe = Probe(front=1, ask=lambda path: (0.1, 200, "c1", "0", "100"), things=[], answering=lambda: "eeeeeee", slo=slo_r, kept=Path(tmp) / "slo_kept_reach.json")
+        sup_r.probe = Probe(front=1, ask=lambda path: landing.Reply(secs=0.1, status=200, code="c1", made="0", work="100"), things=[], answering=lambda: "eeeeeee", slo=slo_r, kept=Path(tmp) / "slo_kept_reach.json")
         server_a = "import sys, json; sys.argv = ['serve.py', '8999', '--verify']; sys.path.insert(0, r'%s'); import serve; print(json.dumps(serve._alerts()))" % str(Path(__file__).resolve().parent)
 
         def reached(ev_r):
@@ -2295,7 +2313,14 @@ def _versions_rig(check, tmp, py):
     while time.time() - t0 < 60 and not port_answers(port_):
         time.sleep(0.2)
     time.sleep(4.0)
-    check("A SERVER OUTLIVES THE SUPERVISOR THAT STARTED IT: that process has exited, and it still answers", pid_alive(pid_) and port_answers(port_) and landing.ask(port_, "/ping", timeout=5)[1] == 204)
+    check("A SERVER OUTLIVES THE SUPERVISOR THAT STARTED IT: that process has exited, and it still answers", pid_alive(pid_) and port_answers(port_) and landing.ask(port_, "/ping", timeout=5).status == 204)
+    # THE PROBE AND THE ASK ARE ONE SEAM: a Probe with its own default ask, through a real server's port - its written line reads the real reply
+    seam = Probe(front=port_, things=[("menu", "the saved strategies", "/saved")], slo=tmp / "slo_none.jsonl", kept=tmp / "slo_kept_seam.json")
+    seam.tick(now=9000.0)
+    seam_line = json.loads((logs_dir() / "probe.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    seam_code = landing.ask(port_, "/ping", timeout=5).code
+    check("THE PROBE AND THE ASK ARE ONE SEAM: a Probe with its own default ask through a real server writes the reply's status and the code it names, and counts nothing failing",
+          seam_line.get("status") == 200 and seam_line.get("name") == "the saved strategies" and bool(seam_code) and seam_line.get("code") == seam_code[:12] and seam.failing == 0, (seam_line, seam_code))
     check("its log is its own", "Orchard worker at" in (tmp / "kept_server.log").read_text(encoding="utf-8", errors="replace"))
     found = Child("server", [py], cwd=tmp, own_log=True)
     found.found(pid_)
