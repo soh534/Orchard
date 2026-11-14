@@ -672,14 +672,13 @@ class Probe:
         self.log_line(self.last)
 
     def _one(self):
-        """The next thing a person can load, asked through a person's port under a key no ask has read: its line, the reply read by its names (landing.Reply)."""
-        try:
-            if self.reads_list and (self.things is None or self.turn % len(self.things) == 0):
-                self.things = landing.what_can_load()
-            kind, name, path = self.things[self.turn % len(self.things)]
-        except Exception as ex:
-            kind, name, path = "menu", "the saved strategies", "/saved"
-            self.log_line({"error": "what a person can load could not be read: %s" % str(ex)[:160]})
+        """The next thing a person can load, asked through a person's port under a key no ask has read: its line, the reply read by its names (landing.Reply). A list that cannot be read, or holds
+        nothing, is the probe unable to run: it raises, and the tick counts it (no other thing is asked in its place)."""
+        if self.reads_list and (not self.things or self.turn % len(self.things) == 0):
+            self.things = landing.what_can_load()
+        if not self.things:
+            raise RuntimeError("what a person can load holds nothing: no thing to ask")
+        kind, name, path = self.things[self.turn % len(self.things)]
         self.turn += 1
         got = self.ask(re.sub(r"&W=\d+", "&W=%d" % (1000 + self.turn % 9000), path))
         return {"at": now_s(), "kind": kind, "name": name, "secs": round(got.secs, 2), "status": got.status, "code": (got.code or "")[:12], "refused": got.refused}
@@ -2042,6 +2041,25 @@ def _probe_rig(check, tmp):
     raised_line = json.loads((logs_dir() / "probe.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     check("A PROBE THAT CANNOT RUN IS A FAILING PROBE: an ask that raises three times running is the alert, each tick's line holding why",
           "probe failing" in pr.events(now=0.0) and pr.failing == 3 and "the reply has another shape" in raised_line.get("error", ""), (pr.failing, raised_line))
+    was_load, asked_l = landing.what_can_load, []
+
+    def unreadable():
+        raise OSError("the saved strategies could not be read")
+    landing.what_can_load = unreadable
+    try:
+        pl = Probe(front=1, ask=lambda path: (asked_l.append(path), R(secs=0.1, status=200, code="c1"))[1], slo=tmp / "slo_none.jsonl", kept=tmp / "slo_kept_pl.json")
+        for k_ in range(3):
+            pl.tick(now=7000.0 + k_ * PROBE_EVERY)
+    finally:
+        landing.what_can_load = was_load
+    list_line = json.loads((logs_dir() / "probe.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    check("...A LIST A PERSON CAN LOAD THAT CANNOT BE READ is the probe unable to run: nothing asked in its place, counted three times running into the alert, its line naming why",
+          not asked_l and pl.failing == 3 and "probe failing" in pl.events(now=0.0) and "could not be read" in list_line.get("error", ""), (asked_l, pl.failing, list_line))
+    pe = Probe(front=1, ask=lambda path: (asked_l.append(path), R(secs=0.1, status=200, code="c1"))[1], things=[], slo=tmp / "slo_none.jsonl", kept=tmp / "slo_kept_pe.json")
+    pe.tick(now=8000.0)
+    empty_line = json.loads((logs_dir() / "probe.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    check("...AN EMPTY LIST raises in its own words: nothing asked, counted failing",
+          not asked_l and pe.failing == 1 and "holds nothing" in empty_line.get("error", ""), empty_line)
     slo = tmp / "slo_rig.jsonl"
     now = 2_000_000.0
     fixed, now_on = "a" * 40, "b" * 40
