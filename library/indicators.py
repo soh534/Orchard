@@ -36,6 +36,7 @@ import dataset_query as dq
 import exchange_time as XT
 import lines as _sl
 import readers as _rd
+import said as _said
 import selection as _sel
 import swings as _sw
 
@@ -2633,7 +2634,7 @@ def _as_asked(out, read, refused):
             for k in [k_ for k_ in d if k_ == spec or k_.startswith(spec + ":")]:
                 del d[k]
     for asked, said in refused.items():
-        out["meta"][asked], out["marks"][asked], out["vlines"][asked], out["rects"][asked] = {"error": said}, [], [], []
+        out["meta"][asked], out["marks"][asked], out["vlines"][asked], out["rects"][asked] = _said.refused(said), [], [], []
     return out
 
 
@@ -2661,7 +2662,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                     raise ValueError("a place among the lifelong clusters belongs to a lifelong cluster: this chart is a security's")
                 cols[spec_in] = _lineage_place(spec_in, group, cands)
             except (ValueError, KeyError) as ex_:
-                meta[spec_in] = {"error": str(ex_)}
+                meta[spec_in] = _said.refused(str(ex_))
             continue
         ul = universe_line(spec_in)
         if ul is not None:                                       # A UNIVERSE'S LINE (breadth, 2026-10-20): computed at its size from the universe's own matrix, an indicator of it stepped over its values, placed on the chart's candles
@@ -2691,7 +2692,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                 cols[spec_in] = [(col_u[K[i]] if (K[i] is not None and 0 <= K[i] < len(col_u)) else None) for i in range(len(cands))]
                 meta[spec_in] = {"source": {"ticker": None, "res": s_res0}, "universe": ul[1]}
             except (ValueError, RuntimeError) as ex_:
-                meta[spec_in] = {"error": str(ex_)}
+                meta[spec_in] = _said.refused(str(ex_))
             continue
         if group is not None and split_source(spec_in)[1:] == (None, None) and _facts_value(spec_in):
             import rules as _rl
@@ -2703,7 +2704,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                     meta[spec_in] = {"group": how_}
                     continue
             except ValueError as ex_:
-                meta[spec_in] = {"error": str(ex_)}
+                meta[spec_in] = _said.refused(str(ex_))
                 continue
         rt = split_ratio(spec_in)
         if rt is not None:
@@ -2731,7 +2732,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                     col = [om.step(v)[oout] for v in col]
                 cols[spec_in] = col
             except (ValueError, ZeroDivisionError) as ex_:
-                meta[spec_in] = {"error": str(ex_)}
+                meta[spec_in] = _said.refused(str(ex_))
             continue
         base_s, s_tk, s_res = split_source(spec_in)
         if base_s != spec_in:                                    # AN INDICATOR ON ANOTHER SOURCE (2026-10-06): computed there, read at the chart's candles
@@ -2741,7 +2742,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                 try:
                     r = _strategy_on_source(base_s, s_tk, s_res, cands, ticker, group, res, t0, t1, eth, i1)
                 except (ValueError, _tl.NoData, _mt.Halt) as ex_:
-                    meta[spec_in], marks[spec_in], vlines[spec_in], rects[spec_in] = {"error": str(ex_)}, [], [], []
+                    meta[spec_in], marks[spec_in], vlines[spec_in], rects[spec_in] = _said.refused(str(ex_)), [], [], []
                     continue
                 for k, v in r["cols"].items():
                     cols[spec_in + ":" + k] = v
@@ -2750,7 +2751,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
             try:
                 got = _read_on_source(spec_in, base_s, s_tk, s_res, cands, ticker, group, res, t0, t1, eth, i0, i1, own)
             except ValueError as ex_:
-                meta[spec_in], marks[spec_in], vlines[spec_in], rects[spec_in] = {"error": str(ex_)}, [], [], []
+                meta[spec_in], marks[spec_in], vlines[spec_in], rects[spec_in] = _said.refused(str(ex_)), [], [], []
                 continue
             cols.update(got["cols"])
             for dst, kind in ((marks, "marks"), (vlines, "vlines"), (rects, "rects"), (ghosts, "ghosts")):
@@ -2773,10 +2774,10 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                 else:
                     r = _ec.chart_rule(ticker, rule_, ex_, cands, res, i1)
             except (ValueError, _tl.NoData, _mt.Halt) as ex2:
-                meta[spec_in], marks[spec_in], vlines[spec_in], rects[spec_in] = {"error": str(ex2)}, [], [], []
+                meta[spec_in], marks[spec_in], vlines[spec_in], rects[spec_in] = _said.refused(str(ex2)), [], [], []
                 continue
             except Exception as ex2:                            # anything else (a minute fetch that failed): said on this chip, the other chips unharmed
-                meta[spec_in], marks[spec_in], vlines[spec_in], rects[spec_in] = {"error": "%s: %s" % (type(ex2).__name__, ex2)}, [], [], []
+                meta[spec_in], marks[spec_in], vlines[spec_in], rects[spec_in] = _said.refused("%s: %s" % (type(ex2).__name__, ex2)), [], [], []
                 continue
             for k, v in r["cols"].items():
                 cols[spec_in + ":" + k] = v
@@ -2799,7 +2800,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
         try:
             pspec, execution_ = _ec.split_execution(pspec)      # a ~x suffix (2026-10-01): the strategy's entry / exits / stop / unclear minute - part of what it is
         except ValueError as ex_:
-            meta[spec], marks[spec], vlines[spec], rects[spec] = {"error": str(ex_)}, [], [], []
+            meta[spec], marks[spec], vlines[spec], rects[spec] = _said.refused(str(ex_)), [], [], []
             continue
         name, ps = parse_spec(pspec)
         if _rd.is_name(name):                                    # A SWING STRATEGY IS THE ENGINE'S RUN (library/engine_chart.py, step 3): one run per chart, cut at the visible end
@@ -2817,10 +2818,10 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                 else:
                     r = _ec.chart(ticker, name, ps, execution_, cands, res, i1)
             except (ValueError, _tl.NoData, _mt.Halt) as ex_:
-                meta[spec], marks[spec], vlines[spec], rects[spec] = {"error": str(ex_)}, [], [], []
+                meta[spec], marks[spec], vlines[spec], rects[spec] = _said.refused(str(ex_)), [], [], []
                 continue
             except Exception as ex_:                            # anything else (a minute fetch that failed): said on this chip, the chart's other chips unharmed
-                meta[spec], marks[spec], vlines[spec], rects[spec] = {"error": "%s: %s" % (type(ex_).__name__, ex_)}, [], [], []
+                meta[spec], marks[spec], vlines[spec], rects[spec] = _said.refused("%s: %s" % (type(ex_).__name__, ex_)), [], [], []
                 continue
             for k, v in r["cols"].items():
                 cols[spec + ":" + k] = v
@@ -2832,7 +2833,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
             continue
         if name in SERIES_FN:                                    # whole-series indicators (the swing structure): several columns + marks/vlines/rects, bar unit
             if _sw.is_name(name) and _sw.parse(name)["basis"] == "vw" and (group is not None or own):   # THE VWAP INPUT reads a security's own trades
-                meta[spec], marks[spec], vlines[spec], rects[spec] = {"error": "the VWAP input reads a security's trades: a group average or an own-moves lens has none"}, [], [], []
+                meta[spec], marks[spec], vlines[spec], rects[spec] = _said.refused("the VWAP input reads a security's trades: a group average or an own-moves lens has none"), [], [], []
                 continue
             full, off = history()
             r = _series_asof(SERIES_FN[name], name, ps, full, None if i1 is None else int(i1) + off)

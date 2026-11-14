@@ -44,9 +44,7 @@ def what_saved_work_reads(saved=None):
             saved = {}                                            # none saved yet; a file that cannot be read is no 'none' - it fails the round, said
     out, seen = [], set()
     for rec in saved.values():
-        spec = str(rec.get("spec") or "")
-        if not spec.startswith("rule:"):
-            continue
+        spec = rec["spec"]                                         # a saved strategy carries its spec (saved_strategies)
         rule = S._rule_of({"spec": spec, "res": "1D"})
         if "lineages" not in (rule.get("universe") or {}):
             continue

@@ -91,6 +91,8 @@ def save(name, recipe, path=None):
     rule = recipe.get("rule") if isinstance(recipe, dict) else None
     if not isinstance(rule, dict) or not isinstance(rule.get("buy"), list) or not isinstance(rule.get("sell"), list):
         raise ValueError("a saved strategy is a recipe with buy and sell lines: %r" % (recipe,))
+    if not isinstance(recipe.get("spec"), str) or not recipe["spec"]:
+        raise ValueError("%s: a saved strategy carries its spec - the rule as the page asks it, what every run, book and chart of it reads" % n)
     with fileio.folder_lock(_path(path)):                     # ONE WRITER AT A TIME (2026-11-10): live and the dev server save to the one list
         gone = lines.unknown_names(recipe)
         if gone:
@@ -122,8 +124,10 @@ def _selftest():
         if not cond:
             fails.append(name)
     p = Path(tempfile.mkdtemp(prefix="orchard-saved-")) / "strategies.json"
+    import rules as _RL
     R = {"rule": {"buy": [{"when": None, "while": [{"src": "rsi:2~s/1D", "what": "below", "obj": {"num": 5}}]}], "sell": []}, "exec": {"entry": "next_open"},
-         "indicators": [{"spec": "rsi:2~s/1D", "def": {"key": "rsi", "period": 2, "sres": "1D"}}]}
+         "indicators": [{"spec": "rsi:2~s/1D", "def": {"key": "rsi", "period": 2, "sres": "1D"}}],
+         "spec": _RL.written("rule:" + __import__("base64").urlsafe_b64encode(b'{"buy": [{"while": [{"src": "rsi:2~s/1D", "what": "below", "obj": {"num": 5}}], "exec": "next_open"}], "sell": [{"while": [{"src": "rsi:2~s/1D", "what": "above", "obj": {"num": 70}}], "exec": "next_open"}]}').decode("ascii").rstrip("="))}
     chk("nothing saved: none", every(p) == {})
     save("rsi2", R, p); save("Alpha", dict(R, exec={"entry": "resting"}), p); save("beta", R, p)
     chk("saved in name order, case aside: Alpha, beta, rsi2 - each recipe as given", list(every(p)) == ["Alpha", "beta", "rsi2"] and every(p)["rsi2"] == R and every(p)["Alpha"]["exec"] == {"entry": "resting"})
@@ -132,14 +136,15 @@ def _selftest():
     delete("beta", p)
     chk("deleted: gone from the file", list(every(p)) == ["Alpha", "rsi2"])
     bad = []
-    for fn in (lambda: save("", R, p), lambda: save("x" * 81, R, p), lambda: save("x", {"rule": {"buy": []}}, p), lambda: delete("nope", p)):
+    bare = {k: v for k, v in R.items() if k != "spec"}
+    for fn in (lambda: save("", R, p), lambda: save("x" * 81, R, p), lambda: save("x", {"rule": {"buy": []}}, p), lambda: save("x", bare, p), lambda: save("x", dict(R, spec=""), p), lambda: delete("nope", p)):
         try:
             fn()
         except ValueError as e:
             bad.append(str(e))
-    chk("loud: no name, a name too long, a recipe without its sell lines, deleting a name never saved", len(bad) == 4, bad)
+    chk("loud: no name, a name too long, a recipe without its sell lines, a recipe without its spec or with an empty one, deleting a name never saved - and nothing of them is saved",
+        len(bad) == 6 and "carries its spec" in bad[3] and "carries its spec" in bad[4] and "x" not in every(p), bad)
     import json as _json
-    import rules as _RL
     import base64 as _b64
     as_page = lambda r: "rule:" + _b64.urlsafe_b64encode(_json.dumps(r).encode("utf-8")).decode("ascii").rstrip("=")   # the page's own key order
     rr = {"sell": [{"while": [{"src": "rsi:2.0~s/1D", "what": "above", "obj": {"num": 70.0}}], "exec": "next_open"}], "buy": [{"while": [{"src": "(rsi:2)~s/1D", "what": "below", "obj": {"num": 5}}], "exec": "next_open"}]}

@@ -35,6 +35,7 @@ from pathlib import Path
 import fileio
 from memo import Memo
 import paths
+import said as _said
 
 PATH = paths.LINES
 SEED = paths.LINES_SEED
@@ -185,7 +186,7 @@ def served(path=None):
             line = I.resolve(usual(k, t), t)
             row["measures"], row["signed"] = (RL.measures(line) or [None])[0], F.signed(line)
         except ValueError as ex:
-            row["error"] = str(ex)
+            row.update(_said.refused(str(ex)))
         out[k] = row
     return out
 
@@ -630,7 +631,8 @@ def _selftest():
         chk("... a saved mix a book trades is refused at its delete and at its rename, by the book's name", said_m is not None and "the book 'b1'" in said_m and said_r is not None and "the book 'b1'" in said_r and "the mix" in MX.every(), (said_m, said_r))
         delete("free")
         chk("a definition nothing names is deleted", not holds("free"))
-        said_u = refused(lambda: SS.save("ghost", {"rule": {"buy": [row_("$nosuch:3")], "sell": []}}))
+        ghost = {"buy": [row_("$nosuch:3")], "sell": [row_("$nosuch:3")]}
+        said_u = refused(lambda: SS.save("ghost", {"rule": ghost, "spec": RL.encode(ghost)}))
         chk("A SAVED STRATEGY MAY NOT NAME A LINE THAT DOES NOT EXIST: refused at its save, by the line's name", said_u is not None and "nosuch" in said_u and "ghost" not in SS.every(), said_u)
     finally:
         globals()["PATH"], SS.PATH, PT.MIXES, PT.BOOKS = keep

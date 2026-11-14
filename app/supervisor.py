@@ -76,7 +76,7 @@ ENDED_BY_WINDOWS = 0x40010004
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
 GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/swing_strategy.py", "library/engine_chart.py", "library/readers.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "app/serve.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/releases.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py",
-             "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py")
+             "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
 PY = str(_VENV) if _VENV.exists() else sys.executable
 
@@ -996,10 +996,10 @@ class Versions:
         self._write()
         landing.leave(old_port)                        # the old one leaves the port and lives while a page it served is open
         self.retired.append((old, Path(old.cwd).parent, old_port))
-        self.slower = {sha: {"at": now_s(), "asks": verdict["slower"]}} if verdict.get("slower") else {}
+        self.slower = {sha: {"at": now_s(), "asks": verdict.get("slower") or [], "refused_once": verdict.get("refused_once") or []}} if (verdict.get("slower") or verdict.get("refused_once")) else {}   # what a person reads of a landing that held nothing: its slower asks, its refusals that stopped when asked again
         kept_write(self.slower_kept, self.slower)
         self._release_notes(sha, old_sha, time.time() - t0, verdict)
-        glog.write("%s answers now, %.0f s after the gate: %s" % (sha[:7], time.time() - t0, json.dumps({k: verdict[k] for k in ("passes", "secs", "slower", "slow_on_both", "refused_by_both") if k in verdict})[:900]))
+        glog.write("%s answers now, %.0f s after the gate: %s" % (sha[:7], time.time() - t0, json.dumps({k: verdict[k] for k in ("passes", "secs", "slower", "slow_on_both", "refused_by_both", "refused_once") if k in verdict})[:900]))
         self.log.write("landing %s: answers now" % sha[:7])
         return True
 
@@ -1008,7 +1008,7 @@ class Versions:
         r = self.git("log", "--format=%h %s", "%s..%s" % (was, sha)) if was else None
         commits = [ln[:200] for ln in (r.stdout.splitlines() if r is not None and r.returncode == 0 else [])]
         note = {"at": now_s(), "sha": sha, "from": was, "after_gate_s": round(secs), "commits": commits,
-                "warm": {k: verdict.get(k) for k in ("passes", "secs", "slower", "slow_on_both", "first_reads", "refused_by_both")}}
+                "warm": {k: verdict.get(k) for k in ("passes", "secs", "slower", "slow_on_both", "first_reads", "refused_by_both", "refused_once")}}
         try:
             fileio.append_line(sup_dir() / "releases.jsonl", json.dumps(note))
         except OSError as ex:
@@ -1606,6 +1606,9 @@ class Supervisor:
         if key.startswith("landed slower "):
             return ("Nothing is held: this version answers a person. The asks above took more of their own work than in the version before it (2026-11-07: "
                     "performance is not too much of an issue at the moment); a later release that answers them with no more work clears it.")
+        if key.startswith("landed refusing once "):
+            return ("Nothing is held: this version answers a person. The asks above were refused by it where the version before it answered, and answered when the two were "
+                    "asked again in turn - a refusal born of another machine at that second, or the code refusing now and then: read their [ask] lines in server.log at the landing's moment.")
         if key.startswith("landing held "):
             return "The version answering a person stays; this commit does not land. A new commit on candidate replaces it, or POST /retry-landing once what held it has passed."
         if key.startswith("book ") and key.endswith(" in trouble"):
@@ -1668,8 +1671,10 @@ class Supervisor:
                 if sha in (c.candidate, c.origin):
                     ev["landing held " + sha[:7]] = Alert(h["why"], SESSIONS)
             s = c.versions.slower.get(c.versions.sha) if c.versions.sha else None
-            if s:
+            if s and s.get("asks"):
                 ev["landed slower " + c.versions.sha[:7]] = Alert("\n".join(s["asks"]), SESSIONS)
+            if s and s.get("refused_once"):
+                ev["landed refusing once " + c.versions.sha[:7]] = Alert("\n".join(s["refused_once"]), SESSIONS)
         if c.nightly and not c.nightly.get("ok") and c.nightly.get("sha") == c.head:
             ev["nightly suite red " + c.nightly["sha"][:7]] = Alert("\n".join(c.nightly.get("tail") or []), SESSIONS)
         if c.fetch_err_since and time.time() - c.fetch_err_since > FETCH_FAILING_AFTER:
@@ -2104,7 +2109,8 @@ def _versions_rig(check, tmp, py):
         return verdicts[Path(d).name]
 
     verdicts = {"bbb": {"ready": True, "passes": 1}, "ccc": {"ready": False, "why": "mix 'a': the new code answers 500, the old one 200"},
-                "ddd": {"ready": True, "passes": 1, "slower": ["mix 'the frontier': 3.2 s, the old one 2.6 s; its own work 2.59 s at the least, the old one's 2.44 s at the most"]}}
+                "ddd": {"ready": True, "passes": 1, "slower": ["mix 'the frontier': 3.2 s, the old one 2.6 s; its own work 2.59 s at the least, the old one's 2.44 s at the most"],
+                        "refused_once": ["open \"desktop's page open\": the new code refuses 1 part of its 200 where the old one answers 200; asked again in turn it answered in pair 1, and so did the ask itself"]}}
     v = Hand(tmp, Log("rig"), 1, warm=warm)
     port_a = a_port()
     old = v.child("aaa", port_a, True)
@@ -2259,7 +2265,9 @@ def _versions_rig(check, tmp, py):
               "version's holds nothing - the version answers, the ask on the release notes' list, kept across restarts, and an alert while it answers that says nothing is held",
               stood and v.sha == "ddd" and v.children[0].alive() and notes[-1]["sha"] == "ddd" and notes[-1]["warm"]["slower"] == verdicts["ddd"]["slower"]
               and list(kept_s) == ["ddd"] and kept_s["ddd"]["asks"] == verdicts["ddd"]["slower"]
-              and "landed slower ddd" in ev_ and "the frontier" in ev_["landed slower ddd"] and "Nothing is held" in ev_["landed slower ddd"], (stood, v.sha, notes[-1], kept_s, ev_))
+              and "landed slower ddd" in ev_ and "the frontier" in ev_["landed slower ddd"] and "Nothing is held" in ev_["landed slower ddd"]
+              and notes[-1]["warm"]["refused_once"] == verdicts["ddd"]["refused_once"] and kept_s["ddd"]["refused_once"] == verdicts["ddd"]["refused_once"]
+              and "landed refusing once ddd" in ev_ and "page open" in ev_["landed refusing once ddd"] and "Nothing is held" in ev_["landed refusing once ddd"], (stood, v.sha, notes[-1], kept_s, ev_))
         c_ = Code(tmp, Log("rig"), gate_cmds=[])
         c_.fetch = lambda: None
         merged = []

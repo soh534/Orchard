@@ -50,6 +50,8 @@ from pathlib import Path
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
+import said as _said
+
 for _stream in (sys.stdout, sys.stderr):                 # a log line must never fail a build under a redirected stdout (cp1252): utf-8, replace
     try:
         _stream.reconfigure(encoding="utf-8", errors="replace")
@@ -1605,7 +1607,7 @@ def _keep_each(sizes, log):
             out[z] = r
             log(f"the universes' cube at {z}: {r['laid']} laid, {r['again']} laid again, {r['continued']} continued, {r['lacking']} lacking, through {XT.wall(r['reach'])} in {time.time() - t0:.0f}s")
         except Exception as ex:
-            out[z] = {"error": str(ex)[:200]}
+            out[z] = _said.refused(str(ex)[:200])
             log(f"the universes' cube at {z}: {type(ex).__name__}: {str(ex)[:160]}")
     return out
 

@@ -232,8 +232,8 @@ def _books(log):
     import saved_strategies as _ss
     import strategy as _eng
     for name, recipe in _ss.every().items():
-        u, spec = recipe.get("universe"), recipe.get("spec")
-        if not isinstance(u, dict) or "list" in u or not spec:
+        u, spec = recipe.get("universe"), recipe["spec"]          # a saved strategy carries its spec (saved_strategies)
+        if not isinstance(u, dict) or "list" in u:
             continue
         t0 = _time.time()
         try:

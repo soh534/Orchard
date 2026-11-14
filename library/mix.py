@@ -369,9 +369,7 @@ def sleeves_of(M):
         R = saved.get(sl["name"])
         if R is None:
             raise ValueError("the mix's sleeve %r is not among the saved strategies" % sl["name"])
-        spec = R.get("spec")
-        if not isinstance(spec, str) or not spec.startswith("rule:"):
-            raise ValueError("the sleeve %r was saved before the mix existed: open it on the chart and save it again (the page writes the rule as the engine reads it)" % sl["name"])
+        spec = R["spec"]                                          # a saved strategy carries its spec, its rule as the page asks it (saved_strategies)
         rule = RL.decode(I.split_costs(spec)[0])
         if not rule.get("universe"):
             raise ValueError("the sleeve %r trades this chart's security alone: a sleeve of a mix names what it trades (a universe or a list)" % sl["name"])
