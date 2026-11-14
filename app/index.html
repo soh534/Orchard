@@ -491,8 +491,9 @@
   --on-light-tile: #0d0f12;
   --on-dark-tile: #e6e6e6;
   }
+  *, *::before, *::after { line-height: var(--line, round(nearest, calc(var(--lh, 1.4) * 1em), 1px)); }   /* A LINE IS LAID ON WHOLE PIXELS WHERE IT IS BORN: each element's own font size times its line ratio (--lh, inherited), rounded - or a line set in pixels (--line, inherited). A box and the scroll range the browser counts for it are one number only on whole pixels: lines of 13 x 1.4 = 18.2 px laid a room 281.55 px high, scrolled as 282, and its last chart ended 0.59 px under its edge */
   body { margin: 0; background: var(--ground); color: var(--ink);
-         font: 13px/1.4 -apple-system, Segoe UI, Roboto, sans-serif;
+         font: 13px -apple-system, Segoe UI, Roboto, sans-serif;
          height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
   #bar { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; flex: 0 0 auto;
          padding: 8px 12px; background: var(--bar); border-bottom: 1px solid var(--border); }
@@ -530,7 +531,7 @@
   #play { font-weight: 700; }
   #date { font-variant-numeric: tabular-nums; min-width: 96px; font-weight: 600; }
   #slider { width: 360px; }
-  #stage { flex: 1 1 auto; min-height: 0; display: flex; }
+  #stage { flex: 1 1 0; min-height: 0; display: flex; }   /* THE STAGE IS WHAT THE PAGE LEAVES (a basis of auto read it from what the dock laid inside it, and a box joining the page shrank in proportion beside it) */
   #mapcol { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
   #map, #comovemap, #map2, #comovemap2 { flex: 1 1 0; min-width: 0; min-height: 0; width: auto; display: block; }   /* inside .splitwrap: one svg fills the row, two share it (the prediction split, 2026-09-09) */
   .splitwrap { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
@@ -553,7 +554,7 @@
      a bar must never change the height of the row it lives in (a wait that reflows the pane reads as
      jitter — 2026-08-20: the chart's bar pushed the header and the price pane down 26px on every wait),
      so every host reserves one 15px line and the bar fits it exactly. */
-  .pbar { position: relative; height: 15px; line-height: 15px; border-radius: 3px; background: var(--control); overflow: hidden; }
+  .pbar { position: relative; height: 15px; --line: 15px; border-radius: 3px; background: var(--control); overflow: hidden; }
   .pbar-fill { position: absolute; top: 0; left: 0; height: 100%; background: var(--pbar-fill); border-radius: 3px; transition: width .15s; }
   .pbar-fill.indet { width: 34%; animation: pbar-slide 1.05s ease-in-out infinite; }
   @keyframes pbar-slide { 0% { left: -34%; } 100% { left: 100%; } }
@@ -576,7 +577,7 @@
   #sideNotes { margin-top: 1px; color: var(--amber-2); }
   #side #tradesHdr { min-height: 40px; }           /* same skeleton rule, one level down (the doubled selector outranks #side h4's own 18px jolt-guard): the trades/ledger/holdings header wraps 1-2 lines depending on the strategy's name and counts (2 lines = 39px measured 2026-08-27 at the default panel width), and an unreserved header moved the trades list 14px on a strategy switch — because #sideDD is flex 1 1 0, every pixel the header frees redistributes and shifts BOTH lists. Same tripwire (14b7), same remedy when it fires */
   #chartLegend { min-height: 15px; }              /* the legend line is reserved too: blank states empty it, they must not collapse it */
-  #sideBusy { height: 15px; line-height: 15px; font-size: 11px; color: var(--amber); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* a RESERVED line: present idle or busy, so the HUD below never moves */
+  #sideBusy { height: 15px; --line: 15px; font-size: 11px; color: var(--amber); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* a RESERVED line: present idle or busy, so the HUD below never moves */
   #side.recomputing #sideHead, #side.recomputing #chart, #side.recomputing #chartLegend,
   #side.recomputing #ddBody, #side.recomputing #tradesList { opacity: .42; }   /* stale = visibly stale: a kept result must never look settled */
   #sideDD { flex: 1 1 0; min-height: 150px; overflow-y: auto; scrollbar-gutter: stable; }     /* the drawdowns and the list keep a usable height; a tall editor scrolls the panel instead of squeezing them */
@@ -588,7 +589,7 @@
   #stockpane.on { display: flex; }
   #vsplit.on { display: block; }
   /* ===== Dock (VS-style panels) ===== */
-  #dock { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
+  #dock { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; }   /* the dock is what the stage leaves: never sized by what it lays */
   #dockPark { display: none; }
   .drow { display: flex; flex-direction: row; flex: 1 1 0; min-width: 0; min-height: 0; }
   .dcol { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; min-height: 0; }
@@ -596,7 +597,7 @@
   .dtabs { flex: 0 0 auto; display: flex; align-items: stretch; background: var(--bar-2); border-bottom: 1px solid var(--border); }
   .dtab { display: flex; align-items: center; gap: 6px; padding: 2px 9px; font-size: 11px; color: var(--ink-3); cursor: grab; border-right: 1px solid var(--border); user-select: none; white-space: nowrap; }
   .dtab.act { color: var(--ink); background: var(--bar); box-shadow: inset 0 -2px 0 var(--long); }
-  .dtab .dx { opacity: .5; font-size: 12px; line-height: 1; cursor: pointer; }
+  .dtab .dx { opacity: .5; font-size: 12px; --lh: 1; cursor: pointer; }
   /* FOLDED PANES (a laptop: the treemap and the chart stacked left the pictures no height): the fold on a pane's
      tab bar hides its controls - the treemap keeps its time controls, the clustering its cursor, the chart its first row */
   #dockGhost { position: fixed; z-index: 50; pointer-events: none; background: var(--long-glow); border: 2px solid var(--long); border-radius: 3px; display: none; }
@@ -676,7 +677,7 @@
   .cprice { width: 100%; display: block; cursor: grab; }
   .cvol { width: 100%; display: block; border-top: 1px solid var(--control); }
   .subpane { width: 100%; display: block; border-top: 1px solid var(--control); }
-  .cpane > .cprice, .cpane > .cvol, .cpane > .subpane { flex: 0 0 auto; box-sizing: border-box; min-height: 0; --share: calc(var(--w, 0) * (100cqh - var(--fixed, 0px)) / var(--wdef, 1)); height: max(var(--floor, 0px), var(--share)); }   /* A PANE IS THE LARGER OF ITS MINIMUM AND ITS WEIGHT'S SHARE: its minimum (--floor, a readable height) or its weight's share of the area - the chart area's own height (100cqh, #stockRoom a size container) less what of its layout is not a pane, over the default weights of the layout's panes (shareTheArea writes --w on the pane, --fixed and --wdef on the block), so the panes follow the area as the browser lays it out; the volume has no minimum, so it is never squeezed below its share */
+  .cpane > .cprice, .cpane > .cvol, .cpane > .subpane { flex: 0 0 auto; box-sizing: border-box; min-height: 0; --share: round(down, calc(var(--w, 0) * (100cqh - var(--fixed, 0px)) / var(--wdef, 1)), 1px); height: max(var(--floor, 0px), var(--share)); }   /* A PANE IS THE LARGER OF ITS MINIMUM AND ITS WEIGHT'S SHARE: its minimum (--floor, a readable height) or its weight's share of the area - the chart area's own height (100cqh, #stockRoom a size container) less what of its layout is not a pane, over the default weights of the layout's panes (shareTheArea writes --w on the pane, --fixed and --wdef on the block), so the panes follow the area as the browser lays it out; the volume has no minimum, so it is never squeezed below its share */
   .cpane > .cprice { height: calc(var(--strip, 0px) + max(var(--floor, 0px), var(--share))); }   /* THE STRIP TAKES NOTHING OF THE CANDLES: the price pane is its candles' height and its strip's rows below them */
   .cpane.lead.shared > .cprice, .cpane:not(.shared) > .cprice { --floor: 160px; }   /* THE FLOORS ARE A NAME'S CHART'S, wherever it stands: its candles keep a readable height */
   .cpane.shared:not(.lead) > .cprice { --floor: 110px; }   /* a companion keeps a readable height in a short chart */
@@ -693,7 +694,7 @@
   #splitter { flex: 0 0 6px; cursor: col-resize; background: var(--splitter); display: none; }
   #splitter:hover { background: var(--hover); }
   #sidePnl { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; margin: 1px 0 2px; }
-  #side h4 { margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: var(--ink-2); min-height: 18px; line-height: 18px; }   /* a header line is the same height with or without the list-toggle buttons in it (a single-name strategy's "Trades (N)" vs a basket's holdings/ledger toggle) — no 1px jolt below it on a strategy switch */
+  #side h4 { margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: var(--ink-2); min-height: 18px; --line: 18px; }   /* a header line is the same height with or without the list-toggle buttons in it (a single-name strategy's "Trades (N)" vs a basket's holdings/ledger toggle) — no 1px jolt below it on a strategy switch */
   .ddrow { padding: 2px 0; border-top: 1px solid var(--control); }
   .ddrow .k { color: var(--ink-3); }
   .ddrow .v { float: right; font-variant-numeric: tabular-nums; }
@@ -731,7 +732,7 @@
   #chartLegend i { font-style: normal; }
   #chartLegend .cs { color: var(--blue); }
   #chartLegend .cb { color: var(--ink-4); }
-#alertBar { background: var(--alert-bg); color: var(--on-alert); padding: 4px 10px; font-size: 12px; line-height: 1.5; }
+#alertBar { background: var(--alert-bg); color: var(--on-alert); padding: 4px 10px; font-size: 12px; --lh: 1.5; }
 #alertBar .ab-why { opacity: 0.9; font-style: italic; }
 .paneErr { color: var(--down); font-size: 11px; padding: 2px 8px; background: var(--err-bg); border-bottom: 1px solid var(--err-line); white-space: pre-wrap; }   /* an ask the server could not honour: its own words, at the pane that asked */
 </style>
@@ -1878,7 +1879,7 @@ function renderLedger(V) {                        // a basket's ledger, newest f
     : `<b>${(e.w * 100).toFixed(1)}%</b> of book · <b>$${Math.round(e.cost * V.cap).toLocaleString("en-US")}</b> · `;
   const okResid = Math.abs(L.resid) < 1e-9;        // arithmetic as share-of-start, but nobody misreads −$1,585 as a position weight (the DDOG −16.2% incident)
   $("tradesHdr").innerHTML = _listToggle("ledger") + `Ledger <span class="muted">(${L.ev.length} events · newest first)</span>`;
-  let html = `<div style="padding:4px 5px;border-bottom:1px solid var(--border-2);font-size:11px;line-height:1.65">`
+  let html = `<div style="padding:4px 5px;border-bottom:1px solid var(--border-2);font-size:11px;--lh:1.65">`
     + `<div class="muted">on a $<input id="ledCap" type="number" min="100" step="100" value="${V.cap}" style="width:64px;font-size:11px"> start → <b style="color:var(--ink)">$${Math.round((1 + L.curve) * V.cap).toLocaleString("en-US")}</b> (${L.curve >= 0 ? "+" : ""}${(L.curve * 100).toFixed(1)}%)</div>`
     + `<div>realized <b style="color:${L.realized >= 0 ? tone("up") : tone("down")}">${money(L.realized)}</b> `
     + `<span class="muted">+ open</span> <b style="color:${L.openPnl >= 0 ? tone("up") : tone("down")}">${money(L.openPnl)}</b> `
@@ -4411,19 +4412,21 @@ memory({ chartH: 130 });
 $("chartSplit").addEventListener("mousedown", e => {         // strategy panel: resize the equity chart height
   e.preventDefault();
   const ch = $("chart"), h0 = ch.clientHeight || chartH, y0 = e.clientY;
-  const onMove = ev => { chartH = Math.max(60, h0 + (ev.clientY - y0)); ch.style.height = chartH + "px"; };
+  const onMove = ev => { chartH = Math.max(60, Math.round(h0 + (ev.clientY - y0))); ch.style.height = chartH + "px"; };   // a height dragged is laid on whole pixels
   const onUp = () => { document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); };
   document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
 });
+function sideWhole() { const dd = $("sideDD"), tr = $("sideTrades"); layWhole([dd, tr], [+dd.dataset.share || 1, +tr.dataset.share || 2], false); }   // the drawdowns and the trades: their shares of the strategy pane on whole pixels
+new ResizeObserver(() => { sideWhole(); }).observe(document.getElementById("sideDD").parentElement);
 $("ddSplit").addEventListener("mousedown", e => {            // strategy panel: resize drawdowns vs trades
   e.preventDefault();
   const dd = $("sideDD"), tr = $("sideTrades");
-  const wDD0 = +dd.style.flexGrow || 1, wTR0 = +tr.style.flexGrow || 2;
+  const wDD0 = +dd.dataset.share || 1, wTR0 = +tr.dataset.share || 2;
   const pxPerW = ((dd.clientHeight + tr.clientHeight) || 1) / (wDD0 + wTR0), y0 = e.clientY;
   const onMove = ev => {
     let dW = (ev.clientY - y0) / pxPerW;
     dW = Math.max(-(wDD0 - 0.3), Math.min(wTR0 - 0.3, dW));
-    dd.style.flexGrow = wDD0 + dW; tr.style.flexGrow = wTR0 - dW;
+    dd.dataset.share = wDD0 + dW; tr.dataset.share = wTR0 - dW; sideWhole();
   };
   const onUp = () => { document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); };
   document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
@@ -7118,6 +7121,21 @@ uiView("the dock's buttons", () => dockPresent.value, V => {   // each view butt
   $("dockChart").classList.toggle("on", V.chart); $("dockRank").classList.toggle("on", V.rank); $("dockEvents").classList.toggle("on", V.events);
   $("dockPort").classList.toggle("on", V.portfolio); $("dockBooks").classList.toggle("on", V.books); $("dockStrat").classList.toggle("on", V.strategy);
 });
+function layWhole(kids, shares, horiz) {         // A SHARE OF A BOX IS LAID ON WHOLE PIXELS: the kids grow by their shares to fill the space they share, then each takes the whole pixels between its rounded edges - the edges of a box and of what it scrolls are then one number for the browser and the layout alike
+  if (!kids.length) { return; }
+  kids.forEach((k, i) => { k.style.flex = shares[i] + " 1 0"; });
+  const [a, b] = horiz ? ["left", "right"] : ["top", "bottom"], rs = kids.map(k => k.getBoundingClientRect());
+  const first = rs[0][a], total = rs.reduce((s, r) => s + r[b] - r[a], 0), sum = shares.reduce((s, x) => s + x, 0) || 1;
+  let cum = 0, at = Math.round(first);
+  kids.forEach((k, i) => { cum += shares[i]; const edge = Math.round(first + total * cum / sum); const n = Math.max(0, edge - at); k.style.flex = n + " 1 " + n + "px"; at = edge; });   // its whole pixels its basis: exactly them while the box holds their sum (a basis of 0 left a bordered kid its border as a floor: 276.67 for 276), and growing or giving way in proportion at once when the box moves (a size held rigid squeezed the page's other boxes until the box was laid again)
+}
+function dockWhole() {                             // the dock's splits on whole pixels, the outer first: an inner split shares the box its own split gave it
+  for (const box of $("dock").querySelectorAll(".drow, .dcol")) {
+    const kids = [...box.children].filter(c => !c.className.startsWith("dsplit"));
+    layWhole(kids, kids.map(k => +k.dataset.share || 1), box.classList.contains("drow"));
+  }
+}
+new ResizeObserver(() => { dockWhole(); }).observe(document.getElementById("dock"));   // the window or the bars above the dock moved its box: its splits laid again
 function renderDock() {
   const scrolled = [];                             // WHERE YOU WERE IN A LIST IS PANEL STATE: moving a node loses its scroll position (a browser fact), so every scrolled box is recorded before parking and restored after re-homing
   for (const el of $("dock").querySelectorAll("*")) { if (el.scrollTop > 0 || el.scrollLeft > 0) { scrolled.push([el, el.scrollTop, el.scrollLeft]); } }
@@ -7125,13 +7143,14 @@ function renderDock() {
   const dock = $("dock"); dock.innerHTML = "";
   dock.appendChild(_dockShown ? dockNode(_dockShown) : dockStack({ t: "stack", active: 0, panels: [], empty: "all panels closed — reopen with the view buttons" }));
   applyFolds();
+  dockWhole();
   for (const [el, t, l] of scrolled) { el.scrollTop = t; el.scrollLeft = l; }
 }
 function dockNode(node) {
   if (node.t === "stack") { return dockStack(node); }
   const box = document.createElement("div"); box.className = node.t === "row" ? "drow" : "dcol";
   node.kids.forEach((k, idx) => {
-    const child = dockNode(k); child.style.flex = (node.sizes[idx] != null ? node.sizes[idx] : 1) + " 1 0"; box.appendChild(child);
+    const child = dockNode(k); child.dataset.share = node.sizes[idx] != null ? node.sizes[idx] : 1; box.appendChild(child);   // its share, laid on whole pixels by dockWhole
     if (idx < node.kids.length - 1) { box.appendChild(dockSplit(node, idx, box)); }
   });
   return box;
@@ -7248,8 +7267,9 @@ function dockSplit(node, idx, box) {               // draggable splitter between
       const d = ((horiz ? ev.clientX : ev.clientY) - start) / total;
       const a = Math.max(0.08, Math.min(sum - 0.08, s0 + d * sum)), b = sum - a;
       node.sizes[idx] = a; node.sizes[idx + 1] = b;
-      if (kidsEls[idx]) { kidsEls[idx].style.flex = a + " 1 0"; }
-      if (kidsEls[idx + 1]) { kidsEls[idx + 1].style.flex = b + " 1 0"; }
+      if (kidsEls[idx]) { kidsEls[idx].dataset.share = a; }
+      if (kidsEls[idx + 1]) { kidsEls[idx + 1].dataset.share = b; }
+      dockWhole();
       if (!raf) { raf = requestAnimationFrame(() => { raf = null; dragStretch(); }); }
     };
     const onUp = () => {
@@ -9473,7 +9493,7 @@ async function boot() {
   if (!uni || uni.error || !uni.life) {                         // no dataset yet (a cold machine mid-setup, or a failed build): show the DERIVED status where the map would be, poll it, and boot when the dataset lands — loud, never blank
     const why = (uni && uni.error) || (uni ? "no life" : "server unreachable (restarting?) — this page retries by itself");
     const map = $("map");
-    if (map) { map.innerHTML = '<div id="bootWait" style="padding:40px 24px;color:var(--boot-ink);font-size:14px;line-height:1.7"><b>No dataset yet.</b> ' + why.slice(0, 160) + '<br><span id="bootWaitStatus" style="color:var(--boot-ink-2)">asking the server what it is doing…</span></div>'; }
+    if (map) { map.innerHTML = '<div id="bootWait" style="padding:40px 24px;color:var(--boot-ink);font-size:14px;--lh:1.7"><b>No dataset yet.</b> ' + why.slice(0, 160) + '<br><span id="bootWaitStatus" style="color:var(--boot-ink-2)">asking the server what it is doing…</span></div>'; }
     const tick = () => fetch("/datastatus").then(r => r.json()).then(d => {
       _dsSeen = d;                                              // the chip's view fills the wait's status line
       if (d.through && d.through !== "None") { location.reload(); }   // the dataset exists now: boot for real
