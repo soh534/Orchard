@@ -91,12 +91,15 @@ def hand(pointer, door=DOOR):
     try:
         with urllib.request.urlopen(req, timeout=120) as r:
             return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as ex:                       # something answered, and it is not the door: say what answered
+        raise Refused("the supervisor at %s answered %d %s, not the door's reading (one that has no /review yet?): the door read nothing, and nothing is kept"
+                      % (door, ex.code, (ex.read() or b"").decode("utf-8", "replace").strip()[:80] or ex.reason))
     except (urllib.error.URLError, OSError, ValueError) as ex:
         raise Refused("no supervisor answers at %s (%s): the door read nothing, and nothing is kept" % (door, ex))
 
 
-def _answer(kind, written, transcript, off, door):
-    got = hand({"kind": kind, "written": written, "transcript": str(transcript), "offset": off}, door)
+def _answer(written, transcript, off, door):
+    got = hand({"written": written, "transcript": str(transcript), "offset": off}, door)
     if not got.get("opened"):
         raise Refused("the door does not open for %s: %s (nothing is kept)" % (got.get("sha") or written, got.get("why") or "no answer"))
     print("the door opens for %s: %s" % (got["sha"], got["opened"]))
@@ -115,7 +118,7 @@ def accept(written, transcript, door=DOOR, bound=None, t0=None):
         off, d, _ = roles.await_line(transcript, b"review.py", holds, bound, t0 if t0 is not None else time.time(), "the line of this accept")
     except roles.Unknown as ex:
         raise Refused(str(ex))
-    return _answer("accept", written, transcript, off, door)
+    return _answer(written, transcript, off, door)
 
 
 def word(written, transcript, door=DOOR):
@@ -129,7 +132,7 @@ def word(written, transcript, door=DOOR):
     except roles.Unknown:
         raise Refused("no line of the owner's own in this turn of %s is the prompt land %s: run this in the turn the owner said it" % (transcript, written))
     print("the owner's word: %r, said at %s on %s (the line at byte %d of %s)" % (roles.own_text(d).strip(), d.get("timestamp"), roles.said_by(d)[1], off, transcript))
-    return _answer("word", written, transcript, off, door)
+    return _answer(written, transcript, off, door)
 
 
 def _selftest():
@@ -186,7 +189,14 @@ def _selftest():
 
             def do_POST(self):
                 handed.append(json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8")))
-                data = json.dumps(answers.pop(0)).encode("utf-8")
+                a = answers.pop(0)
+                if isinstance(a, int):                         # a supervisor without /review: its own not-found
+                    self.send_response(a)
+                    self.send_header("Content-Length", "9")
+                    self.end_headers()
+                    self.wfile.write(b"not found")
+                    return
+                data = json.dumps(a).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
@@ -224,7 +234,7 @@ def _selftest():
         out, said = run(lambda: accept(sha[:9], tr, door))
         t.join()
         chk("AN ACCEPT HANDS THE DOOR A POINTER AT THIS CALL'S OWN LINE, waited for until the app writes it, and prints the door's own words: the line's first byte, the sha as written",
-            not said and handed[-1] == {"kind": "accept", "written": sha[:9], "transcript": str(tr), "offset": size_was} and "the door opens for %s: accepted by claude-fable-x" % sha in out, (handed, out, said))
+            not said and handed[-1] == {"written": sha[:9], "transcript": str(tr), "offset": size_was} and "the door opens for %s: accepted by claude-fable-x" % sha in out, (handed, out, said))
         for why in ("its line is not in a transcript of this project's own folder (x)", "its line is older than the commit, so it cannot name it",
                     "the supervisor cannot read the commit it names: abcdef0123 names no commit, even after a fetch"):
             answers.append({"sha": sha, "why": why})
@@ -236,13 +246,19 @@ def _selftest():
         answers.append({"sha": sha, "opened": "on the owner's word, said at 2026-01-01T00:00:00Z on desktop_app"})
         out, said = run(lambda: word(sha[:8], tr, door))
         chk("THE OWNER'S WORD: the owner's own line of this turn, the whole prompt land <sha>, said back and handed in (the reminder's words in an earlier line never read as the owner's)",
-            not said and handed[-1] == {"kind": "word", "written": sha[:8], "transcript": str(tr), "offset": size_owner} and "the owner's word: 'land %s'" % sha[:8] in out
+            not said and handed[-1] == {"written": sha[:8], "transcript": str(tr), "offset": size_owner} and "the owner's word: 'land %s'" % sha[:8] in out
             and "on the owner's word" in out, (handed[-1], out, said))
         n_handed = len(handed)
         for text in ("do not land %s" % sha[:8], "land %s?" % sha[:8]):
             with open(tr, "a", encoding="utf-8") as f:
                 f.write(json.dumps(dict(prompt, turnPosition={"promptIndex": 6}, message={"role": "user", "content": text})) + "\n")
             chk("...a prompt that only holds the words (%r) is no word: refused, nothing handed" % text, "is the prompt land" in run(lambda: word(sha[:8], tr, door))[1] and len(handed) == n_handed)
+        answers.append(404)
+        with open(tr, "a", encoding="utf-8") as f:
+            f.write(call_line("claude-fable-x", "a8", "python app/review.py accept %s" % sha[:9]))   # this turn's own accept line
+        out, said = run(lambda: accept(sha[:9], tr, door))
+        chk("A SUPERVISOR WITHOUT THE DOOR'S READING is said as what answered (404 not found), never as no supervisor - nothing kept",
+            "answered 404 not found" in said and "no supervisor answers" not in said and "nothing is kept" in said, said)
         srv.shutdown()
         srv.server_close()
         srv = None

@@ -1233,33 +1233,48 @@ class Code:
                     return "built from %s, %s" % (tip[:7], words), None
                 why.append("its build's tip %s: %s" % (tip[:7], "; ".join(no)))
                 continue
-            words, no = self._read_review(rec, sha, since)
+            words, no, _ = self._read_review(rec, sha, since)
             if words:
                 return words, None
             why.append(no)
         return None, why or ["no record points at it"]
 
     def keep_record(self, rec):
-        """THE RECORDS' ONE WRITER: a pointer handed in once its line opens the door (take_review), or the queue's build of a tip."""
+        """THE RECORDS' ONE WRITER: a pointer handed in once its line opens the door (take_review), or the queue's build of a tip. A pointer
+        already kept - the same commit, the same line - is not kept again. Returns whether it was kept now."""
         with self.records_lock:
+            same = lambda r: (r.get("sha"), r.get("transcript"), r.get("offset"), r.get("of")) == (rec.get("sha"), rec.get("transcript"), rec.get("offset"), rec.get("of"))
+            if any(same(r) for r in self.review_records()):
+                return False
             fileio.append_line(sup_dir() / "reviews.jsonl", json.dumps(dict(rec, kept=now_s())))
+            return True
+
+    @staticmethod
+    def line_of(rec):
+        """THE LINE A POINTER NAMES, in the one form the door reads it: the transcript's path resolved and its case folded, the byte it
+        seeks to an integer - so one line is one pointer, however it was spelled when handed."""
+        return os.path.normcase(str(Path(rec["transcript"]).resolve())), int(rec["offset"])
 
     def take_review(self, handed):
-        """THE ACCEPT'S ANSWER IS THE DOOR'S OWN READING: a pointer app/review.py hands in ({kind, written, transcript, offset}) is read as the
-        door reads it, against the one commit its sha names here, and kept only when its line opens the door for that commit. Returns
-        {"sha", "opened": the words} or {"why"} - what review.py prints and exits by."""
-        if handed.get("kind") not in ("accept", "word"):
-            return {"why": "a review is an accept or a word, not %r" % handed.get("kind")}
+        """THE ACCEPT'S ANSWER IS THE DOOR'S OWN READING: a pointer app/review.py hands in ({written, transcript, offset}) is read as the door
+        reads it, against the one commit its sha names here, and kept only when its line opens the door for that commit - kept as the door
+        read it, never as it was handed: the line in its one form (line_of), its kind the one said_by read from it. A line that is no
+        accept and no land keeps nothing, whatever else is handed. Returns {"sha", "opened": the words} or {"why"} - what review.py prints
+        and exits by."""
         try:
             sha = review.resolve(handed.get("written"), self.live)
             since = review.commit_time(sha, self.live)
         except (review.Refused, ValueError) as ex:
             return {"why": "the supervisor cannot read the commit it names: %s" % ex}
-        ptr = {"kind": handed["kind"], "sha": sha, "transcript": handed.get("transcript"), "offset": handed.get("offset")}
-        words, why = self._read_review(ptr, sha, since)
+        try:
+            path, off = self.line_of(handed)
+        except (KeyError, TypeError, ValueError, OSError) as ex:
+            return {"sha": sha, "why": "the pointer names no line (%r)" % (ex,)}
+        ptr = {"sha": sha, "transcript": path, "offset": off}
+        words, why, kind = self._read_review(ptr, sha, since)
         if words is None:
             return {"sha": sha, "why": why}
-        self.keep_record(ptr)
+        self.keep_record(dict(ptr, kind=kind))
         return {"sha": sha, "opened": words}
 
     def _hold(self, where, sha, why):
@@ -1275,40 +1290,44 @@ class Code:
         self.queue_refused = {n: v for n, v in self.queue_refused.items() if queued.get(n) == v[0]}
 
     def _read_review(self, rec, tip, since):
-        """One record's line, read: (the words saying it opens the door for tip, None) or (None, why it does not)."""
-        path = Path(rec.get("transcript") or "")
-        if os.path.normcase(str(path.resolve().parent)) != os.path.normcase(str(self.transcripts.resolve())):
-            return None, "its line is not in a transcript of this project's own folder (%s)" % path
+        """One record's line, read: (the words saying it opens the door for tip, None, its kind - "accept" or "word", as said_by read the
+        line) or (None, why it does not, None)."""
+        try:
+            path, off = self.line_of(rec)
+        except (KeyError, TypeError, ValueError, OSError) as ex:
+            return None, "its pointer names no line (%r)" % (ex,), None
+        if os.path.dirname(path) != os.path.normcase(str(self.transcripts.resolve())):
+            return None, "its line is not in a transcript of this project's own folder (%s)" % path, None
         try:
             with open(path, "rb") as f:
-                f.seek(int(rec["offset"]))
+                f.seek(off)
                 d = json.loads(f.readline())
-        except (OSError, ValueError, KeyError, TypeError) as ex:
-            return None, "its line cannot be read at byte %s of %s (%s)" % (rec.get("offset"), path, ex)
+        except (OSError, ValueError) as ex:
+            return None, "its line cannot be read at byte %s of %s (%s)" % (off, path, ex), None
         who = roles.said_by(d)
         if who is None:
-            return None, "its line is neither a model's nor the owner's own typing (a peer, a brief, a task notice, a scheduled prompt, a tool's result)"
+            return None, "its line is neither a model's nor the owner's own typing (a peer, a brief, a task notice, a scheduled prompt, a tool's result)", None
         try:
             moment = datetime.datetime.fromisoformat(str(d.get("timestamp")).replace("Z", "+00:00")).timestamp()
         except ValueError:
-            return None, "its line carries no moment"
+            return None, "its line carries no moment", None
         if moment < since:
-            return None, "its line is older than the commit, so it cannot name it"
+            return None, "its line is older than the commit, so it cannot name it", None
         names = [(how, p_) for how, p_ in roles.named(d) if tip.startswith(p_)]
         if not names:
-            return None, "its line names no accept and no land of %s" % tip[:7]
+            return None, "its line names no accept and no land of %s" % tip[:7], None
         for how, p_ in names:
             try:
                 review.resolve(p_, self.live)
             except review.Refused as ex:
-                return None, "its line's %s %s: %s" % (how, p_, ex)
+                return None, "its line's %s %s: %s" % (how, p_, ex), None
             if how == "accept" and who[0] == "model":
                 if roles.is_fable(who[1]):
-                    return "accepted by %s at %s" % (who[1], d.get("timestamp")), None
-                return None, "its accept was written by %s, not a Fable model" % who[1]
+                    return "accepted by %s at %s" % (who[1], d.get("timestamp")), None, "accept"
+                return None, "its accept was written by %s, not a Fable model" % who[1], None
             if how == "land" and who[0] == "owner":
-                return "on the owner's word, said at %s on %s" % (d.get("timestamp"), who[1]), None
-        return None, "its line names %s, which this kind of line cannot say" % ", ".join("%s %s" % n for n in names)
+                return "on the owner's word, said at %s on %s" % (d.get("timestamp"), who[1]), None, "word"
+        return None, "its line names %s, which this kind of line cannot say" % ", ".join("%s %s" % n for n in names), None
 
     def _candidate_done(self):
         """The candidate went as far as it can: red at its gate, built on a main that has moved on, or a version that stayed out. Its work is the session's to push to the queue again; the queue goes on."""
@@ -1352,10 +1371,9 @@ class Code:
                 self.log.write("queue %s (%s) does not apply on main %s: %s" % (name, tip[:7], self.origin[:7], ", ".join(files) or (r.stderr or r.stdout)[-200:]))
                 continue
             built = here("rev-parse", "HEAD").stdout.strip()
+            self.keep_record({"kind": "built", "sha": built, "of": tip})   # kept BEFORE the push: a supervisor ended after it strands nothing; a build never pushed is a pointer nothing asks for
             p = self.git("push", "-q", "origin", "+%s:refs/heads/candidate" % built, ":refs/heads/" + name, timeout=120)   # the candidate is the queue's own: one that went as far as it can is replaced
             self.log.write("queue %s (%s) -> candidate %s on main %s: %s; %s" % (name, tip[:7], built[:7], self.origin[:7], "ok" if p[0] == 0 else "REFUSED " + (p[2] or p[1])[:200], opened))
-            if p[0] == 0:
-                self.keep_record({"kind": "built", "sha": built, "of": tip})
             self.queue_refused.pop(name, None)
             self.fetch()
             return
@@ -2938,6 +2956,52 @@ def _selftest():
           {k: (v[1][:160], v[2], v[3]) for k, v in seen.items()})
     landed = code.tick()
     check("...and the pointer it kept opens the door: the push is built, gated and landed", landed and g(A, "merge-base", "--is-ancestor", q8, "HEAD").returncode == 0, (landed, code.head))
+    g(D, "fetch", "-q", "origin"); g(D, "checkout", "-q", "-B", "q9", base)
+    (D / "q9.txt").write_text("q9\n"); g(D, "add", "q9.txt"); g(D, "commit", "-q", "-m", "q9"); g(D, "push", "-q", "origin", "HEAD:queue/q9")
+    q9 = rev(D)
+    opened_by(accept_line("claude-fable-x", q9), q9)
+    code.fetch()
+    git_was = code.git
+
+    def ends_after_push(*a, **k):
+        got = git_was(*a, **k)
+        if a[:1] == ("push",) and any("refs/heads/candidate" in str(x) for x in a):
+            raise RuntimeError("the supervisor ended here, right after the push")
+        return got
+    code.git = ends_after_push
+    try:
+        code._from_queue()
+        ended = False
+    except RuntimeError:
+        ended = True
+    code.git = git_was
+    built9 = rev(origin, "candidate")
+    code_e = Code(A, slog, gate_cmds=green)               # the next supervisor, on the same state
+    landed = code_e.tick()
+    promo = [x for x in tail(slog.path, 400) if "promote %s -> main: ok" % built9[:7] in x]
+    check("THE BUILD POINTER IS KEPT BEFORE THE PUSH: a supervisor ended right after the push - its queue branch gone, nothing written after it - and the next one on the "
+          "same state promotes and lands the candidate, the kept build followed to its tip's accept", ended and built9 != q9 and landed and code_e.head == built9
+          and "refs/heads/queue/q9" not in g(origin, "for-each-ref", "--format=%(refname)", "refs/heads/queue").stdout and promo and "built from %s, accepted by" % q9[:7] in promo[-1],
+          (ended, built9[:7], landed, promo[-1:]))
+    code = code_e
+    sv_.code = code
+    g(D, "checkout", "-q", "-B", "side", "origin/main")
+    (D / "side.txt").write_text("side\n"); g(D, "add", "side.txt"); g(D, "commit", "-q", "-m", "side"); g(D, "push", "-q", "origin", "HEAD:side")   # a commit the live repository can read, on no road
+    q10 = rev(D)
+    code.fetch()
+    at10 = said_line(accept_line("claude-fable-x", q10, written=q10[:9]), folder / "r6.jsonl")
+    r6 = folder / "r6.jsonl"
+    handed = {"written": q10[:9], "transcript": str(r6), "offset": at10}
+    first = code.take_review(handed)
+    again = [code.take_review(dict(handed, transcript=t_)) for t_ in (str(r6).lower(), str(r6).replace("\\", "/"), str(r6.parent / ".." / r6.parent.name / r6.name))]
+    again.append(code.take_review(dict(handed, offset=str(at10))))
+    peer_at = said_line(owner_line("python app/review.py accept %s" % q10[:9], origin={"kind": "peer"}, clientPlatform=None), r6)
+    built = code.take_review({"kind": "built", "of": q10, "written": q10[:9], "transcript": str(r6), "offset": peer_at})
+    mine = [r for r in code.review_records() if r.get("sha") == q10]
+    check("THE POINTER KEPT IS WHAT THE DOOR READ: one line handed under other spellings of its path (its case, its slashes, a .. segment) and of its offset keeps one "
+          "record - its path the one the door resolved, its offset the integer it seeks to, its kind the line's own (an accept); a line that is no accept and no land keeps "
+          "nothing, whatever else is handed", first.get("opened") and all(a.get("opened") for a in again) and not built.get("opened") and len(mine) == 1
+          and mine[0]["kind"] == "accept" and mine[0]["transcript"] == code.line_of({"transcript": str(r6), "offset": 0})[0] and mine[0]["offset"] == at10, (first, again, built, mine))
 
     # (a2) THE DEV SERVER (2026-10-08): none without its file; with it, the dev checkout's serve.py as the live server is run (a worker
     # that exits 3 on a code change), a verify instance on the live price data with its own state beside the dev checkout; a checkout
