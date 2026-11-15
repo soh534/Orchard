@@ -254,17 +254,13 @@ def _corr_matrix(Z, NF, min_overlap):
     stretches small chance values by half again - noise crossed the merge cut and strangers glued by chance; removed): the merge cut
     CLU_CUT = 0.80 on 1 - agreement now says 'the same way on at least 60 % of the candles they share', the ink thresholds 67.5 % and
     37.5 %, each a frequency a person can check on the chart."""
-    M, T = Z.shape
-    C = np.eye(M)
     S = np.where(NF, np.sign(Z), 0.0)                                   # +1 up, -1 down against the composite; 0 where missing (or exactly flat)
-    NFi = NF.astype(np.int64)
-    for a in range(M - 1):
-        agree = _seqsum(S[a][None, :] * S[a + 1:], axis=1)              # the same way counts +1, apart -1
-        n2 = (NFi[a][None, :] & NFi[a + 1:]).sum(axis=1)
-        with np.errstate(invalid="ignore", divide="ignore"):
-            cc = np.where(n2 >= min_overlap, np.clip(agree / np.maximum(n2, 1), -1.0, 1.0), 0.0)
-        C[a, a + 1:] = cc
-        C[a + 1:, a] = cc
+    F = NF.astype(np.float64)
+    agree = S @ S.T                                                     # THE COUNT, ONE PRODUCT: the same way counts +1, apart -1, a missing candle 0 - whole numbers, the same sum in any order
+    n2 = F @ F.T                                                        # the candles both have
+    with np.errstate(invalid="ignore", divide="ignore"):
+        C = np.where(n2 >= min_overlap, np.clip(agree / np.maximum(n2, 1), -1.0, 1.0), 0.0)
+    np.fill_diagonal(C, 1.0)
     return C
 
 
@@ -830,6 +826,33 @@ def _selftest():
     chk("0a the share is its own scale: a jointly normal pair at correlation %.3f moves the same way on %.1f %% of candles (agreement %.3f = 2/pi x arcsin, %.3f expected)" % (pear(xb, yb), 50 * (1 + c_n), c_n, 2 / np.pi * np.arcsin(pear(xb, yb))),
         abs(c_n - 2 / np.pi * np.arcsin(pear(xb, yb))) < 0.02)
     chk("0a below the overlap floor the pair reads 0", _corr_matrix(z_(xa, ya), nf, 61)[0, 1] == 0.0)
+    # (0a) THE COUNT IS ONE PRODUCT: every cell the same bits as the count by its definition, pair by pair over the candles both have
+    rgc = np.random.default_rng(11)
+    Zc = rgc.standard_normal((9, 70))
+    Zc[2, 5:9] = 0.0                                                          # exactly flat candles: no direction
+    NFc = rgc.random((9, 70)) > 0.15                                          # missing cells everywhere
+    NFc[7, :45] = False                                                       # a name sharing fewer candles than the floor with every other
+    NFc[8, :] = False                                                         # a name with none at all
+    Zc = np.where(NFc, Zc, 0.0)
+
+    def by_definition(Z, NF, floor):
+        M_ = Z.shape[0]
+        out = np.eye(M_)
+        for a_ in range(M_):
+            for b_ in range(M_):
+                if a_ != b_:
+                    same = apart = both = 0
+                    for t_ in range(Z.shape[1]):
+                        if NF[a_, t_] and NF[b_, t_]:
+                            both += 1
+                            d_ = np.sign(Z[a_, t_]) * np.sign(Z[b_, t_])
+                            same += d_ > 0
+                            apart += d_ < 0
+                    out[a_, b_] = min(1.0, max(-1.0, (same - apart) / both)) if both >= floor else 0.0
+        return out
+    ref_c, got_c = by_definition(Zc, NFc, 40), _corr_matrix(Zc, NFc, 40)
+    chk("0a the count as two products: every cell the same bits as same less apart over the candles both have, with missing cells, flat candles and a pair under the floor (0)",
+        got_c.tobytes() == ref_c.tobytes() and (got_c[7, :7] == 0.0).all() and (got_c[8, :8] == 0.0).all() and (np.abs(got_c[:7, :7]) > 0).sum() > 7, str(np.abs(got_c - ref_c).max()))
 
     # (0) the JS-arithmetic helpers, by known values
     chk("toFixed ties away from zero (0.125 -> 0.13, -0.125 -> -0.13), 1.005 -> 1.00 (binary below the tie)",
@@ -876,6 +899,21 @@ def _selftest():
         and _log_returns_of(_Sw.closes)[0].shape == (6, 26) and abs(_log_returns_of(_Sw.closes)[0][0, 0] - math.log(_Ua["stocks"][0]["px"][5] / _Ua["stocks"][0]["px"][4])) < 1e-12)
     _S0 = _rig_struct(_Ua, 0, 30)
     chk("a window from the first candle: no candle before it, its first return unknown", _S0.closes.shape == (6, 32) and np.isnan(_S0.closes[:, 0]).all() and np.isnan(_log_returns_of(_S0.closes)[0][:, 0]).all())
+
+    # (1s) A LEVEL TAKES ITS OWN ROWS OF THE TREE'S RETURNS: one mass of six names placed LAST, after twenty strangers - all six share a
+    # factor (one mass at the root, raw), and inside it two triples share a factor each, so the mass's own cut is the two triples by
+    # construction; a level reading any rows but its members' cannot find them
+    rgs = np.random.default_rng(5)
+    Ns = 251
+    fs, ga, gb = rgs.normal(0, 0.02, Ns), rgs.normal(0, 0.01, Ns), rgs.normal(0, 0.01, Ns)
+    walk = lambda r: list(100.0 * np.cumprod(1 + r))
+    tri = [walk(fs + ga + rgs.normal(0, 0.002, Ns)) for _ in range(3)] + [walk(fs + gb + rgs.normal(0, 0.002, Ns)) for _ in range(3)]
+    Us = _rig_universe([f"N{k:02d}" for k in range(20)] + ["PA", "PB", "PC", "QA", "QB", "QC"], [walk(rgs.normal(0, 0.02, Ns)) for _ in range(20)] + tri)
+    ts = world_tree(_rig_struct(Us, 0, Ns - 1))
+    mass = [c for c in ts["root"]["children"] if set(_wt_members(c)[c["id"]]) == {"PA", "PB", "PC", "QA", "QB", "QC"}]
+    subs = sorted(sorted(_wt_members(k)[k["id"]]) for k in (mass[0]["children"] if mass else []))
+    chk("a level takes its own rows of the tree's returns: the six names placed last are one mass at the root, and the mass's own cut is its two triples by name",
+        len(mass) == 1 and subs == [["PA", "PB", "PC"], ["QA", "QB", "QC"]], str((len(mass), subs)))
 
     # (1) THE TREE by construction: T = 250 days. A, B, C share a hidden factor (B IS the factor -> the medoid); D and E
     # move against each other; Z00..Z24 are independent noise. F prices only 10 days -> below the gate -> counted in
@@ -1415,14 +1453,14 @@ WT_MIN_RECURSE = 6                                 # a node smaller than this st
 WT_MAX_DEPTH = 6
 
 
-def _wt_corr(CL, idx, remove_mkt, gated=True):
-    """One level's correlation matrix over the atoms in idx (rows of CL, the window's closes with the candle before first) that pass
+def _wt_corr(RF, idx, remove_mkt, gated=True):
+    """One level's correlation matrix over the atoms in idx (rows of RF = (R, fin): the tree's log returns, made once from its closes, and each row's finite count) that pass
     the window's coverage gate (gated=False: every row, for a leaf mass's COORDINATES only - the cut never sees an ungated matrix).
     -> (C, rows): C = the level's Float32 correlation matrix over rows (None under 2 rows), rows = the kept rows in idx order. Raw
     when remove_mkt is False (the root); else each member less the candle-mean of THIS level's members (the parent-composite factor,
     the recursive one-law residual)."""
-    R, fin = _log_returns_of(CL[idx])
-    T = CL.shape[1] - 1
+    R, fin = RF[0][idx], RF[1][idx]                                  # the level takes its rows of the tree's returns: a return is its own name's, whichever level reads it
+    T = RF[0].shape[1]
     gate = max(CMV_MIN_OVERLAP, min(126, math.floor(T * 0.8)))   # the correlation's floor of returns, said once (CMV_MIN_OVERLAP); a window too short for it is refused before the build (world_tree) and greyed on the page (/fit)
     keepm = (fin >= gate) if gated else np.ones(len(idx), dtype=bool)
     rows = [i for i, k in zip(idx, keepm) if k]
@@ -1432,11 +1470,11 @@ def _wt_corr(CL, idx, remove_mkt, gated=True):
     return _f32(_corr_matrix(Z, NF, CMV_MIN_OVERLAP)), rows
 
 
-def _wt_cluster(CL, idx, remove_mkt):
-    """One level: cluster the atoms in idx (rows of CL) over the window's candles. -> (groups, loose, C, rows).
+def _wt_cluster(RF, idx, remove_mkt):
+    """One level: cluster the atoms in idx (rows of RF, the tree's returns) over the window's candles. -> (groups, loose, C, rows).
     groups = lists of LOCAL indices into rows (each >= CLU_MIN_GROUP); loose = local indices that
     joined no group; C = the level's correlation matrix over rows (for medoid + cohesion)."""
-    C, rows = _wt_corr(CL, idx, remove_mkt)
+    C, rows = _wt_corr(RF, idx, remove_mkt)
     if C is None:
         return [], list(range(len(rows))), None, rows
     DM = _f32(1.0 - C)
@@ -1608,7 +1646,7 @@ def _wt_edges(C, groups, loose, resid):
     return edges
 
 
-def _wt_node(CL, tk, dv, idx, nid, depth, remove_mkt):
+def _wt_node(RF, tk, dv, idx, nid, depth, remove_mkt):
     """Build one tree node over the atom rows idx. Children = the level's clusters (recursed while big
     enough) + loose atoms as direct leaves. Cohesion (set by the parent on each child) = mean pairwise
     corr among the child's members AT THE PARENT LEVEL's frame — the zoom expands the LOOSEST node
@@ -1618,15 +1656,15 @@ def _wt_node(CL, tk, dv, idx, nid, depth, remove_mkt):
     node = {"id": nid, "n": len(idx), "depth": depth}
     if len(idx) < WT_MIN_RECURSE or depth >= WT_MAX_DEPTH:   # a leaf mass: no cut, every member an atom, no agg, no edges - exactly as before; only its COORDINATES come from an (ungated) matrix of its members, for the blob's arrangement
         groups, loose, C, rows = [], list(range(len(idx))), None, list(idx)
-        Cxy, _rows = _wt_corr(CL, idx, remove_mkt, gated=False)
+        Cxy, _rows = _wt_corr(RF, idx, remove_mkt, gated=False)
     else:
-        groups, loose, C, rows = _wt_cluster(CL, idx, remove_mkt)
+        groups, loose, C, rows = _wt_cluster(RF, idx, remove_mkt)
         Cxy = C
     kids = []
     for ci, g in enumerate(groups):
         _dv.check()                                    # between the level's clusters too
         rowsg = [rows[k] for k in g]
-        child = _wt_node(CL, tk, dv, rowsg, nid + "." + str(ci), depth + 1, True)
+        child = _wt_node(RF, tk, dv, rowsg, nid + "." + str(ci), depth + 1, True)
         sub = C[np.ix_(g, g)]
         child["coh"] = float((sub.sum() - len(g)) / max(1, len(g) * (len(g) - 1)))
         if len(g) > 1:
@@ -1730,7 +1768,7 @@ def _world_tree_build(S, key):
     tk = list(S.ids)
     with np.errstate(invalid="ignore"):
         dv = np.nan_to_num(CL[:, 1:]).sum(axis=1)        # crude window activity for the topdv fallback name
-    root = _wt_node(CL, tk, dv, list(range(len(tk))), "r", 0, False)   # ROOT: remove_mkt=False — RAW correlations; there is nothing above the world (every node checks the asking job)
+    root = _wt_node(_log_returns_of(CL), tk, dv, list(range(len(tk))), "r", 0, False)   # ROOT: remove_mkt=False — RAW correlations; there is nothing above the world (every node checks the asking job)
     out = {"a": S.a // 1_000_000, "b": S.b // 1_000_000, "win": S.win, "res": S.res, "N": len(tk), "root": root, "ms": round((time.time() - t0) * 1000), "key": key}   # key: THE TREE'S IDENTITY (2026-10-26) - the hash of what it is made of; a circle is (this key, a node id), and a recipe naming another key names another tree
     if DISK_CACHE:
         try:
