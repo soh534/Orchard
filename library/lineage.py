@@ -1018,6 +1018,13 @@ def _selftest():
         _by2, mem2 = _nodes(two, {"P", "D", "E"})
         chk("FEWER THAN TWO NAMES HELD IS NO LINEAGE: a circle that clustered P and GONE, only P in the set at the birth, makes none; D E does",
             mem2 == {"r.1": ["D", "E"]}, mem2)
+        other = "1M"                                                  # another cadence, re-forming at the first and third births alone
+        BIRTHS = [bs[0], bs[2]]
+        T2 = table(dict(g, cadence=other))
+        BIRTHS = bs
+        sets_ = lambda T_, b_: sorted(sorted(rec["members"]) for rec in T_["periods"][T_["births"].index(b_)].values())
+        chk("A LINEAGE AT TWO CADENCES AGREES AT EVERY MOMENT BOTH RE-FORM: re-formed at the first and third births alone, the clusters in force at each are the same sets as re-formed at all three",
+            T2["births"] == [bs[0], bs[2]] and all(sets_(T, b_) == sets_(T2, b_) for b_ in (bs[0], bs[2])), (T2["periods"], T["periods"]))
         al = alive(g, int(en[5]))
         chk("ALIVE AT A MOMENT: inside the second period X (4 names), Y, Z - largest first, each since its birth; before the first birth none",
             [a_["name"] for a_ in al] == ["A", "D", "G"] and al[0]["n"] == 4 and al[0]["since"] == bs[0] // 1_000_000 and al[2]["since"] == bs[1] // 1_000_000 and alive(g, int(en[0])) == [], al)
