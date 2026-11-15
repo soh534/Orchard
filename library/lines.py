@@ -182,10 +182,11 @@ def served(path=None):
         one = holes[0] if len(holes) == 1 else None
         fill = None if not one else ("$" + k + ":%d" if r["spec"].count("{%s}" % one["hole"]) > 1 else r["spec"].replace("{%s}" % one["hole"], "%d"))   # one number in two places: the page fills it by name, the server keeps it one
         row = {"spec": fill or r["spec"], "words": r["words"], "usual": one["usual"] if one else None,
-               "least": one["least"] if one else None, "line": r["spec"], "holes": holes, "shipped": bool(r.get("shipped")), "measures": None, "signed": None, "each": False, "others": False}
+               "least": one["least"] if one else None, "line": r["spec"], "holes": holes, "shipped": bool(r.get("shipped")), "measures": None, "signed": None, "each": False, "others": False, "says": None}
         try:
             line = I.resolve(usual(k, t), t)
             row["measures"], row["signed"] = (RL.measures(line) or [None])[0], F.signed(line)
+            row["says"] = I.made_of(line)                               # A PRESET SHOWS ITS WORDS: what the line is made of, in the language's words
             row["each"] = I.is_each(line)                              # a line for every member of a group: drawn on a group's chart, never a tile's measure or a name's line
             row["others"] = row["each"] and "othersgeo" in I._names_in(I.split_of(I.split_source(line)[0])[1])   # it divides by the others: offered where the group's members ever stand beside one another
         except ValueError as ex:

@@ -743,7 +743,7 @@ def _events(name, ps, cands, ticker, group, res, eth):
 
 EVENT_FN = {"earn": _events, "macro": _events}       # per-series event families: name -> fn(name, params, cands, ticker, group, res, eth) -> the events payload
 EACH = "each"                                          # EACH (a line written for one name, made for every member of a group): each(<line>) - its parentheses hold the line read for each member, on the group's chart
-MEMBER_LEAVES = {"othersgeo": "the others' geometric average"}   # the lines a member has only as a member of a group: read inside each, bound to the group on view and that member (group_line.each)
+MEMBER_LEAVES = {"othersgeo": "the geometric average of the others"}   # the lines a member has only as a member of a group: read inside each, bound to the group on view and that member (group_line.each)
 NO_EACH = "each member's line reads a group's members: a name's chart is one name, with no members"   # said where an each is asked of a name, and in the add row's menu (subjects)
 NOT_ALONE = "%s is a member's, read against the group on view: it stands inside each(...) on a group's chart"   # a member's leaf outside each
 EACH_READS = "%s reads more than a member's candles (a benchmark, the money flow or the window): each member's line reads its candles and its group alone"
@@ -2499,8 +2499,25 @@ def spoken(spec):
         if n.sep is not None:
             return "change of " * n.nd + "(%s %s %s)" % (spoken(n.a), "/" if n.sep == RATIO_SEP else "% above", spoken(n.b))
         if spec_name(n.head) == EACH:
-            return "each member's " + spoken(n.inner)
+            return "for each member: " + spoken(n.inner)
         return "change of " * n.nd + _same_words(n.head) + " of " + spoken(n.inner)
+    except ValueError:
+        return "this line"
+
+
+def made_of(spec):
+    """WHAT A LINE IS MADE OF, in words (A PRESET SHOWS ITS WORDS): its structure one level down - the line's own saved name never stands for
+    itself, its parts may wear theirs. 'each(close~/~othersgeo)' -> 'for each member: (close / the geometric average of the others)'."""
+    try:
+        s = _named(spec)
+        n = _parse(split_source(s)[0])
+        if n.sep is not None:
+            return "change of " * n.nd + "(%s %s %s)" % (spoken(n.a), "/" if n.sep == RATIO_SEP else "% above", spoken(n.b))
+        if n.inner is not None and spec_name(n.head) == EACH:
+            return "for each member: " + spoken(n.inner)
+        if n.inner is not None:
+            return "change of " * n.nd + _same_words(n.head) + " of " + spoken(n.inner)
+        return "change of " * n.nd + _same_words(n.head)
     except ValueError:
         return "this line"
 
@@ -2514,7 +2531,7 @@ def _bare_words(core):
     if n.sep is not None:
         return "change of " * n.nd + "(%s %s %s)" % (_bare_words(n.a), "/" if n.sep == RATIO_SEP else "% above", _bare_words(n.b))
     if n.inner is not None and spec_name(n.head) == EACH:
-        return "each member's " + _bare_words(n.inner)
+        return "for each member: " + _bare_words(n.inner)
     if n.inner is not None:
         by = " by " if spec_name(n.head) in FACT_HEADS else " of "
         return "change of " * n.nd + _same_words(n.head) + by + _bare_words(_OPERAND.match(n.inner).group(1))
@@ -3542,8 +3559,8 @@ def _selftest():
          and all((on_name["meta"].get(sp_) or {}).get(_said.KEY) == NOT_ALONE % MEMBER_LEAVES["othersgeo"] for sp_ in ("close~/~othersgeo", "sma:5(othersgeo)")),
          (on_name["meta"], sorted(on_name["cols"])))
     # EACH IS WRITTEN OUTERMOST: one spelling for one fact - a machine over an each, a ratio of two, a change of one; its source after it; what has no one meaning refused in words
-    lifts_ = {"sma:20($others)": "each(sma:20(close~/~othersgeo))", "$otherssma:20": "each(sma:20(close~/~othersgeo))", "each(sma:20(close))~/~each(sma:20(othersgeo))": "each(sma:20(close)~/~sma:20(othersgeo))",
-              "$others~d": "each(close~/~othersgeo~d)", "sma:20($others)~s/1W": "each(sma:20(close~/~othersgeo))~s/1W", "$otherssmas:20": "each(sma:20(close)~/~sma:20(othersgeo))"}
+    lifts_ = {"sma:20($others)": "each(sma:20(close~/~othersgeo))", "sma:20(sma:20($others))": "each(sma:20(sma:20(close~/~othersgeo)))", "sma:20(each(close))~/~sma:20(each(othersgeo))": "each(sma:20(close)~/~sma:20(othersgeo))", "each(sma:20(close))~/~each(sma:20(othersgeo))": "each(sma:20(close)~/~sma:20(othersgeo))",
+              "$others~d": "each(close~/~othersgeo~d)", "sma:20($others)~s/1W": "each(sma:20(close~/~othersgeo))~s/1W"}
     refused_ = {"each(close)~/~close": _EACH_BOTH, "each(each(close))": _EACH_ONE, "rank~usp500(each(close))": _EACH_FACT}
     said_ = {}
     for sp_, why_ in refused_.items():
@@ -3553,6 +3570,7 @@ def _selftest():
             said_[sp_] = str(ex_)
     chk2("EACH IS WRITTEN OUTERMOST: a machine over the preset is the each of the machine (sma:20 of it is each(sma:20(close / the others' geometric average))), a ratio of two eaches the each of the ratio, a change inside; an each beside a name's line, an each of an each and a rank of an each refused in words",
          all(resolve(a_) == b_ for a_, b_ in lifts_.items()) and said_ == refused_, ({a_: resolve(a_) for a_ in lifts_}, said_))
+    chk2("A PRESET SHOWS ITS WORDS: each member ÷ the others says what it is made of, its own name never standing for itself", made_of("$others") == "for each member: (close / the geometric average of the others)", made_of("$others"))
     chk2("A MEMBER'S MACHINE READS ITS CANDLES AND ITS GROUP ALONE: the others' geometric average a level the member's machine reads, a benchmark, the money flow or a window refused in words; read alone it is refused",
          member_machine("close~/~othersgeo")[2] == LINE and _raises(lambda: member_machine("rspy:0")) and _raises(lambda: member_machine("cmffine:20")) and member_machine("cmf:20")[1] == "bar" and _raises(lambda: fact("close~/~othersgeo"))
          and read_by_change("each(sma:20(close~/~othersgeo))") and read_by_change("each(sma:20(close)~/~sma:20(othersgeo))") and not read_by_change("each(rsi:14)") and not read_by_change("each(close~%~othersgeo)"))

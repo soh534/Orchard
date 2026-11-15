@@ -38,7 +38,7 @@ TITLES = {"ibs": "INTERNAL BAR STRENGTH: where each candle closed in its own ran
           "rule": "buy and sell lines built from the indicators on the chart (an event, conditions, AND / OR / NOT), run on the engine (library/rule_strategy.py)"}   # what a menu's hover says of an item
 NOT_OFFERED = {"close", "open", "high", "low", "volume", "dollars", "flow",     # the candle's parts: PARTS offers them
                "hull", "wma", "kalman", "lag", "ln", "poly", "std", "effort", "effpct", "fmacd", "frate", "offex"}   # machines a saved line or a measure is built of, never offered by themselves
-COMPOSITES = {"deriv": "derivative", "ratio": "ratio of two indicators", "sweff": "swing efficiency", "swings": "swings (zigzag)", "rspec": "vs spectrum", "swturn": "swing turn", "swbreak": "swing break", "rule": "buy / sell rules"}
+COMPOSITES = {"each": "each member's", "deriv": "derivative", "ratio": "ratio of two indicators", "sweff": "swing efficiency", "swings": "swings (zigzag)", "rspec": "vs spectrum", "swturn": "swing turn", "swbreak": "swing break", "rule": "buy / sell rules"}
 SWINGS = {"hl": "highs and lows", "cl": "closes", "vw": "VWAP"}
 BOOK = {"position:entry": "entry price", "position:sold": "share sold", "position:held": "candles held", "trade:gain": "gain %"}   # the book's lines: rules.BOOK says what each measures and whose it is
 TILE_MEASURES = {"marketcap": ("Market cap", {"signed": False, "window": False}), "return": ("Return (window)", {"signed": True, "window": True}), "price": ("Price", {"signed": False, "window": False}),
@@ -185,7 +185,7 @@ def _machines(kind):
     """Every machine the add row offers, then what is built of other lines or runs over the subject's own candles (their sides are lines the row already offers). A universe is read by a row of a rule, never
     charted: what a chart adds is not for it."""
     out = [dict(_item(kind, k, w, _usual(k), [list(p) for p in I.PARAMS.get(k, [])]), reads=I.REGISTRY[k][1], **({"not_yet": NOT_YET_UNIVERSE} if kind == "universe" else {}), **({"title": TITLES[k]} if k in TITLES else {})) for k, w in MACHINES.items()]
-    no_own = {"rspec": "%s compares one security with its spectrum: a group is no security" % COMPOSITES["rspec"]} if kind in GROUPS else {}
+    no_own = {"rspec": "%s compares one security with its spectrum: a group is no security" % COMPOSITES["rspec"]} if kind in GROUPS else {"each": NO_EACH}
     if kind == "universe":
         no_own = {k: "a universe is read by a rule's row, never charted: read its breadth" for k in COMPOSITES}
     return out + [dict({"key": k, "words": w, "reads": "composite", "taken": k not in no_own}, **({"why": no_own[k]} if k in no_own else {}), **({"title": TITLES[k]} if k in TITLES else {})) for k, w in COMPOSITES.items()]
@@ -401,7 +401,7 @@ def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):
     chk("THE SET SAYS WHAT THE READER DOES: each taken in the language's own word, each not taken refused in the same words", ok, bad)
     each_keys = [k for k in LN.table() if I.is_each(LN.usual(k))]
     chk("EACH MEMBER'S LINES ARE A GROUP'S: each member \u00f7 the others and the lines made of it taken by a group, a sector and a lifelong circle as 'each', no rule's; a name and a tile greyed in their words",
-        {"others", "otherssma", "otherssmas"} <= set(each_keys) and all(by(k_, "lines")[x_]["taken"] and by(k_, "lines")[x_]["how"] == "each" and by(k_, "lines")[x_]["rule"] is False for k_ in GROUPS for x_ in each_keys)
+        each_keys == ["others"] and by("group", "machines")["each"]["taken"] and by("name", "machines")["each"]["why"] == NO_EACH and all(by(k_, "lines")[x_]["taken"] and by(k_, "lines")[x_]["how"] == "each" and by(k_, "lines")[x_]["rule"] is False for k_ in GROUPS for x_ in each_keys)
         and all(not by("name", "lines")[x_]["taken"] and by("name", "lines")[x_]["why"] == NO_EACH and not by(TILE, "lines")[x_]["taken"] and by(TILE, "lines")[x_]["why"] == EACH_NO_TILE for x_ in each_keys),
         {x_: (by("name", "lines")[x_], by("group", "lines")[x_]) for x_ in each_keys})
     T0 = _row_tag()
