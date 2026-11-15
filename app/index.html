@@ -1657,7 +1657,7 @@ function paneJob(pane, label, key) {               // a job a pane waits on: nam
   return { job, stop() { progUnwatch(job); delete _jobs[job]; } };
 }
 function mapJobsN() { return Object.values(_jobs).filter(j => j.pane === "map").length; }
-stateNames({ _note: null, _mapBare: 0 });          // THE LAST THING SAID ({text, at}: a handler's message rides the status line for 8 s); the territories the picture could not name at its size (measured by its draw)
+stateNames({ _note: null });                       // THE LAST THING SAID ({text, at}: a handler's message rides the status line for 8 s)
 memory({ _noteTimer: 0 });
 function say(text) { _note = text ? { text, at: performance.now() } : null; clearTimeout(_noteTimer); if (text) { _noteTimer = setTimeout(() => { _note = null; }, 8000); } }   // SAY: the status line carries it beside the frame's line for 8 s
 function sayAlso(text) { const n = untracked(() => _note); say(n ? n.text + " · " + text : text); }   // say more beside what was just said
@@ -8491,7 +8491,7 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
     window.__frameRows = M.rowIds;                 // the names this frame has a value for (null never draws); the suite's world step reads it
     window.__mapFrame = (window.__mapFrame || 0) + 1;
   };
-  if (!M.hier) { svg.selectAll("*").remove(); $("legClu").style.display = "none"; _mapBare = 0; stamp(); return; }   // zero rows: an empty picture
+  if (!M.hier) { svg.selectAll("*").remove(); $("legClu").style.display = "none"; stamp(); return; }   // zero rows: an empty picture
   const lay = new Map();                           // the LAYOUT WEIGHTS the passes below bend (the data's values stay as they are: the labels and the tooltips print them)
   const weigh = d => lay.has(d) ? lay.get(d) : (d.value || 0);
   const aggOf = n => { if (n.__agg === undefined) { if (n.data && n.data.tscore != null) { n.__agg = n.data.tscore; } else { const vals = n.leaves().filter(L => L.data && L.data.row && L.data.row.sz != null && isFinite(L.data.row.sz)).map(L => L.data.row.sz); n.__agg = vals.length ? d3.mean(vals) : null; } } return n.__agg; };   // A TERRITORY BY THE MEASURE: its own score where the measure has one (an amount's sum, a rate's mean - the rule a group's chart reads, 2026-11-02); a measure with its own code keeps the atoms' mean until it is a line of the language
@@ -8638,53 +8638,57 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
       window.__mapMirror = { boxes: boxes2.length };
     }
   } else { $("map2").style.display = "none"; window.__mapMirror = null; }
-  const secG = svg.append("g").selectAll("text").data(hdrNodes.filter(d => d.depth === 1)).join("text")   // depth-1 headers: sectors, or the tree's top masses
-     .attr("class", "sector-label").attr("x", d => { const p2 = slide && d.data.chain && prevPos.get("c:" + d.data.chain); return p2 ? p2.x + 4 : d.x0 + 4; }).attr("y", d => { const p2 = slide && d.data.chain && prevPos.get("c:" + d.data.chain); return p2 ? p2.y + 11 : d.y0 + 11; })
-     .style("cursor", d => d.data.container ? null : "pointer")
-     .on("click", onBox);
-  secG.append("title").text(d => d.data.name === "other" ? "the names that joined no mass over this window: a container, not a group" : d.data.name === "not in the tree" ? "on the day's list, but a member on too few sessions of the clustering window to be measured (the tree's coverage gate): a container, not a group" : lab(d) + (d.data.own ? " — a circle of the tree, its own " + d.data.ownN + " names (its sub-circles are boxes of their own)" : d.data.nd ? " — a mass of the tree (" + d.data.cnt + " names)" : "") + (d.data.hover || "") + " — click: chart the group's line");
-  let bareHdrs = 0;                                // headers the fit had to empty ENTIRELY - the naming law's yield, said on the status line
+  // EVERY TERRITORY HAS ITS HEADER (WHAT EXISTS IS REACHABLE): one header per box at every width - its strip across the box's top, the
+  // box's whole name on hover, a click on it charting the group; the text inside is cut to the room the strip has, never the header itself
+  const hdrTitle = d => d.depth === 1
+    ? (d.data.name === "other" ? "the names that joined no mass over this window: a container, not a group" : d.data.name === "not in the tree" ? "on the day's list, but a member on too few sessions of the clustering window to be measured (the tree's coverage gate): a container, not a group" : lab(d) + (d.data.own ? " — a circle of the tree, its own " + d.data.ownN + " names (its sub-circles are boxes of their own)" : d.data.nd ? " — a mass of the tree (" + d.data.cnt + " names)" : "") + (d.data.hover || "") + " — click: chart the group's line")
+    : lab(d) + " — a mass of the tree at depth " + d.depth + " (" + (d.data.cnt != null ? d.data.cnt : "?") + " names" + (d.data.gone ? ", " + d.data.gone + " more clustered that left the set" : "") + "): its box holds its sub-masses and its own names · measured over " + ((M.tree && M.tree.wlbl) || "") + (d.data.hover || "") + " · click: chart its line";   // ONE WORD FOR ONE FACT (2026-11-03): names, as the stack's header says; under lifelong clusters with a cadence the lineage's count and birth
+  const hdrG = nodes => {                          // the headers of these boxes: each a group holding its strip, its hover and its text - the click is the group's, so the strip and the glyphs answer it alike
+    const g = svg.append("g").selectAll("g").data(nodes).join("g").attr("class", "hdr")
+       .style("cursor", d => d.data.container ? null : "pointer")
+       .on("click", onBox);
+    g.append("rect").attr("class", "hdrstrip").attr("x", d => d.x0).attr("y", d => d.y0).attr("width", d => Math.max(0, d.x1 - d.x0)).attr("height", d => hdrOf(d)).attr("fill", "transparent");
+    g.append("title").text(hdrTitle);
+    return g;
+  };
+  const secG = hdrG(hdrNodes.filter(d => d.depth === 1)).append("text")   // depth-1 headers: sectors, or the tree's top masses
+     .attr("class", "sector-label").attr("x", d => { const p2 = slide && d.data.chain && prevPos.get("c:" + d.data.chain); return p2 ? p2.x + 4 : d.x0 + 4; }).attr("y", d => { const p2 = slide && d.data.chain && prevPos.get("c:" + d.data.chain); return p2 ? p2.y + 11 : d.y0 + 11; });
   const clipLabels = sel => {
     const first = sel.nodes()[0]; if (!first) { return; }
     const cs = getComputedStyle(first), fam = cs.fontFamily, wgt = cs.fontWeight, base0 = parseFloat(cs.fontSize) || 10;
     const wOf = (txt, f) => { if (!txt) { return 0; } _lblCtx.font = wgt + " " + f + "px " + fam; return _lblCtx.measureText(txt).width; };
-    const tspansOf = el => [...el.querySelectorAll("tspan")];
+    const cutTo = (name, room, f) => {             // the longest beginning of the name that fits the room, marked "…" where it was cut
+      if (wOf(name, f) <= room) { return name; }
+      for (let n = name.length - 1; n >= 0; n--) { const c = name.slice(0, n) + "…"; if (wOf(c, f) <= room) { return c; } }
+      return "";
+    };
+    const atFloor = it => {
+      if (it.valEl && it.dx + wOf(it.valEl.textContent, it.f) > it.avail - it.short) { it.valEl.remove(); it.valEl = null; }
+      it.nameEl.textContent = cutTo(it.name, it.avail - it.short - (it.valEl ? it.dx + wOf(it.valEl.textContent, it.f) : 0), it.f);
+    };
     const items = [];
     sel.each(function (d) {
-      const avail = (d.x1 - d.x0) - 7;
-      if (!(avail > 0)) { this.textContent = ""; bareHdrs++; return; }
-      const tsp = tspansOf(this), nameEl = tsp[0] || this, valEl = tsp.length > 1 ? tsp[tsp.length - 1] : null;
-      const dx = valEl ? (parseFloat(valEl.getAttribute("dx")) || 0) : 0;
-      const name = nameEl.textContent, val = valEl ? valEl.textContent : "";
+      const tsp = [...this.querySelectorAll("tspan")], nameEl = tsp[0], valEl = tsp.length > 1 ? tsp[tsp.length - 1] : null;
       const base = parseFloat(this.style.fontSize) || parseFloat(this.getAttribute("font-size")) || base0;
-      const it = { el: this, avail, nameEl, valEl, f: base };
-      const w0 = wOf(name, base) + dx + wOf(val, base);
-      if (w0 > avail) {
-        const f = Math.min(base - 1, Math.floor(avail / w0 * base));   // SHRINK BEFORE DROPPING, floor 6px
-        if (f >= 6) { it.f = f; this.style.fontSize = f + "px"; }
-        else {
-          it.f = 6; this.style.fontSize = "6px";
-          const room = avail - dx - wOf(val, 6); let cut = "";
-          if (room > 0) { for (let n = name.length - 1; n >= 2; n--) { if (wOf(name.slice(0, n) + "…", 6) <= room) { cut = name.slice(0, n) + "…"; break; } } }   // the NAME gives way first
-          nameEl.textContent = cut;
-          if (!cut && valEl && dx + wOf(val, 6) > avail) { valEl.remove(); it.valEl = null; }
-        }
+      const it = { el: this, avail: Math.max(0, (d.x1 - d.x0) - 7), name: nameEl.textContent, nameEl, valEl, dx: valEl ? (parseFloat(valEl.getAttribute("dx")) || 0) : 0, f: base, short: 0 };
+      const w0 = wOf(it.name, base) + it.dx + wOf(valEl ? valEl.textContent : "", base);
+      if (w0 > it.avail) {
+        it.f = Math.max(6, Math.min(base - 1, Math.floor(it.avail / w0 * base)));   // SHRINK BEFORE CUTTING, floor 6px
+        this.style.fontSize = it.f + "px";
+        if (it.f === 6) { atFloor(it); }
       }
       items.push(it);
     });
-    for (let round = 0; round < 3 && items.length; round++) {   // THE BROWSER IS THE JUDGE, IN BATCHES: read every length (ONE layout), then write only the corrections
+    for (let round = 0; round < 4 && items.length; round++) {   // THE BROWSER IS THE JUDGE, IN BATCHES: read every length (ONE layout), then write only the corrections
       const lens = items.map(it => it.el.getComputedTextLength());
       const over = []; items.forEach((it, k) => { if (lens[k] > it.avail + 0.25) { over.push([it, lens[k]]); } });
       if (!over.length) { break; }
       for (const [it, len] of over) {
-        const nm = it.nameEl.textContent;
         if (it.f > 6) { it.f = Math.max(6, Math.min(it.f - 1, Math.floor(it.f * it.avail / len))); it.el.style.fontSize = it.f + "px"; }
-        else if (nm) { const keep = Math.min(nm.replace("…", "").length - 1, Math.floor(nm.length * it.avail / len) - 1); it.nameEl.textContent = keep >= 2 ? nm.replace("…", "").slice(0, keep) + "…" : ""; }
-        else if (it.valEl) { it.valEl.remove(); it.valEl = null; }
-        if (round === 2) { it.nameEl.textContent = ""; if (it.valEl) { it.valEl.remove(); it.valEl = null; } }   // the last round leaves nothing over-wide
+        else { it.short += len - it.avail + 0.5; }   // at the floor the ruler read short: the room is the browser's, less what it measured over
+        if (it.f === 6) { atFloor(it); }
       }
     }
-    for (const it of items) { if (!tspansOf(it.el).some(t2 => t2.textContent.trim())) { bareHdrs++; } }
   };
   secG.each(d => { if (d.data.chain) { _mapPrevPos.set("c:" + d.data.chain, { x: d.x0, y: d.y0 }); } });
   if (slide) { secG.filter(d => !!(d.data.chain && prevPos.get("c:" + d.data.chain))).transition().duration(350).attr("x", d => d.x0 + 4).attr("y", d => d.y0 + 11); }
@@ -8693,17 +8697,13 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
      .style("fill", d => secColor(solidTiles ? boxValue(d) : gsAgg(d)))
      .text(d => colorKey === "pe" ? (d.data.med != null ? "med " + d.data.med.toFixed(1) + "x" : "") : fmt(colorKey, gsAgg(d)));   // the sector's own P/E norm - what every tile's ratio is measured against
   clipLabels(secG);
-  { const subG = svg.append("g").selectAll("text").data(hdrNodes.filter(d => d.depth >= 2)).join("text")   // deeper headers: the tree's sub-masses, dimmer and smaller with depth
-       .attr("class", "sub-label").attr("x", d => d.x0 + 3).attr("y", d => d.y0 + (d.depth >= 3 ? 8 : 9)).attr("font-size", d => d.depth >= 3 ? 8 : 9).attr("fill", tone("ink-4"))
-       .style("cursor", "pointer")
-       .on("click", onBox);
+  { const subG = hdrG(hdrNodes.filter(d => d.depth >= 2)).append("text")   // deeper headers: the tree's sub-masses, dimmer and smaller with depth
+       .attr("class", "sub-label").attr("x", d => d.x0 + 3).attr("y", d => d.y0 + (d.depth >= 3 ? 8 : 9)).attr("font-size", d => d.depth >= 3 ? 8 : 9).attr("fill", tone("ink-4"));
     subG.append("tspan").text(d => lab(d));
     subG.append("tspan").attr("dx", 5)
        .style("fill", d => secColor(solidTiles ? boxValue(d) : gsAgg(d))).text(d => colorKey === "pe" ? "" : (predOn ? _pct(boxValue(d)) : fmt(colorKey, solidTiles ? boxValue(d) : gsAgg(d))));
     clipLabels(subG);
-    subG.append("title").text(d => lab(d) + " — a mass of the tree at depth " + d.depth + " (" + (d.data.cnt != null ? d.data.cnt : "?") + " names" + (d.data.gone ? ", " + d.data.gone + " more clustered that left the set" : "") + "): its box holds its sub-masses and its own names · measured over " + ((M.tree && M.tree.wlbl) || "") + (d.data.hover || "") + " · click: chart its line");   // ONE WORD FOR ONE FACT (2026-11-03): names, as the stack's header says; under lifelong clusters with a cadence the lineage's count and birth
   }
-  _mapBare = bareHdrs;                             // MEASURED: the territories too narrow to name at this size - the status line says it (widen the pane and every name returns)
   { const el = $("legClu"), C = M.clu;             // THE CLUSTERING STATEMENT, in the legend row: the drawn picture's caption (how many masses this size left closed is the picture's own fact)
     if (!C) { el.style.display = "none"; }
     else if (C.wait) { el.style.display = ""; el.style.color = tone("amber-2"); el.textContent = C.wait; }
@@ -8844,8 +8844,8 @@ uiView("the status line", () => {                  // THE STATUS LINE: a server 
   if (jobs.length) { const p = jobs.find(j => j.total); return { bar: { label: jobs.map(j => j.label + (j.said ? " \u00b7 " + j.said : "")).join("  +  "), done: p ? p.done : null, total: p ? p.total : null, since: p ? null : Math.min(...jobs.map(j => j.since)) }, note }; }
   if (M && M.wait && M.wait.refused) { const S3 = treemapShown.value; return { text: M.wait.refused.join(" + ") + " was refused, the reason is on the line above the map" + (S3 ? " · the tiles still show: size " + S3.F.sizeLabel + ", colour " + S3.F.colorLabel : ""), note }; }
   if (M && M.wait) { return { bar: { label: M.wait.err === "failed" ? "the server failed this ask — asking again" : (M.wait.whys.join("  +  ") || "waiting on an input this frame did not name (a bug — say what you last changed)"), since: _mapWaitSince || null }, note }; }
-  const S2 = M ? treemapShown.value : null, bare = S2 && _mapBare ? " · " + _mapBare + " territor" + (_mapBare === 1 ? "y is" : "ies are") + " too narrow to name at this pane size (widen the pane and every name returns)" : "";
-  return { text: (S2 ? S2.line + bare : ""), note };
+  const S2 = M ? treemapShown.value : null;
+  return { text: (S2 ? S2.line : ""), note };
 }, V => {
   const el = $("status");
   if (V.bar) { setBar(el, { label: V.bar.label + (V.note ? " · " + V.note : ""), done: V.bar.done, total: V.bar.total, since: V.bar.since }); }

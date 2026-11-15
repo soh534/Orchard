@@ -8749,6 +8749,45 @@
     } finally { back(); }
   });
 
+  // WHAT EXISTS IS REACHABLE: a territory narrower than its name keeps its header - a strip across its box, the name cut to the room with
+  // "…", the whole name on hover - and a click on it charts the cluster as any header does. The pane is narrowed through its own layout
+  // (the box the picture is laid out in is the page's measure of the svg), so every box of the lifelong clusters is owed its header.
+  await step("treemap: a territory narrower than its name keeps its header - cut, its whole name on hover, a click charts the cluster", async () => {
+    let ok = false, note = "", key = "";
+    const gWas = $("mapGroup").value, dockWas = { ..._dockOpen }, selWas = selectedTicker, el = $("map"), flexWas = el.style.flex;
+    try {
+      _dockOpen.map = true; _dockOpen.chart = true; paint();
+      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      el.style.flex = "0 0 320px"; paint();
+      const nameOf = d => String(d.data.label != null ? d.data.label : d.data.name);
+      const hdrs = () => [...el.querySelectorAll("g.hdr")].map(g => ({ g, d: d3.select(g).datum() })).filter(h => !!h.d);
+      const cut = () => hdrs().filter(h => h.d.data.nd && h.d.data.recipe && !h.d.data.container && h.g.querySelector("text tspan").textContent !== nameOf(h.d));
+      await until(() => { paint(); return /^lifelong clusters · /.test($("legClu").textContent) && _mapBox.w <= 320 && el.querySelectorAll("g.leaf").length > 0; }, 400000); paint();   // the lifelong frame laid in the narrow box
+      const have = new Set(hdrs().map(h => h.d)), owed = new Set();   // every box a drawn tile sits in is owed a header (a block of one tile repeats its cell, a flat plane has none)
+      for (const g of el.querySelectorAll("g.leaf")) { let n = d3.select(g).datum().parent; while (n && n.depth >= 1) { owed.add(n); n = n.parent; } }
+      const due = [...owed].filter(b => !(b.data && b.data.flat) && !(b.children.length === 1 && b.children[0].data && b.children[0].data.row));
+      const missing = due.filter(b => !have.has(b)).map(nameOf);
+      if (missing.length || !cut().length) { throw new Error((due.length - missing.length) + "/" + due.length + " boxes have their header" + (missing.length ? " (none for " + missing.slice(0, 5).join(", ") + ")" : "") + " · " + cut().length + " headers cut at " + _mapBox.w + "px"); }
+      const h = cut().sort((x, y) => (x.d.x1 - x.d.x0) - (y.d.x1 - y.d.x0))[0], whole = nameOf(h.d), shown = h.g.querySelector("text tspan").textContent;
+      const cutOk = shown.endsWith("…") && whole.startsWith(shown.slice(0, -1));   // cut to what fits, never emptied
+      const hoverOk = h.g.querySelector("title").textContent.startsWith(whole);
+      const r = h.g.querySelector("rect.hdrstrip").getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      const hitOk = !!hit && h.g.contains(hit);       // the browser's own hit-test lands on the header, wherever the text ends
+      if (hitOk) { hit.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+      paint();
+      key = selectedTicker || "";
+      const want = (function m(n) { let o = [...(n.atoms || [])]; for (const c of (n.children || [])) { o = o.concat(m(c)); } return o; })(h.d.data.nd);
+      const recipeOk = key.startsWith("⌀") && !!INSTR[key] && INSTR[key].recipe === b64url(JSON.stringify(h.d.data.recipe));   // the header's own recipe charted
+      const got = recipeOk ? await groupLanded(key, 400000) : null;
+      const same = !!got && got.slice().sort().join() === (h.d.data.own ? (h.d.data.nd.atoms || []) : want).slice().sort().join();
+      ok = missing.length === 0 && due.length > 0 && cutOk && hoverOk && hitOk && recipeOk && same;
+      note = "pane " + _mapBox.w + "px · " + (due.length - missing.length) + "/" + due.length + " boxes have their header" + (missing.length ? " (none for " + missing.slice(0, 5).join(", ") + ")" : "") + " · " + cut().length + " cut · the narrowest " + whole + " in " + Math.round(h.d.x1 - h.d.x0) + "px shows '" + shown + "'=" + cutOk
+        + " · hover says the whole name=" + hoverOk + " · the hit-test lands on its header=" + hitOk + " · click charted " + key + " with its recipe=" + recipeOk + " · the server's members are the box's " + (got ? got.length : "-") + "=" + same;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { if (key && INSTR[key] && INSTR[key].synth) { delete INSTR[key]; } el.style.flex = flexWas; $("mapGroup").value = gWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); selectedTicker = selWas; paint(); }
+    log(ok, "treemap: a territory narrower than its name keeps its header - cut, its whole name on hover, a click charts the cluster", note);
+  });
+
   // THE PANE'S MASS IS A RECIPE TOO (2026-10-08): a still click on a mass of the co-move pane charts the node of the tree the pane shows, its
   // window ending at that tree's close - the server's members equal the mass's own, and the group is born at that close.
   await step("co-move pane: a click on a mass charts its recipe - the server's members equal the mass's whole membership, born at the close the pane's tree ends on", async () => {
@@ -8816,7 +8855,7 @@
   // view... i prefer the treemap's old way but i want the tiles to be the same size more or less").
   // Nested squarify territories, each block an internal grid, a feedback pass bending block weights until
   // cell areas agree map-wide. The contract: EXACTLY uniform within each block, uniform ACROSS blocks
-  // within a bounded area ratio, and the naming law (a silenced header is said out loud in the status).
+  // within a bounded area ratio, and the reach law (every territory's header spans its box, its whole name on hover).
   await step("EVEN keeps the mosaic: block grids agree on a cell size", async () => {
     const wasG = $("mapGroup").value, wasE = rankOn();
     const dockWas = { ..._dockOpen }, panelWas = panelOpen;
@@ -8835,16 +8874,17 @@
     }
     const areas = [...byBlock.values()].map(ms => (ms[0].x1 - ms[0].x0) * (ms[0].y1 - ms[0].y0));
     const spread = Math.max(...areas) / Math.min(...areas);
-    const hdrs = [...$("map").querySelectorAll("text:not(.sector-label)")].filter(tx => tx.querySelector("tspan"));
-    const bare = hdrs.filter(tx => !tx.textContent.trim()).length;
-    const noName = hdrs.filter(tx => !(tx.querySelector("tspan").textContent || "").trim()).length;
-    const owned = bare === 0 || /too narrow to name/.test($("status").textContent);   // wholly silent is allowed ONLY when the frame says so out loud
+    const hdrs = [...$("map").querySelectorAll("g.hdr")].map(g => ({ d: d3.select(g).datum(), tx: g.querySelector("text"), strip: g.querySelector("rect.hdrstrip"), ti: g.querySelector("title") }));
+    const bare = hdrs.filter(h => !h.tx.textContent.trim()).length;
+    const noName = hdrs.filter(h => !(h.tx.querySelector("tspan").textContent || "").trim()).length;
+    const reached = hdrs.filter(h => !!h.strip && !!h.ti && Math.abs(+h.strip.getAttribute("width") - (h.d.x1 - h.d.x0)) < 0.5 && +h.strip.getAttribute("height") > 0 && (h.d.data.container || h.ti.textContent.startsWith(String(h.d.data.label != null ? h.d.data.label : h.d.data.name)))).length;
+    const owned = hdrs.length > 0 && reached === hdrs.length;                         // WHAT EXISTS IS REACHABLE: every territory's header spans its box and says its whole name on hover, whatever its text had room for
     $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); flush();
     if (rankOn() !== wasE) { setRank(wasE); }
     Object.assign(_dockOpen, dockWas); panelOpen = panelWas; paint();
     log(ls.length > 50 && byBlock.size > 1 && blockUniform && spread <= 3.0 && owned, "EVEN keeps the mosaic: block grids agree on a cell size",
         ls.length + " cells in " + byBlock.size + " blocks · uniform within every block: " + blockUniform + " · cross-block cell-area spread " + spread.toFixed(2) + "x (bound 3.0) · " +
-        (hdrs.length - bare) + "/" + hdrs.length + " territories speak" + (noName ? " (" + noName + " number-only)" : "") + (bare ? " · " + bare + " silent, said out loud: " + owned : ""));
+        reached + "/" + hdrs.length + " territories reachable (a strip across the box, the whole name on hover) · " + (hdrs.length - bare) + " with text" + (noName ? " (" + noName + " number-only)" : ""));
   });
 
   await step("ego treemap: follows the chart, per-bar crowd, honest areas", async () => {
