@@ -9156,21 +9156,23 @@
       const stopped = await runner("stop");
       if (stopped !== "stopped") { throw new Error("the runner: " + stopped); }
       gone = true;
-      selectedTicker = ID.MSFT; flush();                 // a read into the gap: the chart moved to another name
-      const lineOn = await until(() => !!line() && /^the server is not answering since \d{1,2}:\d{2}:\d{2}/.test(line().textContent), 30000);
-      const R0 = pageRelease(), heldReads = R0.held, since = R0.unanswered;
       _saveName[d.id] = "the gap's save";
-      await savedDo(d, "save");                          // a write into the gap
+      await savedDo(d, "save");                          // a write into the gap, first: any ask that met no answer raises the line, so the line stands before the read goes out
       _ruleEdId = d.id;
       const said = String(_saveSay[d.id] || ""), notKnown = /whether it landed is not known/.test(said) && ruleEditorHtml().includes("whether it landed is not known");
+      const lineOn = await until(() => !!line() && /^the server is not answering since \d{1,2}:\d{2}:\d{2}/.test(line().textContent), 30000);
+      selectedTicker = ID.MSFT; flush();                 // a read into the gap: the chart moved to another name
+      const ofMoved = u => { try { return decodeURIComponent(decodeURIComponent(u)).includes(ID.MSFT); } catch (e) { return false; } };
+      const heldOn = await until(() => pageRelease().held.some(ofMoved), 30000);   // ITS read held: an address naming the name the chart moved to, among the reads the door holds - waited for, never read at the instant the line shows (the line already stood, raised by the write; other reads may be held too)
+      const R0 = pageRelease(), heldReads = R0.held.filter(ofMoved).length, since = R0.unanswered;
       activeInds.length = n0; flush();                   // the strategy goes before the server comes back: nothing of it is asked of the new one
       const started = await runner("start");
       if (started !== "started") { throw new Error("the runner: " + started); }
       gone = false;
       const back = await until(() => { paint(); return !line() && chartOf(ID.MSFT); }, 300000);
-      const R = pageRelease(), clean = !document.getElementById("bootErr") && R.unanswered === null && R.held === 0 && !R.leaving;
-      ok = first && lineOn && heldReads > 0 && since !== null && notKnown && back && clean;
-      note = "drawn before the gap " + first + " · the line " + lineOn + " · reads held " + heldReads + " · the write said " + JSON.stringify(said) + " at its control " + notKnown
+      const R = pageRelease(), clean = !document.getElementById("bootErr") && R.unanswered === null && R.held.length === 0 && !R.leaving;
+      ok = first && notKnown && lineOn && heldOn && heldReads > 0 && since !== null && back && clean;
+      note = "drawn before the gap " + first + " · the write said " + JSON.stringify(said) + " at its control " + notKnown + " · the line " + lineOn + " · then the read held " + heldOn + " (" + heldReads + ")"
         + " · the server again: the line gone and the chart drawn by itself " + back + " · nothing uncaught, nothing held, no reload " + clean + " (" + JSON.stringify({ unanswered: R.unanswered, held: R.held, leaving: R.leaving }) + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {

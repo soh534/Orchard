@@ -297,7 +297,7 @@ const PAGE = (() => {
   if (!m || !m.content) { throw new Error("the page carries no version (its orchard-page meta): it was not served by serve.py"); }
   return m.content;
 })();
-const pageRelease = (() => {                         // -> the page's release as it stands: {page, current, out, leaving, life, opened, unanswered (the moment the server stopped answering, or null), held (the reads waiting)} (the ring's frame, the rigs)
+const pageRelease = (() => {                         // -> the page's release as it stands: {page, current, out, leaving, life, opened, unanswered (the moment the server stopped answering, or null), held (the addresses of the reads waiting)} (the ring's frame, the rigs)
   const net = window.fetch.bind(window), beacon = navigator.sendBeacon.bind(navigator);
   let out = 0, current = null, leaving = null, gone = false, life = null, opened = 0;   // asks sent and not answered; the version the last reply named current; why the page reloads at its first rest; the life now; lives opened
   const ours = u => { try { return new URL(u, location.href).origin === location.origin; } catch (e) { return false; } };
@@ -309,7 +309,8 @@ const pageRelease = (() => {                         // -> the page's release as
   // answer the page says so in one line, since the moment the first ask met no answer, and one probe for every held ask learns when it
   // answers again. No caller writes a retry of its own: the page's start waits here the same way.
   const PROBE_MS = 1000;                           // between two looks at whether the server answers
-  let since = null, back = null, held = 0;         // the moment the server stopped answering (null while it answers); the one wait every held ask shares; the reads held
+  let since = null, back = null;                   // the moment the server stopped answering (null while it answers); the one wait every held ask shares
+  const held = [];                                 // the reads held, by their addresses (one entry each): what waits is named, never only counted
   class Unanswered extends Error { constructor() { super("whether it landed is not known"); this.name = "the server did not answer"; } }
   function lineSay() {                              // the page's one line while the server does not answer, gone when it does
     let el = document.getElementById("unanswered");
@@ -369,8 +370,9 @@ const pageRelease = (() => {                         // -> the page's release as
       if ((signal && signal.aborted) || (e && e.name === "AbortError")) { answered(); throw e; }   // the page's own cancel: no unanswered ask
       notAnswering();                                 // no answer: the page's line, and the probe that learns when the server answers
       if (!reads) { answered(); throw new Unanswered(); }   // A WRITE IS NEVER SENT AGAIN: said at the control that sent it
-      held++;
-      return answering(signal).then(() => { held--; return send(); }, ex => { held--; answered(); throw ex; });   // A READ WAITS, and is asked again once the server answers
+      held.push(url);
+      const release = () => { held.splice(held.indexOf(url), 1); };
+      return answering(signal).then(() => { release(); return send(); }, ex => { release(); answered(); throw ex; });   // A READ WAITS, and is asked again once the server answers
     });
     return send();
   };
@@ -389,5 +391,5 @@ const pageRelease = (() => {                         // -> the page's release as
   }
   lifeOpen();
   document.addEventListener("visibilitychange", moveIfHidden);
-  return () => ({ page: PAGE, current, out, leaving, life: life ? life.readyState : null, opened, unanswered: since, held });
+  return () => ({ page: PAGE, current, out, leaving, life: life ? life.readyState : null, opened, unanswered: since, held: held.slice() });
 })();
