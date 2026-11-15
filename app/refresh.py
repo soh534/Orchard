@@ -431,11 +431,11 @@ def _leash(state, every=1.0, head_every=10.0):
     """The supervisor gone: this process ends, nothing lingers. The code changed: it exits RELOAD_EXIT for the supervisor to start it again, between
     passes - a pass under way ends first (the books and the cubes, their own thread, are kept on disk as they go and begin again)."""
     import procs
-    sup = _os.environ.get("ORCHARD_SUP_PID")
+    sup = procs.heard(_os.environ.get("ORCHARD_SUP_PID"))   # the supervisor as it said itself: its pid and its moment
     born, checked = procs.head(ROOT), _time.time()
     while True:
         _time.sleep(every)
-        if sup and sup.isdigit() and not procs.pid_alive(int(sup)):
+        if sup is not None and not procs.running(sup):
             print("supervisor gone - the refresh's process ends.", flush=True)
             _os._exit(0)
         if not state["pass"] and _time.time() - checked >= head_every:
@@ -906,8 +906,9 @@ def _selftest():
              "refresh._leash = lambda st: real(st, every=0.05, head_every=0.1)\n"
              "refresh.STATUS = refresh.Path(%r) / 'st.json'; refresh.ASKED = refresh.Path(%r) / 'asked'\n"
              "refresh._process()\n")
+    import procs as procs_
     sup = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-    pr = subprocess.Popen([sys.executable, "-c", leash % (10 ** 6, str(td), str(td))], stdout=subprocess.PIPE, cwd=str(HERE), text=True, env=dict(_os.environ, ORCHARD_SUP_PID=str(sup.pid)))
+    pr = subprocess.Popen([sys.executable, "-c", leash % (10 ** 6, str(td), str(td))], stdout=subprocess.PIPE, cwd=str(HERE), text=True, env=dict(_os.environ, ORCHARD_SUP_PID=procs_.said(procs_.of(sup.pid))))
     first = pr.stdout.readline().strip()
     sup.kill()
     try:

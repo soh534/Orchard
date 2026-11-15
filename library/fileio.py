@@ -84,8 +84,19 @@ def stat(path):
     return _again(lambda: Path(path).stat())
 
 
-def _tmp(path):
-    return path.with_name("%s.%d.%d.tmp" % (path.name, os.getpid(), threading.get_ident()))
+_ME = []                                          # this process as procs says it (its pid and its moment), read once
+
+
+def tmp_of(path):
+    """THE ONE NAME OF A FILE BEING WRITTEN: <name>.<the writer, its pid and its moment>.<its thread>.tmp - unique to the writer, and its
+    writer can be told from any other process that later holds its pid (procs.heard / running: a sweep judges a stopped writer by it)."""
+    if not _ME:
+        import procs
+        _ME.append(procs.said(procs.me()))
+    return Path(path).with_name("%s.%s.%d.tmp" % (Path(path).name, _ME[0], threading.get_ident()))
+
+
+_tmp = tmp_of
 
 
 def in_flight(path):

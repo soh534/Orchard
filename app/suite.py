@@ -119,10 +119,11 @@ def stop_whole(p):
     """A SUITE'S SERVER IS STOPPED WHOLE (procs.kill_tree): the process and every process it started (its compute children), under the
     open page and at the run's end alike -> (how many processes its tree was, the pids of it still running), read from the system."""
     import procs
-    whole = procs.tree(p.pid)
-    procs.kill_tree(p.pid)
+    whole = procs.tree(procs.of(p.pid))                     # the process and its descendants by birth, each its pid and its moment
+    kinds = procs.kinds(whole)
+    procs.kill_tree(whole[0] if whole else procs.of(p.pid))
     p.wait(timeout=30)
-    return len(whole), [x for x in whole if procs.pid_alive(x)]
+    return len(whole), procs.alive(whole), kinds
 
 
 def wait_up(port, secs=180):
@@ -308,7 +309,7 @@ def _run(port, keep, timeout, log, only, standing, server_log, left):
                     if srv is None:
                         said = "refused: the standing server is the supervisor's - this step runs on the suite's own server"
                     elif ask.get("what") == "stop":
-                        n_, still = stop_whole(srv)
+                        n_, still, _kinds = stop_whole(srv)
                         said = "stopped" if not still else "refused: %d of its %d processes still run %s" % (len(still), n_, still)
                     elif ask.get("what") == "start":
                         srv = start()
@@ -337,9 +338,9 @@ def _run(port, keep, timeout, log, only, standing, server_log, left):
         if reds:
             log("the red steps' frames: %s" % red_dir)
         if srv is not None and not keep:
-            n_, still = stop_whole(srv)                          # A SUITE'S SERVER IS STOPPED WHOLE: never the root alone (its compute children ran on after every run)
+            n_, still, kinds_ = stop_whole(srv)                  # A SUITE'S SERVER IS STOPPED WHOLE: never the root alone (its compute children ran on after every run)
             left.extend(still)
-            log(("the suite's server stopped whole: the %d processes it was, none left" % n_) if not still
+            log(("the suite's server stopped whole: the %d processes it was (%s), none left" % (n_, ", ".join("%s %d" % kv for kv in sorted(kinds_.items())))) if not still
                 else "FAIL the suite's server left %d of its %d processes running: %s" % (len(still), n_, still))
         if slog is not None:
             slog.close()

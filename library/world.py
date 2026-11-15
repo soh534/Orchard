@@ -1111,7 +1111,7 @@ def _members_kept(ds, kind, floor):
     if not p.exists():
         made = _members_made(ds, kind, floor)
         folder.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name("%s.%d.%d.tmp" % (p.name, os.getpid(), threading.get_ident()))
+        tmp = fileio.tmp_of(p)
         made.tofile(tmp)
         try:
             fileio.replace(tmp, p)                                               # two makers lay the same bytes: whichever lands

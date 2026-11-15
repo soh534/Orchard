@@ -210,17 +210,6 @@ def owned(p):
     return bool(_k32.IsProcessInJob(wt.HANDLE(p._handle), own_job(), ctypes.byref(b))) and bool(b.value)
 
 
-def alive(pid):
-    """Whether a process with this id is still running."""
-    h = _k32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
-    if not h:
-        return False
-    try:
-        code = wt.DWORD(0)
-        _k32.GetExitCodeProcess(h, ctypes.byref(code))
-        return code.value == 259   # STILL_ACTIVE
-    finally:
-        _k32.CloseHandle(h)
 
 
 def duration_s(path):
@@ -353,7 +342,9 @@ def _record_until_ended(out_dir):
     region = region_of(w[0], w[2]) if w else primary_screen()
     rec = Recorder(8, 960, 10, out_dir)
     rec.start(("selftest", region), region, "the self-test's window")
-    print("grabber %d" % rec.p.pid, flush=True)
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "library"))
+    import procs
+    print("grabber %s" % procs.said(procs.of(rec.p.pid)), flush=True)     # the grabber as itself: its pid and its moment
     while True:
         time.sleep(1)
 
@@ -400,19 +391,21 @@ def _selftest():
     with tempfile.TemporaryDirectory() as td:
         flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)   # as the supervisor starts a child
         child = subprocess.Popen([sys.executable, __file__, "--record-until-ended", td], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags)
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "library"))
+        import procs
         pid = None
-        for _ in range(20):   # the child logs its start first, then says its grabber's pid
+        for _ in range(20):   # the child logs its start first, then says its grabber as itself
             line = child.stdout.readline().decode("utf-8", "replace").strip()
             if not line or line.startswith("grabber "):
-                pid = int(line.split()[1]) if line else None
+                pid = procs.heard(line.split()[1]) if line else None
                 break
-        was = pid is not None and alive(pid)
+        was = procs.running(pid)
         child.terminate()   # as the supervisor ends a child
         child.wait(timeout=10)
         gone_at = None
         t0 = time.time()
         while time.time() - t0 < 5:
-            if pid is not None and not alive(pid):
+            if pid is not None and not procs.running(pid):
                 gone_at = time.time() - t0
                 break
             time.sleep(0.1)
@@ -420,8 +413,8 @@ def _selftest():
         print(("PASS " if ok5 else "FAIL ") + "a recorder ended as the supervisor ends it takes its grabber with it (grabber %s was running: %s; gone %s)" % (pid, was, "%.1f s after" % gone_at if gone_at is not None else "NEVER - an orphan"))
         if not ok5:
             fails.append("orphan")
-            if pid is not None and alive(pid):
-                subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
+            if procs.running(pid):
+                procs.end(pid)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

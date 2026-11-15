@@ -184,7 +184,7 @@ class _Pool:
                 del self._home[k]
         for m in gone:
             if m[1] is not None:
-                procs.kill_tree(m[1].pid)
+                procs.kill_tree(procs.of(m[1].pid))
         return [m[0] for m in gone]
 
     def retiring(self):
@@ -717,19 +717,19 @@ def _relaunch():
     flag = sup / "stop"
     if flag.exists():
         flag.unlink()
-    pid = None
+    old = None
     try:
-        pid = int(fileio.read_text(sup / "supervisor.pid").strip())
-    except Exception:
+        old = procs.heard(fileio.read_text(sup / "supervisor.pid"))      # the supervisor as it said itself: its pid and its moment
+    except OSError:
         pass
     subprocess.Popen(["cmd", "/c", "start", "Orchard", "/D", str(root), str(root / "app" / "launch.bat")],
                      cwd=str(root), creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0), close_fds=True)
     def end_old():
         time.sleep(2.0)
-        if pid:
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True, timeout=30)
+        if old is not None:
+            procs.kill_tree(old)                                       # only while it is that supervisor, and its tree by birth
     threading.Thread(target=end_old, daemon=True).start()
-    return {"ok": True, "keeper": "a new console running app/launch.bat", "ending": pid, "note": "this server goes with the old supervisor; the new one answers in about half a minute"}
+    return {"ok": True, "keeper": "a new console running app/launch.bat", "ending": None if old is None else old.pid, "note": "this server goes with the old supervisor; the new one answers in about half a minute"}
 
 
 def _ticker_now(sid):
@@ -1777,7 +1777,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import world as _wd
             with _LIVES_LOCK:
                 lives = _LIVES_HERE[0]
-            self._reply(json.dumps({"page": page_id(), "pid": os.getpid(), "port": PORT, "commit": _CODE_COMMIT, "codes": {"members": _wd.members_code()}, "lives": lives}).encode(), code=200)
+            self._reply(json.dumps({"page": page_id(), "pid": os.getpid(), "proc": procs.said(procs.me()), "port": PORT, "commit": _CODE_COMMIT, "codes": {"members": _wd.members_code()}, "lives": lives}).encode(), code=200)
         elif do == "share":
             self._reply(json.dumps({"socket": _FRONT["server"].socket.share(int(q["pid"][0])).hex()}).encode(), code=200)
         elif do == "take":
@@ -3234,8 +3234,8 @@ def _free_port(port):
     fresh server running the current code. Stale instances can otherwise stack
     (SO_REUSEADDR) and silently serve old data. Windows; best-effort, never fatal."""
     import subprocess
-    for pid in procs.port_owners(port):
-        subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
+    for p_ in procs.port_owners(port):
+        procs.end(p_)
 
 
 def _open_browser(url):
@@ -3380,13 +3380,13 @@ def _orphan_guard(sup_pid, server):
     gone = None
     while True:
         time.sleep(1)
-        pid = sup_pid
+        who = sup_pid
         if pidfile:
             try:
-                pid = int(fileio.read_text(pidfile).strip())
-            except (OSError, ValueError):
-                pid = None
-        if pid is not None and procs.pid_alive(pid):
+                who = procs.heard(fileio.read_text(pidfile))
+            except OSError:
+                who = None
+        if procs.running(who):
             gone = None
             continue
         gone = gone or time.time()
@@ -3910,7 +3910,7 @@ def _selftest():
 
     def _real(family):
         s_ = socket.socket(); s_.bind(("127.0.0.1", 0)); cport = s_.getsockname()[1]; s_.close()
-        return cport, _sp2.Popen([sys.executable, str(HERE / "serve.py"), "--compute", str(cport)], env=dict(os.environ, ORCHARD_SUP_PID=str(os.getpid()), ORCHARD_FAMILY=family),
+        return cport, _sp2.Popen([sys.executable, str(HERE / "serve.py"), "--compute", str(cport)], env=dict(os.environ, ORCHARD_SUP_PID=procs.said(procs.me()), ORCHARD_FAMILY=family),
                                  cwd=str(HERE), stdout=_sp2.DEVNULL, stderr=_sp2.DEVNULL)
     # ...WHAT A BURST STARTED GOES ONCE IT IS OVER (2026-11-09): on members made by hand, the clock handed in
     hp3 = _Pool(None, 8)
@@ -3960,7 +3960,7 @@ def _selftest():
         and sum(1 for a_ in after_ if a_ in (200, 204)) == 2, "third %s stopped %s pings %s" % (third_, stopped_, after_))
     for m in rp._members["candles"]:
         if m[1] is not None:
-            procs.kill_tree(m[1].pid)
+            procs.kill_tree(procs.of(m[1].pid))
     import paths as _pt
 
     pair_in = threading.Barrier(2, timeout=60)        # A AND B ARE IN THE CHILD AT ONCE BY CONSTRUCTION (2026-11-10: a loaded machine ran the two one after the other, and the rig read A beside nobody)
@@ -4204,7 +4204,7 @@ def _one_saved_work_rig(chk):
         chk("THE SAVED WORK IS ONE ON THE MACHINE (2026-11-10): live and a dev server each saving strategies, mixes and watched names at the "
             "same moments - each one's saves are on the other's lists at its next read, and none is lost", on_live == on_dev == (want_s, want_m, want_w),
             ([sorted(x ^ y) for x, y in zip(on_live, (want_s, want_m, want_w))], [sorted(x ^ y) for x, y in zip(on_dev, (want_s, want_m, want_w))]))
-        procs.kill_tree(procs_["dev"].pid)
+        procs.kill_tree(procs.of(procs_["dev"].pid))
         procs_["dev"].wait(30)
         up("dev", dev_port, ["--verify"], {"ORCHARD_STATE": str(one / "devstate")})
         chk("...A DEV SERVER'S RESTART KEEPS WHAT IT SAVED: no copy is taken over it", lists(dev_port) == (want_s, want_m, want_w), lists(dev_port))
@@ -4218,7 +4218,7 @@ def _one_saved_work_rig(chk):
     finally:
         for p_ in procs_.values():
             if p_.poll() is None:
-                procs.kill_tree(p_.pid)
+                procs.kill_tree(procs.of(p_.pid))
                 p_.wait(30)
         _sho.rmtree(one, ignore_errors=True)
 
@@ -4479,9 +4479,9 @@ def _serve_compute(port):
     handler = partial(Handler, directory=str(HERE))
     server = _Server(("127.0.0.1", port), handler)
     server.allow_reuse_address = True
-    sup = os.environ.get("ORCHARD_SUP_PID")
-    if sup and sup.isdigit():
-        Thread(target=_orphan_guard, args=(int(sup), server), daemon=True).start()
+    sup = procs.heard(os.environ.get("ORCHARD_SUP_PID"))
+    if sup is not None:
+        Thread(target=_orphan_guard, args=(sup, server), daemon=True).start()
     fam, wport = os.environ.get("ORCHARD_FAMILY"), os.environ.get("ORCHARD_WORKER_PORT")
     if fam and fam != "engine" and wport and wport.isdigit():   # THE BOOK IS THE ENGINE'S (2026-11-03): a child of another family asks the worker for a universe strategy's book - this child's lock stays free for its family's asks while the engine's child computes
         import strategy as _eng
@@ -4526,7 +4526,7 @@ def _serve():
             cport = s_.getsockname()[1]
             s_.close()
             return cport, subprocess.Popen([sys.executable, str(HERE / "serve.py"), "--compute", str(cport)],
-                                           env={k_: v_ for k_, v_ in dict(os.environ, ORCHARD_SUP_PID=str(os.getpid()), ORCHARD_WORKER_PORT=str(PORT), ORCHARD_FAMILY=family).items() if k_ != "ORCHARD_SUP_FILE"}, cwd=str(HERE))
+                                           env={k_: v_ for k_, v_ in dict(os.environ, ORCHARD_SUP_PID=procs.said(procs.me()), ORCHARD_WORKER_PORT=str(PORT), ORCHARD_FAMILY=family).items() if k_ != "ORCHARD_SUP_FILE"}, cwd=str(HERE))
         global _POOL
         _POOL = _Pool(_spawn, os.cpu_count() or 1)
         for _name, _takes in CHILDREN:
@@ -4544,9 +4544,9 @@ def _serve():
         Thread(target=_reload_watch, args=(server,), daemon=True).start()     # code change -> exit _RELOAD_EXIT -> supervisor respawns us on new code
         if XT.frozen():                                                         # THE STANDING PROVING SERVER KEEPS ITSELF WARM (2026-10-31): the suite's warm-up asked of itself once it listens - the first steps after a code change find it warm
             Thread(target=lambda: _proving.warm(PORT, log=lambda line: print("standing warm-up: " + line, flush=True)), daemon=True).start()
-        sup = os.environ.get("ORCHARD_SUP_PID")
-        if sup and sup.isdigit():
-            Thread(target=_orphan_guard, args=(int(sup), server), daemon=True).start()   # supervisor gone -> don't leak
+        sup = procs.heard(os.environ.get("ORCHARD_SUP_PID"))
+        if sup is not None:
+            Thread(target=_orphan_guard, args=(sup, server), daemon=True).start()   # supervisor gone -> don't leak
     if "--watchdog" in sys.argv:                      # OPT-IN only. Edge puts idle tabs to SLEEP (timers suspend -> heartbeat dies), so the --open auto-exit once killed the server overnight; default is stay up until replaced.
         Thread(target=_watchdog, args=(server,), daemon=True).start()
     if "--open" in sys.argv and not worker:           # a lone process opens its own browser; under a supervisor the parent already did (a reload must not pop a new window)
@@ -4577,7 +4577,7 @@ def _supervise():
     import atexit
     me = Path(__file__).resolve()
     child_argv = [sys.executable, str(me), "--worker"] + [a for a in sys.argv[1:] if a != "--open"]
-    env = dict(os.environ, ORCHARD_SUP_PID=str(os.getpid()))
+    env = dict(os.environ, ORCHARD_SUP_PID=procs.said(procs.me()))
     proc = {"p": None}
 
     def _kill_worker(*_):

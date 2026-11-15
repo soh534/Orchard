@@ -144,10 +144,10 @@ def one_round(reads, log=print):
 
 def loop():
     import procs
-    sup = os.environ.get("ORCHARD_SUP_PID")
+    sup = procs.heard(os.environ.get("ORCHARD_SUP_PID"))   # the supervisor as it said itself: its pid and its moment
     born = procs.head(HERE.parent)
     while True:
-        if sup and sup.isdigit() and not procs.pid_alive(int(sup)):
+        if sup is not None and not procs.running(sup):
             os._exit(0)                                  # the supervisor gone: nothing lingers
         if procs.head(HERE.parent) != born:
             os._exit(RELOAD_EXIT)                        # the code changed: the supervisor starts it again
