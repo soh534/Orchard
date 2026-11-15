@@ -11,7 +11,7 @@
 (async () => {
   // A SECURITY IS ITS PERMANENT ID (2026-10-08): the suite keys securities by id as the page does - the tickers it names become ids once,
   // here, by the server (the page's own HELD, and the rest asked the same way)
-  const ID = Object.assign({}, HELD, (await fetch("/members?held=" + ["AAPL", "MSFT", "NVDA", "VOO", "GLD", "ADBE", "AMAT", "GEV", "TLT", "IBIT", "USO", "FXE", "XLE", "QQQ", "SBUX"].join(",")).then(r => r.json())).held);
+  const ID = Object.assign({}, HELD, (await fetch("/members?held=" + ["AAPL", "MSFT", "NVDA", "VOO", "GLD", "ADBE", "AMAT", "GEV", "TLT", "IBIT", "USO", "FXE", "XLE", "QQQ", "SBUX", "GLW"].join(",")).then(r => r.json())).held);
   const drawn = () => { paint(); return _drawnWin; };
   const settled = ms => until(() => { const W = drawn(); return !taskLayer().tasks.window && !!W && !W.pending && W.b >= 0; }, ms || 30000);   /* the window asked of the server has landed (2026-11-10: under load the step read the window before its click's ask landed) */   // the window's own stretch has landed and its candles are drawn (a jump asks the server for the stretch around the window)   // THE CANDLES DRAWN AND THE WINDOW OVER THEM { bv, a, b } (2026-10-11: one chart at every size; a < 0 = emptiness before the first candle)
   const drawnMidMs = () => {                        // THE MOMENT IN THE MIDDLE OF WHAT IS DRAWN - read off the drawn slots, not the view's own numbers
@@ -4990,11 +4990,13 @@
     log(ok, "each member ÷ the others: on a name's chart the add row greys it with its words; on a supercluster of two, charted from its header, it is offered, and at the chart's candles, at a set size equal to the chart's and at the size after it each pane draws the two lines from the view's left edge on a logarithmic axis, each word with its % at its right end, mirror images about 0 %; the chart moved to a name with them on, each pane says those words", note);
   });
 
-  // A MEMBER WITH NO CANDLE IN THE VIEW IS SAID, NEVER DRAWN AS AN ABSENT LINE: the S&P 500's ranks 22 to 24 by market cap at the end of its
-  // 21st trading day hold one whose life ended years before the view (its column all empty there); over the last 126 trading days the
-  // other two members' lines draw, each with its word and %, and that member is said in words in the pane - and in the price pane, where
-  // the members' lines lie beneath the group's (one reader of a layer's lines, one rule).
-  await step("each member ÷ the others: a group holding a member with no candle in the view draws the other members' lines, each with its word and %, and says that member in words in the pane, never an absent line - and so do the members' lines beneath the group's line", async () => {
+  // A MEMBER WITH NO CANDLE IN THE VIEW IS SAID, NEVER DRAWN AS AN ABSENT LINE; LISTED MEANS COUNTED AT SOME CANDLE OF THE STRETCH ASKED:
+  // the S&P 500's ranks 22 to 24 by market cap at the end of its 21st trading day hold one whose life ended years before the last 126
+  // trading days. There the other two members' lines draw, each with its word and %, and that member - counted at no candle of the stretch
+  // the panes ask (the view and about a view's length on each side) - is listed by neither pane: no line, no words. Over 126 trading days
+  // from the third after its last candle, the stretch asked holds that candle: it is listed, and said in words in the pane - and in the
+  // price pane, where the members' lines lie beneath the group's (one reader of a layer's lines, one rule).
+  await step("each member ÷ the others: a group holding a member with no candle in the view draws the other members' lines, each with its word and %, and says that member in words in the pane, never an absent line - and so do the members' lines beneath the group's line; a member counted at no candle of the stretch asked is listed by neither pane", async () => {
     let ok = false, note = "";
     const n0 = activeInds.length, tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, sresWas = $("indSres").value;
     try {
@@ -5003,21 +5005,91 @@
       chartGroupAvg("rig others", rigRecipe(20, 22, 24), "suite");
       const mem = await groupLanded(key);
       if (!mem || mem.length !== 3) { throw new Error("the group's members: " + JSON.stringify(mem)); }
+      const names = mem.map(tickerOf), SAID = " · no candle in this view", pctEnd = e => / [-−]?[\d,]+(\.\d+)?%$/.test(e.textContent);
+      const othersPane = () => [...$("stockBody").querySelectorAll("svg")].find(s => s.dataset.ylog === "1" && s !== $("priceChart"));
+      const drawnIn = sv => [...sv.querySelectorAll("text.lineEnd")].filter(pctEnd).map(e => e.textContent);
+      const endOf = (sv, w) => [...sv.querySelectorAll("text.lineEnd")].some(e => e.textContent === w || e.textContent.startsWith(w + " "));
       setView(days(dates.length - 126, dates.length - 1, view.res), true); flush();
       $("indType").value = "others"; $("indType").dispatchEvent(new Event("change")); flush(); $("indSres").value = ""; $("indAdd").click(); flush();
-      const pctEnd = e => / [-−]?[\d,]+(\.\d+)?%$/.test(e.textContent), SAID = " · no candle in this view";
       let pane = null;
-      await until(() => { paint(); pane = [...$("stockBody").querySelectorAll("svg")].find(s => s.dataset.ylog === "1" && s !== $("priceChart") && s.textContent.includes(SAID) && [...s.querySelectorAll("text.lineEnd")].filter(pctEnd).length === 2); return !!pane; }, 60000);
-      if (!pane) { throw new Error("no pane drew two lines and said a member with no candle in the view"); }
-      const words = [...pane.querySelectorAll("text.lineEnd")].filter(pctEnd).map(e => e.textContent), names = mem.map(tickerOf);
-      const said = names.filter(w => pane.textContent.includes(w + SAID)), drawnW = names.filter(w => words.some(x => x.startsWith(w + " ")));
-      if (said.length === 1) { await until(() => { paint(); return $("priceChart").textContent.includes(said[0] + SAID); }, 20000); }   // THE STEP WAITS FOR ITS OWN READ: the members' lines beneath the group's line are a layer of their own, asked apart from the pane's
-      const inPrice = said.length === 1 && $("priceChart").textContent.includes(said[0] + SAID);   // the members' lines beneath the group's line say it too
-      ok = words.length === 2 && said.length === 1 && drawnW.length === 2 && !drawnW.includes(said[0]) && inPrice;
-      note = "members " + names.join(" ") + " · drawn " + JSON.stringify(words) + " · said " + JSON.stringify(said.map(w => w + SAID)) + " · said beneath the group's line " + inPrice;
+      await until(() => { paint(); pane = othersPane(); return !!pane && drawnIn(pane).length === 2; }, 60000);
+      if (!pane) { throw new Error("no pane drew two lines over the last 126 trading days"); }
+      const late = drawnIn(pane), gone = names.filter(w => !late.some(x => x.startsWith(w + " ")));
+      if (gone.length !== 1) { throw new Error("not one member gone from the last 126 trading days: drawn " + JSON.stringify(late)); }
+      const drawnLate = names.filter(w => w !== gone[0]);
+      await until(() => { paint(); return drawnLate.every(w => endOf($("priceChart"), w)); }, 20000);   // THE STEP WAITS FOR ITS OWN READ: the members' lines beneath the group's line are a layer of their own
+      const unlisted = !pane.textContent.includes(gone[0]) && !$("priceChart").textContent.includes(gone[0] + SAID) && !endOf($("priceChart"), gone[0]) && drawnLate.every(w => endOf($("priceChart"), w));
+      const gc = await (await fetch("/candles?ticker=" + encodeURIComponent(mem[names.indexOf(gone[0])]) + "&res=1D&eth=0")).json();
+      const k = gc.candles && gc.candles.length ? dayOf(gc.candles[gc.candles.length - 1].t) : null;
+      if (k == null) { throw new Error("no last candle of " + gone[0] + ": " + JSON.stringify(gc).slice(0, 200)); }
+      setView(days(k + 3, k + 128, view.res), true); flush();
+      await until(() => { paint(); pane = othersPane(); return !!pane && pane.textContent.includes(gone[0] + SAID) && drawnIn(pane).length === 2; }, 60000);
+      if (!pane || !pane.textContent.includes(gone[0] + SAID)) { throw new Error("no pane said " + gone[0] + " with its last candle in the stretch asked, before the view"); }
+      const words = drawnIn(pane), said = names.filter(w => pane.textContent.includes(w + SAID)), drawnW = names.filter(w => words.some(x => x.startsWith(w + " ")));
+      await until(() => { paint(); return $("priceChart").textContent.includes(gone[0] + SAID); }, 20000);   // THE STEP WAITS FOR ITS OWN READ
+      const inPrice = $("priceChart").textContent.includes(gone[0] + SAID);   // the members' lines beneath the group's line say it too
+      ok = unlisted && words.length === 2 && said.length === 1 && said[0] === gone[0] && drawnW.length === 2 && !drawnW.includes(gone[0]) && inPrice;
+      note = "members " + names.join(" ") + " · the last 126 trading days: drawn " + JSON.stringify(late) + ", " + gone[0] + " listed by neither pane " + unlisted
+        + " · from the third trading day after its last candle (" + dates[k] + "): drawn " + JSON.stringify(words) + " · said " + JSON.stringify(said.map(w => w + SAID)) + " · said beneath the group's line " + inPrice;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.length = n0; $("indSres").value = sresWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); flush(); }
-    log(ok, "each member ÷ the others: a group holding a member with no candle in the view draws the other members' lines, each with its word and %, and says that member in words in the pane, never an absent line - and so do the members' lines beneath the group's line", note);
+    log(ok, "each member ÷ the others: a group holding a member with no candle in the view draws the other members' lines, each with its word and %, and says that member in words in the pane, never an absent line - and so do the members' lines beneath the group's line; a member counted at no candle of the stretch asked is listed by neither pane", note);
+  });
+
+  // ONE TREATMENT FOR A NAME NOT IN THE CLUSTER, IN BOTH PANES: a lifelong cluster whose members change inside the view - GLW's of the
+  // S&P 500 + macro clustering over all history, re-formed each month: names leave it at a re-forming, others join - charted over the last
+  // six months, rebalanced when its members change, with each member ÷ the others on. The members' lines and the preset name the same
+  // names; each name is drawn at every candle it has one, solid where it is in force and dotted where not, over the same candles in both
+  // panes (the group's one membership, served beside both); each dotted stretch says who held the name then; each word stands where its
+  // line ends.
+  await step("a name not in the cluster, one treatment in both panes: on a lifelong cluster whose members change in the view, the members' lines and each member ÷ the others name the same names, each drawn solid where in force and dotted where not over the same candles, each dotted stretch saying who held it then - the names with the same words over the same stretch in one label, no label over another - each word where its line ends", async () => {
+    let ok = false, note = "";
+    const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, avgWas = $("groupAvg").value, sresWas = $("indSres").value;
+    try {
+      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
+      let L = null;
+      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 5000)); }
+      const lin = (L.lineages || []).find(x => x.name === ID.GLW);
+      if (!lin) { throw new Error("no lifelong cluster named by GLW in the clustering: " + JSON.stringify((L.lineages || []).length)); }
+      _dockOpen.chart = true;
+      chartGroupAvg("GLW", Object.assign({}, g, { id: lin.id, as_of: L.b }), "suite");
+      $("groupAvg").value = "members"; $("groupAvg").dispatchEvent(new Event("change")); flush();
+      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      click(periodBtn("6M")); flush();
+      $("indType").value = "others"; $("indType").dispatchEvent(new Event("change")); flush(); $("indSres").value = ""; $("indAdd").click(); flush();
+      const d = activeInds[activeInds.length - 1];
+      let mine = null;
+      const read = () => {                             // both layers as the panes read them: the members' lines and the preset, on the slots drawn
+        const W = drawn(); if (!W || !W.bv.src) { return null; }
+        const A = W.bv.src._args, at = sp => _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], sp), ready = e => !!e && !e.loading && !e.err && !!e.cols;
+        const me = at("members"), oe = at(indSpec(d, W.a, W.b));
+        if (!ready(me) || !ready(oe)) { return null; }
+        return { W, M: layerLines(onSlots(me, W.bv), "members", "members"), O: layerLines(onSlots(oe, W.bv), indSpec(d, W.a, W.b), "members") };
+      };
+      const pricePane = () => $("priceChart"), presetPane = () => [...$("stockBody").querySelectorAll("svg")].find(s2 => s2.dataset.ylog === "1" && s2 !== $("priceChart"));
+      await until(() => { paint(); mine = read(); return !!mine && !!presetPane() && presetPane().querySelectorAll("path.outOfForce").length > 0 && pricePane().querySelectorAll("path.outOfForce").length > 0; }, 120000);
+      if (!mine) { throw new Error("the two layers did not land"); }
+      const { W, M, O } = mine, a = W.a, b = W.b;
+      const names = M.map(x => x.id), sameNames = JSON.stringify(names) === JSON.stringify(O.map(x => x.id));
+      const outIn = x => { const o = []; for (let t = a; t <= b; t++) { if (x.arr[t] != null && x.inForce[t] === 0) { o.push(t); } } return o; };
+      const wordsOut = x => { const o = []; for (let t = a; t <= b; t++) { if (x.arr[t] != null && x.inForce[t] === 0) { o.push(x.held[x.by[t]]); } } return o; };
+      const both = names.map(id => { const m = M.find(x => x.id === id), o = O.find(x => x.id === id); return { id, mOut: outIn(m), oOut: outIn(o), mW: wordsOut(m), oW: wordsOut(o), every: (() => { for (let t = a; t <= b; t++) { if ((m.arr[t] != null) !== (o.arr[t] != null)) { return false; } } return true; })() }; });
+      const changing = both.filter(x => x.mOut.length > 0), sameOut = both.every(x => JSON.stringify(x.mOut) === JSON.stringify(x.oOut) && JSON.stringify(x.mW) === JSON.stringify(x.oW) && x.every);
+      const dottedIn = pane => new Set([...pane.querySelectorAll("path.outOfForce")].map(e => e.getAttribute("data-line").split(" ")[0]));
+      const labelsIn = pane => [...pane.querySelectorAll("text.outLabel")].map(e => e.getAttribute("data-names").split("|").sort().join(", ") + ": " + e.getAttribute("data-words")).sort();
+      const apart = pane => { const bs = [...pane.querySelectorAll("text.outLabel")].map(e => e.getBBox()); return bs.every((p, i) => bs.every((q, j) => j <= i || !(p.x < q.x + q.width && q.x < p.x + p.width && p.y < q.y + q.height && q.y < p.y + p.height))); };   // A LABEL NEVER LIES OVER ANOTHER
+      const once = pane => { const k = [...pane.querySelectorAll("text.outLabel")].map(e => e.getAttribute("data-a") + "|" + e.getAttribute("data-b") + "|" + e.getAttribute("data-words")); return new Set(k).size === k.length; };   // the same words over the same stretch said once
+      const wantDotted = changing.map(x => tickerOf(x.id)).sort(), pd = [...dottedIn(pricePane())].sort(), od = [...dottedIn(presetPane())].sort();
+      const pl = labelsIn(pricePane()), ol = labelsIn(presetPane()), labelled = changing.every(x => pl.some(l => l.split(": ")[0].split(", ").includes(tickerOf(x.id))) && ol.some(l => l.split(": ")[0].split(", ").includes(tickerOf(x.id)))) && JSON.stringify(pl) === JSON.stringify(ol)
+        && apart(pricePane()) && apart(presetPane()) && once(pricePane()) && once(presetPane());
+      const ends = [...presetPane().querySelectorAll("text.lineEnd")], endsOk = ends.length > 0 && ends.every(e => { const k = +e.getAttribute("data-k"); return k >= b ? +e.getAttribute("x") > presetPane().clientWidth * 0.8 : e.getAttribute("text-anchor") === "start"; });
+      const counted = [M, O].every(Ls => Ls.every(x => x.inForce.some((v, t) => v === 1 && x.arr[t] != null)));   // LISTED MEANS COUNTED AT SOME CANDLE OF THE STRETCH ASKED: every name either layer lists is in force with a value at one slot at least
+      ok = sameNames && counted && changing.length >= 2 && sameOut && JSON.stringify(pd) === JSON.stringify(wantDotted) && JSON.stringify(od) === JSON.stringify(wantDotted) && labelled && endsOk;
+      note = "names " + names.map(tickerOf).join(" ") + " in both " + sameNames + " · each counted at some slot of the stretch " + counted + " · out of force in view: " + changing.map(x => tickerOf(x.id) + " " + x.mOut.length).join(", ") + " · the same candles and words in both layers " + sameOut
+        + " · dotted in the price pane " + JSON.stringify(pd) + ", in the preset's " + JSON.stringify(od) + " · labels " + JSON.stringify(ol.slice(0, 6)) + " the same in both " + labelled + " · end words at the lines' ends " + endsOk;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.length = n0; $("indSres").value = sresWas; $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change")); selectedTicker = tkWas; _dockOpen.chart = chartWas; flush(); }
+    log(ok, "a name not in the cluster, one treatment in both panes: on a lifelong cluster whose members change in the view, the members' lines and each member ÷ the others name the same names, each drawn solid where in force and dotted where not over the same candles, each dotted stretch saying who held it then - the names with the same words over the same stretch in one label, no label over another - each word where its line ends", note);
   });
 
   // EVERY SIZE IS LAID ON WHOLE PIXELS WHERE IT IS BORN (the room's box 281.55 px high was scrolled as 282, and its last chart ended 0.59 px
