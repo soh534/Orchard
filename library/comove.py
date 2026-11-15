@@ -2273,8 +2273,32 @@ def world_node_values(S, ids, am, bm, res=None, lens="raw"):
     return out
 
 
+def struct_of(q):
+    """A STRUCTURE FROM ITS LINE ({"set", "floor", "res", "win", "b"}): the one way a structure named as data is built - the walker's own and its helpers'."""
+    return Struct(q["set"], q["floor"], q["res"], q["win"], int(q["b"]))
+
+
+def make_trees(lines, out):
+    """THE TREE'S OWN MAKING, ONE STRUCTURE A LINE (a walker's helper, lineage.Ahead): each line names a structure - {"set", "floor", "res",
+    "win", "b"} - whose tree is made and kept (world_tree, by its structure's key) and said back on its own line, "TREE " and the moment with
+    its key or its refusal. Nothing is named, matched or written beside the tree: the walker alone does that, in its order. Ends when the
+    walker's pipe closes (the walker gone, its helpers go)."""
+    for line in lines:
+        q = json.loads(line)
+        try:
+            said = {"b": q["b"], "key": world_tree(struct_of(q))["key"]}
+        except ValueError as e:
+            said = {"b": q["b"], "refused": str(e)}
+        out.write("TREE " + json.dumps(said) + "\n")
+        out.flush()
+
+
 if __name__ == "__main__":
     import sys
+    if "--make-trees" in sys.argv:                   # A WALKER'S HELPER: the library's own module makes the trees (never this file as __main__)
+        import comove as _self
+        _self.make_trees(sys.stdin, sys.stdout)
+        sys.exit(0)
     if "--carry-memory" in sys.argv:                  # THE ONE FILL: python comove.py --carry-memory <the code identity the answering version's trees carry>, over every kept root of the machine
         import paths as _paths
         carry_memory([Path(r) / CACHE_DIR.name for r in _paths.KEPT_ROOTS], sys.argv[sys.argv.index("--carry-memory") + 1])
