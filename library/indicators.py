@@ -2869,20 +2869,14 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
         if name == "members":                                    # THE MEMBERS' LINES ARE A LAYER (2026-10-30): a group's members' own lines in the line's units at these same candles (group_line.member_lines on the same arguments: aligned by construction); a security has none
             if group is not None:
                 import group_line as GL
-                ml = GL.member_lines(group["recipe"], group["avg"], res, t0, t1, eth)
-                meta[spec] = {"members": [str(mid) for mid in ml["members"]]}       # the members, named under the spec that asked; each column that spec and the member's id
-                for mid, arr in zip(ml["members"], ml["m"]):
-                    cols[spec + ":" + str(mid)] = arr
+                _layer(spec, GL.member_lines(group["recipe"], group["avg"], res, t0, t1, eth), cols, meta)
             continue
         if name == "others":                                     # EACH MEMBER ÷ THE OTHERS: each member's own close over the geometric average of the others' growth, at these same candles (group_line.others on the same arguments)
             if group is None:
                 meta[spec] = _said.refused(NO_OTHERS)           # a name's chart: its words, at the pane that asked
                 continue
             import group_line as GL
-            ol = GL.others(group["recipe"], group["avg"], res, t0, t1, eth)
-            meta[spec] = {"members": [str(mid) for mid in ol["members"]]}           # the members, named under the spec that asked (a source's carries them under its own: _read_on_source); each column that spec and the member's id
-            for mid, arr in zip(ol["members"], ol["m"]):
-                cols[spec + ":" + str(mid)] = arr
+            _layer(spec, GL.others(group["recipe"], group["avg"], res, t0, t1, eth), cols, meta)   # a source's reply carries the same under its own spec (_read_on_source)
             continue
         if name in EVENT_FN:                                     # earnings markers + EPS bars / macro lines landed on these candles
             events[spec] = EVENT_FN[name](name, ps, cands, ticker, group, res, eth)
@@ -2935,6 +2929,18 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
         if lines_named(name):                                    # outputs that are a function of its parameters: the server's to name, under its spec, in their order; each column that spec and the line's name
             meta[spec] = {"lines": list(outs)}
     return {"n": len(cands), "cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "ghosts": ghosts, "meta": meta, "shades": shades, "rays": rays, "ribbon": ribbon, "events": events}
+
+
+def _layer(spec, got, cols, meta):
+    """A GROUP'S LAYER UNDER THE SPEC THAT ASKED (the members' lines, each member over the others): its names in the group's order and the
+    words of whoever held a name out of force (meta[spec]: members, held); per name its line (spec:id), whether it is in force at each candle
+    (spec:id:in - 1, 0, None where it has no value) and, out of force, the index of those words (spec:id:by) - the group's one membership
+    (group_line.in_force), so both panes draw a name solid and dotted over the same candles, and decide nothing."""
+    meta[spec] = {"members": [str(mid) for mid in got["members"]], "held": list(got["held"])}
+    for mid, arr, fin, fby in zip(got["members"], got["m"], got["in"], got["by"]):
+        cols[spec + ":" + str(mid)] = arr
+        cols[spec + ":" + str(mid) + ":in"] = fin
+        cols[spec + ":" + str(mid) + ":by"] = fby
 
 
 def _raises(fn):
@@ -3411,7 +3417,9 @@ def _selftest():
     bar_r = lambda t_, e_, c_: {"t": t_, "tEnd": e_, "o": c_, "h": c_ + 1.0, "l": c_ - 1.0, "c": c_, "v": 100.0}
     tape_r = {day_r: [bar_r(k * 100, (k + 1) * 100, 10.0 + k) for k in range(10)], week_r: [bar_r(0, 500, 14.0), bar_r(500, 1000, 19.0)]}
     order_r = ["B", "A", "C"]
-    layer_r = lambda recipe, avg, r_, t0, t1, eth: {"members": list(order_r), "m": [[float(i_ + 1)] * len(tape_r[r_]) for i_ in range(len(order_r))]}
+    in_r = lambda n_: [1 if k_ < n_ // 2 else 0 for k_ in range(n_)]                  # B, A, C in force over the first half, out of it after - held then by another group
+    layer_r = lambda recipe, avg, r_, t0, t1, eth: {"members": list(order_r), "m": [[float(i_ + 1)] * len(tape_r[r_]) for i_ in range(len(order_r))],
+                                                     "in": [in_r(len(tape_r[r_])) for _ in order_r], "by": [[None if f_ else 0 for f_ in in_r(len(tape_r[r_]))] for _ in order_r], "held": ["the other group"]}
     group_r = {"recipe": {"kind": "rank"}, "avg": "hold", "tickers": list(order_r), "set": "full", "floor": 0}
     sp_wk = "others~s/" + week_r
     was_r = globals()["series_candles"], dq._load, GL_r.others, GL_r.member_lines
@@ -3426,14 +3434,18 @@ def _selftest():
     under_r = lambda sp_: sorted(k_ for k_ in got_r["cols"] if k_.startswith(sp_ + ":"))
     lines_r = list(REGISTRY["spectrum"][2]([5]))
     chk2("A LAYER'S LINES ARE THE REPLY'S OWN FACT FOR THE SPEC THAT ASKED: each member over the others at the chart's candles and at a set size of its own, and the members' layer, "
-         "each name its members under the spec that asked in the group's order, the columns exactly that spec and each member; the spectrum names its lines under its spec, the "
+         "each name its members under the spec that asked in the group's order, each member's line, whether it is in force at each candle and who held it out of force, under that spec "
+         "(and a source's at its own candles); the spectrum names its lines under its spec, the "
          "ladder's order, the columns exactly those, and so does a machine with a ladder of its own by the registry's fact alone (its outputs a function of its parameters), "
          "a machine of fixed outputs never; no list of members beside the specs",
-         all(named_r(sp_, "members") == order_r and under_r(sp_) == sorted(sp_ + ":" + m_ for m_ in order_r) for sp_ in ("others", sp_wk, "members"))
+         all(named_r(sp_, "members") == order_r and under_r(sp_) == sorted(sp_ + ":" + m_ + x_ for m_ in order_r for x_ in ("", ":in", ":by")) for sp_ in ("others", sp_wk, "members"))
          and named_r("spectrum:5", "lines") == lines_r and under_r("spectrum:5") == sorted("spectrum:5:" + o_ for o_ in lines_r)
          and named_r("rigladder:5", "lines") == lines_r and under_r("rigladder:5") == sorted("rigladder:5:" + o_ for o_ in lines_r)
          and not any(lines_named(n_) for n_ in ("sma", "boll", "macd")) and lines_named("spectrum")
-         and all(len(got_r["cols"][sp_wk + ":" + m_]) == len(tape_r[day_r]) for m_ in order_r) and "members" not in got_r,
+         and all(len(got_r["cols"][sp_wk + ":" + m_]) == len(tape_r[day_r]) for m_ in order_r) and "members" not in got_r
+         and all(named_r(sp_, "held") == ["the other group"] and got_r["cols"][sp_ + ":" + m_ + ":in"][0] == 1 and got_r["cols"][sp_ + ":" + m_ + ":by"][-1] == 0
+                 for sp_ in ("others", "members") for m_ in order_r)
+         and all(got_r["cols"][sp_wk + ":" + m_ + ":in"][-1] == 0 and got_r["cols"][sp_wk + ":" + m_ + ":by"][-1] == 0 and named_r(sp_wk, "held") == ["the other group"] for m_ in order_r),
          ({k_: v_ for k_, v_ in got_r["meta"].items()}, sorted(got_r["cols"]), sorted(got_r)))
     # A LINE'S REACH (2026-11-04): stepped over only the slots it says it can reach, a line's value at a candle is the whole history's - on series with gaps, a candle with no range, a candle with no volume
     import random as _rnd

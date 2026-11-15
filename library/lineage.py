@@ -371,6 +371,9 @@ def first_birth(recipe):
     return int(T["born"][r["id"]])
 
 
+NO_CLUSTER = "in no lifelong cluster of this clustering then"   # a name out of force that no lifelong cluster of the same clustering held in that period
+
+
 def _in_force(pbirths, pmems, ended_at, names, starts, ends):
     """THE MEMBERS IN FORCE (the one rule): names x candles - the period whose birth is the last at or before the candle's start (before the first birth, the first members' picture); none for a candle ending after the birth that ended the lineage."""
     st = np.asarray(starts, dtype=np.int64)
@@ -401,6 +404,7 @@ class LineageMembers(_gl.Members):
         if not ks:
             raise ValueError("no lineage %s" % lid)
         self.ended_at = T["ended"].get(lid)
+        self._T = T                                                  # the clustering's table: who held a name in each period (held_by)
         self.pbirths = np.asarray([int(T["births"][k]) for k in ks], dtype=np.int64)
         self.pmems = [list(T["periods"][k][lid]["members"]) for k in ks]
         ids = sorted(set().union(*[set(m_) for m_ in self.pmems]))
@@ -424,6 +428,30 @@ class LineageMembers(_gl.Members):
         at or before the candle's start (before the first birth, the first members' picture, as the line has it); none for a candle ending
         after the birth that ended the lineage. The members' own mask is this at their candles."""
         return list(self.names), _in_force(self.pbirths, self.pmems, self.ended_at, self.names, starts, ends)
+
+    def held_by(self, cands):
+        """WHO HELD EACH NAME WHERE IT IS NOT IN FORCE, at the candles of the recipe's size `cands` (indexes): the lifelong cluster of the same
+        clustering holding it in the period in force when the candle began (its own words, label_in), or words that none did -> (words,
+        names x candles: the index of its words, -1 where it is in force)."""
+        T, cands = self._T, np.asarray(cands, dtype=np.int64)
+        tk = np.maximum(np.searchsorted(np.asarray(T["births"], dtype=np.int64), np.asarray(self.starts, dtype=np.int64)[cands], side="right") - 1, 0)
+        words, at = [], {}
+        out = np.full((len(self.names), len(cands)), -1, dtype=np.int64)
+        force = self.mask[:, cands]
+        for k in np.unique(tk).tolist():
+            cols = np.flatnonzero(tk == k)
+            holder = {t: lid for lid, rec in T["periods"][k].items() for t in rec["members"]}
+            for i, t in enumerate(self.names):
+                off = cols[~force[i, cols]]                          # its candles of this period out of force: the only ones that need words
+                if not len(off):
+                    continue
+                lid = holder.get(t)
+                w = label_in(T, lid) if lid is not None else NO_CLUSTER
+                if w not in at:
+                    at[w] = len(words)
+                    words.append(w)
+                out[i, off] = at[w]
+        return words, out
 
 
 class LineagePath(_gl.Path):
@@ -467,12 +495,7 @@ class LineagePath(_gl.Path):
             L = np.where(self.ends > int(self.ended_at), np.nan, L)
         self.L = L
         self.Lo = self._opens()                                      # THE INSTRUMENT'S OPEN (2026-11-02): what following the line from the close before is worth at the members' opens
-        self.mbase = np.full(n, np.nan)
-        self.mref = np.full(n, np.nan)
-        if self.b0 is not None:
-            priced = C[:, b0] > 0
-            self.mbase = np.where(priced, C[:, b0], np.nan)
-            self.mref = np.where(priced, 100.0, np.nan)
+        self.mbase, self.mref = _gl.member_base(C, L, b0)           # each name's base in the line's units: the one rule (group_line.member_base)
 
     def _held_levels(self, eq, b, reform):
         """THE HELD LINE FROM THE CANDLE b ON (2026-11-02): equal weights over the members in force priced at b's close, each member's
@@ -866,8 +889,8 @@ def _selftest():
         s1 = step(1, ["A", "B", "C"])
         hand[0] = 100.0 / s1
         okL = all(abs(P.L[j] - hand[j]) < 1e-9 for j in range(8))
-        chk("THE CHAINED LINE: 100 at the birth candle; each step the mean of close / previous close over the members in force when the candle began - the first members before the birth and through the candle ending at the second birth, A B C F from the candle beginning there (F priced from its first candle), A B from the candle beginning at the third birth; a member not priced on both sides of a step is left out of it",
-            okL and P.b0 == 1 and abs(P.mref[P.row["A"]] - 100.0) < 1e-12 and P.mbase[P.row["A"]] == 11 and np.isnan(P.mbase[P.row["F"]]), (P.L.tolist(), hand))
+        chk("THE CHAINED LINE: 100 at the birth candle; each step the mean of close / previous close over the members in force when the candle began - the first members before the birth and through the candle ending at the second birth, A B C F from the candle beginning there (F priced from its first candle), A B from the candle beginning at the third birth; a member not priced on both sides of a step is left out of it; A based at its birth close on 100, F - first priced after the birth - at its first close on the line there",
+            okL and P.b0 == 1 and abs(P.mref[P.row["A"]] - 100.0) < 1e-12 and P.mbase[P.row["A"]] == 11 and P.mbase[P.row["F"]] == 40 and P.mref[P.row["F"]] == P.L[3], (P.L.tolist(), hand))
         # THE KEPT TABLE READ WHOLE (2026-10-31): a world version that is a tuple (as the dataset's stamp is) and a real file
         import tempfile
         from pathlib import Path

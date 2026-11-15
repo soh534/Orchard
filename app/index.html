@@ -3364,7 +3364,20 @@ function layerLines(S, spec, key) {                // A LAYER'S LINES ARE THE RE
   if (!Array.isArray(ids) || !ids.length) { throw new Error("its reply names nothing to draw"); }
   const lost = ids.filter(id => !Array.isArray(cols[spec + ":" + id]));
   if (lost.length) { throw new Error("its reply names " + lost.map(tickerOf).join(", ") + " with no line"); }
-  return ids.map(id => ({ id, arr: cols[spec + ":" + id] }));
+  const held = ((S.meta || {})[spec] || {}).held, group = Array.isArray(held);   // a group's layer: the words of whoever held a name out of force, and per name its in-force fact (spec:id:in) and their index (spec:id:by)
+  const bare = group ? ids.filter(id => !Array.isArray(cols[spec + ":" + id + ":in"]) || !Array.isArray(cols[spec + ":" + id + ":by"])) : [];
+  if (bare.length) { throw new Error("its reply names " + bare.map(tickerOf).join(", ") + " with no word of whether it is in the group"); }
+  return ids.map(id => group ? { id, arr: cols[spec + ":" + id], inForce: cols[spec + ":" + id + ":in"], by: cols[spec + ":" + id + ":by"], held } : { id, arr: cols[spec + ":" + id] });
+}
+function outOfForce(g) {                           // A NAME NOT IN THE GROUP AT A CANDLE IS DRAWN DOTTED, each stretch saying who held it then - the reply's own fact (layerLines: inForce, by, held), the page deciding nothing; one rule for both panes
+  if (!g.inForce) { return {}; }
+  const dotted = g.inForce.map(v => v === 0), runs = [];
+  for (let t = 0; t < dotted.length; t++) {
+    if (!dotted[t] || g.arr[t] == null) { continue; }
+    const words = g.by[t] != null ? g.held[g.by[t]] : null, last = runs[runs.length - 1];
+    if (last && last.b === t - 1 && last.words === words) { last.b = t; } else { runs.push({ a: t, b: t, words, who: tickerOf(g.id) }); }
+  }
+  return { dotted, runs };
 }
 function candleIn(arr, a, b) { for (let i = Math.max(0, a); i <= b && i < arr.length; i++) { if (arr[i] != null) { return true; } } return false; }   // A MEMBER WITH NO CANDLE IN THE VIEW IS SAID IN WORDS, NEVER DRAWN AS AN ABSENT LINE: whether a layer's line has a value on the view's slots a..b - the view is the question asked, so the view's slots alone are walked
 const NO_CANDLE_IN_VIEW = " \u00b7 no candle in this view";
@@ -3542,7 +3555,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       try { got = layerLines(src(r), r.spec, "members"); } catch (e) { said = e.message; }
       if (said != null) { panes.push({ d, opts: { lines: [{ word: name, name: name + " \u00b7 " + said, arr: [], color: d.color, quiet: false }] } }); continue; }
       const cols = memberColors(got.length);   // each member keeps its colour by its place in the group; one with no candle in the view is said in words, never drawn as an absent line
-      const ln = got.map((g, j) => candleIn(g.arr, a, b) ? { word: tickerOf(g.id), name: tickerOf(g.id) + " \u00f7 the others", arr: g.arr, color: cols[j], w: 1.2 } : { name: tickerOf(g.id) + NO_CANDLE_IN_VIEW, arr: [], color: cols[j], quiet: false });
+      const ln = got.map((g, j) => candleIn(g.arr, a, b) ? { word: tickerOf(g.id), name: tickerOf(g.id) + " \u00f7 the others", arr: g.arr, color: cols[j], w: 1.2, ...outOfForce(g) } : { name: tickerOf(g.id) + NO_CANDLE_IN_VIEW, arr: [], color: cols[j], quiet: false });
       panes.push({ d, floor: [_paneDef("sub"), _paneDef("price")], opts: { lines: ln, log: true, rebase: true, refs: [1], yfmt: { rebased: true } } });
     }
     else if (d.key === "ratio") {
@@ -3718,12 +3731,35 @@ function legendRows(lines, t, near, height) {      // the lines with a value at 
   return { rows: on.filter(L => kept.has(L)), more: on.length - fit };
 }
 const LINE_END_GAP = 11;                             // the height of a line's word: closer than this two words would touch
-function lineEnds(svg, lines, a, b, y, right, top, bottom, opts) {
+function outLabelsLay(svg, labels, x, top, bottom) {   // A LABEL NEVER LIES OVER ANOTHER: names that carry the same words over the same stretch are said once, with their names (each in its line's colour); a label that would overlap one already laid is moved off it, a line's height at a time, up then down
+  const said = new Map();
+  for (const L of labels) {
+    const k = L.t0 + "|" + L.t1 + "|" + L.words;
+    if (!said.has(k)) { said.set(k, { t0: L.t0, t1: L.t1, words: L.words, y: L.y, names: [] }); }
+    const g = said.get(k);
+    g.names.push({ who: L.who, color: L.color }); g.y = Math.min(g.y, L.y);
+  }
+  const laid = [], hits = bb => laid.some(o => bb.x < o.x + o.width && o.x < bb.x + bb.width && bb.y < o.y + o.height && o.y < bb.y + bb.height);
+  for (const g of [...said.values()].sort((p, q) => p.t0 - q.t0 || p.y - q.y)) {
+    const t = svg.append("text").attr("class", "outLabel").attr("data-names", g.names.map(n => n.who).join("|")).attr("data-words", g.words).attr("data-a", g.t0).attr("data-b", g.t1)
+      .attr("x", x(g.t0) + 3).attr("y", g.y - 4).attr("font-size", 9).attr("paint-order", "stroke").attr("stroke", tone("halo")).attr("stroke-width", 2);
+    g.names.forEach((n, i) => t.append("tspan").attr("fill", n.color).text((i ? ", " : "") + n.who));
+    t.append("tspan").attr("fill", tone("ink-3")).text(": " + g.words);
+    let box = t.node().getBBox();
+    for (let s = 1; s <= 40 && hits(box); s++) {
+      const off = Math.ceil(s / 2) * (box.height + 1) * (s % 2 ? -1 : 1);
+      t.attr("y", Math.min(bottom, Math.max(top + box.height, g.y - 4 + off)));
+      box = t.node().getBBox();
+    }
+    laid.push(box);
+  }
+}
+function lineEnds(svg, lines, a, b, y, right, top, bottom, opts, x) {
   const ends = [];
   for (const L of lines) {
     if ((L.quiet && !L.word) || !L.arr || !L.arr.length) { continue; }
     let k = b; while (k >= a && L.arr[k] == null) { k--; }
-    if (k >= a) { ends.push({ y0: y(L.arr[k]), word: L.word || L.name, color: L.color }); }
+    if (k >= a) { ends.push({ y0: y(L.arr[k]), word: L.word || L.name, color: L.color, k }); }   // k: where the line ends in view - its word stands there
   }
   if (!ends.length) { return; }
   if (opts.last && opts.word) { ends.push({ y0: y(opts.last.v), word: opts.word, color: tone("ink-2") }); }
@@ -3732,7 +3768,8 @@ function lineEnds(svg, lines, a, b, y, right, top, bottom, opts) {
   for (let i = ends.length - 1; i >= 0; i--) { ends[i].y = Math.min(ends[i].y, i === ends.length - 1 ? bottom : ends[i + 1].y - LINE_END_GAP); }
   for (const e of ends) {
     if (e.y < top) { continue; }
-    svg.append("text").attr("class", "lineEnd").attr("data-y0", e.y0).attr("x", right - 3).attr("y", e.y).attr("dy", "0.32em").attr("text-anchor", "end").attr("fill", e.color).attr("font-size", 10)
+    const atEdge = e.k == null || e.k >= b;           // THE WORD STANDS WHERE ITS LINE ENDS: at the right edge for a line that reaches it, solid or dotted alike; past the end of one that stops before it
+    svg.append("text").attr("class", "lineEnd").attr("data-y0", e.y0).attr("data-k", e.k == null ? "" : e.k).attr("x", atEdge ? right - 3 : x(e.k) + 3).attr("y", e.y).attr("dy", "0.32em").attr("text-anchor", atEdge ? "end" : "start").attr("fill", e.color).attr("font-size", 10)
       .attr("paint-order", "stroke").attr("stroke", tone("halo")).attr("stroke-width", 2.5).text(e.word);
   }
 }
@@ -3995,8 +4032,27 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       halo(svg.append("text").attr("x", bx).attr("y", yBase - bh - 3).attr("text-anchor", "middle").attr("fill", col).attr("font-size", 8).text(fmtNum(e.eps)));
     }
   }
-  for (const L of lines.filter(l => l.under).concat(lines.filter(l => !l.under))) { let d = "", pen = false; for (let t = a; t <= b; t++) { const vv = L.arr[t]; if (vv == null) { pen = false; continue; } d += pen ? (L.step ? "H" + x(t).toFixed(1) + "V" + y(vv).toFixed(1) : "L" + x(t).toFixed(1) + "," + y(vv).toFixed(1)) : "M" + x(t).toFixed(1) + "," + y(vv).toFixed(1); pen = true; } svg.append("path").attr("d", d).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w).attr("stroke-opacity", L.op != null ? L.op : null).attr("stroke-dasharray", L.dash || null); }   // L.under: drawn before the rest, beneath them (a group's members); L.op: its opacity   // a null LIFTS THE PEN: no data = no line; L.step = a stair (the value holds through the bar, then steps) - a resting order's level The old path bridged interior gaps with a straight segment — invisible until the alignment hi/lo split, the first line with nulls in the MIDDLE (every other line only warms up)
-  lineEnds(svg, lines, a, b, y, xr, pt, H0 - pb, opts);
+  const outLabels = [];                             // the dotted stretches' labels, laid together once every line is drawn (outLabelsLay)
+  for (const L of lines.filter(l => l.under).concat(lines.filter(l => !l.under))) {
+    let d = "", dd = "", pen = false, at = null;
+    for (let t = a; t <= b; t++) {
+      const vv = L.arr[t]; if (vv == null) { pen = false; continue; }
+      const X = x(t).toFixed(1), Y = y(vv).toFixed(1), seg = L.step ? "H" + X + "V" + Y : "L" + X + "," + Y;
+      if (!L.dotted) { d += pen ? seg : "M" + X + "," + Y; }
+      else if (L.dotted[t]) { dd += pen ? "M" + at + seg : "M" + X + "," + Y; }   // A NAME NOT IN THE GROUP AT THIS CANDLE: dotted - the step into it too (a seam is drawn in the style of the candle it reaches)
+      else { d += pen ? "M" + at + seg : "M" + X + "," + Y; }
+      at = X + "," + Y; pen = true;
+    }
+    svg.append("path").attr("d", d).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w).attr("stroke-opacity", L.op != null ? L.op : null).attr("stroke-dasharray", L.dash || null);
+    if (dd) { svg.append("path").attr("class", "outOfForce").attr("data-line", L.word || L.name).attr("d", dd).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w).attr("stroke-opacity", L.op != null ? L.op : null).attr("stroke-dasharray", "2,3"); }
+    for (const R of (L.runs || [])) {                // each dotted stretch in view says who held the name then (the reply's words): laid with the others after every line is drawn
+      const t0 = Math.max(R.a, a), t1 = Math.min(R.b, b);
+      if (t0 > t1 || L.arr[t0] == null || !R.words) { continue; }
+      outLabels.push({ t0, t1, words: R.words, who: R.who, color: L.color, y: y(L.arr[t0]) });
+    }
+  }
+  outLabelsLay(svg, outLabels, x, pt, H0 - pb);   // L.under: drawn before the rest, beneath them (a group's members); L.op: its opacity   // a null LIFTS THE PEN: no data = no line; L.step = a stair (the value holds through the bar, then steps) - a resting order's level The old path bridged interior gaps with a straight segment — invisible until the alignment hi/lo split, the first line with nulls in the MIDDLE (every other line only warms up)
+  lineEnds(svg, lines, a, b, y, xr, pt, H0 - pb, opts, x);
   if (opts.rays) { for (const ry of opts.rays) {   // wall-level rays: the defended price, drawn from the absorption bar until price closes through it
     const a2 = Math.max(a, ry.a), b2 = Math.min(b, ry.b);
     if (a2 > b2 || ry.p == null || ry.p < lo || ry.p > hi) { continue; }
@@ -4788,7 +4844,7 @@ function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {  
     if (ML) { try { got = layerLines(ML, mspec, "members"); } catch (e) { said = e.message; } }
     members = got.length;
     if (said != null) { lines.push({ name: "the members' lines \u00b7 " + said, arr: [], color: tone("ink-3"), quiet: false }); }   // said at the pane that asked
-    if (got.length) { const cols = memberColors(got.length), op = +tone("context-line-opacity"); got.forEach((g, j) => lines.push(candleIn(g.arr, a, b) ? { name: tickerOf(g.id), arr: g.arr, color: cols[j], w: 1, op, under: true } : { name: tickerOf(g.id) + NO_CANDLE_IN_VIEW, arr: [], color: cols[j], quiet: false })); }
+    if (got.length) { const cols = memberColors(got.length), op = +tone("context-line-opacity"); got.forEach((g, j) => lines.push(candleIn(g.arr, a, b) ? { name: tickerOf(g.id), arr: g.arr, color: cols[j], w: 1, op, under: true, ...outOfForce(g) } : { name: tickerOf(g.id) + NO_CANDLE_IN_VIEW, arr: [], color: cols[j], quiet: false })); }
   }
   const price = useCandle ? { lines, candles: { o: inst.o, h: inst.h, l: inst.l, c: px, vw: inst.vw }, hollow: vm === "hollow", gapless: vm === "gapless" } : useCurves ? { lines, curves: { o: inst.o, h: inst.h, l: inst.l, c: px } } : { lines };
   price.log = !!inst.synth;                        // an index line's axis is logarithmic (2026-10-27): equal moves are equal distances, so lines at different levels compare
