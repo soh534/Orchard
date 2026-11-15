@@ -431,7 +431,7 @@ def _leash(state, every=1.0, head_every=10.0):
     """The supervisor gone: this process ends, nothing lingers. The code changed: it exits RELOAD_EXIT for the supervisor to start it again, between
     passes - a pass under way ends first (the books and the cubes, their own thread, are kept on disk as they go and begin again)."""
     import procs
-    sup = procs.heard(_os.environ.get("ORCHARD_SUP_PID"))   # the supervisor as it said itself: its pid and its moment
+    sup = procs.starter(_os.environ.get("ORCHARD_SUP_PID"))   # the supervisor that started this process, read once at its start
     born, checked = procs.head(ROOT), _time.time()
     while True:
         _time.sleep(every)
