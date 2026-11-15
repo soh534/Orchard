@@ -1412,6 +1412,62 @@
     log(ok, "lifelong clusters: the group entry asks the tree over every candle known at the cursor (the window all), the window select steps aside and its words stand, the legend says lifelong clusters over all history, the clusters button exists, the grouping a rule row would name carries the window all; back to the cluster tree the select returns", note);
   });
 
+  // WHO IS ON THE MAP IS THE GROUPING'S FACT: a reading with no value for a name says so and removes nothing. On S&P 500 + macro under
+  // lifelong clusters sized by dollar volume, the colour moved return -> RS vs crowd -> return keeps the names drawn, the tile layout and
+  // the legend's tree counts; the names RS vs crowd has no value for are grey, counted in words and say why on hover; the legend's count
+  // of names not in the tree equals the server's facts (the set's members at the moment less the tree's members, from their own replies).
+  await step("the map's names are the grouping's: on S&P 500 + macro under lifelong clusters sized by dollar volume the colour return -> RS vs crowd -> return keeps the names drawn, the tile layout and the legend's tree counts; the names a colour has no value for draw grey, counted in words, saying why on hover; the legend's names not in the tree equal the server's tree facts", async () => {
+    let ok = false, note = "";
+    const was = { uni: $("mapUniverse").value, grp: $("mapGroup").value, size: $("sizeMetric").value, color: $("colorMetric").value, as: $("measureAs").value }, dockWas = { ..._dockOpen };
+    const setColor = k => { $("colorMetric").value = k; $("colorMetric").dispatchEvent(new Event("change")); flush(); paint(); };
+    const box = d => [d.x0, d.y0, d.x1, d.y1].map(v => Math.round(v * 10) / 10).join(",");
+    try {
+      for (const dk of Object.keys(_dockOpen)) { _dockOpen[dk] = dk === "map"; }
+      $("mapUniverse").value = "sp500macro"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      $("measureAs").value = "area"; $("measureAs").dispatchEvent(new Event("change")); flush();
+      $("sizeMetric").value = "dollarvol"; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      const read = async key => {                  // one colour's frame, landed: what it draws and what its legend says
+        setColor(key);
+        await mapFrameIs(() => { paint(); return mapStamp("color") === key && mapStamp("size") === "dollarvol" && mapCluGate() === "ready" && /^lifelong clusters/.test($("legClu").textContent) && $("map").querySelectorAll("g.leaf").length > 50; }, 400000);
+        paint();
+        const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean);
+        const names = new Set(), at = {}, grey = [];
+        for (const d of leaves) {
+          if (d.data.row) { names.add(d.data.row.s.t); at[d.data.row.s.t] = box(d); if (d.data.row.cl == null) { grey.push(d.data.row.s.t); } }
+          else if (d.data.nd) { at["#" + d.data.id] = box(d); for (const L of d.leaves()) { if (L.data.row) { names.add(L.data.row.s.t); if (L.data.row.cl == null) { grey.push(L.data.row.s.t); } } } }
+        }
+        const leg = $("legClu").textContent, legH = +((leg.match(/(\d+) names? not in the tree/) || [, 0])[1]), legC = +((leg.match(/(\d+) mass(?:es)? too small to open/) || [, 0])[1]);
+        let hover = null;
+        const gG = [...$("map").querySelectorAll("g.leaf")].find(g => { const d2 = d3.select(g).datum(); return d2 && d2.data.row && d2.data.row.cl == null; });
+        if (gG) { const rc = gG.querySelector("rect"), b = rc.getBoundingClientRect(); rc.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, view: window, clientX: b.left + 1, clientY: b.top + 1 })); hover = $("tip").innerHTML; rc.dispatchEvent(new MouseEvent("mouseleave")); }
+        return { names, at, grey, legH, legC, said: $("legNames").style.display !== "none" ? $("legNames").textContent : "", hover };
+      };
+      const A = await read("return"), B = await read("rscrowd"), C = await read("return");
+      const sameNames = f => f.names.size === A.names.size && [...A.names].every(t => f.names.has(t));
+      const sameAt = f => Object.keys(A.at).length === Object.keys(f.at).length && Object.keys(A.at).every(k => f.at[k] === A.at[k]);
+      const kept = sameNames(B) && sameNames(C) && sameAt(B) && sameAt(C) && A.legH === B.legH && B.legH === C.legH && A.legC === B.legC && B.legC === C.legC;
+      const nG = B.grey.length, greySaid = nG > 0 && new RegExp("^" + nG + " names? grey: " + METRICS.rscrowd.label.replace(/[()]/g, "\\$&") + " has no value for").test(B.said) && !/grey/.test(A.said);
+      const hoverOk = !!B.hover && /no value for this name here/.test(B.hover);
+      const F = mapFrame.value, m = mapTree(), day = F && _setDayS.at(F.set, F.i), held = new Set();   // THE SEAM: the server's own replies - the set's day list and the tree - walked here, apart from the page's reading of them
+      const walk = nd => { for (const t2 of (nd.atoms || [])) { held.add(t2); } for (const c2 of (nd.children || [])) { walk(c2); } };
+      if (m && m.tree && m.tree.root) { walk(m.tree.root); }
+      const srvH = day && day.names ? day.names.filter(t2 => !held.has(t2)).length : -1, seam = srvH >= 0 && A.legH === srvH && B.legH === srvH;
+      ok = kept && greySaid && hoverOk && seam;
+      note = "names drawn " + A.names.size + "/" + B.names.size + "/" + C.names.size + ", layout kept=" + (sameAt(B) && sameAt(C)) + " · legend not in the tree " + A.legH + "/" + B.legH + "/" + C.legH + ", masses closed " + A.legC + "/" + B.legC + "/" + C.legC
+        + " · RS vs crowd grey " + nG + ", said=" + greySaid + " (" + JSON.stringify(B.said.slice(0, 120)) + ") · hover says why=" + hoverOk + " · the server's names not in the tree " + srvH + " = the legend's=" + seam
+        + (kept ? "" : " · names only under return: " + [...A.names].filter(t => !B.names.has(t)).slice(0, 8).map(tickerOf).join(" "));
+    } catch (e) { note = "threw: " + (e && e.message); }
+    finally {
+      $("colorMetric").value = was.color; $("colorMetric").dispatchEvent(new Event("change")); flush();
+      $("mapUniverse").value = was.uni; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      $("sizeMetric").value = was.size; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      $("measureAs").value = was.as; $("measureAs").dispatchEvent(new Event("change")); flush();
+      $("mapGroup").value = was.grp; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint();
+    }
+    log(ok, "the map's names are the grouping's: on S&P 500 + macro under lifelong clusters sized by dollar volume the colour return -> RS vs crowd -> return keeps the names drawn, the tile layout and the legend's tree counts; the names a colour has no value for draw grey, counted in words, saying why on hover; the legend's names not in the tree equal the server's tree facts", note);
+  });
+
   // stack's subjects are the lineages in force at the tree's birth, each a line through every re-forming
   await step("the lineages in the stack: under lifelong clusters with a cadence the clusters button stacks the lineages in force at the tree's birth - each pane a lineage's recipe with the cadence and the birth, its header saying its names and since its birth, its line's first candle before the period before (continuous through the re-formings); the title counts them", async () => {
     let ok = false, note = "";
@@ -2783,7 +2839,8 @@
     const rootMasses = top.filter(c2 => c2.data.nd).length, subs = hdrs.filter(h => h.d.depth >= 2).length;
     const fW = winFit($("cmWindow").value || "-126", $("cmWinRes").value || "1D", "ended"), rangeOk = !!fW && fW.lo != null && cursorRange("map").lo >= slotEndingFrom(paneRes("map"), fW.lo);   // the clustering window as the server laid it bounds the cursor
     const leg = $("legClu").textContent, legN = +((leg.match(/(\d+) masses at the root/) || [])[1]), legC = +((leg.match(/(\d+) mass(?:es)? too small to open/) || [, 0])[1]), legH = +((leg.match(/(\d+) names? not in the tree/) || [, 0])[1]);
-    const legOk = /^clusters · /.test(leg) && legN === rootMasses && legC === nodeTiles.length && legH === notHeld.length;
+    const dayNow = mapFrame.value && _setDayS.at(uSet2, mapFrame.value.i), uniNotHeld = dayNow && dayNow.names ? dayNow.names.filter(t2 => !held.has(t2)).length : -1;   // the legend counts the tree's own fact over the universe's members at the moment, whatever a reading has a value for
+    const legOk = /^clusters · /.test(leg) && legN === rootMasses && legC === nodeTiles.length && legH === uniNotHeld;
     // filtered every g.leaf by its row, and a collapsed mass's tile has none). Through the REAL search box: the object that SHOWS
     // the name pulses - its own tile, or the collapsed mass holding it, said in the status (the pane's "its mass flickers" law).
     const errsP = [], onErrP = e => errsP.push(String(e.message || e.error).slice(0, 80));
@@ -2838,7 +2895,7 @@
         "treemap: the tree nests, conserves the universe, collapses by room",
         rootMasses + " masses at the root, " + subs + " deeper headers · " + tiles.length + " tiles + " + inside.size + " inside " + nodeTiles.length + " collapsed = " + all.size + " of " + sec.size + " (conserved=" + conserved + ")" +
         " · nested=" + nested + " headers inside=" + hdrIn + " fit=" + fitOk + (overWide ? " (" + overWide + " over-wide)" : "") + " · open≥22px=" + openOk + " (" + openM.length + ") collapsed<22px=" + collOk + " · other=" + otherOk + " (" + rootAtoms.length + " loose) · not in the tree=" + contOk + " (" + notHeld.length + ")" +
-        " · pane store agrees=" + agree + " · range from " + dates[cursorRange("map").lo] + "=" + rangeOk + " · legend=" + legOk + " · checkbox: conjured=" + conjured + " hide=" + hideOk + " said=" + hiddenSaid + " search=" + searchSaid + " back=" + backOk +
+        " · pane store agrees=" + agree + " · range from " + dates[cursorRange("map").lo] + "=" + rangeOk + " · legend=" + legOk + (legOk ? "" : " (not in the tree " + legH + " said, " + uniNotHeld + " the server's)") + " · checkbox: conjured=" + conjured + " hide=" + hideOk + " said=" + hiddenSaid + " search=" + searchSaid + " back=" + backOk +
         " · point-at: " + (insideName ? insideName + " inside a collapsed mass → its mass pulses=" + massPulse + " said=" + massSaid : "no collapsed mass to point into") + ", tile " + tileName + " pulses=" + tilePulse + (errsP.length ? " THREW: " + errsP[0] : "") +
         " · saved=" + saved + " · sectors restore=" + off);
   });
