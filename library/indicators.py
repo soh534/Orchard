@@ -1868,6 +1868,14 @@ def fact(text):
     return spec, out
 
 
+def lines_named(name):
+    """WHETHER ONLY THE SERVER CAN NAME A MACHINE'S LINES: its outputs are a function of its parameters - the registry's outs a callable,
+    resolved where they are read (machine) - so its reply names them under its spec (meta[spec].lines, in their order) and the page reads
+    exactly those. The spectrum's ladder is one; the next machine with a ladder of its own is named by the same fact, never by its name."""
+    entry = REGISTRY.get(name)
+    return entry is not None and callable(entry[2])
+
+
 def fact_text(spec, out):
     """A FACT'S ONE SPELLING (the writer, fact's inverse): the spec alone for the output its machine declares bare, the spec and the output
     otherwise ('sma:20', 'macd:12,26,9:sig')."""
@@ -2923,7 +2931,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
             vals = _kept_values(spec, ticker, res, eth, cands) if (group is None and own is None) else win(_runs(spec, history()[0]))   # from the series' first candle: its value the whole history's - a security's kept
         for k in outs:
             cols[fact_text(spec, k)] = [v[k] for v in vals]
-        if name == "spectrum":                                   # its ladder is the server's decision: its lines named under its spec, the ladder's order, each column that spec and the line's name
+        if lines_named(name):                                    # outputs that are a function of its parameters: the server's to name, under its spec, in their order; each column that spec and the line's name
             meta[spec] = {"lines": list(outs)}
     return {"n": len(cands), "cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "ghosts": ghosts, "meta": meta, "shades": shades, "rays": rays, "ribbon": ribbon, "events": events}
 
@@ -3407,18 +3415,23 @@ def _selftest():
     sp_wk = "others~s/" + week_r
     was_r = globals()["series_candles"], dq._load, GL_r.others, GL_r.member_lines
     globals()["series_candles"], dq._load, GL_r.others, GL_r.member_lines = (lambda tk, g, r_, t0, t1, e, o: tape_r[r_]), (lambda: {}), layer_r, layer_r
+    REGISTRY["rigladder"], PARAMS["rigladder"] = REGISTRY["spectrum"], PARAMS["spectrum"]   # a machine with a ladder of its own, named by no line written for it
     try:
-        got_r = indicators(["others", sp_wk, "members", "spectrum:5"], ticker=None, group=group_r, res=day_r)
+        got_r = indicators(["others", sp_wk, "members", "spectrum:5", "rigladder:5"], ticker=None, group=group_r, res=day_r)
     finally:
         globals()["series_candles"], dq._load, GL_r.others, GL_r.member_lines = was_r
+        REGISTRY.pop("rigladder", None); PARAMS.pop("rigladder", None)
     named_r = lambda sp_, k_: ((got_r["meta"].get(sp_) or {}).get(k_))
     under_r = lambda sp_: sorted(k_ for k_ in got_r["cols"] if k_.startswith(sp_ + ":"))
     lines_r = list(REGISTRY["spectrum"][2]([5]))
     chk2("A LAYER'S LINES ARE THE REPLY'S OWN FACT FOR THE SPEC THAT ASKED: each member over the others at the chart's candles and at a set size of its own, and the members' layer, "
          "each name its members under the spec that asked in the group's order, the columns exactly that spec and each member; the spectrum names its lines under its spec, the "
-         "ladder's order, the columns exactly those; no list of members beside the specs",
+         "ladder's order, the columns exactly those, and so does a machine with a ladder of its own by the registry's fact alone (its outputs a function of its parameters), "
+         "a machine of fixed outputs never; no list of members beside the specs",
          all(named_r(sp_, "members") == order_r and under_r(sp_) == sorted(sp_ + ":" + m_ for m_ in order_r) for sp_ in ("others", sp_wk, "members"))
          and named_r("spectrum:5", "lines") == lines_r and under_r("spectrum:5") == sorted("spectrum:5:" + o_ for o_ in lines_r)
+         and named_r("rigladder:5", "lines") == lines_r and under_r("rigladder:5") == sorted("rigladder:5:" + o_ for o_ in lines_r)
+         and not any(lines_named(n_) for n_ in ("sma", "boll", "macd")) and lines_named("spectrum")
          and all(len(got_r["cols"][sp_wk + ":" + m_]) == len(tape_r[day_r]) for m_ in order_r) and "members" not in got_r,
          ({k_: v_ for k_, v_ in got_r["meta"].items()}, sorted(got_r["cols"]), sorted(got_r)))
     # A LINE'S REACH (2026-11-04): stepped over only the slots it says it can reach, a line's value at a candle is the whole history's - on series with gaps, a candle with no range, a candle with no volume

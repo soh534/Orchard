@@ -3366,18 +3366,18 @@ function layerLines(S, spec, key) {                // A LAYER'S LINES ARE THE RE
   if (lost.length) { throw new Error("its reply names " + lost.map(tickerOf).join(", ") + " with no line"); }
   return ids.map(id => ({ id, arr: cols[spec + ":" + id] }));
 }
-function candleIn(arr, a, b) { return arr.some((v, i) => v != null && i >= a && i <= b); }   // A MEMBER WITH NO CANDLE IN THE VIEW IS SAID IN WORDS, NEVER DRAWN AS AN ABSENT LINE: whether a layer's line has a value on the view's slots a..b
+function candleIn(arr, a, b) { for (let i = Math.max(0, a); i <= b && i < arr.length; i++) { if (arr[i] != null) { return true; } } return false; }   // A MEMBER WITH NO CANDLE IN THE VIEW IS SAID IN WORDS, NEVER DRAWN AS AN ABSENT LINE: whether a layer's line has a value on the view's slots a..b - the view is the question asked, so the view's slots alone are walked
 const NO_CANDLE_IN_VIEW = " \u00b7 no candle in this view";
 function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its _args = the series it holds) + chip requests -> {lines (price-pane overlays), panes} from the server's aligned arrays; null while loading. Static specs = one request per series; windowed specs = one request per visible range
   if (!reqs.length) { return { lines: [], panes: [], markers: [], vlines: [], trades: [], shades: [], rays: [], shelves: [], ribbon: [], earn: [], earnBars: [], macro: [], vol: {} }; }
   const A = entry._args || [];                        // the candle entry's series args: (tk, res[, start, end, eth, own]) — always passed in their six slots so the spec lands in its own
-  const flow = reqs.filter(r => r.kind === "flow");   // the off-exchange split: its own request (a cold multi-month minute fetch reports progress); the layer draws without it and the amber cap lands when it does
+  const offex = reqs.find(r => r.kind === "flow") || null;   // the off-exchange split: its own request (a cold multi-month minute fetch reports progress); the layer draws without it and the amber cap lands when it does
   reqs = reqs.filter(r => r.kind !== "flow");
   const ia = Math.max(0, bv.candleFrom(a)), ib = Math.max(ia, bv.candleTo(b));   // the window's slots a..b as the entry's candle indices (a windowed ask names candles)
   const holdReqs = reqs;                          // THE CHIPS AS ASKED (2026-09-21): the one list the hold compares and the landed layer records - the list below is narrowed on the way (the volume requests leave it), and recording the narrowed one meant the hold never matched
   const ent = new Map(), ekey = r => r.spec + (r.windowed ? "|w" : "");
   for (const r of reqs) { if (!ent.has(ekey(r))) { ent.set(ekey(r), (r.windowed ? _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], r.spec, ia, ib) : _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], r.spec)) || { loading: true }); } }   // READ (the charts' need asks them, chartAsks)
-  const st3 = flow.length ? (_indS.at(A[0], A[1], A[2], A[3], A[4], A[5], flow.map(r => r.spec).join(","), ia, ib) || { loading: true }) : null;
+  const st3 = offex ? (_indS.at(A[0], A[1], A[2], A[3], A[4], A[5], offex.spec, ia, ib) || { loading: true }) : null;   // THE OFF-EXCHANGE SPLIT IS ONE REQUEST (indRequests asks it once, its toggle on): read as that one
   const E0 = { cols: {}, marks: {}, vlines: {}, rects: {}, ghosts: {}, meta: {}, shades: {}, rays: {}, ribbon: {}, events: {} };
   const ready = e => !!e && !e.loading && !e.err && !!e.cols;
   const skey = _indSeriesKey(A), lastOf = r => _indS.last[skey + "|" + r.spec];   // THE HOLD, PER INDICATOR: its last reply on these same candles (the store's fact) draws while its next one is on its way (a strategy re-asked as the window moves keeps its trades on screen)
@@ -3389,7 +3389,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
   if (st3) {
     if (st3.loading) { vol.offexNote = "loading"; vol.offexProg = st3.prog || null; }
     else if (st3.err) { vol.offexNote = "err"; }
-    else if (st3.cols) { const s3 = onSlots(st3, bv); for (const r of flow) { vol.offexFrac = s3.cols[r.spec + ":frac"] || null; vol.offexHot = s3.cols[r.spec + ":hot"] || null; } }   // its two outputs, under the spec that asked
+    else if (st3.cols) { const s3 = onSlots(st3, bv); vol.offexFrac = s3.cols[offex.spec + ":frac"] || null; vol.offexHot = s3.cols[offex.spec + ":hot"] || null; }   // its two outputs, under the spec that asked
   }
   reqs = reqs.filter(r => r.kind !== "vol");
   const lines = [], panes = [], markers = [], vlines = [], trades = [], shades = [], rays = [], shelves = [], ribbon = [], earn = [], earnBars = [], macro = [], bands = [];
