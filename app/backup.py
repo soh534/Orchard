@@ -433,7 +433,7 @@ def loop():
     """The machine's child: the saved work each DATA_EVERY_S, the other disk's work each WORK_EVERY_S and its statements each STATEMENTS_EVERY_S, a drill each DRILL_EVERY_S in a process of its own so what it imports never stays."""
     import procs
     _below_normal()
-    sup = procs.heard(os.environ.get("ORCHARD_SUP_PID"))   # the supervisor as it said itself: its pid and its moment
+    sup = procs.starter(os.environ.get("ORCHARD_SUP_PID"))   # the supervisor that started this process, read once at its start
     born = procs.head(HERE.parent)
     last_work = last_st = last_drill = 0.0
     d = _read(STATUS)

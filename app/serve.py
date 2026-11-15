@@ -3383,7 +3383,7 @@ def _orphan_guard(sup_pid, server):
         who = sup_pid
         if pidfile:
             try:
-                who = procs.heard(fileio.read_text(pidfile))
+                who = procs.heard(fileio.read_text(pidfile)) or sup_pid   # THE LANDING'S ONE TRANSITION (procs.starter): a file a supervisor of the code before wrote names it bare - the one that started us stands for it; deleted with starter's bare read
             except OSError:
                 who = None
         if procs.running(who):
@@ -4479,7 +4479,7 @@ def _serve_compute(port):
     handler = partial(Handler, directory=str(HERE))
     server = _Server(("127.0.0.1", port), handler)
     server.allow_reuse_address = True
-    sup = procs.heard(os.environ.get("ORCHARD_SUP_PID"))
+    sup = procs.starter(os.environ.get("ORCHARD_SUP_PID"))
     if sup is not None:
         Thread(target=_orphan_guard, args=(sup, server), daemon=True).start()
     fam, wport = os.environ.get("ORCHARD_FAMILY"), os.environ.get("ORCHARD_WORKER_PORT")
@@ -4544,7 +4544,7 @@ def _serve():
         Thread(target=_reload_watch, args=(server,), daemon=True).start()     # code change -> exit _RELOAD_EXIT -> supervisor respawns us on new code
         if XT.frozen():                                                         # THE STANDING PROVING SERVER KEEPS ITSELF WARM (2026-10-31): the suite's warm-up asked of itself once it listens - the first steps after a code change find it warm
             Thread(target=lambda: _proving.warm(PORT, log=lambda line: print("standing warm-up: " + line, flush=True)), daemon=True).start()
-        sup = procs.heard(os.environ.get("ORCHARD_SUP_PID"))
+        sup = procs.starter(os.environ.get("ORCHARD_SUP_PID"))
         if sup is not None:
             Thread(target=_orphan_guard, args=(sup, server), daemon=True).start()   # supervisor gone -> don't leak
     if "--watchdog" in sys.argv:                      # OPT-IN only. Edge puts idle tabs to SLEEP (timers suspend -> heartbeat dies), so the --open auto-exit once killed the server overnight; default is stay up until replaced.

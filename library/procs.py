@@ -6,6 +6,7 @@ to a new process as soon as the old one is gone - so nothing here acts on a bare
 nothing outside this module can: every fact below takes or gives a Proc, carried in text as said(p) and read back by heard(text).
 
   me() / of(pid)       this process; the process holding `pid` now - for a pid a live handle holds (a Popen's), read at once
+  starter(text)        the supervisor that started this process, from its environment, read once at its start (the landing's transition)
   said(p) / heard(t)   a Proc as text ("pid@born", for a file or an environment) and back (None for anything else: an old bare pid is no one)
   running(p)           True while that process runs: the pid running AND created at that moment (Windows: an OpenProcess + a zero wait -
                        WAIT_TIMEOUT means still running - and its creation time; never os.kill, which TERMINATES on Windows)
@@ -192,6 +193,18 @@ def heard(text):
     return Proc(int(pid), int(born))
 
 
+def starter(text):
+    """THE SUPERVISOR THAT STARTED THIS PROCESS, as its environment names it (ORCHARD_SUP_PID), read ONCE, at this process's start -> a Proc,
+    or None. Its said() text is heard. THE LANDING'S ONE TRANSITION: a supervisor of the code before this one names itself by a bare pid,
+    and at this process's start that pid is held by that supervisor (it runs while it starts us), so the pid is bound to the process holding
+    it at this moment, its moment read now - never later, when the pid may be another's. Deleted in the change after this one lands, when
+    no supervisor names itself bare."""
+    p = heard(text)
+    if p is None and str(text or "").strip().isdigit():
+        p = of(int(str(text).strip()))
+    return p if p is not None and p.born is not None else None
+
+
 def running(p):
     """True while the process runs as itself: its pid running and created at its moment."""
     return isinstance(p, Proc) and p.born is not None and _pid_alive(p.pid) and _born(p.pid) == p.born
@@ -328,6 +341,10 @@ def _selftest():
         fails.append("a pid alive again under another moment is not still running: %s" % (alive([reborn, mine]),))
     if heard(said(mine)) != mine or heard(str(mine.pid)) is not None or heard("12@x") is not None:
         fails.append("a Proc as text and back; a bare pid heard is no one")
+    # THE LANDING'S ONE TRANSITION: a supervisor of the code before names itself bare in its children's environment; read once at the
+    # child's start, while that supervisor runs, the pid is bound to it with its moment; said text is heard; anything else is no one
+    if starter(said(mine)) != mine or starter(str(mine.pid)) != mine or starter("x") is not None or starter(None) is not None or starter(str(2 ** 22 + 7)) is not None:
+        fails.append("the starter: said text heard, a bare pid of a running process bound at once, one no process holds none")
     s = socket.socket()
     s.bind(("127.0.0.1", 0)); s.listen(1)
     port = s.getsockname()[1]

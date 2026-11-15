@@ -144,7 +144,7 @@ def one_round(reads, log=print):
 
 def loop():
     import procs
-    sup = procs.heard(os.environ.get("ORCHARD_SUP_PID"))   # the supervisor as it said itself: its pid and its moment
+    sup = procs.starter(os.environ.get("ORCHARD_SUP_PID"))   # the supervisor that started this process, read once at its start
     born = procs.head(HERE.parent)
     while True:
         if sup is not None and not procs.running(sup):
