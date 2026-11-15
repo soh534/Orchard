@@ -106,7 +106,7 @@ def link_shared(log=print):
     have = set(os.listdir(dst))
     n = 0
     for nm in (os.listdir(src) if src.exists() else []):
-        if nm.startswith(comove._AGED_KINDS) and nm not in have:
+        if nm.startswith(comove._CONTENT_KINDS) and nm not in have:
             try:
                 os.link(src / nm, dst / nm)
                 n += 1

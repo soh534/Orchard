@@ -44,7 +44,7 @@ import exchange_time as XT
 from memo import Memo
 import fileio
 import selection as sel
-from paths import KEPT
+from paths import kept_dir
 from pathlib import Path
 
 GROUPINGS = ("cluster", "basket", "sector", "super")
@@ -52,7 +52,7 @@ MATRIX = None                                     # rigs only: a matrix built in
 TREE = None                                       # rigs only: (ends[j], ids) -> {name: group label} in place of the co-move tree
 SECTORS = None                                    # rigs only: {id: sector} in place of the world's records
 _TABLES = Memo(8)                                 # the groupings' tables kept in memory per process (the newest) (memo.py: the request threads share it)
-TABLE_DIR = KEPT / "groups"                       # A DERIVATION CARRIES THE INPUTS IT WAS MADE FROM, SLOT BY SLOT (2026-10-29): a table on disk with its per-slot keys and running state, resumed from the first slot whose inputs changed; the rigs point it at a folder of their own, or None
+TABLE_DIR = kept_dir("groups")                       # A DERIVATION CARRIES THE INPUTS IT WAS MADE FROM, SLOT BY SLOT (2026-10-29): a table on disk with its per-slot keys and running state, resumed from the first slot whose inputs changed; the rigs point it at a folder of their own, or None
 _MARKS_CALLS = 0                                  # the rigs count the slots whose marks were computed (a resumed table computes only the changed ones)
 _PERSIST_RIG = False                              # a rig's hand matrix never writes a table under the live folder unless the rig asks (its own folder)
 def check(g):
@@ -265,9 +265,7 @@ def _table_load(path, ids, starts):
 
 
 def _table_save(path, ids, starts, keys, candles, arrays, read, read_k):
-    import kept as KP
     TABLE_DIR.mkdir(parents=True, exist_ok=True)
-    KP.sweep(TABLE_DIR, ".npz")
     tmp = fileio.tmp_of(path)
     with open(tmp, "wb") as f:
         np.savez(f, starts=np.asarray(starts, dtype=np.int64), **{k: v for k, v in arrays.items() if v is not None})

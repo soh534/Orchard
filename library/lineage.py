@@ -47,9 +47,9 @@ import selection as sel
 import timeline as TL
 import fileio
 import world as _world
-from paths import KEPT
+from paths import kept_dir
 
-TABLE_DIR = KEPT / "lineage"
+TABLE_DIR = kept_dir("lineage")
 TREES = None                                      # rigs only: birth_ns -> a tree dict ({"root": ..., "key": ...}) or None (no tree in force yet)
 BIRTHS = None                                     # rigs only: the births (ns) in place of the calendar's cadence slots
 CELLS = None                                      # rigs only: (ids, size, a, b, parts) -> (starts, ends, O, C, names) in place of the world matrix
@@ -195,8 +195,6 @@ def _save(path, T):
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(T, f)
         tmp.replace(path)
-        import kept as KP
-        KP.sweep(TABLE_DIR, ".json")
     except Exception:
         pass
 
@@ -665,13 +663,11 @@ def _lines_load(path, key):
 
 
 def _lines_save(path, key, out):
-    import kept as KP
     TABLE_DIR.mkdir(parents=True, exist_ok=True)
     tmp = fileio.tmp_of(path)
     with open(tmp, "wb") as f:
         np.savez(f, said=json.dumps({"key": repr(key), "ids": out["ids"], "ended": out["ended"]}, default=int), born=out["born"], starts=out["starts"], ends=out["ends"], L=out["L"], Lo=out["Lo"])
     tmp.replace(path)
-    KP.sweep(TABLE_DIR, ".npz")
 
 
 def _cells_read(g, b, parts):

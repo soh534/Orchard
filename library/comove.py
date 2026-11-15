@@ -62,34 +62,9 @@ CLU_MIN_GROUP = 3
 _WTREE_ID = {}
 CMV_MIN_OVERLAP = 40                        # index.html 4457: the co-move MATRIX's overlap floor is the literal 40, not CLU_MIN_OVERLAP (30) — kept apart on purpose
 
-from paths import KEPT
-CACHE_DIR = KEPT / "comove_by_id"                # .local/derived: disposable, rebuilt from the store; 2026-10-08 a new location - its trees, names and chains name securities by permanent id (the "comove" folder, by ticker, is removed by hand)
-_SWEPT_FOR = None                                  # the day the cache dir was last swept: once per process per day
-_AGED_KINDS = ("wtree_", "names_")                 # content-addressed kinds: never stale, only unused - swept by age (a housekeeping budget)
-_RETIRED_KINDS = ("cnames_", "struct_", "vint_")   # kinds no code writes or reads any more (the 26-frame identity and its structures, retired 2026-09-07)
-CACHE_KEEP_DAYS = 60                               # a tree or registry file untouched for this long is swept; chains are never swept (tiny, and the continuity's memory)
-
-
-def _sweep_dead(now_ts):
-    """Housekeeping, once per process per day: the retired kinds go outright; a content-addressed file (tree, registry) goes when
-    it has not been touched for CACHE_KEEP_DAYS - it cannot be stale (its key is the content it was built from, 2026-09-09), it
-    can only be unused. A file another process is reading vanishes into that reader's except and is rebuilt. Returns the count."""
-    global _SWEPT_FOR
-    day = int(now_ts // 86400)
-    if _SWEPT_FOR == day or not CACHE_DIR.exists():
-        return 0
-    _SWEPT_FOR = day
-    n = 0
-    cut = now_ts - CACHE_KEEP_DAYS * 86400
-    for f in CACHE_DIR.iterdir():
-        nm = f.name
-        try:
-            if nm.startswith(_RETIRED_KINDS) or (nm.startswith(_AGED_KINDS) and f.stat().st_mtime < cut):
-                f.unlink()
-                n += 1
-        except OSError:
-            pass
-    return n
+from paths import kept_dir, KEPT_MEMORY
+CACHE_DIR = kept_dir("comove_by_id")                # .local/derived: disposable, rebuilt from the store; 2026-10-08 a new location - its trees, names and chains name securities by permanent id (the "comove" folder, by ticker, is removed by hand)
+_CONTENT_KINDS = ("wtree_", "names_")             # content-addressed kinds: a file's name is the key of the content it was built from (a proving instance links them in, proving.link_shared)
 DISK_CACHE = True                           # the rigs flip this off
 
 
@@ -864,22 +839,6 @@ def _selftest():
         lg.tolist() == [0.6931471805599453, -0.6931471805599453, 9.999999505838704e-8, 11.723646487185881, -11.512925464970229])
     chk("float32 round trip: 0.1 -> 0.10000000149011612", _f32(0.1) == 0.10000000149011612)
 
-    # (0b) THE CACHE SWEEP (2026-09-09): a retired kind goes outright; a content-addressed kind goes only when untouched for
-    # CACHE_KEEP_DAYS; chains and unknown kinds stay; the sweep runs once per process per day
-    import tempfile as _tf, shutil as _sh
-    _td = Path(_tf.mkdtemp(prefix="orchard-sweep-")); _cd = globals()["CACHE_DIR"]; globals()["CACHE_DIR"] = _td; globals()["_SWEPT_FOR"] = None
-    try:
-        now_ = 1700000000.0; old_ = now_ - (CACHE_KEEP_DAYS + 1) * 86400; fresh_ = now_ - 86400
-        for nm, ts in (("wtree_old.json", old_), ("wtree_new.json", fresh_), ("names_old.json", old_), ("chains_old.json", old_), ("cnames_new.json", fresh_),
-                       ("struct_old.json", old_), ("vint_new.json", fresh_), ("other_old.json", old_), ("wtree_half.tmp", old_)):
-            (_td / nm).write_text("{}"); os.utime(_td / nm, (ts, ts))
-        n1 = _sweep_dead(now_); left = sorted(f.name for f in _td.iterdir())
-        (_td / "wtree_late.json").write_text("{}"); os.utime(_td / "wtree_late.json", (old_, old_))
-        n2 = _sweep_dead(now_ + 60); n3 = _sweep_dead(now_ + 86400)
-        chk("cache sweep: retired kinds and aged trees/registries go, chains and fresh files and unknown kinds stay, once per day",
-            n1 == 6 and left == ["chains_old.json", "other_old.json", "wtree_new.json"] and n2 == 0 and n3 == 1, f"swept {n1}, left {left}, same day {n2}, next day {n3}")
-    finally:
-        globals()["CACHE_DIR"] = _cd; globals()["_SWEPT_FOR"] = None; _sh.rmtree(_td, ignore_errors=True)
     # (0c) CONTENT KEYS (2026-09-09): two universes with the same prices inside a window share the tree's key whatever else differs;
     # a price inside the window changes it; the chain registry's key names only the universe and the window length
     _Ua = _rig_universe(["A", "B", "C", "D", "E", "F"], [[100 + k + 0.1 * j for j in range(40)] for k in range(6)])
@@ -1716,7 +1675,6 @@ def _world_tree_build(S, key):
     root = _wt_node(CL, tk, dv, list(range(len(tk))), "r", 0, False)   # ROOT: remove_mkt=False — RAW correlations; there is nothing above the world (every node checks the asking job)
     out = {"a": S.a // 1_000_000, "b": S.b // 1_000_000, "win": S.win, "res": S.res, "N": len(tk), "root": root, "ms": round((time.time() - t0) * 1000), "key": key}   # key: THE TREE'S IDENTITY (2026-10-26) - the hash of what it is made of; a circle is (this key, a node id), and a recipe naming another key names another tree
     if DISK_CACHE:
-        _sweep_dead(time.time())                    # housekeeping before the first new file lands (once per process per day)
         try:
             CACHE_DIR.mkdir(parents=True, exist_ok=True)
             fileio.write_json(fpath, out)
@@ -1825,7 +1783,7 @@ def _chain_aliases(S):
     if hit is not None:
         return hit
     out = {}
-    fpath = CACHE_DIR / ("chains_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
+    fpath = CACHE_DIR / (KEPT_MEMORY + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
     if DISK_CACHE and fpath.exists():
         try:
             out = fileio.read_json(fpath)
@@ -1841,7 +1799,7 @@ def _chain_save(S):
     key = S.chain_key
     try:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        fpath = CACHE_DIR / ("chains_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
+        fpath = CACHE_DIR / (KEPT_MEMORY + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
         fileio.write_json(fpath, _CHAIN_ALIAS.get(key) or {})
     except Exception:
         pass

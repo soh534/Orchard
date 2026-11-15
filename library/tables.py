@@ -46,9 +46,8 @@ import paths
 import world as W
 from memo import Memo
 
-ROOT = paths.KEPT / "tables"
+ROOT = paths.kept_dir("tables")
 PIECE = 64                                               # names made between one save and the next
-DISK_BYTES = 64 * 1024 ** 3                              # what the tables may take on disk: beyond it the least recently read go
 _HELD = Memo(64)                                         # folder -> the table as this process last read it (memo.py: the request threads share it)
 _MARKED = set()                                          # folders whose read marker this process has touched
 _SAVES = itertools.count(1)                              # this process's saves: each save's machines a file of their own
@@ -261,31 +260,6 @@ def _sweep_lays(folder, keep):
                 pass
 
 
-def sweep(root=None, budget=None):
-    """The tables least recently read, removed while the folder holds more than the budget. A table some process still maps loses what Windows lets go of and is
-    laid again by its next reader. -> the folders removed."""
-    root = Path(root or ROOT)
-    budget = DISK_BYTES if budget is None else budget
-    if not root.exists():
-        return []
-    seen = []
-    for d in root.iterdir():
-        if d.is_dir():
-            sizes = [p.stat().st_size for p in d.iterdir() if p.is_file()]
-            mark = d / "read"
-            seen.append((mark.stat().st_mtime if mark.exists() else 0.0, sum(sizes), d))
-    seen.sort(key=lambda x: x[0])
-    total = sum(x[1] for x in seen)
-    gone = []
-    for _at, size, d in seen[:-1]:
-        if total <= budget:
-            break
-        shutil.rmtree(d, ignore_errors=True)
-        total -= size
-        gone.append(d.name)
-    return gone
-
-
 def _make(folder, M, step, keep):
     """Under the table's lock: every name of M not whole stepped and laid, kept as each piece lands. -> the table as it then stands."""
     import derivations as _dv
@@ -383,8 +357,6 @@ def read(key, M, step, keep, root=None):
         folder.mkdir(parents=True, exist_ok=True)
         with fileio.FileLock(folder / "lock", wait=None, check=_dv.check):
             T = _make(folder, M, step, keep)
-        if str(folder) not in _MARKED and (root or ROOT) == ROOT:
-            sweep(root)
     if str(folder) not in _MARKED:
         _MARKED.add(str(folder))
         (folder / "read").touch()
@@ -628,16 +600,6 @@ def _selftest():
         chk("THE VIEW HOLDS ANY KIND OF CELL: a membership's booleans stay booleans, read by slice, column, row, any and whole; it holds nothing of its own",
             some.dtype == np.dtype(bool) and some[:, 1:3].tolist() == [[True, False], [False, True]] and some[:, 0].dtype == bool and some[:, 0].tolist() == [True, True] and some[1].tolist() == [True, False, True]
             and some.any(axis=1).tolist() == [True, True] and np.asarray(some).dtype == bool and np.asarray(some).tolist() == [[True, True, False], [True, False, True]] and some.nbytes == 0 and some.shape == (2, 3), np.asarray(some).tolist())
-        # the budget
-        td3 = Path(tempfile.mkdtemp(prefix="orchard-tables-sweep-"))
-        for x, age in (("old", 100.0), ("mid", 200.0), ("new", 300.0)):
-            (td3 / x).mkdir()
-            (td3 / x / "vals~1.bin").write_bytes(b"0" * 1000)
-            (td3 / x / "read").touch()
-            os.utime(td3 / x / "read", (age, age))
-        gone = sweep(td3, 2100)
-        chk("THE BUDGET: past it the least recently read goes first, the newest always stays", gone == ["old"] and sorted(p.name for p in td3.iterdir()) == ["mid", "new"], gone)
-        shutil.rmtree(td3, ignore_errors=True)
     finally:
         _HELD.clear()
         import gc

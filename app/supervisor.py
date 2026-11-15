@@ -759,9 +759,39 @@ def disk_line():
     try:
         import world as _wd
         held = _wd.held_files()
-        return {"free": shutil.disk_usage(str(paths.LOCAL)).free, "held": sum(b for _p, b in held), "files": [p.name for p, _b in sorted(held, key=lambda x: -x[1])[:6]]}
+        lay = _wd.last_lay()
+        return {"free": shutil.disk_usage(str(paths.LOCAL)).free, "held": sum(b for _p, b in held), "files": [p.name for p, _b in sorted(held, key=lambda x: -x[1])[:6]],
+                "need": None if lay is None else lay["bytes"]}
     except Exception as ex:
         return {"error": "the disk could not be read: %s: %s" % (type(ex).__name__, str(ex)[:200])}
+
+
+class Keeper:
+    """THE MACHINE'S KEEPER, ON THE SUPERVISOR'S CLOCK (library/keeper.py): a kept file is removed for one reason, the disk needs its room. Each disk reading
+    (disk_line, every 15 s) that finds the free room under the bytes the last laying wrote starts one turn in its own thread - the least recently read of every
+    kept folder of every instance on the machine removed until there is room; a turn under way is never doubled. Never inside an ask: no server removes."""
+
+    def __init__(self, log):
+        self.log = log
+        self.busy = False
+        self.last = None                              # {at, removed, bytes}: the last turn's
+
+    def tick(self, disk):
+        need = disk.get("need")
+        if self.busy or need is None or disk.get("free") is None or disk["free"] >= need:
+            return
+        self.busy = True
+        threading.Thread(target=self._turn, args=(need,), name="the keeper", daemon=True).start()
+
+    def _turn(self, need):
+        import keeper
+        try:
+            gone = keeper.make_room(paths.KEPT_ROOTS, lambda: shutil.disk_usage(str(paths.LOCAL)).free, need, log=self.log.write)
+            self.last = {"at": now_s(), "removed": len(gone), "bytes": sum(b for _p, b in gone)}
+        except Exception as ex:
+            self.log.write("the keeper's turn failed: %s: %s" % (type(ex).__name__, str(ex)[:200]))
+        finally:
+            self.busy = False
 
 
 class Versions:
@@ -1708,6 +1738,7 @@ class Supervisor:
         self.gateway = None
         self.books = []
         self.disk = {}
+        self.keeper = Keeper(self.log)
         self.own_hash = self._own_hash()
         self.reload = None                            # why this supervisor is about to exit 3 for the keeper (its own file changed after a landed pull; a /restart asked)
         self.probe_busy = False
@@ -1769,6 +1800,7 @@ class Supervisor:
                     books.append({"name": d.name, "status": "unreadable", "reason": str(ex)[:80]})
         self.books = books
         self.disk = disk_line()
+        self.keeper.tick(self.disk)
 
     @staticmethod
     def what_next(key, text):
@@ -1922,7 +1954,7 @@ class Supervisor:
         kids = ", ".join("%s %s" % (k["name"], "up" if k.get("alive") else ("blocked" if k.get("blocked") else "down")) for k in st.get("children") or [])
         gw = st.get("gateway") or {}
         dk = st.get("disk") or {}
-        disk = ("disk %.0f GB free, %.1f GB of world files no release reads" % (dk["free"] / 1e9, dk["held"] / 1e9)) if "free" in dk else ("disk: %s" % dk.get("error", "not read yet"))
+        disk = ("disk %.0f GB free (the keeper makes room under %s), %.1f GB of world files no release reads" % (dk["free"] / 1e9, "no laying yet" if dk.get("need") is None else "%.1f GB, the last laying's" % (dk["need"] / 1e9), dk["held"] / 1e9)) if "free" in dk else ("disk: %s" % dk.get("error", "not read yet"))
         return trader_phrase(st.get("trader")) + " · " + disk + " · " + "code %s%s · %s · children: %s · gateway %s · books %s" % ((c.get("head") or "?")[:7], (" (origin %s ahead)" % (c.get("origin") or "")[:7]) if c.get("origin") and c.get("origin") != c.get("head") else "", gate, kids or "none",
                                                                           gw.get("word") or "?", ", ".join("%s %s" % (b["name"], b.get("status")) for b in st.get("books") or []) or "none")
 
@@ -2083,7 +2115,7 @@ function render(d) {
     `<div><span class="k">notify</span> ${d.notify.configured ? 'configured' : '<span class="warn">not configured (--set-notify)</span>'}${d.notify.active.length ? ' · active: ' + esc(d.notify.active.join(", ")) : ''}</div>`;
   const gw = d.gateway;
   document.getElementById("side").innerHTML =
-    `<div><span class="k">disk</span> ${d.disk && d.disk.free != null ? (d.disk.free / 1e9).toFixed(0) + ' GB free · ' + (d.disk.held / 1e9).toFixed(1) + ' GB of world files no release reads' + (d.disk.files && d.disk.files.length ? ' <small>' + esc(d.disk.files.join(", ")) + '</small>' : '') : esc((d.disk || {}).error || 'not read yet')}</div>` +
+    `<div><span class="k">disk</span> ${d.disk && d.disk.free != null ? (d.disk.free / 1e9).toFixed(0) + ' GB free · ' + (d.disk.need == null ? 'no laying yet' : 'the keeper makes room under ' + (d.disk.need / 1e9).toFixed(1) + ' GB, the last laying\'s') + ' · ' + (d.disk.held / 1e9).toFixed(1) + ' GB of world files no release reads' + (d.disk.files && d.disk.files.length ? ' <small>' + esc(d.disk.files.join(", ")) + '</small>' : '') : esc((d.disk || {}).error || 'not read yet')}</div>` +
     `<div><span class="k">IBKR session</span> ${gw ? '<span class="' + (gw.authenticated ? 'ok' : (gw.up ? 'warn' : 'bad')) + '">' + esc(gw.word || '?') + '</span>' + (gw.error ? ' ' + esc(gw.error) : '') : '?'}</div>` +
     `<div><span class="k">trader</span> ${d.trader ? ((d.trader.stale ? '<span class="bad">SILENT - last round ' : '<span class="ok">round ') + esc(d.trader.phase) + ' ' + ago(d.trader.age_s) + ' ago</span> · ' + esc(d.trader.t || '-') + ' · ' + esc(Object.entries(d.trader.books || {}).filter(([k, v]) => !k.endsWith(':sync') || v).map(([k, v]) => k + ' ' + v).join(', ') || 'nothing to say')) : '<span class="warn">no round yet</span>'}</div>` +
     (d.books || []).map(b => `<div><span class="k">book</span> <b>${esc(b.name)}</b> <span class="${b.status === 'running' ? 'ok' : (b.status === 'halted' ? 'bad' : 'warn')}">${esc(b.status)}</span>${b.reason ? ' ' + esc(b.reason) : ''} · through ${esc(b.last_t || '?')} · ${Object.keys(b.positions || {}).length ? Object.entries(b.positions).map(([k, v]) => esc(k) + ' ' + esc(v)).join(", ") : 'flat'}</div>`).join("");

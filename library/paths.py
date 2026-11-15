@@ -63,6 +63,19 @@ ARCHIVE = LOCAL / "candles_archive"   # THE CANDLE ARCHIVE (2026-10-08): every c
 INGEST = LOCAL / "ingest"      # THE INGEST'S OWN RECORDS (2026-10-08): the split feed and its check, the re-settle marker - what the ingest keeps beside the candle archive (the per-session day files that lived in .local/days_exact are retired: the candle store holds every security's days, built from the archive)
 KEPT = Path(os.environ.get("ORCHARD_KEPT") or DERIVED).resolve()   # THE INSTANCE'S KEPT DERIVATIONS (2026-10-31, the frozen world): what this instance computes from the data and keeps - the co-move trees, the group and lineage tables, the engine's kept runs, the kept sizes' candle files. The machine's derived data (the store's published files, the world) stays in DERIVED; ORCHARD_KEPT moves this alone, so a proving instance reads the machine's data and writes only its own
 PROVING = LOCAL / "proving"   # THE PROVING HOME (2026-10-31): what a proving instance (the suite's server, the gate's, the standing proving server) keeps of its own while it reads the machine's data as of one moment - its kept derivations (app/proving.py)
+PROVING_KEPT = PROVING / "kept"   # every proving instance's kept derivations (app/proving.py sets ORCHARD_KEPT to it)
+KEPT_ROOTS = (DERIVED, PROVING_KEPT)   # THE MACHINE'S KEPT ROOTS: the default KEPT (live and the dev server) and the proving instances' - every folder the machine's keeper (keeper.py) walks
+KEPT_KINDS = ("comove_by_id", "groups", "lineage", "members", "runs", "tables", "universe_books")   # THE KEPT DERIVATIONS' FOLDERS under a kept root: each a pure function's answers, keyed by what it read - removing one changes nothing but the time of its next making
+KEPT_MEMORY = "chains_"            # a kept file named so is MEMORY, not a derivation (the co-move chains: what the continuity learnt in the order the windows were asked; made again it would be another) - never the keeper's
+
+
+def kept_dir(kind):
+    """THE ONE WAY TO A KEPT FOLDER: this instance's KEPT / kind, for a kind the keeper walks - a kept folder it does not know cannot be made."""
+    if kind not in KEPT_KINDS:
+        raise ValueError("%r is no kept kind: a kept folder is one of paths.KEPT_KINDS, so the machine's keeper walks it" % (kind,))
+    return KEPT / kind
+
+
 for _d in (REF, EARN, QUARTERS, INGEST, DERIVED, INDEX_LIST, WORLD, KEPT):
     _d.mkdir(parents=True, exist_ok=True)
 
