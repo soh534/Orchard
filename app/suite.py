@@ -115,13 +115,14 @@ def busy_ports(port):
     return [port] if port_taken(port) else []
 
 
-def stop_tree(p):
-    """A SERVER STOPPED WHOLE: the process and every process it started (its compute children), gone before another takes its port."""
-    subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
-    try:
-        p.wait(timeout=30)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError("the server (pid %d) did not stop within 30 s" % p.pid)
+def stop_whole(p):
+    """A SUITE'S SERVER IS STOPPED WHOLE (procs.kill_tree): the process and every process it started (its compute children), under the
+    open page and at the run's end alike -> (how many processes its tree was, the pids of it still running), read from the system."""
+    import procs
+    whole = procs.tree(p.pid)
+    procs.kill_tree(p.pid)
+    p.wait(timeout=30)
+    return len(whole), [x for x in whole if procs.pid_alive(x)]
 
 
 def wait_up(port, secs=180):
@@ -216,14 +217,15 @@ def run(port=8795, keep=False, timeout=None, log=print, only=None, standing=Fals
             out.flush()
             log(line)
         said("this run's logs: %s and .server.log" % result.with_suffix("").with_suffix(""))
+        left = []                                        # the server's processes still running after the run stopped it (stop_whole)
         try:
-            return _run(port, keep, timeout, said, only, standing, server)
+            return _run(port, keep, timeout, said, only, standing, server, left) and not left
         finally:
             if standing:
                 slice_of(was_standing, from_byte, server)
 
 
-def _run(port, keep, timeout, log, only, standing, server_log):
+def _run(port, keep, timeout, log, only, standing, server_log, left):
     import proving
     import paths
     if timeout is None:
@@ -306,8 +308,8 @@ def _run(port, keep, timeout, log, only, standing, server_log):
                     if srv is None:
                         said = "refused: the standing server is the supervisor's - this step runs on the suite's own server"
                     elif ask.get("what") == "stop":
-                        stop_tree(srv)
-                        said = "stopped"
+                        n_, still = stop_whole(srv)
+                        said = "stopped" if not still else "refused: %d of its %d processes still run %s" % (len(still), n_, still)
                     elif ask.get("what") == "start":
                         srv = start()
                         said = "started"
@@ -335,14 +337,10 @@ def _run(port, keep, timeout, log, only, standing, server_log):
         if reds:
             log("the red steps' frames: %s" % red_dir)
         if srv is not None and not keep:
-            try:
-                srv.terminate()
-                srv.wait(timeout=15)
-            except Exception:
-                try:
-                    srv.kill()
-                except Exception:
-                    pass
+            n_, still = stop_whole(srv)                          # A SUITE'S SERVER IS STOPPED WHOLE: never the root alone (its compute children ran on after every run)
+            left.extend(still)
+            log(("the suite's server stopped whole: the %d processes it was, none left" % n_) if not still
+                else "FAIL the suite's server left %d of its %d processes running: %s" % (len(still), n_, still))
         if slog is not None:
             slog.close()
 
