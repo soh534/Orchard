@@ -33,6 +33,7 @@ Run: python lineage.py (the rig: hand trees over three periods, a hand matrix - 
 import hashlib
 import json
 import os
+import sys
 import threading
 from memo import Memo
 
@@ -85,7 +86,7 @@ def births(g, reach=None):
 
 def _struct(g, birth):
     import comove as cm
-    return cm.Struct(g["set"], dq.FLOOR, g["res"], g["window"], int(birth))
+    return cm.struct_of(_spec(g, birth))                  # ONE DEFINITION OF A BIRTH'S STRUCTURE: the line its helper is handed
 
 
 def _tree(g, birth):
@@ -199,6 +200,108 @@ def _save(path, T):
         pass
 
 
+class Ahead:
+    """THE WALKER OWNS ITS HELPERS (2026-11-16): the trees of the births ahead of a walk are made side by side by processes the walker starts
+    itself, each its child, below normal always (ORCHARD_PRIORITY set to the background for them, whatever the walker stands as: env.stand_as),
+    each making and keeping a tree by its structure and nothing else (comove.make_trees). THE COUNT FOLLOWS THE WALK, NOT THE MACHINE: one
+    helper starts with the walk; one more starts only when the walker has reached a birth whose tree has not landed (it waited), every helper
+    started so far has delivered a tree (a start-up is not hunger) and they are fewer than the machine's cores - none while made trees wait
+    for the walker. The births are handed out in birth order and the walker takes each tree in that order as it lands, reading it where every
+    tree is read (world_tree, the kept file); it alone matches, names and writes the table. The server's compute pool is not shared, queued
+    for or measured; two walks at once each own their helpers. A helper's stderr is the walker's; a helper that ends unasked is said with its
+    exit code and hands the birth it held to the walker, whose read makes it - the walk goes on. stop() ends every helper whole
+    (procs.kill_tree); a walker that dies closes their pipes, and each ends after the line it holds."""
+    CMD = None                                     # rigs only: the helper's command line in place of comove's --make-trees
+
+    def __init__(self, specs):
+        self._lock = threading.Lock()
+        self._todo = list(specs)                   # [(birth, its structure's line)], in birth order
+        self.done = {b: threading.Event() for b, _q in self._todo}
+        self.procs = []
+        self.delivered = {}                        # pid -> the trees that helper has delivered
+        self._feeding = 0
+        self._stopping = False
+        if self._todo:
+            self._start()
+
+    def _start(self):
+        import subprocess
+        cmd = self.CMD or [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "comove.py"), "--make-trees"]
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", env=dict(os.environ, ORCHARD_PRIORITY=env.BACKGROUND))   # its stderr the walker's
+        with self._lock:
+            self.procs.append(p)
+            self.delivered[p.pid] = 0
+            self._feeding += 1
+        threading.Thread(target=self._feed, args=(p,), name="a walker's helper", daemon=True).start()
+
+    def _feed(self, p):
+        try:
+            while True:
+                with self._lock:
+                    if not self._todo:
+                        return
+                    b, q = self._todo.pop(0)
+                try:
+                    p.stdin.write(json.dumps(q) + "\n")
+                    p.stdin.flush()
+                    line = p.stdout.readline()
+                    while line and not line.startswith("TREE "):
+                        line = p.stdout.readline()
+                    if not line:
+                        self._ended(p)
+                        return                     # the helper ended: the birth it held is the walker's own
+                    with self._lock:
+                        self.delivered[p.pid] += 1
+                except (OSError, ValueError):
+                    self._ended(p)
+                    return                         # its pipe closed under it: the same
+                finally:
+                    self.done[b].set()
+        finally:
+            try:
+                p.stdin.close()
+            except (OSError, ValueError):
+                pass
+            with self._lock:
+                self._feeding -= 1
+                last = self._feeding == 0
+            if last:                               # no helper left: every birth not made is the walker's own
+                for ev in self.done.values():
+                    ev.set()
+
+    def _ended(self, p):
+        """A helper whose pipe went quiet: said with its exit code unless the walker stopped it."""
+        if self._stopping:
+            return
+        code = p.wait()
+        print("lineage: a tree helper (pid %d) ended unasked, exit code %s; the walk goes on" % (p.pid, code), file=sys.stderr, flush=True)
+
+    def wait(self, b):
+        """Until the tree of birth b has landed, or no helper holds it; the asking job's cancel ends the wait. Reaching it unlanded is the
+        walk's hunger: one more helper, when every helper started has delivered and they are fewer than the cores."""
+        import derivations as _dv
+        ev = self.done.get(int(b))
+        if ev is None or ev.is_set():
+            return
+        with self._lock:
+            grow = self._todo and self._feeding > 0 and all(n > 0 for n in self.delivered.values()) and len(self.procs) < (os.cpu_count() or 1)
+        if grow:
+            self._start()
+        while not ev.wait(0.2):
+            _dv.check()
+
+    def stop(self):
+        import procs
+        self._stopping = True
+        for p in self.procs:
+            procs.kill_tree(procs.of(p.pid))
+
+
+def _spec(g, birth):
+    """The structure of the tree born at `birth`, as a helper's line (comove.make_trees): what _struct builds."""
+    return {"set": g["set"], "floor": dq.FLOOR, "res": g["res"], "win": g["window"], "b": int(birth)}
+
+
 def _build(g, key):
     import comove as cm
     bs = births(g)
@@ -208,16 +311,36 @@ def _build(g, key):
     if kept is not None and kept.get("read") == read and [int(x) for x in kept.get("births", [])] == [int(x) for x in bs]:
         _PROGRESS.pop(key, None)
         return kept                                                   # THE TABLE OF THIS WORLD, kept: read whole - the per-period keys are for a world that moved (a version, a new period)
+    skeys = [_struct_key(g, birth) for birth in bs]
+    k0 = 0
+    while kept is not None and k0 < min(len(bs), len(kept["births"])) and int(kept["births"][k0]) == int(bs[k0]) and kept["keys"][k0] == skeys[k0]:
+        k0 += 1                                                       # the periods the kept table holds: no tree asked for them
+    ahead = None
+    if TREES is None:                                                 # the trees ahead of the walk, made side by side by its own helpers - those no kept file holds
+        ahead = Ahead([(int(b), _spec(g, b)) for b, sk in zip(bs[k0:], skeys[k0:]) if sk != "none" and cm.cached_tree(sk.rsplit("|", 1)[0]) is None])
+    try:
+        return _walk(g, key, bs, skeys, kept, read, ahead)
+    finally:
+        if ahead is not None:
+            ahead.stop()
+
+
+def _walk(g, key, bs, skeys, kept, read, ahead):
+    """The walk through the births in order: each period's lineages matched to the period before, named and written - by the walker alone."""
+    import comove as cm
+    path = _path_of(g) if TABLE_DIR is not None else None
     T = {"births": [], "keys": [], "periods": [], "born": {}, "ended": {}, "names": {}, "read": read}
     prev_mem, prev_ids, prev_birth = None, {}, None
     n = len(bs)
     for k, birth in enumerate(bs):
         _PROGRESS[key] = (k, n)
-        skey = _struct_key(g, birth)
+        skey = skeys[k]
         if kept is not None and k < len(kept["births"]) and int(kept["births"][k]) == int(birth) and kept["keys"][k] == skey:
             per = kept["periods"][k]                                 # the period's tree unchanged: the kept lineages, by the key alone
         else:
             kept = None                                              # from the first changed period on, every period is computed (the ids depend on the chain)
+            if ahead is not None:
+                ahead.wait(birth)                                    # its tree made ahead by a helper; read below where every tree is read
             tree, tkey, S = _tree(g, birth)
             if tree is None:
                 per = {}
@@ -1094,6 +1217,89 @@ def _selftest():
         TREES = None; BIRTHS = None; CELLS = None
         _TABLES.clear()
         TABLE_DIR = table_dir_was
+    # THE WALKER OWNS ITS HELPERS: hand helpers (each answers a line after a pause and writes its priority class beside it; one dies at its second line)
+    import tempfile
+    import procs as _procs
+    import env as _env
+    hd = tempfile.mkdtemp()
+    helper = ("import sys, os, time, json; sys.path.insert(0, %r); import env\n"
+              "die = os.path.exists(os.path.join(%r, 'die')) and not os.path.exists(os.path.join(%r, 'died'))\n"
+              "open(os.path.join(%r, 'died'), 'w').close() if die else None\n"
+              "open(os.path.join(%r, str(os.getpid())), 'w').write(str(env.priority_class()) if os.name == 'nt' else '0')\n"
+              "for k, line in enumerate(sys.stdin):\n"
+              "    if die and k == 1:\n"
+              "        os._exit(1)\n"
+              "    time.sleep(json.loads(line)['s'])\n"
+              "    print('a line that is no answer'); print('TREE ' + line.strip(), flush=True)\n") % ((os.path.dirname(os.path.abspath(__file__)),) + (hd,) * 4)
+    Ahead.CMD = [sys.executable, "-c", helper]
+    stood = os.environ.get("ORCHARD_PRIORITY")
+    os.environ["ORCHARD_PRIORITY"] = _env.FOREGROUND
+    cores = os.cpu_count() or 1
+    T_ = __import__("time")
+    try:
+        ah = Ahead([(b, {"b": b, "s": 0.2}) for b in range(5000)])            # A WALKER FAR FASTER THAN ITS HELPERS: it waits at every birth
+        b = 0
+        while b < 5000 and len(ah.procs) < cores:
+            ah.wait(b)
+            b += 1
+        for _k in range(3 * cores):                                           # hungry on: no further than the cores
+            ah.wait(b)
+            b += 1
+        T_.sleep(0.5)
+        whole = [q for p in ah.procs for q in _procs.tree(_procs.of(p.pid))]   # each helper and what it started (a venv's python.exe starts the interpreter as its child)
+        classes = [open(os.path.join(hd, f)).read() for f in os.listdir(hd) if f.isdigit()]
+        ah.stop()
+        chk("THE HELPERS' COUNT FOLLOWS THE WALK: a walker far faster than its helpers grows them one at a time, each after every one before it delivered, to the machine's cores and no further; each below normal whatever the walker stands as; stopped, none runs",
+            len(ah.procs) == cores and all(ah.done[k].is_set() for k in range(b)) and len(classes) == cores and all(c in ("16384", "0") for c in classes) and whole and not _procs.alive(whole),
+            (len(ah.procs), cores, b, classes[:3]))
+        ah = Ahead([(b, {"b": b, "s": 0.05}) for b in range(8)])               # A WALKER SLOWER THAN ONE HELPER: the trees wait for it
+        for b in range(8):
+            ah.wait(b)
+            T_.sleep(0.4)
+        ah.stop()
+        chk("...a walker slower than one helper ends with one: the trees wait for it, and a start-up is not hunger", len(ah.procs) == 1 and all(ah.done[k].is_set() for k in range(8)), len(ah.procs))
+        ah = Ahead([(b, {"b": b, "s": 30}) for b in range(6)])
+        T_.sleep(1.0)                                                         # the helper up and inside its first tree
+        pids = [q for p in ah.procs for q in _procs.tree(_procs.of(p.pid))]
+        t0 = T_.time()
+        ah.stop()
+        ah.wait(5)
+        chk("...a walk stopped mid-way (its helper inside a 30 s tree) leaves no helper running, and nothing waits on a birth no helper holds",
+            pids and not _procs.alive(pids) and T_.time() - t0 < 10, T_.time() - t0)
+        open(os.path.join(hd, "die"), "w").close()
+        ah = Ahead([(b, {"b": b, "s": 0.05}) for b in range(8)])
+        for b in range(8):
+            ah.wait(b)
+        ah.stop()
+        chk("...a helper that ends hands its birth and every one after it to the walker: every wait returns", all(ah.done[b].is_set() for b in range(8)))
+        Ahead.CMD = [sys.executable, "-c", "import sys; sys.stderr.write('no route to a tree here\\n'); sys.exit(3)"]   # A HELPER WHOSE COMMAND FAILS AT ONCE
+        said_f = os.path.join(hd, "stderr.txt")
+        sys.stderr.flush()
+        fd2 = os.dup(2)
+        was_err = sys.stderr
+        with open(said_f, "w") as f_:
+            os.dup2(f_.fileno(), 2)                                           # the walker's stderr, where its helpers' goes too
+            sys.stderr = os.fdopen(os.dup(2), "w")
+            try:
+                ah = Ahead([(b, {"b": b, "s": 0.05}) for b in range(4)])
+                for b in range(4):
+                    ah.wait(b)
+                ah.stop()
+            finally:
+                sys.stderr.flush()
+                sys.stderr.close()
+                sys.stderr = was_err
+                os.dup2(fd2, 2)
+                os.close(fd2)
+        said_t = open(said_f).read()
+        chk("...A HELPER THAT ENDS ON ITS OWN IS SAID: its words where the walker's stderr goes, its exit code logged, and the walk goes on",
+            all(ah.done[b].is_set() for b in range(4)) and "no route to a tree here" in said_t and "ended unasked, exit code 3" in said_t, said_t)
+    finally:
+        Ahead.CMD = None
+        if stood is None:
+            os.environ.pop("ORCHARD_PRIORITY", None)
+        else:
+            os.environ["ORCHARD_PRIORITY"] = stood
     print("lineage: ALL PASS" if not fails else "lineage: %d FAILED" % len(fails))
     return not fails
 
