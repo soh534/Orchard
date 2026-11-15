@@ -5011,6 +5011,7 @@
       if (!pane) { throw new Error("no pane drew two lines and said a member with no candle in the view"); }
       const words = [...pane.querySelectorAll("text.lineEnd")].filter(pctEnd).map(e => e.textContent), names = mem.map(tickerOf);
       const said = names.filter(w => pane.textContent.includes(w + SAID)), drawnW = names.filter(w => words.some(x => x.startsWith(w + " ")));
+      if (said.length === 1) { await until(() => { paint(); return $("priceChart").textContent.includes(said[0] + SAID); }, 20000); }   // THE STEP WAITS FOR ITS OWN READ: the members' lines beneath the group's line are a layer of their own, asked apart from the pane's
       const inPrice = said.length === 1 && $("priceChart").textContent.includes(said[0] + SAID);   // the members' lines beneath the group's line say it too
       ok = words.length === 2 && said.length === 1 && drawnW.length === 2 && !drawnW.includes(said[0]) && inPrice;
       note = "members " + names.join(" ") + " · drawn " + JSON.stringify(words) + " · said " + JSON.stringify(said.map(w => w + SAID)) + " · said beneath the group's line " + inPrice;

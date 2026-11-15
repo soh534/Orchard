@@ -57,7 +57,8 @@ def is_spec(spec):
 def share(close, avg, member):
     """The share of the set's members whose close is above their own average at each slot - over the members on the day with both values;
     NaN where fewer than two have them (name x slot in, slot out)."""
-    ok = member & ~np.isnan(close) & ~np.isnan(avg)
+    import world as _w
+    ok = _w.counted(member, close) & ~np.isnan(avg)                    # in the set with a candle (world.counted), its own average made
     cnt = ok.sum(axis=0)
     above = (ok & (close > avg)).sum(axis=0)
     with np.errstate(invalid="ignore", divide="ignore"):

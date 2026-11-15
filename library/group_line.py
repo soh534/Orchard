@@ -139,8 +139,8 @@ class Path:
         self.hold = self.avg in ("hold", "members")                   # a group chosen at a moment: its birth is its only re-forming - rebalanced when its members change is bought and held
         C = self.C
         n, m = C.shape
-        prev, cur = C[:, :-1], C[:, 1:]
-        ok = (prev > 0) & (cur > 0)
+        prev, cur = np.asarray(self.last, dtype=np.float64)[:, :-1], C[:, 1:]
+        ok = _world.counted(M.mask[:, 1:], cur) & (prev > 0) & (cur > 0)   # WHAT HAS NO INFORMATION ENTERS NO CALCULATION (world.counted): a member counts at a candle it has, its change since its last close - a return's whole change, once
         mean = _mean_ratio(cur, prev, ok)                             # the step from each candle's end to the next
         valid = ~np.isnan(mean)
         eq = np.full(m, np.nan)
@@ -196,15 +196,17 @@ class Path:
         """What the path holds in memory: its arrays - its members' among them, held while it is - and its names."""
         return sum(int(x.nbytes) for x in vars(self).values() if isinstance(x, np.ndarray)) + sys.getsizeof(self.ids) + sys.getsizeof(self.names)
 
-    def inside(self, q, px, traded):
-        """The value inside candle q of the recipe's size: `px` each member's last price (n x k), `traded` whether it counts (n x k)."""
+    def inside(self, q, px):
+        """The value inside candle q of the recipe's size: `px` each member's last price (n x k), NaN where it has none to count - who
+        counts is world.counted's."""
+        cnt = _world.counted(self.M.mask[:, q][:, None], px)
         if self.hold and self.b0 is not None and q > self.b0:
-            okh = traded & ~np.isnan(self.base)[:, None]
+            okh = cnt & ~np.isnan(self.base)[:, None]
             return _mean_ratio(px, self.base[:, None], okh) * 100.0
         if q < 1 or self.eq[q - 1] != self.eq[q - 1] or self.scale != self.scale:
             return np.full(px.shape[1], np.nan)
-        ref = self.C[:, q - 1]
-        okr = traded & (ref > 0)[:, None]
+        ref = np.asarray(self.last, dtype=np.float64)[:, q - 1]       # each member's last close by the candle before: one back from a gap enters its whole change since
+        okr = cnt & (ref > 0)[:, None]
         return self.eq[q - 1] * self.scale * _mean_ratio(px, ref[:, None], okr)
 
 
@@ -302,9 +304,9 @@ def columns(recipe, avg, size, t0=None, t1=None, parts=_c.SESSION):
             if P.held(int(qq)):                                       # a held stretch: the members' last prices against its base close
                 before = P.last[:, qq - 1][:, None] if qq >= 1 else np.full((C.shape[0], 1), np.nan)
                 last = np.where(idx >= 0, px, before)                 # held: a member's last price by then - its candle inside the one under way, else its last close before it
-                inside[sel_] = P.inside(int(qq), last[:, sel_], ~np.isnan(last[:, sel_]))
+                inside[sel_] = P.inside(int(qq), last[:, sel_])
             else:
-                inside[sel_] = P.inside(int(qq), px[:, sel_], traded[:, sel_])
+                inside[sel_] = P.inside(int(qq), np.where(traded, px, np.nan)[:, sel_])   # a member's price inside the candle under way, none where it has no record there
         vals = np.where(under, inside, vals)
     opens = _line_opens(P, starts, ends, O, C)
     keep = show & ~np.isnan(vals)
@@ -333,9 +335,9 @@ def _line_opens(P, starts, ends, O, C):
         if P.held(int(qq)):
             held_at = P.last[:, qq - 1][:, None] if qq >= 1 else np.full((C.shape[0], 1), np.nan)
             held = np.where(np.isnan(px), held_at, px)
-            out[sel_] = P.inside(int(qq), held[:, sel_], ~np.isnan(held[:, sel_]))
+            out[sel_] = P.inside(int(qq), held[:, sel_])
         else:
-            out[sel_] = P.inside(int(qq), px[:, sel_], traded[:, sel_])
+            out[sel_] = P.inside(int(qq), np.where(traded, px, np.nan)[:, sel_])
     return out
 
 
@@ -350,7 +352,7 @@ def _closes_only(starts, ends, c, m=None, ids=(), o=None):
 def take(vals, mask, how):
     """A LINE THE GROUP TAKES FROM ITS MEMBERS, per candle: `vals` members x candles (NaN: no value), `mask` the members in force; their
     sum ('sum', an amount) or their mean ('mean', a rate) over the members in force with a value - NaN where none has one."""
-    ok = mask & ~np.isnan(vals)
+    ok = _world.counted(mask, vals)
     cnt = ok.sum(axis=0)
     tot = np.where(ok, vals, 0.0).sum(axis=0)
     if how == "sum":
@@ -460,7 +462,7 @@ def _geo_steps(M):
     n, R = lev.shape
     ok = np.zeros((n, R), dtype=bool)
     d = np.zeros((n, R))
-    ok[:, 1:] = M.mask[:, 1:] & ~np.isnan(lev[:, :-1])
+    ok[:, 1:] = _world.counted(M.mask[:, 1:], np.asarray(M.C, dtype=np.float64)[:, 1:]) & ~np.isnan(lev[:, :-1])   # a candle the member has (world.counted), a level before it
     d[:, 1:] = np.where(ok[:, 1:], lev[:, 1:] - lev[:, :-1], 0.0)
     return lev, d, ok
 
@@ -491,7 +493,7 @@ def geo_kept(recipe, parts=_c.SESSION):
         lev, d, ok = _geo_steps(M)
         step, _h = _mean_of(d, ok, False)
         stepl, _hl = _mean_of(d, ok, True)
-        priced = M.mask & ~np.isnan(lev)
+        priced = _world.counted(M.mask, lev)
         hit = _GEO.put(key, (lev, np.cumsum(step), np.cumsum(stepl, axis=1), bool((priced.sum(axis=0) >= 2).any())))
     return (M,) + tuple(hit)
 
@@ -545,7 +547,7 @@ def _geo_chart(M, lev, A, size, st, en, parts, less):
     with np.errstate(divide="ignore", invalid="ignore"):
         now = np.where(since, np.log(lastc), base)
     force = M.mask[:, over]
-    ok = force & under[None, :] & ~np.isnan(base)
+    ok = _world.counted(force, np.where(since, lastc, np.nan)) & under[None, :] & ~np.isnan(base)   # a member with no record since its level enters no change (world.counted)
     within, _counted = _mean_of(np.where(ok, now - base, 0.0), ok, less)
     priced = force & (~np.isnan(base) | since)
     has = (priced.sum(axis=0)[None, :] - priced) > 0 if less else priced.sum(axis=0) > 0
@@ -805,20 +807,19 @@ def _selftest():
             np.allclose(np.array(op["m"][op["members"].index("X")]) / np.array(xz), op["m"][op["members"].index("X")][0] / xz[0], rtol=1e-12), (op["m"], xz))
         oh = others(dict(R, name="holes"), "rebal", day, None, b_end)
 
-        def by_hand(m_):                                              # the others of m by hand: each other's level its last close (a level is a level), the mean of their log growth, 100 at the birth (01-03)
-            mean = []
-            for k_ in range(6):
-                gs = []
+        def by_hand(m_):                                              # the others of m by hand, step by step: at each candle the mean log change of the others that have it, each since its own last close; one with no candle there is not counted (unknown is not zero) - 100 at the birth (01-03)
+            acc = [0.0]
+            for k_ in range(1, 6):
+                ds_ = []
                 for o_ in ("A", "B", "C"):
-                    if o_ == m_:
-                        continue
-                    seen = [v[1] for v in px[o_][:k_ + 1] if v is not None]
-                    gs.append(np.log(seen[-1] / px[o_][0][1]))
-                mean.append(float(np.mean(gs)))
-            return [None if px[m_][k_] is None else px[m_][k_][1] / (100.0 * float(np.exp(mean[k_] - mean[1]))) for k_ in range(6)]
+                    seen = [v[1] for v in px[o_][:k_] if v is not None]
+                    if o_ != m_ and px[o_][k_] is not None and seen:
+                        ds_.append(np.log(px[o_][k_][1] / seen[-1]))   # its whole change since its last close
+                acc.append(acc[-1] + (float(np.mean(ds_)) if ds_ else 0.0))
+            return [None if px[m_][k_] is None else px[m_][k_][1] / (100.0 * float(np.exp(acc[k_] - acc[1]))) for k_ in range(6)]
         hand = {m_: by_hand(m_) for m_ in ("A", "B", "C")}
         same = all(((a_ is None) == (b_ is None)) and (a_ is None or abs(a_ - b_) < 1e-9) for m_ in ("A", "B", "C") for a_, b_ in zip(oh["m"][oh["members"].index(m_)], hand[m_]))
-        chk("...THE SEAM, ON NAMES WITH HOLES: every member's line is its own close over the others' average made by hand over the members less it - C with no candle on 01-07 has no point there, and enters A's and B's others at its last close",
+        chk("...THE SEAM, ON NAMES WITH HOLES: every member's line is its own close over the others' average made by hand over the members less it - C with no candle on 01-07 has no point there and enters no step of A's and B's others there - unknown is not zero - and at 01-08 its whole change since its last close enters once",
             same, (oh["m"], hand))
         hcol = columns(dict(R, name="holes"), "rebal", day, None, b_end, _c.SESSION)
         hc = hcol["end"].tolist()
@@ -851,6 +852,44 @@ def _selftest():
         chk("THE MEMBERS ARE KEPT ONCE: every holding of the group and its geometric average read the one Members (members_of keys no averaging), and a member's others are a view of it",
             path(Rh, "rebal", bh, _c.SESSION).M is path(Rh, "hold", bh, _c.SESSION).M is geo_kept(Rh)[0] is members_of(Rh, bh, _c.SESSION)
             and members_of({"kind": "others", "of": Rh, "member": "A"}, bh, _c.SESSION)._M is members_of(Rh, bh, _c.SESSION))
+        # WHAT HAS NO INFORMATION ENTERS NO CALCULATION: G has no candle on 01-06 and 01-07 (a gap of two), D none after 01-06 (it left).
+        # Over G's gap the equal-change average and each member's others are those of A and B alone; at 01-08 G's whole change since its
+        # last close (6 -> 9) enters once; G has no point where it has no candle; read at the week, the line is the day's at every end
+        # both hold. THE HELD LINE KEEPS WHAT A LEFT MEMBER WAS WORTH: held, D stands at its last close (9) from 01-06 on.
+        px.update({"G": [(5, 5), (5, 6), None, None, (8, 9), (9, 9)], "D": [(7, 7), (7, 8), (8, 9), None, None, None]})
+        sel.members = lambda r: {"gap": ["A", "B", "G"], "left": ["A", "B", "D"], "two": ["A", "B"]}[r["name"]]
+        Rg, Rd, R2 = dict(R, name="gap"), dict(R, name="left"), dict(R, name="two")
+        lg, l2 = columns(Rg, "rebal", day, None, b_end, _c.SESSION)["c"], columns(R2, "rebal", day, None, b_end, _c.SESSION)["c"]
+        og, o2 = others(Rg, "rebal", day, None, b_end), others(R2, "rebal", day, None, b_end)
+        cl = lambda nm, k_: px[nm][k_][1] if px[nm][k_] is not None else None
+        step = lambda xs, k_: xs[k_] / xs[k_ - 1]
+        mean_r = lambda k_, last_: float(np.mean([cl("A", k_) / cl("A", k_ - 1), cl("B", k_) / cl("B", k_ - 1), cl("G", k_) / last_]))
+        over_gap = all(abs(step(lg, k_) - step(l2, k_)) < 1e-12 for k_ in (2, 3))
+        back = abs(step(lg, 4) - mean_r(4, 6.0)) < 1e-12 and abs(step(lg, 5) - mean_r(5, 9.0)) < 1e-12
+        va, va2 = og["m"][og["members"].index("A")], o2["m"][o2["members"].index("A")]
+        oth_gap = all(abs(va[k_] / va[k_ - 1] - va2[k_] / va2[k_ - 1]) < 1e-12 for k_ in (2, 3))
+        dB, dG = np.log(cl("B", 4) / cl("B", 3)), np.log(9.0 / 6.0)          # A's others at G's return: B's change and G's whole change since its last close
+        oth_back = abs((va[4] / va[3]) - (cl("A", 4) / cl("A", 3)) / float(np.exp((dB + dG) / 2))) < 1e-12
+        g_none = [v_ is None for v_ in og["m"][og["members"].index("G")]] == [False, False, True, True, False, False]
+        wk_ = XT.size_named(1, "week")
+        cw = columns(Rg, "rebal", wk_, None, b_end, _c.SESSION)
+        cd = columns(Rg, "rebal", day, None, b_end, _c.SESSION)
+        shared = [(int(e_), float(c_)) for e_, c_ in zip(cw["end"], cw["c"]) if int(e_) in set(int(x_) for x_ in cd["end"])]
+        by_day = dict(zip((int(x_) for x_ in cd["end"]), (float(x_) for x_ in cd["c"])))
+        two_sizes = len(shared) >= 2 and all(abs(c_ - by_day[e_]) < 1e-9 for e_, c_ in shared)
+        chk("WHAT HAS NO INFORMATION ENTERS NO CALCULATION: over G's gap of two candles the equal-change average and A's others step exactly as A and B's alone; at its return its whole change since its last close (6 -> 9) enters once; "
+            "G has no point where it has no candle; read at the week, the line is the day's at every end both hold",
+            over_gap and back and oth_gap and oth_back and g_none and two_sizes, (over_gap, back, oth_gap, oth_back, g_none, shared))
+        hd = columns(Rd, "hold", day, None, b_end, _c.SESSION)["c"]
+        last_d = lambda k_: cl("D", min(k_, 2))
+        held_hand = [100.0 * float(np.mean([cl("A", k_) / cl("A", 1), cl("B", k_) / cl("B", 1), last_d(k_) / cl("D", 1)])) for k_ in range(1, 6)]
+        ld = columns(Rd, "rebal", day, None, b_end, _c.SESSION)["c"]
+        od = others(Rd, "rebal", day, None, b_end)
+        vd = od["m"][od["members"].index("A")]
+        after = all(abs(step(ld, k_) - step(l2, k_)) < 1e-12 and abs(vd[k_] / vd[k_ - 1] - va2[k_] / va2[k_ - 1]) < 1e-12 for k_ in (3, 4, 5))
+        chk("THE HELD LINE KEEPS WHAT A LEFT MEMBER WAS WORTH; AN AVERAGE OF CHANGES COUNTS ONLY WHO IS IN THE GROUP WITH A CANDLE: D's last candle is 01-06 - held, the line runs through it with D standing at its last close; "
+            "from 01-07 on the equal-change average and A's others step as A and B's alone",
+            np.allclose(np.asarray(hd[1:], dtype=float), held_hand, rtol=0, atol=1e-9) and after, (list(hd), held_hand, after))
         sel.members = lambda r: {"one": ["A"], "o3": ["M", "X", "Y"]}[r["name"]]
         chk("THE MENU'S WORD IS A FACT OF THE RECIPE: a group whose members never stand beside one another has no others, said in words; one that has them, none",
             others_word(dict(R, name="one")) is not None and "no others" in others_word(dict(R, name="one")) and others_word(dict(R, name="o3")) is None)
@@ -910,19 +949,21 @@ def _selftest():
             c15 = columns(rL, "rebal", quarter, S[4], D[4][1], _c.SESSION)
             e15 = c15["end"].tolist()
 
-            def hand_15(m_, e_):                                      # inside 01-08 under way: the others' value at 01-07's end plus the mean change since, to each one's last close by e (none since: no change)
+            def hand_15(m_, e_):                                      # inside 01-08 under way: the others' value at 01-07's end plus the mean change since of those with a record since, each to its last close by e (none with one: the average holds)
                 if m_ not in mem_at(4):
                     return None
                 own_ = [c_ for s_, (_o, c_) in rows15[m_].items() if XT.span(cal, s_, quarter)[1] == e_]
-                ch_ = []
+                ch_, based = [], False
                 for o_ in mem_at(4):
                     if o_ == m_ or lv(o_, 3) is None:
                         continue
+                    based = True
                     since_ = [c_ for s_, (_o, c_) in sorted(rows15[o_].items()) if XT.span(cal, s_, quarter)[1] <= e_]
-                    ch_.append((float(np.log(since_[-1])) if since_ else lv(o_, 3)) - lv(o_, 3))
-                if not own_ or not ch_:
+                    if since_:                                        # a member with no record since its level enters no change (unknown is not zero)
+                        ch_.append(float(np.log(since_[-1])) - lv(o_, 3))
+                if not own_ or not based:
                     return None
-                return own_[0] / (100.0 * float(np.exp(AL[m_][3] + sum(ch_) / len(ch_) - AL[m_][1])))
+                return own_[0] / (100.0 * float(np.exp(AL[m_][3] + (sum(ch_) / len(ch_) if ch_ else 0.0) - AL[m_][1])))
             in15 = all(same_(o15["m"][i_][k_], hand_15(m_, e_)) for i_, m_ in enumerate(o15["members"]) for k_, e_ in enumerate(e15))
             chk("...INSIDE A CANDLE OF THE RECIPE'S SIZE UNDER WAY, right after the re-forming: at each quarter-hour of 01-08 each member of E F H is its own close over the others' value at 01-07's end times the mean growth since of the others now in force (H counted, G not) - G, trading, has no point",
                 len(e15) >= 3 and in15 and all(v_ is None for v_ in o15["m"][o15["members"].index("G")]) and any(v_ is not None for v_ in o15["m"][o15["members"].index("H")]),
