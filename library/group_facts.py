@@ -336,7 +336,7 @@ def records(spec, name):
     first = int(ds["matrix"]["starts"][0])
     make = lambda size: (lambda t0, t1: columns(spec, size, name, t0, t1, _c.SESSION))
     import world as _W
-    return [_c.LineRecord(size, make(size), cal, first, lambda: set(), exact=True) for size in reversed(_W.sizes_held()["name"])]
+    return [_c.LineRecord(size, make(size), cal, first, exact=True) for size in reversed(_W.sizes_held()["name"])]
 
 
 def _gf_said(f):

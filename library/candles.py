@@ -26,6 +26,7 @@ from memo import Memo
 from pathlib import Path
 
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
+import answered
 import numpy as np
 
 import dataset_query as dq
@@ -79,7 +80,14 @@ class Record:
     k0..k1, the moment up to which the record has seen it - WHOLE for a day the series did not live in (nothing to see), NEVER for one of
     its days whose data has not come; `held` the days it holds there (the caller has asked). Each AS OF `at` (2026-11-06): the moment the
     read is as of (cover's end) - a record of the market's reply reads the reply that moment names (candle_store.reply), None the newest.
-    The store's (StoreRecord), a ticker's as the broker says it (NamedRecord) and candles kept in memory - a rig's, a basket's line (Rows)."""
+    The store's (StoreRecord), a ticker's as the broker says it (NamedRecord) and candles kept in memory - a rig's, a basket's line (Rows).
+    `name`: the series a record kept in memory is read as, set by the source that hands it out (named) - its answers are written under it."""
+    name = None
+
+    def named(self, name):
+        """This record, read as the series `name` (a record kept in memory answers under it: answered.line)."""
+        self.name = name
+        return self
     size = None
 
     def held(self, k0, k1, want=None, at=None):
@@ -105,10 +113,6 @@ class Record:
         """The calendar index of the first trading day it holds (None: none)."""
         ks = self.held(0, bisect.bisect_right(_cal().dates, XT.today()) - 1)
         return min(ks) if ks else None
-
-    def files(self):
-        """The candle store's files it reads, as the fix log names them - {(size, scope)} (none for candles kept in memory)."""
-        return set()
 
     def reads(self, upto):
         """WHAT THE SERIES IS, AS THE WORLD HOLDS IT THROUGH THE MOMENT upto (2026-11-04): an id a kept run read it under and compares when it is continued (kept.reads_of). None: nothing of the
@@ -169,7 +173,10 @@ class Rows(Record):
         return set(np.unique(self._days[(self._days >= k0) & (self._days <= k1)]).tolist())
 
     def read(self, k0, k1, at=None):
-        return _take(self.cols, (self._days >= k0) & (self._days <= k1))
+        out = _take(self.cols, (self._days >= k0) & (self._days <= k1))
+        if len(out["start"]):                                  # CANDLES KEPT IN MEMORY ANSWERED, under the series they are read as (answered.py)
+            answered.line(self.name, self.size, int(out["start"][0]), int(out["end"][-1]))
+        return out
 
     def seen(self, k0, k1, held, at=None):
         """Kept candles are the data there is: every day up to the newest whole (a day without a candle - the series did not trade), the
@@ -363,23 +370,35 @@ class StoreRecord(Record):
             _dv.check()
             rk = cs.market_tail(self.size, at=at) if cs.market(self.size) else None   # the reply the session under way is read from, asked before the read: a newer one landing meanwhile reads again next time, never the other way
             kr = self._tail_k(None, rk)
-            cols = self._read(a, b, at)                       # the store reads in pieces of rows with the asking job checked between them (candle_store.read)
-            w = self._window = (a, b, cols, XT.days_of(self.cal, cols["start"]), (kr, rk) if kr is not None and a <= kr <= b else None)   # each row's trading day, once (rows in time order); the reply's day and the reply, when the days kept hold it
+            cols, held_end = self._read(a, b, at)             # the world's cells where it holds them, the store's rows after (candle_store.read)
+            w = self._window = (a, b, cols, XT.days_of(self.cal, cols["start"]), (kr, rk) if kr is not None and a <= kr <= b else None, held_end)   # each row's trading day, once (rows in time order); the reply's day and the reply, when the days kept hold it
         if (w[0], w[1]) == (k0, k1):
-            return w[2]
-        i0, i1 = int(np.searchsorted(w[3], k0, side="left")), int(np.searchsorted(w[3], k1, side="right"))
-        return {f: v[i0:i1] for f, v in w[2].items()}
+            out = w[2]
+        else:
+            i0, i1 = int(np.searchsorted(w[3], k0, side="left")), int(np.searchsorted(w[3], k1, side="right"))
+            out = {f: v[i0:i1] for f, v in w[2].items()}
+        mine = out["start"] >= w[5]                            # THE STORE ANSWERED the rows past the world's held end, from these files (answered.py: written by the answerer)
+        if mine.any():
+            answered.store(self.sid, self.size, int(out["start"][mine][0]), int(out["end"][mine][-1]), self.files())
+        return out
 
     def _read(self, k0, k1, at=None):
+        """The candles of trading days k0..k1 and where the world's held stretch ends: A CANDLE THE WORLD HOLDS IS READ FROM THE WORLD
+        (an execution walking a record's candles read the store's rows of the very candle the decision read from the world's
+        cells - two versions of one candle between a correction and its laying): the world's cells through its held end (world.held_rows,
+        the one accessor), the store's rows after it."""
         import candle_store as cs
+        import world as W_
         pre, _op, _cl, post = XT.day_parts(self.cal)
+        got = W_.held_rows(self.ds, self.sid, self.size, int(pre[k0]), int(post[k1]), EVERY_PART)
+        held_end = int(pre[k0]) if got is None else got[1]
         parts = []
         for lab, scope, lo, hi in self._labels(k0, k1):
-            parts.append(cs.read(self.size, scope, int(pre[lo]), int(post[hi]), at=at))   # the file's rows, its tail (the session under way) among them
+            a_ = max(int(pre[lo]), held_end)                         # the store read from the world's held end: what the world answered is never read twice
+            if a_ < int(post[hi]):
+                parts.append(cs.read(self.size, scope, a_, int(post[hi]), at=at))   # the file's rows, its tail (the session under way) among them
         parts = [p for p in parts if len(p["start"])]
-        if not parts:
-            return _empty_rows()
-        out = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
+        out = _empty_rows() if not parts else {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
         out = _take(out, np.argsort(out["start"], kind="stable"))
         if self.marks:
             f = np.ones(len(out["start"]))
@@ -392,7 +411,11 @@ class StoreRecord(Record):
         if broken.any():                                     # THE DATA'S OWN LAW at every size: a close comes with its open, high and low (0 of 488 million stored rows break it)
             k = int(np.flatnonzero(broken)[0])
             raise ValueError("%s %s: a close without its open, high or low - never a flat candle" % (self.sid, XT.wall(int(out["start"][k]), True)))
-        return out
+        if got is not None:                                  # the world's candles through its held end, the store's after it
+            hc = got[0]
+            after = out["start"] >= held_end
+            out = {k: np.concatenate([np.asarray(hc[k], dtype=out[k].dtype), out[k][after]]) for k in out}
+        return out, held_end
 
 
 class NamedRecord(Record):
@@ -442,12 +465,6 @@ class NamedRecord(Record):
 
     def _every_part(self):
         return self._parts(0, len(self.cal.dates) - 1)
-
-    def files(self):
-        out = set()
-        for r, _lo, _hi in self._every_part():
-            out |= r.files()
-        return out
 
     def reads(self, upto):
         return "+".join(str(r.reads(upto)) for r, _lo, _hi in self._every_part())
@@ -1131,15 +1148,21 @@ def line_records(levels, dates, cal=None, vols=None):
 
 class LineRecord(Record):
     """A LINE'S CANDLES OF ONE SIZE, WORKED OUT FOR THE TRADING DAYS ASKED (2026-10-13, a group's line: group_line.columns) and kept per
-    day: `make(t0, t1)` -> its columns over the moments [t0, t1); `first_start` the moment its first candle begins (None: none);
-    `files()` the store files it is worked out from (a kept run's fix log). The days with a candle are the days it holds; a day it has
-    none in is one the line did not trade (its members did not); the candle under way is seen to the end of its last candle."""
+    day: `make(t0, t1)` -> its columns over the moments [t0, t1); `first_start` the moment its first candle begins (None: none). The
+    days with a candle are the days it holds; a day it has none in is one the line did not trade (its members did not); the candle under
+    way is seen to the end of its last candle. A LINE'S MAKING IS ITS OWN: it answers its reader under its name, by its own
+    identity (reads) - the candles its making read (its members') are answered to no reader's record (answered.py), so a reader is keyed
+    by the line and never by what the line was made from."""
 
     AHEAD = 16                                           # trading days worked out at once when a stretch is asked (a run asks ahead)
 
-    def __init__(self, size, make, cal, first_start, files, exact=False, reads=None):
-        self.size, self._make, self.cal, self._first_start, self._files, self.exact, self._reads = size, make, cal, first_start, files, exact, reads
+    def __init__(self, size, make, cal, first_start, exact=False, reads=None):
+        self.size, self.make_, self.cal, self._first_start, self.exact, self._reads = size, make, cal, first_start, exact, reads
         self._by_day = {}
+
+    def _make(self, t0, t1):
+        """Its columns over [t0, t1), made with what its making is answered kept from every reader's record."""
+        return answered.within((), self.make_, t0, t1)
 
     def _ensure(self, k0, k1):
         missing = [k for k in range(k0, k1 + 1) if k not in self._by_day]
@@ -1165,13 +1188,12 @@ class LineRecord(Record):
         parts = [self._by_day[k] for k in range(k0, k1 + 1) if len(self._by_day[k]["start"])]
         if not parts:
             return _empty_rows()
-        return {f: np.concatenate([p[f] for p in parts]) for f in parts[0]}
+        out = {f: np.concatenate([p[f] for p in parts]) for f in parts[0]}
+        answered.line(self.name, self.size, int(out["start"][0]), int(out["end"][-1]))   # A LINE KEPT IN MEMORY ANSWERED, under the series it is read as
+        return out
 
     def first(self):
         return None if self._first_start is None else int(XT.days_of(self.cal, [self._first_start])[0])
-
-    def files(self):
-        return self._files()
 
     def reads(self, upto):
         """Its own columns through upto (or what its maker says, `reads`: a line whose finest candles are a long way to go for the same fact)."""
@@ -1905,6 +1927,112 @@ def _reach_selftest(chk):
         ({k: XT.wall(v) for k, v in got.items()}, asks))
 
 
+@__import__("contextlib").contextmanager
+def _rig_world(names, n, held, laid, first="2024-01-02", seed=7):
+    """A SCRATCH STORE AND WORLD, for rigs (`with _rig_world(names, n, held, laid) as R:`): `n` trading days of hand day records for
+    every name, written as the vendor's replies into a scratch archive and brought into a scratch store by the store's own code
+    (candle_store.refresh_market); a dataset of those securities; and a world laid from the store's own answers - the names `held`, through
+    their first `laid` days, each cell the record's own candle and the digests the world's (world._digests). R.ds the world, R.cells its
+    cube (move a cell, then R.relay(), as a laying does), R.starts / R.ends its slots, R.k0 the first day's calendar index, R.day(i) the
+    i-th day's (start, end), R.date(i) its date, R.alone(name) the record's candles as the store alone answers them. Every archive and
+    feed ask raises: the store holds it all."""
+    import json
+    import random
+    import tempfile
+    import types
+    import paths as _p
+    import candle_store as cs
+    import ingest
+    import world as W
+    cal = _cal()
+    R = types.SimpleNamespace(names=list(names), n=n, held=list(held), laid=laid, cal=cal, k0=cal.index(first))
+    R.dates = cal.dates[R.k0:R.k0 + n]
+    R.td = Path(tempfile.mkdtemp(prefix="orchard-world-"))
+    real = (_p.ARCHIVE, _p.DERIVED, dq._load, globals()["_held"], ingest.live_tail)
+
+    def asked(*a, **k):
+        raise RuntimeError("a rig's store asked the archive or the feed: %r" % (a,))
+
+    def relay():                                                 # the world's digests laid again over the cells as they stand (a laying)
+        R.ds["matrix"]["digests"] = W._digests(R.cells, R.starts, W.FIELDS)
+
+    def alone(nm):                                               # the record's candles over every day as the store alone answers them
+        ds0 = {k: v for k, v in R.ds.items() if k != "matrix"}
+        return StoreRecord(nm, DATASET_SIZE, ds0, cal).read(R.k0, R.k0 + n - 1)
+
+    def day(i):
+        sp = XT.stretch(cal, R.dates[i], R.dates[i])
+        return int(sp[0]), int(sp[1])
+    R.relay, R.alone, R.day, R.date = relay, alone, day, (lambda i: R.dates[i])
+    try:
+        _p.ARCHIVE, _p.DERIVED = R.td / "archive", R.td / "derived"
+        globals()["_held"], ingest.live_tail = asked, asked
+        rng = random.Random(seed)
+        px = {nm: 100.0 + 10 * i for i, nm in enumerate(R.names)}
+        ms = 1_000_000
+        for d in R.dates:
+            rows = []
+            for nm in R.names:
+                o = px[nm] * (1 + rng.gauss(0, 0.006))
+                c = o * (1 + rng.gauss(0, 0.018))
+                rows.append({"T": nm, "t": XT.parts_ns(cal, d)[2] // ms, "o": o, "h": max(o, c) * 1.004, "l": min(o, c) * 0.996, "c": c,
+                             "v": 1000.0 + rng.randint(0, 500), "vw": (o + c) / 2, "n": 100})
+                px[nm] = c
+            at = int(XT.parts_ns(cal, d)[3]) // XT.NS + 3600
+            arc.add({"size": cs.archive_size(DATASET_SIZE), "scope": pf.MARKET, "url": "rig", "asked": {"from": d, "to": d}, "asked_at": at, "got_at": at,
+                     "pages": [json.dumps({"results": rows}).encode()]})
+        cs.refresh_market(DATASET_SIZE)
+        life0, end_n = int(XT.parts_ns(cal, R.dates[0])[0]), int(XT.parts_ns(cal, R.dates[-1])[3])
+        recs = {nm: {"t": nm, "label": nm, "holder": True, "labels": [[nm, R.dates[0], R.dates[-1]]], "first": 0, "last": n - 1, "splits": [], "life": [life0, None],
+                     "stretches": [[nm, life0, end_n]], "split_moments": []} for nm in R.names}
+        R.ds = {"dates": R.dates, "by_t": recs, "recs": list(recs.values())}
+        dq._load = lambda: R.ds
+        lay = [alone(nm) for nm in R.held]
+        R.starts, R.ends = lay[0]["start"][:laid].copy(), lay[0]["end"][:laid].copy()
+        R.cells = np.stack([np.stack([np.asarray(r[f][:laid], dtype=np.float64) for f in W.FIELDS], axis=1) for r in lay])
+        R.ds["matrix"] = {"size": DATASET_SIZE, "row": {nm: i for i, nm in enumerate(R.held)}, "starts": R.starts, "ends": R.ends, "cube": R.cells}
+        relay()
+        yield R
+    finally:
+        _p.ARCHIVE, _p.DERIVED, dq._load, globals()["_held"], ingest.live_tail = real
+
+
+def _answerers_selftest(chk):
+    """THE ANSWERERS WRITE WHAT THEY ANSWER, over a scratch store and world (no stand-in): a stored record held by the world through its
+    first 25 of 30 days, and one the world does not hold - each read whole; the world's held_read and held_rows asked alone. Each check is
+    the answer one line writes (answered.py): removed, its check fails."""
+    import world as W
+    DAY = DATASET_SIZE
+    with _rig_world(["A", "B"], 30, ["A"], 25) as R:
+        held_end = int(R.ends[-1])
+        k0, k1 = R.k0, R.k0 + R.n - 1
+        sa, sb = StoreRecord("A", DAY, R.ds, R.cal), StoreRecord("B", DAY, R.ds, R.cal)
+        alone_a = R.alone("A")
+        with answered.recording() as ra:
+            got_a = sa.read(k0, k1)
+        with answered.recording() as rb:
+            got_b = sb.read(k0, k1)
+        wa, sta, la, ka = ra.snapshot()
+        wb, stb, lb, kb = rb.snapshot()
+        past = alone_a["start"] >= held_end
+        chk("THE ANSWERERS WRITE WHAT THEY ANSWER - a stored record the world holds through its 25th day, read whole: the world answered it through "
+            "its held end (world.held_rows), the store exactly the five candles after it, from the record's own files(); nothing else",
+            wa == {("A", DAY): held_end} and set(sta) == {("A", DAY)} and sta[("A", DAY)] == (int(alone_a["start"][past][0]), int(alone_a["end"][-1]), frozenset(sa.files()))
+            and int(past.sum()) == 5 and not la and not ka and all(np.array_equal(got_a[f], alone_a[f]) for f in alone_a),
+            (wa, sta, la, ka, int(past.sum())))
+        chk("...a stored record the world does not hold: the store answered every candle, from its files(); the world nothing",
+            not wb and stb == {("B", DAY): (int(got_b["start"][0]), int(got_b["end"][-1]), frozenset(sb.files()))} and not lb and len(got_b["start"]) == 30, (wb, stb))
+        with answered.recording() as rh:
+            hr = W.held_read(R.ds, "A", DAY)
+            none_b = W.held_read(R.ds, "B", DAY)
+        chk("...world.held_read writes its answer: the world through its held end, for the name it holds alone",
+            hr is not None and hr[0] == held_end and none_b is None and rh.snapshot()[0] == {("A", DAY): held_end} and not rh.snapshot()[1], rh.snapshot()[:2])
+        with answered.recording() as rr:
+            rows_ = W.held_rows(R.ds, "A", DAY, None, None, EVERY_PART)
+        chk("...world.held_rows writes its answer: the world through the end of the candles it gave",
+            rows_ is not None and rr.snapshot()[0] == {("A", DAY): int(rows_[1])} and int(rows_[1]) == held_end and len(rows_[0]["start"]) == 25, rr.snapshot()[0])
+
+
 def _cut_selftest(chk):
     """A READ CUT AT A MOMENT READS NO DAY BEGUN AFTER IT, at every size, on a hand store: the whole market's day records of Monday and
     Tuesday and a name's minutes of the same days, Wednesday's session under way at 14:00. Cut at Wednesday 00:00 - Tuesday's end, where a
@@ -2134,6 +2262,7 @@ def _selftest():
         asked_ == [] and day == "2025-01-02", (asked_, day))
     _reach_selftest(chk)                                    # THE END OF THE LAST CANDLE THE RECORDS REACH (2026-11-07)
     _cut_selftest(chk)                                      # A READ CUT AT A MOMENT READS NO DAY BEGUN AFTER IT
+    _answerers_selftest(chk)                                # THE ANSWERERS WRITE WHAT THEY ANSWER, over a scratch store and world
     _settled_selftest(chk)                                  # THE FEED IS NOT ASKED FOR A SESSION THE ARCHIVE HOLDS
     import candle_store as _cs
     cal_s = _cal()

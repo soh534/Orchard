@@ -711,7 +711,7 @@ class Instruments(TL.Source):
         rows = self.rows(name)
         if rows is None:
             return self._in.records(name)
-        self._recs[name] = [_c.Rows.of(self.g["res"], rows, self.cal)]
+        self._recs[name] = [_c.Rows.of(self.g["res"], rows, self.cal).named(name)]   # answers under the instrument it is read as (answered.line)
         return self._recs[name]
 
     def held(self, name, size, t0, t1):
@@ -741,9 +741,6 @@ class Instruments(TL.Source):
 
     def horizon(self):
         return self._in.horizon()
-
-    def files(self):
-        return self._in.files()
 
     def first(self, name, size):
         return TL.Source.first(self, name, size) if (self._row(name) is not None or self._line_on(name) is not None) else self._in.first(name, size)

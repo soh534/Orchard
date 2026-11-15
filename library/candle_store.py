@@ -1048,6 +1048,13 @@ def fixes_since(seq, root=None):
     return _fixes(root)[seq:]
 
 
+def fixes_touching(files, seq, root=None):
+    """THE STORE'S CLOCK FOR WHAT IT ANSWERED: the fixes logged after the `seq`-th that rewrote one of `files` - {(size, scope)}
+    as a record names the files it read (its files(), the very names the log is written under)."""
+    files = set(files)
+    return [f for f in fixes_since(seq, root) if (f["size"], f["scope"]) in files]
+
+
 NEVER = -1                                        # a session never asked
 _ASKED = Memo(512)                                # (size, the market state's file) -> (the pack's bytes, the moments by trading day)
 

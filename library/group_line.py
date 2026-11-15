@@ -618,7 +618,7 @@ def first_moment(recipe, avg, size, parts=_c.SESSION, rows=None, t0=None):
 
 def records(recipe, avg):
     """THE ENGINE'S RECORDS OF THE LINE: its candles at the recipe's size and at the finest size there is (the door builds every other
-    size from them, as a security's), worked out for the trading days asked (candles.LineRecord); the files they read are the members'."""
+    size from them, as a security's), worked out for the trading days asked (candles.LineRecord)."""
     r = sel.check(recipe)
     cal = XT.Calendar.xnys()
     now = XT.now_ns()
@@ -626,17 +626,9 @@ def records(recipe, avg):
     held = np.flatnonzero(~np.isnan(P.L))
     first_start = int(P.starts[held[0]]) if len(held) else None                                  # the first candle with a level
     first_inside = int(P.starts[held[0] + 1]) if len(held) and held[0] + 1 < len(P.starts) else None   # the first candle the inside rule can price: it reads the level before it
-
-    def files():
-        ds = dq._load()
-        out = set()
-        for t in P.ids:
-            for rec in _c.store_records(t, ds, cal):
-                out |= rec.files()
-        return out
     make = lambda size: (lambda t0, t1: columns(r, avg, size, t0, t1, _c.SESSION))
     reads = lambda upto: _c._line_read(P.starts, P.ends, [P.L], upto)                            # the path's level: what its candles of every size are made from
-    return [_c.LineRecord(r["res"], make(r["res"]), cal, first_start, files, reads=reads), _c.LineRecord(_c.FINEST, make(_c.FINEST), cal, first_inside, files, reads=reads)]
+    return [_c.LineRecord(r["res"], make(r["res"]), cal, first_start, reads=reads), _c.LineRecord(_c.FINEST, make(_c.FINEST), cal, first_inside, reads=reads)]
 
 
 # ---------------------------------------------------------------- rigs ----------------------------------------------------------------

@@ -2127,10 +2127,11 @@ def _history(cands, ticker, group, res, t0, t1, eth, own):
 
 def _kept_values(spec, ticker, res, eth, cands):
     """A STREAMING INDICATOR KEPT (2026-10-11): its machine fed a security's candles from
-    its first one, kept as it stood a few trading days before the data's end (library/kept.py: the moment, the fix log) with its values
+    its first one, kept as it stood a few trading days before the data's end (library/kept.py: the moment, what it was answered) with its values
     to there, and fed only the newer candles when it is asked again - its values on the candles asked (by their start). Computed to the
     data's end whatever stretch is asked: each value is the whole history's as of its own candle, so nothing past a candle reaches it."""
     import pickle
+    import answered
     import candle_store as cs
     import kept as KP
     import timeline as TL
@@ -2142,15 +2143,17 @@ def _kept_values(spec, ticker, res, eth, cands):
     at = KP.keep_moment(cal, latest)
     entry = KP.load(key)
     read = {(ticker, res)}
-    if entry is not None and entry["keep_at"] <= latest and KP.holds(entry, cal) and KP.reads_of(read, TL.StoreSource(), entry["keep_at"], cal) == entry["reads"]:
-        m, ts, vals = pickle.loads(entry["machine"]), list(entry["ts"]), list(entry["vals"])
-        pre = XT.day_parts(cal)[0]
-        since = int(pre[int(np.searchsorted(pre, entry["keep_at"], side="right")) - 1])   # the start of the trading day it was kept in
-        last = ts[-1] if ts else None
-        tail = [c for c in series_candles(ticker, None, res, since, None, eth, None) if last is None or c["t"] > last]
-    else:
-        m, ts, vals = m0, [], []
-        tail = series_candles(ticker, None, res, None, None, eth, None)
+    before = entry if entry is not None and entry["keep_at"] <= latest and KP.answers_hold(entry, cal) and KP.reads_of(read, TL.StoreSource(), entry["keep_at"], cal) == entry["reads"] else None
+    with answered.recording() as rec:                            # KEYED BY WHAT IT WAS ANSWERED (kept.answered_keys): the world's cells by its digests, the store's by its clock for those files
+        if before is not None:
+            m, ts, vals = pickle.loads(entry["machine"]), list(entry["ts"]), list(entry["vals"])
+            pre = XT.day_parts(cal)[0]
+            since = int(pre[int(np.searchsorted(pre, entry["keep_at"], side="right")) - 1])   # the start of the trading day it was kept in
+            last = ts[-1] if ts else None
+            tail = [c for c in series_candles(ticker, None, res, since, None, eth, None) if last is None or c["t"] > last]
+        else:
+            m, ts, vals = m0, [], []
+            tail = series_candles(ticker, None, res, None, None, eth, None)
     snap = None
     for c in tail:
         if snap is None and c["tEnd"] * 1_000_000 > at:          # the first candle not ended by the kept moment: the machine as it stood before it
@@ -2160,10 +2163,8 @@ def _kept_values(spec, ticker, res, eth, cands):
     if snap is None:
         snap = (pickle.dumps(m, protocol=pickle.HIGHEST_PROTOCOL), len(ts))
     if entry is None or entry["keep_at"] != at or len(entry["ts"]) != snap[1]:   # kept again only when the kept moment moved or more candles ended by it (an unchanged entry was written - and the kept folder swept - on every ask: a third of the suite's server time, 2026-10-13)
-        files = set()
-        for r in _c.store_records(ticker):
-            files |= r.files()
-        KP.put(key, {"key": key, "code": KP.run_code(), "seq": seq, "keep_at": at, "files": files, "reads": KP.reads_of(read, TL.StoreSource(), at, cal), "machine": snap[0], "ts": ts[:snap[1]], "vals": vals[:snap[1]]})
+        world_ids, files = KP.answered_keys(key, rec, at, before)
+        KP.put(key, {"key": key, "code": KP.run_code(), "seq": seq, "keep_at": at, "files": files, "world": world_ids, "reads": KP.reads_of(read, TL.StoreSource(), at, cal), "machine": snap[0], "ts": ts[:snap[1]], "vals": vals[:snap[1]]})
     by = dict(zip(ts, vals))
     none_ = dict.fromkeys(outs0)
     return [by.get(c["t"], none_) for c in cands]

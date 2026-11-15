@@ -1112,6 +1112,7 @@ class Reads:
         if "lineages" in u:
             self.sets.add((u["lineages"]["set"], u["lineages"]["res"]))
         self.kind = u.get("kind")
+        self.lineages = "lineages" in u
         self.names = [t for t in names if not str(t).startswith(_sel().GROUP_SIGN)]
         self._at = Memo(64)                                         # every stage of every piece reads at the same few moments
         self._what = None                                           # what the rule reads, as a key (_kept_by)
@@ -1258,6 +1259,18 @@ class Reads:
                 h.update(np.minimum(s_.cols["seen"][on], np.minimum(s_.cols["end"][on], int(at))).tobytes())   # each candle's seen capped at its end and at the moment
         return h.hexdigest()
 
+    def covers(self, name, n, z):
+        """THE LINES THE PIECE OF `name` IS KEYED BY, AS A DECLARED COVER (kept.piece): candles kept in memory answered as `name` or a
+        security a row reads, at a size the rule reads - in of()'s digests; a line over a set the identity holds (a rank, a breadth, a
+        group's fact over it; a lifelong cluster of its clustering's set) - the set's identity is in of(). Any other line is no read this
+        identity sees move: the stage is refused (kept.Unkept). (The world's answers key a stage by the world's own digest: kept.piece.)"""
+        if n in [name] + self.others and z in self.sizes:
+            return True
+        if self.lineages and str(n).startswith(_sel().GROUP_SIGN):
+            return any(True for _k, _z in self.sets)
+        s_ = self._set_of(n)
+        return s_ is not None and any(k_ == s_ for k_, _z in self.sets)
+
     def _cells_of(self, name, at):
         """What `name`'s run read before the moment `at` of the cells, sets and places: kept across runs by what that read is kept by (_kept_by)."""
         got = self._moment(int(at))
@@ -1292,7 +1305,7 @@ def piece_key(rule, name, res):
 def kept_piece(key, make, name, reads, source, end):
     """The run of one name make() builds, kept when made and continued by what it read (kept.piece; reads: Reads)."""
     import kept as KP
-    return KP.piece(key, make, source, reads.first(), reads.reach(), lambda t: reads.of(name, t, source), end)
+    return KP.piece(key, make, source, reads.first(), reads.reach(), lambda t: reads.of(name, t, source), lambda n, z: reads.covers(name, n, z), end)
 
 
 def run_piece(name, rule, reads, source, cal, res, end):
