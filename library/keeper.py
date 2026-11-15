@@ -24,6 +24,7 @@ import sys
 import time
 from pathlib import Path
 
+import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import paths
 
 
