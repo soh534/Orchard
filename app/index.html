@@ -1148,16 +1148,16 @@ function dataStatusModel() {                         // THE DATA CHIP'S VIEW-MOD
       + " completed session(s) missing." + (_dsSeen === false
         ? (location.protocol === "file:"
            ? " index.html was opened directly from disk (file://), so no server is involved and nothing can refresh — launch it with launch.bat."
-           : " No server is answering /datastatus — launch it with launch.bat.")
+           : " Its /datastatus reply could not be read.")
         : " The server refreshes every 5 min; click to reload.");
     V.reload = true;
     return V;
   }
   if (_dsSeen === false) {                           // unknown is NOT fine (this was a silent empty .catch)
-    V.html = '<span style="color:var(--amber-2)">●</span> data → ' + (loc ? loc.last : "?") + " · freshness unverified (no server)";
+    V.html = '<span style="color:var(--amber-2)">●</span> data → ' + (loc ? loc.last : "?") + " · freshness unverified" + (location.protocol === "file:" ? " (no server)" : " (its reply could not be read)");
     V.title = location.protocol === "file:"
       ? "Opened from disk (file://) — no server, so nothing refreshes. Launch with launch.bat."
-      : "The server is not answering /datastatus. Launch with launch.bat.";
+      : "The server's /datastatus reply could not be read.";
     return V;
   }
   if (!d) {                                          // not asked yet: say what we have, claim nothing about freshness
@@ -1233,7 +1233,7 @@ function _checkDataStatus() {                        // the GEV July-22 lesson: 
       const atEdge = _cur.map == null, idle = Date.now() - _lastInputTs > 90e3;
       if (atEdge && idle) { location.reload(); return; }   // otherwise the chip offers the new session (its view-model)
     }
-  }).catch(() => { _dsSeen = false; });   // server-down must be VISIBLE — the empty catch here is exactly why 5 stale sessions showed no signal at all
+  }).catch(() => { _dsSeen = false; });   // a reply that could not be read must be VISIBLE (the server not answering is the door's line, core.js) — the empty catch here is exactly why 5 stale sessions showed no signal at all
 }
 // _checkDataStatus() runs in boot(): the chip's verdict needs the kept data's life, which loads there.
 try { localStorage.removeItem("orchard.viz.favs"); } catch (e) {}   // retired store (S&P favorites used to live in per-origin localStorage — they silently didn't survive a port/machine change; everything goes in watchlist.txt now)
@@ -1489,21 +1489,21 @@ function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // ASK AND READ: -
     .then(d => {
       delete _deriveBusy[k]; jb.stop();
       if (d && d.aborted) { return; }              // superseded (our abort, or the server's word): discard, never cache - the newer ask owns the frame
-      if (d && d.error && d.transient) { deriveFailed(k, String(d.error), false); return; }   // the server failed: no answer, said on the pane's line (the layer recorded it), asked again after the backoff
+      if (d && d.error && d.transient) { deriveFailed(k, String(d.error)); return; }   // the server failed: no answer, said on the pane's line (the layer recorded it), asked again after the backoff
       if (d && d.error) { _deriveRefused[k] = String(d.error); return; }   // the server's answer: no value, said on the pane's line, kept at its address
       delete _deriveErr[k];
       _deriveSpy[k] = d.spy == null ? null : d.spy; _deriveLaid[k] = d.laid ? markRaw({ ...d.laid, from: d.from, to: d.to }) : null;
       _deriveCache[k] = markRaw(d.values || {});   // whoever reads the address follows (the treemap's model)
     })
-    .catch(e => { delete _deriveBusy[k]; jb.stop(); deriveFailed(k, String(e && e.message || e), true); });   // a transport failure, said out loud (our own aborts land as {aborted}, never here)
+    .catch(e => { delete _deriveBusy[k]; jb.stop(); deriveFailed(k, String(e && e.message || e)); });   // an answer the page could not read, said (our own aborts land as {aborted}; an ask the server did not answer waits at the door, core.js)
   return null;
 }
-function deriveFailed(k, msg, down) {              // an address's failure stands 4 s - the line says which - then expires, and whoever needs the values asks again
-  const e = { msg, down };
+function deriveFailed(k, msg) {              // an address's failure stands 4 s - the line says which - then expires, and whoever needs the values asks again
+  const e = { msg };
   _deriveErr[k] = e;
   setTimeout(() => { if (_deriveErr[k] === e) { delete _deriveErr[k]; } }, 4000);
 }
-function cacheFailed(cache, k, v) { cache[k] = markRaw(v); setTimeout(() => { if (cache[k] === v) { delete cache[k]; } }, 4000); }   // a reply that did not arrive is said, and asked again after 4 s: the entry expires and whoever needs it asks
+function cacheFailed(cache, k, v) { cache[k] = markRaw(v); setTimeout(() => { if (cache[k] === v) { delete cache[k]; } }, 4000); }   // a failure (the server's, or a reply the page could not read) is said, and asked again after 4 s: the entry expires and whoever needs it asks
 const _basketRankCache = shallowReactive({});
 const _superCache = shallowReactive({});
 const _lineCache = shallowReactive({});               // a reactive cache: a reply landing, or due again, re-arms its readers (the chart list's need)   // THE LINEAGES IN FORCE AT A MOMENT (2026-10-30, library/lineage.py): /lineages per (set, birth, window, size, cadence) - {lineages, b} once landed; {computing, done, total} while the table builds on the server (asked again after 5 s)
@@ -1519,7 +1519,7 @@ function lineagesGet(set, b, win, res, cad) {
       lineagesDue(k);
       
     })
-    .catch(e => { _lineCache[k] = { err: "the lineages did not arrive (" + String(e && e.message || e) + ")", lineages: [], retryAt: performance.now() + 4000 }; lineagesDue(k); });
+    .catch(e => { _lineCache[k] = { err: "the lineages' reply could not be read (" + String(e && e.message || e) + ")", lineages: [], retryAt: performance.now() + 4000 }; lineagesDue(k); });
   return hit || null;
 }
 function lineagesDue(k) {                          // a lineages reply on its way (computing, or not arrived) is asked again when due - by the page itself, not by whatever next redraws it
@@ -1537,7 +1537,7 @@ function superGet(set, i, win, res) {
   const jb = paneJob("map", "superclusters: the sets never apart in any tree of the clustering window so far", k);
   task(ch, k, `/superclusters?set=${set}&as_of=${i}&window=${encodeURIComponent(win)}&res=${encodeURIComponent(res)}`, { job: jb.job }).promise
     .then(d => { jb.stop(); if (d && d.aborted) { return; } if (d.error && d.transient) { cacheFailed(_superCache, k, { err: d.error, sets: [] }); return; } _superCache[k] = markRaw(d.error ? { err: d.error, sets: [] } : { sets: d.sets }); })   // superseded: not a failure, nothing kept
-    .catch(e => { jb.stop(); cacheFailed(_superCache, k, { err: "the superclusters did not arrive (" + String(e && e.message || e) + ")", sets: [] }); });
+    .catch(e => { jb.stop(); cacheFailed(_superCache, k, { err: "the superclusters' reply could not be read (" + String(e && e.message || e) + ")", sets: [] }); });
   return null;
 }
 function rankingKey(set, i, measure, w, cw, res, cwres) { return [set, curKey(i), measure, w, cw || 0, res || "", cwres || ""].join("|"); }
@@ -1550,7 +1550,7 @@ function rankingGet(set, i, measure, w, cw, res, cwres) {   // THE RANKING A RAN
   const jb = paneJob("map", "the ranking of " + measureWords(measure) + " \u00b7 " + uniLabel(set), k);
   task(ch, k, `/ranking?set=${set}&as_of=${i}&measure=${encodeURIComponent(measure)}&window=${encodeURIComponent(String(w).replace(/^[-+]/, ""))}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job }).promise
     .then(d => { jb.stop(); if (d && d.aborted) { return; } if (d.error && d.transient) { cacheFailed(_basketRankCache, k, { err: d.error, names: [], vals: {} }); return; } _basketRankCache[k] = markRaw(d.error ? { err: d.error, names: [], vals: {} } : { names: d.names, vals: Object.fromEntries(d.names.map((t, j) => [t, d.values[j]])) }); })
-    .catch(e => { jb.stop(); cacheFailed(_basketRankCache, k, { err: "the ranking did not arrive (" + String(e && e.message || e) + ")", names: [], vals: {} }); });
+    .catch(e => { jb.stop(); cacheFailed(_basketRankCache, k, { err: "the ranking's reply could not be read (" + String(e && e.message || e) + ")", names: [], vals: {} }); });
   return null;
 }
 function deriveSpy(name, set, i, w, cw, res, cwres) { const k = deriveKey(name, set, i, w, cw, res, cwres), v = k == null ? null : _deriveSpy[k]; return v == null ? null : v; }   // the SERVED "SPY over the same window" beside the return metric (null until that reply lands, or when the server has none)
@@ -1580,7 +1580,7 @@ function egoGet(ticker, set, i, look, res) {   // server-computed ego neighbourh
     _egoSrvBusy[k] = true;
     fetch(`/ego?ticker=${encodeURIComponent(ticker)}&set=${set}&b=${i}${look ? "&look=" + encodeURIComponent(look) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}`)
       .then(r => r.json()).then(d => { _egoSrvCache[k] = markRaw(d); delete _egoSrvBusy[k]; })
-      .catch(() => { setTimeout(() => { delete _egoSrvBusy[k]; }, 4000); });   // did not arrive: asked again after 4 s
+      .catch(() => { setTimeout(() => { delete _egoSrvBusy[k]; }, 4000); });   // a reply the page could not read: asked again after 4 s
   }
   return null;
 }
@@ -2336,7 +2336,7 @@ function lazyStore(urlOf, land, onLand, opts) {
     if (old && old._job) { progUnwatch(old._job); }                        // this key's progress watched no more
     if (val && typeof val === "object") { val._args = args; markRaw(val); }  // the entry knows what it was asked for — a dependent request (indicators for THESE candles) mirrors it exactly
     st.map[key] = val; st.seq++;
-    if (val && val.transient) { setTimeout(() => { if (st.map[key] === val) { delete st.map[key]; st.seq++; } }, 5000); }   // a TRANSPORT error is mortal: it expires after 5 s and whoever reads the address asks again (the dev-server reload window is 2-5 s - one blip must never kill a pane for the session)
+    if (val && val.transient) { setTimeout(() => { if (st.map[key] === val) { delete st.map[key]; st.seq++; } }, 5000); }   // a FAILURE is mortal (the server's 5xx, or an answer the page could not read): it expires after 5 s and whoever reads the address asks again - an ask the server did not answer never settles here: it waits at the door (core.js)
     if (opts && opts.lastKey && val && !val.err) { st.last[opts.lastKey(...args)] = val; }   // the newest landed reply of its series
     if (onLand) { onLand(...args); }
   };
@@ -2345,7 +2345,7 @@ function lazyStore(urlOf, land, onLand, opts) {
   st._ensure = (key, args) => {
     if (opts && opts.slot) { st.want(opts.slot(...args), key); }
     const hit = st.map[key];
-    if (hit) { taskTouch("store:" + key, !hit.err); return hit; }   // an ask answered before is still being made: a value clears the channel's error, an error keeps it on the pane's line (a TRANSPORT error expires by itself: settle)
+    if (hit) { taskTouch("store:" + key, !hit.err); return hit; }   // an ask answered before is still being made: a value clears the channel's error, an error keeps it on the pane's line (a failure expires by itself: settle)
     const entry = shallowReactive({ loading: true, _args: args });   // an entry in flight knows what it was asked for, as a landed one does (settle): the busy bar and the supersede loops read it, never the key's text
     if (opts && opts.slot) { entry._slot = opts.slot(...args); }
     st.map[key] = entry;
@@ -2360,14 +2360,11 @@ function lazyStore(urlOf, land, onLand, opts) {
         }
       });
     }
-    const go = attempt => {
-      const tk = task(channel, key, url, { job: entry._job });   // the ask as a task on its channel: the fetch and the server's job
-      entry._ctrl = tk.ctrl;
-      return tk.promise
-        .then(d => { if (st.map[key] !== entry) { return; } if (d && d.aborted) { delete st.map[key]; st.seq++; return; } settle(key, (d && d.error) ? (d.transient ? { err: String(d.error), transient: true, at: performance.now() } : { err: String(d.error) }) : land(d), args); })   // {aborted}: superseded (our abort, or the server's word) - forget it, a later ask refetches
-        .catch(e => { if (st.map[key] !== entry) { return; } if (attempt < 1) { setTimeout(() => go(attempt + 1), 1000); } else { settle(key, { err: String(e).slice(0, 80), transient: true, at: performance.now() }, args); } });   // a TRANSPORT failure gets one retry, and the error entry it settles is MORTAL (5s TTL in ensure)
-    };   // a TRANSPORT failure (the dev server reloading mid-request, a dropped socket) gets one retry, and the error entry it settles is MORTAL (5s TTL in ensure) — a server-reported error and an ABANDONED request are neither retried nor expired
-    go(0);
+    const tk = task(channel, key, url, { job: entry._job });   // the ask as a task on its channel: the fetch and the server's job
+    entry._ctrl = tk.ctrl;
+    tk.promise
+      .then(d => { if (st.map[key] !== entry) { return; } if (d && d.aborted) { delete st.map[key]; st.seq++; return; } settle(key, (d && d.error) ? (d.transient ? { err: String(d.error), transient: true, at: performance.now() } : { err: String(d.error) }) : land(d), args); })   // {aborted}: superseded (our abort, or the server's word) - forget it, a later ask refetches
+      .catch(e => { if (st.map[key] !== entry) { return; } settle(key, { err: String(e).slice(0, 80), transient: true, at: performance.now() }, args); });   // an answer the page could not read: a failure, said, and MORTAL (5 s, settle) - an ask the server did not answer never lands here: it waits at the door (core.js)
     return entry;
   };
   st.want = (sl, key) => {
@@ -6363,7 +6360,7 @@ function listGet(q) {                              // ASK AND READ a List query:
   const jb = paneJob("rank", q.label, q.key);
   task("rank", q.key, q.url, { job: jb.job }).promise
     .then(d => { delete _rankSrvBusy[q.key]; jb.stop(); if (d && d.aborted) { return; } if (d.error && d.transient) { cacheFailed(_rankSrv, q.key, { error: d.error }); return; } _rankSrv[q.key] = markRaw(q.rows ? (d.error ? { error: d.error } : (d.rows || [])) : d); })   // superseded: the newer ask owns the List
-    .catch(e => { delete _rankSrvBusy[q.key]; jb.stop(); cacheFailed(_rankSrv, q.key, { error: "server unreachable (" + (e && e.message || e) + ")", transport: true }); });   // said, and asked again after 4 s
+    .catch(e => { delete _rankSrvBusy[q.key]; jb.stop(); cacheFailed(_rankSrv, q.key, { error: "the reply could not be read (" + (e && e.message || e) + ")" }); });   // said, and asked again after 4 s
   return null;
 }
 uiView("the List", () => { const M = listShown.value; return M ? { M, theme: _themeVer } : null; }, V => {   // THE ROWS, from the shown frame alone
@@ -6591,7 +6588,7 @@ function fetchPortfolio(force) {
   _portBusy = true;
   fetch("/portfolio").then(r => r.json())
     .then(d => { _portBusy = false; _portAt = Date.now(); _portData = d; })
-    .catch(() => { _portBusy = false; _portAt = Date.now(); _portData = { error: "portfolio feed unreachable (needs the server — open via launch.bat / serve.py)" }; });
+    .catch(() => { _portBusy = false; _portAt = Date.now(); _portData = { error: "the portfolio feed's reply could not be read" }; });
 }
 const _usd = v => (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
 // THE BOOKS PANE (2026-09-24): draws /books - a row per book with its state; commands go to /books/cmd and the trader acts on them at its next cycle. Nothing is computed here.
@@ -6603,11 +6600,11 @@ function fetchBooks(force) {
   if (_booksBusy || (!force && Date.now() - _booksAt < 30000)) { return; }
   _booksBusy = true;
   const done = () => { _booksBusy = false; _booksAt = Date.now(); };
-  fetch("/books").then(r => r.json()).then(d => { _booksData = d; _booksSaid = ""; done(); }).catch(() => { _booksData = { error: "the books feed is unreachable (needs the server)" }; done(); });
+  fetch("/books").then(r => r.json()).then(d => { _booksData = d; _booksSaid = ""; done(); }).catch(e => { _booksData = { error: "the books feed's reply could not be read (" + String(e && e.message || e) + ")" }; done(); });
 }
 function bookCmd(name, cmd) {
   if (cmd === "remove" && !window.confirm("Remove the book " + name + "? Its resting orders are cancelled and every position is sold at the next open.")) { return; }
-  fetch("/books/cmd?name=" + encodeURIComponent(name) + "&cmd=" + cmd, { method: "POST" }).then(r => r.json()).then(d => { _booksSaid = d.error ? d.error : (d.cmd + " queued for " + d.name + " - " + d.note); fetchBooks(true); });   // said on the panel's line until the books are read again
+  fetch("/books/cmd?name=" + encodeURIComponent(name) + "&cmd=" + cmd, { method: "POST" }).then(r => r.json()).then(d => { _booksSaid = d.error ? d.error : (d.cmd + " queued for " + d.name + " - " + d.note); fetchBooks(true); }).catch(e => { _booksSaid = cmd + " for " + name + ": " + String(e); });   // said on the panel's line until the books are read again
 }
 function brokerBlock(br) {
   const col = { filled: tone("up"), resting: tone("ink-3"), held: tone("up"), spent: tone("ink-5"), other: tone("amber"), missing: tone("down"), unknown: tone("down") };   // spent (2026-09-29): an exit whose pair filled, or whose name is no longer held - explained, muted
@@ -8220,7 +8217,7 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
   }
   if (whys.length) {
     const fails = [!F.egoSized && !F.rankMode && sizeKey != null ? _deriveErr[deriveKey(sizeKey, set, F.si, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes)] : null, !F.since0 && colorKey != null ? _deriveErr[deriveKey(colorKey, set, i, F.coW, F.colCw, F.colRes, F.colCwRes)] : null].filter(Boolean);
-    return { wait: { whys, err: fails.some(e => e.down) ? "down" : fails.length ? "failed" : false } };   // a failure never wears the "computing" costume: the line says which (asked again after the backoff)
+    return { wait: { whys, err: fails.length ? "failed" : false } };   // a failure never wears the "computing" costume: the line says which (asked again after the backoff)
   }
   const rows = [];
   for (const s of uni) {
@@ -8790,7 +8787,7 @@ uiView("the status line", () => {                  // THE STATUS LINE: a server 
   const jobs = Object.values(_jobs).filter(j => j.pane === "map"), M = treemapModel.value, note = _note ? _note.text : "";
   if (jobs.length) { const p = jobs.find(j => j.total); return { bar: { label: jobs.map(j => j.label + (j.said ? " \u00b7 " + j.said : "")).join("  +  "), done: p ? p.done : null, total: p ? p.total : null, since: p ? null : Math.min(...jobs.map(j => j.since)) }, note }; }
   if (M && M.wait && M.wait.refused) { const S3 = treemapShown.value; return { text: M.wait.refused.join(" + ") + " was refused, the reason is on the line above the map" + (S3 ? " · the tiles still show: size " + S3.F.sizeLabel + ", colour " + S3.F.colorLabel : ""), note }; }
-  if (M && M.wait) { return { bar: { label: M.wait.err === "down" ? "server not answering — retrying" : M.wait.err === "failed" ? "the server failed this ask — asking again" : (M.wait.whys.join("  +  ") || "waiting on an input this frame did not name (a bug — say what you last changed)"), since: _mapWaitSince || null }, note }; }
+  if (M && M.wait) { return { bar: { label: M.wait.err === "failed" ? "the server failed this ask — asking again" : (M.wait.whys.join("  +  ") || "waiting on an input this frame did not name (a bug — say what you last changed)"), since: _mapWaitSince || null }, note }; }
   const S2 = M ? treemapShown.value : null, bare = S2 && _mapBare ? " · " + _mapBare + " territor" + (_mapBare === 1 ? "y is" : "ies are") + " too narrow to name at this pane size (widen the pane and every name returns)" : "";
   return { text: (S2 ? S2.line + bare : ""), note };
 }, V => {
@@ -9228,7 +9225,7 @@ $("watchAdd").addEventListener("click", e => {
         if (d.ok) { _permWatch.delete(tk); say(tk + " removed from the watchlist"); }   // re-render flips the button back to ☆ (and a session-fetched name reverts to a dashed chip)
         else { say(tk + ": NOT REMOVED — " + (d.error || "failed")); }
       })
-      .catch(() => { say(tk + ": NOT REMOVED — watchlist server unreachable"); });
+      .catch(e => { say(tk + ": " + String(e)); });   // not known whether it was removed (core.js), or its reply could not be read
     return;
   }
   say(tk + ": adding to watchlist…");
@@ -9238,7 +9235,7 @@ $("watchAdd").addEventListener("click", e => {
       if (d.ok) { _permWatch.add(tk); say(tk + " saved to the watchlist (watchlist.txt — permanent, syncs across machines)"); }   // re-render flips the button to ★ remove
       else { say(tk + ": NOT SAVED — " + (d.error || "add failed")); }
     })
-    .catch(() => { say(tk + ": NOT SAVED — watchlist server unreachable"); });
+    .catch(e => { say(tk + ": " + String(e)); });   // not known whether it was saved (core.js), or its reply could not be read
 });
 
 // --- chart quiz: a random S&P name at a random moment, name masked, future fenced at the cut. The DIE and
@@ -9398,7 +9395,7 @@ function fetchTicker(q) {                          // any-name search: the name'
         if (!chartIt) { pointAt(q); }
       }
     })
-    .catch(e => { _fetchErr = q + ": " + ((e && e.message) || "fetch failed (server unreachable)"); say(_fetchErr); });
+    .catch(e => { _fetchErr = q + ": " + String(e); say(_fetchErr); });
 }
 function chartMayOpen() {
   return _dockOpen.chart || !(_dockOpen.map || _dockOpen.comove);
@@ -9499,13 +9496,7 @@ tl.addEventListener("click", e => {
 // No price arrays arrive: every price fact on screen is a served number (/candles for the chart, /derive
 // for the map / List, /backtest for the panel, /portfolio, /quiz, ...). =====
 async function boot() {
-  const _bf = async url => {                       // the LOAD-BEARING boot fetch (2026-08-30, found by the fail-loud banner as "unhandled promise rejection: Failed to fetch" = a black page): a dev-server restart is a 2-5s window, and one blip must never black the whole page — the same law every store already lives by. Retries through the window; a still-dead server returns null, which lands in the loud no-dataset path below (it polls /datastatus and reloads itself the moment the server answers).
-    for (let a = 0; a < 6; a++) {
-      try { return await fetch(url).then(r => r.json()); }
-      catch (e) { await new Promise(r2 => setTimeout(r2, 1500)); }
-    }
-    return null;
-  };
+  const _bf = url => fetch(url).then(r => r.json());   // THE PAGE'S START WAITS AT THE DOOR (core.js): an ask the server did not answer is asked again once it answers, the page saying so in its one line meanwhile
   _bf("/predict?meta=1").then(m => { _predMeta = m; try { _predShow(); } catch (e) {} });   // the net's ledgers on this machine (none -> the prediction controls stay unconjured)
   const [uni, held0, dd, subs, stratMeta, , edge0] = await Promise.all([
     _bf("/members?set=sp500"),                                     // S&P universe (PIT: everyone in on at least one day) + the date axis — metadata only
@@ -9524,8 +9515,8 @@ async function boot() {
   STRATEGIES = Object.assign({ none: { label: "(none)" } }, (stratMeta && !stratMeta.error) ? stratMeta : {});   // one registry, the server's
   await mixesLoad();                                                   // the saved mixes before the select is filled (2026-10-24)
   populateStrategySelect();
-  if (!uni || uni.error || !uni.life) {                         // no dataset yet (a cold machine mid-setup, or a failed build): show the DERIVED status where the map would be, poll it, and boot when the dataset lands — loud, never blank
-    const why = (uni && uni.error) || (uni ? "no life" : "server unreachable (restarting?) — this page retries by itself");
+  if (uni.error || !uni.life) {                         // no dataset yet (a cold machine mid-setup, or a failed build): show the DERIVED status where the map would be, poll it, and boot when the dataset lands — loud, never blank
+    const why = uni.error || "no life";
     const map = $("map");
     if (map) { map.innerHTML = '<div id="bootWait" style="padding:40px 24px;color:var(--boot-ink);font-size:14px;--lh:1.7"><b>No dataset yet.</b> ' + why.slice(0, 160) + '<br><span id="bootWaitStatus" style="color:var(--boot-ink-2)">asking the server what it is doing…</span></div>'; }
     const tick = () => fetch("/datastatus").then(r => r.json()).then(d => {

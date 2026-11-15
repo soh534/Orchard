@@ -5732,9 +5732,9 @@
     const units = ["rsdown", "rsup", "ownvol"].map(k => fmt(k, 0.01)).filter(w => /\bday\b/.test(w));
     log(named.length === 0 && units.length === 0, "a measure's word says what its number is at every size: no menu of the List or the map names a day", "named a day: " + JSON.stringify(named) + " · units: " + JSON.stringify(units));
   });
-  await step("a refusal is an answer, a failure holds only its own ask: a measure the server refuses is said at the pane in its words and on the status line with what the tiles still show, asked once, the next input's ask goes at once, back on it nothing is asked; no reply says the server is not answering, a server's failure says it failed, each asked again and holding no other ask back", async () => {
+  await step("a refusal is an answer, a failure holds only its own ask: a measure the server refuses is said at the pane in its words and on the status line with what the tiles still show, asked once, the next input's ask goes at once, back on it nothing is asked; a server's failure says it failed, is asked again and holds no other ask back", async () => {
     let ok = false, note = "";
-    const KEY = "no such measure", DOWN = "no reply to this", BROKE = "a failure at this", TILES = [KEY, DOWN, BROKE];
+    const KEY = "no such measure", BROKE = "a failure at this", TILES = [KEY, BROKE];   // an ask the server did not answer is the door's (core.js): its own step, the server stopped under the open page
     const was = { fetch: window.fetch, size: $("sizeMetric").value, group: $("mapGroup").value, dock: { ..._dockOpen } }, asked = [];
     const pick = k => { $("sizeMetric").value = k; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true })); paint(); };
     const countOf = k => asked.filter(x => x.u.startsWith("/derive?name=" + encodeURIComponent(k) + "&")).length;
@@ -5750,7 +5750,6 @@
       window.fetch = (u, o) => {
         const su = String(u);
         if (su.startsWith("/derive?name=")) { asked.push({ u: su, at: performance.now() }); }
-        if (su.startsWith("/derive?name=" + encodeURIComponent(DOWN) + "&")) { return Promise.reject(new TypeError("rigged: no reply")); }   // RIGGED: no reply cannot be had from a server that is up
         if (su.startsWith("/derive?name=" + encodeURIComponent(BROKE) + "&")) { return Promise.resolve(new Response(JSON.stringify({ error: "rigged: the server failed" }), { status: 500 })); }
         return was.fetch(u, o);
       };
@@ -5761,23 +5760,18 @@
       await pause(9000); paint();                                                // the old re-ask came every 4 s
       const once = countOf(KEY) === 1, line = () => paneErrLine("map").textContent, status = $("status").textContent, saidThere = /unknown derivation/.test(line());
       const statusOk = !/not answering/.test(status) && status.includes(METRICS[KEY].label) && status.includes(tilesWere), notBusy = !paneBusy("map") && mapLanded() && treemapShown.value.F.sizeLabel === tilesWere;
-      const [next, next2, next3] = fresh(), t0 = performance.now();
+      const [next, next3] = fresh(), t0 = performance.now();
       pick(next);
       const nextAsked = goesAtOnce(next, t0), lineDown = !/unknown derivation/.test(line());
       pick(KEY); await pause(300); paint();
       const backQuiet = countOf(KEY) === 1 && /unknown derivation/.test(line());
       languageLanded(); paint();
       const askedAfterTable = await until(() => { paint(); return countOf(KEY) === 2; }, 5000);
-      pick(DOWN);
-      const downSaid = await until(() => { const M = model(); return !!M && !!M.wait && M.wait.err === "down"; }, 5000) && /not answering/.test($("status").textContent);
-      const t1 = performance.now(); pick(next2);
-      const notHeld = goesAtOnce(next2, t1);
       pick(BROKE);
       const failedSaid = await until(() => { const M = model(); return !!M && !!M.wait && M.wait.err === "failed"; }, 5000) && /failed/.test($("status").textContent) && /rigged: the server failed/.test(line());
       const n1 = countOf(BROKE), againBroke = await until(() => { paint(); return countOf(BROKE) > n1; }, 6000), t2 = performance.now();
       pick(next3);
       const notHeld2 = goesAtOnce(next3, t2);
-      pick(DOWN); const n2 = countOf(DOWN), againDown = await until(() => { paint(); return countOf(DOWN) > n2; }, 6000);
       // the other stores: a server's failure is asked again, a refusal stands
       const rigStore = async (group, url) => {
         const hits = [], f0 = window.fetch;
@@ -5791,9 +5785,9 @@
       };
       for (const k of Object.keys(_superCache)) { delete _superCache[k]; }
       const superAgain = await rigStore("super", "/superclusters?");
-      ok = refused && once && saidThere && statusOk && notBusy && !!next && !!next3 && nextAsked && lineDown && backQuiet && askedAfterTable && downSaid && notHeld && failedSaid && againBroke && notHeld2 && againDown && superAgain;
+      ok = refused && once && saidThere && statusOk && notBusy && !!next && !!next3 && nextAsked && lineDown && backQuiet && askedAfterTable && failedSaid && againBroke && notHeld2 && superAgain;
       note = "refused " + refused + " · asked once in 9 s " + once + " (" + countOf(KEY) + ") · its words at the pane " + saidThere + " · the status line (" + status + ") " + statusOk + " · nothing waits, the last frame stands " + notBusy + " · the next input's ask at once " + nextAsked + " · the line came down " + lineDown + " · back on it nothing asked, its words again " + backQuiet + " · the table moved, asked again " + askedAfterTable
-        + " · no reply: said " + downSaid + ", holds nothing back " + notHeld + ", asked again " + againDown + " · a server's failure: said " + failedSaid + ", asked again " + againBroke + ", holds nothing back " + notHeld2 + " · the sets' store asks a failure again " + superAgain;
+        + " · a server's failure: said " + failedSaid + ", asked again " + againBroke + ", holds nothing back " + notHeld2 + " · the sets' store asks a failure again " + superAgain;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       window.fetch = was.fetch;
@@ -5803,7 +5797,7 @@
       $("mapGroup").value = was.group; $("mapGroup").dispatchEvent(new Event("input"));
       pick(was.size); Object.assign(_dockOpen, was.dock); paint();
     }
-    log(ok, "a refusal is an answer, a failure holds only its own ask: a measure the server refuses is said at the pane in its words and on the status line with what the tiles still show, asked once, the next input's ask goes at once, back on it nothing is asked; no reply says the server is not answering, a server's failure says it failed, each asked again and holding no other ask back", note);
+    log(ok, "a refusal is an answer, a failure holds only its own ask: a measure the server refuses is said at the pane in its words and on the status line with what the tiles still show, asked once, the next input's ask goes at once, back on it nothing is asked; a server's failure says it failed, is asked again and holds no other ask back", note);
   });
   await step("a server's failure is not remembered like an answer: said, and asked again by whoever reads its address, the run landing in its place; a refusal stands until the ask changes, its words whole", async () => {
     const fetch0 = window.fetch, words = "RuntimeError: the words of a failure, longer than any line was ever cut at, whole on the pane that asked for them";
@@ -9132,6 +9126,58 @@
       note = "posted " + JSON.stringify(posted) + " · listed " + JSON.stringify(seg) + " · read back " + bytes.length + " B · machine " + JSON.stringify(all.machines["suite-rig"]) + " · a bad name refused: " + (refused.error || "NOT REFUSED");
     } catch (e) { note = "THREW: " + ((e && e.message) || e); }
     log(ok, "the video ring: a machine's segment posts, lists with its clock skew, reads back whole, and a bad name is refused", note);
+  });
+
+  // AN ASK THE SERVER DID NOT ANSWER WAITS AT THE DOOR (core.js): the suite's runner stops its server under the open page, and starts it
+  // again. A read asked into the gap is held - the page says in its one line that the server is not answering and since when - and the
+  // chart draws once the server answers, no hand reloading the page; a write sent into the gap is never sent again, and its control says
+  // that whether it landed is not known. Nothing uncaught. The runner's word for a server it does not hold (the standing one) is a refusal.
+  await step("an ask the server did not answer waits at the door: the server stopped under the open page, a read into the gap is held with the page's one line saying since when, a write into it says at its control that whether it landed is not known; the server started again, the chart draws by itself, nothing uncaught", async () => {
+    let ok = false, note = "";
+    const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, edWas = _ruleEdId;
+    const runner = async what => {                   // the runner holds the server's process: a step asks it, and waits for its word
+      const n = (window.__suiteAskN || 0) + 1;
+      window.__suiteAskN = n; window.__suiteAsk = { n, what };
+      const got = await until(() => !!window.__suiteSaid && window.__suiteSaid.n === n, 30000);
+      return got ? window.__suiteSaid.said : "the suite's runner did not answer";
+    };
+    const line = () => document.getElementById("unanswered"), chartOf = t => { const W = drawn(); return !!W && W.bv.t === t && W.bv.n > 0; };
+    let gone = false;
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
+      const first = await until(() => chartOf(ID.AAPL), 60000);
+      if (!first) { throw new Error("the chart did not draw before the gap"); }
+      const c0 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 50 });   // a strategy to save: its editor says what the save said
+      activeInds.push(c0);
+      const rw = what => ({ chip: c0.id, what, obj: { num: 0 }, not: false });
+      const d = chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: null, while: [rw("above")], exec: "next_open" }], sell: [{ when: null, while: [rw("below")], exec: "next_open" }] } });
+      activeInds.push(d); flush();
+      if (!await until(() => { paint(); return !!refSpec(d.rule.buy[0].while[0]); }, 30000)) { throw new Error("the strategy's words did not resolve before the gap"); }
+      const stopped = await runner("stop");
+      if (stopped !== "stopped") { throw new Error("the runner: " + stopped); }
+      gone = true;
+      selectedTicker = ID.MSFT; flush();                 // a read into the gap: the chart moved to another name
+      const lineOn = await until(() => !!line() && /^the server is not answering since \d{1,2}:\d{2}:\d{2}/.test(line().textContent), 30000);
+      const R0 = pageRelease(), heldReads = R0.held, since = R0.unanswered;
+      _saveName[d.id] = "the gap's save";
+      await savedDo(d, "save");                          // a write into the gap
+      _ruleEdId = d.id;
+      const said = String(_saveSay[d.id] || ""), notKnown = /whether it landed is not known/.test(said) && ruleEditorHtml().includes("whether it landed is not known");
+      activeInds.length = n0; flush();                   // the strategy goes before the server comes back: nothing of it is asked of the new one
+      const started = await runner("start");
+      if (started !== "started") { throw new Error("the runner: " + started); }
+      gone = false;
+      const back = await until(() => { paint(); return !line() && chartOf(ID.MSFT); }, 300000);
+      const R = pageRelease(), clean = !document.getElementById("bootErr") && R.unanswered === null && R.held === 0 && !R.leaving;
+      ok = first && lineOn && heldReads > 0 && since !== null && notKnown && back && clean;
+      note = "drawn before the gap " + first + " · the line " + lineOn + " · reads held " + heldReads + " · the write said " + JSON.stringify(said) + " at its control " + notKnown
+        + " · the server again: the line gone and the chart drawn by itself " + back + " · nothing uncaught, nothing held, no reload " + clean + " (" + JSON.stringify({ unanswered: R.unanswered, held: R.held, leaving: R.leaving }) + ")";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      if (gone) { await runner("start"); await until(() => !line(), 300000); }   // a server the step stopped is started again whatever the step met
+      activeInds.length = n0; selectedTicker = tkWas; _dockOpen.chart = chartWas; _ruleEdId = edWas; flush();
+    }
+    log(ok, "an ask the server did not answer waits at the door: the server stopped under the open page, a read into the gap is held with the page's one line saying since when, a write into it says at its control that whether it landed is not known; the server started again, the chart draws by itself, nothing uncaught", note);
   });
 
   // 17 — no uncaught errors anywhere in the run. DRAIN FIRST: late /derive · /ego · /derivelive · rankrows

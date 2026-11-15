@@ -115,6 +115,15 @@ def busy_ports(port):
     return [port] if port_taken(port) else []
 
 
+def stop_tree(p):
+    """A SERVER STOPPED WHOLE: the process and every process it started (its compute children), gone before another takes its port."""
+    subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+    try:
+        p.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("the server (pid %d) did not stop within 30 s" % p.pid)
+
+
 def wait_up(port, secs=180):
     t0 = time.time()
     while time.time() - t0 < secs:
@@ -225,7 +234,7 @@ def _run(port, keep, timeout, log, only, standing, server_log):
         now_ms = standing_ready(port, log)
         if now_ms is None:
             return False
-        srv, slog = None, None
+        srv, slog, start = None, None, None
         state = proving.STANDING
     else:
         busy = busy_ports(port)
@@ -239,8 +248,9 @@ def _run(port, keep, timeout, log, only, standing, server_log):
         env["PYTHONIOENCODING"] = "utf-8"
         state = Path(env["ORCHARD_STATE"])                       # its ring: the frames the page posts are kept there
         slog = open(server_log, "ab")
-        srv = subprocess.Popen([sys.executable, str(HERE / "serve.py"), str(port), "--verify", "--no-reload"], cwd=str(HERE), env=env, stdout=slog, stderr=subprocess.STDOUT,
-                               creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+        start = lambda: subprocess.Popen([sys.executable, str(HERE / "serve.py"), str(port), "--verify", "--no-reload"], cwd=str(HERE), env=env, stdout=slog, stderr=subprocess.STDOUT,
+                                         creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+        srv = start()
     log("the suite's cap: %d s" % timeout)
     log("the frozen world: the machine's data as of %s (the end of the world's last candle)%s" % (time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now_ms / 1000)), " - the standing server" if standing else ""))
     fails, reds = [], []
@@ -268,10 +278,11 @@ def _run(port, keep, timeout, log, only, standing, server_log):
             t0 = time.time()
             seen = 0
             result = None
+            asked = None                                 # the last ask a step made of the runner (its number)
             while time.time() - t0 < timeout:
                 time.sleep(3.0)
                 try:
-                    rec = pg.evaluate("() => ({log: (window.__selftestLog || []), res: window._selftest || null, wire: (window.__wireFails || [])})")
+                    rec = pg.evaluate("() => ({log: (window.__selftestLog || []), res: window._selftest || null, wire: (window.__wireFails || []), ask: (window.__suiteAsk || null)})")
                 except Exception as ex:
                     log("FAIL the page went away: %s" % str(ex)[:120])
                     return False
@@ -289,6 +300,21 @@ def _run(port, keep, timeout, log, only, standing, server_log):
                         reds.append(x)
                         kept_of(x, len(reds))
                 seen = len(rec["log"])
+                ask = rec.get("ask")
+                if ask and ask.get("n") != asked:          # A STEP ASKS THE RUNNER FOR ITS SERVER (an ask the server did not answer waits at the door: the server stopped and started under the open page)
+                    asked = ask.get("n")
+                    if srv is None:
+                        said = "refused: the standing server is the supervisor's - this step runs on the suite's own server"
+                    elif ask.get("what") == "stop":
+                        stop_tree(srv)
+                        said = "stopped"
+                    elif ask.get("what") == "start":
+                        srv = start()
+                        said = "started"
+                    else:
+                        said = "refused: the runner stops and starts its server, nothing else (%r)" % ask.get("what")
+                    log("    a step asked the runner to %s its server: %s" % (ask.get("what"), said))
+                    pg.evaluate("(s) => { window.__suiteSaid = s; }", {"n": asked, "said": said})
                 if rec["res"]:
                     result = rec["res"]
                     break
