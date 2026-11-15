@@ -297,12 +297,51 @@ const PAGE = (() => {
   if (!m || !m.content) { throw new Error("the page carries no version (its orchard-page meta): it was not served by serve.py"); }
   return m.content;
 })();
-const pageRelease = (() => {                         // -> the page's release as it stands: {page, current, out, leaving, life, opened} (the ring's frame, the rigs)
+const pageRelease = (() => {                         // -> the page's release as it stands: {page, current, out, leaving, life, opened, unanswered (the moment the server stopped answering, or null), held (the reads waiting)} (the ring's frame, the rigs)
   const net = window.fetch.bind(window), beacon = navigator.sendBeacon.bind(navigator);
   let out = 0, current = null, leaving = null, gone = false, life = null, opened = 0;   // asks sent and not answered; the version the last reply named current; why the page reloads at its first rest; the life now; lives opened
   const ours = u => { try { return new URL(u, location.href).origin === location.origin; } catch (e) { return false; } };
   const named = u => { const a = new URL(u, location.href); a.searchParams.set("orchard_page", PAGE); return a.href; };
   function reload() { if (!gone) { gone = true; location.reload(); } }
+  // AN ASK THE SERVER DID NOT ANSWER WAITS AT THE DOOR: a refused or dropped connection - never an answer of refusal, which travels up
+  // untouched. A READ (GET, HEAD) is held and asked again once the server answers; a WRITE (the server's writes are POSTs) is never sent
+  // again - whether it landed is not known, and its caller says so at the control that sent it (an Unanswered). While the server does not
+  // answer the page says so in one line, since the moment the first ask met no answer, and one probe for every held ask learns when it
+  // answers again. No caller writes a retry of its own: the page's start waits here the same way.
+  const PROBE_MS = 1000;                           // between two looks at whether the server answers
+  let since = null, back = null, held = 0;         // the moment the server stopped answering (null while it answers); the one wait every held ask shares; the reads held
+  class Unanswered extends Error { constructor() { super("whether it landed is not known"); this.name = "the server did not answer"; } }
+  function lineSay() {                              // the page's one line while the server does not answer, gone when it does
+    let el = document.getElementById("unanswered");
+    if (since === null) { if (el) { el.remove(); } return; }
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "unanswered";
+      el.style.cssText = "position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:99999;background:var(--warn-bg);color:var(--amber);border:1px solid var(--warn-line);border-top:none;font:12px/1.6 Consolas,monospace;padding:2px 12px";
+      (document.body || document.documentElement).appendChild(el);
+    }
+    el.textContent = "the server is not answering since " + new Date(since).toLocaleTimeString([], { hour12: false }) + " \u00b7 the page asks again and draws when it answers";
+  }
+  function notAnswering() {                         // -> the wait for the server to answer again: one probe, whatever number of asks hold
+    if (back) { return back; }
+    since = Date.now();
+    lineSay();
+    back = new Promise(res => {
+      const probe = () => net("/ping", { cache: "no-store", headers: { "X-Orchard-Page": PAGE } }).then(() => { since = null; back = null; lineSay(); res(); }, () => setTimeout(probe, PROBE_MS));
+      setTimeout(probe, PROBE_MS);
+    });
+    return back;
+  }
+  function answering(signal) {                      // a held read's wait: until the server answers, or its own cancel (the task system's: an ask made pointless stops at once, held or not)
+    const b = notAnswering(), cancelled = () => signal.reason || new DOMException("the ask was cancelled", "AbortError");
+    if (!signal) { return b; }
+    if (signal.aborted) { return Promise.reject(cancelled()); }
+    return new Promise((res, rej) => {
+      const stop = () => rej(cancelled());
+      signal.addEventListener("abort", stop, { once: true });
+      b.then(() => { signal.removeEventListener("abort", stop); if (!signal.aborted) { res(); } });
+    });
+  }
   function moveIfHidden() { if (document.visibilityState === "hidden" && current !== null && current !== PAGE) { reload(); } }
   function leaveAtRest(why) { if (!leaving) { leaving = why; } _schedule(); }
   frameEnd(() => { if (leaving && !out) { reload(); } });   // the first rest after a refusal: a frame that ends with no ask of the page's in flight
@@ -311,10 +350,12 @@ const pageRelease = (() => {                         // -> the page's release as
     if (!ours(url)) { return net(input, init); }
     const headers = new Headers((init && init.headers) || (input instanceof Request ? input.headers : undefined));
     headers.set("X-Orchard-Page", PAGE);
+    const method = String((init && init.method) || (input instanceof Request ? input.method : "GET")).toUpperCase();
+    const reads = method === "GET" || method === "HEAD", signal = (init && init.signal) || (input instanceof Request ? input.signal : null);
     out++;
     let open = true;
     const answered = () => { if (open) { open = false; out--; if (leaving) { _schedule(); } } };
-    return net(input, Object.assign({}, init, { headers })).then(async r => {
+    const send = () => net(input, Object.assign({}, init, { headers })).then(async r => {
       const cur = r.headers.get("X-Orchard-Page-Current");
       if (cur && cur !== current) { current = cur; moveIfHidden(); }
       if (r.status === 409) {
@@ -324,7 +365,14 @@ const pageRelease = (() => {                         // -> the page's release as
       }
       answered();
       return r;
-    }, e => { answered(); throw e; });
+    }, e => {
+      if ((signal && signal.aborted) || (e && e.name === "AbortError")) { answered(); throw e; }   // the page's own cancel: no unanswered ask
+      notAnswering();                                 // no answer: the page's line, and the probe that learns when the server answers
+      if (!reads) { answered(); throw new Unanswered(); }   // A WRITE IS NEVER SENT AGAIN: said at the control that sent it
+      held++;
+      return answering(signal).then(() => { held--; return send(); }, ex => { held--; answered(); throw ex; });   // A READ WAITS, and is asked again once the server answers
+    });
+    return send();
   };
   navigator.sendBeacon = (u, data) => beacon(ours(u) ? named(u) : u, data);
   function lifeOpen() {
@@ -341,5 +389,5 @@ const pageRelease = (() => {                         // -> the page's release as
   }
   lifeOpen();
   document.addEventListener("visibilitychange", moveIfHidden);
-  return () => ({ page: PAGE, current, out, leaving, life: life ? life.readyState : null, opened });
+  return () => ({ page: PAGE, current, out, leaving, life: life ? life.readyState : null, opened, unanswered: since, held });
 })();
