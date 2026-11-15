@@ -742,8 +742,12 @@ def _events(name, ps, cands, ticker, group, res, eth):
 
 
 EVENT_FN = {"earn": _events, "macro": _events}       # per-series event families: name -> fn(name, params, cands, ticker, group, res, eth) -> the events payload
-NO_OTHERS = "each member \u00f7 the others reads a group's members: a name's chart is one name, with no others to divide by"   # said where the layer is asked of a name, and in the add row's menu (subjects)
-LAYERS = {"members": "a group's members' own lines in the line's units, at these candles (group_line.member_lines)", "others": "each member's own close over the geometric average of the others' growth, at these candles (group_line.others)"}   # THE MEMBERS' LINES ARE A LAYER (2026-10-30): per-series layers asked by name beside the indicators and the events; A LAYER'S LINES ARE THE REPLY'S OWN FACT FOR THE SPEC THAT ASKED: its members named under that spec (meta[spec].members, the group's order), each member's column spec + ":" + its id
+EACH = "each"                                          # EACH (a line written for one name, made for every member of a group): each(<line>) - its parentheses hold the line read for each member, on the group's chart
+MEMBER_LEAVES = {"othersgeo": "the others' geometric average"}   # the lines a member has only as a member of a group: read inside each, bound to the group on view and that member (group_line.each)
+NO_EACH = "each member's line reads a group's members: a name's chart is one name, with no members"   # said where an each is asked of a name, and in the add row's menu (subjects)
+NOT_ALONE = "%s is a member's, read against the group on view: it stands inside each(...) on a group's chart"   # a member's leaf outside each
+EACH_READS = "%s reads more than a member's candles (a benchmark, the money flow or the window): each member's line reads its candles and its group alone"
+LAYERS = {"members": "a group's members' own lines in the line's units, at these candles (group_line.member_lines)"}   # THE MEMBERS' LINES ARE A LAYER (2026-10-30): per-series layers asked by name beside the indicators and the events; A LAYER'S LINES ARE THE REPLY'S OWN FACT FOR THE SPEC THAT ASKED: its members named under that spec (meta[spec].members, the group's order), each member's column spec + ":" + its id. The members' lines in the line's units are not yet an each: a member's base reads the group's line at its first candle (group_line.member_base), a fact of the pair, not of the name alone
 WINDOW_FN = {n: _tape for n in ("consol", "coil", "setup", "absorb", "wallsig", "wallrev", "shelves", "ribbon")}   # window-relative shape families: name -> fn(name, params, cands, i0, i1) -> {marks, shades, rays, ribbon, meta}
 
 
@@ -1418,6 +1422,7 @@ RATIO_SEPS = (RATIO_SEP, DIST_SEP)
 
 
 FACT_HEADS = ("rank", "grank", "breadth")             # a universe fact (rank.py, group_facts.py, breadth.py): what sits inside its parentheses is the line it orders by, read by its own grammar
+OWN_PARENS = FACT_HEADS + (EACH,)                     # the heads whose parentheses are their own: no machine reads the line inside them (each: the line every member reads)
 
 
 _Line = collections.namedtuple("_Line", "sep a b head inner col nd rest tk size")
@@ -1558,15 +1563,53 @@ def written(spec):
     return _written_line(s) + tail
 
 
+_EACH_BOTH = "a ratio of lines for every member takes one on each side: each(A)~/~each(B) is each(A~/~B), and a member's line is never divided by one line of the group"
+_EACH_BARE = "each(...) inside another line stands bare: its source after the whole line, its change inside it"
+_EACH_ONE = "each holds a line written for one name: each(each(...)) holds none"
+_EACH_FACT = "a rank or a breadth orders by a line of each name: each(...) is already a line for every member"
+
+
+def _each_of(t):
+    """THE LINE AN EACH HOLDS, of a line written out (_written_line's text), or None when it is no each: an each inside another line stands bare."""
+    n = _parse(t)
+    if n.sep is not None or n.inner is None or spec_name(n.head) != EACH:
+        return None
+    if n.tk or n.size or n.col or n.nd:
+        raise ValueError(_EACH_BARE)
+    return n.inner
+
+
 def _written_line(s):
-    """A line's one text (written's grammar part): _parse's parts written back, each side and each inner line by the same writer."""
+    """A line's one text (written's grammar part): _parse's parts written back, each side and each inner line by the same writer. EACH IS
+    WRITTEN OUTERMOST - one spelling for one fact: a machine over an each is the each of the machine (sma:20(each(L)) is each(sma:20(L))), a
+    ratio of two eaches the each of the ratio, a change of an each the each of the change; its source stays after it."""
     n = _parse(s)
     if n.sep is not None:
-        return _grouped(n.a) + n.sep + _grouped(n.b) + "~d" * n.nd    # a ~d after a whole two-line value is that value's change (join_ratio's form); a side's own change sits in its parentheses
-    inner = "(" + _written_line(n.inner) + ")" if n.inner is not None else ""
+        a, b = _grouped(n.a), _grouped(n.b)
+        ea, eb = _each_of(a), _each_of(b)
+        if (ea is None) != (eb is None):
+            raise ValueError(_EACH_BOTH)
+        if ea is not None:
+            return _written_line(EACH + "(" + _grouped(ea) + n.sep + _grouped(eb) + "~d" * n.nd + ")")
+        return a + n.sep + b + "~d" * n.nd                          # a ~d after a whole two-line value is that value's change (join_ratio's form); a side's own change sits in its parentheses
+    head = _written_head(n.head)
     col = ":" + n.col if n.col else ""
     src = "~s" + (n.tk or "") + ("/" + n.size if n.size else "") if (n.tk or n.size) else ""
-    return _written_head(n.head) + inner + col + "~d" * n.nd + src
+    if n.inner is None:
+        return head + col + "~d" * n.nd + src
+    inner = _written_line(n.inner)
+    held = _each_of(inner)
+    if spec_name(head) == EACH:
+        if held is not None:
+            raise ValueError(_EACH_ONE)
+        if col:
+            raise ValueError("each draws one line per member: it names no output of its own")
+        return EACH + "(" + _written_line(inner + "~d" * n.nd) + ")" + src
+    if held is not None:
+        if spec_name(head) in FACT_HEADS:
+            raise ValueError(_EACH_FACT)
+        return _written_line(EACH + "(" + head + "(" + held + ")" + col + "~d" * n.nd + ")" + src)
+    return head + "(" + inner + ")" + col + "~d" * n.nd + src
 
 
 def _written_head(h):
@@ -1584,7 +1627,7 @@ def _written_head(h):
 
 def _over(n):
     """Does this term's parentheses hold a line a machine reads - not a universe's or a group's fact, whose parentheses are its own?"""
-    return n.inner is not None and spec_name(n.head) not in FACT_HEADS
+    return n.inner is not None and spec_name(n.head) not in OWN_PARENS
 
 
 def ratio_sep(spec):
@@ -1796,17 +1839,19 @@ def split_of(spec):
     return n.head, n.inner
 
 
-def machine(spec):
+def machine(spec, member=False):
     """THE MACHINE OF A SPEC (2026-10-15, the one builder - every reader that feeds candles makes its machine here): (machine, what it is
     fed - 'c' the candle's close or 'bar' the candle, its columns or None). An indicator of another line is the line's machine feeding the
     indicator's (OF_LINE): only an indicator that reads one series takes a source line, and the line must have its own candle-by-candle
-    machine that reads nothing beyond the candles (no benchmark, no money flow, no window). Refused by name otherwise. '~d' alone is a line's change as a machine over it (split_ratio's chain)."""
+    machine that reads nothing beyond the candles (no benchmark, no money flow, no window). Refused by name otherwise. '~d' alone is a line's change as a machine over it (split_ratio's chain).
+    member: the line is read for a member of a group (each, group_line.each) - a member's leaf (MEMBER_LEAVES) is its candle's field of that
+    name, which each lays beside the member's own; read anywhere else a member's leaf is refused in words, so no reader can step it unbound."""
     if spec == "~d":
         return DIFF(One(_SAME()), 1, (LINE,)), "c", (LINE,), LINE
     spec = _named(spec)
     core, nd = split_deriv(spec)
     if nd:                                                       # a change per candle: the line's machine, differenced as it steps
-        m_, kind_, outs_, bare_ = machine(core)
+        m_, kind_, outs_, bare_ = machine(core, member)
         return DIFF(m_, nd, outs_), kind_, outs_, bare_
     r = split_ratio(spec)
     if r is not None and not r[0]:                               # A RATIO OF TWO LINES (2026-10-20, one builder): each side's machine, divided as they step
@@ -1816,11 +1861,17 @@ def machine(spec):
             line, col = m_.group(1), m_.group(2)
             if split_source(line)[2] or securities(line) != {None}:
                 raise ValueError("a ratio's sides live where the ratio is read: %s carries a source of its own" % spoken(line))
-            sm, skind, souts, sbare = machine(line)
+            sm, skind, souts, sbare = machine(line, member)
             sides += [sm, skind, _pick(line, souts, sbare, col)]
         return RATIO(*sides, dist=ratio_sep(spec) == DIST_SEP), "bar", (LINE,), LINE
     outer, inner = split_of(spec)
     name, ps = parse_spec(outer)
+    if name in MEMBER_LEAVES:
+        if not member:
+            raise ValueError(NOT_ALONE % MEMBER_LEAVES[name])
+        return One(PART(name)), "bar", (LINE,), LINE
+    if name == EACH:
+        raise ValueError("each(...) is a line for every member of a group: no machine reads it, a machine stands inside it")
     if name not in REGISTRY:
         raise ValueError("%s has no candle-by-candle machine" % spoken(outer))
     ctor, kind, outs, bare = REGISTRY[name]
@@ -1830,18 +1881,18 @@ def machine(spec):
     if kind != "c":
         raise ValueError("%s reads whole candles (open, high, low, close): it takes no source line" % spoken(outer))
     if split_ratio(inner) is not None:                           # an indicator of a ratio: the ratio's machine feeds it
-        im, ikind, _io, ibare = machine(inner)
+        im, ikind, _io, ibare = machine(inner, member)
         return OF_LINE(ctor(ps), im, ikind, ibare), "bar", outs, bare
     m_ = _OPERAND.match(inner.strip())
     line, col = m_.group(1), m_.group(2)
     if split_source(line)[2] or securities(line) != {None}:
         raise ValueError("a source line lives where its indicator does: %s carries a source of its own" % spoken(inner))
     lname = spec_name(line)
-    if lname not in REGISTRY:
+    if lname not in REGISTRY and not (member and lname in MEMBER_LEAVES):
         raise ValueError("%s has no candle-by-candle machine: it cannot be a source line" % spoken(line))
     if lname in BENCH_NEEDS or lname in NEEDS_FLOW or lname in WINDOWED:
         raise ValueError("%s reads more than the candles (a benchmark, the money flow or the window): it cannot be a source line" % spoken(line))
-    im, ikind, iouts, ibare = machine(line)
+    im, ikind, iouts, ibare = machine(line, member)
     return OF_LINE(ctor(ps), im, ikind, _pick(line, iouts, ibare, col)), "bar", outs, bare
 
 
@@ -1889,6 +1940,68 @@ def line_machine(text):
     return m_, kind, out
 
 
+def _names_in(spec):
+    """Every machine's name a line holds, by its structure: each side of a ratio, every head and the line inside it."""
+    n = _parse(_named(spec))
+    if n.sep is not None:
+        return _names_in(_OPERAND.match(n.a).group(1)) | _names_in(_OPERAND.match(n.b).group(1))
+    own = {spec_name(n.head)} if n.head else set()
+    return own | (_names_in(_OPERAND.match(n.inner).group(1)) if n.inner is not None else set())
+
+
+def member_machine(text):
+    """THE MACHINE OF A LINE WRITTEN FOR ONE NAME, READ FOR A MEMBER (each): (machine, what it is fed, the output the text reads) - its
+    member's leaves bound (machine(member=True)); a line reading a benchmark, the money flow or the window is refused in words: a member's
+    line reads its candles and its group alone."""
+    m_ = _OPERAND.match(written(text).strip())
+    spec, named = m_.group(1), m_.group(2)
+    far = sorted(n_ for n_ in _names_in(spec) if n_ in BENCH_NEEDS or n_ in NEEDS_FLOW or n_ in WINDOWED or n_ in SERIES_FN or n_ in WINDOW_FN or n_ in EVENT_FN or n_ in LAYERS)
+    if far:
+        raise ValueError(EACH_READS % spoken(spec))
+    mm, kind, outs, bare = machine(spec, member=True)
+    return mm, kind, _pick(spec, outs, bare, named)
+
+
+def _leaf_alone(spec):
+    """The member's leaf a line reads outside each, by its structure, or None: inside each(...) a leaf is the member's; anywhere else nothing binds it."""
+    n = _parse(_named(spec))
+    if n.sep is not None:
+        return _leaf_alone(_OPERAND.match(n.a).group(1)) or _leaf_alone(_OPERAND.match(n.b).group(1))
+    name = spec_name(n.head) if n.head else None
+    if name == EACH:
+        return None
+    if name in MEMBER_LEAVES and "~g" not in n.head:                  # tagged with a grouping it is that grouping's fact, read for a name (group_facts)
+        return name
+    return _leaf_alone(_OPERAND.match(n.inner).group(1)) if n.inner is not None else None
+
+
+def is_each(spec):
+    """Is this line each(...) - a line for every member of a group - its source aside?"""
+    if not isinstance(spec, str):
+        return False
+    n = _parse(_named(spec))
+    return n.sep is None and n.inner is not None and spec_name(n.head) == EACH
+
+
+_PRICE_AVERAGES = ("sma", "ema", "wma", "hull", "kama")     # an average of a level is a level of the same kind (rules.PRICE_LINES less the volume-weighted one, which reads a security's own trades)
+
+
+def read_by_change(spec):
+    """IS A LINE A LEVEL READ BY ITS CHANGE - a price, a ratio of such levels, an average of one - so its height means nothing and a pane
+    draws it from the view's left edge on a logarithmic axis (the page's rebase)? By its structure; inside each, the line each member reads."""
+    n = _parse(_named(spec))
+    if n.sep is not None:
+        return n.sep == RATIO_SEP and not n.nd and all(read_by_change(_OPERAND.match(x).group(1)) for x in (n.a, n.b))
+    if n.nd or n.col:
+        return False
+    name = spec_name(n.head) if n.head else None
+    if name == EACH:
+        return read_by_change(n.inner)
+    if n.inner is None:
+        return name in ("close", "open", "high", "low") or name in MEMBER_LEAVES or name in _PRICE_AVERAGES
+    return name in _PRICE_AVERAGES and read_by_change(_OPERAND.match(n.inner).group(1))
+
+
 def parse_spec(spec):
     """'ema:20' -> ('ema', [20]); 'rvwap' -> ('rvwap', []); an indicator of another line - its own name and parameters
     ('sma:20(atr:14)' -> ('sma', [20]); machine() builds it with its source). AN INDICATOR IS FED HOW MANY CANDLES, AND OF WHAT SIZE: a
@@ -1898,7 +2011,7 @@ def parse_spec(spec):
     spec, _k = split_deriv(_named(spec))
     spec = split_of(spec)[0]
     m = _SPEC.match(spec.strip())
-    if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN and m.group(1) not in WINDOW_FN and m.group(1) not in EVENT_FN and m.group(1) not in LAYERS):
+    if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN and m.group(1) not in WINDOW_FN and m.group(1) not in EVENT_FN and m.group(1) not in LAYERS and m.group(1) not in MEMBER_LEAVES and m.group(1) != EACH):
         raise ValueError("%s is no line of the language: a machine's name and its numbers, a count of candles with no unit" % spoken(spec))
     name, ps = m.group(1), [_number(x) for x in (m.group(2) or "").split(",") if x]
     for (what, _usual, least), p in zip(PARAMS.get(name, ()), ps):   # A NUMBER STANDS OR IS REFUSED (2026-11-03): no machine reads another number than the spec names
@@ -2306,9 +2419,11 @@ def bars_read(spec):
     n = _parse(_named(spec))
     if n.sep is not None:
         return bars_read(_OPERAND.match(n.a).group(1)) | bars_read(_OPERAND.match(n.b).group(1))
-    if _over(n):
+    if _over(n) or (n.inner is not None and spec_name(n.head) == EACH):
         return bars_read(_OPERAND.match(n.inner).group(1))
     core = split_deriv(n.rest)[0]
+    if spec_name(core) in MEMBER_LEAVES:
+        return set()                                              # the others' average is a level of the group's: it reads no candle of the series
     return {spec_name(core)} if machine(core)[1] == "bar" else set()
 
 
@@ -2318,7 +2433,7 @@ def reads_bars(spec):
 
 
 LINE_REACH = {                                         # A LINE'S REACH IS THE MACHINE'S OWN FACT (2026-11-04, foundation of THREE SECONDS and of every kept table): how many slots of the cut, the last its own, the value at a candle can depend on, from its numbers. A machine not here keeps something from all its past (an EMA, a Wilder average, a running median), carries a value across a gap (a WMA), or counts only the candles it saw, so its window is no count of slots (range %, $ volume): its value is its whole history's. The rig in _selftest steps every entry against that whole history on series with gaps, and shows it catches a false one
-    "ln": lambda ps: 1, "close": lambda ps: 1, "open": lambda ps: 1, "high": lambda ps: 1, "low": lambda ps: 1, "volume": lambda ps: 1, "dollars": lambda ps: 1, "flow": lambda ps: 1, "ibs": lambda ps: 1,
+    "ln": lambda ps: 1, "othersgeo": lambda ps: 1, "close": lambda ps: 1, "open": lambda ps: 1, "high": lambda ps: 1, "low": lambda ps: 1, "volume": lambda ps: 1, "dollars": lambda ps: 1, "flow": lambda ps: 1, "ibs": lambda ps: 1,
     "sma": lambda ps: int(ps[0]), "sum": lambda ps: int(ps[0]), "cmf": lambda ps: int(ps[0]), "ret": lambda ps: int(ps[0]) + 1, "lag": lambda ps: int(ps[0]) + 1, "std": lambda ps: int(ps[0]), "dvol": lambda ps: int(ps[0]),
 }
 
@@ -2354,11 +2469,14 @@ def _same_words(head):
     """A term's head in words: a universe's or a group's fact by what it is; a machine by its name and its numbers; a candle's part by its word; a strategy by what it is."""
     if head.startswith("rule:"):
         return "this rule"
-    fact = re.match(r"^(rank|grank|breadth|group|gvalue)(?::([0-9]+))?~([ugl])([a-z0-9]*)", head)
+    fact = re.match(r"^(rank|grank|breadth|group|gvalue|othersgeo|groupgeo)(?::([0-9]+))?~([ugl])([a-z0-9]*)", head)
     if fact:
         name, n, how, kind = fact.groups()
         among = {"u": dq.UNIVERSE_WORDS.get(kind, kind), "g": "its group", "l": "the lifelong clusters"}[how]
-        return {"rank": "rank in %s" % among, "grank": "its group's rank among %s" % among, "breadth": "breadth %s of %s" % (n or "", among), "group": "%s's line" % among, "gvalue": "%s's value" % among}[name]
+        return {"rank": "rank in %s" % among, "grank": "its group's rank among %s" % among, "breadth": "breadth %s of %s" % (n or "", among), "group": "%s's line" % among, "gvalue": "%s's value" % among,
+                "othersgeo": "the geometric average of the others of %s" % among, "groupgeo": "the geometric average of %s" % among}[name]
+    if head in MEMBER_LEAVES:
+        return MEMBER_LEAVES[head]
     leaf = re.match(r"^([a-z][a-z0-9]*):([0-9.,]+)(?::([a-z]+))?$", head.split("~")[0])
     if leaf:
         return leaf.group(1).upper() + " " + leaf.group(2).replace(",", ", ") + (" " + leaf.group(3) if leaf.group(3) else "")
@@ -2380,6 +2498,8 @@ def spoken(spec):
         n = _parse(s)
         if n.sep is not None:
             return "change of " * n.nd + "(%s %s %s)" % (spoken(n.a), "/" if n.sep == RATIO_SEP else "% above", spoken(n.b))
+        if spec_name(n.head) == EACH:
+            return "each member's " + spoken(n.inner)
         return "change of " * n.nd + _same_words(n.head) + " of " + spoken(n.inner)
     except ValueError:
         return "this line"
@@ -2393,6 +2513,8 @@ def _bare_words(core):
     n = _parse(core)
     if n.sep is not None:
         return "change of " * n.nd + "(%s %s %s)" % (_bare_words(n.a), "/" if n.sep == RATIO_SEP else "% above", _bare_words(n.b))
+    if n.inner is not None and spec_name(n.head) == EACH:
+        return "each member's " + _bare_words(n.inner)
     if n.inner is not None:
         by = " by " if spec_name(n.head) in FACT_HEADS else " of "
         return "change of " * n.nd + _same_words(n.head) + by + _bare_words(_OPERAND.match(n.inner).group(1))
@@ -2625,6 +2747,9 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
         try:
             read[s_] = resolve(s_)
             split_source(read[s_])                               # its structure and its sizes read here, so what cannot be read is refused on its own chip, the chart's others drawn
+            alone = _leaf_alone(read[s_])
+            if alone:
+                raise ValueError(NOT_ALONE % MEMBER_LEAVES[alone])
         except ValueError as ex_:
             read.pop(s_, None)
             refused[s_] = str(ex_)
@@ -2671,6 +2796,20 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
     shades, rays, ribbon, events = {}, {}, {}, {}
     for k_spec, spec_in in enumerate(specs):
         _sw.tick(k_spec, len(specs))
+        if is_each(spec_in) and split_source(spec_in)[1:] == (None, None):   # EACH (a line written for one name, made for every member): the group's layer under the spec that asked (group_line.each)
+            if group is None:
+                meta[spec_in] = _said.refused(NO_EACH)          # a name's chart: its words, at the pane that asked
+                continue
+            import group_line as GL
+            try:
+                if own:
+                    raise ValueError("each member's line reads the members' own candles: an own-moves lens has none")
+                inner_ = split_of(spec_in)[1]
+                _layer(spec_in, GL.each(group["recipe"], group["avg"], res, inner_, t0, t1, eth), cols, meta)   # a source's reply carries the same under its own spec (_read_on_source)
+                meta[spec_in]["change"] = read_by_change(inner_)  # its lines are levels read by their change: the page draws them from the view's left edge
+            except ValueError as ex_:
+                meta[spec_in] = _said.refused(str(ex_))
+            continue
         if LINEAGE_RANK in spec_in and _parse(spec_in).sep is None:   # A LIFELONG CLUSTER'S PLACE AMONG ITS CLUSTERING'S (2026-11-02): its column of the rank table, at the chart's candles
             try:
                 if group is None:
@@ -2870,13 +3009,6 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
             if group is not None:
                 import group_line as GL
                 _layer(spec, GL.member_lines(group["recipe"], group["avg"], res, t0, t1, eth), cols, meta)
-            continue
-        if name == "others":                                     # EACH MEMBER ÷ THE OTHERS: each member's own close over the geometric average of the others' growth, at these same candles (group_line.others on the same arguments)
-            if group is None:
-                meta[spec] = _said.refused(NO_OTHERS)           # a name's chart: its words, at the pane that asked
-                continue
-            import group_line as GL
-            _layer(spec, GL.others(group["recipe"], group["avg"], res, t0, t1, eth), cols, meta)   # a source's reply carries the same under its own spec (_read_on_source)
             continue
         if name in EVENT_FN:                                     # earnings markers + EPS bars / macro lines landed on these candles
             events[spec] = EVENT_FN[name](name, ps, cands, ticker, group, res, eth)
@@ -3402,12 +3534,28 @@ def _selftest():
     was_o = globals()["series_candles"], dq._load
     globals()["series_candles"], dq._load = (lambda tk, g, r, t0, t1, e, o: tape_[tk]), (lambda: {})
     try:
-        on_name = indicators(["others"], ticker="X", group=None, res=XT.size_named(1, "day"))
+        on_name = indicators(["$others", "close~/~othersgeo", "sma:5(othersgeo)"], ticker="X", group=None, res=XT.size_named(1, "day"))
     finally:
         globals()["series_candles"], dq._load = was_o
-    chk2("EACH MEMBER \u00f7 THE OTHERS ASKED OF A NAME'S CHART answers its words at the spec that asked (the pane says them), and no line of it",
-         (on_name["meta"].get("others") or {}).get(_said.KEY) == NO_OTHERS and not any(k_.startswith("others") for k_ in on_name["cols"]),
+    chk2("EACH MEMBER \u00f7 THE OTHERS ASKED OF A NAME'S CHART answers its words at the spec that asked (the pane says them), and no line of it; a member's leaf outside each is refused in its words, at any depth",
+         (on_name["meta"].get("$others") or {}).get(_said.KEY) == NO_EACH and not any(k_.startswith("$others") for k_ in on_name["cols"])
+         and all((on_name["meta"].get(sp_) or {}).get(_said.KEY) == NOT_ALONE % MEMBER_LEAVES["othersgeo"] for sp_ in ("close~/~othersgeo", "sma:5(othersgeo)")),
          (on_name["meta"], sorted(on_name["cols"])))
+    # EACH IS WRITTEN OUTERMOST: one spelling for one fact - a machine over an each, a ratio of two, a change of one; its source after it; what has no one meaning refused in words
+    lifts_ = {"sma:20($others)": "each(sma:20(close~/~othersgeo))", "$otherssma:20": "each(sma:20(close~/~othersgeo))", "each(sma:20(close))~/~each(sma:20(othersgeo))": "each(sma:20(close)~/~sma:20(othersgeo))",
+              "$others~d": "each(close~/~othersgeo~d)", "sma:20($others)~s/1W": "each(sma:20(close~/~othersgeo))~s/1W", "$otherssmas:20": "each(sma:20(close)~/~sma:20(othersgeo))"}
+    refused_ = {"each(close)~/~close": _EACH_BOTH, "each(each(close))": _EACH_ONE, "rank~usp500(each(close))": _EACH_FACT}
+    said_ = {}
+    for sp_, why_ in refused_.items():
+        try:
+            resolve(sp_)
+        except ValueError as ex_:
+            said_[sp_] = str(ex_)
+    chk2("EACH IS WRITTEN OUTERMOST: a machine over the preset is the each of the machine (sma:20 of it is each(sma:20(close / the others' geometric average))), a ratio of two eaches the each of the ratio, a change inside; an each beside a name's line, an each of an each and a rank of an each refused in words",
+         all(resolve(a_) == b_ for a_, b_ in lifts_.items()) and said_ == refused_, ({a_: resolve(a_) for a_ in lifts_}, said_))
+    chk2("A MEMBER'S MACHINE READS ITS CANDLES AND ITS GROUP ALONE: the others' geometric average a level the member's machine reads, a benchmark, the money flow or a window refused in words; read alone it is refused",
+         member_machine("close~/~othersgeo")[2] == LINE and _raises(lambda: member_machine("rspy:0")) and _raises(lambda: member_machine("cmffine:20")) and member_machine("cmf:20")[1] == "bar" and _raises(lambda: fact("close~/~othersgeo"))
+         and read_by_change("each(sma:20(close~/~othersgeo))") and read_by_change("each(sma:20(close)~/~sma:20(othersgeo))") and not read_by_change("each(rsi:14)") and not read_by_change("each(close~%~othersgeo)"))
     # A LAYER'S LINES ARE THE REPLY'S OWN FACT FOR THE SPEC THAT ASKED: on a hand group of three (its order B, A, C), the members' layer, each
     # member over the others at the chart's candles and at a set size of its own, and the spectrum - each reply names its members (the
     # spectrum its lines) under the spec that asked, in their order, and its columns are exactly that spec and each of them; the reply holds
@@ -3421,14 +3569,15 @@ def _selftest():
     layer_r = lambda recipe, avg, r_, t0, t1, eth: {"members": list(order_r), "m": [[float(i_ + 1)] * len(tape_r[r_]) for i_ in range(len(order_r))],
                                                      "in": [in_r(len(tape_r[r_])) for _ in order_r], "by": [[None if f_ else 0 for f_ in in_r(len(tape_r[r_]))] for _ in order_r], "held": ["the other group"]}
     group_r = {"recipe": {"kind": "rank"}, "avg": "hold", "tickers": list(order_r), "set": "full", "floor": 0}
-    sp_wk = "others~s/" + week_r
-    was_r = globals()["series_candles"], dq._load, GL_r.others, GL_r.member_lines
-    globals()["series_candles"], dq._load, GL_r.others, GL_r.member_lines = (lambda tk, g, r_, t0, t1, e, o: tape_r[r_]), (lambda: {}), layer_r, layer_r
+    sp_wk = "$others~s/" + week_r
+    each_r = lambda recipe, avg, r_, line_, t0, t1, eth: layer_r(recipe, avg, r_, t0, t1, eth)
+    was_r = globals()["series_candles"], dq._load, GL_r.each, GL_r.member_lines
+    globals()["series_candles"], dq._load, GL_r.each, GL_r.member_lines = (lambda tk, g, r_, t0, t1, e, o: tape_r[r_]), (lambda: {}), each_r, layer_r
     REGISTRY["rigladder"], PARAMS["rigladder"] = REGISTRY["spectrum"], PARAMS["spectrum"]   # a machine with a ladder of its own, named by no line written for it
     try:
-        got_r = indicators(["others", sp_wk, "members", "spectrum:5", "rigladder:5"], ticker=None, group=group_r, res=day_r)
+        got_r = indicators(["$others", sp_wk, "members", "spectrum:5", "rigladder:5"], ticker=None, group=group_r, res=day_r)
     finally:
-        globals()["series_candles"], dq._load, GL_r.others, GL_r.member_lines = was_r
+        globals()["series_candles"], dq._load, GL_r.each, GL_r.member_lines = was_r
         REGISTRY.pop("rigladder", None); PARAMS.pop("rigladder", None)
     named_r = lambda sp_, k_: ((got_r["meta"].get(sp_) or {}).get(k_))
     under_r = lambda sp_: sorted(k_ for k_ in got_r["cols"] if k_.startswith(sp_ + ":"))
@@ -3438,13 +3587,13 @@ def _selftest():
          "(and a source's at its own candles); the spectrum names its lines under its spec, the "
          "ladder's order, the columns exactly those, and so does a machine with a ladder of its own by the registry's fact alone (its outputs a function of its parameters), "
          "a machine of fixed outputs never; no list of members beside the specs",
-         all(named_r(sp_, "members") == order_r and under_r(sp_) == sorted(sp_ + ":" + m_ + x_ for m_ in order_r for x_ in ("", ":in", ":by")) for sp_ in ("others", sp_wk, "members"))
+         all(named_r(sp_, "members") == order_r and under_r(sp_) == sorted(sp_ + ":" + m_ + x_ for m_ in order_r for x_ in ("", ":in", ":by")) for sp_ in ("$others", sp_wk, "members"))
          and named_r("spectrum:5", "lines") == lines_r and under_r("spectrum:5") == sorted("spectrum:5:" + o_ for o_ in lines_r)
          and named_r("rigladder:5", "lines") == lines_r and under_r("rigladder:5") == sorted("rigladder:5:" + o_ for o_ in lines_r)
          and not any(lines_named(n_) for n_ in ("sma", "boll", "macd")) and lines_named("spectrum")
          and all(len(got_r["cols"][sp_wk + ":" + m_]) == len(tape_r[day_r]) for m_ in order_r) and "members" not in got_r
          and all(named_r(sp_, "held") == ["the other group"] and got_r["cols"][sp_ + ":" + m_ + ":in"][0] == 1 and got_r["cols"][sp_ + ":" + m_ + ":by"][-1] == 0
-                 for sp_ in ("others", "members") for m_ in order_r)
+                 for sp_ in ("$others", "members") for m_ in order_r)
          and all(got_r["cols"][sp_wk + ":" + m_ + ":in"][-1] == 0 and got_r["cols"][sp_wk + ":" + m_ + ":by"][-1] == 0 and named_r(sp_wk, "held") == ["the other group"] for m_ in order_r),
          ({k_: v_ for k_, v_ in got_r["meta"].items()}, sorted(got_r["cols"]), sorted(got_r)))
     # A LINE'S REACH (2026-11-04): stepped over only the slots it says it can reach, a line's value at a candle is the whole history's - on series with gaps, a candle with no range, a candle with no volume

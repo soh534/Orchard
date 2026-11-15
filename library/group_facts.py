@@ -16,6 +16,13 @@ groups.table. Five facts, each one number per name per candle, the one rule at e
                           says (rules.group_take, 2026-11-02: an amount's sum, a rate's mean), 1 = the largest
   breadth:n~g<T>          the share of its group's members whose close is above their own SMA n (breadth.share, the one definition);
                           NaN where fewer than two have one
+  othersgeo~g<T>          THE GEOMETRIC AVERAGE OF THE OTHERS OF ITS GROUP as one continuous line for the name: at each candle the mean
+  groupgeo~g<T>           log change of the names it was grouped with over that candle (its group at the slot before - known when the
+                          candle began), less itself (othersgeo) or all of them (groupgeo), accumulated; a machine over it is the
+                          engine's, stepped over the name's own series (_geo_of). TWO READINGS OF A GROUP THROUGH TIME STAND SIDE BY SIDE
+                          FOR NOW: group~g and gvalue~g read the group as it stands at the candle, looked back (a value per candle, its
+                          path that candle's own); othersgeo and groupgeo read the group each candle had, one line through time (the
+                          preset's definition: group_line's others' line)
   The security the fact is read FOR is the source tag every line carries ('~s/1D', '~sNVDA@2018-01-02/1D'). NaN where the name has no
   group at the candle (groups.py says when: outside the set, among the root's atoms, no window behind the candle yet).
 
@@ -37,9 +44,9 @@ import exchange_time as XT
 from memo import Memo
 import groups as _g
 
-NAMES = ("group", "gvalue", "rank", "grank", "breadth")
+NAMES = ("group", "gvalue", "rank", "grank", "breadth", "othersgeo", "groupgeo")
 _TAG = r"~g([A-Za-z0-9_\-]+)"
-_SPEC = re.compile(r"^(group|gvalue|rank|grank|breadth)(?::([1-9][0-9]*))?" + _TAG + r"(?:\((.+)\))?$")
+_SPEC = re.compile(r"^(group|gvalue|rank|grank|breadth|othersgeo|groupgeo)(?::([1-9][0-9]*))?" + _TAG + r"(?:\((.+)\))?$")
 _TABLES = Memo(8)                                 # the group facts' tables kept in memory per process (the newest) (memo.py: the request threads share it)
 
 
@@ -64,6 +71,8 @@ def split(spec):
         if inner or not n or int(n) < 2:
             raise ValueError("a group's breadth names its SMA's period: breadth:n~g<grouping>")
         return name, g, int(n)
+    if name in GEO and (n or inner):
+        raise ValueError("a group's geometric average names no line and no number: %s~g<grouping>" % name)
     if name == "group" and (n or inner):
         raise ValueError("a group's line is group~g<grouping>; another line of it is read as its value: gvalue~g<grouping>(sma:50)")
     if name == "gvalue":                                                       # ITS GROUP'S VALUE OF A LINE (2026-11-04, one head with the language): gvalue~g<T>(sum:63(flow)), its members' values at the candle, taken by what the line measures
@@ -179,6 +188,58 @@ def _group_line(line, g, size, parts):
     return out
 
 
+GEO = {"othersgeo": True, "groupgeo": False}       # THE GEOMETRIC AVERAGE OF A NAME'S GROUP AS A LINE: of its group less itself (True), of its whole group (False)
+
+
+def _geo_of(g, size, parts, less):
+    """name x slot: ONE CONTINUOUS LINE PER NAME - the accumulated mean log change over each candle of the names it was grouped with over
+    that candle (its group at the slot before: the group known when the candle began, chosen at the close before), less itself when `less`;
+    each counted where it has a candle there and a level before it (world.counted: its whole change since its last close enters there once;
+    one with no candle is not counted - unknown is not zero). None counted: no step, the average holds. 100 x exp of the accumulation from the
+    cut's first slot; a value where the name had a group over the candle with another member (any member, its whole group) holding a level by
+    its end, else NaN. The same definition as a group's others' line (group_line._geo_steps, _mean_of), its membership the grouping's own at
+    the slot before - so a slot's value reads nothing after its end, and the line never moves behind a later candle."""
+    import facts as _f
+    import world as W
+    G = _g.table(g, size, parts)
+    ds = dq._load()
+    first = int(ds["matrix"]["starts"][0])
+    reach = XT.reach(XT.Calendar.xnys(), XT.now_ns(), size)
+    M = (_g.MATRIX or _f.MATRIX or W.matrix)(ds, g["set"], dq.FLOOR, size, first, reach, parts)
+    if list(M.ids) != G["ids"] or M.m != len(G["ends"]):
+        raise RuntimeError("the group table and the set's matrix disagree on names or slots")
+    import group_line as _gl
+    C = np.asarray(M.vals("c", 0, M.m, masked=False), dtype=np.float64)
+    fi = _gl._ffill_index(C)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        lev = np.log(np.where(fi >= 0, np.take_along_axis(C, np.maximum(fi, 0), axis=1), np.nan))
+    grp = G["group"]
+    n, m = C.shape
+    acc = np.zeros(n)
+    out = np.full((n, m), np.nan)
+    import derivations as _dv
+    for j in range(1, m):
+        _dv.check()
+        lab = grp[:, j - 1]
+        inn = lab >= 0
+        if not inn.any():
+            continue
+        K = int(lab.max()) + 1
+        ok = W.counted(inn, C[:, j]) & ~np.isnan(lev[:, j - 1])
+        d = np.where(ok, lev[:, j] - lev[:, j - 1], 0.0)
+        S = np.bincount(lab[ok], weights=d[ok], minlength=K)
+        N = np.bincount(lab[ok], minlength=K)
+        lv = inn & ~np.isnan(lev[:, j])
+        H = np.bincount(lab[lv], minlength=K)                          # the members holding a level by the candle's end, per group
+        li = np.where(inn, lab, 0)
+        cnt = N[li] - (ok if less else 0)
+        step = np.where(inn & (cnt > 0), (S[li] - (d if less else 0.0)) / np.maximum(cnt, 1), 0.0)
+        acc = acc + step
+        has = inn & ((H[li] - (lv if less else 0)) > 0)
+        out[has, j] = 100.0 * np.exp(acc[has])
+    return out
+
+
 def _within(vals, grp, count):
     """name x slot -> each name's place among its group's members with a value at the slot (1 = the largest; equals share the better place)."""
     n, m = vals.shape
@@ -268,7 +329,7 @@ def table(spec, size, parts=_c.SESSION):
     if name in ("rank", "grank") or (name == "gvalue" and not own_line):
         T = _f.table(inner, g["set"], size, parts, _f.MATRIX)
         read.append(T["final"])
-    elif name != "group" and not own_line:
+    elif name not in ("group",) + tuple(GEO) and not own_line:
         Tc, Ta = _f.table("close", g["set"], size, parts, _f.MATRIX), _f.table("sma:%d" % inner, g["set"], size, parts, _f.MATRIX)
         read += [Tc["final"], Ta["final"]]
     key = (spec, size, parts, tuple(read), id(_g.MATRIX), id(_f.MATRIX), reach)
@@ -283,6 +344,8 @@ def table(spec, size, parts=_c.SESSION):
         vals = _taken(np.where(T["member"], T["vals"], np.nan), G["group"], G["count"], _rl.group_take(inner))
     elif name == "group":
         vals = _group_line(None, g, size, parts)
+    elif name in GEO:
+        vals = _geo_of(g, size, parts, GEO[name])
     elif name in ("rank", "grank"):
         if T["ids"] != G["ids"]:
             raise RuntimeError("the group table and the line's table disagree on names")
@@ -455,6 +518,31 @@ def _selftest():
         # slot 1: SMA 2 - A 11 (close 12 above), B 29 (28 below) -> {A, B} 0.5; C 12 (13 above), D 5 (5 not above) -> 0.5
         chk("THE GROUP'S BREADTH above own SMA 2 at slot 1: {A, B} one of two above = 0.5, {C, D} 0.5; E none (no group)",
             abs(B2[0, 1] - 0.5) < 1e-12 and abs(B2[1, 1] - 0.5) < 1e-12 and abs(B2[2, 1] - 0.5) < 1e-12 and np.isnan(B2[4, 1]), B2[:, 1].tolist())
+        # THE GEOMETRIC AVERAGE OF A NAME'S GROUP IS ONE CONTINUOUS LINE: each candle's step over the names it was grouped with over it (its
+        # group at the slot before); the tree's change at slot 3 is taken from slot 4; a name with no candle is not counted (B at slot 2), its
+        # whole change since entering at its next one; no group over the candle, no value, and the accumulation holds (E before slot 4, B after)
+        OG, GG = table("othersgeo" + T, g["res"])["vals"], table("groupgeo" + T, g["res"])["vals"]
+        lg = np.log
+        a4 = lg(26 / 30) + (lg(30 / 16) + lg(5 / 4)) / 2
+        want_A = [None, 100 * 28 / 30, 100 * 28 / 30, 100 * 26 / 30, 100 * np.exp(a4), 100 * np.exp(a4 + (lg(30 / 30) + lg(6 / 5)) / 2)]
+        want_E = [None, None, None, None, 100 * np.exp((lg(18 / 16) + lg(30 / 16)) / 2), 100 * np.exp((lg(18 / 16) + lg(30 / 16)) / 2 + (lg(20 / 18) + lg(30 / 30)) / 2)]
+        want_B = [None, 120.0, 140.0, 160.0, None, None]
+        same_ = lambda got_, want_: all((w_ is None and got_[k_] != got_[k_]) or (w_ is not None and abs(got_[k_] - w_) <= 1e-9 * abs(w_)) for k_, w_ in enumerate(want_))
+        chk("THE OTHERS' GEOMETRIC AVERAGE OF A NAME'S GROUP IS ONE CONTINUOUS LINE, by hand: each candle's step over those it was grouped with at the slot before (the tree's change at slot 3 taken from slot 4), a name with no candle not counted and its whole change entering at its next, no group over the candle no value and the average holding",
+            same_(OG[0], want_A) and same_(OG[4], want_E) and same_(OG[1], want_B) and abs(GG[0, 1] - 100 * np.exp((lg(12 / 10) + lg(28 / 30)) / 2)) < 1e-9 and abs(OG[3, 1] - 100 * 13 / 11) < 1e-9,
+            (OG.tolist(), want_A, want_E, want_B))
+        _TABLES.clear(); _g._TABLES.clear(); _f._TABLES.clear()
+        _g.MATRIX = _f.MATRIX = _W.hand(ids, st_[:4], en_[:4], {k_: v_[:, :4] for k_, v_ in F.items()}, member[:, :4])   # the world as of slot 3: nothing after it
+        try:
+            OG4, GG4 = table("othersgeo" + T, g["res"])["vals"], table("groupgeo" + T, g["res"])["vals"]
+        finally:
+            _TABLES.clear(); _g._TABLES.clear(); _f._TABLES.clear()
+            _g.MATRIX = _f.MATRIX = _W.hand(ids, st_, en_, F, member)
+        chk("A LINE'S PAST NEVER MOVES: the geometric averages made with the world through slot 3 and again through slot 5 (the group changing after slot 3) - every value through slot 3 the same",
+            OG4.shape[1] == 4 and np.array_equal(np.isnan(OG4), np.isnan(OG[:, :4])) and np.allclose(np.nan_to_num(OG4), np.nan_to_num(OG[:, :4]), rtol=0, atol=0)
+            and np.array_equal(np.isnan(GG4), np.isnan(GG[:, :4])) and np.allclose(np.nan_to_num(GG4), np.nan_to_num(GG[:, :4]), rtol=0, atol=0), (OG4.tolist(), OG[:, :4].tolist()))
+        chk("...a machine over it is the engine's, stepped over the name's own series; it names no line and no number",
+            line_of("sma:2(othersgeo" + T + ")~s/1D") == (["sma:2"], "othersgeo" + T) and _refused(lambda: split("othersgeo" + T + "(close)"), "no line") and _refused(lambda: split("othersgeo:2" + T), "no line"))
         col = columns("rank" + T + "(close)", "1D", "A")
         chk("THE NAME'S COLUMNS: A's rank at each candle (first with C at slot 3, both close at 16), the valued ones alone, closes-only", col["c"].tolist() == [2, 2, 1, 1, 2, 2] and len(col["start"]) == 6, col["c"].tolist())
         chk("REFUSED, SAYING WHY: a rank without its line, a line naming a source, a breadth without its period, a machine over the group's line asked as a table with outers split",

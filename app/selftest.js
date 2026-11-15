@@ -5013,7 +5013,7 @@
       selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
       await until(() => { flush(); return !!_subjects && !!opt(); }, 15000);
       const onName = opt(), nameGrey = !!onName && onName.disabled;
-      const why = ((((_subjects.kinds[addKind()] || {}).machines || []).find(m => m.key === "others")) || {}).why || "";   // the server's words for a name (subjects.NO_OTHERS)
+      const why = ((((_subjects.kinds[addKind()] || {}).lines || []).find(m => m.key === "others")) || {}).why || "";   // the server's words for a name (subjects.NO_EACH): the preset is a saved line
       _dockOpen.map = true; $("mapGroup").value = "super"; $("mapGroup").dispatchEvent(new Event("change", { bubbles: true })); flush();
       let hdr = null;
       await until(() => { paint(); hdr = [...document.querySelectorAll("svg *")].find(el => { const d = el.__data__; return d && d.data && d.data.recipe && d.data.recipe.kind === "super" && typeof d.leaves === "function" && d.leaves().length === 2; }); return !!hdr; }, 180000);
@@ -5091,6 +5091,90 @@
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.length = n0; $("indSres").value = sresWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); flush(); }
     log(ok, "each member ÷ the others: a group holding a member with no candle in the view draws the other members' lines, each with its word and %, and says that member in words in the pane, never an absent line - and so do the members' lines beneath the group's line; a member counted at no candle of the stretch asked is listed by neither pane", note);
+  });
+
+  // EACH MEMBER ÷ THE OTHERS IS MADE OF PARTS: the preset is the saved line each(close~/~othersgeo); its smoothing is the saved line
+  // sma:n($others) - a machine over an each is the each of the machine - and its other form the saved line each(sma:n(close)~/~sma:n(othersgeo)).
+  // On a group of three charted over the last 126 trading days, the three added from the add row at 20 candles: each draws one line per
+  // member on a logarithmic axis from the view's left edge, each word with its % at its right end; the smoothing equals, member by member,
+  // the mean of the preset's own last 20 values of that member (by hand, from the preset's reply), at every candle the view holds 20 of them.
+  await step("each member ÷ the others is made of parts: on a group's chart the SMA of the preset draws one line per member, and so does the ratio of the smoothings; the SMA equals the mean of the preset's own last 20 values of each member, by hand", async () => {
+    let ok = false, note = "";
+    const n0 = activeInds.length, tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, sresWas = $("indSres").value, perWas = $("indPeriod").value;
+    try {
+      _dockOpen.chart = true;
+      const key = "⌀rig each";
+      chartGroupAvg("rig each", rigRecipe(dates.length - 300, 1, 3), "suite");
+      const mem = await groupLanded(key);
+      if (!mem || mem.length !== 3) { throw new Error("the group's members: " + JSON.stringify(mem)); }
+      setView(days(dates.length - 126, dates.length - 1, view.res), true); flush();
+      const pctEnd = e => / [-−]?[\d,]+(\.\d+)?%$/.test(e.textContent);
+      const t0 = performance.now();
+      for (const [k, n] of [["others", ""], ["otherssma", "20"], ["otherssmas", "20"]]) { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); $("indSres").value = ""; $("indPeriod").value = n; $("indAdd").click(); flush(); }
+      const chips = activeInds.slice(n0);
+      const panesOf = () => [...$("stockBody").querySelectorAll("svg")].filter(s => s.dataset.ylog === "1" && s !== $("priceChart") && [...s.querySelectorAll("text.lineEnd")].filter(pctEnd).length === 3);
+      let panes = [];
+      await until(() => { paint(); panes = panesOf(); return panes.length === 3; }, 90000);
+      const secs = (performance.now() - t0) / 1000;
+      if (panes.length !== 3) { throw new Error("drew " + panes.length + " of the 3 panes, asked " + JSON.stringify(chips.map(d => d.key + " " + (d.period || "")))); }
+      const W = drawn(), A = W.bv.src._args, at = sp => _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], sp);
+      const specs = chips.map(d => indSpec(d, W.a, W.b)), L = specs.map(sp => layerLines(onSlots(at(sp), W.bv), sp, "members"));
+      const same = L.every(x => JSON.stringify(x.map(g => g.id)) === JSON.stringify(L[0].map(g => g.id))) && L[0].length === 3;
+      let checked = 0, worst = 0;
+      for (const g of L[0]) {
+        const s = L[1].find(x => x.id === g.id), seen = [];
+        for (let t = 0; t < g.arr.length; t++) {
+          if (g.arr[t] == null) { continue; }
+          seen.push(g.arr[t]);
+          if (seen.length >= 20 && s.arr[t] != null) { const want = seen.slice(-20).reduce((p, v) => p + v, 0) / 20; worst = Math.max(worst, Math.abs(s.arr[t] / want - 1)); checked++; }
+        }
+      }
+      const words = panes.map(p => [...p.querySelectorAll("text.lineEnd")].filter(pctEnd).map(e => e.textContent));
+      ok = same && checked > 50 && worst < 1e-12 && words.every(w => w.length === 3);
+      note = "members " + mem.map(tickerOf).join(" ") + " · asked " + JSON.stringify(specs) + " · the same members in all three " + same + " · the SMA by hand at " + checked + " candles, the largest difference " + worst.toExponential(2)
+        + " · each pane's words " + JSON.stringify(words) + " · " + secs.toFixed(2) + " s from the three added to the three drawn";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.length = n0; $("indSres").value = sresWas; $("indPeriod").value = perWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); flush(); }
+    log(ok, "each member ÷ the others is made of parts: on a group's chart the SMA of the preset draws one line per member, and so does the ratio of the smoothings; the SMA equals the mean of the preset's own last 20 values of each member, by hand", note);
+  });
+
+  // A RULE ON A NAME READS ITS CLOSE OVER THE GEOMETRIC AVERAGE OF THE OTHERS OF ITS GROUP (group_facts: othersgeo, one continuous line per
+  // name): on AAPL's chart over a year, the chart's own door asked for that line over its S&P 500 sector, its SMA 20, and a rule - in when the
+  // line crosses above its SMA 20, out when below, at the next open - run by the engine on the same candles. The chart holds what the rule
+  // read (both lines with values at every candle of the year) and THE SEAM: every trade the run took began at the next open after a candle
+  // where the chart's line crossed above its SMA and ended at the next open after one where it crossed below, and every crossing has its trade
+  await step("a rule on a name reading its close over the geometric average of the others of its group runs, and the chart holds what it read: every entry and exit at the next open after the chart's own line crossed its SMA 20, every crossing its trade", async () => {
+    const NAME = "a rule on a name reading its close over the geometric average of the others of its group runs, and the chart holds what it read: every entry and exit at the next open after the chart's own line crossed its SMA 20, every crossing its trade";
+    const back = await stage({ chart: ID.AAPL });
+    let ok = false, note = "";
+    try {
+      click(periodBtn("1Y")); paint();
+      await until(() => lenIs("1Y"), 15000);
+      let W = null;
+      await until(() => { W = drawn(); return !!W && !W.pending && !!W.bv.src && !W.bv.src.loading; }, 30000);
+      const T = "~g" + b64url(JSON.stringify({ g: "sector", set: "sp500" }));   // the sector grouping of the S&P 500 (groups.tag: its recipe packed)
+      const ratio = "close~s/1D~/~othersgeo" + T + "~s/1D", sm = "sma:20(" + ratio + ")";
+      const rule = { buy: [{ when: { src: ratio, what: "cross_up", obj: { src: sm } }, exec: "next_open" }], sell: [{ when: { src: ratio, what: "cross_down", obj: { src: sm } }, exec: "next_open" }] };
+      const spec = "rule:" + b64url(JSON.stringify(rule)), A = W.bv.src._args;
+      const t0 = performance.now(), ask = () => _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], [ratio, sm, spec].join(","));
+      let e = null;
+      await until(() => { e = ask(); return !!e && !e.loading && (!!e.err || !!e.cols); }, 180000);
+      const secs = (performance.now() - t0) / 1000;
+      if (!e || e.err || !e.cols) { throw new Error("the chart's ask did not land: " + (e && e.err)); }
+      const r = e.cols[ratio] || [], s = e.cols[sm] || [], R = (e.rects || {})[spec] || [], said = ((e.meta || {})[spec] || {}).error;
+      if (said) { throw new Error("the run refused: " + said); }
+      const known = (i) => [r[i], s[i], r[i - 1], s[i - 1]].every(v => v != null);
+      const ups = [], dns = [];
+      for (let i = 1; i < r.length; i++) { if (known(i) && r[i] > s[i] && !(r[i - 1] > s[i - 1])) { ups.push(i + 1); } if (known(i) && r[i] < s[i] && !(r[i - 1] < s[i - 1])) { dns.push(i + 1); } }
+      const ins = R.map(x => x.a).filter(k => k >= 0), outs = R.filter(x => x.why !== "open").map(x => x.b);
+      const valued = r.filter(v => v != null).length, sValued = s.filter(v => v != null).length;
+      const seam = ups.length >= 3 && JSON.stringify(ins) === JSON.stringify(ups.filter(k => k < r.length)) && JSON.stringify(outs) === JSON.stringify(dns.filter(k => k < r.length));
+      ok = valued === r.length && sValued === s.length && r.length > 200 && R.length >= 3 && seam;
+      note = r.length + " candles · the line valued at " + valued + ", its SMA 20 at " + sValued + " · " + R.length + " trades · entries " + JSON.stringify(ins.slice(0, 10)) + " after crossings above " + JSON.stringify(ups.slice(0, 10))
+        + " · exits " + JSON.stringify(outs.slice(0, 10)) + " after crossings below " + JSON.stringify(dns.slice(0, 10)) + " · the seam " + seam + " · " + secs.toFixed(2) + " s the chart's ask";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { back(); }
+    log(ok, NAME, note);
   });
 
   // ONE TREATMENT FOR A NAME NOT IN THE CLUSTER, IN BOTH PANES: a lifelong cluster whose members change inside the view - GLW's of the
@@ -6050,6 +6134,7 @@
         offers(kind + " swings", $("indInput"), S.kinds[kind].swings, [o => o.value === ""]);
       };
       check("name");
+      const eachKeys = JSON.stringify(addSet(S.kinds.name).filter(x => _language[x.key] && _language[x.key].each).map(x => x.key));   // the saved lines whose record says each: a line for every member of a group
       const nameGreys = JSON.stringify(addSet(S.kinds.name).filter(x => !x.taken).map(x => x.key));   // A NAME'S CHART TAKES ALL BUT WHAT READS A GROUP'S MEMBERS: each member \u00f7 the others, greyed in its words
       const rigged = JSON.parse(JSON.stringify(S));      // a rigged set moves the menu: the page holds no list of its own
       rigged.kinds.name.machines.find(x => x.key === "ema").taken = false; rigged.kinds.name.machines.find(x => x.key === "ema").why = "rigged reason";
@@ -6090,7 +6175,7 @@
       _subjects = S; flush();
       const funds = S.sector_funds.length === 11 && S.sector_funds.every(f => f.key && f.shown && f.words) && allThere && followsSet;
       stackMode = stackWas; flush();
-      ok = !bad.length && riggedOk && kindGroup && noAdd && onName && atPane && funds && seen.lifelong > 0 && nameGreys === JSON.stringify(["others"]);
+      ok = !bad.length && riggedOk && kindGroup && noAdd && onName && atPane && funds && seen.lifelong > 0 && nameGreys === eachKeys && eachKeys.includes('"others"');
       note = (bad.length ? bad.slice(0, 6).join(" | ") + " · " : "") + "greyed per kind " + JSON.stringify(seen) + " · a name greys " + nameGreys + " · a rigged set moves the menu " + riggedOk + " · on a group's chart the row reads as a group " + kindGroup + " · a greyed pick adds nothing and says why " + noAdd + " (" + said.slice(0, 80) + ") · on QQQ it is a name's " + onName + " · a refused indicator's words at its pane " + atPane + " (" + atrWords.slice(0, 50) + ") · the sector stack follows the set " + funds;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { _subjects = setNow || _subjects; stackMode = stackWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); activeInds.length = n0; $("indOn").value = onWas; $("indType").value = typeWas; selectedTicker = tkWas; flush(); }

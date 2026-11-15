@@ -308,13 +308,13 @@ class Sourced:
             self.m, self.feed, self.side, self.ev = None, None, None, {}
             return
         rt = I.split_ratio(spec)
-        if rt is not None and len(I.securities(spec)) > 1:                 # A RATIO OF TWO SOURCES (2026-10-20), at any depth: each side read where it lives
+        if rt is not None and (len(I.securities(spec)) > 1 or any(I.universe_line(I._OPERAND.match(p_).group(1)) is not None for p_ in rt[1:])):   # A RATIO OF TWO SOURCES (2026-10-20), at any depth: each side read where it lives - a universe's or a group's fact among them, read for this security through the door
             if self.swing or col is not None:
                 raise ValueError("a ratio of two sources is a value: %s" % I.spoken(spec))
             pair = []
             for p in rt[1:]:
                 m_ = I._OPERAND.match(p)
-                pair.append(Sourced(m_.group(1), m_.group(2), rule_res))
+                pair.append(Sourced(m_.group(1), m_.group(2), rule_res, own))
             self.pair = tuple(pair)
             self.dist = I.ratio_sep(spec) == I.DIST_SEP                       # a distance of the two (2026-10-21)
             for o in rt[0]:                                               # the indicators of the ratio, inside out
@@ -2204,6 +2204,12 @@ def _selftest():
     got_d = [(XT.wall(f["t"])[5:16], f["side"]) for f in rd_["result"].fills]
     chk("...ON CANDLES OF THE SIZE IT NAMES THE NUMBER IS ITSELF: 1-day candles - day 1's 0.45 M above 0.39 (bought at day 2's open, sold after one candle at day 3's); day 3's "
         "0.342 M not above", got_d == [(d3[1][5:] + " 09:30", "BUY"), (d3[2][5:] + " 09:30", "SELL")], got_d)
+    import groups as _gp_r
+    T_r = _gp_r.tag({"g": "sector", "set": "sp500"})
+    ratio_r = "close~s/" + DAY + "~/~othersgeo" + T_r + "~s/" + DAY
+    pair_r = Sourced("sma:20(" + ratio_r + ")", None, DAY, "T@1")
+    chk("A RATIO ONE SIDE OF WHICH IS A GROUP'S FACT IS A RATIO OF TWO SOURCES: each side read where it lives - the close on the rule's own candles, the geometric average of the others of its group for the rule's security through the door - the SMA over the ratio stepped as the engine steps a ratio's machines",
+        pair_r.pair is not None and pair_r.pair[1].line == "othersgeo" + T_r + "~sT@1" and pair_r.pair[0].line is None and len(pair_r.outers) == 1, (pair_r.pair, pair_r.pair and pair_r.pair[1].line))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
