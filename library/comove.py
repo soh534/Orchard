@@ -413,7 +413,7 @@ class Struct:
 
     @property
     def chain_key(self):
-        return f"{self.kind}|{self.floor!r}|{self.res}|{self.win}|chains2|{wtree()}"   # a lineage is a lineage of one tree's nodes: the chains restart with the tree's version (2026-10-26)
+        return f"{self.kind}|{self.floor!r}|{self.res}|{self.win}|chains3"   # THE CHAINS ARE MEMORY, KEYED BY THE CLUSTERING THEY FOLLOW (its set, size and window): never the tree builder's code, for they cannot be made again (chains3: chains2 carried the code identity)
 
     def prev(self, prev_b):
         """The same window ending at another moment (the previously shown one): the structure continuity is read against."""
@@ -858,8 +858,8 @@ def _selftest():
     _wid2 = _cm.wtree()
     _cm._wt_node.__code__ = _code
     _cm._WTREE_ID.clear()
-    chk("THE TREE'S IDENTITY is the code that makes a tree: the same read again, another once a function the build reaches runs other code; the tree's names and its chains carry it",
-        _wid == _cm.wtree() and _wid2 != _wid and _rig_struct(_Ua, 0, 30).chain_key.endswith("|" + wtree()) and _names_key(_rig_struct(_Ua, 0, 30)).endswith("|" + wtree()), f"{_wid} then {_wid2}")
+    chk("THE TREE'S IDENTITY is the code that makes a tree: the same read again, another once a function the build reaches runs other code; the chains' key carries no code",
+        _wid == _cm.wtree() and _wid2 != _wid and wtree() not in _rig_struct(_Ua, 0, 30).chain_key, f"{_wid} then {_wid2}")
     _S30 = _rig_struct(_Ua, 0, 30); _M30 = _S30.M                                  # A STRUCTURE IS MADE OF ENDED CANDLES (2026-10-27)
     _Sin = Struct("rig", 0.0, "1D", 31, int(_M30.ends[30]) - 3_600_000_000_000, "0", M=_M30, facts=_S30._facts)   # a moment an hour before the 31st candle's end: inside it
     _S29 = Struct("rig", 0.0, "1D", 31, int(_M30.ends[29]), "0", M=_M30, facts=_S30._facts)
@@ -963,6 +963,53 @@ def _selftest():
     r0 = cluster_names_resolved(S(0, N - 7), prev_b=b_at(N - 1))
     chk("seam: served against each other, both resolve the circle to ONE chain, the older lineage's (born at the earlier window); the names are untouched",
         r1[abcS]["chain"] == r0[abc0]["chain"] == s0[abc0]["chain"] and r1[abcS]["name"] == s1[abcS]["name"] and r0[abc0]["name"] == s0[abc0]["name"])
+    # (1a2e) MEMORY IS NEVER KEYED BY CODE: a registry and its chains made and kept on disk; the tree builder's identity moves (an edit that changes no value); in a
+    # process that forgot everything the trees are made again under the new identity and the same registry and chains are read - not one name made again
+    import tempfile as _tfm, shutil as _shm
+    _tdm = Path(_tfm.mkdtemp(prefix="orchard-memory-"))
+    _was_m = (globals()["CACHE_DIR"], globals()["DISK_CACHE"], dict(_WTREE_ID), globals()["_LEADER_RULES"])
+    globals()["CACHE_DIR"], globals()["DISK_CACHE"] = _tdm, True
+    try:
+        _NAMES.clear(); _CHAIN_ALIAS.clear(); _WTREE.clear()
+        _WTREE_ID["id"] = "identity-before"
+        cluster_names_resolved(S(6, N - 1)); cluster_names_resolved(S(0, N - 7))   # the seam: two windows reached apart, then served against each other - an alias kept
+        m_before = cluster_names_resolved(S(6, N - 1), prev_b=b_at(N - 7))
+        trees_before = sorted(p_.name for p_ in _tdm.glob("wtree_*"))
+        chains_before = {p_.name: p_.read_bytes() for p_ in _tdm.glob(KEPT_MEMORY + "*")}
+        _NAMES.clear(); _CHAIN_ALIAS.clear(); _WTREE.clear()
+        _WTREE_ID["id"] = "identity-after"
+        made_again = []
+        globals()["_LEADER_RULES"] = {k_: (lambda *a_, **k2_: made_again.append(1) or {}) for k_ in _was_m[3]}   # a registry made again would ask the leader rule
+        m_after = cluster_names_resolved(S(6, N - 1), prev_b=b_at(N - 7))
+        trees_after = sorted(p_.name for p_ in _tdm.glob("wtree_*"))
+        chains_after = {p_.name: p_.read_bytes() for p_ in _tdm.glob(KEPT_MEMORY + "*")}
+        chk("MEMORY IS NEVER KEYED BY CODE: the builder's identity moved, the trees made again under it (new files beside the old), and the same names and chains read back - not one registry made again, the chains' file the same",
+            m_after == m_before and not made_again and len(trees_after) > len(trees_before) and chains_after == chains_before and len(chains_before) == 1, str((len(m_before), m_after == m_before, made_again, len(trees_before), len(trees_after), len(chains_before), chains_after == chains_before)))
+        # THE ONE FILL: memory written under a code identity (names2, chains2) carried to the keys of what it is; nothing overwritten, another identity's not taken
+        globals()["_LEADER_RULES"] = _was_m[3]
+        _NAMES.clear(); _CHAIN_ALIAS.clear(); _WTREE.clear()
+        for p_ in list(_tdm.iterdir()):
+            p_.unlink()
+        Sx = S(3, N - 1)
+        tx = dict(world_tree(Sx))
+        reg_x = {"n1": {"name": "Z", "chain": "1:n1"}}
+        fileio.write_json(_tdm / "wtree_old.json", dict(tx, key=Sx.key + "|OLDID"))
+        fileio.write_json(_tdm / ("names_" + hashlib.sha1((Sx.key + "|names2|" + LEADER_RULE + "|OLDID").encode()).hexdigest()[:16] + ".json"), reg_x)
+        fileio.write_json(_tdm / ("names_" + hashlib.sha1((Sx.key + "|names2|" + LEADER_RULE + "|OTHERID").encode()).hexdigest()[:16] + ".json"), {"n1": {"name": "W", "chain": "2:n1"}})
+        fileio.write_json(_tdm / (KEPT_MEMORY + hashlib.sha1(("|".join(Sx.key.split("|")[:4]) + "|chains2|OLDID").encode()).hexdigest()[:16] + ".json"), {"9:a": "1:b"})
+        got_c = carry_memory([_tdm], "OLDID", log=lambda s_: None)
+        carried_n = fileio.read_json(_names_path(_names_key(Sx, tx))) if _names_path(_names_key(Sx, tx)).exists() else None
+        carried_c = fileio.read_json(_chains_path(Sx.chain_key)) if _chains_path(Sx.chain_key).exists() else None
+        fileio.write_json(_names_path(_names_key(Sx, tx)), {"kept": True})
+        again_c = carry_memory([_tdm], "OLDID", log=lambda s_: None)
+        chk("THE ONE FILL: a registry written under a code identity is carried to its structure and its tree's shape, the chains to their clustering; carried again, a key that holds memory keeps it; another identity's registry is not taken",
+            got_c == {"trees": 1, "names": 1, "chains": 1} and carried_n == reg_x and carried_c == {"9:a": "1:b"} and again_c == {"trees": 1, "names": 0, "chains": 0}
+            and fileio.read_json(_names_path(_names_key(Sx, tx))) == {"kept": True}, str((got_c, carried_n, carried_c, again_c)))
+    finally:
+        globals()["CACHE_DIR"], globals()["DISK_CACHE"], globals()["_LEADER_RULES"] = _was_m[0], _was_m[1], _was_m[3]
+        _WTREE_ID.clear(); _WTREE_ID.update(_was_m[2])
+        _NAMES.clear(); _CHAIN_ALIAS.clear(); _WTREE.clear()
+        _shm.rmtree(_tdm, ignore_errors=True)
     # parent's - (1+r)/(1+ref)-1, the chart's ÷ form; the root stays raw in every lens (its reference is the numeraire); an atom's
     # parent is the node that owns it; a mass under the parent lens whose parent is the root reads the same as under the world lens
     SL = S(3, N - 1); tL = world_tree(SL); rootId = tL["root"]["id"]; parL = _wt_parents(tL["root"]); tks = {s["t"] for s in U["stocks"]}
@@ -1783,7 +1830,7 @@ def _chain_aliases(S):
     if hit is not None:
         return hit
     out = {}
-    fpath = CACHE_DIR / (KEPT_MEMORY + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
+    fpath = _chains_path(key)
     if DISK_CACHE and fpath.exists():
         try:
             out = fileio.read_json(fpath)
@@ -1799,7 +1846,7 @@ def _chain_save(S):
     key = S.chain_key
     try:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        fpath = CACHE_DIR / (KEPT_MEMORY + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
+        fpath = _chains_path(key)
         fileio.write_json(fpath, _CHAIN_ALIAS.get(key) or {})
     except Exception:
         pass
@@ -1881,8 +1928,8 @@ def _names_resolved(S, prev_b, raw):
     alias = _chain_aliases(S)
     changed = False
     if prev_b is not None and int(prev_b) != S.b:
-        pkey = _names_key(S.prev(prev_b))
-        prev_names = _NAMES.get(pkey)
+        Sp = S.prev(prev_b)
+        prev_names = _NAMES.get(_names_key(Sp, world_tree(Sp)))
         if prev_names:
             for cid, pid in world_lineage(S, prev_b).items():
                 a, b = raw.get(cid), prev_names.get(pid)
@@ -1916,8 +1963,66 @@ def _nodes_of(root):
     return out
 
 
-def _names_key(S):
-    return S.key + "|names2|" + LEADER_RULE + "|" + wtree()     # the names are a tree's: they live and die with its version (names2, 2026-11-03: one name a circle, no name on two)
+def _tree_shape(tree):
+    """WHAT A NAME REGISTRY NAMES: the tree's nodes, each with its depth and the names directly under it, hashed - never the code that made it. A tree made
+    again by other code that cuts the same circles has the same shape, so its registry is the same memory; a tree that cuts other circles another shape."""
+    h = hashlib.sha1()
+    for nd, d in _nodes_of(tree["root"]):
+        h.update(("%s|%d|%s\n" % (nd["id"], d, ",".join(nd.get("atoms") or []))).encode())
+    return h.hexdigest()[:16]
+
+
+def _names_key(S, tree):
+    """A NAME REGISTRY IS MEMORY, KEYED BY WHAT IT NAMES: the structure (its set, window, size, moment and the closes it is made of), the leader rule and the
+    tree's shape - never the builder's code, for a registry cannot be made again from a key (names3: names2 carried the tree's code identity)."""
+    return S.key + "|names3|" + LEADER_RULE + "|" + _tree_shape(tree)
+
+
+def _names_path(key):
+    return CACHE_DIR / ("names_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
+
+
+def _chains_path(key):
+    return CACHE_DIR / (KEPT_MEMORY + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
+
+
+def carry_memory(folders, was, log=print):
+    """THE MEMORY CARRIED TO ITS KEYS (the one fill of the new location, names3 and chains3): the name registries and chains written under the tree builder's code
+    identity `was` (the identity of the code answering before), each written again under the key of what it is - a registry under its structure and its tree's
+    shape (read from the kept tree of that structure and identity, which holds its own key), a chain under its clustering. Nothing is overwritten: a new key
+    that holds memory already keeps it. -> {"trees": read, "names": carried, "chains": carried}."""
+    out = {"trees": 0, "names": 0, "chains": 0}
+    for folder in folders:
+        folder = Path(folder)
+        if not folder.is_dir():
+            continue
+        clusterings = set()
+        for nm in os.listdir(folder):
+            if not nm.startswith("wtree_"):
+                continue
+            try:
+                t = fileio.read_json(folder / nm)
+            except (OSError, ValueError):
+                continue
+            key = t.get("key") or ""
+            if not key.endswith("|" + was) or "root" not in t:
+                continue
+            out["trees"] += 1
+            skey = key[:-len(was) - 1]
+            old = folder / ("names_" + hashlib.sha1((skey + "|names2|" + LEADER_RULE + "|" + was).encode()).hexdigest()[:16] + ".json")
+            new = folder / ("names_" + hashlib.sha1((skey + "|names3|" + LEADER_RULE + "|" + _tree_shape(t)).encode()).hexdigest()[:16] + ".json")
+            if old.exists() and not new.exists():
+                fileio.write_bytes(new, old.read_bytes())
+                out["names"] += 1
+            clusterings.add("|".join(skey.split("|")[:4]))
+        for c in sorted(clusterings):
+            old = folder / (KEPT_MEMORY + hashlib.sha1((c + "|chains2|" + was).encode()).hexdigest()[:16] + ".json")
+            new = folder / (KEPT_MEMORY + hashlib.sha1((c + "|chains3").encode()).hexdigest()[:16] + ".json")
+            if old.exists() and not new.exists():
+                fileio.write_bytes(new, old.read_bytes())
+                out["chains"] += 1
+        log("the memory carried in %s from the identity %s: %d trees read, %d name registries, %d chains" % (folder, was, out["trees"], out["names"], out["chains"]))
+    return out
 
 
 def in_the_set(S):
@@ -1964,11 +2069,12 @@ def cluster_names(S, prev_b=None):
     """THE NAME REGISTRY for the structure's tree: {nodeId: {"name": t, "chain": str}} for every non-root node - fixed at the first arrival (memory + disk),
     computed then by continuity from the registered names at the previously shown window when there are any (the matched node keeps its name while the bearer
     is still inside and no older circle bears it; the chain is inherited), else by the largest market cap - distinct_names: one name a circle, none on two."""
-    key = _names_key(S)
+    tree = world_tree(S)
+    key = _names_key(S, tree)
     hit = _NAMES.get(key)
     if hit is not None:
         return hit
-    fpath = CACHE_DIR / ("names_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
+    fpath = _names_path(key)
     if DISK_CACHE and fpath.exists():
         try:
             out = fileio.read_json(fpath)
@@ -1976,7 +2082,6 @@ def cluster_names(S, prev_b=None):
             return out
         except Exception:
             pass
-    tree = world_tree(S)
     mem = _wt_members(tree["root"])
     by_t = {t: i for i, t in enumerate(S.ids)}
     known = sorted({t for atoms in mem.values() for t in atoms if t in by_t})
@@ -1990,10 +2095,11 @@ def cluster_names(S, prev_b=None):
         return sorted(atoms, key=lambda t: (t not in alive, -(score.get(t) or 0), t != md, t))
     prev_names, match = {}, {}
     if prev_b is not None and int(prev_b) != S.b:
-        pkey = _names_key(S.prev(prev_b))
+        Sp = S.prev(prev_b)
+        pkey = _names_key(Sp, world_tree(Sp))
         prev_names = _NAMES.get(pkey) or {}
         if not prev_names and DISK_CACHE:
-            pf = CACHE_DIR / ("names_" + hashlib.sha1(pkey.encode()).hexdigest()[:16] + ".json")
+            pf = _names_path(pkey)
             if pf.exists():
                 try:
                     prev_names = fileio.read_json(pf)
@@ -2114,7 +2220,11 @@ def world_node_values(S, ids, am, bm, res=None, lens="raw"):
 
 if __name__ == "__main__":
     import sys
-    if "--time" in sys.argv:                          # real-data timings: the tree over the last 126/504 sessions, the two lenses on MSFT
+    if "--carry-memory" in sys.argv:                  # THE ONE FILL: python comove.py --carry-memory <the code identity the answering version's trees carry>, over every kept root of the machine
+        import paths as _paths
+        carry_memory([Path(r) / CACHE_DIR.name for r in _paths.KEPT_ROOTS], sys.argv[sys.argv.index("--carry-memory") + 1])
+        sys.exit(0)
+    if "--time" in sys.argv:                         # real-data timings: the tree over the last 126/504 sessions, the two lenses on MSFT
         U = E.universe(); N = len(U["dates"])
         for w in (126, 504):
             t0 = time.time(); s = world_tree(Struct(U["kind"], U["floor"], dq.SIZE, w, int(dq._load()["matrix"]["ends"][-1]))); print(f"world_tree({N - w},{N - 1}): N={s['N']} root masses={len(s['root'].get('children', []))} {time.time() - t0:.2f}s (compute {s['ms']}ms)")
