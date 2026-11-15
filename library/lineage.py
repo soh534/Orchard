@@ -440,8 +440,9 @@ class LineagePath(_gl.Path):
         C = np.asarray(self.C, dtype=np.float64)
         n, m = C.shape
         mask, kidx = self.mask, self.kidx
-        prev, cur = C[:, :-1], C[:, 1:]
-        ok = mask[:, 1:] & (prev > 0) & (cur > 0)
+        import world as _w
+        prev, cur = np.asarray(self.last, dtype=np.float64)[:, :-1], C[:, 1:]
+        ok = _w.counted(mask[:, 1:], cur) & (prev > 0) & (cur > 0)    # a member counts at a candle it has (world.counted), its change since its last close - a return's whole change, once
         mean = _gl._mean_ratio(cur, prev, ok)
         valid = ~np.isnan(mean)
         eq = np.full(m, np.nan)
@@ -507,8 +508,9 @@ class LineagePath(_gl.Path):
         eqo = np.full(m, np.nan)
         if m < 2 or self.scale != self.scale:
             return eqo
-        prev = np.concatenate([np.full((n, 1), np.nan), C[:, :-1]], axis=1)
-        ok = mask & (prev > 0) & (O > 0)
+        import world as _w
+        prev = np.concatenate([np.full((n, 1), np.nan), Cf[:, :-1]], axis=1)   # each member's last close before the candle: one back from a gap opens against it
+        ok = _w.counted(mask, O) & (prev > 0) & (O > 0)
         with np.errstate(invalid="ignore", divide="ignore"):
             reb = np.where(ok, O / np.where(ok, prev, 1.0), 0.0)
         cnt = ok.sum(axis=0)
@@ -540,7 +542,7 @@ class LineagePath(_gl.Path):
         held: after the birth)."""
         return self.avg != "rebal" and 0 <= q < len(self.basej) and self.basej[q] >= 0
 
-    def inside(self, q, px, traded):
+    def inside(self, q, px):
         """The value inside candle q: the level at q - 1 times the mean of last price / the close at q - 1 over the members in force when
         candle q began (the last birth at or before its start), traded inside it; in a held stretch the level at its base close times the
         mean of each held member's last price / its close there."""
@@ -552,10 +554,12 @@ class LineagePath(_gl.Path):
             b = int(self.basej[q])
             ref = self.last[:, b]
             rows = (self.mask[:, q] if self.avg == "members" else self.mask[:, min(self.b0 + 1, self.mask.shape[1] - 1)]) & (ref > 0)
-            okh = traded & rows[:, None]
+            import world as _w
+            okh = _w.counted(rows[:, None], px)
             return self.eq[b] * self.scale * _gl._mean_ratio(px, ref[:, None], okh)
-        ref = self.C[:, q - 1]
-        okr = traded & (ref > 0)[:, None] & self.mask[:, q][:, None]
+        import world as _w
+        ref = self.last[:, q - 1]                                     # each member's last close by the candle before
+        okr = _w.counted(self.mask[:, q][:, None], px) & (ref > 0)[:, None]
         return self.eq[q - 1] * self.scale * _gl._mean_ratio(px, ref[:, None], okr)
 
 
@@ -1063,7 +1067,7 @@ def _selftest():
         chk("A LINEAGE TABLE IS KEPT BY THE CODE THAT MADE IT: another code another file, side by side", p_a != p_b and same and len(was_code) == 32)
         chk("A LINEAGE'S PATH IS A PATH: kept by the lines' memo as any path, weighed by its bytes (a copy of the shape without them answered every lineage line 500)", kept_ok, kept_err)
         last = {"A": 18.0, "B": 26.0, "C": 34.0, "F": 48.0}
-        inside = P.inside(7, np.array([[last[t]] for t in P.names]), np.ones((len(P.names), 1), dtype=bool))   # X's names alone (A B C F): the path's rows
+        inside = P.inside(7, np.array([[last[t]] for t in P.names]))   # X's names alone (A B C F): the path's rows
         want = P.L[6] * np.mean([18.0 / Cx[0, 6], 26.0 / Cx[1, 6]])
         chk("INSIDE THE CANDLE UNDER WAY: the level at the last ended candle times the mean of last price / that close over the period's members (A B in the third period, C's price ignored)", abs(float(inside[0]) - want) < 1e-9, (inside, want))
     finally:

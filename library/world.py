@@ -875,6 +875,15 @@ def held_id(ds, name, size, through):
     return None if got is None else got[1]
 
 
+def counted(in_group, read):
+    """WHO A CALCULATION COUNTS AT EACH SLOT - the one owner every averaging asks: names x slots in the group by the group's own rule
+    (`in_group`) AND with information there - `read`, what the asker read of the name at the slot (its candle's close, a level, a value
+    made from its candles), NaN where nothing exists. WHAT HAS NO INFORMATION ENTERS NO CALCULATION: before a first candle, after a last
+    and in a gap are one case, never counted as unchanged (unknown is not zero). The asker owns its candles; whether one exists is
+    answered here alone."""
+    return np.asarray(in_group, dtype=bool) & ~np.isnan(np.asarray(read, dtype=np.float64))
+
+
 def _digest_through(ds, name, size, through):
     """(the end of the last slot held through `through` - the held end when None - and the running digest of the name's cells through it),
     (None, b"") when no slot is held by then, None where no cube holds the name at that size or its digests are not laid."""
@@ -1228,16 +1237,6 @@ def keep_members(log=print):
     for kind in dq.UNIVERSES:
         members_of(ds, kind, dq.FLOOR)
     log(f"the universes' memberships stand, {time.time() - t0:.0f}s")
-
-
-def _own_full(ds, m):
-    """A named record's own cells over every kept trading day (a named list: the security's own cells, member or not)."""
-    mx = ds["matrix"]
-    full = np.zeros(len(mx["starts"]), dtype=bool)
-    if m.get("row") is None:
-        return full
-    full[m["first"]:m["last"] + 1] = True
-    return full
 
 
 # ---------------------------------------------------------------- THE UNIVERSES' CUBE AT A SIZE (the market-wide table at every size, 2026-11-03)
@@ -1904,9 +1903,9 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
         keep = np.nonzero(MB.any(axis=1))[0]
         recs = [ds["recs"][i] for i in keep]
         member1 = np.ascontiguousarray(MB[keep]).reshape(len(recs), k1 - k0)
-    else:                                                                       # a named list: each security's own cells, member or not
+    else:                                                                       # A LIST CHOSEN BY NAME HOLDS EVERY NAME AT EVERY SLOT: no first or last day decides it - a slot where a name has no candle holds no value of it, and what has no information enters no calculation
         recs = [ds["by_t"][t] for t in ids if t in ds["by_t"]]
-        member1 = np.array([_own_full(ds, m)[k0:k1] for m in recs], dtype=bool).reshape(len(recs), k1 - k0)
+        member1 = np.ones((len(recs), k1 - k0), dtype=bool)
     names = [m["t"] for m in recs]
     C = cube(size) if not flow else None                                       # THE UNIVERSES' CUBE AT THIS SIZE (2026-11-03)
     if C is not None and a < C["reach"] < b:                                   # a stretch reaching past the cube's reach: what it holds read from it, the rest built - read as one
@@ -3256,6 +3255,10 @@ def _rig_selftest():
     chk("THE CUBE READS A SECURITY'S LABELS AS THE WORLD DOES: a living holder and one whose life ended, read through the build's own world (the cube's inputs alone) "
         "and the loaded world - the same labels, the ended one's none past its end", via == as_loaded and as_loaded["GONE"][1] == [] and as_loaded["LIVE"][1] != [], (via, as_loaded))
     _one_version_selftest(chk)
+    g_ = np.array([[True, True, True, False], [True, True, True, True]])
+    r_ = np.array([[1.0, np.nan, 2.0, 3.0], [np.nan, 5.0, np.nan, 6.0]])
+    chk("WHO A CALCULATION COUNTS (counted, the one owner): in the group by its own rule AND with information at the slot - a gap, before a first candle and after leaving the group are one case, never counted as unchanged",
+        counted(g_, r_).tolist() == [[True, False, True, False], [False, True, False, True]], counted(g_, r_).tolist())
     _newest_selftest(chk)
     _cube_order_selftest(chk)
     _members_sweep_selftest(chk)

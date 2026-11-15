@@ -67,10 +67,11 @@ def is_spec(spec):
 
 def _ranks(vals, member):
     """name x slot -> each member's place among the members with a value at the slot (1 = the largest; equals share the better place)."""
+    import world as _w
     n, m = vals.shape
     out = np.full((n, m), np.nan)
     for j in range(m):
-        ok = member[:, j] & ~np.isnan(vals[:, j])
+        ok = _w.counted(member[:, j], vals[:, j])                    # in the set with a value at the slot (world.counted)
         if not ok.any():
             continue
         v = vals[ok, j]
