@@ -494,6 +494,19 @@ def first_birth(recipe):
     return int(T["born"][r["id"]])
 
 
+def innermost(per):
+    """A NAME INSIDE NESTED CLUSTERS IS SAID BY THE INNERMOST ONE THAT HELD IT: over a period's lineages ({id: {members}}), each name ->
+    the lineage holding it with the fewest names - the smallest set that held it (equal sizes: the smaller id) - one answer whatever the
+    order the table lists them in."""
+    best = {}
+    for lid, rec in per.items():
+        k = (len(rec["members"]), lid)
+        for t in rec["members"]:
+            if t not in best or k < best[t]:
+                best[t] = k
+    return {t: k[1] for t, k in best.items()}
+
+
 NO_CLUSTER = "in no lifelong cluster of this clustering then"   # a name out of force that no lifelong cluster of the same clustering held in that period
 
 
@@ -554,7 +567,8 @@ class LineageMembers(_gl.Members):
 
     def held_by(self, cands):
         """WHO HELD EACH NAME WHERE IT IS NOT IN FORCE, at the candles of the recipe's size `cands` (indexes): the lifelong cluster of the same
-        clustering holding it in the period in force when the candle began (its own words, label_in), or words that none did -> (words,
+        clustering holding it in the period in force when the candle began - the innermost of those that did (innermost) - in its own
+        words (label_in), or words that none did -> (words,
         names x candles: the index of its words, -1 where it is in force)."""
         T, cands = self._T, np.asarray(cands, dtype=np.int64)
         tk = np.maximum(np.searchsorted(np.asarray(T["births"], dtype=np.int64), np.asarray(self.starts, dtype=np.int64)[cands], side="right") - 1, 0)
@@ -563,7 +577,7 @@ class LineageMembers(_gl.Members):
         force = self.mask[:, cands]
         for k in np.unique(tk).tolist():
             cols = np.flatnonzero(tk == k)
-            holder = {t: lid for lid, rec in T["periods"][k].items() for t in rec["members"]}
+            holder = innermost(T["periods"][k])
             for i, t in enumerate(self.names):
                 off = cols[~force[i, cols]]                          # its candles of this period out of force: the only ones that need words
                 if not len(off):
@@ -1210,6 +1224,16 @@ def _selftest():
         nmY, mkY = PY.members_at(PY.starts, PY.ends)
         chk("THE MEMBERS IN FORCE AT A CANDLE (2026-11-02): at the line's own candles members_at is the line's own mask - X through its three periods, Y with nothing after the birth that ended it",
             nmX == list(P.names) and np.array_equal(mkX, P.mask) and nmY == list(PY.names) and np.array_equal(mkY, PY.mask) and not mkY[:, 7].any(), (mkX.astype(int).tolist(), mkY.astype(int).tolist()))
+        def nested(order):                                            # one period: S held by an outer lineage of five names and by an inner one of two inside it, the table listing them in `order`
+            per = {"o": {"members": ["P", "Q", "R", "S", "U"]}, "i": {"members": ["S", "V"]}}
+            Tn = {"births": [int(st[0])], "periods": [{k_: per[k_] for k_ in order}], "names": {"o": "P", "i": "V"}, "born": {"o": int(st[0]), "i": int(st[0])}}
+            stub = type("Stub", (), {})()
+            stub._T, stub.starts, stub.names, stub.mask = Tn, st[:2], ["S"], np.zeros((1, 2), dtype=bool)
+            return LineageMembers.held_by(stub, [0, 1])
+        nw1, ni1 = nested(["o", "i"])
+        nw2, ni2 = nested(["i", "o"])
+        chk("A NAME INSIDE NESTED CLUSTERS IS SAID BY THE INNERMOST ONE THAT HELD IT: S, out of force, held in one period by a lineage of five names and one of two inside it - the two-name one in its own words whichever order the table lists them in",
+            nw1 == nw2 and len(nw1) == 1 and nw1[0].startswith("V cluster · 2 names") and ni1.tolist() == ni2.tolist() == [[0, 0]], (nw1, nw2))
         kept_ok, kept_err = False, None
         try:                                                          # A LINEAGE'S PATH IS A PATH (2026-11-01): kept by the lines' memo as any path - weighed by its bytes
             _gl._PATHS.put(("rig", "lineage"), P)
