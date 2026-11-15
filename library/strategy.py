@@ -28,6 +28,7 @@ from pathlib import Path
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
+import answered
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
@@ -557,7 +558,7 @@ def _make_run(key, m, path, make):
             with KP.holding() as held:
                 m.out = to_keep = _HeldRun(make(), held)
         _RUNS.put(key, m.out)
-        said = "found on disk" if kept is not None else "made: %d names continued from their kept stages, %d made from their first candle; %d series read as built, %d built from their first candle" % (n_["continued"], n_["made"], n_["series read"], n_["series built"])
+        said = "found on disk" if kept is not None else "made: %d names continued from their kept stages, %d made from their first candle, %d decisions stepped, %d kept files waiting for the writer at most; %d series read as built, %d built from their first candle" % (n_["continued"], n_["made"], n_["decisions stepped"], n_["files waiting at most"], n_["series read"], n_["series built"])
         sys.stderr.write("%s [run] %s %s in %.1f s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), path.stem, said, time.perf_counter() - t0))
     except BaseException as e:
         m.err = e
@@ -753,6 +754,7 @@ def _keyed_run(cfg, cut):
         key = (KP.run_code(), run_read_id(rule_, cfg["res"], cut), ("reads", reads_key(cfg)), kept_as, str(cfg.get("own")))   # KEPT BY WHAT IT READ THROUGH THAT MOMENT (2026-11-13): a slot begun with nothing in it moves nothing, a candle it read moving moves it   # A KEPT RUN NAMES THE CODE THAT MADE IT (2026-11-05, proved red: a changed engine read 136 fills its own making has as 1,349, until the next candle moved the cut, and on the frozen world until the world moved)
     else:
         key = (one_read_id(cfg, cut), ("reads", reads_key(cfg))) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "spec", "own", "ticker", "col", "signalExec", "side"))
+    answered.kept(key)                                                                     # THE RUN ANSWERS BY ITS KEY (answered.py): what it read is that key's, never the reader's own
     hit = _RUNS.get(key)
     if hit is not None:
         return key, hit
@@ -818,6 +820,7 @@ def book_fills(spec, chart_res):
     ds = dq._load()
     cut = reads_through(cal, own, "chart", XT.now_ns())             # a chart's trades: the moment its data reaches, as the run's
     key = (KP.run_code(), run_read_id(rule, own, cut), ("reads", reads_key(cfg)), spec)   # kept by what it read through that moment
+    answered.kept(key)                                               # THE BOOK ANSWERS BY ITS KEY (answered.py)
     hit = _BOOKS.get(key)
     if hit is not None:
         return hit

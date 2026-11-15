@@ -49,7 +49,7 @@ class LineSource(TL.Source):
     (a call owed)."""
 
     def __init__(self, inner, line, records, born=None, ended=None):
-        self._in, self.line, self._recs = inner, line, list(records)
+        self._in, self.line, self._recs = inner, line, [r.named(line) for r in records]   # the line's records answer under its name
         self._born = born                                  # the moment the line exists from: the close its members were chosen at (selection.born)
         self._ended = ended                                # the moment its life ended: the re-forming that ended a lifelong cluster (None while it lives)
 
@@ -68,12 +68,6 @@ class LineSource(TL.Source):
     def latest(self):
         return self._in.latest()
 
-    def files(self):
-        out = set(self._in.files())
-        for r in self._recs:
-            out |= r.files()
-        return out
-
     def horizon(self):
         return self._in.horizon()
 
@@ -86,7 +80,7 @@ class Served(TL.Source):
     the name its rule reads it by (rank~l(line)); every other name the inner source's."""
 
     def __init__(self, inner, lines):
-        self._in, self._lines = inner, dict(lines)
+        self._in, self._lines = inner, {n: [r.named(n) for r in rs] for n, rs in dict(lines).items()}   # each answers under the name it is read as (answered.line)
 
     def records(self, name):
         return self._lines[name] if name in self._lines else self._in.records(name)
@@ -102,13 +96,6 @@ class Served(TL.Source):
 
     def latest(self):
         return self._in.latest()
-
-    def files(self):
-        out = set(self._in.files())
-        for recs in self._lines.values():
-            for r in recs:
-                out |= r.files()
-        return out
 
     def horizon(self):
         return self._in.horizon()

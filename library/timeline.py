@@ -23,6 +23,7 @@ import sys
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
+import answered
 import exchange_time as XT
 
 
@@ -103,19 +104,6 @@ class Source:
         without them cannot settle what only they can tell)."""
         return _c().FINEST
 
-    def files(self):
-        """THE STORED FILES THE SOURCE HAS GIVEN OUT (2026-10-11): {(size, scope)} as the store's fix log names them - every record of every
-        series asked of it so far (a kept run continues only while none of them was rewritten before where it was kept)."""
-        out = set()
-        for name in self.asked():
-            for r in self.records(name):
-                out |= r.files()
-        return out
-
-    def asked(self):
-        """The series asked of it so far."""
-        return list(getattr(self, "_recs", {}))
-
     def held(self, name, size, t0, t1):
         """THE WORLD WHERE IT HOLDS THE CANDLE (2026-11-06, THE NEWEST CANDLE HAS ONE VERSION, read by the engine too): `name`'s candles of `size`
         in [t0, t1) that the world holds - (columns, the end of the last slot they cover) as world.held_rows answers - or None where it holds
@@ -152,7 +140,7 @@ class TapeSource(Source):
         C = _c()
         self._r = {}
         for name, by in (records or {}).items():
-            got = [C.Rows.of(size, rows, cal) for size, rows in by if rows]
+            got = [C.Rows.of(size, rows, cal).named(name) for size, rows in by if rows]
             order = C.largest_first(cal, [g.size for g in got])
             self._r[name] = sorted(got, key=lambda g: order.index(g.size))
         self._co = set(closes_only)
@@ -161,9 +149,6 @@ class TapeSource(Source):
 
     def records(self, name):
         return self._r.get(name, [])
-
-    def asked(self):
-        return list(self._r)
 
     def closes_only(self, name):
         return name in self._co
@@ -272,9 +257,6 @@ class _Cut:
         k = self.r.first()
         return k if k is not None and k <= self._k else None
 
-    def files(self):
-        return self.r.files()
-
 
 class Truncated(Source):
     """The data as it stood at the moment `cut`: every record's candles that had ended by then, no day seen past it."""
@@ -297,9 +279,6 @@ class Truncated(Source):
     def held_read(self, name, size):
         hr = self._s.held_read(name, size)
         return hr if hr is not None and hr[0] <= self._cut else None     # what the world holds, when all of it had ended by the cut
-
-    def files(self):
-        return self._s.files()
 
     def latest(self):
         lt = self._s.latest()
@@ -445,6 +424,7 @@ class _Series:
         self._row_at, self._row = None, None                  # the candle last read, as its dict
         self._from = self.to                                  # where it was asked from: part of what a built series is kept by (_adopt)
         self._asked, self._bkey = False, None
+        self._rec, self._ver, self._gave = answered.Record(), 0, (None, -1)   # the answers its candles were built from, and to whom they were last given (_give)
 
     def _adopt(self):
         """A SERIES BUILT FROM WHAT THE WORLD HOLDS IS ONE FACT OF THE NAME (2026-11-14: a continued run built each name's whole series again,
@@ -488,7 +468,28 @@ class _Series:
         KP.hold(self._bkey, b)
 
     def extend(self, t):
-        """Build until the candles ending by t are all there."""
+        """Build until the candles ending by t are all there. A SERIES READ AGAIN CARRIES WHAT IT WAS BUILT FROM: one series is
+        shared by every piece of a making (series_of) - a name's candles built while one piece ran are read by the next, whose record would
+        hold nothing of them. Every answer its building is given is kept with it (its own record, beside the making's), and every reader
+        through here is handed them (_give): what a piece read is in its record however many pieces read the series before it."""
+        if self._asked and (self.to is None or self.to >= t):
+            self._give()
+            return
+        answered.within(answered.on() + (self._rec,), self._extend, t)
+        self._ver += 1
+        self._give()
+
+    def _give(self):
+        """The answers this series was built from, added to every record collecting here - once per record and per building (a reader
+        asking again at the next moment costs one comparison)."""
+        on_ = answered.on()
+        if self._gave[0] is on_ and self._gave[1] == self._ver:
+            return
+        for r in on_:
+            r.add(self._rec)
+        self._gave = (on_, self._ver)
+
+    def _extend(self, t):
         C = _c()
         pre, _op, _cl, post = XT.day_parts(self.cal)
         if not self._asked:
@@ -626,14 +627,15 @@ class WithLines(Source):
                 import indicators as _ind
                 import rank as _rk
                 if _br.is_spec(name):
-                    self._lines[name] = _br.records(name)
+                    got = _br.records(name)
                 elif "~g" in name:
                     import group_facts as _gf
                     base, tk, _sres = _ind.split_source(name)
-                    self._lines[name] = _gf.records(base, tk)
+                    got = _gf.records(base, tk)
                 else:
                     base, tk, _sres = _ind.split_source(name)
-                    self._lines[name] = _rk.records(base, tk)
+                    got = _rk.records(base, tk)
+                self._lines[name] = [r.named(name) for r in got]       # each answers under the series it is read as
             return self._lines[name]
         return self._in.records(name)
 
@@ -669,12 +671,6 @@ class WithLines(Source):
 
     def horizon(self):
         return self._in.horizon()
-
-    def files(self):
-        return self._in.files()
-
-    def asked(self):
-        return self._in.asked()
 
 
 def series_of(source, name, size, cal, since=None):
@@ -1115,6 +1111,21 @@ def _selftest():
         (n1, n2, n3, n5))
     chk("...HOW FAR ITS DAYS ARE SEEN IS READ FRESH: the cells as laid and the fourth day's record now seen only to 16:30, the series is read (read 1), its candles the same and the fourth day not known - never the word kept with it",
         n4 == (1, 0) and same(b1, b4, ("start", "c")) and bool(b1.cols["ok"][k4]) and not bool(b4.cols["ok"][k4]), (n4, bool(b1.cols["ok"][k4]), bool(b4.cols["ok"][k4])))
+    # A SERIES READ AGAIN CARRIES WHAT IT WAS BUILT FROM: two pieces of one making read one series; the second, which builds
+    # nothing of it, holds in its record the answers the first was given building it - at the next moment too, and only what it read of
+    tape_ = TapeSource({"T": [(DAY, days)], "U": [(DAY, days)]})
+    with KP_.holding():
+        with answered.recording() as ra_:
+            sa_ = series_of(tape_, "T", DAY, cal)
+            sa_.extend(end_all)
+        with answered.recording() as rb_:
+            sb_ = series_of(tape_, "T", DAY, cal)
+            sb_.extend(end_all)
+            sb_.extend(end_all)
+        with answered.recording() as rc_:
+            series_of(tape_, "U", DAY, cal).extend(end_all)
+    chk("A SERIES READ AGAIN CARRIES WHAT IT WAS BUILT FROM: one series for both pieces of a making; the second built nothing and holds the answers the first was given; a piece reading another name holds that name's alone",
+        sa_ is sb_ and ("T", DAY) in ra_.line and rb_.line == ra_.line and set(rc_.line) == {("U", DAY)}, (sa_ is sb_, ra_.line, rb_.line, rc_.line))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

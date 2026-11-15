@@ -105,7 +105,7 @@ def records(spec):
     first = int(ds["matrix"]["starts"][0])
     make = lambda size: (lambda t0, t1: columns(spec, size, t0, t1, _c.SESSION))
     import world as _W
-    return [_c.LineRecord(size, make(size), cal, first, lambda: set(), exact=True) for size in reversed(_W.sizes_held()["name"])]   # a record for each size the world holds, each exact to its size, the largest first (the door reads the one a rule names)
+    return [_c.LineRecord(size, make(size), cal, first, exact=True) for size in reversed(_W.sizes_held()["name"])]   # a record for each size the world holds, each exact to its size, the largest first (the door reads the one a rule names)
 
 
 def _selftest():

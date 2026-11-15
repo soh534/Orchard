@@ -48,6 +48,7 @@ import time
 from pathlib import Path
 
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
+import answered
 import numpy as np
 
 import said as _said
@@ -858,6 +859,25 @@ def held_read(ds, name, size):
     """WHAT THE WORLD HOLDS OF A NAME AT A SIZE, AS ONE IDENTITY (2026-11-14, a series built from it is kept by it): (the end of the last slot
     held_rows answers for it, the running digest of its cells through that slot - the cube's own, read_ids's mix) - one lookup. None where no
     cube holds the name at that size, or its digests are not laid (a reader then reads the cells themselves)."""
+    got = _digest_through(ds, name, size, None)
+    if got is None or got[0] is None:
+        return None
+    answered.world(name, size, got[0])                                        # THE WORLD ANSWERED through its held end (answered.py)
+    return got
+
+
+def held_id(ds, name, size, through):
+    """THE IDENTITY OF A NAME'S CELLS AT A SIZE THROUGH THE MOMENT `through`, AS THE WORLD HOLDS THEM (a kept run is keyed by
+    what the world answered it, as far as it read before where it is kept): the running digest through the last slot ended by then - one
+    lookup; a cell after it is no part of it, a cell before it laid again with other content moves it. b"" where nothing is held by then;
+    None where no cube holds the name at that size. An identity, never an answer: it writes nothing (answered.py)."""
+    got = _digest_through(ds, name, size, int(through))
+    return None if got is None else got[1]
+
+
+def _digest_through(ds, name, size, through):
+    """(the end of the last slot held through `through` - the held end when None - and the running digest of the name's cells through it),
+    (None, b"") when no slot is held by then, None where no cube holds the name at that size or its digests are not laid."""
     H = _holder(ds, size)
     if H is None:
         return None
@@ -868,9 +888,9 @@ def held_read(ds, name, size):
     dg = mx.get("digests") if size == mx["size"] else (cube(size) or {}).get("digests")
     if dg is None:
         return None
-    j = int(np.searchsorted(ends, reach, side="right")) - 1
+    j = int(np.searchsorted(ends, reach if through is None else min(through, reach), side="right")) - 1
     if j < 0:
-        return None
+        return None, b""
     return int(ends[j]), np.asarray(dg[row[name], j]).tobytes()
 
 
@@ -917,6 +937,7 @@ def held_rows(ds, name, size, t0, t1, parts):
     out = {"start": st[on], "end": en[on], "seen": np.full(int(on.sum()), candles.WHOLE, dtype=np.int64), "ok": np.ones(int(on.sum()), dtype=bool)}   # the accessor's columns: what the world holds, it holds whole
     for k, f in enumerate(FIELDS):
         out[f] = held[on, k]
+    answered.world(name, size, int(en[-1]))                                   # THE WORLD ANSWERED these candles (answered.py: written by the answerer)
     return out, int(en[-1])
 
 
