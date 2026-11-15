@@ -666,6 +666,16 @@ def pick(cal, t0, t1, sizes, most, parts=EVERY_PART, pool=False):
     return next((sz for sz in order if counts[sz] <= most), order[-1]), counts
 
 
+def cadence_refused(cal, res, cad):
+    """A CLUSTERING CANNOT BE RE-FORMED MORE OFTEN THAN ITS CANDLES ARRIVE: None when `cad` may re-form a clustering of candles of `res` -
+    the clustering's own size or any size whose slots are not cut from its candles - else why, in words (a size whose candles lie inside
+    the clustering's, nests)."""
+    size_of(cad)
+    if cad != res and nests(cal, cad, res):
+        return "a clustering of %s candles cannot be re-formed every %s: more often than its candles arrive" % (words(res), words(cad))
+    return None
+
+
 def nests(cal, inner, outer):
     """Whether every candle of size `inner` lies inside one candle of size `outer` - the candles a larger one can be built from. Two
     fixed lengths counted from the start of a part: when the outer is a whole number of inner ones; a fixed length inside a size made of

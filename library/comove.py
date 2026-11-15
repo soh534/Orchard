@@ -386,7 +386,9 @@ class Struct:
             raise ValueError("a clustering's window is a count of candles of its size (2026-10-14), or all - every candle known at the moment (2026-10-30): %r" % (win,))
         self.cad = cad or None
         if self.cad:
-            XT.size_of(self.cad)
+            no = XT.cadence_refused(cal, res, self.cad)                 # never finer than the clustering's candles
+            if no:
+                raise ValueError(no)
             slot = XT.ended_by(cal, self.b, self.cad, self.parts)
             if slot is not None:
                 self.b = int(slot[1])

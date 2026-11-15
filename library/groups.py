@@ -79,7 +79,9 @@ def check(g):
         if no:
             raise ValueError(no)
     if g["g"] == "cluster" and g.get("cadence") not in (None, ""):
-        XT.size_of(g["cadence"])                                              # THE CLUSTERING IN FORCE AT A MOMENT (2026-10-30): a cadence, a size of its own - the tree re-formed at the close of each of its slots
+        no = XT.cadence_refused(XT.Calendar.xnys(), str(g["res"]), str(g["cadence"]))   # THE CLUSTERING IN FORCE AT A MOMENT (2026-10-30): a cadence, a size of its own - the tree re-formed at the close of each of its slots; never finer than the clustering's candles
+        if no:
+            raise ValueError(no)
     return g
 
 
@@ -778,6 +780,15 @@ def _selftest():
             _TABLES.clear()
             MATRIX, TREE = mkX, tree_was
         chk("...EACH BREAK RED: the owner saying a circle holds its own names alone, and groups forgetting which circle is inside which", red_owner and red_groups, (red_owner, red_groups))
+        fine, coarse = "1h", "1M"                                               # a size inside the clustering's candles, and one of whole months
+        gL, g0 = dict(gX, cadence=gX["res"]), {k_: v_ for k_, v_ in gX.items() if k_ != "cadence"}
+        askedX.clear(); _TABLES.clear()
+        xL = table(gL, gX["res"])["group"]
+        askL = sorted(set(askedX)); askedX.clear(); _TABLES.clear()
+        x0 = table(g0, gX["res"])["group"]
+        chk("THE CADENCE IS A SIZE, ALWAYS SET: re-formed every candle of the clustering's own size is the clustering at every slot - the same trees asked, the same groups, the same keys as the tree at each slot; a cadence finer than the clustering's candles (an hour over days) is refused by name, a month is not",
+            np.array_equal(xL, x0) and askL == sorted(set(askedX)) and _slot_keys(gL, MX) == _slot_keys(g0, MX) and all(_born_slot(gL, MX, j) == j for j in range(12))
+            and _refused(lambda: check(dict(gX, cadence=fine))) and not _refused(lambda: check(dict(gX, cadence=coarse))), (xL.tolist(), x0.tolist()))
         # THE LIFELONG WINDOW (2026-10-30): the same twelve days, the window every candle known at the slot - the tree asked at every slot, each slot's key its own (the window grows), the key naming all
         gA = {"g": "cluster", "set": "sp500", "window": "all", "res": "1D"}
         askedX.clear(); _TABLES.clear()
