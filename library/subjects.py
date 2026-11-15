@@ -38,7 +38,7 @@ TITLES = {"ibs": "INTERNAL BAR STRENGTH: where each candle closed in its own ran
           "rule": "buy and sell lines built from the indicators on the chart (an event, conditions, AND / OR / NOT), run on the engine (library/rule_strategy.py)"}   # what a menu's hover says of an item
 NOT_OFFERED = {"close", "open", "high", "low", "volume", "dollars", "flow",     # the candle's parts: PARTS offers them
                "hull", "wma", "kalman", "lag", "ln", "poly", "std", "effort", "effpct", "fmacd", "frate", "offex"}   # machines a saved line or a measure is built of, never offered by themselves
-COMPOSITES = {"others": "each member \u00f7 the others", "deriv": "derivative", "ratio": "ratio of two indicators", "sweff": "swing efficiency", "swings": "swings (zigzag)", "rspec": "vs spectrum", "swturn": "swing turn", "swbreak": "swing break", "rule": "buy / sell rules"}
+COMPOSITES = {"deriv": "derivative", "ratio": "ratio of two indicators", "sweff": "swing efficiency", "swings": "swings (zigzag)", "rspec": "vs spectrum", "swturn": "swing turn", "swbreak": "swing break", "rule": "buy / sell rules"}
 SWINGS = {"hl": "highs and lows", "cl": "closes", "vw": "VWAP"}
 BOOK = {"position:entry": "entry price", "position:sold": "share sold", "position:held": "candles held", "trade:gain": "gain %"}   # the book's lines: rules.BOOK says what each measures and whose it is
 TILE_MEASURES = {"marketcap": ("Market cap", {"signed": False, "window": False}), "return": ("Return (window)", {"signed": True, "window": True}), "price": ("Price", {"signed": False, "window": False}),
@@ -58,7 +58,9 @@ NO_FUND = {"marketcap": "a fund has no shares", "pe": "a fund has no earnings", 
 NO_HIGH_LOW = RL.NO_HIGH_LOW
 NO_VWAP = "the VWAP input reads a security's trades: a group average or an own-moves lens has none"
 NO_CANDLE = "a universe has no candle of its own: read its breadth, or a name's place in it"
-NO_OTHERS = I.NO_OTHERS
+NO_EACH = I.NO_EACH
+EACH_NO_RULE = "each member's line is a line for every member of a group: a rule reads one name"
+EACH_NO_TILE = "each member's line is a line for every member of a group: a tile shows one number per name"
 NO_UNIVERSE_LINE = "a universe has one line of its own, its breadth: read a name's place in it instead"
 NOT_A_NAME = "a name is no lifelong circle: this reads the lifelong clusters a strategy trades"
 NOT_A_MEMBER = "a %s is no member of a universe: read its place among its own kind"
@@ -95,7 +97,10 @@ def _rule(spec):
 
 
 def _taken(kind, spec):
-    """How this subject takes the line: (True, how, None) or (False, None, the words)."""
+    """How this subject takes the line: (True, how, None) or (False, None, the words). Each of a line written for one name is a group's: a
+    line for every member, drawn on its chart ('each'); a name has no members."""
+    if I.is_each(spec) and kind not in GROUPS:
+        return False, None, NO_EACH
     if kind == "name":
         return True, "own", None
     if kind in GROUPS:
@@ -124,6 +129,9 @@ def _item(kind, key, words, spec, params=None):
         out["why"] = why
         return out
     out["how"] = how
+    if how == "each":
+        out["rule"], out["why_rule"] = False, EACH_NO_RULE
+        return out
     said, why_rule = _rule(spec)
     out["rule"] = said
     if said:
@@ -177,7 +185,7 @@ def _machines(kind):
     """Every machine the add row offers, then what is built of other lines or runs over the subject's own candles (their sides are lines the row already offers). A universe is read by a row of a rule, never
     charted: what a chart adds is not for it."""
     out = [dict(_item(kind, k, w, _usual(k), [list(p) for p in I.PARAMS.get(k, [])]), reads=I.REGISTRY[k][1], **({"not_yet": NOT_YET_UNIVERSE} if kind == "universe" else {}), **({"title": TITLES[k]} if k in TITLES else {})) for k, w in MACHINES.items()]
-    no_own = {"rspec": "%s compares one security with its spectrum: a group is no security" % COMPOSITES["rspec"]} if kind in GROUPS else {"others": NO_OTHERS}
+    no_own = {"rspec": "%s compares one security with its spectrum: a group is no security" % COMPOSITES["rspec"]} if kind in GROUPS else {}
     if kind == "universe":
         no_own = {k: "a universe is read by a rule's row, never charted: read its breadth" for k in COMPOSITES}
     return out + [dict({"key": k, "words": w, "reads": "composite", "taken": k not in no_own}, **({"why": no_own[k]} if k in no_own else {}), **({"title": TITLES[k]} if k in TITLES else {})) for k, w in COMPOSITES.items()]
@@ -254,7 +262,7 @@ def _comparisons():
 def _tile():
     """What a tile can show: the map's measures (some the language's saved lines, some the world's own facts), each with how it reads, and the saved lines. A fund has no shares or earnings: `no_fund` is why, while a set holds funds."""
     ms = [dict({"key": k, "words": w, "taken": True}, **f, **({"no_fund": NO_FUND[k]} if k in NO_FUND else {})) for k, (w, f) in TILE_MEASURES.items()]
-    return {"words": "a tile", "measures": ms, "lines": [{"key": k, "words": r["words"], "taken": True} for k, r in LN.table().items()]}
+    return {"words": "a tile", "measures": ms, "lines": [dict({"key": k, "words": r["words"], "taken": not I.is_each(LN.usual(k))}, **({"why": EACH_NO_TILE} if I.is_each(LN.usual(k)) else {})) for k in LN.table() for r in (LN.table()[k],)]}
 
 
 def subjects():
@@ -391,6 +399,11 @@ def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):
                     ok = False
                     bad.append((kind, x["key"]))
     chk("THE SET SAYS WHAT THE READER DOES: each taken in the language's own word, each not taken refused in the same words", ok, bad)
+    each_keys = [k for k in LN.table() if I.is_each(LN.usual(k))]
+    chk("EACH MEMBER'S LINES ARE A GROUP'S: each member \u00f7 the others and the lines made of it taken by a group, a sector and a lifelong circle as 'each', no rule's; a name and a tile greyed in their words",
+        {"others", "otherssma", "otherssmas"} <= set(each_keys) and all(by(k_, "lines")[x_]["taken"] and by(k_, "lines")[x_]["how"] == "each" and by(k_, "lines")[x_]["rule"] is False for k_ in GROUPS for x_ in each_keys)
+        and all(not by("name", "lines")[x_]["taken"] and by("name", "lines")[x_]["why"] == NO_EACH and not by(TILE, "lines")[x_]["taken"] and by(TILE, "lines")[x_]["why"] == EACH_NO_TILE for x_ in each_keys),
+        {x_: (by("name", "lines")[x_], by("group", "lines")[x_]) for x_ in each_keys})
     T0 = _row_tag()
     unread = []
     for kind in ("group", "sector"):

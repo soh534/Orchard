@@ -14,7 +14,8 @@ another follows it.
                The lines are the seed, less what was removed, with what is the person's over it; an edit of a shipped key stands, a deleted shipped key stays deleted.
   SAVING       a save under a shipped key is an edit of that definition; a new line may not take a shipped key's name, nor a measure with
                code of its own, nor the words of another line; what is saved, filled with its usual numbers, is a value line
-               (facts.value_spec) with no cycle - and so is every line that names it.
+               (facts.value_spec), or each of a line written for one name (indicators.is_each: a line for every member of a group, the
+               line inside one a member's machine reads), with no cycle - and so is every line that names it.
 
   table(path)                {key: record} as it stands (read only)     every(path)    a copy of it     removed(path)
   holds(key, path)           is this name a saved line
@@ -181,10 +182,12 @@ def served(path=None):
         one = holes[0] if len(holes) == 1 else None
         fill = None if not one else ("$" + k + ":%d" if r["spec"].count("{%s}" % one["hole"]) > 1 else r["spec"].replace("{%s}" % one["hole"], "%d"))   # one number in two places: the page fills it by name, the server keeps it one
         row = {"spec": fill or r["spec"], "words": r["words"], "usual": one["usual"] if one else None,
-               "least": one["least"] if one else None, "line": r["spec"], "holes": holes, "shipped": bool(r.get("shipped")), "measures": None, "signed": None}
+               "least": one["least"] if one else None, "line": r["spec"], "holes": holes, "shipped": bool(r.get("shipped")), "measures": None, "signed": None, "each": False, "others": False}
         try:
             line = I.resolve(usual(k, t), t)
             row["measures"], row["signed"] = (RL.measures(line) or [None])[0], F.signed(line)
+            row["each"] = I.is_each(line)                              # a line for every member of a group: drawn on a group's chart, never a tile's measure or a name's line
+            row["others"] = row["each"] and "othersgeo" in I._names_in(I.split_of(I.split_source(line)[0])[1])   # it divides by the others: offered where the group's members ever stand beside one another
         except ValueError as ex:
             row.update(_said.refused(str(ex)))
         out[k] = row
@@ -354,6 +357,9 @@ def _value_line(key, t):
     import indicators as I
     import rank as RK
     spec = I.resolve(usual(key, t), t)
+    if I.is_each(spec):                                                # EACH OF A LINE WRITTEN FOR ONE NAME: a line for every member of a group, its line one a member's machine reads
+        I.member_machine(I.split_of(I.split_source(spec)[0])[1])
+        return
     if not F.value_spec(spec):
         raise ValueError("%s is not a value line (one number per name per candle)" % t[key]["words"])
     base = I.split_source(spec)[0]
@@ -688,6 +694,16 @@ def _selftest():
             "2 numbers" in (refused(lambda: I.resolve("$over:5")) or "") and "1 number" in (refused(lambda: I.resolve("$smad:5,6")) or "") and "no saved line named 'nosuch'" == refused(lambda: I.resolve("$nosuch:5")))
         chk("the least is the machine's: through a saved line it fills, the largest over its places", least("poly:{n}", "n") == 5 and least("$flowy:{n}", "n") == 1 and least("sum:{n}(flow)~/~poly:{n}", "n") == 5 and least("rank~usp500(sma:{n}(dollars))", "n") == 1)
         chk("a number below the machine's least refused by the machine, named or written", "at least" in (refused(lambda: I.machine("$flowy:0")) or "") and "at least" in (refused(lambda: I.machine("sum:0(flow)")) or ""))
+        # EACH OF A LINE WRITTEN FOR ONE NAME IS SAVED BY THE SAVED LINES' OWN RULE: a line for every member of a group, its line one a member's machine reads
+        save("eachmine", H("each(ema:{n}(close~/~othersgeo))", "each member over the others, its EMA", ("n", 10)))
+        save("eachover", H("sma:{n}($eachmine:{n})", "the SMA of that", ("n", 5)))
+        said_e = [refused(lambda: save("alone", H("close~/~othersgeo", "the others alone", ))), refused(lambda: save("eachflow", H("each(cmffine:{n})", "each fine CMF", ("n", 20))))]
+        sv_e = served()
+        chk("EACH OF A LINE WRITTEN FOR ONE NAME IS A SAVED LINE: saved, named by another (a machine over it is the each of the machine), served as each; the others' average alone and an each reading the money flow refused",
+            I.resolve("$eachover:5") == "each(sma:5(ema:5(close~/~othersgeo)))" and sv_e["eachmine"]["each"] and sv_e["eachmine"]["others"] and sv_e["eachover"]["each"] and not sv_e["smad"]["each"]
+            and said_e[0] is not None and said_e[1] is not None and "money flow" in said_e[1], (I.resolve("$eachover:5"), said_e))
+        delete("eachover")
+        delete("eachmine")
         # a changed definition reaches what names it: the name stays, the expansion moves
         save("dollary", H("sum:{n}(volume)", "dollary", ("n", 21)))
         chk("A SAVED LINE IS A DEFINITION: its edit changes everything that names it", I.resolve("$cmfish:10") == "sum:10(flow)~/~sum:10(volume)", I.resolve("$cmfish:10"))

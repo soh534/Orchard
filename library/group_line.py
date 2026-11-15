@@ -642,25 +642,76 @@ def geo_line(recipe, size, st, en, parts=_c.SESSION):
     return np.where(has, 100.0 * np.exp(avg_log - _at_birth(M, A, False)), np.nan)
 
 
-def others(recipe, avg, size, t0=None, t1=None, eth="0"):
-    """EACH MEMBER ÷ THE OTHERS (the preset): at the candles of `size` the group's chart holds over [t0, t1) (columns on the same arguments:
-    aligned by construction), each member's own close over the geometric line of the group less it - the recipe {kind: 'others', of: the
-    group, member} - computed for every member at once from the group's one sum less each one's own row (geo_kept, _geo_chart). EVERY NAME OF THE GROUP AT EVERY CANDLE IT HAS ONE, in force
-    or not (one definition: a name out of force is not among the others, so it never enters the average). None where the name has no candle
-    of its own or has no others. Two sizes agree at every shared end: the others' average is a fact of moments. {"members": the ids listed,
-    "m": members x candles, and what _served serves beside them: in, by, held}."""
+def each(recipe, avg, size, line, t0=None, t1=None, eth="0"):
+    """EACH: A LINE WRITTEN FOR ONE NAME, MADE FOR EVERY MEMBER - at the candles of `size` the group's chart holds over [t0, t1) (columns on
+    the same arguments: aligned by construction), `line` read for each member as on its own chart with the group on view as its group: its
+    machine (indicators.member_machine) stepped over that member's own candles of `size` - a candle of its own, its fields the world's
+    (open, high, low, close, volume, in the one candle's units) - with each member's leaves laid beside them: othersgeo, the geometric line
+    of the group less it (the recipe {kind: 'others', of: the group, member}), computed for every member at once from the group's one sum
+    less each one's own row (geo_kept, _geo_chart). A LINE READS AS FAR AS IT REACHES: a machine that reaches back n candles is stepped over
+    each member's own last n - 1 candles before the view and the view's (indicators.reach); one whose reach is its whole history from the
+    group's first candle of its recipe's size. EVERY NAME OF THE GROUP AT EVERY CANDLE IT HAS ONE, in force or not (one definition: a name
+    out of force is not among its others, so it never enters their average). None where the name has no candle of its own or the line no
+    value. Each member ÷ the others is each(close~/~othersgeo). {"members": the ids listed, "m": members x candles, and what _served serves
+    beside them: in, by, held}."""
     import indicators as _ind
     parts, _pool = _c.parts_of_eth(eth)
+    mm, kind, out = _ind.member_machine(line)
     cols = columns(recipe, avg, size, t0, t1, parts)
-    st, en = cols["start"], cols["end"]
+    en_v = np.asarray(cols["end"], dtype=np.int64)
     M, lev, _A, Aless, _beside = geo_kept(recipe, parts)
     names = list(M.names)
-    if not len(en):
-        return _served(M, names, en, [[] for _ in names])
+    if not len(en_v):
+        return _served(M, names, en_v, [[] for _ in names])
+    ds = dq._load()
+    back = _ind.reach(line)
+    a = int(cols["start"][0]) if back == 1 else int(M.starts[0])     # a line of one candle reads the view alone; one that reaches back, from the group's first candle
+    Mx = _world.matrix(ds, "full", dq.FLOOR, size, a, int(en_v[-1]), parts, ids=names)   # the members' own candles of `size` (the slots of the one cut)
+    st_x, en_x = np.asarray(Mx.starts, dtype=np.int64), np.asarray(Mx.ends, dtype=np.int64)
+    row = {t: i for i, t in enumerate(Mx.ids)}
+    def take(f):
+        """The members' field of their own candles, names x slots in the members' order (one read of the field)."""
+        V = np.asarray(Mx.vals(f, 0, Mx.m), dtype=np.float64)
+        return np.asarray([V[row[t]] if t in row else np.full(Mx.m, np.nan) for t in names]).reshape(len(names), Mx.m)
+    v0 = int(np.searchsorted(en_x, en_v[0]))
+    if not np.array_equal(en_x[np.searchsorted(en_x, en_v)], en_v):
+        raise ValueError("the view's candles are none of the members': a member's line cannot be laid on them")
+    C_x = take("c")
+    seen = (~np.isnan(C_x[:, v0:])).any(axis=1)                      # a member with no candle of its own in the view has no value there: nothing of it is stepped
+    first = np.full(len(names), v0, dtype=np.int64)                   # each member's first candle stepped: the view's, or as far back as the line reaches
+    if back != 1 and v0 > 0:
+        had = ~np.isnan(C_x[:, :v0])
+        nth = np.cumsum(had[:, ::-1], axis=1)                         # each member's own candles counted back from the view
+        for i in np.flatnonzero(seen & had.any(axis=1)).tolist():
+            if back is None or nth[i, -1] < back - 1:
+                first[i] = int(np.argmax(had[i]))                     # its whole history: the line reaches it all, or it has fewer candles than the line reaches
+            elif back > 1:
+                first[i] = int(v0 - 1 - np.argmax(nth[i] >= back - 1))   # its own last back - 1 candles before the view
+    s0 = int(first[seen].min()) if seen.any() else v0
+    keep = en_x[s0:] >= int(M.ends[0])                                # a candle ending before the group's first of its recipe's size has no others' average
+    st, en = st_x[s0:][keep], en_x[s0:][keep]
+    k = len(en)
+    at_v = np.searchsorted(en, en_v)
     avg_log, own, has, _force = _geo_chart(M, lev, Aless, size, st, en, parts, True)
-    line = _ind.two_lines(own, np.where(has, 100.0 * np.exp(avg_log - _at_birth(M, Aless, True)[:, None]), np.nan))
-    vals = [[None if v != v else float(v) for v in line[i].tolist()] for i in range(len(names))]
-    return _served(M, names, en, vals)
+    fields = {"c": own, "othersgeo": np.where(has, 100.0 * np.exp(avg_log - _at_birth(M, Aless, True)[:, None]), np.nan)}
+    if kind == "bar" and _ind.bars_read(line):                        # the member's other fields of its own candles, where the line reads them
+        for f in ("o", "h", "l", "v", "vw"):
+            fields[f] = take(f)[:, s0:][:, keep] / (1e6 if f == "v" else 1.0)   # the one candle's units (candles.dicts: a volume in millions of shares)
+    keys = list(fields)
+    vals = []
+    for i in range(len(names)):
+        if not seen[i]:
+            vals.append([None] * len(en_v))
+            continue
+        m_ = mm.copy()
+        line_i = [None] * k
+        own_i = ~np.isnan(own[i]) & (en >= en_x[first[i]])
+        for c in np.flatnonzero(own_i).tolist():                      # its own candles alone, from its first stepped: nothing is stepped where it has none
+            bar = {f: (None if fields[f][i, c] != fields[f][i, c] else float(fields[f][i, c])) for f in keys}
+            v = _ind._feed(m_, kind, bar)[out]
+            line_i[c] = None if (v is None or v != v) else float(v)
+        vals.append([line_i[c] for c in at_v.tolist()])
+    return _served(M, names, en_v, vals)
 
 
 def first_moment(recipe, avg, size, parts=_c.SESSION, rows=None, t0=None):
@@ -736,6 +787,7 @@ def _rig_matrix(names, size, a, b, parts, candles_of):
 
 
 def _selftest():
+    PRESET = "close~/~othersgeo"                                 # each member ÷ the others, as the saved line holds it: each(close~/~othersgeo)
     """The line by hand on matrices built in memory: the rebalanced line, 100 at the birth candle's end, bought and held with its
     past, the inside rule at a finer size (a member not yet traded in the candle under way counts for nothing; the finer candle ending
     where the recipe's candle ends reads its level), a coarser size reading the path's value, and the engine's records equal to the
@@ -861,30 +913,30 @@ def _selftest():
                    "Z": [(10, 10), (12, 12), (9, 9), (15, 15), (15, 15), (18, 18)]})
         line = lambda o, i: [None if v is None else v for v in o["m"][i]]
         sel.members = lambda r: {"o3": ["M", "X", "Y"], "o2": ["M", "W", "Y"], "mir": ["X", "Z", "W"], "pair": ["X", "Z"], "holes": ["A", "B", "C"]}[r["name"]]
-        o3 = others(dict(R, name="o3"), "rebal", day, None, b_end)
-        o2 = others(dict(R, name="o2"), "rebal", day, None, b_end)
+        o3 = each(dict(R, name="o3"), "rebal", day, PRESET, None, b_end)
+        o2 = each(dict(R, name="o2"), "rebal", day, PRESET, None, b_end)
         lm3, lm2 = line(o3, o3["members"].index("M")), line(o2, o2["members"].index("M"))
         avg3 = [10.0 / v for v in lm3]                                # M is 10 throughout: the others' average is 10 over its line
         chk("THE OTHERS' AVERAGE IS GEOMETRIC: two others, one x2 then x0.5 and one flat, end where they began - 0 % - and stand at +41.42 % while one is at +100 % and the other at 0 %",
             abs(avg3[5] / avg3[0] - 1) < 1e-12 and abs(avg3[1] / avg3[0] - 2 ** 0.5) < 1e-12 and abs(10.0 / lm2[5] / (10.0 / lm2[0]) - 2 ** 0.5) < 1e-12, (avg3, lm2))
         wk = XT.size_named(1, "week")
-        o3w = others(dict(R, name="o3"), "rebal", wk, None, b_end)
+        o3w = each(dict(R, name="o3"), "rebal", wk, PRESET, None, b_end)
         cw = columns(dict(R, name="o3"), "rebal", wk, None, b_end, _c.SESSION)
         cd = columns(dict(R, name="o3"), "rebal", day, None, b_end, _c.SESSION)
         shared = [(int(e), k) for k, e in enumerate(cw["end"].tolist()) if int(e) in cd["end"].tolist()]
         iw, idd = o3w["members"].index("M"), o3["members"].index("M")
         chk("...TWO SIZES AGREE AT EVERY SHARED END: the preset asked at the week and at the day reads the same at each end both hold - whatever candles the chart holds",
             len(shared) >= 1 and all(abs(o3w["m"][iw][k] - o3["m"][idd][cd["end"].tolist().index(e)]) < 1e-12 for e, k in shared), (shared, o3w["m"][iw], o3["m"][idd]))
-        om = others(dict(R, name="mir"), "rebal", day, None, b_end)
+        om = each(dict(R, name="mir"), "rebal", day, PRESET, None, b_end)
         logs = np.log(np.array([[np.nan if v is None else v for v in r_] for r_ in om["m"]]))
         sums = np.nansum(np.diff(logs, axis=1), axis=0)
         chk("...THE MIRROR AT EVERY COUNT: at every step with the membership whole, the log changes of all three members' lines sum to zero", np.allclose(sums, 0.0, atol=1e-12), sums.tolist())
-        op = others(dict(R, name="pair"), "rebal", day, None, b_end)
+        op = each(dict(R, name="pair"), "rebal", day, PRESET, None, b_end)
         rx = [a_ / (c_[1] / 1.0) for a_, c_ in zip(op["m"][op["members"].index("X")], px["Z"])]
         xz = [x_[1] / z_[1] for x_, z_ in zip(px["X"], px["Z"])]
         chk("...THE PAIR: with one other member the average is that member - each line is the member over the other name's close, up to a constant",
             np.allclose(np.array(op["m"][op["members"].index("X")]) / np.array(xz), op["m"][op["members"].index("X")][0] / xz[0], rtol=1e-12), (op["m"], xz))
-        oh = others(dict(R, name="holes"), "rebal", day, None, b_end)
+        oh = each(dict(R, name="holes"), "rebal", day, PRESET, None, b_end)
 
         def by_hand(m_):                                              # the others of m by hand, step by step: at each candle the mean log change of the others that have it, each since its own last close; one with no candle there is not counted (unknown is not zero) - 100 at the birth (01-03)
             acc = [0.0]
@@ -900,6 +952,18 @@ def _selftest():
         same = all(((a_ is None) == (b_ is None)) and (a_ is None or abs(a_ - b_) < 1e-9) for m_ in ("A", "B", "C") for a_, b_ in zip(oh["m"][oh["members"].index(m_)], hand[m_]))
         chk("...THE SEAM, ON NAMES WITH HOLES: every member's line is its own close over the others' average made by hand over the members less it - C with no candle on 01-07 has no point there and enters no step of A's and B's others there - unknown is not zero - and at 01-08 its whole change since its last close enters once",
             same, (oh["m"], hand))
+        # A LINE THAT REACHES BACK, ON NAMES WITH HOLES: the SMA 2 of each member ÷ the others asked from 01-07, each value the mean of that
+        # member's own last two candles' values by hand - C, with no candle on 01-07, steps nothing there, so at 01-08 its two are 01-06 and 01-08
+        def hand_sma2_h(m_, k_):
+            own_k = [q_ for q_ in range(6) if px[m_][q_] is not None]
+            if k_ not in own_k or own_k.index(k_) < 1:
+                return None
+            w_ = [hand[m_][q_] for q_ in own_k[own_k.index(k_) - 1:own_k.index(k_) + 1] if hand[m_][q_] is not None]
+            return sum(w_) / len(w_) if w_ else None
+        sh = each(dict(R, name="holes"), "rebal", day, "sma:2(close~/~othersgeo)", S[3], b_end)
+        sh_ok = [(m_, k_ + 3, a_, hand_sma2_h(m_, k_ + 3)) for i_, m_ in enumerate(sh["members"]) for k_, a_ in enumerate(sh["m"][i_])]
+        chk("A LINE THAT REACHES BACK, ON NAMES WITH HOLES: the SMA 2 of each member ÷ the others from 01-07, each the mean of that member's own last two candles' values by hand, its warm-up its own candle before the view, nothing stepped where it has no candle",
+            len(sh_ok) == 9 and all(((a_ is None) == (b_ is None)) and (a_ is None or abs(a_ - b_) <= 1e-12 * abs(b_)) for _m, _k, a_, b_ in sh_ok) and sum(1 for x_ in sh_ok if x_[2] is not None) >= 5, sh_ok)
         hcol = columns(dict(R, name="holes"), "rebal", day, None, b_end, _c.SESSION)
         hc = hcol["end"].tolist()
         theirs = {m_: {"end": hcol["end"], "c": geo_line({"kind": "others", "of": dict(R, name="holes"), "member": m_}, day, hcol["start"], hcol["end"])} for m_ in ("A", "B", "C")}
@@ -939,7 +1003,7 @@ def _selftest():
         sel.members = lambda r: {"gap": ["A", "B", "G"], "left": ["A", "B", "D"], "two": ["A", "B"]}[r["name"]]
         Rg, Rd, R2 = dict(R, name="gap"), dict(R, name="left"), dict(R, name="two")
         lg, l2 = columns(Rg, "rebal", day, None, b_end, _c.SESSION)["c"], columns(R2, "rebal", day, None, b_end, _c.SESSION)["c"]
-        og, o2 = others(Rg, "rebal", day, None, b_end), others(R2, "rebal", day, None, b_end)
+        og, o2 = each(Rg, "rebal", day, PRESET, None, b_end), each(R2, "rebal", day, PRESET, None, b_end)
         cl = lambda nm, k_: px[nm][k_][1] if px[nm][k_] is not None else None
         step = lambda xs, k_: xs[k_] / xs[k_ - 1]
         mean_r = lambda k_, last_: float(np.mean([cl("A", k_) / cl("A", k_ - 1), cl("B", k_) / cl("B", k_ - 1), cl("G", k_) / last_]))
@@ -963,7 +1027,7 @@ def _selftest():
         last_d = lambda k_: cl("D", min(k_, 2))
         held_hand = [100.0 * float(np.mean([cl("A", k_) / cl("A", 1), cl("B", k_) / cl("B", 1), last_d(k_) / cl("D", 1)])) for k_ in range(1, 6)]
         ld = columns(Rd, "rebal", day, None, b_end, _c.SESSION)["c"]
-        od = others(Rd, "rebal", day, None, b_end)
+        od = each(Rd, "rebal", day, PRESET, None, b_end)
         vd = od["m"][od["members"].index("A")]
         after = all(abs(step(ld, k_) - step(l2, k_)) < 1e-12 and abs(vd[k_] / vd[k_ - 1] - va2[k_] / va2[k_ - 1]) < 1e-12 for k_ in (3, 4, 5))
         chk("THE HELD LINE KEEPS WHAT A LEFT MEMBER WAS WORTH; AN AVERAGE OF CHANGES COUNTS ONLY WHO IS IN THE GROUP WITH A CANDLE: D's last candle is 01-06 - held, the line runs through it with D standing at its last close; "
@@ -971,7 +1035,7 @@ def _selftest():
             np.allclose(np.asarray(hd[1:], dtype=float), held_hand, rtol=0, atol=1e-9) and after, (list(hd), held_hand, after))
         # LISTED MEANS COUNTED AT SOME CANDLE OF THE STRETCH ASKED: D's last candle is 01-06 - asked from 01-06 both layers list it, its
         # value there and none after; asked from 01-07 neither does
-        lay = lambda t0_: (member_lines(Rd, "rebal", day, t0_, b_end), others(Rd, "rebal", day, t0_, b_end))
+        lay = lambda t0_: (member_lines(Rd, "rebal", day, t0_, b_end), each(Rd, "rebal", day, PRESET, t0_, b_end))
         (m6, o6), (m7, o7) = lay(S[2]), lay(S[3])
         d6 = lambda L_: L_["m"][L_["members"].index("D")]
         chk("LISTED MEANS COUNTED AT SOME CANDLE OF THE STRETCH ASKED: D, whose last candle is 01-06, is listed by both layers asked from 01-06 - a value there, none after - and by neither asked from 01-07",
@@ -1026,7 +1090,7 @@ def _selftest():
 
             def was_day(m_):                                          # the line as it was drawn before: where the name is in force alone
                 return [v_ if m_ in mem_at(k_) else None for k_, v_ in enumerate(hand_day(m_))]
-            oL = others(rL, "rebal", day, None, b_end)
+            oL = each(rL, "rebal", day, PRESET, None, b_end)
             ends_L = columns(rL, "rebal", day, None, b_end, _c.SESSION)["end"].tolist()
             same_ = lambda a_, b_: (a_ is None) == (b_ is None) and (a_ is None or abs(a_ - b_) <= 1e-12 * abs(b_))
             chk("EACH MEMBER ÷ THE OTHERS OVER A LINEAGE WHOSE MEMBERS CHANGE, by hand at the recipe's ends: G leaves at the re-forming and H joins, F's first price comes after the first candle, H's before it joins - every name's line its own close over the mean log growth of the others in force with a level, 100 at the birth - in force or not",
@@ -1067,10 +1131,10 @@ def _selftest():
             was_ok = all(same_(a_, b_) for m_ in oL["members"] for a_, b_, f_ in zip(line_(m_), was_day(m_), oL["in"][oL["members"].index(m_)]) if f_ == 1)
             chk("...NO JUMP AT A SEAM, AND THE LINES IN FORCE AS THEY WERE: where H joins and where G leaves, the line moves by that candle's own changes alone (its close's over the others' mean); where in force, today's values exactly",
                 all(abs(a_ - b_) <= 1e-12 * abs(b_) for _m, _k, a_, b_ in seams) and was_ok, seams)
-            mG, oG = member_lines(rL, "rebal", day, S[4], b_end), others(rL, "rebal", day, S[4], b_end)
+            mG, oG = member_lines(rL, "rebal", day, S[4], b_end), each(rL, "rebal", day, PRESET, S[4], b_end)
             chk("...LISTED MEANS COUNTED AT SOME CANDLE OF THE STRETCH ASKED: from 01-08 on G, out of the cluster though it trades, is listed by neither layer; E F H by both",
                 mG["members"] == oG["members"] == ["E", "F", "H"], (mG["members"], oG["members"]))
-            o15 = others(rL, "rebal", quarter, S[4], D[4][1])
+            o15 = each(rL, "rebal", quarter, PRESET, S[4], D[4][1])
             c15 = columns(rL, "rebal", quarter, S[4], D[4][1], _c.SESSION)
             e15 = c15["end"].tolist()
 
@@ -1091,11 +1155,42 @@ def _selftest():
             chk("...INSIDE A CANDLE OF THE RECIPE'S SIZE UNDER WAY, right after the re-forming: at each quarter-hour of 01-08 each name is its own close over the others' value at 01-07's end times the mean growth since of the others now in force (H counted, G not) - G, trading but out of force over the whole stretch asked, is not listed (listed means counted)",
                 len(e15) >= 3 and in15 and "G" not in o15["members"] and any(v_ is not None for v_ in o15["m"][o15["members"].index("H")]),
                 (o15["m"], [[hand_15(m_, e_) for e_ in e15] for m_ in o15["members"]]))
-            oLw = others(rL, "rebal", wk, None, b_end)
+            oLw = each(rL, "rebal", wk, PRESET, None, b_end)
             cLw = columns(rL, "rebal", wk, None, b_end, _c.SESSION)["end"].tolist()
             sharedL = [(e_, kw_) for kw_, e_ in enumerate(cLw) if e_ in ends_L]
             chk("...TWO SIZES AGREE AT EVERY SHARED END across the re-forming: the lineage's preset at the week reads, at each end both hold, what it reads at the day",
                 len(sharedL) >= 1 and all(same_(oLw["m"][i_][kw_], oL["m"][i_][ends_L.index(e_)]) for i_ in range(4) for e_, kw_ in sharedL), (sharedL, oLw["m"]))
+            # A LINE THAT REACHES BACK READS EACH MEMBER'S OWN CANDLES BEFORE THE VIEW: the SMA 2 of each member ÷ the others, asked over 01-07 ..
+            # 01-10, by hand from each member's own last two candles' values (a name with no candle of its own at a candle steps nothing there)
+            def hand_sma2(m_, k_):
+                own_k = [q_ for q_ in range(6) if px[m_][q_] is not None]
+                if k_ not in own_k or own_k.index(k_) < 1:
+                    return None
+                w_ = [hand_day(m_)[q_] for q_ in own_k[own_k.index(k_) - 1:own_k.index(k_) + 1] if hand_day(m_)[q_] is not None]
+                return sum(w_) / len(w_) if w_ else None
+            s2 = each(rL, "rebal", day, "sma:2(close~/~othersgeo)", S[3], b_end)
+            s2_ok = [(m_, k_ + 3, a_, hand_sma2(m_, k_ + 3)) for i_, m_ in enumerate(s2["members"]) for k_, a_ in enumerate(s2["m"][i_])]
+            chk("A LINE THAT REACHES BACK READS EACH MEMBER'S OWN CANDLES BEFORE THE VIEW: the SMA 2 of each member ÷ the others over 01-07 .. 01-10, by hand from each one's own last two candles (G, H and F with gaps of their own)",
+                len(s2_ok) >= 9 and sum(1 for x_ in s2_ok if x_[2] is not None) >= 6 and all(same_(a_, b_) for _m, _k, a_, b_ in s2_ok), [x_ for x_ in s2_ok if not same_(x_[2], x_[3])] or s2_ok)
+            # A LINE'S PAST NEVER MOVES: the others' geometric average and the lines made over it, made through 01-06 (the world then: its clock
+            # there, the clustering's first period alone) and made again through 01-10 (G leaves and H joins at the re-forming after 01-07) -
+            # every value through 01-06 the same, member by member
+            now_was, births_was = XT.now_ns, _ln.BIRTHS
+            past_lines = (PRESET, "sma:2(close~/~othersgeo)", "sma:2(close)~/~sma:2(othersgeo)")
+            try:
+                XT.now_ns, _ln.BIRTHS = (lambda: int(D[2][1])), bs_l[:1]
+                _MEMBERS.clear(); _GEO.clear(); _PATHS.clear(); _ln._TABLES.clear()
+                early_p = len(members_of(rL, XT.reach(cal, XT.now_ns(), day), _c.SESSION).periods())
+                early = {ln_: each(rL, "rebal", day, ln_, None, int(D[2][1])) for ln_ in past_lines}
+            finally:
+                XT.now_ns, _ln.BIRTHS = now_was, births_was
+                _MEMBERS.clear(); _GEO.clear(); _PATHS.clear(); _ln._TABLES.clear()
+            late = {ln_: each(rL, "rebal", day, ln_, None, b_end) for ln_ in past_lines}
+            late_p = len(members_of(rL, XT.reach(cal, XT.now_ns(), day), _c.SESSION).periods())
+            kept_ = [(ln_, m_, k_, a_, late[ln_]["m"][late[ln_]["members"].index(m_)][k_]) for ln_ in past_lines for i_, m_ in enumerate(early[ln_]["members"]) for k_, a_ in enumerate(early[ln_]["m"][i_])]
+            chk("A LINE'S PAST NEVER MOVES: the preset, its smoothing and the ratio of the smoothings over the lineage, made with the world through 01-06 (one period) and again through 01-10 (G leaves, H joins after it) - every value through 01-06 the same, member by member",
+                early_p == 1 and late_p == 2 and len(kept_) >= 9 and sum(1 for x_ in kept_ if x_[3] is not None) >= 6 and all(same_(a_, b_) for _l, _m, _k, a_, b_ in kept_),
+                (early_p, late_p, [x_ for x_ in kept_ if not same_(x_[3], x_[4])]))
         finally:
             _ln.TREES, _ln.BIRTHS, _ln.CELLS, _ln.TABLE_DIR, _ln.VERSION = ln_was
             _ln._TABLES.clear()

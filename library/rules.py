@@ -142,7 +142,7 @@ def family(spec):
         return "macd"
     if name in ("rank", "grank"):                              # a rank in a universe, inside a group, or a group's among groups (group_facts, 2026-10-23)
         return "rank"
-    if name in ("group", "gvalue"):                              # a group's own line (group_facts, 2026-10-23): a line, 100 at the candle read; its value of a line
+    if name in ("group", "gvalue", "othersgeo", "groupgeo"):     # a group's own line (group_facts, 2026-10-23): a line, 100 at the candle read; its value of a line; the geometric average of its group, or of its others, one line through time
         return "line"
     if name in CANDLE_PARTS or name in PRICE_LINES or name in LEVELS or name in OWN_KIND or name in OF_INNER or name in AVERAGES_OF_DOLLARS:
         return "line"
@@ -185,7 +185,7 @@ def _measures_of(core, sec):
     inner = _ind.split_of(core)[1]
     if name in OWN_KIND:                                        # the return over n candles: its own kind, on any security (2026-10-21)
         return (OWN_KIND[name],)
-    if name in ("group", "gvalue"):                             # a group's line measures its own grouping (2026-10-23): comparable with its own averages alone
+    if name in ("group", "gvalue", "othersgeo", "groupgeo"):    # a group's line measures its own grouping (2026-10-23): comparable with its own averages alone
         import group_facts as _gf
         sp = _gf.split(core)
         if sp and sp[0] == "gvalue":                            # a line it takes from its members measures what that line measures; a price is its own line's, comparable with its own averages alone
@@ -235,8 +235,11 @@ def group_take(spec):
     prices alone is the group's own line's - its value on the group's path, where the chart draws it (an average, a return, a distance of prices), and so is its OPEN: its close and its open are its
     line's own. A line that reads whole candles is otherwise its MEMBERS': 'sum' for an amount (dollars, volume - what the candles' trading adds up - and their changes), 'mean' for a rate (a level of its
     own kind - IBS, the money flow ratio - a ratio or a distance of two lines). Refused by name: its high and low (its line has none); a price read from each member's own candles (an average of different
-    prices is no price: a group has no price but its line); a level measured in its security's price (the ATR); a line that says nothing of what it measures."""
+    prices is no price: a group has no price but its line); a level measured in its security's price (the ATR); a line that says nothing of what it measures.
+    'each': each of a line written for one name - a line for every member, drawn on the group's chart, neither added up nor averaged."""
     import indicators as _ind
+    if _ind.is_each(spec):
+        return "each"
     read = _ind.bars_read(spec)
     if not read:
         return "line"
