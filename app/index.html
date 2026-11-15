@@ -855,6 +855,7 @@
     <span id="legSpy" style="display:none;margin-left:6px" title="the whole market over the SAME window (cap-weighted SPY — the sector labels are equal-weight member means)"></span>
     <span id="legGroups" class="muted" style="display:none;margin-left:6px" title="TERRITORY predictor readout (the instrument law): the scored territories ranked by the TILING metric on their own composites, split into thirds, each third's EQUAL-WEIGHT mean of the COLOR metric on their composites — top third | bottom third. With a forward color window this reads: did territory-level ranking predict territory-level outcome, this frame."></span>
     <span id="legClu" class="muted" style="display:none;margin-left:6px" title="the clustering this frame is grouped by, and the window it was measured over — printed in the LEGEND, not painted inside the map: a fact about the frame drawn over the frame collides with the territory headers it sits on."></span>
+    <span id="legNames" class="muted" style="display:none;margin-left:6px" title="what a reading has no value for, counted: the names the COLOR has no value for are drawn grey (unknown is not zero), the names the SIZE has no value for cannot be given an area and are not drawn. Who is on the map is the grouping's fact; a reading removes nobody."></span>
     <span id="legBands" class="muted" style="display:none;margin-left:6px" title="the SIZE metric's ranking in five 20% bands (by RANK of the raw size values, not by tile area — layout and size-normalization play no part), each band the EQUAL-WEIGHT mean of the color metric, printed top→bottom. With a lead-lag offset this reads: how did the outcome ladder down the metric's ranking, this frame. The two EXTREME bands are marked faintly ON the map: top 20% = light veil + solid hairline, bottom 20% = dark veil + dashed hairline."></span>
   </div>
 </div>
@@ -8144,7 +8145,7 @@ need("the treemap", () => {                        // THE TREEMAP'S NEED: every 
   asking("map");
   try {
     const { i, set } = F;
-    if (set !== "sp500") { const sm = setMembers(set, i); if (!sm || sm.err) { return; } }   // the universe's membership first: no values are asked for the wrong set, nor for a membership that failed
+    { const sm = setMembers(set, i); if (!sm || sm.err) { return; } }   // the universe's membership at the moment first (the S&P 500's too: who is on the map is the membership's fact, never what a reading has a value for): no values are asked for the wrong set, nor for a membership that failed
     for (const f of mapFits(F)) { fitAsk(...f); }
     if (F.gmode === "super") { superGet(set, F.superB, F.superWin, F.superRes); }
     if (F.rankMode) { rankingGet(set, F.si, F.sizeKey, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes); }
@@ -8224,13 +8225,10 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
   if (!F) { return null; }
   const { i, sizeM, colorM, sizeKey, colorKey, set, gmode, evenSize } = F;
   const at = paneLabel("map", i) || "?", whys = [];
-  let uni = stocks;
-  if (set !== "sp500") {
-    const em = setMembersAt(set, i), what = "the " + set + " universe's membership @ " + at;
-    if (em && em.err && !em.transient) { return { wait: { whys: [what], err: false, refused: [what] } }; }   // refused: the server's words on the line above the map
-    if (!em || em.err) { return { wait: { whys: [what], err: em ? "failed" : false } }; }   // on its way, or failed and asked again - never drawn as no stocks
-    uni = em.members;
-  }
+  const em = setMembersAt(set, i), what = "the " + set + " universe's membership @ " + at;   // THE NAMES ON THE MAP: the universe's members at the moment, every universe alike
+  if (em && em.err && !em.transient) { return { wait: { whys: [what], err: false, refused: [what] } }; }   // refused: the server's words on the line above the map
+  if (!em || em.err) { return { wait: { whys: [what], err: em ? "failed" : false } }; }   // on its way, or failed and asked again - never drawn as no stocks
+  const uni = em.members;
   const rankR = F.rankMode ? rankingAt(set, F.si, sizeKey, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes) : null;
   const superR = gmode === "super" ? superAt(set, F.superB, F.superWin, F.superRes) : null;
   const sizeVals = F.egoSized ? null : F.rankMode ? (rankR && rankR.vals) : sizeKey == null ? {} : deriveAt(sizeKey, set, F.si, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes);
@@ -8275,13 +8273,15 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
     const fails = [!F.egoSized && !F.rankMode && sizeKey != null ? _deriveErr[deriveKey(sizeKey, set, F.si, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes)] : null, !F.since0 && colorKey != null ? _deriveErr[deriveKey(colorKey, set, i, F.coW, F.colCw, F.colRes, F.colCwRes)] : null].filter(Boolean);
     return { wait: { whys, err: fails.length ? "failed" : false } };   // a failure never wears the "computing" costume: the line says which (asked again after the backoff)
   }
-  const rows = [];
-  for (const s of uni) {
+  const rows = [], noSize = [], noArea = [];
+  for (const s of uni) {                           // WHO IS ON THE MAP IS THE GROUPING'S FACT: every member of the universe at the moment; a reading with no value for a name says so and removes nothing
     let sz = F.egoSized ? 1 : sizeVals[s.t], cl = colorVals[s.t];
     const peV = (colorKey === "pe" && cl) ? cl.v : null;      // the SERVER's P/E for the label; the colour is the sector-relative log-ratio
     if (sizeKey === "pe" && !F.rankMode) { sz = sz ? sz.v : null; }
     if (colorKey === "pe") { cl = cl ? cl.c : null; }
-    if (sz == null || (cl == null && !F.rankMode) || (sz <= 0 && !evenSize && !sizeM.signed && !sizeM.zeroOk)) { continue; }   // null never draws; a ranked basket's member with no colour draws grey (unknown is not zero)
+    if (cl == null) { cl = null; }                 // the colour has no value for the name: it is drawn grey and its hover says so (unknown is not zero)
+    if (sz == null) { noSize.push(s.t); continue; }   // the size has no value for the name: it cannot be given an area - counted and named in the legend, never a silent absence
+    if (sz <= 0 && !evenSize && !sizeM.signed && !sizeM.zeroOk) { noArea.push(s.t); continue; }   // a value of zero or less on a measure of amount has no area - counted apart, its reason its own
     rows.push({ s, label: tickerOf(s.t), issuer: s.issuer_primary && s.issuer_primary !== s.t ? tickerOf(s.issuer_primary) : null, sz, cl, peV, price: priceVals && priceVals[s.t] != null ? priceVals[s.t] : null, band: 0, circ: null });
   }
   let peMed = null;
@@ -8335,8 +8335,13 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
       if (n3 >= 2) { legend.groups = "territories: top⅓ " + f3(d3.mean(pairs3.slice(0, n3), x3 => x3.c)) + " | bot⅓ " + f3(d3.mean(pairs3.slice(-n3), x3 => x3.c)) + " (" + n3 + " ea of " + pairs3.length + ")"; }
     } }
   legend.asOf = (sl => (sl && sl.from && sl.from !== nyDate(i - 1)) ? sl.from + " → " : "")(deriveLaid(sizeKey, set, F.si, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes)) + at;
+  const namesSaid = hidden => { const nC = rows.filter(r => r.cl == null && !hidden.has(r.s.t)).length, them = n => n + " name" + (n === 1 ? "" : "s");   // WHAT A READING HAS NO VALUE FOR, SAID: the colour's own count (its names drawn grey; a name the grouping's checkbox hides is not drawn), the size's (its names given no area, so not drawn)
+    legend.names = [nC ? them(nC) + " grey: " + colorM.label + " has no value for " + (nC === 1 ? "it" : "them") + " here" : null,
+                    noSize.length ? them(noSize.length) + " not drawn: " + sizeM.label + " has no value for " + (noSize.length === 1 ? "it" : "them") + " here, so no area" : null,
+                    noArea.length ? them(noArea.length) + " not drawn: " + sizeM.label + " is zero or less for " + (noArea.length === 1 ? "it" : "them") + ", which has no area" : null].filter(Boolean).join(" · ") || null; };
+  namesSaid(new Set());
   const score = kinds.length ? gsColor[kinds[0][0]] : null, scoreOf = key => (score && !score.loading && !score.err && !score.undef && score.values[key] != null) ? score.values[key] : null;   // a territory's own composite outcome over the colour window (the law owns colour too)
-  const M = { F: { sizeKey, colorKey, sizeLabel: sizeM.label, colorLabel: colorM.label, evenSize, showPrice: F.showPrice, gmode }, rows, scale, legend, rowIds: rows.map(r => r.s.t), unheld: [],
+  const M = { F: { sizeKey, colorKey, sizeLabel: sizeM.label, colorLabel: colorM.label, evenSize, showPrice: F.showPrice, gmode }, rows, scale, legend, rowIds: rows.map(r => r.s.t), unheld: [], noSize: noSize.concat(noArea),
               ranked: null, super: null, hier: null, sort: null, solid: false, pred: null, follow: null, clu: null, tree: null, line: null,
               stamp: { asof: at, group: F.group, focus: gmode === "ego" ? (F.egoFocus || "") : "", rows: rows.length, size: sizeKey, color: colorKey } };
   M.line = egoLine || (rows.length + " stocks" + (gsErr ? " · territory composites unavailable (server hiccup — retrying)" : gsUndef ? " · no thirds readout (" + sizeM.label + " has no territory-level meaning yet)" : ""));
@@ -8363,7 +8368,8 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
     for (const a2 of loose) { circOf.set(a2.row.s.t, "other"); }
     const unheld = rows.filter(r => !circOf.has(r.s.t)).map(leafOf);
     for (const a2 of unheld) { circOf.set(a2.row.s.t, "not in the tree this window"); }
-    M.unheld = unheld.map(a2 => a2.row.s.t);
+    const inTree = new Set(_cmwMembers(mT.tree.root));
+    M.unheld = uni.map(s2 => s2.t).filter(t2 => !inTree.has(t2));   // THE TREE'S OWN FACT over the universe's members: the same under every colour and every size reading
     if (loose.length) { kids.push({ name: "other", container: true, children: loose }); }
     if (unheld.length && F.showUnheld) { kids.push({ name: "not in the tree", container: true, children: unheld }); }
     return kids;
@@ -8429,6 +8435,7 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
   M.sort = { alpha: F.order === "alpha" && placeable, measure: F.order === "measure" && placeable, chain: F.order === "tree" && F.grpClu };
   if (M.sort.chain) { const slot = g => { if (g.chain) { g.slot = _chainSlot.has(g.chain) ? _chainSlot.get(g.chain) : 1e9; } for (const c of (g.children || [])) { if (!c.row) { slot(c); } } }; for (const g of top) { slot(g); } }   // CONTINUITY: a lineage's first-seen slot
   M.hier = { children: top };
+  if (mT && !F.showUnheld) { namesSaid(new Set(M.unheld)); }   // the names not in the tree, hidden by their checkbox, are not drawn: the grey count is of the names drawn
   M.solid = (F.grpClu && F.solidPick) || F.predMode === "predicted" || F.predMode === "surprise";
   M.pred = pred ? { mode: F.predMode, vals: pred.vals || {}, band: pred.band == null ? null : pred.band, label: pred.label, loading: !!pred.loading } : null;
   M.tree = mT ? { wlbl: mT.wlbl || "" } : null;
@@ -8467,6 +8474,7 @@ const _noNames = new Set();
 derivedNames({                                     // THE SHOWN FRAME'S FACTS, derived (were written by the draw): the names drawn, the unheld, the ranked baskets, the superclusters - the chart list, the search and the suite read them
   _mapRowIds: () => { const M = treemapShown.value; return M ? new Set(M.rowIds) : _noNames; },
   _mapUnheld: () => { const M = treemapShown.value; return M ? new Set(M.unheld) : _noNames; },
+  _mapNoSize: () => { const M = treemapShown.value; return M ? new Set(M.noSize) : _noNames; },
   _mapRanked: () => { const M = treemapShown.value; return M ? M.ranked : null; },
   _mapSuper: () => { const M = treemapShown.value; return M ? M.super : null; },
 });
@@ -8482,7 +8490,7 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
   const W0 = V.box.w, H0 = V.box.h;
   _mapShownWH = { w: W0, h: H0 };                  // the drawn size: the divider drag stretches FROM this
   const color = M.scale.kind === "div" ? d3.scaleDiverging(palette()).domain(M.scale.domain).clamp(true) : d3.scaleSequential(palette()).domain(M.scale.domain);
-  const tileFill = v => v == null ? tone("tile-none") : color(v);   // a ranked basket's member with no colour draws GREY (unknown is not zero)
+  const tileFill = v => v == null ? tone("tile-none") : color(v);   // a name the colour has no value for draws GREY (unknown is not zero)
   const lab = d => d.data.label != null ? d.data.label : d.data.name;
   const mel = $("map");
   const stamp = () => {                            // a RESOLVED frame drew: its stamp, so the suite waits for THIS frame (right date, group, focus) and never a kept one
@@ -8725,7 +8733,7 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
         const r = d.data.row, s = r.s;
         tip.innerHTML = `<b>${r.label}</b> &middot; ${s.name || "(no reference record)"}${r.issuer ? ` <span class="muted">(a share class of ${r.issuer} — the company's cap sits on that tile)</span>` : ""}<br>` +
           `<span class="muted">${s.sector}${s.sector_src === "sic" ? " (SIC-mapped)" : s.sector_src === "none" ? " (no classification)" : ""}${r.circ != null ? " · circle: " + r.circ : ""}</span><br>` +
-          `${sizeLabel}: ${fmt(sizeKey, r.sz)}<br>${colorLabel}: ${colorKey === "pe" && r.peV != null ? r.peV.toFixed(1) + "x · " + (2 ** r.cl).toFixed(2) + "× sector" : fmt(colorKey, r.cl)}`;   // the SERVER's P/E and its sector ratio
+          `${sizeLabel}: ${fmt(sizeKey, r.sz)}<br>${colorLabel}: ${r.cl == null ? "no value for this name here - drawn grey" : colorKey === "pe" && r.peV != null ? r.peV.toFixed(1) + "x · " + (2 ** r.cl).toFixed(2) + "× sector" : fmt(colorKey, r.cl)}`;   // the SERVER's P/E and its sector ratio
         placeTip(e);
      })
      .on("mouseleave", () => tip.style.opacity = 0)
@@ -8804,6 +8812,7 @@ uiView("the treemap's legend", () => { const M = treemapShown.value; return M ? 
   $("legSpy").style.display = L.spy ? "" : "none";
   if (L.spy) { $("legSpy").textContent = L.spy.text; $("legSpy").style.color = L.spy.up ? tone("up") : tone("down"); }
   $("legBands").style.display = L.bands ? "" : "none"; $("legBands").textContent = L.bands || "";
+  $("legNames").style.display = L.names ? "" : "none"; $("legNames").textContent = L.names || "";
   $("legGroups").style.display = L.groups ? "" : "none"; $("legGroups").textContent = L.groups || "";
   $("date").textContent = L.asOf;   // the frame's moment as a person reads it (and the stretch the size measure was laid from)
 });
@@ -9484,7 +9493,7 @@ function _highlight(q) {
   const onMap = !mapTileOf(q).sel.empty();       // its own tile, or the collapsed mass holding it - never a filter over rows the collapsed tiles do not have
   if (!onMap && !(INSTR[q] && !INSTR[q].synth)) { fetchTicker(q); return; }   // unknown symbol -> pull its record from the dataset on demand (charted under the same law)
   const hiddenU = !onMap && _mapSub && !$("mapUnheld").checked && _mapUnheld.has(q);   // on the day's list, in no node, and the container is unchecked: say THAT, never "not on the map"
-  const where = onMap ? "" : hiddenU ? " (not in the tree this window — hidden by the checkbox)" : INSTR[q].extra ? " (watchlist — not in the S&P 500)" : " (not on the map at this date)";   // no tile, but the co-move pane may still hold the name (the world universe is wider than the map's day list)
+  const where = onMap ? "" : _mapNoSize.has(q) ? " (not drawn: " + METRICS[$("sizeMetric").value].label + " has no area for it here)" : hiddenU ? " (not in the tree this window — hidden by the checkbox)" : INSTR[q].extra ? " (watchlist — not in the S&P 500)" : " (not on the map at this date)";   // no tile, but the co-move pane may still hold the name (the world universe is wider than the map's day list)
   pickName(q, where);
 }
 function followToggle(d) {                         // shift+click on a header: follow this lineage, or stop following it
