@@ -7,7 +7,5 @@
  "vwapdist": {"spec": "close~%~(sum:{n}(dollars)~/~sum:{n}(volume))", "words": "price vs VWAP", "holes": [{"hole": "n", "words": "candles", "usual": 21}], "shipped": true},
  "mom121": {"spec": "ret:231(lag:21)", "words": "12-1 momentum (231 candles, ending 21 back)", "holes": [], "shipped": true},
  "volregime": {"spec": "std:21(ret:1)~/~std:252(ret:1)", "words": "vol regime (the returns' spread over 21 candles / over 252)", "holes": [], "shipped": true},
- "others": {"spec": "each(close~/~othersgeo)", "words": "each member ÷ the others", "holes": [], "shipped": true},
- "otherssma": {"spec": "sma:{n}($others)", "words": "each member ÷ the others, smoothed", "holes": [{"hole": "n", "words": "candles", "usual": 20}], "shipped": true},
- "otherssmas": {"spec": "each(sma:{n}(close)~/~sma:{n}(othersgeo))", "words": "each member's smoothing ÷ the others' smoothing", "holes": [{"hole": "n", "words": "candles", "usual": 20}], "shipped": true}
+ "others": {"spec": "each(close~/~othersgeo)", "words": "each member ÷ the others", "holes": [], "shipped": true}
 }

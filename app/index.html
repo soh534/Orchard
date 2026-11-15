@@ -2502,7 +2502,7 @@ function profileRequest(t, bv, inst, a, b, size) {          // vpSrc + the view 
   const src = sel === "walls" ? "walls" : sel === "vwapd" ? "vwapd" : "vol";
   return { args: [A[0], A[1], A[2], A[3], A[4], A[5], src, i0, i1, 64, $("volDollar").checked, _impactInv, null] };
 }
-const IND_SERVER = { sweff: "pane", ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", boll: "overlay", kama: "overlay", hull: "overlay", rvwap: "overlay", rsi: "pane", crsi: "pane", ibs: "pane", atr: "pane", adx: "pane", chop: "pane", rangepct: "pane", dvol: "pane", beta: "pane", wiggle: "pane", ratio: "pane", rule: "overlay", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swturn: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay", sum: "pane", ret: "pane" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
+const IND_SERVER = { each: "pane", sweff: "pane", ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", boll: "overlay", kama: "overlay", hull: "overlay", rvwap: "overlay", rsi: "pane", crsi: "pane", ibs: "pane", atr: "pane", adx: "pane", chop: "pane", rangepct: "pane", dvol: "pane", beta: "pane", wiggle: "pane", ratio: "pane", rule: "overlay", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swturn: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay", sum: "pane", ret: "pane" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
 const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = new Set(["secavg", "subavg", "secspy", "subsec"]);
 // ---- THE STRATEGY CHIP'S RULE (library/rules.py the language, library/rule_strategy.py runs it; this is its editor's model). d.rule = { buy: [line], sell: [line] }:
 //   line = { when: clause | null, while: [cond] }     between lines OR, inside a line AND; a line with no when = in (or out) while its conditions hold
@@ -3243,15 +3243,24 @@ function indSpec(d, a, b) {                          // a chip's spec: its own, 
 }
 function indSpecLine(d, a, b) {                      // A CHIP'S SPEC WITHOUT WHERE IT LIVES (2026-10-15): its own, and the line it is of - name:params(line) - the chart's volume or dollar volume, or another chip's own spec (its column after it); null when that chip is gone
   const s = indSpecOwn(d, a, b);
+  if (s && d.key === "each" && !d.of && d.ofId == null && !d.ofLine) { return "each(close)"; }   // each member's own close: "this chart" read for every member
   if (!s || (!d.of && d.ofId == null && !d.ofLine)) { return s; }
   if (d.of) { return s + "(" + d.of + ")"; }
   if (d.ofLine) { const inner = indSpecLine(d.ofLine, a, b); return inner ? s + "(" + inner + ")" : null; }   // of a line built in place (2026-10-21: the treemap's custom measure has no chips)
   const x = activeInds.find(y => y.id === d.ofId), inner = x ? indSpecLine(x, a, b) : null;
   return inner ? s + "(" + inner + (d.ofCol ? ":" + d.ofCol : "") + ")" : null;
 }
-function indOfLabel(d) { if (d.of) { return partWords(d.of); } if (d.ofLine) { return indLabel(d.ofLine); } if (d.ofId == null) { return null; } const x = activeInds.find(y => y.id === d.ofId); return x ? indLabelOwn(x) + (d.ofCol ? " " + d.ofCol : "") : "(removed)"; }   // the line an indicator is of, as a person reads it
+function indOfLabel(d) { if (d.of) { const t = savedOf(d.of); if (t) { return t.words + (t.holes.length ? " " + ((d.of.split(":")[1]) || t.usual) : ""); } return partWords(d.of); } if (d.ofLine) { return indLabel(d.ofLine); } if (d.ofId == null) { return null; } const x = activeInds.find(y => y.id === d.ofId); return x ? indLabelOwn(x) + (d.ofCol ? " " + d.ofCol : "") : "(removed)"; }   // the line an indicator is of, as a person reads it
+function savedOf(spec) { return spec && spec[0] === "$" ? languageOf(spec) : null; }   // the saved line a line written as its name is, or null
+function eachChip(d) {                               // A CHIP OF EACH: a line for every member, at any depth - each itself, a saved line that is each, or an indicator of one
+  if (!d) { return false; }
+  if (d.key === "each" || (_language[d.key] && _language[d.key].each)) { return true; }
+  if (d.of) { const t = savedOf(d.of); return !!(t && t.each); }
+  return d.ofId != null && eachChip(activeInds.find(y => y.id === d.ofId));
+}
 function homeOf(d) {
-  if (d.key === "read") { return d.home; }       // what a strategy read: on the price, or in its comparison's pane (readChipsOf)                                 // WHERE A CHIP DRAWS (2026-10-15): an indicator of a line where that line lives - "price", "vol" (the volume pane), or the id of the pane chip it sits on
+  if (d.key === "read") { return d.home; }
+  if (eachChip(d) || savedOf(d.of)) { return d.id; }   // a line for every member, or of a saved line: a pane of its own       // what a strategy read: on the price, or in its comparison's pane (readChipsOf)                                 // WHERE A CHIP DRAWS (2026-10-15): an indicator of a line where that line lives - "price", "vol" (the volume pane), or the id of the pane chip it sits on
   if (d.grp || IND_SERVER[d.key] !== "overlay") { return d.id; }   // a group's line lives on its own scale: its own pane
   if (d.of) { const P = partOf(d.of); return !P ? "price" : P.pane || d.id; }   // a price's part on the price pane, volume and dollar volume on the volume pane, the money flow in a pane of its own
   if (d.ofId != null) { const x = activeInds.find(y => y.id === d.ofId); return x ? homeOf(x) : "price"; }
@@ -3262,6 +3271,7 @@ function indSpecOwn(d, a, b) {
   if (daysMade(d)) { return null; }
   if (_language[d.key]) { return lineFill(d.key, d.period); }   // a saved line as a chip: by its name
   if (d.key === "gline") { return "group"; }         // a group's own line (subjectSpec names the group)
+  if (d.key === "each") { return "each"; }           // EACH: its input is the line every member reads (indSpecLine), the chart's own close when none is chosen
   if (d.key === "breadth") { return d.period >= breadthLeast() ? "breadth:" + Math.round(d.period) : null; }
   if (partOf(d.key)) { return d.key; }   // a candle's part as a line of its own (2026-10-21: a line built in place may be the close or the dollar volume itself)
   if (d.key === "macd") { const [f, s, g] = macdLens(d); return "macd:" + f + "," + s + "," + g; }
@@ -3515,6 +3525,15 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       else { toPane.push({ id: d.home, ln }); }
       continue;
     }
+    if (groupLayer(src(r), r.spec)) {           // EACH (a line written for one name, made for every member; each member \u00f7 the others its first use): every member's line, as the reply names them under the spec that asked; a level read by its change (the server's fact) from the view's left edge on a logarithmic axis, 0 % the reference - its direction and steepness are the member's own move
+      let got = null, said = null;
+      try { got = layerLines(src(r), r.spec, "members"); } catch (e) { said = e.message; }
+      if (said != null) { panes.push({ d, opts: { lines: [{ word: name, name: name + " \u00b7 " + said, arr: [], color: d.color, quiet: false }] } }); continue; }
+      const cols = memberColors(got.length), change = !!((src(r).meta || {})[r.spec] || {}).change;   // each member keeps its colour by its place in the group; one with no candle in the view is said in words, never drawn as an absent line
+      const ln = got.map((g, j) => candleIn(g.arr, a, b) ? { word: tickerOf(g.id), name: tickerOf(g.id) + " \u00b7 " + name, arr: g.arr, color: cols[j], w: 1.2, ...outOfForce(g) } : { name: tickerOf(g.id) + NO_CANDLE_IN_VIEW, arr: [], color: cols[j], quiet: false });
+      panes.push({ d, floor: [_paneDef("sub"), _paneDef("price")], opts: change ? { lines: ln, log: true, rebase: true, refs: [1], yfmt: { rebased: true } } : { lines: ln, yfmt: paneFmt(r.spec) } });
+      continue;
+    }
     if (d.key === "boll") {
       const up = C[r.spec + ":up"] || [], lo = C[r.spec + ":lo"] || [];
       lines.push({ name, arr: C[r.spec + ":mid"] || [], color: d.color, w: 1.2 });
@@ -3553,14 +3572,6 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     else if (d.key === "beta") {
       if (!betaPane) { betaPane = { d, opts: { lines: [], refs: [1] } }; panes.push(betaPane); }   // every beta window shares one pane, with 1 (the market's own beta) as the reference line
       betaPane.opts.lines.push({ word: name, name: name + " \u00b7 cov(r, m) / var(m) of its candles' returns against SPY's over its window", arr: C[r.spec] || [], color: d.color, w: 1.2 });
-    }
-    else if (groupLayer(src(r), r.spec)) {           // EACH (a line written for one name, made for every member; each member \u00f7 the others its first use): every member's line, as the reply names them under the spec that asked; a level read by its change (the server's fact) from the view's left edge on a logarithmic axis, 0 % the reference - its direction and steepness are the member's own move
-      let got = null, said = null;
-      try { got = layerLines(src(r), r.spec, "members"); } catch (e) { said = e.message; }
-      if (said != null) { panes.push({ d, opts: { lines: [{ word: name, name: name + " \u00b7 " + said, arr: [], color: d.color, quiet: false }] } }); continue; }
-      const cols = memberColors(got.length), change = !!((src(r).meta || {})[r.spec] || {}).change;   // each member keeps its colour by its place in the group; one with no candle in the view is said in words, never drawn as an absent line
-      const ln = got.map((g, j) => candleIn(g.arr, a, b) ? { word: tickerOf(g.id), name: tickerOf(g.id) + " \u00b7 " + name, arr: g.arr, color: cols[j], w: 1.2, ...outOfForce(g) } : { name: tickerOf(g.id) + NO_CANDLE_IN_VIEW, arr: [], color: cols[j], quiet: false });
-      panes.push({ d, floor: [_paneDef("sub"), _paneDef("price")], opts: change ? { lines: ln, log: true, rebase: true, refs: [1], yfmt: { rebased: true } } : { lines: ln, yfmt: paneFmt(r.spec) } });
     }
     else if (d.key === "ratio") {
       if (!ratioPane) { ratioPane = { d, opts: { lines: [], refs: [1] } }; panes.push(ratioPane); }
@@ -4417,7 +4428,7 @@ function sizeWords(r) { return _sizeWords[r] || r; }   // a candle size as a per
 function indLabel(d) {
   if (d.key === "read") { return d.words; }      // what a strategy read: the server's words for the line                            // chip + pane label: its own, the line it is of, and where it lives when that is another source - or a measure's words when its line is a measure's (ONE WORD FOR ONE FACT, 2026-11-03: "net flow 21", never "sum 21 of money flow")
   const W = languageWords(d);
-  const s = W != null ? W : indLabelOwn(d) + (indOfLabel(d) && d.key !== "rank" ? " of " + indOfLabel(d) : "")   // a rank's own words already say the line it ranks BY (2026-10-21) + (daysMade(d) ? " \u00b7 not drawn: made with a period in days - an indicator is fed a count of candles now: remove it and add it again" : "");
+  const s = d.key === "each" ? "each member's " + (indOfLabel(d) || "close") : W != null ? W : indLabelOwn(d) + (indOfLabel(d) && d.key !== "rank" ? " of " + indOfLabel(d) : "")   // a rank's own words already say the line it ranks BY (2026-10-21) + (daysMade(d) ? " \u00b7 not drawn: made with a period in days - an indicator is fed a count of candles now: remove it and add it again" : "");
   const whose = d.grp ? grpWords(d.grp) + "'s " : "";   // a group's line says whose it is
   return whose + ((d.on || d.sres) ? s + (d.on ? " \u00b7 " + tickerOf(d.on) : "") + (d.sres ? " \u00b7 " + sizeWords(d.sres) : "") : s);
 }
@@ -5198,18 +5209,22 @@ uiView("the source list", srcLineOpts, opts => {   // THE SOURCE LIST's chips an
   for (const [v, t] of opts) { const o = document.createElement("option"); o.value = v; o.textContent = t; el.appendChild(o); }
   if ([...el.options].some(o => o.value === was)) { el.value = was; }
 });
-function srcLineOpts() {
+function srcLineOpts() {                            // AN OPERATOR'S INPUT IS ONE HOLE OF KIND LINE (THE MENU HOLDS WORDS, NOT SENTENCES): for an operator that reads one line, every line the chart's subject can read - the candle's parts it takes, the leaves the operator binds (each: a member's), each indicator on the chart that can be a line, each saved line the subject takes - as the server's vocabulary says (/vocab?subjects=1, /machines); at any depth, an indicator made this way is itself offered
   const out = [], m = _machines[addType()];
-  if (m && m.reads === "c") {
-    const add = (v, t) => { out.push([v, t]); };
-    for (const q of _subjects ? _subjects.kinds.name.parts : []) { if (q.key !== "close") { add("line:" + q.key, q.words); } }   // the candle's other parts (its close is the chart itself: "this chart")
-    for (const x of activeInds) {
-      const nm = ((indSpecOwn(x, 0, 10) || "").match(/^[a-z][a-z0-9]*/) || [""])[0], mx = _machines[nm];
-      if (!mx || !mx.source || x.key === "hull" || IND_WINDOWED.has(x.key) || STRATEGY_KEYS.includes(x.key)) { continue; }   // a line with its own candle-by-candle machine; Hull's length follows the view
-      if (mx.lines) { for (const col of mx.lines) { add("chip:" + x.id + ":" + col, indLabel(x) + " \u00b7 " + col); } }
-      else { add("chip:" + x.id, indLabel(x)); }
-    }
+  if (!(m && m.reads === "c") || !_subjects) { return out; }
+  const K = _subjects.kinds[addKind()] || _subjects.kinds.name, add = (v, t) => { out.push([v, t]); };
+  for (const q of K.parts || []) { if (q.taken && q.key !== "close") { add("line:" + q.key, q.words); } }   // the candle's other parts the subject reads (its close is the chart itself: "this chart")
+  for (const [lk, lw] of Object.entries(m.leaves || {})) { add("line:" + lk, lw); }   // a member's leaves, where the operator binds them (each)
+  for (const x of activeInds) {
+    if (STRATEGY_KEYS.includes(x.key) || x.key === "hull" || IND_WINDOWED.has(x.key) || x.key === "read") { continue; }   // a strategy, a line whose length follows the view, a line of the run's
+    const own = indSpecOwn(x, 0, 10) || "", nm = (own.match(/^[a-z][a-z0-9]*/) || [""])[0], mx = _machines[nm], said = _language[x.key];
+    if (said) { if (!said.error) { add("chip:" + x.id, indLabel(x)); } continue; }   // a saved line on the chart: a line
+    if (!mx || !mx.source) { continue; }
+    if (mx.lines) { for (const col of mx.lines) { add("chip:" + x.id + ":" + col, indLabel(x) + " \u00b7 " + col); } }
+    else { add("chip:" + x.id, indLabel(x)); }
   }
+  const lines = new Map((K.lines || []).map(x => [x.key, x]));
+  for (const [k, t] of Object.entries(_language)) { const it = lines.get(k); if (!t.error && !t.machine && it && it.taken) { add("line:" + lineFill(k, t.usual), t.words + (t.holes.length ? " " + t.usual : "")); } }   // the saved lines the subject takes, at their usual numbers
   return out;
 }
 uiView("the ratio pickers", () => ({ on: addType() === "ratio", chips: activeInds.filter(x => RATIO_OK.includes(x.key)).map(x => [x.id, indLabel(x)]) }), V => {
@@ -5595,6 +5610,10 @@ function syncAddRow() {
   $("indPreset").style.display = (macd || spec) ? "" : "none";
   $("indSource").style.display = deriv ? "" : "none";
   srcCtl();                                        // on / candles: an indicator's source
+  const says = _language[v] && !_language[v].error ? _language[v].says : null;   // A PRESET SHOWS ITS WORDS: what a saved line is made of, the server's words for its line
+  if (says) { $("indDecides").style.display = ""; $("indDecides").style.color = tone("ink-3"); sayDecides(says); }
+  else if ($("indDecides").textContent && $("indDecides").dataset.says === "1") { $("indDecides").style.display = "none"; }
+  $("indDecides").dataset.says = says ? "1" : "";
   swSrcCtl();                                      // swing efficiency: its swings picker, and the number box once one is chosen
   if (deriv) { populateIndSource(); }   // list price + every active indicator as a source
 }

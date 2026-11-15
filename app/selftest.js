@@ -5093,49 +5093,66 @@
     log(ok, "each member ÷ the others: a group holding a member with no candle in the view draws the other members' lines, each with its word and %, and says that member in words in the pane, never an absent line - and so do the members' lines beneath the group's line; a member counted at no candle of the stretch asked is listed by neither pane", note);
   });
 
-  // EACH MEMBER ÷ THE OTHERS IS MADE OF PARTS: the preset is the saved line each(close~/~othersgeo); its smoothing is the saved line
-  // sma:n($others) - a machine over an each is the each of the machine - and its other form the saved line each(sma:n(close)~/~sma:n(othersgeo)).
-  // On a group of three charted over the last 126 trading days, the three added from the add row at 20 candles: each draws one line per
-  // member on a logarithmic axis from the view's left edge, each word with its % at its right end; the smoothing equals, member by member,
-  // the mean of the preset's own last 20 values of that member (by hand, from the preset's reply), at every candle the view holds 20 of them.
-  await step("each member ÷ the others is made of parts: on a group's chart the SMA of the preset draws one line per member, and so does the ratio of the smoothings; the SMA equals the mean of the preset's own last 20 values of each member, by hand", async () => {
+  // THE MENU HOLDS WORDS, NOT SENTENCES: on a group of three over the last 126 trading days, through the add row's own controls. The preset
+  // picked says what it is made of. SMA picked: its input menu lists the preset on the chart, offers only what the group reads (no high, no
+  // low, no member's leaf outside each), and SMA 20 of the preset is added; then SMA 5 of that SMA (depth). Each member's own close and each
+  // member's geometric average of the others (the leaf each offers), an SMA 20 of each, and the ratio of those two. Every one draws one line
+  // per member; the SMA equals the mean of the preset's own last 20 values of each member, by hand, and the ratio equals the quotient of
+  // its two sides' replies at every point.
+  await step("the menu holds words: on a group's chart SMA's input lists the indicators on the chart and offers nothing the group cannot read; SMA of the preset, an SMA of that, and the ratio of each member's SMA of its close to its SMA of the others' average each draw one line per member, equal to their parts by hand", async () => {
     let ok = false, note = "";
-    const n0 = activeInds.length, tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, sresWas = $("indSres").value, perWas = $("indPeriod").value;
+    const n0 = activeInds.length, tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, sresWas = $("indSres").value, perWas = $("indPeriod").value, onWas = $("indOn").value;
     try {
       _dockOpen.chart = true;
-      const key = "⌀rig each";
-      chartGroupAvg("rig each", rigRecipe(dates.length - 300, 1, 3), "suite");
+      const key = "⌀rig words";
+      chartGroupAvg("rig words", rigRecipe(dates.length - 300, 1, 3), "suite");
       const mem = await groupLanded(key);
       if (!mem || mem.length !== 3) { throw new Error("the group's members: " + JSON.stringify(mem)); }
       setView(days(dates.length - 126, dates.length - 1, view.res), true); flush();
+      await until(() => !!_subjects && !!_machines.each, 15000);
+      const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); };
+      const optsOn = () => [...$("indOn").options].map(o => [o.value, o.textContent]);
+      const addWith = (k, on, n) => { pick(k); $("indSres").value = ""; $("indOn").value = on; $("indOn").dispatchEvent(new Event("change")); if (n != null) { $("indPeriod").value = String(n); } $("indAdd").click(); flush(); return activeInds[activeInds.length - 1]; };
+      pick("others");
+      const says = $("indDecides").style.display !== "none" ? $("indDecides").textContent : "";
+      const preset = addWith("others", "", null);
+      pick("sma");
+      const smaOpts = optsOn(), offersPreset = smaOpts.some(([v]) => v === "chip:" + preset.id);
+      const unread = smaOpts.filter(([v]) => ["line:high", "line:low", "line:othersgeo"].includes(v));   // what a group cannot read, and a member's leaf outside each
+      const sma1 = addWith("sma", "chip:" + preset.id, 20);
+      pick("sma");
+      const sma2 = addWith("sma", "chip:" + sma1.id, 5);               // DEPTH: an indicator made this way is itself an input
+      pick("each");
+      const eachOpts = optsOn(), leafOffered = eachOpts.some(([v]) => v === "line:othersgeo");
+      const eOthers = addWith("each", "line:othersgeo", null), eClose = addWith("each", "", null);
+      const sClose = addWith("sma", "chip:" + eClose.id, 20), sOthers = addWith("sma", "chip:" + eOthers.id, 20);
+      pick("ratio"); $("indRatA").value = String(sClose.id); $("indRatB").value = String(sOthers.id); $("indAdd").click(); flush();
+      const ratio = activeInds[activeInds.length - 1];
+      const chips = [preset, sma1, sma2, eOthers, eClose, sClose, sOthers, ratio];
       const pctEnd = e => / [-−]?[\d,]+(\.\d+)?%$/.test(e.textContent);
-      const t0 = performance.now();
-      for (const [k, n] of [["others", ""], ["otherssma", "20"], ["otherssmas", "20"]]) { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); $("indSres").value = ""; $("indPeriod").value = n; $("indAdd").click(); flush(); }
-      const chips = activeInds.slice(n0);
       const panesOf = () => [...$("stockBody").querySelectorAll("svg")].filter(s => s.dataset.ylog === "1" && s !== $("priceChart") && [...s.querySelectorAll("text.lineEnd")].filter(pctEnd).length === 3);
       let panes = [];
-      await until(() => { paint(); panes = panesOf(); return panes.length === 3; }, 90000);
-      const secs = (performance.now() - t0) / 1000;
-      if (panes.length !== 3) { throw new Error("drew " + panes.length + " of the 3 panes, asked " + JSON.stringify(chips.map(d => d.key + " " + (d.period || "")))); }
+      await until(() => { paint(); panes = panesOf(); return panes.length === chips.length; }, 120000);
       const W = drawn(), A = W.bv.src._args, at = sp => _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], sp);
       const specs = chips.map(d => indSpec(d, W.a, W.b)), L = specs.map(sp => layerLines(onSlots(at(sp), W.bv), sp, "members"));
       const same = L.every(x => JSON.stringify(x.map(g => g.id)) === JSON.stringify(L[0].map(g => g.id))) && L[0].length === 3;
-      let checked = 0, worst = 0;
+      let checked = 0, worst = 0, rChecked = 0, rWorst = 0;
       for (const g of L[0]) {
-        const s = L[1].find(x => x.id === g.id), seen = [];
+        const s1 = L[1].find(x => x.id === g.id), seen = [];
         for (let t = 0; t < g.arr.length; t++) {
           if (g.arr[t] == null) { continue; }
           seen.push(g.arr[t]);
-          if (seen.length >= 20 && s.arr[t] != null) { const want = seen.slice(-20).reduce((p, v) => p + v, 0) / 20; worst = Math.max(worst, Math.abs(s.arr[t] / want - 1)); checked++; }
+          if (seen.length >= 20 && s1.arr[t] != null) { const want = seen.slice(-20).reduce((p, v) => p + v, 0) / 20; worst = Math.max(worst, Math.abs(s1.arr[t] / want - 1)); checked++; }
         }
+        const a_ = L[5].find(x => x.id === g.id), b_ = L[6].find(x => x.id === g.id), q_ = L[7].find(x => x.id === g.id);
+        for (let t = 0; t < q_.arr.length; t++) { if (a_.arr[t] != null && b_.arr[t] != null && q_.arr[t] != null) { rWorst = Math.max(rWorst, Math.abs(q_.arr[t] / (a_.arr[t] / b_.arr[t]) - 1)); rChecked++; } }
       }
-      const words = panes.map(p => [...p.querySelectorAll("text.lineEnd")].filter(pctEnd).map(e => e.textContent));
-      ok = same && checked > 50 && worst < 1e-12 && words.every(w => w.length === 3);
-      note = "members " + mem.map(tickerOf).join(" ") + " · asked " + JSON.stringify(specs) + " · the same members in all three " + same + " · the SMA by hand at " + checked + " candles, the largest difference " + worst.toExponential(2)
-        + " · each pane's words " + JSON.stringify(words) + " · " + secs.toFixed(2) + " s from the three added to the three drawn";
+      ok = /for each member/.test(says) && offersPreset && !unread.length && leafOffered && same && checked > 50 && worst < 1e-12 && rChecked > 100 && rWorst < 1e-12 && panes.length === chips.length;
+      note = "members " + mem.map(tickerOf).join(" ") + " · the preset says " + JSON.stringify(says) + " · SMA's input offers the preset " + offersPreset + ", what the group cannot read " + JSON.stringify(unread) + " · each offers the others' average " + leafOffered
+        + " · asked " + JSON.stringify(specs) + " · " + panes.length + " panes of three lines · the same members " + same + " · the SMA by hand at " + checked + " candles (largest " + worst.toExponential(1) + ") · the ratio its sides' quotient at " + rChecked + " (largest " + rWorst.toExponential(1) + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
-    finally { activeInds.length = n0; $("indSres").value = sresWas; $("indPeriod").value = perWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); flush(); }
-    log(ok, "each member ÷ the others is made of parts: on a group's chart the SMA of the preset draws one line per member, and so does the ratio of the smoothings; the SMA equals the mean of the preset's own last 20 values of each member, by hand", note);
+    finally { activeInds.length = n0; $("indSres").value = sresWas; $("indPeriod").value = perWas; $("indOn").value = onWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); flush(); }
+    log(ok, "the menu holds words: on a group's chart SMA's input lists the indicators on the chart and offers nothing the group cannot read; SMA of the preset, an SMA of that, and the ratio of each member's SMA of its close to its SMA of the others' average each draw one line per member, equal to their parts by hand", note);
   });
 
   // A RULE ON A NAME READS ITS CLOSE OVER THE GEOMETRIC AVERAGE OF THE OTHERS OF ITS GROUP (group_facts: othersgeo, one continuous line per
@@ -6134,7 +6151,7 @@
         offers(kind + " swings", $("indInput"), S.kinds[kind].swings, [o => o.value === ""]);
       };
       check("name");
-      const eachKeys = JSON.stringify(addSet(S.kinds.name).filter(x => _language[x.key] && _language[x.key].each).map(x => x.key));   // the saved lines whose record says each: a line for every member of a group
+      const eachKeys = JSON.stringify(addSet(S.kinds.name).filter(x => x.key === "each" || (_language[x.key] && _language[x.key].each)).map(x => x.key));   // each, and the saved lines whose record says each   // the saved lines whose record says each: a line for every member of a group
       const nameGreys = JSON.stringify(addSet(S.kinds.name).filter(x => !x.taken).map(x => x.key));   // A NAME'S CHART TAKES ALL BUT WHAT READS A GROUP'S MEMBERS: each member \u00f7 the others, greyed in its words
       const rigged = JSON.parse(JSON.stringify(S));      // a rigged set moves the menu: the page holds no list of its own
       rigged.kinds.name.machines.find(x => x.key === "ema").taken = false; rigged.kinds.name.machines.find(x => x.key === "ema").why = "rigged reason";
