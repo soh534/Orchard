@@ -46,7 +46,6 @@ import exchange_time as XT
 _DAY = XT.size_named(1, "day")   # the calendar's trading day, as a size of the one cut
 import fileio
 import paths
-import procs
 
 BACK = 8                                         # trading days before the data's last one a run is kept at (the newest seven are asked again hourly)
 class Kept(dict):
@@ -121,10 +120,7 @@ def _hold(mk, entry):
     for h in getattr(_HOLDING, "stack", None) or ():
         h[mk] = entry
     return entry
-_DISK_BYTES = 4 * 1024 ** 3                       # what the kept runs may take on disk: beyond it the least recently written go (a run of years at 15 minutes is ~9 MB)
 _LOCK = threading.Lock()
-_SWEPT = {}                                      # folder -> when it was last swept
-_SWEEP_EVERY = 60.0
 _FLIGHT = {}                                     # (folder, key) -> {"done": an Event, "at": the moment the run has decided to} - a run being made
 _TALLY = threading.local()                       # this thread's count of the pieces it continued from their kept stages and made anew (tally)
 MADE = [0]                                       # how many runs this process has had to make from their first candle: what a reply says, so a landing's proof can tell a run read from a run made
@@ -339,7 +335,7 @@ def run_code():
 
 
 def _root(root=None):
-    return Path(root) if root is not None else paths.KEPT / "runs"   # the instance's kept runs (paths.KEPT, 2026-10-31)
+    return Path(root) if root is not None else paths.kept_dir("runs")   # the instance's kept runs (paths.KEPT, 2026-10-31)
 
 
 def _path(key, root=None):
@@ -385,7 +381,7 @@ def put(key, entry, root=None):
 class _Writer:
     """THE KEPT FILES ARE WRITTEN AFTER THE REPLY (the laying's profile: a keep read its file back and wrote it whole on the
     ask, two thirds of a piece's make): one thread per process takes each entry kept, the newest per file, and writes it - compressed to a
-    file of its own, then put in place of the old one whole - and keeps the folder's budget. AT ANY STOP every file is whole, the earlier or
+    file of its own, then put in place of the old one whole; it removes nothing (the machine's keeper does, when the disk needs room: keeper.py). AT ANY STOP every file is whole, the earlier or
     the later; what was kept and not yet written is made again on its next ask (a server ends by os._exit or is terminated: nothing runs
     after it). A process that ends by returning finishes the write in flight and writes what waits (drain). `hold`: while clear, nothing is
     taken to be written."""
@@ -463,43 +459,10 @@ def _write(path, entry):
     tmp = fileio.tmp_of(path)
     tmp.write_bytes(zlib.compress(pickle.dumps(dict(entry), protocol=pickle.HIGHEST_PROTOCOL), 1))   # a piece's stages repeat its fills: 4 to 1, 3 ms
     fileio.replace(tmp, path)
-    sweep(path.parent, ".pkl")
 
 
 _WRITER = _Writer()
 atexit.register(_WRITER.drain)
-
-
-def sweep(d, ending):
-    """A KEPT FOLDER'S BUDGET: past it the least recently written of its files go. And a file a stopped process was writing (its name ends
-    `.<pid>@<moment>.<thread>.tmp`, fileio.tmp_of) goes once that process is gone - never one a living process is writing."""
-    if time.time() - _SWEPT.get(str(d), 0.0) < _SWEEP_EVERY:     # a run of pieces puts hundreds: the folder is read once a minute, never at each
-        return
-    _SWEPT[str(d)] = time.time()
-    files = []
-    with os.scandir(d) as it:                                  # the folder read once, each entry's stat once (a glob with two stats a file walked thousands of entries at every put)
-        for e in it:
-            if e.name.endswith(".tmp"):
-                parts_ = e.name.split(".")
-                if len(parts_) >= 4 and not procs.running(procs.heard(parts_[-3])):   # its writer as itself (fileio.tmp_of); a bare pid names no one
-                    try:
-                        os.unlink(e.path)                          # left by a process stopped inside its write: the earlier file stands whole beside it
-                    except OSError:
-                        pass
-                continue
-            if e.name.endswith(ending):
-                st = e.stat()
-                files.append((st.st_mtime, st.st_size, Path(e.path)))
-    files.sort(key=lambda x: x[0])
-    total = sum(x[1] for x in files)
-    for _mt, size, q in files[:-1]:
-        if total <= _DISK_BYTES:
-            break
-        try:
-            q.unlink()
-            total -= size
-        except OSError:
-            pass
 
 
 def _rewritten_before(files, seq, at, store=None):
@@ -1594,7 +1557,7 @@ def _selftest():
         r5 = go("stop", mk, Live(src_f, cal, end_of(days[299]["date"])), root=root, store=store)[0]
         chk("...the next ask continues from where it stood: the whole run's fills, nothing made again", key(r5) == key(full) and len(made) == 1, (len(made),))
     # AT ANY STOP EVERY FILE IS WHOLE, THE EARLIER OR THE LATER: real processes, ended as a server ends (os._exit, the reload's) and as
-    # one that returns; a stop inside a write leaves its .tmp, which the folder's sweep removes once that process is gone
+    # one that returns; a stop inside a write leaves its .tmp - a file no key reaches, never read, so the machine's keeper takes it first when the disk needs room (keeper.py)
     import subprocess as _sp
     child = """
 import os, sys, time
@@ -1629,14 +1592,11 @@ if mode == "torn":                                            # stopped inside t
             r_ = _sp.run([sys.executable, "-c", child.format(lib=str(HERE), root=root_x, mode=mode_)], env=env_x, capture_output=True, text=True, timeout=120)
             files_ = sorted(q.name.split(".", 2)[-1] if q.name.endswith(".tmp") else q.suffix for q in Path(root_x).iterdir())
             got_ = _from_disk(("stop", "file"), root_x)
-            _SWEPT.pop(str(Path(root_x)), None)
-            sweep(Path(root_x), ".pkl")
-            after_ = sorted(q.suffix for q in Path(root_x).iterdir())
-            ended[mode_] = (r_.returncode, files_, None if got_ is None else got_["stages"][0]["at"], after_)
-    chk("AT ANY STOP EVERY FILE IS WHOLE, THE EARLIER OR THE LATER: a process returning with a write in flight finishes it (the later file, no .tmp); one ended as a server ends with a later entry waiting leaves the earlier file whole (the entry is made again on its next ask); one stopped inside its write leaves the earlier file whole and a .tmp, which the folder's sweep removes once that process is gone",
+            ended[mode_] = (r_.returncode, files_, None if got_ is None else got_["stages"][0]["at"])
+    chk("AT ANY STOP EVERY FILE IS WHOLE, THE EARLIER OR THE LATER: a process returning with a write in flight finishes it (the later file, no .tmp); one ended as a server ends with a later entry waiting leaves the earlier file whole (the entry is made again on its next ask); one stopped inside its write leaves the earlier file whole and a .tmp, which nothing in the process removes: the keeper's, a file no key reaches (keeper.py)",
         ended["return"][0] == 0 and ended["return"][2] == 2 and ended["return"][1] == [".pkl"]
         and ended["exit"][0] == 3 and ended["exit"][2] == 1 and ended["exit"][1] == [".pkl"]
-        and ended["torn"][0] == 3 and ended["torn"][2] == 1 and any(f_.endswith(".tmp") for f_ in ended["torn"][1]) and ended["torn"][3] == [".pkl"], ended)
+        and ended["torn"][0] == 3 and ended["torn"][2] == 1 and any(f_.endswith(".tmp") for f_ in ended["torn"][1]), ended)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

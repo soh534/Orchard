@@ -631,7 +631,7 @@ KEPT_HOME = "universe_books"                                       # where the r
 
 def _run_path(kept_as, reads, code):
     """One file per strategy and the code that makes it: the newest run is all that is ever read (its key says what it was made from); another code's stands beside it, so two versions serving at once never touch each other's."""
-    return paths.KEPT / KEPT_HOME / ("run_" + hashlib.sha1((kept_as + "|" + reads + "|" + code).encode()).hexdigest()[:16] + ".json")
+    return paths.kept_dir(KEPT_HOME) / ("run_" + hashlib.sha1((kept_as + "|" + reads + "|" + code).encode()).hexdigest()[:16] + ".json")
 
 
 def _rule_of(cfg):
@@ -709,10 +709,8 @@ def _run_kept(path, key):
 
 
 def _run_keep(path, key, out):
-    import kept as KP
     body = {"key": json.loads(json.dumps(key, default=str)), "books": [[tk, list(fills)] for tk, fills in out[0]], "halted": out[1], "own": out[2]}   # a book's fills are matcher.Fills, a sequence: as a list, and nothing stringified on its way (a wrong type stops here, never comes back as text)
     fileio.write_json(path, body, default=lambda o: o.item())   # the one way: the replace tried again while another process reads the file
-    KP.sweep(path.parent, ".json")
 
 
 def _engine_run(cfg, cut):
@@ -774,7 +772,7 @@ def _keyed_run(cfg, cut):
 
 
 def _book_path(key):
-    return paths.KEPT / KEPT_HOME / ("book_" + hashlib.sha1(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:16] + ".json")
+    return paths.kept_dir(KEPT_HOME) / ("book_" + hashlib.sha1(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:16] + ".json")
 
 
 def _book_kept(path, key):
@@ -793,9 +791,7 @@ def _book_kept(path, key):
 
 
 def _book_keep(path, key, out):
-    import kept as KP
     fileio.write_json(path, dict(out, key=key, instruments=sorted(out["instruments"])), default=str)   # the one way: the replace tried again while another process reads the file
-    KP.sweep(path.parent, ".json")
 
 
 def book_fills(spec, chart_res):
