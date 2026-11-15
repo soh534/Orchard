@@ -1000,11 +1000,22 @@ def _selftest():
         got_c = carry_memory([_tdm], "OLDID", log=lambda s_: None)
         carried_n = fileio.read_json(_names_path(_names_key(Sx, tx))) if _names_path(_names_key(Sx, tx)).exists() else None
         carried_c = fileio.read_json(_chains_path(Sx.chain_key)) if _chains_path(Sx.chain_key).exists() else None
-        fileio.write_json(_names_path(_names_key(Sx, tx)), {"kept": True})
+        fileio.write_json(_names_path(_names_key(Sx, tx)), {"kept": True})                       # the new side's own registry for that structure
+        fileio.write_json(_chains_path(Sx.chain_key), {"9:a": "1:b", "7:e": "3:f"})              # the new side's own alias
+        Sy = S(0, N - 4)                                                                          # the old side, still answering, meets a new structure and learns an alias
+        ty = dict(world_tree(Sy))
+        reg_y = {"n2": {"name": "Y", "chain": "4:n2"}}
+        fileio.write_json(_tdm / "wtree_old_y.json", dict(ty, key=Sy.key + "|OLDID"))
+        fileio.write_json(_tdm / ("names_" + hashlib.sha1((Sy.key + "|names2|" + LEADER_RULE + "|OLDID").encode()).hexdigest()[:16] + ".json"), reg_y)
+        fileio.write_json(_tdm / (KEPT_MEMORY + hashlib.sha1(("|".join(Sx.key.split("|")[:4]) + "|chains2|OLDID").encode()).hexdigest()[:16] + ".json"), {"9:a": "1:b", "8:c": "2:d"})
         again_c = carry_memory([_tdm], "OLDID", log=lambda s_: None)
-        chk("THE ONE FILL: a registry written under a code identity is carried to its structure and its tree's shape, the chains to their clustering; carried again, a key that holds memory keeps it; another identity's registry is not taken",
-            got_c == {"trees": 1, "names": 1, "chains": 1} and carried_n == reg_x and carried_c == {"9:a": "1:b"} and again_c == {"trees": 1, "names": 0, "chains": 0}
-            and fileio.read_json(_names_path(_names_key(Sx, tx))) == {"kept": True}, str((got_c, carried_n, carried_c, again_c)))
+        chk("THE ONE FILL: a registry written under a code identity is carried to its structure and its tree's shape, the chains to their clustering; another identity's registry is not taken",
+            got_c == {"trees": 1, "names": 1, "chains": 1} and carried_n == reg_x and carried_c == {"9:a": "1:b"}, str((got_c, carried_n, carried_c)))
+        chk("...SAFE TWICE AND WHOLE ON THE SECOND RUN: the registry and the alias the old side gained since are carried, the chain merged; the new side's own registry and alias are kept",
+            again_c == {"trees": 2, "names": 1, "chains": 1} and fileio.read_json(_names_path(_names_key(Sy, ty))) == reg_y and fileio.read_json(_names_path(_names_key(Sx, tx))) == {"kept": True}
+            and fileio.read_json(_chains_path(Sx.chain_key)) == {"9:a": "1:b", "8:c": "2:d", "7:e": "3:f"}, str((again_c, fileio.read_json(_chains_path(Sx.chain_key)))))
+        third_c = carry_memory([_tdm], "OLDID", log=lambda s_: None)
+        chk("...a third run with nothing new writes nothing", third_c == {"trees": 2, "names": 0, "chains": 0}, str(third_c))
     finally:
         globals()["CACHE_DIR"], globals()["DISK_CACHE"], globals()["_LEADER_RULES"] = _was_m[0], _was_m[1], _was_m[3]
         _WTREE_ID.clear(); _WTREE_ID.update(_was_m[2])
@@ -1989,8 +2000,10 @@ def _chains_path(key):
 def carry_memory(folders, was, log=print):
     """THE MEMORY CARRIED TO ITS KEYS (the one fill of the new location, names3 and chains3): the name registries and chains written under the tree builder's code
     identity `was` (the identity of the code answering before), each written again under the key of what it is - a registry under its structure and its tree's
-    shape (read from the kept tree of that structure and identity, which holds its own key), a chain under its clustering. Nothing is overwritten: a new key
-    that holds memory already keeps it. -> {"trees": read, "names": carried, "chains": carried}."""
+    shape (read from the kept tree of that structure and identity, which holds its own key), a chain under its clustering. SAFE TO RUN TWICE AND WHOLE ON THE
+    SECOND RUN (before the push, and once the old version has stopped writing): a registry is added where its key holds none (a registry is fixed at its first
+    arrival, so adding it is whole, and one the new side made is kept); a chain is merged - what the old side holds now, with every alias the new side wrote
+    itself over it. -> {"trees": read, "names": added, "chains": written}."""
     out = {"trees": 0, "names": 0, "chains": 0}
     for folder in folders:
         folder = Path(folder)
@@ -2018,8 +2031,12 @@ def carry_memory(folders, was, log=print):
         for c in sorted(clusterings):
             old = folder / (KEPT_MEMORY + hashlib.sha1((c + "|chains2|" + was).encode()).hexdigest()[:16] + ".json")
             new = folder / (KEPT_MEMORY + hashlib.sha1((c + "|chains3").encode()).hexdigest()[:16] + ".json")
-            if old.exists() and not new.exists():
-                fileio.write_bytes(new, old.read_bytes())
+            if not old.exists():
+                continue
+            have = fileio.read_json(new) if new.exists() else {}
+            merged = dict(fileio.read_json(old), **have)            # what the old side holds now, and every alias the new side wrote itself over it
+            if merged != have:
+                fileio.write_json(new, merged)
                 out["chains"] += 1
         log("the memory carried in %s from the identity %s: %d trees read, %d name registries, %d chains" % (folder, was, out["trees"], out["names"], out["chains"]))
     return out
