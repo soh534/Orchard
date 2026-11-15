@@ -268,7 +268,7 @@ def _table_save(path, ids, starts, keys, candles, arrays, read, read_k):
     import kept as KP
     TABLE_DIR.mkdir(parents=True, exist_ok=True)
     KP.sweep(TABLE_DIR, ".npz")
-    tmp = path.with_name("%s.%d.%d.tmp" % (path.name, os.getpid(), threading.get_ident()))
+    tmp = fileio.tmp_of(path)
     with open(tmp, "wb") as f:
         np.savez(f, starts=np.asarray(starts, dtype=np.int64), **{k: v for k, v in arrays.items() if v is not None})
     fileio.replace(tmp, path.with_suffix(".npz"))

@@ -1,53 +1,96 @@
 """THE MACHINE'S PROCESS FACTS, in one place (2026-10-03, the cleanup's I/O step): is a process alive, who listens on a port, which commit
 a checkout is at - each had two copies (the gateway's and the server's, the gateway's and the trader's) that differed in the edge cases.
 
-  pid_alive(pid)       True while the process runs (Windows: an OpenProcess + a zero wait - WAIT_TIMEOUT means still running; never
-                       os.kill, which TERMINATES on Windows)
-  port_owners(port)    the pids listening on a TCP port (the OS's own table of listeners), [] when none or the table cannot be asked
-  tree(pid)            the process and every descendant, read from the system's own table now (Windows: a ToolHelp snapshot;
-                       elsewhere: ps) - the process first, [] when it is not running
-  kill_tree(pid)       the process and every descendant ended (Windows: taskkill /T /F; elsewhere the process group), True when none
-                       of its tree as read before is alive - a rig or a suite stopped at its timeout leaves no server of its own
-                       behind (2026-10-14: the gate's suite, killed at the cap, left its servers in the worktree folder, and the next
-                       gate could not make its worktree); A PROCESS STOPPED IS STOPPED WHOLE: judged by its whole tree, never its root
+A PROCESS IS ITS PID AND THE MOMENT IT WAS CREATED (Proc(pid, born)): a pid alone names whoever holds it now, and Windows hands a pid
+to a new process as soon as the old one is gone - so nothing here acts on a bare pid read from a table, a file or an environment, and
+nothing outside this module can: every fact below takes or gives a Proc, carried in text as said(p) and read back by heard(text).
+
+  me() / of(pid)       this process; the process holding `pid` now - for a pid a live handle holds (a Popen's), read at once
+  said(p) / heard(t)   a Proc as text ("pid@born", for a file or an environment) and back (None for anything else: an old bare pid is no one)
+  running(p)           True while that process runs: the pid running AND created at that moment (Windows: an OpenProcess + a zero wait -
+                       WAIT_TIMEOUT means still running - and its creation time; never os.kill, which TERMINATES on Windows)
+  port_owners(port)    the processes listening on a TCP port (the OS's own table of listeners), [Proc], [] when none or the table cannot be asked
+  tree(p)              the process and every descendant, read from the system's own table now (Windows: a ToolHelp snapshot and each
+                       process's own creation time; elsewhere: ps) - [Proc], the process first, [] when it is not running
+  alive(procs)         those of them still running as themselves; kinds(procs) their program names, counted
+  end(p)               the process ended by its own handle, only while it is that process
+  kill_tree(p)         the process and every descendant ended, each by its own handle and only while it is the process read; True when
+                       none of its tree is alive - a rig or a suite stopped at its timeout leaves no server of its own behind (2026-10-14:
+                       the gate's suite, killed at the cap, left its servers in the worktree folder, and the next gate could not make its
+                       worktree); A PROCESS STOPPED IS STOPPED WHOLE: judged by its whole tree, never its root
   head(root)           the checkout's HEAD commit, or None where git is not at hand
 
+A CHILD IS BORN AFTER ITS PARENT. The system's table names each process's parent by pid alone, and a pid is reused: a process whose parent
+ended long ago names a pid that another, newer process may hold now. So a link is taken only when the child was born at or after its
+parent and, where another process now holds the parent's pid, before that holder was born - a process older than the holder of its
+parent's pid is that holder's child in no world. A process whose birth cannot be read (the system's own) is no one's child here.
+
 Run: python procs.py"""
+import collections
 import ctypes
 import os
 import socket
 import struct
 import subprocess
 import sys
+import time
+
+Proc = collections.namedtuple("Proc", "pid born")                 # a process as read: its pid and its birth (Windows: 100 ns since 1601; elsewhere: seconds)
 
 
-def tree(pid):
-    """THE PROCESS AND EVERY DESCENDANT, read from the system's own table now -> [pid, ...], the process first; [] when it is not running.
-    Read while the process runs, every link is a living parent's, so no pid a dead parent left behind is taken for a child."""
+def _born(pid):
+    """When the process now holding `pid` was born, or None (not running, or its birth not readable)."""
+    if os.name != "nt":
+        try:
+            got = subprocess.run(["ps", "-o", "etimes=", "-p", str(int(pid))], capture_output=True, text=True, timeout=30).stdout.strip()
+            return int(time.time()) - int(got) if got else None
+        except (OSError, ValueError):
+            return None
+    from ctypes import wintypes
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = wintypes.HANDLE
+    h = k.OpenProcess(0x1000, False, int(pid))                    # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
     try:
-        pid = int(pid)
-    except (TypeError, ValueError):
-        return []
-    if pid <= 0 or not pid_alive(pid):
-        return []
-    kids = {}
-    for p_, parent in _table():
-        kids.setdefault(parent, []).append(p_)
-    out, todo = [], [pid]
-    while todo:
-        p_ = todo.pop(0)
-        if p_ in out:
-            continue
-        out.append(p_)
-        todo.extend(k_ for k_ in kids.get(p_, []) if k_ != p_)
-    return out
+        return _created(k, h)
+    finally:
+        k.CloseHandle(wintypes.HANDLE(h))
+
+
+def _created(k, h):
+    """The creation moment of the process a handle holds (GetProcessTimes' first time, 100 ns since 1601, read as one 64-bit number), or None."""
+    from ctypes import wintypes
+    c, e, kt, ut = (ctypes.c_ulonglong() for _ in range(4))
+    if not k.GetProcessTimes(wintypes.HANDLE(h), ctypes.byref(c), ctypes.byref(e), ctypes.byref(kt), ctypes.byref(ut)):
+        return None
+    return int(c.value)
+
+
+def _now_born():
+    """This moment on the clock _born reads."""
+    if os.name != "nt":
+        return int(time.time())
+    return int(time.time() * 10_000_000) + 116444736000000000
 
 
 def _table():
-    """The system's processes now: [(pid, parent pid)]."""
+    """The system's processes now: [(pid, parent pid, born)]. A process born after the table was read is not in it (its pid was reused
+    between the read and its birth's): its parent link is another process's."""
+    at = _now_born()
     if os.name != "nt":
-        got = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=30).stdout.split()
-        return [(int(got[i]), int(got[i + 1])) for i in range(0, len(got) - 1, 2)]
+        got = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,etimes="], capture_output=True, text=True, timeout=30).stdout.split()
+        now = int(time.time())
+        return [(int(got[i]), int(got[i + 1]), now - int(got[i + 2])) for i in range(0, len(got) - 2, 3)]
+    out = []
+    for p_, parent, _exe in _snapshot():
+        b = _born(p_)
+        out.append((p_, parent, b if b is not None and b <= at else None))
+    return out
+
+
+def _snapshot():
+    """Windows' own table of processes now: [(pid, parent pid, its program's name)]."""
     from ctypes import wintypes
 
     class Entry(ctypes.Structure):
@@ -62,44 +105,145 @@ def _table():
     try:
         e = Entry()
         e.dwSize = ctypes.sizeof(Entry)
-        out = []
+        links = []
         ok = k.Process32FirstW(snap, ctypes.byref(e))
         while ok:
-            out.append((int(e.th32ProcessID), int(e.th32ParentProcessID)))
+            links.append((int(e.th32ProcessID), int(e.th32ParentProcessID), e.szExeFile))
             ok = k.Process32NextW(snap, ctypes.byref(e))
-        return out
     finally:
         k.CloseHandle(snap)
+    return links
 
 
-def kill_tree(pid):
-    """End the process and every descendant; True when none of its tree, as read before, is alive afterwards."""
-    import time
-    try:
-        pid = int(pid)
-    except (TypeError, ValueError):
-        return False
-    if pid <= 0:
-        return False
-    whole = tree(pid)
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True, timeout=60)
-    else:
-        try:
-            os.killpg(os.getpgid(pid), 9)
-        except OSError:
+def kinds(procs_):
+    """{program name: how many} of those of `procs_` still running as themselves - what a tree is made of, for a person."""
+    if os.name != "nt":
+        return {"process": len(alive(procs_))}
+    names = {p_: exe for p_, _pp, exe in _snapshot()}
+    out = {}
+    for p_ in alive(procs_):
+        nm = names.get(p_.pid, "?")
+        out[nm] = out.get(nm, 0) + 1
+    return out
+
+
+def _descendants(table, roots):
+    """Every process of `table` [(pid, parent pid, born)] descended from `roots` [Proc] by links a child born after its parent makes, roots
+    excluded -> [Proc]. A link from a parent pid another process holds now is taken only for a child born before that holder."""
+    holder = {p_: b for p_, _pp, b in table}
+    kids = {}
+    for p_, parent, b in table:
+        if b is not None and p_ != parent:
+            kids.setdefault(parent, []).append(Proc(p_, b))
+    seen = {r.pid for r in roots}
+    out, todo = [], list(roots)
+    while todo:
+        par = todo.pop(0)
+        if par.born is None:
+            continue
+        now_held = holder.get(par.pid)
+        for c in kids.get(par.pid, []):
+            if c.pid in seen or c.born < par.born:
+                continue
+            if now_held is not None and now_held != par.born and not c.born < now_held:
+                continue                                        # the pid is another process's now, and this one was born after it: that one's child
+            seen.add(c.pid)
+            out.append(c)
+            todo.append(c)
+    return out
+
+
+def tree(p):
+    """THE PROCESS AND EVERY DESCENDANT, read from the system's own table now -> [Proc], the process first; [] when it is not running as
+    itself. A CHILD IS BORN AFTER ITS PARENT (see the module's doc): a process older than the holder of its parent's pid is not taken."""
+    if not isinstance(p, Proc) or p.born is None:
+        return []
+    table = _table()
+    if not any(p_ == p.pid and b == p.born for p_, _pp, b in table):
+        return []
+    return [p] + _descendants(table, [p])
+
+
+def alive(procs_):
+    """Those of `procs_` [Proc] still running as themselves: the pid running and born when it was read."""
+    return [p_ for p_ in procs_ if running(p_)]
+
+
+def me():
+    """This process."""
+    return Proc(os.getpid(), _born(os.getpid()))
+
+
+def of(pid):
+    """The process holding `pid` now - for a pid a live handle holds (a Popen's: the pid cannot pass to another process while it is held)."""
+    return Proc(int(pid), _born(int(pid)))
+
+
+def said(p):
+    """A Proc as text, for a file or an environment: "pid@born"."""
+    return "%d@%d" % (p.pid, p.born)
+
+
+def heard(text):
+    """A Proc from said()'s text; None for anything else (a bare pid names whoever holds it now - no one)."""
+    pid, at, born = str(text or "").strip().partition("@")
+    if not at or not pid.isdigit() or not born.isdigit():
+        return None
+    return Proc(int(pid), int(born))
+
+
+def running(p):
+    """True while the process runs as itself: its pid running and created at its moment."""
+    return isinstance(p, Proc) and p.born is not None and _pid_alive(p.pid) and _born(p.pid) == p.born
+
+
+def end(p):
+    """The process ended by its own handle, only while it is that process."""
+    _end(p)
+
+
+def _end(p_):
+    """End the process read as p_, by its own handle and only while the pid is still that process."""
+    if os.name != "nt":
+        if alive([p_]):
             try:
-                os.kill(pid, 9)
+                os.kill(p_.pid, 9)
             except OSError:
                 pass
+        return
+    from ctypes import wintypes
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = wintypes.HANDLE
+    h = k.OpenProcess(0x0001 | 0x1000, False, int(p_.pid))       # PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return
+    try:
+        if _created(k, h) == p_.born:
+            k.TerminateProcess(wintypes.HANDLE(h), 1)
+    finally:
+        k.CloseHandle(wintypes.HANDLE(h))
+
+
+def kill_tree(p):
+    """End the process and every descendant, the root first so it starts no more; a child its descendants started while they were ended is
+    read again and ended too. True when none of its tree is alive afterwards."""
+    whole = tree(p)
+    known, todo = list(whole), list(whole)
+    for _ in range(10):
+        for p_ in todo:
+            _end(p_)
+        todo = [c for c in _descendants(_table(), known) if c not in known]
+        if not todo:
+            break
+        known += todo
     for _ in range(50):
-        if not any(pid_alive(p_) for p_ in whole):
+        if not alive(known):
             return True
         time.sleep(0.1)
-    return not any(pid_alive(p_) for p_ in whole)
+    return not alive(known)
 
 
-def pid_alive(pid):
+def _pid_alive(pid):
     try:
         pid = int(pid)
     except (TypeError, ValueError):
@@ -123,15 +267,15 @@ def pid_alive(pid):
 
 
 def port_owners(port):
-    """THE PIDS LISTENING ON A TCP PORT, from the OS's own table of listeners (iphlpapi.GetExtendedTcpTable, TCP_TABLE_OWNER_PID_LISTENER), IPv4 and
+    """THE PROCESSES LISTENING ON A TCP PORT ([Proc]), from the OS's own table of listeners (iphlpapi.GetExtendedTcpTable, TCP_TABLE_OWNER_PID_LISTENER), IPv4 and
     IPv6 - the OS chooses which sockets listen, never a state read from text (2026-11-07: since the Windows update of 2026-11-06 this build names a
     listening socket's state wrongly - netstat called 445 FIN_WAIT_1 and 8700 CLOSED and left 0.0.0.0:8770, answering a person, out entirely, so every
     port read as nobody's: the gateway's owner, a straggler on a server's port)."""
-    out = []
+    pids = []
     for lp, pid in _listeners(socket.AF_INET, 24, 8, 20) + _listeners(socket.AF_INET6, 56, 20, 52):
-        if socket.ntohs(lp & 0xFFFF) == int(port) and pid and pid not in out:
-            out.append(pid)
-    return out
+        if socket.ntohs(lp & 0xFFFF) == int(port) and pid and pid not in pids:
+            pids.append(pid)
+    return [p_ for p_ in (of(x) for x in pids) if p_.born is not None]
 
 
 _LISTENERS = 3                                  # TCP_TABLE_OWNER_PID_LISTENER
@@ -168,16 +312,26 @@ def head(root):
 def _selftest():
     from pathlib import Path
     fails = []
-    if not pid_alive(os.getpid()) or pid_alive(0) or pid_alive("x") or pid_alive(-1):
-        fails.append("this process is alive; 0, a word and a negative are not")
+    if not running(me()) or running(Proc(0, 1)) or running(heard("x")) or running(Proc(-1, 1)) or running(os.getpid()):
+        fails.append("this process runs; 0, a word, a negative and a bare pid do not")
     child = subprocess.Popen([sys.executable, "-c", "pass"])
+    cp = of(child.pid)
     child.wait()
-    if pid_alive(child.pid):
-        fails.append("a process that ended is not alive")
+    if running(cp):
+        fails.append("a process that ended is not running")
+    # A PID ALIVE AGAIN UNDER ANOTHER MOMENT IS NOT "STILL RUNNING": this process's pid with another creation moment is another process -
+    # the one a reused pid would be. Broken on purpose (the moment ignored), red. And the moment travels as text and comes back whole.
+    mine = me()
+    reborn = Proc(mine.pid, mine.born + 1)
+    by_pid = lambda p_: _pid_alive(p_.pid)
+    if running(reborn) or alive([reborn, mine]) != [mine] or not by_pid(reborn):
+        fails.append("a pid alive again under another moment is not still running: %s" % (alive([reborn, mine]),))
+    if heard(said(mine)) != mine or heard(str(mine.pid)) is not None or heard("12@x") is not None:
+        fails.append("a Proc as text and back; a bare pid heard is no one")
     s = socket.socket()
     s.bind(("127.0.0.1", 0)); s.listen(1)
     port = s.getsockname()[1]
-    if os.name == "nt" and port_owners(port) != [os.getpid()]:
+    if os.name == "nt" and port_owners(port) != [me()]:
         fails.append("this process owns the port it listens on: %s" % port_owners(port))
     s.close()
     if os.name == "nt" and port_owners(port):
@@ -185,7 +339,7 @@ def _selftest():
     s6 = socket.socket(socket.AF_INET6)
     s6.bind(("::1", 0)); s6.listen(1)
     port6 = s6.getsockname()[1]
-    if os.name == "nt" and port_owners(port6) != [os.getpid()]:
+    if os.name == "nt" and port_owners(port6) != [me()]:
         fails.append("an IPv6 listener names its owner too: %s" % port_owners(port6))
     s6.close()
     c = socket.socket()
@@ -202,25 +356,61 @@ def _selftest():
         root = family()
         whole = []
         for _ in range(100):                                      # until the grandchild stands
-            whole = tree(root.pid)
+            whole = tree(of(root.pid))
             if len(whole) >= 3:
                 break
             time.sleep(0.1)
         if broken:
             root.kill(); root.wait()
             time.sleep(0.5)
-            left = [p_ for p_ in whole if pid_alive(p_)]
+            left = alive(whole)
             if not left:
-                fails.append("the root alone ended leaves the rest of its tree running (%s)" % whole)
+                fails.append("the root alone ended leaves the rest of its tree running (%s)" % (whole,))
             for p_ in left:
                 kill_tree(p_)
         else:
-            ended = kill_tree(root.pid)
-            left = [p_ for p_ in whole if pid_alive(p_)]
-            if len(whole) < 3 or whole[0] != root.pid or not ended or left:
+            ended = kill_tree(of(root.pid))
+            left = alive(whole)
+            if len(whole) < 3 or whole[0].pid != root.pid or not ended or left:
                 fails.append("a tree of three, read from the system and ended whole: %s ended %s, left %s" % (whole, ended, left))
-    if tree(os.getpid())[:1] != [os.getpid()] or tree(-1) != [] or tree("x") != []:
-        fails.append("a tree begins at its process; none for what is not one")
+    if tree(me())[:1] != [me()] or tree(reborn) != [] or tree(-1) != [] or tree(os.getpid()) != []:
+        fails.append("a tree begins at its process; none for another moment, a number or a bare pid")
+    # A CHILD IS BORN AFTER ITS PARENT, by construction: a hand table where a dead parent's pid is reused. The root 100 (born 50) has a child
+    # 200 (born 60); 300 names 100 as its parent but was born at 10, before the root - another, dead process's child whose pid came back;
+    # its own child 400 follows it. A dead root 500 (born 20) whose pid a newer process holds now (born 80): its orphan 600 (born 30, before
+    # the holder) is its child; 700 (born 90, after the holder) is the holder's. Broken on purpose - a walk by parent pid alone - takes them.
+    def naive(table, roots):
+        kids, out, todo, seen = {}, [], list(roots), {r_.pid for r_ in roots}
+        for p_, par, b in table:
+            kids.setdefault(par, []).append(Proc(p_, b))
+        while todo:
+            for c in kids.get(todo.pop(0).pid, []):
+                if c.pid not in seen:
+                    seen.add(c.pid); out.append(c); todo.append(c)
+        return out
+    hand = [(100, 1, 50), (200, 100, 60), (300, 100, 10), (400, 300, 70), (500, 1, 80), (600, 500, 30), (700, 500, 90)]
+    holds = lambda walk: (sorted(c.pid for c in walk(hand, [Proc(100, 50)])) == [200] and sorted(c.pid for c in walk(hand, [Proc(500, 20)])) == [600])
+    if not holds(_descendants):
+        fails.append("a child is born after its parent: the older 'child' of a reused pid and the holder's own child taken: %s %s" % (_descendants(hand, [Proc(100, 50)]), _descendants(hand, [Proc(500, 20)])))
+    if holds(naive):
+        fails.append("the rig is blind: a walk by parent pid alone passes it")
+    # ...and on real processes: a parent that starts a child and ends, the child left naming a dead pid - still that parent's child by its
+    # birth, and no tree of an unrelated process takes it, nor ends it
+    script = ("import os, subprocess, sys; sys.path.insert(0, %r); import procs; "
+            "print(os.getpid(), procs._born(os.getpid()), subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']).pid)" % str(Path(__file__).resolve().parent))
+    orphan_of = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
+    a_pid, a_born, kid = (int(x_) for x_ in orphan_of.stdout.readline().split())
+    orphan_of.wait()
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    time.sleep(0.3)
+    took = [c.pid for c in _descendants(_table(), [Proc(a_pid, a_born)])]
+    other_p = of(other.pid)
+    kill_tree(other_p)
+    still = alive([Proc(kid, _born(kid))])
+    if kid not in took or not still or tree(other_p):
+        fails.append("a real orphan: its dead parent's child by birth %s (took %s), untouched by another's tree %s" % (kid, took, still))
+    for p_ in still:
+        kill_tree(p_)
     h = head(Path(__file__).resolve().parent.parent)
     if not (h is None or (len(h) == 40 and all(c in "0123456789abcdef" for c in h))):
         fails.append("head: a commit id or None: %r" % h)

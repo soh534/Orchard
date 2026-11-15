@@ -208,7 +208,7 @@ def _write_index(path, ix, mtime):
         return
     p = _index_path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".%d.%d.tmp" % (os.getpid(), threading.get_ident()))
+    tmp = fileio.tmp_of(p)
     with open(tmp, "wb") as fh:
         fh.write(_IDX_HEAD.pack(_IDX_MAGIC, ix.to, int(mtime), len(ix), len(ix.pg)))
         for f, t in _IDX_TYPES:

@@ -256,7 +256,7 @@ def tail(path, n):
 
 # ---- processes ----------------------------------------------------------------------------------------------------------------
 sys.path.insert(0, str(HERE))
-from procs import pid_alive                     # one definition (library/procs.py, the machine's process facts)
+import procs                                    # one definition (library/procs.py, the machine's process facts): a process is its pid and its moment
 
 
 def port_answers(port):
@@ -270,21 +270,18 @@ def port_answers(port):
 class _Found:
     """A process this supervisor did not start, standing where a Popen stands: the server kept across the supervisor's own restart."""
 
-    def __init__(self, pid):
-        self.pid = pid
+    def __init__(self, proc):
+        self.proc, self.pid = proc, proc.pid
         self.returncode = None
 
     def poll(self):
-        if pid_alive(self.pid):
+        if procs.running(self.proc):
             return None
         self.returncode = -1
         return self.returncode
 
     def terminate(self):
-        try:
-            os.kill(self.pid, signal.SIGTERM)
-        except OSError:
-            pass
+        procs.end(self.proc)                          # only while it is the process found
 
     kill = terminate
 
@@ -350,12 +347,12 @@ class Child:
         if self.on_start is not None:
             self.on_start(self)
 
-    def found(self, pid):
-        """This child is the process already running under `pid`."""
-        self.p = _Found(pid)
-        self.pid = pid
+    def found(self, proc):
+        """This child is the process already running as `proc` (procs.Proc: its pid and its moment)."""
+        self.p = _Found(proc)
+        self.pid = proc.pid
         self.started = time.time()
-        self.log.write("supervisor: found pid %d still answering: %s" % (pid, " ".join(self.argv)))
+        self.log.write("supervisor: found pid %d still answering: %s" % (proc.pid, " ".join(self.argv)))
 
     def _pump(self, p):
         for raw in iter(p.stdout.readline, b""):
@@ -607,7 +604,7 @@ def run_rig(cmd, cwd, env, timeout):
         out, err = p.communicate(timeout=timeout)
         return _Ran(p.returncode, out, err)
     except subprocess.TimeoutExpired:
-        procs.kill_tree(p.pid)
+        procs.kill_tree(procs.of(p.pid))
         try:
             out, err = p.communicate(timeout=30)
         except Exception:
@@ -842,7 +839,7 @@ class Versions:
     def _list(self, child, sha, port, said=None):
         said = self._said(port) if said is None else said
         with self.set_lock:
-            self.listed[port] = {"sha": sha, "page": said["page"], "pid": said["pid"], "codes": said["codes"], "at": now_s()}   # the process as it says it is (a virtual environment's python.exe is a launcher)
+            self.listed[port] = {"sha": sha, "page": said["page"], "pid": said["pid"], "proc": said["proc"], "codes": said["codes"], "at": now_s()}   # the process as it says it is (a virtual environment's python.exe is a launcher)
             self.folder_of[port] = Path(child.cwd).parent
         self._write()
 
@@ -876,7 +873,7 @@ class Versions:
         if who is not None:
             self.sha, self.port = who["commit"], who["port"]
             self.current = self.child(self.sha, self.port, True)
-            self.current.found(who["pid"])
+            self.current.found(procs.heard(who["proc"]))
             self._list(self.current, self.sha, self.port, said=who)
             try:
                 landing._landing(self.port, "do=foreground")
@@ -888,9 +885,9 @@ class Versions:
         was = kept_read(self.kept, {}, self.log)
         for p, r in (was.get("releases") or {}).items():
             p = int(p)
-            if p != self.port and r.get("pid") and pid_alive(r["pid"]) and port_answers(p):
+            if p != self.port and procs.running(procs.heard(r.get("proc"))) and port_answers(p):
                 ch = self.child(r["sha"], p, False)
-                ch.found(r["pid"])
+                ch.found(procs.heard(r["proc"]))
                 self.retired.append((ch, Path(ch.cwd).parent, p))
                 with self.set_lock:
                     self.listed[p] = r
@@ -1654,7 +1651,7 @@ def wait_alert(start=None, every=5.0):
     Its file names the session it runs in, as the app tells its processes (CLAUDE_CODE_HOST_SESSION_ID): the session holding the wait is the operations room, the one session a Fable model may message (.claude/hooks/roles.py)."""
     path = alerts_file()
     at = start if start is not None else (path.stat().st_size if path.exists() else 0)
-    kept_write(sup_dir() / "alerts.wait", {"pid": os.getpid(), "since": now_s(), "session": os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")})   # the session the app runs this wait in: the operations room
+    kept_write(sup_dir() / "alerts.wait", {"proc": procs.said(procs.me()), "since": now_s(), "session": os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")})   # the session the app runs this wait in: the operations room
     while True:
         size = path.stat().st_size if path.exists() else 0
         if size < at:
@@ -1691,13 +1688,14 @@ class Supervisor:
         self.log = Log("supervisor")
         self.started = time.time()
         self.pid = os.getpid()
+        self.said = procs.said(procs.me())            # this supervisor as its children know it: its pid and its moment (ORCHARD_SUP_PID)
         self.port = port
         self.code = code if code is not None else Code(self.live, self.log)
         self.probe = Probe(server_port, answering=lambda: self.code.versions.sha, log=self.log) if children is None else None   # a rig's supervisor, handed its children, asks nothing of a port
         if children is None:
             self.code.refresh_heads()
-            self.code.versions = Versions(self.live, self.log, self.pid, server_port)
-            children = default_children(self.live, self.pid, self.code.versions.first(self.code.head), server_port, trader)
+            self.code.versions = Versions(self.live, self.log, self.said, server_port)
+            children = default_children(self.live, self.said, self.code.versions.first(self.code.head), server_port, trader)
             self.code.versions.children = children
         self.children = children
         self.notifier = notifier if notifier is not None else Notifier(self.log)
@@ -2161,27 +2159,27 @@ def stop():
     """End the running supervisor and everything under it (there is no window to close): the pid file names it."""
     pidf = sup_dir() / "supervisor.pid"
     try:
-        pid = int(fileio.read_text(pidf).strip())
-    except Exception:
+        who = procs.heard(fileio.read_text(pidf))
+    except OSError:
         print("no supervisor pid file at", pidf); return
-    if not pid_alive(pid):
-        print("the supervisor (pid %d) is not running" % pid); return
+    if not procs.running(who):
+        print("the supervisor the pid file names is not running: %s" % fileio.read_text(pidf).strip()); return
     (sup_dir() / "stop").write_text("stop asked %s" % time.strftime("%Y-%m-%d %H:%M:%S"))   # the keeper's sign to end its loop
-    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True)
-    print("stopped the supervisor (pid %d) and its children" % pid)
+    procs.kill_tree(who)
+    print("stopped the supervisor (pid %d) and its children" % who.pid)
 
 
 def run(port=PORT, server_port=SERVER_PORT, trader=True):
     sup_dir().mkdir(parents=True, exist_ok=True)
     pidf = sup_dir() / "supervisor.pid"
     try:
-        other = int(fileio.read_text(pidf).strip())
-    except Exception:
+        other = procs.heard(fileio.read_text(pidf))
+    except OSError:
         other = None
-    if other and other != os.getpid() and pid_alive(other):
-        print("another supervisor is running (pid %d) - one per machine; close it first" % other)
+    if other is not None and other != procs.me() and procs.running(other):
+        print("another supervisor is running (pid %d) - one per machine; close it first" % other.pid)
         sys.exit(2)
-    pidf.write_text(str(os.getpid()))
+    pidf.write_text(procs.said(procs.me()))
     provision(Log("supervisor"))                                         # the venv follows requirements.txt before anything starts (launch.bat used to do it; a windowless start has no bat)
     sup = Supervisor(port=port, server_port=server_port, trader=trader)
     sup.code.refresh_heads()
@@ -2327,7 +2325,7 @@ def _versions_rig(check, tmp, py):
             return ch
 
         def _said(self, port):
-            return {"page": "page-%d" % port, "codes": {"members": "code-%d" % port}, "pid": made[port].pid}
+            return {"page": "page-%d" % port, "codes": {"members": "code-%d" % port}, "pid": made[port].pid, "proc": procs.said(procs.of(made[port].pid))}
 
     def warm(d, port, old_port, glog):
         said.append(("warm", Path(d).name, port, old_port))
@@ -2514,16 +2512,17 @@ def _versions_rig(check, tmp, py):
     pidf = tmp / "supervisor.pid"
     port_, front_ = a_port(), a_port()
     starter = ("import os, subprocess, sys\n"
-               "open(%r, 'w').write(str(os.getpid()))\n"
-               "p = subprocess.Popen([sys.executable, %r, '%d', '--worker', '--compute-off', '--front', '%d'], cwd=%r, env=dict(os.environ, ORCHARD_SUP_PID=str(os.getpid()), ORCHARD_SUP_FILE=%r, ORCHARD_LOG=%r, ORCHARD_LOCAL=%r), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, "
+               "sys.path.insert(0, %r); import procs\n"
+               "open(%r, 'w').write(procs.said(procs.me()))\n"
+               "p = subprocess.Popen([sys.executable, %r, '%d', '--worker', '--compute-off', '--front', '%d'], cwd=%r, env=dict(os.environ, ORCHARD_SUP_PID=procs.said(procs.me()), ORCHARD_SUP_FILE=%r, ORCHARD_LOG=%r, ORCHARD_LOCAL=%r), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, "
                "creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW)\n"
-               "print(p.pid)\n") % (str(pidf), str(HERE / "serve.py"), port_, front_, str(HERE), str(pidf), str(tmp / "kept_server.log"), str(tmp / "kept_local"))
-    pid_ = int(subprocess.run([py, "-c", starter], capture_output=True, text=True, timeout=60).stdout.strip())
+               "print(procs.said(procs.of(p.pid)))\n") % (str(ROOT / "library"), str(pidf), str(HERE / "serve.py"), port_, front_, str(HERE), str(pidf), str(tmp / "kept_server.log"), str(tmp / "kept_local"))
+    srv_ = procs.heard(subprocess.run([py, "-c", starter], capture_output=True, text=True, timeout=60).stdout)
     t0 = time.time()
     while time.time() - t0 < 60 and not port_answers(port_):
         time.sleep(0.2)
     time.sleep(4.0)
-    check("A SERVER OUTLIVES THE SUPERVISOR THAT STARTED IT: that process has exited, and it still answers", pid_alive(pid_) and port_answers(port_) and landing.ask(port_, "/ping", timeout=5).status == 204)
+    check("A SERVER OUTLIVES THE SUPERVISOR THAT STARTED IT: that process has exited, and it still answers", procs.running(srv_) and port_answers(port_) and landing.ask(port_, "/ping", timeout=5).status == 204)
     # THE PROBE AND THE ASK ARE ONE SEAM: a Probe with its own default ask, through a real server's port - its written line reads the real reply
     seam = Probe(front=port_, things=[("menu", "the saved strategies", "/saved")], slo=tmp / "slo_none.jsonl", kept=tmp / "slo_kept_seam.json")
     seam.tick(now=9000.0)
@@ -2533,8 +2532,8 @@ def _versions_rig(check, tmp, py):
           seam_line.get("status") == 200 and seam_line.get("name") == "the saved strategies" and bool(seam_code) and seam_line.get("code") == seam_code[:12] and seam.failing == 0, (seam_line, seam_code))
     check("its log is its own", "Orchard worker at" in (tmp / "kept_server.log").read_text(encoding="utf-8", errors="replace"))
     found = Child("server", [py], cwd=tmp, own_log=True)
-    found.found(pid_)
-    check("the next supervisor finds it: alive under its pid", found.alive() and found.pid == pid_)
+    found.found(srv_)
+    check("the next supervisor finds it: alive as itself (its pid and its moment)", found.alive() and found.pid == srv_.pid)
 
     class Found(Versions):
         def folder(self, sha):
@@ -2563,14 +2562,15 @@ def _selftest():
         print(("PASS " if cond else "FAIL "), name)
         if not cond:
             fails.append(name)
-    kid = subprocess.Popen([PY, "-c", "import subprocess, sys, time; g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)']); print(g.pid, flush=True); time.sleep(300)"],
+    kid = subprocess.Popen([PY, "-c", "import subprocess, sys, time; sys.path.insert(0, %r); import procs; g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)']); print(procs.said(procs.of(g.pid)), flush=True); time.sleep(300)" % str(ROOT / "library")],
                            stdout=subprocess.PIPE, text=True)
-    gpid = int(kid.stdout.readline().strip())
+    gp = procs.heard(kid.stdout.readline())
+    kp = procs.of(kid.pid)
     r = run_rig([PY, "-c", "import time; time.sleep(300)"], str(ROOT), dict(os.environ), 1)
     import procs as _procs
-    _procs.kill_tree(kid.pid)
+    _procs.kill_tree(kp)
     chk("A TIMED-OUT RIG IS ENDED WITH ITS WHOLE PROCESS TREE: a rig past its timeout answers exit 124 and says so; a child that spawned a grandchild leaves neither alive after kill_tree",
-        r.returncode == 124 and "did not finish within 1 s" in r.stdout and not _procs.pid_alive(kid.pid) and not _procs.pid_alive(gpid))
+        r.returncode == 124 and "did not finish within 1 s" in r.stdout and not _procs.running(kp) and gp is not None and not _procs.running(gp))
     chk("A PUSH PROVES THE STEPS IT DECLARES (2026-10-31): no line - None (the gate refuses to guess); the parts of every commit's line, each once in "
         "order; all anywhere - all; none - rigs only (none beside a step: the step); the line read only at a line's start",
         proves(["a message without one"]) is None and proves(["x\nProves: sector rotation || kept connections\n", "Proves: kept connections||events: an S&P\n"])
@@ -3090,8 +3090,8 @@ def _selftest():
     c4.tick(slog); c4.tick(slog)
     check("an answer resets the count", c4.misses == 0 and c4.alive())
     c4.stop()
-    dead = subprocess.Popen([py, "-c", "pass"]); dead.wait()
-    check("pid_alive: mine yes, a finished one no", pid_alive(os.getpid()) and not pid_alive(dead.pid))
+    dead = subprocess.Popen([py, "-c", "pass"]); dead_p = procs.of(dead.pid); dead.wait()
+    check("running: mine yes, a finished one no", procs.running(procs.me()) and not procs.running(dead_p))
     rj = LOCAL / "state" / "round.json"; rj.parent.mkdir(parents=True, exist_ok=True)
     check("no round marker: the trader is not fresh, the phrase says no round yet", trader_round() is None and not trader_fresh() and trader_phrase(None) == "trader: no round yet")
     rj.write_text(json.dumps({"at": "x", "epoch": time.time() - 30, "pid": 5, "code": "abc", "phase": "fills", "t": "2026-09-28", "books": {"sphb_paper": 0, "sphb_paper:sync": "synced", "beta15_paper": 0}}), encoding="utf-8")

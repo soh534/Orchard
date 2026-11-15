@@ -433,14 +433,14 @@ def loop():
     """The machine's child: the saved work each DATA_EVERY_S, the other disk's work each WORK_EVERY_S and its statements each STATEMENTS_EVERY_S, a drill each DRILL_EVERY_S in a process of its own so what it imports never stays."""
     import procs
     _below_normal()
-    sup = os.environ.get("ORCHARD_SUP_PID")
+    sup = procs.heard(os.environ.get("ORCHARD_SUP_PID"))   # the supervisor as it said itself: its pid and its moment
     born = procs.head(HERE.parent)
     last_work = last_st = last_drill = 0.0
     d = _read(STATUS)
     if d and d.get("drill_at"):
         last_drill = time.mktime(time.strptime(d["drill_at"], "%Y-%m-%d %H:%M:%S"))
     while True:
-        if sup and sup.isdigit() and not procs.pid_alive(int(sup)):
+        if sup is not None and not procs.running(sup):
             os._exit(0)                                  # the supervisor gone: nothing lingers
         if procs.head(HERE.parent) != born:
             os._exit(RELOAD_EXIT)                        # the code changed: the supervisor starts it again

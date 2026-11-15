@@ -156,7 +156,9 @@ def stop_java(pid, log=say):
     if not pid:
         return
     log("gateway: ending the gateway process (pid %s)" % pid)
-    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True, timeout=30)
+    for p_ in procs.port_owners(port()):                 # the process holding the port now, as itself - never a pid as the fact recorded it
+        if p_.pid == pid:
+            procs.kill_tree(p_)
     for _ in range(40):
         if (procs.port_owners(port()) or [None])[0] is None:
             return
@@ -480,11 +482,18 @@ class Owner:
             return
 
 
+def _gw_alive(pid):
+    """OWED - A PROCESS IS ITS PID AND ITS MOMENT: the session fact records the owner's and the Java's pids bare, and the next owner adopts the
+    running gateway by them. Recording them as procs.said changes what the fact holds, so the first owner of that code finds no record it can
+    match and replaces the gateway once - a login. Until that is chosen, a recorded pid is judged by whoever holds it now."""
+    return procs.running(procs.of(pid))
+
+
 def own():
     f = S.read()
-    if f and f.get("pid") and f["pid"] != os.getpid() and procs.pid_alive(f["pid"]):
+    if f and f.get("pid") and f["pid"] != os.getpid() and procs.running(procs.of(f["pid"])):   # OWED: the session fact records bare pids (its owner's, the Java's) - see _gw_alive
         say("another owner is alive (pid %d) - one per machine" % f["pid"]); sys.exit(2)
-    o = Owner(live_status, lambda: (procs.port_owners(port()) or [None])[0], procs.pid_alive, lambda: start_java(say), lambda pid: stop_java(pid, say), lambda: do_login(say), lambda: reinit(say), lambda: tickle(say), say, fact=f)
+    o = Owner(live_status, lambda: next((p_.pid for p_ in procs.port_owners(port())), None), _gw_alive, lambda: start_java(say), lambda pid: stop_java(pid, say), lambda: do_login(say), lambda: reinit(say), lambda: tickle(say), say, fact=f)
     born = procs.head(ROOT)
     o.begin(time.time())
     say("owner up (pid %d, code %s): %s" % (os.getpid(), (born or "?")[:7], S.phrase(dict(o.f, age_s=0))))
@@ -621,9 +630,9 @@ def _selftest():
     # port_owner (the real netstat)
     srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1)
     p_ = srv.getsockname()[1]
-    got = (procs.port_owners(p_) or [None])[0]
+    got = procs.port_owners(p_)
     srv.close()
-    chk("port_owner: a listening socket of this process names this pid, and none once closed", got == os.getpid() and (procs.port_owners(p_) or [None])[0] is None, str((got, os.getpid())))
+    chk("port_owner: a listening socket of this process names this process (its pid and its moment), and none once closed", got == [procs.me()] and procs.port_owners(p_) == [], str((got, procs.me())))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

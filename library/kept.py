@@ -460,7 +460,7 @@ class _Writer:
 
 def _write(path, entry):
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".%d.%d.tmp" % (os.getpid(), threading.get_ident()))
+    tmp = fileio.tmp_of(path)
     tmp.write_bytes(zlib.compress(pickle.dumps(dict(entry), protocol=pickle.HIGHEST_PROTOCOL), 1))   # a piece's stages repeat its fills: 4 to 1, 3 ms
     fileio.replace(tmp, path)
     sweep(path.parent, ".pkl")
@@ -472,7 +472,7 @@ atexit.register(_WRITER.drain)
 
 def sweep(d, ending):
     """A KEPT FOLDER'S BUDGET: past it the least recently written of its files go. And a file a stopped process was writing (its name ends
-    `.<pid>.<thread>.tmp`) goes once that process is gone - never one a living process is writing."""
+    `.<pid>@<moment>.<thread>.tmp`, fileio.tmp_of) goes once that process is gone - never one a living process is writing."""
     if time.time() - _SWEPT.get(str(d), 0.0) < _SWEEP_EVERY:     # a run of pieces puts hundreds: the folder is read once a minute, never at each
         return
     _SWEPT[str(d)] = time.time()
@@ -481,7 +481,7 @@ def sweep(d, ending):
         for e in it:
             if e.name.endswith(".tmp"):
                 parts_ = e.name.split(".")
-                if len(parts_) >= 4 and parts_[-3].isdigit() and not procs.pid_alive(int(parts_[-3])):
+                if len(parts_) >= 4 and not procs.running(procs.heard(parts_[-3])):   # its writer as itself (fileio.tmp_of); a bare pid names no one
                     try:
                         os.unlink(e.path)                          # left by a process stopped inside its write: the earlier file stands whole beside it
                     except OSError:
