@@ -11,7 +11,7 @@
 (async () => {
   // A SECURITY IS ITS PERMANENT ID (2026-10-08): the suite keys securities by id as the page does - the tickers it names become ids once,
   // here, by the server (the page's own HELD, and the rest asked the same way)
-  const ID = Object.assign({}, HELD, (await fetch("/members?held=" + ["AAPL", "MSFT", "NVDA", "VOO", "GLD", "ADBE", "AMAT", "GEV", "TLT", "IBIT", "USO", "FXE", "XLE", "QQQ", "SBUX", "GLW"].join(",")).then(r => r.json())).held);
+  const ID = Object.assign({}, HELD, (await fetch("/members?held=" + ["AAPL", "MSFT", "NVDA", "VOO", "GLD", "ADBE", "AMAT", "GEV", "TLT", "IBIT", "USO", "FXE", "XLE", "QQQ", "SBUX", "GLW", "SNDK", "STX"].join(",")).then(r => r.json())).held);
   const drawn = () => { paint(); return _drawnWin; };
   const settled = ms => until(() => { const W = drawn(); return !taskLayer().tasks.window && !!W && !W.pending && W.b >= 0; }, ms || 30000);   /* the window asked of the server has landed (2026-11-10: under load the step read the window before its click's ask landed) */   // the window's own stretch has landed and its candles are drawn (a jump asks the server for the stretch around the window)   // THE CANDLES DRAWN AND THE WINDOW OVER THEM { bv, a, b } (2026-10-11: one chart at every size; a < 0 = emptiness before the first candle)
   const drawnMidMs = () => {                        // THE MOMENT IN THE MIDDLE OF WHAT IS DRAWN - read off the drawn slots, not the view's own numbers
@@ -1898,7 +1898,7 @@
       await until(() => _shownBv && _shownBv.t === ID.AAPL, 20000); paint();
       const hiddenForStock = $("groupAvg").style.display === "none";
       const key = "⌀suite basket";
-      chartGroupAvg("suite basket", rigRecipe(dates.length - 260, 1, 4), "suite");
+      chartGroupAvg("suite basket", rigRecipe(dates.length - 260, 1, 4));
       $("groupAvg").value = "hold"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); paint();
       await until(() => _shownBv && _shownBv.t === key && _shownBv.src && _shownBv.src._args && _shownBv.src._args[5] === "hold" && _shownBv.n > 100, 30000); paint();
       const shownForGroup = $("groupAvg").style.display !== "none", memOff = $("groupAvg").querySelector('option[value="members"]').disabled;   // a group chosen at a moment: its members never change - the middle choice is not offered
@@ -1925,7 +1925,7 @@
       setView({ a: null, b: "live", res: "1D", period: "max" }, true);
       _dockOpen.chart = true; paint();
       const key = "\u2300suite flow basket";
-      chartGroupAvg("suite flow basket", rigRecipe(dates.length - 260, 1, 4), "suite"); paint();
+      chartGroupAvg("suite flow basket", rigRecipe(dates.length - 260, 1, 4)); paint();
       const mem = await groupLanded(key);
       const ask = async (q, spec) => { const r = await (await fetch("/indicators?" + q + "&ind=" + encodeURIComponent(spec))).json(); return { col: (r.cols || {})[spec] || [], meta: (r.meta || {})[spec] || {} }; };
       const gq = seriesQuery(key, "1D"), gc = await (await fetch("/candles?" + gq)).json();
@@ -1970,13 +1970,13 @@
     try {
       _dockOpen.chart = true; 
       const key = "⌀rig same name";
-      chartGroupAvg("rig same name", rigRecipe(dates.length - 900, 1, 5), "suite");
+      chartGroupAvg("rig same name", rigRecipe(dates.length - 900, 1, 5));
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change")); flush();
       $("indType").value = "sma"; $("indType").dispatchEvent(new Event("change")); flush(); $("indPeriod").value = "20"; $("indAdd").click();
       const k = 100, handOf = x => x.bv.c.slice(k - 19, k + 1).reduce((m, v) => m + v, 0) / 20, ownOf = x => Math.abs(x.sma[k] - handOf(x)) < 1e-9 * handOf(x);
       await until(() => { paint(); const x = drawn(); return x && x.bv.t === key && sgm(key).members && x.sma.length === x.bv.n && ownOf(x); }, 30000);
       const first = drawn(), nA = first.bv.n, memA = sgm(key).members.join(" ");
-      chartGroupAvg("rig same name", rigRecipe(dates.length - 1300, 6, 8), "suite");   // the same name, other members, another close (its address is its recipe: the entries part by it)
+      chartGroupAvg("rig same name", rigRecipe(dates.length - 1300, 6, 8));   // the same name, other members, another close (its address is its recipe: the entries part by it)
       await until(() => { paint(); const x = drawn(); return x && x.bv.t === key && sgm(key).members && x.sma.length === x.bv.n && ownOf(x) && Math.abs(first.sma[k] - x.sma[k]) > 1e-6; }, 30000);
       const second = drawn(), bv = second.bv;
       const hand = handOf(second);
@@ -2964,7 +2964,7 @@
       okSame = landed1 && stood.length >= 1 && stood.every(b => B1.some(c => c.since === b.since && c.members.join() === b.members.join()));
       notes.push(stood.length + " of them stood 60 slots earlier (" + day1 + ", " + B1.length + " sets then): the same members and birth there=" + okSame);
       const b0 = B0[0], key = "⌀" + b0.name;
-      chartGroupAvg(b0.name, b0.recipe, "suite"); paint();
+      chartGroupAvg(b0.name, b0.recipe); paint();
       const mem = await groupLanded(key, 120000);
       okChart = !!mem && mem.slice().sort().join() === b0.members.join();   // the header's recipe resolves on the server to exactly the box's names
       notes.push("the header's recipe served " + (mem ? mem.length : 0) + " members, the box's own=" + okChart);
@@ -3947,7 +3947,7 @@
       selectedTicker = ID.AAPL; setView(days(dates.length - 385, dates.length - 260, "1D"), true); paint();
       const v0 = JSON.stringify(view);
       thumb("slider", dates.length - 300);
-      chartGroupAvg("rig win", rigRecipe(dates.length - 300, 1, 2), "suite"); paint(); const vg = JSON.stringify(view);
+      chartGroupAvg("rig win", rigRecipe(dates.length - 300, 1, 2)); paint(); const vg = JSON.stringify(view);
       chartAtCursor(ID.AAPL); paint(); const v1 = JSON.stringify(view), t1 = selectedTicker;
       $("slider").value = dates.length - 200; $("slider").dispatchEvent(new Event("input", { bubbles: true })); flush();
       chartAtCursor(ID.MSFT); paint(); const v2 = JSON.stringify(view);
@@ -4630,7 +4630,7 @@
       const d = RX(chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: { chip: mc.id, what: "cross_up_signal", obj: null }, while: [] }], sell: [{ when: { chip: mc.id, what: "cross_down_signal", obj: null }, while: [] }] } }), "next_open", "next_open");
       $("groupAvg").value = "hold"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true }));   // BOUGHT AND HELD (2026-11-02): a trade buys at the line's weights since the birth and never rebalances - computable by hand
       const d2 = RX(chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: { chip: mc.id, what: "cross_up_signal", obj: null }, while: [{ chip: at.id, what: "above", obj: { num: 1 }, not: false }] }], sell: [{ when: { chip: mc.id, what: "cross_down_signal", obj: null }, while: [] }] } }), "next_open", "next_open");
-      chartGroupAvg("rig strategy", rigRecipe(dates.length - 600, 1, 3), "suite");
+      chartGroupAvg("rig strategy", rigRecipe(dates.length - 600, 1, 3));
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change")); flush();
       activeInds.push(mc, at, d, d2); flush();
       const legend = () => $("priceChart").textContent;   // the price pane's legend: its lines are the pane's SVG text
@@ -4669,7 +4669,7 @@
       const sw = chipOf({ key: "swings", input: "cl", id: _indSeq++, color: "#ffd166", period: 2, unit: "wig", win: 20 });
       const st = chipOf({ key: "swturn", side: "both", input: "cl", unit: "wig", win: 20, period: 2, id: _indSeq++, color: "#13c08a", exec: { entry: "next_open", exit: "next_open" } });
       const tw = RX(chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: { chip: sw.id, what: "upturn", obj: null }, while: [] }], sell: [{ when: { chip: sw.id, what: "downturn", obj: null }, while: [] }] } }), "next_open", "next_open");
-      chartGroupAvg("rig swing", rigRecipe(dates.length - 700, 1, 4), "suite");
+      chartGroupAvg("rig swing", rigRecipe(dates.length - 700, 1, 4));
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change")); flush();
       activeInds.push(sw, st, tw); flush();
       const legend = () => $("priceChart").textContent;
@@ -4841,7 +4841,7 @@
     try {
       _dockOpen.chart = true; 
       const key = "⌀rig qqq rule";
-      chartGroupAvg("rig qqq rule", rigRecipe(dates.findIndex(d => d >= "2022-06-14"), 5, 8), "suite");
+      chartGroupAvg("rig qqq rule", rigRecipe(dates.findIndex(d => d >= "2022-06-14"), 5, 8));
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change")); flush();
       const sw = chipOf({ key: "swings", input: "cl", id: _indSeq++, color: "#7bd88f", period: 3, unit: "wig", win: 20, on: ID.QQQ, sres: "1D" });
       const turns = s2 => ({ buy: [{ when: { chip: s2.id, what: "upturn", obj: null }, while: [] }], sell: [{ when: { chip: s2.id, what: "downturn", obj: null }, while: [] }] });
@@ -5243,7 +5243,7 @@
     try {
       _dockOpen.chart = true;
       const key = "⌀rig others";
-      chartGroupAvg("rig others", rigRecipe(20, 22, 24), "suite");
+      chartGroupAvg("rig others", rigRecipe(20, 22, 24));
       const mem = await groupLanded(key);
       if (!mem || mem.length !== 3) { throw new Error("the group's members: " + JSON.stringify(mem)); }
       const names = mem.map(tickerOf), SAID = " · no candle in this view", pctEnd = e => / [-−]?[\d,]+(\.\d+)?%$/.test(e.textContent);
@@ -5484,7 +5484,7 @@
       const lin = (L.lineages || []).find(x => x.name === ID.GLW);
       if (!lin) { throw new Error("no lifelong cluster named by GLW in the clustering: " + JSON.stringify((L.lineages || []).length)); }
       _dockOpen.chart = true;
-      chartGroupAvg("GLW", Object.assign({}, g, { id: lin.id, as_of: L.b }), "suite");
+      chartGroupAvg("GLW", Object.assign({}, g, { id: lin.id, as_of: L.b }));
       $("groupAvg").value = "members"; $("groupAvg").dispatchEvent(new Event("change")); flush();
       await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
       click(periodBtn("6M")); flush();
@@ -5672,6 +5672,48 @@
       if (back) { back(); }
     }
     log(ok, NAME, note);
+  });
+
+  // A HEADER SAYS WHOSE MEMBERS IT NAMES AND AS OF WHEN; A CHANGE NO CANDLE HAS SHOWN YET IS SAID: SNDK's lifelong cluster of the S&P 500
+  // over all history, re-formed every week, charted at the frozen world's last moment - a re-forming of that cluster (STX left it), with
+  // no candle begun after it. The header names the members as of that moment, with the moment; the last candle draws the members it read
+  // (those, with the names that left, less the names that joined); the change is said in words at the right edge. The chart's words are
+  // its recipe's. A name out of force inside nested clusters is said by the innermost that held it (STX in the week after 2026-08-29:
+  // the 12-name DELL cluster inside its ancestor AAPL's).
+  await step("a header says whose members it names and as of when: SNDK's lifelong cluster, re-formed every week, charted at the moment it was re-formed - the header names the members as of that moment, the last candle the members it read, the change no candle shows is said at the right edge, the words are the recipe's; a name out of force in nested clusters is said by the innermost", async () => {
+    let ok = false, note = "";
+    const tkWas = selectedTicker, chartWas = _dockOpen.chart;
+    try {
+      const g = { kind: "lineage", set: "sp500", window: "all", res: "1D", cadence: "1W" };
+      let L = null;
+      for (let k = 0; k < 120; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 5000)); }
+      const lin = (L.lineages || []).find(x => x.name === ID.SNDK);
+      if (!lin) { throw new Error("no lifelong cluster named by SNDK in the clustering: " + (L.error || (L.lineages || []).length)); }
+      _dockOpen.chart = true;
+      const R = Object.assign({}, g, { id: lin.id, as_of: L.b });
+      chartGroupAvg("SNDK", R);
+      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      click(periodBtn("6M")); flush();
+      let ML = null;
+      const read = () => { const W = drawn(); if (!W || !W.bv.src) { return null; } const A = W.bv.src._args, me = _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], "members"); return me && !me.loading && !me.err && me.cols ? { W, M: layerLines(onSlots(me, W.bv), "members", "members") } : null; };
+      await until(() => { paint(); ML = read(); return !!ML && $("priceChart").querySelectorAll("path.outOfForce").length > 0 && !!$("priceChart").querySelector("text.unshownSaid") && /names as of/.test($("stockRange").textContent); }, 120000);
+      if (!ML) { throw new Error("the members' lines did not land"); }
+      const sg = servedGroup(selectedTicker), u = sg.unshown, b = ML.W.b;
+      let last = b; while (last >= 0 && !ML.M.some(x => x.arr[last] != null)) { last--; }
+      const inLast = ML.M.filter(x => x.inForce[last] === 1).map(x => x.id).sort();
+      const want = u ? sg.members.concat(u.left).filter(t => !u.joined.includes(t)).sort() : sg.members.slice().sort();
+      const head = $("stockRange").textContent, edge = ($("priceChart").querySelector("text.unshownSaid") || {}).textContent || "";
+      const headOk = head.includes(sg.members.length + " names as of " + nyLabel(L.b)) && sg.members.every(t => head.includes(tickerOf(t))) && head.includes(recipeWords(R)) && head.includes("re-formed every " + sizeWords(g.cadence));
+      const changeOk = !!u && u.at === L.b && u.left.includes(ID.STX) && !sg.members.includes(ID.STX) && edge.includes(nyLabel(u.at)) && u.left.every(t => edge.includes(tickerOf(t))) && edge.includes(" left");
+      const lastOk = JSON.stringify(inLast) === JSON.stringify(want);
+      const stxWords = [...$("priceChart").querySelectorAll("text.outLabel")].filter(e => e.getAttribute("data-names").split("|").includes(tickerOf(ID.STX))).map(e => e.getAttribute("data-words"));
+      const innerOk = stxWords.length > 0 && stxWords.some(w => /^DELL cluster \u00b7 12 names/.test(w)) && !stxWords.some(w => /^AAPL cluster/.test(w));
+      ok = headOk && changeOk && lastOk && innerOk;
+      note = "header " + JSON.stringify(head.slice(0, 220)) + " · its moment and members " + headOk + " · the change " + JSON.stringify(u) + " said at the right edge " + JSON.stringify(edge) + " " + changeOk
+        + " · in force at the last candle " + inLast.map(tickerOf).join(" ") + " = the header's with the change undone " + lastOk + " · STX's dotted words " + JSON.stringify(stxWords) + " the innermost " + innerOk;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { selectedTicker = tkWas; _dockOpen.chart = chartWas; flush(); }
+    log(ok, "a header says whose members it names and as of when: SNDK's lifelong cluster, re-formed every week, charted at the moment it was re-formed - the header names the members as of that moment, the last candle the members it read, the change no candle shows is said at the right edge, the words are the recipe's; a name out of force in nested clusters is said by the innermost", note);
   });
 
   // EVERY SIZE IS LAID ON WHOLE PIXELS WHERE IT IS BORN (the room's box 281.55 px high was scrolled as 282, and its last chart ended 0.59 px
@@ -6631,7 +6673,7 @@
       }
       stackMode = stackWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush();
       // A GREYED PICK ON A GROUP'S CHART: it stays, says why, adds nothing; 'on' a security it is a name's
-      chartGroupAvg("rig add row", rigRecipe(dates.length - 600, 1, 3), "suite"); flush();
+      chartGroupAvg("rig add row", rigRecipe(dates.length - 600, 1, 3)); flush();
       const kindGroup = chartKind() === "group";
       if (kindGroup) { check("group"); }
       const atrIt = S.kinds.group.machines.find(x => x.key === "atr");
@@ -8116,7 +8158,7 @@
       await until(() => d.universe && d.universe.list && d.universe.list.length === 3, 15000); flush();
       set("rule", "slots", "3");
       _ruleEdId = null; flush();
-      const nd = ownCircles(mT.tree)[0], tk = groupInstr(tickerOf(cluName(nd, mT.tree)), { kind: "cluster", set: mT.set, as_of: mT.b, window: mT.win, res: mT.res, node: nd.id, own: true, tree: mT.tree.key }, "clusters");
+      const nd = ownCircles(mT.tree)[0], tk = groupInstr(tickerOf(cluName(nd, mT.tree)), { kind: "cluster", set: mT.set, as_of: mT.b, window: mT.win, res: mT.res, node: nd.id, own: true, tree: mT.tree.key });
       selectedTicker = tk; paint();
       const opts = () => [...$("sigPick").options];
       await until(() => { paint(); return opts().some(o => o.disabled); }, 10000);
@@ -9062,7 +9104,7 @@
       const lbl = [...$("map").querySelectorAll("text.sector-label")].find(t2 => { const d2 = d3.select(t2).datum(); return d2 && d2.data && d2.data.rank && d2.data.ord === 0; });
       lbl.dispatchEvent(new MouseEvent("click", { bubbles: true })); paint();
       const key = "⌀" + top.name, landed = await groupLanded(key), inst = INSTR[key];
-      const charted = !!landed && landed.slice().sort().join() === mem && /ranked by /.test(inst.name) && sgm(key).born === _calT.post[dates.length - 60] && seriesQuery(key, "1D").includes("recipe=") && !seriesQuery(key, "1D").includes("tickers=");   // what the box holds is what its header charts: the server's members of the box's recipe
+      const charted = !!landed && landed.slice().sort().join() === mem && /ranked \d+\u2013\d+ by /.test(inst.name) && sgm(key).born === _calT.post[dates.length - 60] && seriesQuery(key, "1D").includes("recipe=") && !seriesQuery(key, "1D").includes("tickers=");   // what the box holds is what its header charts: the server's members of the box's recipe
       ok = shown && cut20 && ranked && named && cap && reshaped && seamOk && charted;
       note = "the basket size box shown=" + shown + " | " + N + " names in " + B.length + " boxes of " + sizes.slice(0, 3).join(",") + " .. " + sizes[sizes.length - 1] + "=" + cut20 + " | each box above the next=" + ranked + " | named=" + named + " (" + B[0].name + ") | caption=" + cap + " | size 50 -> " + _mapRanked.baskets.length + " boxes=" + reshaped + " | the top header charts its 50 members=" + charted;
       note += " | the server's ranking as of " + dates[iC] + " = the map's own beta ordering, value for value: " + seamOk + " (" + flat.length + " / " + byDerive.length + ") | the header charted the box's own members, chosen at " + (inst && sgm(key).born) + ": " + charted;
@@ -9077,7 +9119,7 @@
     try {
       _dockOpen.chart = true; 
       const key = "⌀rig intraday";
-      chartGroupAvg("rig intraday", rigRecipe(dates.length - 40, 1, 3), "suite");
+      chartGroupAvg("rig intraday", rigRecipe(dates.length - 40, 1, 3));
       $("groupAvg").value = "hold"; $("groupAvg").dispatchEvent(new Event("change")); flush();
       setView(days(dates.length - 5, dates.length - 1, "15m"), true);
       const drawnOk = await until(() => { const W = drawn(); return selectedTicker === key && !!W && W.bv.n > 20; }, 60000);
@@ -9124,14 +9166,14 @@
     try {
       _dockOpen.chart = true; 
       const key = "⌀rig again", R = rigRecipe(dates.length - 40, 1, 3);
-      chartGroupAvg("rig again", R, "suite");
+      chartGroupAvg("rig again", R);
       const mem = await groupLanded(key);
       const first = await until(() => { paint(); const W = drawn(); return !!W && selectedTicker === key && +$("priceChart").dataset.members === (mem || []).length; }, 60000);
-      chartGroupAvg("rig other", rigRecipe(dates.length - 60, 1, 3), "suite");
+      chartGroupAvg("rig other", rigRecipe(dates.length - 60, 1, 3));
       await groupLanded("⌀rig other");
       await until(() => { paint(); const W = drawn(); return !!W && selectedTicker === "⌀rig other"; }, 60000);
-      chartGroupAvg("rig again", R, "suite");                      // the same recipe: a new record, the entry already in the store - nothing lands again
-      const again = await until(() => { paint(); const W = drawn(); return !!W && selectedTicker === key && /\d+ names, /.test($("stockRange").textContent) && +$("priceChart").dataset.members === (mem || []).length && $("stockRange").querySelectorAll("span[data-mem]").length === (mem || []).length; }, 30000);
+      chartGroupAvg("rig again", R);                      // the same recipe: a new record, the entry already in the store - nothing lands again
+      const again = await until(() => { paint(); const W = drawn(); return !!W && selectedTicker === key && /\d+ names as of [^,\u00b7]+, /.test($("stockRange").textContent) && +$("priceChart").dataset.members === (mem || []).length && $("stockRange").querySelectorAll("span[data-mem]").length === (mem || []).length; }, 30000);
       const strokes = [...$("priceChart").querySelectorAll("path")].map(p => p.getAttribute("stroke") || "").filter(s => s.startsWith("oklch("));   // the members' lines: the only oklch strokes on the page
       const names = [...$("stockRange").querySelectorAll("span[data-mem]")].map(sp => sp.style.color);
       const wheel = strokes.length === (mem || []).length && new Set(strokes).size === strokes.length && names.length === strokes.length && new Set(names).size === names.length;   // A MEMBER'S COLOUR IS ITS PLACE ON THE WHEEL (2026-10-28): every member its own hue, in the pane and in the title
@@ -9139,7 +9181,7 @@
       const veiled = memIx.length > 0 && memIx.every(i => paths[i].getAttribute("stroke-opacity") === tone("context-line-opacity"));
       const lineIx = paths.map((p, i) => p.getAttribute("stroke") === tone("ink-2") ? i : -1).filter(i => i >= 0), beneath = lineIx.length > 0 && Math.max(...memIx) < Math.max(...lineIx);
       ok = !!mem && mem.length >= 2 && first && again && wheel && veiled && beneath;
-      note = (mem || []).length + " members served · first chart drew their lines=" + first + " · charted again from the store: the line says names and the averaging=" + /\d+ names, /.test($("stockRange").textContent) + ", members' lines drawn=" + $("priceChart").dataset.members + ", coloured names=" + $("stockRange").querySelectorAll("span[data-mem]").length + " · every member its own hue (pane and title)=" + wheel + " · every member's line at the token's opacity=" + veiled + ", drawn beneath the group's line=" + beneath;
+      note = (mem || []).length + " members served · first chart drew their lines=" + first + " · charted again from the store: the line says names and the averaging=" + /\d+ names as of [^,\u00b7]+, /.test($("stockRange").textContent) + ", members' lines drawn=" + $("priceChart").dataset.members + ", coloured names=" + $("stockRange").querySelectorAll("span[data-mem]").length + " · every member its own hue (pane and title)=" + wheel + " · every member's line at the token's opacity=" + veiled + ", drawn beneath the group's line=" + beneath;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); flush(); }
     log(ok, "a group charted again from the store: the same recipe under a new record draws its served title and its members' lines", note);
@@ -9154,7 +9196,7 @@
       _dockOpen.chart = true; 
       const key = "⌀rig wall", R = rigRecipe(dates.length - 40, 1, 3);
       setView(days(dates.length - 30, dates.length - 1, "1D"), true);
-      chartGroupAvg("rig wall", R, "suite");
+      chartGroupAvg("rig wall", R);
       const mem = await groupLanded(key);
       await slotsLoad("1D");
       await until(() => { paint(); const W = drawn(); return !!W && selectedTicker === key && !W.pending && W.bv.first != null; }, 60000);
@@ -9294,7 +9336,7 @@
     try {
       _dockOpen.chart = true; 
       const key = "⌀rig 15m trade";
-      chartGroupAvg("rig 15m trade", rigRecipe(dates.length - 30, 1, 3), "suite");
+      chartGroupAvg("rig 15m trade", rigRecipe(dates.length - 30, 1, 3));
       setView(days(dates.length - 5, dates.length - 1, "15m"), true);
       const mc = chipOf({ key: "macd", id: _indSeq++, color: "#4cc9f0" });
       const d = RX(chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: { chip: mc.id, what: "cross_up_signal", obj: null }, while: [] }], sell: [{ when: { chip: mc.id, what: "cross_down_signal", obj: null }, while: [] }] } }), "next_open", "next_open");
@@ -9363,7 +9405,7 @@
       await groupLanded(key, 120000);
       paint();
       const served = (sgm(key).members || []).slice();
-      const title = $("stockRange").textContent, titled = title.includes(served.length + " names, ");
+      const title = $("stockRange").textContent, titled = title.includes(served.length + " names as of ");
       const sameNames = served.length > 0 && served.slice().sort().join(",") === want.slice().sort().join(",");
       const noneLeft = gone.length > 0 && !gone.some(t => served.includes(t)), tilesIn = drawn.length > 0 && drawn.every(t => served.includes(t));
       const said = hover.includes(dat.data.gone + " more clustered that left the set") && dat.data.gone === gone.length && dat.data.cnt === served.length;
@@ -9392,7 +9434,7 @@
       const viewWas = { ...view };                    // THE RIG READS 1-DAY CANDLES over the whole history (its past and its first day): the window set for the measurement, restored after
       setView({ a: null, b: "live", res: "1D", period: "max" }, true); paint();
       const sliderWas = $("slider").value; thumb("slider", dates.length - 300);   // THE IMPOSSIBLE PERIOD (2026-09-15): the group begins the day after the cursor, so the cursor must sit before the live edge to chart anything
-      chartGroupAvg("rig grp", rigRecipe(dates.length - 300, 1, 2), "suite"); paint();
+      chartGroupAvg("rig grp", rigRecipe(dates.length - 300, 1, 2)); paint();
       let gk = null;                                  // the group's candle entry: asked by the chart list at the frame the pick makes - looked for at every try
       await until(() => { gk = gk || Object.keys(_candleS.map).find(k => { const e = _candleS.map[k]; return !!(e && e._args && e._args[0] === "⌀rig grp"); }); const e = gk && _candleS.map[gk]; return e && !e.loading && e.candles && e.candles.length; }, 120000); paint();
       const ge = gk && _candleS.map[gk], gc = ge && ge.candles ? ge.candles : [];
@@ -9448,8 +9490,8 @@
         const served = sv.members ? sv.members.slice().sort().join(",") : "";
         const drawn = dat.leaves().filter(L => L.data && L.data.row).map(L => L.data.row.s.t);
         const same = served.length > 0 && served === want.slice().sort().join(",") && sv.members.length === dat.data.cnt && drawn.every(t => sv.members.includes(t));
-        const titled = /\d+ names, /.test($("stockRange").textContent);   // the title names what was served - N names and the averaging - never the box's label (the header the page drew from the reply)
-        const ok = key.startsWith("⌀") && ci && ci.synth && sv.members && sv.members.length >= 2 && ci.name.includes("clusters") && same && titled;   // the mass's FULL membership, named for the window it was cut over
+        const titled = /\d+ names as of [^,\u00b7]+, /.test($("stockRange").textContent);   // the title names what was served - N names and the averaging - never the box's label (the header the page drew from the reply)
+        const ok = key.startsWith("⌀") && ci && ci.synth && sv.members && sv.members.length >= 2 && ci.name.includes("cluster") && same && titled;   // the mass's FULL membership, named for the window it was cut over
         if (ci) { delete INSTR[key]; }
         return { ok, note: key + " (" + (sv.members ? sv.members.length : "?") + " served, the box's " + want.length + ", the same=" + same + ", titled=" + titled + ")" };
       };

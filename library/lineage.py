@@ -439,9 +439,8 @@ def _period_at(T, b):
 
 
 def born_at_table(T, b):
-    """The index of the period in force at b: the last birth at or before b, or None."""
-    bs = T["births"]
-    k = int(np.searchsorted(np.asarray(bs, dtype=np.int64), int(b), side="right")) - 1
+    """The index of the period in force at b: the last birth at or before b (group_line.period_at, the one rule), or None."""
+    k = int(_gl.period_at(T["births"], int(b)))
     return k if k >= 0 else None
 
 
@@ -514,7 +513,7 @@ def _in_force(pbirths, pmems, ended_at, names, starts, ends):
     """THE MEMBERS IN FORCE (the one rule): names x candles - the period whose birth is the last at or before the candle's start (before the first birth, the first members' picture); none for a candle ending after the birth that ended the lineage."""
     st = np.asarray(starts, dtype=np.int64)
     row = {t: i for i, t in enumerate(names)}
-    k = np.maximum(np.searchsorted(np.asarray(pbirths, dtype=np.int64), st, side="right") - 1, 0)
+    k = np.maximum(_gl.period_at(pbirths, st), 0)
     mask = np.zeros((len(names), len(st)), dtype=bool)
     for p_, mem in enumerate(pmems):
         cols = np.flatnonzero(k == p_)
@@ -553,7 +552,7 @@ class LineageMembers(_gl.Members):
             cells = _gl._cells(ds, ids, r["res"], int(ds["matrix"]["starts"][0]), int(b), parts)
         self._lay(ids, int(self.pbirths[0]), cells)
         self.row = {t: i for i, t in enumerate(self.names)}
-        self.kidx = np.maximum(np.searchsorted(self.pbirths, self.starts, side="right") - 1, 0)   # the period in force when each candle began - the last birth at or before its start (A LINEAGE'S MEMBERS TAKE EFFECT FROM THE CANDLE AFTER THE RE-FORMING, 2026-10-31); before the first birth its past, with the first members
+        self.kidx = np.maximum(_gl.period_at(self.pbirths, self.starts), 0)   # the period in force when each candle began - the last birth at or before its start (A LINEAGE'S MEMBERS TAKE EFFECT FROM THE CANDLE AFTER THE RE-FORMING, 2026-10-31); before the first birth its past, with the first members
 
     def periods(self):
         """THE MEMBERS OVER TIME: [(the birth they take effect from, their names)] - one per re-forming the lineage lived through."""
@@ -571,7 +570,7 @@ class LineageMembers(_gl.Members):
         words (label_in), or words that none did -> (words,
         names x candles: the index of its words, -1 where it is in force)."""
         T, cands = self._T, np.asarray(cands, dtype=np.int64)
-        tk = np.maximum(np.searchsorted(np.asarray(T["births"], dtype=np.int64), np.asarray(self.starts, dtype=np.int64)[cands], side="right") - 1, 0)
+        tk = np.maximum(_gl.period_at(T["births"], np.asarray(self.starts, dtype=np.int64)[cands]), 0)
         words, at = [], {}
         out = np.full((len(self.names), len(cands)), -1, dtype=np.int64)
         force = self.mask[:, cands]
@@ -1234,6 +1233,21 @@ def _selftest():
         nw2, ni2 = nested(["i", "o"])
         chk("A NAME INSIDE NESTED CLUSTERS IS SAID BY THE INNERMOST ONE THAT HELD IT: S, out of force, held in one period by a lineage of five names and one of two inside it - the two-name one in its own words whichever order the table lists them in",
             nw1 == nw2 and len(nw1) == 1 and nw1[0].startswith("V cluster · 2 names") and ni1.tolist() == ni2.tolist() == [[0, 0]], (nw1, nw2))
+        # A HEADER SAYS WHOSE MEMBERS IT NAMES AND AS OF WHEN: X re-formed exactly at the cursor (the third birth), the data reaching the
+        # candle ending there (candles 0-6) - no candle begins at or after it, so none can draw the period born there
+        cells_all = CELLS
+        CELLS = lambda ids, size, a, b, parts: tuple(x[..., st < int(b)] if isinstance(x, np.ndarray) else x for x in cells_all(ids, size, a, b, parts))
+        rC = dict(rX, as_of=bs[2] // 1_000_000)
+        MC = LineageMembers(rC, int(en[6]), _c.SESSION)
+        MF = LineageMembers(rC, int(en[7]), _c.SESSION)
+        CELLS = cells_all
+        col = lambda M_, j_: sorted(t for i_, t in enumerate(M_.names) if M_.mask[i_, j_])
+        seam = all(sorted(t for t in MC.at(int(MC.starts[j]))[1] if t in MC.row) == col(MC, j) for j in range(len(MC.starts)))   # every candle: the moment rule at its start is the panes' mask
+        heads = all(members_at(dict(rX, as_of=int(MC.starts[j]) // 1_000_000)) == MC.at(int(MC.starts[j]))[1] for j in range(len(MC.starts)) if int(MC.starts[j]) >= bs[0])   # the header's reading (selection.members) at each candle's start is the same period
+        cur = MC.at(bs[2]) == (bs[2], ["A", "B"]) and members_at(rC) == ["A", "B"] and col(MC, len(MC.starts) - 1) == ["A", "B", "C", "F"]
+        said = MC.unshown(bs[2]) == {"at": bs[2], "left": ["C", "F"], "joined": []} and MC.unshown(int(en[5])) is None and MF.unshown(bs[2]) is None
+        chk("A HEADER SAYS WHOSE MEMBERS IT NAMES AND AS OF WHEN; A CHANGE NO CANDLE HAS SHOWN YET IS SAID: X re-formed exactly at the cursor with the data to the candle ending there - the header (the members at the cursor) A B, the last candle's A B C F, the change said: C and F left at that birth; at every candle the moment rule at its start is the panes' own mask and the header's reading; a cursor a candle earlier, or a candle beginning at the birth, says nothing",
+            seam and heads and cur and said, (seam, heads, MC.at(bs[2]), MC.unshown(bs[2]), MC.unshown(int(en[5])), MF.unshown(bs[2])))
         kept_ok, kept_err = False, None
         try:                                                          # A LINEAGE'S PATH IS A PATH (2026-11-01): kept by the lines' memo as any path - weighed by its bytes
             _gl._PATHS.put(("rig", "lineage"), P)

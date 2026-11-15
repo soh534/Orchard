@@ -2423,7 +2423,7 @@ function seriesQuery(tk, res, a, b, eth, own) {     // the ONE addressing of a s
 // dependent request (indicators for THESE candles) mirrors the candle entry's `_args` slot for slot.
 const _candleS = lazyStore(                           // THE candle source: one ask at every size (tk, res, start, end, eth, own) - the stretch of moments the window needs; a synthetic group (⌀…) asks by its members and universe — the server computes the equal-weight index. An own-moves entry carries the lens's served metadata under .own (betas / peers / vintages for the header badge and the crosshair; .own.none = the lens is undefined for this name, and why)
   (tk, res, a, b, eth, own) => "/candles?" + seriesQuery(tk, res, a, b, eth, own),
-  d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [], newest: !!d.newest, v: d.v != null ? d.v : null, settled: d.settled != null ? d.settled : null, first: d.first != null ? d.first : null, own: d.own || null, recipe: d.recipe || null, members: d.members || null, born: d.born || null, bought: d.bought || null, chosen: d.chosen || null, avg: d.avg || null, others: d.others || null }),
+  d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [], newest: !!d.newest, v: d.v != null ? d.v : null, settled: d.settled != null ? d.settled : null, first: d.first != null ? d.first : null, own: d.own || null, recipe: d.recipe || null, members: d.members || null, since: d.since != null ? d.since : null, unshown: d.unshown || null, born: d.born || null, bought: d.bought || null, chosen: d.chosen || null, avg: d.avg || null, others: d.others || null }),
   null,                                                // a landing redraws what read it (A STORE IS DATA AT ADDRESSES, 2026-11-01)
   { progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own),   // one candle load per name (and lens): a new period or bar size for the same name supersedes the old load
     lastKey: (tk, res, a, b, eth, own) => [tk, res, eth, own || ""].join("|"),   // THE SERIES HOLDS ITS LAST LANDED STRETCH (the store's fact): drawn while the next stretch is on its way
@@ -4096,6 +4096,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   }
   outLabelsLay(svg, outLabels, x, pt, H0 - pb);   // L.under: drawn before the rest, beneath them (a group's members); L.op: its opacity   // a null LIFTS THE PEN: no data = no line; L.step = a stair (the value holds through the bar, then steps) - a resting order's level The old path bridged interior gaps with a straight segment — invisible until the alignment hi/lo split, the first line with nulls in the MIDDLE (every other line only warms up)
   lineEnds(svg, lines, a, b, y, xr, pt, H0 - pb, opts, x);
+  if (opts.unshown) { svg.append("text").attr("class", "unshownSaid").attr("x", xr - 4).attr("y", pt + 10).attr("text-anchor", "end").attr("font-size", 10).attr("fill", tone("ink-2")).attr("paint-order", "stroke").attr("stroke", tone("halo")).attr("stroke-width", 3).text(opts.unshown); }   // the change no candle can show, at the right edge
   if (opts.rays) { for (const ry of opts.rays) {   // wall-level rays: the defended price, drawn from the absorption bar until price closes through it
     const a2 = Math.max(a, ry.a), b2 = Math.min(b, ry.b);
     if (a2 > b2 || ry.p == null || ry.p < lo || ry.p > hi) { continue; }
@@ -4892,6 +4893,11 @@ function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {  
     if (got.length) { const cols = memberColors(got.length), op = +tone("context-line-opacity"); got.forEach((g, j) => lines.push(candleIn(g.arr, a, b) ? { name: tickerOf(g.id), arr: g.arr, color: cols[j], w: 1, op, under: true, ...outOfForce(g) } : { name: tickerOf(g.id) + NO_CANDLE_IN_VIEW, arr: [], color: cols[j], quiet: false })); }
   }
   const price = useCandle ? { lines, candles: { o: inst.o, h: inst.h, l: inst.l, c: px, vw: inst.vw }, hollow: vm === "hollow", gapless: vm === "gapless" } : useCurves ? { lines, curves: { o: inst.o, h: inst.h, l: inst.l, c: px } } : { lines };
+  if (inst.synth) {                                // A CHANGE NO CANDLE HAS SHOWN YET IS SAID: the members in force at the moment the chart is chosen at were born after its last candle began - said in words at the right edge, where that candle stands in the view (the reply's, group_line.header)
+    const sg = (bv.src && bv.src.members) ? bv.src : servedGroup(t), u = sg && sg.unshown;
+    let lastK = px.length - 1; while (lastK >= 0 && px[lastK] == null) { lastK--; }
+    if (u && lastK >= a && lastK <= b) { price.unshown = "re-formed at " + nyLabel(u.at) + ", after the last candle - no candle shows it yet: " + [u.left.length ? u.left.map(tickerOf).join(", ") + " left" : "", u.joined.length ? u.joined.map(tickerOf).join(", ") + " joined" : ""].filter(Boolean).join(" \u00b7 "); }
+  }
   price.log = !!inst.synth;                        // an index line's axis is logarithmic (2026-10-27): equal moves are equal distances, so lines at different levels compare
   price.word = tickerOf(t);                        // the price's own word at its right end, when other lines are drawn beside it
   { let lk = b; while (lk >= a && px[lk] == null) { lk--; } if (lk >= a) { price.last = { v: px[lk], up: candleColUp(px, inst.o, lk) }; } }   // THE LAST CLOSE ON THE AXIS (2026-10-29): the window's last close, its colour the candle's own rule
@@ -5075,12 +5081,12 @@ function chartSubjects(t) {                        // THE SUBJECTS (the need's):
   const linNote = !mT ? "" : (mapLife() && !mT.cad) ? " · tick the cadence for the lineages' lines" : !linOn ? "" : !lin ? " · the lineages on their way…" : lin.err ? " · lineages: " + lin.err : lin.computing ? ` · computing the lineages on the server (${lin.done} of ${lin.total} clusterings)…` : "";
   for (const L of linRows) {                         // a lineage's pane is its RECIPE: the clustering (set, window, size, cadence), its id and the birth in force - its line through every re-forming
     const nm = tickerOf(L.name);
-    tail.push([nm, L.n + " names · since " + nyLabel(L.since), groupInstr(nm, lineageRecipe(mT, L), "lineage " + (mT.wlbl || ""))]);
+    tail.push([nm, L.n + " names · since " + nyLabel(L.since), groupInstr(nm, lineageRecipe(mT, L))]);
   }
   for (const nd of circles) {                        // a circle's pane is its RECIPE - the record the treemap's header click registers, through the one construction (groupInstr): the tree's node, as of the tree's moment, over the tree's window
     const nm = tickerOf(cluName(nd, mT.tree));
     const life = (nd.atoms || []).length, now = mT.tree.held[nd.id].length;
-    tail.push([nm, now + " names" + (now !== life ? " · " + life + " over its life" : ""), groupInstr(nm, { kind: "cluster", set: mT.set, as_of: mT.b, window: mT.win, res: mT.res, node: nd.id, own: true, tree: mT.tree.key }, "clusters " + (mT.wlbl || ""))]);
+    tail.push([nm, now + " names" + (now !== life ? " · " + life + " over its life" : ""), groupInstr(nm, { kind: "cluster", set: mT.set, as_of: mT.b, window: mT.win, res: mT.res, node: nd.id, own: true, tree: mT.tree.key })]);
   }
   head = head.filter(s => s[2]); tail = tail.filter(s => s[2]);
   const subjects = head.concat(tail);
@@ -5137,9 +5143,9 @@ function chartHeadModel(L, R0) {                   // THE PAGE HEADER: the singl
   const html = masked ? `<span style="color:var(--yellow)" title="quiz — name hidden until you answer">???</span>`
     : tickerOf(t) + (!inst.synth && inst.name ? "  " + inst.name : "") + (inst.synth ? ` <span class="wbadge" title="a group's line — base 100 at its first candle; its members held as the averaging beside the name says (${AVG_WORDS().map(x => x[1]).join(" / ")}). Closes only: no volume, no real OHLC. Its members are chosen at the close named beside it, computed on the server as of that close - nothing after it can reach them; the line before that close is history, and a strategy trades it only from the next session. Its names are on the line under the title.">group line</span>` : inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
       + ownBadgeHtml(t, own, ownE);
-  const title = masked ? "" : tickerOf(t) + (inst.synth && sg ? " — " + groupTitle({ members: sg.members, src: inst.src, avg: sg.avg }, false) : inst.name ? " — " + inst.name : "") + (inst.synth ? "\n" + (sg ? sg.members.length + " names chosen from the candles to " + nyLabel(sg.chosen) + (sg.bought != null && sg.bought <= Date.now() ? ", bought at the open of the candle beginning " + nyLabel(sg.bought) : " - the candle it is bought at has not begun: nothing bought yet") + ":\n" + sg.members.map(tickerOf).join(" ") : "its members: computing on the server…") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
+  const title = masked ? "" : tickerOf(t) + (inst.synth && sg ? " — " + groupTitle({ members: sg.members, chosen: sg.chosen, src: inst.src, avg: sg.avg }, false) : inst.name ? " — " + inst.name : "") + (inst.synth ? "\n" + (sg ? sg.members.length + " names chosen from the candles to " + nyLabel(sg.chosen) + (sg.bought != null && sg.bought <= Date.now() ? ", bought at the open of the candle beginning " + nyLabel(sg.bought) : " - the candle it is bought at has not begun: nothing bought yet") + ":\n" + sg.members.map(tickerOf).join(" ") : "its members: computing on the server…") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
   const canWatch = !masked && !inst.synth, persisted = _permWatch.has(t);   // the button TOGGLES: ☆ add when off the list, ★ remove when on it. Synthetics never reach watchlist.txt — "⌀…" is not a ticker any server can resolve
-  const sub = masked || !inst.synth ? "" : sg ? groupTitle({ members: sg.members, src: inst.src, avg: sg.avg }, true) : (inst.name || "");   // a group's names and how its line holds them: on the range line, the slot would cut them (A NAME IN ITS SLOT, 2026-11-03)
+  const sub = masked || !inst.synth ? "" : sg ? groupTitle({ members: sg.members, chosen: sg.chosen, src: inst.src, avg: sg.avg }, true) : (inst.name || "");   // a group's names and how its line holds them: on the range line, the slot would cut them (A NAME IN ITS SLOT, 2026-11-03)
   return { html, sub, title, watch: canWatch ? { tk: t, persisted } : null };
 }
 function chartRangeHtml(L, R0, ordered, G, sub) {  // THE RANGE LINE: the lead's window and gain; the words of the chart's subject (sub: what the name's slot cannot hold); what is still on its way
@@ -6096,7 +6102,7 @@ $("tradesHdr").addEventListener("click", e => { const by = e.target.dataset && e
 function instrumentKey(tk) {                         // A LIFELONG CLUSTER A RUN HELD OPENS ITS CHART, ALIVE OR ENDED (2026-11-04, R4): its record from the run's own clustering, as of the run's end
   const K = btShown.value, g = K && K.E && K.E.clustering;
   if (!String(tk).startsWith("\u2300") || INSTR[tk] || !g) { return tk; }
-  return groupInstr(tk.slice(1), { kind: "lineage", set: g.set, window: g.window, res: g.res, cadence: g.cadence, id: tk.slice(1), as_of: K.E.t1 }, (K.E.names || {})[tk] || tk.slice(1));
+  return groupInstr(tk.slice(1), { kind: "lineage", set: g.set, window: g.window, res: g.res, cadence: g.cadence, id: tk.slice(1), as_of: K.E.t1 });
 }
 $("tradesList").addEventListener("click", e => {
   const row = e.target.closest(".trow");
@@ -6938,9 +6944,9 @@ const _lblCtx = document.createElement("canvas").getContext("2d");   // the head
 function treeWlbl(w, born) { return w.cad ? (w.win === "all" ? "all history to its birth (" + paneLabel("map", born) + ") in " + sizeWords(w.res) + " candles" : sizeWords(w.win) + " of " + sizeWords(w.res) + " candles into its birth (" + paneLabel("map", born) + ")") + " · re-formed every " + sizeWords(w.cad) : w.wlbl; }   // THE CLUSTERING IN FORCE AT A MOMENT (2026-10-30): with a cadence the tree shown was born at the end of the last cadence slot ended by the cursor
 function mapTree() {                               // THE TREE THE TREEMAP SHOWS (a read - the tree's need asks and adopts): the cursor's own once landed, else the last adopted one labelled with its own window; null while nothing is drawable
   const w = comoveWindow("map"), set = $("mapUniverse").value, have = _cmwS.map[_cmwS.key(w.win, w.res, w.b, mapPrev(w, set), set, w.cad)];
-  if (have && !have.loading && !have.err && have.root) { const born = have.b != null ? have.b : w.b; return { tree: have, wlbl: treeWlbl(w, born), k: w.k, b: born, win: w.win, res: w.res, set, cad: w.cad }; }
+  if (have && !have.loading && !have.err && have.root) { const born = have.b != null ? have.b : w.b; return { tree: have, wlbl: treeWlbl(w, born), k: w.k, b: born, win: w.win, res: w.res, set, cad: w.cad, now: true }; }
   const old = _mapTree.key ? _cmwS.map[_cmwS.key(_mapTree.win, _mapTree.res, _mapTree.b, _mapTree.prev, _mapTree.set, _mapTree.cad)] : null;   // meanwhile: the last ADOPTED tree keeps drawing, labelled with ITS window (its own entry: the prev it was fetched with)
-  if (old && !old.loading && !old.err && old.root) { return { tree: old, wlbl: _mapTree.wlbl, k: _mapTree.k, b: _mapTree.born != null ? _mapTree.born : _mapTree.b, win: _mapTree.win, res: _mapTree.res, set: _mapTree.set, cad: _mapTree.cad }; }
+  if (old && !old.loading && !old.err && old.root) { return { tree: old, wlbl: _mapTree.wlbl, k: _mapTree.k, b: _mapTree.born != null ? _mapTree.born : _mapTree.b, win: _mapTree.win, res: _mapTree.res, set: _mapTree.set, cad: _mapTree.cad, now: false }; }   // now: false - laid under the controls before; its boxes chart nothing (A CLICK CHARTS WHAT THE BOX IS NOW)
   return null;
 }
 function mapPrev(w, set) {                         // the window the map showed before this one (same universe), or undefined: the server matches the new tree against it - names by continuity, events, chains (the pane's own rule, mirrored). For the ADOPTED window itself, the prev it was fetched with (its entry's key) - never "none", which re-fetched the adopted window and left the gate computing forever (caught 2026-09-07)
@@ -7054,7 +7060,7 @@ function bindComove(el) {                          // THE PANE'S HAND: pick, pan
       if (k >= 0) {
         const q2 = (_cmvHit || [])[k];
         if (q2 && q2.atom) { if (INSTR[q2.t]) { chartAtCursor(q2.t); pulseTile(q2.t); } else { fetchTicker(q2.t); } }   // an atom charts its name AT the pane's date and pulses its tile (the reverse pointing); a name outside the S&P records fetches on demand
-        else if (q2 && q2.nd) { chartGroupAvg(tickerOf(q2.nm) + " \u00b7 " + q2.cnt, { kind: "cluster", set: _cmw.uni || cmUniverse(), as_of: _cmw.b, window: _cmw.win, res: _cmw.res, node: q2.nd.id, own: false, tree: _cmw.tree && _cmw.tree.key }, cmUniverseLabel() + " " + (_cmw.wlbl || "")); }   // a MASS charts its RECIPE: the node of the tree the pane shows - its set over its window of its candles ending at that tree's moment
+        else if (q2 && q2.nd) { chartGroupAvg(tickerOf(q2.nm) + " \u00b7 " + q2.cnt, { kind: "cluster", set: _cmw.uni || cmUniverse(), as_of: _cmw.b, window: _cmw.win, res: _cmw.res, node: q2.nd.id, own: false, tree: _cmw.tree && _cmw.tree.key }); }   // a MASS charts its RECIPE: the node of the tree the pane shows - its set over its window of its candles ending at that tree's moment
       }   // a still click = select: an atom charts its name AT the pane's date; a MASS charts its equal-weight composite (world-masked) at the same date
     }
   });
@@ -8279,12 +8285,16 @@ need("the treemap's wait clock", () => {           // WHEN THE WAIT BEGAN: the f
 });
 function takeWords(t) { return !t || !t.how || t.how === "mean" ? " (the names' mean)" : t.how === "sum" ? " (the names' sum)" : " (the composite)"; }
 function lineageRecipe(mT, L) { return { kind: "lineage", set: mT.set, window: mT.win, res: mT.res, cadence: mT.cad, id: L.id, as_of: mT.b }; }
-function lineByNode(F, mT) {                        // THE LINEAGES OF THE TREE SHOWN, BY NODE (2026-11-03): under lifelong clusters with a cadence, the table's record of each circle in force at the tree's birth - the same reply the stack reads (lineagesGet); {} otherwise, or while it is on its way
-  if (!mT || !F.life || !mT.cad) { return {}; }
+function lineByNode(F, mT) {                        // THE LINEAGES OF THE TREE SHOWN, BY NODE (2026-11-03): under lifelong clusters with a cadence, the table's record of each circle in force at the tree's birth - the same reply the stack reads (lineagesGet) -> {by: node -> lineage, wait: null, or the words of why a lineage is not there yet}; none otherwise
+  if (!mT || !F.life || !mT.cad) { return { by: {}, wait: null }; }
   const lin = lineagesGet(mT.set, mT.b, mT.win, mT.res, mT.cad), out = {};
-  for (const L of (lin && lin.lineages) || []) { out[L.node] = L; }
-  return out;
+  if (!lin || lin.computing) { return { by: out, wait: "its lifelong cluster, re-formed every " + sizeWords(mT.cad) + ", is on its way" + (lin && lin.total ? " (" + lin.done + " of " + lin.total + " re-formings)" : "") }; }
+  if (lin.err) { return { by: out, wait: "its lifelong cluster could not be read: " + lin.err }; }
+  for (const L of lin.lineages) { out[L.node] = L; }
+  return { by: out, wait: null };
 }
+const MAP_REFORMING = "the map is re-forming under its controls as they stand now: this box's group is on its way";   // A CLICK CHARTS WHAT THE BOX IS NOW: a box of the tree laid under the controls before is never charted as the grouping they replaced
+function clickWords(d) { return d.data.recipe ? "click: chart the " + recipeWords(d.data.recipe) : d.data.wait ? "click: " + d.data.wait : ""; }   // A BOX'S HOVER SAYS WHAT IT WILL CHART: its recipe's own words (recipeWords), or why it charts nothing yet
 function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain data read from the landed replies - the rows, the groups, the colour scale, the legend and the frame's line; a frame still waiting says what for
   const F = mapFrame.value;
   if (!F) { return null; }
@@ -8426,9 +8436,9 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
     for (const a2 of atoms) { circOf.set(a2.row.s.t, nm); }
     if (!kids.length && !atoms.length) { return null; }
     const children = kids.length ? kids.concat(atoms.length ? [{ name: "", flat: true, children: atoms }] : []) : atoms;
-    const L = LN[nd.id] || null, cnt = mT.tree.held_n[nd.id], gone = _cmwCnt(nd) - cnt;   // ITS COUNT THE NAMES IT HOLDS AT ITS MOMENT (the lineage's count where it has one: the same reading); the clustered names that left the set, the tree's own fact, counted apart
+    const L = LN.by[nd.id] || null, cnt = mT.tree.held_n[nd.id], gone = _cmwCnt(nd) - cnt, wait = !mT.now ? MAP_REFORMING : !L && LN.wait ? LN.wait : null;   // ITS COUNT THE NAMES IT HOLDS AT ITS MOMENT (the lineage's count where it has one: the same reading); the clustered names that left the set, the tree's own fact, counted apart
     return groupOf({ name: nm, id: nd.id, nd, clu: true, sub: depth >= 2, ord, chain: cluChain(nd, mT.tree), mark: cluMark(nd, mT.tree), children },
-                   { cnt, gone, L, ownN: mT.tree.held[nd.id].length, hover: (L || mT.tree.held[nd.id].length) ? cluHover(nd, mT.tree, L) : "", recipe: L ? lineageRecipe(mT, L) : treeRecipe(nd, false), avgLabel: (L ? "lineage " : "clusters ") + (mT.wlbl || "") });
+                   { cnt, gone, L, ownN: mT.tree.held[nd.id].length, hover: (L || mT.tree.held[nd.id].length) ? cluHover(nd, mT.tree, L) : "", recipe: wait ? null : L ? lineageRecipe(mT, L) : treeRecipe(nd, false), wait });
   };
   const withContainers = kids => {                 // the two CONTAINERS after the groups: "other" (the root's own atoms) and "not in the tree" (the day's names the window never held) - never scored, never charted
     const loose = mT.tree.held[mT.tree.root.id].map(t2 => rowOf.get(t2)).filter(Boolean).map(leafOf);
@@ -8456,8 +8466,7 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
       const part = names.slice(k, k + n), rs = part.map(t => rowOf.get(t)).filter(Boolean);
       drawn += rs.length;
       top.push(groupOf({ name: "#" + (k + 1) + "–" + (k + part.length) + " " + (sizeM.label || sizeKey), rank: true, ord: top.length, children: rs.map(leafOf),
-                         recipe: Object.assign({ kind: "rank", set, as_of: F.si, measure: sizeKey, window: backCount(F.sizeW), res: F.tileRes, lo: k + 1, hi: k + part.length }, F.tileCwWin ? { cw: F.tileCwWin, cwres: F.tileCwRes } : {}) },
-                       { avgLabel: "ranked by " + (sizeM.label || sizeKey) }));
+                         recipe: Object.assign({ kind: "rank", set, as_of: F.si, measure: sizeKey, window: backCount(F.sizeW), res: F.tileRes, lo: k + 1, hi: k + part.length }, F.tileCwWin ? { cw: F.tileCwWin, cwres: F.tileCwRes } : {}) }));
     }
     M.ranked = { n, names: names.length, hidden: names.length - drawn, err: (rankR && rankR.err) || null, baskets: top.map(b => ({ name: b.name, recipe: b.recipe, rows: b.children.map(c => c.row) })) };
   } else if (gmode === "super") {
@@ -8470,8 +8479,7 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
         if (!rs.length) { continue; }
         const nm2 = tickerOf(s2.members[0]) + " · " + s2.members.length + " · since " + nyLabel(s2.since);   // its birth as the chart labels a candle
         for (const r of rs) { circOf.set(r.s.t, nm2); held.add(r.s.t); }
-        top.push(groupOf({ name: nm2, sup: true, ord: top.length, children: rs.map(leafOf), recipe: { kind: "super", set, as_of: i, window: F.superWin, res: F.superRes, name: s2.members[0] } },
-                         { avgLabel: "superclusters · " + F.superWin + " × " + sizeWords(F.superRes) }));
+        top.push(groupOf({ name: nm2, sup: true, ord: top.length, children: rs.map(leafOf), recipe: { kind: "super", set, as_of: i, window: F.superWin, res: F.superRes, name: s2.members[0] } }));
       }
       const alone = rows.filter(r => !held.has(r.s.t)).map(leafOf);
       for (const a2 of alone) { circOf.set(a2.row.s.t, "alone"); }
@@ -8489,13 +8497,13 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
         const own = mT.tree.held[nd.id], atoms = own.map(t2 => rowOf.get(t2)).filter(Boolean).map(leafOf), nm2 = cluName(nd, mT.tree);   // its own names in the set at its moment (comove.circle_names)
         for (const a2 of atoms) { circOf.set(a2.row.s.t, nm2); }
         if (atoms.length) { out.push(groupOf({ name: nm2, id: nd.id, nd, clu: true, own: true, ord: out.length, chain: cluChain(nd, mT.tree), mark: cluMark(nd, mT.tree), children: atoms },
-                                             { cnt: mT.tree.held_n[nd.id], gone: (nd.atoms || []).length - own.length, ownN: own.length, hover: cluHover(nd, mT.tree), recipe: treeRecipe(nd, true), avgLabel: "clusters " + (mT.wlbl || "") })); }
+                                             { cnt: mT.tree.held_n[nd.id], gone: (nd.atoms || []).length - own.length, ownN: own.length, hover: cluHover(nd, mT.tree), recipe: mT.now ? treeRecipe(nd, true) : null, wait: mT.now ? null : MAP_REFORMING })); }
       }
       top = withContainers(out);
     } else { top = waitingTop(waitNote("all clusters: the tree", _mapTree.lastErr)); }
   } else {                                         // SECTORS in GICS order, each a recipe
     top = [...d3.group(rows, r => r.s.sector)].map(([name, rs]) => groupOf({ name, ord: (k3 => k3 >= 0 ? k3 : 99)(GICS_ORDER.indexOf(name)), children: rs.map(leafOf), recipe: { kind: "sector", set, as_of: i, name, res: paneRes("map") } },
-                                                                          { avgLabel: uniLabel(set) + " · GICS sector", med: peMed && peMed[name] != null ? peMed[name] : null }));
+                                                                          { med: peMed && peMed[name] != null ? peMed[name] : null }));
   }
   if (mT) { for (const r of rows) { r.circ = circOf.get(r.s.t) || "not in the tree this window"; } }   // each drawn name's circle (the tooltip says it)
   const placeable = gmode === "sector" || gmode === "tree" || gmode === "flat";
@@ -8654,7 +8662,8 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
   const secColor = v => colorKey !== "return" ? tone("ink-2") : (v == null || Math.abs(v) < 0.001) ? tone("ink-3") : v > 0 ? tone("up") : tone("down");
   const hdrAvg = d => {                            // a header -> the group's RECIPE charted (a container is no group)
     if (d.data.container || d.data.flat) { return; }
-    if (d.data.recipe) { chartGroupAvg(lab(d), d.data.recipe, d.data.avgLabel || ""); }
+    if (d.data.recipe) { chartGroupAvg(lab(d), d.data.recipe); }
+    else if (d.data.wait) { say(lab(d) + ": " + d.data.wait); }
   };
   const onBox = (e, d) => { if (e.shiftKey && d.data.nd) { followToggle(d); } else { hdrAvg(d); } };
   const MIN_OPEN = 22;
@@ -8715,8 +8724,8 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
   // EVERY TERRITORY HAS ITS HEADER (WHAT EXISTS IS REACHABLE): one header per box at every width - its strip across the box's top, the
   // box's whole name on hover, a click on it charting the group; the text inside is cut to the room the strip has, never the header itself
   const hdrTitle = d => d.depth === 1
-    ? (d.data.name === "other" ? "the names that joined no mass over this window: a container, not a group" : d.data.name === "not in the tree" ? "on the day's list, but a member on too few sessions of the clustering window to be measured (the tree's coverage gate): a container, not a group" : lab(d) + (d.data.own ? " — a circle of the tree, its own " + d.data.ownN + " names" + (d.data.gone ? ", " + d.data.gone + " more clustered that left the set" : "") + " (its sub-circles are boxes of their own)" : d.data.nd ? " — a mass of the tree (" + d.data.cnt + " names" + (d.data.gone ? ", " + d.data.gone + " more clustered that left the set" : "") + ")" : "") + (d.data.hover || "") + " — click: chart the group's line")
-    : lab(d) + " — a mass of the tree at depth " + d.depth + " (" + (d.data.cnt != null ? d.data.cnt : "?") + " names" + (d.data.gone ? ", " + d.data.gone + " more clustered that left the set" : "") + "): its box holds its sub-masses and its own names · measured over " + ((M.tree && M.tree.wlbl) || "") + (d.data.hover || "") + " · click: chart its line";   // ONE WORD FOR ONE FACT (2026-11-03): names, as the stack's header says; under lifelong clusters with a cadence the lineage's count and birth
+    ? (d.data.name === "other" ? "the names that joined no mass over this window: a container, not a group" : d.data.name === "not in the tree" ? "on the day's list, but a member on too few sessions of the clustering window to be measured (the tree's coverage gate): a container, not a group" : lab(d) + (d.data.own ? " — a circle of the tree, its own " + d.data.ownN + " names" + (d.data.gone ? ", " + d.data.gone + " more clustered that left the set" : "") + " (its sub-circles are boxes of their own)" : d.data.nd ? " — a mass of the tree (" + d.data.cnt + " names" + (d.data.gone ? ", " + d.data.gone + " more clustered that left the set" : "") + ")" : "") + (d.data.hover || "") + " — " + clickWords(d))
+    : lab(d) + " — a mass of the tree at depth " + d.depth + " (" + (d.data.cnt != null ? d.data.cnt : "?") + " names" + (d.data.gone ? ", " + d.data.gone + " more clustered that left the set" : "") + "): its box holds its sub-masses and its own names · measured over " + ((M.tree && M.tree.wlbl) || "") + (d.data.hover || "") + " · " + clickWords(d);   // ONE WORD FOR ONE FACT (2026-11-03): names, as the stack's header says; under lifelong clusters with a cadence the lineage's count and birth
   const hdrG = nodes => {                          // the headers of these boxes: each a group holding its strip, its hover and its text - the click is the group's, so the strip and the glyphs answer it alike
     const g = svg.append("g").selectAll("g").data(nodes).join("g").attr("class", "hdr")
        .style("cursor", d => d.data.container ? null : "pointer")
@@ -9478,7 +9487,16 @@ function groupTitle(g, colored) {
   const ids = g.members || [], cols = colored ? memberColors(ids.length) : null;
   const nm = (id, j) => colored ? `<span data-mem="${j}" style="color:${cols[j]}">${tickerOf(id)}</span>` : tickerOf(id);
   const how = (AVG_WORDS().find(([v]) => v === g.avg) || [])[1];
-  return ids.length + " names" + (how ? ", " + how : "") + ": " + ids.slice(0, 8).map(nm).join(" ") + (ids.length > 8 ? " \u2026" : "") + " · " + (g.src || "");
+  return ids.length + " names as of " + nyLabel(g.chosen) + (how ? ", " + how : "") + ": " + ids.slice(0, 8).map(nm).join(" ") + (ids.length > 8 ? " \u2026" : "") + " · " + g.src;   // A HEADER SAYS WHOSE MEMBERS IT NAMES AND AS OF WHEN: the members in force at the moment the recipe is chosen at (the reply's, group_line.header - the members both panes draw by)
+}
+function recipeWords(r) {                          // A CHART'S WORDS ARE ITS OWN RECIPE'S: what a group's line is, said from the recipe it was opened with alone - its kind, universe, window, size and cadence - never from a control as it stands now
+  const uni = uniLabel(r.set) || r.set, span = r.window === "all" ? "all history in " + sizeWords(r.res) + " candles" : sizeWords(String(r.window)) + " of " + sizeWords(r.res) + " candles";
+  if (r.kind === "lineage") { return "lifelong cluster of the " + uni + " clustering over " + span + ", re-formed every " + sizeWords(r.cadence); }
+  if (r.kind === "cluster") { return (r.own ? "the own names of a cluster" : "a cluster") + " of " + uni + " chosen at " + nyLabel(r.as_of) + " over " + span + " to then"; }
+  if (r.kind === "sector") { return uni + " \u00b7 GICS sector " + r.name + " at " + nyLabel(r.as_of); }
+  if (r.kind === "rank") { return uni + " ranked " + r.lo + "\u2013" + r.hi + " by " + ((METRICS[r.measure] || {}).label || r.measure) + " at " + nyLabel(r.as_of); }
+  if (r.kind === "super") { return "supercluster of " + uni + " over " + r.window + " \u00d7 " + sizeWords(r.res) + " at " + nyLabel(r.as_of); }
+  throw new Error("a group's recipe of no kind the page says: " + r.kind);
 }
 function memberColors(n) {
   const [l, c] = tone("member-wheel").split(/\s+/), out = [];
@@ -9491,15 +9509,16 @@ function runKeyOf(t) {                             // WHAT A RUN CALLS A CHART'S
   const d = activeInds.find(x => x.id === signalIndId), g = d && d.universe && d.universe.lineages, r = s.kind === "lineage" ? JSON.parse(decodeURIComponent(escape(atob(s.recipe.replace(/-/g, "+").replace(/_/g, "/"))))) : null;
   return g && r && g.set === r.set && g.window === r.window && g.res === r.res && g.cadence === r.cadence ? "\u2300" + r.id : null;
 }
-function groupInstr(name, recipe, srcLbl) {
+function groupInstr(name, recipe) {
   const key = "\u2300" + name, rec = b64url(JSON.stringify(recipe));
   if (!INSTR[key] || INSTR[key].recipe !== rec) {
-    INSTR[key] = Object.freeze({ t: key, name: srcLbl, src: srcLbl, sector: recipe.kind === "sector" ? recipe.name : "clusters", earn: [], extra: true, synth: true, recipe: rec, kind: recipe.kind, changes: recipe.kind === "lineage" });   // changes: its members change at its re-formings (a lifelong cluster, 2026-11-02)
+    const words = recipeWords(recipe);
+    INSTR[key] = Object.freeze({ t: key, name: words, src: words, sector: recipe.kind === "sector" ? recipe.name : "clusters", earn: [], extra: true, synth: true, recipe: rec, kind: recipe.kind, changes: recipe.kind === "lineage" });   // changes: its members change at its re-formings (a lifelong cluster, 2026-11-02)
   }
   return key;
 }
-function chartGroupAvg(name, recipe, srcLbl) {
-  const key = groupInstr(name, recipe, srcLbl);   // its recipe names a MOMENT (2026-10-11): the end of the trading day the pane shows - the server derives the day it is chosen from, its birth and the open it is bought at
+function chartGroupAvg(name, recipe) {
+  const key = groupInstr(name, recipe);   // its recipe names a MOMENT (2026-10-11): the end of the trading day the pane shows - the server derives the day it is chosen from, its birth and the open it is bought at
                                    // same key, new identity: the redraw memo must not eat the rebuild
   chartAtCursor(key);                              // the basket charted where the window is (2026-10-09: a click never moves it); the line carries its whole past, the engine trades it from its close
   say("⌀ " + name + " — its members chosen on the server from what was known then");

@@ -81,6 +81,13 @@ def check_avg(avg):
     return avg
 
 
+def period_at(births, t):
+    """THE PERIOD IN FORCE AT A MOMENT - the one rule of a group's members over time: the index of the last birth at or before each moment
+    of `t` (epoch ns, a number or an array), -1 before the first. A candle reads the period in force at its start; the moment a chart is
+    chosen at (its header) reads the period in force there - the same rule at two moments."""
+    return np.searchsorted(np.asarray(births, dtype=np.int64), np.asarray(t, dtype=np.int64), side="right") - 1
+
+
 class Members:
     """THE GROUP'S MEMBERS AT ITS RECIPE'S SIZE over the whole history to the moment b - what every reading of the group reads, whatever it
     follows: the ids chosen (`ids`) and those with candles (`names`), the candles' starts and ends, the members' opens and closes (n x m),
@@ -114,6 +121,24 @@ class Members:
         """THE MEMBERS IN FORCE AT EACH CANDLE of `starts` / `ends` (epoch ns): (names, names x candles) - a group chosen at a moment holds
         its names at every candle (the basket is those names, its past and after)."""
         return list(self.names), np.ones((len(self.names), len(starts)), dtype=bool)
+
+    def at(self, t):
+        """THE MEMBERS IN FORCE AT THE MOMENT t (epoch ns) by the one rule (period_at; before the first birth, the first members, as the
+        line has them): (the birth they take effect from, their names)."""
+        P = self.periods()
+        return P[max(int(period_at([b_ for b_, _m in P], t)), 0)]
+
+    def unshown(self, t):
+        """A CHANGE NO CANDLE HAS SHOWN YET: the members in force at the moment t (the header's) born after the last candle began - that
+        candle, and every one before it, reads an older period, so no candle can draw it -> None, or {"at": their birth (ns), "left": the
+        names the last candle read that are out, "joined": the names in that it did not read}."""
+        if not len(self.starts):
+            return None
+        b_t, now = self.at(t)
+        b_l, last = self.at(int(self.starts[-1]))
+        if b_t <= b_l:
+            return None
+        return {"at": int(b_t), "left": [x for x in last if x not in now], "joined": [x for x in now if x not in last]}
 
     def held_by(self, cands):
         """WHO HELD EACH NAME WHERE IT IS NOT IN FORCE, at the candles of the recipe's size `cands` (indexes): (words, names x candles - the
@@ -260,6 +285,17 @@ def members_of(recipe, b, parts):
     else:
         M = Members(r, b, parts)
     return _MEMBERS.put(key, M)
+
+
+def header(recipe, parts=_c.SESSION):
+    """WHAT A GROUP'S HEADER SAYS, read from the members both panes draw by (members_of at the moment the data reaches): the members in
+    force at the moment its recipe is chosen at (Members.at) and the change at that moment no candle has shown yet (Members.unshown) ->
+    {"members", "since": their birth (ms), "unshown": None or {"at" (ms), "left", "joined"}}."""
+    r = sel.check(recipe)
+    M = members_of(r, XT.reach(XT.Calendar.xnys(), XT.now_ns(), r["res"]), parts)
+    since, names = M.at(sel.chosen(r))
+    u = M.unshown(sel.chosen(r))
+    return {"members": list(names), "since": int(since) // 1_000_000, "unshown": None if u is None else dict(u, at=u["at"] // 1_000_000)}
 
 
 def path(recipe, avg, b, parts):
