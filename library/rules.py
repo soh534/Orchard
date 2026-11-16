@@ -79,6 +79,7 @@ no-scaffolding rule); one written before each line stated its execution likewise
 Run the rigs: python library/rules.py --selftest
 """
 import sys
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 
 OPS = {">": lambda a, b: a > b, "<": lambda a, b: a < b, ">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b}

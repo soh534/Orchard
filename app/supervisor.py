@@ -56,7 +56,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))
-import env  # noqa: F401                                 # where this process stands, and everything it starts: the background (env.stand_as)
+import env                                               # where this process stands, and what it starts: the order of the machine's work (env.stand_as)
 import fileio
 import landing
 import paths
@@ -78,6 +78,7 @@ STORM_N, STORM_WINDOW, STORM_PAUSE = 4, 60.0, 600.0
 FETCH_FAILING_AFTER = 3600.0
 RELOAD_EXIT = 3                                       # a child's "code changed - respawn me" (serve.py's _RELOAD_EXIT, the trader's exit between cycles)
 ENDED_BY_WINDOWS = 0x40010004
+OWN, MACHINE, SESSION = env.FOREGROUND, env.BACKGROUND, env.SESSION
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
 GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/swing_strategy.py", "library/engine_chart.py", "library/readers.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "app/serve.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/releases.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py", "library/keeper.py",
@@ -330,7 +331,9 @@ class Child:
         return self.p is not None and self.p.poll() is None
 
     def start(self, extra=None):
-        env = dict(os.environ, **self.env, **(extra or {}))
+        env = dict(os.environ, ORCHARD_PRIORITY=MACHINE)       # a child stands where this supervisor names it: the machine's own work unless named otherwise (env.stand_as)
+        env.update(self.env)
+        env.update(extra or {})
         env.setdefault("PYTHONIOENCODING", "utf-8")
         flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)   # no console of its own (a console child of a windowless parent would get a fresh window, 2026-09-27)
         if self.own_log:
@@ -539,7 +542,7 @@ def dev_child(live, sup_pid):
     if not cfg or not cfg.get("path"):
         return None
     dev, port = Path(cfg["path"]), int(cfg.get("port") or DEV_PORT)
-    env = {"ORCHARD_SUP_PID": str(sup_pid), "ORCHARD_LOCAL": str(paths.LOCAL), "ORCHARD_STATE": str(paths.verify_state(dev))}
+    env = {"ORCHARD_SUP_PID": str(sup_pid), "ORCHARD_LOCAL": str(paths.LOCAL), "ORCHARD_STATE": str(paths.verify_state(dev)), "ORCHARD_PRIORITY": OWN}
     import polygon_fetch as _pf
     k_ = _pf.key_in(Path(live) / ".env")
     if k_:
@@ -561,7 +564,7 @@ def proving_child(live, sup_pid):
     dev = Path(cfg["path"])
     import proving as _pv
     port = _pv.PORT
-    base = {"ORCHARD_SUP_PID": str(sup_pid), "ORCHARD_LOCAL": str(paths.LOCAL)}
+    base = {"ORCHARD_SUP_PID": str(sup_pid), "ORCHARD_LOCAL": str(paths.LOCAL), "ORCHARD_PRIORITY": SESSION}   # it proves a session's steps: it stands as a session's own, below the gate
 
     def made():
         r = subprocess.run([PY, str(dev / "app" / "proving.py"), "--standing-env"], cwd=str(dev), env=dict(os.environ, PYTHONIOENCODING="utf-8", **base),
@@ -850,7 +853,7 @@ class Versions:
     def child(self, sha, port, front):
         d = self.folder(sha)
         env = dict(self.machine_env(), ORCHARD_SUP_PID=str(self.sup_pid), ORCHARD_SUP_FILE=str(sup_dir() / "supervisor.pid"), ORCHARD_LOG=str(logs_dir() / "server.log"),
-                   ORCHARD_PRIORITY="foreground" if front else "background")   # a release beside the one answering waits in the background until it takes the port
+                   ORCHARD_PRIORITY=OWN if front else MACHINE)   # a release beside the one answering waits in the background until it takes the port
         return Child("server", [PY, d / "app" / "serve.py", str(port), "--worker"] + (["--front", str(self.front)] if front else []), cwd=d / "app", env=env, own_log=True, on_start=self._started,
                      blocked=(lambda: ("port %d is answered by a server the supervisor did not start - close it" % self.front) if port_answers(self.front) else None) if front else None)
 
@@ -964,7 +967,7 @@ class Versions:
 
     def _warm(self, d, port, old_port, glog):
         """The commit's own warm, in its own folder: the commit declares what it is (as it declares its gate). -> its verdict."""
-        env = dict(os.environ, **self.machine_env(), PYTHONIOENCODING="utf-8", PYTHONUTF8="1", ORCHARD_ANSWERING_PORT=str(self.port))
+        env = dict(os.environ, **self.machine_env(), PYTHONIOENCODING="utf-8", PYTHONUTF8="1", ORCHARD_ANSWERING_PORT=str(self.port), ORCHARD_PRIORITY=MACHINE)
         p = subprocess.Popen([PY, str(d / "app" / "landing.py"), "--warm", str(port), str(old_port)], cwd=str(d / "app"), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         last = None
@@ -1028,7 +1031,7 @@ class Versions:
             return False
         old, old_port, old_sha = self.current, self.port, self.sha
         nxt.argv += ["--front", str(self.front)]       # from now on a crash of this one binds the port itself, in the foreground
-        nxt.env["ORCHARD_PRIORITY"] = "foreground"
+        nxt.env["ORCHARD_PRIORITY"] = OWN
         nxt.blocked = old.blocked
         self.children[self.children.index(old)] = nxt
         self.current, self.sha, self.port = nxt, sha, port
@@ -1165,7 +1168,7 @@ class Code:
             if c != 0:
                 res = {"ok": False, "tail": ["worktree add failed: " + (err or out)[:300]], "rigs": 0}
             else:
-                env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+                env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", ORCHARD_PRIORITY=MACHINE)   # the gate is the landing's: its rigs, its suite and their servers and browser stand there, above every session's work
                 env.pop("ORCHARD_LOCAL", None)        # the worktree's own (empty) .local: the gate's rigs are pure, and the live state is never theirs
                 if self.gate_cmds is None:                 # THE COMMIT DECLARES ITS GATE (2026-10-03): its own rigs and suite, asked of its own code - a commit that removes a rigged file is gated by its own list, never by the one this process started with
                     gl = subprocess.run([PY, "app/supervisor.py", "--gate-list"], cwd=str(wt), capture_output=True, text=True, timeout=120, env=env, encoding="utf-8", errors="replace")
@@ -1510,7 +1513,7 @@ class Code:
             if c != 0:
                 res["tail"] = ["worktree add failed: " + (err or out)[:300]]
             else:
-                env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(wt)))
+                env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(wt)), ORCHARD_PRIORITY=MACHINE)
                 gl = subprocess.run([PY, "app/supervisor.py", "--gate-list"], cwd=str(wt), capture_output=True, text=True, timeout=120, env=env, encoding="utf-8", errors="replace")
                 suite = json.loads(gl.stdout)["suite"]
                 cap = _suite.suite_cap(length)
@@ -2712,6 +2715,29 @@ def _selftest():
     landed = code.tick()
     check("green gate: the live checkout fast-forwarded to origin", landed and code.head == sha_two and (A / "f.txt").read_text() == "two\n", (code.head, sha_two))
     check("the gate ran in a worktree of the live repo", code.gate[sha_two]["worktree"].startswith(str(sup_dir())) and code.gate[sha_two]["rigs"] == 1)
+    stands = "import sys; sys.path.insert(0, %r); import env; s = env.standing_read(); print('standing', *s); sys.exit(0 if env.standing_of(*s) == %r else 1)"
+    code.gate_cmds = [[py, "-c", stands % (str(ROOT / "library"), MACHINE)]]
+    r_st = code.run_gate(sha_two)
+    code.gate_cmds = green
+    kid = Child("standing", [py, "-c", stands % (str(ROOT / "library"), MACHINE)], cwd=ROOT)
+    kid.start()
+    kid_code = kid.p.wait(timeout=60)
+    check("A GATE STANDS AS THE LANDING'S, AND A CHILD AS THE MACHINE'S, WHOEVER RUNS THE SUPERVISOR: from this rig (a session's own when a session runs it: the idle class, low memory and I/O, "
+          "which its children inherit) the gate's rig and a child read back below normal with normal memory and I/O - the supervisor names them, nothing is left to inheritance",
+          r_st["ok"] and kid_code == 0, (r_st.get("tail"), kid_code, env.standing_read()))
+    dev_kept = sup_dir() / "dev.json"
+    dev_was = dev_kept.read_text(encoding="utf-8") if dev_kept.exists() else None
+    sup_dir().mkdir(parents=True, exist_ok=True)
+    fileio.write_json(dev_kept, {"path": str(ROOT), "port": DEV_PORT})
+    try:
+        dv_, pv_ = dev_child(ROOT, os.getpid()), proving_child(ROOT, os.getpid())
+    finally:
+        if dev_was is None:
+            dev_kept.unlink()
+        else:
+            dev_kept.write_text(dev_was, encoding="utf-8")
+    check("THE SERVERS A PERSON LOOKS AT STAND IN A PERSON'S CLASS, THE STANDING PROVING SERVER AS A SESSION'S OWN: the dev server is named a person's (with live), the proving server a session's",
+          dv_.env.get("ORCHARD_PRIORITY") == OWN and pv_.env.get("ORCHARD_PRIORITY") == SESSION, (dv_.env.get("ORCHARD_PRIORITY"), pv_.env.get("ORCHARD_PRIORITY")))
     (B / "f.txt").write_text("three\n"); g(B, "commit", "-q", "-am", "three"); g(B, "push", "-q")
     sha_three = g(B, "rev-parse", "HEAD").stdout.strip()
     opened_by(accept_line("claude-fable-x", sha_three), sha_three)
@@ -3285,4 +3311,5 @@ if __name__ == "__main__":
         install_service(); sys.exit(0)
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else PORT
     sport = int(sys.argv[sys.argv.index("--server-port") + 1]) if "--server-port" in sys.argv else SERVER_PORT
+    env.stand_as(MACHINE)                                  # THE SUPERVISOR IS THE MACHINE'S: the keeper loop that starts it never changes and names nothing, so its run says where it stands, and its own commands stand with it
     run(port=port, server_port=sport, trader="--no-trader" not in sys.argv)

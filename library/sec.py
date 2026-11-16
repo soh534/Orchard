@@ -9,6 +9,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 UA = {"User-Agent": "Orchard Research owner2@example.invalid"}
 

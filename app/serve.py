@@ -1763,8 +1763,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._reply(json.dumps({"recent": list(dict.fromkeys(p for t, p in list(_RECENT) if t > hour))}).encode(), code=200)
         elif do == "foreground":
             import urllib.request
-            env.stand_as(env.FOREGROUND)
-            os.environ["ORCHARD_PRIORITY"] = env.FOREGROUND              # a child started from now on stands with it
+            env.stand_as(env.FOREGROUND)                                  # and a child started from now on stands with it
             for _f, _cport in (_POOL.ports() if _POOL is not None else []):
                 try:
                     urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d/landing?do=foreground" % _cport, method="POST", data=b""), timeout=10).read()

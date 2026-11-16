@@ -6,7 +6,7 @@ period is made again when the candle at a birth gets its official record; its li
 restatement of a member makes all of them new (31 MB, rewritten six times on 2026-11-06 by whoever asked next). Each round, the tables and the
 lines the saved work reads - every saved strategy over a lifelong clustering, through the same function its run reads them by
 (strategy._lineage_universe) - are asked here: kept and unmoved, a look; moved, made and kept, so the server's next ask reads them made.
-In the background as every process stands (env.stand_as); a round's own memo makes an unmoved world cost a look.
+Where the supervisor names the machine's own work, below normal (env.stand_as); a round's own memo makes an unmoved world cost a look.
 
 THE TREES THE PAGE OPENS ON (2026-11-07: the tree at a candle that had just ended took 10.9 s and 12.6 s on the screen, at
 14:02 - the map asked it first): each round, the structures the page opens on - the /world and tree-scored /gderive asks of each browser's
@@ -26,7 +26,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))
-import env  # noqa: F401                                # where this process stands: the background (env.stand_as)
+import env  # noqa: F401                                # where this process stands: where its starter named it (env.stand_as)
 import fileio                                           # noqa: E402  (library/fileio.py: a file another process replaces whole, read the one way)
 
 ROUND_S = 60.0                                          # seconds between two rounds: a birth or an official record is made within a minute of the world taking it

@@ -10,6 +10,7 @@ pane shows them, computed here once. Pure: (the account snapshot) -> rows and to
 
 Run: python portfolio.py"""
 import sys
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 
 def rows(snap):

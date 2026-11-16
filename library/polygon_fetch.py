@@ -26,6 +26,7 @@ import urllib.error
 import os
 from pathlib import Path
 from urllib.parse import urlsplit
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 ROOT = Path(__file__).resolve().parent.parent
 

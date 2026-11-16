@@ -9,6 +9,7 @@
 
 A leg net of costs = the slipped entry and exit, two commissions, over the slipped entry; a book's fill carries the slipped price and
 its own commission as the fill's fee. The sim's fills pay this model so sim minus paper is the model's error, not the fee."""
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 DEFAULT = {"per_share": 0.005, "min": 1.0, "shares": 100, "slip": 0.0}
 
 

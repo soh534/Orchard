@@ -23,6 +23,7 @@ import derivations as D
 import matcher as M
 import rule_strategy as RS
 import simulate as S
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 RESET = "re-set"                                         # an order's why, and the trade's words: what opened it and what ended it
 

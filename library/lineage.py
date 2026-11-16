@@ -202,7 +202,7 @@ def _save(path, T):
 
 class Ahead:
     """THE WALKER OWNS ITS HELPERS (2026-11-16): the trees of the births ahead of a walk are made side by side by processes the walker starts
-    itself, each its child, below normal always (ORCHARD_PRIORITY set to the background for them, whatever the walker stands as: env.stand_as),
+    itself, each its child, standing below normal under a walker of the person's or of the landing's and as a session's own under a session's walker (env.at_most),
     each making and keeping a tree by its structure and nothing else (comove.make_trees). THE COUNT FOLLOWS THE WALK, NOT THE MACHINE: one
     helper starts with the walk; one more starts only when the walker has reached a birth whose tree has not landed (it waited), every helper
     started so far has delivered a tree (a start-up is not hunger) and they are fewer than the machine's cores - none while made trees wait
@@ -228,7 +228,7 @@ class Ahead:
     def _start(self):
         import subprocess
         cmd = self.CMD or [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "comove.py"), "--make-trees"]
-        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", env=dict(os.environ, ORCHARD_PRIORITY=env.BACKGROUND))   # its stderr the walker's
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", env=dict(os.environ, ORCHARD_PRIORITY=env.at_most(env.BACKGROUND)))   # its stderr the walker's; never above the walker nor above the landing's
         with self._lock:
             self.procs.append(p)
             self.delivered[p.pid] = 0
@@ -1261,9 +1261,18 @@ def _selftest():
         whole = [q for p in ah.procs for q in _procs.tree(_procs.of(p.pid))]   # each helper and what it started (a venv's python.exe starts the interpreter as its child)
         classes = [open(os.path.join(hd, f)).read() for f in os.listdir(hd) if f.isdigit()]
         ah.stop()
-        chk("THE HELPERS' COUNT FOLLOWS THE WALK: a walker far faster than its helpers grows them one at a time, each after every one before it delivered, to the machine's cores and no further; each below normal whatever the walker stands as; stopped, none runs",
+        chk("THE HELPERS' COUNT FOLLOWS THE WALK: a walker far faster than its helpers grows them one at a time, each after every one before it delivered, to the machine's cores and no further; each below normal under a walker of the person's; stopped, none runs",
             len(ah.procs) == cores and all(ah.done[k].is_set() for k in range(b)) and len(classes) == cores and all(c in ("16384", "0") for c in classes) and whole and not _procs.alive(whole),
             (len(ah.procs), cores, b, classes[:3]))
+        seen = set(os.listdir(hd))
+        os.environ["ORCHARD_PRIORITY"] = _env.SESSION                     # a session's walker: its helpers are a session's own, never the landing's
+        ah = Ahead([(0, {"b": 0, "s": 0.05})])
+        ah.wait(0)
+        T_.sleep(0.5)
+        ah.stop()
+        under = [open(os.path.join(hd, f)).read() for f in os.listdir(hd) if f.isdigit() and f not in seen]
+        os.environ["ORCHARD_PRIORITY"] = _env.FOREGROUND
+        chk("...A SESSION'S WALKER'S HELPERS ARE A SESSION'S OWN: they stand at the idle class, never above the walker", under and all(c in ("64", "0") for c in under), under)
         ah = Ahead([(b, {"b": b, "s": 0.05}) for b in range(8)])               # A WALKER SLOWER THAN ONE HELPER: the trees wait for it
         for b in range(8):
             ah.wait(b)

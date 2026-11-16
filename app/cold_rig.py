@@ -42,6 +42,7 @@ import world                                            # noqa: E402
 import factstore as fs                                  # noqa: E402
 import ingest                                           # noqa: E402
 import paths                                            # noqa: E402
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 FAILS = []
 

@@ -37,6 +37,7 @@ import fileio
 from memo import Memo
 import paths
 import said as _said
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 PATH = paths.LINES
 SEED = paths.LINES_SEED

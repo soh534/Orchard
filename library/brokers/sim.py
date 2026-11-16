@@ -29,6 +29,7 @@ import exchange_time as XT
 import ledger as L
 import matcher as M
 import timeline as TL
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 
 def view_of(positions, rows):

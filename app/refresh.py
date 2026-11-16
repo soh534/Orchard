@@ -36,7 +36,7 @@ ROOT = HERE.parent
 RETRY_S = 300                                  # the refresher's cadence = how soon a failed pass is retried
 RELOAD_EXIT = 3                                # 'code changed - start me again' (the supervisor's RELOAD_EXIT, the server's, the trader's)
 sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library
-import env  # noqa: E402,F401                  # before any native library, and it sets where this process stands: the background
+import env  # noqa: E402,F401                  # before any native library, and it stands this process where its starter named it (env.stand_as)
 import fileio  # noqa: E402
 import paths  # noqa: E402
 STATUS = paths.STATE / "data_status.json"      # the derived status, surfaced to the browser (/datastatus): the instance's, whichever folder its code runs from
@@ -449,7 +449,7 @@ def _leash(state, every=1.0, head_every=10.0):
 def _process():
     """THE REFRESH IS ITS OWN PROCESS, THE SUPERVISOR'S CHILD (2026-11-04, the machine's map: Python held the serving worker's interpreter lock at
     764 of 1500 sampled instants, nearly all of them this pass's loops, 18 serving asks; after, 36 and none of them this): a crash is the
-    supervisor's record and storm handling (crashes_refresh.json), its lines in logs/refresh.log, below normal priority so neither a page nor a gate waits for it.
+    supervisor's record and storm handling (crashes_refresh.json), its lines in logs/refresh.log, below normal as the supervisor names the machine's own work (env.stand_as), so no page waits for it.
     A gate never holds it (2026-10-31): the gate's suite reads the frozen world, nothing the data work writes while it runs."""
     state = {"pass": False}
     threading.Thread(target=_leash, args=(state,), name="the supervisor's leash", daemon=True).start()
@@ -922,8 +922,8 @@ def _selftest():
     except subprocess.TimeoutExpired:
         pr2.kill()
         code2 = None
-    ok = first == "pass 1 0x4000" and gone == 0 and code2 == RELOAD_EXIT
-    print(("PASS  " if ok else "FAIL  ") + "THE REFRESH IS ITS OWN PROCESS: a real process makes its first pass at below normal priority, read back from the system, ends when the supervisor is gone, and exits 'code changed' for the supervisor to start it again", (first, gone, code2) if not ok else "")
+    ok = first == "pass 1 %s" % hex(env.priority_class()) and gone == 0 and code2 == RELOAD_EXIT
+    print(("PASS  " if ok else "FAIL  ") + "THE REFRESH IS ITS OWN PROCESS: a real process makes its first pass where its starter stands (the supervisor names it the machine's, below normal), read back from the system, ends when the supervisor is gone, and exits 'code changed' for the supervisor to start it again", (first, gone, code2) if not ok else "")
     if not ok:
         fails.append("the process")
     print("refresh status selftest:", "PASS" if not fails else "FAIL: " + " | ".join(fails))

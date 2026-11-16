@@ -33,6 +33,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 ASK_STANDARD_S = 3.0
 MAKERS = 8                                         # processes making runs at once: eight books took 281 s against about 1,500 s one after another, 4 GB of memory (measured 2026-11-05)
@@ -134,7 +135,7 @@ def make_all(log=print):
     specs = _specs_to_make()
     t0 = time.time()
     slowest, failed = 0.0, 0
-    with concurrent.futures.ProcessPoolExecutor(MAKERS) as pool:                 # each stands in the background as every process does (env.stand_as)
+    with concurrent.futures.ProcessPoolExecutor(MAKERS) as pool:                 # each stands where the warm stands (env.stand_as: the landing's)
         for secs, why in pool.map(_make_one, specs, timeout=MAKE_S):
             slowest = max(slowest, secs)
             if why:
@@ -766,7 +767,7 @@ def _selftest():
         class_was = _class_of(pid_b)
         hand_over(port_a, port_b, front)
         time.sleep(0.5)
-        chk("A RELEASE WAITS IN THE BACKGROUND AND TAKES THE FOREGROUND WITH THE PORT: below normal while it warmed, normal once it answers a person", class_was == 0x4000 and _class_of(pid_b) == 0x20, (hex(class_was), hex(_class_of(pid_b))))
+        chk("A RELEASE WAITS WHERE ITS STARTER STANDS AND TAKES THE FOREGROUND WITH THE PORT: at the class it was named while it warmed (below normal under the supervisor, which names it the landing's; idle when a session runs this rig and names nothing), normal once it answers a person", class_was == {"background": 0x4000, "session": 0x40}[env.get("ORCHARD_PRIORITY") or "session"] and _class_of(pid_b) == 0x20, (hex(class_was), env.get("ORCHARD_PRIORITY"), hex(_class_of(pid_b))))
         chk("both hold the port now: neither has gone", srv_a.poll() is None and srv_b.poll() is None)
         set_releases(port_b)
         leave(port_a)

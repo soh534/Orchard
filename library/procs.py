@@ -450,4 +450,5 @@ def _selftest():
 
 
 if __name__ == "__main__":
+    import env  # noqa: F401                         # a process started here stands where its starter named it (env.stand_as); a hook importing this module stays where it is
     sys.exit(0 if _selftest() else 1)

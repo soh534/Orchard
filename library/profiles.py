@@ -23,6 +23,7 @@ import math
 
 
 import candles as _c
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 
 # ---------------------------------------------------------------- the profiles ------------------------

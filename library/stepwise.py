@@ -15,6 +15,7 @@ Run: python stepwise.py"""
 import heapq
 import sys
 from collections import deque
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 
 class Median:

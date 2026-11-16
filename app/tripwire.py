@@ -644,4 +644,6 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "library"))
+    import env  # noqa: F401                         # a process started here stands where its starter named it (env.stand_as); a hook importing this module stays where it is
     sys.exit(main())

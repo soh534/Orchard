@@ -15,6 +15,7 @@ from pathlib import Path
 
 import fileio
 import paths
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 PATH = paths.WATCHLIST
 TICKER = re.compile(r"^[A-Z][A-Za-z0-9\-]{0,9}$")     # a ticker as the dataset spells it, case kept (CpN is not CPN)

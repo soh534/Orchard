@@ -26,6 +26,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))
 import fileio
 import paths
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 DEST = Path(os.environ.get("ORCHARD_BACKUP") or (Path.home() / "OrchardBackup"))   # the other physical disk than the checkout's and the data's
 STATUS = paths.LOCAL / "supervisor" / "backup.json"     # what the last passes and drill said: read by the alert
@@ -420,19 +421,9 @@ def drill_said(dest=None, status=None):
     return _said(status, drill_error=None, drill_at=time.strftime("%Y-%m-%d %H:%M:%S"), drill_commit=r["commit"], drill_files=r["files"], drill_from=r["from"], drill_seconds=r["seconds"], drill_reading=r["reading"])
 
 
-def _below_normal():
-    import ctypes
-    if hasattr(ctypes, "windll"):
-        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        k32.GetCurrentProcess.restype = ctypes.c_void_p
-        k32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint]
-        k32.SetPriorityClass(k32.GetCurrentProcess(), 0x00004000)   # BELOW_NORMAL_PRIORITY_CLASS
-
-
 def loop():
     """The machine's child: the saved work each DATA_EVERY_S, the other disk's work each WORK_EVERY_S and its statements each STATEMENTS_EVERY_S, a drill each DRILL_EVERY_S in a process of its own so what it imports never stays."""
     import procs
-    _below_normal()
     sup = procs.starter(os.environ.get("ORCHARD_SUP_PID"))   # the supervisor that started this process, read once at its start
     born = procs.head(HERE.parent)
     last_work = last_st = last_drill = 0.0

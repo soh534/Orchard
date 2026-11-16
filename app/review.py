@@ -32,6 +32,7 @@ sys.path.insert(0, str(ROOT / "library"))
 sys.path.insert(0, str(ROOT / ".claude" / "hooks"))
 import paths  # noqa: E402
 import roles  # noqa: E402
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 SHA = re.compile(r"[0-9a-f]{7,40}")
 DOOR = "http://127.0.0.1:%d/review" % paths.SUPERVISOR_PORT     # the machine's running supervisor: the door's one reader and the records' one writer
