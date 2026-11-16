@@ -849,6 +849,45 @@ def build(n):
         {"simulate", "matcher", "execution", "rule_strategy", "timeline"} <= mods and not (mods & NOT_THE_CODE) and "lines" in NOT_THE_CODE and "serve" not in mods and not any(k.endswith(".build_matrix") or k.endswith(".keep_cube") or "selftest" in k for k in fns), sorted(mods))
 
 
+def _constants_selftest(chk):
+    """A KEPT DERIVATION'S CODE IS NO PROCESS'S MEMORY: a code identity is the same however much work the process has done, and no module
+    a code identity follows writes a name that code identity reads as a constant."""
+    import ast
+    import comove as cm
+    import lineage as LN
+    before = code_id(LN._build, follow=True)
+    was = cm._STRUCTS_MADE[0]
+    cm._STRUCTS_MADE[0] += 7                                      # a process that has made seven structures
+    after_ = code_id(LN._build, follow=True)
+    cm._STRUCTS_MADE[0] = was
+    chk("A KEPT DERIVATION'S CODE IS NO PROCESS'S MEMORY: the lineage table's code identity is the same after a process has made structures (it had been one key per process for one table)",
+        before == after_, (before, after_))
+    mut = {"append", "add", "update", "pop", "clear", "setdefault", "extend", "remove", "insert", "discard", "popitem", "sort", "reverse"}
+    shapes = (ast.List, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp)
+    written = []
+    for f_ in sorted(HERE.glob("*.py")):
+        if f_.stem in NOT_THE_CODE:
+            continue
+        tree = ast.parse(f_.read_text(encoding="utf-8"))
+        consts = {t_.id for st_ in tree.body if isinstance(st_, ast.Assign) and isinstance(st_.value, shapes) for t_ in st_.targets
+                  if isinstance(t_, ast.Name) and t_.id.isupper() and not t_.id.startswith("_")}
+        rigs = {id(n_) for fn_ in ast.walk(tree) if isinstance(fn_, ast.FunctionDef) and ("selftest" in fn_.name or fn_.name.endswith("_rig")) for n_ in ast.walk(fn_)}
+        for n_ in ast.walk(tree):
+            if id(n_) in rigs:
+                continue
+            hit = None
+            if isinstance(n_, (ast.Assign, ast.AugAssign)):
+                for t_ in (n_.targets if isinstance(n_, ast.Assign) else [n_.target]):
+                    if isinstance(t_, ast.Subscript) and isinstance(t_.value, ast.Name) and t_.value.id in consts:
+                        hit = t_.value.id
+            elif isinstance(n_, ast.Call) and isinstance(n_.func, ast.Attribute) and n_.func.attr in mut and isinstance(n_.func.value, ast.Name) and n_.func.value.id in consts:
+                hit = n_.func.value.id
+            if hit:
+                written.append("%s:%d %s" % (f_.name, n_.lineno, hit))
+    chk("...A CONSTANT OF THE CODE IS NEVER WRITTEN: no module a code identity follows writes a public upper-case list, dict or set outside its rigs (such a name is read as code: kept._constant)",
+        not written, written)
+
+
 def _answered_world_selftest(chk):
     """KEYED BY WHAT THE REAL ANSWERERS WROTE, over a scratch store and world (candles._rig_world - the store's own files, the world's own
     digests, no stand-in answerer): A and C held by the world through their 25th of 30 days, B held by none. A piece and a kept chart run of
@@ -948,6 +987,7 @@ def _selftest():
 
     chk("WHO ANSWERED A CANDLE IS WRITTEN BY THE ANSWERER: the recorder's own rigs (answered.py), beneath every key here", answered._selftest())
     _answered_world_selftest(chk)
+    _constants_selftest(chk)
     # A KEPT STAGE LIVES WHILE THE RUN MADE FROM IT IS KEPT: N entries read by one making, its run held, asked again; the run let go, asked again
     import gc
     held_root = Path(tempfile.mkdtemp(prefix="orchard-held-"))
