@@ -7443,8 +7443,8 @@
     finally { _subjects = setNow || _subjects; stackMode = stackWas; clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); activeInds.length = n0; $("indOn").value = onWas; $("indType").value = typeWas; selectedTicker = tkWas; flush(); }
     log(ok, NAME, note);
   });
-  await step("an input offers what is on the chart: with no chip on it, 'on', a ratio's two sides and a rule row's line list the candle's facts alone - the six on a name's chart, a group's without its high and low; a preset added is one chip and then listed in each; removed, gone from each", async () => {
-    const NAME = "an input offers what is on the chart: with no chip on it, 'on', a ratio's two sides and a rule row's line list the candle's facts alone - the six on a name's chart, a group's without its high and low; a preset added is one chip and then listed in each; removed, gone from each";
+  await step("an input offers what is on the chart: with no chip on it, 'on', a ratio's two sides and a rule row's line list the candle's facts alone - the six on a name's chart, a group's without its high and low; a preset added is one chip and then listed in each; removed, gone from each; the spread over n candles is an indicator in the type menu, over a chip on the chart", async () => {
+    const NAME = "an input offers what is on the chart: with no chip on it, 'on', a ratio's two sides and a rule row's line list the candle's facts alone - the six on a name's chart, a group's without its high and low; a preset added is one chip and then listed in each; removed, gone from each; the spread over n candles is an indicator in the type menu, over a chip on the chart";
     let ok = false, note = "";
     const tkWas = selectedTicker, typeWas = $("indType").value, edWas = _ruleEdId, held_ = activeInds.splice(0, activeInds.length), viewWas = { ...view };
     try {
@@ -7472,6 +7472,11 @@
       // removed: gone from each
       activeInds.splice(activeInds.indexOf(nf), 1); flush();
       const gone = { on: onLines().join(), sides: sides().join(), row: (rowLines() || []).join() }, goneOk = gone.on === bare.on && gone.sides === bare.sides && gone.row === "";
+      // THE SPREAD OVER n CANDLES IS AN INDICATOR: in the type menu among the indicators, over a line on the chart (a one-candle return)
+      pick("ret"); $("indPeriod").value = "1"; $("indOn").value = ""; $("indOn").dispatchEvent(new Event("change")); const nR = activeInds.length; $("indAdd").click(); flush(); const r1 = activeInds.length > nR ? activeInds[activeInds.length - 1] : null;
+      const stdOpt = [...$("indType").querySelector('optgroup[label="indicators"]').children].find(o => o.value === "std");
+      pick("std"); $("indPeriod").value = "21"; $("indOn").value = r1 ? "chip:" + r1.id : ""; $("indOn").dispatchEvent(new Event("change")); const nS = activeInds.length; $("indAdd").click(); flush(); const sd = activeInds.length > nS ? activeInds[activeInds.length - 1] : null;
+      const stdOk = !!stdOpt && !stdOpt.disabled && !!r1 && !!sd && indSpec(sd, 0, 10) === "std:21(ret:1)" && /^spread over 21 candles/.test(indLabel(sd));
       _ruleEdId = edWas; activeInds.splice(0, activeInds.length); flush();
       // a group's chart: its facts without its high and low
       const key = "⌀rig inputs";
@@ -7481,8 +7486,8 @@
       await until(() => chartKind() === "group", 10000);
       const g = { on: onLines().join(), sides: sides().join() };
       const groupOk = g.on === want("group") && g.sides === wantSides("group") && !g.on.includes("high") && !g.on.includes("low") && g.on.includes("line:volume");
-      ok = bareOk && listed && goneOk && groupOk;
-      note = "a name's chart, no chip: 'on' " + bare.on + " · the ratio's sides " + bare.sides + " · the rule row's lines '" + bare.row + "' " + bareOk + " · net flow 21 added one chip, then listed in 'on', the sides and the row " + listed + " · removed, gone " + goneOk + " · a group's chart: 'on' " + g.on + " · sides " + g.sides + " " + groupOk;
+      ok = bareOk && listed && goneOk && groupOk && stdOk;
+      note = "a name's chart, no chip: 'on' " + bare.on + " · the ratio's sides " + bare.sides + " · the rule row's lines '" + bare.row + "' " + bareOk + " · net flow 21 added one chip, then listed in 'on', the sides and the row " + listed + " · removed, gone " + goneOk + " · a group's chart: 'on' " + g.on + " · sides " + g.sides + " " + groupOk + " · the spread over 21 candles of a one-candle return " + (sd ? indSpec(sd, 0, 10) + " '" + indLabel(sd) + "'" : "not added") + " " + stdOk;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(0, activeInds.length, ...held_); _ruleEdId = edWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); selectedTicker = tkWas; setView(viewWas, true); flush(); }
     log(ok, NAME, note);
