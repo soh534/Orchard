@@ -6985,6 +6985,12 @@ function structQ(sw) { const [win, res, b] = String(sw).split("|"); return "swin
 
 
 
+function headerFit(name, num, dx, room, w) {       // A HEADER IS ITS NAME, THEN ITS NUMBER, AND WHAT DOES NOT FIT IS CUT - the one rule, at a font size, w its ruler: the number whole or absent, shown only when the whole name and the whole number fit; the name cut at a character with its ellipsis; nothing only when not one character with it fits -> {name, num}
+  if (num != null && w(name) + dx + w(num) <= room) { return { name, num }; }
+  if (w(name) <= room) { return { name, num: null }; }
+  for (let n = name.length - 1; n >= 1; n--) { const c = name.slice(0, n) + "\u2026"; if (w(c) <= room) { return { name: c, num: null }; } }
+  return { name: "", num: null };
+}
 const _lblCtx = document.createElement("canvas").getContext("2d");   // the header fit's ruler: text widths measured off-DOM (clipLabels) - never a layout for a measurement                        // the drawn frame's names not in the tree (the search says "hidden by the checkbox" instead of "not on the map" when the container is unchecked)   // the MAP grouping's own adopted tree: its window into ITS cursor, its universe (mapUniverse) - the pane adopts its own from the same store
 function treeWlbl(w, born) { return !w.cad ? w.wlbl + " \u00b7 formed once, at the cursor" : (w.win === "all" ? "all history to its birth (" + paneLabel("map", born) + ") in " + sizeWords(w.res) + " candles" : sizeWords(w.win) + " of " + sizeWords(w.res) + " candles into its birth (" + paneLabel("map", born) + ")") + " · re-formed every " + sizeWords(w.cad); }   // THE CLUSTERING IN FORCE AT A MOMENT (2026-10-30): with a cadence the tree shown was born at the end of the last cadence slot ended by the cursor
 function mapTree() {                               // THE TREE THE TREEMAP SHOWS (a read - the tree's need asks and adopts): the cursor's own once landed, else the last adopted one labelled with its own window; null while nothing is drawable
@@ -8796,14 +8802,10 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
     const first = sel.nodes()[0]; if (!first) { return; }
     const cs = getComputedStyle(first), fam = cs.fontFamily, wgt = cs.fontWeight, base0 = parseFloat(cs.fontSize) || 10;
     const wOf = (txt, f) => { if (!txt) { return 0; } _lblCtx.font = wgt + " " + f + "px " + fam; return _lblCtx.measureText(txt).width; };
-    const cutTo = (name, room, f) => {             // the longest beginning of the name that fits the room, marked "…" where it was cut
-      if (wOf(name, f) <= room) { return name; }
-      for (let n = name.length - 1; n >= 0; n--) { const c = name.slice(0, n) + "…"; if (wOf(c, f) <= room) { return c; } }
-      return "";
-    };
-    const atFloor = it => {
-      if (it.valEl && it.dx + wOf(it.valEl.textContent, it.f) > it.avail - it.short) { it.valEl.remove(); it.valEl = null; }
-      it.nameEl.textContent = cutTo(it.name, it.avail - it.short - (it.valEl ? it.dx + wOf(it.valEl.textContent, it.f) : 0), it.f);
+    const atFloor = it => {                        // at the 6px floor: THE NAME, THEN THE NUMBER, LAID FROM THE LEFT - the number whole or absent, shown only when the whole name and the whole number fit; the name cut at a character with its ellipsis when it does not fit (its whole name on hover); nothing only when not one character with its ellipsis fits
+      const fit = headerFit(it.name, it.valEl ? it.valEl.textContent : null, it.dx, it.avail - it.short, t => wOf(t, it.f));
+      if (it.valEl && fit.num == null) { it.valEl.remove(); it.valEl = null; }
+      it.nameEl.textContent = fit.name;
     };
     const items = [];
     sel.each(function (d) {
