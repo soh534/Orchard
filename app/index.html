@@ -2762,16 +2762,24 @@ function addSaved(name) {                            // A SAVED STRATEGY ADDED (
   activeInds.push(d);
   return d;
 }
+function recipeWhole(d) {                            // A RECIPE IS SAVED WHOLE - the one owner of "this strategy can be saved": the recipe as the page asks it (a saved strategy is its spec), or why it waits. The save's offer (its button) and its act (savedDo) both read it, each at its own moment, so a click the frame has not redrawn for yet sends nothing the store refuses
+  const R = recipeOf(d);
+  if (R.spec) { return { recipe: R, why: "" }; }
+  const rows = ["buy", "sell"].flatMap(k => ((d.rule || {})[k] || []).filter(ln => !ruleLineOff(ln)).flatMap(ln => [ln.when].concat(ln.while || []))).filter(c => !!c && !c.off && !c.fact);
+  const asked = rows.some(c => [c, c.obj, c.obj && c.obj.add].some(r => !!r && !!refSpec(r) && rowVocab(r) === undefined));   // a row's line whose words the server has not said yet
+  return { recipe: null, why: asked ? "waits for the server's words for a row" : "waits for the rule to be finished" };
+}
 function savedHtml(d, esc) {
-  const nm = _saveName[d.id] != null ? _saveName[d.id] : (d.saved || ""), taken = nm.trim() in _savedStrats && nm.trim() !== d.saved, spec = indSpec(d, 0, 10);   // A SAVED STRATEGY IS ITS SPEC: a rule the page cannot ask yet has nothing to save (the store refuses it)
+  const nm = _saveName[d.id] != null ? _saveName[d.id] : (d.saved || ""), taken = nm.trim() in _savedStrats && nm.trim() !== d.saved, W = recipeWhole(d);   // offered only when what it saves is whole; until then the button says why it waits
   return `<div class="rsave" style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;margin-top:6px">`
-    + `<div><input data-f="savename" placeholder="name it" style="width:220px" value="${esc(nm)}"> <button data-act="save"${spec ? "" : ' disabled title="the rule is not finished: a saved strategy is the rule as the page asks it"'}>${taken ? "replace" : "save"}</button></div>`
+    + `<div>${W.recipe ? "" : `<span class="rword rsavewhy">the save ${esc(W.why)}</span> `}<input data-f="savename" placeholder="name it" style="width:220px" value="${esc(nm)}"> <button data-act="save"${W.recipe ? "" : ` disabled title="the save ${esc(W.why)}"`}>${taken ? "replace" : "save"}</button></div>`
     + `<button data-act="delsaved"${nm.trim() in _savedStrats ? "" : " disabled"}>delete</button>`
     + (_saveSay[d.id] ? `<span class="rword">${esc(_saveSay[d.id])}</span>` : "") + `</div>`;
 }
 async function savedDo(d, act) {                     // save or delete the name in the box: the server's answer is the whole list
-  const nm = (_saveName[d.id] != null ? _saveName[d.id] : (d.saved || "")).trim();
-  const r = await fetch("/saved?do=" + (act === "save" ? "save" : "delete") + "&name=" + encodeURIComponent(nm), act === "save" ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(recipeOf(d)) } : { method: "POST" }).then(x => x.json()).catch(e => ({ error: String(e) }));
+  const nm = (_saveName[d.id] != null ? _saveName[d.id] : (d.saved || "")).trim(), W = act === "save" ? recipeWhole(d) : null;
+  if (W && !W.recipe) { return; }                  // the click reached a button the frame had not redrawn yet: nothing whole to save, and the redrawn button says why it waits
+  const r = await fetch("/saved?do=" + (act === "save" ? "save" : "delete") + "&name=" + encodeURIComponent(nm), act === "save" ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(W.recipe) } : { method: "POST" }).then(x => x.json()).catch(e => ({ error: String(e) }));
   if (r.error) { _saveSay[d.id] = r.error; return; }   // the editor shows what the save said (it reads it)
   _savedStrats = r.strategies || {};
   if (act === "save") { d.saved = nm; _saveSay[d.id] = "saved as " + nm; }
@@ -5150,9 +5158,9 @@ function chartHeadModel(L, R0) {                   // THE PAGE HEADER: the singl
   const html = masked ? `<span style="color:var(--yellow)" title="quiz — name hidden until you answer">???</span>`
     : tickerOf(t) + (!inst.synth && inst.name ? "  " + inst.name : "") + (inst.synth ? ` <span class="wbadge" title="a group's line — base 100 at its first candle; its members held as the averaging beside the name says (${AVG_WORDS().map(x => x[1]).join(" / ")}). Closes only: no volume, no real OHLC. Its members are chosen at the close named beside it, computed on the server as of that close - nothing after it can reach them; the line before that close is history, and a strategy trades it only from the next session. Its names are on the line under the title.">group line</span>` : inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
       + ownBadgeHtml(t, own, ownE);
-  const title = masked ? "" : tickerOf(t) + (inst.synth && sg ? " — " + groupTitle({ members: sg.members, chosen: sg.chosen, src: inst.src, avg: sg.avg, recipe: recipeOf(inst), held: groupHeld(R0) }, false) : inst.name ? " — " + inst.name : "") + (inst.synth ? "\n" + (sg ? sg.members.length + " names chosen from the candles to " + nyLabel(sg.chosen) + (sg.bought != null && sg.bought <= Date.now() ? ", bought at the open of the candle beginning " + nyLabel(sg.bought) : " - the candle it is bought at has not begun: nothing bought yet") + ":\n" + sg.members.map(tickerOf).join(" ") : "its members: computing on the server…") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
+  const title = masked ? "" : tickerOf(t) + (inst.synth && sg ? " — " + groupTitle({ members: sg.members, chosen: sg.chosen, src: inst.src, avg: sg.avg, recipe: groupRecipeOf(inst), held: groupHeld(R0) }, false) : inst.name ? " — " + inst.name : "") + (inst.synth ? "\n" + (sg ? sg.members.length + " names chosen from the candles to " + nyLabel(sg.chosen) + (sg.bought != null && sg.bought <= Date.now() ? ", bought at the open of the candle beginning " + nyLabel(sg.bought) : " - the candle it is bought at has not begun: nothing bought yet") + ":\n" + sg.members.map(tickerOf).join(" ") : "its members: computing on the server…") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
   const canWatch = !masked && !inst.synth, persisted = _permWatch.has(t);   // the button TOGGLES: ☆ add when off the list, ★ remove when on it. Synthetics never reach watchlist.txt — "⌀…" is not a ticker any server can resolve
-  const sub = masked || !inst.synth ? "" : sg ? groupTitle({ members: sg.members, chosen: sg.chosen, src: inst.src, avg: sg.avg, recipe: recipeOf(inst), held: groupHeld(R0) }, true) : (inst.name || "");   // a group's names and how its line holds them: on the range line, the slot would cut them (A NAME IN ITS SLOT, 2026-11-03)
+  const sub = masked || !inst.synth ? "" : sg ? groupTitle({ members: sg.members, chosen: sg.chosen, src: inst.src, avg: sg.avg, recipe: groupRecipeOf(inst), held: groupHeld(R0) }, true) : (inst.name || "");   // a group's names and how its line holds them: on the range line, the slot would cut them (A NAME IN ITS SLOT, 2026-11-03)
   return { html, sub, title, watch: canWatch ? { tk: t, persisted } : null };
 }
 function chartRangeHtml(L, R0, ordered, G, sub) {  // THE RANGE LINE: the lead's window and gain; the words of the chart's subject (sub: what the name's slot cannot hold); what is still on its way
@@ -9570,7 +9578,7 @@ function runKeyOf(t) {                             // WHAT A RUN CALLS A CHART'S
   const d = activeInds.find(x => x.id === signalIndId), g = d && d.universe && d.universe.lineages, r = s.kind === "lineage" ? JSON.parse(decodeURIComponent(escape(atob(s.recipe.replace(/-/g, "+").replace(/_/g, "/"))))) : null;
   return g && r && g.set === r.set && g.window === r.window && g.res === r.res && g.cadence === r.cadence ? "\u2300" + r.id : null;
 }
-function recipeOf(inst) { return JSON.parse(decodeURIComponent(escape(atob(inst.recipe.replace(/-/g, "+").replace(/_/g, "/"))))); }   // a group record's recipe, as it was registered
+function groupRecipeOf(inst) { return JSON.parse(decodeURIComponent(escape(atob(inst.recipe.replace(/-/g, "+").replace(/_/g, "/"))))); }   // a group record's recipe, as it was registered
 function groupHeld(R0) {                           // how many names a group's line held at some candle of the view: its members' layer as drawn (null while it is on its way)
   const bv = R0 && R0.bv, A = bv && bv.src && bv.src._args, me = A ? _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], "members") : null;
   if (!me || me.loading || me.err || !me.cols) { return null; }

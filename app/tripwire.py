@@ -106,11 +106,14 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
      r"^(?:let|var)\s", False),   # the page alone (marks): its every top-level name declares its kind
     ("size-said", "a word on the screen that names a size class - daily or intraday in a title, a label, the page's text, a string its script shows or a message the server says",
      r"(?i)\b(?:daily|intra-?day)\b", "said"),   # read in the said view: the words kept, every comment and docstring cut
+    ("twice-named", "a top-level function of the page declared a second time - the later declaration silently replaces the earlier for every caller of the page",
+     None, False),   # the page alone (marks): each declaration after a name's first
 )
 SAID_EXEMPT = {"app/selftest.js": "the UI suite: a step's name and note are the suite's own words, not the page's"}
 PAGE = "app/index.html"
 _RX = [(name, re.compile(rx), keep) for name, _what, rx, keep in RULES if rx is not None]
 _MEMO_MADE = re.compile(r"^\s*(\w+)\s*=\s*Memo\(", re.M)
+_TOP_FUNCTION = re.compile(r"^(?:async\s+)?function\s*\*?\s*([\w$]+)\s*\(")
 def _in_call(line, at):
     """Is the text at `at` inside a call's parentheses: the innermost bracket open before it a '(' that follows a name, a ')' or a ']'?"""
     depth = 0
@@ -358,6 +361,16 @@ def marks(name, text):
         for ln, line in enumerate(views[False], 1):
             for _m in rx_m.finditer(line):
                 found.append(("memo-subscript", ln, src[ln - 1].strip() if ln <= len(src) else ""))
+    if name == PAGE:                                         # A PAGE'S FUNCTION HAS ONE DECLARATION: a second of the same name replaces the first for every caller, with no error
+        first = {}
+        for ln, line in enumerate(views[False], 1):
+            m = _TOP_FUNCTION.match(line)
+            if m is None:
+                continue
+            if m.group(1) in first:
+                found.append(("twice-named", ln, src[ln - 1].strip() if ln <= len(src) else ""))
+            else:
+                first[m.group(1)] = ln
     return found
 
 
@@ -498,6 +511,19 @@ const s = "let x = 1";
     check("A PLAIN NAME OF THE PAGE is a mark - a top-level let and var; declared memory, a function's or a closure's own let and a string are not; in a page alone",
           sorted((r, ln) for r, ln, _ in marks(PAGE, plain) if r == "plain-name") == [("plain-name", 2), ("plain-name", 3)]
           and not any(r == "plain-name" for r, _ln, _ in marks("x.html", plain)), marks(PAGE, plain))
+    twice = '''<script>
+function recipeOf(d) { return d; }
+async function savedDo(d) { return d; }
+const k = () => { function inner() { return 1; } return inner(); };
+  function inner() { return 2; }
+const s = "function recipeOf(x) {";
+// function savedDo(x) {
+function recipeOf(inst) { return inst.recipe; }
+</script>
+'''
+    check("A PAGE'S FUNCTION DECLARED TWICE is a mark at its second declaration - a nested function, a string and a comment are not; in a page alone",
+          [(r, ln) for r, ln, _ in marks(PAGE, twice) if r == "twice-named"] == [("twice-named", 8)]
+          and not any(r == "twice-named" for r, _ln, _ in marks("x.html", twice)), marks(PAGE, twice))
     unit = '''    "m": Unit("minute", "minute", length=60 * NS, within="part"),
 step = 60 * NS
 '''
