@@ -226,6 +226,8 @@ def on_candles(books, starts, ends, closes):
                 continue                                      # wholly before the grid
             t_ = {"key": key, "side": tr["side"], "a": a, "t0": tr["open"]["t"], "p0": tr["entry"], "parts": parts, "held": held,
                   "why0": words(tr["open"]["why"]), "fill0": tr["open"]}
+            if "position" in tr["open"]:
+                t_["position"] = tr["open"]["position"]               # the position it is a leg of (a holding's): the slot rule counts that
             if held > 0:
                 e = n - 1
                 while e > max(a, 0) and np.isnan(c[e]):
@@ -451,7 +453,10 @@ def value_slots(placed, closes, n, slots):
     whole = the cash + the positions; idle cash earns nothing. -> (value per candle, what is held at each close {key: its
     share of the value, signed} or None (Held), the trades taken (each with "e0" = its slot in the book's units), the trades not taken).
     The book changes only at a candle where a trade opens or gives a part back: there it is decided in turn; its value at every close is
-    then reckoned over arrays, each position added in the order the book took it - the per-candle arithmetic, at once."""
+    then reckoned over arrays, each position added in the order the book took it - the per-candle arithmetic, at once.
+    A POSITION OF SEVERAL LEGS (a holding: every trade whose opening fill names one position) takes ONE slot: taken or not as one thing at
+    its first leg's opening, open while any leg is held; each leg takes its share of the slot - its opening fill's money, a value order's
+    share of the position's unit - never more than the cash there is. A trade naming no position is a position of one leg, all of its slot."""
     N = int(slots) if isinstance(slots, (int, float)) and not isinstance(slots, bool) else 0
     if N < 1:
         raise ValueError("a book's slots are a count of positions, 1 or more: %r" % (slots,))
@@ -461,6 +466,8 @@ def value_slots(placed, closes, n, slots):
         by_open.setdefault(max(t_["a"], 0), []).append(t_)
     events = sorted(k for k in set(by_open) | {p["b"] for t_ in placed for p in t_["parts"]} if 0 <= k < n)
     cash, open_, taken, skipped = 1.0, [], [], []
+    slot_of, refused = {}, set()                                          # a taken position -> its slot; the positions not taken
+    pos_of = lambda t_: t_.get("position", id(t_))
     h_at = lambda t_, k: max(0.0, 1.0 - sum(p["share"] for p in t_["parts"] if p["b"] <= k))
     held_at = lambda k: [(t_, t_["e0"] * h_at(t_, k)) for t_ in open_ if h_at(t_, k) > FLAT]
     stretches, snaps = [(0, cash)], [(0, [])]
@@ -473,13 +480,22 @@ def value_slots(placed, closes, n, slots):
         open_ = [t_ for t_ in open_ if h_at(t_, k) > FLAT]
         prev = None
         for t_ in by_open.get(k, []):
-            if len(open_) >= N:
+            pid = pos_of(t_)
+            if pid in refused:
                 skipped.append(t_)
                 continue
-            if prev is None:
-                prev = _worth_now(stretches[-1][1], prev_held, arrs, k - 1) if k > 0 else 1.0   # the value at the close before, as that candle reckoned it
-            size = min(prev / N, cash)
+            if pid not in slot_of:
+                if len({pos_of(x) for x in open_}) >= N:
+                    refused.add(pid)
+                    skipped.append(t_)
+                    continue
+                if prev is None:
+                    prev = _worth_now(stretches[-1][1], prev_held, arrs, k - 1) if k > 0 else 1.0   # the value at the close before, as that candle reckoned it
+                slot_of[pid] = min(prev / N, cash)
+            size = min(slot_of[pid] * (t_["fill0"]["qty"] * t_["fill0"]["price"] if "position" in t_ else 1.0), cash)
             if size <= FLAT:
+                if pid not in {pos_of(x) for x in open_}:
+                    refused.add(pid)
                 skipped.append(t_)
                 continue
             t_["e0"] = size
@@ -755,6 +771,18 @@ def _selftest():
     chk("A TRADE OPENED AND GIVEN BACK ON ONE CANDLE keeps its money: X's half slot bought at 100 and sold at 110 on candle 2 - the book 1.05 from there, nothing held of X at that close, Y's slot at candle 3 a half of 1.05; both trades taken",
         all(abs(a_ - b_) < 1e-12 for a_, b_ in zip(vz, [1.0, 1.0, 1.05, 1.05 + 0.525 * (52 / 50 - 1), 1.05 + 0.525 * (54 / 50 - 1), 1.05 + 0.525 * (55 / 50 - 1)])) and hz[2] is None and set(hz[3]) == {"Y"}
         and [t_["key"] for t_ in takenz] == ["X", "Y"] and not skippedz, (vz, hz, [t_["key"] for t_ in takenz]))
+    # A POSITION OF SEVERAL LEGS TAKES ONE SLOT (a holding): two slots; P = A and B at half its money each from candle 1 to 4, Q = C from candle 2,
+    # R = D at candle 3 not taken (P and Q open), R2 = D again at candle 6 taken (P gone). By hand: P's slot 1/2 of 1 -> A 0.25, B 0.25; Q's 1/2 of
+    # the book at candle 1's close (1.0) -> C 0.5, the cash 0; P sold at candle 4 -> A 0.25 x 1.2 + B 0.25 = 0.55; R2's slot 1/2 of 1.05 = 0.525
+    st8 = np.arange(8, dtype=np.int64) * 10 ** 9
+    P_ = lambda f, pid: dict(f, position=pid)
+    bp = [("A", [P_(F(1, "BUY", 0.005, 100.0), "P"), F(4, "SELL", 0.005, 120.0)]), ("B", [P_(F(1, "BUY", 0.01, 50.0), "P"), F(4, "SELL", 0.01, 50.0)]),
+          ("C", [P_(F(2, "BUY", 0.05, 20.0), "Q")]), ("D", [P_(F(3, "BUY", 0.1, 10.0), "R"), F(5, "SELL", 0.1, 10.0), P_(F(6, "BUY", 0.1, 10.0), "R2")])]
+    cp = {"A": [100, 100, 100, 110, 120, 120, 120, 120], "B": [50] * 8, "C": [20] * 8, "D": [10] * 8}
+    vp, hp, takenp, skippedp = value_slots(on_candles(bp, st8, st8 + 10 ** 9, cp)["trades"], cp, 8, 2)
+    e0s = [(t_["key"], t_.get("position"), round(t_["e0"], 12)) for t_ in takenp]
+    chk("A POSITION OF SEVERAL LEGS TAKES ONE SLOT: P's two legs one slot (A 0.25, B 0.25), Q taken beside it (C 0.5), R not taken while P and Q are open, R2 taken once P has left (D 0.525 = half of 1.05); the book 1.05 at the end",
+        e0s == [("A", "P", 0.25), ("B", "P", 0.25), ("C", "Q", 0.5), ("D", "R2", 0.525)] and [t_.get("position") for t_ in skippedp] == ["R"] and abs(vp[-1] - 1.05) < 1e-12 and abs(vp[3] - (0.25 * 1.1 + 0.25 + 0.5)) < 1e-12, (e0s, [t_.get("position") for t_ in skippedp], vp))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

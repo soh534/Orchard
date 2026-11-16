@@ -93,6 +93,8 @@ class Order:
     floor: float = None             # TRAIL: the line never below it (a SELL), never above it (a BUY)
     value: float = None             # A VALUE ORDER (2026-10-06, a basket's equal weights): its size is a value - a fraction of one unit -
                                     # and its quantity is set at its fill, the value / the fill price (qty then holds it)
+    position: str = None            # THE POSITION IT SERVES (a holding's: its subject and its entry): every leg of one position names the same,
+                                    # and its fill carries it - the slot rule counts a position, never a leg (trades.value_slots)
 
 
 def trig(od):
@@ -300,6 +302,8 @@ def _apply(b, od, px, ctx, at_open):
     f = {"t": ctx["t"] if not at_open else t_open, "t_end": ctx["t_end"] if not at_open else t_open, "session": ctx["session"],
          "side": od.side, "qty": od.qty, "price": px, "why": od.why, "order": od.id, "parent": od.parent, "kind": od.kind, "res": ctx["res"], "coarse": ctx["coarse"], "at_open": at_open,
          "placed": od.placed}                                        # when its order was placed: the decision that made it
+    if od.position is not None:
+        f["position"] = od.position
     b.add_fill(f)
     return f, born
 
@@ -829,6 +833,8 @@ def _selftest():
     chk("a value order: a quarter of a unit bought at the open 40 is 0.00625 shares - the fill, the position and its attached stop (at 38) all carry that quantity",
         vb is not None and abs(vo[2][0]["qty"] - 0.25 / 40) < 1e-15 and abs(vb.pos - 0.25 / 40) < 1e-15 and vo[2][0]["price"] == 40
         and len(vb.orders) == 1 and abs(vb.orders[0].qty - 0.25 / 40) < 1e-15 and abs(vb.orders[0].level - 38.0) < 1e-9, vo)
+    vp, vn = one(Order("BUY", "MOO", value=0.5, position="P@1"), C(40, 41, 39.5, 40.5), cx=ctx), one(Order("BUY", "MOO", value=0.5), C(40, 41, 39.5, 40.5), cx=ctx)
+    chk("THE POSITION AN ORDER SERVES travels on its fill: a leg of position P@1 fills naming it; an order serving none fills naming none", vp[0] == "ok" and vp[2][0].get("position") == "P@1" and vn[0] == "ok" and "position" not in vn[2][0], (vp, vn))
     b = Book(1, 100)
     b.seq = 1
     b.orders.append(Order("SELL", "MOC", qty=1, why="close", session=op, id=1))

@@ -910,7 +910,7 @@ def account(G, books, b, shares="one"):
     oc = T.on_candles(books, G["starts"][:n], G["ends"][:n], closes)
     if isinstance(shares, tuple) and shares[0] == "slots":
         val, held, taken, skipped = T.value_slots(oc["trades"], closes, n, shares[1])
-        return {"trades": taken, "value": val, "held": held, "closes": closes, "skipped": len(skipped), "notTaken": skipped, "slots": int(shares[1])}
+        return {"trades": taken, "value": val, "held": held, "closes": closes, "skipped": len({t_.get("position", id(t_)) for t_ in skipped}), "notTaken": skipped, "slots": int(shares[1])}
     val, held = T.value_shares(oc["trades"], closes, n) if shares == "chosen" else T.value(oc["trades"], closes, n)
     return {"trades": oc["trades"], "value": val, "held": held, "closes": closes, "skipped": 0, "notTaken": []}
 
@@ -949,9 +949,9 @@ def _shares_of(cfg):
         import indicators as I
         import rules as RL
         rule = RL.decode(I.split_costs(spec)[0])
-        if rule.get("board") or rule.get("holding"):
+        if rule.get("board"):
             return "chosen"
-        return ("slots", int(rule["slots"])) if rule.get("universe") else "one"
+        return ("slots", int(rule["slots"])) if (rule.get("universe") or rule.get("holding")) else "one"
     return "one"
 
 

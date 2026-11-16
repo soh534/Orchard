@@ -2756,7 +2756,7 @@ function addSaved(name) {                            // A SAVED STRATEGY ADDED (
   if (R.costs) { d.costs = { ...R.costs }; }
   if (R.on) { d.on = R.on; }
   if (R.board) { d.board = { ...R.board }; }   // a board (2026-11-05): its heights choose the money
-  if (R.holding) { d.holding = JSON.parse(JSON.stringify(R.holding)); }   // A HOLDING (library/holding.py): its set, its grouping and its legs, carried as saved (its editor is not built yet)
+  if (R.holding) { d.holding = JSON.parse(JSON.stringify(R.holding)); if (R.slots >= 1) { d.slots = R.slots; } }   // A HOLDING (library/holding.py): its set, its grouping and its legs, carried as saved (its editor is not built yet)
   if (R.universe) { d.universe = JSON.parse(JSON.stringify(R.universe)); if (R.slots >= 1) { d.slots = R.slots; } }   // what it trades (2026-10-20) and its slots (2026-10-24)
   activeInds.push(d);
   return d;
@@ -2925,7 +2925,7 @@ function ruleServer(d, a, b, rows) {                 // the chip's rule as the e
     if (!out[part].length) { return null; }           // every line of a side switched off: no rule to run
   }
   if (d.unclear) { out.unclear = d.unclear; }
-  if (d.holding) { out.holding = JSON.parse(JSON.stringify(d.holding)); }   // a holding's pool and legs: the server checks them (holding.bad)
+  if (d.holding) { if (!(d.slots >= 1)) { return null; } out.holding = JSON.parse(JSON.stringify(d.holding)); out.slots = Math.round(d.slots); }   // a holding's pool and legs: the server checks them (holding.bad)
   if (d.universe) { if (d.universe.list && !d.universe.list.length) { return null; } if ("lineages" in d.universe && !d.universe.lineages) { return null; } if (!(d.slots >= 1)) { return null; } out.universe = d.universe.kind ? { kind: d.universe.kind } : "lineages" in d.universe ? { lineages: { ...d.universe.lineages }, avg: d.universe.avg } : { list: d.universe.list.slice() }; out.slots = Math.round(d.slots); }   // its universe and its slots (unfinished until N is typed, 2026-10-24) (2026-10-20): unfinished while a list names nothing
   return out;
 }

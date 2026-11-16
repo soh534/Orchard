@@ -6354,7 +6354,7 @@
     const optOf = n => [...$("strategy").options].find(o => o.value === "saved:" + n);
     try {
       const names = Object.keys(_savedStrats).filter(k => _savedStrats[k].rule);
-      const every = names.every(k => !!optOf(k)), rightGrey = names.every(k => optOf(k).disabled === !_savedStrats[k].universe);
+      const every = names.every(k => !!optOf(k)), rightGrey = names.every(k => optOf(k).disabled === !(_savedStrats[k].universe || _savedStrats[k].holding));   // a strategy runs as itself when it names what it trades: a universe, or a holding's set and grouping
       const c0 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 50, sres: "1D" });
       activeInds.push(c0);
       const rw = what => ({ chip: c0.id, what, obj: { num: 0 }, not: false });
@@ -6373,7 +6373,7 @@
       const whose = candleWord({}) === "this lifelong cluster's candle (its prices)" && candleWord({ on: "X" }) === "candle";
       window.subjectWord = wordWas;
       ok = names.length > 0 && every && rightGrey && atOnce && saysOnLife && silentElse && whose;
-      note = names.length + " saved rules: every one listed " + every + ", greyed exactly when it has no universe " + rightGrey + " · a save reaches the list at once, greyed with why " + atOnce + " · the editor says it on a lifelong chart " + saysOnLife + ", elsewhere nothing " + silentElse + " · the candle says whose it is " + whose;
+      note = names.length + " saved rules: every one listed " + every + ", greyed exactly when it names nothing it trades (no universe, no holding) " + rightGrey + " · a save reaches the list at once, greyed with why " + atOnce + " · the editor says it on a lifelong chart " + saysOnLife + ", elsewhere nothing " + silentElse + " · the candle says whose it is " + whose;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       window.chartIsLifelong = lifeWas; activeInds.length = n0; _ruleEdId = edWas; flush();
@@ -7805,8 +7805,8 @@
       const candle = async (p2, part) => { set(p2, "chip", "candle"); set(p2, "part", part); set(p2, "res", s50.sres); await settle(p2); };
       await candle("buy.0.while.0", "close"); set("buy.0.while.0", "what", "above"); set("buy.0.while.0", "obj", String(s50.id)); set("buy.0", "exec", "next_open");
       await candle("sell.0.while.0", "close"); set("sell.0.while.0", "what", "below"); set("sell.0.while.0", "obj", String(s50.id)); set("sell.0", "exec", "next_open");
-      d.holding = { set: "sectorfunds", grouping: { g: "name" }, legs: [{ share: 1, who: "every" }] };   // its editor is not built yet: the saved form carries it
-      const spoken = !!ruleServer(d, 0, 10) && JSON.stringify(ruleServer(d, 0, 10).holding) === JSON.stringify(d.holding);
+      d.holding = { set: "sectorfunds", grouping: { g: "name" }, legs: [{ share: 1, who: "every" }] }; d.slots = 3;   // its editor is not built yet: the saved form carries it, three positions at once, a third of the book each
+      const spoken = !!ruleServer(d, 0, 10) && JSON.stringify(ruleServer(d, 0, 10).holding) === JSON.stringify(d.holding) && ruleServer(d, 0, 10).slots === 3;
       _savedStrats = Object.assign({}, _savedStrats, { [SAVED]: recipeOf(d) });
       activeInds.splice(n0); _ruleEdId = edWas; flush();
       populateStrategySelect();
@@ -7819,8 +7819,8 @@
       const head = $("side").textContent, headOk = head.includes(SAVED) && !head.includes("Signal test");
       const funds = new Set(legs.map(L => L.ticker)), notNvda = !funds.has(ID.NVDA);
       const apart = [...funds].every(t => { const mine = legs.filter(L => L.ticker === t).sort((x, y) => x.inT - y.inT); return mine.every((L, k) => k === 0 || mine[k - 1].outT <= L.inT); });
-      const whole = legs.every(L => !L.short);
-      ok = spoken && offered && landed && picked && headOk && legs.length > 10 && funds.size >= 5 && rows.length === funds.size && notNvda && apart && whole;
+      const whole = legs.every(L => !L.short), atOnce = Math.max(...legs.map(L => legs.filter(M => M.inT <= L.inT && M.outT > L.inT).length)) <= 3;
+      ok = spoken && offered && landed && picked && headOk && legs.length > 10 && funds.size >= 5 && rows.length === funds.size && notNvda && apart && whole && atOnce;
       note = "its rule says the holding " + spoken + " \u00b7 offered " + offered + " \u00b7 landed " + landed + " \u00b7 the pick says it " + picked + " \u00b7 the head says it, no Signal test " + headOk + " \u00b7 " + legs.length + " legs over " + funds.size + " funds, the chart's name not among them " + notNvda + " \u00b7 a fund's legs never overlap " + apart + " \u00b7 long only " + whole;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
     finally { setStrategy("none"); activeInds.splice(n0); _ruleEdId = edWas; _savedStrats = savedWas; populateStrategySelect(); panelOpen = panelWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); selectedTicker = tkWas; flush(); }

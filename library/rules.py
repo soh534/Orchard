@@ -604,7 +604,7 @@ def _check(rule, chart, execs):
             raise ValueError(bad)
         if not _whole(rule.get("slots")) or rule["slots"] < 1:
             raise ValueError("a strategy over a universe holds up to N names, 1/N of its book each: slots (1 or more) is missing: %r" % (rule.get("slots"),))
-    elif "slots" in rule:
+    elif "slots" in rule and "holding" not in rule:                       # a holding's slots are its positions' (holding.bad)
         raise ValueError("slots belong to a strategy over a universe: this one trades this chart's security alone")
     if "unclear" in rule and rule["unclear"] not in ("hit", "missed"):
         raise ValueError("the unclear minute is hit or missed, got %r" % (rule["unclear"],))
