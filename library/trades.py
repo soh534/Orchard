@@ -783,6 +783,14 @@ def _selftest():
     e0s = [(t_["key"], t_.get("position"), round(t_["e0"], 12)) for t_ in takenp]
     chk("A POSITION OF SEVERAL LEGS TAKES ONE SLOT: P's two legs one slot (A 0.25, B 0.25), Q taken beside it (C 0.5), R not taken while P and Q are open, R2 taken once P has left (D 0.525 = half of 1.05); the book 1.05 at the end",
         e0s == [("A", "P", 0.25), ("B", "P", 0.25), ("C", "Q", 0.5), ("D", "R2", 0.525)] and [t_.get("position") for t_ in skippedp] == ["R"] and abs(vp[-1] - 1.05) < 1e-12 and abs(vp[3] - (0.25 * 1.1 + 0.25 + 0.5)) < 1e-12, (e0s, [t_.get("position") for t_ in skippedp], vp))
+    # A POSITION REFUSED IS REFUSED WHOLE: one slot; Q = C from candle 1, sold at candle 3; S's first leg E opens at candle 2 (Q open: S refused), its
+    # second leg F a candle later, at candle 3, where Q's sale has freed the slot - F is not taken: S was refused as one thing at its first leg
+    br = [("C", [P_(F(1, "BUY", 0.05, 20.0), "Q"), F(3, "SELL", 0.05, 20.0)]), ("E", [P_(F(2, "BUY", 0.1, 10.0), "S")]), ("F", [P_(F(3, "BUY", 0.1, 10.0), "S")])]
+    cr = {"C": [20] * 8, "E": [10] * 8, "F": [10] * 8}
+    vr, hr, takenr, skippedr = value_slots(on_candles(br, st8, st8 + 10 ** 9, cr)["trades"], cr, 8, 1)
+    chk("A POSITION REFUSED AT ITS FIRST LEG STAYS REFUSED: S's leg E not taken at candle 2 (Q holds the one slot), its leg F not taken at candle 3 though Q's sale freed the slot there; the book holds nothing after Q",
+        [(t_["key"], t_.get("position")) for t_ in takenr] == [("C", "Q")] and sorted((t_["key"], t_.get("position")) for t_ in skippedr) == [("E", "S"), ("F", "S")] and all(h_ is None for h_ in hr[3:]),
+        ([(t_["key"], t_.get("position")) for t_ in takenr], [(t_["key"], t_.get("position")) for t_ in skippedr], hr))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
