@@ -4511,11 +4511,15 @@ def _warm_world():
 
 
 def _serve():
-    """The serving process itself — a worker under a supervisor, or a lone --no-reload process."""
+    """The serving process itself — a worker under a supervisor, or a lone --no-reload process. ASKED FOR PORT 0, IT SERVES ON THE ONE THE
+    SYSTEM GIVES (a suite's server, app/suite.py): bound first, then that port is PORT for everything after - its compute children's door, its
+    readiness, its words - so no two servers asked for a port by the system can ever meet on one."""
+    global PORT
     _free_port(PORT)        # take over cleanly: kill any stale listener on this port first
     Thread(target=_warm_world, daemon=True).start()   # the worker warms itself too (its /members and /slots read the same world)
     handler = partial(Handler, directory=str(HERE))
     server = _Server(("", PORT), handler)
+    PORT = server.server_address[1]
     server.allow_reuse_address = True                # instant rebind across reloads (HTTPServer sets this already; explicit for intent)
     _OWN["server"] = server
     if "--compute-off" not in sys.argv:              # the process split (CHILDREN, _Pool); --compute-off = single-process for debugging
