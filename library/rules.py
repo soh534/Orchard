@@ -143,7 +143,7 @@ def family(spec):
         return "macd"
     if name in ("rank", "grank"):                              # a rank in a universe, inside a group, or a group's among groups (group_facts, 2026-10-23)
         return "rank"
-    if name in ("group", "gvalue", "othersgeo", "groupgeo"):     # a group's own line (group_facts, 2026-10-23): a line, 100 at the candle read; its value of a line; the geometric average of its group, or of its others, one line through time
+    if name in ("group", "gvalue", "othersgeo", "groupgeo", "placed"):   # placed: how many hold a place in its group by a line - a count, a line a place is read against (the place from the bottom: placed + 1 - rank)     # a group's own line (group_facts, 2026-10-23): a line, 100 at the candle read; its value of a line; the geometric average of its group, or of its others, one line through time
         return "line"
     if name in CANDLE_PARTS or name in PRICE_LINES or name in LEVELS or name in OWN_KIND or name in OF_INNER or name in AVERAGES_OF_DOLLARS:
         return "line"

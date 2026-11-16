@@ -1022,7 +1022,7 @@
       <select id="indSource" style="display:none" title="derivative of"></select>
       <span id="indSwSrcLbl" style="font-size:11px;color:var(--ink-5);display:none">of</span><select id="indSwSrc" style="font-size:11px;display:none" title="SWING EFFICIENCY: which swings indicator it reads - the same unit, turn size and view, and under auto the size auto listened to on each bar"></select><span id="indSwGndLbl" style="font-size:11px;color:var(--ink-5);display:none">ground from</span><select id="indSwGnd" style="font-size:11px;display:none" title="THE GROUND FROM A FINER ZIGZAG (2026-09-20): the span still starts at the chosen indicator's pivot N back, but the ground covered is walked along THIS swings chip's zigzag across that span. A range at the big scale reads near 0 and stays there, because the small swings cover ground while the price goes nowhere. 'the same chip' = the plain measure."></select><span id="indEffBackLbl" style="font-size:11px;color:var(--ink-5);display:none">pivots back</span><input id="indEffBack" type="number" min="2" step="2" value="2" style="width:40px;display:none" title="how many pivots back the span starts - EVEN, so it holds as many swings up as down and a range cancels toward 0 (an odd number is lifted to the next even one); 2 is the quickest, 4 smoother and slower">
       <select id="indRatA" style="font-size:11px;display:none" title="THE RATIO OF TWO INDICATORS: the indicator on top. Any single-valued indicator already on the chart, or the price. Add the two chips first, then divide them here; hiding them afterwards does not hide the ratio."></select><input id="indRatATk" placeholder="ticker" style="width:64px;font-size:11px;display:none" title="whose price (2026-10-20): blank = this chart, or any ticker"><span id="indRatLbl" style="font-size:12px;color:var(--ink-3);display:none">&divide;</span><select id="indRatB" style="font-size:11px;display:none" title="the indicator underneath"></select><input id="indRatBTk" placeholder="ticker" style="width:64px;font-size:11px;display:none" title="whose price (2026-10-20): blank = this chart, or any ticker">
-      <select id="indAmong" style="font-size:11px;display:none" title="A NAME'S LINE AGAINST ITS GROUP: its one choice, the grouping its group is read in - the map's own first; each grouping as the map's controls define it now"></select>
+      <select id="indAmong" style="font-size:11px;display:none" title="A NAME'S LINE AGAINST ITS GROUP, ITS PLACE IN ITS GROUP: their one choice, the grouping its group is read in - the map's own first; each grouping as the map's controls define it now"></select>
       </span>
       <span id="indOnLbl" class="glbl" style="display:none">on</span><select id="indOn" style="display:none" title="WHERE THE INDICATOR LIVES: this chart's series, or QQQ or SPY - computed on that ticker and drawn on its pane (adding one turns the pane on)"><option value="">this chart</option><option value="QQQ">QQQ</option><option value="SPY">SPY</option><option value="tk:">another ticker ...</option></select><input id="indOnTk" placeholder="ticker" style="width:64px;font-size:11px;display:none" title="ANY TICKER (2026-10-20): the indicator lives on the security holding this ticker now - typed, nothing fixed"><span id="indSresLbl" class="glbl" style="display:none">candle size</span><select id="indSres" style="display:none" title="ITS CANDLES: the chart's, or a set size - each value read from the regular session's candles of that size, shown from its candle's end and held until the next one ends, never a candle not over (a week's value from its last close, through the next week)"><option value="">as the chart</option><option value="1D">1 day</option><option value="1W">1 week</option><option value="1M">1 month</option><option value="4h">4 hours</option><option value="2h">2 hours</option><option value="1h">1 hour</option><option value="15m">15 minutes</option><option value="5m">5 minutes</option><option value="1m">1 minute</option></select>   <!-- WHERE IT READS, LAST: on / candles belong to whatever is being added - after its own settings, right before + add -->
       <button id="indAdd">+ add</button>
@@ -2504,7 +2504,7 @@ function profileRequest(t, bv, inst, a, b, size) {          // vpSrc + the view 
   const src = sel === "walls" ? "walls" : sel === "vwapd" ? "vwapd" : "vol";
   return { args: [A[0], A[1], A[2], A[3], A[4], A[5], src, i0, i1, 64, $("volDollar").checked, _impactInv, null] };
 }
-const IND_SERVER = { each: "pane", against: "pane", sweff: "pane", ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", boll: "overlay", kama: "overlay", hull: "overlay", rvwap: "overlay", rsi: "pane", crsi: "pane", ibs: "pane", atr: "pane", adx: "pane", chop: "pane", rangepct: "pane", dvol: "pane", beta: "pane", wiggle: "pane", ratio: "pane", rule: "overlay", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swturn: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay", sum: "pane", ret: "pane" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
+const IND_SERVER = { each: "pane", against: "pane", place: "pane", placed: "pane", sweff: "pane", ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", boll: "overlay", kama: "overlay", hull: "overlay", rvwap: "overlay", rsi: "pane", crsi: "pane", ibs: "pane", atr: "pane", adx: "pane", chop: "pane", rangepct: "pane", dvol: "pane", beta: "pane", wiggle: "pane", ratio: "pane", rule: "overlay", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swturn: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay", sum: "pane", ret: "pane" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
 const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = new Set(["secavg", "subavg", "secspy", "subsec"]);
 // ---- THE STRATEGY CHIP'S RULE (library/rules.py the language, library/rule_strategy.py runs it; this is its editor's model). d.rule = { buy: [line], sell: [line] }:
 //   line = { when: clause | null, while: [cond] }     between lines OR, inside a line AND; a line with no when = in (or out) while its conditions hold
@@ -2576,10 +2576,12 @@ function grpWords(grp) {                             // the grouping in words: i
 }
 const MAP_GROUPING = { sector: "sector", tree: "cluster", flat: "cluster", life: "cluster", super: "super", rank: "basket" };   // the map's grouping as the kind of group a name is read in (grpDefault: the map's controls define it); ego and none group no name
 function againstItem(kind) { return _subjects ? (_subjects.kinds[kind].machines.find(x => x.key === "against") || null) : null; }   // A NAME'S LINE AGAINST ITS GROUP as the server's set says it: its words, its spelling, its groupings
+function amongItem(kind, key) { return _subjects ? (_subjects.kinds[kind].machines.find(x => x.key === key) || null) : null; }   // A LINE OF A NAME READ IN ITS GROUP (its line against it, its place in it) as the server's set says it: its words, its spelling, its groupings where a grouping is its choice
+function placeChip(d) { return d.key === "place" || d.key === "placed"; }   // A MEMBER'S PLACE AMONG ITS GROUP, OR HOW MANY HOLD ONE: on a name's chart in the grouping it was added with (d.among), on a group's chart among the group on view
 uiView("the grouping a name's line reads against", () => {   // ITS ONE CHOICE, THE GROUPING: the groupings the set lists, the map's own first and chosen; each greyed where the name has no such group (the membership a run reads)
-  if (addType() !== "against" || !_subjects) { return null; }
-  const it = againstItem(addKind());
-  if (!it || !it.taken) { return null; }               // a subject that has no group of its own: the type says why, greyed
+  if (!["against", "place", "placed"].includes(addType()) || !_subjects) { return null; }
+  const it = amongItem(addKind(), addType());
+  if (!it || !it.taken || !it.groupings) { return null; }   // a place on a group's chart is among the group on view: no grouping to choose               // a subject that has no group of its own: the type says why, greyed
   const on = $("indOn").value, tk = on && !on.includes(":") ? on : selectedTicker, facts = nameFacts(tk), first = MAP_GROUPING[$("mapGroup").value] || null;
   const keys = first && it.groupings.includes(first) ? [first].concat(it.groupings.filter(g => g !== first)) : it.groupings;
   const items = keys.map(g => { const x = heldBy({ key: g, words: grpWords(grpDefault(g)), taken: true }, facts === undefined ? undefined : facts.error ? { taken: false, why: facts.error } : facts.groups[g]); return x.taken && !grpRecipe(grpDefault(g)) ? { ...x, taken: false, why: "the map's controls do not define it yet" } : x; });
@@ -3263,6 +3265,7 @@ function indSpec(d, a, b) {                          // a chip's spec: its own, 
 function indSpecLine(d, a, b) {                      // A CHIP'S SPEC WITHOUT WHERE IT LIVES (2026-10-15): its own, and the line it is of - name:params(line) - the chart's volume or dollar volume, or another chip's own spec (its column after it); null when that chip is gone
   const s = indSpecOwn(d, a, b);
   if (s && d.key === "each" && !d.of && d.ofId == null && !d.ofLine) { return "each(close)"; }   // each member's own close: "this chart" read for every member
+  if (s && placeChip(d) && !d.of && d.ofId == null && !d.ofLine) { return d.among ? s + "(close)" : "each(" + s + "(close))"; }   // A PLACE BY "THIS CHART": a name's by its own close; on a group's chart each member's by its own close, among the group on view - of a line for every member it is the place of that line (the server writes rank(each(L)) as each(rank(L)); of a line of the group's own, refused in its words)
   if (!s || (!d.of && d.ofId == null && !d.ofLine)) { return s; }
   if (d.of) { return s + "(" + d.of + ")"; }
   if (d.ofLine) { const inner = indSpecLine(d.ofLine, a, b); return inner ? s + "(" + inner + ")" : null; }   // of a line built in place (2026-10-21: the treemap's custom measure has no chips)
@@ -3274,6 +3277,7 @@ function savedOf(spec) { return spec && spec[0] === "$" ? languageOf(spec) : nul
 function eachChip(d) {                               // A CHIP OF EACH: a line for every member, at any depth - each itself, a saved line that is each, or an indicator of one
   if (!d) { return false; }
   if (d.key === "each" || (_language[d.key] && _language[d.key].each)) { return true; }
+  if (placeChip(d) && !d.among) { return true; }    // a place on a group's chart: one line per member
   if (d.of) { const t = savedOf(d.of); return !!(t && t.each); }
   return d.ofId != null && eachChip(activeInds.find(y => y.id === d.ofId));
 }
@@ -3291,6 +3295,7 @@ function indSpecOwn(d, a, b) {
   if (_language[d.key]) { return lineFill(d.key, d.period); }   // a saved line as a chip: by its name
   if (d.key === "gline") { return "group"; }         // a group's own line (subjectSpec names the group)
   if (d.key === "against") { const gT = grpTag(d.among), it = againstItem("name"); return gT && it ? it.spec + gT : null; }   // A NAME'S LINE AGAINST ITS GROUP: the server's spelling, the grouping's tag after it
+  if (placeChip(d)) { const it = amongItem(d.among ? "name" : "group", d.key); if (!it) { return null; } if (!d.among) { return it.spec; } const gT = grpTag(d.among); return gT ? it.spec + gT : null; }   // A PLACE: the server's word, the grouping's tag after it on a name's chart
   if (d.key === "each") { return "each"; }           // EACH: its input is the line every member reads (indSpecLine), the chart's own close when none is chosen
   if (d.key === "breadth") { return d.period >= breadthLeast() ? "breadth:" + Math.round(d.period) : null; }
   if (partOf(d.key)) { return d.key; }   // a candle's part as a line of its own (2026-10-21: a line built in place may be the close or the dollar volume itself)
@@ -4448,7 +4453,7 @@ function sizeWords(r) { return _sizeWords[r] || r; }   // a candle size as a per
 function indLabel(d) {
   if (d.key === "read") { return d.words; }      // what a strategy read: the server's words for the line                            // chip + pane label: its own, the line it is of, and where it lives when that is another source - or a measure's words when its line is a measure's (ONE WORD FOR ONE FACT, 2026-11-03: "net flow 21", never "sum 21 of money flow")
   const W = languageWords(d);
-  const s = d.key === "each" ? "each member's " + (indOfLabel(d) || "close") : W != null ? W : indLabelOwn(d) + (indOfLabel(d) && d.key !== "rank" ? " of " + indOfLabel(d) : "")   // a rank's own words already say the line it ranks BY (2026-10-21) + (daysMade(d) ? " \u00b7 not drawn: made with a period in days - an indicator is fed a count of candles now: remove it and add it again" : "");
+  const s = d.key === "each" ? "each member's " + (indOfLabel(d) || "close") : W != null ? W : indLabelOwn(d) + (indOfLabel(d) && d.key !== "rank" ? (placeChip(d) ? " by " : " of ") + indOfLabel(d) : "")   // a rank's own words already say the line it ranks BY (2026-10-21) + (daysMade(d) ? " \u00b7 not drawn: made with a period in days - an indicator is fed a count of candles now: remove it and add it again" : "");
   const whose = d.grp ? grpWords(d.grp) + "'s " : "";   // a group's line says whose it is
   return whose + ((d.on || d.sres) ? s + (d.on ? " \u00b7 " + tickerOf(d.on) : "") + (d.sres ? " \u00b7 " + sizeWords(d.sres) : "") : s);
 }
@@ -4456,6 +4461,7 @@ function indLabelOwn(d) {
   if (_language[d.key]) { return _language[d.key].words + (_language[d.key].holes.length ? " " + d.period : ""); }   // a saved line as a chip: its words, with its number when it has one
   if (d.key === "gline") { return "line"; }
   if (d.key === "against") { return againstItem("name").words.replace(/ its group$/, " ") + grpWords(d.among); }   // the server's words, its grouping said: 'close ÷ the others of its sector (S&P 500)' (the boot waits for the set before any chip is laid)
+  if (placeChip(d)) { const w = (amongItem(d.among ? "name" : "group", d.key) || { words: d.key }).words; return d.among ? w.replace(/ its group$/, " ") + grpWords(d.among) : "each member's " + w.replace(/ its group$/, " the group"); }   // a place's words, its grouping said; the line it orders by follows (indLabel)
    // its words are the server's set's (subjects): one word for one fact
   if (d.key === "breadth") { return "breadth above own SMA " + (d.period || "?"); }
   if (partOf(d.key)) { return partWords(d.key); }   // a candle's part as a line (2026-10-21)
@@ -5308,7 +5314,8 @@ $("indAdd").addEventListener("click", async () => {
   else if (key === "sweff") { /* its two inputs were read above: the swings chip and the pivots back */ }
   else if (key === "rule") { const sw0 = activeInds.find(x => x.key === "swings" && !x.autoK && !x.on && !x.sres); d.rule = sw0 ? { buy: [{ when: { chip: sw0.id, what: "upturn", obj: null }, while: [], exec: "" }], sell: [{ when: { chip: sw0.id, what: "downturn", obj: null }, while: [], exec: "" }] } : { buy: [], sell: [] }; _ruleEdId = d.id; }
   else if (key === "ratio") { const pick = v => v === "price" ? "price" : +v; d.a = pick($("indRatA").value); d.b = pick($("indRatB").value); if (d.a === "price" && typedSecurity("indRatATk")) { d.aOn = typedSecurity("indRatATk"); } if (d.b === "price" && typedSecurity("indRatBTk")) { d.bOn = typedSecurity("indRatBTk"); } }
-  else if (key === "against") {                    // A NAME'S LINE AGAINST ITS GROUP: its one choice, the grouping - as the map's controls define it now, kept on the chip (what it read stays what it read)
+  else if (placeChip({ key }) && addKind() !== "name") { /* a place on a group's chart: among the group on view, no grouping to choose */ }
+  else if (key === "against" || placeChip({ key })) {   // A NAME'S LINE AGAINST ITS GROUP, ITS PLACE IN IT: their one choice, the grouping - as the map's controls define it now, kept on the chip (what it read stays what it read)
     const o = $("indAmong").selectedOptions[0];
     if (!o || !o.value || o.disabled) { $("indDecides").style.display = ""; sayDecides(o && o.value ? o.textContent.replace(/\s+/g, " ") : "choose its grouping first"); $("indDecides").style.color = tone("short"); return; }
     d.among = grpDefault(o.value);
