@@ -78,7 +78,6 @@ STORM_N, STORM_WINDOW, STORM_PAUSE = 4, 60.0, 600.0
 FETCH_FAILING_AFTER = 3600.0
 RELOAD_EXIT = 3                                       # a child's "code changed - respawn me" (serve.py's _RELOAD_EXIT, the trader's exit between cycles)
 ENDED_BY_WINDOWS = 0x40010004
-OWN, MACHINE, SESSION = env.FOREGROUND, env.BACKGROUND, env.SESSION
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
 GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/swing_strategy.py", "library/engine_chart.py", "library/readers.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "app/serve.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/releases.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py", "library/keeper.py",
@@ -330,18 +329,23 @@ class Child:
     def alive(self):
         return self.p is not None and self.p.poll() is None
 
+    def environ(self, extra=None):
+        """The environment this child is started with: the one start builds, and the one the rig starts a stand-in with."""
+        kid_env = dict(os.environ, ORCHARD_PRIORITY=env.BACKGROUND)       # a child stands where this supervisor names it: the machine's own work unless named otherwise (env.stand_as)
+        kid_env.update(self.env)
+        kid_env.update(extra or {})
+        kid_env.setdefault("PYTHONIOENCODING", "utf-8")
+        return kid_env
+
     def start(self, extra=None):
-        env = dict(os.environ, ORCHARD_PRIORITY=MACHINE)       # a child stands where this supervisor names it: the machine's own work unless named otherwise (env.stand_as)
-        env.update(self.env)
-        env.update(extra or {})
-        env.setdefault("PYTHONIOENCODING", "utf-8")
+        kid_env = self.environ(extra)
         flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)   # no console of its own (a console child of a windowless parent would get a fresh window, 2026-09-27)
         if self.own_log:
             logs_dir().mkdir(parents=True, exist_ok=True)
             with open(logs_dir() / (self.name + ".crash.log"), "ab") as out:     # what it says before its own log is open, or dying natively
-                self.p = subprocess.Popen(self.argv, cwd=self.cwd, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
+                self.p = subprocess.Popen(self.argv, cwd=self.cwd, env=kid_env, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
         else:
-            self.p = subprocess.Popen(self.argv, cwd=self.cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags)
+            self.p = subprocess.Popen(self.argv, cwd=self.cwd, env=kid_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags)
             threading.Thread(target=self._pump, args=(self.p,), daemon=True).start()
         self.pid = self.p.pid
         self.started = time.time()
@@ -542,12 +546,12 @@ def dev_child(live, sup_pid):
     if not cfg or not cfg.get("path"):
         return None
     dev, port = Path(cfg["path"]), int(cfg.get("port") or DEV_PORT)
-    env = {"ORCHARD_SUP_PID": str(sup_pid), "ORCHARD_LOCAL": str(paths.LOCAL), "ORCHARD_STATE": str(paths.verify_state(dev)), "ORCHARD_PRIORITY": OWN}
+    kid_env = {"ORCHARD_SUP_PID": str(sup_pid), "ORCHARD_LOCAL": str(paths.LOCAL), "ORCHARD_STATE": str(paths.verify_state(dev)), "ORCHARD_PRIORITY": env.FOREGROUND}
     import polygon_fetch as _pf
     k_ = _pf.key_in(Path(live) / ".env")
     if k_:
-        env["POLYGON_API_KEY"] = k_
-    return Child("dev", [PY, dev / "app" / "serve.py", str(port), "--worker", "--verify"], cwd=dev / "app", env=env,
+        kid_env["POLYGON_API_KEY"] = k_
+    return Child("dev", [PY, dev / "app" / "serve.py", str(port), "--worker", "--verify"], cwd=dev / "app", env=kid_env,
                  blocked=lambda: ("the dev checkout %s is not there (--set-dev)" % dev) if not (dev / "app" / "serve.py").exists()
                  else ("port %d is answered by a server the supervisor did not start - close it" % port) if port_answers(port) else None)
 
@@ -564,7 +568,7 @@ def proving_child(live, sup_pid):
     dev = Path(cfg["path"])
     import proving as _pv
     port = _pv.PORT
-    base = {"ORCHARD_SUP_PID": str(sup_pid), "ORCHARD_LOCAL": str(paths.LOCAL), "ORCHARD_PRIORITY": SESSION}   # it proves a session's steps: it stands as a session's own, below the gate
+    base = {"ORCHARD_SUP_PID": str(sup_pid), "ORCHARD_LOCAL": str(paths.LOCAL), "ORCHARD_PRIORITY": env.SESSION}   # it proves a session's steps: it stands as a session's own, below the gate
 
     def made():
         r = subprocess.run([PY, str(dev / "app" / "proving.py"), "--standing-env"], cwd=str(dev), env=dict(os.environ, PYTHONIOENCODING="utf-8", **base),
@@ -596,6 +600,11 @@ def set_dev(arg):
 class _Ran:
     def __init__(self, returncode, stdout, stderr):
         self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+
+
+def landing_env(**named):
+    """THE LANDING'S OWN WORK STANDS IN THE BACKGROUND (env.stand_as): the environment of a gate's rigs and suite, the nightly suite and a warm."""
+    return dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", ORCHARD_PRIORITY=env.BACKGROUND, **named)
 
 
 def run_rig(cmd, cwd, env, timeout):
@@ -852,9 +861,9 @@ class Versions:
 
     def child(self, sha, port, front):
         d = self.folder(sha)
-        env = dict(self.machine_env(), ORCHARD_SUP_PID=str(self.sup_pid), ORCHARD_SUP_FILE=str(sup_dir() / "supervisor.pid"), ORCHARD_LOG=str(logs_dir() / "server.log"),
-                   ORCHARD_PRIORITY=OWN if front else MACHINE)   # a release beside the one answering waits in the background until it takes the port
-        return Child("server", [PY, d / "app" / "serve.py", str(port), "--worker"] + (["--front", str(self.front)] if front else []), cwd=d / "app", env=env, own_log=True, on_start=self._started,
+        kid_env = dict(self.machine_env(), ORCHARD_SUP_PID=str(self.sup_pid), ORCHARD_SUP_FILE=str(sup_dir() / "supervisor.pid"), ORCHARD_LOG=str(logs_dir() / "server.log"),
+                   ORCHARD_PRIORITY=env.FOREGROUND if front else env.BACKGROUND)   # a release beside the one answering waits in the background until it takes the port
+        return Child("server", [PY, d / "app" / "serve.py", str(port), "--worker"] + (["--front", str(self.front)] if front else []), cwd=d / "app", env=kid_env, own_log=True, on_start=self._started,
                      blocked=(lambda: ("port %d is answered by a server the supervisor did not start - close it" % self.front) if port_answers(self.front) else None) if front else None)
 
     def _started(self, child):
@@ -965,10 +974,13 @@ class Versions:
             plog.write(ln)
         plog.write("provision -> exit %d" % r.returncode)
 
+    def _warm_env(self):
+        return landing_env(**self.machine_env(), ORCHARD_ANSWERING_PORT=str(self.port))
+
     def _warm(self, d, port, old_port, glog):
         """The commit's own warm, in its own folder: the commit declares what it is (as it declares its gate). -> its verdict."""
-        env = dict(os.environ, **self.machine_env(), PYTHONIOENCODING="utf-8", PYTHONUTF8="1", ORCHARD_ANSWERING_PORT=str(self.port), ORCHARD_PRIORITY=MACHINE)
-        p = subprocess.Popen([PY, str(d / "app" / "landing.py"), "--warm", str(port), str(old_port)], cwd=str(d / "app"), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+        kid_env = self._warm_env()
+        p = subprocess.Popen([PY, str(d / "app" / "landing.py"), "--warm", str(port), str(old_port)], cwd=str(d / "app"), env=kid_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         last = None
         for line in p.stdout:
@@ -1031,7 +1043,7 @@ class Versions:
             return False
         old, old_port, old_sha = self.current, self.port, self.sha
         nxt.argv += ["--front", str(self.front)]       # from now on a crash of this one binds the port itself, in the foreground
-        nxt.env["ORCHARD_PRIORITY"] = OWN
+        nxt.env["ORCHARD_PRIORITY"] = env.FOREGROUND
         nxt.blocked = old.blocked
         self.children[self.children.index(old)] = nxt
         self.current, self.sha, self.port = nxt, sha, port
@@ -1168,10 +1180,10 @@ class Code:
             if c != 0:
                 res = {"ok": False, "tail": ["worktree add failed: " + (err or out)[:300]], "rigs": 0}
             else:
-                env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", ORCHARD_PRIORITY=MACHINE)   # the gate is the landing's: its rigs, its suite and their servers and browser stand there, above every session's work
-                env.pop("ORCHARD_LOCAL", None)        # the worktree's own (empty) .local: the gate's rigs are pure, and the live state is never theirs
+                kid_env = landing_env()   # the gate is the landing's: its rigs, its suite and their servers and browser stand there, above every session's work
+                kid_env.pop("ORCHARD_LOCAL", None)        # the worktree's own (empty) .local: the gate's rigs are pure, and the live state is never theirs
                 if self.gate_cmds is None:                 # THE COMMIT DECLARES ITS GATE (2026-10-03): its own rigs and suite, asked of its own code - a commit that removes a rigged file is gated by its own list, never by the one this process started with
-                    gl = subprocess.run([PY, "app/supervisor.py", "--gate-list"], cwd=str(wt), capture_output=True, text=True, timeout=120, env=env, encoding="utf-8", errors="replace")
+                    gl = subprocess.run([PY, "app/supervisor.py", "--gate-list"], cwd=str(wt), capture_output=True, text=True, timeout=120, env=kid_env, encoding="utf-8", errors="replace")
                     declared = json.loads(gl.stdout) if gl.returncode == 0 else None
                     if not declared or not declared.get("rigs") or not declared.get("suite"):
                         raise RuntimeError("the commit's gate list could not be read: %s" % ((gl.stderr or gl.stdout or "").strip()[-300:] or "exit %d" % gl.returncode))
@@ -1183,7 +1195,7 @@ class Code:
                     said = proves(bodies.split("\x00"))
                     asked = gate_suite(said, self.nightly.get("suite_secs"))
                     glog.write("the steps it proves: %s" % (said or "none (rigs only)"))
-                    senv = dict(env, ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(wt)))   # the machine's data, read by the suite as of the frozen world's moment (nothing asked of a feed, so no key); the worktree's own state
+                    senv = dict(kid_env, ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(wt)))   # the machine's data, read by the suite as of the frozen world's moment (nothing asked of a feed, so no key); the worktree's own state
                     if asked:
                         glog.write("the suite's cap: %d s (its measured length: %s)" % (asked[1], self.nightly.get("suite_secs") or "none yet"))
                         cmds = cmds + [("suite", [PY, *declared["suite"].split()] + asked[0], senv, asked[1] + SUITE_GRACE)]
@@ -1192,7 +1204,7 @@ class Code:
                     if isinstance(cmd, tuple):
                         label, cmd, cenv, tmo = cmd
                     else:
-                        label, cenv, tmo = " ".join(Path(str(a)).name if i == 0 else str(a) for i, a in enumerate(cmd))[:120], env, 900
+                        label, cenv, tmo = " ".join(Path(str(a)).name if i == 0 else str(a) for i, a in enumerate(cmd))[:120], kid_env, 900
                     t1 = time.time()
                     r = run_rig([str(a) for a in cmd], str(wt), cenv, tmo)   # a rig past its timeout is ended with its whole process tree (the suite's servers included) and counted red
                     text = (r.stdout or "") + (r.stderr or "")
@@ -1513,13 +1525,13 @@ class Code:
             if c != 0:
                 res["tail"] = ["worktree add failed: " + (err or out)[:300]]
             else:
-                env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(wt)), ORCHARD_PRIORITY=MACHINE)
-                gl = subprocess.run([PY, "app/supervisor.py", "--gate-list"], cwd=str(wt), capture_output=True, text=True, timeout=120, env=env, encoding="utf-8", errors="replace")
+                kid_env = landing_env(ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(wt)))
+                gl = subprocess.run([PY, "app/supervisor.py", "--gate-list"], cwd=str(wt), capture_output=True, text=True, timeout=120, env=kid_env, encoding="utf-8", errors="replace")
                 suite = json.loads(gl.stdout)["suite"]
                 cap = _suite.suite_cap(length)
                 nlog.write("the suite's cap: %d s (its measured length: %s)" % (cap, length or "none yet"))
                 t1 = time.time()
-                r = run_rig([PY, *suite.split(), "--timeout", str(cap)], str(wt), env, cap + SUITE_GRACE)
+                r = run_rig([PY, *suite.split(), "--timeout", str(cap)], str(wt), kid_env, cap + SUITE_GRACE)
                 text = (r.stdout or "") + (r.stderr or "")
                 res["suite_secs"] = suite_length(text, time.time() - t1, length)
                 res["ok"] = r.returncode == 0
@@ -1553,16 +1565,16 @@ class Code:
 
 
 # ---- notify -----------------------------------------------------------------------------------------------------------------------
-OWN = "own"
+OWNER = "own"
 SESSIONS = "the sessions"                             # the sessions do - everything the machine does by itself
 
 
 class Alert(str):
-    """AN ALERT REACHES WHO ACTS ON IT: its words, and `to` - who acts on it, OWN or SESSIONS - a fact of its kind, stated where it is
+    """AN ALERT REACHES WHO ACTS ON IT: its words, and `to` - who acts on it, OWNER or SESSIONS - a fact of its kind, stated where it is
     born (active_events, the probe's events). The notifier says none that does not carry it."""
 
     def __new__(cls, text, to):
-        if to not in (OWN, SESSIONS):
+        if to not in (OWNER, SESSIONS):
             raise ValueError("an alert reaches a person or the sessions, not %r" % (to,))
         a = super().__new__(cls, text)
         a.to = to
@@ -1629,9 +1641,9 @@ class Notifier:
             if not isinstance(text, Alert):
                 raise TypeError("an alert is said to who acts on it: %r was born without (Alert)" % (k,))
             self.notified[k] = time.time()
-            self.log.write("alert for %s: %s" % ("a person" if text.to == OWN else text.to, k))
+            self.log.write("alert for %s: %s" % ("a person" if text.to == OWNER else text.to, k))
             fileio.append_line(alerts_file(), json.dumps({"at": now_s(), "key": k, "to": text.to, "text": str(text)}))
-            if text.to == OWN:
+            if text.to == OWNER:
                 if self.popup_fn("Orchard: " + k, text):
                     self.popped.append(k)
                 self.send("Orchard: " + k, text)
@@ -1908,7 +1920,7 @@ class Supervisor:
             ev.update(self.probe.events())
         for b in self.books:
             if b.get("status") in ("halted", "in trouble"):
-                ev["book %s %s" % (b["name"], b.get("status"))] = Alert(b.get("reason", ""), OWN)
+                ev["book %s %s" % (b["name"], b.get("status"))] = Alert(b.get("reason", ""), OWNER)
         import refresh
         why = refresh.failing()
         if why:
@@ -1968,7 +1980,7 @@ class Supervisor:
               "code": self.code.status(), "children": [ch.status() for ch in self.children],
               "experience": {"probe": self.probe.last, "service_level": self.probe.service_level(), "standing": self.probe.standing} if self.probe is not None else None, "gateway": self.gateway, "books": self.books, "trader": trader_round(),
               "notify": {"configured": self.notifier.configured(), "popups": True, "active": sorted(active),
-                         "own": [{"key": k, "text": str(t)} for k, t in sorted(active.items()) if t.to == OWN]},
+                         "own": [{"key": k, "text": str(t)} for k, t in sorted(active.items()) if t.to == OWNER]},
               "events": self.events[-50:], "logs": sorted(log_files()), "disk": self.disk}
         with self.lock:
             self.status = st
@@ -2241,6 +2253,16 @@ def run(port=PORT, server_port=SERVER_PORT, trader=True):
 
 
 # ---- rigs ---------------------------------------------------------------------------------------------------------------------------
+def _stood(py, kid_env):
+    """A stand-in started with a child's environment, as the supervisor builds it: it loads env, which takes the standing the environment names or refuses it,
+    and says the standing the system reads back (env.standing_of) - the child's class as env itself knows it, never a name the supervisor binds."""
+    r = subprocess.run([py, "-c", "import sys; sys.path.insert(0, %r); import env; print(env.standing_of(*env.standing_read()))" % str(ROOT / "library")],
+                       cwd=str(ROOT), env=kid_env, capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        return "refused: " + (r.stderr or r.stdout or "").strip()[-200:]
+    return r.stdout.strip()
+
+
 def _probe_rig(check, tmp):
     """The probe in turn over what a person can load, the alert after three silences, and the service level read from the server's minutes."""
     R = landing.Reply                                  # every hand-made answer is the ask's own kind: no rig hands a shape the real ask does not have
@@ -2385,6 +2407,11 @@ def _versions_rig(check, tmp, py):
         check("A GREEN COMMIT: its folder, its server beside the one answering on a port the system gave, the warm, the port handed, the old one told to leave, in that order; the new one is the child now and a crash of it binds the port",
               stood and names == ["provision", "up", "up", "warm", "hand", "leave"] and said[1:3] == [("up", port_b), ("up", JUDGE_PORT)] and said[3] == ("warm", "bbb", port_b, JUDGE_PORT) and port_b not in (port_a, JUDGE_PORT)
               and new is not old and new.alive() and new.argv[-2:] == ["--front", str(SERVER_PORT)] and v.sha == "bbb", said)
+        stood_ = {"the release on its port": _stood(py, Versions.child(v, "fff", a_port(), True).environ()), "a release beside it": _stood(py, Versions.child(v, "fff", a_port(), False).environ()),
+                  "the release once it has taken the port": _stood(py, new.environ()), "the warm": _stood(py, Versions._warm_env(v))}
+        check("A RELEASE STANDS WHERE ITS PLACE SAYS, READ BACK FROM A REAL PROCESS: started with the environment the supervisor's own code builds, the release on its port and the one that "
+              "has taken it stand in the foreground, a release beside it and the warm in the background (env.standing_of)",
+              stood_ == {"the release on its port": env.FOREGROUND, "a release beside it": env.BACKGROUND, "the release once it has taken the port": env.FOREGROUND, "the warm": env.BACKGROUND}, stood_)
         rel_ = fileio.read_json(v.kept)
         rb_ = rel_["releases"].get(str(port_b)) or {}
         check("THE RELEASES ARE A SET, KEPT ON DISK so the next supervisor finds them (2026-11-10): the new one answering, listed with what it said it is "
@@ -2514,7 +2541,7 @@ def _versions_rig(check, tmp, py):
               "service level missed" in ev_slow and ev_slow["service level missed"].to == SESSIONS and "ORCHARD ALERT" in w_slow and "service level missed" in w_slow
               and pop_slow == [] and bar_slow == [], (w_slow, pop_slow, bar_slow))
         check("...a halted book reaches all three: the waiter, the pop-up and the bar, in its words as they stand, saying what resumes it - and the service level, standing beside it, still not the bar",
-              ev_book["book weekly_paper halted"].to == OWN and "book weekly_paper halted" in w_book and "service level missed" not in w_book and pop_book == ["Orchard: book weekly_paper halted"]
+              ev_book["book weekly_paper halted"].to == OWNER and "book weekly_paper halted" in w_book and "service level missed" not in w_book and pop_book == ["Orchard: book weekly_paper halted"]
               and [a["key"] for a in bar_book] == ["book weekly_paper halted"] and "IBKR refused the order" in bar_book[0]["text"] and "WHAT RESUMES IT" in bar_book[0]["text"], (w_book, pop_book, bar_book))
         said.clear()
         stood = v.stand("ddd")
@@ -2716,10 +2743,10 @@ def _selftest():
     check("green gate: the live checkout fast-forwarded to origin", landed and code.head == sha_two and (A / "f.txt").read_text() == "two\n", (code.head, sha_two))
     check("the gate ran in a worktree of the live repo", code.gate[sha_two]["worktree"].startswith(str(sup_dir())) and code.gate[sha_two]["rigs"] == 1)
     stands = "import sys; sys.path.insert(0, %r); import env; s = env.standing_read(); print('standing', *s); sys.exit(0 if env.standing_of(*s) == %r else 1)"
-    code.gate_cmds = [[py, "-c", stands % (str(ROOT / "library"), MACHINE)]]
+    code.gate_cmds = [[py, "-c", stands % (str(ROOT / "library"), env.BACKGROUND)]]
     r_st = code.run_gate(sha_two)
     code.gate_cmds = green
-    kid = Child("standing", [py, "-c", stands % (str(ROOT / "library"), MACHINE)], cwd=ROOT)
+    kid = Child("standing", [py, "-c", stands % (str(ROOT / "library"), env.BACKGROUND)], cwd=ROOT)
     kid.start()
     kid_code = kid.p.wait(timeout=60)
     check("A GATE STANDS AS THE LANDING'S, AND A CHILD AS THE MACHINE'S, WHOEVER RUNS THE SUPERVISOR: from this rig (a session's own when a session runs it: the idle class, low memory and I/O, "
@@ -2729,15 +2756,25 @@ def _selftest():
     dev_was = dev_kept.read_text(encoding="utf-8") if dev_kept.exists() else None
     sup_dir().mkdir(parents=True, exist_ok=True)
     fileio.write_json(dev_kept, {"path": str(ROOT), "port": DEV_PORT})
+    ibkr_ = LOCAL / "ibkr" / "paper.json"                     # the rig's own state: IBKR configured, so the gateway is one of the children
+    ibkr_.parent.mkdir(parents=True, exist_ok=True)
+    ibkr_.write_text("{}", encoding="utf-8")
     try:
-        dv_, pv_ = dev_child(ROOT, os.getpid()), proving_child(ROOT, os.getpid())
+        kids_ = default_children(ROOT, os.getpid(), None, trader=True)[1:]
     finally:
+        ibkr_.unlink()
         if dev_was is None:
             dev_kept.unlink()
         else:
             dev_kept.write_text(dev_was, encoding="utf-8")
-    check("THE SERVERS A PERSON LOOKS AT STAND IN A PERSON'S CLASS, THE STANDING PROVING SERVER AS A SESSION'S OWN: the dev server is named a person's (with live), the proving server a session's",
-          dv_.env.get("ORCHARD_PRIORITY") == OWN and pv_.env.get("ORCHARD_PRIORITY") == SESSION, (dv_.env.get("ORCHARD_PRIORITY"), pv_.env.get("ORCHARD_PRIORITY")))
+    stood_ = {k_.name: _stood(py, k_.environ()) for k_ in kids_}
+    check("EVERY CHILD STANDS WHERE ITS KIND SAYS, READ BACK FROM A REAL PROCESS: each child the supervisor starts beside the release, its environment as the supervisor's own code builds it, "
+          "started as a stand-in that loads env: the dev server in the foreground, the standing proving server as a session's own, the refresh, trader, backup, maker, gateway and capture in the background",
+          stood_ == {"refresh": env.BACKGROUND, "trader": env.BACKGROUND, "backup": env.BACKGROUND, "maker": env.BACKGROUND, "gateway": env.BACKGROUND, "dev": env.FOREGROUND,
+                     "proving": env.SESSION, "capture": env.BACKGROUND}, stood_)
+    stood_ = {"the nightly suite": _stood(py, landing_env()), "a gate's suite": _stood(py, dict(landing_env(), ORCHARD_LOCAL=str(LOCAL)))}
+    check("THE LANDING'S SUITES STAND IN THE BACKGROUND, READ BACK FROM A REAL PROCESS (landing_env, the environment of the gate, its suite, the nightly and the warm)",
+          stood_ == {"the nightly suite": env.BACKGROUND, "a gate's suite": env.BACKGROUND}, stood_)
     (B / "f.txt").write_text("three\n"); g(B, "commit", "-q", "-am", "three"); g(B, "push", "-q")
     sha_three = g(B, "rev-parse", "HEAD").stdout.strip()
     opened_by(accept_line("claude-fable-x", sha_three), sha_three)
@@ -3172,7 +3209,7 @@ def _selftest():
     sent = []
     popped = []
     n = Notifier(slog, send=lambda s, b: sent.append(s), popup=lambda t_, b_: popped.append((t_, b_)) or True)
-    halted = {"book x halted": Alert("boom", OWN)}
+    halted = {"book x halted": Alert("boom", OWNER)}
     n.sync(halted); n.sync(halted)
     check("an alert for a person is sent once while it lasts - the email and the Windows pop-up, each once", sent == ["Orchard: book x halted"] and popped == [("Orchard: book x halted", "boom")], (sent, popped))
     n.sync({}); n.sync(halted)
@@ -3193,7 +3230,7 @@ def _selftest():
     nB.sync(halted)
     nB.sync({}); nB.sync(halted)
     check("a restarted supervisor keeps what it said: an alert still active is not popped again; once it cleared and returned it is", poppedB == ["Orchard: book x halted"], poppedB)
-    check("no mail config: no email, the pop-up still goes (it needs no account)", (lambda q: (q.sync({"book y halted": Alert("r", OWN)}), q.popped)[1])(Notifier(slog, cfg_path=tmp / "none.json", popup=lambda t_, b_: True)) == ["book y halted"])
+    check("no mail config: no email, the pop-up still goes (it needs no account)", (lambda q: (q.sync({"book y halted": Alert("r", OWNER)}), q.popped)[1])(Notifier(slog, cfg_path=tmp / "none.json", popup=lambda t_, b_: True)) == ["book y halted"])
     check("no config = not configured (recorded, not sent)", Notifier(slog, cfg_path=tmp / "none.json", popup=lambda t_, b_: False).configured() is False)
 
     # (d) the status server
@@ -3311,5 +3348,5 @@ if __name__ == "__main__":
         install_service(); sys.exit(0)
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else PORT
     sport = int(sys.argv[sys.argv.index("--server-port") + 1]) if "--server-port" in sys.argv else SERVER_PORT
-    env.stand_as(MACHINE)                                  # THE SUPERVISOR IS THE MACHINE'S: the keeper loop that starts it never changes and names nothing, so its run says where it stands, and its own commands stand with it
+    env.stand_as(env.BACKGROUND)                                  # THE SUPERVISOR IS THE MACHINE'S: the keeper loop that starts it never changes and names nothing, so its run says where it stands, and its own commands stand with it
     run(port=port, server_port=sport, trader="--no-trader" not in sys.argv)
