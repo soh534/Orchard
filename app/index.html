@@ -2516,7 +2516,7 @@ function profileRequest(t, bv, inst, a, b, size) {          // vpSrc + the view 
   const src = sel === "walls" ? "walls" : sel === "vwapd" ? "vwapd" : "vol";
   return { args: [A[0], A[1], A[2], A[3], A[4], A[5], src, i0, i1, 64, $("volDollar").checked, _impactInv, null] };
 }
-const IND_SERVER = { flow: "pane", each: "pane", against: "pane", othersof: "pane", place: "pane", placed: "pane", sweff: "pane", ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", boll: "overlay", kama: "overlay", hull: "overlay", rvwap: "overlay", rsi: "pane", crsi: "pane", ibs: "pane", atr: "pane", adx: "pane", chop: "pane", rangepct: "pane", dvol: "pane", beta: "pane", wiggle: "pane", ratio: "pane", rule: "overlay", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swturn: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay", sum: "pane", ret: "pane" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
+const IND_SERVER = { flow: "pane", each: "pane", against: "pane", othersof: "pane", place: "pane", placed: "pane", sweff: "pane", ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", boll: "overlay", kama: "overlay", hull: "overlay", rvwap: "overlay", rsi: "pane", crsi: "pane", ibs: "pane", atr: "pane", adx: "pane", chop: "pane", rangepct: "pane", beta: "pane", wiggle: "pane", ratio: "pane", rule: "overlay", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swturn: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay", sum: "pane", ret: "pane" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
 const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = new Set(["secavg", "subavg", "secspy", "subsec"]);
 // ---- THE STRATEGY CHIP'S RULE (library/rules.py the language, library/rule_strategy.py runs it; this is its editor's model). d.rule = { buy: [line], sell: [line] }:
 //   line = { when: clause | null, while: [cond] }     between lines OR, inside a line AND; a line with no when = in (or out) while its conditions hold
@@ -3502,7 +3502,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
   const lines = [], panes = [], markers = [], vlines = [], trades = [], shades = [], rays = [], shelves = [], ribbon = [], earn = [], earnBars = [], macro = [], bands = [];
   const volLines = [], toPane = [];                  // AN INDICATOR OF A LINE DRAWS WHERE THAT LINE LIVES (2026-10-15): on the volume pane, or on the pane of the indicator it is of
   const landed = new Map();                           // strategy chip id -> "ok" | "refused": the runs this layer holds (a chip absent from it is still being worked out)
-  let rangePane = null, dvolPane = null, betaPane = null, ratioPane = null;             // range % and wiggle SHARE one pane (one unit: the comparison is the point); every ratio shares one pane around 1 (2026-09-22)
+  let rangePane = null, betaPane = null, ratioPane = null;             // range % and wiggle SHARE one pane (one unit: the comparison is the point); every ratio shares one pane around 1 (2026-09-22)
   let cmfPane = null;                                 // conventional + fine CMF SHARE one pane (direct sign-flip comparison), fixed high-contrast colors
   const heat = new Map();                             // rspec chip id -> its heat pane (rows accumulate across the seven horizon specs)
   for (const r of reqs) {
@@ -3645,14 +3645,6 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     else if (d.key === "rangepct" || d.key === "wiggle") {
       if (!rangePane) { rangePane = { d, opts: { lines: [] } }; panes.push(rangePane); }
       rangePane.opts.lines.push({ word: name, name: name + (d.key === "wiggle" ? " \u00b7 the median candle's range over the whole history, % of price" : " \u00b7 the mean candle's range, % of price"), arr: C[r.spec] || [], color: d.color, w: 1.2 });
-    }
-    else if (d.key === "dvol") {
-      if (!dvolPane) { dvolPane = { d, opts: { lines: [], yfmt: { vol: true } } }; panes.push(dvolPane); }   // every $ volume window shares one pane (one unit, $M: the comparison is the point)
-      dvolPane.opts.lines.push({ word: name, name: name + " \u00b7 $M", arr: C[r.spec] || [], color: d.color, w: 1.2 });
-    }
-    else if (d.key === "beta") {
-      if (!betaPane) { betaPane = { d, opts: { lines: [], refs: [1] } }; panes.push(betaPane); }   // every beta window shares one pane, with 1 (the market's own beta) as the reference line
-      betaPane.opts.lines.push({ word: name, name: name + " \u00b7 cov(r, m) / var(m) of its candles' returns against SPY's over its window", arr: C[r.spec] || [], color: d.color, w: 1.2 });
     }
     else if (d.key === "ratio") {
       if (!ratioPane) { ratioPane = { d, opts: { lines: [], refs: [1] } }; panes.push(ratioPane); }
