@@ -14,7 +14,7 @@ groups.table. Five facts, each one number per name per candle, the one rule at e
                           holding it, with every name it holds) by the line's value there (1 = the largest; equals share the better place;
                           members without a value are not counted - place_among, the one definition); the line any line a member can
                           read (member_line: its own, a group's fact read for it, another security's, a ratio of them, machines over any)
-  placed~g<T>(line)       how many of them hold a place: the place from the bottom is placed + 1 - rank
+  placed~g<T>(line)       how many of them hold a place
   grank~g<T>(line)        ITS GROUP'S place among the groups of the candle, by each group's members' values of the line taken as the line
                           says (rules.group_take, 2026-11-02: an amount's sum, a rate's mean), 1 = the largest
   breadth:n~g<T>          the share of its group's members whose close is above their own SMA n (breadth.share, the one definition);
@@ -153,9 +153,9 @@ def member_line(spec):
         return ("ratio", list(reversed(rt[0])), sides[0], sides[1], I.ratio_sep(spec) == I.DIST_SEP)
     base, tk, sz = I.split_source(spec)
     if sz is not None:
-        raise ValueError("the line a place orders by reads the place's candles: %s names a size of its own" % I.spoken(spec))
+        raise ValueError("the line a rank orders by reads the rank's candles: %s names a size of its own" % I.spoken(spec))
     if I.LINEAGE_RANK in spec:
-        raise ValueError("a lifelong cluster's place among its clustering's is a cluster's line, read for a cluster: a member has none")
+        raise ValueError("a lifelong cluster's rank among its clustering's is a cluster's line, read for a cluster: a member has none")
     ul = I.universe_line(spec)
     if ul is not None:
         outers, b = ul
@@ -406,19 +406,27 @@ def _geo_of(g, size, parts, less):
     return out
 
 
-def place_among(v, groups=None):
-    """A PLACE AMONG A GROUP'S MEMBERS - THE ONE DEFINITION, read on a name's chart (rank~g, placed~g) and inside each on a group's chart
-    (group_line.each): `v` the members' values of the line at one candle (NaN: no value), `groups` the group each entry is placed in (None:
-    one group; a name held by several circles is an entry in each) -> (each entry's place, 1 + the count of its group's members whose value
-    is larger - equals share the better place: 1, 2, 2, 4; NaN where it has no value: unknown, never last; and per entry the count of those
-    placed in its group). Said from the bottom a place is that count + 1 - the place, no mode. Every group of a candle at once: one sort."""
+ENDS = ("top", "bottom")                           # the two ends one line of places is read from
+END_SIGN = "bottom|"                               # a place's series from the bottom, on the door (end_series)
+
+
+def place_among(v, groups=None, end="top"):
+    """A PLACE AMONG A GROUP'S MEMBERS - THE ONE DEFINITION, read on a name's chart (rank~g, placed~g), inside each on a group's chart
+    (group_line.each) and by a holding's leg: `v` the members' values of the line at one candle (NaN: no value), `groups` the group each
+    entry is placed in (None: one group; a name held by several circles is an entry in each), `end` the end the places are counted from ->
+    (each entry's place - from the top 1 + the count of its group's members whose value is larger, from the bottom 1 + the count whose
+    value is smaller; equals share the better place at that end: 1, 2, 2, 4; NaN where it has no value: unknown, at neither end - and per
+    entry the count of those placed in its group). One line of places read from either end: the same sort, the order turned. Every group of
+    a candle at once: one sort."""
+    if end not in ENDS:
+        raise ValueError("a rank is counted from the top or from the bottom: %r" % (end,))
     v = np.asarray(v, dtype=np.float64)
     lab = np.zeros(len(v), dtype=np.int64) if groups is None else np.asarray(groups, dtype=np.int64)
     out = np.full(v.shape, np.nan)
     have = np.flatnonzero(~np.isnan(v))
     if not len(have):
         return out, np.zeros(len(v), dtype=np.int64)
-    L, N = lab[have], -v[have]
+    L, N = lab[have], (-v[have] if end == "top" else v[have])
     o = np.lexsort((N, L))
     Ls, Ns = L[o], N[o]
     i = np.arange(len(o))
@@ -431,10 +439,11 @@ def place_among(v, groups=None):
 
 
 def _within(vals, G, count=False):
-    """name x slot -> each name's place among the names its group holds with a value at the slot (place_among), or - count - how many of
-    them hold a place; NaN where it has no group, or no value (a place) or no member valued (a count)."""
+    """name x slot -> {end: each name's place among the names its group holds with a value at the slot, from that end (place_among)}, or -
+    count - how many of them hold a place; NaN where it has no group, or no value (a place) or no member valued (a count)."""
     n, m = vals.shape
     out = np.full((n, m), np.nan)
+    bot = np.full((n, m), np.nan)
     grp = G["group"]
     import derivations as _dv
     for j in range(m):
@@ -451,7 +460,8 @@ def _within(vals, G, count=False):
             out[rows, j] = np.where(placed[mine] > 0, placed[mine], np.nan)
         else:
             out[rows, j] = at[mine]
-    return out
+            bot[rows, j] = place_among(vals[pr, j], pk, end="bottom")[0][mine]
+    return out if count else {"top": out, "bottom": bot}
 
 
 def _taken(vals, G, how):
@@ -471,10 +481,10 @@ def _taken(vals, G, how):
 
 def _among(vals, G, how="mean"):
     """name x slot -> its group's place among the slot's groups - the groups the grouping gives its names there - by the values of the
-    names each holds taken as the line says (rules.group_take: an amount's sum, a rate's mean - 2026-11-02), 1 = the largest; NaN
-    for a group with no member valued."""
+    names each holds taken as the line says (rules.group_take: an amount's sum, a rate's mean - 2026-11-02), from each end ->
+    {end: name x slot}; NaN for a group with no member valued."""
     n, m = vals.shape
-    out = np.full((n, m), np.nan)
+    out = {e: np.full((n, m), np.nan) for e in ENDS}
     grp = G["group"]
     for j in range(m):
         col, v = grp[:, j], vals[:, j]
@@ -486,10 +496,11 @@ def _among(vals, G, how="mean"):
             ok = ~np.isnan(vk)
             if ok.any():
                 means[x] = vk[ok].sum() if how == "sum" else vk[ok].mean()
-        at, _placed = place_among(means)
-        for x, k in enumerate(given):
-            if at[x] == at[x]:
-                out[col == k, j] = at[x]
+        for e in ENDS:
+            at, _placed = place_among(means, end=e)
+            for x, k in enumerate(given):
+                if at[x] == at[x]:
+                    out[e][col == k, j] = at[x]
     return out
 
 
@@ -565,27 +576,33 @@ def table(spec, size, parts=_c.SESSION):
                 if T["ids"] != G["ids"]:
                     raise RuntimeError("the group table and the line's table disagree on names")
                 v = np.asarray(T["vals"], dtype=np.float64)                      # WHO IS A MEMBER IS THE GROUP TABLE'S (held_at), never the set's day beside it: a name that left the set mid-period is held by its circle until it re-forms
-            if name in PLACES:
-                vals = _within(v, G, count=name == "placed")
-            else:
-                vals = _among(v, G, "sum" if _rl.group_take(inner) == "sum" else "mean")   # an amount by the members' sum, a rate by their mean
+            if name == "placed":
+                vals = _within(v, G, count=True)
+            else:                                                            # A PLACE IS ONE LINE READ FROM EITHER END: its table holds both
+                ends = _within(v, G) if name == "rank" else _among(v, G, "sum" if _rl.group_take(inner) == "sum" else "mean")   # an amount by the members' sum, a rate by their mean
+                vals, bottom = ends["top"], ends["bottom"]
         else:
             if Tc["ids"] != G["ids"]:
                 raise RuntimeError("the group table and the close table disagree on names")
             vals = _share(Tc["vals"], Ta["vals"], G)
         hit = {"ids": G["ids"], "row": G["row"], "starts": G["starts"], "ends": G["ends"], "vals": vals, "key": key}
+        if name in ("rank", "grank"):
+            hit["bottom"] = bottom
         return _TABLES.put(key, hit)
 
 
-def columns(spec, size, name, t0=None, t1=None, parts=_c.SESSION):
-    """THE NAME'S FACT AT EACH CANDLE of `size` over [t0, t1) (nanoseconds; None open) as columns {start, end, c} - the value alone."""
+def columns(spec, size, name, t0=None, t1=None, parts=_c.SESSION, end="top"):
+    """THE NAME'S FACT AT EACH CANDLE of `size` over [t0, t1) (nanoseconds; None open) as columns {start, end, c} - the value alone; a
+    place's from the end named."""
     import rank as _rk
     T = table(spec, size, parts)
     i = T["row"].get(name)
     starts, ends = T["starts"], T["ends"]
+    if end != "top" and "bottom" not in T:
+        raise ValueError("only a rank is read from the bottom: %r" % (spec,))
     if i is None:
         return _rk._closes_only(starts[:0], ends[:0], starts[:0].astype(np.float64))
-    r = T["vals"][i]
+    r = T["vals" if end == "top" else "bottom"][i]
     show = ~np.isnan(r)
     if t0 is not None:
         show &= starts >= int(t0)
@@ -599,9 +616,9 @@ def candles(spec, size, name, t0=None, t1=None, eth="0"):
     return _c.dicts(columns(spec, size, name, t0, t1, parts), parts)
 
 
-def records(spec, name):
+def records(spec, name, end="top"):
     """THE ENGINE'S RECORDS OF THE NAME'S GROUP FACT: one per candle size the app has (candles.LineRecord), each exact to its size - the
-    door reads the record of the size a rule names and no other."""
+    door reads the record of the size a rule names and no other; a place's from the end named (its series is read_as(the spec, end))."""
     import rank as _rk
     import rules as _rl
     import selection as _sel
@@ -612,9 +629,24 @@ def records(spec, name):
     cal = XT.Calendar.xnys()
     ds = dq._load()
     first = int(ds["matrix"]["starts"][0])
-    make = lambda size: (lambda t0, t1: columns(spec, size, name, t0, t1, _c.SESSION))
+    make = lambda size: (lambda t0, t1: columns(spec, size, name, t0, t1, _c.SESSION, end))
     import world as _W
     return [_c.LineRecord(size, make(size), cal, first, exact=True) for size in reversed(_W.sizes_held()["name"])]
+
+
+def end_series(name, end):
+    """THE SERIES A PLACE IS READ AS FROM AN END, on the door: the chip's own name from the top, the name behind the end's sign from the
+    bottom - one chip, its table holding both ends, each end a series of its own."""
+    if end not in ENDS:
+        raise ValueError("a rank is counted from the top or from the bottom: %r" % (end,))
+    return name if end == "top" else END_SIGN + name
+
+
+def series_end(name):
+    """A door series' name -> (the chip's own name, the end it reads)."""
+    if isinstance(name, str) and name.startswith(END_SIGN):
+        return name[len(END_SIGN):], "bottom"
+    return name, "top"
 
 
 def _gf_said(f):
@@ -826,7 +858,7 @@ def _moments_rig(chk):
 def _places_rig(chk):
     """A MEMBER'S PLACE AMONG ITS GROUP'S MEMBERS, BY ANY LINE - by hand on a matrix built in memory. Six names over six candles; one circle
     holds A B C D E through slot 2 and re-forms at slot 3's close to A B C D F (E leaves, F joins); B has no candle at slot 2; C and A tie
-    at slot 2 and 3, C and D at slot 4. Every place by hand from the top and the bottom (the count of those placed beside it); the leaver
+    at slot 2 and 3, C and D at slot 4. Every place by hand from the top and from the bottom (the count of those placed beside it); the leaver
     and the joiner at the re-forming close against the step over that candle; the line's past made with the world through slot 3 and again
     through slot 5; the group as it stands at the cursor (broken on purpose) red; a circle inside a circle; a place by a line that lives
     beyond the member's own candles (its close over the others of its group, an SMA of that, its close over another security's)."""
@@ -852,7 +884,13 @@ def _places_rig(chk):
     nan = float("nan")
     top = [[4, 4, 2, 3, 3, 3], [2, 1, nan, 2, 2, 2], [1, 3, 2, 3, 4, 5], [5, 5, 4, 5, 4, 4], [3, 2, 1, nan, nan, nan], [nan, nan, nan, 1, 1, 1]]
     placed = [[5, 5, 4, 5, 5, 5]] * 4 + [[5, 5, 4, nan, nan, nan], [nan, nan, nan, 5, 5, 5]]
-    bottom = [[2, 2, 3, 3, 3, 3], [4, 5, nan, 4, 4, 4], [5, 3, 3, 3, 2, 1], [1, 1, 1, 1, 2, 2], [3, 4, 4, nan, nan, nan], [nan, nan, nan, 5, 5, 5]]
+    bottom = [[2, 2, 2, 2, 3, 3], [4, 5, nan, 4, 4, 4], [5, 3, 2, 2, 1, 1], [1, 1, 1, 1, 1, 2], [3, 4, 4, nan, nan, nan], [nan, nan, nan, 5, 5, 5]]   # 1 + the members whose value is smaller
+    held = np.array([[True] * 6] * 4 + [[True] * 3 + [False] * 3, [False] * 3 + [True] * 3])   # E held through slot 2, F from slot 3
+
+    def from_bottom(place=None):
+        """Every member's place from the bottom at every slot, among the members its circle holds there (the owner's, or a stand-in's)."""
+        f = place or (lambda v: globals()["place_among"](v, end="bottom")[0])
+        return np.stack([f(np.where(held[:, j], C[:, j], np.nan)) for j in range(C.shape[1])], axis=1)
     same = lambda X, W_: np.array_equal(np.asarray(X, dtype=float), np.asarray(W_, dtype=float), equal_nan=True)
     try:
         _g.TREE = tree
@@ -861,14 +899,24 @@ def _places_rig(chk):
         P = table("placed" + T + "(close)", g["res"])["vals"]
         chk("A PLACE BY HAND: 1 + the members whose value is larger, equals the better place (A and C 2nd at slot 2, A and C 3rd at slot 3, C and D 4th at slot 4); B with no candle at slot 2 has no place and is not counted (4 placed); E holds no place after it left, F one from the close it joined",
             same(R, top), R.tolist())
-        chk("THE COUNT OF THOSE PLACED IS A LINE BESIDE IT, and the place from the bottom is that count + 1 - the place, no mode: by hand", same(P, placed) and same(P + 1 - R, bottom), (P.tolist(), (P + 1 - R).tolist()))
+        chk("THE COUNT OF THOSE PLACED IS A LINE BESIDE IT: by hand", same(P, placed), P.tolist())
+        chk("ONE LINE OF PLACES READ FROM EITHER END: from the bottom 1 + the members whose value is smaller, equals the better place at that end (A and C 2nd at slot 2 and 3, C and D 1st at slot 4), no value no place: by hand", same(from_bottom(), bottom), from_bottom().tolist())
+        v4 = np.array([5.0, 3.0, 1.0, 1.0, np.nan])
+        t4, b4 = place_among(v4)[0], place_among(v4, end="bottom")[0]
+        chk("5, 3, 1, 1 and one with no value, by hand: from the top 1, 2, 3, 3; from the bottom 4, 3, 1, 1; the bottom 1 names both tied lasts; the one with no value has no place at either end",
+            same(t4, [1, 2, 3, 3, nan]) and same(b4, [4, 3, 1, 1, nan]) and [k for k in range(5) if b4[k] <= 1] == [2, 3], (t4.tolist(), b4.tolist()))
+        old = lambda v: (lambda at, cnt: cnt + 1 - at)(*place_among(v))  # THE WRONG SENTENCE, broken on purpose: from the bottom = placed + 1 - the place
+        chk("...RED with the bottom as placed + 1 - the place: the hand table (ties at the bottom end), and 5, 3, 1, 1's bottom 1 names neither tied last",
+            not same(from_bottom(old), bottom) and [k for k in range(5) if old(v4)[k] <= 1] == [], (from_bottom(old).tolist(), old(v4).tolist()))
+        turned = lambda v: place_among(v)[0]                            # broken on purpose: the order not turned at the bottom
+        chk("...RED with the order not turned (the bottom read as the top)", not same(from_bottom(turned), bottom))
         # THE OWNER'S WORD, EACH BREAK RED: the one definition replaced by a wrong one, the hand table above must turn red - ties counted apart,
         # a member with no value counted (last), the count counting the unplaced
         owner = globals()["place_among"]
 
         def by_group(one):
             """A break of one group's places, made for every group of a candle (the owner's own shape)."""
-            def f(v, groups=None):
+            def f(v, groups=None, end="top"):
                 v = np.asarray(v, dtype=np.float64)
                 lab = np.zeros(len(v), dtype=np.int64) if groups is None else np.asarray(groups, dtype=np.int64)
                 out, cnt = np.full(v.shape, np.nan), np.zeros(len(v), dtype=np.int64)
@@ -895,7 +943,7 @@ def _places_rig(chk):
             try:
                 _TABLES.clear()
                 Rb, Pb = table("rank" + T + "(close)", g["res"])["vals"], table("placed" + T + "(close)", g["res"])["vals"]
-                red[word] = not (same(Rb, top) and same(Pb, placed) and same(Pb + 1 - Rb, bottom))
+                red[word] = not (same(Rb, top) and same(Pb, placed))
             finally:
                 globals()["place_among"] = owner
         _TABLES.clear()

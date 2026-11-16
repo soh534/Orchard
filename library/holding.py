@@ -93,9 +93,9 @@ def _legs_bad(legs):
         if w == WHO_EVERY:
             continue
         if not isinstance(w, dict) or set(w) != {"by", "top"}:
-            return "a leg names every member, or those whose place by a line is within the top n: %r" % (w,)
+            return "a leg names every member, or those whose rank by a line is within the top n: %r" % (w,)
         if isinstance(w["top"], bool) or not isinstance(w["top"], int) or w["top"] < 1:
-            return "a place within the top n: n is 1 or more: %r" % (w["top"],)
+            return "a rank within the top n: n is 1 or more: %r" % (w["top"],)
         bad = RL._clause_ok({"src": w["by"], "what": "above", "obj": {"num": 0}}, "while", False)   # a line a member can read: the row grammar's own judgement
         if bad:
             return bad

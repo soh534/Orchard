@@ -608,12 +608,14 @@ class WithLines(Source):
         security ('rank~usp500(sma:50(dollars))~sAAPL@2018-01-02', 2026-10-21). A pure reading of the string, memoized (2026-10-24: it
         was re-read at every candle fetch of every source - 8 million times in a cold mix run)."""
         import breadth as _br
+        import group_facts as _gf
         import indicators as _ind
         import rank as _rk
         if not isinstance(name, str) or ("~u" not in name and "~g" not in name):
             return False
+        name, end = _gf.series_end(name)                                     # a place read from its bottom end: the same chip, its other series
         if _br.is_spec(name):
-            return True
+            return end == "top"
         base, tk, _sres = _ind.split_source(name)
         if "~g" in name:                                                     # a group fact, read for a security (2026-10-23): its base tagged with the security
             import group_facts as _gf
@@ -626,15 +628,16 @@ class WithLines(Source):
                 import breadth as _br
                 import indicators as _ind
                 import rank as _rk
-                if _br.is_spec(name):
-                    got = _br.records(name)
-                elif "~g" in name:
-                    import group_facts as _gf
-                    base, tk, _sres = _ind.split_source(name)
-                    got = _gf.records(base, tk)
+                import group_facts as _gf
+                bare, end = _gf.series_end(name)
+                if _br.is_spec(bare):
+                    got = _br.records(bare)
+                elif "~g" in bare:
+                    base, tk, _sres = _ind.split_source(bare)
+                    got = _gf.records(base, tk, end)
                 else:
-                    base, tk, _sres = _ind.split_source(name)
-                    got = _rk.records(base, tk)
+                    base, tk, _sres = _ind.split_source(bare)
+                    got = _rk.records(base, tk, end)
                 self._lines[name] = [r.named(name) for r in got]       # each answers under the series it is read as
             return self._lines[name]
         return self._in.records(name)

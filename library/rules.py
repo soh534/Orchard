@@ -98,7 +98,8 @@ WORDS = {
     "line": {"when": {"cross_up": ("crosses above", "number|line"), "cross_down": ("crosses below", "number|line")},
              "while": {"above": ("is above", "number|line"), "below": ("is below", "number|line")}},
     "rank": {"when": {"enter": ("enters the top", "number"), "leave": ("leaves the top", "number")},             # A RANK IN A UNIVERSE (rank.py, 2026-10-21): a place, 1 the largest - against a count
-             "while": {"top": ("is within the top", "number"), "nottop": ("is outside the top", "number")}},
+             "while": {"top": ("is within the top", "number"), "nottop": ("is outside the top", "number"),
+                       "bottom": ("is within the bottom", "number"), "notbottom": ("is outside the bottom", "number")}},   # ONE LINE OF PLACES READ FROM EITHER END: the bottom the same chip's place counted from the smallest (group_facts.place_among)
 }
 OBJECTS = {"number": "a number", "line": "a line it is comparable with"}   # what a word's object may be
 CANDLE_PARTS = ("open", "high", "low", "close", "volume", "dollars", "flow")   # THE CANDLE'S OWN PARTS (the money flow, 2026-11-02: dollars, signed); what each measures is its machine's declaration (indicators.REGISTRY)
@@ -138,7 +139,7 @@ def family(spec):
         return "macd"
     if name in ("rank", "grank"):                              # a rank in a universe, inside a group, or a group's among groups (group_facts, 2026-10-23)
         return "rank"
-    if name in ("group", "gvalue", "othersgeo", "groupgeo", "placed"):   # placed: how many hold a place in its group by a line - a count, a line a place is read against (the place from the bottom: placed + 1 - rank)     # a group's own line (group_facts, 2026-10-23): a line, 100 at the candle read; its value of a line; the geometric average of its group, or of its others, one line through time
+    if name in ("group", "gvalue", "othersgeo", "groupgeo", "placed"):   # placed: how many hold a place in its group by a line - a count, a line a place is read against     # a group's own line (group_facts, 2026-10-23): a line, 100 at the candle read; its value of a line; the geometric average of its group, or of its others, one line through time
         return "line"
     if name in FACT_LEVELS:
         return "line"
@@ -281,8 +282,10 @@ def group_take(spec):
     return "mean"
 
 
-CIRCLE_NO_MEMBER = "a lifelong circle is no member of a universe: read its place among the lifelong clusters"
-CIRCLE_NOT_IN_GROUP = "a lifelong circle is a group, not a member of one: read its place among the lifelong clusters"
+CIRCLE_NO_MEMBER = "a lifelong circle is no member of a universe: read its rank among the lifelong clusters"
+CIRCLE_NOT_IN_GROUP = "a lifelong circle is a group, not a member of one: read its rank among the lifelong clusters"
+
+
 def rank_refusal(spec):
     """A RANK READS WHAT HAS NO SCALE (2026-11-04, decided under the law - nothing a person can select may be meaningless): why a place among peers by this line means nothing,
     in words, or None when it means something. A price level, or a machine over one that is itself a level (SMA 50, the ATR), ranks a name by dollars a share, and a group's line is 100 at its own start.
@@ -295,7 +298,7 @@ def rank_refusal(spec):
         level = inner is None or rank_refusal(inner) is not None
     if not level:
         return None
-    return "%s is a price level: a name's ranks by dollars a share and a group's line is 100 at its own start, so a place among its peers says nothing. A rank reads what has no scale: a return, a distance to an average, a ratio, net flow, volume, breadth" % _ind.spoken(spec)
+    return "%s is a price level: a name's ranks by dollars a share and a group's line is 100 at its own start, so a rank among its peers says nothing. A rank reads what has no scale: a return, a distance to an average, a ratio, net flow, volume, breadth" % _ind.spoken(spec)
 
 
 def units(spec, chart=None):

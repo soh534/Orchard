@@ -745,7 +745,7 @@ EVENT_FN = {"earn": _events, "macro": _events}       # per-series event families
 EACH = "each"                                          # EACH (a line written for one name, made for every member of a group): each(<line>) - its parentheses hold the line read for each member, on the group's chart
 EACH_WORDS = "for each member: %s"                     # THE WORDS OF EACH, ONE OWNER: a line read for every member, as the server says it - the preset's words, a chip's label (served with the each operator in /machines)
 MEMBER_LEAVES = {"othersgeo": "the geometric average of the others"}   # the lines a member has only as a member of a group: read inside each, bound to the group on view and that member (group_line.each)
-MEMBER_PLACES = {"rank": "its place among the group's members", "placed": "how many of the group's members hold a place"}   # A MEMBER'S PLACE AMONG THE GROUP ON VIEW, BY A LINE (group_facts.place_among, the one definition): rank(line), placed(line) - written without a grouping, inside each(...) on a group's chart; with one (~g<grouping>) they are a name's own, among the group its grouping gives it
+MEMBER_PLACES = {"rank": "its rank among the group's members", "placed": "how many of the group's members are ranked"}   # A MEMBER'S PLACE AMONG THE GROUP ON VIEW, BY A LINE (group_facts.place_among, the one definition): rank(line), placed(line) - written without a grouping, inside each(...) on a group's chart; with one (~g<grouping>) they are a name's own, among the group its grouping gives it
 NO_EACH = "each member's line reads a group's members: a name's chart is one name, with no members"   # said where an each is asked of a name, and in the add row's menu (subjects)
 NOT_ALONE = "%s is a member's, read against the group on view: it stands inside each(...) on a group's chart"   # a member's leaf outside each
 EACH_READS = "%s reads more than a member's candles (a benchmark, the money flow or the window): each member's line reads its candles and its group alone"
@@ -1589,7 +1589,7 @@ def written(spec):
 _EACH_BOTH = "a ratio of lines for every member takes one on each side: each(A)~/~each(B) is each(A~/~B), and a member's line is never divided by one line of the group"
 _EACH_BARE = "each(...) inside another line stands bare: its source after the whole line, its change inside it"
 _EACH_ONE = "each holds a line written for one name: each(each(...)) holds none"
-_EACH_FACT = "a rank or a breadth of a set or a grouping orders by a line of each name: each(...) is already a line for every member - a place among the group on view is each(rank(line))"
+_EACH_FACT = "a rank or a breadth of a set or a grouping orders by a line of each name: each(...) is already a line for every member - a rank among the group on view is each(rank(line))"
 
 
 def _each_of(t):
@@ -2281,7 +2281,7 @@ VIEW_FREE_NOT = {                                        # THE LINES WHOSE VALUE
     "hull": "its length follows the view by design (span/8, the page's)",
     "each": "a group's layer of every member: its reach is group_line.each's own (its rig: the SMA 2 from a later view by hand on names with holes)",
     "breadth": "a universe's line, read from the universe's own matrix from its first candle (breadth's rigs)",
-    "rank": "a place among a universe's members, read from the universe's own table from its first candle (rank's rigs)",
+    "rank": "a rank among a universe's members, read from the universe's own table from its first candle (rank's rigs)",
     **{k: "reads a benchmark's candles beside the name (BENCH_NEEDS): the hand world has none; the same history() path as every machine" for k in BENCH_NEEDS},
 }
 
@@ -2597,7 +2597,7 @@ def _same_words(head):
     if fact:
         name, n, how, kind = fact.groups()
         among = {"u": dq.UNIVERSE_WORDS.get(kind, kind), "g": "its group", "l": "the lifelong clusters"}[how]
-        return {"rank": "rank in %s" % among, "placed": "how many hold a place in %s" % among, "grank": "its group's rank among %s" % among, "breadth": "breadth %s of %s" % (n or "", among), "group": "%s's line" % among, "gvalue": "%s's value" % among,
+        return {"rank": "rank in %s" % among, "placed": "how many are ranked in %s" % among, "grank": "its group's rank among %s" % among, "breadth": "breadth %s of %s" % (n or "", among), "group": "%s's line" % among, "gvalue": "%s's value" % among,
                 "othersgeo": "the geometric average of the others of %s" % among, "groupgeo": "the geometric average of %s" % among}[name]
     if head in MEMBER_LEAVES:
         return MEMBER_LEAVES[head]
@@ -2848,10 +2848,10 @@ def lineage_place(spec, recipe, avg, starts_ns):
     import selection as _sel
     r = _sel.check(recipe)
     if r["kind"] != "lineage":
-        raise ValueError("a place among the lifelong clusters belongs to a lifelong cluster: this group is a %s" % r["kind"])
+        raise ValueError("a rank among the lifelong clusters belongs to a lifelong cluster: this group is a %s" % r["kind"])
     ul = universe_line(spec)
     if ul is None:
-        raise ValueError("not a lifelong clusters' place: %r" % spec)
+        raise ValueError("not a rank among the lifelong clusters: %r" % spec)
     outers, base = ul
     T = _ln.rank_table(_ln._grouping(r), avg, base[len(LINEAGE_RANK):-1])
     row = T["row"].get(r["id"])
@@ -2863,7 +2863,7 @@ def lineage_place(spec, recipe, avg, starts_ns):
     for o in reversed(outers):
         om, okind, oout = line_machine(o)
         if okind != "c":
-            raise ValueError("%s reads whole candles: it takes no place as its line" % o)
+            raise ValueError("%s reads whole candles: it takes no rank as its line" % o)
         col = [om.step(v)[oout] for v in col]
     return col
 
@@ -2956,7 +2956,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
         if LINEAGE_RANK in spec_in and _parse(spec_in).sep is None:   # A LIFELONG CLUSTER'S PLACE AMONG ITS CLUSTERING'S (2026-11-02): its column of the rank table, at the chart's candles
             try:
                 if group is None:
-                    raise ValueError("a place among the lifelong clusters belongs to a lifelong cluster: this chart is a security's")
+                    raise ValueError("a rank among the lifelong clusters belongs to a lifelong cluster: this chart is a security's")
                 cols[spec_in] = _lineage_place(spec_in, group, cands)
             except (ValueError, KeyError) as ex_:
                 meta[spec_in] = _said.refused(str(ex_))
@@ -2975,7 +2975,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                     ucands = _gf.candles(ul[1], sz, _tk0 or ticker, None, t1, "0")
                 elif _rk.is_spec(ul[1]):                              # A RANK (2026-10-21): the security's place among the universe's members - the tagged security's, else this chart's
                     if not (_tk0 or ticker):
-                        raise ValueError("a rank is a security's place in its universe: this chart has no security")
+                        raise ValueError("a rank is a security's standing in its universe: this chart has no security")
                     ucands = _rk.candles(ul[1], sz, _tk0 or ticker, None, t1, "0")
                 else:
                     ucands = _br.candles(ul[1], sz, None, t1, "0")
