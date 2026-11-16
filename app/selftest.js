@@ -6481,6 +6481,47 @@
     finally { window.fetch = fetch0; }
     log(ok, "a server's failure is not remembered like an answer: said, and asked again by whoever reads its address, the run landing in its place; a refusal stands until the ask changes, its words whole", note);
   });
+  // ONE WISH IS ONE ASK (AN ASK IS STOPPED BY ITS ASKER ALONE): a need asks A on a store's slot and keeps asking it; an asker outside every
+  // need asks B on the same slot four times a second, as the suite's own reads do; the server answers neither, its progress poll says each
+  // is under way. Each is asked once and neither is cancelled; the need's ask is stopped when the need asks it no more, and an ask outside
+  // every need is still superseded on its slot by the next such ask.
+  await step("one wish is one ask: a need's ask and another asker's ask on one slot are each asked once and never cancel each other, a progress reply cancels nothing; the need's ask stops when it is asked no more, an ask outside every need is superseded by the next", async () => {
+    const fetch0 = window.fetch, asks = {}, jobs = {}, cancels = [], rigJobs = new Set(), wish = reactive({ on: true });
+    let ok = false, note = "", rig = null, said = 0, S = null;
+    const by = async (f, ms) => { for (const t0 = Date.now(); Date.now() - t0 < ms; await new Promise(r => setTimeout(r, 50))) { flush(); if (f()) { return true; } } return false; };
+    try {
+      window.fetch = (u, o) => {
+        const su = String(u);
+        if (su.startsWith("/rig-wish-")) {
+          const k = su.slice(10).split("?")[0], j = new URLSearchParams(su.split("?")[1] || "").get("job");
+          asks[k] = (asks[k] || 0) + 1; jobs[k] = j; rigJobs.add(j);
+          return new Promise((res, rej) => { if (o && o.signal) { o.signal.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))); } });   // the server never answers: only a cancel ends it
+        }
+        if (su.startsWith("/cancel?job=") && rigJobs.has(su.slice(12))) { cancels.push(su.slice(12)); return Promise.resolve(new Response("{}")); }
+        if (su.startsWith("/progress?jobs=")) {
+          const js = decodeURIComponent(su.slice(15)).split(",");
+          return fetch0(u, o).then(r => r.json()).catch(() => ({})).then(d => { const out = Object.assign({}, d || {}); out.jobs = Object.assign({}, out.jobs || {}); for (const j of js) { if (rigJobs.has(j)) { out.jobs[j] = { done: ++said, total: 100000 }; } } return new Response(JSON.stringify(out)); });   // each reply says the rig's asks are further along
+        }
+        return fetch0(u, o);
+      };
+      S = lazyStore(p => "/rig-wish-" + p, d => d, null, { progress: true, slot: () => "the rig's one slot" });
+      rig = need("the suite's rig: one wish", () => { if (wish.on) { S.ensure("A"); } });
+      flush(); S.ensure("B");
+      if (!await by(() => asks.A >= 1 && asks.B >= 1, 15000)) { throw new Error("the two asks did not go out: " + JSON.stringify(asks)); }
+      const said0 = said;
+      for (let i = 0; i < 12; i++) { S.ensure("B"); flush(); await new Promise(r => setTimeout(r, 250)); }   // the other asker, four times a second for three seconds
+      const eA = S.at("A"), eB = S.at("B"), during = { asks: Object.assign({}, asks), cancels: cancels.length, progress: said - said0, aDone: eA && eA.prog ? eA.prog.done : null };
+      const once = during.asks.A === 1 && during.asks.B === 1 && during.cancels === 0 && during.progress >= 3 && during.aDone != null && !!eA && eA.loading && !!eB && eB.loading;
+      wish.on = false; flush();
+      const stopped = await by(() => cancels.includes(jobs.A) && !S.at("A"), 3000);
+      S.ensure("C");
+      const superseded = await by(() => cancels.includes(jobs.B) && !S.at("B") && asks.C === 1, 3000);
+      ok = once && stopped && superseded;
+      note = "over three seconds: asks " + JSON.stringify(during.asks) + ", cancels " + during.cancels + ", progress replies " + during.progress + " (A's said done " + during.aDone + ") · the need asking A no more stops it " + stopped + " · C asked outside every need supersedes B " + superseded + " · cancels " + cancels.length;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { if (rig) { rig.dispose(); } if (S) { for (const k of ["A", "B", "C"]) { S.abandon(k); } } window.fetch = fetch0; flush(); }
+    log(ok, "one wish is one ask: a need's ask and another asker's ask on one slot are each asked once and never cancel each other, a progress reply cancels nothing; the need's ask stops when it is asked no more, an ask outside every need is superseded by the next", note);
+  });
 
   await step("a group's row offers exactly what the server takes for a group: its net flow and its IBS from its members, an SMA over its own line, an ATR refused in the server's words; 'its sector's net flow above 0' writes, is read and runs", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;

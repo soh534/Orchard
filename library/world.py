@@ -85,11 +85,15 @@ class IdentityIncomplete(Exception):
 
 def _facts_code():
     """The code a facts file is built by (its `code`): its own, the identity ledger's, which decides who each record is, and the index's, which decides who is in it."""
-    import identity as idn
     import kept
+    return kept.code_id(*_facts_roots())
+
+
+def _facts_roots():
+    import identity as idn
     import sp500_universe as spu
     import index_list as ixl
-    return kept.code_id(build_facts, _priced, _earn_moments, _said, idn, spu, ixl)
+    return (build_facts, _priced, _earn_moments, _said, idn, spu, ixl)
 
 
 def _cube_code():
@@ -1072,17 +1076,14 @@ def _members_made(ds, kind, floor):
     return hit
 
 
-_MEMBERS_CODE = {}
 MEMBERS_READ = ("t", "holder", "label", "labels", "kind", "type", "sp", "first", "last", "row")   # what the membership rule reads of a record
 
 
 def members_code():
     """The code a membership is made by: the rule's functions, never the rest of the dataset's module (a function added to it made them all again, 27 s at the first menu ask, 2026-11-05).
     A release says it at its start (serve.py's /landing?do=page), so the disk line names the files no release that runs reads (held_files, releases.codes)."""
-    if "code" not in _MEMBERS_CODE:
-        import kept
-        _MEMBERS_CODE["code"] = kept.code_id(_members_made, follow=True, also=("world", "dataset_query"))
-    return _MEMBERS_CODE["code"]
+    import kept
+    return kept.code_id(_members_made, follow=True, also=("world", "dataset_query"))
 
 
 def _members_kept(ds, kind, floor):
@@ -2809,17 +2810,19 @@ def _rig_selftest():
     chk("...a matrix holding some of the cube's slots reads the stretch from its first to its last, so a candle between them that it never read can only ask again; it never misses one it did read",
         (read_ids(some_moved, 2) != read_ids(some, 2)).all() and np.array_equal(read_ids(some_moved, 1), read_ids(some, 1)))
     import identity as idn_
+    import kept as kept_
+    walked = lambda: kept_._made(_facts_roots(), False, ())       # walked afresh: code_id itself walks once per process, whose code is one version
     facts_code_, records_was = _facts_code(), idn_.records
     idn_.records = lambda *a_, **k_: None
-    facts_code_moved = _facts_code()
+    facts_code_moved = walked()
     idn_.records = records_was
     import sp500_universe as spu_
     asof_was = spu_.set_over
     spu_.set_over = lambda *a_, **k_: None
-    facts_code_index = _facts_code()
+    facts_code_index = walked()
     spu_.set_over = asof_was
     chk("THE LEDGER DECIDES WHO A RECORD IS AND THE INDEX'S RULE WHO IS IN IT: a change of either's code moves the facts' code, so the next pass builds the facts and only the rows they moved are laid again",
-        facts_code_moved != facts_code_ and facts_code_index != facts_code_ and _facts_code() == facts_code_)
+        facts_code_moved != facts_code_ and facts_code_index != facts_code_ and _facts_code() == facts_code_ == walked())
     here_ = (_cube_code(), _facts_code())
     chk("A BUILD'S KEY IS THE CODE THAT DECIDES WHAT IT WRITES: a comment and a docstring inside the laying, a new function, a rig's edit anywhere else in this file move neither the cube's code nor the facts' - no cube laid again",
         copy_with(lambda s: s.replace("def lay(slot_starts, starts, cols, cube_row, fields=FIELDS):\n", "def lay(slot_starts, starts, cols, cube_row, fields=FIELDS):\n    # a comment\n", 1).replace("Place a security's candles", "Place a security's own candles", 1).replace("def facts_path():", "def a_new_thing():\n    return 1\n\n\ndef facts_path():", 1)) == here_)

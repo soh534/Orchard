@@ -190,6 +190,7 @@ function noNeed(fn) { const up = NEED_NOW; NEED_NOW = null; _deriving++; try { r
 function needAsk(channel) { if (NEED_NOW) { NEED_NOW.asks.set(channel, NEED_NOW.pane || ""); } }   // the need running now asks this channel, for the pane it asks for now
 function asking(pane) { if (NEED_NOW) { NEED_NOW.pane = pane; } }   // THE PANE A NEED ASKS FOR is the need's own: its asks from here on are for this pane (null: for none); a run begins asking for none
 function needPane() { return NEED_NOW ? NEED_NOW.pane : null; }   // the pane the running need asks for (a task carries it: the ring and the suite read who asked)
+function needRunning() { return NEED_NOW !== null; }   // an ask made now is a need's: the need owns it, and stops it when it asks it no more (onUnasked)
 function _asksChanged(n, was) {                      // a need's asks after its run against those before: the askers, ASKED, and the channels no need asks any more
   const changed = new Set();
   for (const [ch, lb] of n.asks) { if (was.get(ch) !== lb) { let s = ASKERS.get(ch); if (!s) { s = new Set(); ASKERS.set(ch, s); } s.add(n); changed.add(ch); } }
