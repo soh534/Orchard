@@ -512,6 +512,24 @@ def _selftest():
     two_legs = [p_ for p_ in pos2 if p_.startswith("one@")]
     chk("a two-leg position takes one slot: its two legs taken together, never one alone; three subjects at two slots leave entries not taken", two_legs and all(len([t_ for t_ in A2["trades"] if t_.get("position") == p_]) == 2 for p_ in two_legs)
         and not [t_ for t_ in A2["notTaken"] if t_.get("position") in pos2] and A2["skipped"] > 0, (len(two_legs), A2["skipped"]))
+
+    # A NAME ALONE HOLDS THE NAME WHERE THE SET HOLDS IT (_NameSubject): A joins the set at the close the rule's second entry is decided at -
+    # the rule's first entry, decided while A is out of the set, is not entered; from the second entry on the holding trades the rule's own trades
+    buys = [f["t"] for f in rr if f["side"] == "BUY"]
+    t_in = int(sp[k_of(buys[1]) - 1][1])                             # the close the rule's second entry is decided at
+
+    class _Set:
+        @staticmethod
+        def member_at(kind, key, t):
+            return kind == "sp500" and key == "A" and t >= t_in
+    sel_was = RS._sel
+    RS._sel = lambda: _Set
+    try:
+        alone = run(_NameSubject("A", "sp500"), every).fills.get("A", [])
+    finally:
+        RS._sel = sel_was
+    chk("A NAME ALONE OUT OF THE SET AT ITS ENTRY CLOSE IS NOT ENTERED: the rule's first entry, decided before A joined the set, is not taken; from its second, decided at the close A is in, the rule's own trades fill for fill",
+        len(buys) >= 2 and key3(alone) == [x for x in key3(rr) if x[0] >= buys[1]] and not [f for f in alone if f["t"] < buys[1]], (key3(rr)[:4], key3(alone)[:4]))
     print("\n%s" % ("ALL PASS" if not fails else "FAILED: %s" % fails))
     return not fails
 
