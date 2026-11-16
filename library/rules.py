@@ -112,7 +112,6 @@ LINEAR = ("sma", "ema", "wma", "hull")               # the averages of such an a
 READING = ("offset", "at", "take", "n", "since")     # where a side reads its line
 LAST_GONE = "'last' was replaced (2026-10-18): a side reads the highest or the lowest of its last n candles, or a row holds on each of its last n candles - remove this strategy and add it again"
 HELD_GONE = "the position held and the last trade are lines now (2026-10-18): the position \u00b7 candles held, the last trade \u00b7 gain - remove this strategy and add it again"
-AVERAGES_OF_DOLLARS = {"dvol": "sma"}                # THE ONE DOLLAR VOLUME (2026-11-04): an average of the candle's dollars under its own name, by the average it is (per_chain: how a number converts through it)
 FACT_LEVELS = ("breadth",)                           # a universe's line (breadth.py, 2026-10-20) that is its own kind of number; a machine's measure is its declaration (indicators.REGISTRY)
 RATIO_SEP = "~/~"                                    # indicators.RATIO_SEP: a ratio of two indicators is a line
 
@@ -397,8 +396,6 @@ def per_chain(spec, chart=None):
                 return True, chain[::-1]
             if name in LINEAR:                                  # an average of the close: its change is the candle's
                 return True, (chain + [own])[::-1]
-            if name in AVERAGES_OF_DOLLARS:                     # an average of the candle's own dollars, by the average it is
-                return True, (chain + [AVERAGES_OF_DOLLARS[name] + own[len(name):]])[::-1]
             return True, None
         if name not in LINEAR:
             return True, None

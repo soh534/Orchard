@@ -4537,14 +4537,15 @@
     log(ok, "every gesture at every size: a drag past the newest candle and past the first keeps the slots on screen; the arrows keep them; a wheel notch scales the count by the same factor; a selection is exactly its slots; start ends them with the first candle; each label is its candle's start; the axis labels never overlap", note);
   });
 
-  await step("$ volume: the mean day's dollar volume over a window, in $M; opens at 21 with a window box; served equal to the candles' own v x vwap; a ratio can read it", async () => {
+  await step("average dollar volume: the preset SMA over the candle's dollar volume, the one word for it, in $M; opens at 21 in its field; served equal to the candles' own v x vwap; a ratio can read it", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, perWas = $("indPeriod").value;
     let ok = false, note = "";
     try {
-      $("indType").value = "dvol"; $("indType").dispatchEvent(new Event("change")); flush();
+      const noMachine = ![...$("indType").options].some(o => o.value === "dvol");   // one word for the average dollar volume: the preset, no machine beside it
+      $("indType").value = "dollarvol"; $("indType").dispatchEvent(new Event("change")); flush();
       const opens21 = $("indPeriod").value === "21" && $("indPeriodLbl").textContent === "candles" && $("indUnit").style.display === "none";   // a count of candles: no unit box
       $("indAdd").click(); const d21 = activeInds[activeInds.length - 1];
-      $("indType").value = "dvol"; $("indType").dispatchEvent(new Event("change")); flush(); $("indPeriod").value = "63"; $("indAdd").click(); const d63 = activeInds[activeInds.length - 1];
+      $("indType").value = "dollarvol"; $("indType").dispatchEvent(new Event("change")); flush(); $("indPeriod").value = "63"; $("indAdd").click(); const d63 = activeInds[activeInds.length - 1];
       $("indType").value = "ratio"; $("indType").dispatchEvent(new Event("change")); flush();
       const listed = [...$("indRatA").options].some(o => o.value === String(d21.id));
       $("indRatA").value = String(d21.id); $("indRatB").value = String(d63.id); $("indAdd").click(); const q = activeInds[activeInds.length - 1];
@@ -4554,12 +4555,12 @@
       for (let i = t; i > t - count; i--) { if (k[i].v != null) { sum += k[i].v * (k[i].vw != null ? k[i].vw : k[i].c); n++; } }   // the candles' own: those that traded among the chip's count of candles
       const want = sum / n, a = r.cols[s21], b = r.cols[s63], qq = r.cols[sq];   // v is served in millions of shares, so v x vwap is $M already
       const math = a[t] != null && a[t] > 100 && Math.abs(a[t] - want) < 1e-6 * want && Math.abs(qq[t] - a[t] / b[t]) < 1e-12 && a[count - 2] == null && a[count - 1] != null;   // AAPL trades billions a day: the unit is $M, not a scale slip
-      const labels = indLabel(d21) === "average dollar volume 21" && indLabel(q) === "average dollar volume 21 \u00f7 average dollar volume 63" && s21 === "dvol:21" && sq === "dvol:21~/~dvol:63";
-      ok = opens21 && listed && math && labels;
-      note = "opens at 21 with a window box=" + opens21 + ", the ratio pickers list it=" + listed + " | AAPL last bar: $ volume 21 = " + (a[t] == null ? "null" : a[t].toFixed(1)) + " $M vs the candles' own " + want.toFixed(1) + ", 21/63 = " + (qq[t] == null ? "null" : qq[t].toFixed(3)) + "; math=" + math + " labels=" + labels;
+      const labels = indLabel(d21) === "average dollar volume 21" && indLabel(q) === "average dollar volume 21 \u00f7 average dollar volume 63" && s21 === "$dollarvol:21" && sq === "$dollarvol:21~/~$dollarvol:63";
+      ok = noMachine && opens21 && listed && math && labels;
+      note = "no machine beside the preset=" + noMachine + ", opens at 21 in its field=" + opens21 + ", the ratio pickers list it=" + listed + " | AAPL last bar: $ volume 21 = " + (a[t] == null ? "null" : a[t].toFixed(1)) + " $M vs the candles' own " + want.toFixed(1) + ", 21/63 = " + (qq[t] == null ? "null" : qq[t].toFixed(3)) + "; math=" + math + " labels=" + labels;
     } catch (e) { note = "ERR " + e.message; }
     finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); $("indPeriod").value = perWas; flush(); }
-    log(ok, "$ volume: the mean day's dollar volume over a window, in $M, served equal to the candles' own; a ratio can read it", note);
+    log(ok, "average dollar volume: the preset SMA over the candle's dollar volume, the one word for it, in $M; opens at 21 in its field; served equal to the candles' own v x vwap; a ratio can read it", note);
   });
   await step("beta vs SPY: an indicator of cov / var over a window of daily returns; opens at 252 with a window box; served equal to a hand regression over the two candle series; a ratio can read it", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, perWas = $("indPeriod").value;

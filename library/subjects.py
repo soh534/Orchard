@@ -29,7 +29,7 @@ TILE = "tile"                                            # a tile of a set: what
 GROUPS = ("group", "sector", "lifelong")                 # the subjects whose one thing of their own is a line
 PARTS = {k: v[0] for k, v in RL.CANDLE_PARTS.items()}             # THE CANDLE'S FACTS (rules.CANDLE_PARTS, their one owner): a rule row reads any of them as a line, and an indicator takes any as its source
 PART_PANE = {k: v[1] for k, v in RL.CANDLE_PARTS.items()}         # the pane a line of it draws on
-MACHINES = {"dvol": "$ volume", "flow": "money flow", "adx": "ADX", "atr": "ATR", "beta": "beta vs SPY", "boll": "Bollinger", "cmf": "CMF", "cmffine": "CMF (fine)", "streak": "candle streak", "chop": "choppiness index",
+MACHINES = {"flow": "money flow", "adx": "ADX", "atr": "ATR", "beta": "beta vs SPY", "boll": "Bollinger", "cmf": "CMF", "cmffine": "CMF (fine)", "streak": "candle streak", "chop": "choppiness index",
             "crsi": "Connors RSI", "ibs": "IBS", "ema": "EMA", "impact": "impact λ", "kama": "KAMA", "macd": "MACD", "rangepct": "range %", "ret": "return", "rsi": "RSI", "secavg": "sector avg",
             "secspy": "sector vs SPY", "sma": "SMA", "spectrum": "spectrum EMA", "align": "spectrum alignment", "subavg": "subsector avg", "subsec": "subsector vs sector", "sum": "sum over n candles",
             "vwema": "VWEMA", "rbeta": "vs market β", "rsec": "vs sector", "rspy": "vs SPY", "rsub": "vs subsector", "nvwap": "VWAP (net $)", "rvwap": "VWAP (range)", "wiggle": "wiggle (lifetime)"}   # the add row's words
@@ -370,7 +370,7 @@ def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):
             g["close"]["how"] == "line" and g["open"]["how"] == "line" and not g["high"]["taken"] and not g["low"]["taken"] and g["high"]["why"] == NO_HIGH_LOW == g["low"]["why"] and all(g[p]["how"] == "sum" for p in ("volume", "dollars")), g)
         m = by(kind, "machines")
         chk("...an average of the line is the line's; the money flow, an indicator, its members' added up; a rate is its members' mean; an average of each member's own price and the ATR are not taken, each saying why",
-            m["sma"]["how"] == "line" and m["ibs"]["how"] == "mean" and m["dvol"]["how"] == "sum" and m["flow"]["how"] == "sum" and "flow" not in g and not m["vwema"]["taken"] and "own price" in m["vwema"]["why"] and not m["atr"]["taken"] and "price" in m["atr"]["why"], {k: m[k] for k in ("sma", "ibs", "dvol", "vwema", "atr")})
+            m["sma"]["how"] == "line" and m["ibs"]["how"] == "mean" and by(kind, "lines")["dollarvol"]["how"] == "sum" and m["flow"]["how"] == "sum" and "flow" not in g and not m["vwema"]["taken"] and "own price" in m["vwema"]["why"] and not m["atr"]["taken"] and "price" in m["atr"]["why"], {k: m[k] for k in ("sma", "ibs", "vwema", "atr")})
         ln = by(kind, "lines")
         chk("...the saved lines as the rule says: net flow and the average dollar volume added up, CMF averaged, a return the line's own", ln["netflow"]["how"] == "sum" and m["cmf"]["how"] == "mean" and m["ret"]["how"] == "line" and ln["dollarvol"]["how"] == "sum", ln)
         sw = by(kind, "swings")

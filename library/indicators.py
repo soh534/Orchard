@@ -412,29 +412,6 @@ class RANGEPCT:
         return (100.0 * self.sm / len(self.q)) if len(self.q) >= min(self.n, 5) else None   # a window of fewer than five has its value once it is full (2026-11-03: it never drew)
 
 
-class DVOL:
-    """THE ONE DOLLAR VOLUME (2026-11-04): the average dollars traded per candle over its last n candles, in millions of dollars, the same as sma:n(dollars) (a rig holds them equal; the saved line dollarvol is this): a candle with no trades is passed over, never counted as zero and never reached past (it had reached back to the last n that traded, and wanted five of them). The mean of volume (served in millions of shares,
-    the dataset's unit) x the bar's VWAP (the close when a bar has none); a bar with no volume is skipped, not counted as zero. (NBIS: the dollar volume steps
-    up and the turn's trades pay from there): the building block - "$ volume 21 / $ volume 63" and "/ lifetime" are ratio
-    indicators over it, the same shape as the range ratios."""
-    def __init__(self, n):
-        self.n, self.i, self.q = n, -1, []
-
-    def copy(self):
-        o = DVOL(self.n); o.i, o.q = self.i, list(self.q); return o
-
-    def step(self, bar):
-        self.i += 1
-        d = _c.dollars_of(bar, "$ volume")                  # the candle's dollar volume (candles.dollars_of: the one definition)
-        if d is not None:
-            self.q.append((self.i, d))
-        while self.q and self.q[0][0] <= self.i - self.n:
-            self.q.pop(0)
-        if not self.q or self.i + 1 < self.n:
-            return None
-        return sum(x[1] for x in self.q) / len(self.q)
-
-
 class WIGGLE:
     """THE STOCK'S OWN WIGGLE as a chip, in percent of the price: the running median of true range / close over the whole history
     so far - the x wiggle swing unit (swings.wiggle_pct, the same numbers bar for bar - a rig holds them equal). No parameter."""
@@ -1278,7 +1255,7 @@ class OF_LINE:
 PARAMS = {
     "ema": [("candles", 20, 1)], "sma": [("candles", 20, 1)], "wma": [("candles", 20, 1)], "hull": [("candles", 20, 2)], "kama": [("candles", 10, 1)], "vwema": [("candles", 20, 1)],   # one definition); /machines serves it to the page
     "boll": [("candles", 20, 2), ("sigmas", 2, 0.1)], "spectrum": [("max period", 200, 1)], "align": [("max period", 126, 3)],
-    "rsi": [("candles", 14, 1)], "atr": [("candles", 14, 1)], "adx": [("candles", 14, 1)], "chop": [("candles", 14, 2)], "rangepct": [("candles", 21, 1)], "dvol": [("candles", 21, 1)],   # a choppiness divides by log10(n), a beta regresses over two returns, a quadratic fits five; a sum, a return or an average over one candle is that candle's own. parse_spec refuses below it by name, the page's box carries it as its min
+    "rsi": [("candles", 14, 1)], "atr": [("candles", 14, 1)], "adx": [("candles", 14, 1)], "chop": [("candles", 14, 2)], "rangepct": [("candles", 21, 1)],   # a choppiness divides by log10(n), a beta regresses over two returns, a quadratic fits five; a sum, a return or an average over one candle is that candle's own. parse_spec refuses below it by name, the page's box carries it as its min
     "beta": [("candles", 252, 2)], "cmf": [("candles", 20, 1)], "cmffine": [("candles", 20, 1)], "streak": [("candles", 2, 1)], "ret": [("candles", 21, 1)], "sum": [("candles", 21, 1)], "lag": [("candles", 21, 1)], "std": [("candles", 21, 2)],
     "macd": [("fast", 12, 1), ("slow", 26, 1), ("signal", 9, 1)], "fmacd": [("fast", 12, 1), ("slow", 26, 1), ("signal", 9, 1)], "frate": [("fast", 12, 1), ("slow", 26, 1), ("signal", 9, 1)],
     "kalman": [("gain", 0.1, 0)], "poly": [("candles", 20, 5)], "effort": [("candles", 20, 1)], "effpct": [("candles", 20, 1)], "offex": [("candles", 20, 1)],
@@ -1321,7 +1298,6 @@ REGISTRY = {
     "chop":  (_one(lambda ps: CHOP(int(ps[0]))), "bar", (LINE,), LINE, "chop"),
     "adx":   (_one(lambda ps: ADX(int(ps[0]))), "bar", (LINE,), LINE, "adx"),
     "rangepct": (_one(lambda ps: RANGEPCT(int(ps[0]))), "bar", (LINE,), LINE, "rangepct"),
-    "dvol":  (_one(lambda ps: DVOL(int(ps[0]))), "bar", (LINE,), LINE, "dollars"),
     "wiggle": (_one(lambda ps: WIGGLE()), "bar", (LINE,), LINE, "wiggle"),
     "cmf":   (_one(lambda ps: CMF(int(ps[0]))), "bar", (LINE,), LINE, "cmf"),
     "cmffine": (_one(lambda ps: CMFFINE(int(ps[0]))), "bar", (LINE,), LINE, None),
@@ -2558,7 +2534,7 @@ def reads_bars(spec):
 
 LINE_REACH = {                                         # A LINE'S REACH IS THE MACHINE'S OWN FACT (2026-11-04, foundation of THREE SECONDS and of every kept table): how many slots of the cut, the last its own, the value at a candle can depend on, from its numbers. A machine not here keeps something from all its past (an EMA, a Wilder average, a running median), carries a value across a gap (a WMA), or counts only the candles it saw, so its window is no count of slots (range %, $ volume): its value is its whole history's. The rig in _selftest steps every entry against that whole history on series with gaps, and shows it catches a false one
     "ln": lambda ps: 1, "othersgeo": lambda ps: 1, "close": lambda ps: 1, "open": lambda ps: 1, "high": lambda ps: 1, "low": lambda ps: 1, "volume": lambda ps: 1, "dollars": lambda ps: 1, "flow": lambda ps: 1, "ibs": lambda ps: 1,
-    "sma": lambda ps: int(ps[0]), "sum": lambda ps: int(ps[0]), "cmf": lambda ps: int(ps[0]), "ret": lambda ps: int(ps[0]) + 1, "lag": lambda ps: int(ps[0]) + 1, "std": lambda ps: int(ps[0]), "dvol": lambda ps: int(ps[0]),
+    "sma": lambda ps: int(ps[0]), "sum": lambda ps: int(ps[0]), "cmf": lambda ps: int(ps[0]), "ret": lambda ps: int(ps[0]) + 1, "lag": lambda ps: int(ps[0]) + 1, "std": lambda ps: int(ps[0]),
 }
 
 
@@ -3311,17 +3287,15 @@ def _selftest():
     dtape[7] = {"c": 17.0, "v": None, "vw": 17.5}; dtape[12] = {"c": 22.0, "v": None}
     dv_ = [(b["v"] * b["vw"]) if b.get("v") is not None else None for b in dtape]
     try:
-        _run("dvol:5", dtape[:12] + [{"c": 22.0, "v": 13000.0}]); refusedV = None
+        _run("sma:5(dollars)", dtape[:12] + [{"c": 22.0, "v": 13000.0}]); refusedV = None
     except ValueError as ex:
         refusedV = str(ex)
     chk("a traded bar without a VWAP is refused, never priced at its close", refusedV is not None and "VWAP" in refusedV, refusedV)
     def dwant(i, n):
         vals = [x for x in dv_[max(0, i - n + 1):i + 1] if x is not None]
         return (sum(vals) / len(vals)) if (vals and i + 1 >= n) else None
-    got_d = _run("dvol:5", dtape); want_d = [dwant(i, 5) for i in range(30)]
-    m_sma = _run("sma:5(dollars)", dtape)
-    chk("ONE DOLLAR VOLUME: the average per candle over the window is the SMA of the candle's dollars, candle for candle (the chart's and the map's are one line)", all((g is None and w is None) or (g is not None and w is not None and abs(g - w) < 1e-9 * max(1.0, abs(w))) for g, w in zip(got_d, m_sma)), str(m_sma[:8]))
-    chk("$ volume: the mean of the last n candles' volume (millions of shares) x vwap = $M - a candle with no volume is passed over, the mean of those that traded among them; None until its n candles have passed",
+    got_d = _run("sma:5(dollars)", dtape); want_d = [dwant(i, 5) for i in range(30)]
+    chk("THE AVERAGE DOLLAR VOLUME IS AN SMA OVER THE CANDLE'S DOLLARS: the mean of the last n candles' volume (millions of shares) x vwap = $M - a candle with no volume is passed over, the mean of those that traded among them; None until its n candles have passed",
         all(((g is None and w is None) or (g is not None and w is not None and abs(g - w) < 1e-9 * max(1.0, abs(w)))) for g, w in zip(got_d, want_d)) and got_d[3] is None and got_d[4] is not None and got_d[7] != got_d[6],
         str([None if g is None else round(g, 6) for g in got_d[:14]]))
     chk("wiggle: the chip is the x wiggle unit - equal to _sw.wiggle_pct bar for bar, None until 20 bars are in, a missing bar carries it forward; in percent",
@@ -3453,9 +3427,9 @@ def _selftest():
     closes_ = [b["c"] for b in ntape]
     chk("over one candle: a sum, an SMA, an EMA are the line itself, a return that candle's change, $ volume its dollars, range % its range",
         _run("sum:1", ntape) == closes_ and _run("sma:1", ntape) == closes_ and _run("ema:1", ntape) == closes_ and _run("ret:1", ntape)[0] is None and abs(_run("ret:1", ntape)[5] - (closes_[5] / closes_[4] - 1)) < 1e-12
-        and all(abs(x - b["v"] * b["vw"]) < 1e-9 for x, b in zip(_run("dvol:1", ntape), ntape)) and all(x is not None for x in _run("rangepct:1", ntape)), "")
-    chk("$ volume has its value once its n candles have passed, whatever n; range % 3 once full, as the swing unit's arithmetic is", _run("dvol:3", ntape)[1] is None and _run("dvol:3", ntape)[2] is not None and _run("rangepct:3", ntape)[2] is not None and _run("dvol:7", ntape)[5] is None and _run("dvol:7", ntape)[6] is not None, "")
-    chk("a machine holds the number asked, never another", machine("adx:1")[0].m.n == 1 and machine("chop:2")[0].m.n == 2 and machine("beta:2")[0].m.n == 2 and machine("dvol:1")[0].m.n == 1 and machine("rangepct:1")[0].m.n == 1 and machine("poly:5")[0].m.W == 5, "")
+        and all(abs(x - b["v"] * b["vw"]) < 1e-9 for x, b in zip(_run("sma:1(dollars)", ntape), ntape)) and all(x is not None for x in _run("rangepct:1", ntape)), "")
+    chk("$ volume has its value once its n candles have passed, whatever n; range % 3 once full, as the swing unit's arithmetic is", _run("sma:3(dollars)", ntape)[1] is None and _run("sma:3(dollars)", ntape)[2] is not None and _run("rangepct:3", ntape)[2] is not None and _run("sma:7(dollars)", ntape)[5] is None and _run("sma:7(dollars)", ntape)[6] is not None, "")
+    chk("a machine holds the number asked, never another", machine("adx:1")[0].m.n == 1 and machine("chop:2")[0].m.n == 2 and machine("beta:2")[0].m.n == 2 and machine("rangepct:1")[0].m.n == 1 and machine("poly:5")[0].m.W == 5, "")
     fan = REGISTRY["spectrum"][2]([5]);                   chk("spectrum fan keys == its ladder, each named by the EMA it is", fan == ("ema2", "ema3", "ema4", "ema5"), str(fan))
     usual_ = [k_ + (":" + ",".join(str(p_[1]) for p_ in PARAMS[k_]) if PARAMS.get(k_) else "") for k_ in sorted(REGISTRY)]
     yields_ = {sp_: (set(machine(sp_)[0].step({"o": 1.0, "h": 1.0, "l": 1.0, "c": 1.0, "v": 1.0, "vw": 1.0, "n": 1.0, "bench_c": 1.0, "bench2_c": 1.0, "mfv": 1.0, "lit": 1.0} if machine(sp_)[1] == "bar" else 1.0)), set(machine(sp_)[2])) for sp_ in usual_}
@@ -3800,18 +3774,18 @@ def _selftest():
         return bad_
     runs_ = [series_(150, 0.0), series_(150, 0.15), series_(150, 0.4)]
     lines_ = ["close", "open", "high", "low", "volume", "dollars", "flow", "ibs", "sma:1", "sma:7", "sum:1(flow)", "sum:9(dollars)", "ret:1", "ret:8", "cmf:1", "cmf:4", "cmf:12", "close~d", "sma:3~d~d", "sma:5(ret:8)", "sma:3(sum:4(flow))", "ret:3(sma:4)",
-              "lag:6", "std:5", "dvol:1", "dvol:7", "sma:3(dvol:4)", "dvol:5~/~dvol:9", "std:4(ret:1)", "ret:6(lag:3)", "std:3(ret:1)~/~std:8(ret:1)", "close~%~sma:6", "sum:5(flow)~/~sum:5(dollars)", "sma:2(close~/~sma:3)", "(close~/~sma:2)~/~sma:5", "sma:2(close~/~sma:3)~/~sma:6(close~/~sma:3)", "close~/~sma:4~d", "sma:3(close~%~ret:2)"]
+              "lag:6", "std:5", "sma:1(dollars)", "sma:7(dollars)", "sma:3(sma:4(dollars))", "sma:5(dollars)~/~sma:9(dollars)", "std:4(ret:1)", "ret:6(lag:3)", "std:3(ret:1)~/~std:8(ret:1)", "close~%~sma:6", "sum:5(flow)~/~sum:5(dollars)", "sma:2(close~/~sma:3)", "(close~/~sma:2)~/~sma:5", "sma:2(close~/~sma:3)~/~sma:6(close~/~sma:3)", "close~/~sma:4~d", "sma:3(close~%~ret:2)"]
     fails_r = {s_: wrong_(s_, runs_, reach(s_))[:2] for s_ in lines_ if reach(s_) is None or wrong_(s_, runs_, reach(s_))}
     chk2("A LINE'S REACH: every machine that states one, alone, under another, in a ratio, with a change: stepped over only that many slots it is its whole history's, on series with gaps, a candle with no range and one with no volume", not fails_r, fails_r)
     chk2("reach by its structure: a machine over a line, the two together less the candle they share (SMA 5 of a return over 21: 26, not 22); a ratio the larger side; a change one more; the number is the line's",
-         reach("sma:5(ret:21)") == 26 and reach("sum:21(flow)") == 21 and reach("close~%~sma:50") == 50 and reach("sma:50~d") == 51 and reach("ret:21") == 22 and reach("sum:5(flow)~/~sum:9(dollars)") == 9 and reach("close") == 1 and reach("$netflow:21") == 21 and reach("$smadist:50") == 50 and reach("$return:21") == 22,
+         reach("sma:5(ret:21)") == 26 and reach("sum:21(flow)") == 21 and reach("close~%~sma:50") == 50 and reach("sma:50~d") == 51 and reach("ret:21") == 22 and reach("sum:5(flow)~/~sum:9(dollars)") == 9 and reach("close") == 1 and reach("$netflow:21") == 21 and reach("$smadist:50") == 50 and reach("$mom121:21,5") == 27,
          [reach(x) for x in ("sma:5(ret:21)", "sum:21(flow)", "close~%~sma:50", "sma:50~d")])
     chk2("A LINE WITH NO REACH SAYS SO: what keeps its past, carries across a gap or counts only the candles it saw; a source, a universe's or a group's fact, a column, a strategy; under a machine or on a side too",
          all(reach(x) is None for x in ("ema:5", "rsi:14", "atr:14", "adx:14", "kama:10", "wma:5", "hull:9", "rangepct:21", "chop:14", "wiggle", "streak:2", "beta:63", "macd:12,26,9", "sma:5(ema:3)", "close~/~ema:5", "sma:5~s/1D", "close~s/1D~/~sma:5~s/1D", "rank~usp500(sma:5)", "sma:3(macd:12,26,9:hist)", "rule:x", "nosuch:3")))
     teeth = {"range % counts the candles it saw": wrong_("rangepct:5", runs_[1:], 5), "an EMA keeps its past": wrong_("ema:5", runs_[:1], 5), "a WMA carries across a gap": wrong_("wma:5", runs_[1:], 5), "too short a reach": wrong_("sma:5(ret:8)", runs_[:1], 9)}
     chk2("THE RIG CATCHES A FALSE REACH: each of these, given one, differs from its whole history - so a wrong statement in the table fails here", all(teeth.values()), {k_: len(v_) for k_, v_ in teeth.items()})
-    chk2("A LINE IN WORDS: a machine, a source, a ratio at any depth, a rank, a change; nothing the language writes left in them",
-         spoken("sma:20(volume)") == "SMA 20 of volume" and spoken("sma:200" + SP) == "SPY's SMA 200 at 1 day candles" and spoken("close~/~sma:50") == "(close / SMA 50)" and spoken("close~d") == "change of close" and spoken("rank~usp500(sma:50(dollars))") == "rank in S&P 500 by SMA 50 of dollars"
+    chk2("A LINE IN WORDS: a machine, a source, a ratio at any depth, a rank, a change, a preset by its words; nothing the language writes left in them",
+         spoken("sma:20(volume)") == "SMA 20 of volume" and spoken("sma:200" + SP) == "SPY's SMA 200 at 1 day candles" and spoken("close~/~sma:50") == "(close / SMA 50)" and spoken("close~d") == "change of close" and spoken("rank~usp500(sma:50(dollars))") == "rank in S&P 500 by average dollar volume 50"
          and "~" not in spoken(R) and "SPY" in spoken(R) and spoken("((") == "this line", spoken(R))
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
