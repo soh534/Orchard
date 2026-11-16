@@ -205,9 +205,23 @@ def _sel():
 
 
 def _sourced(spec):
-    """An indicator on another source (another ticker, a set candle size - the ~s tag, indicators.split_source), or a universe's line
-    (breadth, 2026-10-20: never the chart's own series)."""
-    return I.split_source(spec)[0] != spec or I.universe_line(spec) is not None
+    """An indicator on another source (another ticker, a set candle size - the ~s tag, indicators.split_source), a universe's line
+    (breadth, 2026-10-20: never the chart's own series), or a ratio one side of which is a universe's or a group's fact."""
+    return I.split_source(spec)[0] != spec or I.universe_line(spec) is not None or _fact_side(spec)
+
+
+def _fact_side(spec):
+    """A RATIO WITH A SIDE THAT LIVES ELSEWHERE THAN THE NAME'S CANDLES: one side of it, at any depth, a universe's or a group's fact (the
+    geometric average of the others of its group among them). Written with no size it reads the rule's candles: the line the chart draws
+    as the chart, the same written form - each side read where it lives, the fact for the rule's own security through the door."""
+    rt = I.split_ratio(spec)
+    if rt is None:
+        return False
+    for p_ in rt[1:]:
+        side = I._OPERAND.match(p_).group(1)
+        if I.universe_line(side) is not None or _fact_side(side):
+            return True
+    return False
 
 
 def _reads(c):
@@ -308,7 +322,7 @@ class Sourced:
             self.m, self.feed, self.side, self.ev = None, None, None, {}
             return
         rt = I.split_ratio(spec)
-        if rt is not None and (len(I.securities(spec)) > 1 or any(I.universe_line(I._OPERAND.match(p_).group(1)) is not None for p_ in rt[1:])):   # A RATIO OF TWO SOURCES (2026-10-20), at any depth: each side read where it lives - a universe's or a group's fact among them, read for this security through the door
+        if rt is not None and (len(I.securities(spec)) > 1 or _fact_side(spec)):   # A RATIO OF TWO SOURCES (2026-10-20), at any depth: each side read where it lives - a universe's or a group's fact among them, read for this security through the door
             if self.swing or col is not None:
                 raise ValueError("a ratio of two sources is a value: %s" % I.spoken(spec))
             pair = []
@@ -2210,6 +2224,13 @@ def _selftest():
     pair_r = Sourced("sma:20(" + ratio_r + ")", None, DAY, "T@1")
     chk("A RATIO ONE SIDE OF WHICH IS A GROUP'S FACT IS A RATIO OF TWO SOURCES: each side read where it lives - the close on the rule's own candles, the geometric average of the others of its group for the rule's security through the door - the SMA over the ratio stepped as the engine steps a ratio's machines",
         pair_r.pair is not None and pair_r.pair[1].line == "othersgeo" + T_r + "~sT@1" and pair_r.pair[0].line is None and len(pair_r.outers) == 1, (pair_r.pair, pair_r.pair and pair_r.pair[1].line))
+    bare_r = "close~/~othersgeo" + T_r                                  # the chart's line as the chart writes it: no size, read at the rule's candles
+    pair_b = Sourced("sma:20(" + bare_r + ")", None, H1, "T@1")
+    voc_b = [vocabulary(s_) for s_ in (bare_r, "sma:20(" + bare_r + ")", "sma:5(sma:20((" + bare_r + ")~/~sma:2))")]
+    chk("...WRITTEN WITH NO SIZE IT IS THE SAME RATIO AT THE RULE'S CANDLES: the chart's own line read by a rule as written - each side at the candles the rule steps at, the fact for the rule's security; at any depth (a ratio inside a ratio, machines over it); a ratio of the name's own lines stays its own candles'",
+        _sourced(bare_r) and _sourced("sma:20(" + bare_r + ")") and _sourced("(" + bare_r + ")~/~sma:2") and not _sourced("close~/~sma:20") and not _sourced("sma:5(close~/~sma:20)")
+        and pair_b.pair is not None and pair_b.pair[0].sres == H1 and pair_b.pair[0].tk is None and pair_b.pair[1].line == "othersgeo" + T_r + "~sT@1" and pair_b.pair[1].sres == H1 and len(pair_b.outers) == 1
+        and all(v_ is not None and "refused" not in v_ and v_["family"] == "line" for v_ in voc_b), (voc_b, pair_b.pair and [(p_.tk, p_.sres, p_.line) for p_ in pair_b.pair]))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

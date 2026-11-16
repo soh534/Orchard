@@ -5337,6 +5337,96 @@
     log(ok, NAME, note);
   });
 
+  // A NAME HAS A GROUP: ITS LINE AGAINST ITS GROUP IS A WORD, AND A RULE READS ANY LINE. On AAPL's chart over a year, the map on its
+  // lifelong clusters (all history, re-formed at a cadence two sizes above the map's own), through the add row's own controls: 'close ÷ the
+  // others of its group' picked offers its one choice, the grouping, the map's own (its cluster) first and chosen; added, then SMA 20 with
+  // that line as its input; then a rule built in the editor - in when the line crosses above its SMA, out when below, at the next open.
+  // THE SEAM, as the AAPL step: every entry and exit at the next open after the chart's own crossing, every crossing its trade. The same
+  // with the sector as the grouping. Broken on purpose: the cluster's rule read against the sector's chart lines does not hold the seam.
+  await step("a name's line against its group: on a name's chart the add row offers close ÷ the others of its group, its one choice the grouping (the map's first); SMA takes it as its input; a rule built in the editor on the two runs with every entry and exit at the next open after the chart's own crossing, with its cluster and with its sector; read at another grouping than the chart's, not", async () => {
+    const NAME = "a name's line against its group: on a name's chart the add row offers close ÷ the others of its group, its one choice the grouping (the map's first); SMA takes it as its input; a rule built in the editor on the two runs with every entry and exit at the next open after the chart's own crossing, with its cluster and with its sector; read at another grouping than the chart's, not";
+    const back = await stage({ chart: ID.AAPL });
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value;
+    const mapWas = [["cmCad", $("cmCad").value], ["cmCadOn", $("cmCadOn").checked], ["mapGroup", $("mapGroup").value]];
+    const setMap = (id, v) => { const e2 = $(id); if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("input", { bubbles: true })); flush(); };
+    let ok = false, note = "";
+    try {
+      const sizes = [...$("cmCad").options].map(o => o.value), cad = sizes[Math.min(sizes.length - 1, sizes.indexOf(paneRes("map")) + 2)];   // as the lifelong strategy's step: fewer re-formings, fewer lifelong clusters
+      setMap("mapGroup", "life"); setMap("cmCadOn", true); setMap("cmCad", cad);
+      click(periodBtn("1Y")); paint();
+      await until(() => lenIs("1Y"), 15000);
+      let W = null;
+      await until(() => { W = drawn(); return !!W && !W.pending && !!W.bv.src && !W.bv.src.loading; }, 30000);
+      await until(() => { flush(); return !!_subjects && !!againstItem("name") && nameFacts(selectedTicker) !== undefined; }, 15000);
+      const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); };
+      const typeOpt = [...$("indType").options].find(o => o.value === "against"), offered = !!typeOpt && !typeOpt.disabled;
+      pick("against");
+      await until(() => { flush(); return $("indAmong").style.display !== "none" && [...$("indAmong").options].every(o => !/asking the server/.test(o.textContent)); }, 15000);
+      const among = [...$("indAmong").options].map(o => [o.value, o.disabled, o.textContent]), mapFirst = among.length === 4 && among[0][0] === "cluster" && $("indAmong").value === "cluster";
+      const ed = $("ruleEd"), el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const btn = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("the editor has no " + p2 + " " + f + ": " + ed.textContent.slice(0, 300)); } if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      const built = async g => {                        // through the real controls: the line at grouping g, its SMA 20 by the input hole, a rule on the two in the editor
+        pick("against"); $("indAmong").value = g; $("indAmong").dispatchEvent(new Event("change")); flush();
+        $("indSres").value = ""; $("indOn").value = ""; $("indAdd").click(); flush();
+        const line = activeInds[activeInds.length - 1];
+        if (line.key !== "against") { throw new Error("the add row added " + line.key + ": " + $("indDecides").textContent); }
+        pick("sma");
+        const smaTakes = [...$("indOn").options].some(o => o.value === "chip:" + line.id);
+        $("indSres").value = ""; $("indOn").value = "chip:" + line.id; $("indOn").dispatchEvent(new Event("change")); $("indPeriod").value = "20"; $("indAdd").click(); flush();
+        const sma = activeInds[activeInds.length - 1];
+        pick("rule"); $("indAdd").click(); flush();
+        const r = activeInds[activeInds.length - 1];
+        await until(() => [line, sma].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 30000); flush();
+        while (r.rule.buy.length) { btn("dell", "buy.0"); }
+        while (r.rule.sell.length) { btn("dell", "sell.0"); }
+        btn("addl", "buy"); btn("addl", "sell");
+        const lineOpt = [...el("buy.0.while.0", "chip").options].find(o => o.value === String(line.id)), smaOpt = [...el("buy.0.while.0", "chip").options].find(o => o.value === String(sma.id));
+        const editorReads = !!lineOpt && !lineOpt.disabled && !!smaOpt && !smaOpt.disabled;
+        for (const [p2, what] of [["buy.0.while.0", "cross_up"], ["sell.0.while.0", "cross_down"]]) {
+          set(p2, "chip", String(line.id));
+          await until(() => { flush(); return !!el(p2, "what") && [...el(p2, "what").options].some(o => o.value === what); }, 15000);
+          set(p2, "what", what); set(p2.replace(".while.0", ".when"), "obj", String(sma.id));   // a moment word: the row is the line's moment
+        }
+        execUI(set, r, "next_open", "next_open");
+        return { line, sma, r, smaTakes, editorReads, text: ruleText(r) };
+      };
+      const A = W.bv.src._args;
+      const ask = async specs => { let e = null; await until(() => { e = _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], specs.join(",")); return !!e && !e.loading && (!!e.err || !!e.cols); }, 600000); if (!e || e.err || !e.cols) { throw new Error("the chart's ask did not land: " + (e && e.err)); } return e; };
+      const seamOf = (r, s, R) => {                     // every trade's entry at the next open after a crossing above, its exit after one below; every crossing its trade
+        const known = i => [r[i], s[i], r[i - 1], s[i - 1]].every(v => v != null), ups = [], dns = [];
+        for (let i = 1; i < r.length; i++) { if (known(i) && r[i] > s[i] && !(r[i - 1] > s[i - 1])) { ups.push(i + 1); } if (known(i) && r[i] < s[i] && !(r[i - 1] < s[i - 1])) { dns.push(i + 1); } }
+        const ins = R.map(x => x.a).filter(k => k >= 0), outs = R.filter(x => x.why !== "open").map(x => x.b);
+        return { ok: ups.length >= 3 && R.length >= 3 && JSON.stringify(ins) === JSON.stringify(ups.filter(k => k < r.length)) && JSON.stringify(outs) === JSON.stringify(dns.filter(k => k < r.length)), ins, ups, outs, dns };
+      };
+      const runs = {}, parts = [];
+      for (const g of ["cluster", "sector"]) {
+        const B = await built(g), specs = [indSpec(B.line, 0, 10), indSpec(B.sma, 0, 10), indSpec(B.r, 0, 10)];
+        if (specs.some(x => !x)) { throw new Error("unfinished at " + g + ": " + JSON.stringify(specs) + " · " + B.text); }
+        const t0 = performance.now(), e = await ask(specs), secs = (performance.now() - t0) / 1000;
+        const said = ((e.meta || {})[specs[2]] || {}).error || ((e.meta || {})[specs[0]] || {}).error;
+        if (said) { throw new Error(g + ": " + said); }
+        const r = e.cols[specs[0]] || [], s = e.cols[specs[1]] || [], R = (e.rects || {})[specs[2]] || [];
+        runs[g] = { B, specs, r, s, R, seam: seamOf(r, s, R), valued: r.filter(v => v != null).length, sValued: s.filter(v => v != null).length, secs };
+        parts.push(g + ": " + r.length + " candles, the line valued at " + runs[g].valued + ", its SMA 20 at " + runs[g].sValued + " (read from the series' first candle, never warmed up at the view's edge) ·SMA's input offers it " + B.smaTakes + " · the editor reads both " + B.editorReads + " · " + R.length + " trades · entries " + JSON.stringify(runs[g].seam.ins.slice(0, 6)) + " after crossings above " + JSON.stringify(runs[g].seam.ups.slice(0, 6)) + " · the seam " + runs[g].seam.ok + " · " + secs.toFixed(2) + " s · " + JSON.stringify(B.text.slice(0, 160)));
+      }
+      const C = runs.cluster, S = runs.sector;
+      const broken = seamOf(S.r, S.s, C.R);              // BROKEN ON PURPOSE: the cluster's rule against the sector's chart lines
+      const apart = C.specs[0] !== S.specs[0] && C.specs[0].includes("~g") && S.specs[0].includes("~g");
+      const words = /close ÷ the others of its cluster/.test(C.B.text) && /close ÷ the others of its sector/.test(S.B.text);
+      ok = offered && mapFirst && apart && words && [C, S].every(x => x.B.smaTakes && x.B.editorReads && x.seam.ok && x.valued > 200 && x.valued === x.r.length && x.sValued === x.s.length) && !broken.ok;
+      note = "offered on a name " + offered + " · its grouping " + JSON.stringify(among.map(x => x[0] + (x[1] ? " (greyed)" : ""))) + ", the map's first and chosen " + mapFirst + " · " + parts.join(" || ") + " · two groupings two lines " + apart + " · the words " + words
+        + " · BROKEN ON PURPOSE (the cluster's rule on the sector's lines): the seam " + broken.ok + " (" + C.R.length + " trades against " + broken.ups.length + " crossings)";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      activeInds.splice(n0); _ruleEdId = edWas; flush();
+      $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; $("indOn").value = onWas; flush();
+      for (const [id, v] of mapWas) { setMap(id, v); }
+      back();
+    }
+    log(ok, NAME, note);
+  });
+
   // ONE TREATMENT FOR A NAME NOT IN THE CLUSTER, IN BOTH PANES: a lifelong cluster whose members change inside the view - GLW's of the
   // S&P 500 + macro clustering over all history, re-formed each month: names leave it at a re-forming, others join - charted over the last
   // six months, rebalanced when its members change, with each member ÷ the others on. The members' lines and the preset name the same

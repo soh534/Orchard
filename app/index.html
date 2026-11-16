@@ -1022,6 +1022,7 @@
       <select id="indSource" style="display:none" title="derivative of"></select>
       <span id="indSwSrcLbl" style="font-size:11px;color:var(--ink-5);display:none">of</span><select id="indSwSrc" style="font-size:11px;display:none" title="SWING EFFICIENCY: which swings indicator it reads - the same unit, turn size and view, and under auto the size auto listened to on each bar"></select><span id="indSwGndLbl" style="font-size:11px;color:var(--ink-5);display:none">ground from</span><select id="indSwGnd" style="font-size:11px;display:none" title="THE GROUND FROM A FINER ZIGZAG (2026-09-20): the span still starts at the chosen indicator's pivot N back, but the ground covered is walked along THIS swings chip's zigzag across that span. A range at the big scale reads near 0 and stays there, because the small swings cover ground while the price goes nowhere. 'the same chip' = the plain measure."></select><span id="indEffBackLbl" style="font-size:11px;color:var(--ink-5);display:none">pivots back</span><input id="indEffBack" type="number" min="2" step="2" value="2" style="width:40px;display:none" title="how many pivots back the span starts - EVEN, so it holds as many swings up as down and a range cancels toward 0 (an odd number is lifted to the next even one); 2 is the quickest, 4 smoother and slower">
       <select id="indRatA" style="font-size:11px;display:none" title="THE RATIO OF TWO INDICATORS: the indicator on top. Any single-valued indicator already on the chart, or the price. Add the two chips first, then divide them here; hiding them afterwards does not hide the ratio."></select><input id="indRatATk" placeholder="ticker" style="width:64px;font-size:11px;display:none" title="whose price (2026-10-20): blank = this chart, or any ticker"><span id="indRatLbl" style="font-size:12px;color:var(--ink-3);display:none">&divide;</span><select id="indRatB" style="font-size:11px;display:none" title="the indicator underneath"></select><input id="indRatBTk" placeholder="ticker" style="width:64px;font-size:11px;display:none" title="whose price (2026-10-20): blank = this chart, or any ticker">
+      <select id="indAmong" style="font-size:11px;display:none" title="A NAME'S LINE AGAINST ITS GROUP: its one choice, the grouping its group is read in - the map's own first; each grouping as the map's controls define it now"></select>
       </span>
       <span id="indOnLbl" class="glbl" style="display:none">on</span><select id="indOn" style="display:none" title="WHERE THE INDICATOR LIVES: this chart's series, or QQQ or SPY - computed on that ticker and drawn on its pane (adding one turns the pane on)"><option value="">this chart</option><option value="QQQ">QQQ</option><option value="SPY">SPY</option><option value="tk:">another ticker ...</option></select><input id="indOnTk" placeholder="ticker" style="width:64px;font-size:11px;display:none" title="ANY TICKER (2026-10-20): the indicator lives on the security holding this ticker now - typed, nothing fixed"><span id="indSresLbl" class="glbl" style="display:none">candle size</span><select id="indSres" style="display:none" title="ITS CANDLES: the chart's, or a set size - each value read from the regular session's candles of that size, shown from its candle's end and held until the next one ends, never a candle not over (a week's value from its last close, through the next week)"><option value="">as the chart</option><option value="1D">1 day</option><option value="1W">1 week</option><option value="1M">1 month</option><option value="4h">4 hours</option><option value="2h">2 hours</option><option value="1h">1 hour</option><option value="15m">15 minutes</option><option value="5m">5 minutes</option><option value="1m">1 minute</option></select>   <!-- WHERE IT READS, LAST: on / candles belong to whatever is being added - after its own settings, right before + add -->
       <button id="indAdd">+ add</button>
@@ -2501,7 +2502,7 @@ function profileRequest(t, bv, inst, a, b, size) {          // vpSrc + the view 
   const src = sel === "walls" ? "walls" : sel === "vwapd" ? "vwapd" : "vol";
   return { args: [A[0], A[1], A[2], A[3], A[4], A[5], src, i0, i1, 64, $("volDollar").checked, _impactInv, null] };
 }
-const IND_SERVER = { each: "pane", sweff: "pane", ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", boll: "overlay", kama: "overlay", hull: "overlay", rvwap: "overlay", rsi: "pane", crsi: "pane", ibs: "pane", atr: "pane", adx: "pane", chop: "pane", rangepct: "pane", dvol: "pane", beta: "pane", wiggle: "pane", ratio: "pane", rule: "overlay", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swturn: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay", sum: "pane", ret: "pane" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
+const IND_SERVER = { each: "pane", against: "pane", sweff: "pane", ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", boll: "overlay", kama: "overlay", hull: "overlay", rvwap: "overlay", rsi: "pane", crsi: "pane", ibs: "pane", atr: "pane", adx: "pane", chop: "pane", rangepct: "pane", dvol: "pane", beta: "pane", wiggle: "pane", ratio: "pane", rule: "overlay", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swturn: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay", sum: "pane", ret: "pane" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
 const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = new Set(["secavg", "subavg", "secspy", "subsec"]);
 // ---- THE STRATEGY CHIP'S RULE (library/rules.py the language, library/rule_strategy.py runs it; this is its editor's model). d.rule = { buy: [line], sell: [line] }:
 //   line = { when: clause | null, while: [cond] }     between lines OR, inside a line AND; a line with no when = in (or out) while its conditions hold
@@ -2571,6 +2572,24 @@ function grpWords(grp) {                             // the grouping in words: i
   if (grp.g === "basket") { const m = METRICS[grp.measure]; return "its basket (" + u + " \u00b7 " + (m ? m.label.replace(" (window)", "") : grp.measure || "?") + " " + (grp.n || "?") + " \u00d7 " + (grp.res ? sizeWords(grp.res) : "?") + " \u00b7 " + (grp.per || "?") + " a box)"; }
   return "its sector (" + u + ")";
 }
+const MAP_GROUPING = { sector: "sector", tree: "cluster", flat: "cluster", life: "cluster", super: "super", rank: "basket" };   // the map's grouping as the kind of group a name is read in (grpDefault: the map's controls define it); ego and none group no name
+function againstItem(kind) { return _subjects ? (_subjects.kinds[kind].machines.find(x => x.key === "against") || null) : null; }   // A NAME'S LINE AGAINST ITS GROUP as the server's set says it: its words, its spelling, its groupings
+uiView("the grouping a name's line reads against", () => {   // ITS ONE CHOICE, THE GROUPING: the groupings the set lists, the map's own first and chosen; each greyed where the name has no such group (the membership a run reads)
+  if (addType() !== "against" || !_subjects) { return null; }
+  const it = againstItem(addKind());
+  if (!it || !it.taken) { return null; }               // a subject that has no group of its own: the type says why, greyed
+  const on = $("indOn").value, tk = on && !on.includes(":") ? on : selectedTicker, facts = nameFacts(tk), first = MAP_GROUPING[$("mapGroup").value] || null;
+  const keys = first && it.groupings.includes(first) ? [first].concat(it.groupings.filter(g => g !== first)) : it.groupings;
+  const items = keys.map(g => { const x = heldBy({ key: g, words: grpWords(grpDefault(g)), taken: true }, facts === undefined ? undefined : facts.error ? { taken: false, why: facts.error } : facts.groups[g]); return x.taken && !grpRecipe(grpDefault(g)) ? { ...x, taken: false, why: "the map's controls do not define it yet" } : x; });
+  return { items, first: first && items.some(x => x.key === first && x.taken) ? first : null };
+}, V => {
+  const el = $("indAmong"), was = el.value;
+  el.style.display = V ? "" : "none";
+  if (!V) { return; }
+  const cur = V.items.some(x => x.key === was && x.taken) ? was : V.first;
+  el.innerHTML = menu(V.items, cur, cur ? null : "its grouping ...");
+});
+function heldBy(it, word) { return word === undefined ? { ...it, taken: false, why: "asking the server ..." } : word ? { ...it, ...word } : it; }   // a thing a name may not have, by which sets hold it: greyed while asked (subjects.of_name: the membership a run reads)
 function rankWrap(r, base, tag) {                    // READ AS (2026-10-22 / 23): the metric as is, its rank in a universe, or its rank inside the ticker's group
   if (!r.rank) { return base + tag; }
   if (r.rank === "gin") { const gT = grpTag(r.grp); return gT ? "rank" + gT + "(" + base + ")" + tag : null; }
@@ -2985,7 +3004,6 @@ function ruleEditorHtml() {
     const secs = secOpts(); if (r.on && !secs.includes(r.on)) { secs.push(r.on); }
     return sel(p, pre + "sec", menu([{ key: "", words: "this chart", taken: true }].concat(secs.map(sv => ({ key: sv, words: tickerOf(sv), taken: true }))), r.on || "")) + resCtl(r, p, pre);
   };
-  const heldBy = (it, word) => word === undefined ? { ...it, taken: false, why: "asking the server ..." } : word ? { ...it, ...word } : it;   // a thing a name may not have, by which sets hold it: greyed while asked
   const subjectCtl = (r, p, pre) => {
     const kind = chartKind(), facts = kind === "name" ? nameFacts(selectedTicker) : null, secs = secOpts(); if (r.on && !secs.includes(r.on)) { secs.push(r.on); }
     const items = [];
@@ -3270,6 +3288,7 @@ function indSpecOwn(d, a, b) {
   if (daysMade(d)) { return null; }
   if (_language[d.key]) { return lineFill(d.key, d.period); }   // a saved line as a chip: by its name
   if (d.key === "gline") { return "group"; }         // a group's own line (subjectSpec names the group)
+  if (d.key === "against") { const gT = grpTag(d.among), it = againstItem("name"); return gT && it ? it.spec + gT : null; }   // A NAME'S LINE AGAINST ITS GROUP: the server's spelling, the grouping's tag after it
   if (d.key === "each") { return "each"; }           // EACH: its input is the line every member reads (indSpecLine), the chart's own close when none is chosen
   if (d.key === "breadth") { return d.period >= breadthLeast() ? "breadth:" + Math.round(d.period) : null; }
   if (partOf(d.key)) { return d.key; }   // a candle's part as a line of its own (2026-10-21: a line built in place may be the close or the dollar volume itself)
@@ -4434,6 +4453,7 @@ function indLabel(d) {
 function indLabelOwn(d) {
   if (_language[d.key]) { return _language[d.key].words + (_language[d.key].holes.length ? " " + d.period : ""); }   // a saved line as a chip: its words, with its number when it has one
   if (d.key === "gline") { return "line"; }
+  if (d.key === "against") { return againstItem("name").words.replace(/ its group$/, " ") + grpWords(d.among); }   // the server's words, its grouping said: 'close ÷ the others of its sector (S&P 500)' (the boot waits for the set before any chip is laid)
    // its words are the server's set's (subjects): one word for one fact
   if (d.key === "breadth") { return "breadth above own SMA " + (d.period || "?"); }
   if (partOf(d.key)) { return partWords(d.key); }   // a candle's part as a line (2026-10-21)
@@ -5217,6 +5237,7 @@ function srcLineOpts() {                            // AN OPERATOR'S INPUT IS ON
     if (STRATEGY_KEYS.includes(x.key) || x.key === "hull" || IND_WINDOWED.has(x.key) || x.key === "read") { continue; }   // a strategy, a line whose length follows the view, a line of the run's
     const own = indSpecOwn(x, 0, 10) || "", nm = (own.match(/^[a-z][a-z0-9]*/) || [""])[0], mx = _machines[nm], said = _language[x.key];
     if (said) { if (!said.error) { add("chip:" + x.id, indLabel(x)); } continue; }   // a saved line on the chart: a line
+    if (x.key === "against") { if (own) { add("chip:" + x.id, indLabel(x)); } continue; }   // a name's line against its group: a line
     if (!mx || !mx.source) { continue; }
     if (mx.lines) { for (const col of mx.lines) { add("chip:" + x.id + ":" + col, indLabel(x) + " \u00b7 " + col); } }
     else { add("chip:" + x.id, indLabel(x)); }
@@ -5285,6 +5306,11 @@ $("indAdd").addEventListener("click", async () => {
   else if (key === "sweff") { /* its two inputs were read above: the swings chip and the pivots back */ }
   else if (key === "rule") { const sw0 = activeInds.find(x => x.key === "swings" && !x.autoK && !x.on && !x.sres); d.rule = sw0 ? { buy: [{ when: { chip: sw0.id, what: "upturn", obj: null }, while: [], exec: "" }], sell: [{ when: { chip: sw0.id, what: "downturn", obj: null }, while: [], exec: "" }] } : { buy: [], sell: [] }; _ruleEdId = d.id; }
   else if (key === "ratio") { const pick = v => v === "price" ? "price" : +v; d.a = pick($("indRatA").value); d.b = pick($("indRatB").value); if (d.a === "price" && typedSecurity("indRatATk")) { d.aOn = typedSecurity("indRatATk"); } if (d.b === "price" && typedSecurity("indRatBTk")) { d.bOn = typedSecurity("indRatBTk"); } }
+  else if (key === "against") {                    // A NAME'S LINE AGAINST ITS GROUP: its one choice, the grouping - as the map's controls define it now, kept on the chip (what it read stays what it read)
+    const o = $("indAmong").selectedOptions[0];
+    if (!o || !o.value || o.disabled) { $("indDecides").style.display = ""; sayDecides(o && o.value ? o.textContent.replace(/\s+/g, " ") : "choose its grouping first"); $("indDecides").style.color = tone("short"); return; }
+    d.among = grpDefault(o.value);
+  }
   else if (key === "wiggle" || key === "crsi" || key === "ibs") { /* the lifetime median and Connors RSI (3, 2, 100) take no parameter */ }
   else if (key === "secavg" || key === "subavg" || key === "impact" || key === "hull" || key === "rvwap" || key === "nvwap") { /* sector/subsector avg, impact, window-relative Hull + range/net VWAP take no parameters */ }
   else if (key === "swings" || key === "swbreak" || key === "swturn") { d.input = $("indInput").value; const v = +$("indPeriod").value, us = swUnitSel(); d.period = v > 0 ? Math.round(v * 100) / 100 : (us.unit === "pct" ? 3 : 2); if (us.auto) { d.autoK = true; d.period = 0; } }   // AUTO K: k = 0 on a unit = the rung in force is chosen from the past   // a THRESHOLD, not a period: any positive number, decimals kept (k = 1 or 1.5 x ATR is the point), the server's own default when the box is empty (k = 1 became 2 under the period floor below)
