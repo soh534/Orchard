@@ -120,6 +120,7 @@
   const mapStamp = a => { const m = $("map"); return m ? m.getAttribute("data-" + a) : null; };   // treemap frame stamp: asof (cursor date | "live") · group · focus · live · rows
   const rankStamp = a => { const b = $("rankBody"); return b ? b.getAttribute("data-" + a) : null; };   // List frame stamp: metric · asof · rows
   const visible = el => el && el.offsetParent != null;
+  const waitText = p => { const h = waitHost(p); return h && h.style.display !== "none" ? h.textContent : ""; };   // what a pane's one wait says now ("" when it waits for nothing)
   const range = () => $("stockRange").textContent;
   // charted (its candles drawn: the head names it and the range counts its candles), panels open - never a leftover of another step; the
   // function it returns puts back what was there before (the panes, the pick, the chart's window).
@@ -708,8 +709,8 @@
       if (SERVER.includes(opt)) {
         const ok = await awaitFrame(() => rankStamp("metric") === opt, 12000);   // landed = #rankBody stamped for THIS metric (=> _rankShow ran => real rows or a real "no names qualify", never a placeholder or stale rows)
         if (!ok) { bad.push(opt + " [stuck on " + (rankStamp("metric") || "—") + "]"); }
-      } else {   // external-feed metrics (offex / setup — served too, but a cold one is a real minute backfill on the server): landed OR honestly progressing (the server's "N/M" job bar in #rankInfo), never a silent blank
-        const ok = await until(() => rankStamp("metric") === opt || /\d+\s*\/\s*\d+/.test($("rankInfo").textContent), 45000);
+      } else {   // external-feed metrics (offex / setup — served too, but a cold one is a real minute backfill on the server): landed OR honestly progressing (the server's "N of M" on the List's bar), never a silent blank
+        const ok = await until(() => rankStamp("metric") === opt || /\d+ of \d+/.test(waitText("list")), 45000);
         if (!ok) { bad.push(opt + " [no frame, no progress]"); }
       }
     }
@@ -778,9 +779,8 @@
       const owned = () => mapJobsN() > 0 || _mapWaitSince > 0;   // the status line shows a bar: a server job the map waits on (its per-name poll) OR the treemap's own hold (scoring / tiling waits set no poll) - the pick writes its line only into a free status
       await until(() => !owned(), 90000);
       click(chips[0]); paint();
-      const barOwned = owned();
-      okA = !_dockOpen.chart && !visible($("stockpane")) && (barOwned || /chart NOT opened/.test($("status").textContent));
-      notes.push("(a) map showing: chart stayed closed=" + !_dockOpen.chart + " · status '" + $("status").textContent.slice(0, 60) + "'" + (barOwned ? " (a compute bar owned the status - text not judged)" : ""));
+      okA = !_dockOpen.chart && !visible($("stockpane")) && /chart NOT opened/.test($("status").textContent);   // the status line is the frame's line and what was said: a wait is the map's own bar
+      notes.push("(a) map showing: chart stayed closed=" + !_dockOpen.chart + " · status '" + $("status").textContent.slice(0, 60) + "'");
       click($("dockMap")); paint();                  // no view pane showing
       click(chips[0]); paint();
       okB = _dockOpen.chart && await until(() => selectedTicker === chips[0].dataset.tk && $("stockTk").textContent.includes(tickerOf(chips[0].dataset.tk)), 12000);
@@ -1215,7 +1215,7 @@
       const boxes = () => Object.keys(DOCK_EL).filter(pid => paneShows(pid)).map(pid => { const r = DOCK_EL[pid]().getBoundingClientRect(); return pid + " " + Math.round(r.width) + "x" + Math.round(r.height); }).join(", ");
       const box0 = boxes(), heights = new Set(), moved = [];
       let bars = 0, asked = null;
-      const sample = () => { const b = boxes(); if (b !== box0 && moved.length < 3) { moved.push(b); } heights.add(Math.round($("status").getBoundingClientRect().height * 10) / 10); if ($("status").querySelector(".pbar")) { bars += 1; } };
+      const sample = () => { const b = boxes(); if (b !== box0 && moved.length < 3) { moved.push(b); } heights.add(Math.round($("status").getBoundingClientRect().height * 10) / 10); if (waitText("map")) { bars += 1; } };
       const frame = () => new Promise(r => requestAnimationFrame(r));
       for (const o of [...sel.options]) {             // the shortest trailing window whose colours the page holds no reply for: its ask's job shows its bar, and it costs the server least (a long forward window kept the compute children busy for the steps after)
         if (o.value === was || o.disabled || !/^-\d+$/.test(o.value)) { continue; }
@@ -1870,7 +1870,7 @@
   });
 
   // grouping - every tile in one container whose header says what is computing, the tiles dimmed, until the boxes land
-  await step("a grouping whose boxes are on their way: one waiting container saying what computes, every tile dimmed under it, the legend saying so; the sets' boxes when they land", async () => {
+  await step("a grouping whose boxes are on their way: one waiting container, every tile dimmed under it, the map's bar saying what computes and how far; the sets' boxes when they land", async () => {
     let ok = false, note = "";
     const grpWas = $("mapGroup").value, dockWas = { ..._dockOpen }, fetch0 = window.fetch;
     let release = () => {}; const held = new Promise(r => { release = r; });
@@ -1884,21 +1884,22 @@
       $("mapGroup").value = "super"; $("mapGroup").dispatchEvent(new Event("input")); paint();
       await mapFrameIs(() => mapStamp("group") === "super" && $("map").querySelectorAll("g.leaf").length > 50, 60000); paint();   // the grouping's own frame with tiles (the frame before it - the sector map - has tiles too)
       const top = topOf(), leaves = [...$("map").querySelectorAll("g.leaf")];
-      const oneWaiting = top.length === 1 && !!(top[0].data && top[0].data.waiting && top[0].data.container) && /^superclusters: .*computing on the server/.test(top[0].data.name || "");
+      const oneWaiting = top.length === 1 && !!(top[0].data && top[0].data.waiting && top[0].data.container) && !top[0].data.name;   // the container says nothing of the wait: the map's bar says it
       const allUnder = leaves.length > 50 && leaves.every(g => { const d = d3.select(g).datum(); return d && d.parent === top[0]; });
       const dimmed = leaves.length > 0 && leaves.every(g => g.getAttribute("opacity") === tone("waiting-opacity"));
-      const legendWaits = !!(_mapSuper && _mapSuper.landed === false) && /computing/.test($("legClu").textContent);   // the clustering statement in the legend row
-      const counted = await until(() => { paint(); return $("status").textContent.includes("520/521") && /the last tree/.test($("status").textContent); }, 8000);   // THE WAIT SAYS WHERE IT STANDS: the status line reads the server's count and its words
+      const legendWaits = !!(_mapSuper && _mapSuper.landed === false) && !/computing/.test($("legClu").textContent) && /^superclusters/.test(waitText("map")) && $("mappane").classList.contains("waiting");   // the legend says nothing of the wait; the map's bar names it and its picture dims
+      const counted = await until(() => { paint(); const t = waitText("map"); return t.includes("520 of 521") && /the last tree/.test(t) && waitHost("map").dataset.fill === "count"; }, 8000);   // THE WAIT SAYS WHERE IT STANDS: the map's bar fills to the server's count and says its words
       window.fetch = fetch0; release();             // the held reply goes on its way: the sets land
       const landed = await until(() => { paint(); return !!(_mapSuper && _mapSuper.landed && _mapSuper.sets > 0); }, 180000); paint();
       const top2 = topOf(), leaves2 = [...$("map").querySelectorAll("g.leaf")];
       const boxesLanded = landed && top2.length === _mapSuper.sets + (($("mapAlone").checked && _mapSuper.alone) ? 1 : 0) && top2.every(d => !(d.data && d.data.waiting)) && leaves2.every(g => g.getAttribute("opacity") == null);
-      ok = oneWaiting && allUnder && dimmed && legendWaits && counted && boxesLanded && !countOf();
-      note = "the status line counted=" + counted + " · first frame: one waiting container=" + oneWaiting + " (" + (top[0] && top[0].data ? String(top[0].data.name).slice(0, 60) : "-") + ") · every tile under it=" + allUnder + " (" + leaves.length + ") · dimmed at the token=" + dimmed + " · the legend says computing=" + legendWaits
+      const barGone = await until(() => { paint(); return !waitText("map") && !$("mappane").classList.contains("waiting"); }, 30000);
+      ok = oneWaiting && allUnder && dimmed && legendWaits && counted && boxesLanded && !countOf() && barGone;
+      note = "the map's bar counted=" + counted + " · first frame: one waiting container=" + oneWaiting + " (" + (top[0] && top[0].data ? String(top[0].data.name).slice(0, 60) : "-") + ") · every tile under it=" + allUnder + " (" + leaves.length + ") · dimmed at the token=" + dimmed + " · the bar names it, the legend does not=" + legendWaits + " · the bar gone when landed=" + barGone
         + " · landed=" + landed + ": " + (_mapSuper ? _mapSuper.sets : "?") + " sets as boxes, nothing waiting, tiles undimmed=" + boxesLanded;
     } catch (e) { note = "threw: " + (e && e.message); }
     finally { window.fetch = fetch0; release(); clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint(); }
-    log(ok, "a grouping whose boxes are on their way: one waiting container saying what computes, every tile dimmed under it, the legend saying so; the sets' boxes when they land", note);
+    log(ok, "a grouping whose boxes are on their way: one waiting container, every tile dimmed under it, the map's bar saying what computes and how far; the sets' boxes when they land", note);
   });
 
   // THE GROUP'S AVERAGE, BOUGHT AND HELD (2026-10-04): the switch shows beside a group average only; on "bought and held" the drawn line
@@ -2049,16 +2050,17 @@
     setView({ res: "1D" }, true); paint();                        // the pane runs at the chart's candle size: net flow over the history fits the machine at 1-day candles
     if (!panelOpen) { click($("dockStrat")); paint(); }
     $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
-    const settled = () => $("chart").childElementCount > 0 && !/backtesting /.test($("sideHead").textContent);
+    const settled = () => $("chart").childElementCount > 0 && !waitText("strategy");
     const ok0 = await until(settled, 90000);                      // the first run of this config may be a real server compute
     const chart0 = $("chart").childElementCount, trades0 = $("tradesList").childElementCount;
     s.value = Math.max(+s.min, Math.min(+s.max - 200, +wasV + 60 + (Date.now() % 37)));   // an offset unlikely to be already cached -> exercises the in-flight path
     s.dispatchEvent(new Event("input", { bubbles: true })); flush(); s.dispatchEvent(new Event("change", { bubbles: true })); paint();
-    const head = $("sideHead").textContent, busy = ($("sideBusy") || {}).textContent || "", dim = $("side").classList.contains("recomputing");   // null-safe: a page without the marker node must FAIL on the lie, not on a TypeError
+    paint();
+    const head = $("sideHead").textContent, busy = waitText("strategy"), dim = $("side").classList.contains("waiting");
     const lied = /no strategy/.test(head), blanked = $("chart").childElementCount === 0;
-    const marked = /recomputing/.test(busy) && /→/.test(busy);   // names the window being computed
+    const marked = /^the run of /.test(busy) && /→/.test(busy) && dim;   // the pane's bar names the window being computed; the result under it dims
     const inflight = dim || marked;
-    const ok1 = await until(() => (($("sideBusy") || {}).textContent || "") === "" && !$("side").classList.contains("recomputing") && settled(), 90000);
+    const ok1 = await until(() => !$("side").classList.contains("waiting") && settled(), 90000);
     s.value = wasV; s.dispatchEvent(new Event("input", { bubbles: true })); flush(); s.dispatchEvent(new Event("change", { bubbles: true })); flush();
     $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
     if (!wasOpen && panelOpen) { click($("dockStrat")); }
@@ -2122,37 +2124,164 @@
       selectedTicker = fresh; _dockOpen.chart = true; paint();
       const btn = [...document.querySelectorAll("#stockPeriod button")].find(b => b.textContent.trim() === "2Y");
       if (btn) { btn.click(); }
-      asked = await until(() => !!($("stockBusy") && $("stockBusy").querySelector(".pbar")), 4000);
-      bar = !!($("stockBusy") && $("stockBusy").querySelector(".pbar"));
-      during = $("stockBusy") ? $("stockBusy").textContent.trim() : "";
-      cleared = await until(() => $("stockBusy").textContent.trim() === "", 60000);   // the held bars + whatever chips ride on them (the off-exchange chip is a real ~10s compute cold; a worker mid-reload reads the store for up to ~40s before answering) — a slow server must fail THIS line's reading, never masquerade as a bar that does not clear
-      stuck = cleared ? "" : $("stockBusy").textContent.trim();                       // on failure the message NAMES the dependency it was still waiting on
+      asked = await until(() => { paint(); return !!waitText("chart"); }, 4000);
+      bar = !!waitText("chart") && $("stockpane").classList.contains("waiting");
+      during = waitText("chart");
+      cleared = await until(() => { paint(); return waitText("chart") === ""; }, 60000);   // the held bars + whatever chips ride on them (the off-exchange chip is a real ~10s compute cold; a worker mid-reload reads the store for up to ~40s before answering) — a slow server must fail THIS line's reading, never masquerade as a bar that does not clear
+      stuck = cleared ? "" : waitText("chart");                       // on failure the message NAMES the dependency it was still waiting on
     } finally {
       window.fetch = realFetch;
       selectedTicker = wasTk; paint();
     }
-    log(asked && bar && /waiting/.test(during) && cleared, "any wait shows a bar: the chart names what it is waiting on",
+    log(asked && bar && /^candles of /.test(during) && cleared, "any wait shows a bar: the chart names what it is waiting on",
         (bar ? `bar up during the rigged wait: "${during.slice(0, 46)}"` : "NO bar while the chart waited")
         + (cleared ? " · cleared when it landed" : ` · NEVER cleared — still "${stuck.slice(0, 70)}"`));
   });
 
   // and the price pane down 26px, so every wait began and ended with a jolt). Every busy host is a RESERVED
   // one-line slot and the bar is one line, so the content below sits at the same pixel idle, busy and after.
-  await step("a wait does not move the UI: the bar fills a reserved line", async () => {
-    const wasTk = selectedTicker, wasSide = $("sideBusy").textContent;
+  await step("a wait does not move the UI: the bar lies over the picture", async () => {
+    const wasTk = selectedTicker;
     selectedTicker = stocks.length ? stocks[0].t : ID.SPY; _dockOpen.chart = true; paint();
     const top = el => el ? Math.round(el.getBoundingClientRect().top) : null;
     const hrow = $("stockHead").querySelector(".hrow"), price = $("priceChart"), head = $("sideHead");
     const idle = [top(hrow), top(price), top(head)];
-    setBar($("stockBusy"), { label: "waiting: bars", since: performance.now() });
-    $("sideBusy").textContent = "recomputing — the numbers below are still the previous window";
-    const busy = [top(hrow), top(price), top(head)];
-    setBar($("stockBusy"), null); $("sideBusy").textContent = wasSide;
+    drawWait("chart", { what: "bars" }); drawWait("strategy", { what: "the run of a rig", done: 3, total: 10, left: 12 });
+    const busy = [top(hrow), top(price), top(head)], shown = !!waitText("chart") && !!waitText("strategy");
+    for (const p of ["chart", "strategy"]) { const h = waitHost(p); drawWait(p, null); h._key = undefined; }   // the one view draws them again from the page's state
     const after = [top(hrow), top(price), top(head)];
     selectedTicker = wasTk; paint();
     const still = idle.join() === busy.join() && busy.join() === after.join();
-    log(still, "a wait does not move the UI: the bar fills a reserved line",
-        still ? `header row / price pane / strategy HUD at ${idle.join("/")}px idle, busy and after` : `MOVED: idle ${idle.join("/")} · busy ${busy.join("/")} · after ${after.join("/")}`);
+    log(still && shown, "a wait does not move the UI: the bar lies over the picture",
+        (shown ? "both bars drawn · " : "a bar was NOT drawn · ") + (still ? `header row / price pane / strategy HUD at ${idle.join("/")}px idle, busy and after` : `MOVED: idle ${idle.join("/")} · busy ${busy.join("/")} · after ${after.join("/")}`));
+  });
+
+  // ONE WAIT, SHOWN THE SAME IN EVERY PANE: a pane's ask held (RIGGED: its replies wait while the step holds them, and /progress brings the
+  // server's count and time left for every job asked), then a control changed under the bar, then released. Each pane: the bar is there at
+  // the frame of the ask, before any progress reply; it fills to the server's count with its three facts (what, how far, how long is left);
+  // the picture it had stays, dimmed; the control under it answers at once - the old ask cancelled (/cancel), the bar following the new ask;
+  // released, the bar and the dimming go. The old text waits (a line, an empty pane) have no bar and no picture under it: red.
+  const oneWaitRig = (hold) => {
+    const fetch0 = window.fetch, cancels = [];
+    let release = () => {};
+    const held = new Promise(r => { release = r; });
+    window.fetch = (u, o) => {
+      const su = String(u);
+      if (su.startsWith("/cancel?")) { cancels.push(su); }
+      if (su.startsWith("/progress?")) {
+        const jobs = (decodeURIComponent((su.match(/jobs=([^&]*)/) || ["", ""])[1]) || "").split(",").filter(Boolean);
+        return fetch0(u, o).then(r => r.json()).then(d => { d.jobs = d.jobs || {}; for (const j of jobs) { d.jobs[j] = { done: 40, total: 500, at: null, said: null, left: 150 }; } return new Response(JSON.stringify(d), { headers: { "Content-Type": "application/json" } }); });
+      }
+      return hold(su) ? held.then(() => fetch0(u, o)) : fetch0(u, o);
+    };
+    return { cancels, release() { release(); }, restore() { release(); window.fetch = fetch0; } };
+  };
+  const oneWaitSays = async (pane, paneId) => {      // the three facts at the server's count, the picture dimmed
+    const ok = await until(() => { paint(); const h = waitHost(pane); return !!h && h.dataset.fill === "count" && /40 of 500/.test(h.textContent) && /about 3 min left/.test(h.textContent); }, 8000);
+    const h = waitHost(pane), dim = +getComputedStyle(document.querySelector("#" + paneId + " .pic")).opacity;
+    return { ok: ok && $(paneId).classList.contains("waiting") && dim < 1, text: h ? h.textContent : "", dim };
+  };
+  await step("one wait in the map: a held ask shows the map's bar at once with what, how far and the time left over its picture dimmed; a control changed under it cancels and the bar follows; released, it goes", async () => {
+    const NAME = "one wait in the map: a held ask shows the map's bar at once with what, how far and the time left over its picture dimmed; a control changed under it cancels and the bar follows; released, it goes";
+    const sel = $("colorOffset"), was = sel.value, dockWas = { ..._dockOpen };
+    let ok = false, note = "", R = null;
+    try {
+      _dockOpen.map = true; flush();
+      await until(() => { paint(); return !paneBusy("map") && $("map").querySelectorAll("g.leaf").length > 50; }, 180000);
+      const tiles0 = $("map").querySelectorAll("g.leaf").length;
+      R = oneWaitRig(su => su.startsWith("/derive?") && !/name=(rankrows|marketrows|offexrows)/.test(su));
+      const opts = [...sel.options].filter(o => o.value !== was && !o.disabled && /^-\d+$/.test(o.value)).map(o => o.value);
+      let first = null, immediate = false;
+      for (const v of opts) { sel.value = v; sel.dispatchEvent(new Event("change", { bubbles: true })); paint(); if (paneBusy("map")) { first = v; immediate = !!waitText("map"); break; } }
+      if (!first) { throw new Error("no colour window the page holds no reply for"); }
+      const S1 = await oneWaitSays("map", "mappane"), kept = $("map").querySelectorAll("g.leaf").length === tiles0;
+      const second = opts.slice().reverse().find(v => v !== first), c0 = R.cancels.length;   // the window farthest from the first: its words differ
+      sel.value = second; sel.dispatchEvent(new Event("change", { bubbles: true })); paint();
+      const followed = await until(() => { paint(); const t = waitText("map"); return !!t && t !== S1.text && R.cancels.length > c0; }, 8000), t2 = waitText("map");
+      R.release();
+      const gone = await until(() => { paint(); return !waitText("map") && !$("mappane").classList.contains("waiting") && !paneBusy("map"); }, 120000);
+      ok = immediate && S1.ok && kept && followed && gone;
+      note = "the bar at the ask's frame " + immediate + " · its facts " + S1.ok + " (" + S1.text.slice(0, 110) + ", the picture at opacity " + S1.dim + ") · the tiles kept " + kept + " · a second window under it: cancelled " + (R.cancels.length - c0) + ", the bar now '" + t2.slice(0, 160) + "' " + followed + " · released, gone " + gone;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { if (R) { R.restore(); } sel.value = was; sel.dispatchEvent(new Event("change", { bubbles: true })); Object.assign(_dockOpen, dockWas); flush(); }
+    log(ok, NAME, note);
+  });
+  await step("one wait in the chart: a held ask shows the chart's bar at once with what, how far and the time left over the chart it had dimmed; a control changed under it cancels and the bar follows; released, it goes", async () => {
+    const NAME = "one wait in the chart: a held ask shows the chart's bar at once with what, how far and the time left over the chart it had dimmed; a control changed under it cancels and the bar follows; released, it goes";
+    const tkWas = selectedTicker, viewL = { ...view };
+    let ok = false, note = "", R = null;
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
+      await until(() => { paint(); return !waitText("chart") && !!$("priceChart") && $("priceChart").querySelectorAll("*").length > 20; }, 60000);
+      const asked = new Set(Object.values(_candleS.map).map(e => e && e._args && e._args[0]));
+      const fresh = stocks.map(x => x.t).reverse().find(t => !asked.has(t) && t !== ID.AAPL);   // a name the page has asked no candles of: its candles are asked
+      R = oneWaitRig(su => su.startsWith("/candles?"));
+      selectedTicker = fresh; paint();
+      const immediate = /^candles of /.test(waitText("chart"));
+      const S1 = await oneWaitSays("chart", "stockpane");
+      const heldPic = document.querySelector("#stockBody > .cpane.held"), kept = !!heldPic && heldPic.querySelectorAll(".cprice *").length > 20;   // the chart it had, still drawn under the bar
+      const sizes = [...$("stockInterval").options].map(o => o.value).filter(v => v !== view.res), c0 = R.cancels.length;
+      setView({ res: sizes[0] }, true); paint();
+      const followed = await until(() => { paint(); const t = waitText("chart"); return !!t && t !== S1.text && /^candles of /.test(t) && R.cancels.length > c0; }, 8000), t2 = waitText("chart");
+      R.release();
+      const gone = await until(() => { paint(); return !waitText("chart") && !$("stockpane").classList.contains("waiting") && !document.querySelector("#stockBody > .cpane.held"); }, 120000);
+      ok = immediate && S1.ok && kept && followed && gone;
+      note = "the bar at the ask's frame " + immediate + " · its facts " + S1.ok + " (" + S1.text.slice(0, 110) + ", the picture at opacity " + S1.dim + ") · the chart it had kept " + kept + " · another candle size under it: cancelled " + (R.cancels.length - c0) + ", the bar now '" + t2.slice(0, 160) + "' " + followed + " · released, gone " + gone;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { if (R) { R.restore(); } selectedTicker = tkWas; view = viewL; _applyView(); paint(); }
+    log(ok, NAME, note);
+  });
+  await step("one wait in the Strategy pane: a held run shows the pane's bar at once with what, how far and the time left over the run it showed dimmed; a control changed under it cancels and the bar follows; released, it goes", async () => {
+    const NAME = "one wait in the Strategy pane: a held run shows the pane's bar at once with what, how far and the time left over the run it showed dimmed; a control changed under it cancels and the bar follows; released, it goes";
+    const wasSk = $("strategy").value, s = $("bktStart"), wasV = s.value, wasOpen = panelOpen, viewL = { ...view };
+    let ok = false, note = "", R = null;
+    const move = v => { s.value = v; s.dispatchEvent(new Event("input", { bubbles: true })); flush(); s.dispatchEvent(new Event("change", { bubbles: true })); paint(); };
+    try {
+      setView({ res: "1D" }, true); paint();
+      if (!panelOpen) { click($("dockStrat")); paint(); }
+      $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      await until(() => { paint(); return $("chart").childElementCount > 0 && !waitText("strategy"); }, 120000);
+      const nodes0 = $("chart").childElementCount;
+      R = oneWaitRig(su => su.startsWith("/backtest?"));
+      const base = Math.max(+s.min, Math.min(+s.max - 300, +wasV + 70 + (Date.now() % 41)));   // a window unlikely to be held already
+      move(base);
+      const immediate = /^the run of .*→/.test(waitText("strategy"));
+      const S1 = await oneWaitSays("strategy", "side"), kept = $("chart").childElementCount === nodes0;
+      const c0 = R.cancels.length;
+      move(base + 23);
+      const followed = await until(() => { paint(); const t = waitText("strategy"); return !!t && t !== S1.text && R.cancels.length > c0; }, 8000), t2 = waitText("strategy");
+      R.release();
+      const gone = await until(() => { paint(); return !waitText("strategy") && !$("side").classList.contains("waiting") && $("chart").childElementCount > 0; }, 120000);
+      ok = immediate && S1.ok && kept && followed && gone;
+      note = "the bar at the ask's frame " + immediate + " · its facts " + S1.ok + " (" + S1.text.slice(0, 110) + ", the picture at opacity " + S1.dim + ") · the run it showed kept " + kept + " · the window moved under it: cancelled " + (R.cancels.length - c0) + ", the bar now '" + t2.slice(0, 160) + "' " + followed + " · released, gone " + gone;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { if (R) { R.restore(); } move(wasV); $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); if (!wasOpen && panelOpen) { click($("dockStrat")); } view = viewL; _applyView(); paint(); }
+    log(ok, NAME, note);
+  });
+  await step("one wait in the List: a held query shows the List's bar at once with what, how far and the time left over its rows dimmed; a control changed under it cancels and the bar follows; released, it goes", async () => {
+    const NAME = "one wait in the List: a held query shows the List's bar at once with what, how far and the time left over its rows dimmed; a control changed under it cancels and the bar follows; released, it goes";
+    const sel = $("rankWindow"), was = sel.value, dockWas = { ..._dockOpen };
+    let ok = false, note = "", R = null;
+    try {
+      if (!await showPanel("rank", "dockRank", "rankpane", "List")) { throw new Error("the List would not show"); }
+      await until(() => { paint(); return !!listFrame.value && !waitText("list") && $("rankBody").querySelectorAll(".rrow").length > 5; }, 120000);
+      const rows0 = $("rankBody").querySelectorAll(".rrow").length;
+      R = oneWaitRig(su => /^\/derive\?name=(rankrows|marketrows|offexrows)&/.test(su));
+      const opts = [...sel.options].filter(o => o.value !== was && !o.disabled).map(o => o.value);
+      let first = null, immediate = false;
+      for (const v of opts) { sel.value = v; sel.dispatchEvent(new Event("change", { bubbles: true })); paint(); if (listModel.value && listModel.value.wait) { first = v; immediate = !!waitText("list"); break; } }
+      if (!first) { throw new Error("no List window the page holds no reply for"); }
+      const S1 = await oneWaitSays("list", "rankpane"), kept = $("rankBody").querySelectorAll(".rrow").length === rows0;
+      const second = opts.find(v => v !== first), c0 = R.cancels.length;
+      sel.value = second; sel.dispatchEvent(new Event("change", { bubbles: true })); paint();
+      const followed = await until(() => { paint(); const t = waitText("list"); return !!t && t !== S1.text && R.cancels.length > c0; }, 8000), t2 = waitText("list");
+      R.release();
+      const gone = await until(() => { paint(); return !waitText("list") && !$("rankpane").classList.contains("waiting"); }, 120000);
+      ok = immediate && S1.ok && kept && followed && gone;
+      note = "the bar at the ask's frame " + immediate + " · its facts " + S1.ok + " (" + S1.text.slice(0, 110) + ", the rows at opacity " + S1.dim + ") · the rows kept " + kept + " · a second window under it: cancelled " + (R.cancels.length - c0) + ", the bar now '" + t2.slice(0, 160) + "' " + followed + " · released, gone " + gone;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { if (R) { R.restore(); } sel.value = was; sel.dispatchEvent(new Event("change", { bubbles: true })); Object.assign(_dockOpen, dockWas); flush(); }
+    log(ok, NAME, note);
   });
 
   // result is KEPT on screen (dimmed, and the reserved line names BOTH strategies) while the new one computes —
@@ -2170,18 +2299,19 @@
     const pos = () => [top("chart"), top("sideDD"), top("sideTrades")];
     const same = (p, q) => p.every((v, k) => Math.abs(v - q[k]) <= 1);             // within a pixel: the flex split of the two lists rounds a fraction either way (the jolt this pins was 40-100px)
     const fmt = p => p.map(v => Math.round(v)).join("/");
-    const settled = () => $("chart").childElementCount > 0 && !$("side").classList.contains("recomputing") && !/backtesting /.test($("sideHead").textContent);
+    const settled = () => $("chart").childElementCount > 0 && !$("side").classList.contains("waiting");
     const n0 = activeInds.length, sigWas = signalIndId, tkWas = selectedTicker;
     $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const ok0 = await until(settled, 90000);
     const p0 = pos(), nodes0 = $("chart").childElementCount, dock0 = dockShape(), sideW = Math.round($("side").getBoundingClientRect().width);
-    const hs = () => ["sideHead", "sideBusy", "benchHead", "chartLegend", "ddHdr"].map(id => id + " " + ($(id) ? Math.round($(id).getBoundingClientRect().height) + ":" + ($(id).textContent || "").slice(0, 40) : "-")).join(" | "), hs0 = hs();
+    const hs = () => ["sideHead", "benchHead", "chartLegend", "ddHdr"].map(id => id + " " + ($(id) ? Math.round($(id).getBoundingClientRect().height) + ":" + ($(id).textContent || "").slice(0, 40) : "-")).join(" | "), hs0 = hs();
     const md = chipOf({ key: "macd", id: _indSeq++, color: pickIndColor() });                // the panel's other strategy: a Signal test of MACD against zero on the charted stock (the two the panel keeps, 2026-10-02)
     activeInds.push(md); signalIndId = md.id; if (!selectedTicker) { selectedTicker = ID.AAPL; }
     $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
-    const busy = $("sideBusy").textContent, kept = $("chart").childElementCount === nodes0 && !/backtesting /.test($("sideHead").textContent);
-    const inflight = $("side").classList.contains("recomputing");
-    const named = /computing .*still .*Net-flow follow/.test(busy);                           // names what is computing AND whose numbers still show
+    paint();
+    const busy = waitText("strategy"), kept = $("chart").childElementCount === nodes0;
+    const inflight = $("side").classList.contains("waiting");
+    const named = /^the run of .+ on .+→/.test(busy);                                       // the pane's bar names what is computing; the Net-flow run's numbers stay under it, dimmed
     const p1 = pos();
     const ok1 = await until(settled, 90000);
     const p2 = pos(), dock2 = dockShape(), hs2 = hs();
@@ -3352,7 +3482,7 @@
       thumb("slider", Math.max(0, sl - 47)); paint();   // a fresh cursor: every input of a shown treemap would be a new fetch
       await new Promise(r => setTimeout(r, 1500));
       const asked = performance.getEntriesByType("resource").slice(n0).map(e => e.name.replace(/^.*?:\/\/[^/]+/, "")).filter(u => /^\/(members|derive|gderive|world|wderive)\b/.test(u) && !/name=(rankrows|marketrows|offexrows)/.test(u));   // the List's own rows are the List's business, not the treemap's
-      const bar = mapJobsN() > 0 || /·\s*\d+s\b/.test($("status").textContent) || !!$("status").querySelector(".bar");
+      const bar = mapJobsN() > 0 || !!waitText("map");
       click($("dockMap")); paint();
       const reopened = await until(() => performance.getEntriesByType("resource").slice(n0).some(e => /\/derive\?|\/members\?/.test(e.name)) || /^\d+ stocks/.test($("status").textContent), 15000);
       ok = asked.length === 0 && !bar && reopened;
@@ -5837,7 +5967,7 @@
   // server is still making (RIGGED: the first answers of /lineages for it are the server's own reply while it makes a table -
   // {computing, done, total}, as dev answered a first ask of a set at a cadence - then the real one). A box clicked meanwhile turns the chart
   // pane to its wait, in words carrying done and total; when the table is made the chart opens on that box's lifelong cluster by itself.
-  await step("a click on a lifelong cluster whose history is being made: the chart pane says what is made and how far (the server's done of total) and the time left, and opens the cluster's chart by itself when it is made - no second click", async () => {
+  await step("a click on a lifelong cluster whose history is being made: the chart pane's bar says what is made and how far (the server's done of total) and the time left over the chart it had, and opens the cluster's chart by itself when it is made - no second click", async () => {
     let ok = false, note = "";
     const grpWas = $("mapGroup").value, cadWas = $("cmCad").value, dockWas = { ..._dockOpen }, tkWas = selectedTicker, fetch0 = window.fetch;
     try {
@@ -5848,7 +5978,7 @@
       window.fetch = (u, o) => {
         if (String(u).startsWith("/lineages?") && String(u).includes("cad=" + encodeURIComponent(cad)) && asks < 3) {
           asks++;
-          return Promise.resolve(new Response(JSON.stringify({ computing: true, done: 100 + 50 * asks, total }), { headers: { "Content-Type": "application/json" } }));
+          return Promise.resolve(new Response(JSON.stringify({ computing: true, done: 100 + 50 * asks, total, left: asks > 1 ? 600 - 100 * asks : null }), { headers: { "Content-Type": "application/json" } }));   // the server's time left from its second answer on
         }
         return fetch0(u, o);
       };
@@ -5860,10 +5990,10 @@
       if (!h0) { throw new Error("no box waited for its lineage (asks rigged " + asks + ")"); }
       const want = h0.d.data.want, tkBefore = selectedTicker;
       h0.g.dispatchEvent(new MouseEvent("click", { bubbles: true })); flush(); paint();
-      const place = () => [...document.querySelectorAll(".dplace")].map(e => e.textContent).find(t => t.includes(" re-formings")) || "";
-      await until(() => { paint(); const t = place(); if (t && !words.includes(t)) { words.push(t); } return words.some(w => / made by about \d\d:\d\d at the pace measured/.test(w)); }, 30000);
-      const saidAt = words.some(t => t.startsWith(tickerOf(want.name) + ": the lifelong cluster") && /\b(150|200|250) of 463 re-formings/.test(t) && t.includes("the chart opens when it is made")) && words.some(t => /\d+ of 463 re-formings · made by about \d\d:\d\d at the pace measured/.test(t));
-      const stayed = selectedTicker === tkBefore;   // the chart behind the wait is not changed until the cluster is made
+      const place = () => waitText("chart").includes("re-formings") ? waitText("chart") : "";   // the chart pane's one wait
+      await until(() => { paint(); const t = place(); if (t && !words.includes(t)) { words.push(t); } return words.some(w => / of 463 · about \d+ min left/.test(w)); }, 30000);
+      const saidAt = words.some(t => t.startsWith(tickerOf(want.name) + ": the lifelong cluster") && /\b(150|200|250) of 463\b/.test(t)) && words.some(t => /\d+ of 463 · about \d+ min left/.test(t));
+      const stayed = selectedTicker === tkBefore && !document.querySelector(".dplace") && !!$("priceChart") && $("stockpane").classList.contains("waiting");   // the chart behind the wait is not changed until the cluster is made: still drawn, dimmed under the bar
       const opened = await until(() => { paint(); return selectedTicker === "\u2300" + want.name && !!INSTR[selectedTicker] && INSTR[selectedTicker].kind === "lineage"; }, 120000);   // no second click
       const rec = opened ? JSON.parse(decodeURIComponent(escape(atob(INSTR[selectedTicker].recipe.replace(/-/g, "+").replace(/_/g, "/"))))) : null;
       const itsOwn = !!rec && rec.cadence === cad && rec.set === set0 && !place();
@@ -5871,7 +6001,7 @@
       note = "rigged computing answers " + asks + " \u00b7 the chart pane said " + JSON.stringify(words.slice(0, 3)) + " " + saidAt + " \u00b7 the chart behind it kept " + stayed + " \u00b7 opened by itself on " + tickerOf(want.name) + "'s lifelong cluster " + opened + " " + JSON.stringify(rec) + " " + itsOwn;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
     finally { window.fetch = fetch0; _wantGroup = null; $("cmCad").value = cadWas; clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
-    log(ok, "a click on a lifelong cluster whose history is being made: the chart pane says what is made and how far (the server's done of total) and the time left, and opens the cluster's chart by itself when it is made - no second click", note);
+    log(ok, "a click on a lifelong cluster whose history is being made: the chart pane's bar says what is made and how far (the server's done of total) and the time left over the chart it had, and opens the cluster's chart by itself when it is made - no second click", note);
   });
 
   // EVERY SIZE IS LAID ON WHOLE PIXELS WHERE IT IS BORN (the room's box 281.55 px high was scrolled as 282, and its last chart ended 0.59 px
@@ -6651,7 +6781,7 @@
       languageLanded(); paint();
       const askedAfterTable = await until(() => { paint(); return countOf(KEY) === 2; }, 5000);
       pick(BROKE);
-      const failedSaid = await until(() => { const M = model(); return !!M && !!M.wait && M.wait.err === "failed"; }, 5000) && /failed/.test($("status").textContent) && /rigged: the server failed/.test(line());
+      const failedSaid = await until(() => { const M = model(); return !!M && !!M.wait && M.wait.err === "failed"; }, 5000) && await until(() => { paint(); return /failed|deriving|tiling|color /.test(waitText("map")); }, 5000) && /rigged: the server failed/.test(line());
       const n1 = countOf(BROKE), againBroke = await until(() => { paint(); return countOf(BROKE) > n1; }, 6000), t2 = performance.now();
       pick(next3);
       const notHeld2 = goesAtOnce(next3, t2);
@@ -7018,7 +7148,7 @@
       window.fetch = (u, o) => String(u).startsWith("/indicators?") ? held.then(() => fetch0(u, o)) : fetch0(u, o);   // RIGGED: the asks stand while this holds
       const c = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 37 });
       activeInds.push(c); flush();
-      const said = () => { paint(); return $("stockBusy").textContent; };
+      const said = () => { paint(); return waitText("chart"); };
       const first = await until(() => /indicator SMA 37/.test(said()), 15000), rawA = /sma:37/.test(said());
       c.period = 38; flush();
       const second = await until(() => /indicator SMA 38/.test(said()), 15000), text = said(), noLeftover = !/sma:3[78]/.test(text) && !/SMA 37/.test(text);
@@ -9138,11 +9268,11 @@
       const inFlight = () => Object.values(taskLayer().tasks).filter(x => x.pane === "map").length;
       let k = 2, flying = 0;
       while (k < 60 && !flying) { paneSet("map", _calT.post[_KD - k]); paint(); flying = inFlight(); k += 3; }   // a cursor whose frame is not cached yet: its size / colour derive goes out on the map's pane
-      const barBefore = mapJobsN() > 0 || /tiling|color /.test($("status").textContent), tClose = performance.now();
+      const barBefore = mapJobsN() > 0 || /tiling|color /.test(waitText("map")), tClose = performance.now();
       closePanel("map"); flush();                                           // THE INPUT: the pane closed - its work made pointless, stopped at the frame it makes
       const after = inFlight();
       await new Promise(r => setTimeout(r, 1500));
-      const started = framesSince(tClose), afterWait = inFlight(), barAfter = ($("status")._jobActive || 0) > 0;   // the bar stops as the aborted asks settle (a tick later), so read it after the wait
+      const started = framesSince(tClose), afterWait = inFlight(), barAfter = mapJobsN() > 0;   // the bar stops as the aborted asks settle (a tick later), so read it after the wait
       ok = flying > 0 && after === 0 && afterWait === 0 && !barAfter && started === 0;
       note = "in flight on the map's pane before closing=" + flying + " (cursor " + (k - 3) + " kept days back; a bar up=" + barBefore + ") · after closing: tasks of the pane=" + after + ", 1.5 s later=" + afterWait + ", a job bar then=" + barAfter + ", frame requests started since=" + started;
     } catch (e) { note = "THREW: " + (e && e.message || e); }

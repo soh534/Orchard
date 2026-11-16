@@ -549,16 +549,16 @@
   .ddband:hover { background: var(--dd-band-hover); }
   #tlmarker { position: absolute; top: 0; height: 100%; width: 1px;
               background: var(--ink); pointer-events: none; }
-  /* ONE reusable progress indicator (setBar): determinate fills to a real fraction; indeterminate
-     runs a moving stripe so "progressing vs stuck" is always visible. ONE LINE, the fill BEHIND the label:
-     a bar must never change the height of the row it lives in (a wait that reflows the pane reads as
-     jitter — 2026-08-20: the chart's bar pushed the header and the price pane down 26px on every wait),
-     so every host reserves one 15px line and the bar fits it exactly. */
-  .pbar { position: relative; height: 15px; --line: 15px; border-radius: 3px; background: var(--control); overflow: hidden; }
-  .pbar-fill { position: absolute; top: 0; left: 0; height: 100%; background: var(--pbar-fill); border-radius: 3px; transition: width .15s; }
-  .pbar-fill.indet { width: 34%; animation: pbar-slide 1.05s ease-in-out infinite; }
-  @keyframes pbar-slide { 0% { left: -34%; } 100% { left: 100%; } }
-  .pbar-label { position: relative; display: block; padding: 0 6px; font-size: 11px; color: var(--pbar-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* ONE WAIT (drawWait): a bar across the top of the asking pane's picture - its track filling to the server's count, or a moving stripe
+     when there is none - and its one line under it. It is laid OVER the picture (a sticky box of no height before the picture's room), so
+     a wait never moves anything, and it takes no pointer: every control and the picture under it stay live. The picture dims. */
+  .wait { position: sticky; top: 0; height: 0; flex: 0 0 0; z-index: 6; pointer-events: none; overflow: visible; }
+  .wtrack { position: relative; height: 4px; overflow: hidden; background: var(--control); }
+  .wfill { position: absolute; top: 0; left: 0; height: 100%; background: var(--amber); transition: width .15s; }
+  .wfill.moving { width: 34%; animation: wait-slide 1.05s ease-in-out infinite; }
+  @keyframes wait-slide { 0% { left: -34%; } 100% { left: 100%; } }
+  .wline { height: 16px; --line: 16px; padding: 0 8px; font-size: 12px; font-weight: 600; color: var(--pbar-ink); background: var(--bar); border-bottom: 1px solid var(--amber); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .waiting .pic { opacity: var(--waiting-opacity); transition: opacity .12s; }
   .leaf text { font-family: sans-serif; pointer-events: none; paint-order: stroke; }
   .sector-label { font: 10px sans-serif; fill: var(--ink-2); font-weight: 600;
                   text-transform: uppercase; letter-spacing: .04em; }   /* glyphs are hit-testable: header text is the ⌀-average click target (pointer-events:none here silently ate every human click while synthetic-dispatch checks passed) */
@@ -577,9 +577,6 @@
   #sideNotes { margin-top: 1px; color: var(--amber-2); }
   #side #tradesHdr { min-height: 40px; }           /* same skeleton rule, one level down (the doubled selector outranks #side h4's own 18px jolt-guard): the trades/ledger/holdings header wraps 1-2 lines depending on the strategy's name and counts (2 lines = 39px measured 2026-08-27 at the default panel width), and an unreserved header moved the trades list 14px on a strategy switch — because #sideDD is flex 1 1 0, every pixel the header frees redistributes and shifts BOTH lists. Same tripwire (14b7), same remedy when it fires */
   #chartLegend { min-height: 15px; }              /* the legend line is reserved too: blank states empty it, they must not collapse it */
-  #sideBusy { height: 15px; --line: 15px; font-size: 11px; color: var(--amber); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* a RESERVED line: present idle or busy, so the HUD below never moves */
-  #side.recomputing #sideHead, #side.recomputing #chart, #side.recomputing #chartLegend,
-  #side.recomputing #ddBody, #side.recomputing #tradesList { opacity: .42; }   /* stale = visibly stale: a kept result must never look settled */
   #sideDD { flex: 1 1 0; min-height: 150px; overflow-y: auto; scrollbar-gutter: stable; }     /* the drawdowns and the list keep a usable height; a tall editor scrolls the panel instead of squeezing them */
   #sideTrades { flex: 2 1 0; min-height: 260px; overflow-y: auto; scrollbar-gutter: stable; }
   #vsplit { flex: 0 0 6px; cursor: row-resize; background: var(--splitter); display: none; }
@@ -622,7 +619,6 @@
   #stockHead { padding: 4px 10px; font-size: 12px; display: flex; flex-direction: column; gap: 3px; flex: 0 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; }   /* the controls are reachable at every size of the pane: a head taller than its pane scrolls, never cut off below */
   #stockHead > * { flex: none; }   /* a row of the head is as tall as its controls laid out */
   #stockHead .hrow > span:not(.addind, #indChips, #addCtl):has(> button, > select) { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; max-width: 100%; }   /* a group of controls (the period's, the step's, the history's) wraps inside itself like its row: none leaves the pane */
-  #stockBusy { height: 15px; font-size: 11px; }   /* a RESERVED line in the chart header: the bar fills it, never grows it */
   #stockHead .hrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 22px; }
   #stockHead .tkn { font-weight: 600; font-size: 14px; }
   #stockHead .hgrp { display: inline-flex; flex-wrap: wrap; max-width: 100%; box-sizing: border-box; align-items: center; gap: 6px; border: 1px solid var(--hgrp-line); border-radius: 5px; padding: 1px 7px; }
@@ -667,7 +663,8 @@
   #stockHead .chip.off { opacity: .38; }   /* hidden indicator: chip stays (click to unhide), its drawings are off the panes */
   #stockHead .cx { cursor: pointer; opacity: .7; }
   #stockHead .x { margin-left: auto; cursor: pointer; }
-  #stockBody { min-height: 100cqh; display: flex; flex-direction: column; }   /* ONE SCROLL FOR THE PANE (2026-11-10): the chart area is as tall as its charts need (a pane the larger of its minimum and its weight's share of the room - 100cqh is the room's), never shorter than the room, the height it has with no editor; the room alone scrolls, the editor and then every chart (the panes keep a readable height, 2026-10-07: what outgrows the room scrolls past in it) */
+  #stockBody { min-height: 100cqh; display: flex; flex-direction: column; position: relative; }
+  #stockBody > .cpane.held { position: absolute; top: 0; left: 0; right: 0; z-index: 2; background: var(--bar); pointer-events: none; }   /* THE PICTURE THE PERSON HAD: the single chart of the name the person left, laid over the new name's frames until its candles land (the chart pane's wait dims it) */   /* ONE SCROLL FOR THE PANE (2026-11-10): the chart area is as tall as its charts need (a pane the larger of its minimum and its weight's share of the room - 100cqh is the room's), never shorter than the room, the height it has with no editor; the room alone scrolls, the editor and then every chart (the panes keep a readable height, 2026-10-07: what outgrows the room scrolls past in it) */
   .cpane { display: flex; flex-direction: column; flex: 0 0 auto; height: auto; border-bottom: 1px solid var(--secpane-line); }   /* A CHART'S BLOCK (THE CHART IS AN OBJECT): header, price, volume, subpanes - ONE SIZING RULE FOR EVERY BLOCK: wherever it stands, a single chart or a row of a stack, its panes share the chart area's own height by their weights and floors (below), so a block is as tall as its panes and the chart area scrolls past it - a stack one name below the next */
   .cpane:not(.shared) { contain: layout paint; }   /* A STACKED BLOCK IS ITS OWN LAYOUT (a frame that drew one chart of the stack laid the whole stack out again): what is drawn inside a row changes nothing outside it; its height is its panes' (the one rule), never its contents' */
   .cpane.lead { border-bottom: 0; }
@@ -857,7 +854,7 @@
     <span id="legBands" class="muted" style="display:none;margin-left:6px" title="the SIZE metric's ranking in five 20% bands (by RANK of the raw size values, not by tile area — layout and size-normalization play no part), each band the EQUAL-WEIGHT mean of the color metric, printed top→bottom. With a lead-lag offset this reads: how did the outcome ladder down the metric's ranking, this frame. The two EXTREME bands are marked faintly ON the map: top 20% = light veil + solid hairline, bottom 20% = dark veil + dashed hairline."></span>
   </div>
 </div>
-<div class="splitwrap"><svg id="map"></svg><svg id="map2" style="display:none"></svg></div>
+<div class="splitwrap pic" id="mapPic"><svg id="map"></svg><svg id="map2" style="display:none"></svg></div>
 </div>
 <div id="comovepane"><!-- co-move owns its OWN period ("co-move tab should get its own period selector") -->
 <div id="cmBar">
@@ -922,7 +919,7 @@
     <input type="range" id="rankSlider" min="0" max="0" value="0" title="THIS PANE'S OWN CURSOR (the List ranked as of the treemap's cursor and showed no date). The List ranks AS OF this date over its own window; a row click charts at this date. Tick 'sync cursor dates' to move it with the treemap's and the clustering pane's cursors.">
     <span id="rankAt" class="muted" style="font-size:11px;min-width:74px;display:inline-block"></span><select id="rankCurRes" title="move by: the unit the scrubber, the arrows and play move this cursor by - one candle of this size a step, the slider's notches that size's candles over the kept data. The cursor is a moment; its numbers never change with this menu"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
   </div>
-  <div id="rankBody" style="flex:1 1 0;overflow-y:auto;font-size:11px"></div>
+  <div id="rankBody" class="pic" style="flex:1 1 0;overflow-y:auto;font-size:11px"></div>
 </div>
 <div id="eventspane" style="display:flex;flex-direction:column;height:100%;overflow:hidden;background:var(--ground)">
   <div style="flex:0 0 auto;display:flex;gap:8px;align-items:center;padding:4px 8px;border-bottom:1px solid var(--control);font-size:11px;color:var(--ink-3)">
@@ -947,7 +944,6 @@
 </div>
 <div id="stockpane">
   <div id="stockHead">
-   <div id="stockBusy"></div><!-- ANY wait the chart is under shows a bar here: bars, chips, profile, lens -->
    <div class="hrow">
     <span id="stockTk" class="tkn"></span>
     <span id="quizBar" style="display:none;align-items:center;gap:5px;font-size:12px"></span>
@@ -1031,12 +1027,11 @@
     <select id="sigExec" style="display:none;font-size:11px" title="When the Signal test fills. 'next open' = decide on today's close, fill at tomorrow's open (no lookahead, t+1). 'this close' = act the moment the signal fires, fill at today's close (assumes a market-on-close order; mild same-bar lookahead)."><option value="open">@ next open</option><option value="close">@ this close</option></select>
    </div>
   </div>
-  <div id="stockRoom"><div id="ruleEd" style="display:none"></div><div id="stockBody"></div></div><!-- THE CHART IS AN OBJECT (2026-10-31): the list of chart blocks, each made by the page (chartObj) - the single chart with its companions above it, or a stack -->
+  <div id="stockRoom"><div id="ruleEd" style="display:none"></div><div id="stockBody" class="pic"></div></div><!-- THE CHART IS AN OBJECT (2026-10-31): the list of chart blocks, each made by the page (chartObj) - the single chart with its companions above it, or a stack -->
 </div>
 <div id="side">
   <div id="sideTop">
-  <div id="sideHead"></div>
-  <div id="sideBusy"></div><!-- the panel is recomputing: names the window being computed, so the STALE numbers below can never read as settled -->
+  <div id="sideHead" class="pic"></div>
   <div id="bktRange">
     <div class="bktrow"><span class="bklbl">strategy</span><select id="strategy"></select></div>
     <div id="mixEd" style="display:none"></div>
@@ -1047,18 +1042,18 @@
     <label class="bkfix"><input type="checkbox" id="fixPeriod"> fix period</label>
   </div>
   <div id="chartHead"><span><span id="benchHead">equity vs</span> <select id="benchPick" title="THE BENCHMARK LINE (2026-10-25; 2026-11-10): a security held outright over the same candles - SPY, QQQ, then every name the run held, by what each added; a Signal test's benchmark is its own stock"></select></span><label><input type="checkbox" id="chartLog" checked> log</label></div>
-  <svg id="chart"></svg>
-  <div id="chartLegend"><i class="cs">— strategy</i> &nbsp; <i class="cb">— SPY</i></div>
+  <svg id="chart" class="pic"></svg>
+  <div id="chartLegend" class="pic"><i class="cs">— strategy</i> &nbsp; <i class="cb">— SPY</i></div>
   <div id="chartSplit" class="hsplit" title="drag to resize the equity chart"></div>
   </div>
   <div id="sideDD">
   <div id="monthGrid"></div>
   <h4 id="ddHdr">Max drawdowns</h4>
-  <div id="ddBody"></div>
+  <div id="ddBody" class="pic"></div>
   </div>
   <div id="ddSplit" class="hsplit" title="drag to resize drawdowns vs trades"></div>
   <h4 id="tradesHdr"></h4>
-  <div id="sideTrades"><div id="tradesList"></div></div>
+  <div id="sideTrades"><div id="tradesList" class="pic"></div></div>
 </div>
 </div>
 </div>
@@ -1516,7 +1511,7 @@ function lineagesGet(set, b, win, res, cad) {
   task(ch, k, `/lineages?set=${set}&b=${b}&win=${encodeURIComponent(win)}&res=${encodeURIComponent(res)}&cad=${encodeURIComponent(cad)}`).promise
     .then(d => {
       if (d && d.aborted) { return; }
-      _lineCache[k] = d.error ? { err: d.error, lineages: [], ...(d.transient ? { retryAt: performance.now() + 4000 } : {}) } : d.computing ? { computing: true, done: d.done, total: d.total, lineages: [], retryAt: performance.now() + 5000 } : { lineages: d.lineages || [], b: d.b };
+      _lineCache[k] = d.error ? { err: d.error, lineages: [], ...(d.transient ? { retryAt: performance.now() + 4000 } : {}) } : d.computing ? { computing: true, done: d.done, total: d.total, left: d.left == null ? null : d.left, lineages: [], retryAt: performance.now() + 5000 } : { lineages: d.lineages || [], b: d.b };
       lineagesDue(k);
       
     })
@@ -1625,37 +1620,45 @@ window.addEventListener("unhandledrejection", e => {
 });
 // ($("slider") range is set in boot() once `dates` has loaded)
 
-// ONE reusable progress indicator — answers "is it progressing or stuck?". Real fraction where the
-// source knows it (download bytes, N-of-M scans), a moving stripe + elapsed seconds where it doesn't.
-//   setBar(host, { label, done, total })  determinate  ->  fill done/total, "label · done/total"
-//   setBar(host, { label, frac })         determinate  ->  fill frac (0..1), "label · NN%"
-//   setBar(host, { label, since })        indeterminate ->  moving stripe + ticking "label · 12s" (since = performance.now())
-//   setBar(host, null)                    clear (host returns to plain textContent)
-function setBar(host, o) {
-  if (!host) { return; }
-  if (host._barTick) { clearInterval(host._barTick); host._barTick = null; }   // per-host ticker: bars never fight
-  if (!o) { host.textContent = ""; return; }
-  const paint = () => {
-    let frac = o.frac;
-    if (frac == null && o.total) { frac = (o.done || 0) / o.total; }
-    const pct = frac == null ? null : Math.max(0, Math.min(1, frac));
-    const elapsed = o.since != null ? Math.round((performance.now() - o.since) / 1000) : null;
-    const tail = o.total != null ? " · " + (o.done || 0) + "/" + o.total
-               : pct != null ? " · " + Math.round(pct * 100) + "%"
-               : elapsed != null ? " · " + elapsed + "s" : "";
-    host.title = (o.label || "") + tail;             // its hover says what it says now (a line's title taken once kept '· 0s' beside the counting '· 19s')
-    host.innerHTML = `<div class="pbar"><div class="pbar-fill${pct == null ? " indet" : ""}"${pct != null ? ` style="width:${(pct * 100).toFixed(1)}%"` : ""}></div>`
-                   + `<span class="pbar-label">${(o.label || "")}${tail}</span></div>`;   // one line: the fill runs behind the text, so the bar never changes its host's height
-  };
+// ONE WAIT, SHOWN THE SAME IN EVERY PANE (one component, one owner): a pane that waits for the server shows a bar across the top of its
+// picture - filling when the server gives a count, moving when it gives none - and one line with it: what is being made, how far, and how
+// long is left (the server's seconds, at the pace it measured; the seconds so far while it has no count). The picture under it stays,
+// DIMMED, until the new one lands; every control stays live (a new choice cancels the old ask - the task system - and the bar follows the
+// new ask). Each pane gives its wait as data (waitOf); "the waits" alone draws them (drawWait). The facts come from the server's reply
+// (waitFacts), the page counts nothing.
+function waitFacts(p) { return { done: p.done, total: p.total, at: p.at || null, said: p.said || null, left: p.left == null ? null : p.left }; }   // what a reply says of its wait: how far, the moment a run reached, what it waits on, the seconds left
+function waitMoved(a, p) { const s = x => x == null ? -1 : Math.round(x); return !a || a.done !== p.done || a.total !== p.total || a.at !== (p.at || null) || a.said !== (p.said || null) || s(a.left) !== s(p.left); }
+function leftWords(s) { const m = Math.round(s / 60); return s < 60 ? "about " + Math.max(1, Math.round(s)) + " s left" : m < 60 ? "about " + m + " min left" : "about " + Math.floor(m / 60) + " h " + (m % 60) + " min left"; }
+function waitWords(w, ms) {                         // THE ONE LINE: what, how far, how long is left
+  const far = w.total ? w.done + " of " + w.total : null, at = w.at ? "up to " + new Date(w.at).toISOString().slice(0, 10) : null;
+  const left = w.left != null ? leftWords(w.left) : w.total ? "measuring the pace" : Math.round(ms / 1000) + " s so far, no count yet";
+  return [w.what, far, at, w.said, left].filter(Boolean).join(" · ");
+}
+const WAIT_PANES = { map: ["mappane", "mapPic"], chart: ["stockpane", "stockBody"], strategy: ["side", "sideHead"], list: ["rankpane", "rankBody"] };   // a pane: its element (its picture dims while it waits) and the picture's room, its bar laid across the top of it
+function waitHost(pane) { const room = $(WAIT_PANES[pane][1]), prev = room && room.previousElementSibling; return prev && prev.classList.contains("wait") ? prev : null; }   // the pane's bar: the box just before its picture's room
+function drawWait(pane, w) {                        // A PANE'S WAIT DRAWN: the bar, its line, the picture under it dimmed - or nothing of it
+  const el = $(WAIT_PANES[pane][0]), room = $(WAIT_PANES[pane][1]);
+  if (!el || !room) { return; }
+  let host = waitHost(pane);
+  if (!host) { host = document.createElement("div"); host.className = "wait"; host.dataset.pane = pane; room.before(host); }
+  if (host._tick) { clearInterval(host._tick); host._tick = null; }
+  el.classList.toggle("waiting", !!w);
+  if (!w) { host._since = 0; host.style.display = "none"; host.innerHTML = ""; for (const k of ["what", "done", "total", "left", "fill"]) { delete host.dataset[k]; } return; }
+  if (!host._since || host._what !== w.what) { host._since = w.since || performance.now(); host._what = w.what; }   // the wait's first moment: its ask's, else when it was first drawn
+  const frac = w.total ? Math.max(0, Math.min(1, w.done / w.total)) : null;
+  Object.assign(host.dataset, { what: w.what, done: w.total ? String(w.done) : "", total: w.total ? String(w.total) : "", left: w.left != null ? String(Math.round(w.left)) : "", fill: frac != null ? "count" : "moving" });
+  host.style.display = "";
+  host.innerHTML = `<div class="wtrack"><div class="wfill${frac == null ? " moving" : ""}"${frac != null ? ` style="width:${(frac * 100).toFixed(1)}%"` : ""}></div></div><div class="wline"></div>`;
+  const line = host.querySelector(".wline"), paint = () => { line.textContent = waitWords(w, performance.now() - host._since); host.title = line.textContent; };
   paint();
-  if (o.since != null && o.frac == null && o.total == null) { host._barTick = setInterval(paint, 1000); }   // elapsed counter ticks so the wait visibly moves
+  if (w.left == null && !w.total) { host._tick = setInterval(paint, 1000); }   // with no count the seconds so far tick, so the wait visibly moves
 }
 stateNames({ _mapWaitSince: 0 });                  // when the treemap's current wait began (the bar's elapsed counts from it); 0 = not waiting - its need writes it
 const _jobs = shallowReactive({});                 // THE SERVER JOBS A PANE WAITS ON, as state: job -> {pane, key, label, done, total, since} - each pane's line shows its own by their words and their progress
 function paneJob(pane, label, key) {               // a job a pane waits on: named, its progress the server's own (/progress), gone when stopped
-  const job = newJob("j"), rec = reactive({ pane, key: key || "", label, done: null, total: null, said: null, since: performance.now() });
+  const job = newJob("j"), rec = reactive({ pane, key: key || "", label, done: null, total: null, at: null, said: null, left: null, since: performance.now() });
   _jobs[job] = rec;
-  progWatch(job, p => { if (p && p.total && (rec.done !== p.done || rec.total !== p.total || rec.said !== (p.said || null))) { rec.done = p.done; rec.total = p.total; rec.said = p.said || null; } });
+  progWatch(job, p => { if (p && p.total && waitMoved(rec, p)) { Object.assign(rec, waitFacts(p)); } });
   return { job, stop() { progUnwatch(job); delete _jobs[job]; } };
 }
 function mapJobsN() { return Object.values(_jobs).filter(j => j.pane === "map").length; }
@@ -2359,8 +2362,8 @@ function lazyStore(urlOf, land, onLand, opts) {
     if (useProg) {
       progWatch(entry._job, p => {                                              // the one poller brings this entry's progress while it is in flight
         if (st.map[key] !== entry) { progUnwatch(entry._job); return; }        // settled -> watched no more
-        if (p && p.total && (!entry.prog || entry.prog.done !== p.done || entry.prog.at !== p.at || entry.prog.said !== (p.said || null))) {  // only re-render when done advances (or the moment a run has reached, or what it waits on)
-          entry.prog = { done: p.done, total: p.total, at: p.at || null, said: p.said || null }; st.seq++; if (onLand) { onLand(...args); }
+        if (p && p.total && waitMoved(entry.prog, p)) {  // only re-render when its wait moved (how far, the moment a run has reached, what it waits on, the seconds left)
+          entry.prog = waitFacts(p); st.seq++; if (onLand) { onLand(...args); }
         }
       });
     }
@@ -3480,11 +3483,10 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
   if ([...ent.values()].some(e => e.loading) && ![...ent.values()].some(ready) && !reqs.some(lastOf)) { return _indHold(holdReqs); }   // nothing landed yet and nothing held: the panes as frames, never blank (the layout stays)
   const src = r => onSlots(_srcRaw(r), bv), _srcRaw = r => { const e = ent.get(ekey(r)); if (ready(e)) { return e; } if (e && e.loading && lastOf(r)) { return lastOf(r); } return (e && e.err) ? Object.assign({}, E0, { meta: { [r.spec]: { error: e.err } } }) : E0; };   // an indicator the server refused says so on its own chip
   const col = r => src(r).cols, waiting = r => { const e = ent.get(ekey(r)); return !!e && !!e.loading && !lastOf(r); };
-  const vol = { effort: null, effpct: null, offexFrac: null, offexHot: null, offexNote: null, offexProg: null };
+  const vol = { effort: null, effpct: null, offexFrac: null, offexHot: null, offexNote: null };
   for (const r of reqs) { if (r.kind === "vol") { if (r.spec.startsWith("effort:")) { vol.effort = col(r)[r.spec] || null; } else if (r.spec.startsWith("effpct:")) { vol.effpct = col(r)[r.spec] || null; } } }
   if (st3) {
-    if (st3.loading) { vol.offexNote = "loading"; vol.offexProg = st3.prog || null; }
-    else if (st3.err) { vol.offexNote = "err"; }
+    if (st3.err) { vol.offexNote = "err"; }
     else if (st3.cols) { const s3 = onSlots(st3, bv); vol.offexFrac = s3.cols[offex.spec + ":frac"] || null; vol.offexHot = s3.cols[offex.spec + ":hot"] || null; }   // its two outputs, under the spec that asked
   }
   reqs = reqs.filter(r => r.kind !== "vol");
@@ -3508,10 +3510,9 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       continue;
     }
     const d = r.d, name = indLabel(d), C = col(r);
-    if (waiting(r)) {                                 // ITS REPLY IS ON ITS WAY (2026-10-11): said where it will draw - a strategy's run how far it has decided, a pane its frame - while the others draw
-      const pg = ent.get(ekey(r)).prog;
+    if (waiting(r)) {                                 // ITS REPLY IS ON ITS WAY: its frame and its name where it will draw while the others draw - how far it has come is the pane's bar
       if (r.kind === "pane") { panes.push({ d, opts: { lines: [{ word: name, name: name + " …", arr: [], color: d.color, w: 1 }] } }); }
-      else { lines.push({ word: name, name: name + " · " + (pg && pg.at ? "running… up to " + new Date(pg.at).toISOString().slice(0, 7) : "working…"), arr: [], color: d.color, quiet: false }); }
+      else { lines.push({ word: name, name, arr: [], color: d.color, quiet: false }); }
       continue;
     }
     const refused = STRATEGY_KEYS.includes(d.key) ? null : ((src(r).meta || {})[r.spec] || {}).error;
@@ -3747,7 +3748,6 @@ function barContaining(bv, g) {                    // the bar whose day-span hol
 // stays up (no flicker); the bar is the cue, and it carries the server's real counts wherever the compute
 // reports them (lazyStore's job poll fills .prog) and an honest elapsed second-counter otherwise.
 const CHART_DEPS = [["bars", () => _candleS], ["indicator", () => _indS], ["volume profile", () => _profS]];
-memory({ _chartBusySince: 0, _chartBusyFor: "" });   // the elapsed counter belongs to ONE series: a ticker switch mid-wait starts a fresh count
 function chipWords(tk, spec) {
   const reqs = indRequests(0, 10, tk), r = reqs.find(x => x.spec === spec) || reqs.find(x => !x.d && spec.split(",").includes(x.spec));   // the flow's asks travel as one
   return r ? (r.d ? indLabel(r.d) : r.kind) : null;
@@ -4328,25 +4328,10 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     }
   }
   if (opts.vpLoading) { svg.append("text").attr("x", W0 - pr - 2).attr("y", pt + 8).attr("text-anchor", "end").attr("fill", tone("ink-5")).attr("font-size", 9).text(opts.vpLoading); }
-  if (opts.offexNote) {                             // volume pane: don't leave a scrub-back silently plain — say the off-exchange (amber) cap is still fetching per-minute volume, or that it failed
-    const load = opts.offexNote === "loading";
-    const prog = load ? opts.offexProg : null;       // {done,total} months from the server (/progress) -> a REAL fill; absent -> indeterminate sweep
-    const frac = (prog && prog.total) ? Math.max(0, Math.min(1, prog.done / prog.total)) : null;
-    const nt = svg.append("text").attr("x", W0 - pr - 2).attr("y", pt + 10).attr("text-anchor", "end").attr("fill", load ? tone("amber") : tone("ink-5")).attr("font-size", 9)
-      .text(load ? ("⟳ loading off-exchange volume" + (frac != null ? " · " + prog.done + "/" + prog.total + " mo" : "…")) : "off-exchange volume unavailable");
+  if (opts.offexNote) {                             // volume pane: the off-exchange (amber) cap that failed is said; one on its way is the pane's bar
+    const nt = svg.append("text").attr("x", W0 - pr - 2).attr("y", pt + 10).attr("text-anchor", "end").attr("fill", tone("ink-5")).attr("font-size", 9).text("off-exchange volume unavailable");
     const nb = nt.node().getBBox();
     if (nb.width > 0) { svg.insert("rect", () => nt.node()).attr("x", nb.x - 3).attr("y", nb.y - 2).attr("width", nb.width + 6).attr("height", nb.height + 4).attr("fill", tone("ground")).attr("opacity", 0.85); }
-    if (load) {
-      nt.append("title").text("fetching per-minute volume to split off-exchange (dark pool / block cross / retail internalization) from the lit tape");
-      const bw = 120, bx = W0 - pr - 2 - bw, by = pt + 16;
-      svg.append("rect").attr("x", bx).attr("y", by).attr("width", bw).attr("height", 3).attr("rx", 1.5).attr("fill", tone("control"));   // track
-      svg.append("rect").attr("x", bx).attr("y", by).attr("width", Math.max(2, bw * (frac || 0))).attr("height", 3).attr("rx", 1.5).attr("fill", tone("amber"));   // DETERMINATE fill: months fetched / total (server-reported); before the first report it's a 2px nub — the left-right sweep is gone entirely
-    }
-  }
-  if (opts.noteTL) {                               // in-flight notice, top-LEFT: the top-right slot belongs to the profile headline (the extension hint used to overprint the ledger's P&L line there — read as flicker)
-    const nt = svg.append("text").attr("x", pl + 6).attr("y", pt + 10).attr("fill", tone("amber")).attr("font-size", 10).text(opts.noteTL);
-    const nb = nt.node().getBBox();
-    if (nb.width > 0) { svg.insert("rect", () => nt.node()).attr("x", nb.x - 4).attr("y", nb.y - 2).attr("width", nb.width + 8).attr("height", nb.height + 4).attr("fill", tone("ground")).attr("opacity", 0.9); }
   }
   let lx = pl + 4;
   for (const L of lines.concat(bars ? [{ name: bars.name, color: bars.color, volToggle: svgEl.classList.contains("cvol") }] : []).concat((bars && svgEl.classList.contains("cvol")) ? [{ name: "effort", color: tone("yellow"), toggle: { on: !!PG.volEffort, tip: "click to highlight heavy volume - each candle against the median of its prior 20, record volume rimmed gold (two server passes over the history: off by default)", click: () => { const cb = $("volEffort"); cb.checked = !cb.checked; cb.dispatchEvent(new Event("change")); } } }, { name: "off-exchange", color: tone("amber"), offexToggle: true }] : []).concat(opts.histName ? [{ name: opts.histName, color: tone("hist-name"), impactToggle: opts.histToggle }] : [])) {
@@ -4826,6 +4811,12 @@ document.addEventListener("mouseover", e => {      // A STRIP SOURCE NAMED WHEN 
 function chartGone(ch) {                           // a chart no longer listed: its views stop, its block leaves the page
   ch.view.dispose(); ch.cursor.dispose(); ch.box.remove(); _charts.delete(ch.t); delete _chartBox[ch.t];
 }
+memory({ _heldPic: null });
+function chartHeld(ch) {                           // a lead left while the new lead's candles come: its views stop, its block stays as a still picture over the area (no page names, no pointer)
+  ch.view.dispose(); ch.cursor.dispose(); _charts.delete(ch.t); delete _chartBox[ch.t];
+  ch.price.id = ""; ch.vol.id = ""; ch.box.classList.add("held");
+  _heldPic = ch.box;
+}
 function sourceLabel(key) {
   if (/^sleeve\d+$/.test(key)) { return (_btMix ? _btMix.word : "sleeve") + " \u00b7 " + ((_btMix && _btMix.sleeves[+key.slice(6)]) || ""); }   // a mix's account's lane: a sleeve, or a pair of a set                        // A TRADE SOURCE'S NAME, READ WHEN IT IS SHOWN (2026-11-01): the strip's hover names its source from the chips as they stand - never baked into a drawing, so editing a rule's words redraws no chart
   if (key === "strategy") { const sk = $("strategy").value, sd = activeInds.find(x => x.id === signalIndId); return "trades · " + (sk === "signal" ? "signal test of " + (sd ? indLabel(sd) : "(no signal)") : (stratOf(sk) || {}).label || sk); }
@@ -4905,14 +4896,14 @@ function chartPicture(tk) {                        // ONE CHART'S PICTURE, AS DA
   const L = M.L, t = tk, lead = L.lead === tk, shared = !L.stack, inst = INSTR[t], own = r.own;
   const P = { t, lead, shared, sizeVer: bx.ver, theme: _themeVer,
               hdr: (lead && shared) ? "" : `<b data-tk="${t}" title="${inst && inst.synth ? "chart this circle at the cursor" : "open " + r.shown + " as a normal chart"}">${r.shown}</b> <span style="color:var(--ink-5)">${r.name}</span>`
-                + _gainHtml(r.shown, r.fig ? r.fig.gain : null) + (t === held("SPY") ? "" : _gapHtml(r.fig ? r.fig.ex : null)) + (r.wait && r.seen ? ` <span style="color:var(--ink-5)">${r.wait}</span>` : "") };   // the window's gain and the gap vs SPY from the one /gains reply, the window's own figures whatever its candles do; what is on its way beside them (a chart not asked yet: its block says it loads as it comes into view)
+                + _gainHtml(r.shown, r.fig ? r.fig.gain : null) + (t === held("SPY") ? "" : _gapHtml(r.fig ? r.fig.ex : null)) + (r.wait && r.err && r.seen ? ` <span style="color:var(--ink-5)">${r.wait}</span>` : "") };   // the window's gain and the gap vs SPY from the one /gains reply, the window's own figures whatever its candles do; what is on its way beside them (a chart not asked yet: its block says it loads as it comes into view)
   const say = msg => { const frames = paneFrames(t); return Object.assign(P, { kind: "message", msg, frames }); };
   const says = rowSays(r);
-  if (says === "wait") { return say(r.wait); }
+  if (says === "wait") { return say(r.err ? r.wait : ""); }   // a load on its way is the pane's own bar; a failure is said where it would draw
   if (says === "lens") { return say("÷ " + ownLabel(own) + " is undefined for " + t + ": " + r.st.own.none + " — pick another lens, or price"); }   // the lens has nothing to draw for this name
   if (says === "none") { return say(own ? "÷ " + ownLabel(own) + ": a line of one value a trading day has no candles inside a day - pick a candle size of whole trading days, or price" : "no candles for " + tickerOf(t) + " in this stretch of time"); }
   const bare = says === "bare";
-  if (r.pending && bare) { return say("loading the candles of this window…"); }   // the next stretch on its way and the last one holds nothing here: said, never an empty frame
+  if (r.pending && bare) { return say(""); }   // the next stretch on its way and the last one holds nothing here: the pane's bar says it
   if (bare) {
     const kl = r.bv.lastCandle(), endMs = kl >= 0 ? r.bv.ends[kl] : null, before = endMs != null && view.a != null && endMs <= view.a;
     say(before ? tickerOf(t) + " — history ends " + r.bv.labelAt(kl) + " (delisted / acquired). Click the chart to jump to its final candles — span & candle size stay put; ⟨ returns." : "no candles for " + tickerOf(t) + " in this window yet");
@@ -4921,10 +4912,10 @@ function chartPicture(tk) {                        // ONE CHART'S PICTURE, AS DA
   }
   const runT = runKeyOf(t), legs = (_btLegsBy && _btLegsBy.get(runT)) || [], adds = (_btAddsBy && _btAddsBy.get(runT)) || [], mixS = _btMix ? _btMix.sleeves : [];
   Object.assign(P, { kind: "candles", bv: r.bv, a: r.a, b: r.b }, chartPlots(t, lead, L.stack, r.bv, instFromBv(r.bv, inst), r.a, r.b, (yLock && yLock.tk === t) ? yLock : null,
-    r.pending ? "⟳ loading the candles around the window…" : null, indLayer(r.st, indRequests(r.a, r.b, t), r.a, r.b, r.bv), tradesLayer(r.bv, legs, adds, mixS), bx));
+    indLayer(r.st, indRequests(r.a, r.b, t), r.a, r.b, r.bv), tradesLayer(r.bv, legs, adds, mixS), bx));
   return P;
 }
-function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {   // WHAT A CHART'S PANES PLOT (pure data, plotPane's options): the price pane's lines, candles, marks, trades, strip and profile; the volume pane's bars; each subpane's
+function chartPlots(t, lead, stack, bv, inst, a, b, yl, ind, tr, size) {   // WHAT A CHART'S PANES PLOT (pure data, plotPane's options): the price pane's lines, candles, marks, trades, strip and profile; the volume pane's bars; each subpane's
   const px = inst.c;                                // the served candles' closes, in bar space
   const hasHL = !!(inst.h && inst.l && inst.h.some(v => v != null));   // a closes-only series (a ⌀ group average: the server sends o/h/l as null — unknown, not fabricated) draws as a LINE in every view mode; candles of pseudo-extremes would lie
   const vm = $("viewMode").value, useCandle = (vm === "candles" || vm === "hollow" || vm === "gapless") && hasHL, useCurves = vm === "curves" && hasHL;
@@ -4975,7 +4966,6 @@ function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {  
   if (evEarn) { price.earn = evEarn; price.earnLabel = true; price.earnBars = ind.earnBars; }
   if (evMacro) { price.macro = evMacro; price.macroLabel = true; }
   if (ind && ind.ribbon && ind.ribbon.length) { price.ribbon = ind.ribbon; }
-  if (note) { price.noteTL = note; }                 // fetch-state hint (e.g. an extension in flight), top-left
   const ownM = bv.src && bv.src.own;                 // an own-moves series: the served lens metadata rides into the crosshair (day-indexed on the server; mapped onto this bv's bars — presentation)
   if (ownM && ownM.pit && ownM.pit.vintOf) { price.pit = { vints: ownM.pit.vints, vintOf: bvDayCol(bv, ownM.pit.vintOf), betaAt: bvDayCol(bv, ownM.pit.betaAt) }; }
   if (ownM && ownM.pair && ownM.pair.nAt) { price.pair = { cut: ownM.pair.cut, nAt: bvOwnCol(bv, ownM, ownM.pair.nAt), betaAt: bvOwnCol(bv, ownM, ownM.pair.betaAt) }; }   // the lens's per-candle columns, keyed by the candles' starts (2026-10-13)
@@ -4985,8 +4975,7 @@ function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {  
     if (rq.note) { price.vpLoading = rq.note; }
     else {
       const pe = _profS.at(...rq.args) || { loading: true };   // read (asked by the charts' need; NEWEST WINS: a newer ask of the same series supersedes the older through the store's slot)
-      if (pe.loading) { price.vpLoading = "loading profile…" + (pe.prog ? " (" + pe.prog.done + "/" + pe.prog.total + " months)" : ""); }
-      else if (pe.err) { price.vpLoading = "profile: " + pe.err; }
+      if (pe.err) { price.vpLoading = "profile: " + pe.err; }
       else if (pe.profile) { price.profile = pe.profile; price.profileDelta = src === "delta" || _isLedger(src); price.ledger = _isLedger(src); }   // split each bar into buy- (green) and sell-initiated (red); the ledgers use the same dim-total + net-overlay reading
     }
     price.rGutter = true;                            // split layout: profile in its own right column, all panes aligned
@@ -4994,7 +4983,7 @@ function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {  
   const V = (ind && ind.vol) || {}, va = volArr(inst.vol, inst.vw, px);   // the volume pane's server-computed derivations (effort tint, rarity readout, the off-exchange split + its "elevated" flag)
   const onExch = V.offexFrac ? va.map((v, i) => (v != null && V.offexFrac[i] != null) ? v * (1 - V.offexFrac[i]) : null) : null;   // on-exchange (lit) portion; the amber cap is the rest
   const vol = hasVol ? { lines: (ind && ind.volLines) || [], bars: { arr: va, onExch, effort: V.effort || null, effpct: V.effpct || null, offexHot: V.offexHot || null, name: volName(), color: tone("hover"), oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null },
-                         yfmt: { vol: page.volDollar }, xlabels: labelArr, yLock: volLock(), pinSpan, offexNote: V.offexNote || null, offexProg: V.offexProg || null, earn: evEarn, macro: evMacro, rGutter: price.rGutter, page } : null;   // THE GUTTER IS THE FRAME'S (2026-09-16): every pane under the price pane keeps the profile column
+                         yfmt: { vol: page.volDollar }, xlabels: labelArr, yLock: volLock(), pinSpan, offexNote: V.offexNote || null, earn: evEarn, macro: evMacro, rGutter: price.rGutter, page } : null;   // THE GUTTER IS THE FRAME'S (2026-09-16): every pane under the price pane keeps the profile column
   const subs = (ind ? ind.panes : []).map(p => ({ id: p.d.id, wkey: "ind" + p.d.id, cls: (p.d.auto ? "subpane sig" : "subpane") + (p.d.key === "sweff" ? " thin" : ""), floor: p.floor || null,
                                                   opts: Object.assign({}, p.opts, { xlabels: labelArr, pinSpan, earn: evEarn, macro: evMacro, rGutter: price.rGutter, page }) }));   // subpanes (RSI / ATR / MACD…): one svg per chip, the server's arrays, the same bar space
   return { price, vol, subs, members, stripH: stripHeight(price.tradeRows), dataPrice: useCandle ? vm : useCurves ? "curves" : vm === "vwap" ? "vwap" : "closes" };
@@ -5017,7 +5006,7 @@ function shareTheArea() {                          // A PANE IS THE LARGER OF IT
   layAfterViews("the chart area", layTheArea);     // asked of the frame: written once after every view has drawn (a draw that asks reads nothing through it), before the panes are measured
 }
 function layTheArea() {
-  const blocks = [...$("stockBody").children].filter(e => e.classList.contains("cpane") && e._ch);
+  const blocks = [...$("stockBody").children].filter(e => e.classList.contains("cpane") && e._ch && !e.classList.contains("held"));
   if (!blocks.length) { return; }
   const W = paneWeights, shared = blocks.filter(e => e.classList.contains("shared")), layouts = (shared.length ? [shared] : []).concat(blocks.filter(e => !e.classList.contains("shared")).map(e => [e]));
   const rooms = layouts.map(L => {                 // read every layout's room first (one layout pass), then write
@@ -5040,7 +5029,10 @@ function drawChartPicture(ch, P) {                 // A CHART DRAWN FROM ITS PIC
   if (ch.hdrHtml !== P.hdr) { ch.hdrHtml = P.hdr; ch.hdr.innerHTML = P.hdr; }
   ch.shared = P.shared; ch.lead = P.lead;
   if (P.lead) { _endedJump = P.ended || null; }
-  if (P.kind === "message") { chartLoading(ch, P.msg, P.frames); return; }
+  if (P.kind === "message") {
+    if (!P.msg && ch.bv) { return; }               // ITS NEXT PICTURE ON ITS WAY (a new size, a new lens): the picture it had stays, dimmed under the pane's bar, until the new one lands
+    chartLoading(ch, P.msg, P.frames); return;
+  }
   const bv = P.bv, pinCb = bar => { const [p0, p1] = slotMs(bv, bar); togglePin({ t0: p0, t1: p1 }); };   // the stretch of time the candle covers
   ch.bv = bv; ch.subxs = [];                        // the chart's bar space: every day<->bar translation (slider cursor, selection zoom, pins) goes through it
   ch.price.dataset.members = P.members == null ? "" : String(P.members);   // the frame says how many members' lines it drew (the suite reads it)
@@ -5127,7 +5119,7 @@ function chartSubjects(t) {                        // THE SUBJECTS (the need's):
     }
   }
   const linOn = !!(mT && mT.cad), linRows = lin && lin.lineages ? lin.lineages : [];
-  const linNote = !mT ? "" : !linOn ? "" : !lin ? " · the lineages on their way…" : lin.err ? " · lineages: " + lin.err : lin.computing ? ` · computing the lineages on the server (${lin.done} of ${lin.total} clusterings)…` : "";
+  const linNote = linOn && lin && lin.err ? " · lineages: " + lin.err : "";
   for (const L of linRows) {                         // a lineage's pane is its RECIPE: the clustering (set, window, size, cadence), its id and the birth in force - its line through every re-forming
     const nm = tickerOf(L.name);
     tail.push([nm, L.n + " names · since " + nyLabel(L.since), groupInstr(nm, lineageRecipe(mT, L))]);
@@ -5184,7 +5176,7 @@ function chartHeadModel(L, R0) {                   // THE PAGE HEADER: the singl
     const sub = L.stack === "sectors" ? "11 SPDR ETFs · ranked by the gap vs SPY · best → worst"
       : L.stack === "traded" ? `${L.subjects.length} names traded in this window · in the order first entered`
       : L.linOn ? `${L.nLin} lineages alive at ${nyLabel(L.mT.b)} · re-formed every ${sizeWords(L.mT.cad)} · ranked by the gap vs SPY · best → worst`
-      : `${L.nCircles} circles of the treemap's all-clusters tree${L.mT ? " · " + L.mT.wlbl : " · the tree on its way…"} · ranked by the gap vs SPY · best → worst`;
+      : `${L.nCircles} circles of the treemap's all-clusters tree${L.mT ? " · " + L.mT.wlbl : ""} · ranked by the gap vs SPY · best → worst`;
     return { html, sub, title: html + " · " + sub, watch: null };
   }
   const t = L.t, inst = INSTR[t], own = R0.own, ownE = own ? (R0.st || null) : null, masked = !!(_quiz && !_quiz.revealed);
@@ -5198,17 +5190,16 @@ function chartHeadModel(L, R0) {                   // THE PAGE HEADER: the singl
   return { html, sub, title, watch: canWatch ? { tk: t, persisted } : null };
 }
 function chartRangeHtml(L, R0, ordered, G, sub) {  // THE RANGE LINE: the lead's window and gain; the words of the chart's subject (sub: what the name's slot cannot hold); what is still on its way
-  const inView = ordered.filter(r => r.seen), stillN = inView.filter(r => !r.bv || r.pending).length, laterN = ordered.filter(r => !r.seen && !r.bv).length;   // THE STACK SAYS WHAT IS STILL ON ITS WAY (2026-10-30): a chart holding its last stretch while the window's own loads counts as loading; one not asked yet loads as it comes into view (2026-11-10)
+  const laterN = ordered.filter(r => !r.seen && !r.bv).length;   // one not asked yet loads as it comes into view (2026-11-10); the lines in view on their way are the pane's bar (chartWaitOf)
   const lin = L.linNote ? ` <span style="color:var(--yellow)">${L.linNote}</span>` : "";
-  if (!(R0 && R0.bv && R0.bv.n && R0.b >= R0.a)) { return (sub ? sub + " · " : "") + ((R0 && (R0.wait || R0.pending)) ? "loading…" : "") + lin; }
+  if (!(R0 && R0.bv && R0.bv.n && R0.b >= R0.a)) { return (sub || "") + lin; }
   const bv = R0.bv, fig = R0.fig, lastC = bv.candles[bv.n - 1], liveTail = !!(lastC && lastC.forming) && R0.b === bv.n - 1;   // the candle under way is on screen (its end still ahead), filling in as the feed arrives (how far behind the market: the data status's feed_behind, the server's one fact)
   return bv.labelAt(Math.max(0, R0.a)) + " → " + bv.labelAt(R0.b) + " · " + (R0.b - Math.max(0, R0.a) + 1) + " candles" + (L.stack ? " · " + L.interval : "")
     + _gainHtml(tickerOf(L.lead), fig && fig.gain) + (L.lead === held("SPY") ? "" : _gainHtml("SPY", fig && fig.spy) + _gapHtml(fig && fig.ex))   // THE WINDOW'S GAIN, served and addressed by the window (2026-10-29)
     + (sub ? " · " + sub : "")
     + (liveTail ? ' <span style="color:var(--amber)">· last candle under way' + (_dsSeen && _dsSeen.feed_behind ? " (the feed runs " + _dsSeen.feed_behind + " behind)" : "") + '</span>' : "")
-    + (stillN && L.stack ? ` <span style="color:var(--yellow)">· ${stillN} of the ${inView.length} lines in view still loading over this window… (each series fetched once)</span>` : "")
     + (laterN && L.stack ? ` <span style="color:var(--ink-5)">· ${laterN} more as they come into view</span>` : "")
-    + (!G && L.stack ? ' <span style="color:var(--yellow)">· ranking…</span>' : "") + lin;
+    + lin;
 }
 const _leadRow = derive(() => { const M = chartListModel.value; return M ? M.rows[M.L.lead] || null : null; });
 derivedNames({                                     // THE LEAD CHART'S BAR SPACE, DERIVED (was written by the draw): the page's bars, the gestures' and the y-lock's
@@ -5219,10 +5210,15 @@ uiView("the chart list", () => {                     // THE LIST'S VIEW: the hea
   const M = chartListModel.value;
   if (!M) { return null; }
   const grp = ts => ({ any: ts.some(t => INSTR[t] && INSTR[t].synth), changes: ts.some(t => INSTR[t] && INSTR[t].changes) });   // the group lines the area shows: any, and any whose members change
-  return { ordered: M.ordered, lead: M.L.lead, shared: !M.L.stack, head: M.head, range: M.range, groups: grp(M.ordered) };
+  const r0 = M.rows[M.L.lead];
+  return { ordered: M.ordered, lead: M.L.lead, shared: !M.L.stack, head: M.head, range: M.range, groups: grp(M.ordered), leadWaits: !!(r0 && rowSays(r0) === "wait" && !r0.err) };
 }, V => {
-  const body = $("stockBody"), keep = new Set(V ? V.ordered : []);
-  for (const [tk, ch] of _charts) { if (!keep.has(tk)) { chartGone(ch); } }   // a chart no longer listed: its block and its views go (its asks went with the list's need)
+  const body = $("stockBody"), keep = new Set(V ? V.ordered : []), holds = !!(V && V.shared && V.leadWaits);
+  if (_heldPic && !holds) { _heldPic.remove(); _heldPic = null; }
+  for (const [tk, ch] of _charts) {
+    if (keep.has(tk)) { continue; }
+    if (holds && ch.lead && ch.bv && !_heldPic) { chartHeld(ch); } else { chartGone(ch); }
+  }
   if (!V) { $("stockRange").textContent = ""; return; }
   $("stockTk").innerHTML = V.head.html; $("stockTk").title = V.head.title;
   $("groupAvg").style.display = V.groups.any ? "" : "none";   // THE GROUP'S AVERAGING, ONE FOR THE AREA (2026-11-02): beside any group line the area shows - the single chart's or a stack's (the conjuring law)
@@ -5244,29 +5240,40 @@ uiView("the chart list", () => {                     // THE LIST'S VIEW: the hea
   shareTheArea();                                  // the blocks placed (one gone, one come, shared or stacked): their shares again
   $("stockRange").innerHTML = V.range; $("stockRange").title = $("stockRange").textContent;   // cut to its row's room: its words in full on hover
 });
-uiView("the chart's wait", () => {                  // WHAT THE LEAD CHART WAITS FOR: its series' loads in flight, read from what each was asked - the bar ticks itself
+function chartWaitOf() {                            // THE CHART PANE'S WAIT (drawn by the one wait): a name fetched from the market, a lifelong cluster a click wants, the lead chart's loads in flight (its candles, each indicator by its chip's words, its profile), the stack's lines, order and lineages - read from what each was asked
+  const parts = [], facts = p => p ? { done: p.done, total: p.total, at: p.at, said: p.said, left: p.left } : {};
+  if (_fetchWant && !_fetchErr) { parts.push({ what: tickerOf(_fetchWant) + "'s history from the market's data" }); }
+  if (_wantGroup) {
+    const m = _wantGroup.mT, lin = _lineCache[[m.set, m.b, m.win, m.res, m.cad].join("|")];
+    parts.push({ what: tickerOf(_wantGroup.name) + ": the " + recipeWords({ kind: "lineage", set: m.set, window: m.win, res: m.res, cadence: m.cad }) + (lin && lin.err ? " could not be made: " + lin.err : " (re-formings)"), ...(lin && lin.total ? facts(lin) : {}) });
+  }
   const M = chartListModel.value;
-  if (!M) { return null; }
-  const tk = M.L.lead, res = M.L.interval, out = [];
-  for (const [what, get] of CHART_DEPS) {
-    const st = get(), m = (st && st.map) || {};
-    for (const k in m) {
-      const e = m[k];
-      if (!e || !e.loading || !e._args || e._args[0] !== tk || e._args[1] !== res) { continue; }
-      const words = what === "indicator" ? chipWords(tk, e._args[6] || "") : "";
-      if (words !== null) { out.push({ what, spec: words, prog: e.prog ? { done: e.prog.done, total: e.prog.total } : null }); }
+  if (M) {
+    const L = M.L, tk = L.lead, res = L.interval, r0 = M.rows[tk];
+    let bars = false;
+    for (const [what, get] of CHART_DEPS) {
+      const st = get(), m = (st && st.map) || {};
+      for (const k in m) {
+        const e = m[k];
+        if (!e || !e.loading || !e._args || e._args[0] !== tk || e._args[1] !== res) { continue; }
+        const words = what === "indicator" ? chipWords(tk, e._args[6] || "") : "";
+        if (words !== null) { parts.push({ what: what === "bars" ? "candles of " + tickerOf(tk) + " at " + sizeWords(res) : what + (words ? " " + words : ""), ...facts(e.prog) }); bars = bars || what === "bars"; }
+      }
+    }
+    if (r0 && r0.wait && !r0.err && !bars && r0.seen) { parts.push({ what: r0.wait.replace(/…$/, "") }); }   // what the lead's candles wait for that is no load (the slots being laid)
+    if (L.stack) {
+      const rows = M.ordered.map(t => M.rows[t]).filter(Boolean), inView = rows.filter(r => r.seen), still = inView.filter(r => !r.bv || r.pending).length;
+      if (still) { parts.push({ what: "the lines in view over this window", done: inView.length - still, total: inView.length }); }
+      if (!M.ranked) { parts.push({ what: "the order over this window" }); }
+      if (L.stack === "clusters" && !L.mT) { parts.push({ what: "the treemap's all-clusters tree" }); }
+      const mT = L.linOn ? mapTree() : null, lin = mT ? _lineCache[[mT.set, mT.b, mT.win, mT.res, mT.cad].join("|")] : null;
+      if (L.linOn && (!lin || lin.computing)) { parts.push({ what: "the lineages in force (clusterings)", ...(lin && lin.total ? facts(lin) : {}) }); }
     }
   }
-  return { pre: tk + "|" + res, out };
-}, W => {
-  const host = document.getElementById("stockBusy");
-  if (!host) { return; }
-  if (!W || !W.out.length) { _chartBusySince = 0; _chartBusyFor = ""; setBar(host, null); return; }
-  if (!_chartBusySince || _chartBusyFor !== W.pre) { _chartBusySince = performance.now(); _chartBusyFor = W.pre; }   // the bar's own memory: when this wait began
-  const withCounts = W.out.find(o => o.prog && o.prog.total);       // a server that reports counts wins the bar; otherwise the bar is honest-elapsed
-  const label = "waiting: " + W.out.map(o => o.what + (o.spec ? " " + o.spec : "")).join(" · ");
-  setBar(host, withCounts ? { label: withCounts.prog.said ? label + " · " + withCounts.prog.said : label, done: withCounts.prog.done, total: withCounts.prog.total } : { label, since: _chartBusySince });
-});
+  if (!parts.length) { return null; }
+  const p = parts.find(x => x.total) || parts[0];
+  return { what: parts.map(x => x.what).join(" + "), done: p.done, total: p.total, at: p.at, said: p.said, left: p.left };
+}
 function _normCmfColors() {
   const conv = activeInds.find(d => d.key === "cmf"), fine = activeInds.find(d => d.key === "cmffine");
   if (conv && fine) { conv.color = tone("blue-2"); fine.color = tone("amber-2"); }   // conventional = blue, fine = amber
@@ -6556,18 +6563,19 @@ uiView("the List", () => { const M = listShown.value; return M ? { M, theme: _th
   body.setAttribute("data-metric", M.metric); body.setAttribute("data-asof", M.asof);   // the List's frame stamp: the suite waits for THIS metric and date
   if (M.html == null) { body.setAttribute("data-rows", M.rows.length); window.__rankFrame = (window.__rankFrame || 0) + 1; }
 });
-uiView("the List's line", () => {                  // THE LIST'S LINE: the server's job for the query it waits on (its words and progress), else what it waits for, else what the shown rows are
+function listWaitOf() {                             // THE LIST'S WAIT (drawn by the one wait): the server's job for the query it waits on, else what it waits for
   const M = listModel.value;
-  if (!M) { return null; }
-  if (M.wait) {
-    const j = Object.values(_jobs).find(j2 => j2.pane === "rank" && M.ask && j2.key === M.ask.key);
-    return j ? { bar: { label: j.label, done: j.done, total: j.total, since: j.total ? null : j.since } } : { text: M.wait.label + "…" };
-  }
-  return { text: M.info };
+  if (!M || !M.wait) { return null; }
+  const j = Object.values(_jobs).find(j2 => j2.pane === "rank" && M.ask && j2.key === M.ask.key);
+  return j ? { what: j.label, done: j.done, total: j.total, at: j.at, said: j.said, left: j.left, since: j.since } : { what: M.wait.label };
+}
+uiView("the List's line", () => {                  // THE LIST'S LINE: what the shown rows are (a wait is the List's own bar)
+  const S2 = listShown.value;
+  return S2 ? { text: S2.info || "" } : null;
 }, V => {
   const el = $("rankInfo");
   if (!V) { return; }
-  if (V.bar) { setBar(el, V.bar); } else { setBar(el, null); el.textContent = V.text; }
+  el.textContent = V.text;
 });
 uiView("the List's date", () => {                  // THE LIST'S DATE READOUT: the moment the rows are FOR, with an arrow to the cursor while the next rows are on their way (the frame law)
   if (!_dockOpen.rank || !paneSlots("rank")) { return null; }
@@ -6988,22 +6996,10 @@ function cluHover(nd, tree, L) {
   return " \u00b7 " + (ev.prev ? "continues its predecessor (" + ev.shared + " of " + ev.ofPrev + " shared)" : "born this frame") + (ev.split ? " \u00b7 SPLIT: fragments were born out of its predecessor" : "") + (ev.merged ? " \u00b7 MERGED: other lineages ended in it" : "") + (since ? " \u00b7 lineage since " + since : "");
 }
 stateNames({ _wantGroup: null });                 // A CLICK ON A LIFELONG CLUSTER WHOSE HISTORY IS STILL BEING MADE: {name, node, mT, tk, stack} - the chart pane says what is made and how far, and charts it when made; any later input (another name, a stack) replaces it
-const _wantPace = {};                              // the run's own pace as the page saw it, per lineage table: {t0, d0} - the first answer seen with a count (plain memory, never a reactive read)
 function wantGroup(w) {
   exitStack();
   _wantGroup = Object.assign({}, w, { tk: selectedTicker, at: performance.now() });
   _dockOpen.chart = true;
-}
-function wantWords(W) {                            // what the chart pane says while the lineage its click wants is made: what, how far (the server's done of total), the time left measured from the run itself
-  const m = W.mT, lin = lineagesGet(m.set, m.b, m.win, m.res, m.cad);
-  const what = tickerOf(W.name) + ": the " + recipeWords({ kind: "lineage", set: m.set, window: m.win, res: m.res, cadence: m.cad });
-  if (lin && lin.err) { return what + " could not be made: " + lin.err; }
-  if (!lin || !lin.total) { return what + " is being made - asking how far…"; }
-  const k = [m.set, m.win, m.res, m.cad].join("|"), now = performance.now();
-  if (!_wantPace[k] || lin.done < _wantPace[k].d0) { _wantPace[k] = { t0: now, d0: lin.done }; }
-  const P = _wantPace[k], rate = (lin.done - P.d0) / Math.max(1, now - P.t0);   // re-formings per ms, from this run's answers
-  const by = rate > 0 ? new Date(Date.now() + (lin.total - lin.done) / rate).toLocaleTimeString([], { timeStyle: "short", hour12: false }) : null;   // the moment it should be made at this run's own pace - a clock time says the time left without a unit of its own
-  return what + " is being made: " + lin.done + " of " + lin.total + " re-formings" + (by != null ? " \u00b7 made by about " + by + " at the pace measured" : " \u00b7 measuring the pace\u2026") + " - the chart opens when it is made";
 }
 need("the wanted lifelong cluster", () => {        // when the history its click wants is made, the chart opens by itself; a later input replaces the want
   const W = _wantGroup;
@@ -7201,7 +7197,7 @@ memory({ _dockShown: null });   // the layout drawn: the open panes (dockVisible
 stateNames({ _dockFocusPanel: null });            // a pane to front (a view button, a strategy opening): the dock's rule fronts it and clears it
 stateNames({ _dockVer: 0, _dockLaid: 0 });        // THE LAYOUT'S VERSIONS: a pane placed, moved or fronted, the layout reset (the dock drawn again) - and its shares (a divider dragged: drawn already by the drag); the saved view reads both
 function panelHasContent(id) {                    // false -> show a placeholder instead of the (empty) panel
-  if (id === "chart") { if (_wantGroup) { return false; } if (stackMode) { return true; } if (selectedTicker && _fetchErr && !chartable(selectedTicker)) { return false; } return chartable(selectedTicker || _shownStock || _chartFallT); }   // the fall-through to SPY is content too (the stack pressed off with nothing charted)
+  if (id === "chart") { if (stackMode) { return true; } if (selectedTicker && _fetchErr && !chartable(selectedTicker)) { return false; } if (selectedTicker && _fetchWant === selectedTicker) { return true; }   /* a name fetched from the market: the chart the person had stays under the pane's bar */ return chartable(selectedTicker || _shownStock || _chartFallT); }   // the fall-through to SPY is content too (the stack pressed off with nothing charted)
   return true;                                    // map always draws; strategy is only ever present when it has a backtest
 }
 function dockDefault(open) {                       // THE DEFAULT LAYOUT (the Phase 1 rules): clustering a full-height column at the left, the treemap above the chart, the lists on the right
@@ -7355,7 +7351,7 @@ memory({ _dockShownKey: "" });   // the dock's own memory: the open set it drew 
 uiView("the dock", () => {                         // THE DOCK, drawn when the layout, the open set or the chart's content changed: the open panes placed, the closed ones hidden in their places
   if (!_life) { return null; }
   const open = dockPresent.value;
-  return { open, tree: _dockTree, ver: _dockVer, content: !!(open.chart && panelHasContent("chart")), fw: _fetchWant, fe: _fetchErr, fn: _fetchNow, wg: _wantGroup ? wantWords(_wantGroup) : null };
+  return { open, tree: _dockTree, ver: _dockVer, content: !!(open.chart && panelHasContent("chart")), fw: _fetchWant, fe: _fetchErr, fn: _fetchNow };
 }, V => {
   if (!V) { return; }
   const shown = Object.keys(V.open).filter(k => V.open[k]).join(",");
@@ -7473,9 +7469,7 @@ function dockStack(node) {
   if (pid && panelHasContent(pid)) { body.appendChild(DOCK_EL[pid]()); }
   else {
     const ph = document.createElement("div"); ph.className = "dplace";
-    ph.textContent = pid === "chart" && _wantGroup ? wantWords(_wantGroup)
-                   : pid === "chart" && _fetchErr ? "⚠ " + _fetchErr
-                   : pid === "chart" && _fetchWant ? "fetching " + _fetchWant + " from Polygon… (a few seconds on first load)"
+    ph.textContent = pid === "chart" && _fetchErr ? "⚠ " + _fetchErr
                    : pid ? DOCK_PANELS[pid].empty : node.empty;
     if (pid === "chart" && _fetchErr && _fetchNow) {   // the ledger joined it: the current id offered, never swapped in unasked
       const go = document.createElement("button"); go.className = "dplaceGo"; go.textContent = "chart " + _fetchNow; const now = _fetchNow;
@@ -8556,7 +8550,7 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
     return kids;
   };
   const waitingTop = note => [{ name: note, container: true, waiting: true, ord: 0, children: rows.map(leafOf) }];   // A GROUPING WHOSE BOXES ARE ON THEIR WAY (2026-10-30): every tile in one container saying what computes
-  const waitNote = (what, err) => err ? what + ": " + err : what + ": computing on the server…";
+  const waitNote = (what, err) => err ? what + ": " + err : "";   // a failure is said on its container; a making on its way is the map's bar
   let top;
   if (gmode === "ego") {                           // the focus alone, then its crowd by strength of evidence; `ord` = reading order, strongest first
     top = [{ ord: 0, name: tickerOf(F.egoFocus || "?") + " (focus)", children: rows.filter(r => r.ego && r.ego.self).map(leafOf) },
@@ -8574,7 +8568,7 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
     }
     M.ranked = { n, names: names.length, hidden: names.length - drawn, err: (rankR && rankR.err) || null, baskets: top.map(b => ({ name: b.name, recipe: b.recipe, rows: b.children.map(c => c.row) })) };
   } else if (gmode === "super") {
-    if (!superR) { top = waitingTop(waitNote("superclusters: the sets never apart in any tree of the clustering window so far (minutes the first time a window is asked)", null)); M.super = { sets: 0, names: 0, alone: 0, err: null, landed: false, boxes: [] }; }
+    if (!superR) { top = waitingTop(""); M.super = { sets: 0, names: 0, alone: 0, err: null, landed: false, boxes: [] }; }
     else {
       const held = new Set();
       top = [];
@@ -8620,9 +8614,9 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
   M.tree = mT ? { wlbl: mT.wlbl || "" } : null;
   M.clu = mT ? { flat: gmode === "flat", wlbl: mT.wlbl || "", roots: (mT.tree.root.children || []).length, order: M.sort.alpha ? " · alphabetical" : M.sort.measure ? " · by " + sizeM.label + takeWords(kinds.map(([gk]) => gsTile[gk]).find(t => t && t.how)) : " · clustering order",
                  unheld: M.unheld.length, unheldHidden: !F.showUnheld }
-        : F.tree ? { wait: _mapTree.lastErr ? "clusters: " + _mapTree.lastErr : "clusters: computing the tree on the server…" }
+        : F.tree ? (_mapTree.lastErr ? { wait: "clusters: " + _mapTree.lastErr } : { text: "" })   // the tree on its way is the map's bar
         : gmode === "rank" && M.ranked ? { text: M.ranked.err ? "ranked baskets: " + M.ranked.err : "ranked baskets · " + M.ranked.names + " names by " + (sizeM.label || sizeKey) + ", highest first, as of " + at + " (computed as of that candle's end) · " + M.ranked.baskets.length + " baskets of " + M.ranked.n + (M.ranked.names % M.ranked.n ? " (the last " + (M.ranked.names % M.ranked.n) + ")" : "") + (M.ranked.hidden ? " · " + M.ranked.hidden + " ranked names have no tile" : "") + " · a header charts its basket" }
-        : gmode === "super" && M.super ? { text: M.super.err ? "superclusters: " + M.super.err : !M.super.landed ? "superclusters: computing the sets on the server (every tree of the clustering window so far - minutes the first time)…"
+        : gmode === "super" && M.super ? { text: M.super.err ? "superclusters: " + M.super.err : !M.super.landed ? ""
             : "superclusters · " + M.super.sets + " sets of " + M.super.names + " names never apart in the top-level circles of any tree of the clustering window so far · " + M.super.alone + " alone" + (F.showAlone ? "" : " (not drawn)") + " · a box's header charts its set, fixed from its birth", warn: !!M.super.err }
         : null;
   if (_follow && mT) {                             // FOLLOW: the followed node outlined where this frame holds it (its need carried it forward), or LOST, said
@@ -9025,17 +9019,20 @@ uiView("the treemap's controls", () => {
   for (const id of ["mapPredict", "mapPredictLbl"]) { $(id).style.display = C.pred ? "" : "none"; }
   for (const [selId, f] of C.fits) { fitGrey(selId, f); }
 });
-uiView("the status line", () => {                  // THE STATUS LINE: a server job the map waits on (its words and its progress), else the frame's wait, else the frame's line - and the last thing said, for its few seconds
-  const jobs = Object.values(_jobs).filter(j => j.pane === "map"), M = treemapModel.value, note = _note ? _note.text : "";
-  if (jobs.length) { const p = jobs.find(j => j.total); return { bar: { label: jobs.map(j => j.label + (j.said ? " \u00b7 " + j.said : "")).join("  +  "), done: p ? p.done : null, total: p ? p.total : null, since: p ? null : Math.min(...jobs.map(j => j.since)) }, note }; }
+function mapWaitOf() {                              // THE MAP'S WAIT (drawn by the one wait): the server jobs it waits on, else what its frame waits for
+  const jobs = Object.values(_jobs).filter(j => j.pane === "map"), M = treemapModel.value;
+  if (jobs.length) { const p = jobs.find(j => j.total) || jobs[0]; return { what: jobs.map(j => j.label).join(" + "), done: p.done, total: p.total, at: p.at, said: p.said, left: p.left, since: Math.min(...jobs.map(j => j.since)) }; }
+  if (M && M.wait && !M.wait.refused) { return { what: M.wait.err === "failed" ? "the server failed this ask, asking again" : (M.wait.whys.join(" + ") || "an input this frame did not name (a bug: say what you last changed)"), since: _mapWaitSince || null }; }
+  return null;
+}
+uiView("the status line", () => {                  // THE STATUS LINE: the shown frame's line (or what was refused) - and the last thing said, for its few seconds; a wait is the map's own bar
+  const M = treemapModel.value, note = _note ? _note.text : "";
   if (M && M.wait && M.wait.refused) { const S3 = treemapShown.value; return { text: M.wait.refused.join(" + ") + " was refused, the reason is on the line above the map" + (S3 ? " · the tiles still show: size " + S3.F.sizeLabel + ", colour " + S3.F.colorLabel : ""), note }; }
-  if (M && M.wait) { return { bar: { label: M.wait.err === "failed" ? "the server failed this ask — asking again" : (M.wait.whys.join("  +  ") || "waiting on an input this frame did not name (a bug — say what you last changed)"), since: _mapWaitSince || null }, note }; }
   const S2 = M ? treemapShown.value : null;
   return { text: (S2 ? S2.line : ""), note };
 }, V => {
   const el = $("status");
-  if (V.bar) { setBar(el, { label: V.bar.label + (V.note ? " · " + V.note : ""), done: V.bar.done, total: V.bar.total, since: V.bar.since }); }
-  else { setBar(el, null); el.textContent = [V.text, V.note].filter(Boolean).join(" · "); }
+  el.textContent = [V.text, V.note].filter(Boolean).join(" · ");
   el.title = el.textContent;                       // the status is one line: whatever it says, in full, is on hover
 });
 // THE STRATEGY PANEL IS A VIEW (2026-11-01, the page's rebuild, its sixth step - THE PAGE IS STATE, VIEW-MODELS AND VIEWS). Its FRAME is the
@@ -9154,19 +9151,23 @@ uiView("the benchmark menu", () => {
   return { items: fixed.concat(kept).map(item).concat(ran.length ? [{ label: "held by the run, by what each added", items: ran.map(item) }] : []), pick };
 }, V => { $("benchPick").innerHTML = menu(V.items, V.pick); });
 function mixWord(sk) { return (_savedMixes[sk.slice(4)] || {}).pairs ? "pairs" : "sleeves"; }   // what a mix's accounts are called: a pair of a set, else a sleeve
-function btCount(M) { const P = M.prog; return P ? (P.total > 1 ? " · " + P.done + " of " + P.total + " names" : "") + (P.said ? " · " + P.said : "") : ""; }
-const stratPanel = derive(() => {                  // THE PANEL'S MODEL: the run it shows, or the line it says instead - and what is on its way
+function stratWaitOf() {                            // THE STRATEGY PANE'S WAIT (drawn by the one wait): the run on its way - which run, over which window, and the server's count of it
   if (!panelOpen) { return null; }
-  const M = btModel.value, K = btShown.value, sk = $("strategy").value, st = stratOf(sk);
+  const M = btModel.value, sk = $("strategy").value, st = stratOf(sk);
+  if (M.state !== "loading") { return null; }
+  const P = M.prog;
+  return { what: "the run of " + (st ? st.label : sk) + (sk === "signal" ? " on " + (sigSubject(activeInds.find(x => x.id === signalIndId)) || "") : "") + " · " + M.la + " → " + M.lb, done: P && P.total > 1 ? P.done : null, total: P && P.total > 1 ? P.total : null, at: P ? P.at : null, said: P ? P.said : null, left: P ? P.left : null };   // the Signal test names its subject: the test IS "this rule on this stock"; a count of names when it has more than one
+}
+const stratPanel = derive(() => {                  // THE PANEL'S MODEL: the run it shows, or the line it says instead (a run on its way is the pane's own bar, over the run it shows)
+  if (!panelOpen) { return null; }
+  const M = btModel.value, K = btShown.value, sk = $("strategy").value;
   if (M.state === "ready" || (M.state === "loading" && K)) {
-    const busy = M.state === "ready" ? "" : K.sk === M.sk ? `recomputing ${M.la} → ${M.lb}${btCount(M)} — the numbers below are still the previous window`
-      : `computing ${st ? st.label : sk} on the server${btCount(M)} — the numbers below are still ${stratOf(K.sk) ? stratOf(K.sk).label : K.sk}'s`;
-    return { R: K, busy, runBench: sigHoldsStock(K.sk, K.sig) ? "buy & hold" : benchWord(_benchPick) };   // the legend and the title name the SHOWN run's benchmark until the next run lands
+    return { R: K, runBench: sigHoldsStock(K.sk, K.sig) ? "buy & hold" : benchWord(_benchPick) };   // the legend and the title name the SHOWN run's benchmark until the next run lands
   }
   const blank = M.state === "failed" ? `<span style="color:var(--down)">backtest failed: ${M.err}</span>`
     : M.state === "nothing" ? (sk.startsWith("mix:") ? '<span class="muted">a new mix: give it its sleeves and save it</span>' : '<span class="muted">Signal test — an indicator trades one stock: pin a stock and pick its signal, or pick a strategy with its own universe</span>')
     : M.state === "empty" ? '<span class="muted">no strategy — pick one above to backtest it</span>'
-    : `<b style="color:var(--amber)">backtesting ${st ? st.label : sk}${sk === "signal" ? " on " + (sigSubject(activeInds.find(x => x.id === signalIndId)) || "") : ""} · ${M.la} → ${M.lb}${btCount(M)}…</b>`;   // the Signal test names its subject while it computes: the test IS "this rule on this stock"
+    : "&nbsp;";                                  // a first run on its way: an empty slot under the pane's bar
   return { blank, empty: M.state === "empty" };
 });
 function stratLabels(tks, names) { const o = {}; for (const t of tks) { if (t != null && !(t in o)) { o[t] = (names && names[t]) || tickerOf(t); } } return o; }   // the tickers a run's names carry (a security is its id; the page shows its ticker; a lifelong cluster the words the run served for it, 2026-11-03)
@@ -9206,16 +9207,24 @@ uiView("the equity chart", () => {                 // THE EQUITY CHART: the stra
   if (V.blank) { d3.select($("chart")).selectAll("*").remove(); _chartCtx = null; return; }
   drawEquity(V);
 });
-uiView("the strategy panel's line", () => {        // THE LINE: what is on its way, the legend and the benchmark's place
+uiView("the strategy panel's line", () => {        // THE LINE: the legend and the benchmark's place
   const P = stratPanel.value, sk = $("strategy").value;
   if (!P) { return null; }
-  return { busy: P.busy || "", recomputing: !!P.busy, blank: !!P.blank, empty: !!P.empty, signal: P.R ? P.R.sk === "signal" : sk === "signal", pickSignal: sigHoldsStock(sk, signalIndId), bench: P.R ? P.runBench : _benchLabel };
+  return { blank: !!P.blank, empty: !!P.empty, signal: P.R ? P.R.sk === "signal" : sk === "signal", pickSignal: sigHoldsStock(sk, signalIndId), bench: P.R ? P.runBench : _benchLabel };
 }, V => {
   if (!V) { return; }
-  $("side").classList.toggle("recomputing", V.recomputing); $("sideBusy").textContent = V.busy;
   $("chartLegend").innerHTML = V.blank ? "" : `<i class="cs">— ${V.signal ? "signal" : "strategy"}</i> &nbsp; <i class="cb">— ${V.bench}</i>`;
   if ($("benchHead")) { $("benchHead").textContent = V.empty ? "equity" : V.blank ? $("benchHead").textContent : "equity vs" + (V.signal ? " " + V.bench : ""); }   // the title agrees with the benchmark line
   $("benchPick").style.visibility = (V.empty || V.pickSignal) ? "hidden" : "visible";   // the pick's: the Signal test's benchmark is its own stock held (visibility keeps the row's space)   // the Signal test's benchmark is its own stock held: no choice to make
+});
+uiView("the waits", () => ({ map: mapWaitOf(), chart: chartWaitOf(), strategy: stratWaitOf(), list: listWaitOf() }), V => {   // THE ONE WAIT'S ONE OWNER: every pane's wait drawn by drawWait, one pane redrawn only when its own wait moved
+  for (const pane of Object.keys(WAIT_PANES)) {
+    const w = V[pane], key = JSON.stringify(w), host = waitHost(pane);
+    if (host && host._key === key) { continue; }
+    drawWait(pane, w);
+    const h2 = waitHost(pane);
+    if (h2) { h2._key = key; }
+  }
 });
 uiView("the strategy's controls", () => {          // THE CONJURING LAW: a knob the strategy ignores is not shown - and its row keeps its space (visibility, not display), so a switch never moves the readout
   const sk = $("strategy").value, st = stratOf(sk), active = sk !== "none" && !!st, F = stratFrame.value;
@@ -9339,7 +9348,7 @@ need("the chart opens for a pick", () => {        // AN EXPLICIT PICK OPENS THE 
 const _stockBox = boxOf($("stockBody"));          // the chart area's box: a list is wanted only where it can be drawn
 derivedNames({ _chartWantT: () => {               // THE CHART AREA WANTS A LIST led by this subject - the list's need, model and views do the rest (THE CHART LIST IS STATE, VIEW-MODELS AND VIEWS): the chart's subject (the pick, the Signal test's stock, or what another strategy holds), the stack, or - the stack pressed off with nothing charted - SPY's chart
   if (!_life) { return null; }
-  const stockT = _shownStock, showStock = chartable(stockT), fall = !showStock && !stackMode && chartable(_chartFallT);
+  const stockT = _fetchWant && !_fetchErr && _shownStock === _fetchWant ? untracked(() => _chartList && !_chartList.stack ? _chartList.t : null) : _shownStock, showStock = chartable(stockT), fall = !showStock && !stackMode && chartable(_chartFallT);   // a name fetched from the market: the area keeps the subject it showed until the name is known
   return (_dockOpen.chart && (showStock || stackMode || fall) && _stockBox.w > 0) ? (stockT || (fall ? _chartFallT : held("SPY"))) : null;
 } });
 
@@ -9578,7 +9587,7 @@ stateNames({ _fetchNow: null });   // the current id the server offered for a na
 need("a kept name the world has not", () => {     // A NAME THE PAGE REMEMBERS AND THE WORLD DOES NOT HAVE (2026-11-04): a restored pick is asked of the dataset once, and its refusal stands where the pick is
   if (_life && selectedTicker && !chartable(selectedTicker) && _fetchWant !== selectedTicker && !_fetchErr) { const q = selectedTicker; _fetchWant = q; queueMicrotask(() => fetchTicker(q)); }
 });
-stateNames({ _fetchWant: null, _fetchErr: null });   // the in-flight /members?names= query: the chart pane shows a LOUD "fetching…" placeholder, and a stale fetch can never steal the selection
+stateNames({ _fetchWant: null, _fetchErr: null });   // the in-flight /members?names= query: the chart pane's bar says it over the chart it had, and a stale fetch can never steal the selection
 function servedGroup(t) {                          // THE SERVED FACTS ARE THE REPLY'S (2026-10-27): a ⌀ group's members, birth, purchase and chosen moment as the server computed them from the record's recipe - read from a landed entry of that recipe in the candle store (every size's reply carries the same); null until one has landed
   const s = INSTR[t];
   if (!s || !s.synth) { return null; }

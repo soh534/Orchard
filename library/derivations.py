@@ -55,6 +55,7 @@ def cancel_job(job):
                 _CANCELLED.pop(j, None)
         _CANCELLED[job] = now
         _PROGRESS.pop(job, None)
+        _PACE.pop(job, None)
 
 
 _CANCELLED = {}                                    # job -> cancel time (TTL 60s, purged in cancel_job)
@@ -66,6 +67,7 @@ def _prog(job, done, total):
         if job in _CANCELLED:
             raise JobCancelled(job, _CANCELLED.get(job))   # carries its moment; a cancel stands until its ask ends (_progdone): a pool's thread that sees it first does not take it from the ask (2026-11-04: a cancel seen first by a helper left the ask working 290 s)
         _PROGRESS[job] = (int(done), int(total), None)
+        paced(job, done, total)
 
 
 def note(job, done, total, at=None):
@@ -73,6 +75,7 @@ def note(job, done, total, at=None):
     asked, which may have gone; `at` the moment it has reached (nanoseconds)."""
     if job:
         _PROGRESS[job] = (int(done), int(total), at)
+        paced(job, done, total)
 
 
 def current():
@@ -83,6 +86,7 @@ def current():
 def _progdone(job):
     if job:
         _PROGRESS.pop(job, None)
+        _PACE.pop(job, None)
         _CANCELLED.pop(job, None)                  # a job that finished before its cancel landed must not poison a reused id
     if getattr(_TL, "job", None) == job:
         _TL.job = None
@@ -226,9 +230,28 @@ def is_cancelled(job):
     return bool(job) and job in _CANCELLED
 
 
+_PACE = {}                                         # a making's first reading of its current count: key -> (monotonic seconds, done, total)
+
+
+def paced(key, done, total, now=None):
+    """THE TIME LEFT IS THE SERVER'S, AT THE PACE MEASURED: a making's count read again -> the seconds left at the pace it kept since its
+    first reading of this total, or None while no step has been seen (a new total is a new stretch of work, measured afresh)."""
+    now = _time.monotonic() if now is None else now
+    done, total = int(done), int(total)
+    p = _PACE.get(key)
+    if p is None or p[2] != total or done < p[1]:
+        _PACE[key] = (now, done, total)
+        return None
+    if done <= p[1] or now <= p[0]:
+        return None
+    return max(0.0, (total - done) * (now - p[0]) / (done - p[1]))
+
+
 def get_progress(job):
+    """A JOB'S WAIT AS ITS PANE DRAWS IT: how far (done of total), the moment a run has reached (at), what it waits on (said) and the
+    seconds left at the pace measured (left; None until a step is seen) - the page computes none of them."""
     p = _PROGRESS.get(job)
-    return {"done": p[0], "total": p[1], "at": None if p[2] is None else p[2] // 1_000_000, "said": _SAID.get(job)} if p else None   # at: epoch ms, the browser's clock
+    return {"done": p[0], "total": p[1], "at": None if p[2] is None else p[2] // 1_000_000, "said": _SAID.get(job), "left": paced(job, p[0], p[1])} if p else None   # at: epoch ms, the browser's clock
 
 
 # ---------------------------------------------------------------- the stretch, the reach, the context -----------------------------
@@ -1381,6 +1404,14 @@ if __name__ == "__main__":   # THE MEASURES BY HAND on a matrix built in memory 
     _PROGRESS.pop("rig-wire", None)
     chk(during["said"] == "waiting for the market's reply" and during["done"] == 5 and after["said"] is None,
         "a wait on another machine: the ask's count stands and says what it waits on, and says nothing once it ends")
+    _PACE.pop("rig-pace", None)
+    first = paced("rig-pace", 10, 110, now=100.0)
+    same = paced("rig-pace", 10, 110, now=101.0)
+    at30 = paced("rig-pace", 30, 110, now=104.0)             # 20 steps in 4 s: 80 left -> 16 s
+    anew = paced("rig-pace", 5, 40, now=105.0)               # a new total: a new stretch of work, measured afresh
+    _PACE.pop("rig-pace", None)
+    chk(first is None and same is None and at30 is not None and abs(at30 - 16.0) < 1e-9 and anew is None,
+        "the time left is the server's, at the pace measured: none before a step is seen, the steps since the first reading of a total over the seconds they took, a new total measured afresh")
     stopped, holding = [], _th2.Event()
 
     def builder():
