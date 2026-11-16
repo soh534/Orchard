@@ -240,7 +240,7 @@ def _members(recipe):
     if r["kind"] == "super":                                          # SUPERCLUSTERS (2026-10-28): the set holding the name, as the running refinement of the trees stands at the slot of its size holding the moment (the candle as it stands there: chosen); every tree inside is built in the world as known at its own end
         import numpy as np
         import groups as _g
-        G = _g.table({"g": "super", "set": r["set"], "window": int(r["window"]), "res": str(r["res"])}, str(r["res"]))
+        G = _g.table({"g": "super", "set": r["set"], "window": r["window"] if str(r["window"]) == "all" else int(r["window"]), "res": str(r["res"])}, str(r["res"]))   # every window, all history too
         j = int(np.searchsorted(G["starts"], chosen(r), side="left")) - 1    # the last slot BEGUN BEFORE the moment (group_line.Path's b0): a moment at a slot's start reads the slot ended there, never the one with nothing in it yet
         mem = _g.members_at(G, r["name"], j) if j >= 0 else []
         if not mem:
