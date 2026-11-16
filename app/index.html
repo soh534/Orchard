@@ -998,7 +998,7 @@
     </span>
     <span id="indChips"></span><button id="indClear" style="display:none" title="remove every indicator and strategy on the chart">remove all</button>
     <span class="addind">
-      <select id="indType" title="WHAT TO ADD (one picker - an indicator or a strategy; the old two pickers shared one + add and the strategy one won)"><optgroup label="indicators"></optgroup><optgroup label="strategies"></optgroup></select>
+      <select id="indType" title="WHAT TO ADD (one picker - an indicator or a strategy; the old two pickers shared one + add and the strategy one won)"><optgroup label="indicators"></optgroup><optgroup label="presets"></optgroup><optgroup label="strategies"></optgroup></select>
       <span id="addCtl" style="display:contents">   <!-- THE CHOSEN DROPDOWN'S OWN CONTROLS (2026-10-02: a swings indicator's inputs came after the strategy dropdown): moved right after the dropdown that chose them (syncAddRow) -->
       <select id="indInput" style="font-size:11px;display:none" title="WHAT THE SWINGS READ (the industry's source input): highs and lows, the closes, or each candle's VWAP (its regular-session minutes, volume-weighted) - part of what the swings indicator or the strategy is, chosen when it is added; the chart's view (candles or the close line) only draws the price and changes no swings. On the closes a strategy acts only at the next open: the close is its signal, known only after it."></select>
       <select id="indEntry" style="font-size:11px;display:none" title="HOW IT BUYS (part of what the strategy is - the chart draws it, the engine validates it, a paper book trades it). Resting: the buy rests at its level and fills the moment the price reaches it. Next open: the candle that reached the level is judged at its close and bought at the next open. At the close: judged a minute before the close on the candle so far and bought at the closing auction."><option value="">entry: choose</option><option value="resting">resting buy at the level</option><option value="next_open">buy at the next open</option><option value="at_close">buy at the close, decided a minute before</option></select>
@@ -1690,7 +1690,7 @@ function placeTip(e) {                        // show #tip near the cursor, flip
 
 function lineFill(k, n) {                            // A SAVED LINE IS NAMED, NEVER COPIED (2026-11-04, ONE LANGUAGE): its name with its numbers, so a changed definition changes everything built on it; the number given fills its first open number, the others stand at their usual; a line that is a machine's own (return = ret:n) is that machine
   const t = _language[k], nums = t.holes.map((h, i) => (i === 0 && n != null ? n : h.usual));
-  return t.machine ? t.spec.replace("%d", String(nums[0])) : "$" + k + (nums.length ? ":" + nums.join(",") : "");
+  return "$" + k + (nums.length ? ":" + nums.join(",") : "");
 }
 function languageOf(key) { return _language[key] || Object.values(_language).find(t => t.re && (t.re.test(key) || t.named.test(key))) || null; }   // the language's measure a metric is, by its key or by its spec with its number (the map asks by the spec: a preset with a number)
 function fmt(metricKey, v) {
@@ -2532,7 +2532,7 @@ const memberLeafOf = q => { for (const m of Object.values(_machines || {})) { if
 const bookWords = k => ((_subjects ? _subjects.kinds.name.book.find(x => x.key === k) : null) || { words: k }).words;
 const partRe = () => new RegExp("^(" + _subjects.kinds.name.parts.map(x => x.key).join("|") + ")(?:~s([^/~]*)(?:/([^~]+))?)?$");   // a candle part's spec: its part, its security and its candles
 stateRaw({ _subjects: null });                       // WHAT EACH KIND OF SUBJECT TAKES (library/subjects.py, /vocab?subjects=1): every menu's set, each thing taken or not with the reason, and the rule row's own words. Nothing on the page lists them
-function subjectsAsk() { return fetch("/vocab?subjects=1").then(r => r.json()).then(j => { _subjects = j; }); }
+function subjectsAsk() { return fetch("/vocab?subjects=1").then(r => r.json()).then(j => { _subjects = j; for (const x of j.kinds.tile.measures) { if (x.line && METRICS[x.key]) { METRICS[x.key].label = WIN_NAME[x.key] = x.words; } } metricBoxes(); }); }   // a map measure that is an indicator itself wears the indicator's words (one word for one fact)
 const groupWords = g => (_subjects && _subjects.groupings[g]) || ["...", "..."];
 function menuItem(it, cur) {
   const esc = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
@@ -2568,13 +2568,18 @@ stateRaw({ _language: {}, _universeWords: {} });                                
 function grpDefault(g) {
   const set = $("mapUniverse").value || "sp500";
   if (g === "cluster" || g === "super") { return { g, set, window: mapWindow(), res: $("cmWinRes").value || "1D", ...(g === "cluster" && $("cmCad").value ? { cadence: $("cmCad").value } : {}) }; }   // the cadence rides a cluster grouping (2026-10-30): the ticker's cluster is the cluster in force   // a supercluster is read over the clustering window's trees (2026-10-28)
-  if (g === "basket") { const ms = Object.keys(_language), m = ms.includes($("sizeMetric").value) ? $("sizeMetric").value : ms[0] || "return"; return { g, set, measure: m, n: Math.abs(+$("tileWindow").value) || 21, res: $("tileRes").value || "1D", per: Math.round(+$("rankN").value) || 20 }; }
+  if (g === "basket") { const m = measureLine($("sizeMetric").value, 1) ? $("sizeMetric").value : "return"; return { g, set, measure: m, n: Math.abs(+$("tileWindow").value) || 21, res: $("tileRes").value || "1D", per: Math.round(+$("rankN").value) || 20 }; }
   return { g, set };
+}
+function measureLine(m, n) {                         // A MAP'S MEASURE AS A LINE OVER n CANDLES, or null for one that is no line of the language: a saved line by its name, an indicator itself by the spelling the set serves for it (derivations.MEASURE_LINES)
+  if (_language[m]) { return lineFill(m, n); }
+  const it = _subjects ? _subjects.kinds.tile.measures.find(x => x.key === m && x.line) : null;
+  return it ? it.line.replace("{n}", n) : null;
 }
 function grpRecipe(grp) {                            // the server's form of a grouping (library/groups.py), or null while unfinished
   if (!grp || !grp.g || !grp.set) { return null; }
   if (grp.g === "cluster" || grp.g === "super") { return (grp.window === "all" || grp.window >= 2) && grp.res ? { g: grp.g, set: grp.set, window: grp.window === "all" ? "all" : Math.round(grp.window), res: grp.res, ...(grp.g === "cluster" && grp.cadence ? { cadence: grp.cadence } : {}) } : null; }
-  if (grp.g === "basket") { const t = _language[grp.measure]; return t && grp.n >= 1 && grp.res && grp.per >= 1 ? { g: "basket", set: grp.set, line: lineFill(grp.measure, Math.round(grp.n)), res: grp.res, per: Math.round(grp.per) } : null; }
+  if (grp.g === "basket") { const line = grp.n >= 1 ? measureLine(grp.measure, Math.round(grp.n)) : null; return line && grp.res && grp.per >= 1 ? { g: "basket", set: grp.set, line, res: grp.res, per: Math.round(grp.per) } : null; }
   return grp.g === "sector" ? { g: "sector", set: grp.set } : null;
 }
 function grpTag(grp) {                               // '~g<recipe>': the one recipe encoding (selection.packed - canonical JSON, url-safe base64, no padding)
@@ -3014,7 +3019,7 @@ function ruleEditorHtml() {
   const addable = c => {                             // THE SET'S MACHINES AND SAVED LINES, ONE ALPHABETICAL LIST: a saved line that is a machine's own line is that machine's entry wearing its words; picked, the line comes onto the chart as this row's subject's own
     const S = setOf(c), out = new Map(), item = (x, key) => { const why = !x.taken ? x.why : x.not_yet || (x.rule === false ? x.why_rule : null); return { key, words: x.words, taken: !why, why, says: W.how[x.how] }; };
     for (const x of S.machines) { if (x.reads !== "composite") { out.set(x.key, item(x, "machine:" + x.key)); } }
-    for (const x of S.lines) { const m = (_language[x.key] || {}).machine, own = m && out.has(m); out.set(own ? m : x.key, item(x, own ? "machine:" + m : "savedline:" + x.key)); }
+    for (const x of S.lines) { out.set(x.key, item(x, "savedline:" + x.key)); }
     return [...out.values()].sort((p, q) => p.words.localeCompare(q.words));
   };
   const lineMenu = (ln, c, moment, sell) => {        // a row's line: what its subject holds of its own, the lines on the chart it reads, then every line the set offers for it
@@ -3067,7 +3072,7 @@ function ruleEditorHtml() {
       h += `<span class="rword">clustered over</span>` + sel(p, pre + "window", menu(WINDOWS.map(w => ({ key: w, words: w + " candles", taken: true })).concat([{ key: "all", words: "all history", taken: true }]), g.window == null ? "" : String(g.window))) + groupSizeCtl(r, p);
     } else if (g.g === "basket") {
       const m = METRICS[g.measure];
-      h += `<span class="rword">by</span>` + sel(p, pre + "measure", menu(_subjects.kinds.name.lines.map(x => ({ key: x.key, words: x.words, taken: x.rank !== false, why: x.why_rank })), g.measure || ""))
+      h += `<span class="rword">by</span>` + sel(p, pre + "measure", menu(_subjects.kinds.tile.measures.filter(x => x.line).map(x => ({ key: x.key, words: x.words, taken: true })).concat(_subjects.kinds.name.lines.map(x => ({ key: x.key, words: x.words, taken: x.rank !== false, why: x.why_rank }))), g.measure || ""))
         + `<span class="rword">${esc(m && m.param ? m.param[0] : "over")}</span><input type="number" step="1" min="1" data-p="${p}" data-f="${pre}n" value="${g.n == null ? "" : esc(g.n)}" style="width:52px">` + (m && m.param ? "" : `<span class="rword">candles</span>`) + groupSizeCtl(r, p)
         + `<span class="rword">cut every</span><input type="number" step="1" min="1" data-p="${p}" data-f="${pre}per" value="${g.per == null ? "" : esc(g.per)}" style="width:52px"><span class="rword">names</span>`;
     }
@@ -5646,10 +5651,9 @@ function languageLanded() {
     const seen = new Set(), pat = t.line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\\{([a-z][a-z0-9_]*)\\\}/g, (_m, h) => { if (seen.has(h)) { return "\\k<" + h + ">"; } seen.add(h); return "(?<" + h + ">\\d+)"; });
     t.re = new RegExp("^" + pat + "$");              // the line written out with any numbers: a chip whose line matches it wears the line's words (languageWords)
     t.named = new RegExp("^\\$" + k + (t.holes.length ? ":" + t.holes.map(() => "(\\d+)").join(",") : "") + "$");   // and written by its name
-    t.machine = (t.spec.match(/^([a-z][a-z0-9]*):%d$/) || [])[1] || null;
     if (METRICS[k]) { METRICS[k].label = t.words; WIN_NAME[k] = t.words; if (METRICS[k].param && t.holes[0]) { METRICS[k].param = [METRICS[k].param[0], t.usual, t.least]; } }
     else { const h = t.holes[0]; METRICS[k] = { label: t.words, signed: !!t.signed, winFree: true, saved: true, spec: n => lineFill(k, n) }; if (h) { METRICS[k].param = [h.words, h.usual, h.least]; } }
-    if (!t.machine) { IND_SERVER[k] = "pane"; }
+    IND_SERVER[k] = "pane";
   }
   metricBoxes(); syncAddRow();
 }
@@ -5659,19 +5663,15 @@ function addKind() {                                 // THE SUBJECT THE ADD ROW 
 }
 uiView("the add row's menu", () => {
   if (!_subjects) { return null; }
-  const S = _subjects.kinds[addKind()], lines = new Map(S.lines.map(x => [x.key, x])), saidAs = {}, items = [], saved = [], byWords = (x, y) => x.words.localeCompare(y.words);
-  for (const t of Object.values(_language)) { if (t.machine) { saidAs[t.machine] = t.words; } }
+  const S = _subjects.kinds[addKind()], byWords = (x, y) => x.words.localeCompare(y.words);
   const sg = servedGroup(selectedTicker), alone = sg && sg.others;   // A LINE THAT DIVIDES BY THE OTHERS IS OFFERED BY A FACT OF THE RECIPE: the group's reply says whether its members ever stand beside one another; the line's own record says it divides by them
-  for (const m of S.machines) { items.push(saidAs[m.key] ? { ...m, words: saidAs[m.key] } : m); }
-  for (const [k, t] of Object.entries(_language)) { if (!t.error && !t.machine && lines.has(k)) { const it = lines.get(k); (t.shipped ? items : saved).push(t.others && alone && it.taken ? { ...it, taken: false, why: alone } : it); } }
-  return { pick: addType(), inds: items.filter(x => !STRATEGY_KEYS.includes(x.key)).sort(byWords), strats: items.filter(x => STRATEGY_KEYS.includes(x.key)), saved: saved.sort(byWords), swings: S.swings, swing: $("indInput").value };
+  const lines = S.lines.filter(x => _language[x.key] && !_language[x.key].error).map(x => _language[x.key].others && alone && x.taken ? { ...x, taken: false, why: alone } : x);
+  const entries = S.machines.concat(lines), strat = x => STRATEGY_KEYS.includes(x.key);
+  return { pick: addType(), inds: entries.filter(x => x.class === "indicator" && !strat(x)).sort(byWords), strats: entries.filter(strat), presets: entries.filter(x => x.class === "preset" && !strat(x)).sort(byWords), swings: S.swings, swing: $("indInput").value };
 }, V => {
   if (!V) { return; }
   const sel = $("indType"), grp = l => sel.querySelector('optgroup[label="' + l + '"]');
-  grp("indicators").innerHTML = menu(V.inds); grp("strategies").innerHTML = menu(V.strats);
-  let mine = grp("saved lines");
-  if (V.saved.length && !mine) { mine = document.createElement("optgroup"); mine.label = "saved lines"; grp("indicators").after(mine); }
-  if (mine) { if (V.saved.length) { mine.innerHTML = menu(V.saved); } else { mine.remove(); } }   // a line deleted leaves every menu
+  grp("indicators").innerHTML = menu(V.inds); grp("presets").innerHTML = menu(V.presets); grp("strategies").innerHTML = menu(V.strats);
   sel.value = [...sel.options].some(o => o.value === V.pick) ? V.pick : V.inds.find(x => x.taken).key;   // a pick the subject no longer takes stays, greyed, saying why: nothing changes by itself
   $("indInput").innerHTML = menu(V.swings.map(x => ({ ...x, words: "swings read: " + x.words })), V.swing, "swings read: choose");
 });

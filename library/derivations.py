@@ -943,6 +943,7 @@ def _composite(M, j0, j1, X, job=None):
     return out, why
 
 
+MEASURE_LINES = {"return": "ret:{n}", "cmf": "cmf:{n}"}             # THE MAP'S MEASURES THAT ARE AN INDICATOR ITSELF, over the window's n candles: the same entry the menus offer (one entry, the indicator's), read through the language as a saved line is
 _WHOLE = {                                                             # cross-sectional: fn(M, j0, j1, X, job) -> ({id: value or None}, {id: the reason it has none})
     "pe": _pe,
     "rscrowd": _rscrowd,
@@ -982,12 +983,12 @@ def compute(name, kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, job=No
 
 def _compute(name, kind, floor, res, a, b, job, cw, eth, cwres, ds, cal, parts, key, cw_):
     """compute's work for a missing measure - under its key's one build only."""
-    if _sl.holds(name):                                                # A MEASURE THAT IS A SAVED LINE (library/lines.py, 2026-11-04; the treemap's measures since 2026-10-21): over a window of n candles, its table over the set, the column at the cursor
+    if _sl.holds(name) or name in MEASURE_LINES:                       # A MEASURE THAT IS A LINE OF THE LANGUAGE - a saved line (library/lines.py, 2026-11-04) or an indicator itself (MEASURE_LINES): over a window of n candles, its table over the set, the column at the cursor
         import facts as _f
         n = XT.count(cal, a, b, res, parts)
         if n < 1:
             raise ValueError("%s over %s .. %s of %s candles: no candle lies inside the window" % (name, XT.wall(a)[:16], XT.wall(b)[:16], XT.words(res)))
-        return _cache.put(key, _f.at(_sl.over_window(name, n), kind, res, b, parts))   # a reading: the values and the reasons (facts.reading)
+        return _cache.put(key, _f.at(_sl.over_window(name, n) if _sl.holds(name) else MEASURE_LINES[name].replace("{n}", str(n)), kind, res, b, parts))   # a reading: the values and the reasons (facts.reading)
     if name not in _WHOLE and name not in _METRICS:
         import facts as _f
         if _f.value_spec(name):

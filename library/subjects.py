@@ -43,7 +43,10 @@ TITLES = {"ibs": "INTERNAL BAR STRENGTH: where each candle closed in its own ran
           "rule": "buy and sell lines built from the indicators on the chart (an event, conditions, AND / OR / NOT), run on the engine (library/rule_strategy.py)"}   # what a menu's hover says of an item
 NOT_OFFERED = set(RL.CANDLE_PARTS) | {                         # the candle's facts: PARTS offers them
                "hull", "wma", "kalman", "lag", "ln", "poly", "std", "effort", "effpct", "fmacd", "frate", "offex"}   # machines a saved line or a measure is built of, never offered by themselves
-COMPOSITES = {"each": "each member's", "against": "close ÷ the others of its group", "place": "rank inside its group", "placed": "how many are ranked in its group", "deriv": "derivative", "ratio": "ratio of two indicators", "sweff": "swing efficiency", "swings": "swings (zigzag)", "rspec": "vs spectrum", "swturn": "swing turn", "swbreak": "swing break", "rule": "buy / sell rules"}
+COMPOSITES = {"each": "each member's", "place": "rank inside its group", "placed": "how many are ranked in its group", "deriv": "derivative", "ratio": "ratio of two indicators", "sweff": "swing efficiency", "swings": "swings (zigzag)", "rspec": "vs spectrum", "swturn": "swing turn", "swbreak": "swing break", "rule": "buy / sell rules"}
+SPELLINGS = {"each": "each({line})", "place": "rank({line})", "placed": "placed({line})", "deriv": "{line}~d", "ratio": "{a}~/~{b}", "sweff": "sweff:{n}", "swings": "swings:{n}", "rspec": "rspec",
+             "swturn": "swturn:{n}", "swbreak": "swbreak:{n}", "rule": "rule"}   # each composite as the language writes it, its open places {named}: the class reads it (rules.klass)
+PRESET_WORDS = {"against": "close ÷ the others of its group"}   # A PRESET THE PROGRAM NAMES BESIDE THE SAVED LINES: close over the others of its group, its one choice the grouping (AGAINST)
 SWINGS = {"hl": "highs and lows", "cl": "closes", "vw": "VWAP"}
 BOOK = {"position:entry": "entry price", "position:sold": "share sold", "position:held": "candles held", "trade:gain": "gain %"}   # the book's lines: rules.BOOK says what each measures and whose it is
 TILE_MEASURES = {"marketcap": ("Market cap", {"signed": False, "window": False}), "return": ("Return (window)", {"signed": True, "window": True}), "price": ("Price", {"signed": False, "window": False}),
@@ -127,10 +130,16 @@ def _row_tag():
     return GP.tag({"g": "sector", "set": "sp500"})
 
 
-def _item(kind, key, words, spec, params=None):
-    """One thing a menu can offer, as this subject takes it."""
+def _spelling(name):
+    """A registry word as the language writes it with every number open: 'sma:{1}', 'ibs'."""
+    ps = I.PARAMS.get(name, [])
+    return name + (":" + ",".join("{%d}" % i for i in range(1, len(ps) + 1)) if ps else "")
+
+
+def _item(kind, key, words, spec, params=None, spelling=None):
+    """One thing a menu can offer, as this subject takes it, and what it is (rules.klass of its spelling: a fact, an indicator or a preset)."""
     ok, how, why = _taken(kind, spec)
-    out = {"key": key, "words": words, "taken": ok}
+    out = {"key": key, "words": words, "taken": ok, "class": RL.klass(spelling or spec)}
     if params is not None:
         out["params"] = params
     if not ok:
@@ -162,7 +171,7 @@ def _item(kind, key, words, spec, params=None):
 
 def _parts(kind):
     if kind == "universe":
-        return [{"key": k, "words": w, "taken": False, "why": NO_CANDLE, "pane": PART_PANE[k]} for k, w in PARTS.items()]
+        return [{"key": k, "words": w, "taken": False, "why": NO_CANDLE, "pane": PART_PANE[k], "class": RL.klass(k)} for k, w in PARTS.items()]
     return [dict(_item(kind, k, w, k), pane=PART_PANE[k]) for k, w in PARTS.items()]
 
 
@@ -183,16 +192,16 @@ def _lines(kind):
     out = []
     for k, r in LN.table().items():
         if kind == "universe":
-            out.append({"key": k, "words": r["words"], "taken": False, "why": NO_UNIVERSE_LINE})
+            out.append({"key": k, "words": r["words"], "taken": False, "why": NO_UNIVERSE_LINE, "class": RL.klass(r["spec"])})
         else:
-            out.append(_item(kind, k, r["words"], LN.usual(k)))
+            out.append(_item(kind, k, r["words"], LN.usual(k), spelling=r["spec"]))
     return out
 
 
 def _machines(kind):
     """Every machine the add row offers, then what is built of other lines or runs over the subject's own candles (their sides are lines the row already offers). A universe is read by a row of a rule, never
     charted: what a chart adds is not for it."""
-    out = [dict(_item(kind, k, w, _usual(k), [list(p) for p in I.PARAMS.get(k, [])]), reads=I.REGISTRY[k][1], **({"not_yet": NOT_YET_UNIVERSE} if kind == "universe" else {}), **({"title": TITLES[k]} if k in TITLES else {})) for k, w in MACHINES.items()]
+    out = [dict(_item(kind, k, w, _usual(k), [list(p) for p in I.PARAMS.get(k, [])], _spelling(k)), reads=I.REGISTRY[k][1], **({"not_yet": NOT_YET_UNIVERSE} if kind == "universe" else {}), **({"title": TITLES[k]} if k in TITLES else {})) for k, w in MACHINES.items()]
     no_own = {"rspec": "%s compares one security with its spectrum: a group is no security" % COMPOSITES["rspec"], "against": AGAINST_NO_GROUP} if kind in GROUPS else {"each": NO_EACH}
     if kind == "universe":
         no_own = {k: "a universe is read by a rule's row, never charted: read its breadth" for k in COMPOSITES}
@@ -201,7 +210,11 @@ def _machines(kind):
         own.update({k: {"spec": PLACE_SPELLING[k], "groupings": list(GROUPINGS)} for k in PLACE_SPELLING})
     else:
         own.update({k: {"spec": PLACE_SPELLING[k]} for k in PLACE_SPELLING})
-    return out + [dict({"key": k, "words": w, "reads": "composite", "taken": k not in no_own}, **({"why": no_own[k]} if k in no_own else {}), **({"title": TITLES[k]} if k in TITLES else {}), **own.get(k, {})) for k, w in COMPOSITES.items()]
+    words = dict(COMPOSITES, **PRESET_WORDS)
+    spelt = dict(SPELLINGS, against=AGAINST)
+    if kind == "universe":
+        no_own.update({k: "a universe is read by a rule's row, never charted: read its breadth" for k in PRESET_WORDS})
+    return out + [dict({"key": k, "words": w, "reads": "composite", "taken": k not in no_own, "class": RL.klass(spelt[k])}, **({"why": no_own[k]} if k in no_own else {}), **({"title": TITLES[k]} if k in TITLES else {}), **own.get(k, {})) for k, w in words.items()]
 
 
 def _book():
@@ -274,7 +287,8 @@ def _comparisons():
 
 def _tile():
     """What a tile can show: the map's measures (some the language's saved lines, some the world's own facts), each with how it reads, and the saved lines. A fund has no shares or earnings: `no_fund` is why, while a set holds funds."""
-    ms = [dict({"key": k, "words": w, "taken": True}, **f, **({"no_fund": NO_FUND[k]} if k in NO_FUND else {})) for k, (w, f) in TILE_MEASURES.items()]
+    import derivations as D
+    ms = [dict({"key": k, "words": MACHINES[I.spec_name(D.MEASURE_LINES[k].replace("{n}", "1"))] if k in D.MEASURE_LINES else w, "taken": True}, **f, **({"no_fund": NO_FUND[k]} if k in NO_FUND else {}), **({"line": D.MEASURE_LINES[k]} if k in D.MEASURE_LINES else {})) for k, (w, f) in TILE_MEASURES.items()]   # a measure that is an indicator itself says its spelling: a ranked basket reads it as a line
     return {"words": "a tile", "measures": ms, "lines": [dict({"key": k, "words": r["words"], "taken": not I.is_each(LN.usual(k))}, **({"why": EACH_NO_TILE} if I.is_each(LN.usual(k)) else {})) for k in LN.table() for r in (LN.table()[k],)]}
 
 
@@ -327,7 +341,18 @@ def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):
     by = lambda kind, sect: {x["key"]: x for x in S[kind][sect]}
     every = [(k, sect, x) for k in KINDS for sect in ("parts", "lines", "machines", "swings", "read_as", "book") for x in S[k][sect]]
     chk("THE SET IS COMPLETE: every kind holds every part, every saved line, every machine offered and every composite", all(
-        set(by(k, "parts")) == set(RL.CANDLE_PARTS) and set(by(k, "lines")) == set(LN.table()) and set(by(k, "machines")) == set(MACHINES) | set(COMPOSITES) for k in KINDS))
+        set(by(k, "parts")) == set(RL.CANDLE_PARTS) and set(by(k, "lines")) == set(LN.table()) and set(by(k, "machines")) == set(MACHINES) | set(COMPOSITES) | set(PRESET_WORDS) for k in KINDS))
+    cls = {(sect, x["key"]): x["class"] for k in KINDS for sect in ("parts", "lines", "machines") for x in S[k][sect]}
+    regs = {key for (sect, key) in cls if sect == "machines" and key not in PRESET_WORDS}
+    chk("A MENU ENTRY IS A FACT, AN INDICATOR OR A PRESET, AND THE VOCABULARY SAYS WHICH (rules.klass of its spelling, the same for every kind): the candle's facts are the six; every registry word is one head with nothing chosen; "
+        "every saved line and every preset the program names has something chosen; nothing is in both",
+        {key for (sect, key), c in cls.items() if c == "fact"} == set(RL.CANDLE_PARTS) == {key for (sect, key) in cls if sect == "parts"}
+        and all(cls[("machines", key)] == "indicator" for key in regs) and all(c == "preset" for (sect, key), c in cls.items() if sect == "lines" or key in PRESET_WORDS)
+        and not ({key for (sect, key) in cls if sect == "lines"} & (regs | set(RL.CANDLE_PARTS))) and len({(sect, key, c) for k in KINDS for sect in ("parts", "lines", "machines") for x in S[k][sect] for (key, c) in ((x["key"], x["class"]),)}) == len(cls),
+        sorted((sect, key, c) for (sect, key), c in cls.items() if (sect == "machines" and key in regs and c != "indicator") or ((sect == "lines" or key in PRESET_WORDS) and c != "preset") or (sect == "parts" and c != "fact")))
+    chk("...the class is what the spelling says: a head with its numbers and its input open an indicator; a number fixed, an input filled, two heads, a saved line named, a grouping written a preset",
+        [RL.klass(s_) for s_ in ("close", "dollars", "flow", "sma:{n}", "each({line})", "{a}~/~{b}", "{line}~d", "sma:{n}(dollars)", "sma:20", "ret:231(lag:21)", "close~%~sma:{n}", "$netflow:{n}", "close~/~othersgeo")]
+        == ["fact", "fact", "indicator", "indicator", "indicator", "indicator", "indicator", "preset", "preset", "preset", "preset", "preset", "preset"])
     chk("...the book's lines are the language's, each saying whose it is; a universe has no book", set(BOOK) == set(RL.BOOK) and by("name", "book")["position:entry"]["line"] == "sell" and by("name", "book")["trade:gain"]["line"] == "any" and S["universe"]["book"] == [], by("name", "book"))
     chk("...a tile's kind says what the map can show, with a fund's reasons", by(TILE, "measures")["netflow"]["signed"] is True and by(TILE, "measures")["pe"]["no_fund"] and set(by(TILE, "lines")) == set(LN.table()), S[TILE]["measures"][:2])
     chk("...every machine of the registry is offered with its words or named as not offered: a new one fails here until it has them", set(I.REGISTRY) <= set(MACHINES) | NOT_OFFERED, sorted(set(I.REGISTRY) - set(MACHINES) - NOT_OFFERED))
@@ -344,10 +369,10 @@ def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):
         chk("...an average of the line is the line's; the money flow, an indicator, its members' added up; a rate is its members' mean; an average of each member's own price and the ATR are not taken, each saying why",
             m["sma"]["how"] == "line" and m["ibs"]["how"] == "mean" and m["dvol"]["how"] == "sum" and m["flow"]["how"] == "sum" and "flow" not in g and not m["vwema"]["taken"] and "own price" in m["vwema"]["why"] and not m["atr"]["taken"] and "price" in m["atr"]["why"], {k: m[k] for k in ("sma", "ibs", "dvol", "vwema", "atr")})
         ln = by(kind, "lines")
-        chk("...the saved lines as the rule says: net flow added up, CMF averaged, a return the line's own", ln["netflow"]["how"] == "sum" and ln["cmf"]["how"] == "mean" and ln["return"]["how"] == "line", ln)
+        chk("...the saved lines as the rule says: net flow and the average dollar volume added up, CMF averaged, a return the line's own", ln["netflow"]["how"] == "sum" and m["cmf"]["how"] == "mean" and m["ret"]["how"] == "line" and ln["dollarvol"]["how"] == "sum", ln)
         sw = by(kind, "swings")
         chk("...swings read its closes alone", sw["cl"]["taken"] and not sw["hl"]["taken"] and not sw["vw"]["taken"], sw)
-        chk("...A RANK READS WHAT HAS NO SCALE: its close and an SMA of it are no place among its kind; net flow, a return, a distance to an average are", g["close"]["rank"] is False and "price level" in g["close"]["why_rank"] and m["sma"]["rank"] is False and ln["netflow"]["rank"] is True and ln["return"]["rank"] is True and ln["smadist"]["rank"] is True, (g["close"], ln["netflow"], ln["return"]))
+        chk("...A RANK READS WHAT HAS NO SCALE: its close and an SMA of it are no place among its kind; net flow, a return, a distance to an average are", g["close"]["rank"] is False and "price level" in g["close"]["why_rank"] and m["sma"]["rank"] is False and ln["netflow"]["rank"] is True and m["ret"]["rank"] is True and ln["smadist"]["rank"] is True, (g["close"], ln["netflow"], m["ret"]))
     u = S["universe"]
     chk("A UNIVERSE HAS ITS BREADTH: no candle, no saved line; a machine that reads one series can run over its line, one that reads whole candles says why",
         all(not x["taken"] for x in u["parts"] + u["lines"] + u["swings"]) and by("universe", "machines")["sma"]["taken"] and not by("universe", "machines")["ibs"]["taken"] and "whole candles" in by("universe", "machines")["ibs"]["why"] and not by("universe", "machines")["rule"]["taken"], u["parts"])

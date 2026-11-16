@@ -409,6 +409,25 @@ def per_chain(spec, chart=None):
         core = _ind.split_deriv(m_.group(1))[0]
 
 
+CLASSES = ("fact", "indicator", "preset")              # A MENU ENTRY IS ONE OF THREE: a fact of the candle, an indicator (one definition, nothing chosen), a preset (a saved spelling in which something is chosen)
+OPEN = "§"                                        # what an open place (a hole: {n}, {line}) is read as by the class
+_HOLE = __import__("re").compile(r"\{[^{}]+\}")
+_ONE_HEAD = __import__("re").compile(r"[a-z][a-z0-9]*(:%s(,%s)*)?(\(%s\))?" % ((OPEN,) * 3))
+_ONE_OPERATOR = __import__("re").compile(r"%s(~/~|~%%~)%s|%s~d" % ((OPEN,) * 3))
+
+
+def klass(spelling):
+    """WHAT A MENU ENTRY IS, from its spelling - asked of the registry's words and the saved lines, never of a chip: a FACT is a candle's own (CANDLE_PARTS); an INDICATOR is one head with
+    every number and every input open ('sma:{n}', 'each({line})', '{a}~/~{b}': nothing chosen); anything else is a PRESET, a saved spelling in which something is chosen - more than one head,
+    an input filled, a number fixed, a saved line named, a source or a grouping written. An open place is written {name}."""
+    if spelling in CANDLE_PARTS:
+        return "fact"
+    t = _HOLE.sub(OPEN, spelling)
+    if _ONE_HEAD.fullmatch(t) or _ONE_OPERATOR.fullmatch(t):
+        return "indicator"
+    return "preset"
+
+
 def own_base(spec):
     """A GROUP'S BARE LINE IS ITS OWN BASE (group_facts: the path of the candle's members, scaled to 100 at that candle): 100 at every candle, so a number or the line itself against it is a constant. Only a machine over it says anything."""
     import group_facts as _gf

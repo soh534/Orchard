@@ -680,7 +680,7 @@ def _selftest():
     peek_moved = [k_ for k_ in cuts if not np.array_equal(peek(mk_c(None, "sp500", None, size_, int(st_c[0]), int(st_c[k_]), None)), peek(whole_m)[:, :k_], equal_nan=True)]
     chk("A LINE'S VALUE AT A SLOT IS MADE FROM ITS CANDLES THROUGH THAT SLOT: every machine at its usual numbers and every saved line the table makes (%d), stepped over the candles cut at a slot - "
         "the first, before a late listing, at it, around a slot with no trade, the last - equals the whole stepping through it, and a line reading the next candle is caught at every cut; those the table refuses have no table form yet (%d)" % (len(held_c), len(untabled)),
-        not moved_c and len(held_c) > 40 and peek_moved == list(cuts), {"moved by a later candle": moved_c, "no table form yet": untabled, "a line reading the next candle, caught at": peek_moved})
+        not moved_c and len(held_c) + len(untabled) == len(specs_c) and len(held_c) > len(untabled) and peek_moved == list(cuts), {"moved by a later candle": moved_c, "no table form yet": untabled, "a line reading the next candle, caught at": peek_moved})
     import breadth as BR_c
     import rank as RK_c
     mem_c = np.ones((4, m_c), dtype=bool)
