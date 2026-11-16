@@ -619,21 +619,22 @@
   #dockBar button.on { color: var(--long); border-color: var(--long); }
   #dockBar button:hover:not(:disabled) { color: var(--ink); }
   #dockBar button:disabled { opacity: .4; cursor: default; }
-  #stockHead { padding: 4px 10px; font-size: 12px; display: flex; flex-direction: column; gap: 3px; }
+  #stockHead { padding: 4px 10px; font-size: 12px; display: flex; flex-direction: column; gap: 3px; flex: 0 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; }   /* the controls are reachable at every size of the pane: a head taller than its pane scrolls, never cut off below */
+  #stockHead > * { flex: none; }   /* a row of the head is as tall as its controls laid out */
+  #stockHead .hrow > span:not(.addind, #indChips, #addCtl):has(> button, > select) { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; max-width: 100%; }   /* a group of controls (the period's, the step's, the history's) wraps inside itself like its row: none leaves the pane */
   #stockBusy { height: 15px; font-size: 11px; }   /* a RESERVED line in the chart header: the bar fills it, never grows it */
   #stockHead .hrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 22px; }
-  #stockHead .tkn { font-weight: 600; font-size: 14px; flex: 0 0 185px; max-width: 185px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* fixed slot: a long company name must never shove the controls around */
-  #stockHead .hgrp { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--hgrp-line); border-radius: 5px; padding: 1px 7px; }
+  #stockHead .tkn { font-weight: 600; font-size: 14px; }
+  #stockHead .hgrp { display: inline-flex; flex-wrap: wrap; max-width: 100%; box-sizing: border-box; align-items: center; gap: 6px; border: 1px solid var(--hgrp-line); border-radius: 5px; padding: 1px 7px; }
   #stockHead .glbl { color: var(--ink-6); font-size: 10px; }
   #stockFollow { font-size: 11px; color: var(--amber-2); }
   #stockTools > *, #stockTools .addind > *, #addCtl > * { flex: none; }   /* THE HEAD'S WORDS NEVER WRAP ITS ROWS: the tools row's controls stand at their own width - the row wraps for them and for the window alone (a narrow pane gets a second line, never a control cut: the add row's own rule, its controls now the row's) */
   #stockHead #stockFollow, #stockHead #indDecides { flex: 1 1 0; max-width: max-content; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* a line of words where it stands - the follow line, the add row's message: no room of its own (it never wraps its row), the room its row's controls leave up to its words, cut there, its words in full on hover; the items after it move right as it grows, nothing resized */
   #stockFollow:empty { display: none; }
-  #stockHead :is(#stockTk, .sigsel, #indType, #indSource, #indSwSrc, #indRatA, #indRatB, #indOn) { flex: 1 1 0; max-width: max-content; min-width: 0; }   /* A CONTROL WHOSE WORDS CHANGE IS A LINE OF WORDS: a select is as wide as its widest option, so one whose options are the chips' words or saved names - and the chart's name - takes the room its row leaves where it stands up to its words, cut there; it never wraps its row */
-  #stockHead .sigsel > select, #stockHead #stockTk { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #stockHead #indChips { --chip-floor: 64px; flex: 1 1 calc(var(--chips, 0) * (var(--chip-floor) + 4px)); max-width: max-content; min-width: min(100%, calc(var(--chip-floor) + 4px)); display: flex; flex-wrap: wrap; align-items: center; }   /* THE CHIPS WRAP BY THEIR COUNT: the row gives them the room of their count at a chip's floor width, and any room its controls leave up to their words; they break to a new line only when their number at the floor does not fit */
-  #stockHead #indChips:empty { display: none; }
-  #stockHead #indChips > .chip { flex: 1 1 var(--chip-floor); max-width: max-content; min-width: 0; }   /* a chip: its floor, then its words up to the room it is given, cut there (its pencil and cross always there), its words in full on hover */
+  #stockHead :is(#stockTk, select, .sigsel, .chip) { flex: none; max-width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* A CONTROL SHOWS ITS VALUE; A ROW THAT CANNOT HOLD ITS CONTROLS WRAPS: every control of the head - the chart's name, a select, the signal test, a chip - stands at the width of the words of its current value, never narrower; a row whose controls do not fit wraps to another line, nothing is shrunk to make it fit; only a control whose own value is wider than the whole pane is cut, to the pane, its words in full on hover */
+  #stockHead select { field-sizing: content; }   /* a select is as wide as what it says now, not as its widest option: its other options are behind it */
+  #stockHead .sigsel > select { flex: 0 1 auto; }   /* the signal test's select inside its label: cut only where the label meets the pane */
+  #stockHead #indChips { display: contents; }   /* the chips are the tools row's own controls: the row wraps for them as for every other */
   #stockRange { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* the range line: the same rule (its words in full on hover) */
   #stockFollow .flink { color: var(--blue-2); cursor: pointer; text-decoration: underline; }
   :is(#stockHead, #ruleEd) select, :is(#stockHead, #ruleEd) input, :is(#stockHead, #ruleEd) button { background: var(--control); color: var(--ink); border: 1px solid var(--control-line); border-radius: 4px; font: inherit; padding: 1px 4px; }
@@ -642,7 +643,7 @@
   :is(#stockHead, #ruleEd) input[type=checkbox] { width: auto; }  /* the 46px is for the number boxes — it was detaching every checkbox from its own label */
   #stockHead .addind { display: contents; }   /* the add row's controls are the tools row's own: the row wraps for them and the window (a narrow pane gets a second line, never a control cut), its message cut where it stands */
   #stockHead .addind label, #stockHead .addind > span { white-space: nowrap; }
-  #stockHead .chip { display: inline-flex; align-items: baseline; max-width: 100%; box-sizing: border-box; vertical-align: top; white-space: nowrap; margin-bottom: 2px; border: 1px solid; border-radius: 10px; padding: 0 6px; margin-right: 4px; font-size: 11px; cursor: pointer; }   /* a chip is one box: its words end in an ellipsis inside it, its pencil and its cross always there */
+  #stockHead .chip { display: inline-flex; align-items: baseline; max-width: 100%; box-sizing: border-box; vertical-align: top; white-space: nowrap; border: 1px solid; border-radius: 10px; padding: 0 6px; font-size: 11px; cursor: pointer; }   /* a chip is one box: its words end in an ellipsis inside it, its pencil and its cross always there */
   #stockHead .chip .cw { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   #stockHead .chip .ce { margin-left: 4px; opacity: .8; }   /* the pencil on a strategy chip: opens its editor */
   #stockHead .chip.strat { border-style: double; border-width: 3px; padding: 0 5px; }   /* a strategy chip (swing turn, swing break, the rules): the things that trade wear a double border */
@@ -709,14 +710,12 @@
   .trow .pnl.down { color: var(--down); }
   .trow .tmeta { color: var(--ink-3); font-size: 11px; margin-top: 1px; clear: both; }
   #bktRange { margin: 4px 0 2px; }
-  .bktrow { display: flex; align-items: center; gap: 6px; margin: 2px 0; min-width: 0; }
-  .bktrow input[type=range] { flex: 1; min-width: 0; }
-  .bktrow select, .bktrow input[type=number], .bktrow input[type=text] { min-width: 0; }
+  .bktrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0; min-width: 0; }   /* A CONTROL SHOWS ITS VALUE; A ROW THAT CANNOT HOLD ITS CONTROLS WRAPS - the panel's rows as the chart head's: nothing is shrunk to make a row fit */
+  .bktrow input[type=range], #rankSlider { flex: 1 1 auto; max-width: 100%; margin-left: 0; margin-right: 0; }   /* a slider: its own width at least, then the room its row leaves */
+  .bktrow select { field-sizing: content; flex: none; max-width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* a select is as wide as what it says now, cut only to the whole row */
+  .bktrow input:is([type=text], :not([type])) { field-sizing: content; flex: 1 1 auto; max-width: 100%; box-sizing: border-box; }   /* a typed box: its words (or its placeholder) at least, then the room its row leaves */
   .bklbl { color: var(--ink-3); width: 62px; flex: none; }                                       /* the label column: room for 'strategy', 'borrowing' (it clipped at 28px) */
-  #mixEd .bktrow { flex-wrap: wrap; }                                                       /* a narrow panel wraps a row rather than crushing its boxes */
-  #mixEd .bktrow select.grow { flex: 1 1 140px; min-width: 140px; overflow: hidden; text-overflow: ellipsis; }   /* a sleeve's name takes the room left on its row; the allocation stays beside it (the basis is the least width: a row wraps when even that does not fit - a 200 px basis wrapped it in the default column, 2026-11-02) */
-  #mixEd .mixpair { display: flex; align-items: center; gap: 6px; flex: 1 1 200px; min-width: 0; }   /* a sleeve and its allocation are one thing: a row may wrap around them, never between them, at any width */
-  #mixEd .mixpair select.grow { flex: 1 1 0; min-width: 40px; }
+  #mixEd .mixpair { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; max-width: 100%; }   /* a sleeve and its allocation are one thing: the row wraps around the pair, and a pair wider than its row wraps inside itself (its allocation below its name), nothing between them and nothing shrunk */
   #mixEd .mixnote { color: var(--ink-3); font-size: 11px; }
   .bkdate { color-scheme: dark; box-sizing: border-box; width: 120px; background: var(--control); color: var(--ink-2); border: 1px solid var(--control-line); border-radius: 4px; font: inherit; font-size: 11px; padding: 1px 2px; }
   .bkfix { color: var(--ink-3); font-size: 11px; }
@@ -920,8 +919,8 @@
     <select id="rankUniv" style="font-size:11px" title="listing universe — S&P 500: point-in-time members, full history, any window · watchlist: your names · whole market + cap tiers: every US-listed name in the dataset over the chosen window (≥$2 price, ≥$2M in the candle at the cursor). Cap tiers = shares × price on the cursor day, common stock / ADRs: nano < $50M · micro $50M–300M · small $300M–2B · large ≥ $2B"><option value="sp">S&P 500</option><option value="watch">watchlist</option><option value="market">whole market</option><option value="mkt-nano">nano cap (<$50M)</option><option value="mkt-micro">micro cap ($50–300M)</option><option value="mkt-small">small cap ($300M–2B)</option><option value="mkt-large">large cap (≥$2B)</option></select>
     <span id="rankInfo" style="color:var(--ink-5);font-size:10px"></span>
   </div>
-  <div style="flex:0 0 auto;display:flex;gap:8px;align-items:center;padding:0 8px 4px;border-bottom:1px solid var(--control);font-size:11px;color:var(--ink-3)">
-    <input type="range" id="rankSlider" min="0" max="0" value="0" style="flex:1 1 auto;min-width:0" title="THIS PANE'S OWN CURSOR (the List ranked as of the treemap's cursor and showed no date). The List ranks AS OF this date over its own window; a row click charts at this date. Tick 'sync cursor dates' to move it with the treemap's and the clustering pane's cursors.">
+  <div style="flex:0 0 auto;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:0 8px 4px;border-bottom:1px solid var(--control);font-size:11px;color:var(--ink-3)">
+    <input type="range" id="rankSlider" min="0" max="0" value="0" title="THIS PANE'S OWN CURSOR (the List ranked as of the treemap's cursor and showed no date). The List ranks AS OF this date over its own window; a row click charts at this date. Tick 'sync cursor dates' to move it with the treemap's and the clustering pane's cursors.">
     <span id="rankAt" class="muted" style="font-size:11px;min-width:74px;display:inline-block"></span><select id="rankCurRes" title="move by: the unit the scrubber, the arrows and play move this cursor by - one candle of this size a step, the slider's notches that size's candles over the kept data. The cursor is a moment; its numbers never change with this menu"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
   </div>
   <div id="rankBody" style="flex:1 1 0;overflow-y:auto;font-size:11px"></div>
@@ -5189,7 +5188,6 @@ function _normCmfColors() {
 uiView("the chips row", () => activeInds.map((d, idx) => ({ idx, color: d.color, hide: !!d.hide, strat: STRATEGY_KEYS.includes(d.key), rule: d.key === "rule", words: indLabel(d), label: d.key === "rule" ? (t2 => t2.length > 90 ? t2.slice(0, 88) + "\u2026" : t2)(indLabel(d)) : indLabel(d) })), chips => {
   { const b_ = $("indClear"); if (b_) { b_.style.display = chips.length ? "" : "none"; } }
   $("indChips").innerHTML = chips.map(c => `<span class="chip${c.hide ? " off" : ""}${c.strat ? " strat" : ""}" data-idx="${c.idx}" title="${c.hide ? "hidden \u2014 click to show" : "click to hide (keeps the indicator; \u2715 removes)"}" style="border-color:${c.color};color:${c.color}"><span class="cw">${c.label}</span>${c.rule ? `<span class="ce" data-idx="${c.idx}" title="edit the rules">\u270e</span>` : ""}<span class="cx" data-idx="${c.idx}"> \u2715</span></span>`).join("");
-  $("indChips").style.setProperty("--chips", String(chips.length));   // the chips' count: the room the row gives them at a chip's floor width
   $("indChips").querySelectorAll(".chip").forEach((el, k) => { el.title = chips[k].words + " \u00b7 " + el.title; });   // a chip's words in full on hover
 });
 function sayDecides(words) { const el = $("indDecides"); el.textContent = words; el.title = words; }   // THE ADD ROW'S MESSAGE: cut where its row runs out, its words in full on hover
@@ -5696,17 +5694,17 @@ function mixEdDraw(V) {                            // THE MIX EDITOR, from its v
   const names = V.names;
   let h = `<div class="bktrow"><span class="bklbl">mix</span><input data-mf="name" value="${esc(m.name)}" placeholder="its name" style="flex:1 1 auto"></div>`;
   const G_ = _subjects ? _subjects.grammar : null;
-  if (G_) { h += `<div class="bktrow"><span class="bklbl">of</span><select class="grow" data-mf="kind">${menu(G_.mix_kinds, m.pairs ? "pairs" : "sleeves")}</select></div>`; }
+  if (G_) { h += `<div class="bktrow"><span class="bklbl">of</span><select data-mf="kind">${menu(G_.mix_kinds, m.pairs ? "pairs" : "sleeves")}</select></div>`; }
   if (G_ && m.pairs) {
     const u = m.pairs.universe, sizes = _subjects.kinds.name.sizes.filter(z => z.key);
-    h += `<div class="bktrow"><span class="bklbl">set</span><select class="grow" data-mf="pairSet">${menu(G_.pair_sets, "list" in u ? "list" : u.kind)}</select></div>`;
+    h += `<div class="bktrow"><span class="bklbl">set</span><select data-mf="pairSet">${menu(G_.pair_sets, "list" in u ? "list" : u.kind)}</select></div>`;
     if ("list" in u) { h += `<div class="bktrow"><span class="bklbl">names</span><input data-mf="pairList" placeholder="tickers, comma-separated" value="${esc(m.pairsTyped != null ? m.pairsTyped : V.listed.join(", "))}" style="flex:1 1 auto"></div>`; }
-    h += `<div class="bktrow"><span class="bklbl">reads</span><select class="grow" data-mf="pairForm">${menu(G_.pair_forms, m.pairs.form)}</select></div>`;
+    h += `<div class="bktrow"><span class="bklbl">reads</span><select data-mf="pairForm">${menu(G_.pair_forms, m.pairs.form)}</select></div>`;
     h += `<div class="bktrow"><span class="bklbl">SMA</span><input type="number" step="1" min="2" data-mf="pairN" value="${m.pairs.n == null ? "" : esc(m.pairs.n)}" style="width:52px;flex:none"><span class="mixnote">candles of</span><select data-mf="pairSize" style="flex:none">${menu(sizes, m.pairs.size)}</select></div>`;
   }
-  (m.pairs ? [] : m.sleeves).forEach((x, i) => { h += `<div class="bktrow"><span class="bklbl">sleeve</span><span class="mixpair"><select class="grow" data-mf="sleeve" data-i="${i}">${opt("", "a saved strategy ...", x.name) + names.map(n => opt(n, n, x.name)).join("")}</select><span class="mixnote">allocation</span><input type="number" step="any" min="0" data-mf="allocation" data-i="${i}" value="${x.allocation == null ? "" : esc(x.allocation)}" style="width:52px;flex:none" title="its allocation of the mix's equity: 1 = the whole equity; the allocations may sum past 1 (the excess is borrowed)"></span><button data-mact="del" data-i="${i}" title="remove this sleeve" style="flex:none">\u2715</button></div>`; });
+  (m.pairs ? [] : m.sleeves).forEach((x, i) => { h += `<div class="bktrow"><span class="bklbl">sleeve</span><span class="mixpair"><select data-mf="sleeve" data-i="${i}">${opt("", "a saved strategy ...", x.name) + names.map(n => opt(n, n, x.name)).join("")}</select><span class="mixnote">allocation</span><input type="number" step="any" min="0" data-mf="allocation" data-i="${i}" value="${x.allocation == null ? "" : esc(x.allocation)}" style="width:52px;flex:none" title="its allocation of the mix's equity: 1 = the whole equity; the allocations may sum past 1 (the excess is borrowed)"></span><button data-mact="del" data-i="${i}" title="remove this sleeve" style="flex:none">\u2715</button></div>`; });
   if (!m.pairs) { h += `<div class="bktrow"><span class="bklbl"></span><button data-mact="add">+ sleeve</button></div>`; }
-  h += `<div class="bktrow"><span class="bklbl">reset</span><select class="grow" data-mf="reset">${opt("", "choose ...", m.reset) + [...$("indSres").options].filter(o => o.value).map(o => opt(o.value, "to the allocations at each " + o.textContent + " candle", m.reset)).join("") + opt("never", "never", m.reset)}</select></div>`;
+  h += `<div class="bktrow"><span class="bklbl">reset</span><select data-mf="reset">${opt("", "choose ...", m.reset) + [...$("indSres").options].filter(o => o.value).map(o => opt(o.value, "to the allocations at each " + o.textContent + " candle", m.reset)).join("") + opt("never", "never", m.reset)}</select></div>`;
   h += `<div class="bktrow"><span class="bklbl">borrowing</span><input type="number" step="any" min="0" data-mf="borrowing" value="${m.borrowing == null ? "" : esc(+(m.borrowing * 100).toFixed(6))}" style="width:52px;flex:none"><span class="mixnote">% a year, on the positions beyond the equity \u00b7 idle cash earns nothing</span></div>`;
   const sum = m.sleeves.reduce((a, x) => a + (+x.allocation || 0), 0), why = mixWhy(m, V.savedStrats);
   h += `<div class="bktrow"><span class="bklbl"></span><span class="mixnote">${m.pairs ? "each pair one account, an equal part of the equity" : "the allocations sum to " + sum.toFixed(2) + (sum > 1 ? " \u00b7 the excess is borrowed" : "")}${why ? " \u00b7 unfinished: " + esc(why) : V.saved[m.name] && canon(V.saved[m.name]) !== canon(mixBody(m)) ? " \u00b7 edited: replace it to run the edit" : ""}</span></div>`;
