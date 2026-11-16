@@ -1835,7 +1835,7 @@ def _selftest():
     import groups as _grp
     import group_facts as _gf
     _rk.MATRIX = _facts.MATRIX = _grp.MATRIX = mk_r
-    _grp.TREE = lambda end_ns, ids_: {"A": "r.0", "T": "r.0", "B": "r.1"}
+    _grp.TREE = lambda end_ns, ids_: __import__("comove").hand_tree({"A": "r.0", "T": "r.0", "B": "r.1"})
     _rk._TABLES.clear(); _facts._TABLES.clear(); _grp._TABLES.clear(); _gf._TABLES.clear()
     _dq2._load = lambda: {"matrix": {"starts": np.array([rst[0][0]], dtype=np.int64), "ends": np.array([XT.now_ns()], dtype=np.int64)}, "mtime": 0, "by_t": {}}
     GT = _grp.tag({"g": "cluster", "set": "sp500", "window": 3, "res": "1D"})
@@ -1844,6 +1844,9 @@ def _selftest():
         got_gi = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_gi, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
         rule_ga = {"buy": [{"while": [W("grank" + GT + "(sma:2(dollars))", "top", {"num": 1})]}], "sell": [{"while": [W("grank" + GT + "(sma:2(dollars))", "nottop", {"num": 1})]}]}
         got_ga = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_ga, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
+        AG = "close~/~othersgeo" + GT                                              # A PLACE BY A LINE THAT WAS NOT RANKABLE BEFORE: each member's close over the others of its group
+        rule_go = {"buy": [{"while": [W("rank" + GT + "(" + AG + ")", "top", {"num": 1})]}], "sell": [{"while": [W("rank" + GT + "(" + AG + ")", "nottop", {"num": 1})]}]}
+        got_go = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_go, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
         vg = vocabulary("gvalue" + GT + "(sma:2)~s/1D", "T")
         vocab_ok = vg is not None and "refused" not in vg and vg["family"] == "line" and vg["measures"] == ("group", GT) and vocabulary("rank" + GT + "(sma:2(dollars))~s/1D", "T")["family"] == "rank"
     finally:
@@ -1853,6 +1856,10 @@ def _selftest():
     chk("A GROUP'S FACTS READ BY A RULE: T within the top 1 inside its cluster from slot 2's close - bought at slot 3's open, never sold (a tie shares 1st, the fall at slot 7 is the last close); "
         "its cluster the top 1 among clusters by its dollars from slot 1's close - bought at 2's open, never sold; the words: a machine over the cluster's line is a line measuring its own grouping, a rank inside it speaks the rank's words",
         got_gi == [(3, "BUY")] and got_ga == [(2, "BUY")] and vocab_ok, (got_gi, got_ga, vg))
+    # by hand: {A, T}; A flat at 10, so T's others' line is 100 from slot 1 and T's ratio T / 100; A's others are T's growth, 100 x T / 8, so A's
+    # ratio 0.8 / T; T is 1st where T / 100 > 0.8 / T, T above 8.94 - 9 at slot 1 already (none at slot 0: no step yet): bought at slot 2's open, never sold
+    chk("A RULE READS A PLACE BY A LINE THAT WAS NOT RANKABLE BEFORE: T within the top 1 inside its cluster by its close over the others of its group from slot 1's close - bought at slot 2's open, never sold (by hand)",
+        got_go == [(2, "BUY")], got_go)
     # A UNIVERSE'S LINE READ BY A RULE (breadth, 2026-10-20): three members' closes in a matrix built in memory; the rule on T buys while the
     # share above their own SMA 2 is above 0.5, sells below - decided at each close from the share as it stood there, the future unreachable
     import breadth as _br

@@ -652,11 +652,15 @@ def each(recipe, avg, size, line, t0=None, t1=None, eth="0"):
     each member's own last n - 1 candles before the view and the view's (indicators.reach); one whose reach is its whole history from the
     group's first candle of its recipe's size. EVERY NAME OF THE GROUP AT EVERY CANDLE IT HAS ONE, in force or not (one definition: a name
     out of force is not among its others, so it never enters their average). None where the name has no candle of its own or the line no
-    value. Each member ÷ the others is each(close~/~othersgeo). {"members": the ids listed, "m": members x candles, and what _served serves
-    beside them: in, by, held}."""
+    value. Each member ÷ the others is each(close~/~othersgeo). A MEMBER'S PLACE AMONG THE GROUP ON VIEW (rank(L), placed(L) inside each):
+    at each candle, L for every member - stepped from its first candle, as a place reads every member's history - placed among the members
+    the group holds at the candle's close (Members.members_at at the close: a lineage's period chosen there) with the one definition
+    (group_facts.place_among), a field of each member's candle like othersgeo. {"members": the ids listed, "m": members x candles, and what
+    _served serves beside them: in, by, held}."""
     import indicators as _ind
     parts, _pool = _c.parts_of_eth(eth)
     mm, kind, out = _ind.member_machine(line)
+    places = bool(_ind.member_places(line))
     cols = columns(recipe, avg, size, t0, t1, parts)
     en_v = np.asarray(cols["end"], dtype=np.int64)
     M, lev, _A, Aless, _beside = geo_kept(recipe, parts)
@@ -664,7 +668,7 @@ def each(recipe, avg, size, line, t0=None, t1=None, eth="0"):
     if not len(en_v):
         return _served(M, names, en_v, [[] for _ in names])
     ds = dq._load()
-    back = _ind.reach(line)
+    back = None if places else _ind.reach(line)                         # a place reads every member's line at the candle: each one's whole history
     a = int(cols["start"][0]) if back == 1 else int(M.starts[0])     # a line of one candle reads the view alone; one that reaches back, from the group's first candle
     Mx = _world.matrix(ds, "full", dq.FLOOR, size, a, int(en_v[-1]), parts, ids=names)   # the members' own candles of `size` (the slots of the one cut)
     st_x, en_x = np.asarray(Mx.starts, dtype=np.int64), np.asarray(Mx.ends, dtype=np.int64)
@@ -687,7 +691,13 @@ def each(recipe, avg, size, line, t0=None, t1=None, eth="0"):
                 first[i] = int(np.argmax(had[i]))                     # its whole history: the line reaches it all, or it has fewer candles than the line reaches
             elif back > 1:
                 first[i] = int(v0 - 1 - np.argmax(nth[i] >= back - 1))   # its own last back - 1 candles before the view
-    s0 = int(first[seen].min()) if seen.any() else v0
+    if places:                                                        # every member stepped from its first candle, in view or not: each is among the others' places
+        had_all = ~np.isnan(C_x)
+        seen_all = had_all.any(axis=1)
+        first = np.where(seen_all, np.argmax(had_all, axis=1), v0).astype(np.int64)
+        s0 = int(first[seen_all].min()) if seen_all.any() else v0
+    else:
+        s0 = int(first[seen].min()) if seen.any() else v0
     keep = en_x[s0:] >= int(M.ends[0])                                # a candle ending before the group's first of its recipe's size has no others' average
     st, en = st_x[s0:][keep], en_x[s0:][keep]
     k = len(en)
@@ -697,20 +707,41 @@ def each(recipe, avg, size, line, t0=None, t1=None, eth="0"):
     if kind == "bar" and _ind.bars_read(line):                        # the member's other fields of its own candles, where the line reads them
         for f in ("o", "h", "l", "v", "vw"):
             fields[f] = take(f)[:, s0:][:, keep] / (1e6 if f == "v" else 1.0)   # the one candle's units (candles.dicts: a volume in millions of shares)
-    keys = list(fields)
-    vals = []
-    for i in range(len(names)):
-        if not seen[i]:
-            vals.append([None] * len(en_v))
-            continue
-        m_ = mm.copy()
-        line_i = [None] * k
-        own_i = ~np.isnan(own[i]) & (en >= en_x[first[i]])
-        for c in np.flatnonzero(own_i).tolist():                      # its own candles alone, from its first stepped: nothing is stepped where it has none
-            bar = {f: (None if fields[f][i, c] != fields[f][i, c] else float(fields[f][i, c])) for f in keys}
-            v = _ind._feed(m_, kind, bar)[out]
-            line_i[c] = None if (v is None or v != v) else float(v)
-        vals.append([line_i[c] for c in at_v.tolist()])
+    if places:
+        import group_facts as _gf
+        _n, held = M.members_at(en, en + 1)                             # the members the group holds at each candle's close (a candle "begun" at its own close: the period chosen there)
+        for f in ("o", "h", "l", "v", "vw"):                            # the line a place orders by may read the member's other fields
+            fields.setdefault(f, take(f)[:, s0:][:, keep] / (1e6 if f == "v" else 1.0))
+
+    def run(text, fields):
+        """`text` read for every member over the candles stepped (members x k, NaN: none), its places among the group made first."""
+        f_ = dict(fields)
+        for key, name, inner in _ind.member_places(text):
+            V = run(inner, fields)
+            P = np.full(V.shape, np.nan)
+            for c in range(V.shape[1]):
+                at, placed = _gf.place_among(np.where(held[:, c], V[:, c], np.nan))
+                if name == "rank":
+                    P[:, c] = at
+                else:
+                    P[held[:, c], c] = np.where(placed[held[:, c]] > 0, placed[held[:, c]], np.nan)
+            f_[key] = P
+        mt, kt, ot = _ind.member_machine(text)
+        keys = list(f_)
+        V = np.full((len(names), k), np.nan)
+        for i in range(len(names)):
+            if not (seen_all[i] if places else seen[i]):
+                continue
+            m_ = mt.copy()
+            own_i = ~np.isnan(own[i]) & (en >= en_x[first[i]])
+            for c in np.flatnonzero(own_i).tolist():                  # its own candles alone, from its first stepped: nothing is stepped where it has none
+                bar = {f: (None if f_[f][i, c] != f_[f][i, c] else float(f_[f][i, c])) for f in keys}
+                v = _ind._feed(m_, kt, bar)[ot]
+                if v is not None and v == v:
+                    V[i, c] = float(v)
+        return V
+    V = run(line, fields)
+    vals = [[None] * len(en_v) if not seen[i] else [None if V[i, c] != V[i, c] else float(V[i, c]) for c in at_v.tolist()] for i in range(len(names))]
     return _served(M, names, en_v, vals)
 
 
@@ -836,6 +867,49 @@ def _selftest():
         got = cols["c"].tolist()
         chk("the rebalanced line at its recipe's size: compounded candle by candle over the members priced at both ends, 100 at the birth candle's end (01-03)",
             [round(v, 9) for v in got] == [round(v, 9) for v in want] and cols["start"].tolist() == S, (got, want))
+        # THE SEAM OF A PLACE (one definition, group_facts.place_among): a name's chart reads its group moment by moment (the innermost circle
+        # holding it, with every name that circle holds), a group's chart one group through time (here A B C, chosen at a moment). A hand tree:
+        # through 01-06 one circle holds A B C; from 01-07 A sits in a circle with X and with a circle inside it holding B and C. Where the
+        # charted group IS the name's group at a candle the two places are equal; where not they differ, and each says which group it read.
+        import groups as _gp
+        import group_facts as _gf
+        import facts as _fx
+        import world as _wd
+        seam_ids = ["A", "B", "C", "X"]
+        Cs = np.array([[np.nan if px[t][k_] is None else px[t][k_][1] for k_ in range(6)] for t in ("A", "B", "C")] + [[100.0] * 6])
+        _gp.MATRIX = _fx.MATRIX = _wd.hand(seam_ids, np.array(S, dtype=np.int64), np.array([e for _s, e in D], dtype=np.int64),
+                                           {"o": Cs, "c": Cs, "v": np.where(np.isnan(Cs), np.nan, 1e6), "vw": Cs.copy()}, np.ones(Cs.shape, dtype=bool))
+        _gp.TREE = lambda end_ns, ids_: __import__("comove").hand_tree({"A": "r.0", "B": "r.0", "C": "r.0"} if end_ns <= int(D[2][1]) else {"A": "r.0", "X": "r.0", "B": "r.0.0", "C": "r.0.0"})
+        dq._load = lambda: dict(fake_ds, by_t={})
+        try:
+            _gp._TABLES.clear(); _gf._TABLES.clear(); _fx._TABLES.clear()
+            gS = {"g": "cluster", "set": "sp500", "window": 2, "res": day}
+            Gs = _gp.table(gS, day)
+            name_side = _gf.table("rank" + _gp.tag(gS) + "(close)", day)["vals"]
+            dq._load = lambda: fake_ds
+            grp_side = each(R, "rebal", day, "rank(close)", None, b_end)
+            ends_g = columns(R, "rebal", day, None, b_end, _c.SESSION)["end"].tolist()
+            at_slot = [list(Gs["ends"]).index(e_) for e_ in ends_g]
+            agree, differ, said = 0, 0, []
+            for t in ("A", "B", "C"):
+                row_g = grp_side["m"][grp_side["members"].index(t)]
+                for c_, j_ in enumerate(at_slot):
+                    own_group = sorted(_gp.members_at(Gs, t, j_))
+                    a_, b_ = name_side[Gs["row"][t], j_], row_g[c_]
+                    if a_ != a_ and b_ is None:
+                        continue
+                    if own_group == ["A", "B", "C"]:
+                        agree += int(b_ is not None and a_ == b_)
+                        differ += int(not (b_ is not None and a_ == b_))
+                    elif b_ is not None and a_ == a_ and a_ != b_:
+                        said.append("%s at %s: its chart read %s (%d), the group's A B C (%d)" % (t, XT.wall(int(ends_g[c_]))[:10], " ".join(own_group), a_, b_))
+            chk("THE SEAM OF A PLACE: where the charted group (A B C) is the name's own group at a candle, its place on its own chart equals its line in the group's each (%d candles, none apart); where not, they differ and say which group each read (%s)" % (agree, "; ".join(said[:3])),
+                agree >= 8 and differ == 0 and len(said) >= 3, (agree, differ, said))
+        finally:
+            _gp.MATRIX = _fx.MATRIX = None
+            _gp.TREE = None
+            _gp._TABLES.clear(); _gf._TABLES.clear(); _fx._TABLES.clear()
+            dq._load = lambda: fake_ds
         chk("its close and its open alone: no high, low or volume of its own", np.isnan(cols["h"]).all() and np.isnan(cols["l"]).all() and np.isnan(cols["v"]).all())
         by_o = dict(zip(cols["start"].tolist(), cols["o"].tolist()))
         # the level at 01-03's end is 100 (the birth), so 01-06's open is 100 x mean(25/20, 50/50, 5/5)
@@ -1091,6 +1165,12 @@ def _selftest():
             def was_day(m_):                                          # the line as it was drawn before: where the name is in force alone
                 return [v_ if m_ in mem_at(k_) else None for k_, v_ in enumerate(hand_day(m_))]
             oL = each(rL, "rebal", day, PRESET, None, b_end)
+            rkL, plL = each(rL, "rebal", day, "rank(close)", None, b_end), each(rL, "rebal", day, "placed(close)", None, b_end)
+            rk_ = {m_: rkL["m"][rkL["members"].index(m_)] for m_ in rkL["members"]}
+            pl_ = {m_: plL["m"][plL["members"].index(m_)] for m_ in plL["members"]}
+            chk("A PLACE INSIDE EACH OVER A LINEAGE IS AMONG THE MEMBERS CHOSEN AT THE CANDLE'S CLOSE: 01-06 among E F G (G 33 1st, F 22 2nd, E 9 3rd; H none), 01-07 - the re-forming close - among E F H (F 20 1st, E 15 2nd, H 6 3rd; G none), three placed at each",
+                [rk_[m_][2] for m_ in ("E", "F", "G", "H")] == [3, 2, 1, None] and [rk_[m_][3] for m_ in ("E", "F", "G", "H")] == [2, 1, None, 3]
+                and [pl_[m_][3] for m_ in ("E", "F", "H")] == [3, 3, 3] and pl_["G"][3] is None, (rk_, pl_))
             ends_L = columns(rL, "rebal", day, None, b_end, _c.SESSION)["end"].tolist()
             same_ = lambda a_, b_: (a_ is None) == (b_ is None) and (a_ is None or abs(a_ - b_) <= 1e-12 * abs(b_))
             chk("EACH MEMBER ÷ THE OTHERS OVER A LINEAGE WHOSE MEMBERS CHANGE, by hand at the recipe's ends: G leaves at the re-forming and H joins, F's first price comes after the first candle, H's before it joins - every name's line its own close over the mean log growth of the others in force with a level, 100 at the birth - in force or not",

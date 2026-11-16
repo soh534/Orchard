@@ -744,6 +744,7 @@ def _events(name, ps, cands, ticker, group, res, eth):
 EVENT_FN = {"earn": _events, "macro": _events}       # per-series event families: name -> fn(name, params, cands, ticker, group, res, eth) -> the events payload
 EACH = "each"                                          # EACH (a line written for one name, made for every member of a group): each(<line>) - its parentheses hold the line read for each member, on the group's chart
 MEMBER_LEAVES = {"othersgeo": "the geometric average of the others"}   # the lines a member has only as a member of a group: read inside each, bound to the group on view and that member (group_line.each)
+MEMBER_PLACES = {"rank": "its place among the group's members", "placed": "how many of the group's members hold a place"}   # A MEMBER'S PLACE AMONG THE GROUP ON VIEW, BY A LINE (group_facts.place_among, the one definition): rank(line), placed(line) - written without a grouping, inside each(...) on a group's chart; with one (~g<grouping>) they are a name's own, among the group its grouping gives it
 NO_EACH = "each member's line reads a group's members: a name's chart is one name, with no members"   # said where an each is asked of a name, and in the add row's menu (subjects)
 NOT_ALONE = "%s is a member's, read against the group on view: it stands inside each(...) on a group's chart"   # a member's leaf outside each
 EACH_READS = "%s reads more than a member's candles (a benchmark, the money flow or the window): each member's line reads its candles and its group alone"
@@ -1421,7 +1422,7 @@ DIST_SEP = "~%~"                                       # A~%~B = the distance of
 RATIO_SEPS = (RATIO_SEP, DIST_SEP)
 
 
-FACT_HEADS = ("rank", "grank", "breadth")             # a universe fact (rank.py, group_facts.py, breadth.py): what sits inside its parentheses is the line it orders by, read by its own grammar
+FACT_HEADS = ("rank", "placed", "grank", "breadth")             # a universe fact (rank.py, group_facts.py, breadth.py): what sits inside its parentheses is the line it orders by, read by its own grammar
 OWN_PARENS = FACT_HEADS + (EACH,)                     # the heads whose parentheses are their own: no machine reads the line inside them (each: the line every member reads)
 
 
@@ -1566,7 +1567,7 @@ def written(spec):
 _EACH_BOTH = "a ratio of lines for every member takes one on each side: each(A)~/~each(B) is each(A~/~B), and a member's line is never divided by one line of the group"
 _EACH_BARE = "each(...) inside another line stands bare: its source after the whole line, its change inside it"
 _EACH_ONE = "each holds a line written for one name: each(each(...)) holds none"
-_EACH_FACT = "a rank or a breadth orders by a line of each name: each(...) is already a line for every member"
+_EACH_FACT = "a rank or a breadth of a set or a grouping orders by a line of each name: each(...) is already a line for every member - a place among the group on view is each(rank(line))"
 
 
 def _each_of(t):
@@ -1606,7 +1607,7 @@ def _written_line(s):
             raise ValueError("each draws one line per member: it names no output of its own")
         return EACH + "(" + _written_line(inner + "~d" * n.nd) + ")" + src
     if held is not None:
-        if spec_name(head) in FACT_HEADS:
+        if spec_name(head) in FACT_HEADS and not (spec_name(head) in MEMBER_PLACES and "~" not in head):   # a place among the group on view is each member's: rank(each(L)) is each(rank(L))
             raise ValueError(_EACH_FACT)
         return _written_line(EACH + "(" + head + "(" + held + ")" + col + "~d" * n.nd + ")" + src)
     return head + "(" + inner + ")" + col + "~d" * n.nd + src
@@ -1865,6 +1866,10 @@ def machine(spec, member=False):
             sides += [sm, skind, _pick(line, souts, sbare, col)]
         return RATIO(*sides, dist=ratio_sep(spec) == DIST_SEP), "bar", (LINE,), LINE
     outer, inner = split_of(spec)
+    if inner is not None and spec_name(outer) in MEMBER_PLACES and "~" not in outer:   # a place among the group on view: a field of the member's candle, made for every member at once (group_line.each)
+        if not member:
+            raise ValueError(NOT_ALONE % MEMBER_PLACES[spec_name(outer)])
+        return One(PART(place_key(spec))), "bar", (LINE,), LINE
     name, ps = parse_spec(outer)
     if name in MEMBER_LEAVES:
         if not member:
@@ -1888,7 +1893,7 @@ def machine(spec, member=False):
     if split_source(line)[2] or securities(line) != {None}:
         raise ValueError("a source line lives where its indicator does: %s carries a source of its own" % spoken(inner))
     lname = spec_name(line)
-    if lname not in REGISTRY and not (member and lname in MEMBER_LEAVES):
+    if lname not in REGISTRY and not (member and (lname in MEMBER_LEAVES or (lname in MEMBER_PLACES and "~" not in line))):
         raise ValueError("%s has no candle-by-candle machine: it cannot be a source line" % spoken(line))
     if lname in BENCH_NEEDS or lname in NEEDS_FLOW or lname in WINDOWED:
         raise ValueError("%s reads more than the candles (a benchmark, the money flow or the window): it cannot be a source line" % spoken(line))
@@ -1972,6 +1977,8 @@ def _leaf_alone(spec):
         return None
     if name in MEMBER_LEAVES and "~g" not in n.head:                  # tagged with a grouping it is that grouping's fact, read for a name (group_facts)
         return name
+    if name in MEMBER_PLACES and "~" not in n.head and n.inner is not None:
+        return name
     return _leaf_alone(_OPERAND.match(n.inner).group(1)) if n.inner is not None else None
 
 
@@ -1981,6 +1988,28 @@ def is_each(spec):
         return False
     n = _parse(_named(spec))
     return n.sep is None and n.inner is not None and spec_name(n.head) == EACH
+
+
+def place_key(spec):
+    """The one text a member's place leaf is read under (its machine's field, group_line.each's): rank(L) / placed(L) as the writer writes it."""
+    return written(spec)
+
+
+def member_places(spec):
+    """THE PLACES AMONG THE GROUP ON VIEW A LINE READ FOR A MEMBER HOLDS, outermost first: [(its key, rank or placed, the line it orders by)]
+    - a place inside another place's line is that line's own (group_line.each makes the inner first)."""
+    n = _parse(_named(spec))
+    if n.sep is not None:
+        return member_places(_OPERAND.match(n.a).group(1)) + member_places(_OPERAND.match(n.b).group(1))
+    name = spec_name(n.head) if n.head else None
+    if n.inner is None:
+        return []
+    inner = _OPERAND.match(n.inner).group(1)
+    if name in MEMBER_PLACES and "~" not in n.head:
+        return [(place_key(n.head + "(" + n.inner + ")"), name, inner)]
+    if name == EACH:
+        return member_places(inner)
+    return member_places(inner)
 
 
 _PRICE_AVERAGES = ("sma", "ema", "wma", "hull", "kama")     # an average of a level is a level of the same kind (rules.PRICE_LINES less the volume-weighted one, which reads a security's own trades)
@@ -2491,7 +2520,7 @@ def bars_read(spec):
     n = _parse(_named(spec))
     if n.sep is not None:
         return bars_read(_OPERAND.match(n.a).group(1)) | bars_read(_OPERAND.match(n.b).group(1))
-    if _over(n) or (n.inner is not None and spec_name(n.head) == EACH):
+    if _over(n) or (n.inner is not None and (spec_name(n.head) == EACH or (spec_name(n.head) in MEMBER_PLACES and "~" not in n.head))):   # a place among the group on view reads what its line reads
         return bars_read(_OPERAND.match(n.inner).group(1))
     core = split_deriv(n.rest)[0]
     if spec_name(core) in MEMBER_LEAVES:
@@ -2541,14 +2570,16 @@ def _same_words(head):
     """A term's head in words: a universe's or a group's fact by what it is; a machine by its name and its numbers; a candle's part by its word; a strategy by what it is."""
     if head.startswith("rule:"):
         return "this rule"
-    fact = re.match(r"^(rank|grank|breadth|group|gvalue|othersgeo|groupgeo)(?::([0-9]+))?~([ugl])([a-z0-9]*)", head)
+    fact = re.match(r"^(rank|placed|grank|breadth|group|gvalue|othersgeo|groupgeo)(?::([0-9]+))?~([ugl])([a-z0-9]*)", head)
     if fact:
         name, n, how, kind = fact.groups()
         among = {"u": dq.UNIVERSE_WORDS.get(kind, kind), "g": "its group", "l": "the lifelong clusters"}[how]
-        return {"rank": "rank in %s" % among, "grank": "its group's rank among %s" % among, "breadth": "breadth %s of %s" % (n or "", among), "group": "%s's line" % among, "gvalue": "%s's value" % among,
+        return {"rank": "rank in %s" % among, "placed": "how many hold a place in %s" % among, "grank": "its group's rank among %s" % among, "breadth": "breadth %s of %s" % (n or "", among), "group": "%s's line" % among, "gvalue": "%s's value" % among,
                 "othersgeo": "the geometric average of the others of %s" % among, "groupgeo": "the geometric average of %s" % among}[name]
     if head in MEMBER_LEAVES:
         return MEMBER_LEAVES[head]
+    if head in MEMBER_PLACES:
+        return MEMBER_PLACES[head]
     leaf = re.match(r"^([a-z][a-z0-9]*):([0-9.,]+)(?::([a-z]+))?$", head.split("~")[0])
     if leaf:
         return leaf.group(1).upper() + " " + leaf.group(2).replace(",", ", ") + (" " + leaf.group(3) if leaf.group(3) else "")

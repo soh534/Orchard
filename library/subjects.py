@@ -37,10 +37,12 @@ TITLES = {"ibs": "INTERNAL BAR STRENGTH: where each candle closed in its own ran
           "ret": "THE RETURN OVER n CANDLES (the language's ret:n, the treemap's return - its words are the measure's, from the server's one table): the change of its line from n candles back, a share",
           "sum": "THE SUM OVER n CANDLES of a line (the language's sum:n): of the money flow it is NET FLOW (the treemap's net flow), of the dollar volume the window's dollar volume - choose the line in 'on'",
           "against": "A NAME'S LINE AGAINST ITS GROUP: its close over the geometric average of the others of its group (one continuous line through time), its one choice the grouping - each member ÷ the others, read for this one name; a line like any other: every operator takes it as its input, and a rule reads it as the chart draws it",
+          "place": "A MEMBER'S PLACE AMONG ITS GROUP'S MEMBERS BY A LINE (its input): 1 + the members whose value is larger, equals the better place, a member with no value no place - on a name's chart its place in its group (its one choice, the grouping), on a group's chart one line per member",
+          "placed": "HOW MANY OF THE GROUP'S MEMBERS HOLD A PLACE BY A LINE (its input): the count a place is read against - from the bottom a place is this + 1 - the place",
           "rule": "buy and sell lines built from the indicators on the chart (an event, conditions, AND / OR / NOT), run on the engine (library/rule_strategy.py)"}   # what a menu's hover says of an item
 NOT_OFFERED = {"close", "open", "high", "low", "volume", "dollars", "flow",     # the candle's parts: PARTS offers them
                "hull", "wma", "kalman", "lag", "ln", "poly", "std", "effort", "effpct", "fmacd", "frate", "offex"}   # machines a saved line or a measure is built of, never offered by themselves
-COMPOSITES = {"each": "each member's", "against": "close ÷ the others of its group", "deriv": "derivative", "ratio": "ratio of two indicators", "sweff": "swing efficiency", "swings": "swings (zigzag)", "rspec": "vs spectrum", "swturn": "swing turn", "swbreak": "swing break", "rule": "buy / sell rules"}
+COMPOSITES = {"each": "each member's", "against": "close ÷ the others of its group", "place": "place among its group", "placed": "how many hold a place in its group", "deriv": "derivative", "ratio": "ratio of two indicators", "sweff": "swing efficiency", "swings": "swings (zigzag)", "rspec": "vs spectrum", "swturn": "swing turn", "swbreak": "swing break", "rule": "buy / sell rules"}
 SWINGS = {"hl": "highs and lows", "cl": "closes", "vw": "VWAP"}
 BOOK = {"position:entry": "entry price", "position:sold": "share sold", "position:held": "candles held", "trade:gain": "gain %"}   # the book's lines: rules.BOOK says what each measures and whose it is
 TILE_MEASURES = {"marketcap": ("Market cap", {"signed": False, "window": False}), "return": ("Return (window)", {"signed": True, "window": True}), "price": ("Price", {"signed": False, "window": False}),
@@ -62,6 +64,7 @@ NO_VWAP = "the VWAP input reads a security's trades: a group average or an own-m
 NO_CANDLE = "a universe has no candle of its own: read its breadth, or a name's place in it"
 NO_EACH = I.NO_EACH
 AGAINST = "close~/~othersgeo"                           # A NAME'S LINE AGAINST ITS GROUP, before its grouping's tag (~g<recipe>, groups.tag): the language's own spelling, served so the page writes no copy
+PLACE_SPELLING = {"place": "rank", "placed": "placed"}   # the language's own words for a place and for how many hold one (group_facts.PLACES; indicators.MEMBER_PLACES inside each)
 AGAINST_NO_GROUP = "a group's own line has no group of its own: on a group's chart, each member ÷ the others is this line for every member"
 EACH_NO_RULE = "each member's line is a line for every member of a group: a rule reads one name"
 EACH_NO_TILE = "each member's line is a line for every member of a group: a tile shows one number per name"
@@ -193,6 +196,10 @@ def _machines(kind):
     if kind == "universe":
         no_own = {k: "a universe is read by a rule's row, never charted: read its breadth" for k in COMPOSITES}
     own = {"against": {"spec": AGAINST, "groupings": list(GROUPINGS)}}   # its one choice, the grouping: the groupings a name's group is read in, and the spelling the grouping's tag follows
+    if kind == "name":                                   # A PLACE ON A NAME'S CHART: its one choice too, the grouping its group is read in (rank~g<grouping>(line)); on a group's chart the group on view (each(rank(line)))
+        own.update({k: {"spec": PLACE_SPELLING[k], "groupings": list(GROUPINGS)} for k in PLACE_SPELLING})
+    else:
+        own.update({k: {"spec": PLACE_SPELLING[k]} for k in PLACE_SPELLING})
     return out + [dict({"key": k, "words": w, "reads": "composite", "taken": k not in no_own}, **({"why": no_own[k]} if k in no_own else {}), **({"title": TITLES[k]} if k in TITLES else {}), **own.get(k, {})) for k, w in COMPOSITES.items()]
 
 

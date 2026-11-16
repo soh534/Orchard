@@ -352,7 +352,7 @@ def _selftest():
         import groups as _g
         table_was = _g.table
         try:
-            G6 = {"ids": ["A", "B", "C"], "row": {"A": 0, "B": 1, "C": 2}, "starts": starts, "ends": ends, "group": np.array([[0, 0, 0, 0, 0, -1], [0, 0, 0, 0, 0, -1], [-1] * 6], dtype=np.int32), "count": [1, 1, 1, 1, 1, 0]}
+            G6 = {"ids": ["A", "B", "C"], "row": {"A": 0, "B": 1, "C": 2}, "starts": starts, "ends": ends, "group": np.array([[0, 0, 0, 0, 0, -1], [0, 0, 0, 0, 0, -1], [-1] * 6], dtype=np.int32), "count": [1, 1, 1, 1, 1, 0], "parent": [[-1]] * 5 + [[]], "_held": {}}
             _g.table = lambda g, size, parts=None: G6
             SU = {"kind": "super", "set": "sp500", "as_of": E(dates[4]), "window": 3, "res": "1D", "name": "A"}
 

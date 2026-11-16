@@ -2153,6 +2153,35 @@ def circle_names(tree, inside):
     return out
 
 
+def circle_parents(tree):
+    """WHICH CIRCLE IS INSIDE WHICH, the tree's own fact served beside circle_names: {node id: the id of the circle it sits in} for every node
+    under the root - the root's id for a circle under the root. With circle_names, all a grouping reads of a tree (groups.py)."""
+    out = {}
+
+    def walk(nd):
+        for c in nd.get("children") or []:
+            out[c["id"]] = nd["id"]
+            walk(c)
+    walk(tree["root"])
+    return out
+
+
+def hand_tree(marks):
+    """A TREE BUILT BY HAND (rigs): {name: the id of its own circle} -> a tree whose circles nest as their ids do ('r.0.1' inside 'r.0'), each
+    name among its own circle's atoms, the root 'r'. The rigs' one way to write a tree that groups and the lineage table both read."""
+    nodes = {"r": {"id": "r", "atoms": [], "children": []}}
+
+    def node(nid):
+        if nid not in nodes:
+            up = node(nid.rsplit(".", 1)[0])
+            nodes[nid] = {"id": nid, "atoms": [], "children": []}
+            up["children"].append(nodes[nid])
+        return nodes[nid]
+    for t, nid in marks.items():
+        node(nid)["atoms"].append(t)
+    return {"key": "hand|" + repr(sorted(marks.items())), "root": nodes["r"]}
+
+
 def held(S):
     """circle_names of the structure's tree at its moment."""
     return circle_names(world_tree(S), in_the_set(S))
