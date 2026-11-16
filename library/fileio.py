@@ -10,7 +10,10 @@ seconds; after that it is a real failure and raises. The temp name carries the p
   write_json(path, obj, **kw)   JSON (json.dumps keywords pass through)
   write_bytes(path, data)
   FileLock(path)                one writer across processes: a lock file held for a block (the candle archive's appends, the minute store's)
-  folder_lock(path)             one writer at a time for every store in path's folder, held over a whole read, change and write (saved work)
+  said(path)                    what a lock's holder says beside its lock (FileLock.say: a kept build's progress)
+  remove(path)                  a file removed, a reader's momentary refusal tried again as a replace is
+  held(path)                    whether a lock file is held now, asked without waiting (a kept build's askers in other processes: kept.one)
+  folder_lock(path)           one writer at a time for every store in path's folder, held over a whole read, change and write (saved work)
 
 Run: python fileio.py"""
 import json
@@ -19,6 +22,19 @@ import sys
 import threading
 import time
 from pathlib import Path
+
+
+def remove(path):
+    """A file removed whole, as a replace is: on Windows a reader holding it open refuses the removal for a moment - tried again for up to two
+    seconds, then a real failure that raises (never swallowed)."""
+    for attempt in range(20):
+        try:
+            os.unlink(path)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.1)
 
 
 def replace(tmp, dest):
@@ -124,7 +140,7 @@ def write_json(path, obj, **kw):
     write_text(path, json.dumps(obj, **kw))
 
 
-WIRE = None                                       # what wraps a wait on another machine: a context of (the wait's name, its words for a pane) (derivations.on_the_wire sets itself here)
+WIRE = None                                       # what wraps a wait on another machine: a context of (the wait's name, its words for a pane) (derivations.waiting sets itself here)
 WAITED = None                                     # who hears a lock's wait: (name, seconds) (derivations.waited sets itself here: an ask's log line names what it waited for)
 
 
@@ -147,6 +163,7 @@ class FileLock:
             t0 = time.time()
             while True:
                 try:
+                    self.fh.seek(0)                   # THE LOCK IS THE FILE'S FIRST BYTE, whatever the holder says after it (say): an append handle stands at the end
                     msvcrt.locking(self.fh.fileno(), msvcrt.LK_NBLCK, 1)
                     if WAITED is not None:
                         WAITED("the file lock " + self.path.stem, time.perf_counter() - t0)
@@ -167,8 +184,19 @@ class FileLock:
             fcntl.flock(self.fh.fileno(), fcntl.LOCK_EX)
         return self
 
+    def say(self, text):
+        """THE HOLDER'S WORDS, IN THE LOCK'S OWN FILE (a kept build's progress, kept.one): written after the lock's byte, read by anyone
+        (said) - no second file, so nothing a reader holds open can keep them; the lock's end clears them."""
+        data = text.encode("utf-8")
+        self.fh.truncate(1)                       # through the holding handle: the lock's byte is the holder's to lay (another handle is refused it)
+        self.fh.write(data)                       # appended after it
+        self.fh.flush()
+        self._said = True
+
     def __exit__(self, *a):
         try:
+            if getattr(self, "_said", False):
+                self.say("")
             if os.name == "nt":
                 import msvcrt
                 self.fh.seek(0)
@@ -187,6 +215,45 @@ def folder_lock(path, wait=60.0):
     write. One lock for every store in the folder, so a save that checks another store (a mix's sleeves among the saved strategies, a line nothing
     names) checks it as it stands."""
     return FileLock(Path(path).parent / "writing.lock", wait=wait)
+
+
+def said(path):
+    """What the holder of the lock file at `path` says now (FileLock.say), or None: nothing said, or no file."""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(1)
+            data = fh.read()
+    except FileNotFoundError:
+        return None
+    return data.decode("utf-8", "replace") or None
+
+
+def held(path):
+    """Is the lock file at `path` held now (FileLock) - by another process, or by another handle of this one? Asked without waiting and
+    without holding it: a lock found free is let go at once. A file that is not there is held by nobody."""
+    try:
+        fh = open(path, "r+b")
+    except (FileNotFoundError, PermissionError):
+        return False
+    try:
+        if os.name == "nt":
+            import msvcrt
+            try:
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                return True
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            return False
+        import fcntl
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        return False
+    finally:
+        fh.close()
 
 
 ROLL_AT = 5_000_000                                           # bytes: a rolling log keeps one previous file of about this size

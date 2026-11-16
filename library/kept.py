@@ -17,6 +17,12 @@ continues a run the old code made.
                                     its own waiting - never the run, which is kept for the next ask.
   load / holds / put                an entry kept under a key ({key, code, seq, keep_at, files, ...}), whether it still holds, keeping
                                     one - what an indicator kept the same way uses (indicators._kept_values).
+  one(k, path, held, make, said)    A KEPT BUILD BELONGS TO ITS KEY: the value kept at `path` made once on the machine - one process holds
+                                    the key's lock beside the kept file and makes it, every other asker waits and reads the file; the
+                                    making runs on its own thread and goes on while anyone wants it (an ask until its cancel, here or in
+                                    another process; the making a nested build is read in), stopping at its next step when nobody does;
+                                    each step's done of total is said on every waiting ask's job. begin(...) the same, started with the
+                                    machine's own want and None until made; progress(k) how far.
 
 Run: python kept.py (rigs)."""
 import atexit
@@ -26,6 +32,7 @@ import hashlib
 import importlib
 import importlib.util
 import inspect
+import json
 import os
 import pickle
 import sys
@@ -698,6 +705,201 @@ def _go(key, make, source, end, root, store, cal, latest, fl, job):
     return runs
 
 
+# ---------------------------------------------------------------- A KEPT BUILD BELONGS TO ITS KEY ---
+class Unwanted(BaseException):
+    """Raised inside a making when nobody wants it any more - every ask that waited for it was cancelled, in this process and in every
+    other. A BaseException, as derivations.JobCancelled is: no handler's `except Exception` on the way out swallows it."""
+
+
+class _Asker:
+    """ONE WHO WANTS A MAKING: an ask's job (until its cancel); the making a build is read inside (while that one is wanted: a nested build is
+    that making's own work); or, with neither, the machine's own want, which nothing cancels (a background making, a maker's round)."""
+
+    def __init__(self, job, outer):
+        self.job, self.outer = job, outer
+
+    def live(self):
+        import derivations as D
+        if self.outer is not None:
+            return self.outer.wanted()
+        return not D.is_cancelled(self.job) if self.job else True
+
+    def stop(self):
+        """The raise for one who no longer wants it: its cancel, or the making it works for unwanted."""
+        import derivations as D
+        if self.outer is not None:
+            raise Unwanted(self.outer.k)
+        raise D.JobCancelled(self.job, D.cancelled_at(self.job))
+
+
+def _lock_path(path):
+    return path.with_name(path.name + ".making")         # held by the one process making the key, which says its progress in it (FileLock.say)
+
+
+def _want_path(path, pid):
+    return path.with_name(path.name + ".want.%d" % pid)   # held by each process while it has asks waiting on the key
+
+
+_ONES = {}                                          # key -> its making in this process (_Making)
+_ONES_LOCK = threading.Lock()
+_IN = threading.local()                             # the making this thread works for: a build read inside it is wanted while it is
+
+
+class _Making:
+    """ONE MAKING OF A KEY IN THIS PROCESS: its askers, how far it is, its value or its error; on its own thread, so an asker's cancel ends
+    that asker's wait at once and the making goes on while anyone wants it. On the machine, one process makes the key (the lock beside its
+    kept file); this process's making waits there, saying the maker's progress, and reads the kept file when the lock is let go."""
+
+    def __init__(self, k, path, said):
+        self.k, self.path, self.said = k, path, said
+        self.askers = []                            # guarded by _ONES_LOCK
+        self.done = threading.Event()
+        self.value = self.error = None
+        self.prog = None                            # (done, total): this making's, or the maker's on the machine while this one waits
+        self.over = False
+        self._wrote = None
+        self._lock = None                           # the key's lock on the machine while this process makes it
+
+    def wanted_here(self):
+        with _ONES_LOCK:
+            a = list(self.askers)
+        return any(x.live() for x in a)
+
+    def wanted(self):
+        """Does anyone want it: an asker here, or a process holding its want for the key."""
+        return self.wanted_here() or self._wanted_elsewhere()
+
+    def _wanted_elsewhere(self):
+        if self.path is None:
+            return False
+        mine = _want_path(self.path, os.getpid())
+        return any(p != mine and fileio.held(p) for p in self.path.parent.glob(self.path.name + ".want.*"))
+
+    def step(self, done, total):
+        """THE MAKING'S CHECKPOINT: how far it is (said to every asker, here and in other processes), and its stop when nobody wants it."""
+        self.prog = (int(done), int(total))
+        if self._lock is not None and self.prog != self._wrote:
+            self._lock.say(json.dumps({"done": self.prog[0], "total": self.prog[1]}))
+            self._wrote = self.prog
+        if not self.wanted():
+            raise Unwanted(self.k)
+
+    def _waiting(self):
+        """While another process makes it: this one's stop when nobody here wants it, and the maker's progress read."""
+        if not self.wanted_here():
+            raise Unwanted(self.k)
+        words = fileio.said(_lock_path(self.path))
+        if words is not None:
+            try:
+                p = json.loads(words)
+                self.prog = (int(p["done"]), int(p["total"]))
+            except ValueError:
+                pass                                # met mid-write: the next look reads it whole
+
+    def run(self, held, make, on_):
+        answered.within(on_, self._run, held, make)
+
+    def _run(self, held, make):
+        import contextlib
+        import derivations as D
+        D.bind(None)                                # no ask's job speaks for the making: its askers do, at each step
+        _IN.making = self
+        stack = contextlib.ExitStack()
+        try:
+            if self.path is not None:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                stack.enter_context(fileio.FileLock(_want_path(self.path, os.getpid()), wait=None))
+                lk = stack.enter_context(fileio.FileLock(_lock_path(self.path), wait=None, check=self._waiting))
+                lk.say("")                          # a maker that died left its last words here: none of this making's
+                self._lock = lk
+            v = held()                              # made by another process while this one waited: read
+            if v is None:
+                self.prog = None
+                v = make(self.step)
+            self.value = v
+        except BaseException as e:
+            self.error = e
+        finally:
+            self._lock = None
+            try:
+                stack.close()                       # the lock's words cleared with it
+                if self.path is not None:
+                    fileio.remove(_want_path(self.path, os.getpid()))   # this process wants it no more: its want goes with it
+            except BaseException as e:
+                if self.error is None:
+                    self.error = e
+            _IN.making = None
+            with _ONES_LOCK:
+                self.over = True
+                if _ONES.get(self.k) is self:
+                    del _ONES[self.k]
+            self.done.set()
+
+
+def _join(k, path, said, asker, held, make):
+    with _ONES_LOCK:
+        m = _ONES.get(k)
+        start = m is None or m.over
+        if start:
+            m = _ONES[k] = _Making(k, path, said)
+        m.askers.append(asker)
+    if start:
+        threading.Thread(target=m.run, args=(held, make, answered.on()), name="making " + said, daemon=True).start()
+    return m
+
+
+def _leave(m, asker):
+    with _ONES_LOCK:
+        m.askers = [a for a in m.askers if a is not asker]
+
+
+def one(k, path, held, make, said):
+    """A KEPT BUILD BELONGS TO ITS KEY: MADE ONCE ON THE MACHINE, WANTED BY ITS ASKERS, ITS PROGRESS THEIRS. `held()` the kept value when it
+    holds (memory, else its file), else None; `make(step)` makes it, keeps it and returns it, calling step(done, total) at each step; `k`
+    the key in this process, `path` its kept file (None: kept in no file, one making per process); `said` what is made, in a pane's words.
+    The asker is the asking job (derivations.current), else the making this thread works for, else the machine's own want. Its wait says
+    the making's done of total on its job and stops at its cancel; the making stops at its next step when nobody wants it."""
+    import derivations as D
+    v = held()
+    if v is not None:
+        return v
+    me = _Asker(D.current(), getattr(_IN, "making", None))
+    while True:
+        m = _join(k, path, said, me, held, make)
+        try:
+            with D.waiting("a kept build", "making " + said):
+                while not m.done.wait(0.1):
+                    if not me.live():
+                        me.stop()
+                    if me.job and m.prog is not None:
+                        D.note(me.job, m.prog[0], m.prog[1])
+        finally:
+            _leave(m, me)
+        if isinstance(m.error, Unwanted):
+            if not me.live():
+                me.stop()
+            continue                                # stopped for want of askers as this one came: made again
+        if m.error is not None:
+            raise m.error
+        return m.value
+
+
+def begin(k, path, held, make, said):
+    """The kept value when it holds, else None - its making started or joined with the machine's own want, which nothing cancels (a making
+    a page asks after by polling: progress)."""
+    v = held()
+    if v is not None:
+        return v
+    _join(k, path, said, _Asker(None, None), held, make)
+    return None
+
+
+def progress(k):
+    """How far the making of `k` in this process is (done, total) - its own, or the maker's on the machine it waits for - or None."""
+    m = _ONES.get(k)
+    return m.prog if m is not None else None
+
+
 def answered_keys(key, rec, at, before=None):
     """WHAT A KEPT ENTRY IS KEYED BY, FROM THE ANSWERS ITS MAKING WAS GIVEN (answered.py: written by the answerers), through
     the moment `at` it is kept at, with the entry it continued (`before`): the world's answers by the world's digest of those cells through
@@ -849,6 +1051,230 @@ def build(n):
         {"simulate", "matcher", "execution", "rule_strategy", "timeline"} <= mods and not (mods & NOT_THE_CODE) and "lines" in NOT_THE_CODE and "serve" not in mods and not any(k.endswith(".build_matrix") or k.endswith(".keep_cube") or "selftest" in k for k in fns), sorted(mods))
 
 
+_ONE_CHILD = r'''
+import json, os, sys, threading, time
+sys.path.insert(0, {lib!r})
+from pathlib import Path
+import derivations as D, fileio, kept as KP
+path, log, here, name, N, DT = Path({path!r}), Path({log!r}), Path({here!r}), {name!r}, {n!r}, {dt!r}
+(here / ("pid." + name)).write_text(str(os.getpid()))
+def held():
+    return path.read_bytes() if path.exists() else None
+def make(step):
+    for i in range(N):
+        with open(log, "a") as f:
+            f.write("step %d %d %.4f\n" % (os.getpid(), i, time.time()))
+        step(i, N)
+        while i == 0 and not (here / "go").exists():   # the maker holds at its first step until the rig has seen every role in place
+            step(i, N)
+            time.sleep(0.01)
+        time.sleep(DT)
+    data = ("made by %d" % os.getpid()).encode()
+    fileio.write_bytes(path, data)
+    with open(log, "a") as f:
+        f.write("made %d %.4f\n" % (os.getpid(), time.time()))
+    return data
+job = "rig-%d" % os.getpid()
+seen = []
+def watch():
+    while True:
+        p = D.get_progress(job)
+        if p and p["total"]:
+            seen.append((p["done"], p["total"], p["said"]))
+        time.sleep(0.02)
+def cancelling():
+    while not (here / ("cancel." + name)).exists():
+        time.sleep(0.005)
+    with open(log, "a") as f:
+        f.write("cancel %d %.4f\n" % (os.getpid(), time.time()))
+    D.cancel_job(job)
+threading.Thread(target=watch, daemon=True).start()
+threading.Thread(target=cancelling, daemon=True).start()
+D.bind(job)
+out = {{"pid": os.getpid()}}
+try:
+    out["got"] = KP.one(("rig", str(path)), path, held, make, "a rig's table").decode()
+except D.JobCancelled as e:
+    out["after_ms"] = e.after_ms()
+out["seen"] = seen[-1] if seen else None
+out["first_seen"] = seen[0] if seen else None
+with open(here / ("ended." + name), "w") as f:
+    f.write("1")
+for m in list(KP._ONES.values()):
+    m.done.wait()                                   # a process lives on: its making goes on while it is wanted, here or elsewhere
+time.sleep(0.3)
+print("OUT " + json.dumps(out), flush=True)
+'''
+
+
+def _one_selftest(chk):
+    """A KEPT BUILD BELONGS TO ITS KEY: three processes asking one key; a cancel with one asker; a cancel while another process asks; the
+    askers' words. EVERY ROLE IS PLACED BY WHAT IS SEEN, never by time: the maker is started alone and is the maker once its lock is held and
+    its first step said (it then holds there until `go`); each other asker is seen waiting by its want file; a cancel is sent, then seen."""
+    import subprocess
+    import tempfile
+    import json as _json
+    import derivations as D
+    lib = str(Path(__file__).resolve().parent)
+
+    def child(d, name, n=30, dt=0.05):
+        code = _ONE_CHILD.format(lib=lib, path=str(Path(d) / "table.bin"), log=str(Path(d) / "log.txt"), here=str(d), name=name, n=n, dt=dt)
+        return subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def until(cond, what):
+        t0_ = time.time()
+        while not cond():
+            if time.time() - t0_ > 60:
+                raise RuntimeError("the rig never saw " + what)
+            time.sleep(0.005)
+
+    def pid_of(d, name):
+        f_ = Path(d) / ("pid." + name)
+        until(lambda: f_.exists() and f_.read_text().strip(), name + "'s pid")
+        return f_.read_text().strip()
+
+    def making(d, name):
+        lk_ = Path(d) / "table.bin.making"
+        pid_of(d, name)
+        until(lambda: fileio.held(lk_) and fileio.said(lk_), name + " making (its lock held, its first step said)")
+
+    def waiting(d, name):
+        w_ = Path(d) / ("table.bin.want." + pid_of(d, name))
+        until(w_.exists, name + " waiting (its want file)")
+
+    def send(d, what):
+        (Path(d) / what).write_text("1")
+
+    def out_of(p):
+        o, e = p.communicate(timeout=120)
+        got = [ln_ for ln_ in o.splitlines() if ln_.startswith("OUT ")]
+        return _json.loads(got[-1][4:]) if got else {"error": (e or o)[-600:]}
+
+    def log_of(d):
+        return [ln_.split() for ln_ in (Path(d) / "log.txt").read_text().splitlines()] if (Path(d) / "log.txt").exists() else []
+    with tempfile.TemporaryDirectory() as d:
+        stop_reading, read_seen = threading.Event(), []
+
+        def reader():                                              # A READER THAT HOLDS ON: the lock's file open from the first look to after the maker's end, its words and every want read all along
+            lk_, fh_ = Path(d) / "table.bin.making", None
+            while not stop_reading.is_set():
+                if fh_ is None and lk_.exists():
+                    fh_ = open(lk_, "rb")
+                read_seen.append(fileio.said(lk_))
+                for w_ in Path(d).glob("table.bin.want.*"):
+                    fileio.held(w_)
+                time.sleep(0.005)
+            if fh_ is not None:
+                fh_.close()
+        rt = threading.Thread(target=reader)
+        rt.start()
+        ps = [child(d, "a")]
+        making(d, "a")                                             # the first IS the maker; then two more ask the same key and are seen waiting
+        ps += [child(d, "b"), child(d, "c")]
+        waiting(d, "b")
+        waiting(d, "c")
+        send(d, "go")
+        outs = [out_of(p) for p in ps]
+        left = sorted(p_.name for p_ in Path(d).iterdir() if p_.name.startswith("table.bin"))
+        words_left = fileio.said(Path(d) / "table.bin.making")
+        stop_reading.set()
+        rt.join()
+        L = log_of(d)
+        makers = sorted({r_[1] for r_ in L if r_[0] == "made"})
+        stepped = sorted({r_[1] for r_ in L if r_[0] == "step"})
+        chk("ONE MAKING PER KEY ON THE MACHINE: three processes ask one key - one makes it, two wait and read its file; the same bytes for all three",
+            len(makers) == 1 and stepped == makers and len({o_.get("got") for o_ in outs}) == 1 and outs[0].get("got") == "made by %s" % makers[0], (makers, stepped, outs))
+        w_ = outs[2].get("seen")
+        chk("...EVERY ASK WAITING ON IT CARRIES ITS PROGRESS: a waiting process's job says the maker's done of total and what is made (derivations.get_progress, the pane's poll)",
+            w_ is not None and w_[1] == 30 and 0 < w_[0] < 30 and w_[2] == "making a rig's table" and outs[1].get("first_seen") is not None, (outs[1], outs[2]))
+        chk("...NOTHING OF THE MAKING IS LEFT, A READER HOLDING THE LOCK'S FILE OPEN ACROSS THE MAKER'S END: beside the kept file only its lock, held by nobody and saying nothing; no want; the progress was read in the lock's own file meanwhile",
+            left == ["table.bin", "table.bin.making"] and words_left is None and not fileio.held(Path(d) / "table.bin.making") and any(w_ for w_ in read_seen),
+            (left, words_left, sum(1 for w_ in read_seen if w_)))
+    with tempfile.TemporaryDirectory() as d:
+        p_ = child(d, "a", n=40, dt=0.1)
+        making(d, "a")
+        send(d, "cancel.a")                                         # sent, never timed: the maker is held at its first step, its only asker cancelled
+        o_ = out_of(p_)
+        L = log_of(d)
+        t_c = [float(r_[2]) for r_ in L if r_[0] == "cancel"]
+        after = [r_ for r_ in L if r_[0] == "step" and t_c and float(r_[3]) > t_c[0]]
+        chk("A CANCEL WITH ONE ASKER STOPS THE MAKING WITHIN ONE STEP: its ask answers at its cancel, the making takes no step after the one it is in, nothing is kept; its lock is held by nobody and says nothing, its last words cleared with it",
+            bool(t_c) and o_.get("after_ms") is not None and o_["after_ms"] < 300 and len(after) <= 1 and not any(r_[0] == "made" for r_ in L) and not (Path(d) / "table.bin").exists()
+            and fileio.said(Path(d) / "table.bin.making") is None and not fileio.held(Path(d) / "table.bin.making"), (o_, after, fileio.said(Path(d) / "table.bin.making")))
+    with tempfile.TemporaryDirectory() as d:
+        a_ = child(d, "a")
+        making(d, "a")
+        b_ = child(d, "b")
+        waiting(d, "b")
+        send(d, "cancel.a")                                         # the maker's own ask cancelled while the other is seen waiting
+        until((Path(d) / "ended.a").exists, "a's ask answered")
+        send(d, "go")
+        oa, ob = out_of(a_), out_of(b_)
+        L = log_of(d)
+        makers = sorted({r_[1] for r_ in L if r_[0] == "made"})
+        chk("A CANCEL WITH TWO ASKERS LEAVES IT RUNNING FOR THE OTHER: the maker's own ask is cancelled and answers at once; the making goes on, made once, and the other process reads it",
+            oa.get("after_ms") is not None and oa["after_ms"] < 300 and makers == [str(oa.get("pid"))] and ob.get("got") == "made by %s" % oa.get("pid")
+            and len({r_[1] for r_ in L if r_[0] == "step"}) == 1, (oa, ob, makers))
+    # in one process: two asks, one cancelled; a build read inside a making is that making's own work
+    made_n, steps = [0], []
+    with tempfile.TemporaryDirectory() as d:
+        pth = Path(d) / "x.bin"
+
+        def mk(step):
+            made_n[0] += 1
+            for i in range(40):
+                steps.append(time.time())
+                step(i, 40)
+                time.sleep(0.03)
+            return "made"
+        res = {}
+
+        def ask(job):
+            D.bind(job)
+            try:
+                res[job] = one(("rig-in", str(pth)), pth, lambda: None, mk, "a rig's table")
+            except D.JobCancelled:
+                res[job] = ("cancelled", time.time())
+        ts = [threading.Thread(target=ask, args=("in-a",)), threading.Thread(target=ask, args=("in-b",))]
+        for t_ in ts:
+            t_.start()
+        k_in = ("rig-in", str(pth))
+        until(lambda: k_in in _ONES and len(_ONES[k_in].askers) == 2 and steps, "both asks on one making, and its first step")
+        D.cancel_job("in-a")                                        # sent once both are seen asking
+        for t_ in ts:
+            t_.join()
+        chk("...in one process the same: the cancelled ask answers at its cancel, the making goes on for the other and is made once",
+            res.get("in-b") == "made" and isinstance(res.get("in-a"), tuple) and made_n[0] == 1 and len(steps) == 40, (res, made_n, len(steps)))
+        inner_steps, outer_res = [], {}
+
+        def inner_mk(step):
+            for i in range(200):
+                inner_steps.append(time.time())
+                step(i, 200)
+                time.sleep(0.02)
+            return "inner"
+
+        def outer_mk(step):
+            step(0, 1)
+            return one(("rig-inner", str(pth)), Path(d) / "inner.bin", lambda: None, inner_mk, "a rig's inner table")
+
+        def ask_outer():
+            D.bind("out-a")
+            try:
+                outer_res["v"] = one(("rig-outer", str(pth)), Path(d) / "outer.bin", lambda: None, outer_mk, "a rig's outer table")
+            except D.JobCancelled:
+                outer_res["at"] = time.time()
+        t_ = threading.Thread(target=ask_outer)
+        t_.start()
+        until(lambda: inner_steps, "the inner making's first step")
+        D.cancel_job("out-a")                                       # sent once the nested making is seen under way
+        t_.join()
+        time.sleep(0.5)
+        late = [s_ for s_ in inner_steps if s_ > outer_res.get("at", 0) + 0.1]
+        chk("...A BUILD READ INSIDE A MAKING IS THAT MAKING'S WORK: its only asker cancelled, the outer making stops and the inner one with it",
+            "at" in outer_res and not late and len(inner_steps) < 200 and not _ONES, (outer_res, len(inner_steps), len(late), list(_ONES)))
+
+
 def _constants_selftest(chk):
     """A KEPT DERIVATION'S CODE IS NO PROCESS'S MEMORY: a code identity is the same however much work the process has done, and no module
     a code identity follows writes a name that code identity reads as a constant."""
@@ -988,6 +1414,7 @@ def _selftest():
     chk("WHO ANSWERED A CANDLE IS WRITTEN BY THE ANSWERER: the recorder's own rigs (answered.py), beneath every key here", answered._selftest())
     _answered_world_selftest(chk)
     _constants_selftest(chk)
+    _one_selftest(chk)
     # A KEPT STAGE LIVES WHILE THE RUN MADE FROM IT IS KEPT: N entries read by one making, its run held, asked again; the run let go, asked again
     import gc
     held_root = Path(tempfile.mkdtemp(prefix="orchard-held-"))
