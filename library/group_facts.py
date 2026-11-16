@@ -406,6 +406,57 @@ def _geo_of(g, size, parts, less):
     return out
 
 
+_BASE_HEAD = re.compile(r"(?:%s)(?::[1-9][0-9]*)?%s" % ("|".join(NAMES), _TAG))
+
+
+def bases_in(spec):
+    """THE GROUP FACTS A LINE READS, each its base as split() reads it ('othersgeo~g<T>', 'rank~g<T>(ret:21)'), in the order written - a ratio's sides, the line under a machine, at any depth."""
+    import indicators as I
+    s = I.resolve(spec)
+    out, k = [], 0
+    while True:
+        m = _BASE_HEAD.search(s, k)
+        if m is None:
+            return out
+        end, depth = m.end(), 0
+        if end < len(s) and s[end] == "(":                                      # its line, to its own closing parenthesis
+            for q in range(end, len(s)):
+                depth += {"(": 1, ")": -1}.get(s[q], 0)
+                if depth == 0:
+                    end = q + 1
+                    break
+        base = s[m.start():end]
+        if split(base) is not None and base not in out:
+            out.append(base)
+        k = m.end()
+
+
+def read_by(base, size, name, ats, parts=_c.SESSION):
+    """A LINE AGAINST ITS GROUP SAYS THE GROUP IT READ: at each moment of `ats` (epoch-ms, the moment a chart candle is read through), the names the
+    name's group fact read there - from the one owner of a group's names (groups.held_at) and the slot the fact reads: a place, a group's value or
+    its line read the group chosen at the slot's close, a step over a candle (the others' average) the group chosen when it began (_geo_of); the
+    others' average reads the group less the name itself. Runs [{"i": the first moment's index, "n": how many, "ids": the names}], a new run where
+    the names change."""
+    fname, g, _inner = split(base)
+    G = _g.table(g, size, parts)
+    i = G["row"].get(name)
+    ends = np.asarray(G["ends"], dtype=np.int64) // 1_000_000
+    back = 1 if fname in GEO else 0
+    less = GEO.get(fname, False)
+    out, prev = [], None
+    for k, at in enumerate(ats):
+        j = int(np.searchsorted(ends, int(at), side="right")) - 1 - back       # the slot known by then, and the group it read
+        rows = ()
+        if i is not None and j >= 0:
+            lab = int(G["group"][i, j])
+            if lab >= 0:
+                rows = tuple(int(r) for r in _g.held_at(G, j)[lab] if not (less and int(r) == i))
+        if rows != prev:
+            out.append({"i": k, "n": len(rows), "ids": [G["ids"][r] for r in rows]})
+            prev = rows
+    return out
+
+
 ENDS = ("top", "bottom")                           # the two ends one line of places is read from
 END_SIGN = "bottom|"                               # a place's series from the bottom, on the door (end_series)
 
@@ -910,6 +961,13 @@ def _places_rig(chk):
             not same(from_bottom(old), bottom) and [k for k in range(5) if old(v4)[k] <= 1] == [], (from_bottom(old).tolist(), old(v4).tolist()))
         turned = lambda v: place_among(v)[0]                            # broken on purpose: the order not turned at the bottom
         chk("...RED with the order not turned (the bottom read as the top)", not same(from_bottom(turned), bottom))
+        ats_ = [int(e_) // 1_000_000 for e_ in en_]
+        rb_r, rb_o = read_by("rank" + T + "(close)", g["res"], "A", ats_), read_by("othersgeo" + T, g["res"], "A", ats_)
+        chk("A LINE AGAINST ITS GROUP SAYS THE GROUP IT READ, by hand: A's place read the circle chosen at each close - A B C D E through slot 2, A B C D F from slot 3; the others' average read the circle "
+            "chosen when each candle began, less A - none at the first, B C D E over slots 1 to 3, B C D F from slot 4; the bases a line reads, at any depth",
+            rb_r == [{"i": 0, "n": 5, "ids": list("ABCDE")}, {"i": 3, "n": 5, "ids": list("ABCDF")}] and rb_o == [{"i": 0, "n": 0, "ids": []}, {"i": 1, "n": 4, "ids": list("BCDE")}, {"i": 4, "n": 4, "ids": list("BCDF")}]
+            and bases_in("sma:20(close~/~othersgeo" + T + ")") == ["othersgeo" + T] and bases_in("rank" + T + "(close)~/~othersgeo" + T) == ["rank" + T + "(close)", "othersgeo" + T] and bases_in("sma:20(close)") == [],
+            (rb_r, rb_o))
         # THE OWNER'S WORD, EACH BREAK RED: the one definition replaced by a wrong one, the hand table above must turn red - ties counted apart,
         # a member with no value counted (last), the count counting the unplaced
         owner = globals()["place_among"]

@@ -2298,9 +2298,10 @@ def _two_views():
 
     def fact(spec, size, name, t0=None, t1=None, eth="0"):    # the group fact's own table, from its first candle (as group_facts reads it): Y's closes stand for it
         return [dict(c_) for c_ in tape["Y"] if (t0 is None or c_["t"] >= t0)]
-    was = globals()["series_candles"], dq._load, globals()["_kept_values"], GF_.candles
+    was = globals()["series_candles"], dq._load, globals()["_kept_values"], GF_.candles, GF_.read_by
     globals()["series_candles"] = lambda tk, g, r, t0, t1, e, o: [c_ for c_ in tape[tk or "X"] if t0 is None or c_["t"] >= t0]
     dq._load, globals()["_kept_values"], GF_.candles = (lambda: {}), kept, fact
+    GF_.read_by = lambda base, size, name, ats, parts=None: [{"i": 0, "n": 0, "ids": []}]   # the stand-in group fact holds no group: it read no names
     moved = []
     try:
         whole = indicators(specs, ticker="X", res=day)
@@ -2317,7 +2318,7 @@ def _two_views():
                 if bad is not None:
                     moved.append((k_, bad, a_[bad] if bad < len(a_) else None, b_[bad] if bad < len(b_) else None))
     finally:
-        globals()["series_candles"], dq._load, globals()["_kept_values"], GF_.candles = was
+        globals()["series_candles"], dq._load, globals()["_kept_values"], GF_.candles, GF_.read_by = was
     out = [k for k in REGISTRY if k in VIEW_FREE_NOT] + [k for k in VIEW_FREE_NOT if k not in REGISTRY]
     return moved, out
 
@@ -3180,6 +3181,20 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
             cols[fact_text(spec, k)] = [v[k] for v in vals]
         if lines_named(name):                                    # outputs that are a function of its parameters: the server's to name, under its spec, in their order; each column that spec and the line's name
             meta[spec] = {"lines": list(outs)}
+    if ticker is not None and group is None:                     # A LINE AGAINST ITS GROUP SAYS THE GROUP IT READ: at each candle, the names of each group fact it reads there (group_facts.read_by), served with the line
+        import group_facts as _gf
+        ats = [_c.through(c_) for c_ in cands]
+        for spec_in in specs:
+            if (meta.get(spec_in) or {}).get("error"):
+                continue
+            try:
+                bases = _gf.bases_in(spec_in)
+                if bases:
+                    _b, tk_, sz_ = split_source(spec_in)
+                    read = {b_: [dict(r_, t=cands[r_["i"]]["t"]) for r_ in _gf.read_by(b_, sz_ or res, tk_ or ticker, ats)] for b_ in bases}
+                    meta[spec_in] = dict(meta.get(spec_in) or {}, read=read)
+            except ValueError as ex_:
+                meta[spec_in] = _said.refused(str(ex_))
     return {"n": len(cands), "cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "ghosts": ghosts, "meta": meta, "shades": shades, "rays": rays, "ribbon": ribbon, "events": events}
 
 
