@@ -27,9 +27,9 @@ import env  # noqa: E402,F401                        # where this process stands
 KINDS = {"name": "a name", "group": "a group", "sector": "a sector", "lifelong": "a lifelong circle", "universe": "a universe"}   # what a line is read of
 TILE = "tile"                                            # a tile of a set: what the map's two boxes and the List's measure can show
 GROUPS = ("group", "sector", "lifelong")                 # the subjects whose one thing of their own is a line
-PARTS = {"open": "open", "high": "high", "low": "low", "close": "close", "volume": "volume", "dollars": "dollar volume", "flow": "money flow"}
-PART_PANE = {"open": "price", "high": "price", "low": "price", "close": "price", "volume": "vol", "dollars": "vol", "flow": None}   # the pane a line of it draws on: None one of its own (the money flow, signed dollars, 2026-11-02)
-MACHINES = {"dvol": "$ volume", "adx": "ADX", "atr": "ATR", "beta": "beta vs SPY", "boll": "Bollinger", "cmf": "CMF", "cmffine": "CMF (fine)", "streak": "candle streak", "chop": "choppiness index",
+PARTS = {k: v[0] for k, v in RL.CANDLE_PARTS.items()}             # THE CANDLE'S FACTS (rules.CANDLE_PARTS, their one owner): a rule row reads any of them as a line, and an indicator takes any as its source
+PART_PANE = {k: v[1] for k, v in RL.CANDLE_PARTS.items()}         # the pane a line of it draws on
+MACHINES = {"dvol": "$ volume", "flow": "money flow", "adx": "ADX", "atr": "ATR", "beta": "beta vs SPY", "boll": "Bollinger", "cmf": "CMF", "cmffine": "CMF (fine)", "streak": "candle streak", "chop": "choppiness index",
             "crsi": "Connors RSI", "ibs": "IBS", "ema": "EMA", "impact": "impact λ", "kama": "KAMA", "macd": "MACD", "rangepct": "range %", "ret": "return", "rsi": "RSI", "secavg": "sector avg",
             "secspy": "sector vs SPY", "sma": "SMA", "spectrum": "spectrum EMA", "align": "spectrum alignment", "subavg": "subsector avg", "subsec": "subsector vs sector", "sum": "sum over n candles",
             "vwema": "VWEMA", "rbeta": "vs market β", "rsec": "vs sector", "rspy": "vs SPY", "rsub": "vs subsector", "nvwap": "VWAP (net $)", "rvwap": "VWAP (range)", "wiggle": "wiggle (lifetime)"}   # the add row's words
@@ -39,8 +39,9 @@ TITLES = {"ibs": "INTERNAL BAR STRENGTH: where each candle closed in its own ran
           "against": "A NAME'S LINE AGAINST ITS GROUP: its close over the geometric average of the others of its group (one continuous line through time), its one choice the grouping - each member ÷ the others, read for this one name; a line like any other: every operator takes it as its input, and a rule reads it as the chart draws it",
           "place": "A MEMBER'S RANK INSIDE ITS GROUP BY A LINE (its input): 1 + the members whose value is larger, equals share the better rank, a member with no value no rank - on a name's chart its rank in its group (its one choice, the grouping), on a group's chart one line per member; a rule reads it from the top or from the bottom",
           "placed": "HOW MANY OF THE GROUP'S MEMBERS ARE RANKED BY A LINE (its input): the count a rank is read against",
+          "flow": "THE CANDLE'S MONEY FLOW, in millions of dollars, signed: its dollar volume times ((close - low) - (high - close)) / (high - low) - an indicator computed from the candle's facts; a sum of it over n candles is net flow",
           "rule": "buy and sell lines built from the indicators on the chart (an event, conditions, AND / OR / NOT), run on the engine (library/rule_strategy.py)"}   # what a menu's hover says of an item
-NOT_OFFERED = {"close", "open", "high", "low", "volume", "dollars", "flow",     # the candle's parts: PARTS offers them
+NOT_OFFERED = set(RL.CANDLE_PARTS) | {                         # the candle's facts: PARTS offers them
                "hull", "wma", "kalman", "lag", "ln", "poly", "std", "effort", "effpct", "fmacd", "frate", "offex"}   # machines a saved line or a measure is built of, never offered by themselves
 COMPOSITES = {"each": "each member's", "against": "close ÷ the others of its group", "place": "rank inside its group", "placed": "how many are ranked in its group", "deriv": "derivative", "ratio": "ratio of two indicators", "sweff": "swing efficiency", "swings": "swings (zigzag)", "rspec": "vs spectrum", "swturn": "swing turn", "swbreak": "swing break", "rule": "buy / sell rules"}
 SWINGS = {"hl": "highs and lows", "cl": "closes", "vw": "VWAP"}
@@ -337,11 +338,11 @@ def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):
     chk("A NAME TAKES EVERY PART OF ITS CANDLE, ITS OWN", all(n[p]["taken"] and n[p]["how"] == "own" for p in PARTS), n)
     for kind in GROUPS:
         g = by(kind, "parts")
-        chk("%s: ITS CLOSE AND ITS OPEN ARE ITS OWN LINE'S; IT HAS NO HIGH OR LOW; ITS VOLUME, DOLLARS AND MONEY FLOW ARE ITS MEMBERS', ADDED UP" % KINDS[kind].upper(),
-            g["close"]["how"] == "line" and g["open"]["how"] == "line" and not g["high"]["taken"] and not g["low"]["taken"] and g["high"]["why"] == NO_HIGH_LOW == g["low"]["why"] and all(g[p]["how"] == "sum" for p in ("volume", "dollars", "flow")), g)
+        chk("%s: ITS CLOSE AND ITS OPEN ARE ITS OWN LINE'S; IT HAS NO HIGH OR LOW; ITS VOLUME AND DOLLARS ARE ITS MEMBERS', ADDED UP" % KINDS[kind].upper(),
+            g["close"]["how"] == "line" and g["open"]["how"] == "line" and not g["high"]["taken"] and not g["low"]["taken"] and g["high"]["why"] == NO_HIGH_LOW == g["low"]["why"] and all(g[p]["how"] == "sum" for p in ("volume", "dollars")), g)
         m = by(kind, "machines")
-        chk("...an average of the line is the line's; a rate is its members' mean; an average of each member's own price and the ATR are not taken, each saying why",
-            m["sma"]["how"] == "line" and m["ibs"]["how"] == "mean" and m["dvol"]["how"] == "sum" and not m["vwema"]["taken"] and "own price" in m["vwema"]["why"] and not m["atr"]["taken"] and "price" in m["atr"]["why"], {k: m[k] for k in ("sma", "ibs", "dvol", "vwema", "atr")})
+        chk("...an average of the line is the line's; the money flow, an indicator, its members' added up; a rate is its members' mean; an average of each member's own price and the ATR are not taken, each saying why",
+            m["sma"]["how"] == "line" and m["ibs"]["how"] == "mean" and m["dvol"]["how"] == "sum" and m["flow"]["how"] == "sum" and "flow" not in g and not m["vwema"]["taken"] and "own price" in m["vwema"]["why"] and not m["atr"]["taken"] and "price" in m["atr"]["why"], {k: m[k] for k in ("sma", "ibs", "dvol", "vwema", "atr")})
         ln = by(kind, "lines")
         chk("...the saved lines as the rule says: net flow added up, CMF averaged, a return the line's own", ln["netflow"]["how"] == "sum" and ln["cmf"]["how"] == "mean" and ln["return"]["how"] == "line", ln)
         sw = by(kind, "swings")

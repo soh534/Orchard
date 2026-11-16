@@ -6773,8 +6773,8 @@
     log(ok, NAME, note);
   });
 
-  // brings its seven parts (the money flow among them since 2026-11-02: a part measuring dollars), its subject ("ticker" first) and its candles ("as the chart" first); every line speaks one list; a dollar-volume
-  // floor in $M; a dollar-volume line's objects are a number, the candle (its parts measuring dollars - dollar volume and money flow; the price parts greyed) and dollar-volume
+  // brings its six facts (the money flow is an indicator, no fact of the candle), its subject ("ticker" first) and its candles ("as the chart" first); every line speaks one list; a dollar-volume
+  // floor in $M; a dollar-volume line's objects are a number, the candle (its fact measuring dollars - dollar volume; the price facts greyed) and dollar-volume
   // lines, never an average of price; SPY's close says SPY by its ticker; the engine runs the rule
   await step("the years x months grid: the server's months compound to the run's gain, each by hand from the served values, the same numbers at another chart size; the pane draws them", async () => {
     let ok = false, note = "";
@@ -7588,8 +7588,8 @@
     log(ok, "picking a row's line keeps how it is read: its rank, its word and its number stay when the new line's words hold them, and a word they do not hold asks to be chosen and sends nothing", note);
   });
 
-  await step("the candle in every rule row: its seven parts, its security and its candles once a row picks it; one list of words for every line; a dollar-volume floor in $M; a dollar-volume line compared only with dollar volume; SPY's close named by its ticker; the engine runs it", async () => {
-    const NAME = "the candle in every rule row: its seven parts, its security and its candles once a row picks it; one list of words for every line; a dollar-volume floor in $M; a dollar-volume line compared only with dollar volume; SPY's close named by its ticker; the engine runs it";
+  await step("the candle in every rule row: its six facts, its security and its candles once a row picks it; one list of words for every line; a dollar-volume floor in $M; a dollar-volume line compared only with dollar volume; SPY's close named by its ticker; the engine runs it", async () => {
+    const NAME = "the candle in every rule row: its six facts, its security and its candles once a row picks it; one list of words for every line; a dollar-volume floor in $M; a dollar-volume line compared only with dollar volume; SPY's close named by its ticker; the engine runs it";
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
     let ok = false, note = "";
     try {
@@ -7611,7 +7611,7 @@
       const offered = subj.includes("candle") && subj.includes(String(sd.id)) && !["close", "volume", "dollars"].some(v => subj.includes(v));   // the candle once, beside the indicators: the chart's three lines are its parts now
       set("buy.0.while.0", "chip", "candle");
       const parts = [...el("buy.0.while.0", "part").options].filter(o => o.value).map(o => o.value).join(), secSel = el("buy.0.while.0", "sec"), resSel = el("buy.0.while.0", "res");
-      const firsts = parts === "open,high,low,close,volume,dollars,flow" && secSel.value === "" && secSel.options[secSel.selectedIndex].textContent === "ticker" && resSel.value === "" && resSel.options[resSel.selectedIndex].textContent === "as the chart";
+      const firsts = parts === "open,high,low,close,volume,dollars" && secSel.value === "" && secSel.options[secSel.selectedIndex].textContent === "ticker" && resSel.value === "" && resSel.options[resSel.selectedIndex].textContent === "as the chart";
       set("buy.0.while.0", "part", "dollars"); set("buy.0.while.0", "res", "1D"); flush();
       const grp = (p2, lbl) => [...el(p2, "what").querySelectorAll('optgroup[label^="' + lbl + '"] option')].map(o => o.value);
       const oneList = grp("buy.0.while.0", "the moment it").join() === "cross_up,cross_down" && grp("buy.0.while.0", "while it").join() === "above,below";
@@ -7623,7 +7623,7 @@
       const objOk = objs.includes("num") && objs.includes("candle") && objs.includes(String(sd.id)) && !objs.includes(String(sp.id));   // a number, the candle, a dollar-volume line (its own, read at another offset) - never an average of price
       set("sell.0.while.0", "obj", "candle"); flush();
       const live = () => [...el("sell.0.while.0", "obj.part").options].filter(o => o.value && !o.disabled).map(o => o.value).join();
-      const greyOk = await until(() => { flush(); return live() === "dollars,flow"; }, 15000), liveSaw = live();   // against an average of dollar volume, the candle's parts measuring dollars: its dollar volume and its money flow (2026-11-02)
+      const greyOk = await until(() => { flush(); return live() === "dollars"; }, 15000), liveSaw = live();   // against an average of dollar volume, the candle's one fact measuring dollars: its dollar volume (the money flow is an indicator, no fact of the candle)
       set("sell.0.while.0", "obj", "num"); set("sell.0.while.0", "num", "50"); set("sell.0.while.0", "per", "1D");
       click("addc", "buy.0");
       const rowP = [...ed.querySelectorAll('[data-f="chip"]')].map(x => x.dataset.p).filter(p2 => /^buy\.0\.while\.\d+$/.test(p2)).pop();
@@ -7638,7 +7638,7 @@
       const sr = JSON.stringify(ruleServer(d, 0, 10)), txt = ruleText(d);
       const sizedOk = sr.includes('"src":"dollars~s/1D"') && txt.includes("dollar volume · " + sizeWords("1D") + " is above 50 per " + sizeWords("1D") + " candle") && txt.includes(indLabel(sd) + " · as the chart");
       ok = offered && firsts && oneList && numUnit && objOk && greyOk && spyNamed && sizedOk && runs;
-      note = "the candle offered once, the three lines gone=" + offered + " | its seven parts, ticker and as the chart first=" + firsts + " (" + parts + ") | one list of words=" + oneList + " | a number in $M=" + numUnit + " | a dollar-volume line's objects=" + objOk + " (" + objs.join(",") + ") | the candle's parts against it: dollar volume and money flow=" + greyOk + " (" + liveSaw + ") | SPY's close by its ticker=" + spyNamed + " | every line says its candles=" + sizedOk + " | " + (err || R.length + " trades");
+      note = "the candle offered once, the three lines gone=" + offered + " | its six facts, ticker and as the chart first=" + firsts + " (" + parts + ") | one list of words=" + oneList + " | a number in $M=" + numUnit + " | a dollar-volume line's objects=" + objOk + " (" + objs.join(",") + ") | the candle's parts against it: dollar volume and money flow=" + greyOk + " (" + liveSaw + ") | SPY's close by its ticker=" + spyNamed + " | every line says its candles=" + sizedOk + " | " + (err || R.length + " trades");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; flush(); }
     log(ok, NAME, note);
@@ -7858,18 +7858,24 @@
     finally { $("colorMetric").value = colWas; $("colorMetric").dispatchEvent(new Event("change")); flush(); $("colorParamN").value = nWas; clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("change")); flush(); _cur.map = curWas; flush(); }
     log(ok, NAME, note);
   });
-  await step("net flow on the chart: 'net flow' in the add menu by the table's word and a sum of money flow built by hand are one chip 'net flow 21' in a pane of its own, the map's box says the same word, AAPL's value the treemap's net flow at the cursor", async () => {
-    const NAME = "net flow on the chart: 'net flow' in the add menu by the table's word and a sum of money flow built by hand are one chip 'net flow 21' in a pane of its own, the map's box says the same word, AAPL's value the treemap's net flow at the cursor";
+  await step("net flow on the chart: the money flow is an indicator added from the type menu in a pane of its own, never a fact under 'on'; a sum of it built by hand and 'net flow' in the add menu by the table's word are one chip 'net flow 21', the map's box says the same word, AAPL's value the treemap's net flow at the cursor", async () => {
+    const NAME = "net flow on the chart: the money flow is an indicator added from the type menu in a pane of its own, never a fact under 'on'; a sum of it built by hand and 'net flow' in the add menu by the table's word are one chip 'net flow 21', the map's box says the same word, AAPL's value the treemap's net flow at the cursor";
     const colWas = $("colorMetric").value, offWas = $("colorOffset").value, grpWas = $("mapGroup").value, typeWas = $("indType").value, tkWas = selectedTicker, n0 = activeInds.length;
-    let ok = false, note = "", curWas, d = null, d2 = null;
+    let ok = false, note = "", curWas, d = null, d2 = null, fl = null;
     try {
       selectedTicker = ID.AAPL; _dockOpen.chart = true; _dockOpen.map = true; flush();
       $("indType").value = "sum"; $("indType").dispatchEvent(new Event("change", { bubbles: true })); flush();
-      const offered = [...$("indOn").options].some(o => o.value === "line:flow");                                                       // the money flow among the lines a sum can read
-      $("indPeriod").value = "21"; $("indOn").value = "line:flow"; $("indOn").dispatchEvent(new Event("change", { bubbles: true }));
-      $("indAdd").click(); await until(() => activeInds.length > n0, 5000); flush();
+      const asFact = [...$("indOn").options].some(o => o.value === "line:flow");                                                         // the money flow is no fact of the candle: not under 'on' before it is added
+      $("indType").value = "flow"; $("indType").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      $("indOn").value = ""; $("indOn").dispatchEvent(new Event("change", { bubbles: true })); $("indAdd").click(); await until(() => activeInds.length > n0, 5000); flush();
+      fl = activeInds[activeInds.length - 1];
+      const flOwn = !!fl && fl.key === "flow" && indSpec(fl, 0, 10) === "flow" && homeOf(fl) === fl.id && indLabel(fl) === "money flow";   // the indicator: its name alone, its words the set's, a pane of its own
+      $("indType").value = "sum"; $("indType").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      const offered = !asFact && flOwn && [...$("indOn").options].some(o => o.value === "chip:" + fl.id);                                 // once on the chart, a sum can read it
+      $("indPeriod").value = "21"; $("indOn").value = "chip:" + fl.id; $("indOn").dispatchEvent(new Event("change", { bubbles: true }));
+      const n1_ = activeInds.length; $("indAdd").click(); await until(() => activeInds.length > n1_, 5000); flush();
       d = activeInds[activeInds.length - 1];
-      const spec = d ? indSpec(d, 0, 10) : null, own = !!d && homeOf(d) === d.id && indRequests(0, 10, selectedTicker).some(r => r.d === d && r.kind === "pane");
+      const spec = d ? indSpec(d, 0, 10) : null, own = !!d && homeOf(d) === d.id && indRequests(0, 10, selectedTicker).some(r => r.d === d && r.kind === "pane");   // a sum is a pane of its own
       const words = d ? indLabel(d) : "";
       const grp = $("indType").querySelector('optgroup[label="indicators"]'), texts = [...grp.children].map(o => o.textContent);                       // ONE WORD FOR ONE FACT (2026-11-03): the menu offers the measure by the table's word, in one alphabetical list
       const menuOk = texts.includes("net flow") && texts.includes("return") && texts.includes("distance to SMA") && !texts.includes("return over n candles") && texts.every((x, i) => i === 0 || texts[i - 1].localeCompare(x) <= 0);
@@ -7893,11 +7899,11 @@
       const same = chartV != null && mapV != null && Math.abs(chartV - mapV) <= 1e-9 * Math.max(1, Math.abs(chartV));
       const signedOk = cv.some(v => v < 0) && cv.some(v => v > 0);
       ok = offered && spec === "sum:21(flow)" && own && words === "net flow 21" && menuOk && spec2 === "$netflow:21" && words2 === "net flow 21" && own2 && mapWord === "net flow" && axisOk && cv.length > 400 && signedOk && same;
-      note = "money flow offered " + offered + " · the hand-built chip's spec " + spec + " · its own pane " + own + " · its words '" + words + "' · the menu alphabetical with net flow, return, distance to SMA " + menuOk + " · the menu's net flow: spec " + spec2 + " words '" + words2 + "' own pane " + own2 + " · the map's box says '" + mapWord + "' · the axis " + axisOk + " (" + axisTicks().slice(0, 2).join(", ") + ") · the map served " + cv.length + " net flows (" + cv.filter(v => v > 0).length + " in) signed " + signedOk
+      note = "money flow under 'on' as a fact " + asFact + " · the money flow indicator: its spec, its words, its own pane " + flOwn + " · then offered " + offered + " · the hand-built chip's spec " + spec + " · its own pane " + own + " · its words '" + words + "' · the menu alphabetical with net flow, return, distance to SMA " + menuOk + " · the menu's net flow: spec " + spec2 + " words '" + words2 + "' own pane " + own2 + " · the map's box says '" + mapWord + "' · the axis " + axisOk + " (" + axisTicks().slice(0, 2).join(", ") + ") · the map served " + cv.length + " net flows (" + cv.filter(v => v > 0).length + " in) signed " + signedOk
         + " · AAPL on the map " + (mapV == null ? null : mapV.toFixed(3)) + " $M vs its chart " + (chartV == null ? null : chartV.toFixed(3)) + " same " + same;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
-      for (const x of [d, d2]) { if (x) { const i = activeInds.indexOf(x); if (i >= 0) { activeInds.splice(i, 1); } } }
+      for (const x of [d, d2, fl]) { if (x) { const i = activeInds.indexOf(x); if (i >= 0) { activeInds.splice(i, 1); } } }
       $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change", { bubbles: true }));
       $("colorMetric").value = colWas; $("colorMetric").dispatchEvent(new Event("change")); $("colorOffset").value = offWas; $("colorOffset").dispatchEvent(new Event("change"));
       clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("change")); if (curWas !== undefined) { _cur.map = curWas; } selectedTicker = tkWas; flush();
