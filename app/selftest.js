@@ -5516,9 +5516,14 @@
         && apart(pricePane()) && apart(presetPane()) && once(pricePane()) && once(presetPane());
       const ends = [...presetPane().querySelectorAll("text.lineEnd")], endsOk = ends.length > 0 && ends.every(e => { const k = +e.getAttribute("data-k"); return k >= b ? +e.getAttribute("x") > presetPane().clientWidth * 0.8 : e.getAttribute("text-anchor") === "start"; });
       const counted = [M, O].every(Ls => Ls.every(x => x.inForce.some((v, t) => v === 1 && x.arr[t] != null)));   // LISTED MEANS COUNTED AT SOME CANDLE OF THE STRETCH ASKED: every name either layer lists is in force with a value at one slot at least
-      ok = sameNames && counted && changing.length >= 2 && sameOut && JSON.stringify(pd) === JSON.stringify(wantDotted) && JSON.stringify(od) === JSON.stringify(wantDotted) && labelled && endsOk;
+      let edge = b; while (edge >= a && !M.some(x => x.arr[edge] != null)) { edge--; }
+      const outNow = M.filter(x => candleIn(x.arr, a, b) && x.inForce[edge] !== 1).map(x => tickerOf(x.id)).sort();   // out of the cluster at the right edge, by the reply's fact
+      const markedIn = pane => [...pane.querySelectorAll("text.lineEnd")].map(e => e.textContent).filter(t => t.includes(NOT_NOW.trim())).map(t => t.split(" ")[0]).sort();
+      const ord = edgeOrder(M, a, b), firstOut = ord.findIndex(x => !x.now), lastFirst = firstOut < 0 || ord.slice(firstOut).every(x => !x.now);
+      const marksOk = outNow.length > 0 && lastFirst && JSON.stringify(markedIn(pricePane())) === JSON.stringify(outNow) && JSON.stringify(markedIn(presetPane())) === JSON.stringify(outNow);
+      ok = sameNames && counted && changing.length >= 2 && sameOut && JSON.stringify(pd) === JSON.stringify(wantDotted) && JSON.stringify(od) === JSON.stringify(wantDotted) && labelled && endsOk && marksOk;
       note = "names " + names.map(tickerOf).join(" ") + " in both " + sameNames + " · each counted at some slot of the stretch " + counted + " · out of force in view: " + changing.map(x => tickerOf(x.id) + " " + x.mOut.length).join(", ") + " · the same candles and words in both layers " + sameOut
-        + " · dotted in the price pane " + JSON.stringify(pd) + ", in the preset's " + JSON.stringify(od) + " · labels " + JSON.stringify(ol.slice(0, 6)) + " the same in both " + labelled + " · end words at the lines' ends " + endsOk;
+        + " · dotted in the price pane " + JSON.stringify(pd) + ", in the preset's " + JSON.stringify(od) + " · labels " + JSON.stringify(ol.slice(0, 6)) + " the same in both " + labelled + " · end words at the lines' ends " + endsOk + " · out at the right edge " + JSON.stringify(outNow) + ": listed after the names in force, their end words marked in both panes " + marksOk;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.length = n0; $("indSres").value = sresWas; $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change")); selectedTicker = tkWas; _dockOpen.chart = chartWas; flush(); }
     log(ok, "a name not in the cluster, one treatment in both panes: on a lifelong cluster whose members change in the view, the members' lines and each member ÷ the others name the same names, each drawn solid where in force and dotted where not over the same candles, each dotted stretch saying who held it then - the names with the same words over the same stretch in one label, no label over another - each word where its line ends", note);
@@ -5708,9 +5713,11 @@
       const lastOk = JSON.stringify(inLast) === JSON.stringify(want);
       const stxWords = [...$("priceChart").querySelectorAll("text.outLabel")].filter(e => e.getAttribute("data-names").split("|").includes(tickerOf(ID.STX))).map(e => e.getAttribute("data-words"));
       const innerOk = stxWords.length > 0 && stxWords.some(w => /^DELL cluster \u00b7 12 names/.test(w)) && !stxWords.some(w => /^AAPL cluster/.test(w));
-      ok = headOk && changeOk && lastOk && innerOk;
+      const heldN = heldInView(ML.M, ML.W.a, ML.W.b), holdsOk = head.includes(sg.members.length + " names as of " + nyLabel(L.b) + " (re-formed every " + sizeWords(g.cadence) + ")") && head.includes(heldN + " names held by its line at some candle of the view") && heldN > sg.members.length;   // THE HEADER SAYS WHAT ITS LINES HOLD
+      ok = headOk && changeOk && lastOk && innerOk && holdsOk;
       note = "header " + JSON.stringify(head.slice(0, 220)) + " · its moment and members " + headOk + " · the change " + JSON.stringify(u) + " said at the right edge " + JSON.stringify(edge) + " " + changeOk
-        + " · in force at the last candle " + inLast.map(tickerOf).join(" ") + " = the header's with the change undone " + lastOk + " · STX's dotted words " + JSON.stringify(stxWords) + " the innermost " + innerOk;
+        + " · in force at the last candle " + inLast.map(tickerOf).join(" ") + " = the header's with the change undone " + lastOk + " · STX's dotted words " + JSON.stringify(stxWords) + " the innermost " + innerOk
+        + " · the header says how chosen, " + sg.members.length + " in force and " + heldN + " held over the view " + holdsOk;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { selectedTicker = tkWas; _dockOpen.chart = chartWas; flush(); }
     log(ok, "a header says whose members it names and as of when: SNDK's lifelong cluster, re-formed every week, charted at the moment it was re-formed - the header names the members as of that moment, the last candle the members it read, the change no candle shows is said at the right edge, the words are the recipe's; a name out of force in nested clusters is said by the innermost", note);

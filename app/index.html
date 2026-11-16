@@ -3421,6 +3421,13 @@ function outOfForce(g) {                           // A NAME NOT IN THE GROUP AT
   }
   return { dotted, runs };
 }
+const NOT_NOW = " \u00b7 not in the cluster now";
+function edgeOrder(got, a, b) {                    // A PANE OF MEMBER LINES LISTS THE NAMES IN FORCE AT ITS RIGHT EDGE FIRST: [{g, j: its colour's place in the group, now}] - those in force at the last slot of the view any line has a value at, then the others, marked (NOT_NOW), so an outsider's end word is never read as a member's; the reply's fact (inForce), the page deciding nothing
+  let k = b; while (k >= a && !got.some(g => g.arr[k] != null)) { k--; }
+  const all = got.map((g, j) => ({ g, j, now: !g.inForce || k < a || g.inForce[k] === 1 }));
+  return all.filter(x => x.now).concat(all.filter(x => !x.now));
+}
+function heldInView(got, a, b) { return got.filter(g => { for (let t = Math.max(0, a); t <= b && t < g.arr.length; t++) { if (g.arr[t] != null && (!g.inForce || g.inForce[t] === 1)) { return true; } } return false; }).length; }   // how many names the line held at some candle of the view: in force there with a value (the reply's facts)
 function candleIn(arr, a, b) { for (let i = Math.max(0, a); i <= b && i < arr.length; i++) { if (arr[i] != null) { return true; } } return false; }   // A MEMBER WITH NO CANDLE IN THE VIEW IS SAID IN WORDS, NEVER DRAWN AS AN ABSENT LINE: whether a layer's line has a value on the view's slots a..b - the view is the question asked, so the view's slots alone are walked
 const NO_CANDLE_IN_VIEW = " \u00b7 no candle in this view";
 function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its _args = the series it holds) + chip requests -> {lines (price-pane overlays), panes} from the server's aligned arrays; null while loading. Static specs = one request per series; windowed specs = one request per visible range
@@ -3558,7 +3565,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       try { got = layerLines(src(r), r.spec, "members"); } catch (e) { said = e.message; }
       if (said != null) { panes.push({ d, opts: { lines: [{ word: name, name: name + " \u00b7 " + said, arr: [], color: d.color, quiet: false }] } }); continue; }
       const cols = memberColors(got.length), change = !!((src(r).meta || {})[r.spec] || {}).change;   // each member keeps its colour by its place in the group; one with no candle in the view is said in words, never drawn as an absent line
-      const ln = got.map((g, j) => candleIn(g.arr, a, b) ? { word: tickerOf(g.id), name: tickerOf(g.id) + " \u00b7 " + name, arr: g.arr, color: cols[j], w: 1.2, ...outOfForce(g) } : { name: tickerOf(g.id) + NO_CANDLE_IN_VIEW, arr: [], color: cols[j], quiet: false });
+      const ln = edgeOrder(got, a, b).map(({ g, j, now }) => candleIn(g.arr, a, b) ? { word: tickerOf(g.id) + (now ? "" : NOT_NOW), name: tickerOf(g.id) + " \u00b7 " + name + (now ? "" : NOT_NOW), arr: g.arr, color: cols[j], w: 1.2, ...outOfForce(g) } : { name: tickerOf(g.id) + NO_CANDLE_IN_VIEW, arr: [], color: cols[j], quiet: false });
       panes.push({ d, floor: [_paneDef("sub"), _paneDef("price")], opts: change ? { lines: ln, log: true, rebase: true, refs: [1], yfmt: { rebased: true } } : { lines: ln, yfmt: paneFmt(r.spec) } });
       continue;
     }
@@ -4890,7 +4897,7 @@ function chartPlots(t, lead, stack, bv, inst, a, b, yl, note, ind, tr, size) {  
     if (ML) { try { got = layerLines(ML, mspec, "members"); } catch (e) { said = e.message; } }
     members = got.length;
     if (said != null) { lines.push({ name: "the members' lines \u00b7 " + said, arr: [], color: tone("ink-3"), quiet: false }); }   // said at the pane that asked
-    if (got.length) { const cols = memberColors(got.length), op = +tone("context-line-opacity"); got.forEach((g, j) => lines.push(candleIn(g.arr, a, b) ? { name: tickerOf(g.id), arr: g.arr, color: cols[j], w: 1, op, under: true, ...outOfForce(g) } : { name: tickerOf(g.id) + NO_CANDLE_IN_VIEW, arr: [], color: cols[j], quiet: false })); }
+    if (got.length) { const cols = memberColors(got.length), op = +tone("context-line-opacity"); edgeOrder(got, a, b).forEach(({ g, j, now }) => lines.push(candleIn(g.arr, a, b) ? { name: tickerOf(g.id) + (now ? "" : NOT_NOW), arr: g.arr, color: cols[j], w: 1, op, under: true, ...outOfForce(g) } : { name: tickerOf(g.id) + NO_CANDLE_IN_VIEW, arr: [], color: cols[j], quiet: false })); }
   }
   const price = useCandle ? { lines, candles: { o: inst.o, h: inst.h, l: inst.l, c: px, vw: inst.vw }, hollow: vm === "hollow", gapless: vm === "gapless" } : useCurves ? { lines, curves: { o: inst.o, h: inst.h, l: inst.l, c: px } } : { lines };
   if (inst.synth) {                                // A CHANGE NO CANDLE HAS SHOWN YET IS SAID: the members in force at the moment the chart is chosen at were born after its last candle began - said in words at the right edge, where that candle stands in the view (the reply's, group_line.header)
@@ -5143,9 +5150,9 @@ function chartHeadModel(L, R0) {                   // THE PAGE HEADER: the singl
   const html = masked ? `<span style="color:var(--yellow)" title="quiz — name hidden until you answer">???</span>`
     : tickerOf(t) + (!inst.synth && inst.name ? "  " + inst.name : "") + (inst.synth ? ` <span class="wbadge" title="a group's line — base 100 at its first candle; its members held as the averaging beside the name says (${AVG_WORDS().map(x => x[1]).join(" / ")}). Closes only: no volume, no real OHLC. Its members are chosen at the close named beside it, computed on the server as of that close - nothing after it can reach them; the line before that close is history, and a strategy trades it only from the next session. Its names are on the line under the title.">group line</span>` : inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
       + ownBadgeHtml(t, own, ownE);
-  const title = masked ? "" : tickerOf(t) + (inst.synth && sg ? " — " + groupTitle({ members: sg.members, chosen: sg.chosen, src: inst.src, avg: sg.avg }, false) : inst.name ? " — " + inst.name : "") + (inst.synth ? "\n" + (sg ? sg.members.length + " names chosen from the candles to " + nyLabel(sg.chosen) + (sg.bought != null && sg.bought <= Date.now() ? ", bought at the open of the candle beginning " + nyLabel(sg.bought) : " - the candle it is bought at has not begun: nothing bought yet") + ":\n" + sg.members.map(tickerOf).join(" ") : "its members: computing on the server…") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
+  const title = masked ? "" : tickerOf(t) + (inst.synth && sg ? " — " + groupTitle({ members: sg.members, chosen: sg.chosen, src: inst.src, avg: sg.avg, recipe: recipeOf(inst), held: groupHeld(R0) }, false) : inst.name ? " — " + inst.name : "") + (inst.synth ? "\n" + (sg ? sg.members.length + " names chosen from the candles to " + nyLabel(sg.chosen) + (sg.bought != null && sg.bought <= Date.now() ? ", bought at the open of the candle beginning " + nyLabel(sg.bought) : " - the candle it is bought at has not begun: nothing bought yet") + ":\n" + sg.members.map(tickerOf).join(" ") : "its members: computing on the server…") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
   const canWatch = !masked && !inst.synth, persisted = _permWatch.has(t);   // the button TOGGLES: ☆ add when off the list, ★ remove when on it. Synthetics never reach watchlist.txt — "⌀…" is not a ticker any server can resolve
-  const sub = masked || !inst.synth ? "" : sg ? groupTitle({ members: sg.members, chosen: sg.chosen, src: inst.src, avg: sg.avg }, true) : (inst.name || "");   // a group's names and how its line holds them: on the range line, the slot would cut them (A NAME IN ITS SLOT, 2026-11-03)
+  const sub = masked || !inst.synth ? "" : sg ? groupTitle({ members: sg.members, chosen: sg.chosen, src: inst.src, avg: sg.avg, recipe: recipeOf(inst), held: groupHeld(R0) }, true) : (inst.name || "");   // a group's names and how its line holds them: on the range line, the slot would cut them (A NAME IN ITS SLOT, 2026-11-03)
   return { html, sub, title, watch: canWatch ? { tk: t, persisted } : null };
 }
 function chartRangeHtml(L, R0, ordered, G, sub) {  // THE RANGE LINE: the lead's window and gain; the words of the chart's subject (sub: what the name's slot cannot hold); what is still on its way
@@ -9521,7 +9528,9 @@ function groupTitle(g, colored) {
   const ids = g.members || [], cols = colored ? memberColors(ids.length) : null;
   const nm = (id, j) => colored ? `<span data-mem="${j}" style="color:${cols[j]}">${tickerOf(id)}</span>` : tickerOf(id);
   const how = (AVG_WORDS().find(([v]) => v === g.avg) || [])[1];
-  return ids.length + " names as of " + nyLabel(g.chosen) + (how ? ", " + how : "") + ": " + ids.slice(0, 8).map(nm).join(" ") + (ids.length > 8 ? " \u2026" : "") + " · " + g.src;   // A HEADER SAYS WHOSE MEMBERS IT NAMES AND AS OF WHEN: the members in force at the moment the recipe is chosen at (the reply's, group_line.header - the members both panes draw by)
+  const chose = g.recipe.kind === "lineage" ? "re-formed every " + sizeWords(g.recipe.cadence) : "as known then";
+  const held = g.held == null ? "the names its line held over the view: on their way" : g.held + " names held by its line at some candle of the view";
+  return ids.length + " names as of " + nyLabel(g.chosen) + " (" + chose + ")" + (how ? ", " + how : "") + ": " + ids.slice(0, 8).map(nm).join(" ") + (ids.length > 8 ? " \u2026" : "") + " · " + held + " · " + g.src;   // THE HEADER SAYS WHAT ITS LINES HOLD: in the same words for every kind - how its members are chosen, how many are in force at its moment, how many its line held at some candle of the view   // A HEADER SAYS WHOSE MEMBERS IT NAMES AND AS OF WHEN: the members in force at the moment the recipe is chosen at (the reply's, group_line.header - the members both panes draw by)
 }
 function recipeWords(r) {                          // A CHART'S WORDS ARE ITS OWN RECIPE'S: what a group's line is, said from the recipe it was opened with alone - its kind, universe, window, size and cadence - never from a control as it stands now
   const uni = uniLabel(r.set) || r.set, span = r.window === "all" ? "all history in " + sizeWords(r.res) + " candles" : sizeWords(String(r.window)) + " of " + sizeWords(r.res) + " candles";
@@ -9542,6 +9551,12 @@ function runKeyOf(t) {                             // WHAT A RUN CALLS A CHART'S
   if (!s || !s.synth) { return t; }
   const d = activeInds.find(x => x.id === signalIndId), g = d && d.universe && d.universe.lineages, r = s.kind === "lineage" ? JSON.parse(decodeURIComponent(escape(atob(s.recipe.replace(/-/g, "+").replace(/_/g, "/"))))) : null;
   return g && r && g.set === r.set && g.window === r.window && g.res === r.res && g.cadence === r.cadence ? "\u2300" + r.id : null;
+}
+function recipeOf(inst) { return JSON.parse(decodeURIComponent(escape(atob(inst.recipe.replace(/-/g, "+").replace(/_/g, "/"))))); }   // a group record's recipe, as it was registered
+function groupHeld(R0) {                           // how many names a group's line held at some candle of the view: its members' layer as drawn (null while it is on its way)
+  const bv = R0 && R0.bv, A = bv && bv.src && bv.src._args, me = A ? _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], "members") : null;
+  if (!me || me.loading || me.err || !me.cols) { return null; }
+  try { return heldInView(layerLines(onSlots(me, bv), "members", "members"), R0.a, R0.b); } catch (e) { return null; }
 }
 function groupInstr(name, recipe) {
   const key = "\u2300" + name, rec = b64url(JSON.stringify(recipe));
