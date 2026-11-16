@@ -6897,7 +6897,7 @@ function cluName(nd, tree) {
 }
 function ownCircles(tree) {
   const out = [];
-  const walk = (nd, depth) => { if (depth >= 1 && (nd.atoms || []).length) { out.push(nd); } for (const c2 of (nd.children || [])) { walk(c2, depth + 1); } };
+  const walk = (nd, depth) => { if (depth >= 1 && tree.held[nd.id].length) { out.push(nd); } for (const c2 of (nd.children || [])) { walk(c2, depth + 1); } };
   if (tree && tree.root) { walk(tree.root, 0); }
   return out;
 }
@@ -7646,6 +7646,10 @@ function _cmwMembers(nd) {
   if (!nd.__mem) { nd.__mem = (nd.atoms || []).concat(...(nd.children || []).map(_cmwMembers)); }
   return nd.__mem;
 }
+function _paneAtoms(tree, nd) { return tree.held[nd.id]; }   // THE CO-MOVE PANE READS THE ONE OWNER (comove.circle_names, served on the tree): a circle's own names in the set at the tree's moment
+function _paneCnt(tree, nd) { return tree.held_n[nd.id]; }   // ... and every name under it there; the tree's own count less this is how many it clustered that have left the set
+function _paneKids(tree, nd) { return (nd.children || []).filter(c2 => tree.held_n[c2.id] > 0); }   // a circle none of whose names is in the set is in no circle a person can hold: not drawn
+function _paneMembers(tree, nd) { if (!nd.__hmem) { nd.__hmem = _paneAtoms(tree, nd).concat(..._paneKids(tree, nd).map(c2 => _paneMembers(tree, c2))); } return nd.__hmem; }
 function _cmwHome(t) { const a = _cmvHash("⌂" + t) * 2 * Math.PI, rr = 430 * Math.sqrt(_cmvHash("⊕" + t)); return [Math.cos(a) * rr, Math.sin(a) * rr]; }   // every atom's FIXED disc home (hash of the ticker — same on every machine, every visit): uniform on the disc via √hash radius
 const _cmwZ = reactive({ k: 1, tx: 0, ty: 0 });   // THE PANE'S CAMERA: its zoom is the level of detail (state: the cut reads it); its pan is the picture's own (read when it draws)
 function paneZ() { return _cmwZ; }                   // the pane's one camera (one method, one renderer - 2026-09-03)
@@ -7666,8 +7670,8 @@ function _cmwLayout(tree, prevLay) {             // prevLay: the last painted fr
   const radiusOf = nd => {
     if (nd.__R == null) {
       let s2 = 0;
-      for (const c2 of nd.children || []) { s2 += Math.pow(radiusOf(c2), 2); }
-      s2 += (nd.atoms || []).length * RUNIT * RUNIT;
+      for (const c2 of _paneKids(tree, nd)) { s2 += Math.pow(radiusOf(c2), 2); }
+      s2 += _paneAtoms(tree, nd).length * RUNIT * RUNIT;
       nd.__R = Math.max(RUNIT, Math.sqrt(s2 / 0.50));
     }
     return nd.__R;
@@ -7677,8 +7681,8 @@ function _cmwLayout(tree, prevLay) {             // prevLay: the last painted fr
   const lin = tree.lineage || {};
   const inheritOf = id => { const pid = lin[id]; return (pid && prevLay && prevLay.items.get(pid)) || null; };   // the predecessor's painted item, if this node continues one
   const place = (nd, cx, cy) => {
-    const objs = (nd.children || []).map(c2 => ({ id: c2.id, nd: c2, R: c2.__R, mem: _cmwMembers(c2) }))
-      .concat((nd.atoms || []).map(t2 => ({ id: t2, t: t2, R: RUNIT, mem: [t2] })));
+    const objs = _paneKids(tree, nd).map(c2 => ({ id: c2.id, nd: c2, R: c2.__R, mem: _paneMembers(tree, c2) }))
+      .concat(_paneAtoms(tree, nd).map(t2 => ({ id: t2, t: t2, R: RUNIT, mem: [t2] })));
     if (!objs.length) { return; }
     for (const o of objs) {
       let sx = 0, sy = 0, sw = 0;
@@ -7725,7 +7729,7 @@ function _cmwLayout(tree, prevLay) {             // prevLay: the last painted fr
       if (o.nd) { place(o.nd, ax2, ay2); }
     }
   };
-  items.set(tree.root.id, { id: tree.root.id, x: 0, y: 0, R: tree.root.__R, nd: tree.root, t: null, ck: "root", lkey: "root", cnt: _cmwCnt(tree.root), par: null });
+  items.set(tree.root.id, { id: tree.root.id, x: 0, y: 0, R: tree.root.__R, nd: tree.root, t: null, ck: "root", lkey: "root", cnt: _paneCnt(tree, tree.root), par: null });
   place(tree.root, 0, 0);
   return { items, rootR: tree.root.__R, kind: "nested" };
 }
@@ -7734,7 +7738,7 @@ function _cmwLayoutTree(tree) {
   const RUNIT = 10, GAP = 8, STEP = 120;         // world units: an atom's radius; daylight between siblings on a ring; the least distance between rings
   const items = new Map();
   const objRad = o => o.t ? RUNIT : Math.max(RUNIT, RUNIT * 0.55 * Math.sqrt(o.cnt));   // a mass's dot grows with the square root of what it holds
-  const objsOf = nd => (nd.children || []).map(c2 => ({ id: c2.id, nd: c2, cnt: _cmwCnt(c2), mem: _cmwMembers(c2) })).concat((nd.atoms || []).map(t2 => ({ id: t2, t: t2, cnt: 1, mem: [t2] })));
+  const objsOf = nd => _paneKids(tree, nd).map(c2 => ({ id: c2.id, nd: c2, cnt: _paneCnt(tree, c2), mem: _paneMembers(tree, c2) })).concat(_paneAtoms(tree, nd).map(t2 => ({ id: t2, t: t2, cnt: 1, mem: [t2] })));
   const angOf = o => { let sx = 0, sy = 0; for (const t2 of o.mem) { const w2 = Math.pow(1 - _cmvHash(t2), 2), a2 = _cmvHash("\u2302" + t2) * 2 * Math.PI; sx += w2 * Math.cos(a2); sy += w2 * Math.sin(a2); } return Math.atan2(sy, sx); };
   const STEP2 = 36;                                // sub-ring spacing inside one node's band (> an atom's diameter + GAP, so sub-rings never overlap)
   let fit = RUNIT * 4;
@@ -7765,7 +7769,7 @@ function _cmwLayoutTree(tree) {
     }
   };
   const r1 = STEP;
-  items.set(tree.root.id, { id: tree.root.id, x: 0, y: 0, R: RUNIT * 2, nd: tree.root, t: null, ck: "root", lkey: "root", cnt: _cmwCnt(tree.root), par: null, depth: 0, a0: -Math.PI, a1: Math.PI, arc: 2 * Math.PI * r1 });
+  items.set(tree.root.id, { id: tree.root.id, x: 0, y: 0, R: RUNIT * 2, nd: tree.root, t: null, ck: "root", lkey: "root", cnt: _paneCnt(tree, tree.root), par: null, depth: 0, a0: -Math.PI, a1: Math.PI, arc: 2 * Math.PI * r1 });
   alloc(tree.root, 0, -Math.PI, Math.PI, tree.root.id, r1);
   return { items, rootR: fit + RUNIT * 2, kind: "tree" };
 }
@@ -7850,19 +7854,21 @@ function _cmwLayoutLtr(tree, ttb) {
   const build = (nd, depth) => {                   // one item per mass and one per atom; every object carries the level's coordinate (u, v) from the server's xy in the agg index space: children in served order, then loose atoms
     const it = items.get(nd.id);
     const xy = nd.xy || [], nc = (nd.children || []).length;
-    it.kids = (nd.children || []).map(c2 => c2.id);
-    it.atoms = (nd.atoms || []).slice();
+    const hd = new Set(_paneAtoms(tree, nd));
+    it.kids = _paneKids(tree, nd).map(c2 => c2.id);
+    it.atoms = (nd.atoms || []).filter(t2 => hd.has(t2));
     it.Rb = it.atoms.length ? SPOT * Math.sqrt(it.atoms.length + 0.5) + RUNIT + 4 : 0;   // the blob's radius: the sunflower law kept (continuous in the count), the arrangement inside it by coordinates
     it.Rr = it.Rb || it.R;
-    it.atoms.forEach((t2, ai) => { const c = xy[nc + ai] || [0, 0]; items.set(t2, { id: t2, x: 0, y: 0, R: RUNIT, fp: 2 * RUNIT + GAP, nd: null, t: t2, ck: t2, lkey: t2, cnt: 1, par: nd.id, depth: depth + 1, a0: 0, a1: 0, kids: [], atoms: [], u: c[0], v: c[1], h2: _cmvHash(t2), bx: 0, by: 0, own: 0, a: 1, bw: 0, bh: 0, cxo: 0, cloud: null, b: 0, d: 0 }); });
+    (nd.atoms || []).forEach((t2, ai) => { if (!hd.has(t2)) { return; } const c = xy[nc + ai] || [0, 0]; items.set(t2, { id: t2, x: 0, y: 0, R: RUNIT, fp: 2 * RUNIT + GAP, nd: null, t: t2, ck: t2, lkey: t2, cnt: 1, par: nd.id, depth: depth + 1, a0: 0, a1: 0, kids: [], atoms: [], u: c[0], v: c[1], h2: _cmvHash(t2), bx: 0, by: 0, own: 0, a: 1, bw: 0, bh: 0, cxo: 0, cloud: null, b: 0, d: 0 }); });
     _cmwBlob(it, items, RUNIT, GAP, SWEEPS, GOLD);
     (nd.children || []).forEach((c2, ci) => {
-      const R = objRad(_cmwCnt(c2)), mem = _cmwMembers(c2), c = xy[ci] || [0, 0];
+      if (!(tree.held_n[c2.id] > 0)) { return; }
+      const R = objRad(_paneCnt(tree, c2)), mem = _paneMembers(tree, c2), c = xy[ci] || [0, 0];
       items.set(c2.id, { id: c2.id, x: 0, y: 0, R, fp: 2 * R + GAP, nd: c2, t: null, ck: "m" + (_cmvHash(mem.join(",")) + "").slice(2, 14), lkey: "L" + tree.b + "|" + c2.id, cnt: mem.length, par: nd.id, depth: depth + 1, a0: 0, a1: 0, kids: [], atoms: [], u: c[0], v: c[1], h2: 0, bx: 0, by: 0, own: 0, a: 1, bw: 0, bh: 0, cxo: 0, cloud: null, b: 0, d: 0 });
       build(c2, depth + 1);
     });
   };
-  items.set(tree.root.id, { id: tree.root.id, x: 0, y: 0, R: RUNIT * 2, fp: 4 * RUNIT + GAP, nd: tree.root, t: null, ck: "root", lkey: "root", cnt: _cmwCnt(tree.root), par: null, depth: 0, a0: 0, a1: 0, kids: [], atoms: [], u: 0, v: 0, h2: 0, bx: 0, by: 0, own: 0, a: 1, bw: 0, bh: 0, cxo: 0, cloud: null, b: 0, d: 0 });
+  items.set(tree.root.id, { id: tree.root.id, x: 0, y: 0, R: RUNIT * 2, fp: 4 * RUNIT + GAP, nd: tree.root, t: null, ck: "root", lkey: "root", cnt: _paneCnt(tree, tree.root), par: null, depth: 0, a0: 0, a1: 0, kids: [], atoms: [], u: 0, v: 0, h2: 0, bx: 0, by: 0, own: 0, a: 1, bw: 0, bh: 0, cxo: 0, cloud: null, b: 0, d: 0 });
   build(tree.root, 0);
   const lay = { items, kind: ttb ? "ttb" : "ltr", place: null, extent: null };
   lay.place = (aOf, boxW, boxH) => {             // boxW x boxH = the pane's drawing box in px; the pane's breadth:depth in the tree's frame is the shape of every cloud's box. Returns the tree's extent in pane axes
@@ -7940,16 +7946,16 @@ const _cmwWalk = (() => { let held = null; return function (W, H) {   // THE CAM
     if ((dR < R1 && !alwaysOpen && !rootOpen) || leaf) {   // CLOSED: one composite dot wearing the mass's return
       dots.push({ it, vid: nd.id, alpha: vis, atom: false, nm: cluName(nd, _cmw.tree), cnt: it.cnt });
       ids.add(nd.id);
-      accounted += _cmwCnt(nd);
-      if (dR > R1 * 0.55) { for (const c2 of nd.children || []) { pref.add(c2.id); } for (const t2 of nd.atoms || []) { pref.add(t2); } }   // approaching the band: pre-warm the reveal's colours
+      accounted += _paneCnt(_cmw.tree, nd);
+      if (dR > R1 * 0.55) { for (const c2 of _paneKids(_cmw.tree, nd)) { pref.add(c2.id); } for (const t2 of _paneAtoms(_cmw.tree, nd)) { pref.add(t2); } }   // approaching the band: pre-warm the reveal's colours
       return;
     }
     const childA = (alwaysOpen || rootOpen) ? 1 : smooth((dR - R1) / (R2 - R1)), fillA = 1 - childA;
     if (fillA > 0.02) { dots.push({ it, vid: nd.id, alpha: vis * fillA, atom: false, nm: cluName(nd, _cmw.tree), cnt: it.cnt }); ids.add(nd.id); }
     if (mode !== "none") { rings.push({ it, alpha: vis * childA, nm: cluName(nd, _cmw.tree), cnt: it.cnt, vid: nd.id }); if (mode === "solid") { ids.add(nd.id); } }
     const nc = (nd.children || []).length;
-    for (const c2 of nd.children || []) { walk(c2, vis * childA); }
-    for (const t2 of nd.atoms || []) {
+    for (const c2 of _paneKids(_cmw.tree, nd)) { walk(c2, vis * childA); }
+    for (const t2 of _paneAtoms(_cmw.tree, nd)) {
       const ai = _cmw.lay.items.get(t2);
       if (!ai) { continue; }
       accounted += 1;
@@ -7957,8 +7963,8 @@ const _cmwWalk = (() => { let held = null; return function (W, H) {   // THE CAM
       dots.push({ it: ai, vid: t2, alpha: vis * childA, atom: true, nm: t2, cnt: 1 }); ids.add(t2);
     }
     if (treeL && mode !== "none") {                // BRANCHES: this open node to each child it reveals (a mass or a loose atom), fading in with the children
-      for (const c2 of nd.children || []) { const ci2 = _cmw.lay.items.get(c2.id); if (ci2) { links.push({ a: it, b: ci2, alpha: vis * childA, key: it.lkey + ">" + ci2.lkey }); } }
-      if (!tidy) { for (const t2 of nd.atoms || []) { const ai2 = _cmw.lay.items.get(t2); if (ai2) { links.push({ a: it, b: ai2, alpha: vis * childA, key: it.lkey + ">" + ai2.lkey }); } } }   // in the tidy tree a mass's atoms sit in its own blob, inside its ring: no branch to draw
+      for (const c2 of _paneKids(_cmw.tree, nd)) { const ci2 = _cmw.lay.items.get(c2.id); if (ci2) { links.push({ a: it, b: ci2, alpha: vis * childA, key: it.lkey + ">" + ci2.lkey }); } }
+      if (!tidy) { for (const t2 of _paneAtoms(_cmw.tree, nd)) { const ai2 = _cmw.lay.items.get(t2); if (ai2) { links.push({ a: it, b: ai2, alpha: vis * childA, key: it.lkey + ">" + ai2.lkey }); } } }   // in the tidy tree a mass's atoms sit in its own blob, inside its ring: no branch to draw
     }
     for (const e2 of (mode === "zoom" && !treeL) ? (nd.edges || []) : []) {
       const oa = e2[0] < nc ? nd.children[e2[0]].id : (nd.atoms || [])[e2[0] - nc];
@@ -8089,7 +8095,7 @@ function drawWorld(V) {                            // THE CLUSTERING PANE, from 
   }
   { const tick = [];                               // MACRO TICKS: a mass that CONTAINS macro atoms carries one family-coloured dot per family present — under a closed dot, at the top inside an open ring — so "which cluster holds the bonds" reads at every zoom without opening anything
     if (marks) {
-      const famsOf = nd => { if (!nd.__fams) { const s2 = new Set(); for (const t2 of _cmwMembers(nd)) { if (fam[t2]) { s2.add(fam[t2]); } } nd.__fams = [...s2].sort(); } return nd.__fams; };
+      const famsOf = nd => { if (!nd.__fams) { const s2 = new Set(); for (const t2 of _paneMembers(V.tree, nd)) { if (fam[t2]) { s2.add(fam[t2]); } } nd.__fams = [...s2].sort(); } return nd.__fams; };
       const push = (d, ring) => {
         const fs = famsOf(d.it.nd);
         if (!fs.length) { return; }
@@ -8104,7 +8110,7 @@ function drawWorld(V) {                            // THE CLUSTERING PANE, from 
     sel.enter().append("circle").attr("class", "wmark").style("pointer-events", "none").merge(sel)
       .attr("cx", d => d.x).attr("cy", d => d.y).attr("r", 2.4 / Z.k).attr("fill", d => famColors()[d.f]).attr("stroke", tone("ground")).attr("stroke-width", 0.6 / Z.k).attr("opacity", d => Math.min(1, d.alpha));
   }
-  window.__worldVis = { k: Z.k, accounted: vis.accounted, root: _cmwCnt(V.tree.root), dots: vis.dots.length, rings: vis.rings.length, edges: vis.edges.length, links: (vis.links || []).length, layout: V.kind, atoms: vis.dots.filter(d => d.atom).length, mode: vis.mode, continued: Object.keys(V.tree.lineage || {}).length, prevB: V.tree.prevB };   // frame facts for the selftest: the camera's cut PARTITIONS the measured atoms
+  window.__worldVis = { k: Z.k, accounted: vis.accounted, root: _paneCnt(V.tree, V.tree.root), dots: vis.dots.length, rings: vis.rings.length, edges: vis.edges.length, links: (vis.links || []).length, layout: V.kind, atoms: vis.dots.filter(d => d.atom).length, mode: vis.mode, continued: Object.keys(V.tree.lineage || {}).length, prevB: V.tree.prevB };   // frame facts for the selftest: the camera's cut PARTITIONS the measured atoms
    // drawn again when its box changes (EVERY DRAWING FOLLOWS ITS BOX)
   _cmvShown = { sig: frameSig, pos: _shownAcc, w: W, h: H, wlbl: V.wlbl };
   _cmwPrevLay = { b: V.b, items: V.lay.items, kind: V.kind };   // what the NEXT window inherits from: this painted frame's layout (the server matches against this window; the client only looks positions up)
@@ -8113,7 +8119,7 @@ function drawWorld(V) {                            // THE CLUSTERING PANE, from 
     const q = _cmvHit[hov], v = (c.vals || {})[q.vid];
     const tx = Math.min(Z.tx + Z.k * q.x + 14, W - 300), ty = Math.max(26, Math.min(H - 26, Z.ty + Z.k * q.y - 10));
     const g2 = hg.append("g");
-    const htxt = q.lbl + " · " + q.cnt + (q.cnt > 1 ? " names" : " name") + ((typeof v === "number" && isFinite(v)) ? " · " + (v >= 0 ? "+" : "") + (100 * v).toFixed(1) + "%" : "") + (q.nd && !q.atom ? cluHover(q.nd, V.tree, "all") : "");
+    const htxt = q.lbl + " · " + q.cnt + (q.cnt > 1 ? " names" : " name") + ((typeof v === "number" && isFinite(v)) ? " · " + (v >= 0 ? "+" : "") + (100 * v).toFixed(1) + "%" : "") + (q.nd && !q.atom ? cluHover(q.nd, V.tree) : "") + (q.nd && !q.atom && _cmwCnt(q.nd) > _paneCnt(V.tree, q.nd) ? " · " + (_cmwCnt(q.nd) - _paneCnt(V.tree, q.nd)) + " more clustered that left the set" : "");
     g2.append("rect").attr("x", tx - 6).attr("y", ty - 15).attr("width", Math.max(296, htxt.length * 6.3 + 12)).attr("height", 22).attr("fill", tone("ground")).attr("stroke", tone("line-3")).attr("rx", 5);
     g2.append("text").attr("x", tx).attr("y", ty).attr("fill", tone("ink")).attr("font-size", 11)
       .text(htxt);
@@ -8121,7 +8127,7 @@ function drawWorld(V) {                            // THE CLUSTERING PANE, from 
   hdrG.selectAll("*").remove();
   hdrG.append("rect").attr("x", 0).attr("y", 0).attr("width", W).attr("height", marks ? 50 : 40).attr("fill", tone("ground")).attr("opacity", 0.88);
   hdrG.append("text").attr("class", "cmvhdr").attr("x", 10).attr("y", 16).attr("fill", tone("ink-3")).attr("font-size", 11)
-     .text(V.uniLabel + " · " + V.structLabel + " · " + (vis.mode === "none" ? vis.dots.length + " names, no cluster circles," : vis.mode === "ring" ? vis.dots.length + " names in " + vis.rings.length + " circles," : vis.mode === "solid" ? vis.rings.length + " circles filled by their return, holding " + vis.accounted + " names" : vis.dots.length + " objects (" + vis.rings.length + " open)") + " of " + _cmwCnt(V.tree.root) + " measured names" + (V.tree.root.ngate ? " (" + V.tree.root.ngate + " not priced this window)" : "") + " · raw at the root, residual within · wheel = zoom IS detail · dashed = opposed");
+     .text(V.uniLabel + " · " + V.structLabel + " · " + (vis.mode === "none" ? vis.dots.length + " names, no cluster circles," : vis.mode === "ring" ? vis.dots.length + " names in " + vis.rings.length + " circles," : vis.mode === "solid" ? vis.rings.length + " circles filled by their return, holding " + vis.accounted + " names" : vis.dots.length + " objects (" + vis.rings.length + " open)") + " of " + _paneCnt(V.tree, V.tree.root) + " measured names in the set" + (_cmwCnt(V.tree.root) > _paneCnt(V.tree, V.tree.root) ? " (" + (_cmwCnt(V.tree.root) - _paneCnt(V.tree, V.tree.root)) + " more clustered that left it)" : "") + (V.tree.root.ngate ? " (" + V.tree.root.ngate + " not priced this window)" : "") + " · raw at the root, residual within · wheel = zoom IS detail · dashed = opposed");
   hdrG.append("text").attr("x", 10).attr("y", 30).attr("font-size", 10).attr("fill", c.loading ? tone("amber") : tone("ink-3")).text("colour: " + (c.label || ""));
   if (!c.loading) { _cmvHoldEnd(); }
   if (!_tw) { _cmvMirror(); }                      // the split's second half rides every complete paint - at once when nothing moves, at the tween's end when it does (above)
