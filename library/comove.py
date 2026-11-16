@@ -1030,6 +1030,12 @@ def _selftest():
     chk("one name, the outer's bearer left: it takes its next member, never the name the inner bears", d5 == {"o": "AMD", "i": "AVGO"}, str(d5))
     d6 = distinct_names({"a": ((1, -4), None, ["A", "B", "C", "D"]), "b": ((2, -3), None, ["A", "B", "C"]), "c": ((3, -2), None, ["A", "B"])})
     chk("one name: three nested, the eldest two wanting the youngest's two names - every circle has one, no two the same", set(d6) == {"a", "b", "c"} and len(set(d6.values())) == 3 and d6["a"] == "A" and d6["c"] == "B" and d6["b"] == "C", str(d6))
+    # THE NAMES A CIRCLE HOLDS AT ITS MOMENT, by hand: TMUS's circle clustered ATVI and CERN (in the tree's matrix: they traded once) and holds a sub-circle
+    # {TTWO, EA} whose EA left too; LOOSE sits among the root's own atoms. Only names in the set are held: own and whole, the root's own too.
+    hand = {"key": "h", "root": {"id": "r", "atoms": ["LOOSE", "GONE"], "children": [{"id": "r.0", "atoms": ["TMUS", "ATVI", "CERN", "GEN"], "children": [{"id": "r.0.0", "atoms": ["TTWO", "EA"], "children": []}]}, {"id": "r.1", "atoms": ["AAPL", "MSFT"], "children": []}]}}
+    cn = circle_names(hand, {"LOOSE", "TMUS", "GEN", "TTWO", "AAPL", "MSFT"})
+    chk("the names a circle holds at its moment: those in the set, its own and every one under it - ATVI, CERN, EA and GONE clustered but in none",
+        cn == {"r": (["LOOSE"], ["LOOSE", "TMUS", "GEN", "TTWO", "AAPL", "MSFT"]), "r.0": (["TMUS", "GEN"], ["TMUS", "GEN", "TTWO"]), "r.0.0": (["TTWO"], ["TTWO"]), "r.1": (["AAPL", "MSFT"], ["AAPL", "MSFT"])}, str(cn))
     ev = world_events(S(3, N - 1), b_at(N - 4))
     chk("events: the continued circle says continues (its predecessor, the shared count), not born",
         ev[abc2]["prev"] == abc1 and ev[abc2]["shared"] >= 3 and not ev[abc2]["merged"] and ev[abc2]["absorbed"] == [])
@@ -1396,11 +1402,10 @@ def _territories(S, kind):
     if kind not in ("tree", "own"):
         raise ValueError(f"unknown territory kind {kind!r} (sector|tree|own)")
     tree = world_tree(S)
-    mem = _wt_members(tree["root"]) if kind == "tree" else _wt_own(tree["root"])
-    known = set(S.ids)
+    root = tree["root"]["id"]
     out = {}
-    for nid, names in mem.items():
-        ids = [t for t in names if t in known]
+    for nid, (own, whole) in held(S).items():                     # THE NAMES THE CIRCLE HOLDS AT ITS MOMENT (circle_names): a name that left the set scores no territory
+        ids = whole if kind == "tree" else (own if nid != root else [])
         if ids:
             out[nid] = ids
     return out
@@ -2131,6 +2136,28 @@ def in_the_set(S):
     return {t for t, ok in zip(list(S.M.ids), member[:, j]) if ok}
 
 
+def circle_names(tree, inside):
+    """THE NAMES A CIRCLE HOLDS AT ITS STRUCTURE'S MOMENT, over a tree and the names in its set there (in_the_set): {node id: (its own names,
+    every name under it)} for every node, the root's own the map's "other". A name that left the set sits in the tree's matrix because it
+    traded once; it is in no circle a person can hold, so it is in neither list. The tree's own members (_wt_members) less these are the
+    clustered names that left the set - the tree's fact, said beside the count. The one reading of a circle's names: the cluster recipe's
+    members, the lineage table's periods, the territories' scores and the counts and tiles of the map's boxes."""
+    whole = _wt_members(tree["root"])
+    out = {}
+
+    def walk(nd):
+        out[nd["id"]] = ([t for t in (nd.get("atoms") or []) if t in inside], [t for t in whole[nd["id"]] if t in inside])
+        for c in nd.get("children") or []:
+            walk(c)
+    walk(tree["root"])
+    return out
+
+
+def held(S):
+    """circle_names of the structure's tree at its moment."""
+    return circle_names(world_tree(S), in_the_set(S))
+
+
 def distinct_names(circles):
     """A CIRCLE HAS ONE NAME, A NAME ONE CIRCLE (2026-11-03: a circle and the circle inside it both read NVDA). circles = {node id: (age,
     the name it kept or None, its members, best first)}, the smallest age the eldest. A circle is named by its largest member not already bearing another
@@ -2276,7 +2303,7 @@ def world_node_values(S, ids, am, bm, res=None, lens="raw"):
     am, bm, res = int(am), int(bm), res or S.res
     tree = world_tree(S)
     root_id = tree["root"]["id"]
-    mem = _wt_members(tree["root"])
+    mem = {nid: whole for nid, (_own, whole) in held(S).items()}   # the names each circle holds at its moment (circle_names)
     par = _wt_parents(tree["root"]) if lens != "raw" else {}
     by_t = set(S.ids)
     memo = {}

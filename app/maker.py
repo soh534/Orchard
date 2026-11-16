@@ -252,7 +252,7 @@ def _selftest():
     U = 1_000_000_000 * 86400
     st = np.arange(8, dtype=np.int64) * U
     en = st + U
-    mk = lambda key, circles: {"key": key, "root": {"id": "r", "atoms": [], "children": [{"id": "r.%d" % i, "atoms": list(m_), "children": [], "topdv": m_[0]} for i, m_ in enumerate(circles)]}}
+    mk = lambda key, circles: {"key": key, "inside": [t for m_ in circles for t in m_], "root": {"id": "r", "atoms": [], "children": [{"id": "r.%d" % i, "atoms": list(m_), "children": [], "topdv": m_[0]} for i, m_ in enumerate(circles)]}}
     trees = {int(en[1]): mk("k1", [["A", "B", "C"], ["D", "E"]]), int(en[4]): mk("k2", [["A", "B", "C"], ["D", "E"]]), int(en[6]): mk("k3", [["A", "B"], ["C", "D", "E"]]), int(en[7]): mk("k4", [["A", "B"], ["C", "D", "E"]])}
     names = ["A", "B", "C", "D", "E"]
     Cx = np.array([[10, 11, 12, 13, 14, 15, 16, 17], [20, 20, 22, 22, 24, 24, 26, 26], [30, 33, 30, 33, 30, 33, 30, 33], [5, 6, 5, 6, 5, 6, 5, 6], [8, 8, 9, 9, 8, 8, 9, 9]], dtype=float)
