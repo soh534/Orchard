@@ -2801,7 +2801,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 T = _ln.table_async(g)
                 if T is None:
                     p = _ln.progress(g) or (0, 0)
-                    self._reply(json.dumps({"computing": True, "done": int(p[0]), "total": int(p[1])}).encode(), code=200)
+                    import derivations
+                    left = derivations.paced(("lineage table", json.dumps(g, sort_keys=True, default=str)), p[0], p[1]) if p[1] else None   # the time left at the pace the table's making kept, the server's
+                    self._reply(json.dumps({"computing": True, "done": int(p[0]), "total": int(p[1]), "left": left}).encode(), code=200)
                     return
                 born = _ln.born_at(g, b)
                 rows = _ln.alive(g, b)
