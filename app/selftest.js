@@ -5844,6 +5844,31 @@
     }
     log(ok, NAME, note);
   });
+  await step("the others of its group is an indicator: on a name's chart the add row offers it among the indicators, its one choice the grouping; its chip's column is the group's fact for the name, and close ÷ it, written with the ratio, is the preset close ÷ the others of its group at every candle", async () => {
+    const NAME = "the others of its group is an indicator: on a name's chart the add row offers it among the indicators, its one choice the grouping; its chip's column is the group's fact for the name, and close ÷ it, written with the ratio, is the preset close ÷ the others of its group at every candle";
+    let ok = false, note = "";
+    const n0 = activeInds.length, tkWas = selectedTicker, typeWas = $("indType").value;
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
+      await until(() => { flush(); return !!_subjects && !!amongItem("name", "othersof") && nameFacts(selectedTicker) !== undefined; }, 15000);
+      const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); };
+      const inInds = [...$("indType").querySelector('optgroup[label="indicators"]').children].some(o => o.value === "othersof" && !o.disabled), againstPreset = [...$("indType").querySelector('optgroup[label="presets"]').children].some(o => o.value === "against");
+      const add = async k => { pick(k); await until(() => { flush(); return $("indAmong").style.display !== "none" && !!$("indAmong").value && [...$("indAmong").options].every(o => !/asking the server/.test(o.textContent)); }, 15000); $("indAmong").value = "sector"; $("indAmong").dispatchEvent(new Event("change")); flush(); $("indOn").value = ""; $("indSres").value = ""; const n_ = activeInds.length; $("indAdd").click(); flush(); return activeInds.length > n_ ? activeInds[activeInds.length - 1] : null; };
+      const ot = await add("othersof"), ag = await add("against");
+      pick("ratio"); $("indRatA").value = "price"; $("indRatB").value = String(ot.id); $("indRatATk").value = ""; $("indAdd").click(); flush();
+      const rq = activeInds[activeInds.length - 1];
+      const sO = indSpec(ot, 0, 10), sA = indSpec(ag, 0, 10), sR = indSpec(rq, 0, 10), T = grpTag(ot.among);
+      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&ind=" + [sO, sA, sR].map(encodeURIComponent).join(",")).then(x => x.json());
+      const cO = (r.cols || {})[sO] || [], cA = (r.cols || {})[sA] || [], cR = (r.cols || {})[sR] || [];
+      let n = 0, worst = 0;
+      for (let i = 0; i < cA.length; i++) { if (cA[i] != null && cR[i] != null) { n++; worst = Math.max(worst, Math.abs(cR[i] / cA[i] - 1)); } }
+      const sameEvery = n > 100 && worst < 1e-12 && cA.every((v, i) => (v == null) === (cR[i] == null));
+      ok = inInds && againstPreset && !!ot && sR === sA && sO === "othersgeo" + T && indLabel(ot) === "the others of " + grpWords(ot.among) && cO.some(v => v != null) && !!ag && sA === "close~/~othersgeo" + T && sameEvery;
+      note = "among the indicators " + inInds + ", close ÷ the others among the presets " + againstPreset + " · the chip " + sO + " '" + (ot ? indLabel(ot) : "") + "' · the ratio " + sR + " against the preset " + sA + ": " + n + " candles, largest gap " + worst.toExponential(1) + " " + sameEvery;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.length = n0; selectedTicker = tkWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); }
+    log(ok, NAME, note);
+  });
 
   // AN INDICATOR IS DRAWN WHERE WHAT IT MEASURES IS DRAWN (rules.drawn, the server's word): on a lifelong cluster's chart, each member ÷ the others,
   // EMA 4 and SMA 12 of it in that line's pane - each member's average in the member's colour, told apart by its stroke, drawn over the member's own

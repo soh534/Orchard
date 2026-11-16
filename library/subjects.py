@@ -37,14 +37,16 @@ TITLES = {"ibs": "INTERNAL BAR STRENGTH: where each candle closed in its own ran
           "ret": "THE RETURN OVER n CANDLES (the language's ret:n, the treemap's return - its words are the measure's, from the server's one table): the change of its line from n candles back, a share",
           "sum": "THE SUM OVER n CANDLES of a line (the language's sum:n): of the money flow it is NET FLOW (the treemap's net flow), of the dollar volume the window's dollar volume - choose the line in 'on'",
           "against": "A NAME'S LINE AGAINST ITS GROUP: its close over the geometric average of the others of its group (one continuous line through time), its one choice the grouping - each member ÷ the others, read for this one name; a line like any other: every operator takes it as its input, and a rule reads it as the chart draws it",
+          "othersof": "THE OTHERS OF ITS GROUP: the geometric average of the names the name's group holds, less itself (one continuous line through time), its one choice the grouping; close ÷ it is the preset close ÷ the others of its group",
           "place": "A MEMBER'S RANK INSIDE ITS GROUP BY A LINE (its input): 1 + the members whose value is larger, equals share the better rank, a member with no value no rank - on a name's chart its rank in its group (its one choice, the grouping), on a group's chart one line per member; a rule reads it from the top or from the bottom",
           "placed": "HOW MANY OF THE GROUP'S MEMBERS ARE RANKED BY A LINE (its input): the count a rank is read against",
           "flow": "THE CANDLE'S MONEY FLOW, in millions of dollars, signed: its dollar volume times ((close - low) - (high - close)) / (high - low) - an indicator computed from the candle's facts; a sum of it over n candles is net flow",
           "rule": "buy and sell lines built from the indicators on the chart (an event, conditions, AND / OR / NOT), run on the engine (library/rule_strategy.py)"}   # what a menu's hover says of an item
 NOT_OFFERED = set(RL.CANDLE_PARTS) | {                         # the candle's facts: PARTS offers them
                "hull", "wma", "kalman", "lag", "ln", "poly", "std", "effort", "effpct", "fmacd", "frate", "offex"}   # machines a saved line or a measure is built of, never offered by themselves
-COMPOSITES = {"each": "each member's", "place": "rank inside its group", "placed": "how many are ranked in its group", "deriv": "derivative", "ratio": "ratio of two indicators", "sweff": "swing efficiency", "swings": "swings (zigzag)", "rspec": "vs spectrum", "swturn": "swing turn", "swbreak": "swing break", "rule": "buy / sell rules"}
-SPELLINGS = {"each": "each({line})", "place": "rank({line})", "placed": "placed({line})", "deriv": "{line}~d", "ratio": "{a}~/~{b}", "sweff": "sweff:{n}", "swings": "swings:{n}", "rspec": "rspec",
+COMPOSITES = {"each": "each member's", "othersof": "the others of its group", "place": "rank inside its group", "placed": "how many are ranked in its group", "deriv": "derivative", "ratio": "ratio of two indicators", "sweff": "swing efficiency", "swings": "swings (zigzag)", "rspec": "vs spectrum", "swturn": "swing turn", "swbreak": "swing break", "rule": "buy / sell rules"}
+OTHERS = "othersgeo"                                    # THE OTHERS OF ITS GROUP, before its grouping's tag: the geometric average of the names its group holds less itself (group_facts.GEO), a line of the group read for a name
+SPELLINGS = {"each": "each({line})", "othersof": OTHERS, "place": "rank({line})", "placed": "placed({line})", "deriv": "{line}~d", "ratio": "{a}~/~{b}", "sweff": "sweff:{n}", "swings": "swings:{n}", "rspec": "rspec",
              "swturn": "swturn:{n}", "swbreak": "swbreak:{n}", "rule": "rule"}   # each composite as the language writes it, its open places {named}: the class reads it (rules.klass)
 PRESET_WORDS = {"against": "close ÷ the others of its group"}   # A PRESET THE PROGRAM NAMES BESIDE THE SAVED LINES: close over the others of its group, its one choice the grouping (AGAINST)
 SWINGS = {"hl": "highs and lows", "cl": "closes", "vw": "VWAP"}
@@ -67,8 +69,9 @@ NO_HIGH_LOW = RL.NO_HIGH_LOW
 NO_VWAP = "the VWAP input reads a security's trades: a group average or an own-moves lens has none"
 NO_CANDLE = "a universe has no candle of its own: read its breadth, or a name's place in it"
 NO_EACH = I.NO_EACH
-AGAINST = "close~/~othersgeo"                           # A NAME'S LINE AGAINST ITS GROUP, before its grouping's tag (~g<recipe>, groups.tag): the language's own spelling, served so the page writes no copy
+AGAINST = "close~/~" + OTHERS                           # A NAME'S LINE AGAINST ITS GROUP, before its grouping's tag (~g<recipe>, groups.tag): the language's own spelling, served so the page writes no copy
 PLACE_SPELLING = {"place": "rank", "placed": "placed"}   # the language's own words for a place and for how many hold one (group_facts.PLACES; indicators.MEMBER_PLACES inside each)
+OTHERS_NO_GROUP = "a group's own line has no group of its own: on a group's chart each member reads the others as its leaf, each(the others' average)"
 AGAINST_NO_GROUP = "a group's own line has no group of its own: on a group's chart, each member ÷ the others is this line for every member"
 EACH_NO_RULE = "each member's line is a line for every member of a group: a rule reads one name"
 EACH_NO_TILE = "each member's line is a line for every member of a group: a tile shows one number per name"
@@ -202,10 +205,10 @@ def _machines(kind):
     """Every machine the add row offers, then what is built of other lines or runs over the subject's own candles (their sides are lines the row already offers). A universe is read by a row of a rule, never
     charted: what a chart adds is not for it."""
     out = [dict(_item(kind, k, w, _usual(k), [list(p) for p in I.PARAMS.get(k, [])], _spelling(k)), reads=I.REGISTRY[k][1], **({"not_yet": NOT_YET_UNIVERSE} if kind == "universe" else {}), **({"title": TITLES[k]} if k in TITLES else {})) for k, w in MACHINES.items()]
-    no_own = {"rspec": "%s compares one security with its spectrum: a group is no security" % COMPOSITES["rspec"], "against": AGAINST_NO_GROUP} if kind in GROUPS else {"each": NO_EACH}
+    no_own = {"rspec": "%s compares one security with its spectrum: a group is no security" % COMPOSITES["rspec"], "against": AGAINST_NO_GROUP, "othersof": OTHERS_NO_GROUP} if kind in GROUPS else {"each": NO_EACH}
     if kind == "universe":
         no_own = {k: "a universe is read by a rule's row, never charted: read its breadth" for k in COMPOSITES}
-    own = {"against": {"spec": AGAINST, "groupings": list(GROUPINGS)}}   # its one choice, the grouping: the groupings a name's group is read in, and the spelling the grouping's tag follows
+    own = {"against": {"spec": AGAINST, "groupings": list(GROUPINGS)}, "othersof": {"spec": OTHERS, "groupings": list(GROUPINGS)}}   # its one choice, the grouping: the groupings a name's group is read in, and the spelling the grouping's tag follows
     if kind == "name":                                   # A PLACE ON A NAME'S CHART: its one choice too, the grouping its group is read in (rank~g<grouping>(line)); on a group's chart the group on view (each(rank(line)))
         own.update({k: {"spec": PLACE_SPELLING[k], "groupings": list(GROUPINGS)} for k in PLACE_SPELLING})
     else:
@@ -451,6 +454,13 @@ def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):
         "written with any grouping's tag it is a line a rule says, as the chart writes it, and so is a machine over it",
         ag["name"]["taken"] and ag["name"]["groupings"] == list(GROUPINGS) and all(not ag[k_]["taken"] and ag[k_]["why"] == AGAINST_NO_GROUP for k_ in GROUPS) and not ag["universe"]["taken"]
         and all(v_ is not None and "refused" not in v_ and v_["family"] == "line" for v_ in ag_said) and I.spoken(ag_specs[0]) == "(close / the geometric average of the others of its group)", (ag, ag_said))
+    ot = {k_: by(k_, "machines")["othersof"] for k_ in KINDS}
+    ot_specs = [ot["name"]["spec"] + GP_.tag(r_) for r_ in ({"g": "sector", "set": "sp500"}, {"g": "cluster", "set": "sp500macro", "window": "all", "res": "1D", "cadence": "1M"})]
+    ot_said = [RS.vocabulary(s_) for s_ in ot_specs + ["sma:20(" + s_ + ")" for s_ in ot_specs]]
+    chk("THE OTHERS OF ITS GROUP IS AN INDICATOR: one head, nothing chosen but its one choice, the grouping - taken by a name, greyed for a group in words; written with a grouping's tag it is a line a rule says, and so is a machine over it; "
+        "close ÷ the others of its group is the preset written with the ratio of the close and it",
+        ot["name"]["taken"] and ot["name"]["class"] == "indicator" and ot["name"]["groupings"] == list(GROUPINGS) and all(not ot[k_]["taken"] and ot[k_]["why"] == OTHERS_NO_GROUP for k_ in GROUPS)
+        and all(v_ is not None and "refused" not in v_ and v_["family"] == "line" for v_ in ot_said) and ag["name"]["class"] == "preset" and ag["name"]["spec"] == "close~/~" + ot["name"]["spec"], (ot, ot_said))
     unread = []
     for kind in ("group", "sector"):
         for sect, spec_of in (("parts", lambda k: k), ("lines", LN.usual), ("machines", _usual)):

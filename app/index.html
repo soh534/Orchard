@@ -2516,7 +2516,7 @@ function profileRequest(t, bv, inst, a, b, size) {          // vpSrc + the view 
   const src = sel === "walls" ? "walls" : sel === "vwapd" ? "vwapd" : "vol";
   return { args: [A[0], A[1], A[2], A[3], A[4], A[5], src, i0, i1, 64, $("volDollar").checked, _impactInv, null] };
 }
-const IND_SERVER = { flow: "pane", each: "pane", against: "pane", place: "pane", placed: "pane", sweff: "pane", ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", boll: "overlay", kama: "overlay", hull: "overlay", rvwap: "overlay", rsi: "pane", crsi: "pane", ibs: "pane", atr: "pane", adx: "pane", chop: "pane", rangepct: "pane", dvol: "pane", beta: "pane", wiggle: "pane", ratio: "pane", rule: "overlay", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swturn: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay", sum: "pane", ret: "pane" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
+const IND_SERVER = { flow: "pane", each: "pane", against: "pane", othersof: "pane", place: "pane", placed: "pane", sweff: "pane", ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", boll: "overlay", kama: "overlay", hull: "overlay", rvwap: "overlay", rsi: "pane", crsi: "pane", ibs: "pane", atr: "pane", adx: "pane", chop: "pane", rangepct: "pane", dvol: "pane", beta: "pane", wiggle: "pane", ratio: "pane", rule: "overlay", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swturn: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay", sum: "pane", ret: "pane" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
 const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = new Set(["secavg", "subavg", "secspy", "subsec"]);
 // ---- THE STRATEGY CHIP'S RULE (library/rules.py the language, library/rule_strategy.py runs it; this is its editor's model). d.rule = { buy: [line], sell: [line] }:
 //   line = { when: clause | null, while: [cond] }     between lines OR, inside a line AND; a line with no when = in (or out) while its conditions hold
@@ -2594,11 +2594,12 @@ function grpWords(grp) {                             // the grouping in words: i
   return "its sector (" + u + ")";
 }
 const MAP_GROUPING = { sector: "sector", tree: "cluster", flat: "cluster", life: "cluster", super: "super", rank: "basket" };   // the map's grouping as the kind of group a name is read in (grpDefault: the map's controls define it); ego and none group no name
+const AMONG_ONE = ["against", "othersof"];        // A LINE OF A NAME READ IN ITS GROUP WHOSE ONE CHOICE IS THE GROUPING: close ÷ the others of its group (a preset), the others of its group (the indicator)
 function againstItem(kind) { return _subjects ? (_subjects.kinds[kind].machines.find(x => x.key === "against") || null) : null; }   // A NAME'S LINE AGAINST ITS GROUP as the server's set says it: its words, its spelling, its groupings
 function amongItem(kind, key) { return _subjects ? (_subjects.kinds[kind].machines.find(x => x.key === key) || null) : null; }   // A LINE OF A NAME READ IN ITS GROUP (its line against it, its place in it) as the server's set says it: its words, its spelling, its groupings where a grouping is its choice
 function placeChip(d) { return d.key === "place" || d.key === "placed"; }   // A MEMBER'S PLACE AMONG ITS GROUP, OR HOW MANY HOLD ONE: on a name's chart in the grouping it was added with (d.among), on a group's chart among the group on view
 uiView("the grouping a name's line reads against", () => {   // ITS ONE CHOICE, THE GROUPING: the groupings the set lists, the map's own first and chosen; each greyed where the name has no such group (the membership a run reads)
-  if (!["against", "place", "placed"].includes(addType()) || !_subjects) { return null; }
+  if (!AMONG_ONE.concat(["place", "placed"]).includes(addType()) || !_subjects) { return null; }
   const it = amongItem(addKind(), addType());
   if (!it || !it.taken || !it.groupings) { return null; }   // a place on a group's chart is among the group on view: no grouping to choose               // a subject that has no group of its own: the type says why, greyed
   const on = $("indOn").value, tk = on && !on.includes(":") ? on : selectedTicker, facts = nameFacts(tk), first = MAP_GROUPING[$("mapGroup").value] || null;
@@ -3342,7 +3343,7 @@ function indSpecOwn(d, a, b) {
   if (daysMade(d)) { return null; }
   if (_language[d.key]) { return lineFill(d.key, d.period, d.fields); }   // a saved line as a chip: by its name, every field its number
   if (d.key === "gline") { return "group"; }         // a group's own line (subjectSpec names the group)
-  if (d.key === "against") { const gT = grpTag(d.among), it = againstItem("name"); return gT && it ? it.spec + gT : null; }   // A NAME'S LINE AGAINST ITS GROUP: the server's spelling, the grouping's tag after it
+  if (AMONG_ONE.includes(d.key)) { const gT = grpTag(d.among), it = amongItem("name", d.key); return gT && it ? it.spec + gT : null; }   // A NAME'S LINE AGAINST ITS GROUP, THE OTHERS OF ITS GROUP: the server's spelling, the grouping's tag after it
   if (placeChip(d)) { const it = amongItem(d.among ? "name" : "group", d.key); if (!it) { return null; } if (!d.among) { return it.spec; } const gT = grpTag(d.among); return gT ? it.spec + gT : null; }   // A PLACE: the server's word, the grouping's tag after it on a name's chart
   if (d.key === "each") { return "each"; }           // EACH: its input is the line every member reads (indSpecLine), the chart's own close when none is chosen
   if (d.key === "breadth") { return d.period >= breadthLeast() ? "breadth:" + Math.round(d.period) : null; }
@@ -4506,7 +4507,7 @@ function indLabel(d) {
 function indLabelOwn(d) {
   if (_language[d.key]) { const t = _language[d.key]; return t.words + (t.holes.length ? " " + t.holes.map((h, i) => i === 0 ? d.period : (d.fields && d.fields[i - 1] != null ? d.fields[i - 1] : h.usual)).join(", ") : ""); }   // a saved line as a chip: its words, with its numbers
   if (d.key === "gline") { return "line"; }
-  if (d.key === "against") { return againstItem("name").words.replace(/ its group$/, " ") + grpWords(d.among); }   // the server's words, its grouping said: 'close ÷ the others of its sector (S&P 500)' (the boot waits for the set before any chip is laid)
+  if (AMONG_ONE.includes(d.key)) { return amongItem("name", d.key).words.replace(/ its group$/, " ") + grpWords(d.among); }   // the server's words, its grouping said: 'close ÷ the others of its sector (S&P 500)' (the boot waits for the set before any chip is laid)
   if (placeChip(d)) { const w = (amongItem(d.among ? "name" : "group", d.key) || { words: d.key }).words; return d.among ? w.replace(/ its group$/, " ") + grpWords(d.among) : eachWords(w.replace(/ its group$/, " the group")); }   // a place's words, its grouping said; the line it orders by follows (indLabel)
    // its words are the server's set's (subjects): one word for one fact
   if (d.key === "breadth") { return "breadth above own SMA " + (d.period || "?"); }
@@ -5316,7 +5317,7 @@ function chartLines() {                             // THE CHIPS ON THE CHART TH
     if (STRATEGY_KEYS.includes(x.key) || x.key === "hull" || IND_WINDOWED.has(x.key) || x.key === "read") { continue; }   // a strategy, a line whose length follows the view, a line of the run's
     const own = indSpecOwn(x, 0, 10) || "", nm = (own.match(/^[a-z][a-z0-9]*/) || [""])[0], mx = _machines[nm], said = _language[x.key];
     if (said) { if (!said.error) { out.push(["chip:" + x.id, indLabel(x)]); } continue; }   // a preset on the chart: a line
-    if (x.key === "against" || x.key === "ratio") { if (own) { out.push(["chip:" + x.id, indLabel(x)]); } continue; }   // a name's line against its group, a ratio: a line
+    if (AMONG_ONE.includes(x.key) || x.key === "ratio") { if (own) { out.push(["chip:" + x.id, indLabel(x)]); } continue; }   // a name's line against its group, a ratio: a line
     if (!mx || !mx.source) { continue; }
     if (mx.lines) { for (const col of mx.lines) { out.push(["chip:" + x.id + ":" + col, indLabel(x) + " \u00b7 " + col]); } }
     else { out.push(["chip:" + x.id, indLabel(x)]); }
@@ -5393,7 +5394,7 @@ $("indAdd").addEventListener("click", async () => {
   else if (key === "rule") { const sw0 = activeInds.find(x => x.key === "swings" && !x.autoK && !x.on && !x.sres); d.rule = sw0 ? { buy: [{ when: { chip: sw0.id, what: "upturn", obj: null }, while: [], exec: "" }], sell: [{ when: { chip: sw0.id, what: "downturn", obj: null }, while: [], exec: "" }] } : { buy: [], sell: [] }; _ruleEdId = d.id; }
   else if (key === "ratio") { const pick = (v, s_) => { if (ratioFact(v)) { return v; } const [id, col] = String(v).split(":"); if (col) { d[s_ + "Col"] = col; } return +id; }; d.a = pick($("indRatA").value, "a"); d.b = pick($("indRatB").value, "b"); if (ratioFact(d.a) && typedSecurity("indRatATk")) { d.aOn = typedSecurity("indRatATk"); } if (ratioFact(d.b) && typedSecurity("indRatBTk")) { d.bOn = typedSecurity("indRatBTk"); } }
   else if (placeChip({ key }) && addKind() !== "name") { /* a place on a group's chart: among the group on view, no grouping to choose */ }
-  else if (key === "against" || placeChip({ key })) {   // A NAME'S LINE AGAINST ITS GROUP, ITS PLACE IN IT: their one choice, the grouping - as the map's controls define it now, kept on the chip (what it read stays what it read)
+  else if (AMONG_ONE.includes(key) || placeChip({ key })) {   // A NAME'S LINE AGAINST ITS GROUP, ITS PLACE IN IT: their one choice, the grouping - as the map's controls define it now, kept on the chip (what it read stays what it read)
     const o = $("indAmong").selectedOptions[0];
     if (!o || !o.value || o.disabled) { $("indDecides").style.display = ""; sayDecides(o && o.value ? o.textContent.replace(/\s+/g, " ") : "choose its grouping first"); $("indDecides").style.color = tone("short"); return; }
     d.among = grpDefault(o.value);
