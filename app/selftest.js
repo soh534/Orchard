@@ -5870,6 +5870,33 @@
     finally { activeInds.length = n0; selectedTicker = tkWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); }
     log(ok, NAME, note);
   });
+  await step("a line against its group says the group it read: on a name's chart the chip of the others of its sector and of its place in its sector say on hover, at the cursor's candle, the names of the group each read there and how many - the served reply's, the others less the name itself, the place among them all", async () => {
+    const NAME = "a line against its group says the group it read: on a name's chart the chip of the others of its sector and of its place in its sector say on hover, at the cursor's candle, the names of the group each read there and how many - the served reply's, the others less the name itself, the place among them all";
+    let ok = false, note = "";
+    const n0 = activeInds.length, tkWas = selectedTicker, typeWas = $("indType").value;
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
+      await until(() => { flush(); return !!_subjects && !!amongItem("name", "othersof") && nameFacts(selectedTicker) !== undefined; }, 15000);
+      const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); };
+      const add = async k => { pick(k); await until(() => { flush(); return $("indAmong").style.display !== "none" && !!$("indAmong").value && [...$("indAmong").options].every(o => !/asking the server/.test(o.textContent)); }, 15000); $("indAmong").value = "sector"; $("indAmong").dispatchEvent(new Event("change")); flush(); $("indOn").value = ""; $("indSres").value = ""; const n_ = activeInds.length; $("indAdd").click(); flush(); return activeInds.length > n_ ? activeInds[activeInds.length - 1] : null; };
+      const ot = await add("othersof"), pl = await add("place");
+      if (!ot || !pl) { throw new Error("added: " + !!ot + " " + !!pl); }
+      await until(() => { paint(); flush(); return !!groupReadAt(ot) && !!groupReadAt(pl); }, 120000);
+      const titleOf = d => { flush(); const el = $("indChips").querySelectorAll(".chip")[activeInds.indexOf(d)]; if (!el) { return ""; } el.dispatchEvent(new MouseEvent("mouseenter")); return el.title; };   // the pointer comes onto the chip
+      const W = _drawnWin, sO = indSpec(ot, W.a, W.b), sP = indSpec(pl, W.a, W.b), t = cursorMoment();
+      const r = await fetch("/indicators?" + seriesQuery(W.bv.src._args[0], W.bv.src._args[1], W.bv.src._args[2], W.bv.src._args[3], W.bv.src._args[4], W.bv.src._args[5]) + "&ind=" + [sO, sP].map(encodeURIComponent).join(",")).then(x => x.json());
+      const at = sp => { const R = ((r.meta || {})[sp] || {}).read || {}, runs = Object.values(R)[0] || []; let hit = null; for (const x of runs) { if (x.t < t) { hit = x; } } return hit; };
+      const hO = at(sO), hP = at(sP), said = h => h ? h.n + (h.n === 1 ? " name" : " names") + (h.n ? " - " + h.ids.map(tickerOf).join(", ") : "") : "(none)";
+      const tO = titleOf(ot), tP = titleOf(pl);
+      const shown = !!hO && !!hP && tO.includes("the group it read at " + nyLabel(t) + ": " + said(hO)) && tP.includes("the group it read at " + nyLabel(t) + ": " + said(hP));
+      const less = !!hO && !!hP && !hO.ids.includes(ID.AAPL) && hP.ids.includes(ID.AAPL) && hP.n === hO.n + 1 && hO.ids.every(x => hP.ids.includes(x)) && hO.n >= 2;   // the others read at the candle's start, the place at its close: one sector over a day, AAPL with it in the place's group alone
+      const sameSector = !!hP && hP.ids.every(x => !INSTR[x] || !INSTR[ID.AAPL] || INSTR[x].sector === INSTR[ID.AAPL].sector);
+      ok = shown && less && sameSector;
+      note = "the others' chip on hover: '" + tO.slice(0, 140) + "' · the place's: '" + tP.slice(0, 100) + "' · as served " + shown + " · the others less AAPL, the place with it " + less + " (" + (hO ? hO.n : "?") + " and " + (hP ? hP.n : "?") + ") · every name of AAPL's sector " + sameSector;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.length = n0; selectedTicker = tkWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); }
+    log(ok, NAME, note);
+  });
 
   // AN INDICATOR IS DRAWN WHERE WHAT IT MEASURES IS DRAWN (rules.drawn, the server's word): on a lifelong cluster's chart, each member ÷ the others,
   // EMA 4 and SMA 12 of it in that line's pane - each member's average in the member's colour, told apart by its stroke, drawn over the member's own

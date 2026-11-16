@@ -5280,10 +5280,24 @@ function _normCmfColors() {
   const conv = activeInds.find(d => d.key === "cmf"), fine = activeInds.find(d => d.key === "cmffine");
   if (conv && fine) { conv.color = tone("blue-2"); fine.color = tone("amber-2"); }   // conventional = blue, fine = amber
 }
+function groupReadAt(d) {                            // A LINE AGAINST ITS GROUP SAYS THE GROUP IT READ: at the cursor's candle, the names each group fact of the chip's line read there and how many - the reply's own (meta.read, group_facts.read_by), never worked out here; null for a line that reads no group or before its reply
+  const W = _drawnWin, A = W && W.bv && W.bv.src && W.bv.src._args;
+  if (!A) { return null; }
+  const sp = indSpec(d, W.a, W.b), S = sp ? _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], sp) : null, R = S && S.meta && S.meta[sp] && S.meta[sp].read;
+  if (!R) { return null; }
+  const t = cursorMoment(), out = [];
+  for (const runs of Object.values(R)) { let hit = null; for (const r of runs) { if (r.t < t) { hit = r; } } if (hit) { out.push(hit); } }
+  return out.length ? out : null;
+}
+function groupReadWords(d) { const R = groupReadAt(d); return R ? R.map(r => "the group it read at " + nyLabel(cursorMoment()) + ": " + r.n + (r.n === 1 ? " name" : " names") + (r.n ? " - " + r.ids.map(tickerOf).join(", ") : "")).join(" \u00b7 ") : ""; }   // its words on hover
 uiView("the chips row", () => activeInds.map((d, idx) => ({ idx, color: d.color, hide: !!d.hide, strat: STRATEGY_KEYS.includes(d.key), rule: d.key === "rule", words: indLabel(d), label: d.key === "rule" ? (t2 => t2.length > 90 ? t2.slice(0, 88) + "\u2026" : t2)(indLabel(d)) : indLabel(d) })), chips => {
   { const b_ = $("indClear"); if (b_) { b_.style.display = chips.length ? "" : "none"; } }
   $("indChips").innerHTML = chips.map(c => `<span class="chip${c.hide ? " off" : ""}${c.strat ? " strat" : ""}" data-idx="${c.idx}" title="${c.hide ? "hidden \u2014 click to show" : "click to hide (keeps the indicator; \u2715 removes)"}" style="border-color:${c.color};color:${c.color}"><span class="cw">${c.label}</span>${c.rule ? `<span class="ce" data-idx="${c.idx}" title="edit the rules">\u270e</span>` : ""}<span class="cx" data-idx="${c.idx}"> \u2715</span></span>`).join("");
-  $("indChips").querySelectorAll(".chip").forEach((el, k) => { el.title = chips[k].words + " \u00b7 " + el.title; });   // a chip's words in full on hover
+  $("indChips").querySelectorAll(".chip").forEach((el, k) => {   // a chip's words in full on hover, and - read as the pointer comes onto it, so the row never redraws for a reply - the group its line read at the cursor's candle
+    const own = chips[k].words + " \u00b7 " + el.title;
+    el.title = own;
+    el.addEventListener("mouseenter", () => { const d = activeInds[chips[k].idx], said = d ? groupReadWords(d) : ""; el.title = said ? chips[k].words + " \u00b7 " + said + " \u00b7 " + own.slice(chips[k].words.length + 3) : own; });
+  });
 });
 function sayDecides(words) { const el = $("indDecides"); el.textContent = words; el.title = words; }   // THE ADD ROW'S MESSAGE: cut where its row runs out, its words in full on hover
 function addType() { return $("indType").value; }
