@@ -9647,16 +9647,19 @@
   // THE PANE'S MASS IS A RECIPE TOO (2026-10-08): a still click on a mass of the co-move pane charts the node of the tree the pane shows, its
   // window ending at that tree's close - the server's members equal the mass's own, and the group is born at that close.
   await step("co-move pane: a click on a mass charts its recipe - the server's members are the names the mass holds at its moment (none that left the set), born at the close the pane's tree ends on", async () => {
-    const dockWas = { ..._dockOpen }, selWas = selectedTicker, uniWas = cmUniverse(), viewWas = { ...view };
+    const dockWas = { ..._dockOpen }, selWas = selectedTicker, uniWas = cmUniverse(), viewWas = { ...view }, paneWas = ["cmNode", "cmPeriod", "cmRes"].map(id => [id, $(id).value]), fzWas = $("cmFreeze").checked;
     let ok = false, note = "";
     try {
       _dockOpen.comove = true; 
       setView(days(dates.length - 126, dates.length - 1, "1D"), true);   // the chart at 1-day candles: the step is about the mass's members and its birth; a cluster of hundreds at candles inside the day builds its line from every member's minutes (minutes of waiting - an owed cost, not this step's)
       if (cmUniverse() !== "sp500") { $("cmUniverse").value = "sp500"; $("cmUniverse").dispatchEvent(new Event("input")); flush(); }
+      for (const [id, v] of [["cmNode", "zoom"], ["cmPeriod", "-126"], ["cmRes", "1D"]]) { if ($(id).value !== v) { $(id).value = v; $(id).dispatchEvent(new Event("input", { bubbles: true })); flush(); } }   // THE STEP SETS EVERY SETTING IT READS: the pane's node mode, window and size
+      if ($("cmFreeze").checked) { $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input", { bubbles: true })); flush(); }
       const el = $("comovemap");
-      const target = () => {                          // a mass whose centre hit-tests to itself (the pane's own pick rule: the nearest hit within its radius)
-        const z = paneZ(), H = _cmvHit || [];
-        for (const q of H.filter(q2 => q2 && q2.nd).sort((a, b) => b.cnt - a.cnt)) {
+      const adopted = () => { const out = new Set(), tr = _cmw && _cmw.tree; if (tr && tr.root) { (function w(n) { out.add(n); for (const c of (n.children || [])) { w(c); } })(tr.root); } return out; };   // the nodes of the tree the pane adopted - a hit of a frame drawn from another reply is not one of them
+      const target = () => {                          // a mass whose centre hit-tests to itself (the pane's own pick rule: the nearest hit within its radius), of the adopted tree
+        const z = paneZ(), H = _cmvHit || [], own = adopted();
+        for (const q of H.filter(q2 => q2 && q2.nd && own.has(q2.nd)).sort((a, b) => b.cnt - a.cnt)) {
           let best = -1, bd = 1e9;
           for (const h of H) { const d = Math.hypot(q.x - h.x, q.y - h.y); if (d <= h.r + 3 / z.k && d < bd) { bd = d; best = h.k; } }
           if (best === q.k) { return q; }
@@ -9671,7 +9674,7 @@
       ok = key.startsWith("⌀") && !!got && got.slice().sort().join() === want && sgm(key).born === wbMs;
       note = "clicked the mass " + q.nm + " (" + q.cnt + ") -> " + key + " | the server's members = the names the mass holds at its moment " + (got ? got.length : "-") + " of its " + _cmwCnt(q.nd) + " clustered" + ": " + (!!got && got.slice().sort().join() === want) + " | born " + sgm(key).born + " = the pane's tree close " + dates[wb];
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { if (cmUniverse() !== uniWas) { $("cmUniverse").value = uniWas; $("cmUniverse").dispatchEvent(new Event("input")); flush(); } Object.assign(_dockOpen, dockWas); selectedTicker = selWas; setView(viewWas, true); paint(); }
+    finally { if (cmUniverse() !== uniWas) { $("cmUniverse").value = uniWas; $("cmUniverse").dispatchEvent(new Event("input")); flush(); } for (const [id, v] of paneWas) { $(id).value = v; } $("cmFreeze").checked = fzWas; Object.assign(_dockOpen, dockWas); selectedTicker = selWas; setView(viewWas, true); paint(); }
     log(ok, "co-move pane: a click on a mass charts its recipe - the server's members are the names the mass holds at its moment (none that left the set), born at the close the pane's tree ends on", note);
   });
 
