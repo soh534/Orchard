@@ -2804,16 +2804,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if self.path.startswith("/superclusters"):
             from urllib.parse import urlparse, parse_qs
-            import numpy as np
             import groups as _g
             q = parse_qs(urlparse(self.path).query)
             g1 = lambda k, d=None: (q.get(k) or [d])[0]
             try:
                 as_of, res = int(g1("as_of")), g1("res")
                 grp = _g.check({"g": "super", "set": g1("set", "sp500"), "window": "all" if g1("window") == "all" else int(g1("window") or 0), "res": res})   # every window, all history too
-                G = _g.table(grp, res)
-                j = int(np.searchsorted(G["starts"], as_of * 1_000_000, side="left")) - 1   # the last slot begun before the moment: a cursor at a slot's start (the end of the day before) reads the sets as of that end
-                self._reply(json.dumps({"as_of": as_of, "sets": _g.sets_at(G, grp, j) if j >= 0 else []}).encode(), code=200)
+                self._reply(json.dumps({"as_of": as_of, "sets": _g.sets_at(grp, as_of * 1_000_000)}).encode(), code=200)   # the sets at the last slot of the grouping's own candles begun before the moment: a cursor at a slot's start reads them as of that end (groups.sets_at)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:

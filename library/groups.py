@@ -481,18 +481,22 @@ def _super(g, M, kept=None, keys=None):
     return out, since, cls_h, born_h, fresh_h
 
 
-def sets_at(G, g, j, parts=_c.SESSION):
-    """THE SETS AT SLOT j, for the treemap: [{members, since}] - the members leader first (the largest dollar volume over the grouping's
-    window ending at the slot: the circles' naming law), `since` the start of the slot the set became itself (epoch ms: its day's label),
-    the largest set first, ties by leader. [] where no set stands."""
+def sets_at(g, as_of, parts=_c.SESSION):
+    """THE SETS AS OF A MOMENT (epoch ns), for the treemap (/superclusters): [{members, since}] at the last slot of the grouping's own
+    candles begun before it (a cursor at a slot's start reads the sets as of that end) - read from its table cut at its clustering's
+    candles, so the window is that many slots - the members leader first (the largest dollar volume over the grouping's window ending at
+    the slot: the circles' naming law), `since` the start of the slot the set became itself (epoch ms: its day's label), the largest set
+    first, ties by leader. [] where no set stands."""
     import world as W
+    G = table(g, g["res"], parts)
+    j = int(np.searchsorted(G["starts"], int(as_of), side="left")) - 1
+    if j < 0:
+        return []
     grp = G["group"][:, j]
     labels = sorted(set(int(k) for k in grp if k >= 0))
     if not labels:
         return []
-    if G["size"] != g["res"]:
-        raise ValueError("the sets at a slot are read from the table cut at its clustering's own candles (%s), not %s" % (g["res"], G["size"]))
-    j0 = max(0, j - _win_n(g, j + 1) + 1)                                  # the window at the slot: its count, or every candle to it (all) - the cut's slots are the clustering's candles
+    j0 = max(0, j - _win_n(g, j + 1) + 1)                                  # the window at the slot: its count, or every candle to it (all) - the table's slots are the clustering's candles, j + 1 of them by the slot
     M = (MATRIX or W.matrix)(dq._load(), g["set"], dq.FLOOR, G["size"], int(G["starts"][j0]), int(G["ends"][j]), parts)
     dollars = np.nansum(np.asarray(M.vals("v", 0, M.m), dtype=float) * np.asarray(M.vals("vw", 0, M.m), dtype=float), axis=1)
     dv = {t: float(dollars[i]) for i, t in enumerate(M.ids)}
@@ -689,10 +693,10 @@ def _selftest():
             and members_at(G6, "A", 3) == ["A", "B"] and members_at(G6, "E", 4) == ["E", "F"] and members_at(G6, "C", 4) == [] and members_at(G6, "A", 6) == ["A", "B"] and members_at(G6, "E", 6) == [], u.tolist())
         chk("SINCE: the slot a set became itself - A B since slot 1, still at slot 4 and at slot 6 (the unplaced slot 5 did not end it); E F since slot 3 (listed at 3, never A's set); none where there is no group",
             w[0, 1] == 1 and w[0, 4] == 1 and w[1, 4] == 1 and w[0, 6] == 1 and w[1, 6] == 1 and w[4, 3] == 3 and w[5, 5] == 3 and w[2, 3] == -1 and w[0, 0] == -1 and w[0, 5] == -1, w.tolist())
-        s3 = sets_at(G6, gs, 3)
+        s3 = sets_at(gs, int(st7[3]) + 1)
         chk("THE SETS AT A SLOT for the treemap: largest first (ties by leader), the leader first inside (the largest dollar volume: B over A, E over F), since the start of the slot the set became itself; one set at slot 6; none at an unmeasured slot",
             [x["members"] for x in s3] == [["B", "A"], ["E", "F"]] and s3[0]["since"] == int(st7[1]) // 1_000_000 and s3[1]["since"] == int(st7[3]) // 1_000_000
-            and [x["members"] for x in sets_at(G6, gs, 6)] == [["A", "B"]] and sets_at(G6, gs, 0) == [], s3)   # slot 6's window (slots 5-6): A 20 + 22, B 22 + 20 - a tie, the leader by name
+            and [x["members"] for x in sets_at(gs, int(st7[6]) + 1)] == [["A", "B"]] and sets_at(gs, int(st7[0]) + 1) == [] and sets_at(gs, int(st7[0])) == [], s3)   # slot 6's window (slots 5-6): A 20 + 22, B 22 + 20 - a tie, the leader by name
         chk("THE SUPER TAG ROUND TRIP", of_tag(tag(gs)) == gs, tag(gs))
         # THE CLUSTERING IN FORCE AT A MOMENT: ITS CADENCE (2026-10-30): four names over the first twelve trading days of 2024 (the cut's own slots),
         # a hand tree per slot end - slots 0-4 {A B} {C D}, 5-9 {A C} {B D}, 10-11 {A B C}; with a cadence of a week each slot reads the tree of the
