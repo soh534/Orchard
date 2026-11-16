@@ -102,7 +102,9 @@ WORDS = {
                        "bottom": ("is within the bottom", "number"), "notbottom": ("is outside the bottom", "number")}},   # ONE LINE OF PLACES READ FROM EITHER END: the bottom the same chip's place counted from the smallest (group_facts.place_among)
 }
 OBJECTS = {"number": "a number", "line": "a line it is comparable with"}   # what a word's object may be
-CANDLE_PARTS = ("open", "high", "low", "close", "volume", "dollars", "flow")   # THE CANDLE'S OWN PARTS (the money flow, 2026-11-02: dollars, signed); what each measures is its machine's declaration (indicators.REGISTRY)
+CANDLE_PARTS = {"open": ("open", "price"), "high": ("high", "price"), "low": ("low", "price"), "close": ("close", "price"),
+                "volume": ("volume", "vol"), "dollars": ("dollar volume", "vol")}   # THE CANDLE'S FACTS, THE ONE OWNER: what the market reports for a candle, each existing with the candle - its words and the pane a line of it draws on; what each measures is its machine's declaration (indicators.REGISTRY). Nothing computed from them is one: the money flow is an indicator (AMOUNTS)
+AMOUNTS = ("flow",)                                  # A MACHINE WHOSE LINE IS AN AMOUNT OF ITS CANDLE (indicators.FLOW, the candle's money flow, signed dollars): an amount over its candle's trading time as the candle's own dollars are (per_chain); what it measures is its declaration
 BOOK = {"position:entry": ("price", "sell"), "position:sold": ("sold", "sell"), "position:held": ("held", "sell"), "trade:gain": ("gain", "any")}   # THE BOOK'S LINES (2026-10-17 / 2026-10-18): what each measures and whose line it is - the position's a sell line's, the last trade's any line's
 TAKES = ("highest", "lowest")                        # how a stretch of a line's candles is read (2026-10-18)
 TIMED = ("volume", "dollars", "change of price", "change of volume", "change of dollars")   # what a line measures when its value is an amount over its candle's trading time
@@ -391,7 +393,7 @@ def per_chain(spec, chart=None):
         own, inner = _ind.split_of(core)
         name = _ind.spec_name(own)
         if inner is None:
-            if name in CANDLE_PARTS:
+            if name in CANDLE_PARTS or name in AMOUNTS:
                 return True, chain[::-1]
             if name in LINEAR:                                  # an average of the close: its change is the candle's
                 return True, (chain + [own])[::-1]
@@ -909,6 +911,11 @@ def _selftest():
     ms = [measures(x, A) for x in ("close", "volume", "dollars", "sma:20(volume)", "sma:20(dollars)", "sma:20(atr:14)", "ema:9(sma:20(volume))", "sma:9(macd:12,26,9:hist)", "rsi:14(volume)", "low~sQQQ/1D", "high~d", "position:entry", "position:sold", "position:held~s/1D", "trade:gain")]
     chk("what each line measures - the candle's parts (a price, shares, dollars on any security), an average its source (volume on its security, dollars on any, ATR on its security, nested through), a MACD line nothing, an RSI is RSI, another ticker's low its price, a change of the high the change of the price, the entry price the chart's price, the share sold, the candles held and the last trade's gain each its own kind",
         ms == [("price", A), ("volume", A), ("dollars",), ("volume", A), ("dollars",), ("atr", A), ("volume", A), None, ("rsi",), ("price", "QQQ"), ("change of price", A), ("price", A), ("sold",), ("held",), ("gain",)], ms)
+    fl_ = [measures("flow", A), units("flow", A), measures("sum:21(flow)", A), per_chain("flow", A), per_chain("sma:5(flow)", A), family("flow"), comparable("flow", "sum:5(flow)", A), comparable("flow", "dollars", A)]
+    chk("THE CANDLE'S FACTS ARE WHAT THE MARKET REPORTS FOR IT, THE SIX: open, high, low, close, volume, dollar volume, each with its words and its pane; THE MONEY FLOW IS AN INDICATOR, computed from them: an amount of dollars as before - "
+        "measured and counted in dollars, a sum of it its dollars per n candles (its declaration, TOTAL), its candle's own amount (an SMA of it converts through), a line comparable with dollars",
+        list(CANDLE_PARTS) == ["open", "high", "low", "close", "volume", "dollars"] and all(len(v) == 2 and v[0] and v[1] in ("price", "vol") for v in CANDLE_PARTS.values()) and "flow" in __import__("indicators").REGISTRY
+        and fl_ == [("dollars",), ("dollars",), ("dollars", None, (PER, 21)), (True, []), (True, ["sma:5"]), "line", False, True], (list(CANDLE_PARTS), fl_))
     base_ok, base_bad = [], []
     for rr in (X({"buy": [{"when": {"src": "dollars", "what": "cross_up", "obj": {"num": 50, "per": "1D"}}, "while": [{"src": "sma:20(dollars)", "what": "above", "obj": {"num": 50, "per": "1h"}}]}], "sell": [dn]}),
                X({"buy": [{"when": {"src": "volume", "what": "cross_up", "obj": {"src": "sma:20(volume)"}}, "while": [{"src": "sma:20(dollars)", "what": "above", "obj": {"src": "sma:50(dollars)"}}]}], "sell": [dn]}),
