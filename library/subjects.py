@@ -37,12 +37,12 @@ TITLES = {"ibs": "INTERNAL BAR STRENGTH: where each candle closed in its own ran
           "ret": "THE RETURN OVER n CANDLES (the language's ret:n, the treemap's return - its words are the measure's, from the server's one table): the change of its line from n candles back, a share",
           "sum": "THE SUM OVER n CANDLES of a line (the language's sum:n): of the money flow it is NET FLOW (the treemap's net flow), of the dollar volume the window's dollar volume - choose the line in 'on'",
           "against": "A NAME'S LINE AGAINST ITS GROUP: its close over the geometric average of the others of its group (one continuous line through time), its one choice the grouping - each member ÷ the others, read for this one name; a line like any other: every operator takes it as its input, and a rule reads it as the chart draws it",
-          "place": "A MEMBER'S PLACE AMONG ITS GROUP'S MEMBERS BY A LINE (its input): 1 + the members whose value is larger, equals the better place, a member with no value no place - on a name's chart its place in its group (its one choice, the grouping), on a group's chart one line per member",
-          "placed": "HOW MANY OF THE GROUP'S MEMBERS HOLD A PLACE BY A LINE (its input): the count a place is read against - from the bottom a place is this + 1 - the place",
+          "place": "A MEMBER'S RANK INSIDE ITS GROUP BY A LINE (its input): 1 + the members whose value is larger, equals share the better rank, a member with no value no rank - on a name's chart its rank in its group (its one choice, the grouping), on a group's chart one line per member; a rule reads it from the top or from the bottom",
+          "placed": "HOW MANY OF THE GROUP'S MEMBERS ARE RANKED BY A LINE (its input): the count a rank is read against",
           "rule": "buy and sell lines built from the indicators on the chart (an event, conditions, AND / OR / NOT), run on the engine (library/rule_strategy.py)"}   # what a menu's hover says of an item
 NOT_OFFERED = {"close", "open", "high", "low", "volume", "dollars", "flow",     # the candle's parts: PARTS offers them
                "hull", "wma", "kalman", "lag", "ln", "poly", "std", "effort", "effpct", "fmacd", "frate", "offex"}   # machines a saved line or a measure is built of, never offered by themselves
-COMPOSITES = {"each": "each member's", "against": "close ÷ the others of its group", "place": "place among its group", "placed": "how many hold a place in its group", "deriv": "derivative", "ratio": "ratio of two indicators", "sweff": "swing efficiency", "swings": "swings (zigzag)", "rspec": "vs spectrum", "swturn": "swing turn", "swbreak": "swing break", "rule": "buy / sell rules"}
+COMPOSITES = {"each": "each member's", "against": "close ÷ the others of its group", "place": "rank inside its group", "placed": "how many are ranked in its group", "deriv": "derivative", "ratio": "ratio of two indicators", "sweff": "swing efficiency", "swings": "swings (zigzag)", "rspec": "vs spectrum", "swturn": "swing turn", "swbreak": "swing break", "rule": "buy / sell rules"}
 SWINGS = {"hl": "highs and lows", "cl": "closes", "vw": "VWAP"}
 BOOK = {"position:entry": "entry price", "position:sold": "share sold", "position:held": "candles held", "trade:gain": "gain %"}   # the book's lines: rules.BOOK says what each measures and whose it is
 TILE_MEASURES = {"marketcap": ("Market cap", {"signed": False, "window": False}), "return": ("Return (window)", {"signed": True, "window": True}), "price": ("Price", {"signed": False, "window": False}),
@@ -68,9 +68,9 @@ PLACE_SPELLING = {"place": "rank", "placed": "placed"}   # the language's own wo
 AGAINST_NO_GROUP = "a group's own line has no group of its own: on a group's chart, each member ÷ the others is this line for every member"
 EACH_NO_RULE = "each member's line is a line for every member of a group: a rule reads one name"
 EACH_NO_TILE = "each member's line is a line for every member of a group: a tile shows one number per name"
-NO_UNIVERSE_LINE = "a universe has one line of its own, its breadth: read a name's place in it instead"
+NO_UNIVERSE_LINE = "a universe has one line of its own, its breadth: read a name's rank in it instead"
 NOT_A_NAME = "a name is no lifelong circle: this reads the lifelong clusters a strategy trades"
-NOT_A_MEMBER = "a %s is no member of a universe: read its place among its own kind"
+NOT_A_MEMBER = "a %s is no member of a universe: read its rank among its own kind"
 NO_WORDS = "it has no words a rule can use"
 NO_TICKER = "this chart has no ticker"
 CUBE_SAYS = {"laying": "its cube is being laid: read name by name until it stands",

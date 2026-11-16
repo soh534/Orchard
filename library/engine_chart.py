@@ -389,25 +389,26 @@ def _with_places(src, group, rule, cal):
     import lineage as _ln
     import rule_strategy as RS
     import selection as _sel
+    import group_facts as _gf
     names = set()
     for c in RS._clauses(rule):
-        for sp, _col in RS._value_keys(c):
+        for sp, col in RS._value_keys(c):
             ul = I.universe_line(sp) if I.LINEAGE_RANK in str(sp) else None
             if ul is not None:
-                names.add(ul[1])
+                names.add((ul[1], col or "top"))                        # a place read from either end (group_facts.end_series)
     if not names:
         return src
     r = _sel.check(group["recipe"])
     if r["kind"] != "lineage":
-        raise ValueError("a place among the lifelong clusters belongs to a lifelong cluster: this group is a %s" % r["kind"])
+        raise ValueError("a rank among the lifelong clusters belongs to a lifelong cluster: this group is a %s" % r["kind"])
     lines = {}
-    for nm in names:
+    for nm, end in names:
         T = _ln.rank_table(_ln._grouping(r), group["avg"], nm[len(I.LINEAGE_RANK):-1])
         row = T["row"].get(r["id"])
         if row is None:
             raise ValueError("no lineage %s in its clustering's table" % r["id"])
-        rows = [{"t": int(t), "o": None, "h": None, "l": None, "c": (None if v != v else float(v)), "v": None, "vw": None, "n": None} for t, v in zip(T["starts"].tolist(), T["rank"][row].tolist())]
-        lines[nm + "~s" + BS.LINE] = [_c.Rows.of(r["res"], rows, cal)]   # read for the name the run trades: the cluster's line
+        rows = [{"t": int(t), "o": None, "h": None, "l": None, "c": (None if v != v else float(v)), "v": None, "vw": None, "n": None} for t, v in zip(T["starts"].tolist(), T["rank" if end == "top" else "bottom"][row].tolist())]
+        lines[_gf.end_series(nm + "~s" + BS.LINE, end)] = [_c.Rows.of(r["res"], rows, cal)]   # read for the name the run trades: the cluster's line
     return BS.Served(src, lines)
 
 

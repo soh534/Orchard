@@ -850,20 +850,26 @@ class Instruments(TL.Source):
         """A line tagged with one of these instruments (a rank among them, a line of its members): (the line, the instrument) - served here as its values; else None."""
         if not isinstance(name, str):
             return None
+        import group_facts as _gf
         import indicators as _ind
+        name, _end = _gf.series_end(name)                            # a place read from the bottom: the same line, its other end
         base, tk, _sres = _ind.split_source(name)
         return (base, tk) if tk is not None and self._row(tk) is not None else None
 
     def rows(self, name):
         """What it serves for `name` (None: not its own) - an instrument's candles (its open and close where its line has a close), or its
         place among them by a line (rank~l(line) tagged with it: the place at each candle, None where it has none)."""
+        import group_facts as _gf
         import indicators as _ind
-        base, tk, _sres = _ind.split_source(name) if isinstance(name, str) else (name, None, None)
-        if isinstance(name, str) and _ind.LINEAGE_RANK in base and tk is not None and self._row(tk) is not None:
+        bare, end = _gf.series_end(name)
+        base, tk, _sres = _ind.split_source(bare) if isinstance(bare, str) else (bare, None, None)
+        if isinstance(bare, str) and _ind.LINEAGE_RANK in base and tk is not None and self._row(tk) is not None:
             T = rank_table(self.g, self.avg, base[len(_ind.LINEAGE_RANK):-1])
             i = T["row"][tk[len(KEY):]]
             return [{"t": int(t), "o": None, "h": None, "l": None, "c": (None if v != v else float(v)), "v": None, "vw": None, "n": None}
-                    for t, v in zip(T["starts"].tolist(), T["rank"][i].tolist())]
+                    for t, v in zip(T["starts"].tolist(), T["rank" if end == "top" else "bottom"][i].tolist())]
+        if end != "top":
+            raise ValueError("only a rank is read from the bottom: %r" % (bare,))
         on = self._line_on(name)
         if on is not None:
             vals = member_line(self.g, on[1][len(KEY):], on[0], self.X, _c.SESSION)
@@ -933,8 +939,8 @@ def rank_table(g, avg, spec, parts=_c.SESSION):
     """THE LIFELONG CLUSTERS' PLACES BY A LINE (2026-11-02, a strategy that buys and sells lifelong clusters - the QQQ / XLE leader made
     general): at each candle of the clustering's size the lineages alive then - born at or before its start, not ended by its end - ordered
     by the latest value of `spec` computed on each one's own line (its closes alone: indicators.line_values); a place is 1 + the count of
-    larger values (equals share the better place: 1, 2, 2, 4); NaN where a lineage is not alive or its line has no value. {ids, row,
-    starts, ends, rank (lineage x slot)}."""
+    larger values (equals share the better place: 1, 2, 2, 4), from the bottom 1 + the count of smaller (group_facts.place_among); NaN
+    where a lineage is not alive or its line has no value. {ids, row, starts, ends, rank, bottom (lineage x slot)}."""
     import indicators as _ind
     spec = _ind.line_sized(spec, g["res"])                               # the line as the editor writes it (its rows name their candles): read at the clustering's own size, another refused by name (2026-11-03)
     X = lines(g, avg, parts)
@@ -956,13 +962,14 @@ def rank_table(g, avg, spec, parts=_c.SESSION):
     for i, e in enumerate(X["ended"]):
         if e is not None:
             alive[i, X["ends"] > int(e)] = False
-    R = np.full((n, m), np.nan)
+    import group_facts as _gf
+    R, B = np.full((n, m), np.nan), np.full((n, m), np.nan)
     for j in range(m):
         ok = alive[:, j] & ~np.isnan(V[:, j])
         if ok.any():
-            v = V[ok, j]
-            R[ok, j] = np.searchsorted(np.sort(-v), -v, side="left") + 1
-    return _RANKS.put(key, {"ids": X["ids"], "row": X["row"], "starts": X["starts"], "ends": X["ends"], "rank": R})
+            R[ok, j] = _gf.place_among(V[ok, j])[0]                      # the one definition of a place, both ends of one line
+            B[ok, j] = _gf.place_among(V[ok, j], end="bottom")[0]
+    return _RANKS.put(key, {"ids": X["ids"], "row": X["row"], "starts": X["starts"], "ends": X["ends"], "rank": R, "bottom": B})
 
 
 # ---------------------------------------------------------------- the rig ---

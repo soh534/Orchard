@@ -305,10 +305,13 @@ class Sourced:
         self.pair, self.outers, self._buf, self.line = None, [], ({}, {}), None
         ul = I.universe_line(spec)
         if ul is not None:                                                # A UNIVERSE'S LINE (breadth, 2026-10-20): fed through the door under its own name, an indicator of it stepped over its values
-            if self.swing or col is not None:
-                raise ValueError("a universe's line is a value: %s" % I.spoken(spec))
+            import group_facts as _gf
             import rank as _rk
+            place = RL.family(ul[1]) == "rank"
+            if self.swing or (col is not None and not (place and col == "bottom")):
+                raise ValueError("a universe's line is a value: %s" % I.spoken(spec))
             self.line = ul[1] + "~s" + (tk or own or "") if (_rk.is_spec(ul[1]) or "~g" in ul[1] or I.LINEAGE_RANK in ul[1]) else ul[1]   # A RANK, or a group's fact (2026-10-23), is read for a security: the tagged one, else the run's own name
+            self.line = _gf.end_series(self.line, col or "top")             # A PLACE FROM THE BOTTOM: the same chip's other end, its own series on the door
             for o in ul[0]:
                 om, okind, oout = I.line_machine(o)
                 if okind != "c":
@@ -396,6 +399,8 @@ def _value_keys(c):
         return [(c["src"], col) for col in ("line", "sig")]
     if f not in ("line", "rank"):                                   # a rank is a value too (2026-10-21): a place against a count
         return []
+    if f == "rank" and c.get("what") in FROM_BOTTOM:                   # a place counted from the bottom: the same chip's other end
+        return [(c["src"], "bottom")]
     return [(s_, None) for s_ in _reads(c)]
 
 
@@ -549,6 +554,7 @@ def _num(x):
 
 FILL = object()                                                     # the entry price of the position an entry decision opens: its fill, not known yet
 NO_TRADE = object()                                                 # the last trade's gain before the first trade: there is none, which is known
+FROM_BOTTOM = ("bottom", "notbottom")                               # a place's words read from its bottom end (rules.WORDS["rank"])
 
 
 def _stepped(c, j):
@@ -853,12 +859,13 @@ class Rule(CS.CandleStrategy):
                 if a is None or b is None:
                     return None
                 return a > b if up else a < b
-        elif f == "rank":                                           # A PLACE IN THE UNIVERSE'S ORDERING against a count (2026-10-21): within the top n = the rank at most n
+        elif f == "rank":                                           # A PLACE IN THE UNIVERSE'S ORDERING against a count (2026-10-21): within the top n = the rank at most n; within the bottom n = its place from the bottom at most n
             o = c.get("obj") or {}
-            inside = w in ("top", "enter")
+            inside = w in ("top", "enter", "bottom")
+            end_col = "bottom" if w in FROM_BOTTOM else None
 
             def state(back):
-                a = self._line(c["src"], back, c)
+                a = self._line(c["src"], back, c, end_col)
                 b = self._object(o, back)
                 if a is None or b is None:
                     return None
@@ -1822,6 +1829,19 @@ def _selftest():
         got_r = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_r, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
         rule_e = {"buy": [{"when": W("rank~usp500(sma:2(dollars))", "enter", {"num": 1})}], "sell": [{"when": W("rank~usp500(sma:2(dollars))", "leave", {"num": 1})}]}
         got_e = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_e, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
+        # FROM THE BOTTOM, the same chip: T's place counted from the smallest - 1, 2, 3, 3, 3, 1 (10 ties A: both last, both 1st from the
+        # bottom), 1 at slots 1..7 -> within the bottom 1 at slot 1 (bought at 2's open), outside at 2 (sold at 3's), within at 6 (bought at 7's)
+        rule_b = {"buy": [{"while": [W("rank~usp500(sma:2(dollars))", "bottom", {"num": 1})]}], "sell": [{"while": [W("rank~usp500(sma:2(dollars))", "notbottom", {"num": 1})]}]}
+        bottom_run = lambda: [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_b, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
+        got_b = bottom_run()
+        g_ = globals()
+        ends_was = g_["FROM_BOTTOM"]
+        g_["FROM_BOTTOM"] = ()                                             # BROKEN ON PURPOSE: the row reads the top place instead
+        try:
+            _rk._TABLES.clear()
+            got_bt = bottom_run()
+        finally:
+            g_["FROM_BOTTOM"] = ends_was
     finally:
         _rk.MATRIX = None
         _rk._TABLES.clear()
@@ -1829,6 +1849,9 @@ def _selftest():
         _dq2._load = load_was2
     chk("A RANK READ BY A RULE: T within the top 1 by SMA 2 at slots 3-5 - bought at slot 4's open, sold at slot 7's open (a tie at slot 6 shares 2nd place); 'enters the top' / 'leaves the top' fire the same trade as moments",
         got_r == [(4, "BUY"), (7, "SELL")] and got_e == [(4, "BUY"), (7, "SELL")], (got_r, got_e))
+    chk("A PLACE FROM THE BOTTOM READ BY A RULE, the same chip: T within the bottom 1 at slot 1 (bought at 2's open), outside at 2 (sold at 3's), within at 6 where it ties A for last (bought at 7's)",
+        got_b == [(2, "BUY"), (3, "SELL"), (7, "BUY")], got_b)
+    chk("...RED with the row reading the top place instead", got_bt != got_b, got_bt)
     # A GROUP'S FACTS READ BY A RULE (2026-10-23): the same three closes, a hand tree - {A, T} one cluster, {B} another; the rule on T buys
     # while T is within the top 1 INSIDE ITS CLUSTER by SMA 2 of the dollars (T above A's 10 from slot 2; a tie at slot 6 shares 1st; below at slot 7 -
     # too late to sell), and while ITS CLUSTER is within the top 1 among the clusters by its dollars, added up ({A, T} above B's alone from slot 1)

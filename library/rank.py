@@ -65,8 +65,10 @@ def is_spec(spec):
     return split(spec) is not None
 
 
-def _ranks(vals, member):
-    """name x slot -> each member's place among the members with a value at the slot (1 = the largest; equals share the better place)."""
+def _ranks(vals, member, end="top"):
+    """name x slot -> each member's place among the members with a value at the slot, from `end` (group_facts.place_among, the one
+    definition: from the top 1 = the largest, from the bottom 1 = the smallest; equals share the better place)."""
+    import group_facts as _gf
     import world as _w
     n, m = vals.shape
     out = np.full((n, m), np.nan)
@@ -74,9 +76,7 @@ def _ranks(vals, member):
         ok = _w.counted(member[:, j], vals[:, j])                    # in the set with a value at the slot (world.counted)
         if not ok.any():
             continue
-        v = vals[ok, j]
-        neg_sorted = np.sort(-v)                                        # ascending in -v: the count of values larger than x = the count of -values below -x
-        out[ok, j] = np.searchsorted(neg_sorted, -v, side="left") + 1
+        out[ok, j] = _gf.place_among(vals[ok, j], end=end)[0]
     return out
 
 
@@ -92,18 +92,19 @@ def table(spec, size, parts=_c.SESSION, matrix=None, upto=None):
     hit = _TABLES.get(key)
     if hit is not None:
         return hit
-    hit = {"ids": T["ids"], "row": T["row"], "starts": T["starts"], "ends": T["ends"], "rank": _ranks(T["vals"], T["member"])}
+    hit = {"ids": T["ids"], "row": T["row"], "starts": T["starts"], "ends": T["ends"], "rank": _ranks(T["vals"], T["member"]), "bottom": _ranks(T["vals"], T["member"], "bottom")}   # one line of places, both ends
     return _TABLES.put(key, hit)
 
 
-def columns(spec, size, name, t0=None, t1=None, parts=_c.SESSION, matrix=None):
-    """THE NAME'S RANK AT EACH CANDLE of `size` over [t0, t1) (nanoseconds; None open) as columns {start, end, c} - the rank alone."""
+def columns(spec, size, name, t0=None, t1=None, parts=_c.SESSION, matrix=None, end="top"):
+    """THE NAME'S RANK AT EACH CANDLE of `size` over [t0, t1) (nanoseconds; None open) as columns {start, end, c} - the place alone, from
+    the end named."""
     T = table(spec, size, parts, matrix, upto=t1)
     i = T["row"].get(name)
     starts, ends = T["starts"], T["ends"]
     if i is None:
         return _closes_only(starts[:0], ends[:0], starts[:0].astype(np.float64))
-    r = T["rank"][i]
+    r = T["rank" if end == "top" else "bottom"][i]
     show = ~np.isnan(r)
     if t0 is not None:
         show &= starts >= int(t0)
@@ -124,8 +125,8 @@ def candles(spec, size, name, t0=None, t1=None, eth="0"):
     return _c.dicts(columns(spec, size, name, t0, t1, parts), parts)
 
 
-def records(spec, name):
-    """THE ENGINE'S RECORDS OF THE NAME'S RANK: one per candle size the app has (candles.LineRecord), each exact to its size (the rank at
+def records(spec, name, end="top"):
+    """THE ENGINE'S RECORDS OF THE NAME'S RANK (from the end named): one per candle size the app has (candles.LineRecord), each exact to its size (the rank at
     a size is not made of the rank at another) - the door reads the record of the size a rule names and no other."""
     split(spec)
     import rules as _rl
@@ -135,7 +136,7 @@ def records(spec, name):
     cal = XT.Calendar.xnys()
     ds = dq._load()
     first = int(ds["matrix"]["starts"][0])
-    make = lambda size: (lambda t0, t1: columns(spec, size, name, t0, t1, _c.SESSION))
+    make = lambda size: (lambda t0, t1: columns(spec, size, name, t0, t1, _c.SESSION, end=end))
     import world as _W
     return [_c.LineRecord(size, make(size), cal, first, exact=True) for size in reversed(_W.sizes_held()["name"])]
 
@@ -183,6 +184,8 @@ def _selftest():
     chk("THE RANKS BY HAND: 1 = the largest; a member outside the set on a day is neither ranked nor counted; a member without its average yet is not counted", same, got.tolist())
     tie = _ranks(np.array([[5.0, 1.0], [5.0, 2.0], [3.0, 2.0], [np.nan, 4.0]]), np.ones((4, 2), dtype=bool))
     chk("A TIE SHARES THE BETTER PLACE: 5, 5, 3 -> 1, 1, 3; one without a value is not counted", tie[:, 0].tolist()[:3] == [1, 1, 3] and np.isnan(tie[3, 0]) and tie[:, 1].tolist() == [4, 2, 2, 1], tie.tolist())
+    tb = _ranks(np.array([[5.0, 1.0], [5.0, 2.0], [3.0, 2.0], [np.nan, 4.0]]), np.ones((4, 2), dtype=bool), "bottom")
+    chk("FROM THE BOTTOM, the same line: 5, 5, 3 -> 2, 2, 1; 1, 2, 2, 4 -> 1, 2, 2, 4; one without a value has no place", tb[:, 0].tolist()[:3] == [2, 2, 1] and np.isnan(tb[3, 0]) and tb[:, 1].tolist() == [1, 2, 2, 4], tb.tolist())
     print("RESULT:", "ALL PASS" if not fails else "FAIL")
     return not fails
 
