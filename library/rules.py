@@ -586,8 +586,13 @@ def board_bad(rule):
 
 
 def _check(rule, chart, execs):
-    if not isinstance(rule, dict) or set(rule) - {"buy", "sell", "unclear", "universe", "slots", "board"}:
-        raise ValueError("a rule is its buy and sell lines, each stating its execution, the unclear minute where one can happen, the universe it trades and its slots - or its board: %r" % (sorted(rule) if isinstance(rule, dict) else rule))
+    if not isinstance(rule, dict) or set(rule) - {"buy", "sell", "unclear", "universe", "slots", "board", "holding"}:
+        raise ValueError("a rule is its buy and sell lines, each stating its execution, the unclear minute where one can happen, the universe it trades and its slots - or its board, or its holding: %r" % (sorted(rule) if isinstance(rule, dict) else rule))
+    if "holding" in rule:                                           # A HOLDING (library/holding.py): its set, grouping and legs; its buy and sell lines its entry and exit, checked below as any rule's
+        import holding as _hd
+        bad = _hd.bad(rule)
+        if bad:
+            raise ValueError(bad)
     if "board" in rule:
         bad = board_bad(rule)
         if bad:

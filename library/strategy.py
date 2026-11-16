@@ -415,6 +415,9 @@ def _signal_runs(cfg, src, cal, end):
         import rule_strategy as RS
         rule, ex = _ec.split_rule(spec, res)
         own = RS.decision_res(rule, res)                                # THE CANDLES THE ENGINE DECIDES AT (2026-10-24): the finest the rule's rows read, the chart's when they name none
+        if rule.get("holding"):                                         # A HOLDING: each subject of its pool its own run over its members' books (library/holding.py)
+            import holding as _hd
+            return _hd.runs(rule, src, cal, end, own) + (own,)
         if rule.get("board"):                                           # A BOARD (2026-11-05): one run over its names, the heights of all of them in each decision
             import board as _bd
             return _bd.runs(rule, src, cal, end) + (own,)
@@ -649,6 +652,9 @@ def run_read_id(rule, res, cut):
         return RUN_READ(rule, res, cut)
     import rule_strategy as RS
     import selection as SEL
+    if rule.get("holding"):
+        import holding as _hd
+        return _hd.reads(rule, res).whole(cut)
     u = rule.get("universe") or {}
     return RS.Reads(rule, [] if "lineages" in u else SEL.universe_names(u), res).whole(cut)
 
@@ -732,6 +738,9 @@ def _run_reads(cfg):
         import rule_strategy as RS
         import selection as SEL
         rule_ = _rule_of(cfg)
+        if rule_.get("holding"):
+            import holding as _hd
+            return _hd.reads(rule_, cfg["res"])
         u = rule_.get("universe") or {}
         return RS.Reads(rule_, [] if "lineages" in u else SEL.universe_names(u), cfg["res"])
     return _one_reads(cfg)
@@ -940,7 +949,7 @@ def _shares_of(cfg):
         import indicators as I
         import rules as RL
         rule = RL.decode(I.split_costs(spec)[0])
-        if rule.get("board"):
+        if rule.get("board") or rule.get("holding"):
             return "chosen"
         return ("slots", int(rule["slots"])) if rule.get("universe") else "one"
     return "one"

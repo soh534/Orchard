@@ -371,6 +371,8 @@ def sleeves_of(M):
             raise ValueError("the mix's sleeve %r is not among the saved strategies" % sl["name"])
         spec = R["spec"]                                          # a saved strategy carries its spec, its rule as the page asks it (saved_strategies)
         rule = RL.decode(I.split_costs(spec)[0])
+        if rule.get("holding"):
+            raise ValueError("the sleeve %r is a holding: its positions' money inside a mix is not built yet" % sl["name"])
         if not rule.get("universe"):
             raise ValueError("the sleeve %r trades this chart's security alone: a sleeve of a mix names what it trades (a universe or a list)" % sl["name"])
         if not SEL.universe_names(rule["universe"]):

@@ -1738,7 +1738,7 @@ function signalCol(d, spec) {                       // the served column the Sig
   const suf = (bk === "swings") ? ":zig" : (bk === "swbreak" || bk === "swturn") ? ":sig" : (bk === "macd" || bk === "fmacd" || bk === "frate") ? ":hist" : bk === "impact" ? ":impact" : "";
   return base + "~d".repeat(nd) + suf;
 }
-function sigOverUniverse(d) { return !!d && d.key === "rule" && !!d.universe; }
+function sigOverUniverse(d) { return !!d && d.key === "rule" && (!!d.universe || !!d.holding); }
 function sigSubject(d) { return sigOverUniverse(d) ? universeWords(d) : _sigStock ? tickerOf(_sigStock) : null; }   // the test's subject in words
 function sigHoldsStock(sk, id) { return sk === "signal" && !sigOverUniverse(activeInds.find(x => x.id === id)); }   // a test of one stock measures against that stock held; any other run against the chosen benchmark
 function sigIsReader(d) { return !!d && (d.key === "swbreak" || d.key === "swturn" || d.key === "rule"); }   // a strategy (a swing strategy, the buy / sell rules) states its own entry and exits   // a swing reader carries its own fills (2026-09-13): the Signal test takes its trades as the chart draws them, and the fill box is not conjured
@@ -2710,9 +2710,9 @@ function recipeOf(d) {                               // A STRATEGY CHIP AS A REC
     return o;
   };
   const line = ln => { const o = { when: row(ln.when), while: (ln.while || []).map(row), exec: ln.exec || null }; if ("part" in ln) { o.part = ln.part; } if (ln.off) { o.off = true; } return o; };   // each line its execution, a sell line its share
-  return { rule: { buy: d.rule.buy.map(line), sell: d.rule.sell.map(line) }, unclear: d.unclear || null, costs: d.costs ? { ...d.costs } : null, on: d.on || null, universe: d.universe ? JSON.parse(JSON.stringify(d.universe)) : null, slots: d.slots >= 1 ? d.slots : null, board: d.board ? { ...d.board } : null, spec: indSpec(d, 0, 10), indicators: inds };
+  return { rule: { buy: d.rule.buy.map(line), sell: d.rule.sell.map(line) }, unclear: d.unclear || null, costs: d.costs ? { ...d.costs } : null, on: d.on || null, universe: d.universe ? JSON.parse(JSON.stringify(d.universe)) : null, slots: d.slots >= 1 ? d.slots : null, board: d.board ? { ...d.board } : null, holding: d.holding ? JSON.parse(JSON.stringify(d.holding)) : null, spec: indSpec(d, 0, 10), indicators: inds };
 }
-function recipeKey(R) { return canon({ rule: R.rule, unclear: R.unclear || null, costs: R.costs || null, on: R.on || null, universe: R.universe || null, slots: R.slots || null, board: R.board || null, specs: (R.indicators || []).map(i => i.spec) }); }   // what a strategy IS - its indicators by what they compute, never by how they are drawn
+function recipeKey(R) { return canon({ rule: R.rule, unclear: R.unclear || null, costs: R.costs || null, on: R.on || null, universe: R.universe || null, slots: R.slots || null, board: R.board || null, holding: R.holding || null, specs: (R.indicators || []).map(i => i.spec) }); }   // what a strategy IS - its indicators by what they compute, never by how they are drawn
 function savedEdited(d) { const R = d.saved ? _savedStrats[d.saved] : null; return !!R && recipeKey(recipeOf(d)) !== recipeKey(R); }   // derived each time: the chip against its saved recipe
 function savedChip(name) {
   return activeInds.find(x => x.key === "rule" && x.saved === name && !savedEdited(x)) || addSaved(name);
@@ -2756,6 +2756,7 @@ function addSaved(name) {                            // A SAVED STRATEGY ADDED (
   if (R.costs) { d.costs = { ...R.costs }; }
   if (R.on) { d.on = R.on; }
   if (R.board) { d.board = { ...R.board }; }   // a board (2026-11-05): its heights choose the money
+  if (R.holding) { d.holding = JSON.parse(JSON.stringify(R.holding)); }   // A HOLDING (library/holding.py): its set, its grouping and its legs, carried as saved (its editor is not built yet)
   if (R.universe) { d.universe = JSON.parse(JSON.stringify(R.universe)); if (R.slots >= 1) { d.slots = R.slots; } }   // what it trades (2026-10-20) and its slots (2026-10-24)
   activeInds.push(d);
   return d;
@@ -2833,7 +2834,7 @@ function lifeClustering() {                          // THE TREEMAP'S LIFELONG C
   return w && w.cad ? { g: "cluster", set: $("mapUniverse").value, window: w.win, res: w.res, cadence: w.cad } : null;
 }
 const lifeWords = g => uniName(g.set) + ", " + (g.window === "all" ? "all history" : g.window) + " of " + sizeWords(g.res) + ", re-formed each " + sizeWords(g.cadence);
-function universeWords(d) { const u = d.universe; if (!u) { return "this chart"; } if (u.kind) { return uniName(u.kind); } if ("lineages" in u) { return u.lineages ? "the lifelong clusters (" + lifeWords(u.lineages) + "; " + ((AVG_WORDS().find(([v]) => v === u.avg) || [, u.avg])[1]) + ")" : "the lifelong clusters (none named)"; } return "a list: " + (u.list || []).map(id => tickerOf(id)).join(", "); }
+function universeWords(d) { const u = d.universe; if (d.holding) { const H = d.holding; return (H.grouping.g === "name" ? "each name of " + uniName(H.set) : "the lifelong clusters (" + lifeWords({ ...H.grouping, set: H.set }) + ")") + ", held from entry to exit"; } if (!u) { return "this chart"; } if (u.kind) { return uniName(u.kind); } if ("lineages" in u) { return u.lineages ? "the lifelong clusters (" + lifeWords(u.lineages) + "; " + ((AVG_WORDS().find(([v]) => v === u.avg) || [, u.avg])[1]) + ")" : "the lifelong clusters (none named)"; } return "a list: " + (u.list || []).map(id => tickerOf(id)).join(", "); }
 function ruleTradesHtml(d, esc) {
   const u = d.universe || null, uk = u ? (u.kind || ("lineages" in u ? "lineages" : "list")) : "";
   return `<div class="rsec"><span class="rhead">TRADES</span><div class="rline"><select data-p="rule" data-f="universe" title="WHAT THE STRATEGY TRADES: this chart's security; or every name of a universe as it stood at each decision - one book holding up to N names, 1/N of it each (the slots after it); or a list of names">`
@@ -2924,6 +2925,7 @@ function ruleServer(d, a, b, rows) {                 // the chip's rule as the e
     if (!out[part].length) { return null; }           // every line of a side switched off: no rule to run
   }
   if (d.unclear) { out.unclear = d.unclear; }
+  if (d.holding) { out.holding = JSON.parse(JSON.stringify(d.holding)); }   // a holding's pool and legs: the server checks them (holding.bad)
   if (d.universe) { if (d.universe.list && !d.universe.list.length) { return null; } if ("lineages" in d.universe && !d.universe.lineages) { return null; } if (!(d.slots >= 1)) { return null; } out.universe = d.universe.kind ? { kind: d.universe.kind } : "lineages" in d.universe ? { lineages: { ...d.universe.lineages }, avg: d.universe.avg } : { list: d.universe.list.slice() }; out.slots = Math.round(d.slots); }   // its universe and its slots (unfinished until N is typed, 2026-10-24) (2026-10-20): unfinished while a list names nothing
   return out;
 }
@@ -6133,7 +6135,7 @@ function populateStrategySelect() {                // the strategy picker lists 
     $("strategy").appendChild(o);
   }
   const own = Object.keys(_savedStrats).filter(n => _savedStrats[n] && _savedStrats[n].rule);
-  if (own.length) { const g = document.createElement("optgroup"); g.label = "saved strategies"; for (const n of own) { const o = document.createElement("option"); o.value = "saved:" + n; const free = !!_savedStrats[n].universe; o.textContent = free ? n : n + NOT_ITSELF; o.disabled = !free; g.appendChild(o); } $("strategy").appendChild(g); }
+  if (own.length) { const g = document.createElement("optgroup"); g.label = "saved strategies"; for (const n of own) { const o = document.createElement("option"); o.value = "saved:" + n; const free = !!_savedStrats[n].universe || !!_savedStrats[n].holding; o.textContent = free ? n : n + NOT_ITSELF; o.disabled = !free; g.appendChild(o); } $("strategy").appendChild(g); }
   $("strategy").value = stratOf(cur) && [...$("strategy").options].some(o => o.value === cur) ? cur : "none";
 }
 populateStrategySelect();

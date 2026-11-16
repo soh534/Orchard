@@ -45,6 +45,8 @@ def definition(book, mixes=None, saved=None, names_of=None):
         import rule_strategy as RS
         if RS.read_sizes(rule, DAY) != RS.read_sizes(rule, XT.size_named(1, "week")):   # the sizes it reads change with the chart's: a row says 'as the chart'
             raise ValueError("book %s: the sleeve %r has a row that reads the chart's candles - a paper book has no chart: name the candles in every row and save it again" % (book.name, sl["name"]))
+        if rule.get("holding"):
+            raise ValueError("book %s: the sleeve %r is a holding - a paper book's orders are not a holding's yet" % (book.name, sl["name"]))
         if not rule.get("universe"):
             raise ValueError("book %s: the sleeve %r trades this chart's security alone - a sleeve names what it trades" % (book.name, sl["name"]))
         if rule.get("board"):

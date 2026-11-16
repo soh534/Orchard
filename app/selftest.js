@@ -7784,6 +7784,49 @@
     log(ok, "the strategy itself: a saved strategy over its universe picked in the Strategy box, on any chart - the pick and the head say the strategy, its run is the book's, and every name the trades held is listed, each by hand from the legs, opening its chart", note);
   });
 
+  await step("a holding: each name of the sector funds held from entry to exit, saved and picked in the Strategy box - the pick and the head say it, it runs as itself, every leg one fund held at the whole of its book, a fund's legs never overlapping", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker, panelWas = panelOpen, SAVED = "suite a holding", savedWas = _savedStrats;
+    let ok = false, note = "";
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; panelOpen = true;
+      const s50 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 50, sres: "1D" });
+      activeInds.push(s50); flush();
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id;
+      await until(() => ruleVocab("close~s/1D") !== undefined && ruleVocab(indSpec(s50, 0, 10)) !== undefined, 15000);
+      flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      const settle = async p2 => { await until(() => { const [o, k] = ruleEdAt(d, p2); return rowVocab(o[k]) !== undefined; }, 15000); flush(); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addl", "sell");
+      const candle = async (p2, part) => { set(p2, "chip", "candle"); set(p2, "part", part); set(p2, "res", s50.sres); await settle(p2); };
+      await candle("buy.0.while.0", "close"); set("buy.0.while.0", "what", "above"); set("buy.0.while.0", "obj", String(s50.id)); set("buy.0", "exec", "next_open");
+      await candle("sell.0.while.0", "close"); set("sell.0.while.0", "what", "below"); set("sell.0.while.0", "obj", String(s50.id)); set("sell.0", "exec", "next_open");
+      d.holding = { set: "sectorfunds", grouping: { g: "name" }, legs: [{ share: 1, who: "every" }] };   // its editor is not built yet: the saved form carries it
+      const spoken = !!ruleServer(d, 0, 10) && JSON.stringify(ruleServer(d, 0, 10).holding) === JSON.stringify(d.holding);
+      _savedStrats = Object.assign({}, _savedStrats, { [SAVED]: recipeOf(d) });
+      activeInds.splice(n0); _ruleEdId = edWas; flush();
+      populateStrategySelect();
+      const opt = [...$("strategy").options].find(o => o.value === "saved:" + SAVED), offered = !!opt && !opt.disabled && opt.parentElement.label === "saved strategies";
+      selectedTicker = ID.NVDA; flush();
+      $("strategy").value = "saved:" + SAVED; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      const landed = await until(() => { paint(); const K = btShown.value; return !!(K && K.E && K.E.instruments); }, 120000);
+      const E = btShown.value.E, legs = E.bt.legs, rows = E.instruments;
+      const picked = $("strategy").value === "signal" && $("strategy").selectedOptions[0].textContent === SAVED;
+      const head = $("side").textContent, headOk = head.includes(SAVED) && !head.includes("Signal test");
+      const funds = new Set(legs.map(L => L.ticker)), notNvda = !funds.has(ID.NVDA);
+      const apart = [...funds].every(t => { const mine = legs.filter(L => L.ticker === t).sort((x, y) => x.inT - y.inT); return mine.every((L, k) => k === 0 || mine[k - 1].outT <= L.inT); });
+      const whole = legs.every(L => !L.short);
+      ok = spoken && offered && landed && picked && headOk && legs.length > 10 && funds.size >= 5 && rows.length === funds.size && notNvda && apart && whole;
+      note = "its rule says the holding " + spoken + " \u00b7 offered " + offered + " \u00b7 landed " + landed + " \u00b7 the pick says it " + picked + " \u00b7 the head says it, no Signal test " + headOk + " \u00b7 " + legs.length + " legs over " + funds.size + " funds, the chart's name not among them " + notNvda + " \u00b7 a fund's legs never overlap " + apart + " \u00b7 long only " + whole;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+    finally { setStrategy("none"); activeInds.splice(n0); _ruleEdId = edWas; _savedStrats = savedWas; populateStrategySelect(); panelOpen = panelWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); selectedTicker = tkWas; flush(); }
+    log(ok, "a holding: each name of the sector funds held from entry to exit, saved and picked in the Strategy box - the pick and the head say it, it runs as itself, every leg one fund held at the whole of its book, a fund's legs never overlapping", note);
+  });
+
   await step("the board strategy: built in the editor (its money the server's menu, every number a field, no buy or sell rows), saved, picked in the Strategy box; every trade says its share, each re-set's shares sum to the whole, the rows add to the book's gain, the ledger reconciles; in the sector rotation each fund's boxes say their share and its row what it added, in points", async () => {
     const NAME = "the board strategy: built in the editor (its money the server's menu, every number a field, no buy or sell rows), saved, picked in the Strategy box; every trade says its share, each re-set's shares sum to the whole, the rows add to the book's gain, the ledger reconciles; in the sector rotation each fund's boxes say their share and its row what it added, in points";
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker, panelWas = panelOpen, nm = "the suite's board", PICKS = [10, 2.5, 5];
