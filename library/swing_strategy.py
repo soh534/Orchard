@@ -38,6 +38,7 @@ import stepwise as SW
 import exchange_time as XT
 import timeline as TL
 import trades as T
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 OPTIONS = ("trend", "late", "bb", "rng", "sme", "smr", "alb", "sit", "memo")
 STOPS = ("trail", "fixed", "swing")

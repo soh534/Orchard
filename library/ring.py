@@ -39,6 +39,7 @@ from pathlib import Path
 
 import fileio
 import paths
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 SEC = 1000                 # a second of the wall clock, in ms (the rings' lengths are the clock's, not market time)
 MIN = 60 * SEC             # a minute of it

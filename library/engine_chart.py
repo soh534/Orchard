@@ -26,6 +26,7 @@ import swing_strategy as SS
 import exchange_time as XT
 import timeline as TL
 import trades as T
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 SUFFIX = "~x"
 _CACHE = Memo(32)                                             # one engine run per chart: (ticker, spec, execution, res, since, last bar, data end) -> (runs, the kept entries they hold: kept.holding) (memo.py: the request threads share it)

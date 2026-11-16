@@ -9,6 +9,7 @@ same as the one first written, whichever version wrote it.
 
 Run: python said.py (rigs)."""
 import re
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 KEY = "error"
 _HELD = re.compile(rb'"' + KEY.encode("ascii") + rb'":(?!\s*null\b)')   # the key, then a value that is not null: a key is the only JSON text followed by a colon, and a quote inside a string is escaped

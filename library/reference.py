@@ -22,6 +22,7 @@ for a live listing, a reply that was not live (the list view answers for whoever
 import exchange_time as XT
 import factstore as fs
 from paths import REF
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 FACTS = ("name", "type", "weighted_shares", "class_shares", "cik", "sic", "exchange")
 POLYGON = {"name": "name", "type": "type", "weighted_shares": "weighted_shares_outstanding", "class_shares": "share_class_shares_outstanding",

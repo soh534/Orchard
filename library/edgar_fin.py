@@ -20,6 +20,7 @@ import sec                                     # THE SEC CLIENT (library/sec.py,
 import fileio
 import json
 import urllib.request
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 
 _CONCEPTS = {   # metric -> taxonomy/tag candidates, first hit wins per fact-period (issuers split across these)

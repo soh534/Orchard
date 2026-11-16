@@ -26,6 +26,7 @@ import dataset_query as dq                      # noqa: E402
 import fileio                                   # noqa: E402
 import derivations                              # noqa: E402  (spy drawdown bands)
 import dataset_meta as dm                       # noqa: E402  (the watchlist)
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 
 def load(kind="sp500", floor=dq.FLOOR):

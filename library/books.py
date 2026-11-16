@@ -16,6 +16,7 @@ layer speaks; they serialise as plain dicts (the ledger is JSON lines)."""
 import json
 import os
 from dataclasses import dataclass, field, asdict
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 MODES = ("sim", "ibkr-paper", "ibkr-live")
 REPICK = ("never", "monthly", "quarterly", "yearly")

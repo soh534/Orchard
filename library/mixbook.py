@@ -9,6 +9,7 @@ their sum. Borrowing: a sleeve's cash goes negative at a reset when the allocati
 carries it; the sim mirror pays the mix's rate on the net debit (an 'interest' record). Every function here is pure over the state and
 the MOMENTS it is handed (a session's end, never its date); the trader (app/trader.py) is the one caller with a clock and a broker."""
 import exchange_time as XT
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 DAY = XT.size_named(1, "day")
 YEAR_NS = 365.25 * 86400 * 1e9

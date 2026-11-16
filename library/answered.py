@@ -20,6 +20,7 @@ beneath both: it imports nothing of the app, and kept reads it. A size is carrie
 Run: python answered.py (rigs)."""
 import contextvars
 import threading
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 _ON = contextvars.ContextVar("answered", default=())
 

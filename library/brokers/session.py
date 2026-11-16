@@ -24,6 +24,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import fileio
 import paths
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 FILE = paths.STATE / "state" / "session.json"
 STALE_S = 150.0                                          # the owner writes every 30 s; five silent checks = not believed

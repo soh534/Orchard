@@ -21,6 +21,7 @@ from pathlib import Path
 
 import fileio
 from books import BookState, Position
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 
 def state_dir(root, name):

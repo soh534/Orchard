@@ -9,6 +9,7 @@ are written as step-by-step strategy logic still parse here, so a chip that carr
 Pure: no I/O, no clock.
 """
 import swings as _sw
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 ENTRIES = ("swbreak", "swturn")                    # the readers of the swings
 SIDES = ("", "both", "short")

@@ -13,6 +13,7 @@ on the book from the previous close. Every walk ticks the route's job (derivatio
 a view abandoned mid-way stops it.
 """
 import math
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 
 def trail_atr_pct(highs, los, closes, win=63):

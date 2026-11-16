@@ -24,6 +24,7 @@ from pathlib import Path
 
 import factstore as fs
 from paths import EARN, fact_file
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 ROOT = Path(__file__).resolve().parent.parent
 START = "2018-01-01"

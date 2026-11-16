@@ -36,6 +36,7 @@ import simulate as S
 import swings as _sw
 import timeline as TL
 import exchange_time as XT
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 NEXT_OPEN_ONLY = "a cluster's line is known at its close: its members are bought and sold at the next open"
 DAY = XT.size_named(1, "day")                                  # the trading day: whether a member traded, and its last close, are the trading day's

@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import exchange_time as XT
 import ledger as L
 from books import Order
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 BOOK = "account"                                                  # the client-id prefix of the account's own orders: no book claims them
 

@@ -44,6 +44,7 @@ import threading
 import urllib.error
 
 from paths import fact_file, fact_ticker
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 
 def _stamp(now=None):

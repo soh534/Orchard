@@ -22,6 +22,7 @@ import indicators as I
 import lines as LN
 import rule_strategy as RS
 import rules as RL
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 KINDS = {"name": "a name", "group": "a group", "sector": "a sector", "lifelong": "a lifelong circle", "universe": "a universe"}   # what a line is read of
 TILE = "tile"                                            # a tile of a set: what the map's two boxes and the List's measure can show

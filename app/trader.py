@@ -50,6 +50,7 @@ from brokers import session as SESSION
 import picks
 
 import paths as _paths
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 BOOKS_DIR = _paths.BOOKS                                          # the books' definitions, named once (paths.BOOKS, 2026-10-25)
 
 
