@@ -6404,9 +6404,10 @@
       const names = Object.keys(_savedStrats);
       for (const nm of names) {
         const m0 = activeInds.length, d = savedChip(nm); flush();
-        await until(() => { paint(); return indSpec(d, 0, 10) != null; }, 15000);
-        if (indSpec(d, 0, 10) == null) { unfinished.push(nm); activeInds.length = m0; flush(); continue; }
-        const got = await post("/saved?do=save&name=" + encodeURIComponent(PROBE), recipeOf(d));
+        await until(() => { paint(); return !!recipeWhole(d).recipe; }, 15000);
+        const W = recipeWhole(d);
+        if (!W.recipe) { unfinished.push(nm); activeInds.length = m0; flush(); continue; }
+        const got = await post("/saved?do=save&name=" + encodeURIComponent(PROBE), W.recipe);   // what the page's save sends
         activeInds.length = m0; flush();
         if (!got.strategies) { refused.push(nm + ": " + got.error); continue; }
         const stored = (got.strategies[nm] || {}).spec, asked = (got.strategies[PROBE] || {}).spec;
@@ -6465,7 +6466,7 @@
       const rw = what => ({ chip: c0.id, what, obj: { num: 0 }, not: false });
       const d = chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: null, while: [rw("above")], exec: "next_open" }], sell: [{ when: null, while: [rw("below")], exec: "next_open" }] } });
       activeInds.push(d); flush();
-      await until(() => { paint(); return !!refSpec(d.rule.buy[0].while[0]); }, 15000);
+      await until(() => { paint(); return !!recipeWhole(d).recipe; }, 15000);   // the save is offered once its recipe is whole (its rows' words landed)
       _saveName[d.id] = nm;
       await savedDo(d, "save");
       const o = optOf(nm), atOnce = !!o && o.disabled && o.textContent.includes("it trades the chart it is on");
@@ -8414,6 +8415,59 @@
     log(ok, NAME, note);
   });
 
+  // A RECIPE IS SAVED WHOLE: the earliest a person's click on save can land is the turn of the edit itself - a number box's change fires
+  // at the mousedown on save, the click at its mouseup, and no frame need run between them - so the button the click reaches is the one
+  // drawn before the edit. The save's act reads the one owner (recipeWhole) the button is drawn from: nothing is sent until the recipe is whole.
+  await step("a save is offered only when what it saves is whole: save clicked in the turn of the edit - a row's new line before its words land, a number cleared - sends nothing; the button says why it waits, then saves the whole recipe", async () => {
+    const NAME = "a save is offered only when what it saves is whole: save clicked in the turn of the edit - a row's new line before its words land, a number cleared - sends nothing; the button says why it waits, then saves the whole recipe";
+    const n0 = activeInds.length, edWas = _ruleEdId, tkWas = selectedTicker, nm = "suite saved whole", f0 = window.fetch, sent = [];
+    let ok = false, note = "", release = () => {};
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
+      const s37 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 37, sres: "1W" });   // the line the row is moved to
+      const held = new Promise(res => { release = res; }), heldAsk = "/vocab?s=" + encodeURIComponent(indSpec(s37, 0, 10)) + "&";
+      window.fetch = (u, o) => {                         // every save the page sends; the server's words for the new line answered only once released - a server slower than the click
+        if (String(u).startsWith("/saved?do=save")) { sent.push(JSON.parse(o.body).spec); }
+        return String(u).startsWith(heldAsk) ? held.then(() => f0(u, o)) : f0(u, o);
+      };
+      const row = (what, num) => ({ chip: "candle", part: "close", res: "1D", what, obj: { num }, not: false });
+      const d = RX(chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: null, while: [row("above", 5)] }], sell: [{ when: null, while: [row("below", 1)] }] } }), "next_open", "next_open");
+      activeInds.push(s37, d); _ruleEdId = d.id; flush();
+      const ed = $("ruleEd"), btn = () => ed.querySelector('button[data-act="save"]'), why = () => { const w = ed.querySelector(".rsavewhy"); return w ? w.textContent : ""; };
+      const box = ed.querySelector('[data-f="savename"]'); box.value = nm; box.dispatchEvent(new Event("input", { bubbles: true })); flush();
+      const whole0 = await until(() => { flush(); return !btn().disabled; }, 15000);   // the candle's words landed: the recipe is whole, save offered
+      const pick = ed.querySelector('select[data-p="buy.0.while.0"][data-f="chip"]'), offered = !!pick && [...pick.options].some(o => o.value === String(s37.id));
+      if (!whole0 || !offered) { throw new Error("setup: save offered " + whole0 + ", the SMA 37 offered in the row " + offered); }
+      pick.value = String(s37.id); pick.dispatchEvent(new Event("change", { bubbles: true }));   // the row's new line ...
+      const unlanded = rowVocab(d.rule.buy[0].while[0]) === undefined, stale = btn();
+      stale.click();                                     // ... and save clicked in the same turn: the button drawn before the edit
+      const sentEarly = sent.length;
+      flush();
+      const saysWords = btn().disabled && why().includes("server's words");
+      release();                                         // the server's words land
+      const whole1 = await until(() => { flush(); return !btn().disabled; }, 15000);
+      const num = () => ed.querySelector('input[data-p="sell.0.while.0"][data-f="num"]'), typeNum = v => { const e2 = num(); e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); };
+      typeNum(""); btn().click();                        // a number cleared, save clicked in its turn
+      const sentCleared = sent.length;
+      flush();
+      const saysUnfinished = btn().disabled && why().includes("finished");
+      typeNum("1"); flush();
+      btn().click(); await until(() => nm in _savedStrats && d.saved === nm, 15000);
+      const savedWhole = nm in _savedStrats && d.saved === nm && sent.length === 1 && sent[0] === indSpec(d, 0, 10) && d.rule.buy[0].while[0].chip === s37.id && !why();
+      ok = unlanded && sentEarly === 0 && saysWords && whole1 && sentCleared === 0 && saysUnfinished && savedWhole;
+      note = "the new line's words not landed at the click " + unlanded + " · saves sent by that click " + sentEarly + " · the button then waits, saying '" + (saysWords ? "the server's words" : why()) + "' " + saysWords
+        + " · offered again once they landed " + whole1 + " · saves sent by a click in the turn a number is cleared " + sentCleared + " · it says the rule is unfinished " + saysUnfinished
+        + " · then saved whole (" + sent.length + " save sent, its spec the page's " + (sent[0] === indSpec(d, 0, 10)) + (why() ? ", still saying " + why() : "") + ") " + savedWhole;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      release(); window.fetch = f0;
+      if (nm in _savedStrats) { await fetch("/saved?do=delete&name=" + encodeURIComponent(nm), { method: "POST" }).catch(() => {}); }
+      await savedLoad();
+      activeInds.splice(n0); _ruleEdId = edWas; flush(); selectedTicker = tkWas; flush();
+    }
+    log(ok, NAME, note);
+  });
+
   // least 5 candles of 1 day" - and every closed trade the engine makes is sold at the open after its fifth close
   await step("the position's candles held: offered in a sell line only; a sell line held at least 5 candles of 1 day (not below 5) sells every trade at the open after its fifth close", async () => {
     const NAME = "the position's candles held: offered in a sell line only; a sell line held at least 5 candles of 1 day (not below 5) sells every trade at the open after its fifth close";
@@ -10164,7 +10218,7 @@
       const rw = what => ({ chip: c0.id, what, obj: { num: 0 }, not: false });
       const d = chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: null, while: [rw("above")], exec: "next_open" }], sell: [{ when: null, while: [rw("below")], exec: "next_open" }] } });
       activeInds.push(d); flush();
-      if (!await until(() => { paint(); return !!refSpec(d.rule.buy[0].while[0]); }, 30000)) { throw new Error("the strategy's words did not resolve before the gap"); }
+      if (!await until(() => { paint(); return !!recipeWhole(d).recipe; }, 30000)) { throw new Error("the strategy's words did not resolve before the gap"); }
       const stopped = await runner("stop");
       if (stopped !== "stopped") { throw new Error("the runner: " + stopped); }
       gone = true;
