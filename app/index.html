@@ -2651,7 +2651,7 @@ savedLoad();                                         // the saved strategies, in
 function indSizeOf(d) {
   if (!d) { return null; }
   if (d.sres) { return d.sres; }
-  if (d.key === "ratio") { const sz = v => v === "price" ? null : indSizeOf(lineById(v)); const a = sz(d.a), b = sz(d.b); return d.a === "price" ? b : d.b === "price" ? a : a && a === b ? a : null; }   // a price side carries the ratio's own size (its sres, read above)
+  if (d.key === "ratio") { const sz = v => ratioFact(v) ? null : indSizeOf(lineById(v)); const a = sz(d.a), b = sz(d.b); return ratioFact(d.a) ? b : ratioFact(d.b) ? a : a && a === b ? a : null; }   // a price side carries the ratio's own size (its sres, read above)
   if (d.ofLine) { return indSizeOf(d.ofLine); }
   if (d.ofId != null) { return indSizeOf(lineById(d.ofId)); }
   return null;
@@ -3016,13 +3016,7 @@ function ruleEditorHtml() {
     const kind = rowKind(c), mine = x => c.gsub ? !!x.grp && canon(x.grp) === canon(c.grp) : c.uni ? false : c.on ? x.on === c.on : true;
     return C.filter(r => mine(r.x)).map(r => { const why = r.why || (moment && !r.v.when.length ? W.no_moments : null) || (kind !== "name" && !r.x.on && !r.x.grp ? groupWhy(r.x) : null); return { key: r.x.id, words: ruleLabel(r.x), taken: !why, why }; });
   };
-  const addable = c => {                             // THE SET'S MACHINES AND SAVED LINES, ONE ALPHABETICAL LIST: a saved line that is a machine's own line is that machine's entry wearing its words; picked, the line comes onto the chart as this row's subject's own
-    const S = setOf(c), out = new Map(), item = (x, key) => { const why = !x.taken ? x.why : x.not_yet || (x.rule === false ? x.why_rule : null); return { key, words: x.words, taken: !why, why, says: W.how[x.how] }; };
-    for (const x of S.machines) { if (x.reads !== "composite") { out.set(x.key, item(x, "machine:" + x.key)); } }
-    for (const x of S.lines) { out.set(x.key, item(x, "savedline:" + x.key)); }
-    return [...out.values()].sort((p, q) => p.words.localeCompare(q.words));
-  };
-  const lineMenu = (ln, c, moment, sell) => {        // a row's line: what its subject holds of its own, the lines on the chart it reads, then every line the set offers for it
+  const lineMenu = (ln, c, moment, sell) => {        // A ROW'S LINE IS AN INPUT: what its subject holds of its own (the candle and its facts, the book's lines, a group's line and breadth) and the chips on the chart it reads - nothing else; to read another, add it to the chart first
     const swing = !!ruleMoment(ln) && ruleFamily(ln.when.chip) === "swings", own = [], S = setOf(c);
     if (c.uni) { own.push({ key: "breadth", words: W.breadth, taken: true }); }
     else if (c.gsub) {
@@ -3035,7 +3029,7 @@ function ruleEditorHtml() {
       own.push({ key: "trade", words: W.trade, taken: true });
     }
     const rest = !moment && !c.gsub && !c.uni ? [{ key: "fact:delay", words: W.delay, taken: swing, why: swing ? null : W.delay_why }] : [];
-    return menu([...own, ...chipItems(c, moment), ...rest, { label: W.added, items: addable(c) }], c.fact === "delay" ? "fact:delay" : c.chip, "choose ...");
+    return menu([...own, ...chipItems(c, moment), ...rest], c.fact === "delay" ? "fact:delay" : c.chip, "choose ...");
   };
   const rowInfo = c => {                             // a row's line: its words (the engine's, asked by its spec) and why it cannot be read yet
     if (c.chip === "candle" || c.chip === "position" || c.chip === "trade" || c.chip === "breadth") { const v = rowVocab(c); return { v, why: c.chip !== "breadth" && !c.part ? "choose its part" : c.chip === "breadth" && !refSpec(c) ? "its SMA's period" : v === undefined ? "asking the server ..." : v === null ? "it has no words a rule can use" : v.refused || v.error || null }; }
@@ -3200,7 +3194,7 @@ need("the open editor's chip", () => {             // AN EDITOR WHOSE CHIP IS GO
   if (_ruleEdId != null && !activeInds.some(x => x.id === _ruleEdId && x.key === "rule")) { untracked(() => { _ruleEdId = null; }); }
 });
 function rowLine(v, r) {
-  const key = String(v).replace(/^(savedline|machine|part):/, ""), over = r.gsub ? { grp: JSON.parse(JSON.stringify(r.grp)) } : r.on ? { on: r.on } : {}, P = machineParams(key)[0];
+  const key = String(v).replace(/^part:/, ""), over = r.gsub ? { grp: JSON.parse(JSON.stringify(r.grp)) } : r.on ? { on: r.on } : {}, P = machineParams(key)[0];
   const whose = x => canon({ grp: x.grp || null, on: x.on || null });
   const same = activeInds.find(x => x.key === key && (!P || x.period === P[1]) && whose(x) === whose(over) && x.ofId == null && !x.of && !x.ofLine && !x.sres);
   if (same) { return same; }
@@ -3261,7 +3255,6 @@ function ruleKeepObj(old, c, part) {                 // a row's word or line cha
   const ov = rowVocab(old);
   return ov === undefined || ov === null || refSpec(old) === refSpec(c) || (!!ov.measures && !!voc.measures && JSON.stringify(ov.measures) === JSON.stringify(voc.measures)) ? old : fresh;
 }
-const RATIO_OK = ["ema", "sma", "kama", "vwema", "rsi", "crsi", "ibs", "atr", "adx", "chop", "cmf", "rangepct", "dvol", "beta", "wiggle", "ratio"];   // the chips a ratio can read: one value per bar, a ratio of its own among them (the language reads a side at any depth, 2026-11-04)
 const IND_WINDOWED = new Set(["rvwap", "cmffine", "swings", "swbreak", "swturn", "sweff", "rule"]);
 function ruleExecWords(d) {                          // a strategy chip's execution in its label: each side's kind when its lines agree, else each line's (2026-10-17)
   if (d.board) { return ""; }                        // a board has no lines: its orders are the next open's, always
@@ -3368,9 +3361,9 @@ function indSpecOwn(d, a, b) {
   if (d.key === "crsi") { return "crsi"; }
   if (d.key === "ibs") { return "ibs"; }             // internal bar strength: no parameter
   if (d.key === "ratio") {
-    const szOf = v2 => v2 === "price" ? (d.sres || null) : indSizeOf(lineById(v2));   // A RATIO'S PRICE SIDE READS AT THE OTHER SIDE'S CANDLES (2026-11-03): price ÷ SMA 50 · 1 day reads the close at 1 day too - a rule's row on the ratio names one size (the rule refused "close reads the chart's size")
-    const side = (v, on) => { if (v === "price") { const s_ = d.sres || szOf(v === d.a ? d.b : d.a) || null; return "close" + (on || s_ ? "~s" + (on || "") + (s_ ? "/" + s_ : "") : ""); } const x = activeInds.find(y => y.id === v); if (!x || !RATIO_OK.includes(x.key)) { return null; } const sp = indSpec(x, a, b); return sp && x.key === "ratio" ? "(" + sp + ")" : sp; };   // A RATIO, EACH SIDE ITS OWN SOURCE (2026-10-20): the price of any ticker, or a chip where it lives
-    const A = side(d.a, d.aOn), B = side(d.b, d.bOn);
+    const szOf = v2 => ratioFact(v2) ? (d.sres || null) : indSizeOf(lineById(v2));   // A RATIO'S PRICE SIDE READS AT THE OTHER SIDE'S CANDLES (2026-11-03): price ÷ SMA 50 · 1 day reads the close at 1 day too - a rule's row on the ratio names one size (the rule refused "close reads the chart's size")
+    const side = (v, on, col) => { const f = ratioFact(v); if (f) { const s_ = d.sres || szOf(v === d.a ? d.b : d.a) || null; return f + (on || s_ ? "~s" + (on || "") + (s_ ? "/" + s_ : "") : ""); } const x = activeInds.find(y => y.id === v); if (!x) { return null; } const sp = indSpec(x, a, b); return !sp ? null : (sp.includes("~/~") || sp.includes("~%~") ? "(" + sp + ")" : sp) + (col ? ":" + col : ""); };   // A RATIO, EACH SIDE ITS OWN SOURCE (2026-10-20): a fact of any ticker's candle, or a chip where it lives (a column named), a ratio in parentheses
+    const A = side(d.a, d.aOn, d.aCol), B = side(d.b, d.bOn, d.bCol);
     return (A && B) ? A + (d.op === "%" ? "~%~" : "~/~") + B : null;   // a ratio, or the distance of A above B as a share of B (2026-10-21)
   }
   if (d.key === "boll") { return "boll:" + d.period + "," + (d.sigma || 2); }   // Bollinger bands: the window, then the width in sigmas
@@ -4550,7 +4543,7 @@ function indLabelOwn(d) {
   if (d.key === "wiggle") { return "wiggle (lifetime)"; }
   if (d.key === "crsi") { return "Connors RSI 3/2/100"; }
   if (d.key === "ibs") { return "IBS"; }
-  if (d.key === "ratio") { const nm = (v, on) => { if (v === "price") { return (on ? tickerOf(on) + " " : "") + "price"; } const x = activeInds.find(y => y.id === v); return x ? indLabel(x) : "(removed)"; }; return nm(d.a, d.aOn) + " \u00f7 " + nm(d.b, d.bOn); }
+  if (d.key === "ratio") { const nm = (v, on, col) => { const f = ratioFact(v); if (f) { return (on ? tickerOf(on) + " " : "") + (v === "price" ? "price" : partWords(f)); } const x = activeInds.find(y => y.id === v); return x ? indLabel(x) + (col ? " \u00b7 " + col : "") : "(removed)"; }; return nm(d.a, d.aOn, d.aCol) + " \u00f7 " + nm(d.b, d.bOn, d.bCol); }
   if (d.key === "chop") { return "choppiness " + d.period; }
   if (d.key === "boll") { return "Bollinger " + d.period + " \u00b7 " + (d.sigma || 2) + "\u03c3"; }   // the window, then the width in sigmas
   if (d.key === "spectrum") { return "spectrum EMA \u2264" + d.period; }   // ≤ says the param is the ladder's MAX, not a length
@@ -5310,41 +5303,46 @@ function srcCtl() {
   $("indOnTk").style.display = on && $("indOn").value === "tk:" ? "" : "none";   // ANY TICKER, typed (2026-10-20)
   for (const id of ["indSresLbl", "indSres"]) { $(id).style.display = sres ? "" : "none"; }
 }
-uiView("the source list", srcLineOpts, opts => {   // THE SOURCE LIST's chips and the candle's other parts, the box's choice kept where it still stands
+uiView("the source list", () => ({ lines: srcLineOpts(), groups: _subjects && chartKind() === "name" ? _subjects.kinds.name.subjects.filter(x => x.key.startsWith("grp:") && x.taken).map(x => [x.key, x.words]) : [] }), V => {   // WHERE IT LIVES AND WHAT IT READS: the ticker's groups on a name's chart (the set's words), then the candle's facts and the chips on the chart, the box's choice kept where it still stands
   const el = $("indOn"), was = el.value;
-  for (const o of [...el.options]) { if (o.value.startsWith("line:") || o.value.startsWith("chip:")) { o.remove(); } }
-  for (const [v, t] of opts) { const o = document.createElement("option"); o.value = v; o.textContent = t; el.appendChild(o); }
+  for (const o of [...el.options]) { if (o.value.startsWith("line:") || o.value.startsWith("chip:") || o.value.startsWith("grp:")) { o.remove(); } }
+  for (const [v, t] of V.groups.concat(V.lines)) { const o = document.createElement("option"); o.value = v; o.textContent = t; el.appendChild(o); }
   if ([...el.options].some(o => o.value === was)) { el.value = was; }
   srcCtl();                                          // a chip gone from the list: the size box follows what "on" now holds
 });
-function srcLineOpts() {                            // AN OPERATOR'S INPUT IS ONE HOLE OF KIND LINE (THE MENU HOLDS WORDS, NOT SENTENCES): for an operator that reads one line, every line the chart's subject can read - the candle's parts it takes, the leaves the operator binds (each: a member's), each indicator on the chart that can be a line, offered once as its chip; ON HOLDS THE CANDLE'S OWN FACTS AND THE LINES ON THE CHART: a saved line nobody added is no entry of it - as the server's vocabulary says (/vocab?subjects=1, /machines); at any depth, an indicator made this way is itself offered
-  const out = [], m = _machines[addType()];
-  if (!(m && m.reads === "c") || !_subjects) { return out; }
-  const K = _subjects.kinds[addKind()] || _subjects.kinds.name, add = (v, t) => { out.push([v, t]); };
-  for (const q of K.parts || []) { if (q.taken && q.key !== "close") { add("line:" + q.key, q.words); } }   // the candle's other parts the subject reads (its close is the chart itself: "this chart")
-  for (const [lk, lw] of Object.entries(m.leaves || {})) { add("line:" + lk, lw); }   // a member's leaves, where the operator binds them (each)
+function chartLines() {                             // THE CHIPS ON THE CHART THAT ARE A LINE, each column of one that draws several: what every input reading a line of the chart offers beside the candle's facts - [value, words]
+  const out = [];
   for (const x of activeInds) {
     if (STRATEGY_KEYS.includes(x.key) || x.key === "hull" || IND_WINDOWED.has(x.key) || x.key === "read") { continue; }   // a strategy, a line whose length follows the view, a line of the run's
     const own = indSpecOwn(x, 0, 10) || "", nm = (own.match(/^[a-z][a-z0-9]*/) || [""])[0], mx = _machines[nm], said = _language[x.key];
-    if (said) { if (!said.error) { add("chip:" + x.id, indLabel(x)); } continue; }   // a saved line on the chart: a line
-    if (x.key === "against") { if (own) { add("chip:" + x.id, indLabel(x)); } continue; }   // a name's line against its group: a line
+    if (said) { if (!said.error) { out.push(["chip:" + x.id, indLabel(x)]); } continue; }   // a preset on the chart: a line
+    if (x.key === "against" || x.key === "ratio") { if (own) { out.push(["chip:" + x.id, indLabel(x)]); } continue; }   // a name's line against its group, a ratio: a line
     if (!mx || !mx.source) { continue; }
-    if (mx.lines) { for (const col of mx.lines) { add("chip:" + x.id + ":" + col, indLabel(x) + " \u00b7 " + col); } }
-    else { add("chip:" + x.id, indLabel(x)); }
+    if (mx.lines) { for (const col of mx.lines) { out.push(["chip:" + x.id + ":" + col, indLabel(x) + " \u00b7 " + col]); } }
+    else { out.push(["chip:" + x.id, indLabel(x)]); }
   }
   return out;
 }
-uiView("the ratio pickers", () => ({ on: addType() === "ratio", chips: activeInds.filter(x => RATIO_OK.includes(x.key)).map(x => [x.id, indLabel(x)]) }), V => {
+function srcLineOpts() {                            // AN INPUT OFFERS WHAT IS ON THE CHART: for an operator that reads one line, the candle's facts the subject takes, the leaves the operator binds (each: a member's), and the chips on the chart that are a line - ON HOLDS THE CANDLE'S OWN FACTS AND THE LINES ON THE CHART: a saved line nobody added is no entry of it, each line offered once as its chip - nothing else; to read another line, add it to the chart first (the type menu adds every indicator and preset)
+  const out = [], m = _machines[addType()];
+  if (!(m && m.reads === "c") || !_subjects) { return out; }
+  const K = _subjects.kinds[addKind()] || _subjects.kinds.name;
+  for (const q of K.parts || []) { if (q.taken && q.key !== "close") { out.push(["line:" + q.key, q.words]); } }   // the candle's facts the subject reads (its close is the chart itself: "this chart")
+  for (const [lk, lw] of Object.entries(m.leaves || {})) { out.push(["line:" + lk, lw]); }   // a member's leaves, where the operator binds them (each)
+  return out.concat(chartLines());
+}
+uiView("the ratio pickers", () => ({ on: addType() === "ratio", lines: !_subjects ? [] : (_subjects.kinds[chartKind()] || _subjects.kinds.name).parts.filter(q => q.taken).map(q => [q.key === "close" ? "price" : "part:" + q.key, q.words]).concat(chartLines().map(([v, w]) => [v.slice(5), w])) }), V => {
   for (const id of ["indRatA", "indRatLbl", "indRatB"]) { $(id).style.display = V.on ? "" : "none"; }
   if (!V.on) { return; }
   for (const id of ["indRatA", "indRatB"]) {
     const was = $(id).value;
-    $(id).innerHTML = '<option value="">(choose)</option><option value="price">price</option>' + V.chips.map(([cid, lbl]) => `<option value="${cid}">${lbl}</option>`).join("");
+    $(id).innerHTML = '<option value="">(choose)</option>' + V.lines.map(([v, lbl]) => `<option value="${v}">${lbl}</option>`).join("");
     if ([...$(id).options].some(o => o.value === was)) { $(id).value = was; }
-    $(id + "Tk").style.display = $(id).value === "price" ? "" : "none";   // whose price: a ticker box beside a side that is the price (2026-10-20)
+    $(id + "Tk").style.display = ratioFact($(id).value) ? "" : "none";   // whose candle: a ticker box beside a side that is a fact of the candle (2026-10-20)
   }
 });
-for (const id of ["indRatA", "indRatB"]) { $(id).addEventListener("change", () => { $(id + "Tk").style.display = $(id).value === "price" ? "" : "none"; }); }
+function ratioFact(v) { return v === "price" ? "close" : String(v).startsWith("part:") ? v.slice(5) : null; }   // a ratio's side that is a fact of the candle: its fact ("price", as saved, is the close)
+for (const id of ["indRatA", "indRatB"]) { $(id).addEventListener("change", () => { $(id + "Tk").style.display = ratioFact($(id).value) ? "" : "none"; }); }
 function typedSecurity(id) {                           // A TYPED TICKER -> the security holding it now (2026-10-20): null when blank, false when no security holds it
   const t = ($(id).value || "").trim().toUpperCase();
   if (!t) { return null; }
@@ -5393,7 +5391,7 @@ $("indAdd").addEventListener("click", async () => {
   else if (key === "rspec") { d.bench = $("indPreset").value || "rsec"; }   // the spectrum's horizons are a fixed ladder — its one choice is the opponent
   else if (key === "sweff") { /* its two inputs were read above: the swings chip and the pivots back */ }
   else if (key === "rule") { const sw0 = activeInds.find(x => x.key === "swings" && !x.autoK && !x.on && !x.sres); d.rule = sw0 ? { buy: [{ when: { chip: sw0.id, what: "upturn", obj: null }, while: [], exec: "" }], sell: [{ when: { chip: sw0.id, what: "downturn", obj: null }, while: [], exec: "" }] } : { buy: [], sell: [] }; _ruleEdId = d.id; }
-  else if (key === "ratio") { const pick = v => v === "price" ? "price" : +v; d.a = pick($("indRatA").value); d.b = pick($("indRatB").value); if (d.a === "price" && typedSecurity("indRatATk")) { d.aOn = typedSecurity("indRatATk"); } if (d.b === "price" && typedSecurity("indRatBTk")) { d.bOn = typedSecurity("indRatBTk"); } }
+  else if (key === "ratio") { const pick = (v, s_) => { if (ratioFact(v)) { return v; } const [id, col] = String(v).split(":"); if (col) { d[s_ + "Col"] = col; } return +id; }; d.a = pick($("indRatA").value, "a"); d.b = pick($("indRatB").value, "b"); if (ratioFact(d.a) && typedSecurity("indRatATk")) { d.aOn = typedSecurity("indRatATk"); } if (ratioFact(d.b) && typedSecurity("indRatBTk")) { d.bOn = typedSecurity("indRatBTk"); } }
   else if (placeChip({ key }) && addKind() !== "name") { /* a place on a group's chart: among the group on view, no grouping to choose */ }
   else if (key === "against" || placeChip({ key })) {   // A NAME'S LINE AGAINST ITS GROUP, ITS PLACE IN IT: their one choice, the grouping - as the map's controls define it now, kept on the chip (what it read stays what it read)
     const o = $("indAmong").selectedOptions[0];
@@ -5414,6 +5412,7 @@ $("indAdd").addEventListener("click", async () => {
     if (sv.startsWith("line:")) { d.of = sv.slice(5); showUnitOf(d); }   // AN INDICATOR OF THE CHART'S VOLUME OR DOLLAR VOLUME (2026-10-15): drawn on the volume pane, which turns to its unit
     else if (sv.startsWith("chip:")) { const [, id, col] = sv.split(":"), sx = activeInds.find(y => y.id === +id); d.ofId = +id; if (col) { d.ofCol = col; } if (sx && sx.key !== "ratio") { if (sx.on) { d.on = sx.on; } } }
     else if (sv === "tk:") { d.on = typedSecurity("indOnTk"); if (!d.on) { delete d.on; } }   // ANY TICKER, typed (2026-10-20): the security holding it
+    else if (sv.startsWith("grp:")) { d.grp = grpDefault(sv.slice(4)); }   // THE TICKER'S GROUP AS WHERE IT LIVES: its group's line or value of a line, as the map's controls define the grouping now (a row on the ticker's group reads it)
     else if (sv) { d.on = sv; const cb = COMPANIONS.find(x => held(x[1]) === d.on); if (cb) { $(cb[0]).checked = true; } }   // its chart turns on with it
     if ($("indSres").value && !SRES_NOT.includes(key) && d.ofId == null) { d.sres = $("indSres").value; }
   }
@@ -5476,7 +5475,7 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
   else {
     const [o, k] = ruleEdAt(d, p), moment = k === "when", part = moment ? "when" : "while", c = o[k], ln = ruleLineAt(d, p);
     if (f === "chip") {                              // a row's metric: its first word of the row's kind; the row keeps its on/off and its subject (2026-10-22)
-      const nw = /^(savedline|machine|part):/.test(v) || v === "gline" || (v === "breadth" && c && c.gsub) ? rowLine(v, c) : null;   // a line the set offers, picked in the row: on the chart as the line of this row's subject, one source: what is drawn is what is read
+      const nw = /^part:/.test(v) || v === "gline" || (v === "breadth" && c && c.gsub) ? rowLine(v, c) : null;   // a line the set offers, picked in the row: on the chart as the line of this row's subject, one source: what is drawn is what is read
       const nc = ruleNewClause(nw ? String(nw.id) : v, part, !!(c && c.not));
       if (nc && c) { for (const k2 of ["on", "res", "uni", "grp", "gsub"]) { if (c[k2] != null && c[k2] !== "") { nc[k2] = c[k2]; } } }   // the row keeps its subject (a universe, the ticker's group)
       const pickedX = nc && typeof nc.chip === "number" ? lineById(nc.chip) : null;
@@ -5659,7 +5658,7 @@ function languageLanded() {
 }
 function addKind() {                                 // THE SUBJECT THE ADD ROW ADDS TO: a security picked in its 'on', else what the chart shows
   const on = $("indOn").value;
-  return on && !on.startsWith("line:") && !on.startsWith("chip:") ? "name" : chartKind();
+  return on.startsWith("grp:") ? (on === "grp:sector" ? "sector" : "group") : on && !on.startsWith("line:") && !on.startsWith("chip:") ? "name" : chartKind();
 }
 uiView("the add row's menu", () => {
   if (!_subjects) { return null; }

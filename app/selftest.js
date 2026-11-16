@@ -6741,8 +6741,8 @@
   });
 
   // pane, SMA 20 of dollar volume on the volume pane - and the served values those of the source's own column, by hand
-  await step("an indicator of another line: SMA 20 of ATR 14 and SMA 20 of dollar volume chosen from the source list, drawn where their line lives, their values the source's own column averaged by hand", async () => {
-    const NAME = "an indicator of another line: SMA 20 of ATR 14 and SMA 20 of dollar volume chosen from the source list, drawn where their line lives, their values the source's own column averaged by hand";
+  await step("an indicator of another line: SMA 20 of ATR 14 and SMA 20 of dollar volume (the preset average dollar volume 20, wearing its words) chosen from the source list, drawn where their line lives, their values the source's own column averaged by hand", async () => {
+    const NAME = "an indicator of another line: SMA 20 of ATR 14 and SMA 20 of dollar volume (the preset average dollar volume 20, wearing its words) chosen from the source list, drawn where their line lives, their values the source's own column averaged by hand";
     const n0 = activeInds.length, typeWas = $("indType").value, dlWas = $("volDollar").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };
     let ok = false, note = "";
     try {
@@ -6756,7 +6756,7 @@
       const listOk = atrLines === 0 && offers.includes("line:volume") && offers.includes("line:dollars") && offers.includes("chip:" + atr.id);
       const sa = add("sma", 20, "chip:" + atr.id), sd = add("sma", 20, "line:dollars");
       const specA = indSpec(sa, 0, 10), specD = indSpec(sd, 0, 10), atrS = indSpec(atr, 0, 10);
-      const labelsOk = indLabel(sa) === indLabelOwn(sa) + " of " + indLabelOwn(atr) && indLabel(sd) === indLabelOwn(sd) + " of dollar volume" && specA === "sma:20(" + atrS + ")" && specD === "sma:20(dollars)";
+      const labelsOk = indLabel(sa) === indLabelOwn(sa) + " of " + indLabelOwn(atr) && indLabel(sd) === _language.dollarvol.words + " 20" && specA === "sma:20(" + atrS + ")" && specD === "sma:20(dollars)";
       paint();
       const texts = el => [...el.querySelectorAll("text")].map(x => (x.childNodes[0] && x.childNodes[0].nodeValue) || "");
       const onPane = await until(() => { paint(); return texts($("volChart")).some(x => x.startsWith(indLabel(sd))) && [...document.querySelectorAll("svg")].some(g => g.id !== "priceChart" && texts(g).some(x => x.startsWith(indLabel(sa)))); }, 30000);
@@ -6854,7 +6854,7 @@
     log(ok, "a ratio row takes a ratio as its side: price over SPY's price, its SMA 50, and the row dividing the one by the other, the rule's words there and the line equal to the hand ratio of the two served closes", note);
   });
 
-  await step("a saved line in every menu: a preset shows every number as a field at its usual value and reads as its definition; a person's own turns up under presets, on the map's two boxes and in a rule row's source, by its name, the map's column the chart's, and leaves them when deleted", async () => {
+  await step("a saved line in every menu: a preset shows every number as a field at its usual value and reads as its definition; a person's own turns up under presets and on the map's two boxes by its name, a rule row reads it once it is a chip on the chart and never before, the map's column the chart's, and leaves them when deleted", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, tkWas = selectedTicker, colorWas = $("colorMetric").value, KEY = "suite_volume_sum", edWas = _ruleEdId;
     const reload = async () => { const m = await fetch("/machines").then(x => x.json()); _language = m._language || {}; languageLanded(); flush(); };
     const menuHas = (id, group) => [...$(id).querySelectorAll(group ? 'optgroup[label="' + group + '"] option' : "option")].some(o => o.value === KEY);
@@ -6891,10 +6891,11 @@
       while (d.rule.buy.length) { click("dell", "buy.0"); }
       while (d.rule.sell.length) { click("dell", "sell.0"); }
       click("addl", "buy");
-      const offered = await until(() => { flush(); return !!ed.querySelector('[data-p="buy.0.while.0"][data-f="chip"] option[value="savedline:' + KEY + '"]'); }, 10000);   // every menu's set: asked again when the language landed
+      const rowOpts = () => [...ed.querySelectorAll('[data-p="buy.0.while.0"][data-f="chip"] option')].map(o => o.value);
+      const offered = await until(() => { flush(); return rowOpts().includes(String(mx.id)); }, 10000) && !rowOpts().some(v => /^(savedline|machine):/.test(v));   // the preset on the chart, a chip; nothing that is not on the chart
       const sel = ed.querySelector('[data-p="buy.0.while.0"][data-f="chip"]');
-      const n2 = activeInds.length; sel.value = "savedline:" + KEY; sel.dispatchEvent(new Event("change", { bubbles: true })); flush();
-      const onChart = activeInds.length === n2 + 1 ? activeInds[activeInds.length - 1] : null, rowOk = offered && !!onChart && onChart.key === KEY && onChart.period === 5 && d.rule.buy[0].while[0].chip === onChart.id;
+      const n2 = activeInds.length; sel.value = String(mx.id); sel.dispatchEvent(new Event("change", { bubbles: true })); flush();
+      const rowOk = offered && activeInds.length === n2 && d.rule.buy[0].while[0].chip === mx.id;
       const gone = await fetch("/lines?do=delete&key=" + KEY, { method: "POST" }).then(x => x.json());
       if (gone.error) { throw new Error(gone.error); }
       $("colorMetric").value = colorWas; $("colorMetric").dispatchEvent(new Event("change")); flush();
@@ -6908,7 +6909,7 @@
       await fetch("/lines?do=delete&key=" + KEY, { method: "POST" }).catch(() => {});
       $("colorMetric").value = colorWas; $("colorMetric").dispatchEvent(new Event("change")); activeInds.length = n0; $("indType").value = typeWas; selectedTicker = tkWas; _ruleEdId = edWas; await reload();
     }
-    log(ok, "a saved line in every menu: a preset shows every number as a field at its usual value and reads as its definition; a person's own turns up under presets, on the map's two boxes and in a rule row's source, by its name, the map's column the chart's, and leaves them when deleted", note);
+    log(ok, "a saved line in every menu: a preset shows every number as a field at its usual value and reads as its definition; a person's own turns up under presets and on the map's two boxes by its name, a rule row reads it once it is a chip on the chart and never before, the map's column the chart's, and leaves them when deleted", note);
   });
 
   await step("an answer already held stops the ask it made pointless: back on an address already read, the ask in flight for another is cancelled at the server at once, on every channel a held answer can stand on", async () => {
@@ -7274,12 +7275,23 @@
     log(ok, "one wish is one ask: a need's ask and another asker's ask on one slot are each asked once and never cancel each other, a progress reply cancels nothing; the need's ask stops when it is asked no more, an ask outside every need is superseded by the next", note);
   });
 
-  await step("a group's row offers exactly what the server takes for a group: its net flow and its IBS from its members, an SMA over its own line, an ATR refused in the server's words; 'its sector's net flow above 0' writes, is read and runs", async () => {
+  await step("a group's row reads what is on the chart for its group: the add row puts the ticker's sector's net flow, IBS and SMA on the chart as the server takes them (an ATR greyed in the server's words, adding nothing); the row on the ticker's sector offers those chips and nothing else; 'its sector's net flow above 0' writes, is read and runs", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
     let ok = false, note = "";
     try {
       selectedTicker = ID.AAPL; _dockOpen.chart = true;
-      const lines = [["savedline:netflow", "$netflow:21"], ["machine:ibs", "ibs"], ["machine:sma", "sma:50"], ["machine:atr", "atr:14"]];
+      const lines = [["netflow", "$netflow:21"], ["ibs", "ibs"], ["sma", "sma:50"], ["atr", "atr:14"]];
+      const words = await Promise.all(lines.map(([, sp]) => fetch("/vocab?group=1&s=" + encodeURIComponent(sp)).then(r => r.json()).then(j => j.group)));
+      const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      $("indOn").value = "grp:sector"; $("indOn").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      const onSector = $("indOn").value === "grp:sector";   // the ticker's sector is where a line can live, on a name's chart
+      const typeOpt = k => [...$("indType").options].find(o => o.value === k);
+      const sameAsServer = lines.every(([k], i) => { const o = typeOpt(k); return !!o && o.disabled === !!words[i].refused && (!words[i].refused || o.textContent.includes(words[i].refused)); });   // the add row greys for the sector what the server refuses, in its words
+      const made = {};
+      for (const [k] of lines.slice(0, 3)) { pick(k); $("indOn").value = "grp:sector"; $("indOn").dispatchEvent(new Event("change", { bubbles: true })); flush(); const n_ = activeInds.length; $("indAdd").click(); await until(() => activeInds.length > n_, 5000); flush(); made[k] = activeInds[activeInds.length - 1]; }
+      pick("atr"); const nAtr = activeInds.length; $("indAdd").click(); flush(); const atrRefused = activeInds.length === nAtr;
+      const offered = onSector && Object.values(made).every(x => !!x.grp && x.grp.g === "sector") && atrRefused && words[0].take === "sum" && words[1].take === "mean" && words[2].take === "line";
+      $("indOn").value = ""; $("indOn").dispatchEvent(new Event("change", { bubbles: true })); flush();
       $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id; flush();
       const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
@@ -7291,30 +7303,21 @@
       const P = "buy.0.while.0", S = "sell.0.while.0", row = () => d.rule.buy[0].while[0];
       set(P, "sec", "grp:sector");
       const answered = await until(() => { flush(); const os = el(P, "chip"); return !!os && ![...os.options].some(o => /asking the server/.test(o.textContent)); }, 20000);
-      const opts = [...el(P, "chip").options], of = key => opts.find(o => o.value === key);
-      const words = await Promise.all(lines.map(([, sp]) => fetch("/vocab?group=1&s=" + encodeURIComponent(sp)).then(r => r.json()).then(j => j.group)));
-      const sameAsServer = lines.every(([key], i) => { const o = of(key); return !!o && o.disabled === !!words[i].refused && (!words[i].refused || o.textContent.includes(words[i].refused)); });
-      const offered = !of("savedline:netflow").disabled && !of("machine:ibs").disabled && !of("machine:sma").disabled && of("machine:atr").disabled && words[0].take === "sum" && words[1].take === "mean" && words[2].take === "line";
-      const everyKind = [], kindsAll = Object.keys(_subjects.groupings);
-      for (const gk of kindsAll) {                                              // the same set for every subject kind: what a group takes is the line's, whichever group
-        set(P, "sec", "grp:" + gk); flush();
-        const os2 = [...el(P, "chip").options];
-        everyKind.push(lines.every(([key], i) => { const o = os2.find(o2 => o2.value === key); return !!o && o.disabled === !!words[i].refused; }));
-      }
-      set(P, "sec", "grp:sector"); flush();
-      const allKinds = everyKind.length === kindsAll.length && everyKind.every(Boolean);
+      const rowVals = [...el(P, "chip").options].map(o => o.value).filter(v => v);
+      const own = new Set(["gline", "breadth"].concat(_subjects.kinds.sector.parts.filter(x => x.key !== "close").map(x => "part:" + x.key)));
+      const allKinds = rowVals.filter(v => !own.has(v)).sort().join() === Object.values(made).map(x => String(x.id)).sort().join() && !rowVals.some(v => /^(savedline|machine):/.test(v));   // the chips on the chart for its sector, nothing else
       const chipsBefore = activeInds.length;
-      set(P, "chip", "savedline:netflow");
+      set(P, "chip", String(made.netflow.id));
       await until(() => { flush(); return !!refSpec(row()) && rowVocab(row()) !== undefined; }, 20000);
       const spec = refSpec(row()), wrote = /^gvalue~g.*\(\$netflow:21\)/.test(spec), v = rowVocab(row()), readable = !!v && !v.refused;
-      // WHAT IS DRAWN IS WHAT IS READ: the row adds one line to the chart, the sector's own: its spec the row's spec, asked by the chart in a pane of its own; no line of the charted name came with it
-      const added = activeInds.slice(chipsBefore), ownLine = added.length === 1 && added[0].id === row().chip && !!added[0].grp && indSpec(added[0], 0, 10) === spec && !activeInds.some(x => x.key === "netflow" && !x.grp);
-      const asked = indRequests(0, 10, selectedTicker).some(q => q.d === added[0] && q.spec === spec && q.kind === "pane") && homeOf(added[0]) === added[0].id, drawnIsRead = ownLine && asked;
-      set(S, "sec", "grp:sector"); await until(() => { flush(); const os = el(S, "chip"); return !!os; }, 10000); set(S, "chip", "machine:sma");
+      // WHAT IS DRAWN IS WHAT IS READ: the row reads the sector's chip itself, asked by the chart in a pane of its own; no line came with the pick
+      const ownLine = activeInds.length === chipsBefore && row().chip === made.netflow.id && indSpec(made.netflow, 0, 10) === spec && !activeInds.some(x => x.key === "netflow" && !x.grp);
+      const asked = indRequests(0, 10, selectedTicker).some(q => q.d === made.netflow && q.spec === spec && q.kind === "pane") && homeOf(made.netflow) === made.netflow.id, drawnIsRead = ownLine && asked;
+      set(S, "sec", "grp:sector"); await until(() => { flush(); const os = el(S, "chip"); return !!os; }, 10000); set(S, "chip", String(made.sma.id));
       await until(() => { flush(); return !!refSpec(d.rule.sell[0].while[0]); }, 20000);
-      const overLine = refSpec(d.rule.sell[0].while[0]) === "gvalue" + grpTag(row().grp) + "(sma:" + lineById(d.rule.sell[0].while[0].chip).period + ")";
+      const overLine = refSpec(d.rule.sell[0].while[0]) === "gvalue" + grpTag(row().grp) + "(sma:" + made.sma.period + ")";
       set(P, "what", "above"); await until(() => { flush(); return !!el(P, "num"); }, 10000); set(P, "num", "0"); set("buy.0", "exec", "next_open");
-      set(S, "chip", "savedline:netflow");
+      set(S, "chip", String(made.netflow.id));
       const sRow = () => d.rule.sell[0].while[0];
       const oneChip = sRow().chip === row().chip;   // the same line of the same group: the one chip both rows read
       await until(() => { flush(); return rowVocab(sRow()) !== undefined; }, 20000);
@@ -7329,10 +7332,10 @@
       const secOf = t => (INSTR[t] && INSTR[t].sector) || null, peers = Object.entries(dv.values || {}).filter(([t, x]) => typeof x === "number" && secOf(t) === secOf(ID.AAPL));
       const handSum = peers.reduce((m, [, x]) => m + x, 0), servedV = ((col.cols || {})[spec] || [])[j], byHand = servedV != null && peers.length > 20 && Math.abs(servedV - handSum) <= 1e-6 * Math.max(1, Math.abs(handSum));
       ok = answered && offered && allKinds && sameAsServer && wrote && readable && overLine && runs && inWords && byHand && drawnIsRead && oneChip;
-      note = "what is drawn is what is read: the row added its sector's line alone, spec the row's, asked in a pane of its own " + drawnIsRead + " · both rows read the one chip " + oneChip + " · the sector's net flow on AAPL's chart " + servedV + " vs its " + peers.length + " members' sum by hand " + handSum + " " + byHand + " · every subject kind the same set " + allKinds + " · the menu answered " + answered + " · offered net flow, IBS and SMA, ATR greyed " + offered + " · every option as the server says " + sameAsServer + " (" + (words[3].refused || "").slice(0, 50) + ") · the row writes " + String(spec).slice(0, 70) + " " + wrote + " · its words " + readable + " · an SMA over the group's line " + overLine + " · it runs on the engine: " + trades + " trades " + (said || "") + " · the sentence " + sentence.slice(0, 80);
+      note = "what is drawn is what is read: the row reads the sector's chip itself, spec the row's, asked in a pane of its own " + drawnIsRead + " · both rows read the one chip " + oneChip + " · the sector's net flow on AAPL's chart " + servedV + " vs its " + peers.length + " members' sum by hand " + handSum + " " + byHand + " · the row on the sector offers its chips and nothing else " + allKinds + " · the menu answered " + answered + " · offered net flow, IBS and SMA, ATR greyed " + offered + " · every option as the server says " + sameAsServer + " (" + (words[3].refused || "").slice(0, 50) + ") · the row writes " + String(spec).slice(0, 70) + " " + wrote + " · its words " + readable + " · an SMA over the group's line " + overLine + " · it runs on the engine: " + trades + " trades " + (said || "") + " · the sentence " + sentence.slice(0, 80);
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
     finally { activeInds.length = n0; $("indType").value = typeWas; _ruleEdId = edWas; selectedTicker = tkWas; flush(); }
-    log(ok, "a group's row offers exactly what the server takes for a group: its net flow and its IBS from its members, an SMA over its own line, an ATR refused in the server's words; 'its sector's net flow above 0' writes, is read and runs", note);
+    log(ok, "a group's row reads what is on the chart for its group: the add row puts the ticker's sector's net flow, IBS and SMA on the chart as the server takes them (an ATR greyed in the server's words, adding nothing); the row on the ticker's sector offers those chips and nothing else; 'its sector's net flow above 0' writes, is read and runs", note);
   });
 
   await step("the add row is the server's set for what the chart shows: a name, a group, a sector, a lifelong circle; each there, greyed exactly when the server says, its reason in its words; a security picked in 'on' reads as a name; a greyed pick adds nothing and says why; a refused indicator says the server's words at its pane; the sector stack is the set's", async () => {
@@ -7414,6 +7417,50 @@
     finally { _subjects = setNow || _subjects; stackMode = stackWas; clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); activeInds.length = n0; $("indOn").value = onWas; $("indType").value = typeWas; selectedTicker = tkWas; flush(); }
     log(ok, NAME, note);
   });
+  await step("an input offers what is on the chart: with no chip on it, 'on', a ratio's two sides and a rule row's line list the candle's facts alone - the six on a name's chart, a group's without its high and low; a preset added is one chip and then listed in each; removed, gone from each", async () => {
+    const NAME = "an input offers what is on the chart: with no chip on it, 'on', a ratio's two sides and a rule row's line list the candle's facts alone - the six on a name's chart, a group's without its high and low; a preset added is one chip and then listed in each; removed, gone from each";
+    let ok = false, note = "";
+    const tkWas = selectedTicker, typeWas = $("indType").value, edWas = _ruleEdId, held_ = activeInds.splice(0, activeInds.length), viewWas = { ...view };
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
+      await until(() => !!_subjects && Object.keys(_language || {}).length > 0, 15000);
+      const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      const onLines = () => { pick("sma"); return [...$("indOn").options].map(o => o.value).filter(v => v.startsWith("line:") || v.startsWith("chip:")); };
+      const sides = () => { pick("ratio"); return [...$("indRatA").options].map(o => o.value).filter(v => v); };
+      const facts = K => _subjects.kinds[K].parts.filter(q => q.taken).map(q => q.key);
+      const want = K => facts(K).filter(q => q !== "close").map(q => "line:" + q).join(), wantSides = K => facts(K).map(q => q === "close" ? "price" : "part:" + q).join();
+      // a rule row on the name: its own (the candle, the book's lines, the moment's delay) and the chips on the chart
+      pick("rule"); $("indAdd").click(); flush();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id; flush();
+      const click = (act, p2) => { [...ed.querySelectorAll("button")].find(x => x.dataset.act === act && x.dataset.p === p2).click(); flush(); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); } while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy");
+      const rowLines = () => { flush(); const s_ = ed.querySelector('[data-p="buy.0.while.0"][data-f="chip"]'); return s_ ? [...s_.options].map(o => o.value).filter(v => v && !["candle", "position", "trade", "fact:delay"].includes(v)) : null; };
+      const bare = { on: onLines().join(), sides: sides().join(), row: (rowLines() || ["(no row)"]).join() };
+      const bareOk = bare.on === want("name") && bare.sides === wantSides("name") && bare.row === "" && facts("name").join() === "open,high,low,close,volume,dollars";
+      // a preset added: one chip, then listed in each
+      pick("netflow"); $("indPeriod").value = "21"; const nP = activeInds.length; $("indAdd").click(); flush();
+      const nf = activeInds.length === nP + 1 ? activeInds[activeInds.length - 1] : null;
+      const withIt = { on: onLines(), sides: sides(), row: rowLines() || [] };
+      const listed = !!nf && nf.key === "netflow" && withIt.on.includes("chip:" + nf.id) && withIt.sides.includes(String(nf.id)) && withIt.row.includes(String(nf.id));
+      // removed: gone from each
+      activeInds.splice(activeInds.indexOf(nf), 1); flush();
+      const gone = { on: onLines().join(), sides: sides().join(), row: (rowLines() || []).join() }, goneOk = gone.on === bare.on && gone.sides === bare.sides && gone.row === "";
+      _ruleEdId = edWas; activeInds.splice(0, activeInds.length); flush();
+      // a group's chart: its facts without its high and low
+      const key = "⌀rig inputs";
+      chartGroupAvg("rig inputs", rigRecipe(dates.length - 300, 1, 3), "suite");
+      const mem = await groupLanded(key);
+      if (!mem || !mem.length) { throw new Error("the group's members: " + JSON.stringify(mem)); }
+      await until(() => chartKind() === "group", 10000);
+      const g = { on: onLines().join(), sides: sides().join() };
+      const groupOk = g.on === want("group") && g.sides === wantSides("group") && !g.on.includes("high") && !g.on.includes("low") && g.on.includes("line:volume");
+      ok = bareOk && listed && goneOk && groupOk;
+      note = "a name's chart, no chip: 'on' " + bare.on + " · the ratio's sides " + bare.sides + " · the rule row's lines '" + bare.row + "' " + bareOk + " · net flow 21 added one chip, then listed in 'on', the sides and the row " + listed + " · removed, gone " + goneOk + " · a group's chart: 'on' " + g.on + " · sides " + g.sides + " " + groupOk;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.splice(0, activeInds.length, ...held_); _ruleEdId = edWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); selectedTicker = tkWas; setView(viewWas, true); flush(); }
+    log(ok, NAME, note);
+  });
 
   await step("every menu of a rule's row is the server's set, one kind of subject at a time: a name, the ticker's group, the ticker's sector, a universe, a chart of a group, of a sector, of a lifelong circle; each option there, greyed exactly when the server says, its reason in its words, nothing else; a rigged set moves the menu, so the page holds no list of its own", async () => {
     const NAME = "every menu of a rule's row is the server's set, one kind of subject at a time: a name, the ticker's group, the ticker's sector, a universe, a chart of a group, of a sector, of a lifelong circle; each option there, greyed exactly when the server says, its reason in its words, nothing else; a rigged set moves the menu, so the page holds no list of its own";
@@ -7448,14 +7495,8 @@
         }
         for (const o of os) { if (!keys.has(o.value) && !(others || []).some(f => f(o))) { bad.push(where + ": " + o.value + " is the page's own"); } }
       };
-      const line = (x, key) => ({ key, taken: x.taken && !x.not_yet && x.rule !== false, why: !x.taken ? x.why : x.not_yet || x.why_rule });
-      const lineSet = K => {                            // the set's lines and machines as a row offers them
-        const out = new Map();
-        for (const x of K.machines) { if (x.reads !== "composite") { out.set(x.key, line(x, "machine:" + x.key)); } }
-        for (const x of K.lines) { out.set(x.key, line(x, "savedline:" + x.key)); }
-        return [...out.values()];
-      };
-      const added = p2 => { const g = el(p2, "chip").querySelector('optgroup[label="' + S.grammar.row.added + '"]'); return { options: g ? [...g.children] : [] }; };
+      const added = p2 => ({ options: [...el(p2, "chip").options].filter(o => /^(savedline|machine):/.test(o.value) || o.parentElement.tagName === "OPTGROUP") });   // A ROW'S LINE IS AN INPUT: nothing the chart does not hold - no machine, no saved line, no group of lines to add
+      const lineSet = () => [];
       const empty = o => o.value === "", isSec = o => !o.value.startsWith("uni:") && !o.value.startsWith("grp:"), held = o => /^\d+$/.test(o.value);
       const answered = async () => { await until(() => { flush(); const s2 = el(P, "chip"); return !!s2 && ![...s2.options].some(o => /asking the server/.test(o.textContent)) && ![...el(P, "sec").options].some(o => /asking the server/.test(o.textContent)); }, 20000); };
       // A NAME
@@ -7482,7 +7523,9 @@
         same(g + ": a part", { options: [...el(P, "chip").options].filter(o => o.value.startsWith("part:")) }, K.parts.filter(q => q.key !== "close").map(q => ({ ...q, key: "part:" + q.key })));
         same(g + ": the sets", el(P, "grp.set"), S.universes.map(it => ({ ...it, ...factsA.sets[it.key] })));
         set(P, "chip", "gline"); same(g + ": its candles", el(P, "res"), K.sizes);
-        set(P, "chip", "machine:ret"); await answered(); same(g + ": read as", el(P, "rank"), K.read_as);
+        $("indType").value = "ret"; $("indType").dispatchEvent(new Event("change")); flush(); $("indOn").value = "grp:" + g; $("indOn").dispatchEvent(new Event("change")); flush();
+        const nR = activeInds.length; $("indAdd").click(); flush(); const rc = activeInds.length > nR ? activeInds[activeInds.length - 1] : null; $("indOn").value = ""; $("indOn").dispatchEvent(new Event("change")); flush();   // a return of the ticker's group, added from the type menu
+        if (!rc) { bad.push(g + ": a return of its group not added"); } else { set(P, "chip", String(rc.id)); await answered(); same(g + ": read as", el(P, "rank"), K.read_as); }
         set(P, "sec", ""); await answered();
       }
       const chipsU = activeInds.length;
@@ -7516,12 +7559,11 @@
       const rig = JSON.parse(JSON.stringify(S));
       rig.kinds.name.parts = rig.kinds.name.parts.filter(q => q.key !== "dollars").map(q => q.key === "volume" ? { ...q, taken: false, why: "a rigged reason" } : q);
       rig.kinds.name.sizes = rig.kinds.name.sizes.filter(z => z.key !== "1W");
-      rig.kinds.name.machines = rig.kinds.name.machines.filter(x => x.key !== "rsi");
       rig.kinds.name.subjects = rig.kinds.name.subjects.filter(x => x.key !== "grp:basket");
       _subjects = rig; flush();
       set(P, "chip", "candle");
       const pOpt = v => [...el(P, "part").options].find(o => o.value === v);
-      const rigged = !pOpt("dollars") && pOpt("volume").disabled && pOpt("volume").textContent.includes("a rigged reason") && ![...el(P, "res").options].some(o => o.value === "1W") && ![...el(P, "chip").options].some(o => o.value === "machine:rsi") && ![...el(P, "sec").options].some(o => o.value === "grp:basket");
+      const rigged = !pOpt("dollars") && pOpt("volume").disabled && pOpt("volume").textContent.includes("a rigged reason") && ![...el(P, "res").options].some(o => o.value === "1W") && ![...el(P, "sec").options].some(o => o.value === "grp:basket");
       _subjects = S; flush();
       ok = bad.length === 0 && noneOk && noUniChip && execOk && rigged;
       note = (bad.length ? "NOT THE SET: " + bad.slice(0, 8).join(" | ") + " (" + bad.length + ")" : "every select of every kind is the set") + " · a name no set holds says so " + noneOk + " (" + facts.groups.sector.why + ") · a universe's breadth adds nothing to the chart " + noUniChip + " · resting greyed with its reason until the server has said " + execOk + " · a rigged set moves the menu " + rigged;
@@ -8012,10 +8054,13 @@
       set(P, "sec", "grp:cluster");
       await until(() => ![...el(P, "chip").options].some(o => /asking the server/.test(o.textContent)), 20000);   // a row is greyed while the server's word for it is on its way: the menu is read once it has said, whatever an earlier step already asked
       const fC = fields(P), afterC = fC.slice(fC.indexOf("sec") + 1, fC.indexOf("chip")).join(), chipOpts = [...el(P, "chip").options].map(o => o.value + (o.disabled ? "!" : ""));
-      const mountedC = afterC === "grp.set,grp.window,grp.res" && chipOpts.includes("gline") && chipOpts.includes("breadth") && chipOpts.includes("machine:sma") && chipOpts.includes("machine:atr!") && !chipOpts.includes(String(r21.id));   // an SMA may run over the cluster's line; the ATR (whole candles) is greyed; a line of the charted name is not the cluster's
-      set(P, "grp.window", "63"); set(P, "chip", "machine:sma"); const g50 = lineById(ruleEdAt(d, P)[0][ruleEdAt(d, P)[1]].chip); await until(() => !!indSpec(g50, 0, 10), 20000); set(P, "chip", "gline");
+      const mountedC = afterC === "grp.set,grp.window,grp.res" && chipOpts.includes("gline") && chipOpts.includes("breadth") && !chipOpts.some(v => /^(machine|savedline):/.test(v)) && !chipOpts.includes(String(r21.id));   // its line and breadth its own; nothing the chart does not hold; a line of the charted name is not the cluster's
+      $("indType").value = "sma"; $("indType").dispatchEvent(new Event("change")); flush(); $("indOn").value = "grp:cluster"; $("indOn").dispatchEvent(new Event("change")); flush(); $("indPeriod").value = "50";
+      const nS = activeInds.length; $("indAdd").click(); flush(); const s50 = activeInds.length > nS ? activeInds[activeInds.length - 1] : null; $("indOn").value = ""; $("indOn").dispatchEvent(new Event("change")); flush();   // an SMA over the ticker's cluster's line, added from the type menu
+      const s50Offered = !!s50 && await until(() => { flush(); return [...el(P, "chip").options].some(o => o.value === String(s50.id)); }, 20000);   // then the row offers it
+      set(P, "chip", String(s50.id)); set(P, "grp.window", "63"); const g50 = lineById(ruleEdAt(d, P)[0][ruleEdAt(d, P)[1]].chip); await until(() => !!indSpec(g50, 0, 10), 20000); set(P, "chip", "gline");   // the row's grouping moved: its line with it
       const rc = ruleEdAt(d, P)[0][ruleEdAt(d, P)[1]], specC = refSpec(rc), wordsC = refWords(rc), recC = grpRecipe(rc.grp);
-      const clusterOk = mountedC && specC === "group" + grpTag(rc.grp) && recC && recC.window === 63 && recC.res === $("cmWinRes").value && recC.set === $("mapUniverse").value && /^its cluster \(S&P 500 .* 63 .* 1 day\)'s line/.test(wordsC);
+      const clusterOk = mountedC && s50Offered && specC === "group" + grpTag(rc.grp) && recC && recC.window === 63 && recC.res === $("cmWinRes").value && recC.set === $("mapUniverse").value && /^its cluster \(S&P 500 .* 63 .* 1 day\)'s line/.test(wordsC);
       // the object of a group row: a one-series indicator over the SAME cluster's line (the ATR, whole candles, and the candle's parts are not offered)
       await settle(P); set(P, "what", "above"); await settle(P);   // the line's words from the server first: the object list follows the word
       await until(() => { flush(); return [...el(P, "obj").options].some(o => o.value === String(g50.id)); }, 20000);
