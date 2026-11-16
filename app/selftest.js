@@ -8908,42 +8908,68 @@
     } finally { back(); }
   });
 
-  // WHAT EXISTS IS REACHABLE: a territory narrower than its name keeps its header - a strip across its box, the name cut to the room with
-  // "…", the whole name on hover - and a click on it charts the cluster as any header does. The pane is narrowed through its own layout
-  // (the box the picture is laid out in is the page's measure of the svg), so every box of the lifelong clusters is owed its header.
+  // WHAT EXISTS IS REACHABLE: a territory narrower than its name keeps its header - a strip across its box, its whole name on hover - and a
+  // click on it charts the cluster as any header does. A STEP ASSERTS THE RULE AND OPENS WHAT IT NEEDS: every setting the layout reads is
+  // set here and restored (universe, grouping, cadence, size, its reading, colour, the docks, the pane's width), the reach law is held on the
+  // narrowest header whatever its text shows, and the cut rule is asserted as properties of every header, never one box's outcome. Which
+  // of number and name a narrow box keeps is the standing ruling (the number outranks the name while it fits); nothing here decides it.
   await step("treemap: a territory narrower than its name keeps its header - cut, its whole name on hover, a click charts the cluster", async () => {
     let ok = false, note = "", key = "";
-    const gWas = $("mapGroup").value, dockWas = { ..._dockOpen }, selWas = selectedTicker, el = $("map"), flexWas = el.style.flex;
+    const was = { uni: $("mapUniverse").value, grp: $("mapGroup").value, cad: $("cmCadOn").checked, size: $("sizeMetric").value, as: $("measureAs").value, color: $("colorMetric").value };
+    const dockWas = { ..._dockOpen }, panelWas = panelOpen, selWas = selectedTicker, el = $("map"), flexWas = el.style.flex;
+    const set = (id, v, ev) => { $(id).value = v; $(id).dispatchEvent(new Event(ev, { bubbles: true })); flush(); };
     try {
-      _dockOpen.map = true; _dockOpen.chart = true; paint();
-      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      for (const dk of Object.keys(_dockOpen)) { _dockOpen[dk] = dk === "map" || dk === "chart"; }
+      panelOpen = false; paint();
+      set("mapUniverse", "sp500", "change"); $("cmCadOn").checked = false; $("cmCadOn").dispatchEvent(new Event("input")); flush();
+      set("mapGroup", "life", "input"); set("measureAs", "area", "change"); set("sizeMetric", "marketcap", "change"); set("colorMetric", "return", "change");
       el.style.flex = "0 0 320px"; paint();
       const nameOf = d => String(d.data.label != null ? d.data.label : d.data.name);
       const hdrs = () => [...el.querySelectorAll("g.hdr")].map(g => ({ g, d: d3.select(g).datum() })).filter(h => !!h.d);
-      const cut = () => hdrs().filter(h => h.d.data.nd && h.d.data.recipe && !h.d.data.container && h.g.querySelector("text tspan").textContent !== nameOf(h.d));
-      await until(() => { paint(); return /^lifelong clusters · /.test($("legClu").textContent) && _mapBox.w <= 320 && el.querySelectorAll("g.leaf").length > 0; }, 400000); paint();   // the lifelong frame laid in the narrow box
+      await mapFrameIs(() => { paint(); return /^lifelong clusters · /.test($("legClu").textContent) && mapStamp("color") === "return" && mapStamp("size") === "marketcap" && _mapBox.w <= 320 && el.querySelectorAll("g.leaf").length > 0; }, 400000); paint();   // the lifelong frame laid in the narrow box
       const have = new Set(hdrs().map(h => h.d)), owed = new Set();   // every box a drawn tile sits in is owed a header (a block of one tile repeats its cell, a flat plane has none)
       for (const g of el.querySelectorAll("g.leaf")) { let n = d3.select(g).datum().parent; while (n && n.depth >= 1) { owed.add(n); n = n.parent; } }
       const due = [...owed].filter(b => !(b.data && b.data.flat) && !(b.children.length === 1 && b.children[0].data && b.children[0].data.row));
       const missing = due.filter(b => !have.has(b)).map(nameOf);
-      if (missing.length || !cut().length) { throw new Error((due.length - missing.length) + "/" + due.length + " boxes have their header" + (missing.length ? " (none for " + missing.slice(0, 5).join(", ") + ")" : "") + " · " + cut().length + " headers cut at " + _mapBox.w + "px"); }
-      const h = cut().sort((x, y) => (x.d.x1 - x.d.x0) - (y.d.x1 - y.d.x0))[0], whole = nameOf(h.d), shown = h.g.querySelector("text tspan").textContent;
-      const cutOk = shown.endsWith("…") && whole.startsWith(shown.slice(0, -1));   // cut to what fits, never emptied
-      const hoverOk = h.g.querySelector("title").textContent.startsWith(whole);
-      const r = h.g.querySelector("rect.hdrstrip").getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      // THE CUT RULE, AS PROPERTIES OF EVERY HEADER: its text no wider than its box; a name shown is the whole name or a beginning of it with
+      // "…"; a header with no text at all only where its strip is narrower than its number and narrower than one letter with "…"
+      const ctx = document.createElement("canvas").getContext("2d");
+      const groups = hdrs().filter(h => h.d.data.nd && h.d.data.recipe && !h.d.data.container), broken = [];
+      for (const h of groups) {
+        const t = h.g.querySelector("text"), tsp = [...t.querySelectorAll("tspan")], shown = tsp.length ? tsp[0].textContent : "", wBox = h.d.x1 - h.d.x0;
+        const whole = nameOf(h.d) + (h.d.depth === 1 && h.d.data.mark ? " " + h.d.data.mark : ""), cs = getComputedStyle(t);
+        ctx.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+        const num = fmt("return", h.d.data.score != null ? h.d.data.score : d3.mean(h.d.leaves(), L => L.data && L.data.row ? L.data.row.cl : undefined));
+        if (t.getComputedTextLength() > wBox) { broken.push(nameOf(h.d) + ": text " + Math.round(t.getComputedTextLength()) + " px in a " + Math.round(wBox) + " px box"); }
+        if (shown && shown !== whole && !(shown.endsWith("\u2026") && whole.startsWith(shown.slice(0, -1)))) { broken.push(nameOf(h.d) + ": shows '" + shown + "' of '" + whole + "'"); }
+        if (!t.textContent && !((wBox - 7) < ctx.measureText(num).width && (wBox - 7) < ctx.measureText(whole[0] + "\u2026").width)) { broken.push(nameOf(h.d) + ": empty in " + Math.round(wBox) + " px, room for '" + num + "' or '" + whole[0] + "\u2026'"); }
+      }
+      const cut = groups.filter(h => h.g.querySelector("text").textContent.indexOf(nameOf(h.d)) !== 0);   // the headers that do not show the whole name
+      if (missing.length || !cut.length) { throw new Error((due.length - missing.length) + "/" + due.length + " boxes have their header" + (missing.length ? " (none for " + missing.slice(0, 5).join(", ") + ")" : "") + " · " + cut.length + " headers cut at " + _mapBox.w + "px"); }
+      // THE REACH LAW ON THE NARROWEST HEADER, WHATEVER ITS TEXT SHOWS: its strip, its whole name on hover, the hit-test lands on it, its click charts its recipe with its members
+      const h = groups.slice().sort((x, y) => (x.d.x1 - x.d.x0) - (y.d.x1 - y.d.x0))[0], whole = nameOf(h.d), shown = h.g.querySelector("text").textContent;
+      const strip = h.g.querySelector("rect.hdrstrip"), stripOk = !!strip && +strip.getAttribute("width") > 0;
+      const hoverName = h.g.querySelector("title").textContent.split(" \u2014 ")[0], hoverOk = hoverName === whole;
+      const r = strip.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       const hitOk = !!hit && h.g.contains(hit);       // the browser's own hit-test lands on the header, wherever the text ends
       if (hitOk) { hit.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
       paint();
       key = selectedTicker || "";
       const want = (function m(n) { let o = [...(n.atoms || [])]; for (const c of (n.children || [])) { o = o.concat(m(c)); } return o; })(h.d.data.nd);
-      const recipeOk = key.startsWith("⌀") && !!INSTR[key] && INSTR[key].recipe === b64url(JSON.stringify(h.d.data.recipe));   // the header's own recipe charted
+      const recipeOk = key.startsWith("\u2300") && !!INSTR[key] && INSTR[key].recipe === b64url(JSON.stringify(h.d.data.recipe));   // the header's own recipe charted
       const got = recipeOk ? await groupLanded(key, 400000) : null;
       const same = !!got && got.slice().sort().join() === (h.d.data.own ? (h.d.data.nd.atoms || []) : want).slice().sort().join();
-      ok = missing.length === 0 && due.length > 0 && cutOk && hoverOk && hitOk && recipeOk && same;
-      note = "pane " + _mapBox.w + "px · " + (due.length - missing.length) + "/" + due.length + " boxes have their header" + (missing.length ? " (none for " + missing.slice(0, 5).join(", ") + ")" : "") + " · " + cut().length + " cut · the narrowest " + whole + " in " + Math.round(h.d.x1 - h.d.x0) + "px shows '" + shown + "'=" + cutOk
-        + " · hover says the whole name=" + hoverOk + " · the hit-test lands on its header=" + hitOk + " · click charted " + key + " with its recipe=" + recipeOk + " · the server's members are the box's " + (got ? got.length : "-") + "=" + same;
+      ok = missing.length === 0 && due.length > 0 && broken.length === 0 && stripOk && hoverOk && hitOk && recipeOk && same;
+      note = "pane " + _mapBox.w + "px · " + (due.length - missing.length) + "/" + due.length + " boxes have their header" + (missing.length ? " (none for " + missing.slice(0, 5).join(", ") + ")" : "") + " · " + cut.length + " cut · the cut rule holds on all " + groups.length + "=" + (broken.length === 0) + (broken.length ? " (" + broken.slice(0, 4).join("; ") + ")" : "")
+        + " · the narrowest " + whole + " in " + Math.round(h.d.x1 - h.d.x0) + "px shows '" + shown + "': its strip=" + stripOk + " · hover says the whole name=" + hoverOk + (hoverOk ? "" : " ('" + hoverName + "')") + " · the hit-test lands on its header=" + hitOk + " · click charted " + key + " with its recipe=" + recipeOk + " · the server's members are the box's " + (got ? got.length : "-") + "=" + same;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { if (key && INSTR[key] && INSTR[key].synth) { delete INSTR[key]; } el.style.flex = flexWas; $("mapGroup").value = gWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); selectedTicker = selWas; paint(); }
+    finally {
+      if (key && INSTR[key] && INSTR[key].synth) { delete INSTR[key]; }
+      el.style.flex = flexWas;
+      set("colorMetric", was.color, "change"); set("sizeMetric", was.size, "change"); set("measureAs", was.as, "change"); set("mapGroup", was.grp, "input");
+      $("cmCadOn").checked = was.cad; $("cmCadOn").dispatchEvent(new Event("input")); flush(); set("mapUniverse", was.uni, "change");
+      Object.assign(_dockOpen, dockWas); panelOpen = panelWas; selectedTicker = selWas; paint();
+    }
     log(ok, "treemap: a territory narrower than its name keeps its header - cut, its whole name on hover, a click charts the cluster", note);
   });
 
