@@ -2616,7 +2616,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/machines"):              # WHAT EACH INDICATOR IS FED (2026-10-15, the registry's own answer - the page keeps no copy): {name: {reads: "c" (one series) | "bar" (whole candles), lines: its columns or null, source: whether it can be another indicator's source line}}
             import indicators as _ind
             out = {}
-            for name, (_ctor, kind, outs, bare) in _ind.REGISTRY.items():
+            for name, (_ctor, kind, outs, bare, _measure) in _ind.REGISTRY.items():
                 out[name] = {"reads": kind, "lines": None if (bare is not None or callable(outs)) else list(outs),   # a machine read by its bare output lists none; one whose outputs follow its numbers lists none either
                              "source": not callable(outs) and name not in _ind.BENCH_NEEDS and name not in _ind.NEEDS_FLOW and name not in _ind.WINDOWED,
                              "params": [list(p) for p in _ind.PARAMS.get(name, [])]}   # the numbers it takes: (what each means, its usual value, its least) - indicators.PARAMS, the one place (2026-10-21)
@@ -2646,7 +2646,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     import subjects as _subj
                     self._reply(json.dumps(_subj.of_name(q["of_name"][0])).encode(), code=200)
                     return
-                self._reply(json.dumps({"group": _rs.group_word((q.get("s") or [""])[0])} if (q.get("group") or [""])[0] else {"words": _rs.vocabulary((q.get("s") or [""])[0], (q.get("chart") or [None])[0])}).encode(), code=200)   # chart = the chart's security: what a line measures there
+                if (q.get("group") or [""])[0]:
+                    self._reply(json.dumps({"group": _rs.group_word((q.get("s") or [""])[0])}).encode(), code=200)
+                    return
+                s_ = (q.get("s") or [""])[0]
+                import rules as _rl_d
+                try:
+                    drawn_ = _rl_d.drawn(s_)                     # WHERE THE LINE IS DRAWN (rules.drawn): on its input's pane, or one of its own
+                except ValueError:
+                    drawn_ = "own"                               # a line the language refuses has its own pane, where it says why
+                self._reply(json.dumps({"words": _rs.vocabulary(s_, (q.get("chart") or [None])[0]), "drawn": drawn_}).encode(), code=200)   # chart = the chart's security: what a line measures there
             except Exception as e:
                 self._reply(json.dumps({"error": _said_of(e)}).encode(), code=500)
             return

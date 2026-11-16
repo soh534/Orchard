@@ -1283,63 +1283,84 @@ PARAMS = {
     "kalman": [("gain", 0.1, 0)], "poly": [("candles", 20, 5)], "effort": [("candles", 20, 1)], "effpct": [("candles", 20, 1)], "offex": [("candles", 20, 1)],
     "rspy": [("roll bars", 21, 0)], "rbeta": [("roll bars", 21, 0)], "rsec": [("roll bars", 21, 0)], "rsub": [("roll bars", 21, 0)],   # 0 = the ratio (rspy:0), chosen by the page's mode box: its box asks at least 1
 }
+INPUT = "input"        # WHAT A MACHINE'S OUTPUT MEASURES - ITS ONE DECLARATION, the registry's last field (rules.measures, rules.units, rules.drawn and every comparison read it, nothing else): INPUT, the same quantity as its input, in its units and on its scale - an average, a lag, a fit, a band of a line (of the candles: their close); drawn over its input, compared with it
+TOTAL = "total"        # its input totalled over its window: an amount (dollars, shares, a change) is still that amount, compared as one, but on a scale of its own; a total of anything else measures nothing
+SPREAD = "spread"      # counted in its input's units but another quantity (a difference of two averages, a spread): its own pane, compared with nothing, a price's ranks no place
+PRICED = "priced"      # a level of its own kind measured in its security's price (the ATR): compared on that security alone, added to its price
+PARTS_MEASURE = ("price", "volume", "dollars")   # a quantity of the candle itself: its security's price, its security's shares, dollars (any security's)
+# any other word: a level of its own kind, the same on every security and whatever it is of (an RSI is an RSI); None: it says nothing of what it measures - its own pane, compared with nothing
+
+
+def declarations_refused(registry):
+    """A MACHINE WITHOUT A DECLARATION IS REFUSED: the machines whose entry has no measure field (its fifth) or one outside the words above."""
+    return sorted(k for k, v in registry.items() if len(v) != 5 or not (v[4] is None or isinstance(v[4], str) and v[4]))
+
+
+def declared(name):
+    """What the machine `name` declares its output measures (INPUT, TOTAL, SPREAD, PRICED, a part's quantity, its own word, or None); None for a name that is no machine."""
+    entry = REGISTRY.get(name)
+    return entry[4] if entry is not None else None
+
+
 REGISTRY = {
-    "ema":   (_one(lambda ps: EMA(int(ps[0]))), "c", (LINE,), LINE),
+    "ema":  (_one(lambda ps: EMA(int(ps[0]))), "c", (LINE,), LINE, INPUT),
     "spectrum": (lambda ps: SPECTRUM(spectrum_periods(int(ps[0]))), "c",
-                 lambda ps: tuple("ema%d" % p for p in spectrum_periods(int(ps[0]))), None),   # the EMA spectrum: param = MAX period; its outputs follow the params, each named by the EMA it is (ema<period>: a letter first, so the reader reads it back)
-    "align": (lambda ps: ALIGN(spectrum_periods(int(ps[0]))), "c", ("v", "hi", "lo"), None),   # spectrum ALIGNMENT: the same ladder collapsed to one number per candle (aligned-pair fraction)
-    "sma":   (_one(lambda ps: SMA(int(ps[0]))), "c", (LINE,), LINE),
-    "boll":  (lambda ps: BOLL(int(ps[0]), float(ps[1]) if len(ps) > 1 else 2.0), "c", ("mid", "up", "lo"), None),   # Bollinger bands: the window, then the width in sigmas (20, 2 by convention)
-    "wma":   (_one(lambda ps: WMA(int(ps[0]))), "c", (LINE,), LINE),
-    "hull":  (_one(lambda ps: HULL(int(ps[0]))), "c", (LINE,), LINE),
-    "kama":  (_one(lambda ps: KAMA(int(ps[0]))), "c", (LINE,), LINE),
-    "rsi":   (_one(lambda ps: RSI(int(ps[0]))), "c", (LINE,), LINE),
-    "crsi":  (_one(lambda ps: CRSI(int(ps[0]) if ps else 3, int(ps[1]) if len(ps) > 1 else 2, int(ps[2]) if len(ps) > 2 else 100)), "c", (LINE,), LINE),   # Connors RSI: crsi (3, 2, 100) or crsi:p1,p2,look
-    "atr":   (_one(lambda ps: ATR(int(ps[0]))), "bar", (LINE,), LINE),
-    "macd":  (lambda ps: MACD(int(ps[0]), int(ps[1]), int(ps[2])), "c", ("line", "sig", "hist"), None),
-    "rvwap": (_one(lambda ps: RVWAP()), "bar", (LINE,), LINE),
-    "chop":  (_one(lambda ps: CHOP(int(ps[0]))), "bar", (LINE,), LINE),
-    "adx":   (_one(lambda ps: ADX(int(ps[0]))), "bar", (LINE,), LINE),
-    "rangepct": (_one(lambda ps: RANGEPCT(int(ps[0]))), "bar", (LINE,), LINE),
-    "dvol":  (_one(lambda ps: DVOL(int(ps[0]))), "bar", (LINE,), LINE),
-    "wiggle": (_one(lambda ps: WIGGLE()), "bar", (LINE,), LINE),
-    "cmf":   (_one(lambda ps: CMF(int(ps[0]))), "bar", (LINE,), LINE),
-    "cmffine": (_one(lambda ps: CMFFINE(int(ps[0]))), "bar", (LINE,), LINE),
-    "fmacd": (lambda ps: FMACD(int(ps[0]), int(ps[1]), int(ps[2]), True), "bar", ("line", "sig", "hist"), None),
-    "frate": (lambda ps: FMACD(int(ps[0]), int(ps[1]), int(ps[2]), False), "bar", ("line", "sig", "hist"), None),
-    "effort": (_one(lambda ps: EFFORT(int(ps[0]), int(ps[1]) if len(ps) > 1 else 0)), "bar", (LINE,), LINE),
-    "effpct": (_one(lambda ps: EFFPCT(int(ps[0]), int(ps[1]) if len(ps) > 1 else 0)), "bar", (LINE,), LINE),
-    "offex":  (lambda ps: OFFEX(int(ps[0])), "bar", ("frac", "hot"), None),
-    "close": (_one(lambda ps: CLOSE()), "c", (LINE,), LINE),
-    "ret":   (_one(lambda ps: RET(int(ps[0]))), "c", (LINE,), LINE),         # the return over the last n candles (2026-10-21)
-    "sum":   (_one(lambda ps: SUM(int(ps[0]))), "c", (LINE,), LINE),         # the sum over the last n candles of a line (2026-10-21): sum:21(dollars)
-    "lag":   (_one(lambda ps: LAG(int(ps[0]))), "c", (LINE,), LINE),         # a line n candles ago (2026-11-04)
-    "ln":    (_one(lambda ps: LN()), "c", (LINE,), LINE),                    # the log of a line (2026-11-04)
-    "std":   (_one(lambda ps: STD(int(ps[0]))), "c", (LINE,), LINE),         # the spread of a line over its last n candles (2026-11-04)
-    "open": (_one(lambda ps: PART("o")), "bar", (LINE,), LINE),            # the candle's own open, high and low as lines (2026-10-16)
-    "high": (_one(lambda ps: PART("h")), "bar", (LINE,), LINE),
-    "low": (_one(lambda ps: PART("l")), "bar", (LINE,), LINE),
-    "volume": (_one(lambda ps: VOLUME()), "bar", (LINE,), LINE),           # the chart's own volume as a line
-    "ibs": (_one(lambda ps: IBS()), "bar", (LINE,), LINE),                 # internal bar strength: where each candle closed in its range
-    "dollars": (_one(lambda ps: DOLLARS()), "bar", (LINE,), LINE),         # the chart's own dollar volume as a line
-    "flow": (_one(lambda ps: FLOW()), "bar", (LINE,), LINE),               # the candle's money flow in dollars (2026-11-02): net flow over n candles = sum:n(flow)
-    "kalman": (_one(lambda ps: KALMAN(int(ps[0]))), "c", (LINE,), LINE),
-    "poly":  (_one(lambda ps: POLY(int(ps[0]))), "c", (LINE,), LINE),
-    "vwema": (_one(lambda ps: VWEMA(int(ps[0]))), "bar", (LINE,), LINE),
-    "nvwap": (_one(lambda ps: NVWAP()), "bar", (LINE,), LINE),
-    "beta":  (_one(lambda ps: BETA(int(ps[0]))), "bar", (LINE,), LINE),
-    "rspy":  (_one(lambda ps: RESID("rspy", int(ps[0]) if ps else 0)), "bar", (LINE,), LINE),     # rspy:0b = ratio, rspy:21b = rolling 21-bar %
-    "rbeta": (_one(lambda ps: RESID("rbeta", int(ps[0]) if ps else 0)), "bar", (LINE,), LINE),
-    "rsec":  (_one(lambda ps: RESID("rsec", int(ps[0]) if ps else 0)), "bar", (LINE,), LINE),
-    "rsub":  (_one(lambda ps: RESID("rsub", int(ps[0]) if ps else 0)), "bar", (LINE,), LINE),
-    "secavg": (_one(lambda ps: LEVEL()), "bar", (LINE,), LINE),
-    "subavg": (_one(lambda ps: LEVEL()), "bar", (LINE,), LINE),
-    "secspy": (_one(lambda ps: CHAIN()), "bar", (LINE,), LINE),
-    "subsec": (_one(lambda ps: CHAIN()), "bar", (LINE,), LINE),
-    "streak": (_one(lambda ps: STREAK(int(ps[0]), int(ps[1]) if len(ps) > 1 else 1, int(ps[2]) if len(ps) > 2 else 0)), "bar", (LINE,), LINE),   # streak:n,tol,net
-    "impact": (lambda ps: IMPACT(int(ps[0]) if ps else 0), "bar", ("impact", "depth"), None),                                          # impact:gapless
+                 lambda ps: tuple("ema%d" % p for p in spectrum_periods(int(ps[0]))), None, INPUT),   # the EMA spectrum: param = MAX period; its outputs follow the params, each named by the EMA it is (ema<period>: a letter first, so the reader reads it back)
+    "align": (lambda ps: ALIGN(spectrum_periods(int(ps[0]))), "c", ("v", "hi", "lo"), None, None),   # spectrum ALIGNMENT: the same ladder collapsed to one number per candle (aligned-pair fraction)
+    "sma":   (_one(lambda ps: SMA(int(ps[0]))), "c", (LINE,), LINE, INPUT),
+    "boll":  (lambda ps: BOLL(int(ps[0]), float(ps[1]) if len(ps) > 1 else 2.0), "c", ("mid", "up", "lo"), None, INPUT),   # Bollinger bands: the window, then the width in sigmas (20, 2 by convention)
+    "wma":   (_one(lambda ps: WMA(int(ps[0]))), "c", (LINE,), LINE, INPUT),
+    "hull":  (_one(lambda ps: HULL(int(ps[0]))), "c", (LINE,), LINE, INPUT),
+    "kama":  (_one(lambda ps: KAMA(int(ps[0]))), "c", (LINE,), LINE, INPUT),
+    "rsi":   (_one(lambda ps: RSI(int(ps[0]))), "c", (LINE,), LINE, "rsi"),
+    "crsi":  (_one(lambda ps: CRSI(int(ps[0]) if ps else 3, int(ps[1]) if len(ps) > 1 else 2, int(ps[2]) if len(ps) > 2 else 100)), "c", (LINE,), LINE, "crsi"),   # Connors RSI: crsi (3, 2, 100) or crsi:p1,p2,look
+    "atr":   (_one(lambda ps: ATR(int(ps[0]))), "bar", (LINE,), LINE, PRICED),
+    "macd":  (lambda ps: MACD(int(ps[0]), int(ps[1]), int(ps[2])), "c", ("line", "sig", "hist"), None, SPREAD),
+    "rvwap": (_one(lambda ps: RVWAP()), "bar", (LINE,), LINE, "price"),
+    "chop":  (_one(lambda ps: CHOP(int(ps[0]))), "bar", (LINE,), LINE, "chop"),
+    "adx":   (_one(lambda ps: ADX(int(ps[0]))), "bar", (LINE,), LINE, "adx"),
+    "rangepct": (_one(lambda ps: RANGEPCT(int(ps[0]))), "bar", (LINE,), LINE, "rangepct"),
+    "dvol":  (_one(lambda ps: DVOL(int(ps[0]))), "bar", (LINE,), LINE, "dollars"),
+    "wiggle": (_one(lambda ps: WIGGLE()), "bar", (LINE,), LINE, "wiggle"),
+    "cmf":   (_one(lambda ps: CMF(int(ps[0]))), "bar", (LINE,), LINE, "cmf"),
+    "cmffine": (_one(lambda ps: CMFFINE(int(ps[0]))), "bar", (LINE,), LINE, None),
+    "fmacd": (lambda ps: FMACD(int(ps[0]), int(ps[1]), int(ps[2]), True), "bar", ("line", "sig", "hist"), None, None),
+    "frate": (lambda ps: FMACD(int(ps[0]), int(ps[1]), int(ps[2]), False), "bar", ("line", "sig", "hist"), None, None),
+    "effort": (_one(lambda ps: EFFORT(int(ps[0]), int(ps[1]) if len(ps) > 1 else 0)), "bar", (LINE,), LINE, None),
+    "effpct": (_one(lambda ps: EFFPCT(int(ps[0]), int(ps[1]) if len(ps) > 1 else 0)), "bar", (LINE,), LINE, None),
+    "offex":  (lambda ps: OFFEX(int(ps[0])), "bar", ("frac", "hot"), None, None),
+    "close": (_one(lambda ps: CLOSE()), "c", (LINE,), LINE, "price"),
+    "ret":   (_one(lambda ps: RET(int(ps[0]))), "c", (LINE,), LINE, "return"),         # the return over the last n candles (2026-10-21)
+    "sum":   (_one(lambda ps: SUM(int(ps[0]))), "c", (LINE,), LINE, TOTAL),         # the sum over the last n candles of a line (2026-10-21): sum:21(dollars)
+    "lag":   (_one(lambda ps: LAG(int(ps[0]))), "c", (LINE,), LINE, INPUT),         # a line n candles ago (2026-11-04)
+    "ln":    (_one(lambda ps: LN()), "c", (LINE,), LINE, "log"),                    # the log of a line (2026-11-04)
+    "std":   (_one(lambda ps: STD(int(ps[0]))), "c", (LINE,), LINE, SPREAD),         # the spread of a line over its last n candles (2026-11-04)
+    "open": (_one(lambda ps: PART("o")), "bar", (LINE,), LINE, "price"),            # the candle's own open, high and low as lines (2026-10-16)
+    "high": (_one(lambda ps: PART("h")), "bar", (LINE,), LINE, "price"),
+    "low": (_one(lambda ps: PART("l")), "bar", (LINE,), LINE, "price"),
+    "volume": (_one(lambda ps: VOLUME()), "bar", (LINE,), LINE, "volume"),           # the chart's own volume as a line
+    "ibs": (_one(lambda ps: IBS()), "bar", (LINE,), LINE, "ibs"),                 # internal bar strength: where each candle closed in its range
+    "dollars": (_one(lambda ps: DOLLARS()), "bar", (LINE,), LINE, "dollars"),         # the chart's own dollar volume as a line
+    "flow": (_one(lambda ps: FLOW()), "bar", (LINE,), LINE, "dollars"),               # the candle's money flow in dollars (2026-11-02): net flow over n candles = sum:n(flow)
+    "kalman": (_one(lambda ps: KALMAN(int(ps[0]))), "c", (LINE,), LINE, INPUT),
+    "poly":  (_one(lambda ps: POLY(int(ps[0]))), "c", (LINE,), LINE, INPUT),
+    "vwema": (_one(lambda ps: VWEMA(int(ps[0]))), "bar", (LINE,), LINE, INPUT),
+    "nvwap": (_one(lambda ps: NVWAP()), "bar", (LINE,), LINE, "price"),
+    "beta":  (_one(lambda ps: BETA(int(ps[0]))), "bar", (LINE,), LINE, "beta"),
+    "rspy":  (_one(lambda ps: RESID("rspy", int(ps[0]) if ps else 0)), "bar", (LINE,), LINE, None),     # rspy:0b = ratio, rspy:21b = rolling 21-bar %
+    "rbeta": (_one(lambda ps: RESID("rbeta", int(ps[0]) if ps else 0)), "bar", (LINE,), LINE, None),
+    "rsec":  (_one(lambda ps: RESID("rsec", int(ps[0]) if ps else 0)), "bar", (LINE,), LINE, None),
+    "rsub":  (_one(lambda ps: RESID("rsub", int(ps[0]) if ps else 0)), "bar", (LINE,), LINE, None),
+    "secavg": (_one(lambda ps: LEVEL()), "bar", (LINE,), LINE, None),
+    "subavg": (_one(lambda ps: LEVEL()), "bar", (LINE,), LINE, None),
+    "secspy": (_one(lambda ps: CHAIN()), "bar", (LINE,), LINE, None),
+    "subsec": (_one(lambda ps: CHAIN()), "bar", (LINE,), LINE, None),
+    "streak": (_one(lambda ps: STREAK(int(ps[0]), int(ps[1]) if len(ps) > 1 else 1, int(ps[2]) if len(ps) > 2 else 0)), "bar", (LINE,), LINE, None),   # streak:n,tol,net
+    "impact": (lambda ps: IMPACT(int(ps[0]) if ps else 0), "bar", ("impact", "depth"), None, None),                                          # impact:gapless
 }
-_NAME = re.compile(r"[a-z][a-z0-9]*")                  # an indicator's name: a letter, then letters or digits (a wiggle window: swingswig63)
+if declarations_refused(REGISTRY):
+    raise ValueError("a machine says what its output measures where it is defined (the registry's last field): %s do not" % ", ".join(declarations_refused(REGISTRY)))
+_NAME = re.compile(r"[a-z][a-z0-9]*")                 # an indicator's name: a letter, then letters or digits (a wiggle window: swingswig63)
 _SPEC = re.compile(r"^(%s)(?::([0-9.,]+))?$" % _NAME.pattern)   # name or name:params - params decimal or not (swingsatr:2.5); none at all (rvwap, wiggle)
 
 
@@ -1879,7 +1900,7 @@ def machine(spec, member=False):
         raise ValueError("each(...) is a line for every member of a group: no machine reads it, a machine stands inside it")
     if name not in REGISTRY:
         raise ValueError("%s has no candle-by-candle machine" % spoken(outer))
-    ctor, kind, outs, bare = REGISTRY[name]
+    ctor, kind, outs, bare, _measure = REGISTRY[name]
     outs = outs(ps) if callable(outs) else outs
     if inner is None:
         return ctor(ps), kind, outs, bare

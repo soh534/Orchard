@@ -2787,13 +2787,14 @@ async function savedDo(d, act) {                     // save or delete the name 
   delete _saveName[d.id];
   fillSaved();
 }
+const _drawn = shallowReactive({});                  // a line's spec -> where it is drawn, the server's word (rules.drawn): "candles", "over" (its input's pane) or "own"; absent while asked
 const _vocab = shallowReactive({}), _vocabAsked = new Set();   // A REACTIVE CACHE (2026-11-01): a rule whose words land becomes complete for whoever read them (the charts asking its run) // an indicator's spec on the chart -> its words as the engine reads it: {family, when, while, measures} | {refused} | null (it speaks none) | {error}; absent while asked
 function ruleVocab(spec) {                           // asked with the chart's security: what a line measures there (a line with no source measures the chart's price - 2026-10-09, a line against another line)
   if (!spec) { return null; }
   const key = spec + "|" + (selectedTicker || "");
   if (!(key in _vocab) && !_vocabAsked.has(key)) {
     _vocabAsked.add(key);
-    fetch("/vocab?s=" + encodeURIComponent(spec) + "&chart=" + encodeURIComponent(selectedTicker || "")).then(r => r.json()).catch(e => ({ error: String(e) })).then(j => { _vocab[key] = j.error ? { error: j.error } : j.words; });   // the words landed: whoever read them follows (the chips row, the editor, the charts)
+    fetch("/vocab?s=" + encodeURIComponent(spec) + "&chart=" + encodeURIComponent(selectedTicker || "")).then(r => r.json()).catch(e => ({ error: String(e) })).then(j => { _vocab[key] = j.error ? { error: j.error } : j.words; if (j.drawn) { _drawn[spec] = j.drawn; } });   // the words landed: whoever read them follows (the chips row, the editor, the charts)
   }
   return _vocab[key];
 }
@@ -3284,7 +3285,7 @@ function indSpecLine(d, a, b) {                      // A CHIP'S SPEC WITHOUT WH
   return inner ? s + "(" + inner + (d.ofCol ? ":" + d.ofCol : "") + ")" : null;
 }
 function indOfLabel(d) { if (d.of) { const t = savedOf(d.of); if (t) { return t.words + (t.holes.length ? " " + ((d.of.split(":")[1]) || t.usual) : ""); } return partWords(d.of); } if (d.ofLine) { return indLabel(d.ofLine); } if (d.ofId == null) { return null; } const x = activeInds.find(y => y.id === d.ofId); return x ? indLabelOwn(x) + (d.ofCol ? " " + d.ofCol : "") : "(removed)"; }   // the line an indicator is of, as a person reads it
-function savedOf(spec) { return spec && spec[0] === "$" ? languageOf(spec) : null; }   // the saved line a line written as its name is, or null
+function savedOf(spec) { const k = spec && spec[0] === "$" ? (spec.slice(1).match(/^[a-z][a-z0-9_]*/) || [""])[0] : ""; return k ? _language[k] || null : null; }   // THE SAVED LINE A LINE WRITTEN AS ITS NAME IS, BY THAT NAME ($key:numbers): its record, whose words the server wrote - a line for every member too (it has no pattern of its own); null for any other line
 function eachChip(d) {                               // A CHIP OF EACH: a line for every member, at any depth - each itself, a saved line that is each, or an indicator of one
   if (!d) { return false; }
   if (d.key === "each" || (_language[d.key] && _language[d.key].each)) { return true; }
@@ -3292,13 +3293,21 @@ function eachChip(d) {                               // A CHIP OF EACH: a line f
   if (d.of) { const t = savedOf(d.of); return !!(t && t.each); }
   return d.ofId != null && eachChip(activeInds.find(y => y.id === d.ofId));
 }
-function homeOf(d) {
+function drawnOf(d) {                                // WHERE A CHIP IS DRAWN IS THE SERVER'S WORD (rules.drawn: whether the line's machine measures what its input measures) - never a list of names here; undefined while asked
+  const spec = indSpec(d, 0, 10);
+  if (!spec) { return undefined; }
+  if (!(spec in _drawn)) { ruleVocab(spec); }
+  return _drawn[spec];
+}
+function homeOf(d) {                                 // AN INDICATOR IS DRAWN WHERE WHAT IT MEASURES IS DRAWN (2026-11-17): on its input's pane when the server says it measures what its input measures, on the candles for such a machine of the candles, else a pane of its own; what a strategy read: where it read it
   if (d.key === "read") { return d.home; }
-  if (eachChip(d) || savedOf(d.of)) { return d.id; }   // a line for every member, or of a saved line: a pane of its own       // what a strategy read: on the price, or in its comparison's pane (readChipsOf)                                 // WHERE A CHIP DRAWS (2026-10-15): an indicator of a line where that line lives - "price", "vol" (the volume pane), or the id of the pane chip it sits on
-  if (d.grp || IND_SERVER[d.key] !== "overlay") { return d.id; }   // a group's line lives on its own scale: its own pane
+  if (savedOf(d.of)) { return d.id; }
+  const w = drawnOf(d);
+  if (w === "candles") { return "price"; }
+  if (w !== "over") { return d.id; }
+  if (d.ofId != null) { const x = activeInds.find(y => y.id === d.ofId); return x ? homeOf(x) : d.id; }
   if (d.of) { const P = partOf(d.of); return !P ? "price" : P.pane || d.id; }   // a price's part on the price pane, volume and dollar volume on the volume pane, the money flow in a pane of its own
-  if (d.ofId != null) { const x = activeInds.find(y => y.id === d.ofId); return x ? homeOf(x) : "price"; }
-  return "price";
+  return d.id;
 }
 function daysMade(d) { return d.unit === "d" || d.lateUnit === "d"; }   // made with a period counted in days (before 2026-10-08): not converted - its label says to remove it and add it again
 function indSpecOwn(d, a, b) {
@@ -3365,7 +3374,7 @@ function indRequests(a, b, forT) {                          // the visible chips
       continue;
     }
     if (!indSpec(d, a, b)) { continue; }   // its swings chip was removed: nothing to ask for (the chip's label says so)
-    out.push({ d, spec: indSpec(d, a, b), kind: d.grp || (IND_SERVER[d.key] === "overlay" && homeOf(d) === d.id) ? "pane" : IND_SERVER[d.key], windowed: IND_WINDOWED.has(d.key) });   // an overlay of a line with no pane of its own (the money flow) draws in one of its own
+    out.push({ d, spec: indSpec(d, a, b), kind: IND_SERVER[d.key] === "heat" ? "heat" : (homeOf(d) === d.id ? "pane" : "overlay"), windowed: IND_WINDOWED.has(d.key) });   // an overlay of a line with no pane of its own (the money flow) draws in one of its own
   }
   const tcR = activeInds.find(d => d.key === "trades" && d.auto);
   if (tcR && !tcR.hide && panelOpen) { for (const d of (_btReads || [])) { const said = readSaid(d, forT); if (said) { out.push({ d, spec: d.spec, kind: d.home === d.id ? "pane" : "overlay", windowed: false, said }); } } }   // WHAT THE STRATEGY READ: drawn while its trades are, gone with the next pick - where each unit stands and what it says there, readSaid
@@ -3573,7 +3582,9 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       try { got = layerLines(src(r), r.spec, "members"); } catch (e) { said = e.message; }
       if (said != null) { panes.push({ d, opts: { lines: [{ word: name, name: name + " \u00b7 " + said, arr: [], color: d.color, quiet: false }] } }); continue; }
       const cols = memberColors(got.length), change = !!((src(r).meta || {})[r.spec] || {}).change;   // each member keeps its colour by its place in the group; one with no candle in the view is said in words, never drawn as an absent line
-      const ln = edgeOrder(got, a, b).map(({ g, j, now }) => candleIn(g.arr, a, b) ? { word: tickerOf(g.id) + (now ? "" : NOT_NOW), name: tickerOf(g.id) + " \u00b7 " + name + (now ? "" : NOT_NOW), arr: g.arr, color: cols[j], w: 1.2, ...outOfForce(g) } : { name: tickerOf(g.id) + NO_CANDLE_IN_VIEW, arr: [], color: cols[j], quiet: false });
+      const h = homeOf(d), over = h !== d.id, dash = over ? AVG_STROKES[new Set(toPane.filter(t => t.id === h && t.avg != null).map(t => t.avg)).size % AVG_STROKES.length] : null;   // AN AVERAGE OF EACH MEMBER'S LINE IS DRAWN ON THAT LINE'S PANE (rules.drawn): each member in its own colour, the average told apart by its stroke, on its member's base
+      const ln = edgeOrder(got, a, b).map(({ g, j, now }) => candleIn(g.arr, a, b) ? { word: tickerOf(g.id) + (now ? "" : NOT_NOW), name: tickerOf(g.id) + " \u00b7 " + name + (now ? "" : NOT_NOW), arr: g.arr, color: cols[j], w: over ? 1 : 1.2, key: over ? null : "m:" + g.id, baseOf: over ? "m:" + g.id : null, dash, ...outOfForce(g) } : { name: tickerOf(g.id) + NO_CANDLE_IN_VIEW, arr: [], color: cols[j], quiet: false });
+      if (over) { for (const x of ln) { toPane.push({ id: h, ln: x, avg: d.id }); } continue; }
       panes.push({ d, floor: [_paneDef("sub"), _paneDef("price")], opts: change ? { lines: ln, log: true, rebase: true, refs: [1], yfmt: { rebased: true } } : { lines: ln, yfmt: paneFmt(r.spec) } });
       continue;
     }
@@ -3661,7 +3672,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     }
     else { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }], yfmt: paneFmt(r.spec) } }); }
   }
-  for (const t of toPane) { const P = panes.find(p2 => p2.d && p2.d.id === t.id); if (P && P.opts && P.opts.lines) { P.opts.lines.push(t.ln); } }   // onto the pane of the indicator it is of
+  for (const t of toPane) { const P = panes.find(p2 => p2.d && p2.d.id === t.id); if (P && P.opts && P.opts.lines) { const L0 = P.opts.lines.find(x => x.arr && x.arr.length); if (P.opts.rebase && t.ln.baseOf == null && L0) { L0.key = L0.key || "c:" + t.id; t.ln.baseOf = L0.key; } P.opts.lines.push(t.ln); } }   // onto the pane of the line it is of, on that line's base (one base per pane)   // onto the pane of the indicator it is of
   return { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon, earn, earnBars, macro, vol, volLines, bands, landed };
 }
 const ensureCandles = (...args) => _candleS.ensure(...args);
@@ -3843,11 +3854,16 @@ function lineNearest(lines, t, py, y, opts) {         // the line nearest the cu
   if (best && px && opts.word && px.c[t] != null && Math.abs(y(px.c[t]) - py) < dist) { return { word: opts.word, color: tone("ink-2") }; }
   return best;
 }
-function rebased(lines, a, b, fmt) {               // A LINE FROM THE VIEW'S LEFT EDGE: each line over its own value at the first candle in view where it has one - the axis's origin, drawn by the page (a pan asks nothing of the server); its word carries its change at its right end
+const AVG_STROKES = ["5,3", "1.5,2.5", "8,3,2,3"];   // an average drawn over its line: the line's colour, told apart by its stroke
+function rebased(lines, a, b, fmt) {               // A LINE FROM THE VIEW'S LEFT EDGE: each line over its own value at the first candle in view where it has one - the axis's origin, drawn by the page (a pan asks nothing of the server); its word carries its change at its right end. ONE BASE PER PANE: a line drawn over another (an average of it: baseOf, the other's key) takes that line's base, so it lies on its line and a crossing on the picture is a crossing
+  const first = L => { let t0 = a; while (t0 <= b && !(L.arr[t0] > 0)) { t0++; } return t0 > b ? null : t0; };
+  const bases = {};
+  for (const L of lines) { const t0 = L.key != null ? first(L) : null; if (t0 != null) { bases[L.key] = L.arr[t0]; } }
   return lines.map(L => {
-    let t0 = a; while (t0 <= b && !(L.arr[t0] > 0)) { t0++; }
-    if (t0 > b) { return { ...L, arr: [] }; }
-    const base = L.arr[t0], arr = L.arr.map(v => (v == null ? null : v / base));
+    const t0 = first(L);
+    const base = L.baseOf != null ? bases[L.baseOf] : (t0 != null ? L.arr[t0] : undefined);
+    if (t0 == null || base == null) { return { ...L, arr: [] }; }
+    const arr = L.arr.map(v => (v == null ? null : v / base)); L = { ...L, base };
     let t1 = b; while (t1 > t0 && arr[t1] == null) { t1--; }
     return { ...L, arr, word: (L.word || L.name) + " " + fmt(arr[t1]) };
   });
@@ -4101,7 +4117,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       else { d += pen ? "M" + at + seg : "M" + X + "," + Y; }
       at = X + "," + Y; pen = true;
     }
-    svg.append("path").attr("d", d).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w).attr("stroke-opacity", L.op != null ? L.op : null).attr("stroke-dasharray", L.dash || null);
+    svg.append("path").attr("class", "pline").attr("data-line", L.name).attr("data-base", L.base != null ? L.base : null).attr("d", d).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w).attr("stroke-opacity", L.op != null ? L.op : null).attr("stroke-dasharray", L.dash || null);   // its name and, on a rebased pane, the base it is drawn over (one base per pane: an average's is its line's)
     if (dd) { svg.append("path").attr("class", "outOfForce").attr("data-line", L.word || L.name).attr("d", dd).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w).attr("stroke-opacity", L.op != null ? L.op : null).attr("stroke-dasharray", "2,3"); }
     for (const R of (L.runs || [])) {                // each dotted stretch in view says who held the name then (the reply's words): laid with the others after every line is drawn
       const t0 = Math.max(R.a, a), t1 = Math.min(R.b, b);
