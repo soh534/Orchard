@@ -1611,6 +1611,47 @@
     log(ok, "the map's names are the grouping's: on S&P 500 + macro under lifelong clusters sized by dollar volume the colour return -> RS vs crowd -> return keeps the names drawn, the tile layout and the legend's tree counts; the names a colour has no value for draw grey, counted in words, saying why on hover; the legend's names not in the tree equal the server's tree facts", note);
   });
 
+  // AN ABSENT VALUE CARRIES ITS REASON FROM WHERE IT IS MADE: on S&P 500 + macro by GICS sector coloured by RS vs crowd, every grey
+  // tile is a name the server's reading gave no value with its reason; its hover says that reason, and the legend's grey count is split by
+  // the reasons, the parts summing to the count - walked from the server's own reply apart from the page's reading of it.
+  await step("an absent value carries its reason: on S&P 500 + macro coloured by RS vs crowd every grey tile's hover names the server's reason, every name the reply has no value for has one, and the legend's grey count is split by reason", async () => {
+    let ok = false, note = "";
+    const was = { uni: $("mapUniverse").value, grp: $("mapGroup").value, color: $("colorMetric").value }, dockWas = { ..._dockOpen };
+    try {
+      for (const dk of Object.keys(_dockOpen)) { _dockOpen[dk] = dk === "map"; }
+      $("mapUniverse").value = "sp500macro"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      $("colorMetric").value = "rscrowd"; $("colorMetric").dispatchEvent(new Event("change")); flush(); paint();
+      await mapFrameIs(() => { paint(); return mapStamp("color") === "rscrowd" && $("map").querySelectorAll("g.leaf").length > 50; }, 400000);
+      paint();
+      const F = mapFrame.value, served = deriveAt("rscrowd", F.set, F.i, F.coW, F.colCw, F.colRes, F.colCwRes) || {}, why = deriveWhyAt("rscrowd", F.set, F.i, F.coW, F.colCw, F.colRes, F.colCwRes);   // THE SEAM: the server's reply itself
+      const bare = Object.keys(served).filter(t => served[t] == null && !why[t]), stray = Object.keys(why).filter(t => served[t] != null);
+      const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => ({ g, d: d3.select(g).datum() })).filter(x => x.d && x.d.data && x.d.data.row);
+      const grey = leaves.filter(x => x.d.data.row.cl == null), mism = grey.filter(x => !x.d.data.row.why || x.d.data.row.why !== why[x.d.data.row.s.t]);
+      let hover = "", hoverOk = false;
+      if (grey.length) {
+        const pick = grey.find(x => /^no crowd/.test(x.d.data.row.why)) || grey[0], rc = pick.g.querySelector("rect"), b = rc.getBoundingClientRect();
+        rc.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, view: window, clientX: b.left + 1, clientY: b.top + 1 })); hover = $("tip").textContent; rc.dispatchEvent(new MouseEvent("mouseleave"));
+        hoverOk = hover.includes("no value for this name here: " + pick.d.data.row.why);
+      }
+      const said = $("legNames").style.display !== "none" ? $("legNames").textContent : "", head = said.match(/^(\d+) names? grey: [^-]* - (.*?)(?: \u00b7 |$)/);
+      const parts = head ? head[2].split(/, (?=\d+ )/).map(x => { const m2 = x.match(/^(\d+) (.*)$/); return m2 ? [+m2[1], m2[2]] : [NaN, x]; }) : [];
+      const want = {}; for (const x of grey) { want[x.d.data.row.why] = (want[x.d.data.row.why] || 0) + 1; }
+      const split = !!head && +head[1] === grey.length && parts.reduce((a2, p2) => a2 + p2[0], 0) === grey.length && parts.every(([n2, w2]) => want[w2] === n2) && parts.length === Object.keys(want).length;
+      const crowd = grey.filter(x => /^no crowd: fewer than 3 names moved its way/.test(x.d.data.row.why)).map(x => tickerOf(x.d.data.row.s.t));
+      ok = grey.length > 0 && bare.length === 0 && stray.length === 0 && mism.length === 0 && hoverOk && split && crowd.length > 0;
+      note = grey.length + " grey of " + leaves.length + " · the reply: " + bare.length + " without a reason, " + stray.length + " with one beside a value · the tiles' reasons the reply's=" + (mism.length === 0) + " · hover says it=" + hoverOk + " (" + JSON.stringify(hover.slice(0, 160)) + ")"
+        + " · legend split by reason=" + split + " (" + JSON.stringify(said.slice(0, 260)) + ") · no crowd: " + crowd.slice(0, 12).join(" ");
+    } catch (e) { note = "threw: " + (e && e.message); }
+    finally {
+      $("colorMetric").value = was.color; $("colorMetric").dispatchEvent(new Event("change")); flush();
+      $("mapGroup").value = was.grp; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      $("mapUniverse").value = was.uni; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      Object.assign(_dockOpen, dockWas); paint();
+    }
+    log(ok, "an absent value carries its reason: on S&P 500 + macro coloured by RS vs crowd every grey tile's hover names the server's reason, every name the reply has no value for has one, and the legend's grey count is split by reason", note);
+  });
+
   // stack's subjects are the lineages in force at the tree's birth, each a line through every re-forming
   await step("the lineages in the stack: under lifelong clusters with a cadence the clusters button stacks the lineages in force at the tree's birth - each pane a lineage's recipe with the cadence and the birth, its header saying its names and since its birth, its line's first candle before the period before (continuous through the re-formings); the title counts them", async () => {
     let ok = false, note = "";

@@ -1483,7 +1483,7 @@ def group_scores(S, kind, metric, am, bm, res=None):
                 out[k2] = ((1 + rc) / (1 + rb) - 1.0) if (rc is not None and rb is not None and rb > -1) else None
     else:
         import derivations
-        vals = derivations.compute(metric, S.kind, S.floor, res, am, bm, eth=S.eth, ds=S.world if S.world is not None else dq._load())   # the structure's own world; a rig's hand structure reads the world as it stands
+        vals = derivations.compute(metric, S.kind, S.floor, res, am, bm, eth=S.eth, ds=S.world if S.world is not None else dq._load())["values"]   # the structure's own world; a rig's hand structure reads the world as it stands
         for k2, ids in terr.items():
             got = [vals.get(t) for t in ids]
             got = [v for v in got if isinstance(v, (int, float))]

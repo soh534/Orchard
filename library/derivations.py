@@ -307,8 +307,26 @@ class _Ctx:
         return B.vals("c", j0, j1, masked=False)[0]
 
 
-def _dict(M, v):
-    return {t: (None if np.isnan(v[i]) else float(v[i])) for i, t in enumerate(M.ids)}
+def _at_end(M, j1):
+    """Each name's reason at the window's last candle, or None where it has a close there: not in the set on it, or no candle on it."""
+    c = M.col("c", j1 - 1, masked=False)
+    mem = np.asarray(M.member, dtype=bool)[:, j1 - 1]
+    return [_facts().NOT_IN_SET if not mem[i] else _facts().NO_CANDLE if not np.isfinite(c[i]) else None for i in range(M.n)]
+
+
+def _facts():
+    import facts
+    return facts
+
+
+def _named(ids, v, why):
+    """A per-name measure's values (NaN unknown) and its reasons (aligned to the names) as a reading's two maps."""
+    return {t: (None if np.isnan(v[i]) else float(v[i])) for i, t in enumerate(ids)}, {t: why[i] for i, t in enumerate(ids) if why[i] is not None}
+
+
+def _no_return(c):
+    """Why a window's endpoints give a name no return: its close at the end, else a close before the window."""
+    return _facts().NO_CANDLE if not np.isfinite(c[-1]) else "no close before the window"
 
 
 def _rets(M, j0, j1, X):
@@ -342,7 +360,7 @@ def _vwap(vw, v, what):
 
 # ---------------------------------------------------------------- the per-name measures: fn(M, j0, j1, X) -> value per name ----------
 def _m_price(M, j0, j1, X):
-    return M.col("c", j1 - 1)
+    return M.col("c", j1 - 1), _at_end(M, j1)
 
 
 def _m_marketcap(M, j0, j1, X):
@@ -351,31 +369,36 @@ def _m_marketcap(M, j0, j1, X):
     ds = X.ds
     px = M.col("c", j1 - 1)
     k = int(M.kept[j1 - 1]) if 0 <= j1 - 1 < M.m else None
-    out = np.full(M.n, np.nan)
+    out, why = np.full(M.n, np.nan), _at_end(M, j1)
     for i, t in enumerate(M.ids):
+        if why[i] is not None:
+            continue
         m = ds["by_t"][t]
         sh = m.get("shares")
-        if not sh or not np.isfinite(px[i]):                            # UNKNOWN share count (a delisted name, no reference record) -> unknown, never a real 0.0
+        if not sh:                                                     # UNKNOWN share count (a delisted name, no reference record) -> unknown, never a real 0.0
+            why[i] = "no share count on record"
             continue
         ip = m.get("issuer_primary")
         if ip and ip != t and k is not None:
             pm = ds["by_t"].get(ip)
             if pm is not None and dq.value(ds, pm, "px", k) is not None:   # the primary's RAW close on the trading day exists (membership does not matter: the question is whether it trades)
+                why[i] = "a class of %s, whose listing carries the company's value" % (pm.get("label") or ip)
                 continue
         out[i] = float(sh * px[i])
-    return out
+    return out, why
 
 
 def _m_rsrsp(M, j0, j1, X):
     """RS vs RSP: (1 + the name's window return) / (1 + RSP's) - 1, endpoints only."""
     rsp = X.bench("RSP", j0 - 1, j1)
-    if rsp is None or j1 - j0 < 1:
-        return np.full(M.n, np.nan)
-    rs = _endpoints(M.vals("c", j0 - 1, j1))
+    if rsp is None:
+        return np.full(M.n, np.nan), ["RSP has no candles here"] * M.n
+    c = M.vals("c", j0 - 1, j1)
+    rs = _endpoints(c)
     rb = _endpoints(rsp[None, :])[0]
     if not np.isfinite(rb) or rb <= -1:
-        return np.full(M.n, np.nan)
-    return (1.0 + rs) / (1.0 + rb) - 1.0
+        return np.full(M.n, np.nan), ["RSP has no return over the window"] * M.n
+    return (1.0 + rs) / (1.0 + rb) - 1.0, [_no_return(c[i]) if np.isnan(rs[i]) else None for i in range(M.n)]
 
 
 def _m_excess(M, j0, j1, X, down):
@@ -383,13 +406,14 @@ def _m_excess(M, j0, j1, X, down):
     ones (>= +0.5%); unknown unless 3 such candles."""
     r, sr = _rets(M, j0, j1, X)
     if sr is None:
-        return np.full(M.n, np.nan)
+        return np.full(M.n, np.nan), ["SPY has no candles here"] * M.n
     pick = (sr <= -0.005) if down else (sr >= 0.005)
     ok = np.isfinite(r) & np.isfinite(sr)[None, :] & pick[None, :]
     n = ok.sum(axis=1)
     s = np.where(ok, r - sr[None, :], 0.0).sum(axis=1)
     with np.errstate(invalid="ignore", divide="ignore"):
-        return np.where(n >= 3, s / np.maximum(n, 1), np.nan)
+        v = np.where(n >= 3, s / np.maximum(n, 1), np.nan)
+    return v, [None if n[i] >= 3 else "fewer than 3 candles where SPY %s 0.5 %% or more and it has a return of its own" % ("fell" if down else "rose") for i in range(M.n)]
 
 
 def _m_rsdown(M, j0, j1, X):
@@ -427,17 +451,20 @@ def _m_beta(M, j0, j1, X):
     sr, r, ok = _pairs(M, j0, j1, X)
     out = np.full(M.n, np.nan)
     if sr is None:
-        return out
+        return out, ["SPY has no candles here"] * M.n
+    why = [None] * M.n
     for i in range(M.n):
         k = ok[i]
         if k.sum() < PAIRS_MIN:
+            why[i] = "fewer than %d candle returns beside SPY's over the window" % PAIRS_MIN
             continue
         x, y = sr[k], r[i, k]
         vx = float(((x - x.mean()) ** 2).sum())
         if vx <= 0:
+            why[i] = "SPY did not move over the window"
             continue
         out[i] = float(((x - x.mean()) * (y - y.mean())).sum() / vx)
-    return out
+    return out, why
 
 
 def _m_ownvol(M, j0, j1, X):
@@ -447,10 +474,12 @@ def _m_ownvol(M, j0, j1, X):
     sr, r, ok = _pairs(M, j0, j1, X)
     out = np.full(M.n, np.nan)
     if sr is None:
-        return out
+        return out, ["SPY has no candles here"] * M.n
+    why = [None] * M.n
     for i in range(M.n):
         k = ok[i]
         if k.sum() < PAIRS_MIN:
+            why[i] = "fewer than %d candle returns beside SPY's over the window" % PAIRS_MIN
             continue
         x, y = sr[k], r[i, k]
         vx = float(((x - x.mean()) ** 2).mean())
@@ -460,10 +489,11 @@ def _m_ownvol(M, j0, j1, X):
             continue
         bt = float(((x - x.mean()) * (y - y.mean())).mean() / vx)
         out[i] = float(np.sqrt(max(0.0, vy - bt * bt * vx)))
-    return out
+    return out, why
 
 
 _POC_BIN = np.log(1.025)
+_POC_FEW = "fewer than 3 candles with volume and a VWAP over the window"
 
 
 def _poc_node(v, vw):
@@ -490,18 +520,26 @@ def _m_pocdist(M, j0, j1, X):
     px = M.col("c", j1 - 1)
     node = _poc_node(M.vals("v", j0, j1), M.vals("vw", j0, j1))
     r, _ = _rets(M, j0, j1, X)
-    out = np.full(M.n, np.nan)
+    out, why = np.full(M.n, np.nan), _at_end(M, j1)
     for i in range(M.n):
-        if not (np.isfinite(px[i]) and px[i] > 0 and np.isfinite(node[i])):
+        if why[i] is not None:
+            continue
+        if not px[i] > 0:
+            why[i] = "a close of zero or less"
+            continue
+        if not np.isfinite(node[i]):
+            why[i] = _POC_FEW
             continue
         rr = r[i][np.isfinite(r[i])]
         if len(rr) < 3:
+            why[i] = "fewer than 3 candle returns over the window"
             continue
         sd = float(np.std(rr))
         if sd <= 0:
+            why[i] = "its close did not move over the window"
             continue
         out[i] = float(np.log(px[i] / node[i]) / sd)
-    return out
+    return out, why
 
 
 def _m_pocpct(M, j0, j1, X):
@@ -510,7 +548,9 @@ def _m_pocpct(M, j0, j1, X):
     node = _poc_node(M.vals("v", j0, j1), M.vals("vw", j0, j1))
     ok = np.isfinite(px) & (px > 0) & np.isfinite(node)
     with np.errstate(invalid="ignore", divide="ignore"):
-        return np.where(ok, np.log(np.where(ok, px / np.where(ok, node, 1.0), 1.0)), np.nan)
+        v = np.where(ok, np.log(np.where(ok, px / np.where(ok, node, 1.0), 1.0)), np.nan)
+    end = _at_end(M, j1)
+    return v, [end[i] if end[i] is not None else "a close of zero or less" if not px[i] > 0 else _POC_FEW if not np.isfinite(node[i]) else None for i in range(M.n)]
 
 
 def _effort_rows(arr, j0=0):
@@ -554,10 +594,10 @@ def _peaks(eff, j0, j1):
 def _m_dvspike(M, j0, j1, X):
     """The window's loudest single candle's DOLLAR volume vs the name's own prior-20-candle median (the List's surge, one definition)."""
     pk, _at = _peaks(_effort_rows(_dollar_series(M, 0, j1), j0), j0, j1)
-    return pk
+    return pk, [None if np.isfinite(pk[i]) else "no candle in the window with 8 traded candles before it to measure its dollar volume against" for i in range(M.n)]
 
 
-_METRICS = {                                                           # per-name: fn(M, j0, j1, X) -> value per name (NaN unknown)
+_METRICS = {                                                           # per-name: fn(M, j0, j1, X) -> (value per name, NaN unknown; the reason per name, None where it has a value)
     "dvspike": _m_dvspike,
     "marketcap": _m_marketcap,
     "price": _m_price,
@@ -574,7 +614,7 @@ _METRICS = {                                                           # per-nam
 # ---------------------------------------------------------------- the whole-set measures: fn(M, j0, j1, X, job) -> {id: value} -------
 def _pe(M, j0, j1, X, job=None):
     """P/E: the last close / TTM eps (eps > 0, a close present); colour = log2(pe / the sector's median P/E) - a sector's median needs 5
-    positive-P/E members (close > 0), the upper middle of the sorted list. {id: {"v", "c"}} or None where undefined."""
+    positive-P/E members (close > 0), the upper middle of the sorted list. ({id: {"v", "c"} or None where undefined}, the reasons)."""
     ds = X.ds
     px = M.col("c", j1 - 1)
     by_sector = {}
@@ -590,15 +630,18 @@ def _pe(M, j0, j1, X, job=None):
         if len(arr) >= 5:
             srt = sorted(arr)
             med[sec] = srt[len(srt) // 2]
-    out = {}
-    for m, eps, pxi in rows:
-        if eps is not None and eps > 0 and np.isfinite(pxi):
+    out, why = {}, {}
+    end = _at_end(M, j1)
+    for i, (m, eps, pxi) in enumerate(rows):
+        if end[i] is not None:
+            out[m["t"]], why[m["t"]] = None, end[i]
+        elif eps is not None and eps > 0:
             v = float(pxi / eps)
             sm = med.get(m["sector"])
-            out[m["t"]] = {"v": v, "c": (math.log2(v / sm) if (sm is not None and sm > 0) else None)}
+            out[m["t"]] = {"v": v, "c": math.log2(v / sm)} if (sm is not None and sm > 0) else {"v": v, "c": None, "cwhy": "fewer than 5 names of its sector have a positive P/E"}   # the colour's own reason beside its P/E
         else:
-            out[m["t"]] = None
-    return out
+            out[m["t"]], why[m["t"]] = None, "no positive earnings on record"
+    return out, why
 
 
 _PAIR_CUT, _CLU_MIN_OVERLAP, _LENS_MIN_PEERS = 0.38, 30, 3
@@ -686,19 +729,27 @@ def _rscrowd(M, j0, j1, X, job=None):
     eg = _ego(M, j1, X, X.cw)
     out = {t: None for t in M.ids}
     if eg is None:
-        return out
-    rswin = _endpoints(M.vals("c", j0 - 1, j1)) if j1 - j0 >= 1 else np.full(M.n, np.nan)
-    last = M.col("c", j1 - 1)
+        return out, {t: "no crowd: the crowd window has no candle before the window" for t in M.ids}
+    c = M.vals("c", j0 - 1, j1)
+    rswin = _endpoints(c) if j1 - j0 >= 1 else np.full(M.n, np.nan)
+    end = _at_end(M, j1)
+    why = {}
     for ti in range(M.n):
         if (ti & 63) == 0:
             _prog(job, ti, M.n)
-        if np.isnan(last[ti]) or not eg["validR"][ti].any():          # a focal with no close at the cursor is skipped
+        t = M.ids[ti]
+        if end[ti] is not None:                                        # a focal with no close at the cursor is skipped
+            why[t] = end[ti]
+            continue
+        if not eg["validR"][ti].any():
+            why[t] = "no crowd: no candle return over the crowd window"
             continue
         corr, n = _focal_corr(eg, ti)
         peers = (n >= _CLU_MIN_OVERLAP) & (corr >= _PAIR_CUT)
         peers[ti] = False
         pk = np.where(peers)[0]
         if pk.size < _LENS_MIN_PEERS:
+            why[t] = "no crowd: fewer than %d names moved its way over the crowd window" % _LENS_MIN_PEERS
             continue
         pk = pk[np.argsort(-corr[pk])]
         sw = sr = 0.0
@@ -708,12 +759,18 @@ def _rscrowd(M, j0, j1, X, job=None):
                 sw += corr[k]
                 sr += corr[k] * r
         if sw <= 0:
+            why[t] = "no crowd: none of the %d names that moved its way has a return over the window" % int(pk.size)
             continue
         cr = sr / sw
         rt = rswin[ti]
-        if not np.isnan(rt) and cr > -1:
-            out[M.ids[ti]] = float((1 + rt) / (1 + cr) - 1.0)
-    return out
+        if np.isnan(rt):
+            why[t] = _no_return(c[ti])
+            continue
+        if cr <= -1:
+            why[t] = "its crowd lost everything over the window"
+            continue
+        out[t] = float((1 + rt) / (1 + cr) - 1.0)
+    return out, why
 
 
 _align_cache = {}
@@ -765,29 +822,39 @@ def _align_matrix(X, wmax, job=None):
     return _align_cache[key]
 
 
-def _align_col(W, v):
-    return {t: (None if np.isnan(v[k]) else float(v[k])) for k, t in enumerate(W.ids)}
+def _align_col(W, v, j, few):
+    """The ladder's reading at the candle j (-1: none before the moment): each name's value, or why it has none - `few` the words for a name
+    whose EMAs are not all seeded there."""
+    if j < 0:
+        return {t: None for t in W.ids}, {t: "no candle before the moment" for t in W.ids}
+    vals = {t: (None if np.isnan(v[k]) else float(v[k])) for k, t in enumerate(W.ids)}
+    return vals, {t: few for t, x in vals.items() if x is None}
 
 
 def _align(M, j0, j1, X, job=None):
     """Spectrum ALIGNMENT per name as of b (the LEVEL, 0..1); the ladder's max period = the window's count of candles."""
+    import indicators as I
     W, al = _align_matrix(X, max(2, j1 - j0), job)
     j = W.before(X.b)
-    return _align_col(W, al[:, j] if j >= 0 else np.full(W.n, np.nan))
+    return _align_col(W, al[:, j] if j >= 0 else None, j, "too few candles for the ladder: its longest EMA (%d) is not seeded" % max(I.spectrum_periods(max(2, j1 - j0))))
 
 
 def _alignvel(M, j0, j1, X, job=None):
     """Alignment SLOPE as of b: the last candle's change of the level; unknown unless both points exist."""
+    import indicators as I
     W, al = _align_matrix(X, max(2, j1 - j0), job)
     j, s = W.before(X.b), _ALIGN_STEP
-    return _align_col(W, (al[:, j] - al[:, j - s]) if j >= s else np.full(W.n, np.nan))
+    return _align_col(W, (al[:, j] - al[:, j - s]) if j >= s else np.full(W.n, np.nan), j,
+                      "too few candles for the ladder: its longest EMA (%d) is not seeded at this candle or the one before" % max(I.spectrum_periods(max(2, j1 - j0))))
 
 
 def _alignacc(M, j0, j1, X, job=None):
     """Alignment CONCAVITY as of b: the last change minus the one before; unknown unless all three points exist."""
+    import indicators as I
     W, al = _align_matrix(X, max(2, j1 - j0), job)
     j, s = W.before(X.b), _ALIGN_STEP
-    return _align_col(W, (al[:, j] - 2.0 * al[:, j - s] + al[:, j - 2 * s]) if j >= 2 * s else np.full(W.n, np.nan))
+    return _align_col(W, (al[:, j] - 2.0 * al[:, j - s] + al[:, j - 2 * s]) if j >= 2 * s else np.full(W.n, np.nan), j,
+                      "too few candles for the ladder: its longest EMA (%d) is not seeded at this candle or the two before" % max(I.spectrum_periods(max(2, j1 - j0))))
 
 
 def _leadage(M, j0, j1, X, job=None):
@@ -806,6 +873,8 @@ def _leadage(M, j0, j1, X, job=None):
             r = np.where((ps_ > 0) & np.isfinite(pe_), pe_ / np.where(ps_ > 0, ps_, 1.0) - 1.0, np.nan)
         valid = ~np.isnan(r)
         if valid.sum() < 25:
+            if blk == 0:
+                return {t: None for t in M.ids}, {t: "fewer than 25 names have a return over the newest 21 trading days" for t in M.ids}
             break
         cut = np.nanpercentile(r[valid], 80)
         if blk == 0:
@@ -815,7 +884,7 @@ def _leadage(M, j0, j1, X, job=None):
         alive &= top
         if not alive.any():
             break
-    return {t: (int(ages[k]) if known[k] else None) for k, t in enumerate(M.ids)}
+    return {t: (int(ages[k]) if known[k] else None) for k, t in enumerate(M.ids)}, {t: "no return over the newest 21 trading days" for k, t in enumerate(M.ids) if not known[k]}
 
 
 def _composite(M, j0, j1, X, job=None):
@@ -826,11 +895,11 @@ def _composite(M, j0, j1, X, job=None):
 
     def col(spec):
         got = _f.at(spec, X.kind, X.res, X.b, X.parts)
-        return np.array([np.nan if got.get(t) is None else got[t] for t in M.ids], dtype=np.float64)
-    mom, st, vr, vx = col("$mom121"), col("ret:5"), col("$volregime"), col("$vwapdist:126")
+        return np.array([np.nan if got["values"].get(t) is None else got["values"][t] for t in M.ids], dtype=np.float64), got["why"]
+    (mom, why_m), (st, why_s), (vr, _w3), (vx, _w4) = col("$mom121"), col("ret:5"), col("$volregime"), col("$vwapdist:126")
     keep = np.isfinite(mom) & np.isfinite(st)
     if keep.sum() < 25:
-        return {}
+        return {t: None for t in M.ids}, {t: "fewer than 25 names have both 12-1 momentum and a return over their last 5 candles" for t in M.ids}
 
     def z(arr):
         fin = np.isfinite(arr)
@@ -842,10 +911,16 @@ def _composite(M, j0, j1, X, job=None):
         return out
 
     score = z(mom[keep]) - z(st[keep]) - z(vr[keep]) - z(vx[keep])
-    return {t: float(score[k]) for k, t in enumerate(np.array(M.ids, dtype=object)[keep])}
+    out = {t: None for t in M.ids}
+    out.update({t: float(score[k]) for k, t in enumerate(np.array(M.ids, dtype=object)[keep])})
+    why = {}
+    for i, t in enumerate(M.ids):
+        if not keep[i]:
+            why[t] = ("no 12-1 momentum: " + why_m.get(t, "")) if not np.isfinite(mom[i]) else ("no return over its last 5 candles: " + why_s.get(t, ""))   # the core term's own reason, carried
+    return out, why
 
 
-_WHOLE = {                                                             # cross-sectional: fn(M, j0, j1, X, job) -> {id: value}
+_WHOLE = {                                                             # cross-sectional: fn(M, j0, j1, X, job) -> ({id: value or None}, {id: the reason it has none})
     "pe": _pe,
     "rscrowd": _rscrowd,
     "align": _align,
@@ -862,7 +937,8 @@ def _reach(name, cal, a, b, res, parts, cw, ds):
 
 
 def compute(name, kind="sp500", floor=dq.FLOOR, res="1D", a=None, b=None, job=None, cw=None, eth="0", cwres=None, *, ds):
-    """A named derivation for every name of the set over [a, b) (epoch ns) at the candle size `res`, cached + versioned to the world.
+    """A named derivation for every name of the set over [a, b) (epoch ns) at the candle size `res`, cached + versioned to the world: a
+    reading (facts.reading) - {"values": {id: value or None}, "why": {id: the reason it has none}}.
     `cw` = the crowd window (a size; rscrowd alone: who the peers are) and `cwres` its candle size; `eth` the parts of the trading day
     the candles lie in. `ds`: THE WORLD it is computed in (2026-10-26) - the world as it stands (dataset_query._load()) or as known at a
     moment (world_at) - handed in by the caller that owns the moment, never fetched here."""
@@ -888,7 +964,7 @@ def _compute(name, kind, floor, res, a, b, job, cw, eth, cwres, ds, cal, parts, 
         n = XT.count(cal, a, b, res, parts)
         if n < 1:
             raise ValueError("%s over %s .. %s of %s candles: no candle lies inside the window" % (name, XT.wall(a)[:16], XT.wall(b)[:16], XT.words(res)))
-        return _cache.put(key, _f.at(_sl.over_window(name, n), kind, res, b, parts))
+        return _cache.put(key, _f.at(_sl.over_window(name, n), kind, res, b, parts))   # a reading: the values and the reasons (facts.reading)
     if name not in _WHOLE and name not in _METRICS:
         import facts as _f
         if _f.value_spec(name):
@@ -905,18 +981,19 @@ def _compute(name, kind, floor, res, a, b, job, cw, eth, cwres, ds, cal, parts, 
             raise ValueError("%s over %s .. %s of %s candles: no candle lies inside the window" % (name, XT.wall(a)[:16], XT.wall(b)[:16], XT.words(res)))
         X = _Ctx(cal, kind, floor, res, parts, a, b, M, cw, cwres, ds=ds)
         if name in _WHOLE:
-            out = _WHOLE[name](M, j0, j1, X, job)
+            vals, why = _WHOLE[name](M, j0, j1, X, job)
         else:
             _prog(job, 0, M.n)
-            v = _METRICS[name](M, j0, j1, X)
+            v, why = _METRICS[name](M, j0, j1, X)
             if name == "marketcap":                                    # ONE tile per company WITHIN THIS VIEW: a sibling class whose primary listing is not in the view that day carries the company's cap itself
                 px = M.col("c", j1 - 1)
                 for i, t in enumerate(M.ids):
                     m = ds["by_t"][t]
                     ip = m.get("issuer_primary")
                     if ip and ip != t and np.isnan(v[i]) and (ip not in M.row or np.isnan(v[M.row[ip]])) and m.get("shares") and np.isfinite(px[i]):
-                        v[i] = float(m["shares"] * px[i])
-            out = _dict(M, v)
+                        v[i], why[i] = float(m["shares"] * px[i]), None
+            vals, why = _named(M.ids, v, why)
+        out = _facts().reading(vals, why)                                  # ONE SHAPE FOR EVERY READING: a name without a value carries its reason, made here with the value
     finally:
         _progdone(job)
     return _cache.put(key, out)
@@ -1236,7 +1313,7 @@ if __name__ == "__main__":   # THE MEASURES BY HAND on a matrix built in memory 
             fails.append(msg)
 
     j0, j1 = M.slots(110, 140)
-    px = _m_price(M, j0, j1, X)
+    px, _why_px = _m_price(M, j0, j1, X)
     chk((j0, j1) == (1, 4) and M.before(110) == 0 and M.before(111) == 1 and M.before(120) == 1 and M.slots(110, 135) == (1, 4), "the slots of a stretch are those begun at or after its start and ended by its end, and the candle it ends in as it stands there (2026-10-14); the slot before a moment the last ended by it")
     chk(px[0] == 13.0 and px[1] == 23.0, "price: the last close inside")
     # THE LIST'S CMF IS THE LINE'S (2026-11-04, the seam): over a hand name, the machine stepped candle by candle and the array reading agree - a window, a candle with no range and one with no volume passed over, a too-short window unknown
@@ -1327,5 +1404,115 @@ if __name__ == "__main__":   # THE MEASURES BY HAND on a matrix built in memory 
     tb.join(5)
     chk(stopped == ["cancelled"] and waited < 0.6 and ("rig", 2) not in one_build._locks,
         "a waiter whose ask is cancelled stops within a checkpoint while the build goes on; the key's entry gone after (%s, %.2f s)" % (stopped, waited))
+    # AN ABSENT VALUE CARRIES ITS REASON FROM WHERE IT IS MADE: every reading that can be unknown, over a hand world of three names on the
+    # calendar's first sixteen sessions of 2025 - A trades every one, B not on the last, C only on the last three (A's sector alone has a
+    # P/E; C has no share count and no earnings) - and SPY and RSP by hand. Each unknown comes with its reason, in the reading's words, and
+    # no value without one (facts.reading refuses a reading that drops one: shown broken on purpose last).
+    import facts as _fx
+    cal_r = XT.Calendar.xnys()
+    d0 = cal_r.index("2025-01-02")
+    sp_r = XT.stretches(cal_r, [(d, d) for d in cal_r.dates[d0:d0 + 16]])
+    st_r, en_r = np.array([x for x, _e in sp_r], dtype=np.int64), np.array([e for _x, e in sp_r], dtype=np.int64)
+    cube_r = np.full((3, 16, len(_w.FIELDS)), np.nan)
+    for k in range(16):
+        a_ = 10.0 + k + (0.5 if k % 2 else 0.0)
+        cube_r[0, k] = (a_, a_ + 1, a_ - 1, a_, 1e6 * (1 + k % 3), a_, 5)
+        if k < 15:
+            b_ = 20.0 + (k % 4)
+            cube_r[1, k] = (b_, b_ + 1, b_ - 1, b_, 2e6, b_, 5)
+        if k >= 13:
+            c_ = 30.0 + k
+            cube_r[2, k] = (c_, c_ + 1, c_ - 1, c_, 3e6, c_, 5)
+    M_r = _w.Matrix("full", 0.0, M.size, (True, True, True), int(st_r[0]), int(en_r[-1]), ["A", "B", "C"], st_r, en_r, _w.FIELDS, cube_r, None, 0, np.ones((3, 16), dtype=bool), np.arange(16), False)
+    spy_r = np.array([100.0 * (1.01 if k % 2 else 0.99) ** k for k in range(16)])
+    rsp_r = np.array([50.0 + 0.1 * k for k in range(16)])
+
+    class _HandCtx(_Ctx):
+        def bench(self, ticker, j0, j1):
+            src = {"SPY": spy_r, "RSP": rsp_r}.get(ticker)
+            if src is None:
+                return None
+            out = np.full(max(0, j1 - j0), np.nan)
+            lo, hi = max(0, j0), min(16, j1)
+            out[lo - j0:hi - j0] = src[lo:hi]
+            return out
+    ds_r = {"by_t": {"A": {"t": "A", "shares": 1e6, "eps": 1.0, "sector": "S"}, "B": {"t": "B", "shares": 2e6, "eps": 2.0, "sector": "S"}, "C": {"t": "C", "sector": "T"}}}
+    X_r = _HandCtx(cal_r, "full", 0.0, M.size, (True, True, True), int(st_r[4]), int(en_r[-1]), M_r, 5, None, ds=ds_r)
+    j0r, j1r = M_r.slots(int(st_r[4]), int(en_r[-1]))
+    NC = _fx.NO_CANDLE
+    want_r = {
+        "price": {"B": NC},
+        "marketcap": {"B": NC, "C": "no share count on record"},
+        "rsrsp": {"B": NC, "C": "no close before the window"},
+        "rsdown": {"C": None},
+        "rsup": {"C": None},
+        "beta": {"C": "fewer than 10 candle returns beside SPY's over the window"},
+        "ownvol": {"C": "fewer than 10 candle returns beside SPY's over the window"},
+        "pocdist": {"B": NC, "C": "fewer than 3 candle returns over the window"},
+        "pocpct": {"B": NC},
+        "dvspike": {"C": "no candle in the window with 8 traded candles before it to measure its dollar volume against"},
+    }
+    got_r = {}
+    for nm_, fn_ in _METRICS.items():
+        v_, why_ = fn_(M_r, j0r, j1r, X_r)
+        got_r[nm_] = _fx.reading(*_named(M_r.ids, v_, why_))
+    for nm_, fn_ in (("pe", _pe), ("rscrowd", _rscrowd), ("leadage", _leadage)):
+        got_r[nm_] = _fx.reading(*fn_(M_r, j0r, j1r, X_r))
+    want_r["pe"] = {"B": NC, "C": "no positive earnings on record"}
+    want_r["rscrowd"] = {"A": "no crowd: fewer than 3 names moved its way over the crowd window", "B": NC, "C": "no crowd: fewer than 3 names moved its way over the crowd window"}
+    want_r["leadage"] = {t: "fewer than 25 names have a return over the newest 21 trading days" for t in ("A", "B", "C")}
+    al_v, al_w = _align_col(M_r, np.array([0.5, np.nan, np.nan]), 3, "too few candles for the ladder: its longest EMA (8) is not seeded")
+    got_r["align"] = _fx.reading(al_v, al_w)
+    got_r["align before the first candle"] = _fx.reading(*_align_col(M_r, None, -1, "unused"))
+    want_r["align"] = {"B": "too few candles for the ladder: its longest EMA (8) is not seeded", "C": "too few candles for the ladder: its longest EMA (8) is not seeded"}
+    want_r["align before the first candle"] = {t: "no candle before the moment" for t in ("A", "B", "C")}
+    at_was = _fx.at
+    _fx.at = lambda spec, kind, res, b, parts: _fx.reading({"A": 1.0, "B": None, "C": None}, {"B": NC, "C": "too few candles for its window of 126"})
+    try:
+        got_r["composite"] = _fx.reading(*_composite(M_r, j0r, j1r, X_r))
+    finally:
+        _fx.at = at_was
+    want_r["composite"] = {t: "fewer than 25 names have both 12-1 momentum and a return over their last 5 candles" for t in ("A", "B", "C")}
+    bad_r = []
+    for nm_, want_ in want_r.items():
+        rd_ = got_r[nm_]
+        for t_, w_ in want_.items():
+            if rd_["values"].get(t_) is not None or (w_ is not None and rd_["why"].get(t_) != w_) or (w_ is None and not rd_["why"].get(t_, "").startswith("fewer than 3 candles where SPY")):
+                bad_r.append((nm_, t_, rd_["values"].get(t_), rd_["why"].get(t_), w_))
+        if "A" not in want_ and rd_["values"].get("A") is None:
+            bad_r.append((nm_, "A", None, rd_["why"].get("A"), "a value"))
+    chk(not bad_r, "AN ABSENT VALUE CARRIES ITS REASON: every reading that can be unknown (the ten per-name measures, P/E, RS vs crowd, leader age, alignment, the composite) gives each name with no value its reason in its own words - no candle at the moment, no share count, no close before the window, too few returns beside SPY's, no crowd - and A, which has every candle, a value: %s" % (bad_r[:4],))
+    pe_c = got_r["pe"]["values"]["A"]
+    chk(pe_c["c"] is None and pe_c["cwhy"] == "fewer than 5 names of its sector have a positive P/E", "P/E's colour carries its own reason beside the P/E (A's sector has two names): %s" % (pe_c,))
+    # ...AND THROUGH compute ITSELF, the one door every reply comes through: the hand world handed to it in place of the world's matrix
+    import derivations as _door                                        # the module as the server loads it (this file's run rebinds names of its own above)
+    mx_was, kb_was, bench_was = _world.matrix, _c.known_by, _door._Ctx.bench
+    _world.matrix = lambda *a_, **k_: M_r
+    _c.known_by = lambda t_: (int(t_), None)
+    _door._Ctx.bench = _HandCtx.bench
+    ds_r["mtime"] = "hand"
+    door = {}
+    try:
+        for nm_ in ("price", "marketcap", "beta", "pe", "rscrowd"):
+            _door._cache.clear()
+            try:
+                door[nm_] = _door.compute(nm_, "full", 0.0, M.size, int(st_r[4]), int(en_r[-1]), cw=5, ds=ds_r)
+            except Exception as e_:
+                door[nm_] = "%s: %s" % (type(e_).__name__, e_)
+    finally:
+        _world.matrix, _c.known_by, _door._Ctx.bench = mx_was, kb_was, bench_was
+        _door._cache.clear()
+    chk(all(isinstance(door[k_], dict) and door[k_] == got_r[k_] for k_ in door), "compute serves each reading whole - its values and its reasons, the same as the measure made them: %s" % ({k_: (v_ if isinstance(v_, str) else v_["why"]) for k_, v_ in door.items() if not (isinstance(v_, dict) and v_ == got_r[k_])},))
+    try:
+        _fx.reading({"A": 1.0, "B": None}, {})
+        dropped = "taken"
+    except RuntimeError as e_:
+        dropped = str(e_)
+    try:
+        _fx.reading({"A": 1.0}, {"A": NC})
+        stray = "taken"
+    except RuntimeError as e_:
+        stray = str(e_)
+    chk("no reason for B" in dropped and "a reason beside a value for A" in stray, "broken on purpose: a reading that drops a name's reason, or gives one beside a value, is refused where it is made (%s / %s)" % (dropped, stray))
     print("PASS" if not fails else f"FAIL ({len(fails)})")
     sys.exit(1 if fails else 0)

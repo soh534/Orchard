@@ -10,7 +10,8 @@ the ordering of a column (rank.py); breadth the share of members where a conditi
 a member's row through the door as records exact to their size (the door's clock decides what has ended - nothing here bypasses it).
 
   table(spec, kind, size, parts) -> {ids, row, starts, ends, vals, member}   the whole history, once per (spec, set, size, world) in memory
-  at(spec, kind, size, b, parts) -> {id: value or None}                      the column at the candle holding the moment b, members alone
+  at(spec, kind, size, b, parts) -> a reading (reading())                    the column at the candle holding the moment b: each name's value, or the reason it has none
+  reading(values, why) -> {"values", "why"}                                   ONE SHAPE FOR EVERY READING: every name without a value carries its reason
   THE UNITS at the seam: the matrix carries volume in shares; the candle service's one unit is millions (candles.dicts), so a bar fed to a
   machine carries v in millions - one conversion, here.
 
@@ -37,6 +38,24 @@ _FED = ("o", "h", "l", "c", "v", "vw", "n")       # the numbers of a candle a ma
 _CODE = {}                                        # the code a line's table is made by: this process works it out once
 _TABLES = Memo(16)                                # tables kept in memory per process (the newest) (memo.py: the request threads share it)
 _FINAL = Memo(16)                                 # the candles the store can no longer write, stepped: (spec, set, size, parts, world, matrix, the first candle it can still write) -> their table and each member's machine after them
+
+
+NOT_IN_SET = "not in the set at this candle"
+NO_CANDLE = "no candle at the moment"                                 # the name did not trade on the candle the reading is read at
+
+
+def reading(values, why):
+    """ONE SHAPE FOR EVERY READING (a measure or a line over a set's names at a moment): {"values": {id: its value or None}, "why": {id: the
+    reason it has none}}. A reading with no value for a name says why in its own words, made where the value is made (no crowd: fewer than n
+    names moved its way over the crowd window; no candle at the moment; too few candles for its window); the reply carries the reasons beside
+    the values and the page says them. A name without a value and without a reason, or a reason beside a value, is a defect: refused here,
+    where every reading is made."""
+    bare = sorted(str(t) for t, v in values.items() if v is None and not why.get(t))
+    stray = sorted(str(t) for t in why if values.get(t) is not None)
+    if bare or stray:
+        raise RuntimeError("a reading must give the reason for every name it has no value for, and none for a value: %s" % "; ".join(
+            x for x in (("no reason for " + ", ".join(bare[:8])) if bare else "", ("a reason beside a value for " + ", ".join(stray[:8])) if stray else "") if x))
+    return {"values": values, "why": {t: why[t] for t in why}}
 
 
 def value_spec(spec):
@@ -237,13 +256,22 @@ def _reached(spec, n, kind, size, b, parts, matrix):
     if b > W.laid_through(ds, size):
         b = min(b, int(_c.known_by(b)[0]))                               # the candle the market's data reaches: the last one the whole table holds there
     if b <= first:
-        return {}
+        return reading({}, {})
     last = XT.back(cal, b, 1, size, parts)
     M = (matrix or MATRIX or W.matrix)(ds, kind, dq.FLOOR, size, max(first, XT.back(cal, b, n, size, parts)), min(XT.forward(cal, last, 1, size, parts), end), parts)
     if not M.m:
-        return {}
+        return reading({}, {})
     v, m = _stepped(M, spec)[0][:, -1], np.asarray(M.member)[:, -1]
-    return {t: (None if (not m[i] or np.isnan(v[i])) else float(v[i])) for i, t in enumerate(M.ids)}
+    traded = np.isfinite(np.asarray(M.vals("c", 0, M.m, masked=False), dtype=np.float64))   # the candles each name traded over the stretch the line reaches
+    vals, why = {}, {}
+    for i, t in enumerate(M.ids):
+        vals[t] = None if (not m[i] or np.isnan(v[i])) else float(v[i])
+        if not m[i]:
+            why[t] = NOT_IN_SET
+        elif vals[t] is None:
+            k = int(traded[i].sum())
+            why[t] = NO_CANDLE if not traded[i, -1] else ("too few candles for its window of %d" % M.m) if k < M.m else ("its %d candles give the line no value" % M.m)
+    return reading(vals, why)
 
 
 def at(spec, kind, size, b, parts=_c.SESSION, matrix=None):
@@ -271,9 +299,19 @@ def _table_at(spec, kind, size, b, parts=_c.SESSION, matrix=None):
         vals = T["vals"]
     j = slot_at(T, b)
     if j is None:
-        return {}
+        return reading({}, {})
     v, m = vals[:, j], T["member"][:, j]
-    return {t: (None if (not m[i] or np.isnan(v[i])) else float(v[i])) for i, t in enumerate(T["ids"])}
+    S = (matrix or MATRIX or W.matrix)(dq._load(), kind, dq.FLOOR, size, int(T["starts"][j]), int(T["ends"][j]), parts, ids=list(T["ids"]))   # the candle itself: who traded on it
+    c = np.asarray(S.vals("c", 0, S.m, masked=False), dtype=np.float64)
+    traded = {t: bool(S.m and np.isfinite(c[S.row[t], -1])) for t in S.ids}
+    out, why = {}, {}
+    for i, t in enumerate(T["ids"]):
+        out[t] = None if (not m[i] or np.isnan(v[i])) else float(v[i])
+        if not m[i]:
+            why[t] = NOT_IN_SET
+        elif out[t] is None:
+            why[t] = NO_CANDLE if not traded.get(t) else ("its line has no value here to rank" if _rk.is_spec(spec) else "the line has no value from its candles so far")
+    return reading(out, why)
 
 
 def I_mod():
@@ -327,7 +365,18 @@ def _selftest():
         col4 = _table_at("sma:2", "sp500", "1D", int(en_[4]))               # the candle holding the moment en_[4] - 1 ns = slot 4 (this hand world is off the calendar: the table's own reading; the reached one on the calendar's slots below)
         col0 = _table_at("sma:2", "sp500", "1D", int(st_[0]) + 1)
         chk("AT THE CURSOR: the column at the candle holding the moment, members alone (B is out of the set on slot 4), None before a value",
-            col4 == {"A": 17.0, "B": None, "C": 23.0} and col0 == {"A": None, "B": None, "C": None} and _table_at("sma:2", "sp500", "1D", int(st_[0])) == {}, (col4, col0))
+            col4["values"] == {"A": 17.0, "B": None, "C": 23.0} and col0["values"] == {"A": None, "B": None, "C": None} and _table_at("sma:2", "sp500", "1D", int(st_[0]))["values"] == {}, (col4, col0))
+        refusals = []
+        for vals_, why_ in (({"A": 1.0, "B": None}, {}), ({"A": 1.0}, {"A": NO_CANDLE})):
+            try:
+                reading(vals_, why_)
+                refusals.append("taken")
+            except RuntimeError as e_:
+                refusals.append(str(e_))
+        chk("ONE SHAPE FOR EVERY READING, REFUSED WHERE IT IS MADE: a name with no value and no reason, and a reason beside a value",
+            "no reason for B" in refusals[0] and "a reason beside a value for A" in refusals[1], refusals)
+        chk("A READING SAYS WHY IT HAS NO VALUE: B out of the set on slot 4 says so; at the first slot, every name traded, the line has no value from its candles yet",
+            col4["why"] == {"B": NOT_IN_SET} and col0["why"] == {t: "the line has no value from its candles so far" for t in ("A", "B", "C")}, (col4["why"], col0["why"]))
         # THE TABLE STEPPED ON FROM THE FINAL CANDLES (2026-11-01): from the fourth slot the store can still write
         reply = ["the first reply"]
         W.laid_through = lambda ds_, size_: int(st_[3])
@@ -383,7 +432,7 @@ def _selftest():
         hand.write_text(json.dumps({"lines": {"hand": rec("sum:{n}(volume)")}, "removed": []}), encoding="utf-8")
         T_changed = table("$hand:2", "sp500", "1D")
         chk("A SAVED LINE IN THE TABLE'S KEY: named or written it is one table, kept by its expansion; its definition changed, the key changes and the values are the new definition's - never the old table",
-            T_named is T_plain and T_named["key"][0] == "sum:2(dollars)" and bool(col) and col == _table_at("sum:2(dollars)", "sp500", "1D", int(en_[4]))
+            T_named is T_plain and T_named["key"][0] == "sum:2(dollars)" and bool(col["values"]) and col == _table_at("sum:2(dollars)", "sp500", "1D", int(en_[4]))
             and T_changed["key"][0] == "sum:2(volume)" and T_changed is not T_named and not np.array_equal(T_changed["vals"], T_named["vals"], equal_nan=True),
             (T_named["key"][0], T_changed["key"][0]))
     finally:
@@ -434,7 +483,9 @@ def _selftest():
                 j_ = slot_at(T_, mom_)
                 whole_ = {} if j_ is None else {t: (None if (not T_["member"][i, j_] or np.isnan(T_["vals"][i, j_])) else float(T_["vals"][i, j_])) for i, t in enumerate(T_["ids"])}
                 for t in ids_r:
-                    a0, b0 = got_.get(t), whole_.get(t)
+                    a0, b0 = got_["values"].get(t), whole_.get(t)
+                    if (a0 is None) != (t in got_["why"]):
+                        diffs_r.append((s_, mom_, t, "no value without its reason", got_["why"].get(t)))
                     if not ((a0 is None and b0 is None) or (a0 is not None and b0 is not None and abs(a0 - b0) < 1e-9)):
                         diffs_r.append((s_, mom_, t, a0, b0))
         laid_r.clear()
@@ -451,7 +502,7 @@ def _selftest():
         _TABLES.clear()
         _FINAL.clear()
     chk("A LINE READ AT THE CURSOR FROM THE CANDLES IT CAN REACH IS THE WHOLE TABLE'S COLUMN: %d lines at %d moments - a candle's end, inside a candle, the candle under way, past the data - a name with gaps, a late listing, a mid-window joiner, one out of the set for a while" % (len(lines_r), len(moments_r)), not diffs_r, diffs_r[:4])
-    chk("... at reads exactly those candles (21 slots for net flow 21); a line with no reach reads its whole table", narrow and whole_e and col_e, (narrow, whole_e, laid_r[:2]))
+    chk("... at reads exactly those candles (21 slots for net flow 21); a line with no reach reads its whole table", narrow and whole_e and col_e["values"], (narrow, whole_e, laid_r[:2]))
     import os as _os
     import subprocess as _sp
     _lc = _sp.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import facts; print(facts._line_code('sma:50'))" % str(Path(__file__).resolve().parent)], capture_output=True, text=True, env=dict(_os.environ, PYTHONHASHSEED="77"), timeout=120).stdout.strip()
@@ -580,7 +631,7 @@ def _selftest():
         _TABLES.clear()
         _FINAL.clear()
     chk("A PAST MOMENT READS NOTHING LIVE: a table and a column read up to a moment before the first candle the store can still write ask no reply, with the same values there; asked whole it reads the reply and has the candles after them",
-        n_past[0] == 0 and len(past["starts"]) == 3 and col_past == {"A": 11.0, "B": 29.0, "C": 12.0} and len(known_calls) >= 1 and whole_now["vals"].shape[1] > past["vals"].shape[1], (n_past, known_calls, laid_past, col_past))
+        n_past[0] == 0 and len(past["starts"]) == 3 and col_past["values"] == {"A": 11.0, "B": 29.0, "C": 12.0} and len(known_calls) >= 1 and whole_now["vals"].shape[1] > past["vals"].shape[1], (n_past, known_calls, laid_past, col_past))
     refused = {}
     for bad in ("macd:12,26,9", "beta:63"):
         try:
