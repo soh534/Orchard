@@ -31,7 +31,7 @@ PARTS = {k: v[0] for k, v in RL.CANDLE_PARTS.items()}             # THE CANDLE'S
 PART_PANE = {k: v[1] for k, v in RL.CANDLE_PARTS.items()}         # the pane a line of it draws on
 MACHINES = {"flow": "money flow", "adx": "ADX", "atr": "ATR", "beta": "beta vs SPY", "boll": "Bollinger", "cmf": "CMF", "cmffine": "CMF (fine)", "streak": "candle streak", "chop": "choppiness index",
             "crsi": "Connors RSI", "ibs": "IBS", "ema": "EMA", "impact": "impact λ", "kama": "KAMA", "macd": "MACD", "rangepct": "range %", "ret": "return", "rsi": "RSI", "secavg": "sector avg",
-            "secspy": "sector vs SPY", "sma": "SMA", "spectrum": "spectrum EMA", "align": "spectrum alignment", "subavg": "subsector avg", "subsec": "subsector vs sector", "sum": "sum over n candles",
+            "secspy": "sector vs SPY", "sma": "SMA", "std": "spread over n candles", "spectrum": "spectrum EMA", "align": "spectrum alignment", "subavg": "subsector avg", "subsec": "subsector vs sector", "sum": "sum over n candles",
             "vwema": "VWEMA", "rbeta": "vs market β", "rsec": "vs sector", "rspy": "vs SPY", "rsub": "vs subsector", "nvwap": "VWAP (net $)", "rvwap": "VWAP (range)", "wiggle": "wiggle (lifetime)"}   # the add row's words
 TITLES = {"ibs": "INTERNAL BAR STRENGTH: where each candle closed in its own range, (close - low) / (high - low) - 0 at its low, 1 at its high",
           "ret": "THE RETURN OVER n CANDLES (the language's ret:n, the treemap's return - its words are the measure's, from the server's one table): the change of its line from n candles back, a share",
@@ -40,10 +40,11 @@ TITLES = {"ibs": "INTERNAL BAR STRENGTH: where each candle closed in its own ran
           "othersof": "THE OTHERS OF ITS GROUP: the geometric average of the names the name's group holds, less itself (one continuous line through time), its one choice the grouping; close ÷ it is the preset close ÷ the others of its group",
           "place": "A MEMBER'S RANK INSIDE ITS GROUP BY A LINE (its input): 1 + the members whose value is larger, equals share the better rank, a member with no value no rank - on a name's chart its rank in its group (its one choice, the grouping), on a group's chart one line per member; a rule reads it from the top or from the bottom",
           "placed": "HOW MANY OF THE GROUP'S MEMBERS ARE RANKED BY A LINE (its input): the count a rank is read against",
+          "std": "THE SPREAD OVER n CANDLES (the language's std:n): the standard deviation of its line's last n values - of the one-candle return it is the returns' spread, the vol regime's parts; choose the line in 'on'",
           "flow": "THE CANDLE'S MONEY FLOW, in millions of dollars, signed: its dollar volume times ((close - low) - (high - close)) / (high - low) - an indicator computed from the candle's facts; a sum of it over n candles is net flow",
           "rule": "buy and sell lines built from the indicators on the chart (an event, conditions, AND / OR / NOT), run on the engine (library/rule_strategy.py)"}   # what a menu's hover says of an item
 NOT_OFFERED = set(RL.CANDLE_PARTS) | {                         # the candle's facts: PARTS offers them
-               "hull", "wma", "kalman", "lag", "ln", "poly", "std", "effort", "effpct", "fmacd", "frate", "offex"}   # machines a saved line or a measure is built of, never offered by themselves
+               "hull", "wma", "kalman", "lag", "ln", "poly", "effort", "effpct", "fmacd", "frate", "offex"}   # machines a saved line or a measure is built of, never offered by themselves
 COMPOSITES = {"each": "each member's", "othersof": "the others of its group", "place": "rank inside its group", "placed": "how many are ranked in its group", "deriv": "derivative", "ratio": "ratio of two indicators", "sweff": "swing efficiency", "swings": "swings (zigzag)", "rspec": "vs spectrum", "swturn": "swing turn", "swbreak": "swing break", "rule": "buy / sell rules"}
 OTHERS = "othersgeo"                                    # THE OTHERS OF ITS GROUP, before its grouping's tag: the geometric average of the names its group holds less itself (group_facts.GEO), a line of the group read for a name
 SPELLINGS = {"each": "each({line})", "othersof": OTHERS, "place": "rank({line})", "placed": "placed({line})", "deriv": "{line}~d", "ratio": "{a}~/~{b}", "sweff": "sweff:{n}", "swings": "swings:{n}", "rspec": "rspec",
@@ -355,7 +356,8 @@ def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):
         sorted((sect, key, c) for (sect, key), c in cls.items() if (sect == "machines" and key in regs and c != "indicator") or ((sect == "lines" or key in PRESET_WORDS) and c != "preset") or (sect == "parts" and c != "fact")))
     chk("...the class is what the spelling says: a head with its numbers and its input open an indicator; a number fixed, an input filled, two heads, a saved line named, a grouping written a preset",
         [RL.klass(s_) for s_ in ("close", "dollars", "flow", "sma:{n}", "each({line})", "{a}~/~{b}", "{line}~d", "sma:{n}(dollars)", "sma:20", "ret:231(lag:21)", "close~%~sma:{n}", "$netflow:{n}", "close~/~othersgeo")]
-        == ["fact", "fact", "indicator", "indicator", "indicator", "indicator", "indicator", "preset", "preset", "preset", "preset", "preset", "preset"])
+        == ["fact", "fact", "indicator", "indicator", "indicator", "indicator", "indicator", "preset", "preset", "preset", "preset", "preset", "preset"]
+        and by("name", "machines")["std"]["class"] == "indicator" and by("name", "machines")["std"]["taken"] and RL.klass(_spelling("std")) == "indicator")
     chk("...the book's lines are the language's, each saying whose it is; a universe has no book", set(BOOK) == set(RL.BOOK) and by("name", "book")["position:entry"]["line"] == "sell" and by("name", "book")["trade:gain"]["line"] == "any" and S["universe"]["book"] == [], by("name", "book"))
     chk("...a tile's kind says what the map can show, with a fund's reasons", by(TILE, "measures")["netflow"]["signed"] is True and by(TILE, "measures")["pe"]["no_fund"] and set(by(TILE, "lines")) == set(LN.table()), S[TILE]["measures"][:2])
     chk("...every machine of the registry is offered with its words or named as not offered: a new one fails here until it has them", set(I.REGISTRY) <= set(MACHINES) | NOT_OFFERED, sorted(set(I.REGISTRY) - set(MACHINES) - NOT_OFFERED))
