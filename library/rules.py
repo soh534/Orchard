@@ -101,8 +101,7 @@ WORDS = {
              "while": {"top": ("is within the top", "number"), "nottop": ("is outside the top", "number")}},
 }
 OBJECTS = {"number": "a number", "line": "a line it is comparable with"}   # what a word's object may be
-CANDLE_PARTS = {"open": ("price", True), "high": ("price", True), "low": ("price", True), "close": ("price", True),
-                "volume": ("volume", True), "dollars": ("dollars", False), "flow": ("dollars", False)}   # THE CANDLE'S OWN PARTS (the money flow, 2026-11-02: dollars, signed): what each measures, and whether that is its security's own (shares, a price) or any security's (dollars)
+CANDLE_PARTS = ("open", "high", "low", "close", "volume", "dollars", "flow")   # THE CANDLE'S OWN PARTS (the money flow, 2026-11-02: dollars, signed); what each measures is its machine's declaration (indicators.REGISTRY)
 BOOK = {"position:entry": ("price", "sell"), "position:sold": ("sold", "sell"), "position:held": ("held", "sell"), "trade:gain": ("gain", "any")}   # THE BOOK'S LINES (2026-10-17 / 2026-10-18): what each measures and whose line it is - the position's a sell line's, the last trade's any line's
 TAKES = ("highest", "lowest")                        # how a stretch of a line's candles is read (2026-10-18)
 TIMED = ("volume", "dollars", "change of price", "change of volume", "change of dollars")   # what a line measures when its value is an amount over its candle's trading time
@@ -110,12 +109,8 @@ LINEAR = ("sma", "ema", "wma", "hull")               # the averages of such an a
 READING = ("offset", "at", "take", "n", "since")     # where a side reads its line
 LAST_GONE = "'last' was replaced (2026-10-18): a side reads the highest or the lowest of its last n candles, or a row holds on each of its last n candles - remove this strategy and add it again"
 HELD_GONE = "the position held and the last trade are lines now (2026-10-18): the position \u00b7 candles held, the last trade \u00b7 gain - remove this strategy and add it again"
-PRICE_LINES = ("sma", "ema", "kama", "vwema", "wma", "hull")
-OWN_KIND = {"ret": "return", "ln": "log"}            # lines that are their own kind of number (2026-10-21): the return over n candles (signed, a share); the log of a line (2026-11-04)
-OF_INNER = ("sum",)                                  # lines that measure what their source line measures: a sum of dollars is dollars
-AVERAGES_OF_DOLLARS = {"dvol": "sma"}                # THE ONE DOLLAR VOLUME (2026-11-04): an average of the candle's dollars under its own name: it measures dollars, an amount; a group adds it up
-LEVELS = ("rsi", "crsi", "ibs", "adx", "chop", "cmf", "atr", "rangepct", "beta", "wiggle", "breadth")   # breadth: a universe's line (breadth.py, 2026-10-20) - its own kind of number
-PRICED_LEVELS = ("atr",)                             # a level measured in its security's price: compared only on the same security, added to its price
+AVERAGES_OF_DOLLARS = {"dvol": "sma"}                # THE ONE DOLLAR VOLUME (2026-11-04): an average of the candle's dollars under its own name, by the average it is (per_chain: how a number converts through it)
+FACT_LEVELS = ("breadth",)                           # a universe's line (breadth.py, 2026-10-20) that is its own kind of number; a machine's measure is its declaration (indicators.REGISTRY)
 RATIO_SEP = "~/~"                                    # indicators.RATIO_SEP: a ratio of two indicators is a line
 
 
@@ -145,69 +140,95 @@ def family(spec):
         return "rank"
     if name in ("group", "gvalue", "othersgeo", "groupgeo", "placed"):   # placed: how many hold a place in its group by a line - a count, a line a place is read against (the place from the bottom: placed + 1 - rank)     # a group's own line (group_facts, 2026-10-23): a line, 100 at the candle read; its value of a line; the geometric average of its group, or of its others, one line through time
         return "line"
-    if name in CANDLE_PARTS or name in PRICE_LINES or name in LEVELS or name in OWN_KIND or name in OF_INNER or name in AVERAGES_OF_DOLLARS:
+    if name in FACT_LEVELS:
+        return "line"
+    if name in _ind.REGISTRY and _ind.REGISTRY[name][3] is not None and _ind.declared(name) not in (None, _ind.SPREAD):   # a machine with one line whose declaration gives its output a unit
         return "line"
     return None
 
 
 def measures(spec, chart=None):
-    """WHAT A LINE MEASURES (2026-10-09): two lines are comparable when they measure the same thing. ("price", security) - a price: the
-    candle's open, high, low, close, an average of them, the position's entry price - its source's (~s) security or the chart's;
-    ("volume", security) its shares; ("dollars",) dollar volume, any security's; (name, security) - a level in its security's price
-    (PRICED_LEVELS); (name,) - a level that is its own kind of number (RSI is RSI on any security), the position's share sold; an average
-    measures its source; a change per candle (~d) the change of what its line measures; None - a line nothing else compares with (a ratio:
-    its units are its operands'; swings, MACD). `chart` = the chart's security; None when not known (a line with no source then measures
-    the chart's, whichever that is)."""
-    import indicators as _ind
+    """WHAT A LINE MEASURES - THE UNIT OF ITS VALUE (2026-10-09; one declaration per machine, 2026-11-17): two lines are comparable when
+    their units are equal. ("price", security) - a price: the candle's open, high, low, close, an average of them, the position's entry
+    price - its source's (~s) security or the chart's; ("volume", security) its shares; ("dollars",) dollar volume, any security's;
+    (name, security) - a level in its security's price (indicators.PRICED); (word,) - a level that is its own kind of number (RSI is RSI on
+    any security, a return, a log), the position's share sold; a machine whose output has its input's unit measures its input; a total over
+    n candles its input's unit per n candles; a change per candle (~d) the change of what its line measures; None - a line nothing else
+    compares with (swings, MACD, a spread). Each machine's unit is its declaration (indicators.REGISTRY), read by unit_of alone. `chart` =
+    the chart's security; None when not known (a line with no source then measures the chart's, whichever that is)."""
     bk = book_line(spec)
     if bk:
         return ("price", chart) if BOOK[bk][0] == "price" else (BOOK[bk][0],)
     if family(spec) != "line":
         return None
+    return unit_of(spec, chart)
+
+
+def unit_of(spec, chart=None):
+    """THE UNIT OF A LINE'S VALUE, BY ITS MACHINES' DECLARATIONS ALONE (indicators.REGISTRY's last field), whatever words the line speaks:
+    the unit of its innermost line, carried out through each machine around it - its input's (INPUT), its input's per n candles (TOTAL),
+    its own (a part's quantity, PRICED, its own word), none (SPREAD, None). measures (what a rule may compare) and drawn (where a line is
+    drawn) both read it."""
+    import indicators as _ind
+    bk = book_line(spec)
+    if bk:
+        return ("price", chart) if BOOK[bk][0] == "price" else (BOOK[bk][0],)
     rt = _ind.split_ratio(spec)
-    if rt is not None:                                          # A RATIO (2026-10-20): its own kind of number - what A measures over what B measures; an average of it measures the same;
-        outers, a, b = rt                                       # A DISTANCE (2026-10-21, A~%~B = A / B - 1): a share, signed - its own kind too
-        own = [_ind.spec_name(o) for o in outers if _ind.spec_name(o) in OWN_KIND]
-        if own:                                                 # a return of a ratio is a return (2026-11-04): its own kind, whatever it is of
-            return ("change of " * outers.count("~d") + OWN_KIND[own[0]],)
-        if any(_ind.spec_name(o) not in PRICE_LINES for o in outers if o != "~d"):
-            return None
-        ma, mb = (measures(_ind._OPERAND.match(p).group(1), chart) for p in (a, b))
-        return None if (ma is None or mb is None) else ("change of " * outers.count("~d") + ("distance" if _ind.ratio_sep(spec) == _ind.DIST_SEP else "ratio"), ma, mb)
+    if rt is not None:                                          # A RATIO (2026-10-20): its own kind of number - what A measures over what B measures;
+        outers, a, b = rt                                       # A DISTANCE (2026-10-21, A~%~B = A / B - 1): a share, signed - its own kind too; the machines around it carry its unit out
+        ma, mb = (unit_of(_ind._OPERAND.match(p).group(1), chart) for p in (a, b))
+        m = None if (ma is None or mb is None) else ("distance" if _ind.ratio_sep(spec) == _ind.DIST_SEP else "ratio", ma, mb)
+        for o in reversed(outers):
+            m = (("change of " + m[0],) + m[1:] if m is not None else None) if o == "~d" else _carried(o, m, chart)
+        return m
     base, tk, _res = _ind.split_source(spec)
     core, k = _ind.split_deriv(base)
-    m = _measures_of(core, tk or chart)
+    m = _unit_of_core(core, tk or chart)
     return m if (m is None or not k) else ("change of " * k + m[0],) + m[1:]
 
 
-def _measures_of(core, sec):
+def _carried(own, m, sec, under=True):
+    """The unit of machine `own` (its name and numbers) over a line of unit `m` (None: a line of no unit; `under` False: no line under it,
+    the candles): its declaration applied."""
+    import indicators as _ind
+    name = _ind.spec_name(own)
+    d = _ind.declared(name)
+    if d == _ind.INPUT:
+        return m if under else ("price", sec)
+    if d == _ind.TOTAL:
+        return None if m is None else (m if len(m) > 1 else m + (None,)) + ((PER, int(_ind.parse_spec(own)[1][0])),)   # its input's quantity per n candles: the window rides as its own part, the quantity and its security where they were
+    if d == _ind.PRICED:
+        return (name, sec)
+    if d in _ind.PARTS_MEASURE:
+        if under:
+            return None
+        return ("dollars",) if d == "dollars" else (d, sec)
+    if d is None or d == _ind.SPREAD:
+        return None
+    return (d,)
+
+
+def _unit_of_core(core, sec):
     import indicators as _ind
     name = _ind.spec_name(core)
-    inner = _ind.split_of(core)[1]
-    if name in OWN_KIND:                                        # the return over n candles: its own kind, on any security (2026-10-21)
-        return (OWN_KIND[name],)
+    own, inner = _ind.split_of(core)
     if name in ("group", "gvalue", "othersgeo", "groupgeo"):    # a group's line measures its own grouping (2026-10-23): comparable with its own averages alone
         import group_facts as _gf
         sp = _gf.split(core)
         if sp and sp[0] == "gvalue":                            # a line it takes from its members measures what that line measures; a price is its own line's, comparable with its own averages alone
             m_ = measures(sp[2], sec)
             return ("group", _gf._g.tag(sp[1])) if (m_ and m_[0] == "price") else m_
+        if sp is None and "~g" not in core:                     # a member's leaf read inside each: the group on view, the member's own
+            return ("group", None)
         return ("group", _gf._g.tag(sp[1])) if sp else None
-    if name in AVERAGES_OF_DOLLARS:
-        return ("dollars",)
-    if name in OF_INNER:                                        # a sum over n candles measures what it sums
-        return None if inner is None else measures(_ind._OPERAND.match(inner.strip()).group(1), sec)
-    if name in CANDLE_PARTS and inner is None:
-        what, own = CANDLE_PARTS[name]
-        return (what, sec) if own else (what,)
-    if name in PRICE_LINES:                                     # an average measures what its source measures (2026-10-15): the price, or the line it is of
-        if inner is None:
-            return ("price", sec)
-        m_ = _ind._OPERAND.match(inner.strip())
-        return None if m_.group(2) else measures(m_.group(1), sec)
-    if name in LEVELS:
-        return (name, sec) if name in PRICED_LEVELS else (name,)
-    return None
+    if name in FACT_LEVELS:
+        return (name,)
+    if name not in _ind.REGISTRY:
+        return None
+    if inner is None:
+        return _carried(own, None, sec, under=False)
+    m_ = _ind._OPERAND.match(inner.strip())
+    return _carried(own, None if (m_ is None or m_.group(2)) else unit_of(m_.group(1), sec), sec)   # one column of a machine of several carries no unit
 
 
 def _reads_candles(spec):
@@ -221,7 +242,7 @@ NO_HIGH_LOW = "a group's line has no highs and lows"
 
 
 def _measured(spec):
-    """What a line measures, its changes aside; None when it says nothing."""
+    """What a line measures, its changes aside (a total over n candles measures its quantity, per n candles); None when it says nothing."""
     m = measures(spec)
     if m is None:
         return None
@@ -249,7 +270,7 @@ def group_take(spec):
         raise ValueError("%s says nothing of what it measures: a group can neither add it up nor average it" % _ind.spoken(spec))
     if what in ("dollars", "volume"):
         return "sum"
-    if what in PRICED_LEVELS:
+    if _ind.declared(what) == _ind.PRICED:
         raise ValueError("%s is measured in its security's price: a group has no price but its line, and its line has no highs and lows" % _ind.spoken(spec))
     if what == "price":
         if read == {"open"}:
@@ -262,17 +283,14 @@ def group_take(spec):
 
 CIRCLE_NO_MEMBER = "a lifelong circle is no member of a universe: read its place among the lifelong clusters"
 CIRCLE_NOT_IN_GROUP = "a lifelong circle is a group, not a member of one: read its place among the lifelong clusters"
-PRICE_SHAPED = ("kalman", "poly", "lag", "boll", "spectrum", "macd")   # machines that say nothing of what they measure, but draw in their line's price
-
-
 def rank_refusal(spec):
     """A RANK READS WHAT HAS NO SCALE (2026-11-04, decided under the law - nothing a person can select may be meaningless): why a place among peers by this line means nothing,
     in words, or None when it means something. A price level, or a machine over one that is itself a level (SMA 50, the ATR), ranks a name by dollars a share, and a group's line is 100 at its own start.
     A return, a distance to an average, a ratio, net flow, volume and breadth have no such scale."""
     import indicators as _ind
     what = _measured(spec)
-    level = what == "price" or what in PRICED_LEVELS
-    if not level and what is None and _ind.split_ratio(spec) is None and _ind.spec_name(_ind.split_source(spec)[0]) in PRICE_SHAPED:
+    level = what == "price" or _ind.declared(what) == _ind.PRICED
+    if not level and what is None and _ind.split_ratio(spec) is None and _ind.declared(_ind.spec_name(_ind.split_source(spec)[0])) in (_ind.INPUT, _ind.SPREAD):   # a machine that says nothing a rule reads, counted in its line's units (a band, MACD, a spread): a level when its line is
         inner = _ind.split_of(_ind.split_source(spec)[0])[1]
         level = inner is None or rank_refusal(inner) is not None
     if not level:
@@ -281,9 +299,8 @@ def rank_refusal(spec):
 
 
 def units(spec, chart=None):
-    """WHAT A LINE IS COUNTED IN (2026-10-17, '+ k x line'): what may be added to it - ("price", security) for a price, an average of one,
-    a distance in that price (the ATR) and a change of any of them; ("volume", security) and ("dollars",) likewise; a level its own kind
-    (name,); the position's entry price its security's price, its share sold a share. None: a line nothing adds to (a ratio, MACD,
+    """WHAT A LINE IS COUNTED IN (2026-10-17, '+ k x line'): what may be added to it - its unit (unit_of, its machines' declarations), its
+    changes aside, a level measured in its security's price (the ATR) counted in that price. None: a line nothing adds to (a ratio, MACD,
     swings)."""
     import indicators as _ind
     bk = book_line(spec)
@@ -292,24 +309,46 @@ def units(spec, chart=None):
     if family(spec) != "line" or _ind.ratio_sep(spec):
         return None
     base, tk, _res = _ind.split_source(spec)
-    return _units_of(_ind.split_deriv(base)[0], tk or chart)
+    m = _unit_of_core(_ind.split_deriv(base)[0], tk or chart)
+    return ("price",) + m[1:] if (m is not None and _ind.declared(m[0]) == _ind.PRICED) else m
 
 
-def _units_of(core, sec):
+def drawn(spec):
+    """WHERE A LINE IS DRAWN (2026-11-17, an indicator is drawn where what it measures is drawn): 'over' - on the pane of the line it is an
+    indicator of, when its unit equals that line's (unit_of, the machines' one declaration: an average, a lag, a band of a line, an RSI of an
+    RSI - read against it, a crossing on the picture is a crossing); 'candles' - a machine of the candles whose unit is their price, on them;
+    'own' - a pane of its own: a unit of its own (an RSI of a price, a return, a total over n candles, a rank, a count), a ratio or a distance
+    itself, a change per candle. Inside each(...), the line every member reads; a strategy's marks are on its candles. By the unit alone,
+    never a line's name on the page."""
     import indicators as _ind
-    name = _ind.spec_name(core)
-    inner = _ind.split_of(core)[1]
-    if name in CANDLE_PARTS and inner is None:
-        what, own = CANDLE_PARTS[name]
-        return (what, sec) if own else (what,)
-    if name in PRICE_LINES:
-        if inner is None:
-            return ("price", sec)
-        m_ = _ind._OPERAND.match(inner.strip())
-        return None if m_.group(2) else units(m_.group(1), sec)
-    if name in LEVELS:
-        return ("price", sec) if name in PRICED_LEVELS else (name,)
-    return None
+    base = _ind.split_source(_ind.resolve(spec))[0]
+    if base.startswith("rule:") or family(base) == "swings":
+        return "candles"
+    if _ind.is_each(base):
+        base = _ind.split_of(base)[1]
+    if _ind.split_deriv(base)[1]:
+        return "own"                                            # a change per candle: its own kind
+    rt = _ind.split_ratio(base)
+    if rt is not None:
+        if not rt[0] or rt[0][0] == "~d":
+            return "own"                                        # a ratio or a distance itself, or a change of one
+        inner = _ind.join_ratio(rt[0][1:], rt[1], rt[2], _ind.ratio_sep(base))
+    else:
+        inner = _ind.split_of(base)[1]
+    m = unit_of(base)
+    if m is None:
+        return "own"
+    if inner is None:
+        return "candles" if m == unit_of("close") else "own"
+    return "over" if m == unit_of(inner) else "own"
+
+
+PER = "per candles"                                  # a unit's part saying it is its quantity totalled over n candles: (PER, n)
+
+
+def windows(m):
+    """The windows a unit is totalled over, outermost last: (n, ...) - () for a unit of one candle."""
+    return tuple(x[1] for x in m[1:] if isinstance(x, tuple) and len(x) == 2 and x[0] == PER)
 
 
 def comparable(a, b, chart=None):
@@ -319,7 +358,7 @@ def comparable(a, b, chart=None):
     if a == b:
         return family(a) == "line"
     ma, mb = measures(a, chart), measures(b, chart)
-    if ma is None or mb is None or ma[0] != mb[0]:
+    if ma is None or mb is None or ma[0] != mb[0] or windows(ma) != windows(mb):   # a total over n candles with a total over the same n alone
         return False
     if ma[0] == "ratio":                                        # a ratio with a ratio of the same things (2026-10-20)
         return ma == mb
@@ -330,7 +369,7 @@ def same_units(a, b, chart=None):
     """May line `b` be added to line `a` (k x b)? Both counted in the same units (units), the security not known on one side taken as
     any."""
     ua, ub = units(a, chart), units(b, chart)
-    if ua is None or ub is None or ua[0] != ub[0]:
+    if ua is None or ub is None or ua[0] != ub[0] or windows(ua) != windows(ub):
         return False
     return len(ua) == 1 or ua[1] is None or ub[1] is None or ua[1] == ub[1]
 
@@ -1106,6 +1145,28 @@ def _selftest():
     chk("THE WRITER WRITES EVERY FACT ONE WAY - a rule's: two spellings of one rule (its keys in another order, 5.0 for 5, a line's number and parentheses written another way) are one string; written again it is itself, a cost suffix in its writer's text, and it decodes to the rule",
         w_a == w_b and written(w_a) == w_a and written(as_page(r_a) + "~c0.0050/1.0/100/0") == w_a + "~c0.005/1/100/0" and decode(w_a)["buy"][0]["while"][0]["obj"]["num"] == 5
         and decode(w_a)["sell"][0]["while"][0]["src"] == "rsi:2" and resolved(as_page(r_b)) == w_a, (w_a[:60], w_b[:60]))
+    # ONE DECLARATION: every machine of the registry says the unit of its output where it is defined; where it is drawn and what it is compared with both come from that alone
+    import indicators as I_d
+    usual = lambda k: k + (":" + ",".join(str(p[1]) for p in I_d.PARAMS.get(k, [])) if I_d.PARAMS.get(k) else "")
+    word = lambda d: d not in (I_d.INPUT, I_d.TOTAL, I_d.SPREAD, I_d.PRICED, None) + I_d.PARTS_MEASURE
+    bare_wrong = {k: drawn(usual(k)) for k in I_d.REGISTRY if I_d.REGISTRY[k][3] is not None and (drawn(usual(k)) == "candles") != (I_d.declared(k) in (I_d.INPUT, "price"))}
+    ones = [k for k, v in I_d.REGISTRY.items() if v[1] == "c" and v[3] is not None and k != "close"]
+    over_wrong = {}
+    for x in ("rsi:14", "close~/~sma:5", "ret:5"):
+        for k in ones:
+            same = I_d.declared(k) == I_d.INPUT or (word(I_d.declared(k)) and (I_d.declared(k),) == unit_of(x))
+            got = (drawn(usual(k) + "(" + x + ")") == "over", comparable(usual(k) + "(" + x + ")", x), unit_of(usual(k) + "(" + x + ")") == unit_of(x))
+            if got != (same, same and family(usual(k) + "(" + x + ")") == "line", same):
+                over_wrong[usual(k) + "(" + x + ")"] = got
+    chk("ONE DECLARATION - AN INDICATOR IS DRAWN WHERE WHAT IT MEASURES IS DRAWN: every machine of the registry declares the unit of its output (a machine without one is refused); a machine of one line over an RSI, a ratio and a return is drawn on that line's pane, compared with it and of its unit exactly when its declaration gives its input's unit; "
+        "of the candles, on them exactly when its unit is their price. The world: an average, a lag, a fit of a line on its pane and comparable with it, an RSI of an RSI too; a total over n candles its own pane and no comparison with what it totals (an average of the same n is); an RSI of a price, a return, a ratio, a change, a rank their own",
+        not bare_wrong and not over_wrong and I_d.declarations_refused(I_d.REGISTRY) == [] and I_d.declarations_refused({"new": (None, "c", ("line",), "line")}) == ["new"]
+        and drawn("each(ema:4(close~/~othersgeo))") == "over" and drawn("each(sma:12(close~/~othersgeo))") == "over" and drawn("each(rsi:14(close~/~othersgeo))") == "own"
+        and drawn("sma:5(rsi:14(close~/~othersgeo))") == "over" and drawn("rsi:14(rsi:14)") == "over" and comparable("rsi:14(rsi:14)", "rsi:14")
+        and drawn("sum:21(flow)") == "own" and not comparable("sum:21(flow)", "flow") and comparable("sum:21(flow)", "sum:21(flow)~s/1D") is not None and comparable("sma:21(flow)", "flow") and drawn("sma:21(flow)") == "over"
+        and comparable("lag:21", "close") and comparable("kalman:0.1", "close") and drawn("kalman:0.1") == "candles" and drawn("rvwap") == "candles" and drawn("atr:14") == "own"
+        and drawn("sma:20") == "candles" and drawn("rsi:14") == "own" and drawn("ret:21") == "own" and drawn("close~/~sma:5") == "own" and drawn("sma:3(close~/~sma:5)") == "over"
+        and drawn("sma:3(close~/~sma:5)~d") == "own" and drawn("rank~usp500(sma:5)") == "own", (bare_wrong, over_wrong))
     print("RESULT: " + ("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
     return not fails
 

@@ -5483,6 +5483,50 @@
     log(ok, NAME, note);
   });
 
+  // AN INDICATOR IS DRAWN WHERE WHAT IT MEASURES IS DRAWN (rules.drawn, the server's word): on a lifelong cluster's chart, each member ÷ the others,
+  // EMA 4 and SMA 12 of it in that line's pane - each member's average in the member's colour, told apart by its stroke, drawn over the member's own
+  // base (one base per pane) - an RSI of the line in a pane of its own and an SMA of the RSI in the RSI's; no chip's words carry a "$"
+  await step("an indicator is drawn where what it measures is drawn: on a lifelong cluster's chart EMA 4 and SMA 12 of each member ÷ the others in that line's pane, each member's colour told apart by stroke on its line's base; an RSI of the line its own pane, an SMA of the RSI in the RSI's; no chip's words carry a $", async () => {
+    let ok = false, note = "";
+    const n0 = activeInds.length, chartWas = _dockOpen.chart, avgWas = $("groupAvg").value, sresWas = $("indSres").value, typeWas = $("indType").value, perWas = $("indPeriod").value, onWas = $("indOn").value;
+    try {
+      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
+      let L = null;
+      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 5000)); }
+      const lin = (L.lineages || []).find(x => x.name === ID.GLW);
+      if (!lin) { throw new Error("no lifelong cluster named by GLW in the clustering: " + JSON.stringify((L.lineages || []).length)); }
+      _dockOpen.chart = true;
+      chartGroupAvg("GLW", Object.assign({}, g, { id: lin.id, as_of: L.b }));
+      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      click(periodBtn("6M")); flush();
+      const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); };
+      pick("others"); $("indSres").value = ""; $("indAdd").click(); flush();
+      const P = activeInds[activeInds.length - 1];
+      const on = (k, x, n) => { pick(k); $("indSres").value = ""; $("indOn").value = "chip:" + x.id; $("indOn").dispatchEvent(new Event("change")); flush(); if (n != null) { $("indPeriod").value = String(n); } $("indAdd").click(); flush(); return activeInds[activeInds.length - 1]; };
+      const E4 = on("ema", P, 4), S12 = on("sma", P, 12), R = on("rsi", P, 14), SR = on("sma", R, 5);
+      pick("ema"); $("indSres").value = ""; $("indOn").value = "line:" + lineFill("others"); $("indOn").dispatchEvent(new Event("change")); flush(); $("indPeriod").value = "4"; $("indAdd").click(); flush();
+      const EL = activeInds[activeInds.length - 1];   // an EMA of the saved line itself, picked in the 'on' menu: its words are the line's, the server's
+      await until(() => { flush(); return [P, E4, S12, R, SR].every(x => drawnOf(x) !== undefined); }, 30000);
+      const homes = { line: homeOf(P) === P.id, ema: homeOf(E4) === P.id, sma: homeOf(S12) === P.id, rsi: homeOf(R) === R.id, smaOfRsi: homeOf(SR) === R.id };
+      const words = [P, E4, S12, R, SR, EL].map(indLabel), shown = $("indChips").innerText, noDollar = words.every(w => !w.includes("$")) && !shown.includes("$") && EL.of === lineFill("others") && words[5] === "EMA 4 of " + indLabel(P);   // no chip word on the page carries a saved line's $name
+      const pane = () => [...$("stockBody").querySelectorAll("svg")].find(s2 => s2.dataset.ylog === "1" && s2 !== $("priceChart"));
+      let paths = [];
+      await until(() => { paint(); const p2 = pane(); paths = p2 ? [...p2.querySelectorAll("path.pline")] : []; return paths.some(e => (e.getAttribute("data-line") || "").includes("EMA 4")) && paths.some(e => (e.getAttribute("data-line") || "").includes("SMA 12")); }, 180000);
+      const by = {};
+      for (const e of paths) { const nm = e.getAttribute("data-line") || "", tk = nm.split(" ")[0]; (by[tk] = by[tk] || []).push({ nm, base: e.getAttribute("data-base"), dash: e.getAttribute("stroke-dasharray"), color: e.getAttribute("stroke") }); }
+      const members = Object.keys(by).filter(tk => by[tk].some(x => x.nm.includes("EMA 4")));
+      const per = members.map(tk => { const M = by[tk], line = M.find(x => !x.dash), e = M.find(x => x.nm.includes("EMA 4")), s = M.find(x => x.nm.includes("SMA 12")); return { tk, ok: !!(line && e && s && line.base != null && e.base === line.base && s.base === line.base && e.color === line.color && s.color === line.color && e.dash && s.dash && e.dash !== s.dash) }; });
+      const oneBase = per.length > 1 && per.every(x => x.ok);
+      ok = Object.values(homes).every(Boolean) && noDollar && oneBase;
+      note = "where each is drawn " + JSON.stringify(homes) + " (the server's words: " + [P, E4, S12, R, SR].map(x => drawnOf(x)).join(", ") + ") · the words " + JSON.stringify(words) + " · the chips row " + JSON.stringify(shown.slice(0, 400)) + " · " + per.length + " members with both averages in the line's pane, each on its line's base in its colour, its own stroke: " + per.filter(x => x.ok).length;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      activeInds.splice(n0); _dockOpen.chart = chartWas; flush();
+      $("groupAvg").value = avgWas; $("indSres").value = sresWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; $("indOn").value = onWas; flush();
+    }
+    log(ok, "an indicator is drawn where what it measures is drawn", note);
+  });
+
   // ONE TREATMENT FOR A NAME NOT IN THE CLUSTER, IN BOTH PANES: a lifelong cluster whose members change inside the view - GLW's of the
   // S&P 500 + macro clustering over all history, re-formed each month: names leave it at a re-forming, others join - charted over the last
   // six months, rebalanced when its members change, with each member ÷ the others on. The members' lines and the preset name the same
