@@ -9571,7 +9571,8 @@
   // click on it charts the cluster as any header does. A STEP ASSERTS THE RULE AND OPENS WHAT IT NEEDS: every setting the layout reads is
   // set here and restored (universe, grouping, cadence, size, its reading, colour, the docks, the pane's width), the reach law is held on the
   // narrowest header whatever its text shows, and the cut rule is asserted as properties of every header, never one box's outcome. Which
-  // of number and name a narrow box keeps is the standing ruling (the number outranks the name while it fits); nothing here decides it.
+  // THE HEADER IS ITS NAME, THEN ITS NUMBER, LAID FROM THE LEFT, AND WHAT DOES NOT FIT IS CUT (headerFit, one rule): the number whole or absent, shown only when the
+  // whole name and the whole number fit; the name cut at a character with its ellipsis; nothing only where not one character with it fits.
   await step("treemap: a territory narrower than its name keeps its header - cut, its whole name on hover, a click charts the cluster", async () => {
     let ok = false, note = "", key = "";
     const was = { uni: $("mapUniverse").value, grp: $("mapGroup").value, win: $("cmWindow").value, cad: $("cmCad").value, size: $("sizeMetric").value, as: $("measureAs").value, color: $("colorMetric").value };
@@ -9582,29 +9583,41 @@
       panelOpen = false; paint();
       set("mapUniverse", "sp500", "change");
       set("mapGroup", "tree", "input"); set("cmWindow", "all", "input"); set("cmCad", "", "input"); set("measureAs", "area", "change"); set("sizeMetric", "marketcap", "change"); set("colorMetric", "return", "change");
-      el.style.flex = "0 0 320px"; paint();
       const nameOf = d => String(d.data.label != null ? d.data.label : d.data.name);
       const hdrs = () => [...el.querySelectorAll("g.hdr")].map(g => ({ g, d: d3.select(g).datum() })).filter(h => !!h.d);
-      await mapFrameIs(() => { paint(); return /^clusters · all history to/.test($("legClu").textContent) && mapStamp("color") === "return" && mapStamp("size") === "marketcap" && _mapBox.w <= 320 && el.querySelectorAll("g.leaf").length > 0; }, 400000); paint();   // the lifelong frame laid in the narrow box
-      const have = new Set(hdrs().map(h => h.d)), owed = new Set();   // every box a drawn tile sits in is owed a header (a block of one tile repeats its cell, a flat plane has none)
-      for (const g of el.querySelectorAll("g.leaf")) { let n = d3.select(g).datum().parent; while (n && n.depth >= 1) { owed.add(n); n = n.parent; } }
-      const due = [...owed].filter(b => !(b.data && b.data.flat) && !(b.children.length === 1 && b.children[0].data && b.children[0].data.row));
-      const missing = due.filter(b => !have.has(b)).map(nameOf);
-      // THE CUT RULE, AS PROPERTIES OF EVERY HEADER: its text no wider than its box; a name shown is the whole name or a beginning of it with
-      // "…"; a header with no text at all only where its strip is narrower than its number and narrower than one letter with "…"
-      const ctx = document.createElement("canvas").getContext("2d");
-      const groups = hdrs().filter(h => h.d.data.nd && h.d.data.recipe && !h.d.data.container), broken = [];
-      for (const h of groups) {
-        const t = h.g.querySelector("text"), tsp = [...t.querySelectorAll("tspan")], shown = tsp.length ? tsp[0].textContent : "", wBox = h.d.x1 - h.d.x0;
-        const whole = nameOf(h.d) + (h.d.depth === 1 && h.d.data.mark ? " " + h.d.data.mark : ""), cs = getComputedStyle(t);
-        ctx.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
-        const num = fmt("return", h.d.data.score != null ? h.d.data.score : d3.mean(h.d.leaves(), L => L.data && L.data.row ? L.data.row.cl : undefined));
-        if (t.getComputedTextLength() > wBox) { broken.push(nameOf(h.d) + ": text " + Math.round(t.getComputedTextLength()) + " px in a " + Math.round(wBox) + " px box"); }
-        if (shown && shown !== whole && !(shown.endsWith("\u2026") && whole.startsWith(shown.slice(0, -1)))) { broken.push(nameOf(h.d) + ": shows '" + shown + "' of '" + whole + "'"); }
-        if (!t.textContent && !((wBox - 7) < ctx.measureText(num).width && (wBox - 7) < ctx.measureText(whole[0] + "\u2026").width)) { broken.push(nameOf(h.d) + ": empty in " + Math.round(wBox) + " px, room for '" + num + "' or '" + whole[0] + "\u2026'"); }
+      // THE CUT RULE, AS PROPERTIES OF EVERY HEADER, at every width the pane is laid at: its text no wider than its box; a name shown is the
+      // whole name or a beginning of it with "…"; a number shown only beside the whole name; no text at all only where not one letter with
+      // "…" fits. Across the widths the three kinds are met: wide enough for both, for the name alone, narrower than the name.
+      const ctx = document.createElement("canvas").getContext("2d"), broken = [], kinds = { both: 0, name: 0, cut: 0, none: 0 }, widths = [];
+      let missing = [], due = [], groups = [];
+      for (const W of [320, 260, 220, 180, 150]) {
+        el.style.flex = "0 0 " + W + "px"; paint();
+        await mapFrameIs(() => { paint(); return /^clusters · all history to/.test($("legClu").textContent) && mapStamp("color") === "return" && mapStamp("size") === "marketcap" && Math.abs(_mapBox.w - W) < 2 && el.querySelectorAll("g.leaf").length > 0; }, 400000); paint();
+        const have = new Set(hdrs().map(h => h.d)), owed = new Set();   // every box a drawn tile sits in is owed a header (a block of one tile repeats its cell, a flat plane has none)
+        for (const g of el.querySelectorAll("g.leaf")) { let n = d3.select(g).datum().parent; while (n && n.depth >= 1) { owed.add(n); n = n.parent; } }
+        due = [...owed].filter(b2 => !(b2.data && b2.data.flat) && !(b2.children.length === 1 && b2.children[0].data && b2.children[0].data.row));
+        missing = missing.concat(due.filter(b2 => !have.has(b2)).map(d => W + "px " + nameOf(d)));
+        groups = hdrs().filter(h => h.d.data.nd && h.d.data.recipe && !h.d.data.container);
+        for (const h of groups) {
+          const t = h.g.querySelector("text"), tsp = [...t.querySelectorAll("tspan")], shown = tsp.length ? tsp[0].textContent : "", wBox = h.d.x1 - h.d.x0;
+          const whole = nameOf(h.d) + (h.d.depth === 1 && h.d.data.mark ? " " + h.d.data.mark : ""), cs = getComputedStyle(t);
+          ctx.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+          if (t.getComputedTextLength() > wBox) { broken.push(W + "px " + nameOf(h.d) + ": text " + Math.round(t.getComputedTextLength()) + " px in a " + Math.round(wBox) + " px box"); }
+          if (shown && shown !== whole && !(shown.endsWith("\u2026") && whole.startsWith(shown.slice(0, -1)))) { broken.push(W + "px " + nameOf(h.d) + ": shows '" + shown + "' of '" + whole + "'"); }
+          if (!t.textContent && !((wBox - 7) < ctx.measureText(whole[0] + "\u2026").width)) { broken.push(W + "px " + nameOf(h.d) + ": empty in " + Math.round(wBox) + " px, room for '" + whole[0] + "\u2026'"); }
+          if (tsp.length > 1 && shown !== whole) { broken.push(W + "px " + nameOf(h.d) + ": its number beside a cut name '" + shown + "'"); }
+          kinds[tsp.length > 1 ? "both" : shown === whole ? "name" : shown ? "cut" : "none"]++;
+        }
+        widths.push(W + "px " + groups.length);
       }
-      const cut = groups.filter(h => h.g.querySelector("text").textContent.indexOf(nameOf(h.d)) !== 0);   // the headers that do not show the whole name
-      if (missing.length || !cut.length) { throw new Error((due.length - missing.length) + "/" + due.length + " boxes have their header" + (missing.length ? " (none for " + missing.slice(0, 5).join(", ") + ")" : "") + " · " + cut.length + " headers cut at " + _mapBox.w + "px"); }
+      // THE THREE CASES BY CONSTRUCTION, through the page's one rule (headerFit, what every laid header is cut by) with a hand ruler of 3 px a
+      // character: ABCDEF (18 px) and +1.2% (15 px) 6 px apart - a 50 px room shows both, a 25 px room the name alone (the number would fit
+      // beside a cut name: under the number-first rule it would stand there), a 12 px room "ABC…", a 2 px room nothing
+      const hand = t => t.length * 3, fitAt = room => headerFit("ABCDEF", "+1.2%", 6, room, hand);
+      const built = JSON.stringify([fitAt(50), fitAt(25), fitAt(12), fitAt(2)]);
+      const builtOk = built === JSON.stringify([{ name: "ABCDEF", num: "+1.2%" }, { name: "ABCDEF", num: null }, { name: "ABC\u2026", num: null }, { name: "", num: null }]);
+      const threeKinds = builtOk && kinds.both > 0 && kinds.name > 0;   /* the laid map holds both and the name alone at these widths; a laid box narrower than its name is met at none, so that case is the constructed one */
+      if (missing.length) { throw new Error("boxes with no header: " + missing.slice(0, 5).join(", ")); }
       // THE REACH LAW ON THE NARROWEST HEADER, WHATEVER ITS TEXT SHOWS: its strip, its whole name on hover, the hit-test lands on it, its click charts its recipe with its members
       const h = groups.slice().sort((x, y) => (x.d.x1 - x.d.x0) - (y.d.x1 - y.d.x0))[0], whole = nameOf(h.d), shown = h.g.querySelector("text").textContent;
       const strip = h.g.querySelector("rect.hdrstrip"), stripOk = !!strip && +strip.getAttribute("width") > 0;
@@ -9618,8 +9631,8 @@
       const recipeOk = key.startsWith("\u2300") && !!INSTR[key] && INSTR[key].recipe === b64url(JSON.stringify(h.d.data.recipe));   // the header's own recipe charted
       const got = recipeOk ? await groupLanded(key, 400000) : null;
       const same = !!got && got.slice().sort().join() === want.slice().sort().join();
-      ok = missing.length === 0 && due.length > 0 && broken.length === 0 && stripOk && hoverOk && hitOk && recipeOk && same;
-      note = "pane " + _mapBox.w + "px · " + (due.length - missing.length) + "/" + due.length + " boxes have their header" + (missing.length ? " (none for " + missing.slice(0, 5).join(", ") + ")" : "") + " · " + cut.length + " cut · the cut rule holds on all " + groups.length + "=" + (broken.length === 0) + (broken.length ? " (" + broken.slice(0, 4).join("; ") + ")" : "")
+      ok = due.length > 0 && broken.length === 0 && threeKinds && stripOk && hoverOk && hitOk && recipeOk && same;
+      note = "panes " + widths.join(", ") + " · headers " + JSON.stringify(kinds) + " (both, the name alone, cut, none) on the laid map · the three cases by construction " + built + " " + builtOk + " · every box has its header" + (missing.length ? " (none for " + missing.slice(0, 5).join(", ") + ")" : "") + " · the cut rule holds on all " + groups.length + "=" + (broken.length === 0) + (broken.length ? " (" + broken.slice(0, 4).join("; ") + ")" : "")
         + " · the narrowest " + whole + " in " + Math.round(h.d.x1 - h.d.x0) + "px shows '" + shown + "': its strip=" + stripOk + " · hover says the whole name=" + hoverOk + (hoverOk ? "" : " ('" + hoverName + "')") + " · the hit-test lands on its header=" + hitOk + " · click charted " + key + " with its recipe=" + recipeOk + " · the server's members are the box's " + (got ? got.length : "-") + "=" + same;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally {
