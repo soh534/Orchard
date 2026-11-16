@@ -894,10 +894,10 @@ def _selftest():
     # THE TREE'S IDENTITY (2026-11-09, in place of wtree1 to wtree14 written by hand): the code the build reaches, read once per process; every registry of a tree carries it.
     # On comove as the server imports it: run as a script its functions are __main__'s, and code_id follows the library's modules
     import comove as _cm
+    import kept as _kp
     _wid, _code = _cm.wtree(), _cm._wt_node.__code__
-    _cm._wt_node.__code__ = (lambda *a, **k: None).__code__                     # another code in a function the build reaches
-    _cm._WTREE_ID.clear()
-    _wid2 = _cm.wtree()
+    _cm._wt_node.__code__ = (lambda *a, **k: None).__code__                     # another code in a function the build reaches, walked afresh (kept.code_id walks once per process: a process's code is one version)
+    _wid2 = _kp._made((_cm._world_tree_build,), True, ())
     _cm._wt_node.__code__ = _code
     _cm._WTREE_ID.clear()
     chk("THE TREE'S IDENTITY is the code that makes a tree: the same read again, another once a function the build reaches runs other code; the chains' key carries no code",

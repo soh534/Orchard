@@ -217,7 +217,29 @@ def code_id(*things, follow=False, also=()):
     A comment, a docstring, a moved line and another module's landing change nothing; a change to what runs changes it, so exactly the derivations it could change are made again. Hashed from what this process loaded, never the
     file, so a pull under a running process moves nothing it keys by. With `follow`: and every function the named ones can reach, from the names in their code - a global by what it is, an attribute whose receiver the code cannot say by every
     function or method of that name in the modules reached - to a fixed point, so it depends on the roots and the code alone, never on what a process happens to have imported. The data's own layers (NOT_THE_CODE) are not followed:
-    what they answer is what the derivation read, and is keyed by that. `also`: data layers that ARE the code of this derivation (a membership is made by the world's and the dataset's own functions)."""
+    what they answer is what the derivation read, and is keyed by that. `also`: data layers that ARE the code of this derivation (a membership is made by the world's and the dataset's own functions).
+    MADE ONCE PER PROCESS (the code a process loaded is one version for its whole life): the first asker of the same roots walks, every
+    other asker - at once or later, on any thread - waits for that walk and reads it; a walk is never made twice beside itself."""
+    key = (things, follow, tuple(also))
+    with _IDS_LOCK:
+        one = _IDS.get(key)
+        if one is None:
+            one = _IDS[key] = {"lock": threading.Lock()}
+    if "id" not in one:
+        with one["lock"]:
+            if "id" not in one:
+                one["id"] = _made(things, follow, also)
+    return one["id"]
+
+
+_IDS_LOCK = threading.Lock()
+_IDS = {}                                                                # (roots, follow, also) -> {"lock", "id"}: this process's code identities, each walked once (code_id)
+WALKS = [0]                                                              # how many walks this process has made: what the rig counts
+
+
+def _made(things, follow, also):
+    """One walk of the roots and its hash: what code_id makes once per process, and what a rig reads afresh to see the identity holds no process's memory."""
+    WALKS[0] += 1
     return _hashed(*_walk(things, follow, also))
 
 
@@ -331,14 +353,9 @@ def _walk(things, follow, also=(), by_name_too=True):
     return funcs, classes
 
 
-_RUN_CODE = {}
-
-
 def run_code():
     """A kept run's code identity: the engine and every strategy, through the functions they can reach. What a piece of a run carries beside the cells it read (world.cells_id) and the membership."""
-    if "code" not in _RUN_CODE:
-        _RUN_CODE["code"] = code_id(*[importlib.import_module(m) for m in ENGINE], follow=True)
-    return _RUN_CODE["code"]
+    return code_id(*[importlib.import_module(m) for m in ENGINE], follow=True)
 
 
 def _root(root=None):
@@ -989,7 +1006,7 @@ def maker(m, n=2):
         m1 = load(SRC)
         id1 = code_id(m1.maker, follow=True)
         (Path(td) / "cid_hand.py").write_text(SRC.replace("x * LOOK", "x + 9"), encoding="utf-8")
-        chk("...THE CODE HASHED IS THE CODE LOADED: a pull landing under a running process moves nothing it keys by", code_id(m1.maker, follow=True) == id1)
+        chk("...THE CODE HASHED IS THE CODE LOADED: a pull landing under a running process moves nothing it keys by", code_id(m1.maker, follow=True) == id1 == _made((m1.maker,), True, ()))
         BUILT = """import math
 
 
@@ -1275,16 +1292,52 @@ def _one_selftest(chk):
             "at" in outer_res and not late and len(inner_steps) < 200 and not _ONES, (outer_res, len(inner_steps), len(late), list(_ONES)))
 
 
+_ONCE_PROBE = r'''
+import sys, threading
+sys.path.insert(0, {lib!r})
+import kept as K
+walks, walk_was = [], K._walk
+K._walk = lambda *a, **k: (walks.append(1), walk_was(*a, **k))[1]
+gate = threading.Barrier(8)
+got = []
+def ask():
+    gate.wait()
+    got.append(K.run_code())
+ths = [threading.Thread(target=ask) for _ in range(8)]
+[t.start() for t in ths]
+[t.join() for t in ths]
+for _ in range(8):
+    got.append(K.run_code())
+print(len(walks), len(set(got)))
+'''
+
+
+def _identity_once_selftest(chk):
+    """A CODE IDENTITY IS MADE ONCE PER PROCESS: the code a process loaded is one version for its life, so a code identity is walked by its
+    first asker and read by every other - never once per ask. Counted by the walks themselves, in a fresh process whose run identity no one
+    has asked yet: eight asks at once, then eight more."""
+    import subprocess
+    r = subprocess.run([sys.executable, "-c", _ONCE_PROBE.format(lib=str(HERE))], capture_output=True, text=True, timeout=300)
+    out = (r.stdout.strip().splitlines() or [r.stderr[-300:]])[-1]
+    chk("A CODE IDENTITY IS MADE ONCE PER PROCESS: a run's code asked by eight asks at once and eight after - one walk, one identity (it had been one walk per ask in flight, each ask's walk taking the others' time: a page asking again every quarter second held a compute child in walks for minutes)",
+        out == "1 1", out)
+    walks_was = WALKS[0]
+    for _ in range(5):
+        run_code()
+        code_id(_walk, follow=True)
+    chk("...and a code identity asked again reads what was made: five asks of two identities, at most the two walks", WALKS[0] - walks_was <= 2, WALKS[0] - walks_was)
+
+
 def _constants_selftest(chk):
     """A KEPT DERIVATION'S CODE IS NO PROCESS'S MEMORY: a code identity is the same however much work the process has done, and no module
     a code identity follows writes a name that code identity reads as a constant."""
     import ast
     import comove as cm
     import lineage as LN
-    before = code_id(LN._build, follow=True)
+    before = _made((LN._build,), True, ())                         # walked afresh each time: code_id itself walks once per process
     was = cm._STRUCTS_MADE[0]
     cm._STRUCTS_MADE[0] += 7                                      # a process that has made seven structures
-    after_ = code_id(LN._build, follow=True)
+    after_ = _made((LN._build,), True, ())
     cm._STRUCTS_MADE[0] = was
     chk("A KEPT DERIVATION'S CODE IS NO PROCESS'S MEMORY: the lineage table's code identity is the same after a process has made structures (it had been one key per process for one table)",
         before == after_, (before, after_))
@@ -1414,6 +1467,7 @@ def _selftest():
     chk("WHO ANSWERED A CANDLE IS WRITTEN BY THE ANSWERER: the recorder's own rigs (answered.py), beneath every key here", answered._selftest())
     _answered_world_selftest(chk)
     _constants_selftest(chk)
+    _identity_once_selftest(chk)
     _one_selftest(chk)
     # A KEPT STAGE LIVES WHILE THE RUN MADE FROM IT IS KEPT: N entries read by one making, its run held, asked again; the run let go, asked again
     import gc

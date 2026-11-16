@@ -2346,10 +2346,11 @@ function lazyStore(urlOf, land, onLand, opts) {
   st.ensure = (...args) => { const key = st.key(...args); untracked(() => st._ensure(key, args)); return st.map[key]; };
   st.at = (...args) => st.map[st.key(...args)];   // the entry at an address, or undefined - a read, never an ask (the view-models read through it)   // asked if not held; the reader depends on that address alone
   st._ensure = (key, args) => {
-    if (opts && opts.slot) { st.want(opts.slot(...args), key); }
+    const owned = needRunning();                     // AN ASK IS STOPPED BY ITS ASKER ALONE: a need's ask is the need's (A NEED OWNS ITS ASKS: stopped once no need asks it); only an ask made outside every need is superseded on its slot, and only by another such ask
+    if (opts && opts.slot && !owned) { st.want(opts.slot(...args), key); }
     const hit = st.map[key];
-    if (hit) { taskTouch("store:" + key, !hit.err); return hit; }   // an ask answered before is still being made: a value clears the channel's error, an error keeps it on the pane's line (a failure expires by itself: settle)
-    const entry = shallowReactive({ loading: true, _args: args });   // an entry in flight knows what it was asked for, as a landed one does (settle): the busy bar and the supersede loops read it, never the key's text
+    if (hit) { if (owned && hit.loading && !hit._owned) { hit._owned = true; } taskTouch("store:" + key, !hit.err); return hit; }   // an ask answered before is still being made: a value clears the channel's error, an error keeps it on the pane's line (a failure expires by itself: settle); a need asking it owns it from now on
+    const entry = shallowReactive({ loading: true, _args: args, _owned: owned });   // an entry in flight knows what it was asked for, as a landed one does (settle): the busy bar and the supersede loops read it, never the key's text
     if (opts && opts.slot) { entry._slot = opts.slot(...args); }
     st.map[key] = entry;
     let url = urlOf(...args);
@@ -2377,7 +2378,7 @@ function lazyStore(urlOf, land, onLand, opts) {
     if (A.timer) { return; }
     A.timer = setTimeout(() => {
       A.timer = null;
-      for (const k2 of Object.keys(st.map)) { const e2 = st.map[k2]; if (e2 && e2.loading && e2._slot === sl && !A.keys.has(k2)) { st.abandon(k2); } }
+      for (const k2 of Object.keys(st.map)) { const e2 = st.map[k2]; if (e2 && e2.loading && !e2._owned && e2._slot === sl && !A.keys.has(k2)) { st.abandon(k2); } }   // a need's ask is never another asker's to stop (two askers of one slot had cancelled each other's ask every tick: one wish asked four times a second, never answered)
       A.keys.clear();
     }, 0);
   };

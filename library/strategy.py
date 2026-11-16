@@ -1720,22 +1720,23 @@ def _selftest():
             chk("...and the two that waited each say so in their line - a book another ask is making - the one that made it says no such wait",
                 sorted(w_.get("a book another ask is making", 0) >= 0.2 for w_ in waits3) == [False, True, True], waits3)
             import kept as KP_                                       # A KEPT RUN NAMES THE CODE THAT MADE IT (2026-11-05, proved red on the real engine: a changed engine read 136 fills its own making would have had as 1,349): the same reads, the same cut, another code
-            code_was, kept_was, made_c = KP_._RUN_CODE.get("code"), paths.KEPT, []
+            run_was, kept_was, made_c, code_c = KP_.run_code, paths.KEPT, [], ["code A"]
+            KP_.run_code = lambda: code_c[0]                         # the code a run is made by, stood in for: two versions of it
             signal_was = globals()["_signal_runs"]
             paths.KEPT = _td / "by_code"
             globals()["_signal_runs"] = lambda cfg_, src_, cal_, end_: (made_c.append(KP_.run_code()), ([("X", [{"t": 1, "by": KP_.run_code()}])], None, "1D"))[1]
             try:
                 cfg_c = normalize({"strategy": "signal", "W": 21, "t0": None, "t1": None, "ticker": "", "spec": sp, "col": sp, "signalExec": "open", "side": "", "res": "1D", "own": None, "name": "", "benchmark": "X"})
                 at_c = reads_through(XT.Calendar.xnys(), own_size(cfg_c), cfg_c["view"], XT.now_ns())
-                KP_._RUN_CODE["code"] = "code A"
+                code_c[0] = "code A"
                 _RUNS.clear()
                 a1 = _engine_run(cfg_c, at_c)
                 _RUNS.clear()
                 a2 = _engine_run(cfg_c, at_c)
-                KP_._RUN_CODE["code"] = "code B"
+                code_c[0] = "code B"
                 _RUNS.clear()
                 b1 = _engine_run(cfg_c, at_c)
-                KP_._RUN_CODE["code"] = "code A"
+                code_c[0] = "code A"
                 _RUNS.clear()
                 a3 = _engine_run(cfg_c, at_c)
                 chk("A KEPT RUN NAMES THE CODE THAT MADE IT: read back under its own code, made again under another with the same reads and cut, and both stand side by side, so two versions serving at once never touch each other's",
@@ -1743,17 +1744,14 @@ def _selftest():
                 asked.clear(); _BOOKS.clear()
                 BOOK_FROM = lambda spec, res: (asked.append((spec, res)), dict(out_, instruments=["A", "B"]))[1]
                 book_fills(sp, "1D")
-                KP_._RUN_CODE["code"] = "code B"
+                code_c[0] = "code B"
                 book_fills(sp, "1D")
                 chk("a book's key names its code too: another code asks for its own book", len(asked) == 2, asked)
             finally:
                 globals()["_signal_runs"] = signal_was
                 paths.KEPT = kept_was
                 _RUNS.clear()
-                if code_was is None:
-                    KP_._RUN_CODE.pop("code", None)
-                else:
-                    KP_._RUN_CODE["code"] = code_was
+                KP_.run_code = run_was
         finally:
             dq._load, BOOK_FROM = real_load, real_from
             _BOOKS.clear()
