@@ -6,7 +6,7 @@
 app/index.html                           built-in-unit      4
 app/index.html                           day-list          41
 app/index.html                           day-word          56
-app/index.html                           raw-option        36
+app/index.html                           raw-option        35
 app/index.html                           size-arg          19
 app/refresh.py                           day-api            2
 app/refresh.py                           day-key            1

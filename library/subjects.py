@@ -83,7 +83,7 @@ CUBE_SAYS = {"laying": "its cube is being laid: read name by name until it stand
 NOT_YET_UNIVERSE = "a row cannot yet read a machine over a universe's breadth"
 NO_POSITION_YET = "a buy line holds no position yet: this is a sell line's"
 NO_MOMENTS = "it has no moments"
-GRAMMAR = {"row": {"candle": "candle", "position": "the position", "trade": "the last trade", "delay": "the moment's delay", "delay_why": "only beside a swing moment", "gline": "its line", "breadth": "breadth above own SMA n", "no_moments": NO_MOMENTS, "added": "a line, added to the chart", "how": {"sum": "its members' sum", "mean": "its members' mean"}},   # what a row reads besides a line: each its words
+GRAMMAR = {"row": {"candle": "candle", "position": "the position", "trade": "the last trade", "delay": "the moment's delay", "delay_why": "only beside a swing moment", "gline": "its line", "breadth": "breadth above own SMA n", "no_moments": NO_MOMENTS, "how": {"sum": "its members' sum", "mean": "its members' mean"}},   # what a row reads besides a line: each its words
            "reads": [{"key": "at", "words": "offset", "taken": True}, {"key": "entry", "words": "at entry", "taken": True, "line": "sell", "why_buy": NO_POSITION_YET}, {"key": "highest", "words": "highest of", "taken": True}, {"key": "lowest", "words": "lowest of", "taken": True}],   # where a side reads its line
            "over": [{"key": "last", "words": "the last", "taken": True}, {"key": "since", "words": "since entry", "taken": True, "line": "sell", "why_buy": NO_POSITION_YET}],   # the stretch a highest or a lowest is of
            "delay": [{"key": "<=", "words": "at most", "taken": True}, {"key": ">=", "words": "at least", "taken": True}],   # the moment's delay
