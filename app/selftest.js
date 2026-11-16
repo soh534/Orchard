@@ -6854,7 +6854,7 @@
     log(ok, "a ratio row takes a ratio as its side: price over SPY's price, its SMA 50, and the row dividing the one by the other, the rule's words there and the line equal to the hand ratio of the two served closes", note);
   });
 
-  await step("a saved line in every menu: a fixed one asks no number and reads as its definition; a person's own turns up under saved lines, on the map's two boxes and in a rule row's source, by its name, the map's column the chart's, and leaves them when deleted", async () => {
+  await step("a saved line in every menu: a fixed one asks no number and reads as its definition; a person's own turns up under presets, on the map's two boxes and in a rule row's source, by its name, the map's column the chart's, and leaves them when deleted", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, tkWas = selectedTicker, colorWas = $("colorMetric").value, KEY = "suite_volume_sum", edWas = _ruleEdId;
     const reload = async () => { const m = await fetch("/machines").then(x => x.json()); _language = m._language || {}; languageLanded(); flush(); };
     const menuHas = (id, group) => [...$(id).querySelectorAll(group ? 'optgroup[label="' + group + '"] option' : "option")].some(o => o.value === KEY);
@@ -6872,7 +6872,7 @@
       const saved = await fetch("/lines?do=save&key=" + KEY, { method: "POST", body: JSON.stringify({ spec: "sum:{n}(volume)", words: "suite volume sum", holes: [{ hole: "n", words: "candles", usual: 5 }] }) }).then(x => x.json());
       if (saved.error) { throw new Error(saved.error); }
       await reload();
-      const inMenus = await until(() => { flush(); return menuHas("indType", "saved lines") && !menuHas("indType", "indicators") && menuHas("sizeMetric") && menuHas("colorMetric"); }, 15000);   // the add row is the server's set, asked again when the language landed
+      const inMenus = await until(() => { flush(); return menuHas("indType", "presets") && !menuHas("indType", "indicators") && menuHas("sizeMetric") && menuHas("colorMetric"); }, 15000);   // the add row is the server's set, asked again when the language landed
       $("indType").value = KEY; $("indType").dispatchEvent(new Event("change", { bubbles: true })); flush();
       const n1 = activeInds.length, usual5 = $("indPeriod").value === "5"; $("indPeriod").value = "7"; $("indAdd").click(); await until(() => activeInds.length > n1, 5000); flush();
       const mx = activeInds[activeInds.length - 1], mxSpec = indSpec(mx, 0, 10), mxWords = indLabel(mx);
@@ -6907,7 +6907,7 @@
       await fetch("/lines?do=delete&key=" + KEY, { method: "POST" }).catch(() => {});
       $("colorMetric").value = colorWas; $("colorMetric").dispatchEvent(new Event("change")); activeInds.length = n0; $("indType").value = typeWas; selectedTicker = tkWas; _ruleEdId = edWas; await reload();
     }
-    log(ok, "a saved line in every menu: a fixed one asks no number and reads as its definition; a person's own turns up under saved lines, on the map's two boxes and in a rule row's source, by its name, the map's column the chart's, and leaves them when deleted", note);
+    log(ok, "a saved line in every menu: a fixed one asks no number and reads as its definition; a person's own turns up under presets, on the map's two boxes and in a rule row's source, by its name, the map's column the chart's, and leaves them when deleted", note);
   });
 
   await step("an answer already held stops the ask it made pointless: back on an address already read, the ask in flight for another is cancelled at the server at once, on every channel a held answer can stand on", async () => {
@@ -7355,8 +7355,8 @@
         }
         for (const o of os) { if (!items.some(it => it.key === o.value)) { bad.push(where + ": " + o.value + " is the page's own"); } }
       };
-      const addSet = K => {                              // what the set says of a kind, as the add row offers it: a saved line that is a machine's own line is that machine's entry
-        const lines = K.lines.filter(x => _language[x.key] && !_language[x.key].error && !_language[x.key].machine);
+      const addSet = K => {                              // what the set says of a kind, as the add row offers it: every machine and every saved line it holds
+        const lines = K.lines.filter(x => _language[x.key] && !_language[x.key].error);
         return [...K.machines, ...lines];
       };
       const others = [o => o.value.startsWith("saved:"), o => o.value.startsWith("mix:")];
@@ -7448,10 +7448,10 @@
         for (const o of os) { if (!keys.has(o.value) && !(others || []).some(f => f(o))) { bad.push(where + ": " + o.value + " is the page's own"); } }
       };
       const line = (x, key) => ({ key, taken: x.taken && !x.not_yet && x.rule !== false, why: !x.taken ? x.why : x.not_yet || x.why_rule });
-      const lineSet = K => {                            // the set's lines and machines as a row offers them: a saved line that is a machine's own line is that machine's entry
+      const lineSet = K => {                            // the set's lines and machines as a row offers them
         const out = new Map();
         for (const x of K.machines) { if (x.reads !== "composite") { out.set(x.key, line(x, "machine:" + x.key)); } }
-        for (const x of K.lines) { const m = (_language[x.key] || {}).machine; if (m && out.has(m)) { out.set(m, line(x, "machine:" + m)); } else { out.set(x.key, line(x, "savedline:" + x.key)); } }
+        for (const x of K.lines) { out.set(x.key, line(x, "savedline:" + x.key)); }
         return [...out.values()];
       };
       const added = p2 => { const g = el(p2, "chip").querySelector('optgroup[label="' + S.grammar.row.added + '"]'); return { options: g ? [...g.children] : [] }; };
@@ -7877,8 +7877,8 @@
       d = activeInds[activeInds.length - 1];
       const spec = d ? indSpec(d, 0, 10) : null, own = !!d && homeOf(d) === d.id && indRequests(0, 10, selectedTicker).some(r => r.d === d && r.kind === "pane");   // a sum is a pane of its own
       const words = d ? indLabel(d) : "";
-      const grp = $("indType").querySelector('optgroup[label="indicators"]'), texts = [...grp.children].map(o => o.textContent);                       // ONE WORD FOR ONE FACT (2026-11-03): the menu offers the measure by the table's word, in one alphabetical list
-      const menuOk = texts.includes("net flow") && texts.includes("return") && texts.includes("distance to SMA") && !texts.includes("return over n candles") && texts.every((x, i) => i === 0 || texts[i - 1].localeCompare(x) <= 0);
+      const texts = [...$("indType").querySelector('optgroup[label="indicators"]').children].map(o => o.textContent), pre = [...$("indType").querySelector('optgroup[label="presets"]').children].map(o => o.textContent);   // ONE WORD FOR ONE FACT: the indicators by their words, the presets by the table's, each list alphabetical
+      const menuOk = pre.includes("net flow") && texts.includes("return") && pre.includes("distance to SMA") && !texts.includes("net flow") && !pre.includes("return") && !texts.includes("return over n candles") && [texts, pre].every(L => L.every((x, i) => i === 0 || L[i - 1].localeCompare(x) <= 0));
       $("indType").value = "netflow"; $("indType").dispatchEvent(new Event("change", { bubbles: true })); flush();
       const n1 = activeInds.length; $("indPeriod").value = "21"; $("indAdd").click(); await until(() => activeInds.length > n1, 5000); flush();
       d2 = activeInds[activeInds.length - 1]; const spec2 = d2 ? indSpec(d2, 0, 10) : null, words2 = d2 ? indLabel(d2) : "", own2 = !!d2 && homeOf(d2) === d2.id;   // the menu's net flow: the same spec, the same words, its own pane
@@ -7899,7 +7899,7 @@
       const same = chartV != null && mapV != null && Math.abs(chartV - mapV) <= 1e-9 * Math.max(1, Math.abs(chartV));
       const signedOk = cv.some(v => v < 0) && cv.some(v => v > 0);
       ok = offered && spec === "sum:21(flow)" && own && words === "net flow 21" && menuOk && spec2 === "$netflow:21" && words2 === "net flow 21" && own2 && mapWord === "net flow" && axisOk && cv.length > 400 && signedOk && same;
-      note = "money flow under 'on' as a fact " + asFact + " · the money flow indicator: its spec, its words, its own pane " + flOwn + " · then offered " + offered + " · the hand-built chip's spec " + spec + " · its own pane " + own + " · its words '" + words + "' · the menu alphabetical with net flow, return, distance to SMA " + menuOk + " · the menu's net flow: spec " + spec2 + " words '" + words2 + "' own pane " + own2 + " · the map's box says '" + mapWord + "' · the axis " + axisOk + " (" + axisTicks().slice(0, 2).join(", ") + ") · the map served " + cv.length + " net flows (" + cv.filter(v => v > 0).length + " in) signed " + signedOk
+      note = "money flow under 'on' as a fact " + asFact + " · the money flow indicator: its spec, its words, its own pane " + flOwn + " · then offered " + offered + " · the hand-built chip's spec " + spec + " · its own pane " + own + " · its words '" + words + "' · return among the indicators, net flow and distance to SMA among the presets, each alphabetical " + menuOk + " · the menu's net flow: spec " + spec2 + " words '" + words2 + "' own pane " + own2 + " · the map's box says '" + mapWord + "' · the axis " + axisOk + " (" + axisTicks().slice(0, 2).join(", ") + ") · the map served " + cv.length + " net flows (" + cv.filter(v => v > 0).length + " in) signed " + signedOk
         + " · AAPL on the map " + (mapV == null ? null : mapV.toFixed(3)) + " $M vs its chart " + (chartV == null ? null : chartV.toFixed(3)) + " same " + same;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {

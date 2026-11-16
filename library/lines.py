@@ -397,6 +397,9 @@ def _checked(key, record):
     placed = sum(1 for m in _NUMBERS.finditer(spec) for part in m.group(2).split(",") if _HOLE.fullmatch(part))
     if placed != len(inspec):
         raise ValueError("%s: an open number is one of a machine's numbers, whole: %s" % (words, spec))
+    import rules as RL
+    if RL.klass(spec) != "preset":                                                # A SAVED LINE IS A PRESET: something in it is chosen, or it is the entry it spells (no entry twice)
+        raise ValueError("%s chooses nothing: %s is the %s itself, already in the menu" % (words.strip(), spec, RL.klass(spec)))
     return {"spec": _written_def(spec), "words": words.strip(), "holes": [dict(h) for h in holes]}
 
 
@@ -502,10 +505,9 @@ def _selftest():
     seed_was, path_was = globals()["SEED"], globals()["PATH"]
 
     # ---- the seed: today's four, with the numbers the old table stated ----
-    old = {"return": ("ret:%d", "return", 21, 1), "dollarvol": ("dvol:%d", "average dollar volume", 21, 1), "smadist": ("close~%~sma:%d", "distance to SMA", 50, 1),
-           "netflow": ("sum:%d(flow)", "net flow", 21, 1)}
+    old = {"dollarvol": ("sma:%d(dollars)", "average dollar volume", 21, 1), "smadist": ("close~%~sma:%d", "distance to SMA", 50, 1), "netflow": ("sum:%d(flow)", "net flow", 21, 1)}
     S = _seed()
-    chk("THE SEED: the four the program ships first, in the old table's order, then CMF over its machine and the ledger's parts (2026-11-04), each flagged shipped", list(S)[:4] == list(old) and S["cmf"]["spec"] == "cmf:{n}" and {"vwapdist", "mom121", "volregime"} <= set(S) and all(S[k]["shipped"] is True for k in S), list(S))
+    chk("THE SEED: the presets the program ships, each flagged shipped; none is an indicator itself (a return is ret, CMF is cmf, nothing chosen: no copy of either), the average dollar volume an SMA over the dollar volume", list(S) == ["dollarvol", "smadist", "netflow", "vwapdist", "mom121", "volregime", "others"] and all(S[k]["shipped"] is True for k in S) and all(RL.klass(S[k]["spec"]) == "preset" for k in S), list(S))
     lang_ = served(home / "none" / "lines.json")
     chk("THE PAGE'S TABLE HOLDS WHAT IT CAN FILL: one open number, one repeated by name; a line with its numbers fixed is on /lines alone until the page's menus read it",
         lang_["vwapdist"]["spec"] == "$vwapdist:%d" and I.resolve(lang_["vwapdist"]["spec"].replace("%d", "21")) == "close~%~(sum:21(dollars)~/~sum:21(volume))" and lang_["mom121"]["holes"] == [] and lang_["volregime"]["holes"] == [] and "mom121" in served(home / "none" / "lines.json")
@@ -513,11 +515,11 @@ def _selftest():
     p0 = home / "none" / "lines.json"
     srv = served(p0)
     chk("THE PAGE'S TABLE IS UNCHANGED: spec (%d the number), words, usual and least as the old table's, what it measures as /machines said; no store yet reads the seed",
-        all((srv[k]["spec"], srv[k]["words"], srv[k]["usual"], srv[k]["least"]) == old[k] for k in old) and list(srv)[:4] == list(old) and (srv["cmf"]["spec"], srv["cmf"]["usual"], srv["cmf"]["least"], srv["cmf"]["signed"]) == ("cmf:%d", 20, 1, True)
-        and srv["netflow"]["signed"] is True and srv["smadist"]["signed"] is True and srv["return"]["signed"] is True and srv["dollarvol"]["signed"] is False
+        all((srv[k]["spec"], srv[k]["words"], srv[k]["usual"], srv[k]["least"]) == old[k] for k in old) and list(srv)[:3] == list(old)
+        and srv["netflow"]["signed"] is True and srv["smadist"]["signed"] is True and srv["dollarvol"]["signed"] is False
         and all(srv[k]["measures"] == (RL.measures(old[k][0].replace("%d", "2")) or [None])[0] for k in old) and not p0.exists(), srv)
-    chk("the four expand to today's specs, through the one resolver",
-        [I.resolve(usual(k, S)) for k in old] == ["ret:21", "dvol:21", "close~%~sma:50", "sum:21(flow)"] and I.resolve("$netflow:63") == "sum:63(flow)", [I.resolve(usual(k, S)) for k in old])
+    chk("the three expand to today's specs, through the one resolver",
+        [I.resolve(usual(k, S)) for k in old] == ["sma:21(dollars)", "close~%~sma:50", "sum:21(flow)"] and I.resolve("$netflow:63") == "sum:63(flow)", [I.resolve(usual(k, S)) for k in old])
 
     # ---- every primitive reads through the resolver: a name reads as what it expands to ----
     TAG = "~s/1D"
@@ -529,12 +531,12 @@ def _selftest():
         except ValueError as ex:
             return refused(lambda: fn(a)) == str(ex)
         return fn(a) == want
-    pairs = [("$netflow:21", "sum:21(flow)"), ("$smadist:50", "close~%~sma:50"), ("$return:5~d", "ret:5~d"), ("sma:20($netflow:5)", "sma:20(sum:5(flow))"),
-             ("rank~usp500($dollarvol:50)", "rank~usp500(dvol:50)"), ("$smadist:50" + TAG, "close" + TAG + "~%~sma:50" + TAG), ("$netflow:21" + TAG, "sum:21(flow)" + TAG), ("$dollarvol:21", "dvol:21")]
+    pairs = [("$netflow:21", "sum:21(flow)"), ("$smadist:50", "close~%~sma:50"), ("$netflow:5~d", "sum:5(flow)~d"), ("sma:20($netflow:5)", "sma:20(sum:5(flow))"),
+             ("rank~usp500($dollarvol:50)", "rank~usp500(sma:50(dollars))"), ("$smadist:50" + TAG, "close" + TAG + "~%~sma:50" + TAG), ("$netflow:21" + TAG, "sum:21(flow)" + TAG), ("$dollarvol:21", "sma:21(dollars)")]
     chk("the name and what it expands to read alike through every primitive: its name, separator, ratio, source, change, source line, costs, machine, value line, signedness; the rules' words, what it measures and how a group takes it",
         all(I.resolve(a) == b and all(alike(fn, a, b) for fn in (I.spec_name, I.ratio_sep, I.split_ratio, I.split_source, I.split_deriv, I.split_of, I.split_costs, F.value_spec, F.signed, RL.family, RL.measures)) for a, b in pairs)
         and I.parse_spec("$netflow:21") == I.parse_spec("sum:21(flow)") and RL.group_take("$netflow:21") == "sum" and RL.group_take("$smadist:50") == "line"
-        and RK.split("rank~usp500($dollarvol:50)") == ("sp500", "dvol:50") and RK.is_spec("rank~usp500($dollarvol:50)"), [(a, I.resolve(a)) for a, _b in pairs])
+        and RK.split("rank~usp500($dollarvol:50)") == ("sp500", "sma:50(dollars)") and RK.is_spec("rank~usp500($dollarvol:50)"), [(a, I.resolve(a)) for a, _b in pairs])
     m_, kind_, fan_ = I.line_machine("$smadist:2")
     m2, kind2, _f2 = I.line_machine("close~%~sma:2")
     bars = [{"c": c_} for c_ in (10.0, 12.0, 14.0)]
@@ -545,7 +547,7 @@ def _selftest():
         and I.resolve("$smadist:50~d" + TAG) == "close" + TAG + "~%~sma:50" + TAG + "~d" and I.resolve("$smadist:50" + TAG + "~d") == "close" + TAG + "~%~sma:50" + TAG + "~d"
         and I.resolve("rank~l($smadist:50" + TAG + ")" + TAG) == "rank~l(close" + TAG + "~%~sma:50" + TAG + ")" + TAG, I.resolve("sma:20($smadist:50)" + TAG))
     chk("a side of a ratio named by each, each tagged; a tag inside a rank's parentheses stays there, the fact's own (never the ratio inside it)",
-        I.resolve("$netflow:5" + TAG + "~/~$dollarvol:5" + TAG) == "sum:5(flow)" + TAG + "~/~dvol:5" + TAG and I.resolve("rank~usp500($smadist:50)" + TAG) == "rank~usp500(close~%~sma:50)" + TAG)
+        I.resolve("$netflow:5" + TAG + "~/~$dollarvol:5" + TAG) == "sum:5(flow)" + TAG + "~/~sma:5(dollars)" + TAG and I.resolve("rank~usp500($smadist:50)" + TAG) == "rank~usp500(close~%~sma:50)" + TAG)
     chk("a spec with no name, and a malformed name: the first as it stands, the second refused by the words of the language",
         I.resolve("sum:21(flow)") == "sum:21(flow)" and I.resolve(None) is None and refused(lambda: I.resolve("$Bad")) is not None and refused(lambda: I.spec_name("$nosuch")) is not None)
 
@@ -580,11 +582,11 @@ def _selftest():
         return {"n": 1, "cols": {s_: [1.0] for s_ in specs}, "marks": {}, "vlines": {}, "rects": {}, "ghosts": {}, "meta": {}, "shades": {}, "rays": {}, "ribbon": {}, "events": {}, "members": []}
     I._lines_at = fake
     try:
-        got = I.indicators(["$netflow:21", "sum:21(flow)", "$return:5", "$nosuch:3"], ticker="X")
+        got = I.indicators(["$netflow:21", "sum:21(flow)", "$smadist:5", "$nosuch:3"], ticker="X")
     finally:
         I._lines_at = lines_at_was
     chk("THE CHART'S DOOR: a name is computed as what it expands to, once beside the same line written out; each is answered under the words that asked, its expansion left out unless asked; a name unknown says so on its own chip, the others drawn",
-        calls == [["sum:21(flow)", "ret:5"]] and set(got["cols"]) == {"$netflow:21", "sum:21(flow)", "$return:5"} and "no saved line" in got["meta"]["$nosuch:3"]["error"], (calls, got))
+        calls == [["sum:21(flow)", "close~%~sma:5"]] and set(got["cols"]) == {"$netflow:21", "sum:21(flow)", "$smadist:5"} and "no saved line" in got["meta"]["$nosuch:3"]["error"], (calls, got))
     out_ = I._as_asked({"cols": {"macd:1,2,3:hist": [1], "macd:1,2,3~d": [2]}, "marks": {"macd:1,2,3": []}, "vlines": {}, "rects": {}, "ghosts": {}, "meta": {"macd:1,2,3": {"a": 1}}, "shades": {}, "rays": {}, "ribbon": {}, "events": {}}, {"$m": "macd:1,2,3"}, {})
     chk("a line's columns and marks follow the name; another line that begins with its text is no column of it", set(out_["cols"]) == {"$m:hist", "macd:1,2,3~d"} and "$m" in out_["marks"] and out_["meta"] == {"$m": {"a": 1}}, out_)
 
@@ -599,12 +601,12 @@ def _selftest():
     # ---- a grouping's recipe, packed inside its tag ----
     import groups as GR
     bk = {"g": "basket", "set": "sp500", "line": "$dollarvol:50", "res": "1D", "per": 20}
-    plain_tag = GR.tag(dict(bk, line="dvol:50"))
+    plain_tag = GR.tag(dict(bk, line="sma:50(dollars)"))
     named_tag = "~g" + __import__("selection").packed(bk)
     other = GR.tag({"g": "cluster", "set": "sp500", "window": 3, "res": "1D"})
     top = lambda src: {"buy": [{"exec": "next_open", "while": [{"src": src, "what": "top", "obj": {"num": 5}}]}], "sell": [{"exec": "next_open", "while": [{"src": src, "what": "nottop", "obj": {"num": 5}}]}]}
     chk("A BASKET'S LINE NAMES A SAVED LINE: checked it reads the expansion, so one table for the name and the line written out; a spec carrying its tag resolves to the written tag, by the one resolver and in a rule's rows; another grouping's tag stands as it was",
-        GR.check(bk)["line"] == "dvol:50" and GR.tag(bk) == plain_tag and I.resolve("rank" + named_tag + "(close)") == "rank" + plain_tag + "(close)"
+        GR.check(bk)["line"] == "sma:50(dollars)" and GR.tag(bk) == plain_tag and I.resolve("rank" + named_tag + "(close)") == "rank" + plain_tag + "(close)"
         and I.resolve("rank" + other + "(close)") == "rank" + other + "(close)"
         and I.resolve(RL.encode(top("rank" + named_tag + "(close)" + TAG))) == RL.encode(top("rank" + plain_tag + "(close)" + TAG)) and RL.decode(RL.encode(top("rank" + named_tag + "(close)" + TAG))) == RL.decode(RL.encode(top("rank" + plain_tag + "(close)" + TAG)))
         and I.resolve(RL.encode(top("rank" + other + "(close)" + TAG))) == RL.encode(top("rank" + other + "(close)" + TAG)), (I.resolve("rank" + named_tag + "(close)"), plain_tag))
@@ -618,7 +620,7 @@ def _selftest():
     (who_home / "books").mkdir(parents=True)
     pl_ = who_home / "lines.json"
     Hh = lambda spec, words: {"spec": spec, "words": words, "holes": [{"hole": "n", "words": "candles", "usual": 5}]}
-    pl_.write_text(json.dumps({"lines": {"flowy": dict(Hh("sum:{n}(flow)", "flowy")), "over": dict(Hh("$flowy:{n}~/~close", "over")), "free": dict(Hh("ret:{n}", "free")), "bk": dict(Hh("ret:{n}", "bk")), "tagged": dict(Hh("ret:{n}", "tagged"))}, "removed": []}), encoding="utf-8")
+    pl_.write_text(json.dumps({"lines": {"flowy": dict(Hh("sum:{n}(flow)", "flowy")), "over": dict(Hh("$flowy:{n}~/~close", "over")), "free": dict(Hh("ret:{n}(open)", "free")), "bk": dict(Hh("ret:{n}(open)", "bk")), "tagged": dict(Hh("ret:{n}(open)", "tagged"))}, "removed": []}), encoding="utf-8")
     row_ = lambda s: {"exec": "next_open", "while": [{"src": s, "what": "above", "obj": {"num": 0}}]}
     named_rule = {"buy": [row_("$flowy:21~s/1D")], "sell": [row_("$flowy:21~s/1D")]}
     packed_rule = RL.encode({"buy": [row_("$tagged:3")], "sell": [row_("$tagged:3")]})
@@ -647,7 +649,7 @@ def _selftest():
 
     seedf, p = home / "seed.json", home / "store" / "lines.json"
     A = {"spec": "sum:{n}(flow)", "words": "a", "holes": [{"hole": "n", "words": "candles", "usual": 21}], "shipped": True}
-    B = {"spec": "ret:{n}", "words": "b", "holes": [{"hole": "n", "words": "candles", "usual": 5}], "shipped": True}
+    B = {"spec": "ret:{n}(open)", "words": "b", "holes": [{"hole": "n", "words": "candles", "usual": 5}], "shipped": True}
     seedf.write_text(json.dumps({"a": A}), encoding="utf-8")
     globals()["SEED"] = seedf
     chk("NO STORE: the lines are what the running program ships, and nothing is written", every(p) == {"a": A} and removed(p) == [] and not p.exists(), every(p))
@@ -658,7 +660,7 @@ def _selftest():
     written = p.stat().st_mtime_ns
     seedf.write_text(json.dumps({"a": A, "b": B}), encoding="utf-8")
     chk("the program's next line is there at once, with no write; an edit stands", every(p) == {"a": own, "b": B} and p.stat().st_mtime_ns == written, every(p))
-    B2 = dict(B, spec="ret:{n}~d")
+    B2 = dict(B, spec="ret:{n}(open)~d")
     seedf.write_text(json.dumps({"a": dict(A, spec="sum:{n}(volume)"), "b": B2}), encoding="utf-8")
     chk("A SHIPPED LINE NOT EDITED IS THE RUNNING PROGRAM'S: its new definition is there with the code that ships it, with no write; an edited line passes it by", every(p) == {"a": own, "b": B2} and p.stat().st_mtime_ns == written, every(p))
     other = home / "seed_other_checkout.json"
@@ -667,7 +669,7 @@ def _selftest():
     seedf.write_text(json.dumps({"a": A, "b": B}), encoding="utf-8")
     delete("b", p)
     chk("a shipped key that was deleted is remembered and stays out, whatever the program ships", list(every(p)) == ["a"] and removed(p) == ["b"], (every(p), removed(p)))
-    NEW = {"spec": "ret:{n}", "words": "my return", "holes": [{"hole": "n", "words": "candles", "usual": 9}]}
+    NEW = {"spec": "ret:{n}(open)", "words": "my return", "holes": [{"hole": "n", "words": "candles", "usual": 9}]}
     said = refused(lambda: save("b", NEW, p))
     chk("a new line may not take a shipped key's name, deleted or not", said is not None and "ships" in said, said)
     save("mine", NEW, p)
@@ -723,8 +725,11 @@ def _selftest():
         chk("REFUSED AT THE SAVE: a line that draws several, a reader, a name unknown, a usual number below its machine's least, a hole its list and its spec disagree on, a hole inside a number",
             all(said.values()) and not holds("newone"), said)
         chk("one word, one definition: another line's words refused; a measure with code of its own keeps its name; a key the language cannot name refused; a body that claims more than a definition refused",
-            "one word" in (refused(lambda: save("twin", H("ret:{n}", "SMAD", ("n", 3)))) or "") and "code of its own" in (refused(lambda: save("beta", H("ret:{n}", "bb", ("n", 3)))) or "")
-            and refused(lambda: save("Bad Key", H("ret:{n}", "bb", ("n", 3)))) is not None and refused(lambda: save("claim", dict(H("ret:{n}", "bb", ("n", 3)), shipped=True))) is not None)
+            "one word" in (refused(lambda: save("twin", H("ret:{n}(open)", "SMAD", ("n", 3)))) or "") and "code of its own" in (refused(lambda: save("beta", H("ret:{n}(open)", "bb", ("n", 3)))) or "")
+            and refused(lambda: save("Bad Key", H("ret:{n}(open)", "bb", ("n", 3)))) is not None and refused(lambda: save("claim", dict(H("ret:{n}(open)", "bb", ("n", 3)), shipped=True))) is not None)
+        dup_ = [refused(lambda s_=s_: save("dup", H(s_, "dup", ("n", 3)))) for s_ in ("ret:{n}", "cmf:{n}", "sma:{n}")]
+        chk("A SAVED LINE IS A PRESET, NO ENTRY TWICE: a spelling that chooses nothing - a head with its numbers and its input open - is the indicator itself, refused in words; one that fills its input is kept",
+            all(d_ and "chooses nothing" in d_ for d_ in dup_) and refused(lambda: save("dupok", H("sma:{n}(dollars)", "dupok", ("n", 3)))) is None and not holds("dup"), dup_)
         broke = refused(lambda: save("flowy", H("macd:12,26,{n}", "flowy", ("n", 9))))
         chk("an edit that leaves a line naming it unreadable is refused", broke is not None, broke)
         chk("a line another names is not deleted: refused by the names that read it", "cmfish" in (refused(lambda: delete("flowy")) or "") and holds("flowy"))

@@ -1456,7 +1456,7 @@ def _take_of(metric):
     import rules as _rl
     if metric in derivations._METRICS or metric in derivations._WHOLE:
         return None                                                   # a measure with its own code (not yet a line of the language): no territory meaning by this rule
-    spec = _sl.usual(metric) if _sl.holds(metric) else (metric if _f.value_spec(metric) else None)
+    spec = _sl.usual(metric) if _sl.holds(metric) else derivations.MEASURE_LINES[metric].replace("{n}", "2") if metric in derivations.MEASURE_LINES else (metric if _f.value_spec(metric) else None)   # a saved line at its usual numbers, an indicator itself at any (how a group takes it is no number's)
     if spec is None:
         return None
     try:
