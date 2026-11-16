@@ -325,13 +325,15 @@ class Sourced:
             self.m, self.feed, self.side, self.ev = None, None, None, {}
             return
         rt = I.split_ratio(spec)
-        if rt is not None and (len(I.securities(spec)) > 1 or _fact_side(spec)):   # A RATIO OF TWO SOURCES (2026-10-20), at any depth: each side read where it lives - a universe's or a group's fact among them, read for this security through the door
+        after = rt is None and base != spec                               # A TAG AFTER A LINE OVER A RATIO IS EACH SIDE'S (indicators._tagged): the ratio of its base, each side at the line's own size
+        rt = I.split_ratio(base) if after else rt
+        if rt is not None and (len(I.securities(spec)) > 1 or _fact_side(base if after else spec)):   # A RATIO OF TWO SOURCES (2026-10-20), at any depth: each side read where it lives - a universe's or a group's fact among them, read for this security through the door
             if self.swing or col is not None:
                 raise ValueError("a ratio of two sources is a value: %s" % I.spoken(spec))
             pair = []
             for p in rt[1:]:
                 m_ = I._OPERAND.match(p)
-                pair.append(Sourced(m_.group(1), m_.group(2), rule_res, own))
+                pair.append(Sourced(m_.group(1), m_.group(2), self.sres if after else rule_res, own))
             self.pair = tuple(pair)
             self.dist = I.ratio_sep(spec) == I.DIST_SEP                       # a distance of the two (2026-10-21)
             for o in rt[0]:                                               # the indicators of the ratio, inside out
@@ -2261,6 +2263,16 @@ def _selftest():
         _sourced(bare_r) and _sourced("sma:20(" + bare_r + ")") and _sourced("(" + bare_r + ")~/~sma:2") and not _sourced("close~/~sma:20") and not _sourced("sma:5(close~/~sma:20)")
         and pair_b.pair is not None and pair_b.pair[0].sres == H1 and pair_b.pair[0].tk is None and pair_b.pair[1].line == "othersgeo" + T_r + "~sT@1" and pair_b.pair[1].sres == H1 and len(pair_b.outers) == 1
         and all(v_ is not None and "refused" not in v_ and v_["family"] == "line" for v_ in voc_b), (voc_b, pair_b.pair and [(p_.tk, p_.sres, p_.line) for p_ in pair_b.pair]))
+    import groups as GP_s
+    import exchange_time as XT_s
+    T_s, D_s, H_s = GP_s.tag({"g": "sector", "set": "sp500"}), XT_s.size_named(1, "day"), XT_s.size_named(1, "hour")
+    one_ = ["%s(close~/~othersgeo%s)~s/%s" % (o_, T_s, D_s) for o_ in ("sma:20", "ret:1", "ema:20", "rsi:14")] + ["sma:20(ret:1(close~/~othersgeo%s))~s/%s" % (T_s, D_s)]
+    voc_s = [vocabulary(s_) for s_ in one_]
+    src_s = Sourced(one_[0], rule_res=H_s)
+    chk("A ROW READS THE CHIP'S ONE SPELLING: a machine over a ratio with a group's fact on one side, at a set candle size, as the chart draws it - read by its base, each side at the line's own size "
+        "(never the rule's), the machine over it stepped over their quotient; a machine over a machine over it too",
+        all(v_ is not None and "refused" not in v_ for v_ in voc_s) and src_s.pair is not None and [p_.sres for p_ in src_s.pair] == [D_s, D_s] and len(src_s.outers) == 1,
+        (voc_s, src_s.pair and [(p_.sres, p_.line) for p_ in src_s.pair]))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
