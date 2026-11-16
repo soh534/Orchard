@@ -5792,6 +5792,58 @@
     }
     log(ok, NAME, note);
   });
+  await step("a rule row asks with the chip's one spelling: on a name's chart every chip drawn from close ÷ the others of its sector - the line, SMA 20 of it, return 20, return 1, SMA 20 of return 1, EMA, RSI, its place, each as the chart and at 1 day candles - is offered to a rule row, and a rule on its one-candle return above 0 runs", async () => {
+    const NAME = "a rule row asks with the chip's one spelling: on a name's chart every chip drawn from close ÷ the others of its sector - the line, SMA 20 of it, return 20, return 1, SMA 20 of return 1, EMA, RSI, its place, each as the chart and at 1 day candles - is offered to a rule row, and a rule on its one-candle return above 0 runs";
+    const back = await stage({ chart: ID.AAPL });
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;
+    const mapWas = [["cmCad", $("cmCad").value], ["cmWindow", $("cmWindow").value], ["mapGroup", $("mapGroup").value]];
+    const setMap = (id, v) => { const e2 = $(id); if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("input", { bubbles: true })); flush(); };
+    let ok = false, note = "";
+    try {
+      await until(() => { flush(); return !!_subjects && !!amongItem("name", "against") && nameFacts(selectedTicker) !== undefined; }, 15000);
+      const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); };
+      const add = (k, on, n, sres) => { pick(k); if (k === "against" || placeChip({ key: k })) { $("indAmong").value = "sector"; $("indAmong").dispatchEvent(new Event("change")); flush(); } $("indSres").value = sres || ""; $("indOn").value = on || ""; $("indOn").dispatchEvent(new Event("change")); if (n != null) { $("indPeriod").value = String(n); } const n_ = activeInds.length; $("indAdd").click(); flush(); return activeInds.length > n_ ? activeInds[activeInds.length - 1] : null; };
+      await until(() => { flush(); return $("indAmong").style.display !== "none" || (pick("against"), false); }, 15000);
+      const chips = [];
+      for (const sres of ["", "1D"]) {
+        const L = add("against", "", null, sres);
+        if (!L) { throw new Error("the line was not added at '" + sres + "': " + $("indDecides").textContent); }
+        const c = "chip:" + L.id, r1 = add("ret", c, 1);
+        chips.push(L, add("sma", c, 20), add("ret", c, 20), r1, add("sma", "chip:" + r1.id, 20), add("ema", c, 20), add("rsi", c, 14), add("place", c, null));
+      }
+      if (chips.some(x => !x)) { throw new Error("a chip was not added: " + chips.map(x => x ? x.key : null).join(",")); }
+      pick("rule"); $("indAdd").click(); flush();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id; flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const btn = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("the editor has no " + p2 + " " + f); } e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      while (d.rule.buy.length) { btn("dell", "buy.0"); } while (d.rule.sell.length) { btn("dell", "sell.0"); }
+      btn("addl", "buy"); btn("addl", "sell");
+      await until(() => chips.every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 600000); flush();
+      const opt = x => [...el("buy.0.while.0", "chip").options].find(o => o.value === String(x.id));
+      const greyed = chips.filter(x => !opt(x) || opt(x).disabled), asked = chips.map(x => indSpec(x, 0, 10));
+      const said = greyed.map(x => indLabel(x) + " asked as s=" + indSpec(x, 0, 10) + " -> " + (opt(x) ? opt(x).textContent.replace(/\s+/g, " ").slice(0, 120) : "missing"));
+      const r1 = chips.find(x => /^ret:1\(/.test(indSpec(x, 0, 10)) && /~s\/[^)]*$/.test(indSpec(x, 0, 10)));   // the one-candle return at its own candle size: the chip's one spelling, a tag after a line over a ratio
+      if (!r1) { throw new Error("no one-candle return at a size among " + asked.join(" , ")); }
+      for (const [p2, w] of [["buy.0.while.0", "above"], ["sell.0.while.0", "below"]]) {
+        set(p2, "chip", String(r1.id));
+        await until(() => { flush(); return !!el(p2, "what") && [...el(p2, "what").options].some(o => o.value === w); }, 30000);
+        set(p2, "what", w); await until(() => { flush(); return !!el(p2, "num"); }, 15000); set(p2, "num", "0");
+      }
+      execUI(set, d, "next_open", "next_open");
+      const spec = indSpec(d, 0, 10);
+      const r = spec ? await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&ind=" + encodeURIComponent(spec)).then(x => x.json()) : {};
+      const err = r.error || ((r.meta || {})[spec] || {}).error || null, trades = ((r.rects || {})[spec] || []).length;
+      ok = greyed.length === 0 && !!spec && !err && trades > 0;
+      note = chips.length + " chips, greyed " + greyed.length + (said.length ? ": " + said.join(" | ") : "") + " · the rule on its one-candle return at its size above 0 (" + indSpec(r1, 0, 10) + "): " + trades + " trades " + (err || "");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      activeInds.length = n0; _ruleEdId = edWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush();
+      for (const [id, v] of mapWas) { setMap(id, v); }
+      back();
+    }
+    log(ok, NAME, note);
+  });
 
   // AN INDICATOR IS DRAWN WHERE WHAT IT MEASURES IS DRAWN (rules.drawn, the server's word): on a lifelong cluster's chart, each member ÷ the others,
   // EMA 4 and SMA 12 of it in that line's pane - each member's average in the member's colour, told apart by its stroke, drawn over the member's own
