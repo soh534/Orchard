@@ -2473,7 +2473,7 @@
     }
     let structOk = false, note = "no frame";
     if (ok) {
-      const root = _cmw.tree.root, n = _cmwCnt(root);
+      const root = _cmw.tree.root, n = _paneCnt(_cmw.tree, root);   /* the names the pane draws: those the tree's circles hold at its moment (comove.circle_names) */
       const kids = root.children || [];
       const lvl1 = kids.length === 1 ? (kids[0].children || []) : kids;   // one mass -> its residual children; a split root -> its masses
       let medOk = 0;
@@ -2835,8 +2835,8 @@
         return ov;
       };
       const ovR = overlaps(_cmw.lay);
-      okG = n > 0 && bad === 0 && ovR === 0 && paneVis.value.accounted === _cmwCnt(_cmw.tree.root);
-      notes.push("geometry: " + n + " items outward-in-wedge, " + bad + " violations · sibling overlaps " + ovR + " · partition " + paneVis.value.accounted + "=" + _cmwCnt(_cmw.tree.root));
+      okG = n > 0 && bad === 0 && ovR === 0 && paneVis.value.accounted === _paneCnt(_cmw.tree, _cmw.tree.root);
+      notes.push("geometry: " + n + " items outward-in-wedge, " + bad + " violations · sibling overlaps " + ovR + " · partition " + paneVis.value.accounted + "=" + _paneCnt(_cmw.tree, _cmw.tree.root));
       const linksDom = document.querySelectorAll("#comovemap line.wlink").length, rings = paneVis.value.rings.length, atoms = paneVis.value.dots.filter(d => d.atom).length, glue = document.querySelectorAll("#comovemap line.wedge").length;   // rings from the FRAME, not the DOM: the previous frame's rings are still in their 200ms exit fade when this reads (2026-09-03: 247 in the DOM vs 245 in the frame)
       okB = linksDom > 0 && linksDom === (paneVis.value.links || []).length && linksDom === atoms + rings - 1 && glue === 0;   // everything open: one branch per revealed child = every atom + every mass but the root; no glue chords in the tree
       notes.push("branches " + linksDom + " = atoms " + atoms + " + masses " + (rings - 1) + " · glue " + glue);
@@ -2862,7 +2862,7 @@
       }
       const linksT = document.querySelectorAll("#comovemap line.wlink").length, ringsT = paneVis.value.rings.length, atomsT = paneVis.value.dots.filter(d => d.atom).length;
       const ovT = overlaps(_cmw.lay);
-      const okT = nT > 0 && badT === 0 && ovT === 0 && paneVis.value.accounted === _cmwCnt(_cmw.tree.root) && linksT === ringsT - 1;   // branches = one per child MASS (atoms sit in their mass's blob)
+      const okT = nT > 0 && badT === 0 && ovT === 0 && paneVis.value.accounted === _paneCnt(_cmw.tree, _cmw.tree.root) && linksT === ringsT - 1;   // branches = one per child MASS (atoms sit in their mass's blob)
       notes.push("left→right sibling overlaps " + ovT);
       okG = okG && okT;
       notes.push("left→right: " + nT + " items (masses right-of-parent-in-span, atoms inside their blob), " + badT + " violations · branches " + linksT + " = masses " + (ringsT - 1));
@@ -2881,7 +2881,7 @@
         if (!(it.y > p4.y + 1e-6) || !inS2) { badB += 1; }
       }
       const fitB = inBox(), ovB = overlaps(_cmw.lay), clouds = [..._cmw.lay.items.values()].filter(it => it.cloud && it.kids.length > 1).length, linksB = document.querySelectorAll("#comovemap line.wlink").length, ringsB = paneVis.value.rings.length;
-      const okB2 = nB > 0 && badB === 0 && ovB === 0 && paneVis.value.accounted === _cmwCnt(_cmw.tree.root) && linksB === ringsB - 1;
+      const okB2 = nB > 0 && badB === 0 && ovB === 0 && paneVis.value.accounted === _paneCnt(_cmw.tree, _cmw.tree.root) && linksB === ringsB - 1;
       const okFit = fitL.n > 0 && fitL.out === 0 && fitB.n > 0 && fitB.out === 0 && fitL.k === 1 && fitB.k === 1;
       okG = okG && okB2 && okFit;
       notes.push("top→bottom: " + nB + " items (masses below-parent-in-breadth, atoms inside their blob), " + badB + " violations · sibling overlaps " + ovB + " · branches " + linksB + " = masses " + (ringsB - 1) + " · " + clouds + " clouds of 2+ masses");
@@ -9324,6 +9324,46 @@
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { if (cmUniverse() !== uniWas) { $("cmUniverse").value = uniWas; $("cmUniverse").dispatchEvent(new Event("input")); flush(); } Object.assign(_dockOpen, dockWas); selectedTicker = selWas; setView(viewWas, true); paint(); }
     log(ok, "co-move pane: a click on a mass charts its recipe - the server's members are the names the mass holds at its moment (none that left the set), born at the close the pane's tree ends on", note);
+  });
+
+  // THE CO-MOVE PANE READS THE ONE OWNER: on the S&P 500 with every circle open, it draws the names each circle holds at the tree's moment
+  // (comove.circle_names, served on the tree) - every name drawn is held, none its tree clustered that has left the set - each mass counts
+  // the names it holds, and a mass whose circle clustered names that left says how many on hover.
+  await step("co-move pane: it draws the names each circle holds at its moment, none that left the set; each mass counts them, and its hover says how many more its tree clustered that have left", async () => {
+    const dockWas = { ..._dockOpen }, uniWas = cmUniverse(), nWas = $("cmNode").value, zWas = { ..._cmwZ };
+    let ok = false, note = "";
+    try {
+      _dockOpen.comove = true;
+      if (cmUniverse() !== "sp500") { $("cmUniverse").value = "sp500"; $("cmUniverse").dispatchEvent(new Event("input")); flush(); }
+      $("cmNode").value = "ring"; _cmwZ.k = 1; _cmwZ.tx = 0; _cmwZ.ty = 0; _cmvTweenLive = 0; $("cmNode").dispatchEvent(new Event("input")); flush();
+      await until(() => { flush(); const v = window.__worldVis; return _cmw.uni === "sp500" && !!(_cmw.tree && _cmw.tree.held) && !!_cmw.lay && !!paneVis.value && !!v && v.mode === "ring" && !(_cmwColor(paneVis.value.ids).loading) && !!(paneModel.value && paneModel.value.gate.ready); }, 400000);
+      flush();
+      const T = _cmw.tree, held = new Set(Object.values(T.held).flat()), gone = _cmwMembers(T.root).filter(t => !held.has(t)), vis = paneVis.value, v = window.__worldVis;
+      const drawn = vis.dots.filter(d => d.atom).map(d => d.vid), masses = vis.dots.concat(vis.rings).filter(d => !d.atom);
+      const noneGone = drawn.length > 0 && drawn.every(t => held.has(t)) && !gone.some(t => drawn.includes(t));
+      const counted = masses.length > 0 && masses.every(d => d.cnt === T.held_n[d.vid]) && v.root === T.held_n[T.root.id] && v.atoms === v.root && v.accounted === v.root;
+      const el = $("comovemap"), z = paneZ(), r = el.getBoundingClientRect();
+      const q = (_cmvHit || []).filter(h => h && h.nd && _cmwCnt(h.nd) > T.held_n[h.nd.id]).sort((a, b) => a.r - b.r)[0];
+      let hover = "", hoverOk = false, exp = "";
+      if (q) {
+        _cmvHover = q.k;   /* the hover on that mass (what the pointer over it sets): the step reads what the hover says, not how the pointer finds it */
+        exp = " · " + (_cmwCnt(q.nd) - T.held_n[q.nd.id]) + " more clustered that left the set";
+        await until(() => { _cmvTweenLive = 0; flush(); paint(); return el.textContent.includes(exp); }, 30000);
+        const hq = _cmvHit[_cmvHover] || null;
+        hover = el.textContent;
+        hoverOk = !!hq && !!hq.nd && hover.includes(" \u00b7 " + (_cmwCnt(hq.nd) - T.held_n[hq.nd.id]) + " more clustered that left the set") && hover.includes(hq.lbl + " \u00b7 " + T.held_n[hq.nd.id] + " names");
+        el.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true })); flush();
+      }
+      ok = gone.length > 0 && noneGone && counted && hoverOk;
+      note = "the tree clustered " + _cmwMembers(T.root).length + ", holds " + T.held_n[T.root.id] + " at its moment, " + gone.length + " left (" + gone.slice(0, 6).map(tickerOf).join(" ") + ") · " + drawn.length + " names drawn, none that left=" + noneGone
+        + " · each of " + masses.length + " masses counts the names it holds, the cut partitions them=" + counted + " (root " + v.root + ", atoms " + v.atoms + ", accounted " + v.accounted + ") · hover says how many left=" + hoverOk + (q ? (hoverOk ? "" : " (hovered " + q.lbl + ": " + JSON.stringify(hover.slice(Math.max(0, hover.lastIndexOf(q.lbl + " 00b7 ") - 5), hover.lastIndexOf(q.lbl + " 00b7 ") + 200)) + " exp " + JSON.stringify(exp) + ")") : " (no mass with a name that left is hit-testable)");
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally {
+      $("cmNode").value = nWas; $("cmNode").dispatchEvent(new Event("input")); Object.assign(_cmwZ, zWas);
+      if (cmUniverse() !== uniWas) { $("cmUniverse").value = uniWas; $("cmUniverse").dispatchEvent(new Event("input")); }
+      flush(); Object.assign(_dockOpen, dockWas); paint();
+    }
+    log(ok, "co-move pane: it draws the names each circle holds at its moment, none that left the set; each mass counts them, and its hover says how many more its tree clustered that have left", note);
   });
 
   // 15L — ego treemap: the charted stock's own neighbourhood, as of the CURSOR date. Pins the three
