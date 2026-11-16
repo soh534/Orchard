@@ -106,14 +106,15 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
      r"^(?:let|var)\s", False),   # the page alone (marks): its every top-level name declares its kind
     ("size-said", "a word on the screen that names a size class - daily or intraday in a title, a label, the page's text, a string its script shows or a message the server says",
      r"(?i)\b(?:daily|intra-?day)\b", "said"),   # read in the said view: the words kept, every comment and docstring cut
-    ("twice-named", "a top-level function of the page declared a second time - the later declaration silently replaces the earlier for every caller of the page",
-     None, False),   # the page alone (marks): each declaration after a name's first
+    ("twice-named", "a top-level function or var of the page's one scope declared a second time - the page's scripts, app/core.js and the sidecars it loads share one global scope, so the later declaration silently replaces the earlier for every caller, across files too",
+     None, False),   # the whole scope at once (twice_marks): each declaration after a name's first, in the scope's load order
 )
 SAID_EXEMPT = {"app/selftest.js": "the UI suite: a step's name and note are the suite's own words, not the page's"}
 PAGE = "app/index.html"
 _RX = [(name, re.compile(rx), keep) for name, _what, rx, keep in RULES if rx is not None]
 _MEMO_MADE = re.compile(r"^\s*(\w+)\s*=\s*Memo\(", re.M)
-_TOP_FUNCTION = re.compile(r"^(?:async\s+)?function\s*\*?\s*([\w$]+)\s*\(")
+_TOP_DECLARED = re.compile(r"^(?:async\s+)?function\s*\*?\s*([\w$]+)\s*\(|^var\s+([\w$]+)")   # a top-level function or var: at the line's start (a nested one is its function's own)
+SCOPE = ("app/core.js", PAGE, "app/selftest.js", "app/study.js")   # THE PAGE'S ONE SCOPE, in the order its scripts load: core.js, the page's own, then the sidecars it appends
 def _in_call(line, at):
     """Is the text at `at` inside a call's parentheses: the innermost bracket open before it a '(' that follows a name, a ')' or a ']'?"""
     depth = 0
@@ -361,26 +362,44 @@ def marks(name, text):
         for ln, line in enumerate(views[False], 1):
             for _m in rx_m.finditer(line):
                 found.append(("memo-subscript", ln, src[ln - 1].strip() if ln <= len(src) else ""))
-    if name == PAGE:                                         # A PAGE'S FUNCTION HAS ONE DECLARATION: a second of the same name replaces the first for every caller, with no error
-        first = {}
-        for ln, line in enumerate(views[False], 1):
-            m = _TOP_FUNCTION.match(line)
-            if m is None:
-                continue
-            if m.group(1) in first:
-                found.append(("twice-named", ln, src[ln - 1].strip() if ln <= len(src) else ""))
-            else:
-                first[m.group(1)] = ln
     return found
 
 
+def twice_marks(texts):
+    """A NAME OF THE PAGE'S SCOPE HAS ONE DECLARATION: {file: text} of the scope's files -> [(file, rule, line number, the line)], one at each
+    top-level function or var whose name an earlier line, or a file loading earlier, already declared - a later one replaces it for every caller."""
+    seen, found = set(), []
+    for name in SCOPE:
+        if name not in texts:
+            continue
+        text = texts[name]
+        bare = _js_views(_scripts_only(text) if name.endswith(".html") else text)[1]
+        src = text.splitlines()
+        for ln, line in enumerate(bare.splitlines(), 1):
+            m = _TOP_DECLARED.match(line)
+            if m is None:
+                continue
+            n = m.group(1) or m.group(2)
+            if n in seen:
+                found.append((name, "twice-named", ln, src[ln - 1].strip() if ln <= len(src) else ""))
+            seen.add(n)
+    return found
+
+
+def _scope_texts():
+    held = set(subprocess.run(["git", "ls-files", "--cached", "app"], cwd=str(ROOT), capture_output=True, text=True, check=True).stdout.splitlines())
+    return {n: (ROOT / n).read_text(encoding="utf-8") for n in SCOPE if n in held and (ROOT / n).exists()}
+
+
 def scan():
-    """{(file, rule): count} over every scanned file."""
+    """{(file, rule): count} over every scanned file, and the page's one scope read whole."""
     counts = {}
     for p in files():
         rel = p.relative_to(ROOT).as_posix()
         for rule, _ln, _line in marks(rel, p.read_text(encoding="utf-8")):
             counts[(rel, rule)] = counts.get((rel, rule), 0) + 1
+    for rel, rule, _ln, _line in twice_marks(_scope_texts()):
+        counts[(rel, rule)] = counts.get((rel, rule), 0) + 1
     return counts
 
 
@@ -521,9 +540,14 @@ const s = "function recipeOf(x) {";
 function recipeOf(inst) { return inst.recipe; }
 </script>
 '''
-    check("A PAGE'S FUNCTION DECLARED TWICE is a mark at its second declaration - a nested function, a string and a comment are not; in a page alone",
-          [(r, ln) for r, ln, _ in marks(PAGE, twice) if r == "twice-named"] == [("twice-named", 8)]
-          and not any(r == "twice-named" for r, _ln, _ in marks("x.html", twice)), marks(PAGE, twice))
+    check("A PAGE'S FUNCTION DECLARED TWICE is a mark at its second declaration - a nested function, a string and a comment are not",
+          [(f_, ln) for f_, r, ln, _ in twice_marks({PAGE: twice})] == [(PAGE, 8)], twice_marks({PAGE: twice}))
+    core_ = "function needPane() { return 1; }\nvar shared = 1;\n"
+    page_ = "<script>\nfunction recipeOf(d) { return d; }\nasync function needPane() { return 2; }\n</script>\n"
+    side_ = "var shared = 2;\nfunction recipeOf(z) { return z; }\nfunction alone() { return 0; }\n"
+    got_ = sorted((f_, ln) for f_, r, ln, _ in twice_marks({"app/core.js": core_, PAGE: page_, "app/selftest.js": side_}))
+    check("...AND ACROSS THE PAGE'S ONE SCOPE, A VAR TOO: a page function of a name core.js declares, a sidecar's var and function re-declaring core.js's and the page's are marks, each at the later file; a name declared once is not",
+          got_ == [(PAGE, 3), ("app/selftest.js", 1), ("app/selftest.js", 2)], got_)
     unit = '''    "m": Unit("minute", "minute", length=60 * NS, within="part"),
 step = 60 * NS
 '''
