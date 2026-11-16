@@ -16,18 +16,21 @@ the subject's holding from its entry to its exit.
   THE LEGS. A holding is legs: each says WHO - every member, or a member whose place by a line among the subject's members at the entry
   close is within the top n (group_facts.place_among, the one definition of a place: equals share the better place, a member with no value at
   that close has none) - and HOW MUCH, a share of the position's money split equally among the members the leg names. A member's weight is
-  the sum of its legs'. Shares above 0, summing to at most 1: one position holds the whole of its book.
+  the sum of its legs'. Shares above 0, summing to at most 1 of the position's money.
   THE ONE PATH. At each close: flat and the entry true -> the members at that close, each one's weight from what is known at that close
-  (through the door: a place is read at the candle that close ends), value orders of weight x V at the next open, V the position's value at
-  that close (flat: its cash); held and the exit true -> every held quantity sold at the next open, any entry order still resting cancelled
-  there. Nothing trades between: a holding is kept as bought. A member that leaves the group while held stays held until the exit; one whose
-  life ends is cash at its last close (the run's own rule, matcher.life_end); a subject whose own life ends (a lineage's last re-forming)
-  exits there, at the next open. A value order's money is the share it was decided at: trades.value_shares makes it the book's money at that
-  open, which for a flat book is its cash at the entry close.
+  (through the door: a place is read at the candle that close ends), value orders of each weight at the next open, every one naming the
+  position it serves (the subject and its entry close); held and the exit true -> every held quantity sold at the next open, any entry order
+  still resting cancelled there. Nothing trades between: a holding is kept as bought. A member that leaves the group while held stays held
+  until the exit; one whose life ends is cash at its last close (the run's own rule, matcher.life_end); a subject's own end is a fact born at
+  a close: everything held is sold at the next open, and it is never entered again.
+  THE MONEY. Each subject runs on its own book, its legs sized against the position's own money (the unit). Across the subjects the book's
+  money is the slot rule (trades.value_slots, the strategy's slots): a position - every leg of one subject from its entry to its exit, taken
+  or not as one thing - gets 1/N of the book's value at the close before, at most N open, a further entry not taken and said; inside a
+  taken position each leg has its share of that slot.
 
   rule: {"holding": {"set": a universe kind, "grouping": {"g": "name"} | a cluster grouping with a cadence (groups.py, its set the holding's),
   ["avg": a lifelong cluster's line's averaging (group_line.AVGS)], "legs": [{"share": s, "who": "every" | {"by": a line, "top": n}}]},
-  "buy": [entry lines], "sell": [exit lines]}.
+  "slots": N, "buy": [entry lines], "sell": [exit lines]}.
   bad(rule)  pool(holding, source, cal) -> (source, [Subject])  Holding(subject, rule, res, member_lines)  runs(rule, src, cal, end) -> (books, halt)
 
 Run: python holding.py"""
@@ -109,8 +112,11 @@ def bad(rule):
     h = rule["holding"]
     if not isinstance(h, dict) or not {"set", "grouping", "legs"} <= set(h) or set(h) - {"set", "grouping", "legs", "avg"}:
         return "a holding names its set, its grouping and its legs: %r" % (h,)
-    if "universe" in rule or "slots" in rule or "board" in rule or "unclear" in rule:
-        return "a holding's pool is its set and grouping: no universe, slots, board or unclear minute beside it"
+    if "universe" in rule or "board" in rule or "unclear" in rule:
+        return "a holding's pool is its set and grouping: no universe, board or unclear minute beside it"
+    sl = rule.get("slots")
+    if isinstance(sl, bool) or not isinstance(sl, int) or sl < 1:
+        return "a holding holds up to N positions at once, 1/N of its book each: slots (1 or more) is missing: %r" % (sl,)
     ub = RL.universe_bad({"kind": h["set"]})
     if ub:
         return ub
@@ -264,18 +270,20 @@ class Holding(S.Strategy):
         held = self._phase is not None
         d = self.inner.decide(door, M.Book(1.0 if held else 0.0, 1.0 if held else None, [], list(self._vfills)), state)
         st = d.state
+        buy, sell = st["buy"], st["sell"]
         ends = CS.ends_session(door.calendar(), XT.price_end(door.calendar(), now))
         kind = "MOO" if ends else "MKT"
         gone = self.subject.ended is not None and now >= self.subject.ended
-        if self._phase is None and st["buy"] and not gone:
+        if self._phase is None and buy and not gone:
             w = self.weights(door, now)
             if w:
                 self._phase = "in"
                 self._vfills.append(self._vfill("BUY", now))
-                return S.Decision(place=tuple((n, M.Order("BUY", kind, value=x, why="entry")) for n, x in w.items() if x > EPS), cancel=True, state=st)
-        if self._phase == "in" and (st["sell"] is not None or gone):
+                pid = "%s@%d" % (self.subject.key, now)            # the position these legs serve: its subject and its entry close
+                return S.Decision(place=tuple((n, M.Order("BUY", kind, value=x, why="entry", position=pid)) for n, x in w.items() if x > EPS), cancel=True, state=st)
+        if self._phase == "in" and (sell is not None or gone):
             self._phase = "out"
-            sells = tuple((n, M.Order("SELL", kind, qty=books[n].pos, why="ended" if gone and st["sell"] is None else "signal")) for n in self.names if books[n].pos > EPS)
+            sells = tuple((n, M.Order("SELL", kind, qty=books[n].pos, why="ended" if gone and sell is None else "signal")) for n in self.names if books[n].pos > EPS)
             return S.Decision(place=sells, cancel=True, state=st)   # an entry order still resting is cancelled at the exit
         return S.Decision(place=(), cancel=False, state=st)
 
@@ -357,7 +365,7 @@ def _selftest():
     R = {"buy": [{"while": [{"src": "close", "what": "above", "obj": {"src": "sma:5"}}], "exec": "next_open"}],
          "sell": [{"while": [{"src": "close", "what": "below", "obj": {"src": "sma:5"}}], "exec": "next_open"}]}
     every = [{"share": 1, "who": WHO_EVERY}]
-    held = lambda legs: dict(R, holding={"set": "sp500", "grouping": {"g": "name"}, "legs": legs})
+    held = lambda legs: dict(R, holding={"set": "sp500", "grouping": {"g": "name"}, "legs": legs}, slots=1)
     always = lambda names: [(np.iinfo(np.int64).min, list(names))]
     run = lambda sj, legs, src=None: S.run_many(Holding(sj, held(legs), DAY), sj.names, src or tape(), cal)
     key3 = lambda fs: [(f["t"], f["side"], round(f["price"], 9)) for f in fs]
@@ -392,7 +400,7 @@ def _selftest():
 
     # THE POSITION'S VALUE BY HAND: its cash and its legs at their closes; V at an entry close is the cash (flat)
     G = {"starts": [int(s_) for s_, _e in sp], "ends": [int(e_) for _s, e_ in sp], "px": {nm: [closes[nm].get(k) for k in range(n)] for nm in closes}}
-    A = ST.account(G, [(nm, f) for nm, f in hd.fills.items()], n - 1, "chosen")
+    A = ST.account(G, [(nm, f) for nm, f in hd.fills.items()], n - 1, ("slots", 1))
     cash, qty, by_hand, fills_at = 1.0, {}, [], {}
     for nm, fs in hd.fills.items():
         for f in fs:
@@ -466,7 +474,7 @@ def _selftest():
     ok = held(every)
     RL.check(ok)
     MONTH = XT.size_named(1, "month")
-    RL.check(dict(R, holding={"set": "sp500", "grouping": {"g": "cluster", "window": 60, "res": DAY, "cadence": MONTH}, "avg": "rebal", "legs": first_leg}))
+    RL.check(dict(R, holding={"set": "sp500", "grouping": {"g": "cluster", "window": 60, "res": DAY, "cadence": MONTH}, "avg": "rebal", "legs": first_leg}, slots=2))
     for bad_, why in ((dict(ok, holding=dict(ok["holding"], legs=[{"share": 0.7, "who": WHO_EVERY}, {"share": 0.4, "who": WHO_EVERY}])), "at most the position's whole money"),
                       (dict(ok, holding=dict(ok["holding"], legs=[{"share": 0, "who": WHO_EVERY}])), "above 0"),
                       (dict(ok, holding=dict(ok["holding"], legs=[{"share": 1, "who": {"by": "close", "top": 0}}])), "1 or more"),
@@ -477,6 +485,7 @@ def _selftest():
                       (dict(ok, holding={"set": "sp500", "grouping": {"g": "cluster", "window": 60, "res": DAY, "cadence": MONTH}, "legs": every}), "name it (avg)"),
                       (dict(ok, holding=dict(ok["holding"], set="nowhere")), "universe"),
                       (dict(ok, universe={"list": ["A"]}), "no universe"),
+                      ({k_: v_ for k_, v_ in ok.items() if k_ != "slots"}, "slots (1 or more) is missing"),
                       (dict(ok, buy=[dict(R["buy"][0], exec="at_close")]), "next open"),
                       (dict(ok, sell=[dict(R["sell"][0], part=0.5)]), "sells no part"),
                       (dict(ok, buy=[{"while": [{"src": "trade:gain", "what": "above", "obj": {"num": 0}}], "exec": "next_open"}]), "do not read the position")):
@@ -485,7 +494,24 @@ def _selftest():
             chk("a holding refuses, in words: " + why, False)
         except ValueError as ex:
             chk("a holding refuses, in words: " + why, why in str(ex), str(ex))
-    chk("a holding's book shares the money as its orders were decided", ST._shares_of({"strategy": "signal", "spec": RL.encode(ok)}) == "chosen")
+    chk("a holding's book shares the money by its slots, a position each", ST._shares_of({"strategy": "signal", "spec": RL.encode(dict(ok, slots=2))}) == ("slots", 2))
+
+    # THE MONEY ACROSS SUBJECTS IS THE SLOT RULE, IN THE REPORT: each name alone over A B C at two slots = the rule over them at two slots,
+    # the book's value at every close; a further entry not taken, said; every leg names its position (its subject and its entry close)
+    names3 = ["A", "B", "C"]
+    hold3 = [(nm, run(Subject(nm, nm, always([nm])), every).fills.get(nm, [])) for nm in names3]
+    rule3 = [(nm, RS.run_rule(nm, R, tape(), cal, DAY)[0]["result"].fills) for nm in names3]
+    A3, B3 = ST.account(G, hold3, n - 1, ("slots", 2)), ST.account(G, rule3, n - 1, ("slots", 2))
+    named = all(f.get("position") == "%s@%d" % (nm, f["placed"]) for nm, fs in hold3 for f in fs if f["side"] == "BUY")
+    chk("each name alone over three names at two slots = the rule over them at two slots: the book's value at every close, the entries not taken; every leg names its position", max(abs(x - y) for x, y in zip(A3["value"], B3["value"])) < 1e-12 and len(A3["value"]) == len(B3["value"]) and A3["skipped"] == B3["skipped"] > 0 and named,
+        (max(abs(x - y) for x, y in zip(A3["value"], B3["value"])), A3["skipped"], B3["skipped"], named))
+    sj2 = [Subject("one", "L", always(["B", "C"])), Subject("two", "A", always(["A"])), Subject("three", "D", always(["D"]))]
+    books2 = [(nm, f) for sj_ in sj2 for nm, f in run(sj_, every).fills.items()]
+    A2 = ST.account(G, books2, n - 1, ("slots", 2))
+    pos2 = {t_.get("position") for t_ in A2["trades"]}
+    two_legs = [p_ for p_ in pos2 if p_.startswith("one@")]
+    chk("a two-leg position takes one slot: its two legs taken together, never one alone; three subjects at two slots leave entries not taken", two_legs and all(len([t_ for t_ in A2["trades"] if t_.get("position") == p_]) == 2 for p_ in two_legs)
+        and not [t_ for t_ in A2["notTaken"] if t_.get("position") in pos2] and A2["skipped"] > 0, (len(two_legs), A2["skipped"]))
     print("\n%s" % ("ALL PASS" if not fails else "FAILED: %s" % fails))
     return not fails
 
