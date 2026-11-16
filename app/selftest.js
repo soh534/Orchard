@@ -958,7 +958,7 @@
   // area's own height, so a head grown by its words would shrink every row, move charts in or out of reach and change the words that say
   // how many are in reach (the lineage stack once asked and cancelled one chart 8-23 times a second). The head's words at their longest -
   // the range line's and the follow line's - leave the head's height, the area's and every chart's reach as they were, and cancel no ask.
-  await step("the reach does not move with the head: the head's words at their longest - its range line, its follow line, a chip's, the add row's message, a select's options - leave the head's and the chart area's heights unchanged, so no chart goes in or out of reach and no ask is cancelled", async () => {
+  await step("the reach does not move with the head: the head's words at their longest - its range line, its follow line, the add row's message, a select's options - leave the head's and the chart area's heights unchanged, so no chart goes in or out of reach and no ask is cancelled", async () => {
     const tkWas = selectedTicker, viewWas = { ...view }, un = onUnasked, rg = $("stockRange"), fl = $("stockFollow"), rgWas = rg.innerHTML, flWas = fl.innerHTML, keep = activeInds.slice(), dc = $("indDecides"), dcWas = [dc.style.display, dc.textContent];
     let ok = false, note = "", cut = [];
     try {
@@ -972,17 +972,17 @@
       const tks = [...body.querySelectorAll(".cpane")].map(b => b._ch.t), each = Math.round(_hOf(body.querySelector(".cpane")));
       const places = () => tks.map(t => (_charts.get(t) && _charts.get(t).rx.seen ? "+" : "-")).join("");
       await until(() => { paint(); return !Object.keys(taskLayer().tasks).some(k => k.includes("/candles?") || k.includes("/indicators?")); }, 30000);
-      const s0 = places(), H0 = room.clientHeight, hd0 = Math.round(_hOf($("stockHead"))), rowsOf = () => [...$("stockHead").querySelectorAll(":scope > .hrow")].map(r => Math.round(_hOf(r))).join("/") + " (chips " + Math.round($("indChips").getBoundingClientRect().width) + "x" + Math.round(_hOf($("indChips"))) + ")", rows0 = rowsOf();
+      const s0 = places(), H0 = room.clientHeight, hd0 = Math.round(_hOf($("stockHead"))), rowsOf = () => [...$("stockHead").querySelectorAll(":scope > .hrow")].map(r => Math.round(_hOf(r))).join("/"), rows0 = rowsOf();
       onUnasked = ch => { if (/\/candles\?|\/indicators\?/.test(ch)) { cut.push(ch.slice(0, 60)); } return un(ch); };
       const longest = " · " + "the longest words a line of the head could say ".repeat(12);
-      const cw = $("indChips").querySelector(".chip .cw"), cwWas = cw.innerHTML, opts = ["sigPick", "indType"].map(id => { $(id).insertAdjacentHTML("beforeend", menuItem({ key: "the longest option", words: "an option" + longest })); return $(id).lastElementChild; });   // a select whose options are words: as wide as its widest (an option of the one builder)
-      rg.innerHTML = rgWas + longest; fl.innerHTML = "following" + longest; cw.textContent = "SMA 20" + longest; dc.style.display = ""; dc.textContent = "the add row's message" + longest; paint(); paint();   // the head's words at their longest
-      const H1 = room.clientHeight, hd1 = Math.round(_hOf($("stockHead"))), rows1 = rowsOf(), s1 = places(), cutOf = el => el.scrollWidth > el.clientWidth, cuts = [rg, fl, cw, dc].map(cutOf).concat(["sigPick", "indType"].map(id => $(id).getBoundingClientRect().width < 1000));   // its longest option some 3,000 px of words: shown cut   // each cut to its room
+      const selW = () => ["sigPick", "indType"].map(id => Math.round($(id).getBoundingClientRect().width)).join("/"), selW0 = selW(), opts = ["sigPick", "indType"].map(id => { $(id).insertAdjacentHTML("beforeend", menuItem({ key: "the longest option", words: "an option" + longest })); return $(id).lastElementChild; });   // a select is as wide as what it says now: its longest option, not picked, leaves it as it was (an option of the one builder)
+      rg.innerHTML = rgWas + longest; fl.innerHTML = "following" + longest; dc.style.display = ""; dc.textContent = "the add row's message" + longest; paint(); paint();   // the head's words at their longest
+      const H1 = room.clientHeight, hd1 = Math.round(_hOf($("stockHead"))), rows1 = rowsOf(), s1 = places(), cutOf = el => el.scrollWidth > el.clientWidth, cuts = [rg, fl, dc].map(cutOf).concat([selW() === selW0]);   // each line cut to its room; the selects as wide as their values
       const cutRg = cuts.every(Boolean);
-      rg.innerHTML = rgWas; fl.innerHTML = flWas; cw.innerHTML = cwWas; dc.style.display = dcWas[0]; dc.textContent = dcWas[1]; opts.forEach(o => o.remove()); paint(); paint();
+      rg.innerHTML = rgWas; fl.innerHTML = flWas; dc.style.display = dcWas[0]; dc.textContent = dcWas[1]; opts.forEach(o => o.remove()); paint(); paint();
       const H2 = room.clientHeight, s2 = places();
       ok = H1 === H0 && H2 === H0 && hd1 === hd0 && s0.includes("+") && s0.includes("-") && s1 === s0 && s2 === s0 && !cut.length && cutRg;
-      note = tks.length + " charts of " + each + " px · the head " + hd0 + " px, " + hd1 + " px with its words at their longest (its rows " + rows0 + " -> " + rows1 + "; cut: the range line, the follow line, the chip, the message, the signal test's and the add picker's selects " + cuts.join("/") + ") · the area " + H0 + " / " + H1 + " / " + H2 + " px · in reach " + s0 + " -> " + s1 + " -> " + s2 + " · asks cancelled: " + cut.length + (cut.length ? " (" + cut.slice(0, 3).join(" ") + ")" : "");
+      note = tks.length + " charts of " + each + " px · the head " + hd0 + " px, " + hd1 + " px with its words at their longest (its rows " + rows0 + " -> " + rows1 + "; cut: the range line, the follow line, the message " + cuts.slice(0, 3).join("/") + "; the signal test's and the add picker's selects " + selW0 + " px, with a longest option " + (cuts[3] ? "the same" : "changed") + ") · the area " + H0 + " / " + H1 + " / " + H2 + " px · in reach " + s0 + " -> " + s1 + " -> " + s2 + " · asks cancelled: " + cut.length + (cut.length ? " (" + cut.slice(0, 3).join(" ") + ")" : "");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       onUnasked = un; rg.innerHTML = rgWas; fl.innerHTML = flWas; dc.style.display = dcWas[0]; dc.textContent = dcWas[1]; activeInds = keep.slice();
@@ -990,7 +990,150 @@
       if (stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); }
       setView(viewWas, true); selectedTicker = tkWas; paint();
     }
-    log(ok, "the reach does not move with the head: the head's words at their longest - its range line, its follow line, a chip's, the add row's message, a select's options - leave the head's and the chart area's heights unchanged, so no chart goes in or out of reach and no ask is cancelled", note);
+    log(ok, "the reach does not move with the head:the head's words at their longest - its range line, its follow line, the add row's message, a select's options - leave the head's and the chart area's heights unchanged, so no chart goes in or out of reach and no ask is cancelled", note);
+  });
+
+  // THE ONE MEASURE OF A ROW OF CONTROLS (A CONTROL SHOWS ITS VALUE): every control in the rows shows its current value whole - a select
+  // its selected words, a chip, the chart's name and a typed box their words, a slider the browser's own width - or, its value wider than
+  // the whole row, is cut to the row; no two controls overlap; none leaves its row. The words are measured apart from the control, so a
+  // control squeezed below its words is caught whatever rule squeezed it.
+  const rowsShowValues = rows => {
+    const probe = document.createElement("span"); probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;left:-9999px;top:0";
+    const slider = document.createElement("input"); slider.type = "range"; slider.style.cssText = "position:absolute;visibility:hidden;left:-9999px;top:0";
+    document.body.append(probe, slider);
+    const sliderOwn = slider.getBoundingClientRect().width;
+    const textW = (el, words) => { const cs = getComputedStyle(el); probe.style.font = cs.font; probe.style.letterSpacing = cs.letterSpacing; probe.textContent = words; return probe.getBoundingClientRect().width; };
+    const seen = el => el.offsetParent != null && el.getBoundingClientRect().width > 0;
+    const nameOf = el => el.id || ((el.parentElement && el.parentElement.id ? el.parentElement.id + " " : "") + el.tagName.toLowerCase() + (el.dataset && el.dataset.mf ? "[" + el.dataset.mf + "]" : "") + " '" + (el.textContent || el.value || "").trim().slice(0, 10) + "'");
+    const bad = [];
+    for (const row of rows) {
+      if (!seen(row)) { continue; }
+      const rb = row.getBoundingClientRect(), rs = getComputedStyle(row), l0 = rb.left + parseFloat(rs.borderLeftWidth) + parseFloat(rs.paddingLeft), r0 = rb.right - parseFloat(rs.borderRightWidth) - parseFloat(rs.paddingRight), rr = { left: l0, right: r0, width: r0 - l0 }, all = [...row.querySelectorAll("select, button, input, label, .chip, #stockTk")].filter(seen), items = all.filter(e => !all.some(o => o !== e && o.contains(e)));
+      for (const el of all) {
+        const cs = getComputedStyle(el), frame = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth), w = el.getBoundingClientRect().width;
+        let words = null, holds = true;
+        if (el.tagName === "SELECT") { words = el.selectedOptions[0] ? el.selectedOptions[0].text : ""; holds = w + 0.5 >= textW(el, words) + frame; }
+        else if (el.tagName === "INPUT" && el.type === "range") { words = "a slider"; holds = w + 0.5 >= Math.min(sliderOwn, rr.width); }
+        else if (el.tagName === "INPUT" && /^(text|number|date)$/.test(el.type)) { words = el.value || el.placeholder; holds = el.scrollWidth <= el.clientWidth + 1; }
+        else if (el.classList.contains("chip")) { const cw = el.querySelector(".cw"); words = cw.textContent; holds = cw.scrollWidth <= cw.clientWidth; }
+        else if (el.id === "stockTk") { words = el.textContent; holds = el.scrollWidth <= el.clientWidth; }
+        const cut = !holds && w >= rr.width - 1;   // the one cut case: its value wider than the whole row, cut to it
+        if (words != null && !holds && !cut) { bad.push(nameOf(el) + " shows '" + String(words).slice(0, 24) + "' in " + Math.round(w) + " px"); }
+      }
+      for (const el of items) {
+        const r = el.getBoundingClientRect();
+        if (r.left < rr.left - 1 || r.right > rr.right + 1) { bad.push(nameOf(el) + " leaves its row " + Math.round(r.left - rr.left) + ".." + Math.round(r.right - rr.left) + " of " + Math.round(rr.width)); }
+      }
+      for (let i = 0; i < items.length; i++) {
+        for (let j = i + 1; j < items.length; j++) {
+          const a = items[i].getBoundingClientRect(), b = items[j].getBoundingClientRect();
+          if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) { bad.push(nameOf(items[i]) + " over " + nameOf(items[j])); }
+        }
+      }
+    }
+    probe.remove(); slider.remove();
+    return bad;
+  };
+  const headRows = () => [...$("stockHead").querySelectorAll(":scope > .hrow")];
+
+  // A CONTROL SHOWS ITS VALUE; A ROW THAT CANNOT HOLD ITS CONTROLS WRAPS: the chart pane narrowed from wide to its least width (the
+  // splitter's least share), with one, three and six chips; at every width every control of every head row shows its current value whole
+  // (or, wider than the whole pane, is cut to the pane), none overlaps another or leaves the pane, and at the narrowest the add row's type
+  // picker is the element under its own centre and SMA is picked in it. The old rule put back (a control takes the room its row leaves, from
+  // nothing) must turn the same measure red at the pane width it was seen at, or the measure proves nothing.
+  await step("a control shows its value: the chart pane narrowed from wide to its least width with one, three and six chips, every control of every head row shows its current value whole (or is cut to the pane), none overlaps another, and SMA is picked in the type picker at the narrowest; the old rule back is red", async () => {
+    const treeWas = JSON.parse(JSON.stringify(_dockTree)), openWas = { ..._dockOpen }, tkWas = selectedTicker, keep = activeInds.slice(), typeWas = $("indType").value;
+    let ok = false, note = "", oldStyle = null;
+    try {
+      for (const k of Object.keys(_dockOpen)) { _dockOpen[k] = false; }
+      _dockOpen.chart = true; _dockOpen.rank = true; selectedTicker = ID.AAPL;
+      const tree = s => ({ t: "row", sizes: [s, 1 - s], kids: [{ t: "stack", active: 0, panels: ["chart"] }, { t: "stack", active: 0, panels: ["rank"] }] });
+      const setShare = s => { _dockTree = tree(s); _dockVer++; paint(); paint(); };
+      setShare(0.92);
+      await until(() => { paint(); return $("stockHead").offsetParent != null && $("stockTk").textContent.length > 0; }, 20000);
+      const rowW = $("dock").getBoundingClientRect().width, least = 0.08;   // the splitter's least share of its row (dockSplit)
+      const shares = [0.92, 0.8, 0.7, 0.6, 920 / rowW, 0.5, 0.4, 0.3, 0.2, 0.12, least].filter(s => s >= least && s <= 0.92);
+      const periods = [20, 50, 100, 150, 200, 10], lines = [];
+      let fails = 0, widths = [];
+      for (const n of [1, 3, 6]) {
+        activeInds = [];
+        for (let k = 0; k < n; k++) { activeInds.push(chipOf({ key: k % 2 ? "ema" : "sma", id: _indSeq++, color: pickIndColor(), period: periods[k] })); }
+        paint();
+        widths = [];
+        for (const s of shares) {
+          setShare(s);
+          const W = Math.round($("stockHead").getBoundingClientRect().width), bad = rowsShowValues(headRows());
+          widths.push(W);
+          if (bad.length) { fails++; lines.push(n + " chips at " + W + " px: " + bad.slice(0, 4).join(", ")); }
+        }
+      }
+      setShare(least);   // the narrowest, six chips: the type picker is under its own centre, and SMA is picked in it
+      const it = $("indType"), head = $("stockHead"), outer = [];
+      for (let e = head.parentElement; e; e = e.parentElement) { outer.push(e); }
+      it.scrollIntoView({ block: "nearest" }); paint();
+      const headScrolls = outer.every(e => e.scrollTop === 0 || e === document.scrollingElement), headTop = head.scrollTop;
+      const ir = it.getBoundingClientRect(), under = document.elementFromPoint(ir.left + ir.width / 2, ir.top + ir.height / 2), hit = under === it;
+      const sma = [...it.options].find(o => o.value === "sma");
+      it.value = sma ? "sma" : ""; it.dispatchEvent(new Event("change", { bubbles: true })); paint();
+      const picked = it.value === "sma" && it.selectedOptions[0].text.length > 0, afterPick = rowsShowValues(headRows()), leastW = Math.round($("stockHead").getBoundingClientRect().width);
+      activeInds = [chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 20 })]; paint();   // the old rule back, one chip, at every width: the same measure must go red at the width it was seen at
+      oldStyle = document.createElement("style");
+      oldStyle.textContent = "#stockHead :is(#stockTk, .sigsel, #indType, #indSource, #indSwSrc, #indRatA, #indRatB, #indOn) { flex: 1 1 0 !important; max-width: max-content !important; min-width: 0 !important; } #stockHead select { field-sizing: fixed !important; }";
+      document.head.appendChild(oldStyle);
+      const oldRed = [];
+      let oldAt920 = [];
+      for (const s of shares) { setShare(s); const bad = rowsShowValues(headRows()); if (bad.length) { oldRed.push(Math.round($("stockHead").getBoundingClientRect().width)); } if (s === 920 / rowW) { oldAt920 = bad; } }
+      oldStyle.remove(); oldStyle = null; paint();
+      const oldBad = oldAt920;
+      ok = fails === 0 && hit && headScrolls && picked && !afterPick.length && oldBad.length > 0;
+      note = "widths " + widths.join(" / ") + " px (the least " + leastW + " px) with 1, 3 and 6 chips: " + (fails ? fails + " red - " + lines.slice(0, 4).join(" | ") : "every control whole, none over another") + " · at the least: the head scrolled " + headTop + " px to the add row (nothing around it scrolled " + headScrolls + "), the type picker under its own centre " + hit + " (under it: " + (under ? (under.id || under.tagName) : "nothing") + "), SMA picked " + picked + (afterPick.length ? " but " + afterPick.slice(0, 3).join(", ") : "") + " · the old rule back: red at " + oldRed.join(" / ") + " px, at 920 px " + oldBad.length + " (" + oldBad.slice(0, 3).join(", ") + ")";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      if (oldStyle) { oldStyle.remove(); }
+      $("stockHead").scrollTop = 0; activeInds = keep.slice(); _dockTree = treeWas; _dockVer++; Object.assign(_dockOpen, openWas); selectedTicker = tkWas; paint();
+      $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    }
+    log(ok, "a control shows its value: the chart pane narrowed from wide to its least width with one, three and six chips, every control of every head row shows its current value whole (or is cut to the pane), none overlaps another, and SMA is picked in the type picker at the narrowest; the old rule back is red", note);
+  });
+
+  // THE SAME RULE FOR THE PANELS' ROWS: the Strategy pane (its backtest rows and the mix editor) and the List's cursor row narrowed from
+  // wide to their least width; the one measure holds at every width, and the old rules put back (rows that never wrap, selects and
+  // sleeve names that take the room left from nothing) turn it red.
+  await step("a control shows its value in the panels: the Strategy pane's rows and the mix editor, and the List's cursor row, narrowed from wide to their least width, every control shows its current value whole (or is cut to its row), none overlaps another; the old rules back are red", async () => {
+    const treeWas = JSON.parse(JSON.stringify(_dockTree)), openWas = { ..._dockOpen }, stratWas = $("strategy").value, panelWas = panelOpen;
+    let ok = false, note = "", oldStyle = null;
+    try {
+      for (const k of Object.keys(_dockOpen)) { _dockOpen[k] = false; }
+      panelOpen = true; _dockOpen.rank = true; _dockOpen.chart = true;   // the Strategy pane is open by the panel's own flag
+      const setShare = s => { _dockTree = { t: "row", sizes: [s, s, 1 - 2 * s], kids: ["strategy", "rank", "chart"].map(p => ({ t: "stack", active: 0, panels: [p] })) }; _dockVer++; paint(); paint(); };
+      const mixes = await fetch("/mixes").then(r => r.json());
+      const name = Object.keys(mixes.mixes || {}).find(n => !mixes.mixes[n].pairs && (mixes.mixes[n].sleeves || []).length);   // a saved mix of sleeves: its sleeve rows hold saved strategies' names
+      $("strategy").value = "mix:" + (name || ""); setStrategy($("strategy").value); paint();
+      if (!await until(() => { paint(); return !!$("mixEd").querySelector('[data-mf="name"]'); }, 10000)) { throw new Error("the mix editor did not open"); }
+      if (!name) { $("mixEd").querySelector('button[data-mact="add"]').click(); paint(); }   // no saved mix: a sleeve row of the new one
+      const rows = () => [...$("bktRange").querySelectorAll(".bktrow"), $("rankSlider").parentElement];
+      const least = 0.08, shares = [0.45, 0.35, 0.28, 0.22, 0.16, 0.12, least], widths = [], lines = [];
+      for (const s of shares) {
+        setShare(s);
+        const bad = rowsShowValues(rows());
+        widths.push(Math.round($("side").getBoundingClientRect().width));
+        if (bad.length) { lines.push(widths[widths.length - 1] + " px: " + bad.slice(0, 4).join(", ")); }
+      }
+      const sleeves = $("mixEd").querySelectorAll('select[data-mf="sleeve"]').length, shown = Math.min(...widths) > 0;   // the Strategy pane laid out at every width: its rows were measured, not skipped
+      oldStyle = document.createElement("style");   // the old rules back
+      oldStyle.textContent = ".bktrow { flex-wrap: nowrap !important; } #mixEd .bktrow { flex-wrap: wrap !important; } .bktrow select { field-sizing: fixed !important; flex: 0 1 auto !important; min-width: 0 !important; } .bktrow input[type=range] { flex: 1 1 0 !important; min-width: 0 !important; } #mixEd .mixpair { flex: 1 1 200px !important; min-width: 0 !important; } #mixEd .mixpair > select { flex: 1 1 0 !important; min-width: 40px !important; } :has(> #rankSlider) { flex-wrap: nowrap !important; } #rankSlider { min-width: 0 !important; }";
+      document.head.appendChild(oldStyle);
+      const oldRed = [];
+      for (const s of shares) { setShare(s); const bad = rowsShowValues(rows()); if (bad.length) { oldRed.push(Math.round($("side").getBoundingClientRect().width) + " px (" + bad.slice(0, 2).join(", ") + ")"); } }
+      oldStyle.remove(); oldStyle = null; paint();
+      ok = !lines.length && oldRed.length > 0 && sleeves > 0 && shown;
+      note = "the Strategy pane " + widths.join(" / ") + " px, the mix " + (name ? "'" + name + "'" : "a new one") + " with " + sleeves + " sleeve row(s): " + (lines.length ? lines.length + " red - " + lines.slice(0, 3).join(" | ") : "every control whole, none over another") + " · the old rules back: red at " + oldRed.length + " widths" + (oldRed.length ? " - " + oldRed.slice(0, 2).join(" | ") : "");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      if (oldStyle) { oldStyle.remove(); }
+      $("strategy").value = stratWas; setStrategy(stratWas); _dockTree = treeWas; _dockVer++; Object.assign(_dockOpen, openWas); panelOpen = panelWas; sigHideApply(); paint();
+    }
+    log(ok, "a control shows its value in the panels: the Strategy pane's rows and the mix editor, and the List's cursor row, narrowed from wide to their least width, every control shows its current value whole (or is cut to its row), none overlaps another; the old rules back are red", note);
   });
 
   // support showing the multiple charts in a more generalized way. When we look at single charts, we are able to see the indicators and buy and sell
@@ -5913,9 +6056,9 @@
       flush();
       const el = $("indChips").querySelector('.chip[data-idx="' + activeInds.indexOf(d) + '"]');
       const longName = activeInds.map(x => indLabel(x)).join(" ");
-      const wasW = $("indChips").style.width; $("indChips").style.width = "240px";
+      const wasW = $("stockTools").style.width; $("stockTools").style.width = "240px";
       const boxes = el ? el.getClientRects().length : 0, cx = el ? el.querySelector(".cx") : null, inside = !!cx && cx.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1;
-      $("indChips").style.width = wasW;
+      $("stockTools").style.width = wasW;
       const frame = ringFrame(), inFrame = (frame.text.chips || []).some(t => t.includes(nm.slice(0, 20)));
       ok = one && shown && again && boxes === 1 && inside && inFrame;
       note = "'" + nm + "': added once " + one + " · added while hidden: the one there, shown " + shown + " · the pick reads the same chip " + again + " · a narrow row: " + boxes + " box, its cross inside " + inside + " (" + longName.length + " chars of chips) · in the frame " + inFrame;
