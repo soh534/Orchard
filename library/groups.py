@@ -190,9 +190,30 @@ def _label(groups_of):
     return out
 
 
-def _win_n(g, j):
-    """The grouping's window at slot j as a count of candles: its count, or - the lifelong window, all - every candle to the slot (j + 1)."""
-    return j + 1 if g["window"] == "all" else int(g["window"])
+def _win_n(g, k):
+    """THE WINDOW AS A COUNT OF THE CLUSTERING'S CANDLES, with k of them ended: its count, or - the lifelong window, all - every one of the k;
+    never more than have ended. k is a count of the clustering's own candles (_behind), never a slot index of another cut."""
+    return k if g["window"] == "all" else min(int(g["window"]), k)
+
+
+def _behind(g, M, j):
+    """THE CLUSTERING'S CANDLES BEHIND SLOT j: those of its size ended by the slot's end, counted from the data's first - the clustering's
+    candle holding the cut's first moment (a day's candle begins at its midnight, before a finer cut's first slot), or the first begun after
+    it - the calendar's count at every cut; at the clustering's own cut it is j + 1."""
+    cal, parts = XT.Calendar.xnys(), getattr(M, "parts", _c.SESSION)
+    last = XT.ended_by(cal, int(M.ends[j]), g["res"], parts)
+    if last is None:
+        return 0
+    held = XT.slot_at(cal, int(M.starts[0]), g["res"], parts)
+    return XT.count(cal, int(held[0]) if held is not None else int(M.starts[0]), int(last[1]), g["res"], parts)
+
+
+def _tree_known(g, M, j):
+    """THE FLOOR, ONE RULE AT EVERY CUT: a tree is known at slot j only when the window's returns behind the slot's end - min(window, k) - 1,
+    k the clustering's candles ended by it (_behind) - reach the correlation's floor; below it no tree, and no structure is asked (before
+    the first candle closes the world holds nothing). The tree (_tree_at) and its key (_slot_keys) read this one rule."""
+    import comove as cm
+    return _win_n(g, _behind(g, M, j)) - 1 >= cm.CMV_MIN_OVERLAP
 
 
 def _slot_key(g, M, j):
@@ -200,7 +221,7 @@ def _slot_key(g, M, j):
     one candle before it for the first return, its rows the names in the set on any of those candles, its closes masked by membership -
     the bytes comove.Struct hashes - without building the world at the slot (the rig and the live check prove it equal to Struct.key).
     Before the data holds a whole window the structure's first column is empty, as the structure reads it (the lifelong window always)."""
-    win = _win_n(g, j)
+    win = _win_n(g, j + 1)                                                  # the key reads the cut's own slots as the clustering's candles: j + 1 of them by the slot
     jA = max(0, j - win)
     member = np.asarray(M.member[:, jA:j + 1], dtype=bool)
     rows = np.nonzero(member.any(axis=1))[0]
@@ -239,20 +260,14 @@ def _tree_at(g, M, j):
         return None
     if TREE is not None:
         return TREE(int(M.ends[j]), ids)
+    if not _tree_known(g, M, j):                                      # THE FLOOR, before the choice of where the tree comes from, at every cut
+        return None
     import comove as cm
-    win = _win_n(g, j)
     if getattr(M, "size", None) == g["res"]:
-        if (win - 1 if j >= win else j) < cm.CMV_MIN_OVERLAP:
-            return None
         tree = cm.cached_tree(_slot_key(g, M, j))
-        if tree is None:
-            tree = cm.world_tree(cm.Struct(g["set"], dq.FLOOR, g["res"], g["window"], int(M.ends[j])))
-    else:
-        S = cm.Struct(g["set"], dq.FLOOR, g["res"], g["window"], int(M.ends[j]))
-        if S.j1 - S.j0 - 1 < cm.CMV_MIN_OVERLAP:
-            return None
-        tree = cm.world_tree(S)
-    return tree
+        if tree is not None:
+            return tree
+    return cm.world_tree(cm.Struct(g["set"], dq.FLOOR, g["res"], g["window"], int(M.ends[j])))
 
 
 def _candle_ids(g, M):
@@ -267,7 +282,6 @@ def _candle_ids(g, M):
 def _slot_keys(g, M, start=0, kept=None, candles=None):
     """Every slot's input key from the slot `start`: the structure's key (or 'none' where no tree is known), and the day's membership of the set. Slots of one period share their tree's key, hashed once;
     a key is the window's closes over every name, so one whose candles (`candles`) are those the table `kept` read stands as it was kept, hashed not at all."""
-    import comove as cm
     import derivations as _dv
     out = []
     member = np.asarray(M.member, dtype=bool)
@@ -284,15 +298,15 @@ def _slot_keys(g, M, start=0, kept=None, candles=None):
     for j in range(int(start), M.m):
         _dv.count(j - int(start), M.m - int(start))
         jb = _born_slot(g, M, j)                                                # the slot whose tree is in force here (j itself without a cadence): slots of one period share their key
-        win = _win_n(g, max(jb, 0))
+        win = _win_n(g, max(jb, 0) + 1)
         if jb < 0:
             sk = "none"
         elif TREE is not None:
             sk = key_at(jb, win)                                                # a rig's hand trees stand at every slot: the key is the hand matrix's content
-        elif getattr(M, "size", None) == g["res"] and (win - 1 if jb >= win else jb) >= cm.CMV_MIN_OVERLAP:
-            sk = key_at(jb, win)
+        elif not _tree_known(g, M, jb):
+            sk = "none"                                                         # the one floor (_tree_known): no tree is known there
         elif getattr(M, "size", None) == g["res"]:
-            sk = "none"
+            sk = key_at(jb, win)
         else:
             sk = "slot|%d" % int(M.ends[jb])
         out.append(sk + "|m" + hashlib.sha1(member[:, j].tobytes()).hexdigest()[:12])
@@ -476,7 +490,9 @@ def sets_at(G, g, j, parts=_c.SESSION):
     labels = sorted(set(int(k) for k in grp if k >= 0))
     if not labels:
         return []
-    j0 = max(0, j - _win_n(g, j) + 1)                                      # the window at the slot: its count, or every candle to it (all)
+    if G["size"] != g["res"]:
+        raise ValueError("the sets at a slot are read from the table cut at its clustering's own candles (%s), not %s" % (g["res"], G["size"]))
+    j0 = max(0, j - _win_n(g, j + 1) + 1)                                  # the window at the slot: its count, or every candle to it (all) - the cut's slots are the clustering's candles
     M = (MATRIX or W.matrix)(dq._load(), g["set"], dq.FLOOR, G["size"], int(G["starts"][j0]), int(G["ends"][j]), parts)
     dollars = np.nansum(np.asarray(M.vals("v", 0, M.m), dtype=float) * np.asarray(M.vals("vw", 0, M.m), dtype=float), axis=1)
     dv = {t: float(dollars[i]) for i, t in enumerate(M.ids)}
@@ -917,6 +933,57 @@ def _selftest():
     chk("A GROUP TABLE IS KEPT BY THE CODE THAT MADE IT: another code another file, side by side", p_a != p_b and _table_path(g, "x", ("p",)) == p_a and len(was_code) == 32)
     chk("A GROUP'S TABLE COUNTS ITS OWN WALK: the number moves with the slots, a tick below it stops on a cancel and leaves the number alone",
         all([x[:2] for x in seen_c[k]] == [(j_, m_c) for j_ in range(m_c)] for k in seen_c), seen_c)
+    # THE FLOOR IS ONE RULE AT EVERY CUT: a 1-day clustering from the data's first day (2018-01-02), each window (60 candles, and the lifelong),
+    # read at its own cut, a finer one (4 hours) and a coarser one (1 week) over 90 sessions. The first slot with a tree is the first whose end
+    # has the floor's candles behind it - the 41st session's close (40 returns), found here from the calendar's own 1-day slots; before it no
+    # tree and no structure asked (the world refuses a moment before the first close, as dataset_query._view does), from it the structure of
+    # every slot; the slot's key (_slot_keys) says 'none' exactly where no tree is known. At the coarser cut a slot index is not a count of
+    # the clustering's candles: the lifelong window there reads the days behind the week, not the weeks
+    import types
+    import comove as _cm_f
+    cal_f = XT.Calendar.xnys()
+    d_f = [d for d in cal_f.dates if d >= "2018-01-02"][:90]
+    span_f = XT.stretches(cal_f, [(d_f[0], d_f[-1])])[0]
+    DAY_f = XT.size_named(1, "day")
+    days_f = XT.slots(cal_f, *span_f, DAY_f, _c.SESSION)
+    close0, need_f = int(days_f[0][1]), int(days_f[_cm_f.CMV_MIN_OVERLAP][1])     # the first session's close; the close with the floor's candles behind it
+    was_f = (_cm_f.Struct, _cm_f.world_tree, _cm_f.cached_tree, TREE, globals()["_slot_key"])
+    rule_f = {}
+    try:
+        globals()["TREE"] = None
+        _cm_f.world_tree, _cm_f.cached_tree = (lambda S_: "a tree"), (lambda k_: None)
+        globals()["_slot_key"] = lambda g_, M_, j_: "key"
+        for cut_f in (DAY_f, XT.size_named(4, "hour"), XT.size_named(1, "week")):
+            sl_f = XT.slots(cal_f, *span_f, cut_f, _c.SESSION)
+            M_f = types.SimpleNamespace(ids=["A"], starts=np.asarray([s_ for s_, _e in sl_f], dtype=np.int64), ends=np.asarray([e_ for _s, e_ in sl_f], dtype=np.int64),
+                                        size=cut_f, parts=_c.SESSION, member=np.ones((1, len(sl_f)), dtype=bool), m=len(sl_f))
+            first_want = int(np.searchsorted(M_f.ends, need_f, side="left"))
+            for win_f in (60, "all"):
+                g_f = {"g": "cluster", "set": "sp500", "window": win_f, "res": DAY_f}
+                asked = []
+
+                def struct_f(set_, floor_, res_, win_, b_):
+                    asked.append(int(b_))
+                    if b_ < close0:
+                        raise ValueError("no session closed by %s: the world holds nothing as of then" % XT.wall(b_))
+                    return types.SimpleNamespace()
+                _cm_f.Struct = struct_f
+                trees = []
+                for j_ in range(len(sl_f)):
+                    try:
+                        trees.append(_tree_at(g_f, M_f, j_))
+                    except ValueError as ex_f:
+                        trees.append("refused: %s" % ex_f)
+                keys_f = [k_.rsplit("|m", 1)[0] for k_ in _slot_keys(g_f, M_f)]
+                rule_f[(cut_f, win_f)] = (all(t_ is None for t_ in trees[:first_want]) and all(t_ == "a tree" for t_ in trees[first_want:])
+                                          and asked == [int(e_) for e_ in M_f.ends[first_want:]] and 0 < first_want < len(sl_f)
+                                          and all(k_ == "none" for k_ in keys_f[:first_want]) and all(k_ != "none" for k_ in keys_f[first_want:]),
+                                          first_want, next((i_ for i_, t_ in enumerate(trees) if t_ is not None), None), len(asked))
+    finally:
+        _cm_f.Struct, _cm_f.world_tree, _cm_f.cached_tree, tg, sk_f = was_f
+        globals()["TREE"], globals()["_slot_key"] = tg, sk_f
+    chk("THE FLOOR IS ONE RULE AT EVERY CUT: at the clustering's own cut, a finer and a coarser one, for a window of 60 and the lifelong, the first slot with a tree is the first whose end has the floor's candles behind it; before it no tree, no structure asked and the key 'none'; from it the structure of every slot",
+        len(rule_f) == 6 and all(v_[0] for v_ in rule_f.values()), {k_: v_[1:] for k_, v_ in rule_f.items() if not v_[0]})
     print("groups: ALL PASS" if not fails else "groups: %d FAILED" % len(fails))
     return not fails
 
