@@ -6930,6 +6930,37 @@ function cluHover(nd, tree, L) {
   if (!ev) { return since ? " \u00b7 lineage since " + since : ""; }
   return " \u00b7 " + (ev.prev ? "continues its predecessor (" + ev.shared + " of " + ev.ofPrev + " shared)" : "born this frame") + (ev.split ? " \u00b7 SPLIT: fragments were born out of its predecessor" : "") + (ev.merged ? " \u00b7 MERGED: other lineages ended in it" : "") + (since ? " \u00b7 lineage since " + since : "");
 }
+stateNames({ _wantGroup: null });                 // A CLICK ON A LIFELONG CLUSTER WHOSE HISTORY IS STILL BEING MADE: {name, node, mT, tk, stack} - the chart pane says what is made and how far, and charts it when made; any later input (another name, a stack) replaces it
+const _wantPace = {};                              // the run's own pace as the page saw it, per lineage table: {t0, d0} - the first answer seen with a count (plain memory, never a reactive read)
+function wantGroup(w) {
+  exitStack();
+  _wantGroup = Object.assign({}, w, { tk: selectedTicker, at: performance.now() });
+  _dockOpen.chart = true;
+}
+function wantWords(W) {                            // what the chart pane says while the lineage its click wants is made: what, how far (the server's done of total), the time left measured from the run itself
+  const m = W.mT, lin = lineagesGet(m.set, m.b, m.win, m.res, m.cad);
+  const what = tickerOf(W.name) + ": the " + recipeWords({ kind: "lineage", set: m.set, window: m.win, res: m.res, cadence: m.cad });
+  if (lin && lin.err) { return what + " could not be made: " + lin.err; }
+  if (!lin || !lin.total) { return what + " is being made - asking how far…"; }
+  const k = [m.set, m.win, m.res, m.cad].join("|"), now = performance.now();
+  if (!_wantPace[k] || lin.done < _wantPace[k].d0) { _wantPace[k] = { t0: now, d0: lin.done }; }
+  const P = _wantPace[k], rate = (lin.done - P.d0) / Math.max(1, now - P.t0);   // re-formings per ms, from this run's answers
+  const by = rate > 0 ? new Date(Date.now() + (lin.total - lin.done) / rate).toLocaleTimeString([], { timeStyle: "short", hour12: false }) : null;   // the moment it should be made at this run's own pace - a clock time says the time left without a unit of its own
+  return what + " is being made: " + lin.done + " of " + lin.total + " re-formings" + (by != null ? " \u00b7 made by about " + by + " at the pace measured" : " \u00b7 measuring the pace\u2026") + " - the chart opens when it is made";
+}
+need("the wanted lifelong cluster", () => {        // when the history its click wants is made, the chart opens by itself; a later input replaces the want
+  const W = _wantGroup;
+  if (!W) { return; }
+  if (selectedTicker !== W.tk || stackMode) { untracked(() => { _wantGroup = null; }); return; }
+  const m = W.mT, lin = lineagesGet(m.set, m.b, m.win, m.res, m.cad);
+  if (!lin || lin.computing || lin.err || !lin.lineages) { return; }
+  const L = lin.lineages.find(x => x.node === W.node);
+  untracked(() => {
+    _wantGroup = null;
+    if (L) { const R = lineageRecipe(m, L); queueMicrotask(() => chartGroupAvg(W.name, R)); }   // the opening is an action, taken after the need (as a fetch is)
+    else { queueMicrotask(() => say(tickerOf(W.name) + ": its circle is no lifelong cluster of this clustering")); }
+  });
+});
 stateNames({ _follow: null });
 const _chainSlot = reactive(new Map());           // CONTINUITY ORDER: chain -> slot; a lineage keeps its slot for the session, a newborn takes the next free one (the tree's own order decides among newborns) - written by its need, read by the model
 stateShallow({ _mapTree: { key: "", k: 0, b: 0, born: null, cad: null, win: "", res: "", wlbl: "", set: "", prev: undefined, lastErr: null } });   // the MAP grouping's own adopted structure {win, res, b} (b = the moment its window ends, epoch ms; k = the cursor slot it was laid at, for the readouts) - the pane's _cmw is the PANE's, never shared
@@ -7108,7 +7139,7 @@ memory({ _dockShown: null });   // the layout drawn: the open panes (dockVisible
 stateNames({ _dockFocusPanel: null });            // a pane to front (a view button, a strategy opening): the dock's rule fronts it and clears it
 stateNames({ _dockVer: 0, _dockLaid: 0 });        // THE LAYOUT'S VERSIONS: a pane placed, moved or fronted, the layout reset (the dock drawn again) - and its shares (a divider dragged: drawn already by the drag); the saved view reads both
 function panelHasContent(id) {                    // false -> show a placeholder instead of the (empty) panel
-  if (id === "chart") { if (stackMode) { return true; } if (selectedTicker && _fetchErr && !chartable(selectedTicker)) { return false; } return chartable(selectedTicker || _shownStock || _chartFallT); }   // the fall-through to SPY is content too (the stack pressed off with nothing charted)
+  if (id === "chart") { if (_wantGroup) { return false; } if (stackMode) { return true; } if (selectedTicker && _fetchErr && !chartable(selectedTicker)) { return false; } return chartable(selectedTicker || _shownStock || _chartFallT); }   // the fall-through to SPY is content too (the stack pressed off with nothing charted)
   return true;                                    // map always draws; strategy is only ever present when it has a backtest
 }
 function dockDefault(open) {                       // THE DEFAULT LAYOUT (the Phase 1 rules): clustering a full-height column at the left, the treemap above the chart, the lists on the right
@@ -7262,7 +7293,7 @@ memory({ _dockShownKey: "" });   // the dock's own memory: the open set it drew 
 uiView("the dock", () => {                         // THE DOCK, drawn when the layout, the open set or the chart's content changed: the open panes placed, the closed ones hidden in their places
   if (!_life) { return null; }
   const open = dockPresent.value;
-  return { open, tree: _dockTree, ver: _dockVer, content: !!(open.chart && panelHasContent("chart")), fw: _fetchWant, fe: _fetchErr, fn: _fetchNow };
+  return { open, tree: _dockTree, ver: _dockVer, content: !!(open.chart && panelHasContent("chart")), fw: _fetchWant, fe: _fetchErr, fn: _fetchNow, wg: _wantGroup ? wantWords(_wantGroup) : null };
 }, V => {
   if (!V) { return; }
   const shown = Object.keys(V.open).filter(k => V.open[k]).join(",");
@@ -7380,7 +7411,8 @@ function dockStack(node) {
   if (pid && panelHasContent(pid)) { body.appendChild(DOCK_EL[pid]()); }
   else {
     const ph = document.createElement("div"); ph.className = "dplace";
-    ph.textContent = pid === "chart" && _fetchErr ? "⚠ " + _fetchErr
+    ph.textContent = pid === "chart" && _wantGroup ? wantWords(_wantGroup)
+                   : pid === "chart" && _fetchErr ? "⚠ " + _fetchErr
                    : pid === "chart" && _fetchWant ? "fetching " + _fetchWant + " from Polygon… (a few seconds on first load)"
                    : pid ? DOCK_PANELS[pid].empty : node.empty;
     if (pid === "chart" && _fetchErr && _fetchNow) {   // the ledger joined it: the current id offered, never swapped in unasked
@@ -8438,7 +8470,8 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
     const children = kids.length ? kids.concat(atoms.length ? [{ name: "", flat: true, children: atoms }] : []) : atoms;
     const L = LN.by[nd.id] || null, cnt = mT.tree.held_n[nd.id], gone = _cmwCnt(nd) - cnt, wait = !mT.now ? MAP_REFORMING : !L && LN.wait ? LN.wait : null;   // ITS COUNT THE NAMES IT HOLDS AT ITS MOMENT (the lineage's count where it has one: the same reading); the clustered names that left the set, the tree's own fact, counted apart
     return groupOf({ name: nm, id: nd.id, nd, clu: true, sub: depth >= 2, ord, chain: cluChain(nd, mT.tree), mark: cluMark(nd, mT.tree), children },
-                   { cnt, gone, L, ownN: mT.tree.held[nd.id].length, hover: (L || mT.tree.held[nd.id].length) ? cluHover(nd, mT.tree, L) : "", recipe: wait ? null : L ? lineageRecipe(mT, L) : treeRecipe(nd, false), wait });
+                   { cnt, gone, L, ownN: mT.tree.held[nd.id].length, hover: (L || mT.tree.held[nd.id].length) ? cluHover(nd, mT.tree, L) : "", recipe: wait ? null : L ? lineageRecipe(mT, L) : treeRecipe(nd, false), wait,
+                     want: mT.now && !L && LN.wait ? { name: nm, node: nd.id, mT: { set: mT.set, b: mT.b, win: mT.win, res: mT.res, cad: mT.cad } } : null });
   };
   const withContainers = kids => {                 // the two CONTAINERS after the groups: "other" (the root's own atoms) and "not in the tree" (the day's names the window never held) - never scored, never charted
     const loose = mT.tree.held[mT.tree.root.id].map(t2 => rowOf.get(t2)).filter(Boolean).map(leafOf);
@@ -8663,6 +8696,7 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
   const hdrAvg = d => {                            // a header -> the group's RECIPE charted (a container is no group)
     if (d.data.container || d.data.flat) { return; }
     if (d.data.recipe) { chartGroupAvg(lab(d), d.data.recipe); }
+    else if (d.data.want) { wantGroup(d.data.want); }   // A CLICK ON A LINEAGE STILL BEING MADE IS THE WANTED INPUT: the chart pane says how far, and opens it when made
     else if (d.data.wait) { say(lab(d) + ": " + d.data.wait); }
   };
   const onBox = (e, d) => { if (e.shiftKey && d.data.nd) { followToggle(d); } else { hdrAvg(d); } };

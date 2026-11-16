@@ -5716,6 +5716,47 @@
     log(ok, "a header says whose members it names and as of when: SNDK's lifelong cluster, re-formed every week, charted at the moment it was re-formed - the header names the members as of that moment, the last candle the members it read, the change no candle shows is said at the right edge, the words are the recipe's; a name out of force in nested clusters is said by the innermost", note);
   });
 
+  // A CLICK ON A LIFELONG CLUSTER WHOSE HISTORY IS STILL BEING MADE IS THE WANTED INPUT: lifelong clusters at a cadence whose lineage table the
+  // server is still making (RIGGED: the first answers of /lineages for it are the server's own reply while it makes a table -
+  // {computing, done, total}, as dev answered a first ask of a set at a cadence - then the real one). A box clicked meanwhile turns the chart
+  // pane to its wait, in words carrying done and total; when the table is made the chart opens on that box's lifelong cluster by itself.
+  await step("a click on a lifelong cluster whose history is being made: the chart pane says what is made and how far (the server's done of total) and the time left, and opens the cluster's chart by itself when it is made - no second click", async () => {
+    let ok = false, note = "";
+    const grpWas = $("mapGroup").value, onWas = $("cmCadOn").checked, cadWas = $("cmCad").value, dockWas = { ..._dockOpen }, tkWas = selectedTicker, fetch0 = window.fetch;
+    try {
+      _dockOpen.map = true; _dockOpen.chart = true; selectedTicker = ID.AAPL; flush();
+      const sizes = [...$("cmCad").options].map(o => o.value), cad = sizes[Math.min(sizes.length - 1, sizes.indexOf(paneRes("map")) + 1)], total = 463;
+      for (const k of Object.keys(_lineCache)) { delete _lineCache[k]; }   // asked afresh
+      let asks = 0, words = [];
+      window.fetch = (u, o) => {
+        if (String(u).startsWith("/lineages?") && String(u).includes("cad=" + encodeURIComponent(cad)) && asks < 3) {
+          asks++;
+          return Promise.resolve(new Response(JSON.stringify({ computing: true, done: 100 + 50 * asks, total }), { headers: { "Content-Type": "application/json" } }));
+        }
+        return fetch0(u, o);
+      };
+      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      $("cmCadOn").checked = true; $("cmCadOn").dispatchEvent(new Event("input")); flush(); $("cmCad").value = cad; $("cmCad").dispatchEvent(new Event("input")); paint();
+      const set0 = $("mapUniverse").value, boxes = () => [...$("map").querySelectorAll("g.hdr")].map(g => ({ g, d: d3.select(g).datum() })).filter(h => h.d && h.d.data.want);
+      await until(() => { paint(); const m = mapTree(); return !!(m && m.now && m.cad === cad && _mapTree.key === comoveWindow("map").key + "|" + set0) && boxes().length > 0; }, 180000);
+      const h0 = boxes()[0];
+      if (!h0) { throw new Error("no box waited for its lineage (asks rigged " + asks + ")"); }
+      const want = h0.d.data.want, tkBefore = selectedTicker;
+      h0.g.dispatchEvent(new MouseEvent("click", { bubbles: true })); flush(); paint();
+      const place = () => [...document.querySelectorAll(".dplace")].map(e => e.textContent).find(t => t.includes(" re-formings")) || "";
+      await until(() => { paint(); const t = place(); if (t && !words.includes(t)) { words.push(t); } return words.some(w => / made by about \d\d:\d\d at the pace measured/.test(w)); }, 30000);
+      const saidAt = words.some(t => t.startsWith(tickerOf(want.name) + ": the lifelong cluster") && /\b(150|200|250) of 463 re-formings/.test(t) && t.includes("the chart opens when it is made")) && words.some(t => /\d+ of 463 re-formings · made by about \d\d:\d\d at the pace measured/.test(t));
+      const stayed = selectedTicker === tkBefore;   // the chart behind the wait is not changed until the cluster is made
+      const opened = await until(() => { paint(); return selectedTicker === "\u2300" + want.name && !!INSTR[selectedTicker] && INSTR[selectedTicker].kind === "lineage"; }, 120000);   // no second click
+      const rec = opened ? JSON.parse(decodeURIComponent(escape(atob(INSTR[selectedTicker].recipe.replace(/-/g, "+").replace(/_/g, "/"))))) : null;
+      const itsOwn = !!rec && rec.cadence === cad && rec.set === set0 && !place();
+      ok = asks === 3 && saidAt && stayed && opened && itsOwn;
+      note = "rigged computing answers " + asks + " \u00b7 the chart pane said " + JSON.stringify(words.slice(0, 3)) + " " + saidAt + " \u00b7 the chart behind it kept " + stayed + " \u00b7 opened by itself on " + tickerOf(want.name) + "'s lifelong cluster " + opened + " " + JSON.stringify(rec) + " " + itsOwn;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+    finally { window.fetch = fetch0; _wantGroup = null; $("cmCadOn").checked = onWas; $("cmCad").value = cadWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
+    log(ok, "a click on a lifelong cluster whose history is being made: the chart pane says what is made and how far (the server's done of total) and the time left, and opens the cluster's chart by itself when it is made - no second click", note);
+  });
+
   // EVERY SIZE IS LAID ON WHOLE PIXELS WHERE IT IS BORN (the room's box 281.55 px high was scrolled as 282, and its last chart ended 0.59 px
   // under its edge): a text line, a share of a box, a pane's share of its chart area. Every box the dock lays and every room in it that
   // scrolls stands on whole pixels - as the suite has laid the page, and again with the dock's first divider at a share no pixel holds.
