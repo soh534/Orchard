@@ -188,18 +188,31 @@ def run_logs(folder, code):
     """The two files of a run that begins now, (result, server's log), and the oldest runs beyond RUNS_KEPT swept. The moment's in the name, so names sort by when.
     TWO SUITES AT ONCE: the sweep is one at a time across processes (a lock beside the folder - two sweeps removing the same old run met a file
     the other was removing, and Windows refused it: the second suite died before its first line), and a run's name holds its process, so two
-    runs begun in one second of one code never write one file."""
+    runs begun in one second of one code never write one file.
+    THE SWEEP TAKES ENDED RUNS ONLY: a run's files are its own while it lives. An old run is taken whole or not at all - each of its files (its
+    red steps' folder too) moved aside first, a rename in its folder that Windows refuses for a file another process holds open; one refused,
+    the ones moved go back and the run stays whole for a later sweep; all moved, they are removed. The sweep never raises for a run in use."""
     import fileio
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     with fileio.FileLock(folder.parent / (folder.name + ".sweep.lock")):
         stems = sorted({q.name.split(".")[0] for q in folder.iterdir()})
         for stem in stems[:max(0, len(stems) - (RUNS_KEPT - 1))]:
-            for q in folder.glob(stem + ".*"):
-                if q.is_dir():
-                    shutil.rmtree(q, ignore_errors=True)        # a run's red steps' folder goes with it
+            moved = []
+            try:
+                for q in sorted(folder.glob(stem + ".*")):
+                    aside = q.with_name(q.name + ".swept")
+                    q.rename(aside)
+                    moved.append((q, aside))
+            except OSError:
+                for q, aside in reversed(moved):            # the run is in use: every file back where it was
+                    aside.rename(q)
+                continue
+            for _q, aside in moved:
+                if aside.is_dir():
+                    shutil.rmtree(aside)                    # a run's red steps' folder goes with it
                 else:
-                    q.unlink(missing_ok=True)
+                    aside.unlink()
     stem = "%s-%s-%d" % (time.strftime("%Y%m%d-%H%M%S"), str(code or "nocode")[:7], os.getpid())
     return folder / (stem + ".result.txt"), folder / (stem + ".server.log")
 
@@ -646,6 +659,35 @@ def _selftest():
         swept_ok = not threw and len(left_) == 2
         print(("PASS " if swept_ok else "FAIL ") + "...eight sweeps at once over 300 old runs: none refused, the two newest left (a sweep without its lock: a file another sweep was removing refused)", (threw[:2], left_))
         kept_ok = kept_ok and swept_ok
+        # THE SWEEP TAKES ENDED RUNS ONLY: four old runs, the oldest's server's log held open by another process (a suite still running) -
+        # the sweep returns, that run is left whole (its result, its log, its red steps), the next old one is gone, the two newest stay
+        live = Path(td) / "live"
+        live.mkdir()
+        runs_ = ["20261102-00000%d-abcdef0-1" % k for k in range(4)]
+        for r_ in runs_:
+            (live / (r_ + ".result.txt")).write_text("x", encoding="utf-8")
+            (live / (r_ + ".server.log")).write_text("y", encoding="utf-8")
+            (live / (r_ + ".red") / "01-a-step").mkdir(parents=True)
+            (live / (r_ + ".red") / "01-a-step" / "step.txt").write_text("z", encoding="utf-8")
+        holder = subprocess.Popen([sys.executable, "-c", "import sys\nf = open(sys.argv[1], 'rb')\nprint('held', flush=True)\nsys.stdin.read()", str(live / (runs_[0] + ".server.log"))],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            holder.stdout.readline()
+            globals()["RUNS_KEPT"] = 3
+            try:
+                run_logs(live, "abcdef0123")
+                raised = None
+            except Exception as ex:
+                raised = "%s: %s" % (type(ex).__name__, str(ex)[:80])
+        finally:
+            globals()["RUNS_KEPT"] = was_kept
+            holder.stdin.close()
+            holder.wait()
+        left_live = sorted(q.relative_to(live).as_posix() for q in live.rglob("*"))
+        whole = [r_ + x_ for r_ in (runs_[0], runs_[2], runs_[3]) for x_ in (".red", ".red/01-a-step", ".red/01-a-step/step.txt", ".result.txt", ".server.log")]
+        ended_ok = raised is None and left_live == sorted(whole)
+        print(("PASS " if ended_ok else "FAIL ") + "THE SWEEP TAKES ENDED RUNS ONLY: an old run whose server's log another process holds open is left whole and the sweep returns; the other old run is gone, the newest stay", (raised, left_live))
+        kept_ok = kept_ok and ended_ok
         import gzip
         import ring
         st_, b_, base = Path(td) / "state", "suiterig", 1_800_000_000_000
