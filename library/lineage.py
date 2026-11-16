@@ -221,6 +221,7 @@ class Ahead:
         self.delivered = {}                        # pid -> the trees that helper has delivered
         self._feeding = 0
         self._stopping = False
+        self._at = (self._todo[0][0] - 1) if self._todo else 0       # the births the walker has passed: through this one (reach)
         if self._todo:
             self._start()
 
@@ -238,6 +239,8 @@ class Ahead:
         try:
             while True:
                 with self._lock:
+                    while self._todo and self._todo[0][0] <= self._at:
+                        self.done[self._todo.pop(0)[0]].set()       # a birth the walker has passed: none of a helper's work
                     if not self._todo:
                         return
                     b, q = self._todo.pop(0)
@@ -268,6 +271,11 @@ class Ahead:
             if last:                               # no helper left: every birth not made is the walker's own
                 for ev in self.done.values():
                     ev.set()
+
+    def reach(self, b):
+        """The walker is at birth b: the births before it are none of a helper's work any more."""
+        with self._lock:
+            self._at = max(self._at, int(b) - 1)
 
     def _ended(self, p):
         """A helper whose pipe went quiet: said with its exit code unless the walker stopped it."""
@@ -311,13 +319,15 @@ def _build(g, key):
     if kept is not None and kept.get("read") == read and [int(x) for x in kept.get("births", [])] == [int(x) for x in bs]:
         _PROGRESS.pop(key, None)
         return kept                                                   # THE TABLE OF THIS WORLD, kept: read whole - the per-period keys are for a world that moved (a version, a new period)
-    skeys = [_struct_key(g, birth) for birth in bs]
-    k0 = 0
-    while kept is not None and k0 < min(len(bs), len(kept["births"])) and int(kept["births"][k0]) == int(bs[k0]) and kept["keys"][k0] == skeys[k0]:
+    skeys, k0 = [], 0
+    while kept is not None and k0 < min(len(bs), len(kept["births"])) and int(kept["births"][k0]) == int(bs[k0]):
+        skeys.append(_struct_key(g, bs[k0]))
+        if kept["keys"][k0] != skeys[k0]:
+            break
         k0 += 1                                                       # the periods the kept table holds: no tree asked for them
     ahead = None
-    if TREES is None:                                                 # the trees ahead of the walk, made side by side by its own helpers - those no kept file holds
-        ahead = Ahead([(int(b), _spec(g, b)) for b, sk in zip(bs[k0:], skeys[k0:]) if sk != "none" and cm.cached_tree(sk.rsplit("|", 1)[0]) is None])
+    if TREES is None:                                                 # the trees ahead of the walk, made side by side by its own helpers (a kept one a helper reads and passes; one the walker has passed it skips)
+        ahead = Ahead([(int(b), _spec(g, b)) for b in bs[k0:]])
     try:
         return _walk(g, key, bs, skeys, kept, read, ahead)
     finally:
@@ -334,12 +344,14 @@ def _walk(g, key, bs, skeys, kept, read, ahead):
     n = len(bs)
     for k, birth in enumerate(bs):
         _PROGRESS[key] = (k, n)
-        skey = skeys[k]
+        skey = skeys[k] if k < len(skeys) else _struct_key(g, birth)   # the birth's structure, made once here and read again by its tree, its names and the next birth's match (comove's memo)
+        if ahead is not None:
+            ahead.reach(birth)
         if kept is not None and k < len(kept["births"]) and int(kept["births"][k]) == int(birth) and kept["keys"][k] == skey:
             per = kept["periods"][k]                                 # the period's tree unchanged: the kept lineages, by the key alone
         else:
             kept = None                                              # from the first changed period on, every period is computed (the ids depend on the chain)
-            if ahead is not None:
+            if ahead is not None and skey != "none" and cm.cached_tree(skey.rsplit("|", 1)[0]) is None:
                 ahead.wait(birth)                                    # its tree made ahead by a helper; read below where every tree is read
             tree, tkey, S = _tree(g, birth)
             if tree is None:
@@ -1258,6 +1270,12 @@ def _selftest():
             T_.sleep(0.4)
         ah.stop()
         chk("...a walker slower than one helper ends with one: the trees wait for it, and a start-up is not hunger", len(ah.procs) == 1 and all(ah.done[k].is_set() for k in range(8)), len(ah.procs))
+        ah = Ahead([(b, {"b": b, "s": 0.3}) for b in range(20)])
+        ah.reach(15)                                                          # the walker found births 0..14 kept and walked past them
+        ah.wait(15)
+        made_ = sum(ah.delivered.values())
+        ah.stop()
+        chk("...a birth the walker has passed is none of a helper's work: only the births from where it stands are made", made_ <= 3, made_)
         ah = Ahead([(b, {"b": b, "s": 30}) for b in range(6)])
         T_.sleep(1.0)                                                         # the helper up and inside its first tree
         pids = [q for p in ah.procs for q in _procs.tree(_procs.of(p.pid))]

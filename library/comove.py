@@ -347,6 +347,24 @@ def _size(sz):
     return n, "1" + sz[len(str(n)):]
 
 
+_STRUCTS = Memo(8)                                   # THE STRUCTURES MADE, by what each is and what it read (Struct): a walk's birth, its previous birth and a reader's moment or two
+STRUCTS_MADE = [0]                                    # how many structures this process has made (not read from _STRUCTS): the rig's count
+
+
+def _made(M, a, end):
+    """A structure's own making from its matrix: its slots, its names and its closes with the candle before the window first (a column of
+    nothing where the lifelong window begins at the matrix's first slot: the first return is unknown); its key filled at its first read."""
+    STRUCTS_MADE[0] += 1
+    j0, j1 = M.slots(a, end)
+    if j0 >= 1:
+        closes = np.asarray(M.vals("c", j0 - 1, j1)).view()
+    else:
+        c0 = np.asarray(M.vals("c", 0, j1), dtype=np.float64)
+        closes = np.concatenate([np.full((c0.shape[0], 1), np.nan), c0], axis=1)
+    closes.flags.writeable = False                                    # every reader holds this one array: none can change it under another
+    return {"j0": j0, "j1": j1, "ids": tuple(M.ids), "closes": closes, "key": None}
+
+
 class Struct:
     """THE CLUSTERING'S WINDOW (the world program's step 3, 2026-10-13): a set (kind, floor) at a size (res) over the stretch a window
     (`win`, a size - the calendar's unit counted back by the one cut) lays ending at the moment b, in the parts of the trading day `eth`
@@ -387,25 +405,26 @@ class Struct:
             self.world = dq.world_at(self.b)                          # ONE TREE PER MOMENT (2026-10-26): the structure derives its world from its own moment and hands it to everything it reads - the treemap's tree and the tree a cluster recipe resolves against are one object with one key (built from the world as it stands, the two once differed and every node id named another circle)
             M = _world.matrix(self.world, kind, self.floor, res, XT.back(cal, self.a, 1, res, self.parts), self.end, self.parts)   # to the last ended candle: nothing under way is read
         self.M = M
-        self.j0, self.j1 = M.slots(self.a, self.end)
-        self.ids = list(M.ids)
-        if self.j0 >= 1:
-            self.closes = M.vals("c", self.j0 - 1, self.j1)
-        else:                                                         # the lifelong window begins at the matrix's first slot: no candle before it - a column of nothing stands for it (the first return is unknown)
-            c0 = np.asarray(M.vals("c", 0, self.j1), dtype=np.float64)
-            self.closes = np.concatenate([np.full((c0.shape[0], 1), np.nan), c0], axis=1)
+        import world as _world
+        what = (kind, self.floor, res, str(win), self.b, self.end, self.a, eth, self.cad, _world.set_id(M))   # A STRUCTURE IS ONE THING AT ITS MOMENT, MADE ONCE: what it is, and what it read - its names, their cells and who was in the set (world.set_id), never the world's version
+        made = _STRUCTS.get(what)
+        if made is None:
+            made = _STRUCTS.put(what, _made(M, self.a, self.end))
+        self._made = made
+        self.j0, self.j1 = made["j0"], made["j1"]
+        self.ids = list(made["ids"])
+        self.closes = made["closes"]                                  # one array for every reader of the structure: read only
         self._facts = facts
-        self._key = None
-        self._reads = {}                                              # the measure stretches this structure has read: (am, bm, res, ids) -> the matrix (_over)
+        self._reads = {}                                              # the measure stretches this structure has read: (am, bm, res, ids) -> the matrix (_over); a reader's own, never the memo's (a stretch past the moment reads the session under way afresh)
 
     @property
     def key(self):
-        if self._key is None:
+        if self._made["key"] is None:
             import exchange_time as XT
             h = hashlib.sha1(np.ascontiguousarray(self.closes).tobytes())
             h.update("|".join(self.ids).encode())
-            self._key = f"{self.kind}|{self.floor!r}|{self.res}|{self.win}|{XT.wall(self.end)}|{h.hexdigest()[:16]}"   # the end of the last candle it is made of (2026-10-27): every moment inside the next candle names the same structure
-        return self._key
+            self._made["key"] = f"{self.kind}|{self.floor!r}|{self.res}|{self.win}|{XT.wall(self.end)}|{h.hexdigest()[:16]}"   # the end of the last candle it is made of (2026-10-27): every moment inside the next candle names the same structure
+        return self._made["key"]
 
     @property
     def chain_key(self):
@@ -786,7 +805,7 @@ def _rig_universe(names, PX, dates=None, sectors=None, shares=1e6, spy=None):
 
 
 def _selftest():
-    global DISK_CACHE
+    global DISK_CACHE, _STRUCTS
     DISK_CACHE = False
     fails = []
 
@@ -899,6 +918,31 @@ def _selftest():
         and _log_returns_of(_Sw.closes)[0].shape == (6, 26) and abs(_log_returns_of(_Sw.closes)[0][0, 0] - math.log(_Ua["stocks"][0]["px"][5] / _Ua["stocks"][0]["px"][4])) < 1e-12)
     _S0 = _rig_struct(_Ua, 0, 30)
     chk("a window from the first candle: no candle before it, its first return unknown", _S0.closes.shape == (6, 32) and np.isnan(_S0.closes[:, 0]).all() and np.isnan(_log_returns_of(_S0.closes)[0][:, 0]).all())
+
+    # (1m) A STRUCTURE IS ONE THING AT ITS MOMENT, MADE ONCE: a walk over three births - each birth's key, its tree and its names (read
+    # against the birth before, the previous structure) - makes one structure a birth; every reader holds the same closes
+    Uw = _rig_universe(["A", "B", "C", "D", "E", "F", "G"], [[100 + k + 0.3 * math.sin(j * (k + 1)) for j in range(120)] for k in range(7)])
+
+    def walk_three():
+        made0, inits, prev_b, keys = STRUCTS_MADE[0], 0, None, []
+        for wb in (60, 75, 90):
+            S_ = _rig_struct(Uw, wb - 49, wb)
+            keys.append(S_.key)
+            world_tree(_rig_struct(Uw, wb - 49, wb))
+            cluster_names_resolved(_rig_struct(Uw, wb - 49, wb), prev_b)
+            prev_b = int(S_.M.ends[wb])
+        return STRUCTS_MADE[0] - made0, keys
+    _STRUCTS.clear()
+    made_w, keys_w = walk_three()
+    held = _STRUCTS
+    _STRUCTS = type("Forgets", (), {"get": lambda self, k: None, "put": lambda self, k, v: v, "clear": lambda self: None})()   # the memo off: every reader makes its own
+    try:
+        made_off, keys_off = walk_three()
+    finally:
+        _STRUCTS = held
+    S1, S2 = _rig_struct(Uw, 11, 60), _rig_struct(Uw, 11, 60)
+    chk("A STRUCTURE IS ONE THING AT ITS MOMENT, MADE ONCE: a walk of three births makes three structures (with every reader making its own: %d), the same keys either way; two readers hold one read-only closes array" % made_off,
+        made_w == 3 and made_off > 3 and keys_w == keys_off and S1.closes is S2.closes and not S1.closes.flags.writeable, str((made_w, made_off)))
 
     # (1s) A LEVEL TAKES ITS OWN ROWS OF THE TREE'S RETURNS: one mass of six names placed LAST, after twenty strangers - all six share a
     # factor (one mass at the root, raw), and inside it two triples share a factor each, so the mass's own cut is the two triples by
