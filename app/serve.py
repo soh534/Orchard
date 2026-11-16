@@ -2812,8 +2812,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             g = lambda k, d=None: (q.get(k) or [d])[0]
             try:
                 cw = g("cw")
-                rk = _sel.ranking(g("set", "sp500"), int(g("as_of")), g("measure"), g("window"), cw or None, g("res") or None, g("cwres") or None)   # as_of: a moment, epoch ms; window / cw: sizes (the calendar's units back from it); res / cwres: the candles they run over
-                self._reply(json.dumps({"as_of": g("as_of"), "names": [t for t, _v in rk], "values": [v for _t, v in rk]}).encode(), code=200)
+                rk = _sel.ranked(g("set", "sp500"), int(g("as_of")), g("measure"), g("window"), cw or None, g("res") or None, g("cwres") or None)   # as_of: a moment, epoch ms; window / cw: sizes (the calendar's units back from it); res / cwres: the candles they run over
+                self._reply(json.dumps({"as_of": g("as_of"), "names": [t for t, _v in rk["order"]], "values": [v for _t, v in rk["order"]], "why": rk["why"]}).encode(), code=200)   # the names left unranked with the reading's reasons
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
@@ -2863,7 +2863,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 self._reply(json.dumps({"error": _said_of(e)}).encode(), code=500)
                 return
-            self._reply(json.dumps({"name": name, "set": kind, "values": out, **extra, **_laid(res, a, b, eth)}).encode(), code=200)
+            self._reply(json.dumps({"name": name, "set": kind, "values": out["values"], "why": out["why"], **extra, **_laid(res, a, b, eth)}).encode(), code=200)   # the reasons beside the values (facts.reading)
             return
         # same metric as its tiles — comove.group_scores). The partition is a structure's (set, res, win, b: the clustering window
         # the tree is grouped by; for the sector partition the tiling window itself - the set's names over it), each territory

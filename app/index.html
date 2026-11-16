@@ -1460,7 +1460,7 @@ function paneErrLine(pane) {                       // the pane's one error line,
   if (!el) { el = document.createElement("div"); el.className = "paneErr"; host.insertBefore(el, host.firstChild); }
   return el;
 }
-const _deriveCache = shallowReactive({}), _deriveBusy = {}, _deriveSpy = shallowReactive({}), _deriveLaid = shallowReactive({});   // reactive: a landing notifies the readers of that address alone (the treemap's model)   // _deriveSpy: the served benchmark anchor that rides beside a values map (return -> SPY over the same window)
+const _deriveCache = shallowReactive({}), _deriveBusy = {}, _deriveSpy = shallowReactive({}), _deriveLaid = shallowReactive({}), _deriveWhy = shallowReactive({});   // _deriveWhy: the reading's reasons, each name it has no value for with why (the server's words, beside its values)   // reactive: a landing notifies the readers of that address alone (the treemap's model)   // _deriveSpy: the served benchmark anchor that rides beside a values map (return -> SPY over the same window)
 const _deriveErr = shallowReactive({});
 const _deriveRefused = shallowReactive({});
 function deriveRefusalsDrop() { for (const k of Object.keys(_deriveRefused)) { delete _deriveRefused[k]; } }
@@ -1494,6 +1494,7 @@ function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // ASK AND READ: -
       if (d && d.error) { _deriveRefused[k] = String(d.error); return; }   // the server's answer: no value, said on the pane's line, kept at its address
       delete _deriveErr[k];
       _deriveSpy[k] = d.spy == null ? null : d.spy; _deriveLaid[k] = d.laid ? markRaw({ ...d.laid, from: d.from, to: d.to }) : null;
+      _deriveWhy[k] = markRaw(d.why || {});
       _deriveCache[k] = markRaw(d.values || {});   // whoever reads the address follows (the treemap's model)
     })
     .catch(e => { delete _deriveBusy[k]; jb.stop(); deriveFailed(k, String(e && e.message || e)); });   // an answer the page could not read, said (our own aborts land as {aborted}; an ask the server did not answer waits at the door, core.js)
@@ -1550,11 +1551,12 @@ function rankingGet(set, i, measure, w, cw, res, cwres) {   // THE RANKING A RAN
   if (taskFlying(ch, k)) { return null; }
   const jb = paneJob("map", "the ranking of " + measureWords(measure) + " \u00b7 " + uniLabel(set), k);
   task(ch, k, `/ranking?set=${set}&as_of=${i}&measure=${encodeURIComponent(measure)}&window=${encodeURIComponent(String(w).replace(/^[-+]/, ""))}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job }).promise
-    .then(d => { jb.stop(); if (d && d.aborted) { return; } if (d.error && d.transient) { cacheFailed(_basketRankCache, k, { err: d.error, names: [], vals: {} }); return; } _basketRankCache[k] = markRaw(d.error ? { err: d.error, names: [], vals: {} } : { names: d.names, vals: Object.fromEntries(d.names.map((t, j) => [t, d.values[j]])) }); })
+    .then(d => { jb.stop(); if (d && d.aborted) { return; } if (d.error && d.transient) { cacheFailed(_basketRankCache, k, { err: d.error, names: [], vals: {} }); return; } _basketRankCache[k] = markRaw(d.error ? { err: d.error, names: [], vals: {} } : { names: d.names, vals: Object.fromEntries(d.names.map((t, j) => [t, d.values[j]])), why: d.why }); })
     .catch(e => { jb.stop(); cacheFailed(_basketRankCache, k, { err: "the ranking's reply could not be read (" + String(e && e.message || e) + ")", names: [], vals: {} }); });
   return null;
 }
 function deriveSpy(name, set, i, w, cw, res, cwres) { const k = deriveKey(name, set, i, w, cw, res, cwres), v = k == null ? null : _deriveSpy[k]; return v == null ? null : v; }   // the SERVED "SPY over the same window" beside the return metric (null until that reply lands, or when the server has none)
+function deriveWhyAt(name, set, i, w, cw, res, cwres) { const k = deriveKey(name, set, i, w, cw, res, cwres); return (k != null && _deriveWhy[k]) || {}; }   // AN ABSENT VALUE CARRIES ITS REASON: the reading's own words for each name it has no value for, landed with its values
 function deriveLaid(name, set, i, w, cw, res, cwres) { const k = deriveKey(name, set, i, w, cw, res, cwres); return (k != null && _deriveLaid[k]) || null; }   // the stretch the server laid for a served measure: {a, b (epoch ms), slots, from, to} once its reply landed
 const _fit = shallowReactive({});                                   // what the server says a (measure, set, cursor, window) needs at each size (/fit): {size: {ok, why, slots, bytes}} once landed, null while it lands
 function fitKey(selId, name, set, b, win, cw) { const sizes = [...$(selId).options].map(o => o.value); return [name, set, b, win, cw || "", sizes.join(",")].join("|"); }
@@ -8320,16 +8322,17 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
     const fails = [!F.egoSized && !F.rankMode && sizeKey != null ? _deriveErr[deriveKey(sizeKey, set, F.si, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes)] : null, !F.since0 && colorKey != null ? _deriveErr[deriveKey(colorKey, set, i, F.coW, F.colCw, F.colRes, F.colCwRes)] : null].filter(Boolean);
     return { wait: { whys, err: fails.length ? "failed" : false } };   // a failure never wears the "computing" costume: the line says which (asked again after the backoff)
   }
-  const rows = [], noSize = [], noArea = [];
+  const rows = [], noSize = [], noArea = [], sizeWhy = F.egoSized || sizeKey == null ? {} : F.rankMode ? (rankR && rankR.why) || {} : deriveWhyAt(sizeKey, set, F.si, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes), colorWhy = F.since0 || colorKey == null ? {} : deriveWhyAt(colorKey, set, i, F.coW, F.colCw, F.colRes, F.colCwRes);
   for (const s of uni) {                           // WHO IS ON THE MAP IS THE GROUPING'S FACT: every member of the universe at the moment; a reading with no value for a name says so and removes nothing
     let sz = F.egoSized ? 1 : sizeVals[s.t], cl = colorVals[s.t];
     const peV = (colorKey === "pe" && cl) ? cl.v : null;      // the SERVER's P/E for the label; the colour is the sector-relative log-ratio
     if (sizeKey === "pe" && !F.rankMode) { sz = sz ? sz.v : null; }
     if (colorKey === "pe") { cl = cl ? cl.c : null; }
     if (cl == null) { cl = null; }                 // the colour has no value for the name: it is drawn grey and its hover says so (unknown is not zero)
-    if (sz == null) { noSize.push(s.t); continue; }   // the size has no value for the name: it cannot be given an area - counted and named in the legend, never a silent absence
-    if (sz <= 0 && !evenSize && !sizeM.signed && !sizeM.zeroOk) { noArea.push(s.t); continue; }   // a value of zero or less on a measure of amount has no area - counted apart, its reason its own
-    rows.push({ s, label: tickerOf(s.t), issuer: s.issuer_primary && s.issuer_primary !== s.t ? tickerOf(s.issuer_primary) : null, sz, cl, peV, price: priceVals && priceVals[s.t] != null ? priceVals[s.t] : null, band: 0, circ: null });
+    const why = cl != null ? null : colorKey === "pe" && colorVals[s.t] ? colorVals[s.t].cwhy : colorWhy[s.t];   // THE READING'S REASON for a grey name, the server's words (P/E's colour carries its own beside the P/E)
+    if (sz == null) { noSize.push({ t: s.t, why: sizeWhy[s.t] }); continue; }   // the size has no value for the name: it cannot be given an area - counted and named in the legend with the reading's reasons, never a silent absence
+    if (sz <= 0 && !evenSize && !sizeM.signed && !sizeM.zeroOk) { noArea.push({ t: s.t }); continue; }   // a value of zero or less on a measure of amount has no area - counted apart, its reason its own
+    rows.push({ s, label: tickerOf(s.t), issuer: s.issuer_primary && s.issuer_primary !== s.t ? tickerOf(s.issuer_primary) : null, sz, cl, why, peV, price: priceVals && priceVals[s.t] != null ? priceVals[s.t] : null, band: 0, circ: null });
   }
   let peMed = null;
   if (colorKey === "pe") {                         // each sector's median P/E from the served {v,c}: med = v / 2^c - the norm every tile's ratio is measured against
@@ -8382,13 +8385,14 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
       if (n3 >= 2) { legend.groups = "territories: top⅓ " + f3(d3.mean(pairs3.slice(0, n3), x3 => x3.c)) + " | bot⅓ " + f3(d3.mean(pairs3.slice(-n3), x3 => x3.c)) + " (" + n3 + " ea of " + pairs3.length + ")"; }
     } }
   legend.asOf = (sl => (sl && sl.from && sl.from !== nyDate(i - 1)) ? sl.from + " → " : "")(deriveLaid(sizeKey, set, F.si, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes)) + at;
-  const namesSaid = hidden => { const nC = rows.filter(r => r.cl == null && !hidden.has(r.s.t)).length, them = n => n + " name" + (n === 1 ? "" : "s");   // WHAT A READING HAS NO VALUE FOR, SAID: the colour's own count (its names drawn grey; a name the grouping's checkbox hides is not drawn), the size's (its names given no area, so not drawn)
-    legend.names = [nC ? them(nC) + " grey: " + colorM.label + " has no value for " + (nC === 1 ? "it" : "them") + " here" : null,
-                    noSize.length ? them(noSize.length) + " not drawn: " + sizeM.label + " has no value for " + (noSize.length === 1 ? "it" : "them") + " here, so no area" : null,
+  const byWhy = whys => { const n = new Map(); for (const w of whys) { n.set(w, (n.get(w) || 0) + 1); } return [...n].sort((a2, b2) => b2[1] - a2[1]).map(([w, k2]) => k2 + " " + w).join(", "); };   // a count split by the reading's own reasons, the largest first
+  const namesSaid = hidden => { const grey = rows.filter(r => r.cl == null && !hidden.has(r.s.t)), nC = grey.length, them = n => n + " name" + (n === 1 ? "" : "s");   // WHAT A READING HAS NO VALUE FOR, SAID: the colour's own count (its names drawn grey; a name the grouping's checkbox hides is not drawn), the size's (its names given no area, so not drawn) - each split by the reading's reasons
+    legend.names = [nC ? them(nC) + " grey: " + colorM.label + " has no value for " + (nC === 1 ? "it" : "them") + " here - " + byWhy(grey.map(r => r.why)) : null,
+                    noSize.length ? them(noSize.length) + " not drawn: " + sizeM.label + " has no value for " + (noSize.length === 1 ? "it" : "them") + " here, so no area - " + byWhy(noSize.map(x => x.why)) : null,
                     noArea.length ? them(noArea.length) + " not drawn: " + sizeM.label + " is zero or less for " + (noArea.length === 1 ? "it" : "them") + ", which has no area" : null].filter(Boolean).join(" · ") || null; };
   namesSaid(new Set());
   const score = kinds.length ? gsColor[kinds[0][0]] : null, scoreOf = key => (score && !score.loading && !score.err && !score.undef && score.values[key] != null) ? score.values[key] : null;   // a territory's own composite outcome over the colour window (the law owns colour too)
-  const M = { F: { sizeKey, colorKey, sizeLabel: sizeM.label, colorLabel: colorM.label, evenSize, showPrice: F.showPrice, gmode }, rows, scale, legend, rowIds: rows.map(r => r.s.t), unheld: [], noSize: noSize.concat(noArea),
+  const M = { F: { sizeKey, colorKey, sizeLabel: sizeM.label, colorLabel: colorM.label, evenSize, showPrice: F.showPrice, gmode }, rows, scale, legend, rowIds: rows.map(r => r.s.t), unheld: [], noSize: Object.fromEntries(noSize.map(x => [x.t, sizeM.label + ": " + x.why]).concat(noArea.map(x => [x.t, sizeM.label + " is zero or less, which has no area"]))),
               ranked: null, super: null, hier: null, sort: null, solid: false, pred: null, follow: null, clu: null, tree: null, line: null,
               stamp: { asof: at, group: F.group, focus: gmode === "ego" ? (F.egoFocus || "") : "", rows: rows.length, size: sizeKey, color: colorKey } };
   M.line = egoLine || (rows.length + " stocks" + (gsErr ? " · territory composites unavailable (server hiccup — retrying)" : gsUndef ? " · no thirds readout (" + sizeM.label + " has no territory-level meaning yet)" : ""));
@@ -8517,10 +8521,10 @@ need("the live edge's passes", () => {             // each pane following the ed
   }
 });
 const treemapShown = (() => { let kept = null; return derive(() => { const M = treemapModel.value; if (M && !M.wait) { kept = M; } return kept; }); })();   // the frame shown: the last model that waits for nothing (its memory its own)
-const _noNames = new Set();
+const _noNames = new Set(), _noReasons = Object.freeze({});
 derivedNames({                                     // THE SHOWN FRAME'S FACTS, derived (were written by the draw): the names drawn, the unheld, the ranked baskets, the superclusters - the chart list, the search and the suite read them
   _mapUnheld: () => { const M = treemapShown.value; return M ? new Set(M.unheld) : _noNames; },
-  _mapNoSize: () => { const M = treemapShown.value; return M ? new Set(M.noSize) : _noNames; },
+  _mapNoSize: () => { const M = treemapShown.value; return M ? M.noSize : _noReasons; },   // each name not drawn, with why
   _mapRanked: () => { const M = treemapShown.value; return M ? M.ranked : null; },
   _mapSuper: () => { const M = treemapShown.value; return M ? M.super : null; },
 });
@@ -8779,7 +8783,7 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
         const r = d.data.row, s = r.s;
         tip.innerHTML = `<b>${r.label}</b> &middot; ${s.name || "(no reference record)"}${r.issuer ? ` <span class="muted">(a share class of ${r.issuer} — the company's cap sits on that tile)</span>` : ""}<br>` +
           `<span class="muted">${s.sector}${s.sector_src === "sic" ? " (SIC-mapped)" : s.sector_src === "none" ? " (no classification)" : ""}${r.circ != null ? " · circle: " + r.circ : ""}</span><br>` +
-          `${sizeLabel}: ${fmt(sizeKey, r.sz)}<br>${colorLabel}: ${r.cl == null ? "no value for this name here - drawn grey" : colorKey === "pe" && r.peV != null ? r.peV.toFixed(1) + "x · " + (2 ** r.cl).toFixed(2) + "× sector" : fmt(colorKey, r.cl)}`;   // the SERVER's P/E and its sector ratio
+          `${sizeLabel}: ${fmt(sizeKey, r.sz)}<br>${colorLabel}: ${r.cl == null ? "no value for this name here: " + r.why + " - drawn grey" : colorKey === "pe" && r.peV != null ? r.peV.toFixed(1) + "x · " + (2 ** r.cl).toFixed(2) + "× sector" : fmt(colorKey, r.cl)}`;   // the SERVER's P/E and its sector ratio
         placeTip(e);
      })
      .on("mouseleave", () => tip.style.opacity = 0)
@@ -9539,7 +9543,7 @@ function _highlight(q) {
   const onMap = !mapTileOf(q).sel.empty();       // its own tile, or the collapsed mass holding it - never a filter over rows the collapsed tiles do not have
   if (!onMap && !(INSTR[q] && !INSTR[q].synth)) { fetchTicker(q); return; }   // unknown symbol -> pull its record from the dataset on demand (charted under the same law)
   const hiddenU = !onMap && _mapSub && !$("mapUnheld").checked && _mapUnheld.has(q);   // on the day's list, in no node, and the container is unchecked: say THAT, never "not on the map"
-  const where = onMap ? "" : _mapNoSize.has(q) ? " (not drawn: " + METRICS[$("sizeMetric").value].label + " has no area for it here)" : hiddenU ? " (not in the tree this window — hidden by the checkbox)" : INSTR[q].extra ? " (watchlist — not in the S&P 500)" : " (not on the map at this date)";   // no tile, but the co-move pane may still hold the name (the world universe is wider than the map's day list)
+  const where = onMap ? "" : q in _mapNoSize ? " (not drawn: " + _mapNoSize[q] + ")" : hiddenU ? " (not in the tree this window — hidden by the checkbox)" : INSTR[q].extra ? " (watchlist — not in the S&P 500)" : " (not on the map at this date)";   // no tile, but the co-move pane may still hold the name (the world universe is wider than the map's day list)
   pickName(q, where);
 }
 function followToggle(d) {                         // shift+click on a header: follow this lineage, or stop following it

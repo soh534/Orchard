@@ -135,6 +135,12 @@ def ranking(set_kind, as_of, measure, window, cw=None, res=None, cwres=None):
     there, highest first - computed in the world as of that candle's end. In the universe then, not merely once in the window (2026-10-08:
     a name delisted two months before - Genesis Healthcare, last traded 2021-03-25 - still had a beta over the part of the window it
     traded, and ranked #3 on 2021-05-26)."""
+    return ranked(set_kind, as_of, measure, window, cw, res, cwres)["order"]
+
+
+def ranked(set_kind, as_of, measure, window, cw=None, res=None, cwres=None):
+    """THE RANKING AND ITS READING: {"order": ranking's list, "why": {each name of the universe then that the measure gives no value, the
+    reading's reason}} - a name left out of the order says why (facts.reading refuses a name without one)."""
     import derivations as dv
     import world as _world
     if measure == "cmw":
@@ -144,12 +150,15 @@ def ranking(set_kind, as_of, measure, window, cw=None, res=None, cwres=None):
     ds = dq.world_at(b)                                               # THE WORLD AS KNOWN AT THE RECIPE'S MOMENT, a value handed to everything below (2026-10-26)
     if True:
         a = XT.back(XT.Calendar.xnys(), b, int(window), res or dq.SIZE)   # the recipe's window: its count of candles of its size ending at the moment
-        vals = dv.compute(measure, set_kind, dq.FLOOR, res, a, b, cw=cw, cwres=cwres, ds=ds)
-        vals = {t: (v.get("v") if isinstance(v, dict) else v) for t, v in vals.items()}
+        rd = dv.compute(measure, set_kind, dq.FLOOR, res, a, b, cw=cw, cwres=cwres, ds=ds)
+        vals = {t: (v.get("v") if isinstance(v, dict) else v) for t, v in rd["values"].items()}
         inside = _world.members_of(ds, set_kind, dq.FLOOR)[:, len(ds["ends"]) - 1]   # in the universe at the world's last kept candle (the membership is laid over the whole matrix's slots; a world as of a moment reaches its own last)
-        order = [m["t"] for i, m in enumerate(ds["recs"]) if inside[i] and _num(vals.get(m["t"]))]
+        them = [m["t"] for i, m in enumerate(ds["recs"]) if inside[i]]
+        import facts as _fx
+        mine = _fx.reading({t: (vals[t] if _num(vals.get(t)) else None) for t in them}, {t: rd["why"][t] for t in them if not _num(vals.get(t)) and t in rd["why"]})   # every name of the universe then left unranked carries the reading's reason
+        order = [t for t in them if mine["values"][t] is not None]
         order.sort(key=lambda t: -vals[t])                 # stable: ties keep the dataset's record order
-        return [(t, float(vals[t])) for t in order]
+        return {"order": [(t, float(vals[t])) for t in order], "why": mine["why"]}
 
 
 def _node(nd, nid):
@@ -300,7 +309,8 @@ def _selftest():
                 a = dq.series(ds, m, "px")
                 j = i - m["first"]
                 out[m["t"]] = float(a[j] / a[j - 3] - 1) if 3 <= j < len(a) else None
-            return out
+            import facts as _fx
+            return _fx.reading(out, {t: "fewer than 3 candles before the moment" for t, v in out.items() if v is None})
         dv.compute = fake_compute
         E = lambda d: XT.stretch(cal_, d, d)[1] // 1_000_000                 # the end of a trading day, epoch ms: the moment its candle is known
         R = {"kind": "rank", "set": "sp500", "as_of": E(dates[4]), "measure": "return", "window": 3, "res": "1D", "lo": 1, "hi": 2}
