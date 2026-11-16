@@ -2223,6 +2223,78 @@ def series_candles(ticker=None, group=None, res="1D", t0=None, t1=None, eth="0",
     return _c.candles(ticker, res, t0, t1, eth, own=own)
 
 
+VIEW_FREE_NOT = {                                        # THE LINES WHOSE VALUE FOLLOWS THE VIEW, OR THAT THE TWO-VIEWS RIG CANNOT ASK ON HAND CANDLES - each with why
+    "rvwap": "window-relative by design: one value over the candles the view displays (WINDOWED)",
+    "cmffine": "fed each candle's own minutes (NEEDS_FLOW): the hand tape has none",
+    "offex": "fed each candle's own minutes (NEEDS_FLOW): the hand tape has none",
+    "hull": "its length follows the view by design (span/8, the page's)",
+    "each": "a group's layer of every member: its reach is group_line.each's own (its rig: the SMA 2 from a later view by hand on names with holes)",
+    "breadth": "a universe's line, read from the universe's own matrix from its first candle (breadth's rigs)",
+    "rank": "a place among a universe's members, read from the universe's own table from its first candle (rank's rigs)",
+    **{k: "reads a benchmark's candles beside the name (BENCH_NEEDS): the hand world has none; the same history() path as every machine" for k in BENCH_NEEDS},
+}
+
+
+def _two_views():
+    """THE TWO-VIEWS RIG (A LINE'S VALUE DOES NOT DEPEND ON THE VIEW): on a hand tape of 140 candles, every line the vocabulary offers asked
+    from the series' first candle and from its 61st - (the lines that moved [(spec, first candle that differs, both values)], the lines left
+    out by VIEW_FREE_NOT). A security's kept values stand in as what they are: the machine over the whole series, read at the candles asked."""
+    import math
+    import group_facts as GF_
+    day = XT.size_named(1, "day")
+    tape = {}
+    for tk, ph in (("X", 0.0), ("Y", 1.3)):
+        rows = []
+        for k in range(140):
+            c = 50.0 + 8.0 * math.sin(k / 7.0 + ph) + 0.15 * k + 2.0 * math.sin(k / 2.3)
+            o = c - 0.7 * math.cos(k / 3.1 + ph)
+            h, l_ = max(o, c) + 0.6 + 0.3 * math.sin(k), min(o, c) - 0.5 - 0.2 * math.cos(k)
+            v = 1e6 * (1.5 + math.sin(k / 5.0 + ph))
+            rows.append({"t": k * 100, "tEnd": k * 100 + 100, "label": str(k), "o": o, "h": h, "l": l_, "c": c, "v": v, "vw": (h + l_ + c) / 3.0})
+        tape[tk] = rows
+    import groups as GP_
+    T_ = GP_.tag({"g": "sector", "set": "sp500"})          # a grouping's tag: the hand group fact below answers it
+    specs = []
+    for k in REGISTRY:
+        if k in VIEW_FREE_NOT:
+            continue
+        ps = PARAMS.get(k, [])
+        specs.append(k + (":" + ",".join(str(p[1]) for p in ps) if ps else ""))
+    specs += ["sma:5(ema:3)", "ema:4(sma:5(close~/~sma:3))", "close~/~sma:5", "close~%~sma:10", "(close~/~sma:2)~/~sma:3", "sma:5(close~/~sma:3)",
+              "close~s/" + day + "~/~sma:5~s/" + day, "sma:4(close~s/" + day + "~/~sma:5~s/" + day + ")", "close~sX/" + day + "~/~close~sY/" + day,
+              "sma:5(close~sX/" + day + "~/~close~sY/" + day + ")", "othersgeo" + T_, "sma:5(othersgeo" + T_ + ")", "close~/~othersgeo" + T_, "sma:20(close~/~othersgeo" + T_ + ")"]
+
+    def kept(spec, tk, r, e, cands):
+        full = _runs(spec, tape[tk])
+        at = {c_["t"]: j for j, c_ in enumerate(tape[tk])}
+        return [full[at[c_["t"]]] for c_ in cands]
+
+    def fact(spec, size, name, t0=None, t1=None, eth="0"):    # the group fact's own table, from its first candle (as group_facts reads it): Y's closes stand for it
+        return [dict(c_) for c_ in tape["Y"] if (t0 is None or c_["t"] >= t0)]
+    was = globals()["series_candles"], dq._load, globals()["_kept_values"], GF_.candles
+    globals()["series_candles"] = lambda tk, g, r, t0, t1, e, o: [c_ for c_ in tape[tk or "X"] if t0 is None or c_["t"] >= t0]
+    dq._load, globals()["_kept_values"], GF_.candles = (lambda: {}), kept, fact
+    moved = []
+    try:
+        whole = indicators(specs, ticker="X", res=day)
+        late = indicators(specs, ticker="X", res=day, t0=6000)
+        for s_ in specs:
+            err_ = ((whole["meta"].get(s_) or {}).get("error"), (late["meta"].get(s_) or {}).get("error"))
+            keys = [k_ for k_ in whole["cols"] if k_ == s_ or k_.startswith(s_ + ":")]
+            if err_ != (None, None) or not keys:
+                moved.append((s_, "not asked", err_))
+                continue
+            for k_ in keys:
+                a_, b_ = whole["cols"][k_][60:], late["cols"].get(k_, [])
+                bad = next((j for j in range(len(a_)) if len(b_) != len(a_) or not ((a_[j] is None and b_[j] is None) or (a_[j] is not None and b_[j] is not None and abs(a_[j] - b_[j]) <= 1e-9 * max(1.0, abs(a_[j]))))), None)
+                if bad is not None:
+                    moved.append((k_, bad, a_[bad] if bad < len(a_) else None, b_[bad] if bad < len(b_) else None))
+    finally:
+        globals()["series_candles"], dq._load, globals()["_kept_values"], GF_.candles = was
+    out = [k for k in REGISTRY if k in VIEW_FREE_NOT] + [k for k in VIEW_FREE_NOT if k not in REGISTRY]
+    return moved, out
+
+
 def _history(cands, ticker, group, res, t0, t1, eth, own):
     """AN INDICATOR READS AS MUCH AS IT NEEDS (2026-10-11): the series from its first candle through the candles asked, and where
     the asked ones begin in it - (full, off), cands == full[off:off + len(cands)]. Its value at a candle is the one its whole history
@@ -2885,10 +2957,11 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                     cols[spec_in] = _ratio_on_source(spec_in, rt, r_res, cands, ticker, group, t1, i1, own)
                     continue
                 sides = []
+                off_ = history()[1]                              # A RATIO READS AS MUCH AS IT NEEDS: its sides from the series' first candle, its machines stepped over the whole - an SMA over it at the view's first candle is its whole history's, as a rule reads it (never warmed up at the view's edge)
                 for part in rt[1:]:
                     m_ = _OPERAND.match(part)
                     key_ = m_.group(1) + ((":" + m_.group(2)) if m_.group(2) else "")
-                    got = indicators([m_.group(1)], ticker=ticker, group=group, res=res, t0=t0, t1=t1, eth=eth, i0=i0, i1=i1, own=own)
+                    got = indicators([m_.group(1)], ticker=ticker, group=group, res=res, t0=None, t1=t1, eth=eth, i0=(None if i0 is None else int(i0) + off_), i1=(None if i1 is None else int(i1) + off_), own=own)
                     err_ = ((got.get("meta") or {}).get(m_.group(1)) or {}).get("error")
                     if err_:
                         raise ValueError(err_)
@@ -2901,7 +2974,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                     if okind != "c":
                         raise ValueError("%s reads whole candles: it takes no ratio as its line" % spoken(o))
                     col = [om.step(v)[oout] for v in col]
-                cols[spec_in] = col
+                cols[spec_in] = win(col)
             except (ValueError, ZeroDivisionError) as ex_:
                 meta[spec_in] = _said.refused(str(ex_))
             continue
@@ -3548,10 +3621,24 @@ def _selftest():
     chk2("THE CHART'S NESTED RATIO: each source read where it lives at every depth (X and Y each asked of their own series), the inner ratio at the ends both have, each machine stepped once per ratio, the outer ratio of those: the same numbers by hand",
          ends_got == want_ends and all((a_ is None and b_ is None) or (a_ is not None and b_ is not None and abs(a_ - b_) < 1e-12) for a_, b_ in zip(col_got, want_col))
          and {c_[1] for c_ in calls_} == {"X", "Y"} and len(calls_) == 4 and {c_[2] for c_ in calls_} == {split_source(seam)[2]}, (ends_got, col_got, want_col, calls_))
+    was_v = globals()["series_candles"], dq._load, globals()["_kept_values"]
+    globals()["series_candles"], dq._load = (lambda tk, g, r, t0, t1, e, o: [c_ for c_ in tape_[tk] if t0 is None or c_["t"] >= t0]), (lambda: {})
+    globals()["_kept_values"] = lambda spec, tk, r, e, cands: _runs(spec, cands)   # a side's machine over the series it is handed (the store's kept values stand aside on hand candles)
+    try:
+        nest_ = "sma:3(close~/~sma:2)"
+        whole_ = indicators([nest_], ticker="X", res=XT.size_named(1, "day"))["cols"][nest_]
+        late_ = indicators([nest_], ticker="X", res=XT.size_named(1, "day"), t0=ends_[4] - 100)["cols"][nest_]
+    finally:
+        globals()["series_candles"], dq._load, globals()["_kept_values"] = was_v
+    chk2("A RATIO READS AS MUCH AS IT NEEDS: an SMA over a ratio asked from a later candle is its whole history's at every candle asked - never warmed up at the view's edge, as a rule reads it",
+         len(late_) == 4 and late_ == whole_[4:] and late_[0] is not None, (whole_, late_))
+    moved_, kept_out_ = _two_views()
+    chk2("A LINE'S VALUE DOES NOT DEPEND ON THE VIEW: every line the vocabulary offers (each machine at its usual numbers, a line of a line, ratios and distances with and without a size, a ratio of two securities, a group's fact and lines over it) asked over the whole history and from a later candle is equal at every candle they share; the lines left out each named with why",
+         not moved_ and set(kept_out_) == set(VIEW_FREE_NOT), (moved_, sorted(set(kept_out_) ^ set(VIEW_FREE_NOT))))
     was_o = globals()["series_candles"], dq._load
     globals()["series_candles"], dq._load = (lambda tk, g, r, t0, t1, e, o: tape_[tk]), (lambda: {})
     try:
-        on_name = indicators(["$others", "close~/~othersgeo", "sma:5(othersgeo)"], ticker="X", group=None, res=XT.size_named(1, "day"))
+        on_name =indicators(["$others", "close~/~othersgeo", "sma:5(othersgeo)"], ticker="X", group=None, res=XT.size_named(1, "day"))
     finally:
         globals()["series_candles"], dq._load = was_o
     chk2("EACH MEMBER \u00f7 THE OTHERS ASKED OF A NAME'S CHART answers its words at the spec that asked (the pane says them), and no line of it; a member's leaf outside each is refused in its words, at any depth",
