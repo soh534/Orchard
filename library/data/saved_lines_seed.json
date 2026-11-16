@@ -3,7 +3,7 @@
  "smadist": {"spec": "close~%~sma:{n}", "words": "distance to SMA", "holes": [{"hole": "n", "words": "candles", "usual": 50}], "shipped": true},
  "netflow": {"spec": "sum:{n}(flow)", "words": "net flow", "holes": [{"hole": "n", "words": "candles", "usual": 21}], "shipped": true},
  "vwapdist": {"spec": "close~%~(sum:{n}(dollars)~/~sum:{n}(volume))", "words": "price vs VWAP", "holes": [{"hole": "n", "words": "candles", "usual": 21}], "shipped": true},
- "mom121": {"spec": "ret:231(lag:21)", "words": "12-1 momentum (231 candles, ending 21 back)", "holes": [], "shipped": true},
- "volregime": {"spec": "std:21(ret:1)~/~std:252(ret:1)", "words": "vol regime (the returns' spread over 21 candles / over 252)", "holes": [], "shipped": true},
+ "mom121": {"spec": "ret:{n}(lag:{skip})", "words": "12-1 momentum", "holes": [{"hole": "n", "words": "candles", "usual": 231}, {"hole": "skip", "words": "candles back it ends", "usual": 21}], "shipped": true},
+ "volregime": {"spec": "std:{short}(ret:{step})~/~std:{long}(ret:{step})", "words": "vol regime", "holes": [{"hole": "short", "words": "candles, the short spread", "usual": 21}, {"hole": "long", "words": "candles, the long spread", "usual": 252}, {"hole": "step", "words": "candles each return spans", "usual": 1}], "shipped": true},
  "others": {"spec": "each(close~/~othersgeo)", "words": "each member ÷ the others", "holes": [], "shipped": true}
 }

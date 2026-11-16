@@ -397,6 +397,9 @@ def _checked(key, record):
     placed = sum(1 for m in _NUMBERS.finditer(spec) for part in m.group(2).split(",") if _HOLE.fullmatch(part))
     if placed != len(inspec):
         raise ValueError("%s: an open number is one of a machine's numbers, whole: %s" % (words, spec))
+    fixed = [part for m in _NUMBERS.finditer(spec) for part in m.group(2).split(",") if part.strip() and not _HOLE.fullmatch(part.strip())]
+    if fixed:                                                                     # EVERY NUMBER OF A PRESET IS A FIELD: its usual value is the hole's, never a number written into it
+        raise ValueError("%s fixes %s: every number of a saved line is a field with its usual value" % (words.strip(), ", ".join(fixed)))
     import rules as RL
     if RL.klass(spec) != "preset":                                                # A SAVED LINE IS A PRESET: something in it is chosen, or it is the entry it spells (no entry twice)
         raise ValueError("%s chooses nothing: %s is the %s itself, already in the menu" % (words.strip(), spec, RL.klass(spec)))
@@ -508,10 +511,13 @@ def _selftest():
     old = {"dollarvol": ("sma:%d(dollars)", "average dollar volume", 21, 1), "smadist": ("close~%~sma:%d", "distance to SMA", 50, 1), "netflow": ("sum:%d(flow)", "net flow", 21, 1)}
     S = _seed()
     chk("THE SEED: the presets the program ships, each flagged shipped; none is an indicator itself (a return is ret, CMF is cmf, nothing chosen: no copy of either), the average dollar volume an SMA over the dollar volume", list(S) == ["dollarvol", "smadist", "netflow", "vwapdist", "mom121", "volregime", "others"] and all(S[k]["shipped"] is True for k in S) and all(RL.klass(S[k]["spec"]) == "preset" for k in S), list(S))
+    seed_said = {k: refused(lambda k=k: _checked(k, {f: S[k][f] for f in ("spec", "words", "holes")})) for k in S}
+    chk("EVERY NUMBER OF A PRESET IS A FIELD: every shipped line passes the store's own check - no number written into it, each a field with its usual value (12-1 momentum its length and how far back it ends, vol regime its two spreads and the step of a return)",
+        not any(seed_said.values()) and {h["hole"]: h["usual"] for h in S["mom121"]["holes"]} == {"n": 231, "skip": 21} and {h["hole"]: h["usual"] for h in S["volregime"]["holes"]} == {"short": 21, "long": 252, "step": 1}, seed_said)
     lang_ = served(home / "none" / "lines.json")
-    chk("THE PAGE'S TABLE HOLDS WHAT IT CAN FILL: one open number, one repeated by name; a line with its numbers fixed is on /lines alone until the page's menus read it",
-        lang_["vwapdist"]["spec"] == "$vwapdist:%d" and I.resolve(lang_["vwapdist"]["spec"].replace("%d", "21")) == "close~%~(sum:21(dollars)~/~sum:21(volume))" and lang_["mom121"]["holes"] == [] and lang_["volregime"]["holes"] == [] and "mom121" in served(home / "none" / "lines.json")
-        and I.resolve("$mom121") == "ret:231(lag:21)" and I.resolve("$volregime") == "std:21(ret:1)~/~std:252(ret:1)" and I.reach("$mom121") == 253 and I.reach("$volregime") == 253 and I.reach("$vwapdist:21") == 21, lang_)
+    chk("THE PAGE'S TABLE HOLDS WHAT IT CAN FILL: one open number, one repeated by name; a preset with several numbers serves each as a field with its usual value",
+        lang_["vwapdist"]["spec"] == "$vwapdist:%d" and I.resolve(lang_["vwapdist"]["spec"].replace("%d", "21")) == "close~%~(sum:21(dollars)~/~sum:21(volume))" and [h["hole"] for h in lang_["mom121"]["holes"]] == ["n", "skip"] and [h["hole"] for h in lang_["volregime"]["holes"]] == ["short", "long", "step"] and "mom121" in served(home / "none" / "lines.json")
+        and I.resolve(usual("mom121", S)) == "ret:231(lag:21)" and I.resolve(usual("volregime", S)) == "std:21(ret:1)~/~std:252(ret:1)" and I.reach(usual("mom121", S)) == 253 and I.reach(usual("volregime", S)) == 253 and I.reach("$vwapdist:21") == 21, lang_)
     p0 = home / "none" / "lines.json"
     srv = served(p0)
     chk("THE PAGE'S TABLE IS UNCHANGED: spec (%d the number), words, usual and least as the old table's, what it measures as /machines said; no store yet reads the seed",
@@ -675,9 +681,9 @@ def _selftest():
     save("mine", NEW, p)
     delete("mine", p)
     chk("a line of the person's own goes when it is deleted, and is not remembered", "mine" not in every(p) and removed(p) == ["b"], removed(p))
-    save("spelled", {"spec": "( close )~%~sma:{n}(rsi:2.0)", "words": "spelled another way", "holes": [{"hole": "n", "words": "candles", "usual": 9}]}, p)
+    save("spelled", {"spec": "( close )~%~sma:{n}(rsi:{m})", "words": "spelled another way", "holes": [{"hole": "n", "words": "candles", "usual": 9}, {"hole": "m", "words": "candles", "usual": 2}]}, p)
     chk("THE WRITER WRITES EVERY FACT ONE WAY - a saved line's: a definition sent in another spelling is kept as the writer writes it, its open number kept",
-        every(p)["spelled"]["spec"] == "close~%~sma:{n}(rsi:2)", every(p)["spelled"]["spec"])
+        every(p)["spelled"]["spec"] == "close~%~sma:{n}(rsi:{m})", every(p)["spelled"]["spec"])
     delete("spelled", p)
 
     # ---- the store's rules, through the resolver on a hand store ----
@@ -689,11 +695,11 @@ def _selftest():
         save("cmfish", H("$flowy:{n}~/~$dollary:{n}", "cmfish", ("n", 21)))
         save("smad", H("close~%~sma:{n}", "smad", ("n", 50)))
         save("over", H("sma:{m}($cmfish:{n})", "over", ("m", 5), ("n", 21)))
-        save("fixed", H("sum:21(flow)", "fixed"))
+        save("fixed", H("flow~/~dollars", "fixed"))
         chk("NESTING: a saved line names another, the store keeps the name, the resolver expands all the way: a ratio of two, a machine over that, one hole in two places",
             I.resolve("$cmfish:10") == "sum:10(flow)~/~sum:10(dollars)" and I.resolve("$over:3,10") == "sma:3(sum:10(flow)~/~sum:10(dollars))" and table()["cmfish"]["spec"] == "$flowy:{n}~/~$dollary:{n}",
             (I.resolve("$cmfish:10"), I.resolve("$over:3,10")))
-        chk("a fixed line: no number, and a number refused by its words", I.resolve("$fixed") == "sum:21(flow)" and "no number" in (refused(lambda: I.resolve("$fixed:5")) or ""))
+        chk("a fixed line: no number, and a number refused by its words", I.resolve("$fixed") == "flow~/~dollars" and "no number" in (refused(lambda: I.resolve("$fixed:5")) or ""))
         chk("the wrong count of numbers refused by the line's words; a name unknown refused by name",
             "2 numbers" in (refused(lambda: I.resolve("$over:5")) or "") and "1 number" in (refused(lambda: I.resolve("$smad:5,6")) or "") and "no saved line named 'nosuch'" == refused(lambda: I.resolve("$nosuch:5")))
         chk("the least is the machine's: through a saved line it fills, the largest over its places", least("poly:{n}", "n") == 5 and least("$flowy:{n}", "n") == 1 and least("sum:{n}(flow)~/~poly:{n}", "n") == 5 and least("rank~usp500(sma:{n}(dollars))", "n") == 1)
