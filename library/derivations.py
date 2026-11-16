@@ -104,8 +104,8 @@ def waited(name, seconds):
         d[name] = d.get(name, 0.0) + seconds
 
 
-class on_the_wire:
-    """A WAIT ON ANOTHER MACHINE, BY NAME (2026-11-04): in the ask's log line under `name`, and what its pane says meanwhile (`said`, beside its count: get_progress), never a frozen count alone."""
+class waiting:
+    """A WAIT ON ANOTHER'S WORK, BY NAME (2026-11-04, another machine's; a kept build another thread or process is making, kept.one): in the ask's log line under `name`, and what its pane says meanwhile (`said`, beside its count: get_progress), never a frozen count alone."""
 
     def __init__(self, name, said):
         self.name, self.said = name, said
@@ -127,7 +127,7 @@ _SAID = {}                                         # job -> what it waits on, in
 
 import fileio as _fileio
 _fileio.WAITED = waited
-_fileio.WIRE = on_the_wire
+_fileio.WIRE = waiting
 
 
 class named:
@@ -1296,7 +1296,7 @@ if __name__ == "__main__":   # THE MEASURES BY HAND on a matrix built in memory 
     _PROGRESS["rig-wire"] = (5, 672, None)
     waits_ = {}
     waits_into(waits_)
-    with on_the_wire("the feed", "waiting for the market's reply"):
+    with waiting("the feed", "waiting for the market's reply"):
         during = get_progress("rig-wire")
     after = get_progress("rig-wire")
     waits_into(None)

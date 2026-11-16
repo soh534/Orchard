@@ -21,8 +21,9 @@ the treemap and the stack.
 
   THE TABLE (table): per period its birth, its tree's key and every lineage's node, members and bearer - kept on disk under
   DERIVED/lineage (its path names the table's version: v2) and resumed from the first period whose tree changed (a period whose structure key is the kept one is read, never
-  rebuilt; the keys are the structures' own, computed without building a tree). Built once per world in the asking process; a long
-  first build (hundreds of lifelong trees) runs in the background and the asker is told how far it is (progress).
+  rebuilt; the keys are the structures' own, computed without building a tree). MADE ONCE ON THE MACHINE (kept.one: one process makes a key, every other waits
+  for it and reads the file); its making goes on while any ask wants it and stops at the next birth when none does; every ask waiting on it
+  says how far it is (done of total births) on its own job, and /lineages' answer says the same (progress).
 
   table(g) -> {"births": [ns], "keys": [key], "periods": [{id: {"node", "members", "top"}}], "born": {id: ns}, "ended": {id: ns or None}, "names": {id: bearer}}
   alive(g, b) -> the lineages in force at the moment b: [{"id", "name", "n", "since", "node", "members"}], largest first
@@ -56,9 +57,6 @@ BIRTHS = None                                     # rigs only: the births (ns) i
 CELLS = None                                      # rigs only: (ids, size, a, b, parts) -> (starts, ends, O, C, names) in place of the world matrix
 VERSION = None                                    # rigs only: () -> what the table read, in place of the world's cells through its last birth
 _TABLES = Memo(8)                                 # the lineage tables kept in memory per process (memo.py: the request threads share it)
-_PROGRESS = {}
-_BUILDING = {}
-_LOCK = threading.Lock()
 
 
 def check(g):
@@ -69,8 +67,8 @@ def check(g):
     return g
 
 
-def _key(g):
-    return (sel.packed(g), _read_of(g)) if BIRTHS is None else (sel.packed(g), "rig")
+def _key(g, read):
+    return (sel.packed(g), read) if BIRTHS is None else (sel.packed(g), "rig")
 
 
 def births(g, reach=None):
@@ -284,10 +282,10 @@ class Ahead:
         code = p.wait()
         print("lineage: a tree helper (pid %d) ended unasked, exit code %s; the walk goes on" % (p.pid, code), file=sys.stderr, flush=True)
 
-    def wait(self, b):
-        """Until the tree of birth b has landed, or no helper holds it; the asking job's cancel ends the wait. Reaching it unlanded is the
-        walk's hunger: one more helper, when every helper started has delivered and they are fewer than the cores."""
-        import derivations as _dv
+    def wait(self, b, check):
+        """Until the tree of birth b has landed, or no helper holds it; `check` at each look (the making's step: it stops when nobody wants
+        the table). Reaching it unlanded is the walk's hunger: one more helper, when every helper started has delivered and they are fewer
+        than the cores."""
         ev = self.done.get(int(b))
         if ev is None or ev.is_set():
             return
@@ -296,7 +294,7 @@ class Ahead:
         if grow:
             self._start()
         while not ev.wait(0.2):
-            _dv.check()
+            check()
 
     def stop(self):
         import procs
@@ -310,17 +308,39 @@ def _spec(g, birth):
     return {"set": g["set"], "floor": dq.FLOOR, "res": g["res"], "win": g["window"], "b": int(birth)}
 
 
-def _build(g, key):
-    import comove as cm
+def _held(g, key, read, seen):
+    """THE TABLE OF THIS WORLD WHEN IT IS KEPT: in memory, else its file read whole when it read what this world holds through the same
+    births - the per-period keys are for a world that moved (a version, a new period). The file read is left in `seen` for the making."""
+    hit = _TABLES.get(key)
+    if hit is not None:
+        return hit
     bs = births(g)
-    path = _path_of(g) if TABLE_DIR is not None else None
-    kept = _load(path) if path is not None else None
-    read = _read_of(g)
+    kept = _load(_path_of(g)) if TABLE_DIR is not None else None
+    seen.update(births=bs, kept=kept)
     if kept is not None and kept.get("read") == read and [int(x) for x in kept.get("births", [])] == [int(x) for x in bs]:
-        _PROGRESS.pop(key, None)
-        return kept                                                   # THE TABLE OF THIS WORLD, kept: read whole - the per-period keys are for a world that moved (a version, a new period)
+        return _TABLES.put(key, kept)
+    return None
+
+
+def _said(g):
+    return "the history of the lifelong clusters re-formed every %s" % XT.words(g["cadence"])
+
+
+def _one(g, begin=False):
+    """The table through the one making of its key on the machine (kept.one; begin: started with the machine's own want, None until made)."""
+    import kept as KP
+    read, seen = _read_of(g), {}
+    key = _key(g, read)
+    args = (("lineage table", key), _path_of(g) if TABLE_DIR is not None else None, lambda: _held(g, key, read, seen),
+            lambda step: _TABLES.put(key, _build(g, read, seen["births"], seen["kept"], step)), _said(g))
+    return KP.begin(*args) if begin else KP.one(*args)
+
+
+def _build(g, read, bs, kept, step):
+    """The table made, from the periods the kept one still holds on; step(done, total) at each birth compared and walked."""
     skeys, k0 = [], 0
     while kept is not None and k0 < min(len(bs), len(kept["births"])) and int(kept["births"][k0]) == int(bs[k0]):
+        step(k0, len(bs))
         skeys.append(_struct_key(g, bs[k0]))
         if kept["keys"][k0] != skeys[k0]:
             break
@@ -329,13 +349,13 @@ def _build(g, key):
     if TREES is None:                                                 # the trees ahead of the walk, made side by side by its own helpers (a kept one a helper reads and passes; one the walker has passed it skips)
         ahead = Ahead([(int(b), _spec(g, b)) for b in bs[k0:]])
     try:
-        return _walk(g, key, bs, skeys, kept, read, ahead)
+        return _walk(g, bs, skeys, kept, read, ahead, step)
     finally:
         if ahead is not None:
             ahead.stop()
 
 
-def _walk(g, key, bs, skeys, kept, read, ahead):
+def _walk(g, bs, skeys, kept, read, ahead, step):
     """The walk through the births in order: each period's lineages matched to the period before, named and written - by the walker alone."""
     import comove as cm
     path = _path_of(g) if TABLE_DIR is not None else None
@@ -343,7 +363,7 @@ def _walk(g, key, bs, skeys, kept, read, ahead):
     prev_mem, prev_ids, prev_birth = None, {}, None
     n = len(bs)
     for k, birth in enumerate(bs):
-        _PROGRESS[key] = (k, n)
+        step(k, n)
         skey = skeys[k] if k < len(skeys) else _struct_key(g, birth)   # the birth's structure, made once here and read again by its tree, its names and the next birth's match (comove's memo)
         if ahead is not None:
             ahead.reach(birth)
@@ -352,7 +372,7 @@ def _walk(g, key, bs, skeys, kept, read, ahead):
         else:
             kept = None                                              # from the first changed period on, every period is computed (the ids depend on the chain)
             if ahead is not None and skey != "none" and cm.cached_tree(skey.rsplit("|", 1)[0]) is None:
-                ahead.wait(birth)                                    # its tree made ahead by a helper; read below where every tree is read
+                ahead.wait(birth, lambda: step(k, n))                                    # its tree made ahead by a helper; read below where every tree is read
             tree, tkey, S = _tree(g, birth)
             if tree is None:
                 per = {}
@@ -386,53 +406,26 @@ def _walk(g, key, bs, skeys, kept, read, ahead):
             if lid not in seen:
                 seen.add(lid)
                 T["ended"][lid] = int(T["births"][k + 1]) if k + 1 < len(T["births"]) else None
-    _PROGRESS.pop(key, None)
     if path is not None:
         _save(path, T)
     return T
 
 
 def table(g):
-    """THE LINEAGE TABLE of a clustering with a cadence, the whole history, once per (grouping, world) per process."""
-    g = check(g)
-    key = _key(g)
-    hit = _TABLES.get(key)
-    if hit is not None:
-        return hit
-    with _LOCK:
-        ev = _BUILDING.get(key)
-        if ev is None:
-            ev = _BUILDING[key] = threading.Event()
-            mine = True
-        else:
-            mine = False
-    if not mine:
-        ev.wait()
-        return table(g)                               # the build landed and is kept - or it failed: asked again, its error is this ask's own
-    try:
-        return _TABLES.put(key, _build(g, key))
-    finally:
-        with _LOCK:
-            _BUILDING.pop(key, None)
-        ev.set()
+    """THE LINEAGE TABLE of a clustering with a cadence, the whole history: made once on the machine per (grouping, world, code), kept."""
+    return _one(check(g))
 
 
 def table_async(g):
-    """The table when it is built, else None - a build started in the background (or on its way); progress(g) says how far."""
-    g = check(g)
-    key = _key(g)
-    hit = _TABLES.get(key)
-    if hit is not None:
-        return hit
-    with _LOCK:
-        if key not in _BUILDING:
-            threading.Thread(target=table, args=(g,), daemon=True).start()
-    return None
+    """The table when it is made, else None - its making started (or on its way) with the machine's own want; progress(g) says how far."""
+    return _one(check(g), begin=True)
 
 
 def progress(g):
-    p = _PROGRESS.get(_key(check(g)))
-    return p
+    """(done, total) of the table's making - this process's, or the maker's on the machine it waits for - or None."""
+    import kept as KP
+    g = check(g)
+    return KP.progress(("lineage table", _key(g, _read_of(g))))
 
 
 def born_at(g, b):
@@ -736,8 +729,15 @@ def lines(g, avg, parts=_c.SESSION):
     hit = _LINES.get(key)
     if hit is not None:
         return hit
+    import kept as KP
     stands = key[:4] + read[:1]                                                # what the store can no longer write: the market's reply moves once a minute, and only the clusters still alive read it
     path = _lines_path(stands) if TABLE_DIR is not None else None
+    return KP.one(("lineage lines", key), path, lambda: _LINES.get(key), lambda step: _lines_made(g, avg, parts, b, key, stands, path, step),
+                  "the lines of the lifelong clusters re-formed every %s" % XT.words(g["cadence"]))
+
+
+def _lines_made(g, avg, parts, b, key, stands, path, step):
+    """lines()' making, once on the machine (kept.one): from the kept file when it holds (the clusters alive made again), else whole; step at each lineage."""
     kept = _lines_load(path, stands) if path is not None else None
     T = table(g)
     lids = sorted(set().union(*[set(per) for per in T["periods"]]))
@@ -760,12 +760,14 @@ def lines(g, avg, parts=_c.SESSION):
     if again:
         L, Lo = np.array(kept["L"]), np.array(kept["Lo"])
         for i, lid in enumerate(lids):
+            step(i, len(lids))
             if lid in alive:
                 P = LineagePath(LineageMembers(recipe(lid), b, parts, cells=cells), avg)
                 L[i], Lo[i] = P.L, P.Lo
         return _LINES.put(key, dict(kept, L=L, Lo=Lo, key=key))
     Ls, Los, born, ended = [], [], [], []
-    for lid in lids:
+    for i, lid in enumerate(lids):
+        step(i, len(lids))
         P = LineagePath(LineageMembers(recipe(lid), b, parts, cells=cells), avg)
         Ls.append(P.L)
         Los.append(P.Lo)
@@ -1252,10 +1254,10 @@ def _selftest():
         ah = Ahead([(b, {"b": b, "s": 0.2}) for b in range(5000)])            # A WALKER FAR FASTER THAN ITS HELPERS: it waits at every birth
         b = 0
         while b < 5000 and len(ah.procs) < cores:
-            ah.wait(b)
+            ah.wait(b, lambda: None)
             b += 1
         for _k in range(3 * cores):                                           # hungry on: no further than the cores
-            ah.wait(b)
+            ah.wait(b, lambda: None)
             b += 1
         T_.sleep(0.5)
         whole = [q for p in ah.procs for q in _procs.tree(_procs.of(p.pid))]   # each helper and what it started (a venv's python.exe starts the interpreter as its child)
@@ -1267,7 +1269,7 @@ def _selftest():
         seen = set(os.listdir(hd))
         os.environ["ORCHARD_PRIORITY"] = _env.SESSION                     # a session's walker: its helpers are a session's own, never the landing's
         ah = Ahead([(0, {"b": 0, "s": 0.05})])
-        ah.wait(0)
+        ah.wait(0, lambda: None)
         T_.sleep(0.5)
         ah.stop()
         under = [open(os.path.join(hd, f)).read() for f in os.listdir(hd) if f.isdigit() and f not in seen]
@@ -1275,13 +1277,13 @@ def _selftest():
         chk("...A SESSION'S WALKER'S HELPERS ARE A SESSION'S OWN: they stand at the idle class, never above the walker", under and all(c in ("64", "0") for c in under), under)
         ah = Ahead([(b, {"b": b, "s": 0.05}) for b in range(8)])               # A WALKER SLOWER THAN ONE HELPER: the trees wait for it
         for b in range(8):
-            ah.wait(b)
+            ah.wait(b, lambda: None)
             T_.sleep(0.4)
         ah.stop()
         chk("...a walker slower than one helper ends with one: the trees wait for it, and a start-up is not hunger", len(ah.procs) == 1 and all(ah.done[k].is_set() for k in range(8)), len(ah.procs))
         ah = Ahead([(b, {"b": b, "s": 0.3}) for b in range(20)])
         ah.reach(15)                                                          # the walker found births 0..14 kept and walked past them
-        ah.wait(15)
+        ah.wait(15, lambda: None)
         made_ = sum(ah.delivered.values())
         ah.stop()
         chk("...a birth the walker has passed is none of a helper's work: only the births from where it stands are made", made_ <= 3, made_)
@@ -1290,13 +1292,13 @@ def _selftest():
         pids = [q for p in ah.procs for q in _procs.tree(_procs.of(p.pid))]
         t0 = T_.time()
         ah.stop()
-        ah.wait(5)
+        ah.wait(5, lambda: None)
         chk("...a walk stopped mid-way (its helper inside a 30 s tree) leaves no helper running, and nothing waits on a birth no helper holds",
             pids and not _procs.alive(pids) and T_.time() - t0 < 10, T_.time() - t0)
         open(os.path.join(hd, "die"), "w").close()
         ah = Ahead([(b, {"b": b, "s": 0.05}) for b in range(8)])
         for b in range(8):
-            ah.wait(b)
+            ah.wait(b, lambda: None)
         ah.stop()
         chk("...a helper that ends hands its birth and every one after it to the walker: every wait returns", all(ah.done[b].is_set() for b in range(8)))
         Ahead.CMD = [sys.executable, "-c", "import sys; sys.stderr.write('no route to a tree here\\n'); sys.exit(3)"]   # A HELPER WHOSE COMMAND FAILS AT ONCE
@@ -1310,7 +1312,7 @@ def _selftest():
             try:
                 ah = Ahead([(b, {"b": b, "s": 0.05}) for b in range(4)])
                 for b in range(4):
-                    ah.wait(b)
+                    ah.wait(b, lambda: None)
                 ah.stop()
             finally:
                 sys.stderr.flush()
