@@ -348,13 +348,13 @@ def _size(sz):
 
 
 _STRUCTS = Memo(8)                                   # THE STRUCTURES MADE, by what each is and what it read (Struct): a walk's birth, its previous birth and a reader's moment or two
-STRUCTS_MADE = [0]                                    # how many structures this process has made (not read from _STRUCTS): the rig's count
+_STRUCTS_MADE = [0]                                   # how many structures this process has made (not read from _STRUCTS): the rig's count - a process's memory, so private: a public upper-case name is a constant of the code (kept.code_id)
 
 
 def _made(M, a, end):
     """A structure's own making from its matrix: its slots, its names and its closes with the candle before the window first (a column of
     nothing where the lifelong window begins at the matrix's first slot: the first return is unknown); its key filled at its first read."""
-    STRUCTS_MADE[0] += 1
+    _STRUCTS_MADE[0] += 1
     j0, j1 = M.slots(a, end)
     if j0 >= 1:
         closes = np.asarray(M.vals("c", j0 - 1, j1)).view()
@@ -924,14 +924,14 @@ def _selftest():
     Uw = _rig_universe(["A", "B", "C", "D", "E", "F", "G"], [[100 + k + 0.3 * math.sin(j * (k + 1)) for j in range(120)] for k in range(7)])
 
     def walk_three():
-        made0, inits, prev_b, keys = STRUCTS_MADE[0], 0, None, []
+        made0, inits, prev_b, keys = _STRUCTS_MADE[0], 0, None, []
         for wb in (60, 75, 90):
             S_ = _rig_struct(Uw, wb - 49, wb)
             keys.append(S_.key)
             world_tree(_rig_struct(Uw, wb - 49, wb))
             cluster_names_resolved(_rig_struct(Uw, wb - 49, wb), prev_b)
             prev_b = int(S_.M.ends[wb])
-        return STRUCTS_MADE[0] - made0, keys
+        return _STRUCTS_MADE[0] - made0, keys
     _STRUCTS.clear()
     made_w, keys_w = walk_three()
     held = _STRUCTS
