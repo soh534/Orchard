@@ -1058,7 +1058,7 @@ def _selftest():
         rows15.update({"E": {q8[1]: (16.0, 16.0), q8[3]: (15.0, 15.0)}, "F": {q8[2]: (24.0, 24.0), q8[5]: (25.0, 25.0)}, "G": {q8[2]: (35.0, 35.0), q8[6]: (36.0, 36.0)},
                        "H": {q8[1]: (5.0, 5.0), q8[4]: (4.0, 4.0)}})
         bs_l = [int(D[1][1]), int(D[3][1])]
-        tree = lambda key, *mss: {"key": key, "root": {"id": "r", "atoms": [], "children": [{"id": "r.%d" % c_, "atoms": list(ms), "children": [], "topdv": ms[0]} for c_, ms in enumerate(mss)]}}
+        tree = lambda key, *mss: {"key": key, "inside": [t_ for ms in mss for t_ in ms], "root": {"id": "r", "atoms": [], "children": [{"id": "r.%d" % c_, "atoms": list(ms), "children": [], "topdv": ms[0]} for c_, ms in enumerate(mss)]}}
         trees_l = {bs_l[0]: tree("k1", ["E", "F", "G"]), bs_l[1]: tree("k2", ["E", "F", "H"], ["G", "J"])}   # after the re-forming G is held by a cluster of its own with J; before it, no cluster holds H
         try:
             _ln.TREES, _ln.BIRTHS, _ln.CELLS, _ln.TABLE_DIR, _ln.VERSION = (lambda birth: trees_l.get(int(birth))), bs_l, None, None, None

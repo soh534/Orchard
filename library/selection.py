@@ -248,7 +248,11 @@ def _members(recipe):
             nd = _node(tree["root"], r["node"])
             if nd is None:
                 raise ValueError("no cluster %r in the %s clustering over %s of %s candles ending %s" % (r["node"], r["set"], r["window"], r["res"], XT.wall(S.b)))
-            return list(nd.get("atoms") or []) if r["own"] else cm._wt_members(nd)[nd["id"]]
+            own, whole = cm.held(S)[nd["id"]]   # THE NAMES THE CIRCLE HOLDS AT ITS MOMENT (comove.circle_names): what its box draws, never a name that left the set
+            mem = own if r["own"] else whole
+            if not mem:
+                raise ValueError("no name of the cluster %r is in the %s set at %s" % (r["node"], r["set"], XT.wall(S.b)))
+            return mem
         inside = _world.members_of(ds, r["set"], dq.FLOOR)[:, len(ds["ends"]) - 1]
         return [m["t"] for i, m in enumerate(ds["recs"]) if inside[i] and m.get("sector") == r["name"]]
 
@@ -353,6 +357,27 @@ def _selftest():
                 and born(SU) == E(dates[4]) * 1_000_000 and bought(SU) == int(starts[5]), (members(SU), XT.wall(bought(SU))))
         finally:
             _g.table = table_was
+        # A CLUSTER'S MEMBERS AT A MOMENT HAVE ONE DEFINITION: a cluster recipe over a hand tree whose circle clustered GONE, a name that left
+        # the set, and holds a sub-circle of GONE2 alone - its members are comove.circle_names' (own and whole), and a circle none of whose
+        # names is in the set is refused
+        import comove as _cmr
+        hand_t = {"key": "hand", "root": {"id": "r", "atoms": [], "children": [{"id": "r.0", "atoms": ["A", "GONE", "B"], "children": [{"id": "r.0.0", "atoms": ["GONE2"], "children": []}, {"id": "r.0.1", "atoms": ["C", "D"], "children": []}]}]}}
+        was_c = (_cmr.Struct, _cmr.world_tree, _cmr.in_the_set)
+
+        class _HandS:
+            b = int(starts[4])
+        _cmr.Struct = lambda *a_, **k_: _HandS()
+        _cmr.world_tree = lambda S_: hand_t
+        _cmr.in_the_set = lambda S_: {"A", "B", "C", "D"}
+        try:
+            CR = {"kind": "cluster", "set": "sp500", "as_of": E(dates[4]), "window": 3, "res": "1D", "node": "r.0", "own": False, "tree": "hand"}
+            own_, whole_ = members(dict(CR, own=True)), members(CR)
+            want_ = _cmr.circle_names(hand_t, {"A", "B", "C", "D"})["r.0"]
+            gone_refused = refused(lambda: members(dict(CR, node="r.0.0")))
+        finally:
+            _cmr.Struct, _cmr.world_tree, _cmr.in_the_set = was_c
+        chk("A CLUSTER RECIPE'S MEMBERS ARE THE NAMES ITS CIRCLE HOLDS AT ITS MOMENT: own A B and whole A B C D, as comove.circle_names reads them - GONE, clustered but out of the set, in neither; a circle holding only a name that left is refused",
+            own_ == want_[0] == ["A", "B"] and whole_ == want_[1] == ["A", "B", "C", "D"] and gone_refused, (own_, whole_, gone_refused))
     finally:
         dq._load_full = real
         dv.compute = real_compute

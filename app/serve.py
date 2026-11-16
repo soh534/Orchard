@@ -2908,6 +2908,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 _by = _dq._load()["by_t"]
                 out = dict(out, b=S.b // 1_000_000, cad=S.cad, labels={t_: (_by.get(t_) or {}).get("label") for t_ in S.ids},   # b: THE MOMENT THE TREE SHOWN WAS BORN (2026-10-30) - the ask's own structure moment (the cursor's, or the end of the last cadence slot ended by it), never the cached tree's first asker's   # the tickers of the securities in the tree (ids inside, tickers on screen)
                            macro={m["t"]: _dq.macro_family(m) for m in _dq._load()["recs"] if _dq.macro_family(m)}, names=_cmv.cluster_names_resolved(S, pb), events=(_cmv.world_events(S, pb) if pb is not None else {}))
+                hd = _cmv.held(S)                         # THE NAMES EACH CIRCLE HOLDS AT THE TREE'S MOMENT (comove.circle_names): a box's tiles are its own, its count every one under it - the names its click charts
+                out = dict(out, held={nid: own for nid, (own, _whole) in hd.items()}, held_n={nid: len(whole) for nid, (_own, whole) in hd.items()})
                 self._reply(json.dumps(out).encode(), code=200)
             except (ValueError, KeyError) as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)

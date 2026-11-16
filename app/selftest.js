@@ -9059,6 +9059,53 @@
     log(ok, "basket traded at an intraday size: a MACD cross rule on a group average at 15 minutes, entries after up-crosses, each trade's % by hand from the members' own 15-minute candles, back to equal at every next open it holds through", note);
   });
 
+  // A CLUSTER'S MEMBERS AT A MOMENT HAVE ONE DEFINITION: under lifelong clusters (no cadence) on the S&P 500 a box whose circle clustered names
+  // that have left the set charts the names it draws - the server's own reading (comove.circle_names) for the recipe, the box's tiles and its
+  // count alike; the names that left are said on its header's hover, never charted.
+  await step("a cluster's members are the names its box draws: under lifelong clusters a box whose circle clustered names that left the set charts its names at the moment, the box's count, every tile it draws and none that left; its header's hover counts those that left", async () => {
+    let ok = false, note = "";
+    const was = { uni: $("mapUniverse").value, grp: $("mapGroup").value, cad: $("cmCadOn").checked, sel: selectedTicker, chart: _dockOpen.chart }, dockWas = { ..._dockOpen }, panelWas = panelOpen;
+    try {
+      for (const dk of Object.keys(_dockOpen)) { _dockOpen[dk] = dk === "map"; }
+      panelOpen = false;
+      $("mapUniverse").value = "sp500"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      $("cmCadOn").checked = false; $("cmCadOn").dispatchEvent(new Event("input")); flush();
+      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      const left = () => [...$("map").querySelectorAll("text.sector-label, text.sub-label")].filter(t2 => { const d2 = d3.select(t2).datum(), sp = t2.querySelector("tspan"); return d2 && d2.data && d2.data.nd && !d2.data.own && d2.data.gone > 0 && sp && sp.textContent.trim(); });
+      await mapFrameIs(() => { paint(); const m = mapTree(); return !!(m && m.tree && m.win === "all" && m.tree.held) && mapCluGate() === "ready" && left().length > 0; }, 400000);
+      paint();
+      const tr = mapTree().tree, whole = n => { let o = [...tr.held[n.id]]; for (const c of (n.children || [])) { o = o.concat(whole(c)); } return o; }, every = n => { let o = [...(n.atoms || [])]; for (const c of (n.children || [])) { o = o.concat(every(c)); } return o; };
+      let el = null;
+      for (const c of left()) {                     // the browser's own hit-test, the click on the hit
+        const r = c.querySelector("tspan").getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        if (hit && (hit === c || c.contains(hit))) { el = c; hit.dispatchEvent(new MouseEvent("click", { bubbles: true })); break; }
+      }
+      if (!el) { throw new Error("no header of a box with names that left the set is hit-testable"); }
+      const tt = el.parentNode.querySelector("title"), hover = tt ? tt.textContent : "";   /* read before the click: the paint after it lays the headers anew */
+      const dat = d3.select(el).datum(), want = whole(dat.data.nd), gone = every(dat.data.nd).filter(t => !want.includes(t)), drawn = dat.leaves().filter(L => L.data && L.data.row).map(L => L.data.row.s.t);
+      paint();
+      const key = selectedTicker || "";
+      await groupLanded(key, 120000);
+      paint();
+      const served = (sgm(key).members || []).slice();
+      const title = $("stockRange").textContent, titled = title.includes(served.length + " names, ");
+      const sameNames = served.length > 0 && served.slice().sort().join(",") === want.slice().sort().join(",");
+      const noneLeft = gone.length > 0 && !gone.some(t => served.includes(t)), tilesIn = drawn.length > 0 && drawn.every(t => served.includes(t));
+      const said = hover.includes(dat.data.gone + " more clustered that left the set") && dat.data.gone === gone.length && dat.data.cnt === served.length;
+      ok = key.startsWith("\u2300") && sameNames && noneLeft && tilesIn && titled && said;
+      note = key + ": served " + served.length + " (" + served.map(tickerOf).join(" ") + "), the box's count " + dat.data.cnt + ", its tiles " + drawn.length + ", left the set " + gone.length + " (" + gone.map(tickerOf).join(" ") + ")"
+        + " · the names at the moment=" + sameNames + " · none that left=" + noneLeft + " · every tile served=" + tilesIn + " · titled=" + titled + " · hover counts those that left=" + said + (said ? "" : " (" + JSON.stringify(hover.slice(0, 200)) + ")");
+      if (INSTR[key]) { delete INSTR[key]; }
+    } catch (e) { note = "threw: " + (e && e.message); }
+    finally {
+      $("mapGroup").value = was.grp; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      $("cmCadOn").checked = was.cad; $("cmCadOn").dispatchEvent(new Event("input")); flush();
+      $("mapUniverse").value = was.uni; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      Object.assign(_dockOpen, dockWas); panelOpen = panelWas; selectedTicker = was.sel; _dockOpen.chart = was.chart; paint();
+    }
+    log(ok, "a cluster's members are the names its box draws: under lifelong clusters a box whose circle clustered names that left the set charts its names at the moment, the box's count, every tile it draws and none that left; its header's hover counts those that left", note);
+  });
+
   await step("treemap headers: click charts the ⌀ group average", async () => {
     const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
     try {
@@ -9117,14 +9164,15 @@
       const clickDepth = async sel => {
         const el = hitClick(grpTexts(sel));
         if (!el) { return { ok: false, note: sel + ": no header hit-testable (pointer-events?)" }; }
-        const dat = d3.select(el).datum(), want = (function m(n) { let o = [...(n.atoms || [])]; for (const c of (n.children || [])) { o = o.concat(m(c)); } return o; })(dat.data.nd);   // THE BOX'S MEMBERS, from the tree the page drew
+        const tr = mapTree().tree, dat = d3.select(el).datum(), want = dat.data.own ? tr.held[dat.data.nd.id] : (function m(n) { let o = [...tr.held[n.id]]; for (const c of (n.children || [])) { o = o.concat(m(c)); } return o; })(dat.data.nd);   // THE BOX'S MEMBERS: the names each circle holds at the tree's moment, from the tree the page drew
         paint();
         const key = selectedTicker || "";
         await groupLanded(key, 120000);                 // the members arrive with the server's reply to the group's recipe
         const ci = INSTR[key], sv = sgm(key);         // the record (its recipe) and the served facts (the reply's)
         paint();
         const served = sv.members ? sv.members.slice().sort().join(",") : "";
-        const same = served.length > 0 && served === (dat.data.own ? (dat.data.nd.atoms || []) : want).slice().sort().join(",");
+        const drawn = dat.leaves().filter(L => L.data && L.data.row).map(L => L.data.row.s.t);
+        const same = served.length > 0 && served === want.slice().sort().join(",") && sv.members.length === dat.data.cnt && drawn.every(t => sv.members.includes(t));
         const titled = /\d+ names, /.test($("stockRange").textContent);   // the title names what was served - N names and the averaging - never the box's label (the header the page drew from the reply)
         const ok = key.startsWith("⌀") && ci && ci.synth && sv.members && sv.members.length >= 2 && ci.name.includes("clusters") && same && titled;   // the mass's FULL membership, named for the window it was cut over
         if (ci) { delete INSTR[key]; }
@@ -9188,10 +9236,10 @@
       if (hitOk) { hit.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
       paint();
       key = selectedTicker || "";
-      const want = (function m(n) { let o = [...(n.atoms || [])]; for (const c of (n.children || [])) { o = o.concat(m(c)); } return o; })(h.d.data.nd);
+      const tr = mapTree().tree, want = h.d.data.own ? tr.held[h.d.data.nd.id] : (function m(n) { let o = [...tr.held[n.id]]; for (const c of (n.children || [])) { o = o.concat(m(c)); } return o; })(h.d.data.nd);   /* the names the box holds at its moment (comove.circle_names) */
       const recipeOk = key.startsWith("\u2300") && !!INSTR[key] && INSTR[key].recipe === b64url(JSON.stringify(h.d.data.recipe));   // the header's own recipe charted
       const got = recipeOk ? await groupLanded(key, 400000) : null;
-      const same = !!got && got.slice().sort().join() === (h.d.data.own ? (h.d.data.nd.atoms || []) : want).slice().sort().join();
+      const same = !!got && got.slice().sort().join() === want.slice().sort().join();
       ok = missing.length === 0 && due.length > 0 && broken.length === 0 && stripOk && hoverOk && hitOk && recipeOk && same;
       note = "pane " + _mapBox.w + "px · " + (due.length - missing.length) + "/" + due.length + " boxes have their header" + (missing.length ? " (none for " + missing.slice(0, 5).join(", ") + ")" : "") + " · " + cut.length + " cut · the cut rule holds on all " + groups.length + "=" + (broken.length === 0) + (broken.length ? " (" + broken.slice(0, 4).join("; ") + ")" : "")
         + " · the narrowest " + whole + " in " + Math.round(h.d.x1 - h.d.x0) + "px shows '" + shown + "': its strip=" + stripOk + " · hover says the whole name=" + hoverOk + (hoverOk ? "" : " ('" + hoverName + "')") + " · the hit-test lands on its header=" + hitOk + " · click charted " + key + " with its recipe=" + recipeOk + " · the server's members are the box's " + (got ? got.length : "-") + "=" + same;
@@ -9208,7 +9256,7 @@
 
   // THE PANE'S MASS IS A RECIPE TOO (2026-10-08): a still click on a mass of the co-move pane charts the node of the tree the pane shows, its
   // window ending at that tree's close - the server's members equal the mass's own, and the group is born at that close.
-  await step("co-move pane: a click on a mass charts its recipe - the server's members equal the mass's whole membership, born at the close the pane's tree ends on", async () => {
+  await step("co-move pane: a click on a mass charts its recipe - the server's members are the names the mass holds at its moment (none that left the set), born at the close the pane's tree ends on", async () => {
     const dockWas = { ..._dockOpen }, selWas = selectedTicker, uniWas = cmUniverse(), viewWas = { ...view };
     let ok = false, note = "";
     try {
@@ -9226,15 +9274,15 @@
         return null;
       };
       await until(() => { flush(); return _cmw.uni === "sp500" && el.clientWidth > 0 && !!target(); }, 400000);
-      const q = target(), z = paneZ(), r = el.getBoundingClientRect(), want = _cmwMembers(q.nd).slice().sort().join(), wb = _cmw.k, wbMs = _cmw.b;   // the pane's OWN moment: at the live edge the latest traded moment, not the day's slot end (the carry step's lesson, 2026-10-26; this step passed in full runs only because earlier steps had left the pane's cursor in the past)
+      const q = target(), z = paneZ(), r = el.getBoundingClientRect(), want = (function m(n) { let o = [..._cmw.tree.held[n.id]]; for (const c of (n.children || [])) { o = o.concat(m(c)); } return o; })(q.nd).slice().sort().join(), wb = _cmw.k, wbMs = _cmw.b;   // the pane's OWN moment: at the live edge the latest traded moment, not the day's slot end (the carry step's lesson, 2026-10-26; this step passed in full runs only because earlier steps had left the pane's cursor in the past)
       const at = { clientX: r.left + q.x * z.k + z.tx, clientY: r.top + q.y * z.k + z.ty, bubbles: true };
       el.dispatchEvent(new MouseEvent("mousedown", at)); el.dispatchEvent(new MouseEvent("mouseup", at));
       const key = selectedTicker || "", got = await groupLanded(key, 400000), inst = INSTR[key] || {};   // a cluster's members as of a past day are computed cold on the server (minutes for the whole index - the owed cost noted 2026-10-12): the wait the tree itself gets
       ok = key.startsWith("⌀") && !!got && got.slice().sort().join() === want && sgm(key).born === wbMs;
-      note = "clicked the mass " + q.nm + " (" + q.cnt + ") -> " + key + " | the server's members = the mass's own " + (got ? got.length : "-") + ": " + (!!got && got.slice().sort().join() === want) + " | born " + sgm(key).born + " = the pane's tree close " + dates[wb];
+      note = "clicked the mass " + q.nm + " (" + q.cnt + ") -> " + key + " | the server's members = the names the mass holds at its moment " + (got ? got.length : "-") + " of its " + _cmwCnt(q.nd) + " clustered" + ": " + (!!got && got.slice().sort().join() === want) + " | born " + sgm(key).born + " = the pane's tree close " + dates[wb];
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { if (cmUniverse() !== uniWas) { $("cmUniverse").value = uniWas; $("cmUniverse").dispatchEvent(new Event("input")); flush(); } Object.assign(_dockOpen, dockWas); selectedTicker = selWas; setView(viewWas, true); paint(); }
-    log(ok, "co-move pane: a click on a mass charts its recipe - the server's members equal the mass's whole membership, born at the close the pane's tree ends on", note);
+    log(ok, "co-move pane: a click on a mass charts its recipe - the server's members are the names the mass holds at its moment (none that left the set), born at the close the pane's tree ends on", note);
   });
 
   // 15L — ego treemap: the charted stock's own neighbourhood, as of the CURSOR date. Pins the three

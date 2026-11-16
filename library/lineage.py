@@ -52,7 +52,7 @@ import world as _world
 from paths import kept_dir
 
 TABLE_DIR = kept_dir("lineage")
-TREES = None                                      # rigs only: birth_ns -> a tree dict ({"root": ..., "key": ...}) or None (no tree in force yet)
+TREES = None                                      # rigs only: birth_ns -> a tree dict ({"root": ..., "key": ..., "inside": the names in the set at the birth}) or None (no tree in force yet)
 BIRTHS = None                                     # rigs only: the births (ns) in place of the calendar's cadence slots
 CELLS = None                                      # rigs only: (ids, size, a, b, parts) -> (starts, ends, O, C, names) in place of the world matrix
 VERSION = None                                    # rigs only: () -> what the table read, in place of the world's cells through its last birth
@@ -88,18 +88,18 @@ def _struct(g, birth):
 
 
 def _tree(g, birth):
-    """The tree born at `birth`, its key and its structure, or (None, key, None) where no tree is in force yet (too few returns behind
-    the moment)."""
+    """The tree born at `birth`, its key, its structure and the names in the set there (comove.in_the_set), or (None, key, None, None)
+    where no tree is in force yet (too few returns behind the moment)."""
     import comove as cm
     if TREES is not None:
         t = TREES(int(birth))
-        return (t, t["key"], None) if t else (None, "none", None)
+        return (t, t["key"], None, set(t["inside"])) if t else (None, "none", None, None)
     S = _struct(g, birth)
     key = S.key + "|" + cm.wtree()
     try:
-        return cm.world_tree(S), key, S
+        return cm.world_tree(S), key, S, cm.in_the_set(S)
     except ValueError:
-        return None, "none", None
+        return None, "none", None, None
 
 
 def _bearers(S, tree, prev_birth, by, mem):
@@ -124,8 +124,9 @@ def _struct_key(g, birth):
         return "none"
 
 
-def _nodes(tree):
-    """{node id: node} for every non-root node, and {node id: every name under it} (comove._wt_members without the root)."""
+def _nodes(tree, inside):
+    """{node id: node} for every non-root node, and {node id: the names it holds at its moment} (comove.circle_names, the root left out) for
+    every circle holding two or more: fewer than two names in the set is no lineage (no line, nothing to hold)."""
     import comove as cm
     by = {}
 
@@ -135,8 +136,7 @@ def _nodes(tree):
         for c in nd.get("children") or []:
             walk(c, depth + 1)
     walk(tree["root"], 0)
-    mem = cm._wt_members(tree["root"])
-    mem.pop(tree["root"]["id"], None)
+    mem = {nid: whole for nid, (_own, whole) in cm.circle_names(tree, inside).items() if nid != tree["root"]["id"] and len(whole) >= 2}
     return by, mem
 
 
@@ -373,15 +373,11 @@ def _walk(g, bs, skeys, kept, read, ahead, step):
             kept = None                                              # from the first changed period on, every period is computed (the ids depend on the chain)
             if ahead is not None and skey != "none" and cm.cached_tree(skey.rsplit("|", 1)[0]) is None:
                 ahead.wait(birth, lambda: step(k, n))                                    # its tree made ahead by a helper; read below where every tree is read
-            tree, tkey, S = _tree(g, birth)
+            tree, tkey, S, inside = _tree(g, birth)
             if tree is None:
                 per = {}
             else:
-                by, mem = _nodes(tree)
-                alive = None if S is None else cm.in_the_set(S)          # A CLUSTERING IN FORCE IS MADE OF THE NAMES IN THE SET AT ITS MOMENT (2026-10-30): a name that no longer trades is in the lifelong tree's matrix (it traded once) but in no cluster a person can hold
-                if alive is not None:
-                    mem = {nid: [t for t in names if t in alive] for nid, names in mem.items()}
-                    mem = {nid: names for nid, names in mem.items() if len(names) >= 2}   # fewer than two living names: no lineage (no line, nothing to hold)
+                by, mem = _nodes(tree, inside)                            # A CLUSTERING IN FORCE IS MADE OF THE NAMES IN THE SET AT ITS MOMENT: the names each circle holds there (comove.circle_names), the one reading the cluster recipe and the map's boxes make
                 bearer = _bearers(S, tree, prev_birth, by, mem)
                 match = cm._wt_lineage_match(mem, prev_mem) if prev_mem else {}
                 per = {}
@@ -976,8 +972,9 @@ def _selftest():
     st = np.arange(8, dtype=np.int64) * U
     en = st + U
     bs = [int(en[1]), int(en[4]), int(en[6])]
-    mk = lambda key, circles: {"key": key, "root": {"id": "r", "atoms": [], "children": [{"id": "r.%d" % i, "atoms": list(m_), "children": [], "topdv": m_[0]} for i, m_ in enumerate(circles)]}}
-    trees = {bs[0]: mk("k1", [["A", "B", "C"], ["D", "E"]]), bs[1]: mk("k2", [["A", "B", "C", "F"], ["D", "E"], ["G", "H"]]), bs[2]: mk("k3", [["A", "B"], ["C", "F"], ["G", "H"]])}
+    # A NAME THAT LEFT THE SET (Q, clustered with X in period 2 and with G H in period 3 but in the set at neither birth) is in the tree's matrix and in no lineage
+    mk = lambda key, circles: {"key": key, "inside": [t for m_ in circles for t in m_ if t != "Q"], "root": {"id": "r", "atoms": [], "children": [{"id": "r.%d" % i, "atoms": list(m_), "children": [], "topdv": m_[0]} for i, m_ in enumerate(circles)]}}
+    trees = {bs[0]: mk("k1", [["A", "B", "C"], ["D", "E"]]), bs[1]: mk("k2", [["A", "B", "C", "F", "Q"], ["D", "E"], ["G", "H"]]), bs[2]: mk("k3", [["A", "B"], ["C", "F"], ["G", "H", "Q"]])}
     names8 = ["A", "B", "C", "D", "E", "F", "G", "H"]
     Cx = np.array([[10, 11, 12, 13, 14, 15, 16, 17], [20, 20, 22, 22, 24, 24, 26, 26], [30, 33, 30, 33, 30, 33, 30, 33], [5, 5, 5, 5, 5, 5, 5, 5],
                    [8, 8, 8, 8, 8, 8, 8, 8], [np.nan, np.nan, np.nan, 40, 44, 44, 48, 48], [1, 1, 1, 1, 1, 1, 1, 1], [2, 2, 2, 2, 2, 2, 2, 2]], dtype=float)
@@ -1000,6 +997,14 @@ def _selftest():
             and Y in ids2 and Y not in ids3 and T["ended"][Y] == bs[2] and T["ended"][X] is None and T["born"][Z] == bs[1] and T["born"][W] == bs[2] and Z in ids3
             and T["names"][X] == "A" and T["names"][Y] == "D" and T["names"][Z] == "G" and T["names"][W] == "C" and len(ids1) == 2 and len(ids2) == 3 and len(ids3) == 3,
             (T["periods"], T["born"], T["ended"], T["names"]))
+        import comove as _cm
+        seam = all(rec["members"] == _cm.circle_names(trees[b_], set(trees[b_]["inside"]))[rec["node"]][1] for b_, per in zip(bs, T["periods"]) for rec in per.values())
+        chk("ONE READING OF A CIRCLE'S NAMES: every period's members are the names its circle holds at the birth (comove.circle_names, the cluster recipe's and the map's own reading); Q, clustered but not in the set at either birth, is in no lineage",
+            seam and not any("Q" in rec["members"] for per in T["periods"] for rec in per.values()), T["periods"])
+        two = {"key": "k2", "root": {"id": "r", "atoms": [], "children": [{"id": "r.0", "atoms": ["P", "GONE"], "children": []}, {"id": "r.1", "atoms": ["D", "E"], "children": []}]}}
+        _by2, mem2 = _nodes(two, {"P", "D", "E"})
+        chk("FEWER THAN TWO NAMES HELD IS NO LINEAGE: a circle that clustered P and GONE, only P in the set at the birth, makes none; D E does",
+            mem2 == {"r.1": ["D", "E"]}, mem2)
         al = alive(g, int(en[5]))
         chk("ALIVE AT A MOMENT: inside the second period X (4 names), Y, Z - largest first, each since its birth; before the first birth none",
             [a_["name"] for a_ in al] == ["A", "D", "G"] and al[0]["n"] == 4 and al[0]["since"] == bs[0] // 1_000_000 and al[2]["since"] == bs[1] // 1_000_000 and alive(g, int(en[0])) == [], al)
