@@ -6487,6 +6487,33 @@
     }
     log(ok, "the Strategy pane lists every saved strategy: one over a universe is a pick, one with none is greyed with why, a save reaches the list at once; on a lifelong chart the editor says how to test it over every one", note);
   });
+  // asked and landed, and no page error on the way (a second declaration of a page function had made every such pick throw, and no step
+  // had picked one).
+  await step("a saved strategy picked in the Strategy pane runs: chosen through the select itself, its chip is the saved one, its run lands with no error and the page throws nothing", async () => {
+    const back = await stage({ chart: ID.AAPL, panels: ["strategy"] });
+    let ok = false, note = "";
+    const skWas = $("strategy").value, n0 = activeInds.length, errs = [], onErr = e => { errs.push(e.message || String(e.reason || e)); };
+    window.addEventListener("error", onErr); window.addEventListener("unhandledrejection", onErr);
+    try {
+      await until(() => [...$("strategy").options].some(o => o.value.startsWith("saved:") && !o.disabled), 15000);
+      const opt = [...$("strategy").options].find(o => o.value.startsWith("saved:") && !o.disabled);
+      if (!opt) { throw new Error("no saved strategy over a universe to pick: " + Object.keys(_savedStrats).length + " saved"); }
+      const nm = opt.value.slice("saved:".length);
+      $("strategy").value = opt.value; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      const d = activeInds.find(x => x.id === signalIndId), chip = !!d && d.saved === nm && $("strategy").value === "signal";
+      let R = null;
+      const landed = await until(() => { paint(); const F = stratFrame.value; R = F && F.args ? _btS.at(...F.args) : null; return !!R && !R.loading; }, 300000);
+      const ran = landed && !!R && !R.err;
+      ok = chip && ran && errs.length === 0;
+      note = "picked " + JSON.stringify(nm) + " · its chip the saved one " + chip + " · its run landed " + landed + (R && R.err ? " with an error: " + R.err : "") + (errs.length ? " · threw " + errs.join(" · ") : " · no page error");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note + (errs.length ? " · page errors " + errs.join(" · ") : ""); }
+    finally {
+      window.removeEventListener("error", onErr); window.removeEventListener("unhandledrejection", onErr);
+      setStrategy("none"); if (skWas !== "none" && !skWas.startsWith("saved:")) { setStrategy(skWas); }
+      activeInds.splice(n0); flush(); back();
+    }
+    log(ok, "a saved strategy picked in the Strategy pane runs: chosen through the select itself, its chip is the saved one, its run lands with no error and the page throws nothing", note);
+  });
   await step("a measure's word says what its number is at every size: no menu of the List or the map names a day", async () => {
     const said = id => [...$(id).options].map(o => o.textContent);
     const named = [...said("rankMetric"), ...said("sizeMetric"), ...said("colorMetric")].filter(w => /\bdays?\b|\bdaily\b/i.test(w));
