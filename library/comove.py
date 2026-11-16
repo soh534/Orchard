@@ -1374,6 +1374,22 @@ def _selftest():
     # (8) same-shape rigs never share a memo: identical names/N, different prices -> different universe keys
     chk("rig universes keyed by CONTENT (three rigs sharing names+N, differing in prices)",
         len({_u_key(_rig_universe(names + ["S"], PXl + [S5])), _u_key(_rig_universe(names + ["S"], PX5 + [S5])), _u_key(_rig_universe(names + ["S"], [[100.0] * N] * 24 + [S5]))}) == 3)
+    # (9) A TREE BY HAND AND WHICH CIRCLE IS INSIDE WHICH: hand_tree nests circles as their ids do, each name among its own circle's atoms;
+    # circle_parents names each circle's own parent (the root's id under the root), never an ancestor further up
+    ht = hand_tree({"A": "r.0", "B": "r.0.1", "C": "r.0.1", "D": "r.1", "E": "r.0.1.2"})
+    nodes = {}
+
+    def _walk(nd, up):
+        nodes[nd["id"]] = (up, sorted(nd.get("atoms") or []), sorted(c["id"] for c in nd.get("children") or []))
+        for c in nd.get("children") or []:
+            _walk(c, nd["id"])
+    _walk(ht["root"], None)
+    chk("(9) hand_tree: circles nest as their ids do ('r.0.1.2' inside 'r.0.1' inside 'r.0' inside the root), each name among its own circle's atoms alone, the root 'r'",
+        nodes == {"r": (None, [], ["r.0", "r.1"]), "r.0": ("r", ["A"], ["r.0.1"]), "r.0.1": ("r.0", ["B", "C"], ["r.0.1.2"]),
+                  "r.0.1.2": ("r.0.1", ["E"], []), "r.1": ("r", ["D"], [])} and ht["root"]["id"] == "r", str(nodes))
+    cp = circle_parents(ht)
+    chk("(9) circle_parents: each circle's own parent - the root's id under the root, the circle it sits in below it; the root itself names none",
+        cp == {"r.0": "r", "r.0.1": "r.0", "r.0.1.2": "r.0.1", "r.1": "r"}, str(cp))
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 

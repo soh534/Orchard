@@ -1325,6 +1325,31 @@ def _selftest():
         refused = True
     chk("A LINE THE GROUP TAKES FROM ITS MEMBERS (2026-11-02): over the members in force with a value - the sum 4, 2 (the second not in force), none; the mean 2, 2, none; any other way refused",
         ts[:2].tolist() == [4.0, 2.0] and np.isnan(ts[2]) and tmn[:2].tolist() == [2.0, 2.0] and np.isnan(tmn[2]) and refused, (ts, tmn))
+    # A HEADER SAYS WHOSE MEMBERS IT NAMES AND AS OF WHEN: members over time by hand - A B C from 1 s, A B D from 5 s, A D E from 6.5 s
+    class _Hand(Members):
+        def __init__(self, periods, starts):
+            self._p, self.starts = periods, np.asarray(starts, dtype=np.int64)
+
+        def periods(self):
+            return self._p
+    S_ = 1_000_000_000
+    P3 = [(1 * S_, ["A", "B", "C"]), (5 * S_, ["A", "B", "D"]), (int(6.5 * S_), ["A", "D", "E"])]
+    late = _Hand(P3, [0, 2 * S_, 4 * S_])                       # the last candle begins at 4 s: it reads A B C
+    chk("A CHANGE NO CANDLE HAS SHOWN YET (Members.unshown): at 5.5 s the members born at 5 s, after the last candle began - C left, D joined; at 3 s, the members the last candle reads: none; with a candle begun at 6 s, none at 6 s; with no candle, none",
+        late.unshown(int(5.5 * S_)) == {"at": 5 * S_, "left": ["C"], "joined": ["D"]} and late.unshown(3 * S_) is None
+        and _Hand(P3, [0, 6 * S_]).unshown(6 * S_) is None and _Hand(P3, []).unshown(6 * S_) is None,
+        (late.unshown(int(5.5 * S_)), late.unshown(3 * S_), _Hand(P3, [0, 6 * S_]).unshown(6 * S_)))
+    shown = _Hand(P3, [0, 2 * S_, 6 * S_])                      # the last candle begins at 6 s: it reads A B D
+    of_was = globals()["members_of"]
+    globals()["members_of"] = lambda recipe, b, parts: shown
+    try:
+        rH = lambda ms: {"kind": "lineage", "set": "sp500", "window": "all", "res": XT.size_named(1, "day"), "cadence": XT.size_named(1, "week"), "id": "r.0", "as_of": ms}
+        h3, h7 = header(rH(3_000)), header(rH(7_000))
+    finally:
+        globals()["members_of"] = of_was
+    chk("A HEADER SAYS WHOSE MEMBERS IT NAMES AND AS OF WHEN (header): chosen at 3 s it names A B C, since 1 s - the members at the moment its recipe is chosen at, not the last candle's A B D - and nothing unshown; chosen at 7 s, A D E since 6.5 s, the change from the last candle's A B D said (B left, E joined, at 6.5 s)",
+        h3 == {"members": ["A", "B", "C"], "since": 1_000, "unshown": None}
+        and h7 == {"members": ["A", "D", "E"], "since": 6_500, "unshown": {"at": 6_500, "left": ["B"], "joined": ["E"]}}, (h3, h7))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

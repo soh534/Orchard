@@ -310,8 +310,8 @@ def _selftest():
     write_text(p, "two")
     if p.read_text(encoding="utf-8") != "two" or [x.name for x in p.parent.iterdir()] != ["a.json"]:
         fails.append("rewritten in place, no temp file left")
-    held = open(p, "rb")                                       # Windows: a reader holding the file - the replace waits for it, then lands
-    t = threading.Timer(0.3, held.close)
+    holder_fh = open(p, "rb")                                  # Windows: a reader holding the file - the replace waits for it, then lands
+    t = threading.Timer(0.3, holder_fh.close)
     t.start()
     try:
         write_text(p, "three")
@@ -400,6 +400,51 @@ def _selftest():
     if kept_bare >= 90:
         fails.append("...the rig's own check: without the lock some change is lost (kept %d of 90 - the race was not met)" % kept_bare)
     print("  one writer for a folder: %d of 90 kept under the lock, %d without it" % (kept_locked, kept_bare))
+    # A FILE REMOVED WHOLE: a reader holding it open refuses the removal for a moment - remove waits for it, then the file is gone
+    rm = d / "removed.json"
+    write_json(rm, {"x": 1})
+    reader = open(rm, "rb")
+    t = threading.Timer(0.3, reader.close)
+    t.start()
+    try:
+        remove(rm)
+    except PermissionError:
+        fails.append("REMOVE: a removal refused for a moment by a reader holding the file is tried again")
+    t.join()
+    if rm.exists():
+        fails.append("REMOVE: the retried removal landed - the file is gone")
+    # THE LOCK IS THE FILE'S FIRST BYTE, AND THE HOLDER'S WORDS FOLLOW IT: held while held, by another handle too; what the holder says is read
+    # by anyone (said), each say replacing the last; another locker waits on the first byte whatever the words made the file's end; the end clears them
+    sl = d / "said.lock"
+
+    def asked(fn):
+        try:
+            return fn()
+        except OSError as ex:
+            return "refused: %s" % ex
+    with FileLock(sl) as L:
+        held_in = held(sl)
+        L.say("3 of 9 made")
+        said_long = asked(lambda: said(sl))
+        L.say("4 of 9")
+        said_short = asked(lambda: said(sl))
+        try:
+            with FileLock(sl, wait=0.5):
+                second = "held it too"
+        except RuntimeError:
+            second = "waited"
+        except OSError as ex:
+            second = "was refused: %s" % ex
+    if not held_in:
+        fails.append("HELD: a lock file held is held, asked from another handle")
+    if (said_long, said_short) != ("3 of 9 made", "4 of 9"):
+        fails.append("SAY / SAID: the holder's words are read by anyone, each say replacing the last (said %r then %r)" % (said_long, said_short))
+    if second != "waited":
+        fails.append("THE FIRST BYTE: another locker opening the file at its end, past the holder's words, waits on the first byte (it %s)" % second)
+    if said(sl) is not None or held(sl):
+        fails.append("the lock's end clears its words and lets it go (said %r, held %r)" % (said(sl), held(sl)))
+    if held(d / "never.lock") or said(d / "never.lock") is not None:
+        fails.append("a lock file that is not there is held by nobody and says nothing")
     print("RESULT:", "ALL PASS" if not fails else "FAILURES: %s" % fails)
     return not fails
 

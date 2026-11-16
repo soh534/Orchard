@@ -1133,6 +1133,18 @@ def _selftest():
     chk("THE TRADING DAY A MOMENT LIES IN (session_of): inside Friday's session and on the Saturday after it, Friday - its label, its start, Monday's start; before the first day's start, none",
         cal_o.session_of(in_fri) == cal_o.session_of(sat) == (fri, cal_o.parts(fri)[0], cal_o.parts(mon)[0]) and cal_o.session_of(cal_o.parts(cal_o.dates[0])[0] - 1) is None,
         (cal_o.session_of(in_fri), cal_o.session_of(sat)))
+    # A CLUSTERING CANNOT BE RE-FORMED MORE OFTEN THAN ITS CANDLES ARRIVE (cadence_refused): its own size and any size whose slots are not cut
+    # from its candles re-form it; a size whose candles lie inside the clustering's is refused, in words naming both; a cadence that is no size raises
+    hr, dy, wk, mo, h4 = (size_named(n, u) for n, u in ((1, "hour"), (1, "day"), (1, "week"), (1, "month"), (4, "hour")))
+    takes = [(r_, c_) for r_, c_ in ((dy, dy), (dy, wk), (dy, mo), (wk, mo), (hr, h4)) if cadence_refused(cal_o, r_, c_) is not None]
+    refused = {(r_, c_): cadence_refused(cal_o, r_, c_) for r_, c_ in ((dy, hr), (wk, dy), (h4, hr))}
+    try:
+        cadence_refused(cal_o, dy, "1X")
+        no_size = False
+    except ValueError:
+        no_size = True
+    chk("A CLUSTERING CANNOT BE RE-FORMED MORE OFTEN THAN ITS CANDLES ARRIVE (cadence_refused): its own size, a coarser size and one whose candles do not lie inside its own (a month over weeks, 4 hours over hours) re-form it; an hour over days, a day over weeks, an hour over 4 hours are refused, the words naming both sizes; a cadence that is no size raises",
+        not takes and all(w is not None and words(r_) in w and words(c_) in w for (r_, c_), w in refused.items()) and no_size, (takes, refused))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
