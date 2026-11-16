@@ -6854,7 +6854,7 @@
     log(ok, "a ratio row takes a ratio as its side: price over SPY's price, its SMA 50, and the row dividing the one by the other, the rule's words there and the line equal to the hand ratio of the two served closes", note);
   });
 
-  await step("a saved line in every menu: a fixed one asks no number and reads as its definition; a person's own turns up under presets, on the map's two boxes and in a rule row's source, by its name, the map's column the chart's, and leaves them when deleted", async () => {
+  await step("a saved line in every menu: a preset shows every number as a field at its usual value and reads as its definition; a person's own turns up under presets, on the map's two boxes and in a rule row's source, by its name, the map's column the chart's, and leaves them when deleted", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, tkWas = selectedTicker, colorWas = $("colorMetric").value, KEY = "suite_volume_sum", edWas = _ruleEdId;
     const reload = async () => { const m = await fetch("/machines").then(x => x.json()); _language = m._language || {}; languageLanded(); flush(); };
     const menuHas = (id, group) => [...$(id).querySelectorAll(group ? 'optgroup[label="' + group + '"] option' : "option")].some(o => o.value === KEY);
@@ -6863,12 +6863,13 @@
       selectedTicker = ID.AAPL; _dockOpen.chart = true;
       await until(() => Object.keys(_language || {}).length > 0, 15000);
       $("indType").value = "mom121"; $("indType").dispatchEvent(new Event("change", { bubbles: true })); flush();
-      const noNumber = $("indPeriod").style.display === "none";
+      const skip = $("indField_skip"), noNumber = $("indPeriod").style.display !== "none" && $("indPeriod").value === "231" && !!skip && skip.value === "21";   // every number a field, at its usual value
+      $("indPeriod").value = "126"; skip.value = "10";
       $("indAdd").click(); await until(() => activeInds.length > n0, 5000); flush();
-      const fx = activeInds[activeInds.length - 1], fxSpec = indSpec(fx, 0, 10), fxWords = indLabel(fx), fxWant = _language.mom121.words;
-      const fr = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&ind=" + encodeURIComponent(fxSpec) + "," + encodeURIComponent("ret:231(lag:21)")).then(x => x.json());
-      const fA = (fr.cols || {})[fxSpec] || [], fB = (fr.cols || {})["ret:231(lag:21)"] || [], fxSame = fA.length > 300 && fA.every((v, i) => v === fB[i]) && fA.some(v => v != null);
-      const fixedOk = noNumber && fxSpec === "$mom121" && fxWords === fxWant && fxSame;
+      const fx = activeInds[activeInds.length - 1], fxSpec = indSpec(fx, 0, 10), fxWords = indLabel(fx), fxWant = _language.mom121.words + " 126, 10";
+      const fr = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&ind=" + encodeURIComponent(fxSpec) + "," + encodeURIComponent("ret:126(lag:10)")).then(x => x.json());
+      const fA = (fr.cols || {})[fxSpec] || [], fB = (fr.cols || {})["ret:126(lag:10)"] || [], fxSame = fA.length > 300 && fA.every((v, i) => v === fB[i]) && fA.some(v => v != null);
+      const fixedOk = noNumber && fxSpec === "$mom121:126,10" && fxWords === fxWant && fxSame;
       const saved = await fetch("/lines?do=save&key=" + KEY, { method: "POST", body: JSON.stringify({ spec: "sum:{n}(volume)", words: "suite volume sum", holes: [{ hole: "n", words: "candles", usual: 5 }] }) }).then(x => x.json());
       if (saved.error) { throw new Error(saved.error); }
       await reload();
@@ -6901,13 +6902,13 @@
       await reload();
       const left = !menuHas("indType") && !menuHas("sizeMetric") && !menuHas("colorMetric");
       ok = fixedOk && inMenus && usual5 && mxSpec === "$" + KEY + ":7" && mxWords === "suite volume sum 7" && sameMap && rowOk && left;
-      note = "a fixed line: no number " + noNumber + ", " + fxSpec + " '" + fxWords + "', the column its definition's " + fxSame + " · a person's own in the menus " + inMenus + ", usual 5 " + usual5 + " · " + mxSpec + " '" + mxWords + "' · AAPL on the map " + mapV + " vs its chart " + chartV + " same " + sameMap + " · the rule row " + rowOk + " · gone after the delete " + left;
+      note = "a preset's numbers are fields at their usual values " + noNumber + ", " + fxSpec + " '" + fxWords + "', the column its definition's " + fxSame + " · a person's own in the menus " + inMenus + ", usual 5 " + usual5 + " · " + mxSpec + " '" + mxWords + "' · AAPL on the map " + mapV + " vs its chart " + chartV + " same " + sameMap + " · the rule row " + rowOk + " · gone after the delete " + left;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
     finally {
       await fetch("/lines?do=delete&key=" + KEY, { method: "POST" }).catch(() => {});
       $("colorMetric").value = colorWas; $("colorMetric").dispatchEvent(new Event("change")); activeInds.length = n0; $("indType").value = typeWas; selectedTicker = tkWas; _ruleEdId = edWas; await reload();
     }
-    log(ok, "a saved line in every menu: a fixed one asks no number and reads as its definition; a person's own turns up under presets, on the map's two boxes and in a rule row's source, by its name, the map's column the chart's, and leaves them when deleted", note);
+    log(ok, "a saved line in every menu: a preset shows every number as a field at its usual value and reads as its definition; a person's own turns up under presets, on the map's two boxes and in a rule row's source, by its name, the map's column the chart's, and leaves them when deleted", note);
   });
 
   await step("an answer already held stops the ask it made pointless: back on an address already read, the ask in flight for another is cancelled at the server at once, on every channel a held answer can stand on", async () => {
