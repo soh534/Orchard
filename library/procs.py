@@ -11,6 +11,7 @@ nothing outside this module can: every fact below takes or gives a Proc, carried
   running(p)           True while that process runs: the pid running AND created at that moment (Windows: an OpenProcess + a zero wait -
                        WAIT_TIMEOUT means still running - and its creation time; never os.kill, which TERMINATES on Windows)
   port_owners(port)    the processes listening on a TCP port (the OS's own table of listeners), [Proc], [] when none or the table cannot be asked
+  listens(p)           the TCP ports a process listens on, from the same table - [port], [] when it listens on none or is not running as itself
   tree(p)              the process and every descendant, read from the system's own table now (Windows: a ToolHelp snapshot and each
                        process's own creation time; elsewhere: ps) - [Proc], the process first, [] when it is not running
   alive(procs)         those of them still running as themselves; kinds(procs) their program names, counted
@@ -291,6 +292,15 @@ def port_owners(port):
     return [p_ for p_ in (of(x) for x in pids) if p_.born is not None]
 
 
+def listens(p):
+    """THE PORTS A PROCESS LISTENS ON ([port], sorted), from the OS's own table of listeners, IPv4 and IPv6 - port_owners read the other way: the
+    pid's rows, taken only while the pid is that process (before the read and after it), [] for anyone else."""
+    if not running(p):
+        return []
+    ports = sorted({socket.ntohs(lp & 0xFFFF) for lp, pid in _listeners(socket.AF_INET, 24, 8, 20) + _listeners(socket.AF_INET6, 56, 20, 52) if pid == p.pid})
+    return ports if running(p) else []
+
+
 _LISTENERS = 3                                  # TCP_TABLE_OWNER_PID_LISTENER
 _TOO_SMALL = 122                                # ERROR_INSUFFICIENT_BUFFER
 
@@ -350,9 +360,13 @@ def _selftest():
     port = s.getsockname()[1]
     if os.name == "nt" and port_owners(port) != [me()]:
         fails.append("this process owns the port it listens on: %s" % port_owners(port))
+    if os.name == "nt" and (port not in listens(me()) or listens(reborn) or listens(Proc(mine.pid, None))):
+        fails.append("a process listens on its port; the same pid under another moment listens on none: %s %s" % (listens(me()), listens(reborn)))
     s.close()
     if os.name == "nt" and port_owners(port):
         fails.append("a port closed has no owner: %s" % port_owners(port))
+    if os.name == "nt" and port in listens(me()):
+        fails.append("a port closed is listened on by no one: %s" % listens(me()))
     s6 = socket.socket(socket.AF_INET6)
     s6.bind(("::1", 0)); s6.listen(1)
     port6 = s6.getsockname()[1]
