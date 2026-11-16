@@ -2084,6 +2084,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path.startswith("/cadences"):              # THE CADENCES A CLUSTERING REFUSES: /cadences?res=<its candles' size>&sizes=1D,1W,1M -> {refused: {size: why in words, or null}} (exchange_time.cadence_refused)
+            from urllib.parse import urlparse, parse_qs
+            import exchange_time as _XT
+            q = parse_qs(urlparse(self.path).query)
+            res_ = (q.get("res") or [""])[0]
+            szs = [sz for sz in (q.get("sizes") or [""])[0].split(",") if sz]
+            try:
+                cal = _XT.Calendar.xnys()
+                self._reply(json.dumps({"res": res_, "refused": {sz: _XT.cadence_refused(cal, res_, sz) for sz in szs}}).encode(), code=200)
+            except ValueError as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+            return
         if self.path.startswith("/words"):                  # each size as a person says it (exchange_time.words): /words?sizes=1D,15m,126D
             from urllib.parse import urlparse, parse_qs
             import exchange_time as _XT
@@ -2798,7 +2810,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             g1 = lambda k, d=None: (q.get(k) or [d])[0]
             try:
                 as_of, res = int(g1("as_of")), g1("res")
-                grp = _g.check({"g": "super", "set": g1("set", "sp500"), "window": int(g1("window") or 0), "res": res})
+                grp = _g.check({"g": "super", "set": g1("set", "sp500"), "window": "all" if g1("window") == "all" else int(g1("window") or 0), "res": res})   # every window, all history too
                 G = _g.table(grp, res)
                 j = int(np.searchsorted(G["starts"], as_of * 1_000_000, side="left")) - 1   # the last slot begun before the moment: a cursor at a slot's start (the end of the day before) reads the sets as of that end
                 self._reply(json.dumps({"as_of": as_of, "sets": _g.sets_at(G, grp, j) if j >= 0 else []}).encode(), code=200)

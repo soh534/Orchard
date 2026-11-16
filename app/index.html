@@ -793,7 +793,6 @@
       <option value="sector" selected>GICS sectors</option>
       <option value="tree">cluster tree</option>
       <option value="flat">all clusters</option>
-      <option value="life">lifelong clusters</option>
       <option value="super">superclusters</option>
       <option value="none">none (flat)</option>
       <option value="rank">ranked baskets</option>
@@ -804,10 +803,10 @@
     <input id="rankN" type="number" min="2" step="1" value="20" style="width:52px" title="RANKED BASKETS: the names ranked by the measure as of the cursor, highest first, cut every this many - the top 20 one basket, the next 20 another, the last taking what is left; each basket's header charts it like a cluster's">
   </div>
   <div class="grp" id="cmWinGrp">
-    <label id="cmWindowLbl">clustering window</label><span id="cmWinAll" class="muted" style="display:none;font-size:11px" title="THE LIFELONG WINDOW (2026-10-30): the clustering over all history to the cursor - every candle of the chosen size from the data's first to the cursor's - banks, energy, software, utilities hold as circles because a share of moves measured over thousands of candles no longer wobbles">clustering window: all history to the cursor, in candles of</span>
+    <label id="cmWindowLbl">clustering window</label>
     <select id="cmWindow" title="the MAP grouping's own clustering window, trailing into the cursor (scrubbed frames cluster AS OF their era — nothing anchored to today behind your back). Appears only for the clusters / ego groupings. The clustering pane's period is its own separate control. No −1 month: pairwise correlations need 40 shared sessions, so a 21-session clustering is structurally EMPTY — a dead option is a lie. (Renamed from 'co-move window'.)"></select><select id="cmWinRes" title="the candles the map's clustering runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
-    <label title="A CLUSTERING'S CADENCE (2026-10-30): checked, the tree is re-formed at the close of each slot of the chosen size and stands until the next closes - a cursor inside a slot shows the clustering in force, born at the end of the slot before (a 1 week cadence: the tree of the week before, through the week); unchecked, every candle re-forms it. One fact: the ticker's cluster in the rule rows and the clusters stack read the same tree in force" style="font-size:11px;color:var(--ink-3);display:inline-flex;align-items:center;gap:3px"><input type="checkbox" id="cmCadOn"> cadence</label>
-    <select id="cmCad" style="display:none" title="the cadence's own size: the calendar's slots of it, the one cut - the tree re-formed at each of their closes"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D">1D</option><option value="1W" selected>1W</option><option value="1M">1M</option></select>
+    <label id="cmCadLbl" style="font-size:11px;color:var(--ink-3)" title="THE CADENCE, one of the clustering's two settings: none - formed once, at the cursor (a snapshot); or a size - re-formed at the close of each of its slots, each slot's members as known then (a box charts its lifelong cluster). A size finer than the clustering's candles is greyed with the server's words">cadence</label>
+    <select id="cmCad" title="how the members are chosen through time: none, formed once at the cursor; or re-formed every this size"><option value="" selected>none (formed once, at the cursor)</option><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D">1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     <label title="FREEZE CLUSTERS on the treemap (the clustering pane's law): pin the map's STRUCTURE DATE at the current cursor - the tree stays exactly as it is while the cursor moves; sizes and colours follow the cursor. While frozen the colour window offers 'since <date>': the running return of holding each name since the freeze. Unchecking releases the structure date: the cursor's own tree is adopted again. Leaving the clusters grouping releases it too (nothing left to pin)."><input type="checkbox" id="mapFreeze"> freeze</label>
     <span id="mapFreezeLbl" class="muted" style="font-size:11px"></span><input type="hidden" id="mapFreezeAt">
   </div>
@@ -2169,19 +2168,20 @@ function dayMid(k) { const S = _slots[slotKey("1D")]; return S ? (S.starts[Math.
 function dayOf(ms) { if (ms == null || !_life || ms >= _life[1] || !_slots[slotKey("1D")]) { return null; } const k = slotBegunBy("1D", ms); return k < 0 ? null : k; }   // the kept trading day holding a moment; null past the kept days (a forming candle belongs to no settled day) or before the first
 const _sizeWords = shallowReactive({});           // each of the chart's sizes as a person says it (/calendar words) - reactive: a label made before the words landed follows them
 const WINDOWS = [1, 5, 21, 63, 126, 252, 504];
-const WINDOW_MENUS = { tileWindow: { d: "-21" }, colorOffset: { forward: true, d: "-21" }, cmWindow: { d: "-126" }, cmPeriod: { d: "-126" }, cmColorWin: { forward: true, d: "-21" }, egoWin: { d: "-126" }, tileCrowdWin: { d: "-126" }, colCrowdWin: { d: "-126" }, rankWindow: { d: "-21" } };
+const WINDOW_MENUS = { tileWindow: { d: "-21" }, colorOffset: { forward: true, d: "-21" }, cmWindow: { d: "-126", all: true }, cmPeriod: { d: "-126" }, cmColorWin: { forward: true, d: "-21" }, egoWin: { d: "-126" }, tileCrowdWin: { d: "-126" }, colCrowdWin: { d: "-126" }, rankWindow: { d: "-21" } };
 function fillWindows() {                           // every window menu from the one list: the value a signed size, the label the server's words once they land (the conjured since-freeze option stays)
   for (const id in WINDOW_MENUS) {
     const sel = $(id); if (!sel) { continue; }
     const o = WINDOW_MENUS[id], was = sel.value;
-    const vals = WINDOWS.map(w => "-" + w).concat(o.forward ? WINDOWS.map(w => "+" + w) : []);
+    const vals = WINDOWS.map(w => "-" + w).concat(o.forward ? WINDOWS.map(w => "+" + w) : []).concat(o.all ? ["all"] : []);   // THE LIFELONG WINDOW IS THE WINDOW'S LAST VALUE: all history
     const keep = [...sel.options].filter(x => x.value === "freeze");
     sel.innerHTML = "";
-    for (const v of vals) { const op = document.createElement("option"); op.value = v; op.textContent = (v[0] === "-" ? "−" : "+") + v.slice(1) + " candles"; sel.appendChild(op); }
+    for (const v of vals) { const op = document.createElement("option"); op.value = v; op.textContent = v === "all" ? "all history" : (v[0] === "-" ? "−" : "+") + v.slice(1) + " candles"; sel.appendChild(op); }
     for (const k of keep) { sel.appendChild(k); }
     sel.value = vals.includes(was) || was === "freeze" ? was : o.d;
   }
 }
+function mapWindow() { const v = $("cmWindow").value || "-126"; return v === "all" ? "all" : backCount(v); }   // THE MAP CLUSTERING'S WINDOW: a count of candles back from the cursor, or all - every candle known there
 function backCount(w) {                            // a window as the server's DEFINITION windows take it - the clustering's, a crowd's, the ego's, a recipe's: the count of candles back from the cursor; a window looking forward defines nothing
   if (!w || w[0] !== "-") { throw new Error("a window that defines a set looks back from the cursor: " + w); }
   return +w.slice(1);
@@ -2543,7 +2543,7 @@ function nameFacts(id) {
   return _nameFacts[id];
 }
 function chartKind() {                               // the kind of subject the chart area shows: a stack's panes each their own, a group's chart its kind, a security a name
-  if (stackMode === "clusters") { return mapLife() ? "lifelong" : "group"; }
+  if (stackMode === "clusters") { return comoveWindow("map").cad ? "lifelong" : "group"; }   // the stack's panes: lineages with a cadence, circles without
   if (stackMode === "sectors") { return "sector"; }
   const r = INSTR[selectedTicker];
   return r && r.synth ? ({ lineage: "lifelong", sector: "sector" })[r.kind] || "group" : "name";
@@ -2554,7 +2554,7 @@ function rowKind(r) {                                // the kind of subject a ro
 stateRaw({ _language: {}, _universeWords: {} });                                                        // THE TREEMAP'S MEASURES THAT ARE THE LANGUAGE'S OWN LINES (derivations.LANGUAGE_TEMPLATES, served by /machines): {measure: {spec (%d the number), words, usual}} - read by the treemap's presets, the chart's menu, a chip's words and a basket's measure alike (ONE WORD FOR ONE FACT, 2026-11-03)
 function grpDefault(g) {
   const set = $("mapUniverse").value || "sp500";
-  if (g === "cluster" || g === "super") { return { g, set, window: mapLife() ? "all" : (Math.abs(+$("cmWindow").value) || 126), res: $("cmWinRes").value || "1D", ...(g === "cluster" && $("cmCadOn").checked ? { cadence: $("cmCad").value || "1W" } : {}) }; }   // the cadence rides a cluster grouping (2026-10-30): the ticker's cluster is the cluster in force   // a supercluster is read over the clustering window's trees (2026-10-28)
+  if (g === "cluster" || g === "super") { return { g, set, window: mapWindow(), res: $("cmWinRes").value || "1D", ...(g === "cluster" && $("cmCad").value ? { cadence: $("cmCad").value } : {}) }; }   // the cadence rides a cluster grouping (2026-10-30): the ticker's cluster is the cluster in force   // a supercluster is read over the clustering window's trees (2026-10-28)
   if (g === "basket") { const ms = Object.keys(_language), m = ms.includes($("sizeMetric").value) ? $("sizeMetric").value : ms[0] || "return"; return { g, set, measure: m, n: Math.abs(+$("tileWindow").value) || 21, res: $("tileRes").value || "1D", per: Math.round(+$("rankN").value) || 20 }; }
   return { g, set };
 }
@@ -2840,7 +2840,7 @@ function ruleTradesHtml(d, esc) {
   const u = d.universe || null, uk = u ? (u.kind || ("lineages" in u ? "lineages" : "list")) : "";
   return `<div class="rsec"><span class="rhead">TRADES</span><div class="rline"><select data-p="rule" data-f="universe" title="WHAT THE STRATEGY TRADES: this chart's security; or every name of a universe as it stood at each decision - one book holding up to N names, 1/N of it each (the slots after it); or a list of names">`
     + menu(_subjects.grammar.trades, uk) + `</select>`
-    + (uk === "lineages" ? (u.lineages ? `<span class="rword" title="the clustering the treemap stood at when chosen: every lifelong cluster of it, each from its birth to the re-forming that ended it">of ${esc(lifeWords(u.lineages))}</span>` : `<span style="color:var(--short);font-size:11px"> set the treemap to lifelong clusters with a cadence, then choose again</span>`)
+    + (uk === "lineages" ? (u.lineages ? `<span class="rword" title="the clustering the treemap stood at when chosen: every lifelong cluster of it, each from its birth to the re-forming that ended it">of ${esc(lifeWords(u.lineages))}</span>` : `<span style="color:var(--short);font-size:11px"> set the treemap's clusters to a cadence, then choose again</span>`)
       + `<select data-p="rule" data-f="universeAvg" title="HOW EACH LIFELONG CLUSTER'S LINE HOLDS ITS MEMBERS - the price the strategy trades it at (the chart's dropdown's three)">` + menu(AVG_WORDS().map(([v, t]) => ({ key: v, words: t })), u.avg) + `</select>` : "")
     + (uk === "list" ? `<input data-p="rule" data-f="universeList" placeholder="tickers, comma-separated" style="width:260px" value="${esc([...(u.list || []).map(id => tickerOf(id)), ...(d.unknownTickers || [])].join(", "))}" title="the names, as tickers: each resolved to the security holding it now">`
       + ((d.unknownTickers || []).length ? `<span style="color:var(--short);font-size:11px"> no security holds ${esc(d.unknownTickers.join(", "))} now</span>` : "") : "")   // a typed name no security holds stays in the box and is said (chip state, so a redraw keeps it)
@@ -4745,7 +4745,7 @@ for (const [id, mode] of [["sectorsBtn", "sectors"], ["clustersBtn", "clusters"]
     
   });
 }
-uiView("the stack buttons", () => ({ clu: mapKind() === "flat" || mapLife() || stackMode === "clusters", mode: stackMode }), V => {
+uiView("the stack buttons", () => ({ clu: mapKind() === "flat" || (mapKind() === "tree" && !!comoveWindow("map").cad) || stackMode === "clusters", mode: stackMode }), V => {
   $("clustersBtn").style.display = V.clu ? "" : "none";
   $("sectorsBtn").classList.toggle("on", V.mode === "sectors"); $("clustersBtn").classList.toggle("on", V.mode === "clusters");
 });
@@ -5080,12 +5080,12 @@ function chartSubjects(t) {                        // THE SUBJECTS (the need's):
     if (stack === "sectors") { tail = _subjects.sector_funds.map(f => [f.shown, f.words, f.key]); }   // the sector funds as the universe holds them (dataset_query.SECTOR_FUNDS), never a list here
     else {
       mT = mapTree() || null;
-      if (mT && mapLife() && mT.cad) { lin = lineagesGet(mT.set, mT.b, mT.win, mT.res, mT.cad); }   // THE LINEAGES (2026-10-30): under lifelong clusters with a cadence the subjects are the lineages in force at the tree's birth
+      if (mT && mT.cad) { lin = lineagesGet(mT.set, mT.b, mT.win, mT.res, mT.cad); }   // THE LINEAGES (2026-10-30): under lifelong clusters with a cadence the subjects are the lineages in force at the tree's birth
       else { circles = mT ? ownCircles(mT.tree) : []; }
     }
   }
-  const linOn = !!(mT && mapLife() && mT.cad), linRows = lin && lin.lineages ? lin.lineages : [];
-  const linNote = !mT ? "" : (mapLife() && !mT.cad) ? " · tick the cadence for the lineages' lines" : !linOn ? "" : !lin ? " · the lineages on their way…" : lin.err ? " · lineages: " + lin.err : lin.computing ? ` · computing the lineages on the server (${lin.done} of ${lin.total} clusterings)…` : "";
+  const linOn = !!(mT && mT.cad), linRows = lin && lin.lineages ? lin.lineages : [];
+  const linNote = !mT ? "" : !linOn ? "" : !lin ? " · the lineages on their way…" : lin.err ? " · lineages: " + lin.err : lin.computing ? ` · computing the lineages on the server (${lin.done} of ${lin.total} clusterings)…` : "";
   for (const L of linRows) {                         // a lineage's pane is its RECIPE: the clustering (set, window, size, cadence), its id and the birth in force - its line through every re-forming
     const nm = tickerOf(L.name);
     tail.push([nm, L.n + " names · since " + nyLabel(L.since), groupInstr(nm, lineageRecipe(mT, L))]);
@@ -6218,7 +6218,7 @@ $("fixPeriod").addEventListener("change", () => { lastA = +$("bktStart").value; 
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["sizeParamN", "colorParamN", "cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cmCadOn", "cmCad", "cluOrder", "measureAs", "mapUnheld", "mapAlone", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "cmCurRes", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "showNdq", "showSpy", "volDollar", "volOffex", "volEffort", "viewMode", "ownMode", "groupAvg", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
+const VIEW_IDS = ["sizeParamN", "colorParamN", "cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cmCad", "cluOrder", "measureAs", "mapUnheld", "mapAlone", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "cmCurRes", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "showNdq", "showSpy", "volDollar", "volOffex", "volEffort", "viewMode", "ownMode", "groupAvg", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
   "indType", "indInput", "indWinOn", "indWin", "indStopWinOn", "indStopWin", "indEntry", "indExit", "indUnclear", "indStopForm", "indCosts", "indCostPS", "indCostMin", "indCostSh", "indCostSlip", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSigma", "indSide", "indReenter", "indTol", "indMode", "mapCurRes", "rankCurRes"];
 memory({ _viewStamp: 0 });   // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function viewOf() {                                // THE SAVED VIEW: every fact the layout carries across a refresh (the layout's versions read with it: a change made in place is a change)
@@ -6288,6 +6288,12 @@ frameEnd(() => {
 for (const ev of ["pointerdown", "keydown", "touchstart"]) { document.addEventListener(ev, () => { _placeWant = null; }, { passive: true, capture: true }); }
 $("stockRoom").addEventListener("wheel", () => { _placeWant = null; }, { passive: true });
 window.addEventListener("pagehide", () => { try { if (viewStood()) { sessionStorage.setItem(TABKEY, JSON.stringify({ view: viewOf(), drafts: draftsOf(), place: roomPlace() })); } } catch (e) {} });
+function viewNow(v) {                              // A SAVED VIEW IN TODAY'S SETTINGS: the old lifelong entry is clusters over all history (the grouping the server reads the same); the cadence box off is the cadence none
+  if (v.mapGroup === "life") { v.mapGroup = "tree"; v.cmWindow = "all"; }
+  if (v.cmCadOn === false) { v.cmCad = ""; }
+  delete v.cmCadOn;
+  return v;
+}
 function loadView() {
   let v = null, tab = null;
   try { tab = JSON.parse(sessionStorage.getItem(TABKEY)); sessionStorage.removeItem(TABKEY); } catch (e) {}
@@ -6296,6 +6302,7 @@ function loadView() {
   if (!v) { return; }
   if (typeof v._at === "number") { _viewStamp = v._at; }   // this tab now KNOWS the state it booted from — it may overwrite it, never a newer one while hidden
 
+  viewNow(v);
   if (v.cmFreeze && +v.cmFreezeAt > 0) { cmFreezeOption(true, nyDate(+v.cmFreezeAt - 1)); }   // a freeze is a moment (ms); a view saved with a date is not converted
   if (v.mapFreeze && +v.mapFreezeAt > 0) { mapFreezeOption(true, nyDate(+v.mapFreezeAt - 1)); }   // the map's conjured "since <freeze date>" colour option likewise   // the conjured "since <freeze date>" colour option must exist BEFORE the restore below, or a saved selection of it is dropped as a stale option
   for (const id of VIEW_IDS) {
@@ -6979,7 +6986,7 @@ function structQ(sw) { const [win, res, b] = String(sw).split("|"); return "swin
 
 
 const _lblCtx = document.createElement("canvas").getContext("2d");   // the header fit's ruler: text widths measured off-DOM (clipLabels) - never a layout for a measurement                        // the drawn frame's names not in the tree (the search says "hidden by the checkbox" instead of "not on the map" when the container is unchecked)   // the MAP grouping's own adopted tree: its window into ITS cursor, its universe (mapUniverse) - the pane adopts its own from the same store
-function treeWlbl(w, born) { return w.cad ? (w.win === "all" ? "all history to its birth (" + paneLabel("map", born) + ") in " + sizeWords(w.res) + " candles" : sizeWords(w.win) + " of " + sizeWords(w.res) + " candles into its birth (" + paneLabel("map", born) + ")") + " · re-formed every " + sizeWords(w.cad) : w.wlbl; }   // THE CLUSTERING IN FORCE AT A MOMENT (2026-10-30): with a cadence the tree shown was born at the end of the last cadence slot ended by the cursor
+function treeWlbl(w, born) { return !w.cad ? w.wlbl + " \u00b7 formed once, at the cursor" : (w.win === "all" ? "all history to its birth (" + paneLabel("map", born) + ") in " + sizeWords(w.res) + " candles" : sizeWords(w.win) + " of " + sizeWords(w.res) + " candles into its birth (" + paneLabel("map", born) + ")") + " · re-formed every " + sizeWords(w.cad); }   // THE CLUSTERING IN FORCE AT A MOMENT (2026-10-30): with a cadence the tree shown was born at the end of the last cadence slot ended by the cursor
 function mapTree() {                               // THE TREE THE TREEMAP SHOWS (a read - the tree's need asks and adopts): the cursor's own once landed, else the last adopted one labelled with its own window; null while nothing is drawable
   const w = comoveWindow("map"), set = $("mapUniverse").value, have = _cmwS.map[_cmwS.key(w.win, w.res, w.b, mapPrev(w, set), set, w.cad)];
   if (have && !have.loading && !have.err && have.root) { const born = have.b != null ? have.b : w.b; return { tree: have, wlbl: treeWlbl(w, born), k: w.k, b: born, win: w.win, res: w.res, set, cad: w.cad, now: true }; }
@@ -6997,19 +7004,18 @@ function mapCluGate() {                            // SYNCHRONOUS-FRAME gate: is
   if (t && t.err) { return "err"; }                // errored: never HELD for - the frame paints with the last adopted tree and the legend prints the error
   return "computing";
 }
-function mapKind() { const v = $("mapGroup").value; return v === "life" ? "tree" : v; }   // THE GROUPING'S KIND (2026-10-30): lifelong clusters are the cluster tree over the lifelong window - every reader of the kind sees the tree
-function mapLife() { return $("mapGroup").value === "life"; }
+function mapKind() { return $("mapGroup").value; }   // THE GROUPING'S KIND (2026-10-30): lifelong clusters are the cluster tree over the lifelong window - every reader of the kind sees the tree
 function candleWord(r) {
   const whose = !r || r.on || r.uni ? "ticker" : subjectWord();
   return whose === "ticker" ? "candle" : whose.replace(" (each pane's own)", "") + "'s candle (its prices)";
 }
 function chartIsLifelong() {                         // does the chart area show lifelong clusters: a stack of them, or one
-  if (stackMode === "clusters") { return mapLife(); }
+  if (stackMode === "clusters") { return !!comoveWindow("map").cad; }
   const r = INSTR[selectedTicker];
   return !!(r && r.synth && r.kind === "lineage");
 }
 function subjectWord() {
-  if (stackMode === "clusters") { return mapLife() ? "this lifelong cluster (each pane's own)" : "this cluster (each pane's own)"; }
+  if (stackMode === "clusters") { return comoveWindow("map").cad ? "this lifelong cluster (each pane's own)" : "this cluster (each pane's own)"; }
   if (stackMode === "sectors") { return "this sector (each pane's own)"; }
   const r = INSTR[selectedTicker];
   if (r && r.synth) { return { lineage: "this lifelong cluster", sector: "this sector", super: "this supercluster", basket: "this basket" }[r.kind] || "this cluster"; }
@@ -7021,8 +7027,8 @@ function comoveWindow(kind) {
   // own cursor. THE STRUCTURE IS {win, res, b} (step 3): the window a size (the calendar's unit, laid by the server), its candle
   // size, and the moment it ends (the cursor slot's end, epoch ms - or the frozen moment); k is the cursor slot for the readouts alone.
   if (kind === "map") {
-    win = mapLife() ? "all" : backCount($("cmWindow").value || "-126"); res = $("cmWinRes").value || "1D";   // THE LIFELONG WINDOW (2026-10-30): every candle known at the moment
-    cad = $("cmCadOn").checked ? ($("cmCad").value || "1W") : null;   // THE CLUSTERING IN FORCE AT A MOMENT (2026-10-30): with a cadence the server resolves the cursor to the birth of the tree in force; the reply says it
+    win = mapWindow(); res = $("cmWinRes").value || "1D";   // THE LIFELONG WINDOW (2026-10-30): every candle known at the moment
+    cad = $("cmCad").value || null;   // THE CLUSTERING IN FORCE AT A MOMENT (2026-10-30): with a cadence the server resolves the cursor to the birth of the tree in force; the reply says it
     const fz = mapFrozen();
     b = fz ? fz.b : endedBy(res, paneT("map")); k = fz ? fz.k : paneCur("map");
     wlbl = win === "all" ? (fz ? "all history to " + paneLabel("map", fz.b) + " in " + sizeWords(res) + " candles (FROZEN)" : "all history to the cursor (" + paneLabel("map", b) + ") in " + sizeWords(res) + " candles")
@@ -7588,7 +7594,7 @@ function cursorRange(kind) {
     if (sinceF) { back.push([sinceEnd(fz.b), "since freeze"]); }   // after the freeze moment (the pane's law: the colour needs a candle ended since it)
     else if (colorM.param) { fit(metricWin("colorMetric"), "the colour measure's period", $("colRes").value || "1D", "edge"); }
     else if (!(colorM.winFree && co[0] !== "+")) { fit(co, "the colour window", $("colRes").value || "1D", "edge"); }
-    if ((g === "tree" || g === "flat") && !fz && !mapLife()) { fit($("cmWindow").value || "-126", "the clustering window", $("cmWinRes").value || "1D", "ended"); }   // the lifelong window needs no fit: it is whatever is known   // frozen: the structure's window ends at the freeze, so it no longer bounds the cursor
+    if ((g === "tree" || g === "flat") && !fz && mapWindow() !== "all") { fit($("cmWindow").value || "-126", "the clustering window", $("cmWinRes").value || "1D", "ended"); }   // the lifelong window needs no fit: it is whatever is known   // frozen: the structure's window ends at the freeze, so it no longer bounds the cursor
     if (g === "ego") { fit($("egoWin").value || "-126", "the ego crowd window", $("egoRes").value || "1D", "ended"); }
     if ($("sizeMetric").value === "rscrowd") { fit($("tileCrowdWin").value || "-126", "the tiling crowd window", $("tileCrowdRes").value || "1D", "ended"); }
     if ($("colorMetric").value === "rscrowd") { fit($("colCrowdWin").value || "-126", "the colour crowd window", $("colCrowdRes").value || "1D", "ended"); }
@@ -8229,10 +8235,10 @@ function mapFrameOf() {                            // THE TREEMAP'S FRAME: the m
            colCw: crowdC ? backCount($("colCrowdWin").value) : "", colCwWin: crowdC ? $("colCrowdWin").value : "", colCwRes: crowdC ? $("colCrowdRes").value : "",
            evenSize: $("measureAs").value === "rank", useLog: $("sizeLog").checked && !sizeM.signed, center0: $("colorZero").checked && colorM.signed, showPrice: $("showPrice").checked,
            rankMode: gmode === "rank" && sizeKey !== "cmw", egoSized: sizeKey === "cmw",   // co-move weight is not a measure of the universe: the ego crowd sizes the tiles
-           superWin: backCount($("cmWindow").value || "-126"), superRes: $("cmWinRes").value || "1D", rankN: Math.max(2, Math.round(+$("rankN").value) || 20),
+           superWin: mapWindow(), superRes: $("cmWinRes").value || "1D", rankN: Math.max(2, Math.round(+$("rankN").value) || 20),
            egoFocus: gmode === "ego" ? (selectedTicker || _shownStock || null) : null, egoWin: $("egoWin").value, egoRes: $("egoRes").value,
            tree, predMode: mapPredMode(), scrub: _scrubLive, order: $("cluOrder").value, solidPick: $("clusterTile").value === "solid",
-           showUnheld: $("mapUnheld").checked, showAlone: $("mapAlone").checked, markBands: $("markBands").checked, life: mapLife(), group: $("mapGroup").value };
+           showUnheld: $("mapUnheld").checked, showAlone: $("mapAlone").checked, markBands: $("markBands").checked, group: $("mapGroup").value };
 }
 const mapFrame = derive(mapFrameOf);
 function mapPredOn() { const g = mapKind(); return !!_predRun() && (g === "tree" || g === "flat") && $("mapUniverse").value === "world"; }   // THE CONJURING LAW: the net's answers on the map only where a ledger answers - a clustering of the world universe
@@ -8324,8 +8330,17 @@ need("the treemap's wait clock", () => {           // WHEN THE WAIT BEGAN: the f
 });
 function takeWords(t) { return !t || !t.how || t.how === "mean" ? " (the names' mean)" : t.how === "sum" ? " (the names' sum)" : " (the composite)"; }
 function lineageRecipe(mT, L) { return { kind: "lineage", set: mT.set, window: mT.win, res: mT.res, cadence: mT.cad, id: L.id, as_of: mT.b }; }
+const _cadRefused = shallowReactive({});         // THE CADENCES A CLUSTERING REFUSES, by its candles' size: {size: the server's words, or null} (/cadences - exchange_time.cadence_refused); null while asked
+function cadRefused() {
+  const res = $("cmWinRes").value;
+  if (!(res in _cadRefused)) {
+    _cadRefused[res] = null;
+    fetch("/cadences?res=" + encodeURIComponent(res) + "&sizes=" + [...$("cmCad").options].map(o => o.value).filter(Boolean).join(",")).then(r => r.json()).then(j => { _cadRefused[res] = j.refused || {}; }).catch(() => { delete _cadRefused[res]; });
+  }
+  return _cadRefused[res];
+}
 function lineByNode(F, mT) {                        // THE LINEAGES OF THE TREE SHOWN, BY NODE (2026-11-03): under lifelong clusters with a cadence, the table's record of each circle in force at the tree's birth - the same reply the stack reads (lineagesGet) -> {by: node -> lineage, wait: null, or the words of why a lineage is not there yet}; none otherwise
-  if (!mT || !F.life || !mT.cad) { return { by: {}, wait: null }; }
+  if (!mT || !mT.cad) { return { by: {}, wait: null }; }
   const lin = lineagesGet(mT.set, mT.b, mT.win, mT.res, mT.cad), out = {};
   if (!lin || lin.computing) { return { by: out, wait: "its lifelong cluster, re-formed every " + sizeWords(mT.cad) + ", is on its way" + (lin && lin.total ? " (" + lin.done + " of " + lin.total + " re-formings)" : "") }; }
   if (lin.err) { return { by: out, wait: "its lifelong cluster could not be read: " + lin.err }; }
@@ -8554,7 +8569,7 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
   M.solid = (F.grpClu && F.solidPick) || F.predMode === "predicted" || F.predMode === "surprise";
   M.pred = pred ? { mode: F.predMode, vals: pred.vals || {}, band: pred.band == null ? null : pred.band, label: pred.label, loading: !!pred.loading } : null;
   M.tree = mT ? { wlbl: mT.wlbl || "" } : null;
-  M.clu = mT ? { flat: gmode === "flat", life: F.life, wlbl: mT.wlbl || "", roots: (mT.tree.root.children || []).length, order: M.sort.alpha ? " · alphabetical" : M.sort.measure ? " · by " + sizeM.label + takeWords(kinds.map(([gk]) => gsTile[gk]).find(t => t && t.how)) : " · clustering order",
+  M.clu = mT ? { flat: gmode === "flat", wlbl: mT.wlbl || "", roots: (mT.tree.root.children || []).length, order: M.sort.alpha ? " · alphabetical" : M.sort.measure ? " · by " + sizeM.label + takeWords(kinds.map(([gk]) => gsTile[gk]).find(t => t && t.how)) : " · clustering order",
                  unheld: M.unheld.length, unheldHidden: !F.showUnheld }
         : F.tree ? { wait: _mapTree.lastErr ? "clusters: " + _mapTree.lastErr : "clusters: computing the tree on the server…" }
         : gmode === "rank" && M.ranked ? { text: M.ranked.err ? "ranked baskets: " + M.ranked.err : "ranked baskets · " + M.ranked.names + " names by " + (sizeM.label || sizeKey) + ", highest first, as of " + at + " (computed as of that candle's end) · " + M.ranked.baskets.length + " baskets of " + M.ranked.n + (M.ranked.names % M.ranked.n ? " (the last " + (M.ranked.names % M.ranked.n) + ")" : "") + (M.ranked.hidden ? " · " + M.ranked.hidden + " ranked names have no tile" : "") + " · a header charts its basket" }
@@ -8834,7 +8849,7 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
     else if (C.text != null) { el.style.display = ""; el.style.color = C.warn ? tone("amber-2") : ""; el.textContent = C.text; }
     else {
       el.style.display = ""; el.style.color = "";
-      el.textContent = (C.flat ? "all clusters · " + C.wlbl + " · " + (root.children || []).filter(c2 => c2.data.own).length + " circles with names of their own, every name once" : (C.life ? "lifelong clusters · " : "clusters · ") + C.wlbl + " · " + C.roots + " masses at the root · raw at the root, residual within") + C.order
+      el.textContent = (C.flat ? "all clusters · " + C.wlbl + " · " + (root.children || []).filter(c2 => c2.data.own).length + " circles with names of their own, every name once" : "clusters · " + C.wlbl + " · " + C.roots + " masses at the root · raw at the root, residual within") + C.order
         + " · names: by continuity (a lineage keeps its name while the bearer stays; a newborn takes its largest market cap; two circles never share one, the younger takes its next member)" + (collapsed.size ? " · " + collapsed.size + " mass" + (collapsed.size === 1 ? "" : "es") + " too small to open at this pane size" : "")
         + (C.unheld ? " · " + C.unheld + " name" + (C.unheld === 1 ? "" : "s") + " not in the tree this window (a member on too few of its sessions to be measured)" + (C.unheldHidden ? " · hidden by the checkbox" : "") : "");
     } }
@@ -8938,7 +8953,7 @@ uiView("the treemap's controls", () => {
   const colShow = !(colorM.winFree && (+$("colorOffset").value || 0) <= 0), M = treemapShown.value, F = mapFrame.value;   // a window-free colour with a POSITIVE offset is an active evaluation shift: never invisible
   const fits = F ? mapFits(F).map(f => [f[0], fitAt(...f)]) : [];
   return { sizeParam: sizeM.param ? sizeM.param[0] : null, colorParam: colorM.param ? colorM.param[0] : null, even: $("measureAs").value === "rank", logOff: !!sizeM.signed, zeroOff: !colorM.signed,
-           tileWin: !(sizeM.winFree && !sizeM.param), tileCount: !sizeM.param, cmWin: clu || g === "super", cad: $("cmCadOn").checked, life: mapLife(), clu, order: g === "sector" || clu,
+           tileWin: !(sizeM.winFree && !sizeM.param), tileCount: !sizeM.param, cmWin: clu || g === "super", clu, cads: cadRefused(), order: g === "sector" || clu,
            colShow, colRes: !!colorM.param || colShow, tileWinLbl: (WIN_NAME[sizeKey] || "tiling") + " window", colWinLbl: (WIN_NAME[colorKey] || "color") + " window",
            tileCrowd: sizeKey === "rscrowd", colCrowd: colorKey === "rscrowd", ego: g === "ego", rankN: g === "rank", unheld: clu && !!(M && M.unheld.length), alone: g === "super", pred: mapPredOn(), fits };
 }, C => {
@@ -8948,8 +8963,9 @@ uiView("the treemap's controls", () => {
   $("tileWinGrp").style.display = C.tileWin ? "" : "none";
   for (const id of ["tileWinLbl", "tileWindow"]) { $(id).style.display = C.tileCount ? "" : "none"; }   // a measure with a number: its count is that number
   $("cmWinGrp").style.display = C.cmWin ? "" : "none";
-  $("cmCad").style.display = C.cad ? "" : "none";  // THE CADENCE'S SIZE EXISTS WHILE THE BOX IS CHECKED (2026-10-30)
-  $("cmWindow").style.display = C.life ? "none" : ""; $("cmWindowLbl").style.display = C.life ? "none" : ""; $("cmWinAll").style.display = C.life ? "" : "none";   // THE LIFELONG WINDOW IS NOT A CHOICE (2026-10-30)
+  for (const id of ["cmCad", "cmCadLbl"]) { $(id).style.display = C.clu ? "" : "none"; }   // THE CADENCE, a setting of the clusters
+  for (const o of $("cmCad").options) { if (o.value) { const why = C.cads ? C.cads[o.value] : null; o.disabled = !!why; o.title = why || ""; o.textContent = "every " + sizeWords(o.value); } }   // greyed with the server's words: a size finer than the clustering's candles
+
   { const fzl = $("mapFreeze").closest("label"); if (fzl) { fzl.style.display = C.clu ? "" : "none"; } $("mapFreezeLbl").style.display = C.clu ? "" : "none"; }   // the freeze belongs to the tree alone
   $("orderGrp").style.display = C.order ? "" : "none";
   $("colWinLbl").style.display = C.colShow ? "" : "none"; $("colorOffset").style.display = C.colShow ? "" : "none"; $("colRes").style.display = C.colRes ? "" : "none";

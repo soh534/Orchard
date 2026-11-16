@@ -13,6 +13,10 @@
   // here, by the server (the page's own HELD, and the rest asked the same way)
   const ID = Object.assign({}, HELD, (await fetch("/members?held=" + ["AAPL", "MSFT", "NVDA", "VOO", "GLD", "ADBE", "AMAT", "GEV", "TLT", "IBIT", "USO", "FXE", "XLE", "QQQ", "SBUX", "GLW", "SNDK", "STX"].join(",")).then(r => r.json())).held);
   const drawn = () => { paint(); return _drawnWin; };
+  let _clSaved = null;                                 // ONE GROUPING, CLUSTERS: a step sets its two settings, the window and the cadence; the grouping's restore puts them back
+  const clusters = (win, cad) => { if (!_clSaved) { _clSaved = { win: $("cmWindow").value, cad: $("cmCad").value }; } $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); flush(); $("cmWindow").value = win; $("cmWindow").dispatchEvent(new Event("input")); $("cmCad").value = cad; $("cmCad").dispatchEvent(new Event("input")); flush(); };
+  const clustersBack = () => { if (_clSaved) { $("cmWindow").value = _clSaved.win; $("cmCad").value = _clSaved.cad; _clSaved = null; } };
+  const cadAbove = k => { const sizes = [...$("cmCad").options].map(o => o.value).filter(Boolean); return sizes[Math.min(sizes.length - 1, sizes.indexOf(paneRes("map")) + k)]; };
   const settled = ms => until(() => { const W = drawn(); return !taskLayer().tasks.window && !!W && !W.pending && W.b >= 0; }, ms || 30000);   /* the window asked of the server has landed (2026-11-10: under load the step read the window before its click's ask landed) */   // the window's own stretch has landed and its candles are drawn (a jump asks the server for the stretch around the window)   // THE CANDLES DRAWN AND THE WINDOW OVER THEM { bv, a, b } (2026-10-11: one chart at every size; a < 0 = emptiness before the first candle)
   const drawnMidMs = () => {                        // THE MOMENT IN THE MIDDLE OF WHAT IS DRAWN - read off the drawn slots, not the view's own numbers
     const W = drawn(); if (!W || !W.bv.n || W.b < 0) { return null; }
@@ -1477,16 +1481,18 @@
   });
 
   // that cadence ... scrub the cursor on the tree map, and it would give you the clusters which were generated at each alignment")
-  await step("a clustering's cadence: the size select exists only while the box is checked; with a week, every cursor inside a week shows the tree born at the week's start - one key through the week, equal to the plain tree asked at that birth - and the next week's start moves it; the legend says re-formed every week; off, the cursor's own tree again", async () => {
+  await step("a clustering's cadence: one control, none (formed once, at the cursor) its first value, the sizes finer than the clustering's candles greyed with the server's words; with a week, every cursor inside a week shows the tree born at the week's start - one key through the week, equal to the plain tree asked at that birth - and the next week's start moves it; the legend says re-formed every week; none, the cursor's own tree again", async () => {
     let ok = false, note = "";
-    const grpWas = $("mapGroup").value, onWas = $("cmCadOn").checked, cadWas = $("cmCad").value, curWas = _cur.map, dockWas = { ..._dockOpen };
+    const grpWas = $("mapGroup").value, cadWas = $("cmCad").value, curWas = _cur.map, dockWas = { ..._dockOpen };
     try {
       _dockOpen.map = true; paint();
       $("mapGroup").value = "flat"; $("mapGroup").dispatchEvent(new Event("input")); paint();
-      $("cmCadOn").checked = false; $("cmCadOn").dispatchEvent(new Event("input")); paint();
-      const hiddenOff = $("cmCad").style.display === "none";
+      $("cmCad").value = ""; $("cmCad").dispatchEvent(new Event("input")); paint();
+      await until(() => { paint(); return [...$("cmCad").options].some(o => o.disabled); }, 15000);   // the server's refusals landed
+      const opts = [...$("cmCad").options], ownAt = opts.findIndex(o => o.value === paneRes("map"));
+      const hiddenOff = $("cmCad").style.display !== "none" && opts[0].value === "" && /^none/.test(opts[0].textContent) && opts.every((o, i) => !o.value || o.disabled === (i < ownAt)) && opts.filter(o => o.disabled).every(o => /more often than its candles arrive/.test(o.title));   // none first; a size finer than the clustering's candles greyed with the server's words
       const sizes = [...$("cmCad").options].map(o => o.value), cad = sizes[Math.min(sizes.length - 1, sizes.indexOf(paneRes("map")) + 1)];   // the cadence one size coarser than the map's own (whatever the sizes are): several cursors of the map's size fall inside one of its slots
-      $("cmCadOn").checked = true; $("cmCadOn").dispatchEvent(new Event("input")); flush(); $("cmCad").value = cad; $("cmCad").dispatchEvent(new Event("input")); paint();
+      $("cmCad").value = cad; $("cmCad").dispatchEvent(new Event("input")); paint();
       const shownOn = $("cmCad").style.display !== "none", set0 = $("mapUniverse").value;
       const S1 = paneSlots("map"), W1 = await slotsLoad(cad, ethSrv(), null);      // the cut's slots of the map's size, and of the cadence's
       const k0 = Math.max(0, S1.n - 1 - 30), seen = [];                             // eight cursors from thirty slots back: at least one cadence boundary inside them
@@ -1511,48 +1517,57 @@
       const said = "re-formed every " + sizeWords(cad);
       await until(() => { paint(); return $("legClu").textContent.includes(said); }, 60000);   // the legend is written when the frame draws, and a frame waits for its cursor's own size and colour derives
       const legendOk = $("legClu").textContent.includes(said) && seen.every(s => (s.wlbl || "").includes(said));
-      $("cmCadOn").checked = false; $("cmCadOn").dispatchEvent(new Event("input")); paint();
-      const hiddenAgain = $("cmCad").style.display === "none";
+      $("cmCad").value = ""; $("cmCad").dispatchEvent(new Event("input")); paint();
+      const hiddenAgain = $("cmCad").value === "" && $("legClu").textContent.length > 0;
       await until(() => { paint(); const m = mapTree(); return !!(m && !m.cad && m.b === paneT("map")); }, 120000);
       const mOff = mapTree(), ownAgain = !!(mOff && !mOff.cad && mOff.b === paneT("map"));
       ok = hiddenOff && shownOn && births && oneTreePerWeek && sameAsPlain && legendOk && hiddenAgain && ownAgain;
-      note = "cadence " + cad + " \u00b7 select hidden off=" + hiddenOff + " shown on=" + shownOn + " \u00b7 " + seen.length + " cursors: each birth = the end of the last cadence slot ended by it=" + births + " \u00b7 periods seen " + byWeek.size + ", one tree key per period=" + oneTreePerWeek
+      note = "cadence " + cad + " \u00b7 none first, the finer sizes greyed with the server's words=" + hiddenOff + " shown=" + shownOn + " \u00b7 " + seen.length + " cursors: each birth = the end of the last cadence slot ended by it=" + births + " \u00b7 periods seen " + byWeek.size + ", one tree key per period=" + oneTreePerWeek
         + " \u00b7 the plain tree at the first birth has the same key and moment=" + sameAsPlain + " \u00b7 legend and titles say " + said + "=" + legendOk + " \u00b7 off: select hidden=" + hiddenAgain + ", the cursor's own tree=" + ownAgain
         + (ok ? "" : " \u00b7 legend=" + JSON.stringify($("legClu").textContent.slice(0, 160)) + " \u00b7 wlbl0=" + JSON.stringify(first ? first.wlbl : null) + " \u00b7 seen=" + JSON.stringify(seen.map(s => [nyLabel(s.cursor), nyLabel(s.b), nyLabel(s.want), s.key.slice(-16)])));
     } catch (e) { note = "threw: " + (e && e.message); }
-    finally { $("cmCadOn").checked = onWas; $("cmCad").value = cadWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); paneSet("map", curWas); Object.assign(_dockOpen, dockWas); paint(); }
-    log(ok, "a clustering's cadence: the size select exists only while the box is checked; with a week, every cursor inside a week shows the tree born at the week's start - one key through the week, equal to the plain tree asked at that birth - and the next week's start moves it; the legend says re-formed every week; off, the cursor's own tree again", note);
+    finally { $("cmCad").value = cadWas; clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); paneSet("map", curWas); Object.assign(_dockOpen, dockWas); paint(); }
+    log(ok, "a clustering's cadence: one control, none (formed once, at the cursor) its first value, the sizes finer than the clustering's candles greyed with the server's words; with a week, every cursor inside a week shows the tree born at the week's start - one key through the week, equal to the plain tree asked at that birth - and the next week's start moves it; the legend says re-formed every week; none, the cursor's own tree again", note);
   });
 
   // "add them under the group area so that I can look at the results")
-  await step("lifelong clusters: the group entry asks the tree over every candle known at the cursor (the window all), the window select steps aside and its words stand, the legend says lifelong clusters over all history, the clusters button exists, the grouping a rule row would name carries the window all; back to the cluster tree the select returns", async () => {
+  await step("clusters over all history: one entry, clusters - its window's last value all history asks the tree over every candle known at the cursor, the legend says both settings (all history, formed once at the cursor), the grouping a rule row would name carries the window all; the menu holds no lifelong entry and a saved page naming it loads as clusters over all history with the cadence none; a count window with a cadence gives a box its lineage, the hover its lineage facts and the stack its lineages", async () => {
     let ok = false, note = "";
-    const grpWas = $("mapGroup").value, dockWas = { ..._dockOpen };
+    const grpWas = $("mapGroup").value, dockWas = { ..._dockOpen }, stackWas = stackMode;
     try {
-      _dockOpen.map = true; paint();
-      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+      _dockOpen.map = true; _dockOpen.chart = true; paint();
+      const noEntry = ![...$("mapGroup").options].some(o => o.value === "life" || /lifelong/.test(o.textContent)) && [...$("cmWindow").options].slice(-1)[0].value === "all" && [...$("cmWindow").options].slice(-1)[0].textContent === "all history";
+      const sv = viewNow({ mapGroup: "life", cmCadOn: false, cmCad: "1W", cmWindow: "-126" }), savedOk = sv.mapGroup === "tree" && sv.cmWindow === "all" && sv.cmCad === "" && !("cmCadOn" in sv);
+      clusters("all", "");
       const set0 = $("mapUniverse").value;
-      await until(() => { paint(); const m = mapTree(); return !!(m && m.tree && m.win === "all" && _mapTree.key === comoveWindow("map").key + "|" + set0); }, 180000);   // the lifelong tree builds once on this server (seconds over thousands of candles)
+      await until(() => { paint(); const m = mapTree(); return !!(m && m.now && m.tree && m.win === "all" && !m.cad && _mapTree.key === comoveWindow("map").key + "|" + set0); }, 180000);
       const m = mapTree();
       const treeOk = !!(m && m.tree && m.win === "all" && m.tree.win === "all" && /\|all\|/.test(m.tree.key || "") && (m.tree.root.children || []).length >= 2);
       const asked = _cmwS.key(comoveWindow("map").win, comoveWindow("map").res, comoveWindow("map").b, mapPrev(comoveWindow("map"), set0), set0, comoveWindow("map").cad), askedOk = /[?&]win=all(&|$)/.test(asked);
-      const aside = $("cmWindow").style.display === "none" && $("cmWindowLbl").style.display === "none" && $("cmWinAll").style.display !== "none" && $("cmWinRes").style.display !== "none";
-      await until(() => { paint(); return $("legClu").textContent.includes("lifelong clusters"); }, 60000);
-      const legendOk = $("legClu").textContent.includes("lifelong clusters") && $("legClu").textContent.includes("all history to");
-      const btnOk = $("clustersBtn").style.display !== "none";
-      const fitKey = Object.keys(_fit).find(k => k.startsWith("cluster|" + set0 + "|") && k.split("|")[3] === "all");   // the size menu's fit asked with the lifelong window as the word all
-      await until(() => !!(fitKey && _fit[fitKey]), 60000);
-      const fitOk = !!(fitKey && _fit[fitKey] && !_fit[fitKey].error && Object.keys(_fit[fitKey]).length > 0);
-      const grp = grpDefault("cluster"), recipeOk = !!(grp && grp.window === "all" && grpRecipe(grp) && grpRecipe(grp).window === "all" && /all history/.test(grpWords(grp)));
-      $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
-      const back = $("cmWindow").style.display !== "none" && $("cmWinAll").style.display === "none" && comoveWindow("map").win !== "all";
-      ok = treeOk && askedOk && aside && legendOk && btnOk && fitOk && recipeOk && back;
-      note = "the size menu's fit asked with the window all and answered=" + fitOk + " \u00b7 the tree over the window all adopted=" + treeOk + " (asked " + (asked.match(/win=[^&]*/) || [""])[0] + ", " + (m && m.tree ? (m.tree.root.children || []).length : "?") + " masses at the root)=" + askedOk + " \u00b7 the window select aside, its words shown, the size still chosen=" + aside
-        + " \u00b7 legend says lifelong clusters over all history=" + legendOk + " \u00b7 the clusters button exists=" + btnOk + " \u00b7 the grouping a rule row names carries window all=" + recipeOk + " \u00b7 back to the tree: the select returns=" + back
-        + (ok ? "" : " \u00b7 legend=" + JSON.stringify($("legClu").textContent.slice(0, 160)) + " \u00b7 words=" + JSON.stringify(grp ? grpWords(grp) : null));
-    } catch (e) { note = "threw: " + (e && e.message); }
-    finally { $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint(); }
-    log(ok, "lifelong clusters: the group entry asks the tree over every candle known at the cursor (the window all), the window select steps aside and its words stand, the legend says lifelong clusters over all history, the clusters button exists, the grouping a rule row would name carries the window all; back to the cluster tree the select returns", note);
+      await until(() => { paint(); return /^clusters · all history to/.test($("legClu").textContent); }, 60000);
+      const legendOk = /^clusters · all history to .* · formed once, at the cursor/.test($("legClu").textContent);
+      const boxes = () => [...$("map").querySelectorAll("g.hdr")].map(g => d3.select(g).datum()).filter(d => d && d.data.nd && !d.data.container);
+      const noneBoxes = boxes(), noneOk = noneBoxes.length > 0 && noneBoxes.every(d => d.data.recipe && d.data.recipe.kind === "cluster");   // with none a box charts the moment's cluster
+      const btnNone = $("clustersBtn").style.display === "none";   // the stack's button rides on the cadence, not on the window
+      const grp = grpDefault("cluster"), recipeOk = !!(grp && grp.window === "all" && !grp.cadence && grpRecipe(grp) && grpRecipe(grp).window === "all" && /all history/.test(grpWords(grp)));
+      const cad = cadAbove(1);
+      clusters("-126", cad);
+      await mapFrameIs(() => { paint(); const m2 = mapTree(); return !!(m2 && m2.now && m2.win === 126 && m2.cad === cad) && /^clusters · 126 /.test($("legClu").textContent) && boxes().length > 0 && boxes().every(d => d.data.recipe || d.data.wait); }, 400000);   // the frame of these settings drawn (its legend), every box charting or waiting
+      await until(() => { paint(); return boxes().every(d => d.data.recipe); }, 400000);   // the lineages landed
+      const cb = boxes(), linBoxes = cb.length > 0 && cb.every(d => d.data.recipe.kind === "lineage" && d.data.recipe.cadence === cad && d.data.recipe.window === 126);
+      const hov = cb.map(d => d.data.hover || "").find(h => /lineage since/.test(h)) || "", hovOk = /lineage since \d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(hov);   // the lineage table's birth, as the stack says it
+      const btnCad = $("clustersBtn").style.display !== "none";
+      stackMode = "clusters"; paint();
+      await until(() => { paint(); return /LIFELONG CLUSTERS/.test($("stockTk").textContent) && /lineages alive at/.test($("stockRange").textContent); }, 180000);
+      const stackOk = /LIFELONG CLUSTERS/.test($("stockTk").textContent) && chartKind() === "lifelong";
+      stackMode = stackWas; paint();
+      ok = noEntry && savedOk && treeOk && askedOk && legendOk && noneOk && btnNone && recipeOk && linBoxes && hovOk && btnCad && stackOk;
+      note = "no lifelong entry, the window's last value all history=" + noEntry + " · a saved page naming it loads as clusters over all history, cadence none=" + savedOk + " · the tree over the window all=" + treeOk + " asked " + askedOk
+        + " · legend " + JSON.stringify($("legClu").textContent.slice(0, 120)) + " " + legendOk + " · with none every box the moment's cluster=" + noneOk + " (" + noneBoxes.length + ") and no stack button=" + btnNone + " · the rule row's grouping window all=" + recipeOk
+        + " · a count window (126) re-formed every " + cad + ": every box a lineage=" + linBoxes + " (" + cb.length + "), the hover's lineage birth=" + hovOk + ", the stack button=" + btnCad + ", the stack its lineages=" + stackOk;
+    } catch (e) { note = "threw: " + (e && e.message) + " · " + note; }
+    finally { stackMode = stackWas; clustersBack(); clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint(); }
+    log(ok, "clusters over all history: one entry, clusters - its window's last value all history asks the tree over every candle known at the cursor, the legend says both settings (all history, formed once at the cursor), the grouping a rule row would name carries the window all; the menu holds no lifelong entry and a saved page naming it loads as clusters over all history with the cadence none; a count window with a cadence gives a box its lineage, the hover its lineage facts and the stack its lineages", note);
   });
 
   // WHO IS ON THE MAP IS THE GROUPING'S FACT: a reading with no value for a name says so and removes nothing. On S&P 500 + macro under
@@ -1567,12 +1582,12 @@
     try {
       for (const dk of Object.keys(_dockOpen)) { _dockOpen[dk] = dk === "map"; }
       $("mapUniverse").value = "sp500macro"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); flush();
-      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      clusters("all", ""); flush();
       $("measureAs").value = "area"; $("measureAs").dispatchEvent(new Event("change")); flush();
       $("sizeMetric").value = "dollarvol"; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true })); flush();
       const read = async key => {                  // one colour's frame, landed: what it draws and what its legend says
         setColor(key);
-        await mapFrameIs(() => { paint(); return mapStamp("color") === key && mapStamp("size") === "dollarvol" && mapCluGate() === "ready" && /^lifelong clusters/.test($("legClu").textContent) && $("map").querySelectorAll("g.leaf").length > 50; }, 400000);
+        await mapFrameIs(() => { paint(); return mapStamp("color") === key && mapStamp("size") === "dollarvol" && mapCluGate() === "ready" && /^clusters · all history/.test($("legClu").textContent) && $("map").querySelectorAll("g.leaf").length > 50; }, 400000);
         paint();
         const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean);
         const names = new Set(), at = {}, grey = [];
@@ -1606,7 +1621,7 @@
       $("mapUniverse").value = was.uni; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); flush();
       $("sizeMetric").value = was.size; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true })); flush();
       $("measureAs").value = was.as; $("measureAs").dispatchEvent(new Event("change")); flush();
-      $("mapGroup").value = was.grp; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint();
+      clustersBack(); $("mapGroup").value = was.grp; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint();
     }
     log(ok, "the map's names are the grouping's: on S&P 500 + macro under lifelong clusters sized by dollar volume the colour return -> RS vs crowd -> return keeps the names drawn, the tile layout and the legend's tree counts; the names a colour has no value for draw grey, counted in words, saying why on hover; the legend's names not in the tree equal the server's tree facts", note);
   });
@@ -1655,12 +1670,12 @@
   // stack's subjects are the lineages in force at the tree's birth, each a line through every re-forming
   await step("the lineages in the stack: under lifelong clusters with a cadence the clusters button stacks the lineages in force at the tree's birth - each pane a lineage's recipe with the cadence and the birth, its header saying its names and since its birth, its line's first candle before the period before (continuous through the re-formings); the title counts them", async () => {
     let ok = false, note = "";
-    const grpWas = $("mapGroup").value, onWas = $("cmCadOn").checked, cadWas = $("cmCad").value, stackWas = stackMode, dockWas = { ..._dockOpen };
+    const grpWas = $("mapGroup").value, cadWas = $("cmCad").value, stackWas = stackMode, dockWas = { ..._dockOpen };
     try {
       _dockOpen.map = true; _dockOpen.chart = true; paint();
-      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      clusters("all", $("cmCad").value); flush();
       const sizes = [...$("cmCad").options].map(o => o.value), cad = sizes[Math.min(sizes.length - 1, sizes.indexOf(paneRes("map")) + 1)];
-      $("cmCadOn").checked = true; $("cmCadOn").dispatchEvent(new Event("input")); flush(); $("cmCad").value = cad; $("cmCad").dispatchEvent(new Event("input")); paint();
+      $("cmCad").value = cad; $("cmCad").dispatchEvent(new Event("input")); paint();
       const set0 = $("mapUniverse").value;
       await until(() => { paint(); const m = mapTree(); return !!(m && m.tree && m.cad === cad && m.win === "all" && _mapTree.key === comoveWindow("map").key + "|" + set0); }, 180000);
       const mT = mapTree();
@@ -1698,20 +1713,20 @@
         + " \u00b7 " + es.length + " lines landed, every first candle before the period before (" + nyLabel(prevBirth) + ")=" + continuous
         + " \u00b7 the averaging beside the stack=" + ddShown + ", 'when its members change' offered=" + memOn + ", chosen: " + tk1 + "'s pane asks with it=" + memLanded + ", its last close " + (lm ? lm.c.toFixed(3) : null) + " vs rebalanced " + (lr ? lr.c.toFixed(3) : null) + " (differs " + differs + ")" + (ok ? "" : " \u00b7 title=" + JSON.stringify(($("stockTk").textContent + " | " + $("stockRange").textContent).slice(0, 220)) + " \u00b7 hdrs=" + JSON.stringify(hdrs.slice(0, 4)) + " \u00b7 firsts=" + JSON.stringify(es.slice(0, 4).map(e => e.first)));
     } catch (e) { note = "threw: " + (e && e.message); }
-    finally { $("groupAvg").value = "rebal"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); stackMode = stackWas; $("cmCadOn").checked = onWas; $("cmCad").value = cadWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint(); }
+    finally { $("groupAvg").value = "rebal"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); stackMode = stackWas; $("cmCad").value = cadWas; clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint(); }
     log(ok, "the lineages in the stack: under lifelong clusters with a cadence the clusters button stacks the lineages in force at the tree's birth - each pane a lineage's recipe with the cadence and the birth, its header saying its names and since its birth, its line's first candle before the period before (continuous through the re-formings); the title counts them", note);
   });
 
   await step("the book's trades on every cluster's chart: the leader rule built in the editor (the close over its SMA 50 read as its rank among the lifelong clusters; buy within the top 3, sell outside it; TRADES the lifelong clusters, 3 slots) as a chip on the stack - each pane's boxes are the trades the book took on that cluster - the newest ones, those on the pane's candles - trade for trade (the fills' prices, in order) with the Strategy run's legs on it; SPY's pane draws none and says it is not one the strategy trades; the run names each cluster", async () => {
     const NAME = "the book's trades on every cluster's chart: the leader rule built in the editor (the close over its SMA 50 read as its rank among the lifelong clusters; buy within the top 3, sell outside it; TRADES the lifelong clusters, 3 slots) as a chip on the stack - each pane's boxes are the trades the book took on that cluster - the newest ones, those on the pane's candles - trade for trade (the fills' prices, in order) with the Strategy run's legs on it; SPY's pane draws none and says it is not one the strategy trades; the run names each cluster";
     let ok = false, note = "";
-    const grpWas = $("mapGroup").value, onWas = $("cmCadOn").checked, cadWas = $("cmCad").value, stackWas = stackMode, dockWas = { ..._dockOpen }, n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;
+    const grpWas = $("mapGroup").value, cadWas = $("cmCad").value, stackWas = stackMode, dockWas = { ..._dockOpen }, n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;
     const viewWas = { ...view };
     try {
       _dockOpen.map = true; _dockOpen.chart = true; paint();
-      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      clusters("all", $("cmCad").value); flush();
       const sizes = [...$("cmCad").options].map(o => o.value), cad = sizes[Math.min(sizes.length - 1, sizes.indexOf(paneRes("map")) + 2)];   // a cadence two sizes above the map's: fewer re-formings, so fewer lifelong clusters ever lived - the book over them runs in the suite's minutes (at the next size up the Strategy run outlasted the compute child's wait)
-      $("cmCadOn").checked = true; $("cmCadOn").dispatchEvent(new Event("input")); flush(); $("cmCad").value = cad; $("cmCad").dispatchEvent(new Event("input")); paint();
+      $("cmCad").value = cad; $("cmCad").dispatchEvent(new Event("input")); paint();
       const set0 = $("mapUniverse").value;
       await until(() => { paint(); const m = mapTree(); return !!(m && m.tree && m.cad === cad && m.win === "all" && _mapTree.key === comoveWindow("map").key + "|" + set0); }, 180000);
       const mT = mapTree();
@@ -1795,7 +1810,7 @@
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
     finally {
       activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush();
-      stackMode = stackWas; setView(viewWas, true); $("cmCadOn").checked = onWas; $("cmCad").value = cadWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint();
+      stackMode = stackWas; setView(viewWas, true); $("cmCad").value = cadWas; clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint();
     }
     log(ok, NAME, note);
   });
@@ -1882,7 +1897,7 @@
       note = "the status line counted=" + counted + " · first frame: one waiting container=" + oneWaiting + " (" + (top[0] && top[0].data ? String(top[0].data.name).slice(0, 60) : "-") + ") · every tile under it=" + allUnder + " (" + leaves.length + ") · dimmed at the token=" + dimmed + " · the legend says computing=" + legendWaits
         + " · landed=" + landed + ": " + (_mapSuper ? _mapSuper.sets : "?") + " sets as boxes, nothing waiting, tiles undimmed=" + boxesLanded;
     } catch (e) { note = "threw: " + (e && e.message); }
-    finally { window.fetch = fetch0; release(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint(); }
+    finally { window.fetch = fetch0; release(); clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint(); }
     log(ok, "a grouping whose boxes are on their way: one waiting container saying what computes, every tile dimmed under it, the legend saying so; the sets' boxes when they land", note);
   });
 
@@ -5388,12 +5403,12 @@
     const NAME = "a name's line against its group: on a name's chart the add row offers close ÷ the others of its group, its one choice the grouping (the map's first); SMA takes it as its input; a rule built in the editor on the two runs with every entry and exit at the next open after the chart's own crossing, with its cluster and with its sector; read at another grouping than the chart's, not";
     const back = await stage({ chart: ID.AAPL });
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value;
-    const mapWas = [["cmCad", $("cmCad").value], ["cmCadOn", $("cmCadOn").checked], ["mapGroup", $("mapGroup").value]];
+    const mapWas = [["cmCad", $("cmCad").value], ["cmWindow", $("cmWindow").value], ["mapGroup", $("mapGroup").value]];
     const setMap = (id, v) => { const e2 = $(id); if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("input", { bubbles: true })); flush(); };
     let ok = false, note = "";
     try {
       const sizes = [...$("cmCad").options].map(o => o.value), cad = sizes[Math.min(sizes.length - 1, sizes.indexOf(paneRes("map")) + 2)];   // as the lifelong strategy's step: fewer re-formings, fewer lifelong clusters
-      setMap("mapGroup", "life"); setMap("cmCadOn", true); setMap("cmCad", cad);
+      setMap("mapGroup", "tree"); setMap("cmWindow", "all"); setMap("cmCad", cad);
       click(periodBtn("1Y")); paint();
       await until(() => lenIs("1Y"), 15000);
       let W = null;
@@ -5729,7 +5744,7 @@
   // pane to its wait, in words carrying done and total; when the table is made the chart opens on that box's lifelong cluster by itself.
   await step("a click on a lifelong cluster whose history is being made: the chart pane says what is made and how far (the server's done of total) and the time left, and opens the cluster's chart by itself when it is made - no second click", async () => {
     let ok = false, note = "";
-    const grpWas = $("mapGroup").value, onWas = $("cmCadOn").checked, cadWas = $("cmCad").value, dockWas = { ..._dockOpen }, tkWas = selectedTicker, fetch0 = window.fetch;
+    const grpWas = $("mapGroup").value, cadWas = $("cmCad").value, dockWas = { ..._dockOpen }, tkWas = selectedTicker, fetch0 = window.fetch;
     try {
       _dockOpen.map = true; _dockOpen.chart = true; selectedTicker = ID.AAPL; flush();
       const sizes = [...$("cmCad").options].map(o => o.value), cad = sizes[Math.min(sizes.length - 1, sizes.indexOf(paneRes("map")) + 1)], total = 463;
@@ -5742,8 +5757,8 @@
         }
         return fetch0(u, o);
       };
-      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); flush();
-      $("cmCadOn").checked = true; $("cmCadOn").dispatchEvent(new Event("input")); flush(); $("cmCad").value = cad; $("cmCad").dispatchEvent(new Event("input")); paint();
+      clusters("all", $("cmCad").value); flush();
+      $("cmCad").value = cad; $("cmCad").dispatchEvent(new Event("input")); paint();
       const set0 = $("mapUniverse").value, boxes = () => [...$("map").querySelectorAll("g.hdr")].map(g => ({ g, d: d3.select(g).datum() })).filter(h => h.d && h.d.data.want);
       await until(() => { paint(); const m = mapTree(); return !!(m && m.now && m.cad === cad && _mapTree.key === comoveWindow("map").key + "|" + set0) && boxes().length > 0; }, 180000);
       const h0 = boxes()[0];
@@ -5760,7 +5775,7 @@
       ok = asks === 3 && saidAt && stayed && opened && itsOwn;
       note = "rigged computing answers " + asks + " \u00b7 the chart pane said " + JSON.stringify(words.slice(0, 3)) + " " + saidAt + " \u00b7 the chart behind it kept " + stayed + " \u00b7 opened by itself on " + tickerOf(want.name) + "'s lifelong cluster " + opened + " " + JSON.stringify(rec) + " " + itsOwn;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
-    finally { window.fetch = fetch0; _wantGroup = null; $("cmCadOn").checked = onWas; $("cmCad").value = cadWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
+    finally { window.fetch = fetch0; _wantGroup = null; $("cmCad").value = cadWas; clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
     log(ok, "a click on a lifelong cluster whose history is being made: the chart pane says what is made and how far (the server's done of total) and the time left, and opens the cluster's chart by itself when it is made - no second click", note);
   });
 
@@ -6713,13 +6728,13 @@
       _subjects = rigged; flush();
       const riggedOpt = [...$("indType").options].find(o => o.value === "ema"), riggedOk = !!riggedOpt && riggedOpt.disabled && riggedOpt.textContent.includes("rigged reason");
       _subjects = S; flush();
-      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      clusters("all", cadAbove(1));
       for (const [stack, kind] of [["clusters", "lifelong"], ["sectors", "sector"]]) {
         stackMode = stack; flush();
         if (chartKind() !== kind) { bad.push(stack + ": the chart reads as " + chartKind()); continue; }
         check(kind);
       }
-      stackMode = stackWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      stackMode = stackWas; clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush();
       // A GREYED PICK ON A GROUP'S CHART: it stays, says why, adds nothing; 'on' a security it is a name's
       chartGroupAvg("rig add row", rigRecipe(dates.length - 600, 1, 3)); flush();
       const kindGroup = chartKind() === "group";
@@ -6750,7 +6765,7 @@
       ok = !bad.length && riggedOk && kindGroup && noAdd && onName && atPane && funds && seen.lifelong > 0 && nameGreys === eachKeys && eachKeys.includes('"others"');
       note = (bad.length ? bad.slice(0, 6).join(" | ") + " · " : "") + "greyed per kind " + JSON.stringify(seen) + " · a name greys " + nameGreys + " · a rigged set moves the menu " + riggedOk + " · on a group's chart the row reads as a group " + kindGroup + " · a greyed pick adds nothing and says why " + noAdd + " (" + said.slice(0, 80) + ") · on QQQ it is a name's " + onName + " · a refused indicator's words at its pane " + atPane + " (" + atrWords.slice(0, 50) + ") · the sector stack follows the set " + funds;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
-    finally { _subjects = setNow || _subjects; stackMode = stackWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); activeInds.length = n0; $("indOn").value = onWas; $("indType").value = typeWas; selectedTicker = tkWas; flush(); }
+    finally { _subjects = setNow || _subjects; stackMode = stackWas; clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); activeInds.length = n0; $("indOn").value = onWas; $("indType").value = typeWas; selectedTicker = tkWas; flush(); }
     log(ok, NAME, note);
   });
 
@@ -6833,7 +6848,7 @@
       set(P, "sec", ""); await answered();
       // A CHART OF A GROUP, OF A SECTOR, OF A LIFELONG CIRCLE: no ticker, each line by the server's word; a part or an ATR it does not take greyed
       const atrWhy = (await fetch("/vocab?group=1&s=" + encodeURIComponent("atr:14")).then(r => r.json())).group.refused;
-      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      clusters("all", cadAbove(1));
       for (const [stack, kind] of [["sectors", "sector"], ["clusters", "lifelong"]]) {
         stackMode = stack; flush();
         const K = S.kinds[kind];
@@ -6846,7 +6861,7 @@
         set(P, "part", "volume"); same(kind + " chart: read as", el(P, "rank"), K.read_as);
         set(P, "chip", ""); flush();
       }
-      stackMode = stackWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      stackMode = stackWas; clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush();
       await answered();
       // THE EXECUTION: what a line cannot take says why; until the server has said, resting needs a level
       const execOpt = v => [...el("buy.0", "exec").options].find(o => o.value === v), restWhy = S.grammar.execs.find(x => x.key === "resting").needs_level;
@@ -6865,7 +6880,7 @@
       ok = bad.length === 0 && noneOk && noUniChip && execOk && rigged;
       note = (bad.length ? "NOT THE SET: " + bad.slice(0, 8).join(" | ") + " (" + bad.length + ")" : "every select of every kind is the set") + " · a name no set holds says so " + noneOk + " (" + facts.groups.sector.why + ") · a universe's breadth adds nothing to the chart " + noUniChip + " · resting greyed with its reason until the server has said " + execOk + " · a rigged set moves the menu " + rigged;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
-    finally { _subjects = setNow || _subjects; stackMode = stackWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); activeInds.length = n0; $("indType").value = typeWas; _ruleEdId = edWas; selectedTicker = tkWas; flush(); }
+    finally { _subjects = setNow || _subjects; stackMode = stackWas; clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); activeInds.length = n0; $("indType").value = typeWas; _ruleEdId = edWas; selectedTicker = tkWas; flush(); }
     log(ok, NAME, note);
   });
 
@@ -7195,7 +7210,7 @@
       note = "no custom, Distance to SMA offered " + noCustom + " · the period box after the measure box " + !!boxAfter + " · count gone, size kept " + winOk + " · served " + cv.length + " distances (" + cv.filter(v => v > 0).length + " above) " + served
         + " · signed, centre 0 offered " + signedOk + " · AAPL on the map " + (C[ID.AAPL] == null ? null : C[ID.AAPL].toFixed(5)) + " vs its chart " + (chartV == null ? null : chartV.toFixed(5)) + " same " + same + " · tiles " + tiles;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
-    finally { $("colorMetric").value = colWas; $("colorMetric").dispatchEvent(new Event("change")); flush(); $("colorParamN").value = nWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("change")); flush(); _cur.map = curWas; flush(); }
+    finally { $("colorMetric").value = colWas; $("colorMetric").dispatchEvent(new Event("change")); flush(); $("colorParamN").value = nWas; clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("change")); flush(); _cur.map = curWas; flush(); }
     log(ok, NAME, note);
   });
   await step("net flow on the chart: 'net flow' in the add menu by the table's word and a sum of money flow built by hand are one chip 'net flow 21' in a pane of its own, the map's box says the same word, AAPL's value the treemap's net flow at the cursor", async () => {
@@ -7240,7 +7255,7 @@
       for (const x of [d, d2]) { if (x) { const i = activeInds.indexOf(x); if (i >= 0) { activeInds.splice(i, 1); } } }
       $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change", { bubbles: true }));
       $("colorMetric").value = colWas; $("colorMetric").dispatchEvent(new Event("change")); $("colorOffset").value = offWas; $("colorOffset").dispatchEvent(new Event("change"));
-      $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("change")); if (curWas !== undefined) { _cur.map = curWas; } selectedTicker = tkWas; flush();
+      clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("change")); if (curWas !== undefined) { _cur.map = curWas; } selectedTicker = tkWas; flush();
     }
     log(ok, NAME, note);
   });
@@ -8132,7 +8147,7 @@
   await step("the lifelong clusters as a strategy's universe: TRADES offers them - unfinished, and said, until the treemap names a clustering with a cadence; chosen, the rule trades every lifelong cluster of the treemap's clustering as it stands (universe, window, size, cadence) with the chart's averaging, its own averaging select after it, the slots after that, the words saying so", async () => {
     const NAME = "the lifelong clusters as a strategy's universe: TRADES offers them - unfinished, and said, until the treemap names a clustering with a cadence; chosen, the rule trades every lifelong cluster of the treemap's clustering as it stands (universe, window, size, cadence) with the chart's averaging, its own averaging select after it, the slots after that, the words saying so";
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
-    const grpWas = $("mapGroup").value, onWas = $("cmCadOn").checked, cadWas = $("cmCad").value, avgWas = $("groupAvg").value, dockWas = { ..._dockOpen };
+    const grpWas = $("mapGroup").value, cadWas = $("cmCad").value, avgWas = $("groupAvg").value, dockWas = { ..._dockOpen };
     let ok = false, note = "";
     try {
       selectedTicker = ID.AAPL; _dockOpen.chart = true; _dockOpen.map = true;
@@ -8152,14 +8167,14 @@
       const candle = async (p2, part) => { set(p2, "chip", "candle"); set(p2, "part", part); set(p2, "res", "1D"); await settle(p2); };
       await candle("buy.0.while.0", "close"); set("buy.0.while.0", "what", "above"); set("buy.0.while.0", "obj", String(s50.id)); set("buy.0", "exec", "next_open");
       await candle("sell.0.while.0", "close"); set("sell.0.while.0", "what", "below"); set("sell.0.while.0", "obj", String(s50.id)); set("sell.0", "exec", "next_open");
-      $("cmCadOn").checked = false; $("cmCadOn").dispatchEvent(new Event("input")); flush();
+      $("cmCad").value = ""; $("cmCad").dispatchEvent(new Event("input")); flush();
       set("rule", "universe", "lineages");
       set("rule", "slots", "3");
       const offered = [...el("rule", "universe").options].some(o => o.value === "lineages" && o.textContent === "the lifelong clusters");
-      const unnamed = ruleServer(d, 0, 10) === null && ed.textContent.includes("set the treemap to lifelong clusters with a cadence");
-      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      const unnamed = ruleServer(d, 0, 10) === null && ed.textContent.includes("set the treemap's clusters to a cadence");
+      clusters("all", $("cmCad").value); flush();
       const sizes = [...$("cmCad").options].map(o => o.value), cad = sizes[Math.min(sizes.length - 1, sizes.indexOf(paneRes("map")) + 1)];
-      $("cmCadOn").checked = true; $("cmCadOn").dispatchEvent(new Event("input")); flush(); $("cmCad").value = cad; $("cmCad").dispatchEvent(new Event("input")); flush();
+      $("cmCad").value = cad; $("cmCad").dispatchEvent(new Event("input")); flush();
       $("groupAvg").value = "members"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); flush();
       set("rule", "universe", ""); set("rule", "universe", "lineages"); set("rule", "slots", "3");   // chosen again: the treemap's clustering as it stands now
       const w = comoveWindow("map"), want = { lineages: { g: "cluster", set: $("mapUniverse").value, window: w.win, res: w.res, cadence: cad }, avg: "members" };
@@ -8174,7 +8189,7 @@
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas;
-      $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); $("cmCadOn").checked = onWas; $("cmCad").value = cadWas; $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint();
+      $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); $("cmCad").value = cadWas; clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint();
     }
     log(ok, NAME, note);
   });
@@ -8230,7 +8245,7 @@
     finally {
       setStrategy("none"); if (skWas !== "none") { setStrategy(skWas); }
       activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; panelOpen = panelWas;
-      $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint();
+      clustersBack(); $("mapGroup").value = grpWas; $("mapGroup").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); paint();
     }
     log(ok, NAME, note);
   });
@@ -9157,7 +9172,7 @@
       note = "the basket size box shown=" + shown + " | " + N + " names in " + B.length + " boxes of " + sizes.slice(0, 3).join(",") + " .. " + sizes[sizes.length - 1] + "=" + cut20 + " | each box above the next=" + ranked + " | named=" + named + " (" + B[0].name + ") | caption=" + cap + " | size 50 -> " + _mapRanked.baskets.length + " boxes=" + reshaped + " | the top header charts its 50 members=" + charted;
       note += " | the server's ranking as of " + dates[iC] + " = the map's own beta ordering, value for value: " + seamOk + " (" + flat.length + " / " + byDerive.length + ") | the header charted the box's own members, chosen at " + (inst && sgm(key).born) + ": " + charted;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("mapGroup").value = gWas; $("rankN").value = nWas; thumb("slider", sliderWas); $("sizeMetric").value = sizeWas; $("sizeMetric").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); selectedTicker = selWas; $("mapGroup").dispatchEvent(new Event("input")); paint(); }
+    finally { clustersBack(); $("mapGroup").value = gWas; $("rankN").value = nWas; thumb("slider", sliderWas); $("sizeMetric").value = sizeWas; $("sizeMetric").dispatchEvent(new Event("input")); flush(); Object.assign(_dockOpen, dockWas); selectedTicker = selWas; $("mapGroup").dispatchEvent(new Event("input")); paint(); }
     log(ok, "ranked baskets: every 20 names by the measure one box, highest first, the size box reshapes it, a header charts the basket", note);
   });
 
@@ -9429,13 +9444,12 @@
   // count alike; the names that left are said on its header's hover, never charted.
   await step("a cluster's members are the names its box draws: under lifelong clusters a box whose circle clustered names that left the set charts its names at the moment, the box's count, every tile it draws and none that left; its header's hover counts those that left", async () => {
     let ok = false, note = "";
-    const was = { uni: $("mapUniverse").value, grp: $("mapGroup").value, cad: $("cmCadOn").checked, sel: selectedTicker, chart: _dockOpen.chart }, dockWas = { ..._dockOpen }, panelWas = panelOpen;
+    const was = { uni: $("mapUniverse").value, grp: $("mapGroup").value, win: $("cmWindow").value, cad: $("cmCad").value, sel: selectedTicker, chart: _dockOpen.chart }, dockWas = { ..._dockOpen }, panelWas = panelOpen;
     try {
       for (const dk of Object.keys(_dockOpen)) { _dockOpen[dk] = dk === "map"; }
       panelOpen = false;
       $("mapUniverse").value = "sp500"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); flush();
-      $("cmCadOn").checked = false; $("cmCadOn").dispatchEvent(new Event("input")); flush();
-      $("mapGroup").value = "life"; $("mapGroup").dispatchEvent(new Event("input")); flush();
+      clusters("all", ""); flush();
       const left = () => [...$("map").querySelectorAll("text.sector-label, text.sub-label")].filter(t2 => { const d2 = d3.select(t2).datum(), sp = t2.querySelector("tspan"); return d2 && d2.data && d2.data.nd && !d2.data.own && d2.data.gone > 0 && sp && sp.textContent.trim(); });
       await mapFrameIs(() => { paint(); const m = mapTree(); return !!(m && m.tree && m.win === "all" && m.tree.held) && mapCluGate() === "ready" && left().length > 0; }, 400000);
       paint();
@@ -9463,8 +9477,7 @@
       if (INSTR[key]) { delete INSTR[key]; }
     } catch (e) { note = "threw: " + (e && e.message); }
     finally {
-      $("mapGroup").value = was.grp; $("mapGroup").dispatchEvent(new Event("input")); flush();
-      $("cmCadOn").checked = was.cad; $("cmCadOn").dispatchEvent(new Event("input")); flush();
+      clustersBack(); $("mapGroup").value = was.grp; $("mapGroup").dispatchEvent(new Event("input")); flush();
       $("mapUniverse").value = was.uni; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); flush();
       Object.assign(_dockOpen, dockWas); panelOpen = panelWas; selectedTicker = was.sel; _dockOpen.chart = was.chart; paint();
     }
@@ -9561,18 +9574,18 @@
   // of number and name a narrow box keeps is the standing ruling (the number outranks the name while it fits); nothing here decides it.
   await step("treemap: a territory narrower than its name keeps its header - cut, its whole name on hover, a click charts the cluster", async () => {
     let ok = false, note = "", key = "";
-    const was = { uni: $("mapUniverse").value, grp: $("mapGroup").value, cad: $("cmCadOn").checked, size: $("sizeMetric").value, as: $("measureAs").value, color: $("colorMetric").value };
+    const was = { uni: $("mapUniverse").value, grp: $("mapGroup").value, win: $("cmWindow").value, cad: $("cmCad").value, size: $("sizeMetric").value, as: $("measureAs").value, color: $("colorMetric").value };
     const dockWas = { ..._dockOpen }, panelWas = panelOpen, selWas = selectedTicker, el = $("map"), flexWas = el.style.flex;
     const set = (id, v, ev) => { $(id).value = v; $(id).dispatchEvent(new Event(ev, { bubbles: true })); flush(); };
     try {
       for (const dk of Object.keys(_dockOpen)) { _dockOpen[dk] = dk === "map" || dk === "chart"; }
       panelOpen = false; paint();
-      set("mapUniverse", "sp500", "change"); $("cmCadOn").checked = false; $("cmCadOn").dispatchEvent(new Event("input")); flush();
-      set("mapGroup", "life", "input"); set("measureAs", "area", "change"); set("sizeMetric", "marketcap", "change"); set("colorMetric", "return", "change");
+      set("mapUniverse", "sp500", "change");
+      set("mapGroup", "tree", "input"); set("cmWindow", "all", "input"); set("cmCad", "", "input"); set("measureAs", "area", "change"); set("sizeMetric", "marketcap", "change"); set("colorMetric", "return", "change");
       el.style.flex = "0 0 320px"; paint();
       const nameOf = d => String(d.data.label != null ? d.data.label : d.data.name);
       const hdrs = () => [...el.querySelectorAll("g.hdr")].map(g => ({ g, d: d3.select(g).datum() })).filter(h => !!h.d);
-      await mapFrameIs(() => { paint(); return /^lifelong clusters · /.test($("legClu").textContent) && mapStamp("color") === "return" && mapStamp("size") === "marketcap" && _mapBox.w <= 320 && el.querySelectorAll("g.leaf").length > 0; }, 400000); paint();   // the lifelong frame laid in the narrow box
+      await mapFrameIs(() => { paint(); return /^clusters · all history to/.test($("legClu").textContent) && mapStamp("color") === "return" && mapStamp("size") === "marketcap" && _mapBox.w <= 320 && el.querySelectorAll("g.leaf").length > 0; }, 400000); paint();   // the lifelong frame laid in the narrow box
       const have = new Set(hdrs().map(h => h.d)), owed = new Set();   // every box a drawn tile sits in is owed a header (a block of one tile repeats its cell, a flat plane has none)
       for (const g of el.querySelectorAll("g.leaf")) { let n = d3.select(g).datum().parent; while (n && n.depth >= 1) { owed.add(n); n = n.parent; } }
       const due = [...owed].filter(b => !(b.data && b.data.flat) && !(b.children.length === 1 && b.children[0].data && b.children[0].data.row));
@@ -9612,8 +9625,7 @@
     finally {
       if (key && INSTR[key] && INSTR[key].synth) { delete INSTR[key]; }
       el.style.flex = flexWas;
-      set("colorMetric", was.color, "change"); set("sizeMetric", was.size, "change"); set("measureAs", was.as, "change"); set("mapGroup", was.grp, "input");
-      $("cmCadOn").checked = was.cad; $("cmCadOn").dispatchEvent(new Event("input")); flush(); set("mapUniverse", was.uni, "change");
+      set("colorMetric", was.color, "change"); set("sizeMetric", was.size, "change"); set("measureAs", was.as, "change"); $("cmWindow").value = was.win; $("cmCad").value = was.cad; set("mapGroup", was.grp, "input"); set("mapUniverse", was.uni, "change");
       Object.assign(_dockOpen, dockWas); panelOpen = panelWas; selectedTicker = selWas; paint();
     }
     log(ok, "treemap: a territory narrower than its name keeps its header - cut, its whole name on hover, a click charts the cluster", note);
