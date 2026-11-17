@@ -97,7 +97,8 @@ WORDS = {
                        "above_zero": ("line is above zero", None), "below_zero": ("line is below zero", None)}},
     "line": {"when": {"cross_up": ("crosses above", "number|line"), "cross_down": ("crosses below", "number|line")},
              "while": {"above": ("is above", "number|line"), "below": ("is below", "number|line")}},
-    "rank": {"when": {"enter": ("enters the top", "number"), "leave": ("leaves the top", "number")},             # A RANK IN A UNIVERSE (rank.py, 2026-10-21): a place, 1 the largest - against a count
+    "rank": {"when": {"enter": ("enters the top", "number"), "leave": ("leaves the top", "number"),
+                      "enter_bottom": ("enters the bottom", "number"), "leave_bottom": ("leaves the bottom", "number")},             # A RANK IN A UNIVERSE (rank.py, 2026-10-21): a place, 1 the largest - against a count
              "while": {"top": ("is within the top", "number"), "nottop": ("is outside the top", "number"),
                        "bottom": ("is within the bottom", "number"), "notbottom": ("is outside the bottom", "number")}},   # ONE LINE OF PLACES READ FROM EITHER END: the bottom the same chip's place counted from the smallest (group_facts.place_among)
 }
@@ -130,6 +131,8 @@ def family(spec):
     import indicators as _ind
     if not isinstance(spec, str):
         return None
+    if _ind.is_each(spec):                                     # A MEMBER'S LINE (each): the words of the line each member reads - a rule reads it for the member, on a group's chart
+        return family(_ind.split_of(_ind.split_source(spec)[0])[1])
     if _ind.ratio_sep(spec) or book_line(spec):
         return "line"
     name = _ind.spec_name(spec) or ""
@@ -174,6 +177,8 @@ def unit_of(spec, chart=None):
     bk = book_line(spec)
     if bk:
         return ("price", chart) if BOOK[bk][0] == "price" else (BOOK[bk][0],)
+    if _ind.is_each(spec):                                     # a member's line: the unit of the line each member reads
+        return unit_of(_ind.split_of(_ind.split_source(spec)[0])[1], chart)
     rt = _ind.split_ratio(spec)
     if rt is not None:                                          # A RATIO (2026-10-20): its own kind of number - what A measures over what B measures;
         outers, a, b = rt                                       # A DISTANCE (2026-10-21, A~%~B = A / B - 1): a share, signed - its own kind too; the machines around it carry its unit out

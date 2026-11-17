@@ -1023,6 +1023,22 @@ def _places_rig(chk):
             rb_r == [{"i": 0, "n": 5, "ids": list("ABCDE")}, {"i": 3, "n": 5, "ids": list("ABCDF")}] and rb_o == [{"i": 0, "n": 0, "ids": []}, {"i": 1, "n": 4, "ids": list("BCDE")}, {"i": 4, "n": 4, "ids": list("BCDF")}]
             and bases_in("sma:20(close~/~othersgeo" + T + ")") == ["othersgeo" + T] and bases_in("rank" + T + "(dollars)~/~othersgeo" + T) == ["rank" + T + "(dollars)", "othersgeo" + T] and bases_in("sma:20(close)") == [],
             (rb_r, rb_o))
+
+        def door_ends(cols):
+            """THE DOOR READS A PLACE BY ITS END: every name's series asked from the top is the hand's top row, from the bottom the hand's bottom row (its valued slots)."""
+            got = {}
+            for i_, nm in enumerate(ids):
+                want = {"top": np.asarray(top[i_], dtype=float), "bottom": np.asarray(bottom[i_], dtype=float)}
+                for end_ in ENDS:
+                    c_ = cols("rank" + T + "(dollars)", g["res"], nm, None, None, _c.SESSION, end_)["c"]
+                    got[(nm, end_)] = np.asarray(c_, dtype=float).tolist()
+                    if not same(c_, want[end_][~np.isnan(want[end_])]):
+                        return False, got
+            return True, got
+        ok_, got_ = door_ends(columns)
+        chk("THE DOOR READS A PLACE BY ITS END: each name's series asked from the bottom is its bottom row by hand, from the top its top row (a rule's 'is within / enters / leaves the bottom' reads the first)", ok_, got_)
+        top_door = lambda spec, size, name, t0, t1, parts, end_: columns(spec, size, name, t0, t1, parts, "top")   # broken on purpose: the door reads the top table for a bottom ask
+        chk("...RED with the door reading the top table for a bottom ask", not door_ends(top_door)[0])
         # THE OWNER'S WORD, EACH BREAK RED: the one definition replaced by a wrong one, the hand table above must turn red - ties counted apart,
         # a member with no value counted (last), the count counting the unplaced
         owner = globals()["place_among"]

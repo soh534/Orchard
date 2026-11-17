@@ -2561,6 +2561,8 @@ function chartKind() {                               // the kind of subject the 
   const r = INSTR[selectedTicker];
   return r && r.synth ? ({ lineage: "lifelong", sector: "sector" })[r.kind] || "group" : "name";
 }
+function isEachChip(x) { const s_ = x && x.key !== "rule" ? indSpec(x, 0, 10) : null, v = s_ ? ruleVocab(s_) : null; return !!v && v.member === true; }   // a line drawn for each member of the group on view (the server's word: each(L)): the member's line, read by a row whose subject is the member
+function memberGroupWord() { return subjectWord().replace(/ \(each pane's own\)$/, ""); }   // the group the member is ranked inside: the one on view, in its own word
 function rowKind(r) {                                // the kind of subject a row reads: a universe, the ticker's group, another security, or what the chart shows
   return r.uni ? "universe" : r.gsub ? ((r.grp || {}).g === "sector" ? "sector" : "group") : r.on ? "name" : chartKind();
 }
@@ -2632,6 +2634,7 @@ function refSpec(r) {                                // A LINE IN A ROW AS THE E
   if (r.chip === "position") { return r.part ? "position:" + r.part + (r.part === "held" && r.res ? "~s/" + r.res : "") : null; }   // THE POSITION'S LINES (2026-10-17 / 18): the book's entry price, share sold, the candles held on its candles
   if (r.chip === "trade") { return r.part ? "trade:" + r.part : null; }   // THE LAST TRADE'S LINE (2026-10-18): its gain in percent
   const x = activeInds.find(y => y.id === r.chip); if (!x || x.key === "rule") { return null; }
+  if (r.member) { const s_ = indSpec(x, 0, 10); return !s_ ? null : r.rank === "member" ? s_.replace(/^(.*?)((?:~s[^()]*)?)$/, "rank($1)$2") : s_; }   // THE MEMBER'S LINE: the chip drawn for each member, read for the member - as is, or its rank inside the group on view (each(rank(L)))
   if (!r.on && (!r.res || !rowHasOwnSize(r)) && !r.rank) { return indSpec(x, 0, 10); }   // the row changes nothing: the chip's own spec, whole (a two-sided chip carries its sizes inside - a tag after it was a second size, found on the live sleeves 2026-10-23)
   const base = indSpecLine(x, 0, 10); if (!base) { return null; }
   const own = indSizeOf(x), on = r.on || x.on || "", res = own ? (r.rank ? own : x.key === "ratio" ? x.sres || "" : sizeTagOf(x) || "") : r.res || "", tag = on || res ? "~s" + on + (res ? "/" + res : "") : "";   // the row's subject and candles over the chip's own
@@ -2680,7 +2683,8 @@ function refWords(r) {                               // A LINE IN A ROW IN WORDS
     const head = r.rank === "gamong" ? metric + " \u00b7 " + grpWords(r.grp) + "'s rank among " + groupWords((r.grp || {}).g)[1] : grpWords(r.grp) + "'s " + metric;
     return head + " \u00b7 " + (indSizeOf(x) ? sizeWords(indSizeOf(x)) : "as the chart") + spanWords(r);
   }
-  const rankWords = r_ => r_.rank === "gin" ? " \u00b7 rank inside " + grpWords(r_.grp) : r_.rank ? " \u00b7 rank in " + uniName(r_.rank) : "";
+  const rankWords = r_ => r_.rank === "member" ? " \u00b7 its rank inside " + memberGroupWord() : r_.rank === "gin" ? " \u00b7 rank inside " + grpWords(r_.grp) : r_.rank ? " \u00b7 rank in " + uniName(r_.rank) : "";
+  if (r.member) { const x = activeInds.find(y => y.id === r.chip); return "the member's " + ruleLabel(x) + rankWords(r) + spanWords(r); }   // the member's line, as the chart names it
   if (r.chip === "candle") { return (r.on ? tickerOf(r.on) + "'s " : "") + (r.part ? partWords(r.part) : "(a part)") + rankWords(r) + " \u00b7 " + (r.res ? sizeWords(r.res) : "as the chart") + spanWords(r); }
   if (r.chip === "position") { return "the position's " + (r.part ? bookWords("position:" + r.part) : "(a part)") + (r.part === "held" ? " \u00b7 " + (r.res ? sizeWords(r.res) : "as the chart") : ""); }
   if (r.chip === "trade") { return "the last trade's " + (r.part ? bookWords("trade:" + r.part) : "(a part)"); }
@@ -3015,9 +3019,9 @@ function ruleEditorHtml() {
   const G = _subjects.grammar, W = G.row, setOf = r => _subjects.kinds[rowKind(r)];
   const sel = (p, f, inner) => `<select data-p="${p}" data-f="${f}">${inner}</select>`;
   const groupWhy = x => { const w = ruleGroupWord(indSpecLine(x, 0, 10)); return w === undefined ? "asking the server ..." : w.refused || null; };   // why a group cannot read a line: the server's own words, nothing guessed here
-  const chipItems = (c, moment) => {                 // the lines on the chart this row's subject reads: another subject's its own alone; each with why it cannot be chosen
-    const kind = rowKind(c), mine = x => c.gsub ? !!x.grp && canon(x.grp) === canon(c.grp) : c.uni ? false : c.on ? x.on === c.on : true;
-    return C.filter(r => mine(r.x)).map(r => { const why = r.why || (moment && !r.v.when.length ? W.no_moments : null) || (kind !== "name" && !r.x.on && !r.x.grp ? groupWhy(r.x) : null); return { key: r.x.id, words: ruleLabel(r.x), taken: !why, why }; });
+  const chipItems = (c, moment) => {                 // the lines on the chart this row's subject reads: another subject's its own alone; the member's, the lines drawn for each member; each with why it cannot be chosen
+    const kind = rowKind(c), mine = x => c.member ? isEachChip(x) : c.gsub ? !!x.grp && canon(x.grp) === canon(c.grp) : c.uni ? false : c.on ? x.on === c.on : true;
+    return C.filter(r => mine(r.x)).map(r => { const why = (!c.member && isEachChip(r.x) ? W.each_member : null) || r.why || (moment && !r.v.when.length ? W.no_moments : null) || (kind !== "name" && !r.x.on && !r.x.grp && !c.member ? groupWhy(r.x) : null); return { key: r.x.id, words: ruleLabel(r.x), taken: !why, why }; });
   };
   const lineMenu = (ln, c, moment, sell) => {        // A ROW'S LINE IS AN INPUT: what its subject holds of its own (the candle and its facts, the book's lines, a group's line and breadth) and the chips on the chart it reads - nothing else; to read another, add it to the chart first
     const swing = !!ruleMoment(ln) && ruleFamily(ln.when.chip) === "swings", own = [], S = setOf(c);
@@ -3036,7 +3040,7 @@ function ruleEditorHtml() {
   };
   const rowInfo = c => {                             // a row's line: its words (the engine's, asked by its spec) and why it cannot be read yet
     if (c.chip === "candle" || c.chip === "position" || c.chip === "trade" || c.chip === "breadth") { const v = rowVocab(c); return { v, why: c.chip !== "breadth" && !c.part ? "choose its part" : c.chip === "breadth" && !refSpec(c) ? "its SMA's period" : v === undefined ? "asking the server ..." : v === null ? "it has no words a rule can use" : v.refused || v.error || null }; }
-    if (c.gsub || c.rank || c.on || c.res) { const v = rowVocab(c); return { v, why: !refSpec(c) ? "its grouping" : v === undefined ? "asking the server ..." : v === null ? "it has no words a rule can use" : v.refused || v.error || null }; }   // the chip under the row's subject, candles or read-as (2026-10-22 / 23): the words of THAT spec
+    if (c.gsub || c.rank || c.on || c.res || c.member) { const v = rowVocab(c); return { v, why: !refSpec(c) ? "its grouping" : v === undefined ? "asking the server ..." : v === null ? "it has no words a rule can use" : v.refused || v.error || null }; }   // the chip under the row's subject, candles or read-as (2026-10-22 / 23): the words of THAT spec
     const r = C.find(r_ => r_.x.id === c.chip); return r ? { v: r.v, why: r.why } : { v: null, why: "(removed)" };
   };
   const wordSel = (ln, c, p, moment) => {            // the word, in its two groups: the moment it... (one per line - greyed on another row while the line has its moment) and while it...
@@ -3059,7 +3063,7 @@ function ruleEditorHtml() {
       else if (it.key.startsWith("grp:") && it.taken) { items.push(heldBy(it, facts === undefined ? undefined : facts.error ? { taken: false, why: facts.error } : facts.groups[it.key.slice(4)])); }
       else { items.push(it); }
     }
-    return sel(p, pre + "sec", menu(items, r.gsub ? "grp:" + (r.grp || {}).g : r.uni ? "uni:" + r.uni : (r.on || "")));
+    return sel(p, pre + "sec", menu(items, r.member ? "member" : r.gsub ? "grp:" + (r.grp || {}).g : r.uni ? "uni:" + r.uni : (r.on || "")));
   };
   const groupSizeCtl = (r, p) => sel(p, "grp.res", menu(_subjects.kinds[(r.grp || {}).g === "sector" ? "sector" : "group"].sizes.filter(x => x.key), (r.grp || {}).res || "", "a candle size ..."));   // a group's own size: part of its recipe, so 'as the chart' means nothing here
   const groupCtl = (r, p) => {
@@ -3077,13 +3081,17 @@ function ruleEditorHtml() {
   };
   const sizeCur = r => { const x = typeof r.chip === "number" ? lineById(r.chip) : null; return x && x.grp ? x.sres || "" : r.res || ""; };   // a group's line: its size is the chip's
   const resCtl = (r, p, pre) => sel(p, pre + "res", menu(setOf(r).sizes, sizeCur(r)));   // its candles
-  const rankWhy = r => {                           // a line with no place among its peers (a price level): the set's words, before it is picked
-    const x = typeof r.chip === "number" ? lineById(r.chip) : null, S = setOf(r), hit = r.chip === "candle" ? S.parts.find(i => i.key === r.part) : x ? S.machines.concat(S.lines).find(i => i.key === x.key) : null;
-    return hit && hit.rank === false ? hit.why_rank : null;
+  const rankWhy = r => {                           // a line with no rank among its peers (a price level): a candle's part by the set's words; a chip by the server's word for THAT line (rule_strategy.vocabulary's why_rank) - never its machine's usual line (SMA 12 of a ratio is no price level)
+    if (r.chip === "candle") { const hit = setOf(r).parts.find(i => i.key === r.part); return hit && hit.rank === false ? hit.why_rank : null; }
+    const x = typeof r.chip === "number" ? lineById(r.chip) : null, s_ = x ? indSpec(x, 0, 10) : null;
+    if (!s_) { return null; }
+    const v = ruleVocab(s_);
+    return v === undefined ? "asking the server ..." : v && v.why_rank ? v.why_rank : null;
   };
   const readAsCtl = (r, p, pre) => {              // READ AS (2026-10-22 / 23): the metric itself, its place among a universe's members, its place inside the ticker's group; for a group subject, the group's place among the groups; a circle's among the circles - the set says which this subject takes
     const no = rankWhy(r), cur = r.rank === "gin" ? "gin:" + (r.grp || {}).g : (r.rank || "");
-    return sel(p, pre + "rank", menu(setOf(r).read_as.map(it => it.key && it.taken && no ? { ...it, taken: false, why: no } : it), cur));
+    const items = r.member ? setOf(r).subjects.find(s_ => s_.key === "member").read_as.map(it => it.key === "member" ? { ...it, words: it.words + " " + memberGroupWord() } : it) : setOf(r).read_as;   // the member reads its line by the member's own read-as (the server's: as is, or its rank inside the group on view, named here); every other subject by its kind's
+    return sel(p, pre + "rank", menu(items.map(it => it.key && it.taken && no ? { ...it, taken: false, why: no } : it), cur));
   };
   const breadthCtl = (r, p, pre) => { const x = lineById(r.chip), n = x ? x.period : r.period; return `<span class="rword">breadth above own SMA</span><input type="number" step="1" min="${breadthLeast()}" data-p="${p}" data-f="${pre}period" value="${n == null ? "" : esc(n)}" style="width:52px">` + resCtl(r, p, pre); };   // a universe's or a group's breadth
   const candleCtl = (r, p, pre, want) => {           // THE CANDLE'S PART, ITS SECURITY AND ITS CANDLES (2026-10-16): the part first, "this chart" and "as the chart" first - an object's part that measures something else than the row's line greyed
@@ -5503,7 +5511,7 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
     if (f === "chip") {                              // a row's metric: its first word of the row's kind; the row keeps its on/off and its subject (2026-10-22)
       const nw = /^part:/.test(v) || v === "gline" || (v === "breadth" && c && c.gsub) ? rowLine(v, c) : null;   // a line the set offers, picked in the row: on the chart as the line of this row's subject, one source: what is drawn is what is read
       const nc = ruleNewClause(nw ? String(nw.id) : v, part, !!(c && c.not));
-      if (nc && c) { for (const k2 of ["on", "res", "uni", "grp", "gsub"]) { if (c[k2] != null && c[k2] !== "") { nc[k2] = c[k2]; } } }   // the row keeps its subject (a universe, the ticker's group)
+      if (nc && c) { for (const k2 of ["on", "res", "uni", "grp", "gsub", "member"]) { if (c[k2] != null && c[k2] !== "") { nc[k2] = c[k2]; } } }   // the row keeps its subject (a universe, the ticker's group)
       const pickedX = nc && typeof nc.chip === "number" ? lineById(nc.chip) : null;
       if (pickedX && pickedX.grp && !nc.gsub) { nc.gsub = true; nc.grp = JSON.parse(JSON.stringify(pickedX.grp)); }   // a group's line on the chart picked: the row reads that group
       if (nc && (!rowHasOwnSize(nc) || (pickedX && pickedX.grp))) { delete nc.res; }
@@ -5539,9 +5547,11 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
     else if (f === "obj.addChip") { c.obj.add = { k: c.obj.add.k, chip: v === "" ? null : v === "candle" ? "candle" : +v }; }
     else if (f === "sec") {
       const wasG = !!c.gsub;
-      if (v.startsWith("grp:")) { const g = v.slice(4); if (!c.gsub || !c.grp || c.grp.g !== g) { c.grp = grpDefault(g); } c.gsub = true; delete c.uni; delete c.on; delete c.rank; if (wasG) { rowResubject(c); } else { c.chip = null; delete c.part; c.what = null; c.obj = null; } }
+      const wasM = !!c.member; delete c.member;
+      if (v === "member") { c.member = true; delete c.uni; delete c.on; delete c.rank; delete c.gsub; delete c.grp; delete c.res; if (!wasM) { c.chip = null; delete c.part; c.what = null; c.obj = null; } }   // THE MEMBER (a group's chart): the row reads a line drawn for each member, for the member
+      else if (v.startsWith("grp:")) { const g = v.slice(4); if (!c.gsub || !c.grp || c.grp.g !== g) { c.grp = grpDefault(g); } c.gsub = true; delete c.uni; delete c.on; delete c.rank; if (wasG) { rowResubject(c); } else { c.chip = null; delete c.part; c.what = null; c.obj = null; } }
       else if (v.startsWith("uni:")) { c.uni = v.slice(4); delete c.on; delete c.rank; delete c.gsub; delete c.grp; if (c.chip !== "breadth") { c.chip = "breadth"; c.period = c.period || machineParams("breadth")[0][1]; delete c.part; c.what = null; c.obj = null; } }
-      else { const wasU = !!c.uni; delete c.uni; delete c.gsub; delete c.grp; if (v) { c.on = v; } else { delete c.on; } if (wasU || wasG) { c.chip = "candle"; c.part = null; delete c.period; c.what = null; c.obj = null; } else { rowResubject(c); } }
+      else { const wasU = !!c.uni; delete c.uni; delete c.gsub; delete c.grp; if (v) { c.on = v; } else { delete c.on; } if (wasU || wasG || wasM) { delete c.rank; c.chip = "candle"; c.part = null; delete c.period; c.what = null; c.obj = null; } else { rowResubject(c); } }
     }
     else if (f === "rank") {                         // READ AS its rank: the words change kind (within the top n), so the word is chosen again; inside the ticker's group (2026-10-23) brings the group's controls
       if (v.startsWith("gin:")) { const g = v.slice(4); if (!c.grp || c.grp.g !== g) { c.grp = grpDefault(g); } c.rank = "gin"; }

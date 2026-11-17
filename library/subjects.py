@@ -71,11 +71,12 @@ AGAINST = "close~/~" + OTHERS                           # A NAME'S LINE AGAINST 
 PLACE_SPELLING = {"place": "rank", "placed": "placed"}   # the language's own words for a place and for how many hold one (group_facts.PLACES; indicators.MEMBER_PLACES inside each)
 OTHERS_NO_GROUP = "a group's own line has no group of its own: on a group's chart each member reads the others as its leaf, each member's the geometric average of the others"
 AGAINST_NO_GROUP = "a group's own line has no group of its own: on a group's chart, each member ÷ the others is this line for every member"
-EACH_NO_RULE = "each member's line is a line for every member of a group: a rule reads one name"
+EACH_MEMBER = "a line drawn for each member: read it with the subject 'the member'"
 EACH_NO_TILE = "each member's line is a line for every member of a group: a tile shows one number per name"
 NO_UNIVERSE_LINE = "a universe has one line of its own, its breadth: read a name's rank in it instead"
 NOT_A_NAME = "a name is no lifelong circle: this reads the lifelong clusters a strategy trades"
 NOT_A_MEMBER = "a %s is no member of a universe: read its rank among its own kind"
+MEMBER_RANK = {"key": "member", "words": "its rank inside", "taken": True}   # a member's line read as its rank inside the group on view (each(rank(L))): the page names the group
 NO_WORDS = "it has no words a rule can use"
 NO_TICKER = "this chart has no ticker"
 CUBE_SAYS = {"laying": "its cube is being laid: read name by name until it stands",
@@ -84,7 +85,7 @@ CUBE_SAYS = {"laying": "its cube is being laid: read name by name until it stand
 NOT_YET_UNIVERSE = "a row cannot yet read a machine over a universe's breadth"
 NO_POSITION_YET = "a buy line holds no position yet: this is a sell line's"
 NO_MOMENTS = "it has no moments"
-GRAMMAR = {"row": {"candle": "candle", "position": "the position", "trade": "the last trade", "delay": "the moment's delay", "delay_why": "only beside a swing moment", "gline": "its line", "breadth": "breadth above own SMA n", "no_moments": NO_MOMENTS, "how": {"sum": "its members' sum", "mean": "its members' mean"}},   # what a row reads besides a line: each its words
+GRAMMAR = {"row": {"candle": "candle", "position": "the position", "trade": "the last trade", "delay": "the moment's delay", "delay_why": "only beside a swing moment", "gline": "its line", "breadth": "breadth above own SMA n", "no_moments": NO_MOMENTS, "each_member": EACH_MEMBER, "how": {"sum": "its members' sum", "mean": "its members' mean"}},   # what a row reads besides a line: each its words
            "reads": [{"key": "at", "words": "offset", "taken": True}, {"key": "entry", "words": "at entry", "taken": True, "line": "sell", "why_buy": NO_POSITION_YET}, {"key": "highest", "words": "highest of", "taken": True}, {"key": "lowest", "words": "lowest of", "taken": True}],   # where a side reads its line
            "over": [{"key": "last", "words": "the last", "taken": True}, {"key": "since", "words": "since entry", "taken": True, "line": "sell", "why_buy": NO_POSITION_YET}],   # the stretch a highest or a lowest is of
            "delay": [{"key": "<=", "words": "at most", "taken": True}, {"key": ">=", "words": "at least", "taken": True}],   # the moment's delay
@@ -147,8 +148,13 @@ def _item(kind, key, words, spec, params=None, spelling=None):
         out["why"] = why
         return out
     out["how"] = how
-    if how == "each":
-        out["rule"], out["why_rule"] = False, EACH_NO_RULE
+    if how == "each":                                    # a line drawn for each member: a rule reads it for the member (the subject 'the member')
+        said, why_rule = _rule(spec)
+        out["rule"] = said
+        if said:
+            out["family"] = RL.family(spec)
+        else:
+            out["why_rule"] = why_rule
         return out
     said, why_rule = _rule(spec)
     out["rule"] = said
@@ -251,7 +257,8 @@ def _subject_menu(kind):
     import dataset_query as dq
     if kind not in CHART_KINDS:
         return []
-    return [{"key": "", "words": "this chart", "taken": True}] + [{"key": "uni:" + u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()] + [
+    member = [{"key": "member", "words": "the member", "taken": True, "read_as": [{"key": "", "words": "as is", "taken": True}, MEMBER_RANK]}] if kind in GROUPS else []   # THE MEMBER: on a group's chart a row reads a line drawn for each member (each), for the member - the rule run for each one; how it reads one is its own: as is, or its rank inside the group on view (the page names the group)
+    return [{"key": "", "words": "this chart", "taken": True}] + member + [{"key": "uni:" + u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()] + [
         dict({"key": "grp:" + g, "words": "ticker's " + w[0], "taken": kind == "name"}, **({} if kind == "name" else {"why": NO_TICKER})) for g, w in GROUPINGS.items()]
 
 
@@ -447,8 +454,8 @@ def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):
                     bad.append((kind, x["key"]))
     chk("THE SET SAYS WHAT THE READER DOES: each taken in the language's own word, each not taken refused in the same words", ok, bad)
     each_keys = [k for k in LN.table() if I.is_each(LN.usual(k))]
-    chk("EACH MEMBER'S LINES ARE A GROUP'S: each member \u00f7 the others and the lines made of it taken by a group, a sector and a lifelong circle as 'each', no rule's; a name and a tile greyed in their words",
-        each_keys == ["others"] and by("group", "machines")["each"]["taken"] and by("name", "machines")["each"]["why"] == NO_EACH and all(by(k_, "lines")[x_]["taken"] and by(k_, "lines")[x_]["how"] == "each" and by(k_, "lines")[x_]["rule"] is False for k_ in GROUPS for x_ in each_keys)
+    chk("EACH MEMBER'S LINES ARE A GROUP'S: each member \u00f7 the others and the lines made of it taken by a group, a sector and a lifelong circle as 'each', a rule's for the member in a line's words; a name and a tile greyed in their words",
+        each_keys == ["others"] and by("group", "machines")["each"]["taken"] and by("name", "machines")["each"]["why"] == NO_EACH and all(by(k_, "lines")[x_]["taken"] and by(k_, "lines")[x_]["how"] == "each" and by(k_, "lines")[x_]["rule"] is True and by(k_, "lines")[x_]["family"] == "line" for k_ in GROUPS for x_ in each_keys)
         and all(not by("name", "lines")[x_]["taken"] and by("name", "lines")[x_]["why"] == NO_EACH and not by(TILE, "lines")[x_]["taken"] and by(TILE, "lines")[x_]["why"] == EACH_NO_TILE for x_ in each_keys),
         {x_: (by("name", "lines")[x_], by("group", "lines")[x_]) for x_ in each_keys})
     T0 = _row_tag()
@@ -471,7 +478,7 @@ def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):
     for kind in ("group", "sector"):
         for sect, spec_of in (("parts", lambda k: k), ("lines", LN.usual), ("machines", _usual)):
             for x in S[kind][sect]:
-                if x["taken"] and x.get("rule") and x.get("reads") != "composite":
+                if x["taken"] and x.get("rule") and x.get("reads") != "composite" and x.get("how") != "each":   # a line for each member is the member's, never the ticker's group's
                     form = RS.group_word(spec_of(x["key"]))["form"].replace("{T}", T0)
                     v = RS.vocabulary(form + "~s/1D", "T")
                     reads = v is not None and "refused" not in v
@@ -480,6 +487,9 @@ def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):
     chk("WHAT A GROUP'S ROW IS SAID TO READ, THE READER READS, each in the one spelling the row writes (a ratio, a saved line, a nested machine among them)", not unread, unread[:4])
     chk("...A GROUP'S OWN CHART DRAWS WHAT ITS VALUE AT A CANDLE CANNOT YET: MACD is defined, so a row of the ticker's group says not yet, never that it means nothing; net flow and a distance read on a row", by("group", "machines")["macd"]["taken"] and by("group", "machines")["macd"]["row"] is False and by("group", "machines")["macd"]["not_yet"] is True and by("group", "machines")["macd"]["why_row"].startswith("not yet: ") and by("group", "lines")["netflow"]["row"] and by("group", "lines")["smadist"]["row"], by("group", "machines")["macd"])
     chk("...ONE SPELLING: a group's close is its line, every other line its value; a machine written over its line is refused", RS.group_word("close")["form"] == "group{T}" and RS.group_word("sma:50")["form"] == "gvalue{T}(sma:50)" and RS.group_word("close~/~sma:50")["form"] == "gvalue{T}(close~/~sma:50)" and RS.group_word("$smadist:50")["form"] == "gvalue{T}($smadist:50)" and "refused" in RS.vocabulary("sma:50(group" + T0 + ")~s/1D", "T"), RS.group_word("close~/~sma:50"))
+    chk("THE MEMBER: on a group's, a sector's and a lifelong circle's chart a row's subject can be the member, read as is or as its rank inside the group on view; a name's chart has no member",
+        all(by(k_, "subjects")["member"]["taken"] and by(k_, "subjects")["member"]["words"] == "the member" and [x["key"] for x in by(k_, "subjects")["member"]["read_as"]] == ["", "member"] for k_ in GROUPS) and all("member" not in by(k_, "read_as") for k_ in KINDS) and "member" not in by("name", "subjects") and "member" not in by("name", "read_as"),
+        [by(k_, "subjects").get("member") for k_ in KINDS])
     said_ok = [x for x in S["name"]["machines"] if x.get("rule")]
     chk("...what a rule is said to speak, it speaks", all(_rule(_usual(x["key"]))[0] and RL.family(_usual(x["key"])) == x["family"] for x in said_ok) and by("name", "machines")["boll"]["rule"] is False and by("name", "machines")["boll"]["why_rule"] == NO_WORDS, len(said_ok))
     print("RESULT:", "ALL PASS" if not fails else "FAIL")

@@ -205,7 +205,31 @@ def _sel():
 def _sourced(spec):
     """An indicator on another source (another ticker, a set candle size - the ~s tag, indicators.split_source), a universe's line
     (breadth, 2026-10-20: never the chart's own series), or a ratio one side of which is a universe's or a group's fact."""
-    return I.split_source(spec)[0] != spec or I.universe_line(spec) is not None or _fact_side(spec)
+    return I.split_source(spec)[0] != spec or I.universe_line(spec) is not None or _fact_side(spec) or I.is_each(spec)
+
+
+MEMBER_SIGN = "~member:"                                                   # a member's line on the door: the each's spelling, then the member it is read for
+
+
+def member_series(spec, name, col=None):
+    """A MEMBER'S LINE AS THE DOOR SERVES IT: each(L) read by a rule for the member `name` - the value the group's chart draws for that member
+    (group_line.each), under one name the maker serves (engine_chart.chart_rule) and Sourced reads; a place read from the bottom the same
+    chip's other end (group_facts.end_series)."""
+    import group_facts as _gf
+    return _gf.end_series(spec + MEMBER_SIGN + str(name), col or "top")
+
+
+def member_specs(rule):
+    """THE MEMBER'S LINES A RULE READS: [(each spec, the end a place is read from)] - a rule reading any is a rule of the member, run for each
+    member on a group's chart."""
+    out = []
+    for c in _clauses(rule):
+        for d in _sides(c):
+            if "src" in d and I.is_each(d["src"]):
+                col = "bottom" if (d is c and RL.family(c["src"]) == "rank" and c.get("what") in FROM_BOTTOM) else "top"
+                if (d["src"], col) not in out:
+                    out.append((d["src"], col))
+    return out
 
 
 def _fact_side(spec):
@@ -301,6 +325,12 @@ class Sourced:
         self.tk, self.sres = tk, sres or rule_res
         self.swing = RL.family(base) == "swings"
         self.pair, self.outers, self._buf, self.line = None, [], ({}, {}), None
+        if I.is_each(spec):                                               # A MEMBER'S LINE (each): the value the group's chart draws for the member this rule runs for, served on the door (member_series), fed as closes
+            if self.swing or (col is not None and not (RL.family(spec) == "rank" and col == "bottom")):
+                raise ValueError("a member's line is a value: %s" % I.spoken(spec))
+            self.line = member_series(spec, own, col)
+            self.m, self.feed, self.side, self.ev = None, None, None, {}
+            return
         ul = I.universe_line(spec)
         if ul is not None:                                                # A UNIVERSE'S LINE (breadth, 2026-10-20): fed through the door under its own name, an indicator of it stepped over its values
             import group_facts as _gf
@@ -444,9 +474,15 @@ def vocabulary(spec, chart=None):
     that measure the same), {"refused": why} when the engine cannot read it (an automatic turn size, a benchmark beside the stock - each said
     by the reader that refuses it, in words - a line the language cannot read among them), or None when it speaks no words."""
     try:
+        spec = I.written(I.resolve(spec))                               # ONE SPELLING: a line asked in any of its spellings (a saved line by its name, a machine over each(L)) is read in the one the rule is decoded to
         v = RL.vocabulary(spec)
         if v is None:
             return None
+        v["member"] = I.is_each(spec)                                   # a line drawn for each member of the group on view: a rule reads it for the member (the subject 'the member')
+        try:
+            v["why_rank"] = RL.rank_refusal(spec)                     # THIS LINE'S RANK AMONG ITS PEERS: why it says nothing (a price level), None when it says something - of this line, never of its machine's usual
+        except ValueError as e:
+            v["why_rank"] = str(e)
         v["measures"] = RL.measures(spec, chart)
         v["units"] = RL.units(spec, chart)                            # what may be added to it (+ k x line, 2026-10-17)
         timed, chain = RL.per_chain(spec, chart)
@@ -455,7 +491,7 @@ def vocabulary(spec, chart=None):
             return v                                                # the book's line: read from the book, nothing to feed
         if _sourced(spec):
             for s_, col in (_value_keys({"src": spec}) or [(spec, None)]):
-                Sourced(s_, col)
+                Sourced(s_, col, own="a member" if I.is_each(s_) else None)   # a member's line: read for whichever member the rule runs for
         else:
             if v["family"] == "swings":
                 SwingWords(spec)
@@ -533,7 +569,8 @@ def _num(x):
 
 FILL = object()                                                     # the entry price of the position an entry decision opens: its fill, not known yet
 NO_TRADE = object()                                                 # the last trade's gain before the first trade: there is none, which is known
-FROM_BOTTOM = ("bottom", "notbottom")                               # a place's words read from its bottom end (rules.WORDS["rank"])
+NO_MEMBER = "each member's line is read by a rule for each member, on a group's chart: a name's chart has one name and no members"
+FROM_BOTTOM = ("bottom", "notbottom", "enter_bottom", "leave_bottom")                               # a place's words read from its bottom end (rules.WORDS["rank"])
 
 
 def _stepped(c, j):
@@ -837,7 +874,7 @@ class Rule(CS.CandleStrategy):
                 return a > b if up else a < b
         elif f == "rank":                                           # A PLACE IN THE UNIVERSE'S ORDERING against a count (2026-10-21): within the top n = the rank at most n; within the bottom n = its place from the bottom at most n
             o = c.get("obj") or {}
-            inside = w in ("top", "enter", "bottom")
+            inside = w in ("top", "enter", "bottom", "enter_bottom")
             end_col = "bottom" if w in FROM_BOTTOM else None
 
             def state(back):
@@ -862,7 +899,7 @@ class Rule(CS.CandleStrategy):
                 if a is None or b is None or a is FILL or b is FILL or isinstance(b, tuple):
                     return None                                     # an entry price not known yet (the fill to come) decides nothing
                 return a > b if up else a < b
-        cross = w.startswith("cross_") or w in ("enter", "leave")
+        cross = w.startswith("cross_") or w in ("enter", "leave", "enter_bottom", "leave_bottom")
         s0 = state(t)
         if not cross or s0 is None:
             return None if s0 is None else bool(s0)
@@ -1682,6 +1719,12 @@ def _selftest():
     chk("the editor's words are what the engine reads: MACD, a line (an average, a level) and swings speak their family's words; a period with a unit (no spec: an indicator is fed a count of candles), an automatic turn size and a benchmark are refused, each said by its reader; an indicator with no words gets none",
         [vs[k]["family"] for k in ("macd:3,6,3", "sma:20", "rsi:14", "swings:10")] == ["macd", "line", "line", "swings"]
         and "no unit" in vs["rsi:14d"]["refused"] and "auto k" in vs["swings:0"]["refused"] and "benchmark" in vs["beta:63"]["refused"] and vs["boll:20,2"] is None, vs)
+    wr = {sp_: (vocabulary(sp_) or {}).get("why_rank", "absent") for sp_ in ("sma:12($others)", "$others", "ret:21(sma:12($others))", "sma:12(close~/~sma:20)", "sma:20", "close", "sma:12(close)", "rsi:14")}
+    chk("A LINE'S RANK IS THIS LINE'S WORD, NEVER ITS MACHINE'S USUAL: each member over the others and an SMA 12 of it still hold each name's share price, refused in the owner's words; "
+        "the return over 21 candles of that SMA and an SMA of a price over its own average have a rank among their peers; the SMA 20 of the close, the close and the SMA 12 of the close are price levels, said so in words; RSI has one",
+        wr["ret:21(sma:12($others))"] is None and wr["sma:12(close~/~sma:20)"] is None and wr["rsi:14"] is None
+        and all(wr[k] == RL.rank_refusal(k) and isinstance(wr[k], str) and "share price" in wr[k] for k in ("sma:12($others)", "$others"))
+        and all(isinstance(wr[k], str) and "price level" in wr[k] for k in ("sma:20", "close", "sma:12(close)")), wr)
     # AN INDICATOR ON ANOTHER SOURCE, READ BY A RULE (2026-10-06): S's weekly line read on T's daily candles - never inside S's week
     wd = [d for d in cal.dates if "2025-03-03" <= d <= "2025-04-04"]                  # five whole weeks, Mon .. Fri
     s_close = {0: 10.0, 1: 12.0, 2: 11.0, 3: 13.0, 4: 13.0}
@@ -1810,12 +1853,17 @@ def _selftest():
         rule_b = {"buy": [{"while": [W("rank~usp500(sma:2(dollars))", "bottom", {"num": 1})]}], "sell": [{"while": [W("rank~usp500(sma:2(dollars))", "notbottom", {"num": 1})]}]}
         bottom_run = lambda: [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_b, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
         got_b = bottom_run()
+        rule_be = {"buy": [{"when": W("rank~usp500(sma:2(dollars))", "enter_bottom", {"num": 1})}], "sell": [{"when": W("rank~usp500(sma:2(dollars))", "leave_bottom", {"num": 1})}]}
+        bottom_moments = lambda: [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_be, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
+        got_be = bottom_moments()
         g_ = globals()
         ends_was = g_["FROM_BOTTOM"]
         g_["FROM_BOTTOM"] = ()                                             # BROKEN ON PURPOSE: the row reads the top place instead
         try:
             _rk._TABLES.clear()
             got_bt = bottom_run()
+            _rk._TABLES.clear()
+            got_bet = bottom_moments()
         finally:
             g_["FROM_BOTTOM"] = ends_was
     finally:
@@ -1828,6 +1876,9 @@ def _selftest():
     chk("A PLACE FROM THE BOTTOM READ BY A RULE, the same chip: T within the bottom 1 at slot 1 (bought at 2's open), outside at 2 (sold at 3's), within at 6 where it ties A for last (bought at 7's)",
         got_b == [(2, "BUY"), (3, "SELL"), (7, "BUY")], got_b)
     chk("...RED with the row reading the top place instead", got_bt != got_b, got_bt)
+    chk("THE BOTTOM'S MOMENTS, THE MIRROR OF THE TOP'S, by hand: 'enters the bottom 1' at slot 6 (from 3rd at 5 to a tie for last: bought at 7's open); at slot 1 the place before is not known, so no moment; 'leaves the bottom 1' at slot 2 with nothing held sells nothing",
+        got_be == [(7, "BUY")], got_be)
+    chk("...RED with the moments reading the top place instead", got_bet != got_be, got_bet)
     # A GROUP'S FACTS READ BY A RULE (2026-10-23): the same three closes, a hand tree - {A, T} one cluster, {B} another; the rule on T buys
     # while T is within the top 1 INSIDE ITS CLUSTER by SMA 2 of the dollars (T above A's 10 from slot 2; a tie at slot 6 shares 1st; below at slot 7 -
     # too late to sell), and while ITS CLUSTER is within the top 1 among the clusters by its dollars, added up ({A, T} above B's alone from slot 1)
