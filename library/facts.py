@@ -127,22 +127,17 @@ def _stepped(M, spec, start=None, begin=None, stop=None):
         first = 0 if begin is None else max(0, int(begin[i]) - lo)
         got = [math.nan] * width
         if fed == "c":
-            row = fields["c"][i].tolist()
-            for j in range(first, width):
-                cj = row[j]
-                v = m_.step(cj if cj == cj else None)[read]
-                if v is not None and v == v:
-                    got[j] = float(v)
+            fed_i = fields["c"][i, first:width].tolist()                     # the member's closes: a slot it did not trade has none, and is no step (indicators.Over)
         else:
             rows = [(f, fields[f][i].tolist()) for f in names]
+            fed_i = []
             for j in range(first, width):
                 bar = {f: (r[j] if r[j] == r[j] else None) for f, r in rows}    # a slot not traded: every number None (a candle with no trades)
                 if bar.get("v") is not None:
                     bar["v"] = bar["v"] / 1e6                                  # shares -> millions, the candle service's unit
                 bar["start"], bar["end"] = starts[j], ends[j]
-                v = m_.step(bar)[read]
-                if v is not None and v == v:
-                    got[j] = float(v)
+                fed_i.append(bar)
+        got[first:width] = [math.nan if (v is None or v != v) else float(v) for v in I.over([(m_, read)], fed_i)]   # the one stepping (indicators.over)
         out[i, lo:stop] = got
         after.append(m_)
     return out, after
@@ -247,7 +242,8 @@ def slot_at(T, b):
 def _reached(spec, n, kind, size, b, parts, matrix):
     """THE COLUMN AT THE CANDLE HOLDING b, FROM THE n CANDLES THE LINE CAN REACH (2026-11-04, THREE SECONDS: one column of net flow walked every name over every candle of its history, 36 s
     per window count; indicators.reach says what a value can depend on): that stretch laid by the one cut, its members' machines stepped over it, the last column read. The candles are the
-    whole table's, as far as the market's data reaches, so the numbers are its numbers - a rig holds them equal."""
+    whole table's, as far as the market's data reaches, so the numbers are its numbers - a rig holds them equal. A slot a name did not trade is no step to its line (indicators.Over), so
+    a name with one inside the stretch reads back past it: its line is read from the cut's first slot (exact, and only for those names)."""
     ds = dq._load()
     cal = XT.Calendar.xnys()
     first = int(ds["matrix"]["starts"][0])
@@ -258,11 +254,19 @@ def _reached(spec, n, kind, size, b, parts, matrix):
     if b <= first:
         return reading({}, {})
     last = XT.back(cal, b, 1, size, parts)
-    M = (matrix or MATRIX or W.matrix)(ds, kind, dq.FLOOR, size, max(first, XT.back(cal, b, n, size, parts)), min(XT.forward(cal, last, 1, size, parts), end), parts)
+    a, z = max(first, XT.back(cal, b, n, size, parts)), min(XT.forward(cal, last, 1, size, parts), end)
+    M = (matrix or MATRIX or W.matrix)(ds, kind, dq.FLOOR, size, a, z, parts)
     if not M.m:
         return reading({}, {})
     v, m = _stepped(M, spec)[0][:, -1], np.asarray(M.member)[:, -1]
     traded = np.isfinite(np.asarray(M.vals("c", 0, M.m, masked=False), dtype=np.float64))   # the candles each name traded over the stretch the line reaches
+    full = traded if (I_mod().machine(I_mod().fact(spec)[0])[1] == "c" or "v" not in M.fields) else traded & np.isfinite(np.asarray(M.vals("v", 0, M.m, masked=False), dtype=np.float64))   # a candle every machine of the line steps on: its close, and its volume where the line reads whole candles
+    past = [i for i in range(M.n) if a > first and m[i] and full[i, -1] and not full[i].all()]   # names whose line reaches past a slot with no value
+    if past:
+        M2 = (matrix or MATRIX or W.matrix)(ds, kind, dq.FLOOR, size, first, z, parts, ids=[M.ids[i] for i in past])
+        v2 = _stepped(M2, spec)[0][:, -1]
+        for i in past:
+            v[i] = v2[M2.row[M.ids[i]]]
     vals, why = {}, {}
     for i, t in enumerate(M.ids):
         vals[t] = None if (not m[i] or np.isnan(v[i])) else float(v[i])
@@ -340,16 +344,20 @@ def _selftest():
     mk = W.hand(["A", "B", "C"], st_, en_, F, member)                 # the world's own matrix over the hand candles (world.hand)
     M = mk(None, "sp500", None, "1D", 0, int(en_[-1]), None)
     sma = _values(M, "sma:2")
-    want = [[np.nan, 11, 13, 15, 17, 19], [np.nan, 29, 28, 26, 25, 23], [np.nan, 12, 14.5, 16, 23, 30]]
+    want = [[np.nan, 11, 13, 15, 17, 19], [np.nan, 29, np.nan, 27, 25, 23], [np.nan, 12, 14.5, 16, 23, 30]]
     same = all((np.isnan(a) and np.isnan(b)) or (not np.isnan(a) and abs(a - b) < 1e-12) for ra, rb in zip(sma, want) for a, b in zip(ra, rb))
-    chk("A 'c' MACHINE OVER THE SET, ONCE PER SLOT OF THE CUT: SMA 2 of the closes among the last two slots - B's untraded slot 2 is a candle with no close, so its average there is 28 alone and 26 alone at slot 3; none before two slots",
+    chk("A 'c' MACHINE OVER THE SET, STEPPED ON EACH NAME'S VALUES: SMA 2 of the last two closes - B's untraded slot 2 is a candle with no close, no step: none there, and at slot 3 the mean of 28 and 26 (the window reaching past it); none before two closes",
         same, sma.tolist())
+    sma3 = _values(M, "sma:3")
+    want3 = [[np.nan, np.nan, 12, 14, 16, 18], [np.nan, np.nan, np.nan, 28, 26, 24], [np.nan, np.nan, 40 / 3, 15, 62 / 3, 76 / 3]]
+    chk("A RIGGED HOLE: B has no trade at slot 2, inside its life - SMA 3 of its line is the mean of its last 3 traded closes (30, 28, 26 at slot 3), speaks first at its 3rd traded candle (slot 3, never at slot 2 from the 2 values there), and carries nothing into the empty slot",
+        all((np.isnan(a) and np.isnan(b)) or (not np.isnan(a) and abs(a - b) < 1e-12) for ra, rb in zip(sma3, want3) for a, b in zip(ra, rb)), sma3.tolist())
     dl = _values(M, "dollars")
     chk("A 'bar' MACHINE OVER THE SET: dollar volume = volume (shares -> millions) x VWAP, in $ millions: A's first candle 2 M shares x 10 = 20; B's untraded slot has none",
         abs(dl[0, 0] - 20.0) < 1e-9 and abs(dl[1, 1] - 56.0) < 1e-9 and np.isnan(dl[1, 2]) and abs(dl[1, 3] - 52.0) < 1e-9 and abs(dl[2, 5] - 60.0) < 1e-9, dl.tolist())
     sm = _values(M, "sum:2(dollars)")
-    chk("A SUM OVER THE CUT'S LAST TWO SLOTS: B at slot 2 = its slot 1 alone (56), at slot 3 = 52 alone - the untraded slot adds nothing and counts as one of the two",
-        abs(sm[1, 2] - 56.0) < 1e-9 and abs(sm[1, 3] - 52.0) < 1e-9 and abs(sm[0, 1] - 44.0) < 1e-9, sm.tolist())
+    chk("A SUM OF THE LAST TWO VALUES: B's untraded slot 2 has no dollars - no step, none there - and at slot 3 its slot 1 and slot 3 (56 + 52); never counted as zero, never one of the two",
+        np.isnan(sm[1, 2]) and abs(sm[1, 3] - 108.0) < 1e-9 and abs(sm[0, 1] - 44.0) < 1e-9, sm.tolist())
     global MATRIX
     load_was, laid_was, known_was = dq._load, W.laid_through, _c.known_by
 
@@ -490,7 +498,7 @@ def _selftest():
                         diffs_r.append((s_, mom_, t, a0, b0))
         laid_r.clear()
         at("sum:21(flow)", "sp500", size_, int(en_r[-1]))
-        narrow = len(laid_r) == 1 and XT.count(cal_, laid_r[0][0], laid_r[0][1], size_, _c.SESSION) == 21
+        narrow = len(laid_r) >= 1 and XT.count(cal_, laid_r[0][0], laid_r[0][1], size_, _c.SESSION) == 21 and all(a_ == int(st_r[0]) for a_, _b in laid_r[1:])   # a name with a slot without a value inside it reads back past it: from the cut's first slot, for those names alone
         laid_r.clear()
         _TABLES.clear()
         _FINAL.clear()
@@ -502,7 +510,7 @@ def _selftest():
         _TABLES.clear()
         _FINAL.clear()
     chk("A LINE READ AT THE CURSOR FROM THE CANDLES IT CAN REACH IS THE WHOLE TABLE'S COLUMN: %d lines at %d moments - a candle's end, inside a candle, the candle under way, past the data - a name with gaps, a late listing, a mid-window joiner, one out of the set for a while" % (len(lines_r), len(moments_r)), not diffs_r, diffs_r[:4])
-    chk("... at reads exactly those candles (21 slots for net flow 21); a line with no reach reads its whole table", narrow and whole_e and col_e["values"], (narrow, whole_e, laid_r[:2]))
+    chk("... at reads exactly those candles (21 slots for net flow 21, and from the first slot for a name with an empty slot among them); a line with no reach reads its whole table", narrow and whole_e and col_e["values"], (narrow, whole_e, laid_r[:2]))
     import os as _os
     import subprocess as _sp
     _lc = _sp.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import facts; print(facts._line_code('sma:50'))" % str(Path(__file__).resolve().parent)], capture_output=True, text=True, env=dict(_os.environ, PYTHONHASHSEED="77"), timeout=120).stdout.strip()

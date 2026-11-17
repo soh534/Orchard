@@ -1189,7 +1189,7 @@ def _selftest():
         and drawn("each(ema:4(close~/~othersgeo))") == "over" and drawn("each(sma:12(close~/~othersgeo))") == "over" and drawn("each(rsi:14(close~/~othersgeo))") == "own"
         and drawn("sma:5(rsi:14(close~/~othersgeo))") == "over" and drawn("rsi:14(rsi:14)") == "over" and comparable("rsi:14(rsi:14)", "rsi:14")
         and drawn("sum:21(flow)") == "own" and not comparable("sum:21(flow)", "flow") and comparable("sum:21(flow)", "sum:21(flow)~s/1D") is not None and comparable("sma:21(flow)", "flow") and drawn("sma:21(flow)") == "over"
-        and comparable("lag:21", "close") and comparable("kalman:0.1", "close") and drawn("kalman:0.1") == "candles" and drawn("rvwap") == "candles" and drawn("atr:14") == "own"
+        and comparable("lag:21", "close") and comparable("kalman:20", "close") and drawn("kalman:20") == "candles" and drawn("rvwap") == "candles" and drawn("atr:14") == "own"
         and drawn("sma:20") == "candles" and drawn("rsi:14") == "own" and drawn("ret:21") == "own" and drawn("close~/~sma:5") == "own" and drawn("sma:3(close~/~sma:5)") == "over"
         and drawn("sma:3(close~/~sma:5)~d") == "own" and drawn("rank~usp500(sma:5)") == "own", (bare_wrong, over_wrong))
     print("RESULT: " + ("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))

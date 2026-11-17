@@ -768,13 +768,10 @@ def each(recipe, avg, size, line, t0=None, t1=None, eth="0"):
         for i in range(len(names)):
             if not (seen_all[i] if places else seen[i]):
                 continue
-            m_ = mt.copy()
-            own_i = ~np.isnan(own[i]) & (en >= en_x[first[i]])
-            for c in np.flatnonzero(own_i).tolist():                  # its own candles alone, from its first stepped: nothing is stepped where it has none
-                bar = {f: (None if f_[f][i, c] != f_[f][i, c] else float(f_[f][i, c])) for f in keys}
-                v = _ind._feed(m_, kt, bar)[ot]
-                if v is not None and v == v:
-                    V[i, c] = float(v)
+            cs = np.flatnonzero(~np.isnan(own[i]) & (en >= en_x[first[i]])).tolist()   # its own candles alone, from its first stepped: nothing is stepped where it has none
+            fed = f_["c"][i, cs].tolist() if kt == "c" else [{f: (None if f_[f][i, c] != f_[f][i, c] else float(f_[f][i, c])) for f in keys} for c in cs]
+            got = _ind.over([(mt.copy(), ot)], fed)                        # the one stepping (indicators.over): a step is a value
+            V[i, cs] = [np.nan if v is None else float(v) for v in got]
         return V
     V = run(line, fields)
     vals = [[None] * len(en_v) if not seen[i] else [None if V[i, c] != V[i, c] else float(V[i, c]) for c in at_v.tolist()] for i in range(len(names))]

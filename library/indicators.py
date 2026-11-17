@@ -18,7 +18,7 @@ the same ladder collapsed to the aligned-pair FRACTION — fans to spec+":v|hi|l
 value only above / at-or-below the 0.5 majority, so the pane paints the state without client math).
 The whole-series swing family (the swings chip, the swing readers) lives in swings.py and readers.py; the registry below composes
 their grammars. Formulas replicate the browser's (emaSeries/smaSeries/rsiSeries/atrSeries/macdSeries — the parity
-targets): EMA seeded by the SMA of the first p values, gaps carry the last value; Wilder RSI seeded on
+targets): EMA seeded by the SMA of the first p values; Wilder RSI seeded on
 the first change; Wilder ATR seeded by the mean of the first p true ranges; MACD = EMA(f)-EMA(s),
 signal = EMA(sig) of the line, hist = line - signal.
 """
@@ -44,7 +44,7 @@ import swings as _sw
 
 # ---------------------------------------------------------------- the state machines --------------
 class EMA:
-    """Seeded by the SMA of the first `p` values (null while warming); a null bar carries the last value."""
+    """Seeded by the SMA of the first `p` values (null while warming); stepped on the line's values alone (Over)."""
     def __init__(self, p):
         self.p, self.k, self.e, self.run, self.n = p, 2.0 / (p + 1), None, 0.0, 0
 
@@ -52,8 +52,6 @@ class EMA:
         o = EMA(self.p); o.e, o.run, o.n = self.e, self.run, self.n; return o
 
     def step(self, v):
-        if v is None:
-            return self.e
         if self.e is None:
             self.run += v; self.n += 1
             if self.n == self.p:
@@ -121,39 +119,38 @@ class ALIGN:
 
 
 class SMA:
-    """Mean of the non-null values among the last `p` bars, defined once `p` bars have passed."""
+    """THE MEAN OF A LINE'S LAST p VALUES; none before it has p (a step is a value: Over)."""
     def __init__(self, p):
-        self.p, self.buf, self.seen = p, [], 0
+        self.p, self.buf = p, []
 
     def copy(self):
-        o = SMA(self.p); o.buf, o.seen = list(self.buf), self.seen; return o
+        o = SMA(self.p); o.buf = list(self.buf); return o
 
     def step(self, v):
-        self.buf.append(v); self.seen += 1
+        self.buf.append(v)
         if len(self.buf) > self.p:
             self.buf.pop(0)
-        if self.seen < self.p:
+        if len(self.buf) < self.p:
             return None
-        vals = [x for x in self.buf if x is not None]
-        return sum(vals) / len(vals) if vals else None
+        return sum(self.buf) / len(self.buf)
 
 
 class BOLL:
-    """BOLLINGER BANDS: mid = the mean of the non-null closes among the last `p` bars, up / lo = mid +- k
-    POPULATION standard deviations of those same closes (Bollinger's own definition: divisor N); defined once `p` bars have
-    passed and at least two closes are in the window. Fan {mid, up, lo}."""
+    """BOLLINGER BANDS: mid = the mean of the line's last `p` values, up / lo = mid +- k POPULATION standard
+    deviations of those same values (Bollinger's own definition: divisor N); none before it has p of them, and none over one value.
+    Fan {mid, up, lo}."""
     def __init__(self, p, k):
-        self.p, self.k, self.buf, self.seen = p, k, [], 0
+        self.p, self.k, self.buf = p, k, []
 
     def copy(self):
-        o = BOLL(self.p, self.k); o.buf, o.seen = list(self.buf), self.seen; return o
+        o = BOLL(self.p, self.k); o.buf = list(self.buf); return o
 
     def step(self, v):
-        self.buf.append(v); self.seen += 1
+        self.buf.append(v)
         if len(self.buf) > self.p:
             self.buf.pop(0)
-        vals = [x for x in self.buf if x is not None]
-        if self.seen < self.p or len(vals) < 2:
+        vals = self.buf
+        if len(vals) < max(self.p, 2):
             return {"mid": None, "up": None, "lo": None}
         m = sum(vals) / len(vals)
         sd = (sum((x - m) ** 2 for x in vals) / len(vals)) ** 0.5
@@ -161,31 +158,32 @@ class BOLL:
 
 
 class RSI:
-    """Wilder RSI: average gain/loss seeded on the first change, then (avg*(p-1)+x)/p."""
+    """Wilder RSI: average gain/loss seeded on the first change, then (avg*(p-1)+x)/p; a value once p changes are in (p + 1 values), as every machine waits for its n."""
     def __init__(self, p):
-        self.p, self.prev, self.ag, self.al, self.last = p, None, None, None, None
+        self.p, self.prev, self.ag, self.al, self.last, self.k = p, None, None, None, None, 0
 
     def copy(self):
-        o = RSI(self.p); o.prev, o.ag, o.al, o.last = self.prev, self.ag, self.al, self.last; return o
+        o = RSI(self.p); o.prev, o.ag, o.al, o.last, o.k = self.prev, self.ag, self.al, self.last, self.k; return o
 
     def step(self, v):
-        if v is None or self.prev is None:
-            self.prev = v if v is not None else self.prev
-            return self.last                                     # a null bar (or the very first) carries the last value
+        if self.prev is None:
+            self.prev = v
+            return None                                          # the line's first value: no change yet
         ch = v - self.prev
         g, l = max(0.0, ch), max(0.0, -ch)
         self.ag = g if self.ag is None else (self.ag * (self.p - 1) + g) / self.p
         self.al = l if self.al is None else (self.al * (self.p - 1) + l) / self.p
         self.last = 100.0 if self.al == 0 else 100.0 - 100.0 / (1.0 + self.ag / self.al)
         self.prev = v
-        return self.last
+        self.k += 1
+        return self.last if self.k >= self.p else None                # N CANDLES ARE N CANDLES: none until its p changes are in
 
 
 class CRSI:
     """CONNORS RSI (Larry Connors, 2012): at each close the mean of three readings - Wilder's RSI of the close over
     p1 candles, the RSI over p2 candles of the STREAK (consecutive closes up: +n, down: -n, an unchanged close: 0), and the PERCENT RANK
     of the close's one-candle return among the `look` returns before it (the share of them below it, x 100). None until all three exist
-    (the rank needs `look` earlier returns); a null candle carries the last value. Connors' own parameters are 3, 2, 100."""
+    (the rank needs `look` earlier returns). Connors' own parameters are 3, 2, 100."""
     def __init__(self, p1=3, p2=2, look=100):
         self.p1, self.p2, self.look = p1, p2, look
         self.r1, self.r2, self.prev, self.streak, self.rets, self.last = RSI(p1), RSI(p2), None, 0, [], None
@@ -196,8 +194,6 @@ class CRSI:
         return o
 
     def step(self, v):
-        if v is None:
-            return self.last
         a = self.r1.step(v)
         if self.prev is None:
             self.prev = v
@@ -245,15 +241,12 @@ class ATR:
         o = ATR(self.p); o.pc, o.avg = self.pc, self.avg.copy(); return o
 
     def step(self, bar):
-        h, l, c = bar.get("h"), bar.get("l"), bar.get("c")
-        if h is None:
-            h = c
-        if l is None:
-            l = c
-        pc = self.pc
-        if c is not None:
-            self.pc = c
-        if h is None or l is None or pc is None:
+        c = bar["c"]                                       # a candle that traded (Over): it has a close; a closes-only candle's range is its close
+        h, l = bar.get("h"), bar.get("l")
+        h = c if h is None else h
+        l = c if l is None else l
+        pc, self.pc = self.pc, c
+        if pc is None:
             return self.avg.out
         return self.avg.step(max(h - l, abs(h - pc), abs(pc - l)))
 
@@ -269,7 +262,7 @@ class MACD:
     def step(self, v):
         ef, es = self.f.step(v), self.s.step(v)
         line = (ef - es) if (ef is not None and es is not None) else None
-        sg = self.sig.step(line)
+        sg = self.sig.step(line) if line is not None else None            # the signal is a machine over the line: stepped on its values
         hist = (line - sg) if (line is not None and sg is not None) else None
         return {"line": line, "sig": sg, "hist": hist}
 
@@ -296,13 +289,12 @@ class FMACD:
 
 
 class WMA:
-    """Linearly-weighted MA (newest weighs most): null during warm-up; a window with a null carries the
-    last value (the browser's wmaSeries)."""
+    """Linearly-weighted MA of the line's last p values (newest weighs most): none before it has p (the browser's wmaSeries)."""
     def __init__(self, p):
-        self.p, self.buf, self.last = max(1, p), [], None
+        self.p, self.buf = max(1, p), []
 
     def copy(self):
-        o = WMA(self.p); o.buf, o.last = list(self.buf), self.last; return o
+        o = WMA(self.p); o.buf = list(self.buf); return o
 
     def step(self, v):
         self.buf.append(v)
@@ -310,12 +302,9 @@ class WMA:
             self.buf.pop(0)
         if len(self.buf) < self.p:
             return None
-        if any(x is None for x in self.buf):
-            return self.last
         num = sum(x * (k + 1) for k, x in enumerate(self.buf))       # oldest weight 1 … newest weight p
         den = self.p * (self.p + 1) / 2
-        self.last = num / den
-        return self.last
+        return num / den
 
 
 def _jsround(x):
@@ -334,16 +323,16 @@ class HULL:
 
     def step(self, v):
         f, s = self.fast.step(v), self.slow.step(v)
-        d = (2 * f - s) if (f is not None and s is not None) else None
-        return self.out.step(d)
+        if f is None or s is None:
+            return None
+        return self.out.step(2 * f - s)                                # the outer average is a machine over the difference: stepped on its values
 
 
 class KAMA:
     """Kaufman adaptive MA (the browser's kamaSeries): efficiency ratio = |net move| / path over `p` bars
-    gates the speed between the 2-bar and 30-bar EMA constants; seeded at the first bar with `p` fully
-    priced bars behind it; a null bar (or a window with a null) carries the last value."""
+    gates the speed between the 2-bar and 30-bar EMA constants; seeded at the line's (p+1)-th value."""
     def __init__(self, p):
-        self.p, self.hist, self.k = p, [], None                       # hist: the last p+1 values (Nones kept)
+        self.p, self.hist, self.k = p, [], None                       # hist: the last p+1 values
 
     def copy(self):
         o = KAMA(self.p); o.hist, o.k = list(self.hist), self.k; return o
@@ -352,14 +341,9 @@ class KAMA:
         self.hist.append(v)
         if len(self.hist) > self.p + 1:
             self.hist.pop(0)
-        if v is None:
-            return self.k
         if self.k is None:
-            if len(self.hist) == self.p + 1 and all(x is not None for x in self.hist[:-1]):
+            if len(self.hist) == self.p + 1:
                 self.k = v
-                return self.k
-            return None
-        if len(self.hist) < self.p + 1 or any(x is None for x in self.hist):
             return self.k
         path = sum(abs(self.hist[j] - self.hist[j - 1]) for j in range(1, len(self.hist)))
         er = abs(v - self.hist[0]) / path if path > 0 else 0.0
@@ -381,8 +365,8 @@ class RVWAP:
         o = RVWAP(); o.sw, o.sd = self.sw, self.sd; return o
 
     def step(self, bar):
-        v, c = bar.get("v"), bar.get("c")
-        if v is None or c is None or v <= 0:
+        v = bar.get("v")
+        if v is None or v <= 0:
             return (self.sd / self.sw) if self.sw > 0 else None
         p = _c.vwap_of(bar.get("vw"), v, "the VWAP line")
         self.sw += v; self.sd += p * v
@@ -400,37 +384,38 @@ class RANGEPCT:
         o = RANGEPCT(self.n); o.prev, o.q, o.sm = self.prev, list(self.q), self.sm; return o
 
     def step(self, bar):
-        c = bar.get("c"); h = bar.get("h"); l = bar.get("l")
+        c = bar["c"]; h = bar.get("h"); l = bar.get("l")              # a candle that traded (Over)
         h = c if h is None else h; l = c if l is None else l
-        if c is not None and h is not None and l is not None:
-            tr = (max(h, self.prev) - min(l, self.prev)) if self.prev is not None else h - l
-            self.prev = c
-            if c > 0:
-                r = tr / c; self.q.append(r); self.sm += r
+        tr = (max(h, self.prev) - min(l, self.prev)) if self.prev is not None else h - l
+        self.prev = c
+        if c > 0:
+            r = tr / c; self.q.append(r); self.sm += r
         while len(self.q) > self.n:
             self.sm -= self.q.pop(0)
-        return (100.0 * self.sm / len(self.q)) if len(self.q) >= min(self.n, 5) else None   # a window of fewer than five has its value once it is full (2026-11-03: it never drew)
+        return (100.0 * self.sm / len(self.q)) if len(self.q) >= self.n else None   # N CANDLES ARE N CANDLES: none until its n are in
 
 
 class WIGGLE:
     """THE STOCK'S OWN WIGGLE as a chip, in percent of the price: the running median of true range / close over the whole history
-    so far - the x wiggle swing unit (swings.wiggle_pct, the same numbers bar for bar - a rig holds them equal). No parameter."""
-    def __init__(self):
+    so far - the x wiggle swing unit (swings.wiggle_pct, the same numbers bar for bar - a rig holds them equal). Its one field: its first
+    candle, the traded candles it waits for (usual swings.WIG_MIN, the swing machines' own - one place for its meaning)."""
+    def __init__(self, first=None):
+        self.first = _sw.WIG_MIN if first is None else int(first)
         self.prev, self.trs, self.out = None, [], None
 
     def copy(self):
-        o = WIGGLE(); o.prev, o.trs, o.out = self.prev, list(self.trs), self.out; return o
+        o = WIGGLE(self.first); o.prev, o.trs, o.out = self.prev, list(self.trs), self.out; return o
 
     def step(self, bar):
         import bisect
-        c = bar.get("c"); h = bar.get("h"); l = bar.get("l")
+        c = bar["c"]; h = bar.get("h"); l = bar.get("l")              # a candle that traded (Over): a slot with none is no step, and has no value
         h = c if h is None else h; l = c if l is None else l
-        if c is None or h is None or l is None or c <= 0:
-            return self.out                                        # a missing bar carries the unit forward
+        if c <= 0:
+            return self.out
         tr = (max(h, self.prev) - min(l, self.prev)) if self.prev is not None else h - l
         self.prev = c
         bisect.insort(self.trs, tr / c)
-        if len(self.trs) >= _sw.WIG_MIN:
+        if len(self.trs) >= self.first:
             m = len(self.trs) // 2
             self.out = 100.0 * (self.trs[m] if len(self.trs) % 2 else (self.trs[m - 1] + self.trs[m]) / 2)
         return self.out
@@ -449,17 +434,12 @@ class CHOP:
 
     def step(self, bar):
         import math
-        h, l, c = bar.get("h"), bar.get("l"), bar.get("c")
-        if h is None:
-            h = c
-        if l is None:
-            l = c
-        if h is None or l is None:
-            return None
-        pc = self.pc
+        c = bar["c"]                                       # a candle that traded (Over)
+        h, l = bar.get("h"), bar.get("l")
+        h = c if h is None else h
+        l = c if l is None else l
+        pc, self.pc = self.pc, c
         tr = (h - l) if pc is None else max(h - l, abs(h - pc), abs(pc - l))
-        if c is not None:
-            self.pc = c
         self.q.append((tr, h, l))
         if len(self.q) > self.n:
             self.q.pop(0)
@@ -477,7 +457,7 @@ class ADX:
     low's fall and is above 0, else 0; -DM = the low's fall below the previous low likewise; TR = max(h-l, |h-pc|, |pc-l|). Each is
     smoothed by Wilder's average over n (WilderAvg; the TR's is the ATR); +DI = 100 x +DM / TR, -DI = 100 x -DM / TR; DX =
     100 x |+DI - -DI| / (+DI + -DI), 0 when both are 0; ADX = Wilder's average of DX over n - the first at the (2n)th bar.
-    A closes-only bar uses its close as its high and low; a bar with no close carries the value."""
+    A closes-only bar uses its close as its high and low; a slot with no close is no candle (Over): no step, no value."""
     def __init__(self, n):
         self.n, self.ph, self.pl = n, None, None
         self.tr, self.pdm, self.mdm, self.adx = ATR(self.n), WilderAvg(self.n), WilderAvg(self.n), WilderAvg(self.n)
@@ -487,9 +467,7 @@ class ADX:
         o.tr, o.pdm, o.mdm, o.adx = self.tr.copy(), self.pdm.copy(), self.mdm.copy(), self.adx.copy(); return o
 
     def step(self, bar):
-        h, l, c = bar.get("h"), bar.get("l"), bar.get("c")
-        if c is None:
-            return self.adx.out
+        h, l, c = bar.get("h"), bar.get("l"), bar["c"]      # a candle that traded (Over)
         h = c if h is None else h
         l = c if l is None else l
         tr = self.tr.step({"h": h, "l": l, "c": c})
@@ -509,7 +487,7 @@ class ADX:
 class CMF:
     """Chaikin Money Flow over N candles: Σ(mfm·v)/Σv, mfm = candles.mfm from the candle's own
     h/l/c/v (the browser's cmfSeries): only VALID bars (h>l, v>0) enter the window; the window drops
-    entries older than N bars by INDEX; defined once N candles have passed, as a sum's or an average's, and Σv > 0: no count of its own beside the window's (2026-11-04; it had a 5). THE ONE
+    entries older than its last N candles (a candle is one that traded: Over - a slot with no trade is no step); defined once N candles have traded, as a sum's or an average's, and Σv > 0: no count of its own beside the window's (2026-11-04; it had a 5). THE ONE
     DEFINITION: the map's CMF is this line (the saved line cmf), the List's over its window cmf_of."""
     def __init__(self, n):
         self.n, self.i, self.q = n, -1, []
@@ -560,7 +538,7 @@ class CMFFINE:
 
 class EFFORT:
     """Volume EFFORT (the browser's effortSeries): this bar's volume (shares, or dollars = v·vw with `dollar`)
-    vs the MEDIAN of the prior n valid volumes — bar space, so it adapts to any granularity; defined once 8
+    vs the MEDIAN of the prior n valid volumes — bar space, so it adapts to any granularity; defined once its n
     are in (median = sorted[floor(k/2)])."""
     def __init__(self, n, dollar):
         self.n, self.dollar, self.buf = n, bool(dollar), []
@@ -576,7 +554,7 @@ class EFFORT:
         if v is None:
             return None
         out = None
-        if len(self.buf) >= 8:
+        if len(self.buf) >= self.n:                                     # N CANDLES ARE N CANDLES: none until its n prior are in
             m = sorted(self.buf)[len(self.buf) // 2]
             out = (v / m) if m > 0 else None
         self.buf.append(v)
@@ -587,7 +565,7 @@ class EFFORT:
 
 class EFFPCT:
     """Volume RARITY (the browser's effortPct): the percentile of this bar's volume among the prior ≤ n valid
-    volumes (how RARE, vs EFFORT's how BIG); needs 20; Math.round half-up."""
+    volumes (how RARE, vs EFFORT's how BIG); needs its n prior; Math.round half-up."""
     def __init__(self, n, dollar):
         self.n, self.dollar, self.buf = n, bool(dollar), []
 
@@ -602,7 +580,7 @@ class EFFPCT:
         if v is None:
             return None
         out = None
-        if len(self.buf) >= 20:
+        if len(self.buf) >= self.n:                                     # N CANDLES ARE N CANDLES: none until its n prior are in
             below = sum(1 for x in self.buf if x < v)
             out = _jsround(below / len(self.buf) * 100)
         self.buf.append(v)
@@ -614,7 +592,7 @@ class EFFPCT:
 class OFFEX:
     """The off-exchange share per candle (offExchFrac, attached from the minutes) and whether it is ELEVATED
     for this name (the browser's _offexHot): >= 1.4x its own median over the prior ≤ n valid shares AND
-    >= +8pp absolute, needs 8 prior; a macro-event day (rebalance / witching / OpEx ... the mechanical
+    >= +8pp absolute, needs its n prior (never hot before them); a macro-event day (rebalance / witching / OpEx ... the mechanical
     closing auction) is never hot. -> {frac, hot}."""
     def __init__(self, n):
         self.n, self.buf = n, []
@@ -627,7 +605,7 @@ class OFFEX:
         if p is None:
             return {"frac": None, "hot": False}
         hot = False
-        if len(self.buf) >= 8 and not bar.get("macroDay"):
+        if len(self.buf) >= self.n and not bar.get("macroDay"):        # N CANDLES ARE N CANDLES: never hot before its n prior
             m = sorted(self.buf)[len(self.buf) >> 1]
             hot = bool(p >= m * 1.4 and p - m >= 0.08)
         self.buf.append(p)
@@ -744,9 +722,9 @@ class CLOSE:
 
 
 class RET:
-    """THE RETURN OVER THE LAST n CANDLES (2026-10-21, the treemap's 'return over the window' as a line of the language): this value over
-    the value n candles before it, minus one - defined once n + 1 values have passed, None where the base is not positive. Over the
-    member's own candles, like every machine."""
+    """THE RETURN OVER THE LAST n VALUES (2026-10-21, the treemap's 'return over the window' as a line of the language): this value over
+    the line's value n values before it, minus one - none before it has n + 1, None where the base is not positive. Over the member's
+    own candles, like every machine."""
     def __init__(self, n):
         self.n, self.buf = n, []
 
@@ -757,10 +735,10 @@ class RET:
         self.buf.append(v)
         if len(self.buf) > self.n + 1:
             self.buf.pop(0)
-        if len(self.buf) < self.n + 1 or v is None:
+        if len(self.buf) < self.n + 1:
             return None
         base = self.buf[0]
-        return None if (base is None or base <= 0) else v / base - 1.0
+        return None if base <= 0 else v / base - 1.0
 
 
 class LN:
@@ -769,12 +747,12 @@ class LN:
         return self
 
     def step(self, v):
-        return math.log(v) if v is not None and v > 0 else None
+        return math.log(v) if v > 0 else None
 
 
 class LAG:
-    """A LINE n CANDLES AGO (2026-11-04, the language's own way to say 'the move excluding the last n candles': ret:231(lag:21)): this value's position n candles before; defined once n + 1
-    candles have passed, None where that candle had none."""
+    """A LINE n VALUES AGO (2026-11-04, the language's own way to say 'the move excluding the last n candles': ret:231(lag:21)): the line's value n values before this one; none
+    before it has n + 1."""
     def __init__(self, n):
         self.n, self.buf = n, []
 
@@ -789,42 +767,41 @@ class LAG:
 
 
 class STD:
-    """THE SPREAD OF A LINE OVER ITS LAST n CANDLES (2026-11-04): the population standard deviation of the values among them that exist; defined once n candles have passed and two values
-    are in (one value has no spread)."""
+    """THE SPREAD OF A LINE OVER ITS LAST n VALUES (2026-11-04): their population standard deviation; none before it has n, and none
+    over one value (one value has no spread)."""
     def __init__(self, n):
-        self.n, self.buf, self.seen = n, [], 0
+        self.n, self.buf = n, []
 
     def copy(self):
-        o = STD(self.n); o.buf, o.seen = list(self.buf), self.seen; return o
+        o = STD(self.n); o.buf = list(self.buf); return o
 
     def step(self, v):
-        self.buf.append(v); self.seen += 1
+        self.buf.append(v)
         if len(self.buf) > self.n:
             self.buf.pop(0)
-        vals = [x for x in self.buf if x is not None]
-        if self.seen < self.n or len(vals) < 2:
+        vals = self.buf
+        if len(vals) < max(self.n, 2):
             return None
         m = sum(vals) / len(vals)
         return (sum((x - m) ** 2 for x in vals) / len(vals)) ** 0.5
 
 
 class SUM:
-    """THE SUM OVER THE LAST n CANDLES of a line (2026-10-21, the treemap's 'dollar volume over the window' = sum:n(dollars)): the values
-    among the last n that exist, added; defined once n candles have passed; None when none of them has a value."""
+    """THE SUM OF A LINE'S LAST n VALUES (2026-10-21, the treemap's 'dollar volume over the window' = sum:n(dollars)); none before it
+    has n."""
     def __init__(self, n):
-        self.n, self.buf, self.seen = n, [], 0
+        self.n, self.buf = n, []
 
     def copy(self):
-        o = SUM(self.n); o.buf, o.seen = list(self.buf), self.seen; return o
+        o = SUM(self.n); o.buf = list(self.buf); return o
 
     def step(self, v):
-        self.buf.append(v); self.seen += 1
+        self.buf.append(v)
         if len(self.buf) > self.n:
             self.buf.pop(0)
-        if self.seen < self.n:
+        if len(self.buf) < self.n:
             return None
-        vals = [x for x in self.buf if x is not None]
-        return sum(vals) if vals else None
+        return sum(self.buf)
 
 
 class STREAK:
@@ -902,8 +879,7 @@ class IMPACT:
 class BETA:
     """BETA vs the benchmark over the last n returns: cov(r, m) / var(m) with r = c / prev c - 1 and m the
     benchmark's same-bar return (bench_c, attached by _with_bench) - the slope of the least-squares line of r on m, the industry's
-    number (against the S&P 500; the window and bar are the spec's). Defined once 20 pairs are in, over the last n (partial
-    until full); a bar missing either side adds no pair and CARRIES the value - unknown is not zero."""
+    number (against the S&P 500; the window and bar are the spec's). Defined once its n pairs are in, over the last n; a bar missing either side adds no pair and CARRIES the value - unknown is not zero."""
     def __init__(self, n):
         self.n = n; self.pc = self.pb = None
         self.win, self.sI, self.sM, self.sIM, self.sMM, self.out = [], 0.0, 0.0, 0.0, 0.0, None
@@ -926,7 +902,7 @@ class BETA:
         while len(self.win) > self.n:
             a, b = self.win.pop(0); self.sI -= a; self.sM -= b; self.sIM -= a * b; self.sMM -= b * b
         k = len(self.win)
-        if k >= 20:
+        if k >= self.n:                                                 # N CANDLES ARE N CANDLES: none until its n pairs are in
             var = self.sMM - self.sM * self.sM / k
             self.out = ((self.sIM - self.sI * self.sM / k) / var) if var > 0 else self.out
         return self.out
@@ -1015,7 +991,7 @@ class CHAIN:
 
 class KALMAN:
     """Kalman local-trend filter (level + slope), the browser's kalmanSeries: q = R/N^4 sets the bandwidth
-    like an EMA of ~N bars; a null bar coasts on the trend; seeded at the first value."""
+    like an EMA of ~N values; seeded at the first value."""
     def __init__(self, n):
         q = 1.0 / max(2, n) ** 4
         self.Q00, self.Q01, self.Q11, self.R = q / 3, q / 2, q, 1.0
@@ -1031,8 +1007,6 @@ class KALMAN:
             n00 = self.P00 + self.P01 + self.P10 + self.P11 + self.Q00; n01 = self.P01 + self.P11 + self.Q01
             n10 = self.P10 + self.P11 + self.Q01; n11 = self.P11 + self.Q11
             self.P00, self.P01, self.P10, self.P11 = n00, n01, n10, n11
-        if z is None:
-            return self.l
         if self.l is None:
             self.l = z; return self.l
         S = self.P00 + self.R; k0 = self.P00 / S; k1 = self.P10 / S; resid = z - self.l
@@ -1043,8 +1017,8 @@ class KALMAN:
 
 
 class POLY:
-    """Trailing local quadratic (the browser's polySeries): each bar fits ONLY its last W bars (W = max(5, n)),
-    zero future data; needs >= 5 priced bars in the window; the fitted value at the bar itself."""
+    """Trailing local quadratic (the browser's polySeries): each value fits ONLY the line's last n values, zero future data;
+    none until its n are in, as every machine waits for its n; the fitted value at the value itself."""
     def __init__(self, n):
         self.W, self.buf = n, []
 
@@ -1060,16 +1034,12 @@ class POLY:
         self.buf.append(v)
         if len(self.buf) > self.W:
             self.buf.pop(0)
-        if v is None:
-            return None
         s0 = s1 = s2 = s3 = s4 = t0 = t1 = t2 = 0.0
         n = len(self.buf)
         for j, y in enumerate(self.buf):
-            if y is None:
-                continue
             x = float(j - (n - 1)); x2 = x * x
             s0 += 1; s1 += x; s2 += x2; s3 += x2 * x; s4 += x2 * x2; t0 += y; t1 += x * y; t2 += x2 * y
-        if s0 < 5:
+        if n < self.W:                                                  # N CANDLES ARE N CANDLES: none until its n values are in
             return None
         A = [[s0, s1, s2], [s1, s2, s3], [s2, s3, s4]]; d = self._det3(A)
         if abs(d) < 1e-9:
@@ -1225,6 +1195,51 @@ def _one(make):
     return lambda ps: One(make(ps))
 
 
+def has_value(v):
+    """WHETHER A STEP HAS SOMETHING TO STEP ON: a line's value is a number (None and NaN are none); a candle is one that traded - it has a
+    close. A slot a name did not trade is not a candle: it enters no calculation."""
+    if isinstance(v, dict):
+        c = v.get("c")
+        return c is not None and c == c
+    return v is not None and v == v
+
+
+class Over:
+    """ONE STEPPING OF A MACHINE OVER A LINE (the one owner): n candles are n candles that traded, and a window of n is n values. A machine
+    reads its line's values, or its name's candles, in order; where the line has no value (None, NaN), or the slot holds no candle (no
+    trade: no close), there is no step - the machine is not stepped, nothing enters its window and nothing is carried, and every output
+    there has none: no indicator has a value at a slot its name did not trade, so nothing is ranked there. machine() holds every machine
+    of the registry in one - an indicator's own, of one line or of whole candles, a member's field, and the one over another line in
+    OF_LINE - so no reader can step a machine over an empty slot; an output is a number or None, never NaN. THE DECLARED WORD DECIDES,
+    NEVER THE MACHINE: `wait`, the number the machine declares in candles (waits_for: a window or a bandwidth alike), is the count of
+    traded candles it waits for - every output none until its wait-th traded candle, whatever the machine would say before it."""
+    def __init__(self, m, outs, wait=0):
+        self.m, self.outs, self.wait, self.k = m, tuple(outs), int(wait), 0
+
+    def copy(self):
+        o = Over(self.m.copy(), self.outs, self.wait)
+        o.k = self.k
+        return o
+
+    def step(self, v):
+        if not has_value(v):
+            return dict.fromkeys(self.outs)
+        got = self.m.step(v)
+        self.k += 1
+        if self.k < self.wait:
+            return dict.fromkeys(self.outs)
+        return {k: (None if (x is None or x != x) else x) for k, x in got.items()}
+
+
+def waits_for(name, ps):
+    """THE TRADED CANDLES A MACHINE WAITS FOR, read from its declaration alone (PARAMS): the number it declares in candles - its first,
+    as asked, else its usual - whatever kind of n the machine makes of it; 0 for a machine that declares no count of candles."""
+    decl = PARAMS.get(name) or []
+    if not decl or decl[0][0] != "candles":
+        return 0
+    return int(float(ps[0])) if ps else int(decl[0][1])
+
+
 class DIFF:
     """A LINE'S CHANGE PER CANDLE, k times (the ~d chain - the derivative chip): each value minus the one before it, None where either is
     not known (the chart's _diff, candle by candle) - so the engine reads the change the chart draws (2026-10-16: it read the line itself).
@@ -1262,10 +1277,10 @@ class OF_LINE:
 PARAMS = {
     "ema": [("candles", 20, 1)], "sma": [("candles", 20, 1)], "wma": [("candles", 20, 1)], "hull": [("candles", 20, 2)], "kama": [("candles", 10, 1)], "vwema": [("candles", 20, 1)],   # one definition); /machines serves it to the page
     "boll": [("candles", 20, 2), ("sigmas", 2, 0.1)], "spectrum": [("max period", 200, 1)], "align": [("max period", 126, 3)],
-    "rsi": [("candles", 14, 1)], "atr": [("candles", 14, 1)], "adx": [("candles", 14, 1)], "chop": [("candles", 14, 2)], "rangepct": [("candles", 21, 1)],   # a choppiness divides by log10(n), a beta regresses over two returns, a quadratic fits five; a sum, a return or an average over one candle is that candle's own. parse_spec refuses below it by name, the page's box carries it as its min
+    "rsi": [("candles", 14, 1)], "wiggle": [("candles", _sw.WIG_MIN, 1)], "atr": [("candles", 14, 1)], "adx": [("candles", 14, 1)], "chop": [("candles", 14, 2)], "rangepct": [("candles", 21, 1)],   # a choppiness divides by log10(n), a beta regresses over two returns, a quadratic fits five; a sum, a return or an average over one candle is that candle's own. parse_spec refuses below it by name, the page's box carries it as its min
     "beta": [("candles", 252, 2)], "cmf": [("candles", 20, 1)], "cmffine": [("candles", 20, 1)], "streak": [("candles", 2, 1)], "ret": [("candles", 21, 1)], "sum": [("candles", 21, 1)], "lag": [("candles", 21, 1)], "std": [("candles", 21, 2)],
     "macd": [("fast", 12, 1), ("slow", 26, 1), ("signal", 9, 1)], "fmacd": [("fast", 12, 1), ("slow", 26, 1), ("signal", 9, 1)], "frate": [("fast", 12, 1), ("slow", 26, 1), ("signal", 9, 1)],
-    "kalman": [("gain", 0.1, 0)], "poly": [("candles", 20, 5)], "effort": [("candles", 20, 1)], "effpct": [("candles", 20, 1)], "offex": [("candles", 20, 1)],
+    "kalman": [("candles", 20, 1)], "poly": [("candles", 20, 5)], "effort": [("candles", 20, 1)], "effpct": [("candles", 20, 1)], "offex": [("candles", 20, 1)],
     "rspy": [("roll bars", 21, 0)], "rbeta": [("roll bars", 21, 0)], "rsec": [("roll bars", 21, 0)], "rsub": [("roll bars", 21, 0)],   # 0 = the ratio (rspy:0), chosen by the page's mode box: its box asks at least 1
 }
 INPUT = "input"        # WHAT A MACHINE'S OUTPUT MEASURES - ITS ONE DECLARATION, the registry's last field (rules.measures, rules.units, rules.drawn and every comparison read it, nothing else): INPUT, the same quantity as its input, in its units and on its scale - an average, a lag, a fit, a band of a line (of the candles: their close); drawn over its input, compared with it
@@ -1305,7 +1320,7 @@ REGISTRY = {
     "chop":  (_one(lambda ps: CHOP(int(ps[0]))), "bar", (LINE,), LINE, "chop"),
     "adx":   (_one(lambda ps: ADX(int(ps[0]))), "bar", (LINE,), LINE, "adx"),
     "rangepct": (_one(lambda ps: RANGEPCT(int(ps[0]))), "bar", (LINE,), LINE, "rangepct"),
-    "wiggle": (_one(lambda ps: WIGGLE()), "bar", (LINE,), LINE, "wiggle"),
+    "wiggle": (_one(lambda ps: WIGGLE(int(ps[0]) if ps else _sw.WIG_MIN)), "bar", (LINE,), LINE, "wiggle"),   # THE WIGGLE'S FIRST CANDLE IS A FIELD: its usual the swings' own (WIG_MIN, one place for its meaning)
     "cmf":   (_one(lambda ps: CMF(int(ps[0]))), "bar", (LINE,), LINE, "cmf"),
     "cmffine": (_one(lambda ps: CMFFINE(int(ps[0]))), "bar", (LINE,), LINE, None),
     "fmacd": (lambda ps: FMACD(int(ps[0]), int(ps[1]), int(ps[2]), True), "bar", ("line", "sig", "hist"), None, None),
@@ -1874,12 +1889,12 @@ def machine(spec, member=False):
     if inner is not None and spec_name(outer) in MEMBER_PLACES and "~" not in outer:   # a place among the group on view: a field of the member's candle, made for every member at once (group_line.each)
         if not member:
             raise ValueError(NOT_ALONE % MEMBER_PLACES[spec_name(outer)])
-        return One(PART(place_key(spec))), "bar", (LINE,), LINE
+        return Over(One(PART(place_key(spec))), (LINE,)), "bar", (LINE,), LINE
     name, ps = parse_spec(outer)
     if name in MEMBER_LEAVES:
         if not member:
             raise ValueError(NOT_ALONE % MEMBER_LEAVES[name])
-        return One(PART(name)), "bar", (LINE,), LINE
+        return Over(One(PART(name)), (LINE,)), "bar", (LINE,), LINE
     if name == EACH:
         raise ValueError("each(...) is a line for every member of a group: no machine reads it, a machine stands inside it")
     if name not in REGISTRY:
@@ -1887,12 +1902,12 @@ def machine(spec, member=False):
     ctor, kind, outs, bare, _measure = REGISTRY[name]
     outs = outs(ps) if callable(outs) else outs
     if inner is None:
-        return ctor(ps), kind, outs, bare
+        return Over(ctor(ps), outs, waits_for(name, ps)), kind, outs, bare   # every machine steps on values and traded candles alone, and waits for the candles it declares (Over)
     if kind != "c":
         raise ValueError("%s reads whole candles (open, high, low, close): it takes no source line" % spoken(outer))
     if split_ratio(inner) is not None:                           # an indicator of a ratio: the ratio's machine feeds it
         im, ikind, _io, ibare = machine(inner, member)
-        return OF_LINE(ctor(ps), im, ikind, ibare), "bar", outs, bare
+        return OF_LINE(Over(ctor(ps), outs, waits_for(name, ps)), im, ikind, ibare), "bar", outs, bare
     m_ = _OPERAND.match(inner.strip())
     line, col = m_.group(1), m_.group(2)
     if split_source(line)[2] or securities(line) != {None}:
@@ -1903,7 +1918,7 @@ def machine(spec, member=False):
     if lname in BENCH_NEEDS or lname in NEEDS_FLOW or lname in WINDOWED:
         raise ValueError("%s reads more than the candles (a benchmark, the money flow or the window): it cannot be a source line" % spoken(line))
     im, ikind, iouts, ibare = machine(line, member)
-    return OF_LINE(ctor(ps), im, ikind, _pick(line, iouts, ibare, col)), "bar", outs, bare
+    return OF_LINE(Over(ctor(ps), outs, waits_for(name, ps)), im, ikind, _pick(line, iouts, ibare, col)), "bar", outs, bare
 
 
 def _pick(spec, outs, bare, named):
@@ -1948,6 +1963,32 @@ def line_machine(text):
     spec, out = fact(text)
     m_, kind, _outs, _bare = machine(spec)
     return m_, kind, out
+
+
+def outers_of(texts):
+    """THE MACHINES OVER A LINE, inside out (the innermost first), from their texts: [(machine, the output read)] - each a machine of one
+    line's values (Over); one that reads whole candles takes no line, refused in words."""
+    chain = []
+    for o in texts:
+        m_, kind, out = line_machine(o)
+        if kind != "c":
+            raise ValueError("%s reads whole candles: it takes no line" % spoken(o))
+        chain.append((m_, out))
+    return chain
+
+
+def over(chain, values):
+    """ONE STEPPING OF MACHINES OVER A LINE (the one function every reader of a line's values calls - the chart, the engine, a group's
+    facts, each member's line): `chain` = [(machine, output)] inside out (outers_of), stepped over the line's `values` in order, each value
+    through every machine in turn. A step is a value (Over): where the line, or a machine inside, has no value, no machine of values after it is stepped (a change per candle, ~d, is the candle's own: the chart's _diff)
+    and the result there is None - never a value carried. -> the result at every value, None where it has none. A machine keeps its state
+    between calls: a reader that is fed a line candle by candle calls it with each new stretch."""
+    out = []
+    for v in values:
+        for m_, o in chain:
+            v = m_.step(v)[o]
+        out.append(v)
+    return out
 
 
 def _names_in(spec):
@@ -2420,7 +2461,7 @@ def line_values(spec, closes):
     if reads_bars(m_.group(1)):
         raise ValueError("%s reads whole candles: a line of closes alone has none" % spoken(m_.group(1)))
     mm, kind, out = line_machine(_named(spec))
-    return [_feed(mm, kind, {"c": None if (x is None or x != x) else float(x)})[out] for x in closes]
+    return over([(mm, out)], closes if kind == "c" else [{"c": x} for x in closes])   # a line over a ratio or a machine over a line is fed the candle: its close
 
 
 def line_sized(spec, res):
@@ -2540,14 +2581,14 @@ def reads_bars(spec):
     return bool(bars_read(spec))
 
 
-LINE_REACH = {                                         # A LINE'S REACH IS THE MACHINE'S OWN FACT (2026-11-04, foundation of THREE SECONDS and of every kept table): how many slots of the cut, the last its own, the value at a candle can depend on, from its numbers. A machine not here keeps something from all its past (an EMA, a Wilder average, a running median), carries a value across a gap (a WMA), or counts only the candles it saw, so its window is no count of slots (range %, $ volume): its value is its whole history's. The rig in _selftest steps every entry against that whole history on series with gaps, and shows it catches a false one
+LINE_REACH = {                                         # A LINE'S REACH IS THE MACHINE'S OWN FACT (2026-11-04, foundation of THREE SECONDS and of every kept table): how many of the series' own candles, the last its own, the value at a candle can depend on, from its numbers - candles with a value, a close and a volume, each a step to every machine of the line (Over: a slot with none is no step, so a reader reads back to the slot holding that many, past any slot without one; on a series with no such slot, as many slots). A machine not here keeps something from all its past (an EMA, a Wilder average, a running median), carries a value across a gap (a WMA), or counts only the candles it saw, so its window is no count of slots (range %, $ volume): its value is its whole history's. The rig in _selftest steps every entry against that whole history on series with gaps, and shows it catches a false one
     "ln": lambda ps: 1, "othersgeo": lambda ps: 1, "close": lambda ps: 1, "open": lambda ps: 1, "high": lambda ps: 1, "low": lambda ps: 1, "volume": lambda ps: 1, "dollars": lambda ps: 1, "flow": lambda ps: 1, "ibs": lambda ps: 1,
     "sma": lambda ps: int(ps[0]), "sum": lambda ps: int(ps[0]), "cmf": lambda ps: int(ps[0]), "ret": lambda ps: int(ps[0]) + 1, "lag": lambda ps: int(ps[0]) + 1, "std": lambda ps: int(ps[0]),
 }
 
 
 def reach(spec):
-    """THE SLOTS A LINE CAN REACH, by its structure, or None when its value is its whole history's: its machine's (LINE_REACH); a machine over a line the two together less the candle they share
+    """THE CANDLES A LINE CAN REACH, by its structure, or None when its value is its whole history's: its machine's (LINE_REACH: candles with a close and a volume, read back past any slot without one); a machine over a line the two together less the candle they share
     (SMA 5 of a return over 21: 26 slots - each of its five values reaches 22); a ratio or a distance the larger side; a change one more, each. A line that reads another source, a universe's or a
     group's fact, a column of several: its own reader's, None here. What every reader of a line at one candle asks instead of walking the whole history: facts.at, and a kept table continued past its reach."""
     if not isinstance(spec, str):
@@ -2741,12 +2782,10 @@ def _place_on(sub, base, spec_in, K, n, before=-1):
 def _ratio_of_sources(sides, outers, dist=False):
     """THE RATIO OF TWO SOURCES AT ITS OWN CANDLES (pure; the engine's own rule, rule_strategy.Sourced.advance): `sides` = two {candle
     end: value}; the ratio at the ends both have (a candle one side never had - it did not trade - is no ratio), each indicator of it
-    stepped once per ratio, in order (inside out). -> (ends, values)."""
+    stepped over its values (over), in order (inside out). -> (ends, values)."""
     ends = sorted(set(sides[0]) & set(sides[1]))
     col = _ratio_cols([sides[0][e] for e in ends], [sides[1][e] for e in ends], dist)
-    for om, oout in outers:
-        col = [om.step(v)[oout] for v in col]
-    return ends, col
+    return ends, over(outers, col)
 
 
 def _ratio_on_source(spec_in, rt, s_res, cands, ticker, group, t1, i1, own):
@@ -2762,12 +2801,7 @@ def _ratio_at_ends(spec_in, rt, s_res, cands, ticker, group, t1, i1, own):
     to the chart's end), the ratio and the indicators of it at those candles (_ratio_of_sources - the engine's rule) - never divided or averaged over the chart's own candles.
     -> (its candles' ends, its values)."""
     eth = "0"
-    outers = []
-    for o in reversed(rt[0]):
-        om, okind, oout = line_machine(o)
-        if okind != "c":
-            raise ValueError("%s reads whole candles: it takes no ratio as its line" % spoken(o))
-        outers.append((om, oout))
+    outers = outers_of(reversed(rt[0]))
     sides = []
     for part in rt[1:]:
         m_ = _OPERAND.match(part)
@@ -2875,12 +2909,7 @@ def lineage_place(spec, recipe, avg, starts_ns):
     st = np.asarray(starts_ns, dtype=np.int64)
     k = np.searchsorted(T["starts"], st, side="right") - 1
     col = [None if (kk < 0 or T["rank"][row, kk] != T["rank"][row, kk]) else float(T["rank"][row, kk]) for kk in k.tolist()]
-    for o in reversed(outers):
-        om, okind, oout = line_machine(o)
-        if okind != "c":
-            raise ValueError("%s reads whole candles: it takes no rank as its line" % o)
-        col = [om.step(v)[oout] for v in col]
-    return col
+    return over(outers_of(reversed(outers)), col)
 
 
 def _lineage_place(spec, group, cands):
@@ -2994,12 +3023,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                     ucands = _rk.candles(ul[1], sz, _tk0 or ticker, None, t1, "0")
                 else:
                     ucands = _br.candles(ul[1], sz, None, t1, "0")
-                col_u = [c_["c"] for c_ in ucands]
-                for o in reversed(ul[0]):
-                    om, okind, oout = line_machine(o)
-                    if okind != "c":
-                        raise ValueError("%s reads whole candles: it takes no universe line" % spoken(o))
-                    col_u = [om.step(v)[oout] for v in col_u]
+                col_u = over(outers_of(reversed(ul[0])), [c_["c"] for c_ in ucands])   # the machines over the line stepped on its values (over): none before its first
                 K = _c.known_index(ucands, cands)
                 cols[spec_in] = [(col_u[K[i]] if (K[i] is not None and 0 <= K[i] < len(col_u)) else None) for i in range(len(cands))]
                 meta[spec_in] = {"source": {"ticker": None, "res": s_res0}, "universe": ul[1]}
@@ -3037,12 +3061,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                     if key_ not in got["cols"]:
                         raise ValueError("a ratio reads one column: %s gives %s" % (spoken(part), sorted(got["cols"])))
                     sides.append(got["cols"][key_])
-                col = _ratio_cols(sides[0], sides[1], ratio_sep(spec_in) == DIST_SEP)   # a ratio, or a distance (2026-10-21)
-                for o in reversed(rt[0]):
-                    om, okind, oout = line_machine(o)
-                    if okind != "c":
-                        raise ValueError("%s reads whole candles: it takes no ratio as its line" % spoken(o))
-                    col = [om.step(v)[oout] for v in col]
+                col = over(outers_of(reversed(rt[0])), _ratio_cols(sides[0], sides[1], ratio_sep(spec_in) == DIST_SEP))   # a ratio, or a distance (2026-10-21), the machines over it on its values
                 cols[spec_in] = win(col)
             except (ValueError, ZeroDivisionError) as ex_:
                 meta[spec_in] = _said.refused(str(ex_))
@@ -3291,14 +3310,51 @@ def _selftest():
     chk("THE BENCHMARK'S GAIN IS ONE FIGURE FOR THE WINDOW: a series +10 % and SPY +5 % over the window - the excess their difference, +5 points; empty columns = none",
         abs(gA - 0.1) < 1e-12 and abs(gS - 0.05) < 1e-12 and abs((gA - gS) - 0.05) < 1e-12 and window_gain_cols({"start": [], "o": [], "c": []}) is None, str((gA, gS)))
     v = _run("ema:2", bars([1, 3, 5]));                  chk("EMA hand value (seed 2, then 4.0)", v[1] == 2 and abs(v[2] - 4.0) < 1e-12, str(v))
-    v = _run("ema:2", bars([1, 3, None, 5]));            chk("EMA null gap carries the last value", v[2] == 2)
+    v = _run("ema:2", bars([1, 3, None, 5]));            chk("EMA: a candle with no value is no step - none there, nothing carried; the next value steps on the last (2, then 5 x 2/3 + 2 / 3)", v == [None, 2, None, 4], str(v))
+    late_ = [None] * 4 + [1.0, 2.0, 3.0, 4.0, None, 5.0, 6.0]
+    got_ = {s_: over(outers_of([s_]), late_) for s_ in ("sma:3", "sum:3", "std:3", "ret:2", "lag:2", "wma:3", "boll:3,2:mid", "rsi:2", "kalman:3")}
+    chk("ONE STEPPING OF A MACHINE OVER A LINE (over, Over): over a line that begins late and has a hole, a window of 3 is 3 VALUES - an SMA 3 has none until the third value, then the mean of the last three values, the hole passed over (none there, nothing carried); every windowed machine the same: none before its window of values, none at the hole. Red where a machine counts an empty candle as a step",
+        got_["sma:3"] == [None] * 6 + [2.0, 3.0, None, 4.0, 5.0] and got_["sum:3"] == [None] * 6 + [6.0, 9.0, None, 12.0, 15.0] and got_["ret:2"] == [None] * 6 + [2.0, 1.0, None, 5.0 / 3.0 - 1.0, 0.5]
+        and got_["lag:2"] == [None] * 6 + [1.0, 2.0, None, 3.0, 4.0] and got_["std:3"][6] is not None and got_["std:3"][5] is None and all(v_ is None for k_, c_ in got_.items() for v_ in (c_[:4] + [c_[8]])), got_)
+    # N CANDLES ARE N CANDLES THAT TRADED (the owner's rule, every machine of the registry): a tape that lists late and has two stretches
+    # with no trade (every number None, as the set's cut lays a slot a name did not trade). At every slot with no trade every output of
+    # every machine is none; at every candle that traded each output equals the same machine stepped over the traded candles alone - the
+    # empty slot is not counted; and a machine of a window of n has no value before its nth traded candle.
+    import random as _rnd_t
+    _rnd_t.seed(11)
+    tp_, px_ = [], 50.0
+    for k_ in range(90):
+        px_ *= 1 + _rnd_t.uniform(-0.03, 0.03)
+        hi_, lo_ = px_ * (1 + _rnd_t.uniform(0.001, 0.02)), px_ * (1 - _rnd_t.uniform(0.001, 0.02))
+        tp_.append({"o": px_ * (1 + _rnd_t.uniform(-0.01, 0.01)), "h": hi_, "l": lo_, "c": px_, "v": 1.0 + _rnd_t.random(), "vw": (hi_ + lo_ + px_) / 3, "bench_c": 100.0 * (1 + 0.002 * k_ + 0.01 * _rnd_t.uniform(-1, 1)),
+                    "bench2_c": 100.0 * (1 + 0.001 * k_), "mfv": _rnd_t.uniform(-1, 1), "lit": 1.0 + _rnd_t.random(), "offExchFrac": 0.3 + 0.1 * _rnd_t.random(), "start": k_, "end": k_ + 1})
+    empty_ = set(range(0, 6)) | {31, 32, 33} | {60}
+    tape_ = [({f_: None for f_ in b_} | {"start": b_["start"], "end": b_["end"]}) if k_ in empty_ else b_ for k_, b_ in enumerate(tp_)]
+    traded_ = [b_ for k_, b_ in enumerate(tape_) if k_ not in empty_]
+    windowed_ = ("sma", "ema", "wma", "hull", "kama", "boll", "std", "sum", "ret", "lag", "atr", "chop", "adx", "cmf", "cmffine", "rangepct", "rsi", "poly", "kalman", "vwema", "wiggle")   # the machines asked at a number of 7 here
+    specs_ = {n_: ("%s:7" % n_ if n_ in windowed_ else n_) for n_ in REGISTRY}
+    specs_.update({"boll": "boll:7,2", "crsi": "crsi:3,2,10", "macd": "macd:3,7,2", "fmacd": "fmacd:3,7,2", "frate": "frate:3,7,2", "streak": "streak:2", "impact": "impact", "spectrum": "spectrum:7", "align": "align:7",
+                   "effort": "effort:30", "effpct": "effpct:30", "offex": "offex:30", "beta": "beta:25", "rspy": "rspy:3", "rbeta": "rbeta:3", "rsec": "rsec:3", "rsub": "rsub:3", "kalman": "kalman:7", "poly": "poly:7", "rangepct": "rangepct:21", "vwema": "vwema:7", "rsi": "rsi:7"})
+    owner_bad_ = {}
+    for n_, s_ in specs_.items():
+        got_ = _runs(s_, tape_)
+        alone_ = _runs(s_, traded_)
+        at_ = [got_[k_] for k_ in range(len(tape_)) if k_ not in empty_]
+        bad_ = [k_ for k_ in empty_ if any(x_ is not None for x_ in got_[k_].values())]
+        same_t = all(all((a_ is None and b_ is None) or (a_ is not None and b_ is not None and (a_ == b_ or abs(a_ - b_) < 1e-9 * max(1.0, abs(b_)))) for a_, b_ in ((g_[o_], w_[o_]) for o_ in w_)) for g_, w_ in zip(at_, alone_))
+        wait_ = waits_for(spec_name(s_), parse_spec(s_)[1])        # THE DECLARED WORD DECIDES: what the machine declares in candles, no list of machines here
+        early_ = any(x_ is not None for g_ in alone_[:max(0, wait_ - 1)] for x_ in g_.values())
+        if bad_ or not same_t or early_:
+            owner_bad_[s_] = (bad_[:3], same_t, early_)
+    chk("N CANDLES ARE N CANDLES THAT TRADED (indicators.Over, every machine of the registry, %d): on a tape that lists late and has slots with no trade, every output is none at every such slot, equal at every candle that traded to the machine stepped over the traded candles alone (the empty slot is not counted), and a machine of a window of n has no value before its nth traded candle" % len(specs_),
+        not owner_bad_ and set(specs_) == set(REGISTRY), owner_bad_)
     v = _run("sma:3", bars([1, 2, 3, 4]));               chk("SMA(3) = [None,None,2,3]", v == [None, None, 2, 3], str(v))
     v = _runs("boll:3,2", bars([1, 2, 3, 4])); sd3 = (2.0 / 3.0) ** 0.5   # the closes 1,2,3: mean 2, population variance 2/3
     chk("Bollinger(3, 2 sigma): no band until the window is full, then the mean +- 2 population sd (2 +- 1.633, 3 +- 1.633); 2.5 sigma and the default width parse",
         v[0] == {"mid": None, "up": None, "lo": None} and v[1]["mid"] is None and abs(v[2]["mid"] - 2) < 1e-12 and abs(v[2]["up"] - (2 + 2 * sd3)) < 1e-12 and abs(v[2]["lo"] - (2 - 2 * sd3)) < 1e-12
         and abs(v[3]["mid"] - 3) < 1e-12 and abs(v[3]["up"] - (3 + 2 * sd3)) < 1e-12 and abs(_runs("boll:3,2.5", bars([1, 2, 3]))[2]["up"] - (2 + 2.5 * sd3)) < 1e-12 and abs(_runs("boll:3", bars([1, 2, 3]))[2]["up"] - (2 + 2 * sd3)) < 1e-12, str(v))
     v = _run("rsi:14", bars(list(range(1, 30))));        chk("RSI of a monotone rise = 100", v[-1] == 100)
-    v = _run("rsi:2", bars([10, 11, 10]));               chk("RSI hand value (Wilder, seeded on the first change)", v[1] == 100 and abs(v[2] - 50) < 1e-12, str(v))
+    v = _run("rsi:2", bars([10, 11, 10]));               chk("RSI hand value (Wilder, seeded on the first change; none until its 2 changes are in: +1 then -1 -> gains 0.5, losses 0.5, 50)", v[:2] == [None, None] and abs(v[2] - 50) < 1e-12, str(v))
     rise = [2.0 ** k for k in range(8)]                 # a steady doubling: every return exactly 1.0 (a 1 % rise in floating point ranks its own noise)
     v = _run("crsi:2,2,3", bars(rise))
     tape = [10.0, 11.0, 12.0, 11.0, 10.0, 10.0, 12.0, 13.0, 11.0, 14.0, 15.0, 15.5]
@@ -3332,9 +3388,19 @@ def _selftest():
     rtape = [{"h": x * 1.012, "l": x * 0.99, "c": x} for x in rt_px]
     rtape[30] = {"h": None, "l": None, "c": None}; rtape[31] = {"h": None, "l": None, "c": rt_px[31]}; rtape[77] = {"c": None}
     rH = [b.get("h") for b in rtape]; rL = [b.get("l") for b in rtape]; rC = [b.get("c") for b in rtape]
-    same_ = lambda got, want: all((g is None and w is None) or (g is not None and w is not None and abs(g - 100.0 * w) < 1e-9) for g, w in zip(got, want))
-    chk("range %: the chip is the x ATR unit's own arithmetic with the window a parameter - equal to _sw.trail_atr_pct bar for bar at 21 and at 63, on a tape with a missing bar and a closes-only bar; in percent",
-        same_(_run("rangepct:21", rtape), _sw.trail_atr_pct(rH, rL, rC, win=21)) and same_(_run("rangepct:63", rtape), _sw.trail_atr_pct(rH, rL, rC, win=63)) and _run("rangepct:21", rtape)[3] is None and _run("rangepct:21", rtape)[4] is not None)
+    def same_(got, want, n_):                       # none at a slot with no trade and before the nth traded candle; from it, the unit's own number
+        seen_ = 0
+        for g, w, c_ in zip(got, want, rC):
+            seen_ += c_ is not None
+            if c_ is None or seen_ < n_:
+                if g is not None:
+                    return False
+            elif w is None or g is None or abs(g - 100.0 * w) > 1e-9:
+                return False
+        return True   # equal at every candle that traded; none at a slot with no close (a swing unit carries there, an indicator has no value)
+    chk("range %: the chip is the x ATR unit's own arithmetic with the window a parameter - equal to _sw.trail_atr_pct bar for bar at 21 and at 63 on a tape with a closes-only bar, at every candle that traded; none at the slots with no trade (30, 77); in percent",
+        same_(_run("rangepct:21", rtape), _sw.trail_atr_pct(rH, rL, rC, win=21), 21) and same_(_run("rangepct:63", rtape), _sw.trail_atr_pct(rH, rL, rC, win=63), 63) and _run("rangepct:21", rtape)[19] is None and _run("rangepct:21", rtape)[20] is not None
+        and _run("rangepct:21", rtape)[30] is None and _run("rangepct:21", rtape)[77] is None and _run("rangepct:21", rtape)[31] is not None)
     # $ VOLUME: the mean of v x vwap over the window in $M; a bar with no volume is skipped (the value carries); a traded bar without a vwap is refused (the close never stands in); None until five are in
     dtape = [{"c": 10.0 + i, "v": 1000.0 * (i + 1), "vw": 10.0 + i + 0.5} for i in range(30)]
     dtape[7] = {"c": 17.0, "v": None, "vw": 17.5}; dtape[12] = {"c": 22.0, "v": None}
@@ -3345,14 +3411,17 @@ def _selftest():
         refusedV = str(ex)
     chk("a traded bar without a VWAP is refused, never priced at its close", refusedV is not None and "VWAP" in refusedV, refusedV)
     def dwant(i, n):
-        vals = [x for x in dv_[max(0, i - n + 1):i + 1] if x is not None]
-        return (sum(vals) / len(vals)) if (vals and i + 1 >= n) else None
+        vals = [x for x in dv_[:i + 1] if x is not None][-n:]
+        return (sum(vals) / len(vals)) if (dv_[i] is not None and len(vals) == n) else None
     got_d = _run("sma:5(dollars)", dtape); want_d = [dwant(i, 5) for i in range(30)]
-    chk("THE AVERAGE DOLLAR VOLUME IS AN SMA OVER THE CANDLE'S DOLLARS: the mean of the last n candles' volume (millions of shares) x vwap = $M - a candle with no volume is passed over, the mean of those that traded among them; None until its n candles have passed",
+    chk("THE AVERAGE DOLLAR VOLUME IS AN SMA OVER THE CANDLE'S DOLLARS: the mean of the last n traded candles' volume (millions of shares) x vwap = $M - a candle with no volume is no step: none there, the window reaching past it; None until n candles have traded",
         all(((g is None and w is None) or (g is not None and w is not None and abs(g - w) < 1e-9 * max(1.0, abs(w)))) for g, w in zip(got_d, want_d)) and got_d[3] is None and got_d[4] is not None and got_d[7] != got_d[6],
         str([None if g is None else round(g, 6) for g in got_d[:14]]))
-    chk("wiggle: the chip is the x wiggle unit - equal to _sw.wiggle_pct bar for bar, None until 20 bars are in, a missing bar carries it forward; in percent",
-        same_(_run("wiggle", rtape), _sw.wiggle_pct(rH, rL, rC)) and _run("wiggle", rtape)[18] is None and _run("wiggle", rtape)[20] is not None and _run("wiggle", rtape)[77] == _run("wiggle", rtape)[76])
+    chk("wiggle: the chip is the x wiggle unit - equal to _sw.wiggle_pct at every candle that traded, None until 20 bars are in, none at a slot with no trade (the unit carries there, the indicator has no value); in percent",
+        same_(_run("wiggle", rtape), _sw.wiggle_pct(rH, rL, rC), _sw.WIG_MIN) and _run("wiggle", rtape)[18] is None and _run("wiggle", rtape)[20] is not None and _run("wiggle", rtape)[77] is None and _run("wiggle", rtape)[76] is not None)
+    w20_, w5_ = _run("wiggle:%d" % _sw.WIG_MIN, rtape), _run("wiggle:5", rtape)
+    chk("THE WIGGLE'S FIRST CANDLE IS A FIELD: its usual the swings' own (WIG_MIN) - 'wiggle' and 'wiggle:%d' one series; at 5 none before the 5th traded candle and a value at it" % _sw.WIG_MIN,
+        w20_ == _run("wiggle", rtape) and w5_[3] is None and w5_[4] is not None and waits_for("wiggle", []) == _sw.WIG_MIN, str(w5_[:6]))
     chk("the ratio of two chips: A / B bar by bar, None where either side is unknown or B is 0; an operand may name a column",
         _ratio_cols([2.0, None, 3.0, 1.0], [4.0, 1.0, None, 0]) == [0.5, None, None, None] and _ratio_cols([2.0, 1.0], [4.0, 0], True) == [-0.5, None] and _OPERAND.match("macd:12,26,9:hist").groups() == ("macd:12,26,9", "hist") and _OPERAND.match("ema:20~d").groups() == ("ema:20~d", None) and _OPERAND.match("wiggle").groups() == ("wiggle", None))
     cb = lambda x: {"h": x, "l": x, "c": x}
@@ -3366,8 +3435,8 @@ def _selftest():
     # -> +DM 0.5, -DM 0.5, TR 2.25: DX 0, ADX (100 + 0) / 2 = 50; bar 4 -DM 0.5 TR 1.5 -> +DM 0.25, -DM 0.5, TR 1.875: +DI 13.33,
     # -DI 26.67, DX 33.33, ADX (50 + 33.33) / 2 = 41.67
     v = _run("adx:2", [{"h": 10, "l": 8, "c": 9}, {"h": 11, "l": 9, "c": 10.5}, {"h": 12, "l": 10, "c": 11}, {"h": 11.5, "l": 9, "c": 9.5}, {"h": 10, "l": 8.5, "c": 9}, {"c": None}])
-    chk("ADX by hand (n = 2): None until the 4th bar, then 50 and 41.67 (DX 100, 0, 33.33 under Wilder's average); a bar with no close carries it",
-        v[:3] == [None, None, None] and abs(v[3] - 50.0) < 1e-9 and abs(v[4] - 125.0 / 3) < 1e-9 and v[5] == v[4], str(v))
+    chk("ADX by hand (n = 2): None until the 4th bar, then 50 and 41.67 (DX 100, 0, 33.33 under Wilder's average); a slot with no close is no candle: none there",
+        v[:3] == [None, None, None] and abs(v[3] - 50.0) < 1e-9 and abs(v[4] - 125.0 / 3) < 1e-9 and v[5] is None, str(v))
 
     def wilder_sums(bars, n):                                  # Wilder's 1978 bookkeeping: running sums (S - S/n + x), DX averaged
         out, prev, first, S, dxs, adx = [], None, [], None, [], None
@@ -3404,7 +3473,7 @@ def _selftest():
     chk("the ATR on Wilder's shared average: None until three true ranges are in, then their mean 2, then (2 x 2 + 2.5) / 3", [w_.step(b) for b in ({"h": 10, "l": 8, "c": 9}, {"h": 11, "l": 9, "c": 10.5}, {"h": 12, "l": 10, "c": 11}, {"h": 13, "l": 11, "c": 12.5}, {"h": 13, "l": 10.5, "c": 11})][1:] == [None, None, 2.0, (4.0 + 2.5) / 3])
     v = _run("cmf:2", [b1, b1, b1, b1, b1, b2, b2, bad, bad, bad])
     chk("CMF: valid bars only, index-aged window, defined once N candles have passed - no count of its own beside the window's: one valid candle in the window is a value, none is unknown", v[0] is None and v[1] == 0.5 and v[5] == 0.0 and v[6] == -0.5 and v[7] == -0.5 and v[8] is None, str(v))
-    v = _run("cmffine:2", [{"mfv": 1, "lit": 2}, {"mfv": None, "lit": None}, {"mfv": -1, "lit": 2}])
+    v = _run("cmffine:2", [{"c": 10, "mfv": 1, "lit": 2}, {"c": 10, "mfv": None, "lit": None}, {"c": 10, "mfv": -1, "lit": 2}])
     chk("CMF fine: rolls over ALL candles (a minute-less candle = 0 flow), Σmfv/Σlit", v == [None, 0.5, -0.5], str(v))
     hs = [100, 110, 121, 108, 112, 130]; ls = [99, 109, 120, 107, 111, 129]; cs_ = [100, 110, 121, 108, 112, 130]   # the 10 % swing tape: the 121 high confirmed on bar 3, the 107 low on bar 5
     r5 = _series_asof(_sw.chip, "swings", [10], [{"t": j, "tEnd": j + 1, "h": h, "l": l, "c": c} for j, (h, l, c) in enumerate(zip(hs, ls, cs_))], 4)
@@ -3417,8 +3486,8 @@ def _selftest():
         br[0]["members"] == 3 and abs(br[0]["pct"] - ((13 / 11 + 26 / 20 + 1) / 3 - 1) * 100) < 1e-9 and br[0]["cl"] == 0.0
         and br[1]["members"] == 2 and abs(br[1]["pct"] - (-((12 / 10 + 24 / 20) / 2 - 1) * 100)) < 1e-9 and abs(br[1]["cl"] - 30.0) < 1e-9, str(br))
     G = {"o": 1, "c": 2}; R = {"o": 2, "c": 1}
-    v = _run("streak:2,1,0", [G, R, G, R, R, R]);          chk("streak(2, skip 1): +1 on the 2nd green with one red skipped, -1 after two reds", v == [-1, -1, 1, 1, -1, -1], str(v))
-    v = _run("streak:2,0,0", [G, R, G, G]);                chk("streak strict: an opposite candle resets the count", v == [-1, -1, -1, 1], str(v))
+    v = _run("streak:2,1,0", [G, R, G, R, R, R]);          chk("streak(2, skip 1): none until its 2 candles, +1 on the 2nd green with one red skipped, -1 after two reds", v == [None, -1, 1, 1, -1, -1], str(v))
+    v = _run("streak:2,0,0", [G, R, G, G]);                chk("streak strict: none until its 2 candles; an opposite candle resets the count", v == [None, -1, -1, 1], str(v))
     v = _runs("impact:0", [{"o": 100, "c": 101, "v": 2, "vw": 100.5}]);   chk("impact = (c/o−1)/(vw·v); depth = 1/|impact|", abs(v[0]["impact"] - 0.01 / 201.0) < 1e-15 and abs(v[0]["depth"] - 201.0 / 0.01) < 1e-9)
     v = _runs("impact:1", [{"o": 100, "c": 100, "v": 1, "vw": 100}, {"o": 100, "c": 102, "v": 1, "vw": 101}])
     chk("impact gapless: from the PREVIOUS close (2%); the first bar falls back to its open (0)", v[0]["impact"] == 0 and abs(v[1]["impact"] - 0.02 / 101.0) < 1e-15)
@@ -3437,7 +3506,7 @@ def _selftest():
         out = []
         for i in range(len(bars)):
             w = pairs[max(0, i - n):i]
-            if len(w) < 20:
+            if len(w) < n:
                 out.append(None); continue
             k = len(w); mi = sum(a for a, _ in w) / k; mm = sum(b for _, b in w) / k
             cov = sum((a - mi) * (b - mm) for a, b in w) / k; var = sum((b - mm) ** 2 for _, b in w) / k
@@ -3447,20 +3516,20 @@ def _selftest():
     same_b = all((g is None and w is None) or (g is not None and w is not None and abs(g - w) < 1e-9) for g, w in zip(got_b, want_b))
     bt3 = [dict(b) for b in bt2]; bt3[24] = {"c": bt2[24]["c"]}                        # bar 24 has no benchmark: no pair; the value carries, and the next bar's pair spans the gap
     got_b3 = _run("beta:25", bt3)
-    chk("beta: cov / var over the last n return pairs equals the hand regression bar for bar (partial window from 20 pairs), None before 20 pairs; a bar without the benchmark carries the value",
-        same_b and got_b[19] is None and got_b[20] is not None and got_b3[24] == got_b3[23] and got_b3[25] is not None, str([None if g is None else round(g, 4) for g in got_b[18:26]]) + " vs " + str([None if w is None else round(w, 4) for w in want_b[18:26]]))
+    chk("beta: cov / var over the last n return pairs equals the hand regression bar for bar, None before its n (25) pairs are in; a bar without the benchmark adds no pair, so the value waits one candle more",
+        same_b and got_b[24] is None and got_b[25] is not None and got_b3[25] is None and got_b3[26] is not None, str([None if g is None else round(g, 4) for g in got_b[18:26]]) + " vs " + str([None if w is None else round(w, 4) for w in want_b[18:26]]))
     v = _run("rspy:0", rb);   chk("rspy ratio telescopes to (A_end/A_start)/(B_end/B_start) = 4.0", v[0] is None and abs(v[2] - 4.0) < 1e-12, str(v))
     v = _run("rspy:1", rb);   chk("rspy roll 1 = the 1-bar % change of the ARITHMETIC excess index (needs two index values: bar 2 = +70.71%)", v[1] is None and abs(v[2] - ((1 + (200/141.4213562373095 - 1) - (50/70.71067811865476 - 1)) - 1) * 100) < 1e-9, str(v))
     v = _run("rsec:0", [{"c": 100, "bench_c": 1.0}, {"c": 110, "bench_c": None}, {"c": 121, "bench_c": 1.1}])
     chk("a composite's day without a level is SKIPPED (stock return ignored that day too), then the next return spans the gap: 1.10/1.10 = 1.0", v[1] is None and abs(v[2] - 1.0) < 1e-12, str(v))
-    v = _run("secavg", [{"bench_c": 1.5}, {"bench_c": None}]);   chk("secavg = the composite level per bar (None where none)", v == [1.5, None])
-    v = _run("secspy", [{"bench_c": 1.0, "bench2_c": 1.0}, {"bench_c": 1.1, "bench2_c": 1.0}, {"bench_c": 1.1, "bench2_c": 1.1}])
+    v = _run("secavg", [{"c": 10, "bench_c": 1.5}, {"c": 10, "bench_c": None}, {"c": None, "bench_c": 1.6}]);   chk("secavg = the composite level per bar (None where none, and none at a slot the name did not trade)", v == [1.5, None, None], str(v))
+    v = _run("secspy", [{"c": 10, "bench_c": 1.0, "bench2_c": 1.0}, {"c": 10, "bench_c": 1.1, "bench2_c": 1.0}, {"c": 10, "bench_c": 1.1, "bench2_c": 1.1}])
     chk("chain ratio = Π(1+rA)/(1+rB) from the two levels: 1.10 then 1.10/1.10 = 1.0", abs(v[1] - 1.1) < 1e-12 and abs(v[2] - 1.0) < 1e-12, str(v))
-    v = _run("kalman:20", bars([5.0] * 30));   chk("Kalman on a constant stays on it (seeded at the first value)", v[0] == 5.0 and abs(v[-1] - 5.0) < 1e-9)
-    v = _run("kalman:20", bars([1.0, None, None]));   chk("Kalman coasts on the trend across a null bar (level carried, slope 0)", v[1] == 1.0 and v[2] == 1.0)
+    v = _run("kalman:20", bars([5.0] * 30));   chk("Kalman on a constant stays on it - seeded at the first value, none until its 20 candles (its bandwidth, declared in candles)", v[18] is None and v[19] == 5.0 and abs(v[-1] - 5.0) < 1e-9, str(v[17:21]))
+    v = _run("kalman:2", bars([1.0, 2.0, None, None]));   chk("Kalman: a candle with no value is no step - none there, nothing coasted", v[0] is None and v[1] is not None and v[2:] == [None, None], str(v))
     v = _run("poly:5", bars([float(i * i) for i in range(8)]));   chk("trailing quadratic fits an exact parabola: value at the bar = y", v[3] is None and all(abs(v[i] - i * i) < 1e-6 for i in range(4, 8)), str(v))
     v = _run("vwema:2", [{"c": 10, "v": 1, "vw": 10}, {"c": 20, "v": 3, "vw": 20}])   # k=2/3: num=10*1 -> 20*3*(2/3)+10/3 = 43.33 ; den=1 -> 3*(2/3)+1/3 = 2.333 -> 18.571
-    chk("VWEMA = EMA(vw·v)/EMA(v), seeded at the first bar", abs(v[0] - 10) < 1e-12 and abs(v[1] - (43.333333333333336 / 2.3333333333333335)) < 1e-9, str(v))
+    chk("VWEMA = EMA(vw·v)/EMA(v), seeded at the first bar, none until its 2 candles", v[0] is None and abs(v[1] - (43.333333333333336 / 2.3333333333333335)) < 1e-9, str(v))
     v = _run("nvwap", [{"c": 10, "v": 1, "vw": 10}, {"c": 30, "v": 1, "vw": 30}])   # $vol 10 and 30 -> (10*10 + 30*30)/(10+30) = 25
     chk("net $VWAP: Σ(p·$vol)/Σ($vol) from birth (dollar-weighted, not share-weighted): 25", v == [10.0, 25.0], str(v))
     ps = spectrum_periods(200);                           chk("spectrum ladder: 2..200 geometric, ~20 lines, strictly increasing", ps[0] == 2 and ps[-1] == 200 and 18 <= len(ps) <= 21 and all(x < y for x, y in zip(ps, ps[1:])), str(ps))
@@ -3482,7 +3551,7 @@ def _selftest():
         _run("sum:1", ntape) == closes_ and _run("sma:1", ntape) == closes_ and _run("ema:1", ntape) == closes_ and _run("ret:1", ntape)[0] is None and abs(_run("ret:1", ntape)[5] - (closes_[5] / closes_[4] - 1)) < 1e-12
         and all(abs(x - b["v"] * b["vw"]) < 1e-9 for x, b in zip(_run("sma:1(dollars)", ntape), ntape)) and all(x is not None for x in _run("rangepct:1", ntape)), "")
     chk("$ volume has its value once its n candles have passed, whatever n; range % 3 once full, as the swing unit's arithmetic is", _run("sma:3(dollars)", ntape)[1] is None and _run("sma:3(dollars)", ntape)[2] is not None and _run("rangepct:3", ntape)[2] is not None and _run("sma:7(dollars)", ntape)[5] is None and _run("sma:7(dollars)", ntape)[6] is not None, "")
-    chk("a machine holds the number asked, never another", machine("adx:1")[0].m.n == 1 and machine("chop:2")[0].m.n == 2 and machine("beta:2")[0].m.n == 2 and machine("rangepct:1")[0].m.n == 1 and machine("poly:5")[0].m.W == 5, "")
+    chk("a machine holds the number asked, never another", machine("adx:1")[0].m.m.n == 1 and machine("chop:2")[0].m.m.n == 2 and machine("beta:2")[0].m.m.n == 2 and machine("rangepct:1")[0].m.m.n == 1 and machine("poly:5")[0].m.m.W == 5, "")
     fan = REGISTRY["spectrum"][2]([5]);                   chk("spectrum fan keys == its ladder, each named by the EMA it is", fan == ("ema2", "ema3", "ema4", "ema5"), str(fan))
     usual_ = [k_ + (":" + ",".join(str(p_[1]) for p_ in PARAMS[k_]) if PARAMS.get(k_) else "") for k_ in sorted(REGISTRY)]
     yields_ = {sp_: (set(machine(sp_)[0].step({"o": 1.0, "h": 1.0, "l": 1.0, "c": 1.0, "v": 1.0, "vw": 1.0, "n": 1.0, "bench_c": 1.0, "bench2_c": 1.0, "mfv": 1.0, "lit": 1.0} if machine(sp_)[1] == "bar" else 1.0)), set(machine(sp_)[2])) for sp_ in usual_}
@@ -3614,12 +3683,12 @@ def _selftest():
     dol2 = _run("sma:2(dollars)", bars5)
     atr_col = _run("atr:2", bars5)
     sm_atr = _run("sma:2(atr:2)", bars5)
-    by_hand = SMA(2); want_sa = [by_hand.step(x) for x in atr_col]
+    want_sa = over(outers_of(["sma:2"]), atr_col)
     nest = _run("ema:2(sma:2(volume))", bars5)
-    e_hand = EMA(2); want_nest = [e_hand.step(x) for x in _run("sma:2(volume)", bars5)]
+    want_nest = over(outers_of(["ema:2"]), _run("sma:2(volume)", bars5))
     mh = _run("sma:2(macd:2,3,2:hist)", bars5)
     mcol = [x.get("hist") if isinstance(x, dict) else None for x in _runs("macd:2,3,2", bars5)]
-    m_hand = SMA(2); want_mh = [m_hand.step(x) for x in mcol]
+    want_mh = over(outers_of(["sma:2"]), mcol)
     chk("AN INDICATOR OF ANOTHER LINE: SMA 3 of volume (1, 2, 3, 4, 5 M shares) is none, none, 2, 3, 4; SMA 2 of dollar volume (each candle's volume at its "
         "VWAP: 10, 22, 36, 52, 70) is none, 16, 29, 44, 61; SMA 2 of ATR 2 equals SMA 2 run over ATR 2's own values; EMA 2 of SMA 2 of volume nests; SMA 2 of "
         "MACD's histogram reads that one line - each the source's machine feeding the indicator's, one candle at a time",
@@ -3659,11 +3728,11 @@ def _selftest():
     bars3 = [{"c": c_, "h": c_, "l": c_} for c_ in (10.0, 12.0, 11.0, 13.0, 15.0, 14.0, 16.0, 17.0)]
     m_in, k_in, o_in = line_machine("close~/~sma:2")
     r_col = [_feed(m_in, k_in, b_)[o_in] for b_ in bars3]
-    s2, s3, e2, s2b = SMA(2), SMA(3), EMA(2), SMA(2)
+    s2, s3, e2, s2b = (outers_of([x_]) for x_ in ("sma:2", "sma:3", "ema:2", "sma:2"))   # each machine by hand, stepped on its line's values (over)
     want3 = []
     for v_, b_ in zip(r_col, bars3):
-        a_, c_ = s2.step(v_), s3.step(v_)
-        want3.append(two_lines(e2.step(two_lines(a_, c_)), s2b.step(b_["c"]), True))
+        a_, c_ = over(s2, [v_])[0], over(s3, [v_])[0]
+        want3.append(two_lines(over(e2, [two_lines(a_, c_)])[0], over(s2b, [b_["c"]])[0], True))
     m3, k3, f3 = line_machine(three)
     got3 = [_feed(m3, k3, b_)[f3] for b_ in bars3]
     chk2("A THREE-DEEP NEST: a distance of (EMA of (a ratio of two SMAs of a ratio)) above an SMA steps as those machines stepped by hand; it reads closes alone", got3 == want3 and got3[-1] is not None and f3 == LINE and not reads_bars(three) and line_values(three, [b_["c"] for b_ in bars3]) == want3, (got3, want3))
@@ -3812,7 +3881,30 @@ def _selftest():
         return out_
 
     def wrong_(spec_, series_list, r_):
-        """Where stepping `spec_` over only its last r_ slots differs from its whole history, on these series: [(where, whole, reached)]."""
+        """Where stepping `spec_` over only the slots holding its last r_ candles with a close and a volume (back past any slot without one) differs from its whole history, on these
+        series: [(where, whole, reached)]."""
+        bad_ = []
+        for bars_ in series_list:
+            mw_, kw_, o_w = line_machine(spec_)
+            whole_ = [_feed(mw_, kw_, b_)[o_w] for b_ in bars_]
+            full_ = [k_ for k_, b_ in enumerate(bars_) if b_["c"] is not None and b_["v"] is not None]
+            for j_ in range(0, len(bars_), 3):
+                mr_, kr_, o_r = line_machine(spec_)
+                held_ = [k_ for k_ in full_ if k_ <= j_]
+                a_ = min(max(0, j_ - r_ + 1), held_[-r_] if len(held_) >= r_ else 0)
+                last_ = None
+                for b_ in bars_[a_:j_ + 1]:
+                    last_ = _feed(mr_, kr_, b_)[o_r]
+                if not ((last_ is None and whole_[j_] is None) or (last_ is not None and whole_[j_] is not None and abs(last_ - whole_[j_]) < 1e-9)):
+                    bad_.append((j_, whole_[j_], last_))
+        return bad_
+    runs_ = [series_(150, 0.0), series_(150, 0.15), series_(150, 0.4)]
+    lines_ = ["close", "open", "high", "low", "volume", "dollars", "flow", "ibs", "sma:1", "sma:7", "sum:1(flow)", "sum:9(dollars)", "ret:1", "ret:8", "cmf:1", "cmf:4", "cmf:12", "close~d", "sma:3~d~d", "sma:5(ret:8)", "sma:3(sum:4(flow))", "ret:3(sma:4)",
+              "lag:6", "std:5", "sma:1(dollars)", "sma:7(dollars)", "sma:3(sma:4(dollars))", "sma:5(dollars)~/~sma:9(dollars)", "std:4(ret:1)", "ret:6(lag:3)", "std:3(ret:1)~/~std:8(ret:1)", "close~%~sma:6", "sum:5(flow)~/~sum:5(dollars)", "sma:2(close~/~sma:3)", "(close~/~sma:2)~/~sma:5", "sma:2(close~/~sma:3)~/~sma:6(close~/~sma:3)", "close~/~sma:4~d", "sma:3(close~%~ret:2)"]
+    fails_r = {s_: wrong_(s_, runs_, reach(s_))[:2] for s_ in lines_ if reach(s_) is None or wrong_(s_, runs_, reach(s_))}
+    chk2("A LINE'S REACH: every machine that states one, alone, under another, in a ratio, with a change: stepped over only the slots holding that many of its candles with a value it is its whole history's, on series with gaps, a candle with no range and one with no volume", not fails_r, fails_r)
+    def slots_only_(spec_, series_list, r_):
+        """Where stepping `spec_` over only its last r_ SLOTS differs from its whole history: [(where, whole, read)]."""
         bad_ = []
         for bars_ in series_list:
             mw_, kw_, o_w = line_machine(spec_)
@@ -3825,17 +3917,15 @@ def _selftest():
                 if not ((last_ is None and whole_[j_] is None) or (last_ is not None and whole_[j_] is not None and abs(last_ - whole_[j_]) < 1e-9)):
                     bad_.append((j_, whole_[j_], last_))
         return bad_
-    runs_ = [series_(150, 0.0), series_(150, 0.15), series_(150, 0.4)]
-    lines_ = ["close", "open", "high", "low", "volume", "dollars", "flow", "ibs", "sma:1", "sma:7", "sum:1(flow)", "sum:9(dollars)", "ret:1", "ret:8", "cmf:1", "cmf:4", "cmf:12", "close~d", "sma:3~d~d", "sma:5(ret:8)", "sma:3(sum:4(flow))", "ret:3(sma:4)",
-              "lag:6", "std:5", "sma:1(dollars)", "sma:7(dollars)", "sma:3(sma:4(dollars))", "sma:5(dollars)~/~sma:9(dollars)", "std:4(ret:1)", "ret:6(lag:3)", "std:3(ret:1)~/~std:8(ret:1)", "close~%~sma:6", "sum:5(flow)~/~sum:5(dollars)", "sma:2(close~/~sma:3)", "(close~/~sma:2)~/~sma:5", "sma:2(close~/~sma:3)~/~sma:6(close~/~sma:3)", "close~/~sma:4~d", "sma:3(close~%~ret:2)"]
-    fails_r = {s_: wrong_(s_, runs_, reach(s_))[:2] for s_ in lines_ if reach(s_) is None or wrong_(s_, runs_, reach(s_))}
-    chk2("A LINE'S REACH: every machine that states one, alone, under another, in a ratio, with a change: stepped over only that many slots it is its whole history's, on series with gaps, a candle with no range and one with no volume", not fails_r, fails_r)
+    counted_ = {s_: len(slots_only_(s_, runs_[1:], reach(s_))) for s_ in ("sma:7", "sum:9(dollars)", "std:5", "ret:8", "lag:6", "sma:5(ret:8)")}
+    chk2("A WINDOW OF n IS n VALUES, NEVER n SLOTS (indicators.Over): on series with gaps each of these read over only as many slots as its reach differs from its whole history - a slot with no value is no step, so the reader reads back past it - and over the slots holding that many values it is equal (above); red if a machine counts an empty slot as a step",
+         all(counted_.values()), counted_)
     chk2("reach by its structure: a machine over a line, the two together less the candle they share (SMA 5 of a return over 21: 26, not 22); a ratio the larger side; a change one more; the number is the line's",
          reach("sma:5(ret:21)") == 26 and reach("sum:21(flow)") == 21 and reach("close~%~sma:50") == 50 and reach("sma:50~d") == 51 and reach("ret:21") == 22 and reach("sum:5(flow)~/~sum:9(dollars)") == 9 and reach("close") == 1 and reach("$netflow:21") == 21 and reach("$smadist:50") == 50 and reach("$mom121:21,5") == 27,
          [reach(x) for x in ("sma:5(ret:21)", "sum:21(flow)", "close~%~sma:50", "sma:50~d")])
     chk2("A LINE WITH NO REACH SAYS SO: what keeps its past, carries across a gap or counts only the candles it saw; a source, a universe's or a group's fact, a column, a strategy; under a machine or on a side too",
          all(reach(x) is None for x in ("ema:5", "rsi:14", "atr:14", "adx:14", "kama:10", "wma:5", "hull:9", "rangepct:21", "chop:14", "wiggle", "streak:2", "beta:63", "macd:12,26,9", "sma:5(ema:3)", "close~/~ema:5", "sma:5~s/1D", "close~s/1D~/~sma:5~s/1D", "rank~usp500(sma:5)", "sma:3(macd:12,26,9:hist)", "rule:x", "nosuch:3")))
-    teeth = {"range % counts the candles it saw": wrong_("rangepct:5", runs_[1:], 5), "an EMA keeps its past": wrong_("ema:5", runs_[:1], 5), "a WMA carries across a gap": wrong_("wma:5", runs_[1:], 5), "too short a reach": wrong_("sma:5(ret:8)", runs_[:1], 9)}
+    teeth = {"range % counts the candles it saw": wrong_("rangepct:5", runs_[1:], 5), "an EMA keeps its past": wrong_("ema:5", runs_[:1], 5), "a WMA of 5 values read over 4": wrong_("wma:5", runs_[1:], 4), "too short a reach": wrong_("sma:5(ret:8)", runs_[:1], 9)}
     chk2("THE RIG CATCHES A FALSE REACH: each of these, given one, differs from its whole history - so a wrong statement in the table fails here", all(teeth.values()), {k_: len(v_) for k_, v_ in teeth.items()})
     chk2("A LINE IN WORDS: a machine, a source, a ratio at any depth, a rank, a change, a preset by its words; nothing the language writes left in them",
          spoken("sma:20(volume)") == "SMA 20 of volume" and spoken("sma:200" + SP) == "SPY's SMA 200 at 1 day candles" and spoken("close~/~sma:50") == "(close / SMA 50)" and spoken("close~d") == "change of close" and spoken("rank~usp500(sma:50(dollars))") == "rank in S&P 500 by average dollar volume 50"
