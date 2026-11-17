@@ -821,7 +821,7 @@ def book_fills(spec, chart_res):
     if not rule.get("universe"):
         raise ValueError("a book is a strategy over a universe: this strategy trades the chart alone")
     own = RS.decision_res(rule, chart_res)
-    cfg = {"strategy": "signal", "W": 21, "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": own, "own": None}
+    cfg = {"strategy": "signal", "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": own, "own": None}
     ds = dq._load()
     cut = reads_through(cal, own, "chart", XT.now_ns())             # a chart's trades: the moment its data reaches, as the run's
     key = (KP.run_code(), run_read_id(rule, own, cut), ("reads", reads_key(cfg)), spec)   # kept by what it read through that moment
@@ -1086,9 +1086,11 @@ def normalize(cfg):
     """The window as the pane asks it: t0 / t1 (nanoseconds) at the size `res`, the start held back to the strategy's warm-up (W candles
     of that size from the data's first) - the SERVER owns the warm-up, so the request carries the raw window; swapped if inverted."""
     strat = STRATEGIES[cfg["strategy"]]
+    if not strat.get("usesW"):
+        cfg = {k: v for k, v in cfg.items() if k != "W"}      # W LEAVES EVERY KEY THAT DOES NOT READ IT: the lookback is a fact of the ask only where the strategy's own entry reads it (usesW); every run and reply key is made from this cfg, so a W nothing reads cannot make a second run or reply
     cal = XT.Calendar.xnys()
     mx = dq._load()["matrix"]
-    wu = warmup_of(strat, int(cfg["W"]))
+    wu = warmup_of(strat, int(cfg["W"])) if strat.get("usesW") else 0
     first = int(mx["starts"][0])
     floor_ = XT.forward(cal, first, wu, cfg["res"]) if wu > 0 else first
     t0 = max(int(cfg["t0"]) if cfg.get("t0") is not None else first, floor_)
@@ -1939,6 +1941,13 @@ def _rig_run_reach(chk):
         cut_f = made[-1]
         world[int(thu[0])] = 5.0                                      # a record changed under the pane's last close, after it ended
         g = at(thu[1] + 2 * hour, thu[1])
+        # W LEAVES EVERY KEY THAT DOES NOT READ IT: a run on one chart asked under two lookbacks its strategy never reads is one run; net-flow, which reads it, two asks
+        sp1 = RL.encode({"buy": rows("above"), "sell": rows("below")})
+        one = lambda strat_, W_: normalize({"strategy": strat_, "W": W_, "t0": None, "t1": None, "ticker": "A@2018-01-02", "spec": sp1, "col": sp1, "signalExec": "open", "side": "", "res": day, "own": None, "name": "", "benchmark": "X", "view": "chart"})
+        n_w = len(made)
+        kw = [_keyed_run(one("signal", W_), thu[1])[0] for W_ in (21, 1088)]
+        w_made = len(made) - n_w
+        nf = [one("netflow", W_) for W_ in (21, 63)]
         # THE REPLY IS KEPT BY WHAT IT READ: served's key against its run's - the run's key stubbed, the world file rewritten under it
         rk = ["run A"]
         keyed_was = globals()["_keyed_run"]
@@ -1952,6 +1961,7 @@ def _rig_run_reach(chk):
             k2 = served(dict(q_))[0]
             rk[0] = "run B"                                           # what the run read moved
             k3 = served(dict(q_))[0]
+            k3w = served(dict(q_, W=1088))[0]                         # the same ask under a lookback the signal test never reads
         finally:
             globals()["_keyed_run"] = keyed_was
     finally:
@@ -1972,6 +1982,8 @@ def _rig_run_reach(chk):
         f[:2] == (True, False) and cut_f == int(thu[1]) and g[0] is True, (f, cut_f, g))
     chk("THE REPLY IS KEPT BY WHAT IT READ: the world file rewritten with nothing the run read moved, the reply's key stands; the run's key moved, the reply's moves - its key is its run's, never the world file's version",
         k1 == k2 and k3 != k2, (k1 == k2, k3 != k2))
+    chk("W LEAVES EVERY KEY THAT DOES NOT READ IT: two signal asks differing only in the lookback W are one run (one made, one key) and one reply key; two net-flow asks differing in W, which it reads, are two",
+        kw[0] == kw[1] and w_made == 1 and k3w == k3 and nf[0] != nf[1] and nf[0]["W"] == 21, (kw[0] == kw[1], w_made, k3w == k3, nf[0] != nf[1]))
 
 def _rig_one_rule_one_key(chk):
     """ONE RULE, ONE KEPT BOOK (THE WRITER WRITES EVERY FACT ONE WAY): a rule sent in the page's key order and in another, its numbers written two

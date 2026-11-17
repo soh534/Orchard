@@ -5,11 +5,10 @@ everything a person can load; until then the one before it keeps answering. Port
 
   the warm      in the commit's own folder, on its own ports: what a person can load asked through the server's own door, the runs made first by
                 eight processes at once (the kept files are read by every process, each under the code that made it, so nothing the old
-                version reads is touched), then whole passes until one stands: nothing refused that the old version answers (a refusal
-                the old version also gives is an answer). An ask over three seconds that took more of its own work than the old
-                version's is said - the landing's list and an alert while the version answers - and holds nothing (
-                2026-11-07: "performance is not too much of an issue at the moment"). A version that refuses what the old one answers
-                stays out
+                version reads is touched), then one pass, every ask as a person makes it and as many at once as the release has workers: it
+                stands unless the new code refuses what the old one answers (a refusal the old version also gives is an answer; the old
+                one is asked only where the new one refused). How long an ask took is its own [ask] line's, and holds nothing. A version
+                that refuses what the old one answers stays out
   the hand-over the listening socket shared with the new server (a port with no gap and no hop); the old one stops accepting, closes its
                 kept connections, finishes the asks in flight and exits
   the watch     --watch: the proof of a real landing. It reaches only the port a person uses, so it cannot warm the version it measures; each
@@ -23,7 +22,6 @@ import concurrent.futures
 import dataclasses
 import json
 import os
-import re
 import sys
 import time
 import urllib.error
@@ -37,8 +35,8 @@ import env  # noqa: E402,F401                        # where this process stands
 
 ASK_STANDARD_S = 3.0
 MAKERS = 8                                         # processes making runs at once: eight books took 281 s against about 1,500 s one after another, 4 GB of memory (measured 2026-11-05)
-PASSES = 6                                         # whole passes before a version that keeps an ask over the standard stays out
-PAIRS = 16                                         # THE SAME CODE NEVER READS SLOWER (2026-11-10): an ask is slower only when the new version took more of its own work than the old one in every one of this many pairs asked in turn - for the same code each pair is a coin, so the chance is 2^-16 an ask, whatever the noise (the least of three against the most of two said it of the same code on 17 of 164 asks)
+WORKERS = os.cpu_count() or 1                      # the pass's asks at once: as many as a release's compute processes (serve.py's _Pool, capped at the machine's logical cores)
+SAID = ("asks", "secs", "refused_once", "refused_by_both")   # what a warm's verdict says beyond ready and why: the landing's line and its release notes read these
 MAKE_S = 3 * 3600                                  # a making past this has stopped: the version stays out
 REPLAY_S = 120                                     # what the old version answered in the last hour, asked of the new one: never a condition, a bound
 
@@ -153,7 +151,6 @@ class Reply:
     status: int                                    # the reply's status; 0: no reply came
     code: str | None = None                        # the commit the reply names (X-Orchard-Code)
     made: str | None = None                        # how many runs its process has made whole (X-Orchard-Made)
-    work: str | None = None                        # the ask's own work in ms, as the process that computed it says (X-Ask-Work)
     refused: int = 0                               # the parts of the reply it refuses: said.refusals over its own bytes, as the page reads them
 
 
@@ -165,11 +162,11 @@ def ask(port, path, timeout=None):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             body = r.read()
-            return Reply(secs=time.perf_counter() - t0, status=r.status, code=r.headers.get("X-Orchard-Code"), made=r.headers.get("X-Orchard-Made"), work=r.headers.get("X-Ask-Work"),
+            return Reply(secs=time.perf_counter() - t0, status=r.status, code=r.headers.get("X-Orchard-Code"), made=r.headers.get("X-Orchard-Made"),
                          refused=said.refusals(body, r.headers.get("Content-Type")))
     except urllib.error.HTTPError as e:
         e.read()
-        return Reply(secs=time.perf_counter() - t0, status=e.code, code=e.headers.get("X-Orchard-Code"), made=e.headers.get("X-Orchard-Made"), work=e.headers.get("X-Ask-Work"))
+        return Reply(secs=time.perf_counter() - t0, status=e.code, code=e.headers.get("X-Orchard-Code"), made=e.headers.get("X-Orchard-Made"))
     except OSError:
         return Reply(secs=time.perf_counter() - t0, status=0)
 
@@ -188,113 +185,32 @@ def _as(got):
     return "refuses %d part%s of its %s" % (got.refused, "" if got.refused == 1 else "s", got.status)
 
 
-def _unread(path):
-    """The same ask under a key no ask has read, so the old version's reply memo cannot flatter it: a real landing held a version on 5.0 s against a memoised 0.0 s, and on 16.0 s against 13.3 s, one sample against one."""
-    _UNREAD[0] += 1
-    return re.sub(r"&W=\d+", "&W=%d" % (1000 + _UNREAD[0]), path)
-
-
-_UNREAD = [0]
-
-
-def _work(got):
-    """An answer's own work in seconds, as the process that computed it says: what its code cost, whatever else the machine was doing and at whatever standing the release stood (a release warming stands below normal, 2026-11-06). An answer that says none is judged by its time."""
-    return float(got.work) / 1000 if got.work else got.secs
-
-
-def _in_turn(path, new, old):
-    """THE TWO VERSIONS ASKED IN TURN (2026-11-10, the bar said slower of the same code - 17 of 164 asks, the new one's own work 0.99 to 1.02 of the old one's at the median): pairs, the
-    new version first in one and the old one first in the next, so what the machine does meanwhile falls on both; each pair under keys no ask has read. Stops at the first pair where the new
-    version took no more of its own work than the old one. -> ([new work], [old work], [old seconds]), one of each a pair."""
-    nw, ow, osecs = [], [], []
-    for k in range(PAIRS):
-        if k % 2 == 0:
-            gn = new(_unread(path))
-            go = old(_unread(path))
-        else:
-            go = old(_unread(path))
-            gn = new(_unread(path))
-        nw.append(_work(gn))
-        ow.append(_work(go))
-        osecs.append(go.secs)
-        if nw[-1] <= ow[-1]:
-            break
-    return nw, ow, osecs
-
-
-def _refused_in_turn(path, new, old):
-    """A REFUSAL ASKED IN TURN: the new version refused where the old one answered - the two asked again in pairs, the new one first in one pair and
-    the old one first in the next, each under keys no ask has read. A refusal born outside the code under judgment (the broker's gateway, the
-    vendor's reply) follows the moment, so it stops, or reaches the old version too, within a pair or two; the code's own refuses in every one.
-    -> (the pairs asked, True: the new one answered in the last, None: both refused in it, False: the new one refused in every pair the old one answered)."""
-    for k in range(PAIRS):
-        if k % 2 == 0:
-            gn = new(_unread(path))
-            go = old(_unread(path))
-        else:
-            go = old(_unread(path))
-            gn = new(_unread(path))
-        if answered(gn):
-            return k + 1, True
-        if not answered(go):
-            return k + 1, None
-    return PAIRS, False
-
-
-def a_pass(asks, new, old, log=print):
-    """One whole pass. new, old: path -> its Reply. -> {stands, refused, refused_by_both, refused_once, slower, slow_on_both, first_reads}. Over the standard is a person's experience, the clock, the ask asked again at once so its
-    own memory is back (a whole pass evicts what each ask left: a real warm held a version on 9.3 s against the old one's 2.6 s, though the old one takes 10 s over the same whole pass). Slower than the old
-    version is the code's own work, never the clock: the new release warms below normal beside the old one in the foreground (a third real warm held one on 3.0 s against 2.8 s). Slower means the new
-    one took more of its own work than the old one in every one of PAIRS pairs asked in turn (_in_turn): no margin set by hand, and the same code reads slower with a chance of 2^-PAIRS. A refusal the
-    old version gives too is an answer, and is said.
-    A PASS STANDS UNLESS THE NEW CODE REFUSES WHAT THE OLD ONE ANSWERS (2026-11-07: the bar held
-    a correctness fix over 0.4 s): slower is said, never a hold."""
-    import statistics
-    refused, refused_both, refused_once, slower, both, first_reads = [], [], [], [], [], []
-    for kind, name, path in asks:
+def a_pass(asks, new, old, workers=WORKERS, log=print):
+    """THE PASS, HELD ONLY BY A REFUSAL: every thing a person can load asked of the new version as a person asks it, as many at once as the release has
+    workers. new, old: path -> its Reply. What it is in the world: a version is fit once it answers what the one before it answers; how
+    long an ask takes is that ask's own fact, in its [ask] line with its own work, and holds nothing. The old version is asked only where
+    the new one refused, the ask unchanged, so it answers from what it keeps and makes nothing for the judgment. A refusal the old one
+    gives too is an answer, and is said; where the old one answers, the new one is asked once more: answering then, the refusal followed
+    the moment (another machine at that second, a making under way) and is said; refusing again, the new code refuses what the old one
+    answers, and the pass does not stand. -> {stands, refused, refused_by_both, refused_once}."""
+    def judged(item):
+        kind, name, path = item
         got = new(path)
-        if not answered(got):
-            was = old(_unread(path))
-            if not answered(was):
-                refused_both.append("%s %r" % (kind, name))
-            else:
-                pairs, how = _refused_in_turn(path, new, old)
-                again = new(path) if how else None
-                if how is False:
-                    refused.append("%s %r: the new code %s, the old one %s, in every one of %d pairs asked in turn" % (kind, name, _as(got), _as(was), pairs))
-                elif how and not answered(again):
-                    refused.append("%s %r: its own key %s while a fresh key answered in pair %d" % (kind, name, _as(again), pairs))
-                elif how:
-                    refused_once.append("%s %r: the new code %s where the old one %s; asked again in turn it answered in pair %d, and so did the ask itself" % (kind, name, _as(got), _as(was), pairs))
-                else:
-                    refused_once.append("%s %r: the new code %s where the old one %s; asked again in turn, both refused in pair %d, the new one alone in %d pairs before it" % (kind, name, _as(got), _as(was), pairs, pairs - 1))
-        if got.secs <= ASK_STANDARD_S:
-            continue
-        mine = [got, new(_unread(path)), new(_unread(path))]
-        secs = min(g.secs for g in mine)
-        if secs <= ASK_STANDARD_S:
-            first_reads.append("%s %r: %.1f s, then %.1f s" % (kind, name, got.secs, secs))
-            continue
-        nw, ow, osecs = _in_turn(path, new, old)
-        if len(nw) == PAIRS and nw[-1] > ow[-1]:
-            slower.append("%s %r: %.1f s, the old one %.1f s; more of its own work in every one of %d pairs asked in turn, %.2f s against %.2f s at the median"
-                          % (kind, name, secs, min(osecs), PAIRS, statistics.median(nw), statistics.median(ow)))
-        else:
-            both.append("%s %r: %.1f s, the old one %.1f s; its own work %.2f s against the old one's %.2f s in pair %d" % (kind, name, secs, min(osecs), nw[-1], ow[-1], len(nw)))
-    return {"stands": not refused, "refused": refused, "refused_by_both": refused_both, "refused_once": refused_once, "slower": slower, "slow_on_both": both, "first_reads": first_reads}
-
-
-def until_it_stands(asks, new, old, passes=PASSES, log=print):
-    """Whole passes until one stands. -> the verdict: {ready, why, passes, slower, slow_on_both}."""
-    last = None
-    for n in range(1, passes + 1):
-        t0 = time.time()
-        last = a_pass(asks, new, old, log)
-        log("pass %d: %d asks in %.0f s, %d refused, %d refused by the old version too, %d slower than the old version, %d slow on both" % (n, len(asks), time.time() - t0, len(last["refused"]), len(last["refused_by_both"]), len(last["slower"]), len(last["slow_on_both"])))
-        if last["stands"]:
-            return {"ready": True, "why": "", "passes": n, "slower": last["slower"], "slow_on_both": last["slow_on_both"], "first_reads": last["first_reads"], "refused_by_both": last["refused_by_both"], "refused_once": last["refused_once"]}
-    said = last["refused"][:6]
-    return {"ready": False, "why": "after %d passes: %s" % (passes, "; ".join(said)), "passes": passes, "slow_on_both": last["slow_on_both"]}
+        if answered(got):
+            return None
+        was = old(path)
+        if not answered(was):
+            return "refused_by_both", "%s %r" % (kind, name)
+        again = new(path)
+        if answered(again):
+            return "refused_once", "%s %r: the new code %s where the old one %s; asked again, it answered" % (kind, name, _as(got), _as(was))
+        return "refused", "%s %r: the new code %s, and asked again %s, where the old one %s" % (kind, name, _as(got), _as(again), _as(was))
+    out = {"refused": [], "refused_by_both": [], "refused_once": []}
+    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+        for said in pool.map(judged, asks):
+            if said is not None:
+                out[said[0]].append(said[1])
+    return dict(out, stands=not out["refused"])
 
 
 def replay(port, old_port, log=print):
@@ -312,11 +228,14 @@ def replay(port, old_port, log=print):
 
 
 def warm(port, old_port, log=print):
-    """The whole warm: -> the verdict."""
+    """The whole warm: the runs made, one pass, the last hour replayed once it stands. -> the verdict {ready, why, asks, secs, refused_once, refused_by_both}."""
     t0 = time.time()
     make_all(log)
     asks = what_can_load()
-    verdict = until_it_stands(asks, lambda p: ask(port, p), lambda p: ask(old_port, p), log=log)
+    t1 = time.time()
+    p = a_pass(asks, lambda p_: ask(port, p_), lambda p_: ask(old_port, p_), log=log)
+    log("the pass: %d asks in %.0f s, %d at once, %d refused, %d refused by the old version too, %d refused once" % (len(asks), time.time() - t1, WORKERS, len(p["refused"]), len(p["refused_by_both"]), len(p["refused_once"])))
+    verdict = {"ready": p["stands"], "why": "; ".join(p["refused"][:6]), "asks": len(asks), "refused_once": p["refused_once"], "refused_by_both": p["refused_by_both"]}
     if verdict["ready"]:
         replay(port, old_port, log)
     verdict["secs"] = round(time.time() - t0, 1)
@@ -350,7 +269,7 @@ def leave(old_port):
 
 # ---- the proof of a real landing -------------------------------------------------------------------------------------------------
 def watch(front, out, log=print):
-    """Asks through the port a person uses only, one every second or so, naming what answered; when the code moves, every saved thing is read once, each reply under a key no ask has read, and the verdict is what those first reads took. It cannot warm the new version: until the switch nothing here reaches it."""
+    """Asks through the port a person uses only, one every second or so, naming what answered; when the code moves, every saved thing is read once (a chart's on a name no ask has read), and the verdict is what those first reads took. It cannot warm the new version: until the switch nothing here reaches it."""
     import dataset_query as dq
     asks = what_can_load()
     ds = dq._load()
@@ -362,8 +281,7 @@ def watch(front, out, log=print):
     def one(kind, name, path, first):
         nonlocal n
         n += 1
-        fresh = re.sub(r"&W=\d+", "&W=%d" % (200 + n), path)   # a W no ask has read: the reply's memo cannot answer it, the run underneath is the kept one
-        fresh = fresh.replace("ticker=" + any_chart, "ticker=" + urllib.parse.quote(names[n % len(names)]))   # a chart no ask has read: the book underneath is the kept one
+        fresh = path.replace("ticker=" + any_chart, "ticker=" + urllib.parse.quote(names[n % len(names)]))   # a chart no ask has read: the book underneath is the kept one
         got = ask(front, fresh)
         row = {"at": time.time(), "kind": kind, "name": name, "secs": round(got.secs, 2), "status": got.status, "code": got.code, "made": got.made, "refused": got.refused, "first": first}
         rows.append(row)
@@ -539,47 +457,33 @@ def _selftest():
 
     asks = [("mix", "a", "/a"), ("mix", "b", "/b")]
 
-    def five(t, work=None):                            # an answer as ask() gives it, a Reply: the work the process says, the clock's seconds unless told; a third number: the parts it refuses
-        return Reply(secs=t[0], status=t[1], work="%.1f" % ((t[0] if work is None else work) * 1000), refused=t[2] if len(t) > 2 else 0)
+    def five(t):                                       # an answer as ask() gives it, a Reply: its seconds, its status; a third number: the parts it refuses
+        return Reply(secs=t[0], status=t[1], refused=t[2] if len(t) > 2 else 0)
 
     def hand(table):
         return lambda p: five(table[p])
 
-    fast, slow3 = (0.5, 200), (ASK_STANDARD_S + 1, 200)
+    fast = (0.5, 200)
     v = a_pass(asks, hand({"/a": fast, "/b": fast}), hand({"/a": fast, "/b": fast}))
-    chk("every ask within the standard: the pass stands", v["stands"] and not v["refused"] and not v["slower"], v)
+    chk("every ask answered: the pass stands", v["stands"] and not v["refused"] and not v["refused_once"] and not v["refused_by_both"], v)
     v = a_pass(asks, hand({"/a": (0.1, 500), "/b": fast}), hand({"/a": fast, "/b": fast}))
-    chk("the new code refuses what the old one answers: the pass does not stand, and says which", not v["stands"] and "'a'" in v["refused"][0], v)
+    chk("A REFUSAL HOLDS THE LANDING: the new code refuses what the old one answers, asked again too - the pass does not stand, and says which", not v["stands"] and "'a'" in v["refused"][0] and "500" in v["refused"][0], v)
     v = a_pass(asks, hand({"/a": (0.1, 500), "/b": fast}), hand({"/a": (0.1, 500), "/b": fast}))
     chk("a refusal the old code also gives is an answer, and is said", v["stands"] and v["refused_by_both"] == ["mix 'a'"], v)
     hiccup = {"n": 0}
 
     def gateway_once(p):                                  # the new version's reply carried another machine's refusal once (the broker's gateway at that second); asked again, it answered
-        if p.split("&W=")[0] == "/a":
+        if p == "/a":
             hiccup["n"] += 1
             return five((0.1, 200, 1) if hiccup["n"] == 1 else fast)
         return five(fast)
-    vh = a_pass(asks, gateway_once, hand({"/a": fast, "/b": fast}))
-    own_key = "/backtest?a&W=126"
-    vo = until_it_stands([("mix", "a", own_key)], lambda p: five((0.1, 200, 1) if p == own_key else fast), lambda p: five(fast), passes=2, log=lambda *_: None)
-    chk("A PASS STANDS ON THE ASK A PERSON WILL MAKE: the ask's own key refusing on every ask while every fresh key answers - no pass stands, and the verdict says the ask's own key refused",
-        not vo["ready"] and "its own key refuses 1 part of its 200 while a fresh key answered in pair 1" in vo["why"], vo)
-    down = {"n": 0}
-
-    def old_goes_down(p):                                 # the other machine went down between the two versions' asks: the old version answered once, then refused too
-        if p.split("&W=")[0] == "/a":
-            down["n"] += 1
-            return five(fast if down["n"] == 1 else (0.1, 200, 1))
-        return five(fast)
-    vd = a_pass(asks, hand({"/a": (0.1, 200, 1), "/b": fast}), old_goes_down)
-    chk("A REFUSAL BORN OUTSIDE THE CODE FOLLOWS THE MOMENT: a reply refusing a part once where the old version answers, then answering when the two are asked again in turn - "
-        "the pass stands and says it; the other machine going down between the two asks - both refuse in a pair: said, it holds nothing",
-        vh["stands"] and "it answered in pair 1, and so did the ask itself" in (vh["refused_once"] or [""])[0]
-        and vd["stands"] and "both refused in pair 1, the new one alone in 0 pairs before it" in (vd["refused_once"] or [""])[0], (vh, vd))
+    v = a_pass(asks, gateway_once, hand({"/a": fast, "/b": fast}))
+    chk("A REFUSAL BORN OUTSIDE THE CODE FOLLOWS THE MOMENT: a reply refusing a part once where the old version answers, answering when asked again - the pass stands and says it",
+        v["stands"] and "asked again, it answered" in (v["refused_once"] or [""])[0], v)
     v = a_pass(asks, hand({"/a": (0.1, 200, 1), "/b": fast}), hand({"/a": fast, "/b": fast}))
     v2 = a_pass(asks, hand({"/a": (0.1, 200, 1), "/b": fast}), hand({"/a": (0.1, 200, 2), "/b": fast}))
     chk("A REFUSAL INSIDE A REPLY IS A REFUSAL: a 200 that refuses a part where the old code answers it - the pass does not stand, and says the part; both refusing a part - said, it holds nothing",
-        not v["stands"] and "refuses 1 part of its 200" in v["refused"][0] and "in every one of %d pairs asked in turn" % PAIRS in v["refused"][0] and v2["stands"] and v2["refused_by_both"] == ["mix 'a'"], (v, v2))
+        not v["stands"] and "refuses 1 part of its 200" in v["refused"][0] and v2["stands"] and v2["refused_by_both"] == ["mix 'a'"], (v, v2))
     import http.server as _hs
 
     class _Replies(_hs.BaseHTTPRequestHandler):           # replies as a server writes them: a chip refused beside one drawn, a status with no error, a binary reply
@@ -603,53 +507,26 @@ def _selftest():
     finally:
         hs_.shutdown()
     chk("the judge reads a reply as the page does: a chip refused inside a 200 is one refusal, an error holding nothing none, a binary reply none", read_ == {"/chip": 1, "/status": 0, "/candles": 0}, read_)
-    v = a_pass(asks, hand({"/a": slow3, "/b": fast}), hand({"/a": fast, "/b": fast}))
-    chk("over the standard and more of its own work than the old one: the pass stands, the ask said on the slower list", v["stands"] and len(v["slower"]) == 1, v)
-    v = a_pass(asks, hand({"/a": slow3, "/b": fast}), hand({"/a": (ASK_STANDARD_S + 2, 200), "/b": fast}))
-    chk("over the standard and no slower than the old one: on the list, it holds nothing", v["stands"] and len(v["slow_on_both"]) == 1, v)
     v = a_pass(asks, hand({"/a": (0.1, 0), "/b": fast}), hand({"/a": fast, "/b": fast}))
     chk("no reply from the new version where the old one answers: the pass does not stand", not v["stands"], v)
-    seen = []
-    a_pass([("mix", "a", "/backtest?x&W=126")], lambda p: five((0.1, 500)), lambda p: (seen.append(p), five((0.1, 200)))[1])
-    chk("the old version is asked under a key no ask has read, so its reply memo cannot flatter it", seen and "&W=126" not in seen[0] and "&W=" in seen[0], seen)
-    import itertools
-    picks = itertools.chain([(ASK_STANDARD_S + 5, 200), (ASK_STANDARD_S + 1, 200), (ASK_STANDARD_S + 3, 200)], itertools.repeat((ASK_STANDARD_S + 1, 200)))
-    v = until_it_stands([("mix", "a", "/a")], lambda p: five(next(picks)), lambda p: five((ASK_STANDARD_S + 2, 200)), passes=3, log=lambda *_: None)
-    chk("each version's best is what is compared: a busy machine's one slow sample holds nothing", v["ready"] and v["passes"] == 1 and len(v["slow_on_both"]) == 1, v)
-    v = a_pass([("mix", "a", "/a")], lambda p: five((ASK_STANDARD_S + 0.5, 200), work=1.9), lambda p: five((2.8, 200), work=2.0))
-    chk("A RELEASE WARMING BELOW NORMAL is slower on the clock, not in its own work: the old one in the foreground 2.8 s, the new one 3.5 s, the same work: not held", v["stands"] and len(v["slow_on_both"]) == 1, v)
-    v = a_pass([("mix", "a", "/a")], lambda p: five((ASK_STANDARD_S + 0.5, 200), work=2.6), lambda p: five((2.8, 200), work=2.0))
-    chk("...and more work than the old one in every pair asked in turn is slower, said", v["stands"] and "every one of %d pairs" % PAIRS in v["slower"][0], v)
-    # THE SAME CODE NEVER READS SLOWER (2026-11-10: the least of three against the most of two said it of the same code on 17 of 164 asks, two servers of one commit)
-    import random
-    rnd = random.Random(20261110)
-    same = lambda p: five((ASK_STANDARD_S + 1, 200), work=rnd.gauss(2.0, 0.15))
-    many = [("mix", "m%d" % i, "/m%d" % i) for i in range(400)]
-    v = a_pass(many, same, same)
-    chk("THE SAME CODE NEVER READS SLOWER: 400 asks over the standard, both versions' own work drawn from one spread - not one said slower", v["stands"] and not v["slower"] and len(v["slow_on_both"]) == 400, len(v["slower"]))
-    order = []
-    a_pass([("mix", "a", "/a")], lambda p: (order.append("new"), five((ASK_STANDARD_S + 1, 200), work=2.6))[1], lambda p: (order.append("old"), five((2.8, 200), work=2.0))[1])
-    chk("...the two asked in turn: the new one first in one pair, the old one first in the next, each pair under keys no ask has read, every pair asked while the new one takes more",
-        order[:3] == ["new"] * 3 and order[3:] == ["new", "old", "old", "new"] * (PAIRS // 2), order[:12])
-    picks = iter([(ASK_STANDARD_S + 6, 200), fast, fast])
-    v = until_it_stands([("mix", "a", "/a")], lambda p: five(next(picks)), lambda p: five(fast), passes=3, log=lambda *_: None)
-    chk("over the standard only until its memory is back: it holds nothing, and is said, for a whole pass evicts what the old version keeps", v["ready"] and v["first_reads"] and not v["slow_on_both"], v)
     v = a_pass(asks, hand({"/a": (0.1, 0), "/b": fast}), hand({"/a": (0.1, 0), "/b": fast}))
     chk("the old version gone too says nothing against the new one", v["stands"], v)
-    turns = {"n": 0}
+    seen, theirs = [], [("mix", "a", "/backtest?x&W=126"), ("chart", "b", "/indicators?ticker=A&res=1D")]
+    a_pass(theirs, lambda p: (seen.append(p), five((0.1, 500)))[1], lambda p: (seen.append(p), five(fast))[1])
+    chk("NOTHING IS ASKED UNDER A MADE-UP KEY: every ask of either version is one a person makes, exactly as a person makes it - the refused one asked of the old version and again of the new",
+        sorted(set(seen)) == sorted(p for _k, _n, p in theirs) and len(seen) == 6, seen)
+    meet, met = threading.Barrier(4, timeout=30), []
 
-    def warming(p):
-        if p.split("&W=")[0] == "/a":
-            turns["n"] += 1
-            return five((0.1, 500) if turns["n"] <= 1 + PAIRS else fast)   # every ask of the first pass refused: its own and the new one's in each pair asked in turn
+    def meeting_ask(p):                                   # an ask answers only once four asks stand at once: asked one after another, the barrier breaks
+        try:
+            meet.wait()
+            met.append(p)
+        except threading.BrokenBarrierError:
+            pass
         return five(fast)
-    v = until_it_stands(asks, warming, hand({"/a": fast, "/b": fast}), log=lambda *_: None)
-    chk("passes until one stands: a first making refused through a whole pass, the next pass answered", v["ready"] and v["passes"] == 2, v)
-    v = until_it_stands(asks, hand({"/a": slow3, "/b": fast}), hand({"/a": fast, "/b": fast}), passes=2, log=lambda *_: None)
-    v2 = until_it_stands(asks, hand({"/a": (0.1, 500), "/b": fast}), hand({"/a": fast, "/b": fast}), passes=2, log=lambda *_: None)
-    chk("A SLOWER RELEASE LANDS, A REFUSING ONE STAYS OUT (2026-11-07: performance is not too much of an issue at the moment): more of its own work "
-        "than the old version on every pass - ready, the ask on the verdict's slower list; refusing what the old one answers on every pass - out, and says why",
-        v["ready"] and v["passes"] == 1 and len(v["slower"]) == 1 and "'a'" in v["slower"][0] and not v2["ready"] and "'a'" in v2["why"] and "500" in v2["why"], (v, v2))
+    v = a_pass([("mix", "m%d" % i, "/m%d" % i) for i in range(8)], meeting_ask, meeting_ask, workers=4)
+    chk("THE PASS'S ASKS OVERLAP IN TIME: eight asks with four workers, each answering only when four stand at once - all eight met (no clock read: asked one at a time, the barrier breaks)",
+        v["stands"] and len(met) == 8, len(met))
 
     # two real servers, each from its own folder of code, handing over a real port
     td = Path(tempfile.mkdtemp(prefix="orchard-landing-"))

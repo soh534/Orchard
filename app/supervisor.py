@@ -650,7 +650,7 @@ def default_children(live, sup_pid, server, server_port=SERVER_PORT, trader=True
 
 class Probe:
     """THE SYNTHETIC PROBE AND THE SERVICE LEVEL (2026-11-06, standard practice: what a person experiences measured where it is experienced). Every PROBE_EVERY seconds one of the things a person can load is asked
-    through the port a person uses, in turn (landing.what_can_load, a reply's key no ask has read), and the answer, its seconds and the code that made it are a line of logs/probe.jsonl. The service level is
+    through the port a person uses, in turn (landing.what_can_load, each exactly as a person asks it), and the answer, its seconds and the code that made it are a line of logs/probe.jsonl. The service level is
     a person's own asks, as the server counted them minute by minute (serve.py's slo.jsonl): how many stood over three seconds in the last hour, OF THE RELEASE ANSWERING A PERSON (2026-11-06: an
     alert at 15:28 named a /books ask of 14:31, before the release that fixed it landed at 14:48 - a rolling hour over two releases alerted on a cause no longer true). Each minute names the release that
     served it and its asks by route: an alert is raised only from the answering release's own asks, and AN ALERT STANDING AT A LANDING STAYS UNTIL THE RELEASE ANSWERING A PERSON SERVES ITS ROUTE WITHIN THE
@@ -686,7 +686,7 @@ class Probe:
         self.log_line(self.last)
 
     def _one(self):
-        """The next thing a person can load, asked through a person's port under a key no ask has read: its line, the reply read by its names (landing.Reply). A list that cannot be read, or holds
+        """The next thing a person can load, asked through a person's port exactly as a person asks it (a rewritten key is an ask a person never makes, and made a reply nobody reads): its line, the reply read by its names (landing.Reply). A list that cannot be read, or holds
         nothing, is the probe unable to run: it raises, and the tick counts it (no other thing is asked in its place)."""
         if self.reads_list and (not self.things or self.turn % len(self.things) == 0):
             self.things = landing.what_can_load()
@@ -694,7 +694,7 @@ class Probe:
             raise RuntimeError("what a person can load holds nothing: no thing to ask")
         kind, name, path = self.things[self.turn % len(self.things)]
         self.turn += 1
-        got = self.ask(re.sub(r"&W=\d+", "&W=%d" % (1000 + self.turn % 9000), path))
+        got = self.ask(path)
         return {"at": now_s(), "kind": kind, "name": name, "secs": round(got.secs, 2), "status": got.status, "code": (got.code or "")[:12], "refused": got.refused}
 
     def log_line(self, d):
@@ -820,8 +820,8 @@ class Versions:
         self.kept = sup_dir() / "releases.json"
         self.held_kept = sup_dir() / "held.json"
         self.held = kept_read(self.held_kept, {}, log)  # sha -> {at, why}: a version that did not stand is not warmed again until /retry-landing or a new commit
-        self.slower_kept = sup_dir() / "slower.json"
-        self.slower = kept_read(self.slower_kept, {}, log)  # sha -> {at, asks}: what the version answering did with more of its own work than the one before it - an alert while it answers, never a hold
+        self.once_kept = sup_dir() / "refused_once.json"
+        self.refused_once = kept_read(self.once_kept, {}, log)  # sha -> {at, asks}: what the version answering refused once where the one before it answered, and answered when asked again - an alert while it answers, never a hold
         self.children = []
         self.current, self.sha, self.port = None, None, None
         self.retired = []                             # (the child, its folder, its port): gone from the port, its entry and its folder gone once it has exited
@@ -1050,10 +1050,10 @@ class Versions:
         self._write()
         landing.leave(old_port)                        # the old one leaves the port and lives while a page it served is open
         self.retired.append((old, Path(old.cwd).parent, old_port))
-        self.slower = {sha: {"at": now_s(), "asks": verdict.get("slower") or [], "refused_once": verdict.get("refused_once") or []}} if (verdict.get("slower") or verdict.get("refused_once")) else {}   # what a person reads of a landing that held nothing: its slower asks, its refusals that stopped when asked again
-        kept_write(self.slower_kept, self.slower)
+        self.refused_once = {sha: {"at": now_s(), "asks": verdict["refused_once"]}} if verdict.get("refused_once") else {}   # what a person reads of a landing that held nothing: its refusals that stopped when asked again
+        kept_write(self.once_kept, self.refused_once)
         self._release_notes(sha, old_sha, time.time() - t0, verdict)
-        glog.write("%s answers now, %.0f s after the gate: %s" % (sha[:7], time.time() - t0, json.dumps({k: verdict[k] for k in ("passes", "secs", "refused_once", "refused_by_both", "slower", "slow_on_both") if k in verdict})[:900]))
+        glog.write("%s answers now, %.0f s after the gate: %s" % (sha[:7], time.time() - t0, json.dumps({k: verdict[k] for k in landing.SAID if k in verdict})[:900]))
         self.log.write("landing %s: answers now" % sha[:7])
         return True
 
@@ -1062,7 +1062,7 @@ class Versions:
         r = self.git("log", "--format=%h %s", "%s..%s" % (was, sha)) if was else None
         commits = [ln[:200] for ln in (r.stdout.splitlines() if r is not None and r.returncode == 0 else [])]
         note = {"at": now_s(), "sha": sha, "from": was, "after_gate_s": round(secs), "commits": commits,
-                "warm": {k: verdict.get(k) for k in ("passes", "secs", "slower", "slow_on_both", "first_reads", "refused_by_both", "refused_once")}}
+                "warm": {k: verdict.get(k) for k in landing.SAID}}
         try:
             fileio.append_line(sup_dir() / "releases.jsonl", json.dumps(note))
         except OSError as ex:
@@ -1831,12 +1831,9 @@ class Supervisor:
             return "Port 8770 does not answer a person: read server.log and server.crash.log, the supervisor's line for the server child, and releases.json; the release before it is in .local/supervisor/versions while it soaks."
         if key == "service level missed":
             return "The asks are slow: read the [ask] lines over 3 s in server.log for what they spent (cpu, blocked, rest, beside) and what ran beside them; the slowest is named above."
-        if key.startswith("landed slower "):
-            return ("Nothing is held: this version answers a person. The asks above took more of their own work than in the version before it (2026-11-07: "
-                    "performance is not too much of an issue at the moment); a later release that answers them with no more work clears it.")
         if key.startswith("landed refusing once "):
-            return ("Nothing is held: this version answers a person. The asks above were refused by it where the version before it answered, and answered when the two were "
-                    "asked again in turn - a refusal born of another machine at that second, or the code refusing now and then: read their [ask] lines in server.log at the landing's moment.")
+            return ("Nothing is held: this version answers a person. The asks above were refused by it where the version before it answered, and answered when it was "
+                    "asked again - a refusal born of another machine at that second, or the code refusing now and then: read their [ask] lines in server.log at the landing's moment.")
         if key.startswith("landing held "):
             return "The version answering a person stays; this commit does not land. A new commit on candidate replaces it, or POST /retry-landing once what held it has passed."
         if key.startswith("book ") and key.endswith(" in trouble"):
@@ -1902,11 +1899,9 @@ class Supervisor:
             for sha, h in c.versions.held.items():
                 if sha in (c.candidate, c.origin):
                     ev["landing held " + sha[:7]] = Alert(h["why"], SESSIONS)
-            s = c.versions.slower.get(c.versions.sha) if c.versions.sha else None
-            if s and s.get("asks"):
-                ev["landed slower " + c.versions.sha[:7]] = Alert("\n".join(s["asks"]), SESSIONS)
-            if s and s.get("refused_once"):
-                ev["landed refusing once " + c.versions.sha[:7]] = Alert("\n".join(s["refused_once"]), SESSIONS)
+            s = c.versions.refused_once.get(c.versions.sha) if c.versions.sha else None
+            if s:
+                ev["landed refusing once " + c.versions.sha[:7]] = Alert("\n".join(s["asks"]), SESSIONS)
         if c.nightly and not c.nightly.get("ok") and c.nightly.get("sha") == c.head:
             ev["nightly suite red " + c.nightly["sha"][:7]] = Alert("\n".join(c.nightly.get("tail") or []), SESSIONS)
         if c.fetch_err_since and time.time() - c.fetch_err_since > FETCH_FAILING_AFTER:
@@ -2266,12 +2261,12 @@ def _stood(py, kid_env):
 def _probe_rig(check, tmp):
     """The probe in turn over what a person can load, the alert after three silences, and the service level read from the server's minutes."""
     R = landing.Reply                                  # every hand-made answer is the ask's own kind: no rig hands a shape the real ask does not have
-    asked, answers = [], iter([R(secs=0.4, status=200, code="c1", made="0", work="400"), R(secs=0.0, status=0), R(secs=0.0, status=0), R(secs=0.0, status=502), R(secs=0.3, status=200, code="c1", made="0", work="300", refused=1)])
+    asked, answers = [], iter([R(secs=0.4, status=200, code="c1", made="0"), R(secs=0.0, status=0), R(secs=0.0, status=0), R(secs=0.0, status=502), R(secs=0.3, status=200, code="c1", made="0", refused=1)])
     p = Probe(front=1, ask=lambda path: (asked.append(path), next(answers))[1], things=[("mix", "a", "/backtest?a&W=126"), ("menu", "b", "/saved")], slo=tmp / "slo_none.jsonl", kept=tmp / "slo_kept_p.json")
     for k_ in range(4):
         p.tick(now=1000.0 + k_ * PROBE_EVERY)
-    check("THE PROBE asks the things a person can load in turn through a person's port, a reply's key no ask has read, and three running with no answer or a server's failure are an alert",
-          asked[0].startswith("/backtest?a&W=") and "&W=126" not in asked[0] and asked[1] == "/saved" and "probe failing" in p.events(now=0.0), asked)
+    check("THE PROBE asks the things a person can load in turn through a person's port, each exactly as a person asks it (nothing asked under a made-up key), and three running with no answer or a server's failure are an alert",
+          asked[:2] == ["/backtest?a&W=126", "/saved"] and "probe failing" in p.events(now=0.0), asked)
     p.tick(now=1000.0 + 4 * PROBE_EVERY)
     last_line = json.loads((logs_dir() / "probe.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     check("...and one answer ends it; its line records the parts the reply refuses, as the judge reads them",
@@ -2313,7 +2308,7 @@ def _probe_rig(check, tmp):
              {"minute": now, "code": now_on, "asks": 9, "over": 9, "slowest": 60.0, "path": "/later", "routes": {"/later": [9, 9, 60.0]}}]
     slo.write_text("\n" + "\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
     answering = [now_on]
-    q = Probe(front=1, ask=lambda path: R(secs=0.1, status=200, code="c1", made="0", work="100"), things=[], answering=lambda: answering[0], slo=slo, kept=tmp / "slo_kept_q.json")
+    q = Probe(front=1, ask=lambda path: R(secs=0.1, status=200, code="c1", made="0"), things=[], answering=lambda: answering[0], slo=slo, kept=tmp / "slo_kept_q.json")
     sl = q.service_level(now=now)
     check("THE SERVICE LEVEL is the asks of the hour before now served by the release answering a person, by route too: an older hour no part of it, nor the release before it within the hour, nor a minute not yet ended",
           (sl["asks"], sl["over"], sl["slowest"], sl["path"], sl["release"], sl["routes"]) == (100, 2, 7.5, "/backtest?x", now_on, {"/backtest": [100, 2, 7.5]}), sl)
@@ -2333,13 +2328,13 @@ def _probe_rig(check, tmp):
     clock = [0.0]
     on = lambda: [c for t_, c in landed if t_ <= clock[0]][-1]
     kept_replay = tmp / "slo_kept_replay.json"
-    r = Probe(front=1, ask=lambda path: R(secs=0.1, status=200, code="c1", made="0", work="100"), things=[], answering=on, slo=replay, kept=kept_replay)
+    r = Probe(front=1, ask=lambda path: R(secs=0.1, status=200, code="c1", made="0"), things=[], answering=on, slo=replay, kept=kept_replay)
     moments = sorted({jst("12:41:00") + 60 * k for k in range(180)} | {jst("14:21:08"), jst("14:48:17"), jst("15:28:18")})
     seen, restarted = {}, None
     for t_ in moments:
         clock[0] = t_
         if t_ == jst("14:30:00"):                                    # the supervisor restarted while the alert is held: a new probe, the same kept file
-            r = Probe(front=1, ask=lambda path: R(secs=0.1, status=200, code="c1", made="0", work="100"), things=[], answering=on, slo=replay, kept=kept_replay)
+            r = Probe(front=1, ask=lambda path: R(secs=0.1, status=200, code="c1", made="0"), things=[], answering=on, slo=replay, kept=kept_replay)
             restarted = r.standing
         seen[t_] = r.events(now=t_).get("service level missed")
     raised = min(t_ for t_ in moments if seen[t_])
@@ -2388,9 +2383,8 @@ def _versions_rig(check, tmp, py):
         said.append(("warm", Path(d).name, port, old_port))
         return verdicts[Path(d).name]
 
-    verdicts = {"bbb": {"ready": True, "passes": 1}, "ccc": {"ready": False, "why": "mix 'a': the new code answers 500, the old one 200"},
-                "ddd": {"ready": True, "passes": 1, "slower": ["mix 'the frontier': 3.2 s, the old one 2.6 s; its own work 2.59 s at the least, the old one's 2.44 s at the most"],
-                        "refused_once": ["open \"desktop's page open\": the new code refuses 1 part of its 200 where the old one answers 200; asked again in turn it answered in pair 1, and so did the ask itself"]}}
+    verdicts = {"bbb": {"ready": True, "asks": 2}, "ccc": {"ready": False, "why": "mix 'a': the new code answers 500, the old one 200"},
+                "ddd": {"ready": True, "asks": 2, "refused_once": ["open \"desktop's page open\": the new code refuses 1 part of its 200 where the old one answers 200; asked again, it answered"]}}
     v = Hand(tmp, Log("rig"), 1, warm=warm)
     port_a = a_port()
     old = v.child("aaa", port_a, True)
@@ -2420,7 +2414,7 @@ def _versions_rig(check, tmp, py):
               and (rel_["releases"].get(str(port_a)) or {}).get("sha") == "aaa", rel_)
         notes = [json.loads(x) for x in (sup_dir() / "releases.jsonl").read_text(encoding="utf-8").splitlines()]
         check("THE OLD CODE'S JUDGE: the version answering started again on its own port for the comparison, and stopped after it; and THE RELEASE NOTES: what landed, from what, its warm",
-              ("up", JUDGE_PORT) in said and notes[-1]["sha"] == "bbb" and notes[-1]["from"] == "aaa" and notes[-1]["warm"]["passes"] == 1 and v.status()["releases"][-1]["sha"] == "bbb", notes)
+              ("up", JUDGE_PORT) in said and notes[-1]["sha"] == "bbb" and notes[-1]["from"] == "aaa" and notes[-1]["warm"]["asks"] == 2 and v.status()["releases"][-1]["sha"] == "bbb", notes)
         v.tick()
         check("the folder of the version that left stays while it runs, and its entry in the set", old.alive() and ("removed", "aaa") not in said and str(port_a) in fileio.read_json(v.kept)["releases"])
         old.stop()
@@ -2515,7 +2509,7 @@ def _versions_rig(check, tmp, py):
         slo_r = Path(tmp) / "slo_reach.jsonl"
         t_r = time.time()
         fileio.write_text(slo_r, "\n" + json.dumps({"minute": t_r - 600, "code": "eeeeeee", "asks": 40, "over": 3, "slowest": 25.1, "path": "/backtest?strategy=mix", "routes": {"/backtest": [40, 3, 25.1]}}) + "\n")
-        sup_r.probe = Probe(front=1, ask=lambda path: landing.Reply(secs=0.1, status=200, code="c1", made="0", work="100"), things=[], answering=lambda: "eeeeeee", slo=slo_r, kept=Path(tmp) / "slo_kept_reach.json")
+        sup_r.probe = Probe(front=1, ask=lambda path: landing.Reply(secs=0.1, status=200, code="c1", made="0"), things=[], answering=lambda: "eeeeeee", slo=slo_r, kept=Path(tmp) / "slo_kept_reach.json")
         server_a = "import sys, json; sys.argv = ['serve.py', '8999', '--verify']; sys.path.insert(0, r'%s'); import serve; print(json.dumps(serve._alerts()))" % str(Path(__file__).resolve().parent)
 
         def reached(ev_r):
@@ -2547,13 +2541,11 @@ def _versions_rig(check, tmp, py):
         stood = v.stand("ddd")
         notes = [json.loads(x) for x in (sup_dir() / "releases.jsonl").read_text(encoding="utf-8").splitlines()]
         ev_ = sup_.active_events()
-        kept_s = fileio.read_json(v.slower_kept)
-        check("A SLOWER RELEASE LANDS (2026-11-07: performance is not too much of an issue at the moment): an ask with more of its own work than the old "
-              "version's holds nothing - the version answers, the ask on the release notes' list, kept across restarts, and an alert while it answers that says nothing is held",
-              stood and v.sha == "ddd" and v.children[0].alive() and notes[-1]["sha"] == "ddd" and notes[-1]["warm"]["slower"] == verdicts["ddd"]["slower"]
-              and list(kept_s) == ["ddd"] and kept_s["ddd"]["asks"] == verdicts["ddd"]["slower"]
-              and "landed slower ddd" in ev_ and "the frontier" in ev_["landed slower ddd"] and "Nothing is held" in ev_["landed slower ddd"]
-              and notes[-1]["warm"]["refused_once"] == verdicts["ddd"]["refused_once"] and kept_s["ddd"]["refused_once"] == verdicts["ddd"]["refused_once"]
+        kept_s = fileio.read_json(v.once_kept)
+        check("A REFUSAL THAT STOPPED WHEN ASKED AGAIN HOLDS NOTHING: the version answers, the ask on the release notes' list, kept across restarts, and an alert while it answers that says nothing is held; "
+              "no landing is said slower (what is slow is in its own [ask] line)",
+              stood and v.sha == "ddd" and v.children[0].alive() and notes[-1]["sha"] == "ddd" and not any(k_.startswith("landed slower") for k_ in ev_)
+              and list(kept_s) == ["ddd"] and notes[-1]["warm"]["refused_once"] == verdicts["ddd"]["refused_once"] and kept_s["ddd"]["asks"] == verdicts["ddd"]["refused_once"]
               and "landed refusing once ddd" in ev_ and "page open" in ev_["landed refusing once ddd"] and "Nothing is held" in ev_["landed refusing once ddd"], (stood, v.sha, notes[-1], kept_s, ev_))
         c_ = Code(tmp, Log("rig"), gate_cmds=[])
         c_.fetch = lambda: None
