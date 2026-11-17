@@ -743,6 +743,7 @@ def _events(name, ps, cands, ticker, group, res, eth):
 
 EVENT_FN = {"earn": _events, "macro": _events}       # per-series event families: name -> fn(name, params, cands, ticker, group, res, eth) -> the events payload
 EACH = "each"                                          # EACH (a line written for one name, made for every member of a group): each(<line>) - its parentheses hold the line read for each member, on the group's chart
+EACH_WORDS = "for each member: %s"                     # THE WORDS OF EACH, ONE OWNER: a line read for every member, as the server says it - the preset's words, a chip's label (served with the each operator in /machines)
 MEMBER_LEAVES = {"othersgeo": "the geometric average of the others"}   # the lines a member has only as a member of a group: read inside each, bound to the group on view and that member (group_line.each)
 MEMBER_PLACES = {"rank": "its place among the group's members", "placed": "how many of the group's members hold a place"}   # A MEMBER'S PLACE AMONG THE GROUP ON VIEW, BY A LINE (group_facts.place_among, the one definition): rank(line), placed(line) - written without a grouping, inside each(...) on a group's chart; with one (~g<grouping>) they are a name's own, among the group its grouping gives it
 NO_EACH = "each member's line reads a group's members: a name's chart is one name, with no members"   # said where an each is asked of a name, and in the add row's menu (subjects)
@@ -2624,7 +2625,7 @@ def spoken(spec):
         if n.sep is not None:
             return "change of " * n.nd + "(%s %s %s)" % (spoken(n.a), "/" if n.sep == RATIO_SEP else "% above", spoken(n.b))
         if spec_name(n.head) == EACH:
-            return "for each member: " + spoken(n.inner)
+            return EACH_WORDS % spoken(n.inner)
         return "change of " * n.nd + _same_words(n.head) + " of " + spoken(n.inner)
     except ValueError:
         return "this line"
@@ -2639,7 +2640,7 @@ def made_of(spec):
         if n.sep is not None:
             return "change of " * n.nd + "(%s %s %s)" % (spoken(n.a), "/" if n.sep == RATIO_SEP else "% above", spoken(n.b))
         if n.inner is not None and spec_name(n.head) == EACH:
-            return "for each member: " + spoken(n.inner)
+            return EACH_WORDS % spoken(n.inner)
         if n.inner is not None:
             return "change of " * n.nd + _same_words(n.head) + " of " + spoken(n.inner)
         return "change of " * n.nd + _same_words(n.head)
@@ -2656,7 +2657,7 @@ def _bare_words(core):
     if n.sep is not None:
         return "change of " * n.nd + "(%s %s %s)" % (_bare_words(n.a), "/" if n.sep == RATIO_SEP else "% above", _bare_words(n.b))
     if n.inner is not None and spec_name(n.head) == EACH:
-        return "for each member: " + _bare_words(n.inner)
+        return EACH_WORDS % _bare_words(n.inner)
     if n.inner is not None:
         by = " by " if spec_name(n.head) in FACT_HEADS else " of "
         return "change of " * n.nd + _same_words(n.head) + by + _bare_words(_OPERAND.match(n.inner).group(1))

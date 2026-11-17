@@ -557,7 +557,9 @@
   .wfill { position: absolute; top: 0; left: 0; height: 100%; background: var(--pbar-fill); transition: width .15s; }
   .wfill.moving { width: 34%; animation: wait-slide 1.05s ease-in-out infinite alternate; }   /* no count: the block moves, seen from the first moment */
   @keyframes wait-slide { 0% { left: 0; } 100% { left: 66%; } }
-  .wline { position: relative; height: 18px; --line: 18px; line-height: 18px; padding: 0 8px; font-size: 12px; font-weight: 600; color: var(--pbar-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wline { position: relative; display: flex; align-items: baseline; height: 18px; --line: 18px; line-height: 18px; padding: 0 8px; font-size: 12px; font-weight: 600; color: var(--pbar-ink); white-space: nowrap; overflow: hidden; }   /* two parts of one row: what the person asked for shrinks, how far never does */
+  .wwhat { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .wfar { flex: 0 0 auto; padding-left: 8px; }
   .waiting .pic { opacity: var(--waiting-opacity); transition: opacity .12s; }
   .leaf text { font-family: sans-serif; pointer-events: none; paint-order: stroke; }
   .sector-label { font: 10px sans-serif; fill: var(--ink-2); font-weight: 600;
@@ -1634,7 +1636,7 @@ function leftWords(s) { const m = Math.round(s / 60); return s < 60 ? "about " +
 function waitWords(w, ms) {
   const far = w.total ? w.done + " of " + w.total : null, at = w.at ? "up to " + new Date(w.at).toISOString().slice(0, 10) : null;
   const left = w.left != null ? leftWords(w.left) : w.total ? null : Math.round(ms / 1000) + " s so far";
-  return [w.what, w.said, far, at, left].filter(Boolean).join(" \u00b7 ");
+  return { what: [w.what, w.said].filter(Boolean).join(" \u00b7 "), far: [far, at, left].filter(Boolean).join(" \u00b7 ") };
 }
 const WAIT_PANES = { map: ["mappane", "mapPic"], chart: ["stockpane", "stockBody"], strategy: ["side", "sideHead"], list: ["rankpane", "rankBody"] };   // a pane: its element (its picture dims while it waits) and the picture's room, its bar laid across the top of it
 function waitHost(pane) { const room = $(WAIT_PANES[pane][1]), prev = room && room.previousElementSibling; return prev && prev.classList.contains("wait") ? prev : null; }   // the pane's bar: the box just before its picture's room
@@ -1650,8 +1652,8 @@ function drawWait(pane, w) {                        // A PANE'S WAIT DRAWN: the 
   const frac = w.total ? Math.max(0, Math.min(1, w.done / w.total)) : null;
   Object.assign(host.dataset, { what: w.what, done: w.total ? String(w.done) : "", total: w.total ? String(w.total) : "", left: w.left != null ? String(Math.round(w.left)) : "", fill: frac != null ? "count" : "moving" });
   host.style.display = "";
-  host.innerHTML = `<div class="wbar"><div class="wfill${frac == null ? " moving" : ""}"${frac != null ? ` style="width:${(frac * 100).toFixed(1)}%"` : ""}></div><div class="wline"></div></div>`;
-  const line = host.querySelector(".wline"), paint = () => { line.textContent = waitWords(w, performance.now() - host._since); host.title = line.textContent; };
+  host.innerHTML = `<div class="wbar"><div class="wfill${frac == null ? " moving" : ""}"${frac != null ? ` style="width:${(frac * 100).toFixed(1)}%"` : ""}></div><div class="wline"><span class="wwhat"></span><span class="wfar"></span></div></div>`;
+  const what = host.querySelector(".wwhat"), far = host.querySelector(".wfar"), paint = () => { const W = waitWords(w, performance.now() - host._since); what.textContent = W.what; far.textContent = W.far; host.title = W.what + (W.far ? " \u00b7 " + W.far : ""); };   // the what shrinks and is cut; how far stands whole at the right end
   paint();
   if (w.left == null && !w.total) { host._tick = setInterval(paint, 1000); }   // with no count the seconds so far tick, so the wait visibly moves
 }
@@ -2520,7 +2522,8 @@ const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = ne
 // THE WORDS ARE THE ENGINE'S (2026-10-05): each indicator's family and words come from /vocab (rule_strategy.vocabulary), never a copy here
 const b64url = str => btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const partOf = q => (_subjects ? _subjects.kinds.name.parts.find(x => x.key === q) : null);   // a candle's part as the server says it: its words, the pane a line of it draws on
-const partWords = q => (partOf(q) || memberLeafOf(q) || { words: q }).words;   // A LINE'S WORDS HAVE ONE OWNER, THE SERVER: a candle's part, or a member's leaf an operator binds (each) - as a saved line's are its own
+const partWords = q => (partOf(q) || memberLeafOf(q) || { words: q }).words;
+const eachWords = inner => _machines.each ? _machines.each.says.replace("%s", inner) : inner;   // A LINE READ FOR EACH MEMBER, IN THE SERVER'S WORDS FOR IT (/machines: the each operator's says): its line's words in the hole - no prefix of the page's own   // A LINE'S WORDS HAVE ONE OWNER, THE SERVER: a candle's part, or a member's leaf an operator binds (each) - as a saved line's are its own
 const memberLeafOf = q => { for (const m of Object.values(_machines || {})) { if (m && m.leaves && q in m.leaves) { return { key: q, words: m.leaves[q] }; } } return null; };   // a member's leaf as the server words it (/machines: an operator's leaves)
 const bookWords = k => ((_subjects ? _subjects.kinds.name.book.find(x => x.key === k) : null) || { words: k }).words;
 const partRe = () => new RegExp("^(" + _subjects.kinds.name.parts.map(x => x.key).join("|") + ")(?:~s([^/~]*)(?:/([^~]+))?)?$");   // a candle part's spec: its part, its security and its candles
@@ -3307,7 +3310,7 @@ function indSpecLine(d, a, b) {                      // A CHIP'S SPEC WITHOUT WH
   const x = activeInds.find(y => y.id === d.ofId), inner = x ? indSpecLine(x, a, b) : null;
   return inner ? s + "(" + inner + (d.ofCol ? ":" + d.ofCol : "") + ")" : null;
 }
-function indOfLabel(d) { if (d.of) { const t = savedOf(d.of); if (t) { return t.words + (t.holes.length ? " " + ((d.of.split(":")[1]) || t.usual) : ""); } return partWords(d.of); } if (d.ofLine) { return indLabel(d.ofLine); } if (d.ofId == null) { return null; } const x = activeInds.find(y => y.id === d.ofId); return x ? (x.key === "each" ? "each member's " + (indOfLabel(x) || "close") : indLabelOwn(x)) + (d.ofCol ? " " + d.ofCol : "") : "(removed)"; }   // each member's line says it in the words its own chip says (it has no number of its own)   // the line an indicator is of, as a person reads it
+function indOfLabel(d) { if (d.of) { const t = savedOf(d.of); if (t) { return t.words + (t.holes.length ? " " + ((d.of.split(":")[1]) || t.usual) : ""); } return partWords(d.of); } if (d.ofLine) { return indLabel(d.ofLine); } if (d.ofId == null) { return null; } const x = activeInds.find(y => y.id === d.ofId); return x ? (x.key === "each" ? eachWords(indOfLabel(x) || partWords("close")) : indLabelOwn(x)) + (d.ofCol ? " " + d.ofCol : "") : "(removed)"; }   // each member's line says it in the words its own chip says (it has no number of its own)   // the line an indicator is of, as a person reads it
 function savedOf(spec) { const k = spec && spec[0] === "$" ? (spec.slice(1).match(/^[a-z][a-z0-9_]*/) || [""])[0] : ""; return k ? _language[k] || null : null; }   // THE SAVED LINE A LINE WRITTEN AS ITS NAME IS, BY THAT NAME ($key:numbers): its record, whose words the server wrote - a line for every member too (it has no pattern of its own); null for any other line
 function eachChip(d) {                               // A CHIP OF EACH: a line for every member, at any depth - each itself, a saved line that is each, or an indicator of one
   if (!d) { return false; }
@@ -4493,7 +4496,7 @@ function sizeWords(r) { return _sizeWords[r] || r; }   // a candle size as a per
 function indLabel(d) {
   if (d.key === "read") { return d.words; }      // what a strategy read: the server's words for the line                            // chip + pane label: its own, the line it is of, and where it lives when that is another source - or a measure's words when its line is a measure's (ONE WORD FOR ONE FACT, 2026-11-03: "net flow 21", never "sum 21 of money flow")
   const W = languageWords(d);
-  const s = d.key === "each" ? "each member's " + (indOfLabel(d) || "close") : W != null ? W : indLabelOwn(d) + (indOfLabel(d) && d.key !== "rank" ? (placeChip(d) ? " by " : " of ") + indOfLabel(d) : "")   // a rank's own words already say the line it ranks BY (2026-10-21) + (daysMade(d) ? " \u00b7 not drawn: made with a period in days - an indicator is fed a count of candles now: remove it and add it again" : "");
+  const s = d.key === "each" ? eachWords(indOfLabel(d) || partWords("close")) : W != null ? W : indLabelOwn(d) + (indOfLabel(d) && d.key !== "rank" ? (placeChip(d) ? " by " : " of ") + indOfLabel(d) : "")   // a rank's own words already say the line it ranks BY (2026-10-21) + (daysMade(d) ? " \u00b7 not drawn: made with a period in days - an indicator is fed a count of candles now: remove it and add it again" : "");
   const whose = d.grp ? grpWords(d.grp) + "'s " : "";   // a group's line says whose it is
   const sz = d.key === "ratio" ? d.sres : sizeTagOf(d);   // its candles: its own, or its source's for an indicator on an indicator
   return whose + ((d.on || sz) ? s + (d.on ? " \u00b7 " + tickerOf(d.on) : "") + (sz ? " \u00b7 " + sizeWords(sz) : "") : s);
@@ -4502,7 +4505,7 @@ function indLabelOwn(d) {
   if (_language[d.key]) { return _language[d.key].words + (_language[d.key].holes.length ? " " + d.period : ""); }   // a saved line as a chip: its words, with its number when it has one
   if (d.key === "gline") { return "line"; }
   if (d.key === "against") { return againstItem("name").words.replace(/ its group$/, " ") + grpWords(d.among); }   // the server's words, its grouping said: 'close ÷ the others of its sector (S&P 500)' (the boot waits for the set before any chip is laid)
-  if (placeChip(d)) { const w = (amongItem(d.among ? "name" : "group", d.key) || { words: d.key }).words; return d.among ? w.replace(/ its group$/, " ") + grpWords(d.among) : "each member's " + w.replace(/ its group$/, " the group"); }   // a place's words, its grouping said; the line it orders by follows (indLabel)
+  if (placeChip(d)) { const w = (amongItem(d.among ? "name" : "group", d.key) || { words: d.key }).words; return d.among ? w.replace(/ its group$/, " ") + grpWords(d.among) : eachWords(w.replace(/ its group$/, " the group")); }   // a place's words, its grouping said; the line it orders by follows (indLabel)
    // its words are the server's set's (subjects): one word for one fact
   if (d.key === "breadth") { return "breadth above own SMA " + (d.period || "?"); }
   if (partOf(d.key)) { return partWords(d.key); }   // a candle's part as a line (2026-10-21)
