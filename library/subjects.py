@@ -9,7 +9,7 @@ close and its open; they have no high or low, and every other number is their me
 THE SET IS DERIVED FROM THE READERS, NEVER KEPT BESIDE THEM: `taken`, `how` and `why` are what the language says when it is asked (rules.group_take, the vocabulary's refusals), so the server cannot offer what it
 would refuse. Everything the registry and the saved lines hold is here by construction; a machine with no words of its own is named as not offered, so a new one fails the rig until it has them.
 
-  subjects() -> {"stamp": moves when a saved line changes, "kinds": {kind: {"words", "subjects", "parts", "lines", "machines", "swings", "read_as", "book", "comparisons"}}, "grammar": the rule row's own words, "universes", "groupings"}; the tile's kind holds "measures" and "lines"
+  subjects() -> {"stamp": the identity of everything the set says, "kinds": {kind: {"words", "subjects", "parts", "lines", "machines", "swings", "read_as", "book", "comparisons"}}, "grammar": the rule row's own words, "universes", "groupings"}; the tile's kind holds "measures" and "lines"
   of_name(t) -> which universes hold a name: {"sets": {universe: {"taken", "why" when not}}, "groups": {grouping: {"taken", "why" when not}}}: the membership a run reads
   an item: {"key", "words", "taken": bool, "why" when it is not, "how": 'own' | 'line' | 'sum' | 'mean', "reads": 'c' | 'bar' | 'composite' (a machine), "rule": whether a rule can say it, "why_rule" when not, "row": whether a row reading the ticker's group can (a group's own chart draws what its value at a candle cannot yet), "not_yet" and "why_row" when not: the line is defined, the row does not read it so far, "family", "params", "rank": whether its place among its peers means anything, "why_rank" when not}
 
@@ -297,7 +297,7 @@ def _tile():
 
 
 def subjects():
-    """Every kind of subject, each with the whole set it takes, and a stamp that moves when a saved line changes (a new line changes every kind's)."""
+    """Every kind of subject, each with the whole set it takes, and a stamp that is the identity of everything the set says."""
     words = _comparisons()
     import dataset_query as dq
     import execution as EX
@@ -311,9 +311,9 @@ def subjects():
                    mix_kinds=[{"key": "sleeves", "words": "saved strategies, each with its own money", "taken": True}, {"key": "pairs", "words": "every pair of a set, each pair one account", "taken": True}],
                    pair_forms=[{"key": k, "words": w, "taken": True} for k, w in MX.PAIR_FORMS.items()], pair_sets=[{"key": u, "words": t, "taken": True, "says": MX.pairs_said({"kind": u})} for u, t in dq.UNIVERSE_WORDS.items()] + [{"key": "list", "words": "a list ...", "taken": True}],
                    trades=[{"key": "", "words": "this chart", "taken": True}] + [{"key": u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()] + [{"key": "lineages", "words": "the lifelong clusters", "taken": True}, {"key": "list", "words": "a list ...", "taken": True}])
-    return {"stamp": hashlib.blake2b(json.dumps(LN.table(), sort_keys=True).encode(), digest_size=8).hexdigest(), "kinds": kinds, "grammar": grammar,
-            "universes": [{"key": u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()], "groupings": {g: list(w) for g, w in GROUPINGS.items()},
+    said = {"kinds": kinds, "grammar": grammar, "universes": [{"key": u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()], "groupings": {g: list(w) for g, w in GROUPINGS.items()},
             "sector_funds": [{"key": dq.holder_of(t), "shown": t, "words": w} for t, w in dq.SECTOR_FUNDS.items()]}
+    return dict(said, stamp=hashlib.blake2b(json.dumps(said, sort_keys=True).encode(), digest_size=8).hexdigest())   # THE STAMP IS THE IDENTITY OF ALL THE SET SAYS: two sets that say different things (a saved line, a size's cost words with the disk's numbers) never share one
 
 
 def _selftest():
@@ -424,7 +424,14 @@ def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):
         return None
     chk("THE READER REFUSES WHAT THE SET SAYS IS NOT TAKEN: a circle's rank in a universe and inside a group, in the set's own words", said(lambda: RK.records("rank~usp500(ret:21)", circle)) == by("lifelong", "read_as")["sp500"]["why"] and said(lambda: GF.records("rank" + T_ + "(ret:21)", circle)) == by("lifelong", "read_as")["gin:sector"]["why"])
     chk("...a ranked box is a rank: by a price level refused, by what has no scale read", "price level" in str(said(lambda: GP.check({"g": "basket", "set": "sp500", "line": "sma:50", "res": "1D", "per": 10}))) and said(lambda: GP.check({"g": "basket", "set": "sp500", "line": "ret:21", "res": "1D", "per": 10})) is None)
-    chk("THE STAMP MOVES WHEN A SAVED LINE CHANGES, AND ONLY THEN", R["stamp"] == subjects()["stamp"] and len(R["stamp"]) == 16)
+    was_cs = WD.cube_states
+    try:
+        WD.cube_states = lambda: {k: dict(v, free=v["free"] - 0.1e9) if "free" in v else v for k, v in was_cs().items()}   # the disk's free space 0.1 GB less, every saved line as it was
+        moved = subjects()
+    finally:
+        WD.cube_states = was_cs
+    chk("THE STAMP IS THE IDENTITY OF ALL THE SET SAYS: the same set, the same stamp; a size's cost words changed under the same saved lines, another stamp",
+        R["stamp"] == subjects()["stamp"] and len(R["stamp"]) == 16 and moved["kinds"] != R["kinds"] and moved["stamp"] != R["stamp"], (R["stamp"], moved["stamp"]))
     # WHAT IS SAID IS WHAT THE READER DOES: every thing a group takes the language takes, in the same word; every thing it does not, refused in the same words
     ok, bad = True, []
     for kind in GROUPS:
