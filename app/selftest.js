@@ -5536,6 +5536,34 @@
     finally { activeInds.splice(n0); _dockOpen.chart = dockWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indSres").value = sresWas; $("indOn").value = onWas; flush(); }
     log(ok, "an entry the server would refuse is greyed with its reason: on a group's chart with each member ÷ the others at 1 day, the type each member's offers it in 'on' greyed before any click, its reason the server's in words, and an add with it chosen adds nothing and says that reason", note);
   });
+  // each's words around the whole line; the type net flow - the words beside the add row say the money flow by its words, never its key.
+  await step("words, one owner: on a group's chart each member's geometric average of the others with SMA 20 on it reads 'for each member: SMA 20 of the geometric average of the others'; net flow's words beside the add row name the money flow by its words; every part and machine said by its words, never its key", async () => {
+    let ok = false, note = "";
+    const n0 = activeInds.length, dockWas = _dockOpen.chart, typeWas = $("indType").value, sresWas = $("indSres").value, onWas = $("indOn").value, perWas = $("indPeriod").value;
+    try {
+      _dockOpen.chart = true;
+      chartGroupAvg("rig words", rigRecipe(dates.length - 300, 1, 3));
+      const mem = await groupLanded("\u2300rig words");
+      if (!mem || mem.length !== 3) { throw new Error("the group's members: " + JSON.stringify(mem)); }
+      const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); };
+      pick("each"); $("indSres").value = ""; $("indOn").value = "line:othersgeo"; $("indOn").dispatchEvent(new Event("change")); flush(); $("indAdd").click(); flush();
+      const E = activeInds[activeInds.length - 1];
+      if (!E || E.key !== "each") { throw new Error("each member's was not added: " + $("indDecides").textContent); }
+      pick("sma"); $("indOn").value = "chip:" + E.id; $("indOn").dispatchEvent(new Event("change")); flush(); $("indPeriod").value = "20"; $("indAdd").click(); flush();
+      const S = activeInds[activeInds.length - 1];
+      const leaf = _machines.each.leaves.othersgeo, want = _machines.each.says.replace("%s", "SMA 20 of " + leaf), label = S && S.ofId === E.id ? indLabel(S) : "(not added)";
+      const said = await fetch("/vocab?s=" + encodeURIComponent(indSpec(S, 0, 10)) + "&chart=").then(r => r.json());
+      const wrapped = label === want && !label.includes("of " + _machines.each.says.replace("%s", ""));
+      pick("netflow");
+      await until(() => { flush(); return $("indDecides").dataset.says === "1" && !!$("indDecides").textContent; }, 15000);
+      const words = $("indDecides").textContent, keys = words.replace(/money flow|dollar volume/g, "").match(/\b(flow|dollars|nvwap|rvwap)\b/g);
+      const flowWords = words.includes(_subjects.kinds.name.machines.find(x => x.key === "flow").words) && !keys;
+      ok = wrapped && flowWords;
+      note = "the SMA's label '" + label + "' (wanted '" + want + "') " + wrapped + " · net flow beside the add row: '" + words + "' by words " + flowWords + (keys ? " (keys: " + keys.join(", ") + ")" : "") + " · the server's words for the SMA's line: " + JSON.stringify(said).slice(0, 120);
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.splice(n0); _dockOpen.chart = dockWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indSres").value = sresWas; $("indOn").value = onWas; $("indPeriod").value = perWas; flush(); }
+    log(ok, "words, one owner: on a group's chart each member's geometric average of the others with SMA 20 on it reads 'for each member: SMA 20 of the geometric average of the others'; net flow's words beside the add row name the money flow by its words; every part and machine said by its words, never its key", note);
+  });
   await step("each member ÷ the others: a group holding a member with no candle in the view draws the other members' lines, each with its word and %, and says that member in words in the pane, never an absent line - and so do the members' lines beneath the group's line; a member counted at no candle of the stretch asked is listed by neither pane", async () => {
     let ok = false, note = "";
     const n0 = activeInds.length, tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, sresWas = $("indSres").value;

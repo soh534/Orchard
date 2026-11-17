@@ -721,6 +721,11 @@ def _events(name, ps, cands, ticker, group, res, eth):
 EVENT_FN = {"earn": _events, "macro": _events}       # per-series event families: name -> fn(name, params, cands, ticker, group, res, eth) -> the events payload
 EACH = "each"                                          # EACH (a line written for one name, made for every member of a group): each(<line>) - its parentheses hold the line read for each member, on the group's chart
 EACH_WORDS = "for each member: %s"                     # THE WORDS OF EACH, ONE OWNER: a line read for every member, as the server says it - the preset's words, a chip's label (served with the each operator in /machines)
+WORDS = {"open": "open", "high": "high", "low": "low", "close": "close", "volume": "volume", "dollars": "dollar volume",   # THE WORDS OF A MACHINE, ONE OWNER: the candle's parts by their words, every machine by its name in words - the add row's, every line said, every refusal
+         "flow": "money flow", "adx": "ADX", "atr": "ATR", "beta": "beta vs SPY", "boll": "Bollinger", "cmf": "CMF", "cmffine": "CMF (fine)", "streak": "candle streak", "chop": "choppiness index",
+         "crsi": "Connors RSI", "ibs": "IBS", "ema": "EMA", "impact": "impact λ", "kama": "KAMA", "macd": "MACD", "rangepct": "range %", "ret": "return", "rsi": "RSI", "secavg": "sector avg",
+         "secspy": "sector vs SPY", "sma": "SMA", "std": "spread over n candles", "spectrum": "spectrum EMA", "align": "spectrum alignment", "subavg": "subsector avg", "subsec": "subsector vs sector", "sum": "sum over n candles",
+         "vwema": "VWEMA", "rbeta": "vs market β", "rsec": "vs sector", "rspy": "vs SPY", "rsub": "vs subsector", "nvwap": "VWAP (net $)", "rvwap": "VWAP (range)", "wiggle": "wiggle (lifetime)"}
 MEMBER_LEAVES = {"othersgeo": "the geometric average of the others"}   # the lines a member has only as a member of a group: read inside each, bound to the group on view and that member (group_line.each)
 MEMBER_PLACES = {"rank": "its rank among the group's members", "placed": "how many of the group's members are ranked"}   # A MEMBER'S PLACE AMONG THE GROUP ON VIEW, BY A LINE (group_facts.place_among, the one definition): rank(line), placed(line) - written without a grouping, inside each(...) on a group's chart; with one (~g<grouping>) they are a name's own, among the group its grouping gives it
 NO_EACH = "each member's line reads a group's members: a name's chart is one name, with no members"   # said where an each is asked of a name, and in the add row's menu (subjects)
@@ -2583,7 +2588,8 @@ def _same_words(head):
     leaf = re.match(r"^([a-z][a-z0-9]*):([0-9.,]+)(?::([a-z]+))?$", head.split("~")[0])
     if leaf:
         return leaf.group(1).upper() + " " + leaf.group(2).replace(",", ", ") + (" " + leaf.group(3) if leaf.group(3) else "")
-    return head.split("~")[0].replace(":", " ")
+    bare = head.split("~")[0]
+    return WORDS.get(bare, bare.replace(":", " "))   # a part of the candle or a machine taking no number: its words (WORDS), never its key
 
 
 def spoken(spec):
@@ -2597,13 +2603,14 @@ def spoken(spec):
             where = (tk.split("@")[0] + "'s " if tk else "")
             at = " at " + XT.words(res) + " candles" if res else ""
             core, nd = split_deriv(base)
-            return "change of " * nd + where + _bare_words(core) + at
+            body = None if _sl.words_of(core) else _each_body(core, _bare_words)   # a line read for each member: the each's words around the whole line
+            return EACH_WORDS % ("change of " * nd + where + body + at) if body is not None else "change of " * nd + where + _bare_words(core) + at
         n = _parse(s)
         if n.sep is not None:
             return "change of " * n.nd + "(%s %s %s)" % (spoken(n.a), "/" if n.sep == RATIO_SEP else "% above", spoken(n.b))
         if spec_name(n.head) == EACH:
             return EACH_WORDS % spoken(n.inner)
-        return "change of " * n.nd + _same_words(n.head) + " of " + spoken(n.inner)
+        return _over_each(n.head, n.nd, n.inner, " of ", spoken) or "change of " * n.nd + _same_words(n.head) + " of " + spoken(n.inner)
     except ValueError:
         return "this line"
 
@@ -2619,7 +2626,7 @@ def made_of(spec):
         if n.inner is not None and spec_name(n.head) == EACH:
             return EACH_WORDS % spoken(n.inner)
         if n.inner is not None:
-            return "change of " * n.nd + _same_words(n.head) + " of " + spoken(n.inner)
+            return _over_each(n.head, n.nd, n.inner, " of ", spoken) or "change of " * n.nd + _same_words(n.head) + " of " + spoken(n.inner)
         return "change of " * n.nd + _same_words(n.head)
     except ValueError:
         return "this line"
@@ -2637,8 +2644,35 @@ def _bare_words(core):
         return EACH_WORDS % _bare_words(n.inner)
     if n.inner is not None:
         by = " by " if spec_name(n.head) in FACT_HEADS else " of "
-        return "change of " * n.nd + _same_words(n.head) + by + _bare_words(_OPERAND.match(n.inner).group(1))
+        return _over_each(n.head, n.nd, n.inner, by, _bare_words) or "change of " * n.nd + _same_words(n.head) + by + _bare_words(_OPERAND.match(n.inner).group(1))
     return "change of " * n.nd + _same_words(n.head)
+
+
+def _over_each(head, nd, inner, by, words):
+    """A LINE OVER A LINE FOR EACH MEMBER IS THAT LINE OF EACH MEMBER'S, IN WORDS: 'for each member: SMA 20 of close' - the each's words
+    (EACH_WORDS) around the whole line, never glued after a machine's words; None when the line it reads is no each."""
+    body = _each_body(inner, words)
+    return None if body is None else EACH_WORDS % ("change of " * nd + _same_words(head) + by + body)
+
+
+def _each_body(operand, words):
+    """The words of a line read for each member, inside the each's own words, at any depth of machines over it: 'SMA 3 of close' for
+    sma:3(each(close)), 'close' for each(close); None when no each is under it."""
+    m = _OPERAND.match(operand.strip())
+    if m is None or m.group(2):
+        return None
+    try:
+        n = _parse(m.group(1))
+    except ValueError:
+        return None
+    if n.sep is not None or n.inner is None:
+        return None
+    if spec_name(n.head) == EACH:
+        return None if (n.nd or _sl.words_of(m.group(1))) else words(n.inner)   # a saved line for each member is said by its own name: 'SMA 20 of each member ÷ the others'
+    if _sl.words_of(m.group(1)):
+        return None
+    body = _each_body(n.inner, words)
+    return None if body is None else "change of " * n.nd + _same_words(n.head) + (" by " if spec_name(n.head) in FACT_HEADS else " of ") + body
 
 
 POLY_COLS = (":zig", ":tail")                     # the swings' lines from turn to turn: drawn as straight legs between their corners (_polyline)
@@ -3802,6 +3836,11 @@ def _selftest():
     chk2("A LINE IN WORDS: a machine, a source, a ratio at any depth, a rank, a change, a preset by its words; nothing the language writes left in them",
          spoken("sma:20(volume)") == "SMA 20 of volume" and spoken("sma:200" + SP) == "SPY's SMA 200 at 1 day candles" and spoken("close~/~sma:50") == "(close / SMA 50)" and spoken("close~d") == "change of close" and spoken("rank~usp500(sma:50(dollars))") == "rank in S&P 500 by average dollar volume 50"
          and "~" not in spoken(R) and "SPY" in spoken(R) and spoken("((") == "this line", spoken(R))
+    said_ = [made_of("sum:21(flow)"), made_of("close~%~(sum:21(dollars)~/~sum:21(volume))"), spoken("nvwap"), spoken("sma:20(each(othersgeo))"), spoken("ema:4(sma:3(each(close)))"), spoken("rsi:14(each(close))~d"), spoken("each(close)")]
+    chk2("WORDS, ONE OWNER: a part of the candle and a machine taking no number by their words (WORDS), never their keys; a line over a line for each member wears the each's words around the whole line, at any depth, never glued after a machine's",
+         said_ == ["SUM 21 of money flow", "(close % above (SUM 21 of dollar volume / SUM 21 of volume))", "VWAP (net $)", "for each member: SMA 20 of the geometric average of the others",
+                   "for each member: EMA 4 of SMA 3 of close", "for each member: change of RSI 14 of close", "for each member: close"]
+         and all(WORDS[k] for k in REGISTRY if k in ("open", "high", "low", "close", "volume", "dollars", "flow")), said_)
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 

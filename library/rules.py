@@ -102,8 +102,7 @@ WORDS = {
                        "bottom": ("is within the bottom", "number"), "notbottom": ("is outside the bottom", "number")}},   # ONE LINE OF PLACES READ FROM EITHER END: the bottom the same chip's place counted from the smallest (group_facts.place_among)
 }
 OBJECTS = {"number": "a number", "line": "a line it is comparable with"}   # what a word's object may be
-CANDLE_PARTS = {"open": ("open", "price"), "high": ("high", "price"), "low": ("low", "price"), "close": ("close", "price"),
-                "volume": ("volume", "vol"), "dollars": ("dollar volume", "vol")}   # THE CANDLE'S FACTS, THE ONE OWNER: what the market reports for a candle, each existing with the candle - its words and the pane a line of it draws on; what each measures is its machine's declaration (indicators.REGISTRY). Nothing computed from them is one: the money flow is an indicator (AMOUNTS)
+CANDLE_PARTS = {"open": "price", "high": "price", "low": "price", "close": "price", "volume": "vol", "dollars": "vol"}   # THE CANDLE'S FACTS, THE ONE OWNER: what the market reports for a candle, each existing with the candle - the pane a line of it draws on; what each measures is its machine's declaration (indicators.REGISTRY), its words the machines' (indicators.WORDS). Nothing computed from them is one: the money flow is an indicator (AMOUNTS)
 AMOUNTS = ("flow",)                                  # A MACHINE WHOSE LINE IS AN AMOUNT OF ITS CANDLE (indicators.FLOW, the candle's money flow, signed dollars): an amount over its candle's trading time as the candle's own dollars are (per_chain); what it measures is its declaration
 BOOK = {"position:entry": ("price", "sell"), "position:sold": ("sold", "sell"), "position:held": ("held", "sell"), "trade:gain": ("gain", "any")}   # THE BOOK'S LINES (2026-10-17 / 2026-10-18): what each measures and whose line it is - the position's a sell line's, the last trade's any line's
 TAKES = ("highest", "lowest")                        # how a stretch of a line's candles is read (2026-10-18)
@@ -930,7 +929,7 @@ def _selftest():
     fl_ = [measures("flow", A), units("flow", A), measures("sum:21(flow)", A), per_chain("flow", A), per_chain("sma:5(flow)", A), family("flow"), comparable("flow", "sum:5(flow)", A), comparable("flow", "dollars", A)]
     chk("THE CANDLE'S FACTS ARE WHAT THE MARKET REPORTS FOR IT, THE SIX: open, high, low, close, volume, dollar volume, each with its words and its pane; THE MONEY FLOW IS AN INDICATOR, computed from them: an amount of dollars as before - "
         "measured and counted in dollars, a sum of it its dollars per n candles (its declaration, TOTAL), its candle's own amount (an SMA of it converts through), a line comparable with dollars",
-        list(CANDLE_PARTS) == ["open", "high", "low", "close", "volume", "dollars"] and all(len(v) == 2 and v[0] and v[1] in ("price", "vol") for v in CANDLE_PARTS.values()) and "flow" in __import__("indicators").REGISTRY
+        list(CANDLE_PARTS) == ["open", "high", "low", "close", "volume", "dollars"] and all(v in ("price", "vol") and __import__("indicators").WORDS[k] for k, v in CANDLE_PARTS.items()) and "flow" in __import__("indicators").REGISTRY
         and fl_ == [("dollars",), ("dollars",), ("dollars", None, (PER, 21)), (True, []), (True, ["sma:5"]), "line", False, True], (list(CANDLE_PARTS), fl_))
     base_ok, base_bad = [], []
     for rr in (X({"buy": [{"when": {"src": "dollars", "what": "cross_up", "obj": {"num": 50, "per": "1D"}}, "while": [{"src": "sma:20(dollars)", "what": "above", "obj": {"num": 50, "per": "1h"}}]}], "sell": [dn]}),

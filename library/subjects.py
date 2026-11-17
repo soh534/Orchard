@@ -27,12 +27,9 @@ import env  # noqa: E402,F401                        # where this process stands
 KINDS = {"name": "a name", "group": "a group", "sector": "a sector", "lifelong": "a lifelong circle", "universe": "a universe"}   # what a line is read of
 TILE = "tile"                                            # a tile of a set: what the map's two boxes and the List's measure can show
 GROUPS = ("group", "sector", "lifelong")                 # the subjects whose one thing of their own is a line
-PARTS = {k: v[0] for k, v in RL.CANDLE_PARTS.items()}             # THE CANDLE'S FACTS (rules.CANDLE_PARTS, their one owner): a rule row reads any of them as a line, and an indicator takes any as its source
-PART_PANE = {k: v[1] for k, v in RL.CANDLE_PARTS.items()}         # the pane a line of it draws on
-MACHINES = {"flow": "money flow", "adx": "ADX", "atr": "ATR", "beta": "beta vs SPY", "boll": "Bollinger", "cmf": "CMF", "cmffine": "CMF (fine)", "streak": "candle streak", "chop": "choppiness index",
-            "crsi": "Connors RSI", "ibs": "IBS", "ema": "EMA", "impact": "impact λ", "kama": "KAMA", "macd": "MACD", "rangepct": "range %", "ret": "return", "rsi": "RSI", "secavg": "sector avg",
-            "secspy": "sector vs SPY", "sma": "SMA", "std": "spread over n candles", "spectrum": "spectrum EMA", "align": "spectrum alignment", "subavg": "subsector avg", "subsec": "subsector vs sector", "sum": "sum over n candles",
-            "vwema": "VWEMA", "rbeta": "vs market β", "rsec": "vs sector", "rspy": "vs SPY", "rsub": "vs subsector", "nvwap": "VWAP (net $)", "rvwap": "VWAP (range)", "wiggle": "wiggle (lifetime)"}   # the add row's words
+PARTS = {k: I.WORDS[k] for k in RL.CANDLE_PARTS}                       # THE CANDLE'S FACTS (rules.CANDLE_PARTS, their one owner): a rule row reads any of them as a line, and an indicator takes any as its source
+PART_PANE = dict(RL.CANDLE_PARTS)                                    # the pane a line of it draws on
+MACHINES = {k: I.WORDS[k] for k in ("flow", "adx", "atr", "beta", "boll", "cmf", "cmffine", "streak", "chop", "crsi", "ibs", "ema", "impact", "kama", "macd", "rangepct", "ret", "rsi", "secavg", "secspy", "sma", "std", "spectrum", "align", "subavg", "subsec", "sum", "vwema", "rbeta", "rsec", "rspy", "rsub", "nvwap", "rvwap", "wiggle")}   # the add row's machines, by their words (indicators.WORDS, their one owner)
 TITLES = {"ibs": "INTERNAL BAR STRENGTH: where each candle closed in its own range, (close - low) / (high - low) - 0 at its low, 1 at its high",
           "ret": "THE RETURN OVER n CANDLES (the language's ret:n, the treemap's return - its words are the measure's, from the server's one table): the change of its line from n candles back, a share",
           "sum": "THE SUM OVER n CANDLES of a line (the language's sum:n): of the money flow it is NET FLOW (the treemap's net flow), of the dollar volume the window's dollar volume - choose the line in 'on'",
