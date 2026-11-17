@@ -5501,6 +5501,41 @@
   // the panes ask (the view and about a view's length on each side) - is listed by neither pane: no line, no words. Over 126 trading days
   // from the third after its last candle, the stretch asked holds that candle: it is listed, and said in words in the pane - and in the
   // price pane, where the members' lines lie beneath the group's (one reader of a layer's lines, one rule).
+  // type each member's - the line it would make over that chip, each member's of a line already each member's, is refused by the server; 'on'
+  // offers it greyed with the server's words before any click, and an add with it chosen adds nothing and says them.
+  await step("an entry the server would refuse is greyed with its reason: on a group's chart with each member ÷ the others at 1 day, the type each member's offers it in 'on' greyed before any click, its reason the server's in words, and an add with it chosen adds nothing and says that reason", async () => {
+    let ok = false, note = "";
+    const n0 = activeInds.length, dockWas = _dockOpen.chart, typeWas = $("indType").value, sresWas = $("indSres").value, onWas = $("indOn").value;
+    try {
+      _dockOpen.chart = true;
+      chartGroupAvg("rig each of each", rigRecipe(dates.length - 300, 1, 3));
+      const mem = await groupLanded("\u2300rig each of each");
+      if (!mem || mem.length !== 3) { throw new Error("the group's members: " + JSON.stringify(mem)); }
+      const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); };
+      pick("others"); $("indSres").value = "1D"; $("indAdd").click(); flush();
+      const P = activeInds[activeInds.length - 1];
+      if (!P || P.key !== "others") { throw new Error("each member ÷ the others was not added: " + $("indDecides").textContent); }
+      pick("each");
+      const opt = () => [...$("indOn").options].find(o => o.value === "chip:" + P.id);
+      await until(() => { flush(); const o = opt(); return !!o && o.disabled; }, 20000);
+      const o = opt(), d = chipOf({ key: "each", id: -1, ofId: P.id }), spec = indSpec(d, 0, 10);
+      const said = await fetch("/vocab?s=" + encodeURIComponent(spec) + "&chart=" + encodeURIComponent(selectedTicker || "")).then(r => r.json());
+      const why = said.unwritten;
+      const greyed = !!o && o.disabled && !!why && o.textContent === indLabel(P) + " - " + why;
+      const inWords = !!why && !/[()$~]/.test(why) && !why.includes("each(");
+      const n1 = activeInds.length;
+      $("indOn").value = "chip:" + P.id; $("indAdd").click(); flush();
+      const refusedAdd = activeInds.length === n1 && $("indDecides").textContent.includes(why);
+      pick("sma"); $("indPeriod").value = "20"; flush();            // what the language writes stays offered: SMA 20 over the same chip is a line
+      const dS = chipOf({ key: "sma", id: -1, ofId: P.id, period: 20 }), sS = indSpec(dS, 0, 10);
+      await until(() => { flush(); return sS in _unwritten; }, 20000);
+      const oS = opt(), offered = !!oS && !oS.disabled && _unwritten[sS] === null;
+      ok = greyed && inWords && refusedAdd && offered;
+      note = "'on' offers '" + (o ? o.textContent : "(none)") + "' disabled " + !!(o && o.disabled) + " · the server's reason for " + spec + ": '" + why + "' in words " + inWords + " · an add with it chosen adds nothing and says it " + refusedAdd + " · SMA 20 over it offered " + offered;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.splice(n0); _dockOpen.chart = dockWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indSres").value = sresWas; $("indOn").value = onWas; flush(); }
+    log(ok, "an entry the server would refuse is greyed with its reason: on a group's chart with each member ÷ the others at 1 day, the type each member's offers it in 'on' greyed before any click, its reason the server's in words, and an add with it chosen adds nothing and says that reason", note);
+  });
   await step("each member ÷ the others: a group holding a member with no candle in the view draws the other members' lines, each with its word and %, and says that member in words in the pane, never an absent line - and so do the members' lines beneath the group's line; a member counted at no candle of the stretch asked is listed by neither pane", async () => {
     let ok = false, note = "";
     const n0 = activeInds.length, tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, sresWas = $("indSres").value;
