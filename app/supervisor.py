@@ -29,13 +29,14 @@ Five duties, nothing else:
 
 The supervisor's own code changes only by an explicit restart: the status says when supervisor.py moved since it started.
 
-  python app/supervisor.py                     run (launch.bat provisions the venv first)
+  python app/supervisor.py --run               run: the real supervisor and its children (launch.bat's word); refused while another holds its port
+  any other word, or none, is refused named, and nothing starts (MODES, read by library/modes.py)
   python app/supervisor.py --install-service   one Startup shortcut for launch.bat (one console for everything); the old trader/server shortcuts removed
   python app/supervisor.py --stop              end the running supervisor and everything under it
   python app/supervisor.py --set-notify        smtp host, port, user, password, to -> .local/supervisor/notify.json (never in git)
   python app/supervisor.py --set-dev PATH      the dev server's checkout -> .local/supervisor/dev.json (never in git); --set-dev none: no dev server
   python app/supervisor.py --selftest          the rigs: a constructed origin and live clone, fake children, the status server
-  options: --port N (status, default 8700)  --server-port N (the app server, default 8770)  --no-trader (a machine that serves but does not trade)
+  --run's options: --port N (status, default 8700)  --server-port N (the app server, default 8770)  --no-trader (a machine that serves but does not trade)
 """
 import datetime
 import hashlib
@@ -59,6 +60,7 @@ sys.path.insert(0, str(ROOT / "library"))
 import env                                               # where this process stands, and what it starts: the order of the machine's work (env.stand_as)
 import fileio
 import landing
+import modes
 import paths
 import suite as _suite
 import review                                         # THE DOOR'S RECORDS (app/review.py): pointers at the lines that open the door
@@ -81,9 +83,20 @@ ENDED_BY_WINDOWS = 0x40010004
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
 GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/swing_strategy.py", "library/engine_chart.py", "library/readers.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "app/serve.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/holding.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/releases.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py", "library/keeper.py",
-             "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", ".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest", "app/review.py --selftest")
+             "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", "library/modes.py",".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest", "app/review.py --selftest")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
 PY = str(_VENV) if _VENV.exists() else sys.executable
+MODES = {                                             # THE SUPERVISOR RUNS ONLY WHEN ASKED TO RUN: every word it knows; the real run is --run, never the absence of a word
+    "--run": {"--port": int, "--server-port": int, "--no-trader": None},
+    "--selftest": {},
+    "--gate-list": {},                                # what this commit's gate runs (the running supervisor asks it of the commit under test)
+    "--wait-alert": {"--from": int},
+    "--set-notify": {},
+    "--set-dev": {"<path>": str},
+    "--follow": {"[host]": str},
+    "--stop": {},
+    "--install-service": {},
+}
 
 
 PROVES_LINE = re.compile(r"^Proves:[ \t]*(.*?)[ \t]*$", re.M)
@@ -2262,16 +2275,26 @@ def stop():
     print("stopped the supervisor (pid %d) and its children" % who.pid)
 
 
+def holders(port):
+    """WHO HOLDS THE SUPERVISOR'S PORT, from the machine's own table of listeners (procs.port_owners) - one supervisor per machine, whatever
+    checkout or state folder it was started from: each other process listening there, said as 'pid N, born <moment>, command: <its command
+    line>'. [] when the port is free (or held by this process alone)."""
+    out = []
+    for p_ in procs.port_owners(port):
+        if p_ == procs.me():
+            continue
+        out.append("pid %d, born %s, command: %s" % (p_.pid, time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(procs.born_at(p_))), procs.command(p_) or "(not readable)"))
+    return out
+
+
 def run(port=PORT, server_port=SERVER_PORT, trader=True):
+    held = holders(port)                                                 # A SECOND SUPERVISOR CANNOT START: asked before anything is written or started
+    if held:
+        line = "refused, nothing started: port %d is held - one supervisor per machine; close it first: %s" % (port, "; ".join(held))
+        print(line, file=sys.stderr, flush=True)
+        sys.exit(2)
     sup_dir().mkdir(parents=True, exist_ok=True)
     pidf = sup_dir() / "supervisor.pid"
-    try:
-        other = procs.heard(fileio.read_text(pidf))
-    except OSError:
-        other = None
-    if other is not None and other != procs.me() and procs.running(other):
-        print("another supervisor is running (pid %d) - one per machine; close it first" % other.pid)
-        sys.exit(2)
     pidf.write_text(procs.said(procs.me()))
     provision(Log("supervisor"))                                         # the venv follows requirements.txt before anything starts (launch.bat used to do it; a windowless start has no bat)
     sup = Supervisor(port=port, server_port=server_port, trader=trader)
@@ -2299,6 +2322,81 @@ def run(port=PORT, server_port=SERVER_PORT, trader=True):
 
 
 # ---- rigs ---------------------------------------------------------------------------------------------------------------------------
+def _asked_rig(check):
+    """THE SUPERVISOR RUNS ONLY WHEN ASKED TO RUN; A SECOND ONE CANNOT START. The table read for every word it knows and every one it does not;
+    the reading before it reproduced in a stand-in (each mode tested by `in`, the run when none matched); each starter's own words read through
+    the table; --run against a port another process holds, its start points (provision, the Supervisor) replaced by stand-ins that say they
+    were reached - nothing real can start here, whatever the code under test does. The rig's LOCAL is its own temp folder."""
+    import io
+    import contextlib
+
+    def reading(argv):
+        try:
+            return modes.read(argv, MODES)
+        except modes.Refused as r:
+            return "refused: %s" % r
+    old = lambda argv: next((m for m in MODES if m in argv), "--run")
+    fell = (["--bogus"], ["--rnu"], ["—run"], ["x"], [])
+    refused_ = fell + (["--run", "--no-trade"], ["--selftest", "--port", "1"], ["--run", "--selftest"], ["--set-dev"], ["--run", "--port", "x"])
+    check("THE SUPERVISOR RUNS ONLY WHEN ASKED TO RUN: an unknown word, a mangled flag, a stray character, no word at all, an option of another mode, two modes "
+          "- each refused and named; the reading before started the real run on the first five",
+          all(str(reading(a)).startswith("refused") for a in refused_) and all(old(a) == "--run" for a in fell)
+          and "'--bogus'" in reading(["--bogus"]) and "'--no-trade' is not a word --run knows" in reading(["--run", "--no-trade"]),
+          [(a, reading(a)) for a in refused_ if not str(reading(a)).startswith("refused")])
+    check("...and every word it knows reads to its mode and options: the run with its own, the gate's list, the alert wait from a line, the dev checkout, the follow",
+          reading(["--run"]) == ("--run", {}) and reading(["--run", "--port", "8701", "--server-port", "8771", "--no-trader"]) == ("--run", {"--port": 8701, "--server-port": 8771, "--no-trader": True})
+          and reading(["--gate-list"]) == ("--gate-list", {}) and reading(["--wait-alert", "--from", "12"]) == ("--wait-alert", {"--from": 12})
+          and reading(["--set-dev", "none"]) == ("--set-dev", {"path": "none"}) and reading(["--follow"]) == ("--follow", {}) and reading(["--follow", "h"]) == ("--follow", {"host": "h"}))
+    bat = [ln for ln in (ROOT / "app" / "launch.bat").read_text(encoding="ascii").splitlines() if "supervisor.py" in ln and not ln.lstrip().upper().startswith("REM")]
+    hook = (ROOT / ".claude" / "hooks" / "alert_wait.py").read_text(encoding="utf-8")
+    check("EVERY STARTER SAYS A WORD THE TABLE KNOWS: the keeper's line (launch.bat) reads to --run; the alert wait's hook and the gate's ask read to theirs",
+          len(bat) == 1 and reading(bat[0].split('"app\\supervisor.py"', 1)[1].split()) == ("--run", {})
+          and '"supervisor.py") + " --wait-alert"' in hook and reading(["--wait-alert"])[0] == "--wait-alert" and reading(["--gate-list"])[0] == "--gate-list", bat)
+    holder = subprocess.Popen([sys.executable, "-c", "import os, socket, time; s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(1); print(s.getsockname()[1], os.getpid(), flush=True); time.sleep(120)",
+                               "a-supervisor-already-here"], stdout=subprocess.PIPE, text=True)
+    hp = procs.of(holder.pid)                                            # what was started (a venv's python.exe is a launcher: the listener may be its child)
+    hport, lpid = (int(x) for x in holder.stdout.readline().split())
+    reached = []
+
+    class _Reached(Exception):
+        pass
+
+    def _provision(log):
+        reached.append("provision")
+        raise _Reached()
+
+    def _supervisor(*a, **k):
+        reached.append("Supervisor")
+        raise _Reached()
+
+    def ran(port_):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            try:
+                run(port=port_, server_port=a_port(), trader=False)
+                code = None
+            except SystemExit as ex:
+                code = ex.code
+            except _Reached:
+                code = "reached"
+        return code, err.getvalue()
+    g = globals()
+    was = g["provision"], g["Supervisor"]
+    g["provision"], g["Supervisor"] = _provision, _supervisor
+    try:
+        held_code, held_said = ran(hport)
+        held_reached = list(reached)
+        procs.kill_tree(hp)
+        holder.wait(30)
+        free_code, _free_said = ran(hport)
+    finally:
+        g["provision"], g["Supervisor"] = was
+        procs.kill_tree(hp)
+    check("A SECOND SUPERVISOR CANNOT START: while another process listens on its port, --run refuses before anything starts (exit 2) and says who - its pid, birth and command",
+          held_code == 2 and held_reached == [] and ("pid %d, born " % lpid) in held_said and "a-supervisor-already-here" in held_said, (held_code, held_reached, held_said[-300:]))
+    check("...and with the port free, it goes on to its start (the stand-in reached): the refusal is the holder's, not every start's", free_code == "reached" and reached[-1:] == ["provision"], (free_code, reached))
+
+
 def _stood(py, kid_env):
     """A stand-in started with a child's environment, as the supervisor builds it: it loads env, which takes the standing the environment names or refuses it,
     and says the standing the system reads back (env.standing_of) - the child's class as env itself knows it, never a name the supervisor binds."""
@@ -3427,30 +3525,38 @@ def _selftest():
     n_hung = gw.run_nightly(sha_c, 8)
     _versions_rig(check, tmp, py)
     _probe_rig(check, tmp)
+    _asked_rig(check)
     check("...a run that said no RESULT is red and measured nothing: the length before it stands, so the next cap is no higher", not n_hung["ok"] and n_hung["suite_secs"] == 2076.2 and gw.nightly["suite_secs"] == 2076.2, n_hung)
     print("RESULT:", "ALL PASS" if not fails else "FAIL: " + ", ".join(fails))
     return not fails
 
 
 if __name__ == "__main__":
-    if "--gate-list" in sys.argv:                          # what this commit's gate runs (the running supervisor asks it of the commit under test)
+    mode, opt = modes.asked(sys.argv[1:], MODES, "app/supervisor.py")   # a word it does not know, or none: refused, named, nothing started
+    if mode == "--gate-list":
         print(json.dumps({"rigs": list(GATE_RIGS), "suite": GATE_SUITE}))
         sys.exit(0)
-    if "--selftest" in sys.argv:
+    if mode == "--selftest":
         sys.exit(0 if _selftest() else 1)
-    if "--wait-alert" in sys.argv:
-        wait_alert(int(sys.argv[sys.argv.index("--from") + 1]) if "--from" in sys.argv else None); sys.exit(0)
-    if "--set-notify" in sys.argv:
-        set_notify(); sys.exit(0)
-    if "--set-dev" in sys.argv:
-        set_dev(sys.argv[sys.argv.index("--set-dev") + 1]); sys.exit(0)
-    if "--follow" in sys.argv:
-        follow(sys.argv[sys.argv.index("--follow") + 1] if len(sys.argv) > sys.argv.index("--follow") + 1 else "127.0.0.1"); sys.exit(0)
-    if "--stop" in sys.argv:
-        stop(); sys.exit(0)
-    if "--install-service" in sys.argv:
-        install_service(); sys.exit(0)
-    port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else PORT
-    sport = int(sys.argv[sys.argv.index("--server-port") + 1]) if "--server-port" in sys.argv else SERVER_PORT
-    env.stand_as(env.BACKGROUND)                                  # THE SUPERVISOR IS THE MACHINE'S: the keeper loop that starts it never changes and names nothing, so its run says where it stands, and its own commands stand with it
-    run(port=port, server_port=sport, trader="--no-trader" not in sys.argv)
+    if mode == "--wait-alert":
+        wait_alert(opt.get("--from"))
+        sys.exit(0)
+    if mode == "--set-notify":
+        set_notify()
+        sys.exit(0)
+    if mode == "--set-dev":
+        set_dev(opt["path"])
+        sys.exit(0)
+    if mode == "--follow":
+        follow(opt.get("host", "127.0.0.1"))
+        sys.exit(0)
+    if mode == "--stop":
+        stop()
+        sys.exit(0)
+    if mode == "--install-service":
+        install_service()
+        sys.exit(0)
+    if mode == "--run":
+        env.stand_as(env.BACKGROUND)                              # THE SUPERVISOR IS THE MACHINE'S: the keeper loop that starts it never changes and names nothing, so its run says where it stands, and its own commands stand with it
+        run(port=opt.get("--port", PORT), server_port=opt.get("--server-port", SERVER_PORT), trader="--no-trader" not in opt)
+    raise SystemExit("app/supervisor.py: %s is in its table of modes but nothing here does it" % mode)

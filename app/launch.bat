@@ -4,11 +4,11 @@ REM (trader.py --loop) and the IBKR gateway under it, keeps their rolling logs u
 REM and answers on http://<machine>:8700/ with everything it knows. `python app\supervisor.py --install-service` makes this the
 REM supervisor exits 3 when a landed pull changed its own file or when POST /restart was asked (from the laptop, from the page), and
 REM the loop starts it again at once; any other exit is started again after ten seconds; a stop (Ctrl-C, --stop) leaves the flag
-REM .local\supervisor\stop and the loop ends. Close this window and double-click launch.bat to start over by hand.
+REM .local\supervisor\stop and the loop ends. Double-click launch.bat to start over. Its run is said: --run.
 cd /d "%~dp0.."
 :again
 if exist ".local\supervisor\stop" del ".local\supervisor\stop"
-".venv\Scripts\python.exe" "app\supervisor.py"
+".venv\Scripts\python.exe" "app\supervisor.py" --run
 set CODE=%ERRORLEVEL%
 if exist ".local\supervisor\stop" goto end
 if "%CODE%"=="3" goto again
