@@ -4,7 +4,7 @@ fast as the old). What it is in the world: the code answering a person is a vers
 everything a person can load; until then the one before it keeps answering. Port 8770 belongs to whichever version is fit.
 
   the warm      in the commit's own folder, on its own ports: what a person can load asked through the server's own door, the runs made first by
-                eight processes at once (the kept files are read by every process, each under the code that made it, so nothing the old
+                as many processes as the machine has cores (the kept files are read by every process, each under the code that made it, so nothing the old
                 version reads is touched), then one pass, every ask as a person makes it and as many at once as the release has workers: it
                 stands unless the new code refuses what the old one answers (a refusal the old version also gives is an answer; the old
                 one is asked only where the new one refused). How long an ask took is its own [ask] line's, and holds nothing. A version
@@ -34,8 +34,7 @@ sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 ASK_STANDARD_S = 3.0
-MAKERS = 8                                         # processes making runs at once: eight books took 281 s against about 1,500 s one after another, 4 GB of memory (measured 2026-11-05)
-WORKERS = os.cpu_count() or 1                      # the pass's asks at once: as many as a release's compute processes (serve.py's _Pool, capped at the machine's logical cores)
+WORKERS = os.cpu_count() or 1                      # HOW MANY AT ONCE, ONE WORD: the making's processes and the pass's asks, as many as a release's compute processes (serve.py's _Pool, capped at the machine's logical cores); cores bound it, not memory - eight makers held about 4 GB, so 24 hold about 12 GB beside about 23 GB free
 SAID = ("asks", "secs", "refused_once", "refused_by_both")   # what a warm's verdict says beyond ready and why: the landing's line and its release notes read these
 MAKE_S = 3 * 3600                                  # a making past this has stopped: the version stays out
 REPLAY_S = 120                                     # what the old version answered in the last hour, asked of the new one: never a condition, a bound
@@ -129,16 +128,16 @@ def _make_one(spec):
 
 
 def make_all(log=print):
-    """The runs, made by MAKERS processes before the server is asked: nothing moved costs a look at each key."""
+    """The runs, made by WORKERS processes before the server is asked: nothing moved costs a look at each key."""
     specs = _specs_to_make()
     t0 = time.time()
     slowest, failed = 0.0, 0
-    with concurrent.futures.ProcessPoolExecutor(MAKERS) as pool:                 # each stands where the warm stands (env.stand_as: the landing's)
+    with concurrent.futures.ProcessPoolExecutor(WORKERS) as pool:                 # each stands where the warm stands (env.stand_as: the landing's)
         for secs, why in pool.map(_make_one, specs, timeout=MAKE_S):
             slowest = max(slowest, secs)
             if why:
                 failed += 1
-    log("%d strategies made or found in %.0f s by %d processes, the slowest %.0f s, %d refused" % (len(specs), time.time() - t0, MAKERS, slowest, failed))
+    log("%d strategies made or found in %.0f s by %d processes, the slowest %.0f s, %d refused" % (len(specs), time.time() - t0, WORKERS, slowest, failed))
 
 
 # ---- the asks --------------------------------------------------------------------------------------------------------------------
@@ -455,6 +454,26 @@ def _selftest():
         ok = ok and bool(cond)
         print(("PASS " if cond else "FAIL "), name, note if not cond else "")
 
+    pools, saved_ = [], (globals()["WORKERS"], globals()["_specs_to_make"], concurrent.futures.ProcessPoolExecutor)
+
+    class _Pool:                                       # the making's pool as make_all asks for it: how many at once is what is read
+        def __init__(self, n):
+            pools.append(n)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def map(self, f, xs, timeout=None):
+            return [(0.0, None) for _x in xs]
+    try:
+        globals()["WORKERS"], globals()["_specs_to_make"], concurrent.futures.ProcessPoolExecutor = 3, lambda: ["a", "b"], _Pool
+        make_all(log=lambda *_: None)
+    finally:
+        globals()["WORKERS"], globals()["_specs_to_make"], concurrent.futures.ProcessPoolExecutor = saved_
+    chk("THE MAKING USES THE PASS'S WORD FOR HOW MANY AT ONCE: with WORKERS at 3 the making's pool is 3 processes, never a number of its own", pools == [3], pools)
     asks = [("mix", "a", "/a"), ("mix", "b", "/b")]
 
     def five(t):                                       # an answer as ask() gives it, a Reply: its seconds, its status; a third number: the parts it refuses
