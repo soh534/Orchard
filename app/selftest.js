@@ -11,7 +11,7 @@
 (async () => {
   // A SECURITY IS ITS PERMANENT ID (2026-10-08): the suite keys securities by id as the page does - the tickers it names become ids once,
   // here, by the server (the page's own HELD, and the rest asked the same way)
-  const ID = Object.assign({}, HELD, (await fetch("/members?held=" + ["AAPL", "MSFT", "NVDA", "VOO", "GLD", "ADBE", "AMAT", "GEV", "TLT", "IBIT", "USO", "FXE", "XLE", "QQQ", "SBUX", "GLW", "SNDK", "STX"].join(",")).then(r => r.json())).held);
+  const ID = Object.assign({}, HELD, (await fetch("/members?held=" + ["AAPL", "MSFT", "NVDA", "VOO", "GLD", "ADBE", "AMAT", "GEV", "TLT", "IBIT", "USO", "FXE", "XLE", "QQQ", "SBUX", "GLW", "SNDK", "STX", "NXPI", "MU"].join(",")).then(r => r.json())).held);
   const drawn = () => { paint(); return _drawnWin; };
   let _clSaved = null;                                 // ONE GROUPING, CLUSTERS: a step sets its two settings, the window and the cadence; the grouping's restore puts them back
   const clusters = (win, cad) => { if (!_clSaved) { _clSaved = { win: $("cmWindow").value, cad: $("cmCad").value }; } $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); flush(); $("cmWindow").value = win; $("cmWindow").dispatchEvent(new Event("input")); $("cmCad").value = cad; $("cmCad").dispatchEvent(new Event("input")); flush(); };
@@ -5564,6 +5564,139 @@
     finally { activeInds.splice(n0); _dockOpen.chart = dockWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indSres").value = sresWas; $("indOn").value = onWas; $("indPeriod").value = perWas; flush(); }
     log(ok, "words, one owner: on a group's chart each member's geometric average of the others with SMA 20 on it reads 'for each member: SMA 20 of the geometric average of the others'; net flow's words beside the add row name the money flow by its words; every part and machine said by its words, never its key", note);
   });
+  await step("the rest of the menu rule on the NXPI cluster's chart, with each member ÷ the others at 1 day and its SMA 12, every entry chosen by its words: 1 a rule row's source list holds the candle's facts and the chart's lines once each, no saved line nobody added; 2 the type each member's offers each member ÷ the others · 1 day in 'on' greyed with its reason in words and adds nothing; 4 each member's close and SMA 20 on it read as the server words the whole line; 5 the type menu's indicators, presets and saved strategies in three groups, a greyed reason with no key", async () => {
+    let ok = false, note = "";
+    const n0 = activeInds.length, chartWas = _dockOpen.chart, typeWas = $("indType").value, sresWas = $("indSres").value, onWas = $("indOn").value, perWas = $("indPeriod").value, edWas = _ruleEdId;
+    try {
+    const byWords = (sel, w) => { const o = [...$(sel).options].find(o2 => o2.textContent.replace(/\s+/g, " ").trim() === w || o2.textContent.replace(/\s+/g, " ").trim().startsWith(w + " - ")); if (!o) { throw new Error("no entry '" + w + "' in " + sel + ": " + [...$(sel).options].map(o2 => o2.textContent).slice(0, 40).join(" | ")); } return o; };
+    const typeBy = w => { const o = byWords("indType", w); $("indType").value = o.value; $("indType").dispatchEvent(new Event("change")); flush(); return o; };   // a type chosen by the words it shows
+    const onBy = w => { const o = byWords("indOn", w); $("indOn").value = o.value; $("indOn").dispatchEvent(new Event("change")); flush(); return o; };
+    const sizeBy = w => { const o = byWords("indSres", w); $("indSres").value = o.value; flush(); };
+    const addIt = () => { const n_ = activeInds.length; $("indAdd").click(); flush(); return activeInds.length > n_ ? activeInds[activeInds.length - 1] : null; };
+    const ownWords = k => [...Object.values(_subjects.kinds).map(K => ((K.machines || []).find(x => x.key === k) || {}).words), (_subjects.kinds.name.parts.find(x => x.key === k) || {}).words, (_language[k] || {}).words].filter(Boolean).concat([""])[0].toLowerCase();   // its one words: the first that says it
+    const KEYS = Object.keys(_machines).concat(Object.keys(_language), _subjects.kinds.name.parts.map(x => x.key)).filter(k => /^[a-z][a-z0-9]+$/.test(k) && (!ownWords(k).split(/[^a-z0-9]+/).includes(k) || ["flow"].includes(k)));   // a key that is no word of its own words ('ret', 'nvwap', 'dollars'), and the money flow's, the case's own example; a key that is a word of its words ('each', 'spectrum', 'others') is a word   // a key whose words are not the key itself: 'ret', 'std', 'nvwap', 'flow', 'dollars'
+    const wordsRe = k => new RegExp(ownWords(k).split(" n ").map(x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(" [0-9., ]+ "), "g");   // its own words, a number where they say n
+    const keysIn = t => { const u = " " + t.toLowerCase() + " "; return KEYS.filter(k => { const w = ownWords(k), rest = w ? u.replace(wordsRe(k), " ") : u; return new RegExp("[^a-z0-9]" + k + "[^a-z0-9]").test(rest); }).concat(/~|\$[a-z]|[a-z]+:\d|[a-z]\(/.test(t) ? ["(a spelling)"] : []); };   // a key said where its words should be, or a spelling
+    const ruleRowLines = async () => {                 // case 1: the buy / sell rules, a row added, its source list as shown
+      typeBy("buy / sell rules"); const R = addIt(); if (!R) { throw new Error("no rule added: " + $("indDecides").textContent); }
+      _ruleEdId = R.id; flush();
+      const ed = $("ruleEd"), btn = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2);
+      while (R.rule.buy.length) { btn("dell", "buy.0").click(); flush(); }
+      btn("addl", "buy").click(); flush();
+      const sel = () => ed.querySelector('[data-p="buy.0.while.0"][data-f="chip"]');
+      await until(() => { flush(); return !!sel() && ![...sel().options].some(o => /asking the server/.test(o.textContent)); }, 20000);
+      const os = [...sel().options].filter(o => o.value !== ""), texts = os.map(o => o.textContent.replace(/\s+/g, " ").trim());
+      const twice = texts.filter((t, i) => texts.indexOf(t) !== i), saved = os.filter(o => /^(savedline|machine):|^\$|^line:\$/.test(o.value) || o.parentElement.tagName === "OPTGROUP").map(o => o.textContent);
+      activeInds.splice(activeInds.indexOf(R), 1); _ruleEdId = null; flush();
+      return { ok: !twice.length && !saved.length, texts, twice, saved };
+    };
+    const typeMenu = () => {                           // case 5: the type menu's groups as shown, a greyed entry's reason
+      const groups = [...$("indType").querySelectorAll("optgroup")].filter(g => g.children.length).map(g => g.label);
+      const greyed = [...$("indType").options].filter(o => o.disabled).map(o => o.textContent.replace(/\s+/g, " ").trim()), keyed = greyed.filter(t => keysIn(t).length).map(t => t + " [" + keysIn(t).join(",") + "]");
+      const order = ["indicators", "presets", "saved strategies"].filter(g => groups.includes(g));
+      return { ok: order.length === 3 && groups.filter(g => order.includes(g)).join() === order.join() && !keyed.length, groups, keyed };
+    };
+
+      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
+      let L = null;
+      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 5000)); }
+      const lin = (L.lineages || []).find(x => x.name === ID.NXPI);
+      if (!lin) { throw new Error("no lifelong cluster named by NXPI in the clustering: " + (L.lineages || []).length); }
+      _dockOpen.chart = true;
+      chartGroupAvg("NXPI", Object.assign({}, g, { id: lin.id, as_of: L.b }));
+      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      typeBy("each member ÷ the others"); sizeBy("1 day"); const P = addIt();
+      if (!P) { throw new Error("each member ÷ the others at 1 day was not added: " + $("indDecides").textContent); }
+      typeBy("SMA"); onBy(indLabel(P)); $("indPeriod").value = "12"; const S12 = addIt();
+      if (!S12) { throw new Error("SMA 12 on it was not added: " + $("indDecides").textContent); }
+      const c1 = await ruleRowLines();
+      const c1on = [P, S12].every(x => c1.texts.some(t => t.startsWith(indLabel(x))));
+      typeBy("each member's");
+      await until(() => { flush(); const o = [...$("indOn").options].find(o2 => o2.value === "chip:" + P.id); return !!o && o.disabled; }, 20000);
+      const oP = [...$("indOn").options].find(o2 => o2.value === "chip:" + P.id), why = oP ? oP.textContent.slice(indLabel(P).length + 3) : "";
+      $("indOn").value = "chip:" + P.id; const none = addIt() === null && $("indDecides").textContent.includes(why);
+      const c2 = !!oP && oP.disabled && oP.textContent.startsWith(indLabel(P) + " - ") && !!why && !keysIn(why).length && none;
+      typeBy("each member's"); onBy("this chart"); $("indSres").value = ""; const E = addIt();
+      if (!E) { throw new Error("each member's close was not added: " + $("indDecides").textContent); }
+      typeBy("SMA"); onBy(indLabel(E)); $("indPeriod").value = "20"; const S20 = addIt();
+      if (!S20) { throw new Error("SMA 20 on each member's close was not added: " + $("indDecides").textContent); }
+      const said = await fetch("/vocab?s=" + encodeURIComponent(indSpec(S20, 0, 10)) + "&chart=").then(r => r.json());
+      const c4 = indLabel(S20) === said.said && !/ of for each member/.test(indLabel(S20));
+      const c5 = typeMenu();
+      ok = c1.ok && c1on && c2 && c4 && c5.ok;
+      note = "case 1: " + (c1.ok && c1on) + " (" + c1.texts.length + " lines: " + c1.texts.join(" | ") + (c1.twice.length ? "; twice: " + c1.twice.join(", ") : "") + (c1.saved.length ? "; nobody added: " + c1.saved.join(", ") : "") + ")"
+        + " · case 2: " + c2 + " ('" + (oP ? oP.textContent : "(none)") + "', greyed " + !!(oP && oP.disabled) + ", adds nothing and says it " + none + ")"
+        + " · case 4: " + c4 + " ('" + indLabel(S20) + "' against the server's '" + said.said + "')"
+        + " · case 5: " + c5.ok + " (groups " + c5.groups.join(" / ") + (c5.keyed.length ? "; a key in: " + c5.keyed.slice(0, 3).join(" | ") : "") + ")";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      activeInds.splice(n0); _dockOpen.chart = chartWas; _ruleEdId = edWas; flush();
+      $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indSres").value = sresWas; $("indOn").value = onWas; $("indPeriod").value = perWas; flush();
+    }
+    log(ok, "the rest of the menu rule on the NXPI cluster's chart, with each member ÷ the others at 1 day and its SMA 12, every entry chosen by its words: 1 a rule row's source list holds the candle's facts and the chart's lines once each, no saved line nobody added; 2 the type each member's offers each member ÷ the others · 1 day in 'on' greyed with its reason in words and adds nothing; 4 each member's close and SMA 20 on it read as the server words the whole line; 5 the type menu's indicators, presets and saved strategies in three groups, a greyed reason with no key", note);
+  });
+  // THE REST OF THE MENU RULE on MU (cases 1, 3 and 5).
+  await step("the rest of the menu rule on MU with SMA 20 and RSI 14, every entry chosen by its words: 1 a rule row's source list holds the candle's facts and the chart's lines once each, no saved line nobody added; 3 net flow, price vs VWAP and vol regime say their parts beside the add row as 'on' names them, no key; 5 the type menu's three groups, a greyed reason with no key", async () => {
+    let ok = false, note = "";
+    const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, sresWas = $("indSres").value, onWas = $("indOn").value, perWas = $("indPeriod").value, edWas = _ruleEdId;
+    try {
+    const byWords = (sel, w) => { const o = [...$(sel).options].find(o2 => o2.textContent.replace(/\s+/g, " ").trim() === w || o2.textContent.replace(/\s+/g, " ").trim().startsWith(w + " - ")); if (!o) { throw new Error("no entry '" + w + "' in " + sel + ": " + [...$(sel).options].map(o2 => o2.textContent).slice(0, 40).join(" | ")); } return o; };
+    const typeBy = w => { const o = byWords("indType", w); $("indType").value = o.value; $("indType").dispatchEvent(new Event("change")); flush(); return o; };   // a type chosen by the words it shows
+    const onBy = w => { const o = byWords("indOn", w); $("indOn").value = o.value; $("indOn").dispatchEvent(new Event("change")); flush(); return o; };
+    const sizeBy = w => { const o = byWords("indSres", w); $("indSres").value = o.value; flush(); };
+    const addIt = () => { const n_ = activeInds.length; $("indAdd").click(); flush(); return activeInds.length > n_ ? activeInds[activeInds.length - 1] : null; };
+    const ownWords = k => [...Object.values(_subjects.kinds).map(K => ((K.machines || []).find(x => x.key === k) || {}).words), (_subjects.kinds.name.parts.find(x => x.key === k) || {}).words, (_language[k] || {}).words].filter(Boolean).concat([""])[0].toLowerCase();   // its one words: the first that says it
+    const KEYS = Object.keys(_machines).concat(Object.keys(_language), _subjects.kinds.name.parts.map(x => x.key)).filter(k => /^[a-z][a-z0-9]+$/.test(k) && (!ownWords(k).split(/[^a-z0-9]+/).includes(k) || ["flow"].includes(k)));   // a key that is no word of its own words ('ret', 'nvwap', 'dollars'), and the money flow's, the case's own example; a key that is a word of its words ('each', 'spectrum', 'others') is a word   // a key whose words are not the key itself: 'ret', 'std', 'nvwap', 'flow', 'dollars'
+    const wordsRe = k => new RegExp(ownWords(k).split(" n ").map(x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(" [0-9., ]+ "), "g");   // its own words, a number where they say n
+    const keysIn = t => { const u = " " + t.toLowerCase() + " "; return KEYS.filter(k => { const w = ownWords(k), rest = w ? u.replace(wordsRe(k), " ") : u; return new RegExp("[^a-z0-9]" + k + "[^a-z0-9]").test(rest); }).concat(/~|\$[a-z]|[a-z]+:\d|[a-z]\(/.test(t) ? ["(a spelling)"] : []); };   // a key said where its words should be, or a spelling
+    const ruleRowLines = async () => {                 // case 1: the buy / sell rules, a row added, its source list as shown
+      typeBy("buy / sell rules"); const R = addIt(); if (!R) { throw new Error("no rule added: " + $("indDecides").textContent); }
+      _ruleEdId = R.id; flush();
+      const ed = $("ruleEd"), btn = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2);
+      while (R.rule.buy.length) { btn("dell", "buy.0").click(); flush(); }
+      btn("addl", "buy").click(); flush();
+      const sel = () => ed.querySelector('[data-p="buy.0.while.0"][data-f="chip"]');
+      await until(() => { flush(); return !!sel() && ![...sel().options].some(o => /asking the server/.test(o.textContent)); }, 20000);
+      const os = [...sel().options].filter(o => o.value !== ""), texts = os.map(o => o.textContent.replace(/\s+/g, " ").trim());
+      const twice = texts.filter((t, i) => texts.indexOf(t) !== i), saved = os.filter(o => /^(savedline|machine):|^\$|^line:\$/.test(o.value) || o.parentElement.tagName === "OPTGROUP").map(o => o.textContent);
+      activeInds.splice(activeInds.indexOf(R), 1); _ruleEdId = null; flush();
+      return { ok: !twice.length && !saved.length, texts, twice, saved };
+    };
+    const typeMenu = () => {                           // case 5: the type menu's groups as shown, a greyed entry's reason
+      const groups = [...$("indType").querySelectorAll("optgroup")].filter(g => g.children.length).map(g => g.label);
+      const greyed = [...$("indType").options].filter(o => o.disabled).map(o => o.textContent.replace(/\s+/g, " ").trim()), keyed = greyed.filter(t => keysIn(t).length).map(t => t + " [" + keysIn(t).join(",") + "]");
+      const order = ["indicators", "presets", "saved strategies"].filter(g => groups.includes(g));
+      return { ok: order.length === 3 && groups.filter(g => order.includes(g)).join() === order.join() && !keyed.length, groups, keyed };
+    };
+
+      selectedTicker = ID.MU; _dockOpen.chart = true; flush();
+      await until(() => { flush(); return !!_subjects && !!_machines.sma; }, 15000);
+      typeBy("SMA"); onBy("this chart"); $("indSres").value = ""; $("indPeriod").value = "20"; const S20 = addIt();
+      typeBy("RSI"); onBy("this chart"); $("indSres").value = ""; $("indPeriod").value = "14"; const R14 = addIt();
+      if (!S20 || !R14) { throw new Error("SMA 20 / RSI 14 not added: " + $("indDecides").textContent); }
+      const c1 = await ruleRowLines();
+      const c1on = [S20, R14].every(x => c1.texts.some(t => t.startsWith(indLabel(x))));
+      const c3 = [];
+      for (const [w, parts] of [["net flow", ["money flow"]], ["price vs VWAP", ["dollar volume"]], ["vol regime", []]]) {
+        const o = [...$("indType").options].find(o2 => o2.textContent.replace(/\s+/g, " ").trim().startsWith(w));
+        if (!o) { c3.push({ w, ok: false, said: "(no such type)" }); continue; }
+        $("indType").value = o.value; $("indType").dispatchEvent(new Event("change")); flush();
+        await until(() => { flush(); return $("indDecides").dataset.says === "1" && !!$("indDecides").textContent; }, 15000);
+        const said = $("indDecides").textContent.replace(/\s+/g, " ").trim(), keyed = keysIn(said);
+        c3.push({ w, ok: !keyed.length && parts.every(x => said.includes(x)), said, keyed });
+      }
+      const c5 = typeMenu();
+      ok = c1.ok && c1on && c3.every(x => x.ok) && c5.ok;
+      note = "case 1: " + (c1.ok && c1on) + " (" + c1.texts.join(" | ") + (c1.twice.length ? "; twice: " + c1.twice.join(", ") : "") + (c1.saved.length ? "; nobody added: " + c1.saved.join(", ") : "") + ")"
+        + " · case 3: " + c3.every(x => x.ok) + " (" + c3.map(x => x.w + ": '" + x.said + "'" + (x.keyed && x.keyed.length ? " keys " + x.keyed.join(",") : "")).join("; ") + ")"
+        + " · case 5: " + c5.ok + " (groups " + c5.groups.join(" / ") + (c5.keyed.length ? "; a key in: " + c5.keyed.slice(0, 3).join(" | ") : "") + ")";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      activeInds.splice(n0); selectedTicker = tkWas; _dockOpen.chart = chartWas; _ruleEdId = edWas; flush();
+      $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indSres").value = sresWas; $("indOn").value = onWas; $("indPeriod").value = perWas; flush();
+    }
+    log(ok, "the rest of the menu rule on MU with SMA 20 and RSI 14, every entry chosen by its words: 1 a rule row's source list holds the candle's facts and the chart's lines once each, no saved line nobody added; 3 net flow, price vs VWAP and vol regime say their parts beside the add row as 'on' names them, no key; 5 the type menu's three groups, a greyed reason with no key", note);
+  });
   await step("each member ÷ the others: a group holding a member with no candle in the view draws the other members' lines, each with its word and %, and says that member in words in the pane, never an absent line - and so do the members' lines beneath the group's line; a member counted at no candle of the stretch asked is listed by neither pane", async () => {
     let ok = false, note = "";
     const n0 = activeInds.length, tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, sresWas = $("indSres").value;
@@ -9207,7 +9340,7 @@
       const sr0 = canon(ruleServer(d, 0, 10)), firstSaved = d.saved === nm1;
       type(nm0); const freshSays = btn("save").textContent === "save"; btn("save").click(); await until(() => nm0 in _savedStrats && d.saved === nm0, 15000);
       type(nm1); const takenSays = btn("save").textContent === "replace";
-      const group = [...$("indType").querySelectorAll('optgroup[label="saved"] option')].map(o => o.textContent);
+      const group = [...$("indType").querySelectorAll('optgroup[label="saved strategies"] option')].map(o => o.textContent);
       const ordered = group.join("|") === Object.keys(_savedStrats).join("|") && group.indexOf(nm0) >= 0 && group.indexOf(nm0) < group.indexOf(nm1);
       activeInds.splice(activeInds.indexOf(d), 1); activeInds.splice(activeInds.indexOf(s200), 1); _ruleEdId = null; flush();   // the chart keeps RSI 2; SMA 200 gone
       $("indType").value = "saved:" + nm1; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();

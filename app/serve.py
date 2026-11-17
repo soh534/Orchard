@@ -2661,7 +2661,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     unwritten_ = None
                 except ValueError as e_:
                     unwritten_ = str(e_)                          # A LINE THE LANGUAGE DOES NOT WRITE (indicators.written, its one writer): the add of it would be refused, in these words
-                self._reply(json.dumps({"words": _rs.vocabulary(s_, (q.get("chart") or [None])[0]), "drawn": drawn_, "unwritten": unwritten_}).encode(), code=200)   # chart = the chart's security: what a line measures there
+                self._reply(json.dumps({"words": _rs.vocabulary(s_, (q.get("chart") or [None])[0]), "drawn": drawn_, "unwritten": unwritten_, "said": _ind_w.spoken(s_)}).encode(), code=200)   # chart = the chart's security: what a line measures there
             except Exception as e:
                 self._reply(json.dumps({"error": _said_of(e)}).encode(), code=500)
             return
