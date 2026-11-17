@@ -88,6 +88,7 @@
   --err-bg: rgba(240, 69, 90, 0.08);
   --err-line: rgba(240, 69, 90, 0.35);
   --pbar-fill: rgba(224,165,46,.35);
+  --pbar-track: rgba(224,165,46,.12);
   --ghost-fill: rgba(90,100,115,0.05);
   --black: #000;
   --amber: #e0a52e;
@@ -208,6 +209,7 @@
   --err-bg: rgba(215, 50, 63, 0.08);
   --err-line: rgba(215, 50, 63, 0.35);
   --pbar-fill: rgba(183,121,31,.3);
+  --pbar-track: rgba(183,121,31,.1);
   --ghost-fill: rgba(90,100,115,0.06);
   --black: #000;
   --amber: #b7791f;
@@ -328,6 +330,7 @@
   --err-bg: rgba(215, 50, 63, 0.08);
   --err-line: rgba(215, 50, 63, 0.35);
   --pbar-fill: rgba(183,121,31,.3);
+  --pbar-track: rgba(183,121,31,.1);
   --ghost-fill: rgba(90,100,115,0.06);
   --black: #000;
   --amber: #b7791f;
@@ -448,6 +451,7 @@
   --err-bg: rgba(240, 69, 90, 0.08);
   --err-line: rgba(240, 69, 90, 0.35);
   --pbar-fill: rgba(224,165,46,.35);
+  --pbar-track: rgba(224,165,46,.12);
   --ghost-fill: rgba(90,100,115,0.05);
   --black: #000;
   --amber: #e0a52e;
@@ -553,7 +557,7 @@
      when there is none - and its one line under it. It is laid OVER the picture (a sticky box of no height before the picture's room), so
      a wait never moves anything, and it takes no pointer: every control and the picture under it stay live. The picture dims. */
   .wait { position: sticky; top: 0; height: 0; flex: 0 0 0; z-index: 6; pointer-events: none; overflow: visible; }
-  .wbar { position: relative; height: 18px; overflow: hidden; background: var(--bar); border-bottom: 1px solid var(--amber); }   /* one block, the same thickness counted or not: the fill runs behind the line */
+  .wbar { position: relative; height: 18px; overflow: hidden; background: var(--pbar-track); border-bottom: 1px solid var(--amber); }   /* one block, the same thickness counted or not: A BAR IS A TRACK AND A FILL AT EVERY FRACTION - the track a tint of its own over the pane, the fill darker over it, behind the line */
   .wfill { position: absolute; top: 0; left: 0; height: 100%; background: var(--pbar-fill); transition: width .15s; }
   .wfill.moving { width: 34%; animation: wait-slide 1.05s ease-in-out infinite alternate; }   /* no count: the block moves, seen from the first moment */
   @keyframes wait-slide { 0% { left: 0; } 100% { left: 66%; } }
