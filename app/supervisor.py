@@ -3140,6 +3140,21 @@ def _selftest():
           "record - its path the one the door resolved, its offset the integer it seeks to, its kind the line's own (an accept); a line that is no accept and no land keeps "
           "nothing, whatever else is handed", first.get("opened") and all(a.get("opened") for a in again) and not built.get("opened") and len(mine) == 1
           and mine[0]["kind"] == "accept" and mine[0]["transcript"] == code.line_of({"transcript": str(r6), "offset": 0})[0] and mine[0]["offset"] == at10, (first, again, built, mine))
+    every = {}
+    for nm in ("tip-a", "tip-b", "both"):                 # two tips and one candidate built from both: commits the live repository can read, on no road
+        g(D, "checkout", "-q", "-B", nm, "origin/main")
+        (D / (nm + ".txt")).write_text(nm + "\n"); g(D, "add", nm + ".txt"); g(D, "commit", "-q", "-m", nm); g(D, "push", "-q", "origin", "HEAD:" + nm)
+        every[nm] = rev(D)
+    code.fetch()
+    opened_by(accept_line("claude-fable-x", every["tip-a"]), every["tip-a"])
+    for nm in ("tip-a", "tip-b"):
+        code.keep_record({"kind": "built", "sha": every["both"], "of": every[nm]})
+    shut, shut_why = code.door(every["both"])
+    opened_by(accept_line("claude-fable-x", every["tip-b"]), every["tip-b"])
+    open_, _no = code.door(every["both"])
+    check("ONE CANDIDATE OF SEVERAL TIPS OPENS ONLY WHEN EVERY TIP OPENS: one tip accepted, the other not - the door stays shut and names the unopened tip; both accepted - it opens and names each",
+          shut is None and any("its build's tip %s" % every["tip-b"][:7] in w for w in shut_why)
+          and open_ is not None and "built from %s, accepted by" % every["tip-a"][:7] in open_ and "built from %s, accepted by" % every["tip-b"][:7] in open_, (shut, shut_why, open_))
 
     # (a3c) THE QUEUE TAKES EVERYTHING ACCEPTED AS ONE CANDIDATE: one gate, one landing, each tip's record kept and named; a tip that clashes with one before it is left out and said
     def queued_tip(name, file_, text, on):
