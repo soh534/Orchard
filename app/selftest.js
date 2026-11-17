@@ -4920,6 +4920,53 @@
     log(ok, "indicator on another source at an intraday size: SMA 3 on SPY at 1-hour candles on AAPL's 15-minute chart, each candle SPY's last completed hour's average", note);
   });
 
+  // AN INDICATOR ON AN INDICATOR TAKES ITS SOURCE'S CANDLES: an SMA of a line averages that line's values, one per candle of the line, so the add row asks no candle size
+  // when "on" is a chip - the size is the source's, at every depth. Hand values: the SMA over the RSI's own values on its candles, each chart candle the last completed source candle's.
+  // The three sizes are the add row's first three set sizes, in its order (the chart's, the source's, one left in the hidden box): the rule is one at every pair.
+  await step("an indicator on an indicator takes its source's candles: RSI 14 at the add row's second set size added on AAPL's chart at its first, then SMA 3 on it - no candle size box offered, a size left in the hidden box not read; SMA 3 and an SMA 2 of that SMA equal the averages by hand over the RSI's own values, read at every chart candle from the last completed source candle", async () => {
+    const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
+    const ctl = ["indType", "indOn", "indSres", "indPeriod"].map(id => [id, $(id).value]);
+    let ok = false, note = "";
+    try {
+      const [chartRes, srcRes, leftRes] = [...$("indSres").options].map(o => o.value).filter(Boolean);
+      _dockOpen.chart = true; selectedTicker = ID.AAPL;
+      setView(days(dates.length - 260, dates.length - 1, chartRes), true); flush();
+      const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); };
+      const shown = id => $(id).style.display !== "none";
+      pick("rsi"); $("indOn").value = ""; $("indOn").dispatchEvent(new Event("change")); flush();
+      const boxOnChart = shown("indSres") && shown("indSresLbl");          // on the chart's own series the size is a real choice
+      $("indSres").value = srcRes; $("indPeriod").value = "14"; $("indAdd").click(); flush();
+      const rsi = activeInds[activeInds.length - 1];
+      const add = (on, n) => { pick("sma"); $("indOn").value = on; $("indOn").dispatchEvent(new Event("change")); flush(); const hid = !shown("indSres") && !shown("indSresLbl"); $("indSres").value = leftRes; $("indPeriod").value = String(n); $("indAdd").click(); flush(); return [activeInds[activeInds.length - 1], hid]; };   // a size left in the hidden box: never read
+      const [s1, hid1] = add("chip:" + rsi.id, 3), [s2, hid2] = add("chip:" + s1.id, 2);
+      const specs = [rsi, s1, s2].map(d => indSpec(d, 0, 10)), tag = "~s/" + srcRes;
+      const owned = rsi.key === "rsi" && s1.ofId === rsi.id && s2.ofId === s1.id && !s1.sres && !s2.sres && [rsi, s1, s2].every(d => indSizeOf(d) === indSizeOf(rsi))
+        && specs.join() === ["rsi:14" + tag, "sma:3(rsi:14)" + tag, "sma:2(sma:3(rsi:14))" + tag].join() && indLabel(s2).endsWith(" · " + sizeWords(srcRes));
+      const q = "&t0=" + _calT.pre[dates.length - 260], qs = "&t0=" + _calT.pre[dates.length - 300];
+      const ask = (res, qq) => fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=" + res + qq + "&ind=" + specs.map(encodeURIComponent).join(",")).then(x => x.json());
+      const bars = (res, qq) => fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=" + res + qq).then(x => x.json());
+      const [rc, rs, cc, cs] = await Promise.all([ask(chartRes, q), ask(srcRes, qs), bars(chartRes, q), bars(srcRes, qs)]);
+      for (const r of [rc, rs]) { if (r.error) { throw new Error(r.error); } }
+      const R = rs.cols[specs[0]], H1 = R.map((v, i) => i >= 2 && [R[i], R[i - 1], R[i - 2]].every(x => x != null) ? (R[i] + R[i - 1] + R[i - 2]) / 3 : null), H2 = H1.map((v, i) => i >= 1 && v != null && H1[i - 1] != null ? (v + H1[i - 1]) / 2 : null);
+      const near = (a, b) => (a == null && b == null) || (a != null && b != null && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b)));
+      const D = cc.candles, S = cs.candles, today = D[D.length - 1].date;
+      let n = 0, bad = 0, j = -1;
+      for (let i = 0; i < D.length && D[i].date < today; i++) {
+        while (j + 1 < S.length && S[j + 1].tEnd <= D[i].tEnd) { j++; }   // the last source candle over by this candle's end
+        if (j < 0) { continue; }
+        n++;
+        if (!near(rc.cols[specs[0]][i], R[j]) || !near(rc.cols[specs[1]][i], H1[j]) || !near(rc.cols[specs[2]][i], H2[j])) { bad++; }
+      }
+      const over = S.map((c, i) => i).filter(i => S[i].date < today && H2[i] != null);   // the source candles over before the chart's last (the one under way may still be forming), from where the hand has its whole window (the server reads before the asked start)
+      const ownBad = over.filter(i => !near(rs.cols[specs[1]][i], H1[i]) || !near(rs.cols[specs[2]][i], H2[i])).length, ownN = over.filter(i => H2[i] != null).length;
+      const own = ownN > 30 && ownBad === 0;
+      ok = boxOnChart && hid1 && hid2 && owned && own && n > 200 && bad === 0;
+      note = "size box on the chart's series=" + boxOnChart + ", on a chip hidden=" + hid1 + "/" + hid2 + " | " + specs.join(" ; ") + " · " + indLabel(s2) + " owned=" + owned + " | on the source's own candles " + ownN + " checked by hand, mismatches " + ownBad + " | " + n + " chart candles each the last completed source candle's, mismatches " + bad;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds = keep.slice(); for (const [id, v] of ctl) { $(id).value = v; } $("indType").dispatchEvent(new Event("change")); $("indOn").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); paint(); }
+    log(ok, "an indicator on an indicator takes its source's candles: no size box over a chip, SMA 3 of RSI 14 and its SMA 2 equal the averages over the RSI's own values on its candles", note);
+  });
+
   await step("strategy on another source at an intraday size: a swing turn on QQQ at 1-hour candles, added through the add row on AAPL's 15-minute chart - it brings its swings onto QQQ hourly too, and every trade is the same strategy's on QQQ's 1-hour chart from the same day: bought and sold inside the same hours, the same %; held from the candle bought to the one before the sale", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, qqqWas = $("showNdq").checked;
     const ctl = ["indType", "indOn", "indSres", "indPeriod", "indUnit", "indInput", "indStop", "indWin"].map(id => [id, $(id).value]), winOnWas = $("indWinOn").checked;

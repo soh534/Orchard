@@ -2515,7 +2515,8 @@ def split_source(spec):
         base_, tk_, res_ = split_source(m_.group(1))
         if tk_ or res_ or securities(m_.group(1)) != {None}:
             if n.tk or n.size:
-                raise ValueError("this line says its source twice: on its line and after it")
+                raise ValueError("%s takes the candles of the line it is of, %s: a line over another names no candles or security of its own, and this one names %s after it" % (
+                    spoken(n.head), spoken(m_.group(1)), " ".join(x for x in (n.tk, XT.words(n.size) if n.size else None) if x)))   # AN INDICATOR ON AN INDICATOR TAKES ITS SOURCE'S CANDLES
             return n.head + "(" + base_ + ((":" + m_.group(2)) if m_.group(2) else "") + ")" + "~d" * n.nd, tk_, res_
     if not (n.tk or n.size):
         return spec, None, None
@@ -3527,6 +3528,17 @@ def _selftest():
         split_source("sma:200~sSPY/1W") == ("sma:200", "SPY", "1W") and split_source("swingsclwig20:2~s/1W") == ("swingsclwig20:2", None, "1W")
         and split_source("macd:12,26,9~sQQQ") == ("macd:12,26,9", "QQQ", None) and split_source("sma:20~sSPY/1W~d") == ("sma:20~d", "SPY", "1W")
         and split_source("sma:20") == ("sma:20", None, None))
+    def _refusal(f):
+        try:
+            f()
+        except ValueError as e:
+            return str(e)
+        return None
+    _no = _refusal(lambda: split_source("sma:5(rsi:14~s/1W)~s/1D"))
+    chk("AN INDICATOR ON AN INDICATOR TAKES ITS SOURCE'S CANDLES: at every depth the source's size is the line's; a size after a line over a sized one is refused in words naming both",
+        split_source("sma:5(rsi:14~s/1W)") == ("sma:5(rsi:14)", None, "1W") and split_source("sma:3(sma:5(rsi:14~s/1W))") == ("sma:3(sma:5(rsi:14))", None, "1W")
+        and _no is not None and "1 day" in _no and "of its own" in _no and _refusal(lambda: split_source("sma:3(sma:5(rsi:14~s/1W))~s/1M")) is not None
+        and _refusal(lambda: split_source("sma:5(rsi:14~sSPY)~sQQQ")) is not None)
     K = [None, None, 0, 0, 1, 1, 3]                                   # a chart of 7 candles reading a source of 4: the source's candle 2 completes inside chart candle 6 with candle 3
     sub = {"cols": {"sw:2:zig": [10, 12, 14, 16], "other:1": [1, 2, 3, 4]}, "marks": {"sw:2": [{"t": 1, "v": 5}, {"t": 2, "v": 6}]}, "rects": {"sw:2": [{"a": 0, "b": 3, "pct": 1.0}]}}
     pl = _place_on(sub, "sw:2", "sw:2~sSPY/1W", K, 7)
