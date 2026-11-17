@@ -21,6 +21,9 @@ nothing outside this module can: every fact below takes or gives a Proc, carried
                        the gate's suite, killed at the cap, left its servers in the worktree folder, and the next gate could not make its
                        worktree); A PROCESS STOPPED IS STOPPED WHOLE: judged by its whole tree, never its root
   head(root)           the checkout's HEAD commit, or None where git is not at hand
+  free_memory()        what the machine can still hold now, in bytes: the least of its free physical memory and its free commit
+  peak_private(p)      the most private memory the process has held, in bytes (its peak commit), only while it is that process; None otherwise
+  held(procs)          the private memory those processes hold now, in bytes, summed - held(tree(p)) is what a process holds WHOLE
 
 A CHILD IS BORN AFTER ITS PARENT. The system's table names each process's parent by pid alone, and a pid is reused: a process whose parent
 ended long ago names a pid that another, newer process may hold now. So a link is taken only when the child was born at or after its
@@ -280,6 +283,66 @@ def _pid_alive(pid):
         k.CloseHandle(h)
 
 
+def free_memory():
+    """WHAT THE MACHINE CAN STILL HOLD, NOW, in bytes: the least of its free physical memory and its free commit (Windows:
+    GlobalMemoryStatusEx) - private memory is charged to the commit and wants the physical memory to stand in. Elsewhere: MemAvailable."""
+    if os.name != "nt":
+        with open("/proc/meminfo") as f:
+            return int(next(ln for ln in f if ln.startswith("MemAvailable:")).split()[1]) * 1024
+    from ctypes import wintypes
+
+    class _Status(ctypes.Structure):
+        _fields_ = [("length", wintypes.DWORD), ("load", wintypes.DWORD)] + [(x, ctypes.c_ulonglong) for x in "phys free_phys commit free_commit virt free_virt free_ext".split()]
+    st = _Status()
+    st.length = ctypes.sizeof(_Status)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+        raise OSError("the machine's memory could not be read (GlobalMemoryStatusEx)")
+    return min(st.free_phys, st.free_commit)
+
+
+def _memory(p_):
+    """(private memory now, its peak) of the process read as p_, in bytes, only while the pid is still that process; None otherwise."""
+    if os.name != "nt":
+        try:
+            with open("/proc/%d/status" % p_.pid) as f:
+                kb = {ln.split(":")[0]: int(ln.split()[1]) for ln in f if ln.startswith(("VmRSS", "VmHWM"))}
+            return kb["VmRSS"] * 1024, kb["VmHWM"] * 1024
+        except (OSError, KeyError, ValueError):
+            return None
+    from ctypes import wintypes
+
+    class _Counters(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("faults", wintypes.DWORD)] + [(x, ctypes.c_size_t) for x in "peak_ws ws peak_paged paged peak_nonpaged nonpaged commit peak_commit private".split()]
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = wintypes.HANDLE
+    h = k.OpenProcess(0x1000, False, int(p_.pid))                 # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        if _created(k, h) != p_.born:
+            return None
+        c = _Counters()
+        c.cb = ctypes.sizeof(_Counters)
+        a = ctypes.WinDLL("psapi")
+        a.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(_Counters), wintypes.DWORD]
+        if not a.GetProcessMemoryInfo(wintypes.HANDLE(h), ctypes.byref(c), c.cb):
+            return None
+        return int(c.private), int(c.peak_commit)
+    finally:
+        k.CloseHandle(wintypes.HANDLE(h))
+
+
+def peak_private(p):
+    """The most private memory the process has held, in bytes (its peak commit), only while it is that process; None otherwise."""
+    m = _memory(p) if isinstance(p, Proc) else None
+    return None if m is None else m[1]
+
+
+def held(procs_):
+    """The private memory those processes [Proc] hold now, in bytes, summed over the ones still running as themselves: held(tree(p)) is what a process holds whole."""
+    return sum(m[0] for m in (_memory(p_) for p_ in procs_ if isinstance(p_, Proc)) if m is not None)
+
+
 def port_owners(port):
     """THE PROCESSES LISTENING ON A TCP PORT ([Proc]), from the OS's own table of listeners (iphlpapi.GetExtendedTcpTable, TCP_TABLE_OWNER_PID_LISTENER), IPv4 and
     IPv6 - the OS chooses which sockets listen, never a state read from text (2026-11-07: since the Windows update of 2026-11-06 this build names a
@@ -442,6 +505,20 @@ def _selftest():
         fails.append("a real orphan: its dead parent's child by birth %s (took %s), untouched by another's tree %s" % (kid, took, still))
     for p_ in still:
         kill_tree(p_)
+    # THE MACHINE'S MEMORY: a process that held 300 MB and let it go has a peak of at least that and holds less now; a parent whose child
+    # holds 200 MB holds it whole (its tree), not alone; the machine's free memory is a number of bytes. Broken on purpose (a tree read as
+    # its root), red.
+    G = 2 ** 20
+    kid_m = subprocess.Popen([sys.executable, "-c", "import sys, time, subprocess; b = bytearray(300 * 2**20); del b; "
+                              "c = subprocess.Popen([sys.executable, '-c', 'import time; b = bytearray(200 * 2**20); print(1, flush=True); time.sleep(60)'], stdout=subprocess.PIPE); "
+                              "c.stdout.readline(); import os; print(os.getpid(), flush=True); time.sleep(60)"], stdout=subprocess.PIPE)
+    km = of(int(kid_m.stdout.readline()))               # the interpreter's own pid: a virtual environment's python.exe is a launcher, its child the interpreter
+    whole, alone, peak_k = held(tree(km)), held([km]), peak_private(km)
+    free = free_memory()
+    if not (peak_k is not None and peak_k >= 300 * G and alone < 100 * G and whole >= 200 * G > alone and isinstance(free, int) and free > 0
+            and peak_private(Proc(km.pid, km.born + 1)) is None and held([Proc(km.pid, km.born + 1)]) == 0):
+        fails.append("the machine's memory: a peak of 300 MB let go %s, held alone %s, held whole %s, free %s" % (peak_k, alone, whole, free))
+    kill_tree(of(kid_m.pid))
     h = head(Path(__file__).resolve().parent.parent)
     if not (h is None or (len(h) == 40 and all(c in "0123456789abcdef" for c in h))):
         fails.append("head: a commit id or None: %r" % h)
