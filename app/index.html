@@ -5307,7 +5307,7 @@ uiView("the source list", srcLineOpts, opts => {   // THE SOURCE LIST's chips an
   if ([...el.options].some(o => o.value === was)) { el.value = was; }
   srcCtl();                                          // a chip gone from the list: the size box follows what "on" now holds
 });
-function srcLineOpts() {                            // AN OPERATOR'S INPUT IS ONE HOLE OF KIND LINE (THE MENU HOLDS WORDS, NOT SENTENCES): for an operator that reads one line, every line the chart's subject can read - the candle's parts it takes, the leaves the operator binds (each: a member's), each indicator on the chart that can be a line, each saved line the subject takes - as the server's vocabulary says (/vocab?subjects=1, /machines); at any depth, an indicator made this way is itself offered
+function srcLineOpts() {                            // AN OPERATOR'S INPUT IS ONE HOLE OF KIND LINE (THE MENU HOLDS WORDS, NOT SENTENCES): for an operator that reads one line, every line the chart's subject can read - the candle's parts it takes, the leaves the operator binds (each: a member's), each indicator on the chart that can be a line, offered once as its chip; ON HOLDS THE CANDLE'S OWN FACTS AND THE LINES ON THE CHART: a saved line nobody added is no entry of it - as the server's vocabulary says (/vocab?subjects=1, /machines); at any depth, an indicator made this way is itself offered
   const out = [], m = _machines[addType()];
   if (!(m && m.reads === "c") || !_subjects) { return out; }
   const K = _subjects.kinds[addKind()] || _subjects.kinds.name, add = (v, t) => { out.push([v, t]); };
@@ -5322,8 +5322,6 @@ function srcLineOpts() {                            // AN OPERATOR'S INPUT IS ON
     if (mx.lines) { for (const col of mx.lines) { add("chip:" + x.id + ":" + col, indLabel(x) + " \u00b7 " + col); } }
     else { add("chip:" + x.id, indLabel(x)); }
   }
-  const lines = new Map((K.lines || []).map(x => [x.key, x]));
-  for (const [k, t] of Object.entries(_language)) { const it = lines.get(k); if (!t.error && !t.machine && it && it.taken) { add("line:" + lineFill(k, t.usual), t.words + (t.holes.length ? " " + t.usual : "")); } }   // the saved lines the subject takes, at their usual numbers
   return out;
 }
 uiView("the ratio pickers", () => ({ on: addType() === "ratio", chips: activeInds.filter(x => RATIO_OK.includes(x.key)).map(x => [x.id, indLabel(x)]) }), V => {

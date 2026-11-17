@@ -5578,6 +5578,59 @@
     log(ok, "the menu holds words: on a group's chart SMA's input lists the indicators on the chart and offers nothing the group cannot read; SMA of the preset, an SMA of that, and the ratio of each member's SMA of its close to its SMA of the others' average each draw one line per member, equal to their parts by hand", note);
   });
 
+  // 'ON' HOLDS THE CANDLE'S OWN FACTS AND THE LINES ON THE CHART (srcLineOpts): on a group's chart the preset each member ÷ the others is
+  // added at a set candle size (the chart's own). SMA's 'on' then holds, of its lines, exactly the candle's parts the group takes and the
+  // chips on the chart - the preset once, as its chip; no entry repeats its line (a saved line nobody added is no entry). With the chip
+  // chosen no size box is shown (an indicator on an indicator takes its source's candles), and the SMA 20 added is, at every member and
+  // every candle, the average of the preset's own last 20 values.
+  await step("'on' holds the candle's own facts and the lines on the chart: on a group's chart with each member ÷ the others added at a set candle size, SMA's 'on' lines are exactly the candle's parts and the chips, the preset once as its chip and no saved line nobody added; the chip chosen shows no size box; its SMA 20 is the hand average over that line's own candles", async () => {
+    let ok = false, note = "";
+    const n0 = activeInds.length, tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, sresWas = $("indSres").value, perWas = $("indPeriod").value, onWas = $("indOn").value, typeWas = $("indType").value;
+    try {
+      _dockOpen.chart = true;
+      const key = "⌀rig on";
+      chartGroupAvg("rig on", rigRecipe(dates.length - 300, 1, 3), "suite");
+      const mem = await groupLanded(key);
+      if (!mem || mem.length !== 3) { throw new Error("the group's members: " + JSON.stringify(mem)); }
+      setView(days(dates.length - 126, dates.length - 1, view.res), true); flush();
+      await until(() => !!_subjects && !!_machines.sma && !!_language.others, 15000);
+      const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); };
+      const shown = id => $(id).style.display !== "none";
+      pick("others"); $("indSres").value = view.res; $("indAdd").click(); flush();
+      const P = activeInds[activeInds.length - 1], setSize = P.sres === view.res;
+      pick("sma");
+      const K = _subjects.kinds[addKind()], parts = (K.parts || []).filter(q => q.taken && q.key !== "close").map(q => "line:" + q.key);
+      const chips = new Set();
+      for (const x of activeInds) { chips.add("chip:" + x.id); for (const col of ((_machines[(indSpecOwn(x, 0, 10) || "").split(":")[0]] || {}).lines || [])) { chips.add("chip:" + x.id + ":" + col); } }
+      const lines = [...$("indOn").options].filter(o => /^(line|chip):/.test(o.value)).map(o => [o.value, o.textContent]);
+      const stray = lines.filter(([v]) => !parts.includes(v) && !chips.has(v)), asChip = lines.filter(([v]) => v === "chip:" + P.id).length;
+      const repeats = lines.filter(([v, t]) => v !== "chip:" + P.id && (t === _language.others.words || v.includes(lineFill("others"))));
+      $("indOn").value = "chip:" + P.id; $("indOn").dispatchEvent(new Event("change")); flush();
+      const noBox = !shown("indSres") && !shown("indSresLbl") && shown("indOn");
+      $("indPeriod").value = "20"; $("indAdd").click(); flush();
+      const S = activeInds[activeInds.length - 1];
+      let W = null, A = null, specs = [];
+      const at = sp => _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], sp);
+      const landed = () => { paint(); W = drawn(); if (!W || !W.bv) { return false; } A = W.bv.src._args; specs = [P, S].map(d => indSpec(d, W.a, W.b)); return specs.every(sp => { const e = at(sp); return !!e && !e.loading && !e.err && Array.isArray(((e.meta || {})[sp] || {}).members); }); };
+      await until(landed, 120000);
+      const L = specs.map(sp => layerLines(onSlots(at(sp), W.bv), sp, "members"));
+      let checked = 0, worst = 0;
+      for (const g of L[0]) {
+        const s1 = L[1].find(x => x.id === g.id), seen = [];
+        for (let t = 0; t < g.arr.length; t++) {
+          if (g.arr[t] == null) { continue; }
+          seen.push(g.arr[t]);
+          if (s1 && seen.length >= 20 && s1.arr[t] != null) { const want = seen.slice(-20).reduce((p, v) => p + v, 0) / 20; worst = Math.max(worst, Math.abs(s1.arr[t] / want - 1)); checked++; }
+        }
+      }
+      ok = setSize && !stray.length && asChip === 1 && !repeats.length && noBox && L[0].length === 3 && checked > 50 && worst < 1e-12;
+      note = "the preset at " + JSON.stringify(P.sres) + " (the chart's " + view.res + ") · SMA's 'on' lines " + JSON.stringify(lines) + " · not a part nor a chip " + JSON.stringify(stray) + " · the preset as its chip " + asChip + "x, repeated " + JSON.stringify(repeats)
+        + " · the chip chosen: no size box " + noBox + " · asked " + JSON.stringify(specs) + " · the SMA by hand over " + L[0].length + " members at " + checked + " candles (largest " + worst.toExponential(1) + ")";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.length = n0; $("indSres").value = sresWas; $("indPeriod").value = perWas; $("indOn").value = onWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); flush(); }
+    log(ok, "'on' holds the candle's own facts and the lines on the chart: on a group's chart with each member ÷ the others added at a set candle size, SMA's 'on' lines are exactly the candle's parts and the chips, the preset once as its chip and no saved line nobody added; the chip chosen shows no size box; its SMA 20 is the hand average over that line's own candles", note);
+  });
+
   // A RULE ON A NAME READS ITS CLOSE OVER THE GEOMETRIC AVERAGE OF THE OTHERS OF ITS GROUP (group_facts: othersgeo, one continuous line per
   // name): on AAPL's chart over a year, the chart's own door asked for that line over its S&P 500 sector, its SMA 20, and a rule - in when the
   // line crosses above its SMA 20, out when below, at the next open - run by the engine on the same candles. The chart holds what the rule
@@ -5728,11 +5781,9 @@
       const P = activeInds[activeInds.length - 1];
       const on = (k, x, n) => { pick(k); $("indSres").value = ""; $("indOn").value = "chip:" + x.id; $("indOn").dispatchEvent(new Event("change")); flush(); if (n != null) { $("indPeriod").value = String(n); } $("indAdd").click(); flush(); return activeInds[activeInds.length - 1]; };
       const E4 = on("ema", P, 4), S12 = on("sma", P, 12), R = on("rsi", P, 14), SR = on("sma", R, 5);
-      pick("ema"); $("indSres").value = ""; $("indOn").value = "line:" + lineFill("others"); $("indOn").dispatchEvent(new Event("change")); flush(); $("indPeriod").value = "4"; $("indAdd").click(); flush();
-      const EL = activeInds[activeInds.length - 1];   // an EMA of the saved line itself, picked in the 'on' menu: its words are the line's, the server's
       await until(() => { flush(); return [P, E4, S12, R, SR].every(x => drawnOf(x) !== undefined); }, 30000);
       const homes = { line: homeOf(P) === P.id, ema: homeOf(E4) === P.id, sma: homeOf(S12) === P.id, rsi: homeOf(R) === R.id, smaOfRsi: homeOf(SR) === R.id };
-      const words = [P, E4, S12, R, SR, EL].map(indLabel), shown = $("indChips").innerText, noDollar = words.every(w => !w.includes("$")) && !shown.includes("$") && EL.of === lineFill("others") && words[5] === "EMA 4 of " + indLabel(P);   // no chip word on the page carries a saved line's $name
+      const words = [P, E4, S12, R, SR].map(indLabel), shown = $("indChips").innerText, noDollar = words.every(w => !w.includes("$")) && !shown.includes("$");   // no chip word on the page carries a saved line's $name
       const pane = () => [...$("stockBody").querySelectorAll("svg")].find(s2 => s2.dataset.ylog === "1" && s2 !== $("priceChart"));
       let paths = [];
       await until(() => { paint(); const p2 = pane(); paths = p2 ? [...p2.querySelectorAll("path.pline")] : []; return paths.some(e => (e.getAttribute("data-line") || "").includes("EMA 4")) && paths.some(e => (e.getAttribute("data-line") || "").includes("SMA 12")); }, 180000);
