@@ -2655,7 +2655,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     drawn_ = _rl_d.drawn(s_)                     # WHERE THE LINE IS DRAWN (rules.drawn): on its input's pane, or one of its own
                 except ValueError:
                     drawn_ = "own"                               # a line the language refuses has its own pane, where it says why
-                self._reply(json.dumps({"words": _rs.vocabulary(s_, (q.get("chart") or [None])[0]), "drawn": drawn_}).encode(), code=200)   # chart = the chart's security: what a line measures there
+                try:
+                    _ind_w = __import__("indicators")
+                    _ind_w.written(_ind_w.resolve(s_))
+                    unwritten_ = None
+                except ValueError as e_:
+                    unwritten_ = str(e_)                          # A LINE THE LANGUAGE DOES NOT WRITE (indicators.written, its one writer): the add of it would be refused, in these words
+                self._reply(json.dumps({"words": _rs.vocabulary(s_, (q.get("chart") or [None])[0]), "drawn": drawn_, "unwritten": unwritten_}).encode(), code=200)   # chart = the chart's security: what a line measures there
             except Exception as e:
                 self._reply(json.dumps({"error": _said_of(e)}).encode(), code=500)
             return

@@ -1562,10 +1562,10 @@ def written(spec):
     return _written_line(s) + tail
 
 
-_EACH_BOTH = "a ratio of lines for every member takes one on each side: each(A)~/~each(B) is each(A~/~B), and a member's line is never divided by one line of the group"
-_EACH_BARE = "each(...) inside another line stands bare: its source after the whole line, its change inside it"
-_EACH_ONE = "each holds a line written for one name: each(each(...)) holds none"
-_EACH_FACT = "a rank or a breadth of a set or a grouping orders by a line of each name: each(...) is already a line for every member - a rank among the group on view is each(rank(line))"
+_EACH_BOTH = "a ratio of lines for every member takes one on each side: each member's A over each member's B is each member's A over B, and a member's line is never divided by one line of the group"
+_EACH_BARE = "a line for each member inside another line stands bare: its source after the whole line, its change inside it"
+_EACH_ONE = "each member's line is made of a line written for one name: a line that is already each member's is not one"
+_EACH_FACT = "a rank or a breadth of a set or a grouping orders by a line of each name: a line for each member is already a line for every member - a rank among the group on view is each member's rank by the line"
 
 
 def _each_of(t):

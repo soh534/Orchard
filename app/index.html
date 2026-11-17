@@ -2814,12 +2814,13 @@ async function savedDo(d, act) {                     // save or delete the name 
   fillSaved();
 }
 const _drawn = shallowReactive({});                  // a line's spec -> where it is drawn, the server's word (rules.drawn): "candles", "over" (its input's pane) or "own"; absent while asked
+const _unwritten = shallowReactive({});              // a line -> why the language does not write it (null: it does), the server's words (/vocab: indicators.written); absent while asked
 const _vocab = shallowReactive({}), _vocabAsked = new Map();   // the ask of each key -> its landing (vocabLanded awaits it). A REACTIVE CACHE (2026-11-01): a rule whose words land becomes complete for whoever read them (the charts asking its run) // an indicator's spec on the chart -> its words as the engine reads it: {family, when, while, measures} | {refused} | null (it speaks none) | {error}; absent while asked
 function ruleVocab(spec) {                           // asked with the chart's security: what a line measures there (a line with no source measures the chart's price - 2026-10-09, a line against another line)
   if (!spec) { return null; }
   const key = spec + "|" + (selectedTicker || "");
   if (!(key in _vocab) && !_vocabAsked.has(key)) {
-    _vocabAsked.set(key, fetch("/vocab?s=" + encodeURIComponent(spec) + "&chart=" + encodeURIComponent(selectedTicker || "")).then(r => r.json()).catch(e => ({ error: String(e) })).then(j => { _vocab[key] = j.error ? { error: j.error } : j.words; if (j.drawn) { _drawn[spec] = j.drawn; } }));   // the words landed: whoever read them follows (the chips row, the editor, the charts)
+    _vocabAsked.set(key, fetch("/vocab?s=" + encodeURIComponent(spec) + "&chart=" + encodeURIComponent(selectedTicker || "")).then(r => r.json()).catch(e => ({ error: String(e) })).then(j => { _vocab[key] = j.error ? { error: j.error } : j.words; if (j.drawn) { _drawn[spec] = j.drawn; } if ("unwritten" in j) { _unwritten[spec] = j.unwritten; } }));   // the words landed: whoever read them follows (the chips row, the editor, the charts)
   }
   return _vocab[key];
 }
@@ -5310,10 +5311,20 @@ function srcCtl() {
   $("indOnTk").style.display = on && $("indOn").value === "tk:" ? "" : "none";   // ANY TICKER, typed (2026-10-20)
   for (const id of ["indSresLbl", "indSres"]) { $(id).style.display = sres ? "" : "none"; }
 }
-uiView("the source list", () => ({ lines: srcLineOpts(), groups: _subjects && chartKind() === "name" ? _subjects.kinds.name.subjects.filter(x => x.key.startsWith("grp:") && x.taken).map(x => [x.key, x.words]) : [] }), V => {   // WHERE IT LIVES AND WHAT IT READS: the ticker's groups on a name's chart (the set's words), then the candle's facts and the chips on the chart, the box's choice kept where it still stands
+function onRefused(v) {                             // AN ENTRY THE SERVER WOULD REFUSE IS GREYED WITH ITS REASON: the line the add row would make over a chip of the chart - whether the language writes it (indicators.written, the one writer every add goes through) is the server's word; its refusal in the server's words, undefined while asked, null when written
+  const key = addType();
+  if (!String(v).startsWith("chip:") || SRC_NOT.includes(key) || STRATEGY_KEYS.includes(key) || !_machines[key]) { return null; }
+  const [, id, col] = String(v).split(":"), d = chipOf({ key, id: -1, ofId: +id, ...(col ? { ofCol: col } : {}) }), P = addNumber(key);
+  if (P) { const n = +$("indPeriod").value; if (!(n > 0)) { return null; } d.period = n; }
+  const spec = indSpec(d, 0, 10);
+  if (!spec) { return null; }
+  ruleVocab(spec);                                   // the one ask of the server's words for a line: it brings whether the language writes it
+  return spec in _unwritten ? _unwritten[spec] : undefined;
+}
+uiView("the source list", () => ({ lines: srcLineOpts().map(([v, t]) => [v, t, onRefused(v)]), groups: _subjects && chartKind() === "name" ? _subjects.kinds.name.subjects.filter(x => x.key.startsWith("grp:") && x.taken).map(x => [x.key, x.words]) : [] }), V => {   // WHERE IT LIVES AND WHAT IT READS: the ticker's groups on a name's chart (the set's words), then the candle's facts and the chips on the chart, the box's choice kept where it still stands
   const el = $("indOn"), was = el.value;
   for (const o of [...el.options]) { if (o.value.startsWith("line:") || o.value.startsWith("chip:") || o.value.startsWith("grp:")) { o.remove(); } }
-  for (const [v, t] of V.groups.concat(V.lines)) { const o = document.createElement("option"); o.value = v; o.textContent = t; el.appendChild(o); }
+  for (const [v, t, why] of V.groups.concat(V.lines)) { const o = document.createElement("option"); o.value = v; o.textContent = why ? t + " - " + why : t; o.disabled = !!why; el.appendChild(o); }
   if ([...el.options].some(o => o.value === was)) { el.value = was; }
   srcCtl();                                          // a chip gone from the list: the size box follows what "on" now holds
 });
@@ -5378,7 +5389,7 @@ $("indClear").addEventListener("click", () => {
 });
 $("indAdd").addEventListener("click", async () => {
   if (addType() !== "swbreak" && addType() !== "swturn") { $("indDecides").style.display = "none"; }   // a refusal stands until the next add (a swing strategy's line says what it decides)
-  const greyed = [$("indType"), $("indInput")].filter(el => el.style.display !== "none").map(el => el.selectedOptions[0]).find(o => o && o.disabled);
+  const greyed = [$("indType"), $("indInput"), $("indOn")].filter(el => el.style.display !== "none").map(el => el.selectedOptions[0]).find(o => o && o.disabled);
   if (greyed) { $("indDecides").style.display = ""; sayDecides(greyed.textContent.replace(/\s+/g, " ")); $("indDecides").style.color = tone("short"); return; }
   if (addType().startsWith("mix:")) { if (!panelOpen) { $("dockStrat").click(); } $("strategy").value = addType(); setStrategy(addType()); return; }   // a saved mix: the Strategy pane runs it, and the chart draws its trades on the charted name
   if (addType().startsWith("saved:")) { const d = savedChip(addType().slice(6)); if (d.hide && !d.sigHid) { d.hide = false; } return; }   // A SAVED STRATEGY: the one on the chart, shown, else added with its indicators (reused where the chart has them) and its lines
