@@ -3094,6 +3094,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
         if spec_in.startswith("rule:"):
             import engine_chart as _ec
             import matcher as _mt
+            import rule_strategy as _rs_m
             import timeline as _tl
             try:
                 if own:
@@ -3101,10 +3102,10 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                 rule_, ex_ = _ec.split_rule(spec_in, res)
                 if rule_.get("universe"):                      # THE BOOK'S TRADES ON THIS CHART (2026-11-03): a strategy over a universe is one book - this chart shows the trades it took on its subject
                     r = _ec.chart_book(*_ec.book_subject(ticker, group), spec_in, ex_, cands, res, i1)
-                elif group is not None:                        # A CLUSTER (2026-10-06): its members bought and sold together (library/basket_strategy.py)
+                elif group is not None and not _rs_m.member_specs(rule_):   # A CLUSTER (2026-10-06): its members bought and sold together (library/basket_strategy.py)
                     r = _ec.chart_basket(group, ("rule", rule_), ex_, cands, res, i1)
-                else:
-                    r = _ec.chart_rule(ticker, rule_, ex_, cands, res, i1)
+                else:                                          # a name's rule; a rule of the member, run for each member the group's chart shows
+                    r = _ec.chart_rule(ticker, rule_, ex_, cands, res, i1, group=group, view=(t0, t1))
             except (ValueError, _tl.NoData, _mt.Halt) as ex2:
                 meta[spec_in], marks[spec_in], vlines[spec_in], rects[spec_in] = _said.refused(str(ex2)), [], [], []
                 continue

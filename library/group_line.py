@@ -691,7 +691,7 @@ def _ranks_read(line):
         _ranks_read(inner)
 
 
-def each(recipe, avg, size, line, t0=None, t1=None, eth="0"):
+def each(recipe, avg, size, line, t0=None, t1=None, eth="0", end="top"):
     """EACH: A LINE WRITTEN FOR ONE NAME, MADE FOR EVERY MEMBER - at the candles of `size` the group's chart holds over [t0, t1) (columns on
     the same arguments: aligned by construction), `line` read for each member as on its own chart with the group on view as its group: its
     machine (indicators.member_machine) stepped over that member's own candles of `size` - a candle of its own, its fields the world's
@@ -704,13 +704,17 @@ def each(recipe, avg, size, line, t0=None, t1=None, eth="0"):
     value. Each member ÷ the others is each(close~/~othersgeo). A MEMBER'S PLACE AMONG THE GROUP ON VIEW (rank(L), placed(L) inside each):
     at each candle, L for every member - stepped from its first candle, as a place reads every member's history - placed among the members
     the group holds at the candle's close (Members.members_at at the close: a lineage's period chosen there) with the one definition
-    (group_facts.place_among), a field of each member's candle like othersgeo. {"members": the ids listed, "m": members x candles, and what
-    _served serves beside them: in, by, held}."""
+    (group_facts.place_among), a field of each member's candle like othersgeo. `end`: the end the line's own place is counted from, when
+    the line is a place (a rule reading it from the bottom: the same ordering, turned - the places inside it stay the top's). {"members":
+    the ids listed, "m": members x candles, and what _served serves beside them: in, by, held}."""
     import indicators as _ind
     parts, _pool = _c.parts_of_eth(eth)
     _ranks_read(line)
     mm, kind, out = _ind.member_machine(line)
     places = bool(_ind.member_places(line))
+    own_place = _ind.member_places(line)[0][0] if places and _ind.spec_name(_ind.split_of(line)[0]) in _ind.MEMBER_PLACES else None   # the line itself a place: the one `end` turns
+    if end != "top" and own_place is None:
+        raise ValueError("only a rank is counted from the bottom: %s" % _ind.spoken(line))
     cols = columns(recipe, avg, size, t0, t1, parts)
     en_v = np.asarray(cols["end"], dtype=np.int64)
     M, lev, _A, Aless, _beside = geo_kept(recipe, parts)
@@ -770,7 +774,7 @@ def each(recipe, avg, size, line, t0=None, t1=None, eth="0"):
             V = run(inner, fields)
             P = np.full(V.shape, np.nan)
             for c in range(V.shape[1]):
-                at, placed = _gf.place_among(np.where(held[:, c], V[:, c], np.nan))
+                at, placed = _gf.place_among(np.where(held[:, c], V[:, c], np.nan), end=end if key == own_place else "top")
                 if name == "rank":
                     P[:, c] = at
                 else:

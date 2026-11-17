@@ -270,13 +270,20 @@ def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None, run_res=N
     return {"cols": {k: v for k, v in out_cols.items() if v is not None}, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
 
 
-def chart_rule(ticker, rule, ex, cands, res, i1, source=None, cal=None, cl=None):
-    """THE STRATEGY CHIP'S RUN on the chart's candles (2026-10-03, library/rule_strategy.py), as of the visible end - drawn as a swing
+def chart_rule(ticker, rule, ex, cands, res, i1, source=None, cal=None, cl=None, group=None, view=None, of_member=False):
+    """THE RULE'S RUN on the chart's candles (2026-10-03, library/rule_strategy.py), as of the visible end - drawn as a swing
     strategy's is: the position at each close, a mark per fill, the trades. It decides at the closes of the candles its words read
-    (rule_strategy.decision_res, 2026-10-07): finer than the chart's, it is drawn by its fills' real moments."""
+    (rule_strategy.decision_res, 2026-10-07): finer than the chart's, it is drawn by its fills' real moments. A RULE OF THE MEMBER (a row
+    reading each(L), the line the group's chart draws for each member) on a group's chart (`group`, its view [t0, t1) in `view`) is this
+    same run for each member the chart shows, every entry taken - no slots, no money: _members, each member's run this one with
+    `of_member` (its source serving the member's lines)."""
     import json as _json
     import rule_strategy as RS
     cal = cal or XT.Calendar.xnys()
+    if RS.member_specs(rule) and not of_member:
+        if group is None:
+            raise ValueError(RS.NO_MEMBER)
+        return _members(group, rule, ex, cands, res, i1, source, cal, view or (None, None))
     run_res = RS.decision_res(rule, res)
     got = _runs(ticker, ("rule", _json.dumps(rule, sort_keys=True), text(ex)), lambda src, cal_, _rres, end: [CS.said(r, src, end) for r in _go(("rule", ticker, _json.dumps(rule, sort_keys=True), text(ex), res), lambda: RS.rule_runs(ticker, rule, res, cal_), src, end, source is None)],
                 cands, res, i1, source, cal, run_res)
@@ -289,6 +296,102 @@ def chart_rule(ticker, rule, ex, cands, res, i1, source=None, cal=None, cl=None)
             "trades": sum(1 for x in rects if x["why"] != "open"), "halted": _halts(runs, at),
             "decides": run_res, "notes": [note] if note else []}
     return {"cols": {"sig": pos}, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
+
+
+_MEMBER_SRC = Memo(16)                                         # a group's members' lines as a rule reads them: one served source per (group, lines, member, data), so a run's key holds it
+
+
+def _member_source(group, specs, member, res, cut, source, cal):
+    """THE DOOR A RULE OF THE MEMBER READS THROUGH, for one member: the source with each member's line it names served beside it under
+    rule_strategy.member_series - its value at each of the group's candles of its size, as the group's chart draws it (group_line.each:
+    a candle's value from what was known at its close; a place among the members the group holds at that close), the whole history."""
+    import basket_strategy as BS
+    import group_line as GL
+    import indicators as I
+    import rule_strategy as RS
+    import selection as _sel
+    key = (_sel.encode(group["recipe"]), group["avg"], GL.read_id(group["recipe"]), tuple(specs), member, res, cut, id(source) if source is not None else None)   # kept by what it read: the group's set identity (group_line.read_id), as _LINES
+    hit = _MEMBER_SRC.get(key)
+    if hit is not None:
+        return hit
+    lines = {}
+    for spec, col in specs:
+        base, _tk, sres = I.split_source(spec)
+        size = sres or res
+        E = _member_each(group, I.split_of(base)[1], size, col)
+        if member not in E["members"]:
+            continue
+        vals = E["m"][E["members"].index(member)]
+        rows = [{"t": int(st), "o": None, "h": None, "l": None, "c": v, "v": None, "vw": None, "n": None} for st, v in zip(E["start"], vals) if v is not None]
+        lines[RS.member_series(spec, member, col)] = [_c.Rows.of(size, rows, cal)]
+    return _MEMBER_SRC.put(key, BS.Served(source or TL.StoreSource(), lines))
+
+
+_EACHES = Memo(8)                                              # a member's line for every member over the whole history, per (group, line, size, end, world)
+
+
+def _member_each(group, line, size, end):
+    """`line` read for every member over the group's whole history at `size` (group_line.each), with its candles' starts (columns on the
+    same arguments: aligned by construction)."""
+    import group_line as GL
+    import selection as _sel
+    key = (_sel.encode(group["recipe"]), group["avg"], GL.read_id(group["recipe"]), line, size, end)   # kept by what it read (group_line.read_id), never the world's file time
+    hit = _EACHES.get(key)
+    if hit is None:
+        E = GL.each(group["recipe"], group["avg"], size, line, end=end)
+        cols = GL.columns(group["recipe"], group["avg"], size, None, None, _c.SESSION)
+        if len(cols["end"]) != len(E["m"][0] if E["m"] else cols["end"]):
+            raise ValueError("a member's line and the group's candles disagree")
+        hit = _EACHES.put(key, dict(E, start=[int(x) for x in cols["start"]]))
+    return hit
+
+
+def _members(group, rule, ex, cands, res, i1, source, cal, view):
+    """A RULE OF THE MEMBER ON A GROUP'S CHART: the rule run for each member the chart shows (group_line.member_lines over the view: the
+    members drawn on it), each on its own candles reading its own value of each member's line, EVERY ENTRY TAKEN (no slots, no money, no
+    membership asked - the rule's rows say what they read). Each member's trades are drawn on its line on the chart: the boxes and marks
+    in the line's units (its level over its close, one factor for a member: group_line.member_base), each tagged with the member."""
+    import group_line as GL
+    import indicators as I
+    import rule_strategy as RS
+    N = len(cands)
+    meta = {"engine": True, "rule": True, "members": [], "execution": ex.words(), "reads": ex.reads()}
+    if not N:
+        return _empty(meta)
+    specs = RS.member_specs(rule)
+    hi = N - 1 if i1 is None else max(0, min(N - 1, int(i1)))
+    cut = _c.through(cands[-1]) * 1_000_000
+    t0, t1 = view
+    shown = GL.member_lines(group["recipe"], group["avg"], res, t0, t1)
+    if len(shown["m"]) and len(shown["m"][0]) != N:
+        raise ValueError("the members' lines and the chart's candles disagree")
+    rects, marks, held, trades, assumed, halted, notes = [], [], [0] * (hi + 1), 0, 0, [], []
+    for mi, m in enumerate(shown["members"]):
+        src = _member_source(group, specs, m, res, cut, source, cal)
+        scands = I.series_candles(m, None, res, None, t1, "0", None)   # its candles cut where the view ends, as every reader of a view's candles
+        mcl = [scands[k]["c"] if k is not None else None for k in _c.known_index(scands, cands)]   # its own closes on the chart's candles
+        r = chart_rule(m, rule, ex, cands, res, i1, source=src, cal=cal, cl=mcl, of_member=True)
+        lev = shown["m"][mi]
+        f = next((lev[k] / mcl[k] for k in range(hi + 1) if lev[k] is not None and mcl[k] not in (None, 0)), None)   # the member's line over its close: one factor (member_base)
+        if f is None:
+            notes.append("%s has no line on this chart: its trades are not drawn" % str(m).split("@")[0])
+            continue
+        for x in r["rects"]:
+            y = dict(x, p0=x["p0"] * f, p1=x["p1"] * f, member=m)
+            if "parts" in x:
+                y["parts"] = [dict(q, p=q["p"] * f) for q in x["parts"]]
+            rects.append(y)
+        marks += [dict(q, v=q["v"] * f, member=m) for q in r["marks"]]
+        for k in range(hi + 1):
+            held[k] += 1 if r["cols"]["sig"][k] else 0
+        trades += r["meta"]["trades"]
+        assumed += r["meta"]["assumed"]
+        halted += [dict(h, member=m) for h in r["meta"]["halted"]]
+        meta["members"].append(m)
+        meta["decides"] = r["meta"]["decides"]
+        notes += [n for n in r["meta"]["notes"] if n not in notes]
+    meta.update({"trades": trades, "assumed": assumed, "halted": halted, "notes": notes})
+    return {"cols": {"sig": held + [None] * (N - hi - 1)}, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
 
 
 def book_subject(ticker, group):
