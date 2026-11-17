@@ -121,14 +121,24 @@ def makers_at_once(free, reserve, peak, cores):
     return max(1, min(cores, (int(free) - int(reserve)) // max(1, int(peak))))
 
 
-def _last_peak():
-    """THE MACHINE'S RECORD: the largest peak private memory any maker has held, in bytes (paths.MAKING, once on the machine); None before any making recorded one."""
+def _record():
+    """THE MACHINE'S RECORD (paths.MAKING, once on the machine): {peak: bytes, born: "measure" | "seed"} - the largest peak private memory a
+    maker has held, saying where it was born: a making's own measure, or a seed set by hand before any making measured; None before either."""
     import fileio
     import paths
     try:
-        return int(fileio.read_json(paths.MAKING)["peak"])
+        return fileio.read_json(paths.MAKING)
     except FileNotFoundError:
         return None
+
+
+def recorded(was, measured):
+    """THE RECORD AFTER A MAKING: a measure is never lowered by a later measure; a seed is never kept over one. -> the record to keep, or None when nothing was measured."""
+    if not measured:
+        return None
+    if was is not None and was.get("born") == "measure":
+        return {"peak": max(int(was["peak"]), int(measured)), "born": "measure"}
+    return {"peak": int(measured), "born": "measure"}
 
 
 def _answering_holds(old_port):
@@ -161,13 +171,14 @@ def make_all(old_port, log=print):
     """The runs, made before the server is asked. With the machine's record of the largest peak a maker has held, by as many makers as
     the free memory holds of it beside what the version answering a person holds (makers_at_once); with no record, every run made by one maker
     alone, so the record is the largest of them all. Each maker's peak is read where it made; the largest is said on the making's line
-    and kept as the machine's record, never lowered (a making that only found its runs holds little, and must not size one that makes them)."""
+    and kept as the machine's record (recorded: a measure never lowered by a later one, a seed never kept over a measure)."""
     import fileio
     import paths
     import procs
     specs = _specs_to_make()
     t0 = time.time()
-    peak = _last_peak()
+    rec = _record()
+    peak = int(rec["peak"]) if rec is not None else None
     free = reserve = None
     if peak is None:
         n = 1
@@ -181,12 +192,13 @@ def make_all(old_port, log=print):
     by_maker = {}
     for _s, _w, who, pk in made:
         by_maker[who] = max(by_maker.get(who, 0), pk or 0)
-    held = max(list(by_maker.values()) + [peak or 0])
-    if made:
-        fileio.write_json(paths.MAKING, {"peak": held, "at": time.strftime("%Y-%m-%d %H:%M:%S")})
+    kept = recorded(rec, max(by_maker.values() or [0]))
+    if kept is not None:
+        fileio.write_json(paths.MAKING, dict(kept, at=time.strftime("%Y-%m-%d %H:%M:%S")))
+    held = (kept or rec or {"peak": 0})["peak"]
     G = 2 ** 30
     log("%d strategies made or found in %.0f s by %d processes (%s), the slowest %.0f s, %d refused; each maker's peak %.1f to %.1f GB, the record %.1f GB"
-        % (len(made), time.time() - t0, n, "no record: one maker alone" if peak is None else "%.1f GB free less the answering version's %.1f GB over a peak of %.1f GB" % (free / G, reserve / G, peak / G),
+        % (len(made), time.time() - t0, n, "no record: one maker alone" if peak is None else "%.1f GB free less the answering version's %.1f GB over a %s of %.1f GB" % (free / G, reserve / G, rec.get("born", "measure"), peak / G),
            slowest, failed, min(by_maker.values() or [0]) / G, max(by_maker.values() or [0]) / G, held / G))
 
 
@@ -508,7 +520,7 @@ def _selftest():
     import procs as procs_
     G = 2 ** 30
     pools, wrote = [], []
-    names = ("WORKERS", "_specs_to_make", "_last_peak", "_answering_holds")
+    names = ("WORKERS", "_specs_to_make", "_record", "_answering_holds")
     saved_ = tuple(globals()[n_] for n_ in names) + (concurrent.futures.ProcessPoolExecutor, fileio_.write_json, procs_.free_memory)
 
     class _Pool:                                       # the making's pool as make_all asks for it: how many at once is what is read; two makers, one held 2 GB at most, the other 5
@@ -524,11 +536,11 @@ def _selftest():
         def map(self, f, xs, timeout=None):
             return [(0.0, None, "m%d" % (k % 2), (2 if k % 2 == 0 else 5) * G) for k, _x in enumerate(xs)]
 
-    def making(free, peak, reserve=0, cores=24):
+    def making(free, peak, reserve=0, cores=24, born="measure"):
         """(the pools one making asked for, the record it kept) with the machine's free memory, its record (None: none yet), what the answering version holds and the cores rigged."""
         del pools[:], wrote[:]
-        globals().update(WORKERS=cores, _specs_to_make=lambda: ["a", "b", "c"], _last_peak=lambda: peak, _answering_holds=lambda old_port: reserve)
-        concurrent.futures.ProcessPoolExecutor, fileio_.write_json, procs_.free_memory = _Pool, (lambda path, obj: wrote.append(obj["peak"])), (lambda: free)
+        globals().update(WORKERS=cores, _specs_to_make=lambda: ["a", "b", "c"], _record=lambda: None if peak is None else {"peak": peak, "born": born}, _answering_holds=lambda old_port: reserve)
+        concurrent.futures.ProcessPoolExecutor, fileio_.write_json, procs_.free_memory = _Pool, (lambda path, obj: wrote.append(obj["peak"] if obj["born"] == "measure" else None)), (lambda: free)
         try:
             make_all(0, log=lambda *_: None)
         finally:
@@ -541,6 +553,9 @@ def _selftest():
         "never more than the cores (4); no record - one maker alone, and the record is the largest peak of every maker (5 GB); a record above what this making held stays (9 GB)",
         roomy == (12, 5 * G) and served == (9, 5 * G) and small == (1, 5 * G) and large == (4, 9 * G) and cores4 == (4, 5 * G) and none_yet == (1, 5 * G),
         (roomy, served, small, large, cores4, none_yet))
+    seeded, over = making(40 * G, 9 * G, born="seed"), making(40 * G, 9 * G)
+    chk("A SEED IS REPLACED BY THE FIRST MAKING THAT MEASURES: a seed of 9 GB sizes the making (4) and gives way to the 5 GB measured; a measure of 9 GB is never lowered by a 5 GB one",
+        seeded == (4, 5 * G) and over == (4, 9 * G) and recorded({"peak": 1, "born": "seed"}, 0) is None, (seeded, over))
     asks = [("mix", "a", "/a"), ("mix", "b", "/b")]
 
     def five(t):                                       # an answer as ask() gives it, a Reply: its seconds, its status; a third number: the parts it refuses
