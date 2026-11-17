@@ -2902,14 +2902,15 @@ function ruleBoardHtml(b, esc) {
     + `<span class="rword">candles \u00b7 a gap of</span><input type="number" min="0" step="any" data-p="rule" data-f="boardD" value="${b.d == null ? "" : esc(+(b.d * 100).toFixed(6))}" style="width:60px" title="the height gap worth twice the money"><span class="rword">% is worth twice the money \u00b7 re-set at each</span>`
     + `<select data-p="rule" data-f="boardReset" title="the shares are read at the close ending each candle of this size and moved at the next open">` + menu(sizes, b.reset) + `</select><span class="rword">candle</span>`;
 }
-function ruleExecHtml(d, esc) {                      // the editor's execution row: each line states its own in its header (2026-10-17); here the unclear minute where one can happen, and when the rule decides
+function ruleExecHtml(d, esc) {                      // the editor's execution rows: each line states its own in its header (2026-10-17); here the unclear minute where one can happen, and when the rule decides - EACH STATEMENT ITS OWN ROW, so no two read as one sentence
   const P = (_rulePanels[d.id] || {}).p;
-  let h = `<div class="rline"><span class="rword">execution: each line's own, in its header</span>`;
-  if (P && P.unclear && P.unclear.state === "choose") { h += `<select data-p="rule" data-f="unclear">` + menu([{ key: "", words: "unclear minute ..." }].concat(["hit", "missed"].map(v => ({ key: v, words: EXEC_WORDS.unclear[v] }))), d.unclear || "") + "</select>"; }
-  else if (P && P.unclear && P.unclear.state === "none") { h += `<span class="rword">${esc(P.unclear.text)}</span>`; }
-  if (P && P.error) { h += `<span class="rword" style="color:var(--short)">${esc(P.error)}</span>`; }
-  else if (P && P.decides) { h += `<span class="rword">${esc(P.decides)}</span>`; }
-  return h + "</div>";
+  const row = inner => `<div class="rline">${inner}</div>`;
+  let h = row(`<span class="rword">execution: each line's own, in its header</span>`);
+  if (P && P.unclear && P.unclear.state === "choose") { h += row(`<select data-p="rule" data-f="unclear">` + menu([{ key: "", words: "unclear minute ..." }].concat(["hit", "missed"].map(v => ({ key: v, words: EXEC_WORDS.unclear[v] }))), d.unclear || "") + "</select>"); }
+  else if (P && P.unclear && P.unclear.state === "none") { h += row(`<span class="rword">${esc(P.unclear.text)}</span>`); }
+  if (P && P.error) { h += row(`<span class="rword" style="color:var(--short)">${esc(P.error)}</span>`); }
+  else if (P && P.decides) { h += row(`<span class="rword">${esc(P.decides)}</span>`); }
+  return h;
 }
 function ruleServer(d, a, b, rows) {                 // the chip's rule as the engine reads it - or null while any part is unfinished or names an indicator that is gone; `rows`: each line's execution not asked yet (the panel asks what each line can take)
   const R = d.rule;
@@ -3359,7 +3360,7 @@ function indSpecOwn(d, a, b) {
     return "sweff" + swBasis(src) + un(src) + (gnd ? "g" + (un(gnd) || "pct") : "") + ":" + (src.autoK ? 0 : src.period) + "," + (d.back || 2) + (gnd ? "," + (gnd.autoK ? 0 : gnd.period) : "");
   }   // SWING EFFICIENCY reads the swings chip it points at: the same unit, turn size and view; no chip = no request
   if (d.key === "rule") { const sr = ruleServer(d, a, b); return sr ? "rule:" + b64url(JSON.stringify(sr)) + costSuffix(d) : null; }
-  if (d.key === "wiggle") { return "wiggle"; }   // the lifetime median day's range: no parameter, no window
+  if (d.key === "wiggle") { return d.period == null ? "wiggle" : "wiggle:" + d.period; }   // the lifetime median day's range; its one field, its first candle (a chip made before the field: "wiggle", the field's usual)
   if (d.key === "crsi") { return "crsi"; }
   if (d.key === "ibs") { return "ibs"; }             // internal bar strength: no parameter
   if (d.key === "ratio") {
@@ -4541,7 +4542,7 @@ function indLabelOwn(d) {
   if (d.key === "sum") { return "sum " + d.period; }   // a sum of a line no measure names; a sum of money flow is net flow and a sum of dollar volume the window's dollar volume - the measure's words, through languageWords (2026-11-03)
   if (d.key === "ret") { return "return " + d.period; }
   if (d.key === "beta") { return "beta " + d.period; }
-  if (d.key === "wiggle") { return "wiggle (lifetime)"; }
+  if (d.key === "wiggle") { return d.period == null ? "wiggle (lifetime)" : "wiggle " + d.period + " (lifetime)"; }
   if (d.key === "crsi") { return "Connors RSI 3/2/100"; }
   if (d.key === "ibs") { return "IBS"; }
   if (d.key === "ratio") { const nm = (v, on, col) => { const f = ratioFact(v); if (f) { return (on ? tickerOf(on) + " " : "") + (v === "price" ? "price" : partWords(f)); } const x = activeInds.find(y => y.id === v); return x ? indLabel(x) + (col ? " \u00b7 " + col : "") : "(removed)"; }; return nm(d.a, d.aOn, d.aCol) + " \u00f7 " + nm(d.b, d.bOn, d.bCol); }
@@ -5423,7 +5424,7 @@ $("indAdd").addEventListener("click", async () => {
     if (!o || !o.value || o.disabled) { $("indDecides").style.display = ""; sayDecides(o && o.value ? o.textContent.replace(/\s+/g, " ") : "choose its grouping first"); $("indDecides").style.color = tone("short"); return; }
     d.among = grpDefault(o.value);
   }
-  else if (key === "wiggle" || key === "crsi" || key === "ibs") { /* the lifetime median and Connors RSI (3, 2, 100) take no parameter */ }
+  else if (key === "crsi" || key === "ibs") { /* Connors RSI (3, 2, 100) and the bar's strength take no parameter */ }
   else if (key === "secavg" || key === "subavg" || key === "impact" || key === "hull" || key === "rvwap" || key === "nvwap") { /* sector/subsector avg, impact, window-relative Hull + range/net VWAP take no parameters */ }
   else if (key === "swings" || key === "swbreak" || key === "swturn") { d.input = $("indInput").value; const v = +$("indPeriod").value, us = swUnitSel(); d.period = v > 0 ? Math.round(v * 100) / 100 : (us.unit === "pct" ? 3 : 2); if (us.auto) { d.autoK = true; d.period = 0; } }   // AUTO K: k = 0 on a unit = the rung in force is chosen from the past   // a THRESHOLD, not a period: any positive number, decimals kept (k = 1 or 1.5 x ATR is the point), the server's own default when the box is empty (k = 1 became 2 under the period floor below)
   else { const P = addNumber(key); if (P) { const n = boxNumber("indPeriod", P[0]); if (n == null) { return; } d.period = n; } const F = presetFields(key); if (F.length) { const ns = F.map(h => boxNumber("indField_" + h.hole, h.words)); if (ns.some(x => x == null)) { return; } d.fields = ns; } }

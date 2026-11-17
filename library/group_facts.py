@@ -251,36 +251,38 @@ def _member_vals(part, G, g, size, parts):
 
 
 def _stepped_over(outers, has, val):
-    """Machines (inside out) stepped over each name's readings in order, where it has one (a value None where NaN) -> the last one's output there."""
+    """Machines (inside out) stepped over each name's readings in order, where it has one, by the one stepping (indicators.over: a reading
+    with no value is no step) -> the last one's output there."""
     import indicators as I
     import derivations as _dv
     out = np.full(val.shape, np.nan)
-    ms = [I.line_machine(o) for o in outers]
-    for o, (_m, kind_, _r) in zip(outers, ms):
-        if kind_ != "c":
-            raise ValueError("%s reads whole candles: it takes no line" % I.spoken(o))
+    chain = I.outers_of(outers)
     for i in range(val.shape[0]):
         _dv.check()
         cols = np.flatnonzero(has[i])
         if not len(cols):
             continue
-        mi = [(m_.copy(), r_) for m_, _k, r_ in ms]
-        for c in cols.tolist():
-            v = None if val[i, c] != val[i, c] else float(val[i, c])
-            for m_, r_ in mi:
-                v = m_.step(v)[r_]
-                if v is not None and v != v:
-                    v = None
-            if v is not None:
-                out[i, c] = v
+        got = I.over([(m_.copy(), r_) for m_, r_ in chain], val[i, cols].tolist())
+        out[i, cols] = [np.nan if v is None else v for v in got]
     return out
 
 
 def _path_at(cur, prev, ok, rows, j, back):
-    """THE PATH OF THESE MEMBERS AS IT STANDS AT CANDLE j, over the candles a reader reaches back from j (None: from the first): group_line's one rule from the step
-    into the first candle read, scaled to 100 at the last candle known. NaN (an empty bar to a machine) where the group did not step, except the candle before its first step, where its level begins."""
-    import group_line as _gl
+    """THE PATH OF THESE MEMBERS AS IT STANDS AT CANDLE j, over the candles holding the last `back` values a reader reaches (None: from the first): group_line's one rule from the step
+    into the first candle read, scaled to 100 at the last candle known. NaN where the group did not step, except the candle before its first step, where its level begins: a candle with
+    no value is no step to a machine (indicators.Over), so the stretch reaches past it until it holds `back` values, or the first candle."""
     a = 0 if back is None else max(0, j - back + 1)
+    while True:
+        eq = _path_from(cur, prev, ok, rows, j, a)
+        short = 0 if back is None else back - int(np.count_nonzero(~np.isnan(eq)))
+        if short <= 0 or a == 0:
+            return eq
+        a = max(0, a - short)
+
+
+def _path_from(cur, prev, ok, rows, j, a):
+    """The path of these members as it stands at candle j, over the candles from a (_path_at)."""
+    import group_line as _gl
     first = max(a - 1, 0)
     eq = np.full(j - first + 1, np.nan)
     if j > first:
@@ -340,12 +342,7 @@ def _group_line(line, g, size, parts):
             if over is None:
                 out[own, j] = eq[-1]
                 continue
-            m_, kind, read = I.line_machine(over)
-            v = None
-            for x in eq:
-                v = I._feed(m_, kind, {"c": None if x != x else float(x)})[read]
-                if v is not None and v != v:
-                    v = None
+            v = I.line_values(over, eq.tolist())[-1]                       # the line stepped over the path's values (a candle the group did not step is no step)
             if v is not None:
                 out[own, j] = float(v)
     return out
@@ -769,8 +766,14 @@ def _selftest():
         chk("A GROUP'S OWN OPEN: on the path of THIS candle's group, scaled to 100 at its close: the level before x the mean of its members' open / close before - by hand", abs(OP[0, 5] - (100 / step5) * o5) < 1e-9 and abs(OP[4, 5] - OP[0, 5]) < 1e-12 and np.isnan(OP[1, 5]), (OP[:, 5].tolist(), (100 / step5) * o5))
         S3 = table("gvalue" + T + "(sma:3)", "1D")["vals"]
         step1 = (12 / 10 + 28 / 30) / 2
-        chk("A CANDLE THE GROUP DID NOT STEP IS AN EMPTY BAR TO THE MACHINE: {A, B} at slot 2 (B untraded) has no line, and SMA 3 of it is the mean of the two candles it knows, slot 1's 100 and slot 0's before it - by hand, never the level carried over the empty one",
-            np.isnan(L[0, 2]) and abs(S3[0, 2] - (100 / step1 + 100) / 2) < 1e-9 and abs(S3[1, 2] - (100 / step1 + 100) / 2) < 1e-9 and abs(S3[0, 2] - (100 / step1 + 200) / 3) > 0.5 and S2[0, 2] == 100, S3[:, 2].tolist())
+        chk("A CANDLE THE GROUP DID NOT STEP IS NO STEP TO A MACHINE (indicators.Over): {A, B} at slot 2 (B untraded) has no line, and no SMA 2 or 3 of it either - none where the line has none, never the level carried over the empty candle nor a mean of fewer values",
+            np.isnan(L[0, 2]) and np.isnan(S3[0, 2]) and np.isnan(S3[1, 2]) and np.isnan(S2[0, 2]) and np.isnan(S2[1, 2]) and step1 > 0, (S3[:, 2].tolist(), S2[:, 2].tolist()))
+        cuh, pvh = C[:, 1:], C[:, :-1]
+        okh = (pvh > 0) & (cuh > 0)
+        whole_h = _path_at(cuh, pvh, okh, np.array([0, 1]), 4, None)
+        reach_h = _path_at(cuh, pvh, okh, np.array([0, 1]), 4, 2)
+        chk("A READER REACHES BACK PAST A CANDLE WITH NO VALUE: {A, B}'s path as it stands at slot 4 (no step at 2 or 3: B untraded, then no close before) read for a reach of 2 holds two values, slot 1's and slot 4's, the same as the whole path's last two",
+            int(np.count_nonzero(~np.isnan(reach_h))) == 2 and np.allclose(reach_h[~np.isnan(reach_h)], whole_h[~np.isnan(whole_h)][-2:]) and len(reach_h) == 4, (reach_h.tolist(), whole_h.tolist()))
         Cf = C
         pv, cu = Cf[:, :-1], Cf[:, 1:]
         okf = (pv > 0) & (cu > 0)

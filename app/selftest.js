@@ -5915,6 +5915,90 @@
   // that line as its input; then a rule built in the editor - in when the line crosses above its SMA, out when below, at the next open.
   // THE SEAM, as the AAPL step: every entry and exit at the next open after the chart's own crossing, every crossing its trade. The same
   // with the sector as the grouping. Broken on purpose: the cluster's rule read against the sector's chart lines does not hold the seam.
+  // real controls - SNDK charted from its first candle at 1 day, SMA 20 added by the add row, a rule on it built in the editor, its first
+  // trade against the Strategy pane's; a thin name at the smallest candle size, its SMA 20 by hand over the candles that traded
+  await step("the full count: SNDK from its first candle at 1 day - SMA 20 none over its first 19 traded candles, from the 20th the mean of its last 20 closes, its chip saying nothing wrong; a rule close above / below it enters no earlier than the next open after the 20th, its first trade the Strategy pane's first; a thin name at the smallest size - SMA 20 the mean of its last 20 traded candles, none at a slot that did not trade", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value, skWas = $("strategy").value, sigWas = signalIndId;
+    let back = null, ok = false, note = "";
+    try {
+      const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); };
+      const addSma = () => { pick("sma"); $("indSres").value = ""; $("indOn").value = ""; $("indOn").dispatchEvent(new Event("change")); $("indPeriod").value = "20"; $("indAdd").click(); flush(); return activeInds[activeInds.length - 1]; };
+      const atSize = async (name, size, period) => {    // the name charted over the period at the size, drawn: -> the drawn window
+        if (back) { back(); }
+        back = await stage({ chart: name });
+        click(periodBtn(period)); paint();
+        await until(() => lenIs(period), 30000);
+        $("stockInterval").value = size; $("stockInterval").dispatchEvent(new Event("change")); flush();
+        let W = null;
+        await until(() => { paint(); W = drawn(); return !!W && !W.pending && !!W.bv.src && !W.bv.src.loading && $("stockInterval").value === size; }, 90000);
+        return W;
+      };
+      const ask = async (W, specs) => { let e = null; const A = W.bv.src._args; await until(() => { e = _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], specs.join(",")); return !!e && !e.loading && (!!e.err || !!e.cols); }, 600000); if (!e || e.err || !e.cols) { throw new Error("the chart's ask: " + (e && e.err)); } return e; };
+      const counted = (C, S, fromFirst) => {             // THE FULL COUNT BY HAND: at every candle that traded, from its 20th in view, the mean of its last 20 closes; none at a slot with no trade; from the name's first candle (fromFirst), none before its 20th
+        const T = C.map((c, k) => c == null ? -1 : k).filter(k => k >= 0), bad = [];
+        S.forEach((s, k) => { if (C[k] == null && s != null) { bad.push("a value at slot " + k + ", which did not trade"); } });
+        T.forEach((k, j) => {
+          if (j < 19) { if (fromFirst && S[k] != null) { bad.push("a value at the " + (j + 1) + "th traded candle"); } return; }
+          const want = T.slice(j - 19, j + 1).reduce((m, i) => m + C[i], 0) / 20;
+          if (S[k] == null || Math.abs(S[k] - want) > 1e-9 * Math.max(1, Math.abs(want))) { bad.push("candle " + k + ": " + S[k] + " against " + want); }
+        });
+        return { T, bad, empty: C.length - T.length };
+      };
+      // 1. SNDK from its first candle, 1 day, SMA 20 through the add row
+      const sizes = [...$("stockInterval").options].map(o => o.value), day = sizes[0], smallest = sizes[sizes.length - 1];   // the box lists the sizes from the day down to the minute
+      const periods = [...$("stockPeriod").querySelectorAll("button")].map(b => b.textContent.trim()), week = periods.find(t => t.endsWith("W"));
+      const W1 = await atSize(ID.SNDK, day, "Max");
+      const sma = addSma(), sSpec = indSpec(sma, 0, 10);
+      const e1 = await ask(W1, ["close", sSpec]), C1 = e1.cols["close"] || [], S1 = e1.cols[sSpec] || [];
+      const one = counted(C1, S1, true), chipOk = activeInds.includes(sma) && !((e1.meta || {})[sSpec] || {}).error;
+      const case1 = one.T.length > 40 && one.bad.length === 0 && chipOk && S1[one.T[18]] == null && S1[one.T[19]] != null;
+      note = "1. SNDK 1 day: " + one.T.length + " traded candles, the SMA 20 first at the " + (S1.findIndex(v => v != null) === one.T[19] ? "20th" : "candle " + S1.findIndex(v => v != null)) + ", by hand " + (one.bad.length ? one.bad.slice(0, 3).join("; ") : "equal at every one") + ", the chip says nothing wrong " + chipOk + " -> " + case1;
+      // 2. the rule in the editor: buy while close above the SMA 20, sell while below, at the next open
+      pick("rule"); $("indAdd").click(); flush();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id;
+      await until(() => ruleVocab("close~s/" + day) !== undefined && ruleVocab(sSpec) !== undefined, 30000); flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const btn = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("the editor has no " + p2 + " " + f); } e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      const settle = async p2 => { await until(() => { const [o, k] = ruleEdAt(d, p2); return rowVocab(o[k]) !== undefined; }, 15000); flush(); };
+      while (d.rule.buy.length) { btn("dell", "buy.0"); }
+      while (d.rule.sell.length) { btn("dell", "sell.0"); }
+      btn("addl", "buy"); btn("addl", "sell");
+      for (const [p2, what] of [["buy.0.while.0", "above"], ["sell.0.while.0", "below"]]) {
+        set(p2, "chip", "candle"); set(p2, "part", "close"); set(p2, "res", day); await settle(p2);
+        set(p2, "what", what); set(p2, "obj", String(sma.id));
+      }
+      set("buy.0", "exec", "next_open"); set("sell.0", "exec", "next_open");
+      const rSpec = indSpec(d, 0, 10);
+      if (!rSpec) { throw new Error("the rule is unfinished: " + ruleText(d)); }
+      const e2 = await ask(W1, [rSpec]), R = ((e2.rects || {})[rSpec] || []).filter(x => x.a >= 0);
+      const firstIn = R.length ? R[0].a : null, noEarly = firstIn != null && firstIn > one.T[19];
+      $("sigPick").value = String(d.id); $("sigPick").dispatchEvent(new Event("change", { bubbles: true })); flush();   // the Strategy pane's Signal test of the same rule
+      const cs = await fetch("/candles?" + seriesQuery(...W1.bv.src._args.slice(0, 6))).then(r => r.json());   // the chart's own candles, the rows its indicator reply is aligned to
+      if (cs.error || !(cs.candles || []).length) { throw new Error("the chart's candles: " + (cs.error || "none")); }
+      const a = cs.candles.find(c => c && c.t != null).t, b = cs.candles[cs.candles.length - 1].tEnd, cfg = signalCfg();
+      const bt = await fetch(_btS.url(...btArgs("signal", 21, a, b, day))).then(r => r.json());
+      if (bt.error) { throw new Error(bt.error); }
+      const at = t => cs.candles.findIndex(c => c && c.t <= t && t < c.tEnd), leg0 = (bt.bt.legs || [])[0];
+      const paneFirst = leg0 ? (cs.candles[at(leg0.inT)] || {}).date : null, chartFirst = firstIn != null ? (cs.candles[firstIn] || {}).date : null;
+      const case2 = noEarly && !!cfg && $("strategy").value === "signal" && signalIndId === d.id && paneFirst != null && paneFirst === chartFirst;
+      note += " · 2. the rule's first entry on the chart " + chartFirst + " (candle " + firstIn + ", the 20th traded is " + one.T[19] + ") - no earlier " + noEarly + "; the Strategy pane's first " + paneFirst + " -> " + case2;
+      $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); signalIndId = sigWas; flush();
+      // 4. a thin name at the smallest candle size over a week: slots that did not trade, SMA 20 by hand over the candles that did
+      activeInds.splice(n0); _ruleEdId = edWas; flush();
+      const W4 = await atSize(ID.FXE, smallest, week);
+      const sma4 = addSma(), s4 = indSpec(sma4, 0, 10), e4 = await ask(W4, ["close", s4]);
+      const four = counted(e4.cols["close"] || [], e4.cols[s4] || []);
+      const c4 = (await fetch("/candles?" + seriesQuery(...W4.bv.src._args.slice(0, 6))).then(r => r.json())).candles || [];   // a name's chart lays the candles it traded: a slot it did not trade is a gap between two of them inside a session
+      const passed = c4.filter((c, k) => k > 0 && c && c4[k - 1] && c.t > c4[k - 1].tEnd && c.t - c4[k - 1].tEnd < 3600 * 1000).length;
+      const case4 = (four.empty > 0 || passed > 0) && four.T.length > 40 && four.bad.length === 0;
+      note += " · 4. FXE at " + smallest + " over a week: " + four.T.length + " traded candles, " + passed + " stretches inside a session with minutes that did not trade (passed over, no candle), " + four.empty + " slots laid with no trade, SMA 20 by hand " + (four.bad.length ? four.bad.slice(0, 3).join("; ") : "equal at every traded candle, none at the others") + " -> " + case4;
+      ok = case1 && case2 && case4;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.splice(n0); _ruleEdId = edWas; $("indPeriod").value = perWas; $("indOn").value = onWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); if (back) { back(); } flush(); }
+    log(ok, "the full count: SNDK from its first candle at 1 day - SMA 20 none over its first 19 traded candles, from the 20th the mean of its last 20 closes, its chip saying nothing wrong; a rule close above / below it enters no earlier than the next open after the 20th, its first trade the Strategy pane's first; a thin name at the smallest size - SMA 20 the mean of its last 20 traded candles, none at a slot that did not trade", note);
+  });
+
   await step("a name's line against its group: on a name's chart the add row offers close ÷ the others of its group, its one choice the grouping (the map's first); SMA takes it as its input; a rule built in the editor on the two runs with every entry and exit at the next open after the chart's own crossing, with its cluster and with its sector; read at another grouping than the chart's, not", async () => {
     const NAME = "a name's line against its group: on a name's chart the add row offers close ÷ the others of its group, its one choice the grouping (the map's first); SMA takes it as its input; a rule built in the editor on the two runs with every entry and exit at the next open after the chart's own crossing, with its cluster and with its sector; read at another grouping than the chart's, not";
     const back = await stage({ chart: ID.AAPL });
@@ -5925,10 +6009,12 @@
     try {
       const sizes = [...$("cmCad").options].map(o => o.value), cad = sizes[Math.min(sizes.length - 1, sizes.indexOf(paneRes("map")) + 2)];   // as the lifelong strategy's step: fewer re-formings, fewer lifelong clusters
       setMap("mapGroup", "tree"); setMap("cmWindow", "all"); setMap("cmCad", cad);
-      click(periodBtn("1Y")); paint();
-      await until(() => lenIs("1Y"), 15000);
+      click(periodBtn("Max")); paint();                 // A VIEW THAT HOLDS THE LINE'S FIRST CANDLES: the whole history, at 1 day candles
+      await until(() => lenIs("Max"), 30000);
+      $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change")); flush();
+      const asked = $("stockInterval").value;            // the size the view was set to: the drawn chart is read at it, nothing having reset it
       let W = null;
-      await until(() => { W = drawn(); return !!W && !W.pending && !!W.bv.src && !W.bv.src.loading; }, 30000);
+      await until(() => { paint(); W = drawn(); return !!W && !W.pending && !!W.bv.src && !W.bv.src.loading && $("stockInterval").value === asked; }, 60000);
       await until(() => { flush(); return !!_subjects && !!againstItem("name") && nameFacts(selectedTicker) !== undefined; }, 15000);
       const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); };
       const typeOpt = [...$("indType").options].find(o => o.value === "against"), offered = !!typeOpt && !typeOpt.disabled;
@@ -5979,14 +6065,16 @@
         const said = ((e.meta || {})[specs[2]] || {}).error || ((e.meta || {})[specs[0]] || {}).error;
         if (said) { throw new Error(g + ": " + said); }
         const r = e.cols[specs[0]] || [], s = e.cols[specs[1]] || [], R = (e.rects || {})[specs[2]] || [];
-        runs[g] = { B, specs, r, s, R, seam: seamOf(r, s, R), valued: r.filter(v => v != null).length, sValued: s.filter(v => v != null).length, secs };
-        parts.push(g + ": " + r.length + " candles, the line valued at " + runs[g].valued + ", its SMA 20 at " + runs[g].sValued + " (read from the series' first candle, never warmed up at the view's edge) ·SMA's input offers it " + B.smaTakes + " · the editor reads both " + B.editorReads + " · " + R.length + " trades · entries " + JSON.stringify(runs[g].seam.ins.slice(0, 6)) + " after crossings above " + JSON.stringify(runs[g].seam.ups.slice(0, 6)) + " · the seam " + runs[g].seam.ok + " · " + secs.toFixed(2) + " s · " + JSON.stringify(B.text.slice(0, 160)));
+        const first = r.findIndex(v => v != null);
+        runs[g] = { B, specs, r, s, R, first, seam: seamOf(r, s, R), valued: r.filter(v => v != null).length, sValued: s.filter(v => v != null).length, secs };
+        runs[g].from20 = first > 0 && s.slice(0, first + 19).every(v => v == null) && s[first + 19] != null;   // A WINDOW OF 20 IS 20 VALUES: no SMA over the line's first 19
+        parts.push(g + ": " + r.length + " candles, the line's first value at candle " + first + ", valued at " + runs[g].valued + ", its SMA 20 at " + runs[g].sValued + " - first at the line's 20th value " + runs[g].from20 + " ·SMA's input offers it " + B.smaTakes + " · the editor reads both " + B.editorReads + " · " + R.length + " trades · entries " + JSON.stringify(runs[g].seam.ins.slice(0, 6)) + " after crossings above " + JSON.stringify(runs[g].seam.ups.slice(0, 6)) + " · the seam " + runs[g].seam.ok + " · " + secs.toFixed(2) + " s · " + JSON.stringify(B.text.slice(0, 160)));
       }
       const C = runs.cluster, S = runs.sector;
       const broken = seamOf(S.r, S.s, C.R);              // BROKEN ON PURPOSE: the cluster's rule against the sector's chart lines
       const apart = C.specs[0] !== S.specs[0] && C.specs[0].includes("~g") && S.specs[0].includes("~g");
       const words = /close ÷ the others of its cluster/.test(C.B.text) && /close ÷ the others of its sector/.test(S.B.text);
-      ok = offered && mapFirst && apart && words && [C, S].every(x => x.B.smaTakes && x.B.editorReads && x.seam.ok && x.valued > 200 && x.valued === x.r.length && x.sValued === x.s.length) && !broken.ok;
+      ok = offered && mapFirst && apart && words && [C, S].every(x => x.B.smaTakes && x.B.editorReads && x.seam.ok && x.valued > 200 && x.valued === x.r.length - x.first && x.from20 && x.sValued === x.valued - 19) && !broken.ok;
       note = "offered on a name " + offered + " · its grouping " + JSON.stringify(among.map(x => x[0] + (x[1] ? " (greyed)" : ""))) + ", the map's first and chosen " + mapFirst + " · " + parts.join(" || ") + " · two groupings two lines " + apart + " · the words " + words
         + " · BROKEN ON PURPOSE (the cluster's rule on the sector's lines): the seam " + broken.ok + " (" + C.R.length + " trades against " + broken.ups.length + " crossings)";
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
@@ -6143,6 +6231,69 @@
       $("groupAvg").value = avgWas; $("indSres").value = sresWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; $("indOn").value = onWas; flush();
     }
     log(ok, "an indicator is drawn where what it measures is drawn", note);
+  });
+
+  // THE FULL COUNT ON A GROUP'S MEMBERS (case 3): a lifelong cluster's chart from the cluster's first candle at 1 day, each member ÷ the
+  // others, SMA 12 on it chosen under "on" by its words - each member's SMA begins at that member's 12th value of the line and is the mean
+  // of its last 12 values there, by hand from the served line; a member whose line begins later begins later by as much
+  await step("the full count on a group's members: a lifelong cluster from its first candle at 1 day, each member ÷ the others, SMA 12 on it chosen under 'on' by its words - each member's SMA begins at that member's 12th value of the line, the mean of its last 12 values, none where the line has none; a member that joined later begins later by as much", async () => {
+    let ok = false, note = "";
+    const n0 = activeInds.length, chartWas = _dockOpen.chart, sresWas = $("indSres").value, typeWas = $("indType").value, perWas = $("indPeriod").value, onWas = $("indOn").value, ivWas = $("stockInterval").value;
+    try {
+      const day = [...$("stockInterval").options].map(o => o.value)[0];   // the box lists the sizes from the day down to the minute
+      const g = { kind: "lineage", set: "sp500macro", window: "all", res: day, cadence: "1M" };
+      let L = null;
+      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 5000)); }
+      const listed = x => String(x.name).split("@")[1] || "";   // A SECURITY IS ITS PERMANENT ID: its first ticker and its first day
+      const lin = (L.lineages || []).filter(x => x.n > 1).sort((p, q) => listed(q).localeCompare(listed(p)))[0];   // the cluster named by the member listed last: it joined later than the others
+      if (!lin) { throw new Error("no lifelong cluster of more than one in the clustering"); }
+      _dockOpen.chart = true;
+      chartGroupAvg(tickerOf(lin.name), Object.assign({}, g, { id: lin.id, as_of: L.b }), "suite");
+      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      click(periodBtn("Max")); flush();                  // the cluster's whole life: from its first candle
+      await until(() => lenIs("Max"), 60000);
+      $("stockInterval").value = day; $("stockInterval").dispatchEvent(new Event("change")); flush();
+      const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); };
+      pick("others"); $("indSres").value = ""; $("indOn").value = ""; $("indAdd").click(); flush();
+      const P = activeInds[activeInds.length - 1];
+      if (P.key !== "others") { throw new Error("the add row added " + P.key); }
+      pick("sma");
+      const words = indLabel(P), byWords = [...$("indOn").options].find(o => o.textContent.trim() === words);
+      if (!byWords) { throw new Error("'on' does not offer the line by its words " + JSON.stringify(words) + ": " + JSON.stringify([...$("indOn").options].map(o => o.textContent.trim()))); }
+      $("indSres").value = ""; $("indOn").value = byWords.value; $("indOn").dispatchEvent(new Event("change")); $("indPeriod").value = "12"; $("indAdd").click(); flush();
+      const S = activeInds[activeInds.length - 1];
+      let got = null;
+      const read = () => {
+        const W = drawn(); if (!W || !W.bv.src || W.pending || W.bv.src.loading) { return null; }
+        const A = W.bv.src._args, at = sp => _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], sp), ready = e => !!e && !e.loading && !e.err && !!e.cols;
+        const sp = [P, S].map(d => indSpec(d, W.a, W.b)), es = sp.map(at);
+        if (es.some(e => e && e.err)) { throw new Error(es.map(e => e && e.err).join(" | ")); }
+        if (!es.every(ready)) { return null; }
+        return { W, line: layerLines(onSlots(es[0], W.bv), sp[0], "members"), sma: layerLines(onSlots(es[1], W.bv), sp[1], "members") };
+      };
+      await until(() => { paint(); got = read(); return !!got; }, 600000);
+      if (!got) { throw new Error("the line and its SMA 12 were not served"); }
+      const { W, line, sma } = got, smaOf = Object.fromEntries(sma.map(x => [x.id, x.arr]));
+      const per = line.map(m => {                         // BY HAND, member by member: the slots its line has a value, the SMA none before its 12th, from it the mean of its last 12 values, none where the line has none
+        const arr = m.arr, s = smaOf[m.id] || [], T = [], bad = [];
+        for (let t = W.a; t <= W.b; t++) { if (arr[t] != null) { T.push(t); } else if (s[t] != null) { bad.push("a value at slot " + t + " where the line has none"); } }
+        T.forEach((t, j) => {
+          if (j < 11) { if (s[t] != null) { bad.push("a value at its " + (j + 1) + "th value"); } return; }
+          const want = T.slice(j - 11, j + 1).reduce((acc, k) => acc + arr[k], 0) / 12;
+          if (s[t] == null || Math.abs(s[t] - want) > 1e-9 * Math.max(1, Math.abs(want))) { bad.push("slot " + t + ": " + s[t] + " against " + want); }
+        });
+        return { id: m.id, first: T[0], twelfth: T[11], values: T.length, bad };
+      }).filter(x => x.values > 0);
+      const firsts = per.map(x => x.first), later = Math.max(...firsts) > Math.min(...firsts);
+      const each = per.length > 1 && per.every(x => x.values >= 12 && x.bad.length === 0);
+      ok = each && later && !!byWords;
+      note = per.length + " members over " + (W.b - W.a + 1) + " slots; chosen under 'on' by " + JSON.stringify(words) + " · " + per.map(x => tickerOf(x.id) + ": line from slot " + x.first + ", SMA 12 from its 12th value at " + x.twelfth + (x.bad.length ? " WRONG " + x.bad.slice(0, 2).join("; ") : " by hand")).slice(0, 12).join(" · ") + " · a member joined later " + later;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      activeInds.splice(n0); _dockOpen.chart = chartWas; $("stockInterval").value = ivWas; $("stockInterval").dispatchEvent(new Event("change")); flush();
+      $("indSres").value = sresWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; $("indOn").value = onWas; flush();
+    }
+    log(ok, "the full count on a group's members: a lifelong cluster from its first candle at 1 day, each member ÷ the others, SMA 12 on it chosen under 'on' by its words - each member's SMA begins at that member's 12th value of the line, the mean of its last 12 values, none where the line has none; a member that joined later begins later by as much", note);
   });
 
   // ONE TREATMENT FOR A NAME NOT IN THE CLUSTER, IN BOTH PANES: a lifelong cluster whose members change inside the view - GLW's of the
@@ -6751,7 +6902,7 @@
     log(ok, "strategy chip, a swing's state: in while in an up-swing, out while in a down-swing, built in the editor, IS the swing turn at the next open, trade for trade", note);
   });
 
-  await step("ratio of two chips: range % opens at 21, wiggle takes no number, the ratio's two pickers exist only for the ratio type and list the chips on the chart; the served range % equals the mean true range / close over the last 21 candles, the ratio equals its two chips divided, and a ratio whose chip was removed asks for nothing", async () => {
+  await step("ratio of two chips: range % opens at 21, wiggle's box is its first candle, the ratio's two pickers exist only for the ratio type and list the chips on the chart; the served range % equals the mean true range / close over the last 21 candles, the ratio equals its two chips divided, and a ratio whose chip was removed asks for nothing", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
     let ok = false, note = "";
     try {
@@ -6762,7 +6913,7 @@
       const opens21 = $("indPeriod").value === "21" && $("indPeriodLbl").textContent === "candles";
       const r21 = add("rangepct", 21), r63 = add("rangepct", 63);
       $("indType").value = "wiggle"; $("indType").dispatchEvent(new Event("change")); flush();
-      const noBox = $("indPeriod").style.display === "none";
+      const noBox = $("indPeriod").style.display !== "none" && $("indPeriod").value === "20";   // THE WIGGLE'S FIRST CANDLE IS A FIELD: its box, at its usual 20
       const wg = add("wiggle", null);
       $("indType").value = "ratio"; $("indType").dispatchEvent(new Event("change")); flush();
       const shown = $("indRatA").style.display !== "none" && [...$("indRatA").options].some(o => o.value === String(r21.id)) && [...$("indRatB").options].some(o => o.value === String(wg.id)) && [...$("indRatA").options].some(o => o.value === "price");
@@ -6775,15 +6926,15 @@
       for (let i = t - 20; i <= t; i++) { const pc = k[i - 1].c; sum += (Math.max(k[i].h, pc) - Math.min(k[i].l, pc)) / k[i].c; }
       const want = 100 * sum / 21, a21 = r.cols[s21], aw = r.cols[sw], q = r.cols[s1];
       const math = Math.abs(a21[t] - want) < 1e-9 && Math.abs(q[t] - a21[t] / aw[t]) < 1e-12 && aw[18] == null && aw[19] != null && q[18] == null;
-      const labels = indLabel(q1) === "range % 21 \u00f7 wiggle (lifetime)" && indLabel(q2) === "range % 21 \u00f7 range % 63" && s1 === "rangepct:21~/~wiggle" && s2 === "rangepct:21~/~rangepct:63";
+      const labels = indLabel(q1) === "range % 21 \u00f7 wiggle 20 (lifetime)" && indLabel(q2) === "range % 21 \u00f7 range % 63" && s1 === "rangepct:21~/~wiggle:20" && s2 === "rangepct:21~/~rangepct:63";
       const hidKeeps = (() => { r21.hide = true; const v = indSpec(q1, 0, 10) === s1 && indRequests(0, 10).some(x => x.spec === s1); r21.hide = false; return v; })();   // hiding a chip the ratio reads does not hide the ratio
       activeInds.splice(activeInds.indexOf(wg), 1);
       const removed = indSpec(q1, 0, 10) === null && indLabel(q1).endsWith("(removed)") && !indRequests(0, 10).some(x => x.d === q1) && indSpec(q2, 0, 10) === s2;
       ok = hiddenForEma && opens21 && noBox && shown && refusedEmpty && math && labels && hidKeeps && removed;
-      note = "pickers hidden for EMA=" + hiddenForEma + ", range % opens at 21=" + opens21 + ", wiggle has no number box=" + noBox + ", the pickers list the chips and the price=" + shown + ", an empty side adds nothing=" + refusedEmpty + " | AAPL last bar: range % 21 = " + a21[t].toFixed(4) + " vs the candles' own " + want.toFixed(4) + ", ratio " + q[t].toFixed(4) + " = the two chips divided: " + math + " | labels and specs=" + labels + ", a hidden operand keeps the ratio=" + hidKeeps + ", a removed one ends it=" + removed;
+      note = "pickers hidden for EMA=" + hiddenForEma + ", range % opens at 21=" + opens21 + ", wiggle's box is its first candle, at 20=" + noBox + ", the pickers list the chips and the price=" + shown + ", an empty side adds nothing=" + refusedEmpty + " | AAPL last bar: range % 21 = " + a21[t].toFixed(4) + " vs the candles' own " + want.toFixed(4) + ", ratio " + q[t].toFixed(4) + " = the two chips divided: " + math + " | labels and specs=" + labels + ", a hidden operand keeps the ratio=" + hidKeeps + ", a removed one ends it=" + removed;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); $("indUnit").value = unitWas; $("indPeriod").value = perWas; flush(); }
-    log(ok, "ratio of two chips: range % opens at 21, wiggle takes no number, the ratio's two pickers exist only for the ratio type and list the chips on the chart; the served range % equals the mean true range / close over the last 21 candles, the ratio equals its two chips divided, and a ratio whose chip was removed asks for nothing", note);
+    log(ok, "ratio of two chips: range % opens at 21, wiggle's box is its first candle, the ratio's two pickers exist only for the ratio type and list the chips on the chart; the served range % equals the mean true range / close over the last 21 candles, the ratio equals its two chips divided, and a ratio whose chip was removed asks for nothing", note);
   });
 
 

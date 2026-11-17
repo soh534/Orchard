@@ -312,12 +312,7 @@ class Sourced:
                 raise ValueError("a universe's line is a value: %s" % I.spoken(spec))
             self.line = ul[1] + "~s" + (tk or own or "") if (_rk.is_spec(ul[1]) or "~g" in ul[1] or I.LINEAGE_RANK in ul[1]) else ul[1]   # A RANK, or a group's fact (2026-10-23), is read for a security: the tagged one, else the run's own name
             self.line = _gf.end_series(self.line, col or "top")             # A PLACE FROM THE BOTTOM: the same chip's other end, its own series on the door
-            for o in ul[0]:
-                om, okind, oout = I.line_machine(o)
-                if okind != "c":
-                    raise ValueError("%s reads whole candles: it takes no universe line" % I.spoken(o))
-                self.outers.append((om, oout))
-            self.outers.reverse()
+            self.outers = I.outers_of(reversed(ul[0]))                  # the indicators of it, inside out: stepped on its values (indicators.over)
             self.m, self.feed, self.side, self.ev = None, None, None, {}
             return
         if members and col is None and not self.swing and RL._reads_candles(base) and RL.group_take(base) != "line":   # A LINE OF WHOLE CANDLES ON A GROUP'S INSTRUMENT (2026-11-03, R6): its members', served by the source tagged with the instrument, its values fed as closes (one a group cannot take refused by name; its open is its own)
@@ -336,12 +331,7 @@ class Sourced:
                 pair.append(Sourced(m_.group(1), m_.group(2), self.sres if after else rule_res, own))
             self.pair = tuple(pair)
             self.dist = I.ratio_sep(spec) == I.DIST_SEP                       # a distance of the two (2026-10-21)
-            for o in rt[0]:                                               # the indicators of the ratio, inside out
-                om, okind, oout = I.line_machine(o)
-                if okind != "c":
-                    raise ValueError("%s reads whole candles: it takes no ratio as its line" % I.spoken(o))
-                self.outers.append((om, oout))
-            self.outers.reverse()
+            self.outers = I.outers_of(reversed(rt[0]))                  # the indicators of the ratio, inside out: stepped on its values (indicators.over)
             self.m = None
             return
         self.m = SwingWords(base) if self.swing else ValueWords(base, col)
@@ -355,26 +345,15 @@ class Sourced:
         if self.line is not None:                                        # a universe's line: its closes, in order, through the indicators of it
             if self.feed is None:
                 self.feed = CS.Closed(self.line, self.sres)
-            vals = []
-            for c in self.feed.upto(door, t_end):
-                v = c["c"]
-                for om, oout in self.outers:
-                    v = om.step(v)[oout]
-                vals.append((v, c["t_end"]))
-            return vals
+            got = self.feed.upto(door, t_end)
+            return list(zip(I.over(self.outers, [c["c"] for c in got]), [c["t_end"] for c in got]))
         if self.pair is not None:                                        # two sources: each side's values by its candle's end; the ratio at the ends both have (one size: the same ends when both traded), in order
             ba, bb = self._buf
             for side, buf in zip(self.pair, (ba, bb)):
                 for v, e in side.advance(door, name, t, t_end):
                     buf[e] = v
             ends = sorted(set(ba) & set(bb))
-            vals = []
-            for e in ends:
-                va, vb = ba.pop(e), bb.pop(e)
-                v = I.two_lines(va, vb, self.dist)                           # the one division (indicators.two_lines)
-                for om, oout in self.outers:
-                    v = om.step(v)[oout]
-                vals.append((v, e))
+            vals = list(zip(I.over(self.outers, [I.two_lines(ba.pop(e), bb.pop(e), self.dist) for e in ends]), ends))   # the one division (indicators.two_lines), the indicators of it on its values
             for buf in (ba, bb):                                             # a side's candle the other never had (it did not trade): not a ratio, dropped once the other has moved past it
                 for e in [e for e in buf if ends and e < ends[-1]]:
                     buf.pop(e)
@@ -637,7 +616,7 @@ class Rule(CS.CandleStrategy):
                 self._at_step[fk] = collections.deque(maxlen=3)
                 if k in self._whole:
                     self._whole[fk] = ([], [])
-        self._perm = {(k, size): [I.line_machine(x)[0::2] for x in chain] for k, sizes in self._per.items() for size, chain in sizes.items()}   # the line's averages, fed its candles' shares
+        self._perm = {(k, size): I.outers_of(chain) for k, sizes in self._per.items() for size, chain in sizes.items()}   # the line's averages, stepped on its candles' shares (indicators.over)
         self._shares = {}                                           # (its size, the size named, a candle's end) -> its share: the calendar's, kept
         self._steps = []                                            # the moments of those closes
         self._shist = {s: [] for s in self.swing_src}               # each swings indicator's state, likewise
@@ -710,10 +689,7 @@ class Rule(CS.CandleStrategy):
             self._whole[k][0].append(v)
             self._whole[k][1].append(t_end)
         for size in self._per.get(k, ()):
-            f = self._share_of(k[0], t_end, size)
-            for m, o in self._perm[(k, size)]:
-                f = m.step(f)[o] if f is not None else None
-            self._push((k[0], ("per", size)), f, t_end)
+            self._push((k[0], ("per", size)), I.over(self._perm[(k, size)], [self._share_of(k[0], t_end, size)])[0], t_end)
 
     def _share_of(self, src, t_end, size):
         """A CANDLE'S SHARE OF A CANDLE OF `size` (2026-10-18): the trading minutes of the line's candle ended at t_end over the minutes of
@@ -2273,6 +2249,50 @@ def _selftest():
         "(never the rule's), the machine over it stepped over their quotient; a machine over a machine over it too",
         all(v_ is not None and "refused" not in v_ for v_ in voc_s) and src_s.pair is not None and [p_.sres for p_ in src_s.pair] == [D_s, D_s] and len(src_s.outers) == 1,
         (voc_s, src_s.pair and [(p_.sres, p_.line) for p_ in src_s.pair]))
+    # THE SEAM FROM THE LINE'S FIRST VALUE: the name's close over a group's fact that begins at candle 25 - the chart's column (indicators, its candles from
+    # the series' first) and the engine's reading (Sourced, fed each side's candles as they end) of the line and of SMA 5 over it, equal at every candle
+    import math as _m_s
+    import group_facts as _gf_s
+
+    class _Fed:
+        """A hand door's feed: the candles ended by the moment asked, each once."""
+        def __init__(self, rows):
+            self.rows, self.k = rows, 0
+
+        def upto(self, door, t_end):
+            got = []
+            while self.k < len(self.rows) and self.rows[self.k]["t_end"] <= t_end:
+                got.append(self.rows[self.k])
+                self.k += 1
+            return got
+    first_s = 25
+    rows_x = [{"t": k * 100, "tEnd": k * 100 + 100, "t_end": k * 100 + 100, "label": str(k), "o": x, "h": x, "l": x, "c": x, "v": 1e6, "vw": x}
+              for k, x in enumerate(50.0 + 6.0 * _m_s.sin(k / 3.0) + 0.2 * k for k in range(60))]
+    rows_f = [dict(r_, c=40.0 + 4.0 * _m_s.cos(k / 4.0)) for k, r_ in enumerate(rows_x) if k >= first_s]
+    sma_s = "sma:5(" + bare_r + ")"
+    was_s = I.series_candles, I.dq._load, I._kept_values, _gf_s.candles, _gf_s.read_by
+    I.series_candles = lambda tk, g, r, t0, t1, e, o: [c_ for c_ in rows_x if t0 is None or c_["t"] >= t0]
+    I.dq._load, I._kept_values = (lambda: {}), (lambda spec, tk, r, e, cands: I._runs(spec, cands))
+    _gf_s.candles = lambda spec, size, name, t0=None, t1=None, eth="0": [dict(c_) for c_ in rows_f if t0 is None or c_["t"] >= t0]
+    _gf_s.read_by = lambda base, size, name, ats, parts=None: []                # the hand door holds no group table: the names a line read are not this seam's
+    try:
+        chart_s = I.indicators([bare_r, sma_s], ticker="T@1", res=DAY)
+    finally:
+        I.series_candles, I.dq._load, I._kept_values, _gf_s.candles, _gf_s.read_by = was_s
+    eng_s = {}
+    for spec_s in (bare_r, sma_s):
+        src_s = Sourced(spec_s, None, DAY, "T@1")
+        src_s.pair[0].feed, src_s.pair[1].feed = _Fed(rows_x), _Fed(rows_f)
+        eng_s[spec_s] = {}
+        for r_ in rows_x:
+            eng_s[spec_s].update({e_: v_ for v_, e_ in src_s.advance(None, "T@1", r_["t"], r_["t_end"])})
+    same_s = lambda a_, b_: (a_ is None and b_ is None) or (a_ is not None and b_ is not None and abs(a_ - b_) < 1e-9)
+    col_s = {s_: chart_s["cols"].get(s_) or [] for s_ in (bare_r, sma_s)}
+    chk("THE SEAM FROM THE LINE'S FIRST VALUE: a name's close over a group's fact that begins at candle 25 - the chart's column and the engine's reading of the line and of SMA 5 over it are equal at every candle from the line's first; the SMA has no value before the line's fifth (a window of 5 is 5 values), so every crossing the chart draws is one the engine reads",
+        all(len(col_s[s_]) == len(rows_x) for s_ in col_s) and all(col_s[s_][k] is None for s_ in col_s for k in range(first_s))
+        and all(same_s(col_s[s_][k], eng_s[s_].get(rows_x[k]["t_end"])) for s_ in col_s for k in range(first_s, len(rows_x)))
+        and col_s[sma_s][first_s + 3] is None and col_s[sma_s][first_s + 4] is not None and col_s[bare_r][first_s] is not None,
+        ({s_: col_s[s_][first_s - 1:first_s + 6] for s_ in col_s}, {s_: [eng_s[s_].get(rows_x[k]["t_end"]) for k in range(first_s - 1, first_s + 6)] for s_ in col_s}, chart_s.get("meta")))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
