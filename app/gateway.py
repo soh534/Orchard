@@ -490,6 +490,22 @@ def _gw_alive(pid):
     return procs.running(procs.of(pid))
 
 
+def check(o, now, log=None):
+    """One check of the owner's loop, its outcome said (rounds.said): a check that raises is said and tried again at the next check, and is
+    the loop's word at once - the supervisor's alert 'gateway failing' until a check passes."""
+    import rounds
+    log = log or say
+    try:
+        o.step(now)
+    except Exception as ex:
+        why = "%s: %s" % (type(ex).__name__, str(ex)[:300])
+        log("owner: %s - next check" % why)
+        rounds.said("gateway", why)
+        return False
+    rounds.said("gateway", None)
+    return True
+
+
 def own():
     f = S.read()
     if f and f.get("pid") and f["pid"] != os.getpid() and procs.running(procs.of(f["pid"])):   # OWED: the session fact records bare pids (its owner's, the Java's) - see _gw_alive
@@ -501,10 +517,7 @@ def own():
     last_head = time.time()
     while True:
         time.sleep(CHECK_S)
-        try:
-            o.step(time.time())
-        except Exception as ex:
-            say("owner: %s: %s - next check" % (type(ex).__name__, str(ex)[:200]))
+        check(o, time.time())
         if time.time() - last_head >= 60:
             last_head = time.time()
             h = procs.head(ROOT)
@@ -560,6 +573,9 @@ class _World:
 
 def _selftest():
     import socket
+    import rounds
+    started_on = paths.STATE
+    left = rounds.held(started_on)                       # the state this rig was started on: its rounds as they lie, compared at the end
     ok = True
 
     def chk(nm, cond, note=""):
@@ -634,6 +650,22 @@ def _selftest():
     got = procs.port_owners(p_)
     srv.close()
     chk("port_owner: a listening socket of this process names this process (its pid and its moment), and none once closed", got == [procs.me()] and procs.port_owners(p_) == [], str((got, procs.me())))
+    # 10. a check that raises is the loop's word at once (rounds), cleared by the next check that passes
+    import rounds
+    import tempfile
+    was_state, said_ = paths.STATE, []
+    try:
+        paths.STATE = Path(tempfile.mkdtemp(prefix="orchard-gateway-rounds-"))
+        bent = type("Bent", (), {"step": lambda self, now: (_ for _ in ()).throw(PermissionError("[WinError 5] Access is denied: 'session.json.tmp'"))})()
+        passed = check(bent, T0, log=said_.append)
+        chk("a check that raises is said, the loop goes on, and the gateway's round word is failing, in its words",
+            passed is False and any("next check" in m for m in said_) and "Access is denied" in rounds.failing().get("gateway", ""), (said_, rounds.failing()))
+        w = _World(pid=555); o = owner(w, fact={"java_pid": 555, "phase": "authenticated", "generation": 1}); o.begin(T0)
+        chk("...and the next check that passes clears it", check(o, T0 + CHECK_S, log=said_.append) and "gateway" not in rounds.failing(), rounds.failing())
+    finally:
+        paths.STATE = was_state
+    chk("THE RIG LEFT THE STATE IT WAS STARTED ON UNTOUCHED: its rounds folder (each word's bytes, or its absence) is as it was at the rig's first line",
+        rounds.held(started_on) == left, (left, rounds.held(started_on)))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

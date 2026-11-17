@@ -136,7 +136,9 @@ def _worker():
     store is missing sessions but a world stands (2026-11-03) -> (the audit after a build) -> the 1-minute candles of CANDLE_SET. Every
     transition writes the status; any exception becomes the status' error and ends this pass."""
     import ingest
+    import rounds
     _feed()
+    failed = None
     try:
         _w.update(phase="sync", prog=None, started=_dt.datetime.now().isoformat(timespec="seconds"))
         write_status()
@@ -187,10 +189,12 @@ def _worker():
         _candles(prog)                                             # the dataset is current again: the universe's candles, a budget a pass
     except Exception as e:
         _w["error"] = {"where": _w.get("phase") or "refresh", "msg": f"{type(e).__name__}: {str(e)[:280]}", "when": _dt.datetime.now().isoformat(timespec="seconds")}
+        failed = "%s: %s: %s" % (_w.get("phase") or "refresh", type(e).__name__, str(e)[:280])
         print(f"refresh {_w.get('phase')} FAILED: {e}", flush=True)
     finally:
         _w.update(phase=None, prog=None)
         write_status()
+        rounds.said("refresh", failed)                             # A LOOP'S ROUND IS SAID: a pass that raised is the supervisor's alert 'refresh failing' at once, until a pass ends without raising
 
 
 FEED_LOOK = 5.0                                       # seconds between looks at whether the market's reply is older than the feed's candle length
@@ -206,12 +210,15 @@ def _feed():
 
         def run():
             import ingest
+            import rounds
             said = None
             while True:
                 try:
                     ingest.live_feed()
                     said = None
+                    rounds.said("refresh feed", None)
                 except Exception as e:
+                    rounds.said("refresh feed", "%s: %s" % (type(e).__name__, str(e)[:300]))   # A LOOP'S ROUND IS SAID: a step that raised is the alert 'refresh feed failing' at once, until a step passes
                     if said != str(e)[:80]:
                         said = str(e)[:80]
                         note_error("the market's reply", e)
@@ -560,6 +567,11 @@ def _selftest():
     """Status derivation rig: each state renders the right JSON from injected real-shaped state; a raised
     failure lands as failed with its message; a store read failure is itself a status."""
     global STATUS, ASKED
+    import rounds
+    import tempfile as _tf
+    started_on = paths.STATE
+    left = rounds.held(started_on)
+    paths.STATE = Path(_tf.mkdtemp(prefix="orchard-refresh-rig-"))   # A RIG SAYS ITS ROUNDS UNDER A STATE OF ITS OWN, from its first line to its exit: never restored - this process ends with the rig, and the feed thread the rig starts never ends (it says its rounds here until the process exits)
     fails = []
     now = _dt.datetime(2026, 8, 18, 18, 0, 0)
     base = {"expected": 2167, "present": 2167, "missing": [], "through": "2026-08-17", "calendar_through": "2026-08-17", "target": "2026-08-17"}
@@ -719,6 +731,7 @@ def _selftest():
         import index_list as _il
         _il.refresh(_il.Hand({_il.PAGES["members"]: (1, 1, _il.members_page([("AAA", "A Co", "Energy", "1")])), _il.PAGES["changes"]: (2, 1, _il.changes_page([("January 3, 2020", "AAA", "A Co", "", "")]))}))   # the list a pass has read before its worker
         # a raised failure inside the worker lands as failed with the message
+        import rounds as _rnd
         real_sync = ingest.sync
         ingest.sync = lambda progress=None: (_ for _ in ()).throw(RuntimeError("Polygon 503 (rigged)"))
         try:
@@ -728,6 +741,9 @@ def _selftest():
         s = status(now, facts=FX, edgar=ED, store=base, through="2026-08-17")
         if s["state"] != "failed" or "RuntimeError: Polygon 503 (rigged)" not in s["note"] or s["error"]["where"] != "sync":
             fails.append(f"raised failure: {s['state']} {s['note']} {s['error']}")
+        said_raised = _rnd.failing().get("refresh", "")
+        if "Polygon 503 (rigged)" not in said_raised:
+            fails.append(f"A PASS THAT RAISES IS SAID AT ONCE: the refresh's round word is not failing: {_rnd.failing()}")
         # a stale sync error must not outlive a CLEAN sync: previous pass failed (HTTP 502), this pass's sync is clean but the
         # target is merely unposted (store incomplete -> the worker returns before build) -> the state is 'waiting', not 'failed'
         _w["error"] = {"where": "sync", "msg": "2026-08-18: HTTP 502", "when": now.isoformat()}
@@ -741,6 +757,8 @@ def _selftest():
         s = status(now, facts=FX, edgar=ED, store=dict(base, missing=["2026-08-18"], target="2026-08-18"), through="2026-08-17")
         if s["state"] != "waiting" or s["error"] is not None:
             fails.append(f"stale sync error survived a clean sync: {s['state']} {s['error']}")
+        if "refresh" in _rnd.failing():
+            fails.append(f"...and the next pass that ends without raising clears it: {_rnd.failing()}")
         # THE CANDLES THAT MUST EXIST (2026-10-08): a clean sync with a current dataset asks the universe's 1-minute candles, once a pass
         asked_c = []
         real = (ingest.sync, ingest.store_status, ingest.sync_candles, globals()["dataset_stale"], globals()["candle_stretches"], globals()["_world_stands"])
@@ -926,6 +944,11 @@ def _selftest():
     print(("PASS  " if ok else "FAIL  ") + "THE REFRESH IS ITS OWN PROCESS: a real process makes its first pass where its starter stands (the supervisor names it the machine's, below normal), read back from the system, ends when the supervisor is gone, and exits 'code changed' for the supervisor to start it again", (first, gone, code2) if not ok else "")
     if not ok:
         fails.append("the process")
+    untouched = rounds.held(started_on) == left
+    print(("PASS  " if untouched else "FAIL  ") + "THE RIG LEFT THE STATE IT WAS STARTED ON UNTOUCHED: its rounds folder (each word's bytes, or its absence) is as it was at the rig's first line",
+          "" if untouched else (left, rounds.held(started_on)))
+    if not untouched:
+        fails.append("the state it was started on")
     print("refresh status selftest:", "PASS" if not fails else "FAIL: " + " | ".join(fails))
     return not fails
 
