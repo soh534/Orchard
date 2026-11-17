@@ -3552,7 +3552,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     }
     if (d.key === "swings" || d.key === "swbreak" || d.key === "swturn") {   // the swing family: lines + marks + day-lines + trade rectangles, all from the server (bar space)
       const S = src(r), meta = (S.meta || {})[r.spec] || {};
-      const thrLbl = (meta.atr || meta.wig) ? (meta.auto ? "auto " + (meta.k ? meta.k : "—") : d.period) + (meta.wig ? "×wiggle" : "×ATR") + (meta.thrLast != null ? " → " + (meta.thrLast * 100).toFixed(1) + "%" : "") : d.period + "%";   // the DUK law: an adaptive threshold SHOWS its resolved %
+      const thrLbl = (meta.atr || meta.wig) ? (meta.auto ? "auto " + (meta.k ? meta.k : "—") : d.period) + (meta.wig ? "×wiggle" : "×ATR") + (meta.size ? " → " + (meta.size.thr * 100).toFixed(2) + "% as of the close of " + nyLabel(meta.size.at) : "") : d.period + "%";   // the DUK law: an adaptive threshold SHOWS its resolved % - the open swing's size, read at its extreme's close (the server's swings.said_size), and that moment
       if (d.key === "swings") {
         lines.push({ name: "swings " + thrLbl + (meta.closes ? " \u00b7 on closes" : ""), arr: C[r.spec + ":zig"] || [], color: d.color, w: 1.2 });
         lines.push({ name: "unconfirmed leg", arr: C[r.spec + ":tail"] || [], color: d.color, w: 1.2, dash: "6,4" });   // the leg the eye sees but the rule has not confirmed: to the running extreme, dashed

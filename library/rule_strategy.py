@@ -107,7 +107,6 @@ class SwingWords:
         self.closes = q["basis"] in ("cl", "vw")
         self.unit = (SW.AtrUnit() if q["sunit"] == "atr" else SW.WiggleUnit(window=q["swin"])) if q["sunit"] in ("atr", "wig") else None
         self.zz = SW.ZigZag()
-        self.t_prev = None if q["sunit"] else k / 100.0
         self.khi = self.klo = None
         self.bU = self.bD = None
         self.i = -1
@@ -142,7 +141,9 @@ class SwingWords:
             elif hitD:
                 self.bD, self.bU = kd, None
                 ev["breakdown"] = (_down(o, dn), {"delay": i - piv[kd]["conf"]})
-        v = self.zz.update(h, l, self.t_prev)
+        u = self.unit.update(rh, rl, rc) if self.unit is not None else None
+        t = (u * self.k if u is not None else None) if self.unit is not None else self.k / 100.0   # the unit as of this close: the size an extreme this candle makes carries
+        v = self.zz.update(h, l, t)
         if v is not None:
             if v["hi"]:
                 self.khi = len(piv) - 1
@@ -152,21 +153,18 @@ class SwingWords:
                 self.klo = len(piv) - 1
                 self.side = 1
                 ev["upturn"] = (_up(o, v["lvl"]), {"delay": v["conf"] - v["i"]})
-        if self.unit is not None:
-            u = self.unit.update(rh, rl, rc)
-            self.t_prev = u * self.k if u is not None else None
         return ev
 
     def levels(self):
         """Each event's level for the next candle, as known at this close: {event: (level, {"delay": n if that candle makes it})}."""
         out = {}
         i = self.i + 1
-        z, t = self.zz, self.t_prev
-        if t is not None and z.hiP is not None:
-            if z.d >= 0:
-                out["downturn"] = (z.hiP * (1 - t), {"delay": i - z.hiI})
-            if z.d <= 0:
-                out["upturn"] = (z.loP * (1 + t), {"delay": i - z.loI})
+        z = self.zz
+        dn, up = z.levels()                                       # each at its own extreme's size
+        if dn is not None:
+            out["downturn"] = (dn, {"delay": i - z.hiI})
+        if up is not None:
+            out["upturn"] = (up, {"delay": i - z.loI})
         piv = z.piv
         if self.khi is not None and self.khi != self.bU:
             out["breakup"] = (piv[self.khi]["px"], {"delay": i - piv[self.khi]["conf"]})

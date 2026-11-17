@@ -254,7 +254,8 @@ def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None, run_res=N
     stg = runs[-1]["strategy"]
     now = _said_at(runs, at)                                  # the unit and the stop as of the visible candle's moment: its last decision ended by then
     st_k = stg.k2 if stg.stop else None
-    meta = {"engine": True, "k": stg.k, "thrLast": (now["thr"] if now else None) if q["sunit"] else None, "atr": q["sunit"] == "atr", "wig": q["sunit"] == "wig", "side": q["side"],
+    size = {"thr": now["size"], "at": now["size_at"] // 1_000_000} if (now and now["size"] is not None) else None   # the open swing's turn size and the moment it was read, its extreme's close (swings.said_size: the chip's words)
+    meta = {"engine": True, "k": stg.k, "size": size, "atr": q["sunit"] == "atr", "wig": q["sunit"] == "wig", "side": q["side"],
             "execution": ex.words(), "reads": ex.reads(), "assumed": sum(1 for x in tagged if x[7]), "halted": _halts(runs, at)}
     if q["basis"] == "cl":
         meta["closes"] = True
@@ -688,16 +689,17 @@ def _selftest():
         sw_, tr_ = both(chart_, size_, None)
         swb, trb = both(chart_, size_, last_ - 5)
         tail_ = [v for v in sw_["cols"]["tail"] if v is not None]
-        lvl = lambda m_: tail_[-1] * ((1 - m_["thrLast"]) if sw_["marks"][-1]["dir"] == "up" else (1 + m_["thrLast"]))   # the next turn's level from the running extreme
+        lvl = lambda m_: tail_[-1] * ((1 - m_["size"]["thr"]) if sw_["marks"][-1]["dir"] == "up" else (1 + m_["size"]["thr"]))   # the next turn's level from the running extreme, at its own size
+        same = lambda a_, b_: a_ is not None and b_ is not None and abs(a_["thr"] - b_["thr"]) < 1e-12 and a_["at"] == b_["at"]
         buy_ = [m_ for m_ in tr_["marks"] if m_["t"] == last_ and m_["dir"] == "up"]
-        said3.append((sw_["meta"]["thrLast"], tr_["meta"]["thrLast"], swb["meta"]["thrLast"], trb["meta"]["thrLast"]))
-        chk("ONE CUT FOR EVERY CHART READER - %s: inside the candle under way the structure and the turn say one unit (%s) and one next level (%s), the up-turn at the series' candle that ended before it is the structure's last mark, the turn's buy at the open of the candle under way is in the reply; scrolled back 5 candles, one unit again"
-            % ("on the chart's own candles" if chart_ is scands3 else "on another series' candles", round(sw_["meta"]["thrLast"], 6), round(lvl(sw_["meta"]), 4)),
-            abs(sw_["meta"]["thrLast"] - tr_["meta"]["thrLast"]) < 1e-12 and abs(lvl(sw_["meta"]) - lvl(tr_["meta"])) < 1e-9
+        said3.append((sw_["meta"]["size"], tr_["meta"]["size"], swb["meta"]["size"], trb["meta"]["size"]))
+        chk("ONE CUT FOR EVERY CHART READER - %s: inside the candle under way the structure and the turn say one size read at one moment (%s) and one next level (%s), the up-turn at the series' candle that ended before it is the structure's last mark, the turn's buy at the open of the candle under way is in the reply; scrolled back 5 candles, one size again, another swing's"
+            % ("on the chart's own candles" if chart_ is scands3 else "on another series' candles", sw_["meta"]["size"], round(lvl(sw_["meta"]), 4)),
+            same(sw_["meta"]["size"], tr_["meta"]["size"]) and abs(lvl(sw_["meta"]) - lvl(tr_["meta"])) < 1e-9
             and sw_["marks"][-1]["dir"] == "up" and len(buy_) == 1 and abs(buy_[0]["v"] - rows3[-1]["o"]) < 1e-9 and any(r_["a"] == last_ and r_["why"] == "open" for r_ in tr_["rects"])
-            and abs(swb["meta"]["thrLast"] - trb["meta"]["thrLast"]) < 1e-12 and abs(swb["meta"]["thrLast"] - sw_["meta"]["thrLast"]) > 1e-9,
-            (sw_["meta"]["thrLast"], tr_["meta"]["thrLast"], swb["meta"]["thrLast"], trb["meta"]["thrLast"], sw_["marks"][-1:], tr_["marks"][-2:]))
-    chk("...one structure, however it is asked: the chart's own candles and another series' say the same unit inside the candle under way", abs(said3[0][0] - said3[1][0]) < 1e-12, said3)
+            and same(swb["meta"]["size"], trb["meta"]["size"]) and not same(swb["meta"]["size"], sw_["meta"]["size"]),
+            (sw_["meta"]["size"], tr_["meta"]["size"], swb["meta"]["size"], trb["meta"]["size"], sw_["marks"][-1:], tr_["marks"][-2:]))
+    chk("...one structure, however it is asked: the chart's own candles and another series' say the same size inside the candle under way", said3[0][0] == said3[1][0], said3)
     # ONE DECODE OF A RULE PER ASK: inside an ask a rule is read and checked once, each reader its own copy; outside, every read reads it
     import rules as RL_d
     import rule_strategy as RS_d

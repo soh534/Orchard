@@ -85,23 +85,22 @@ class Swing(CS.CandleStrategy):
         self._units = {(u, w): (SW.AtrUnit() if u == "atr" else SW.WiggleUnit(window=w)) for u, w in {(self.q["sunit"], self.q["swin"]), (self.q["stunit"], self.q["stwin"])}
                        if u in ("atr", "wig")}
         self._zz = SW.ZigZag()
-        self._t_prev = None if self.q["sunit"] else self.k / 100.0
         self._khi = self._klo = None                              # the last confirmed high / low: its index in the zigzag's pivots
         self._brokenU = self._brokenD = None                      # the break events' bookkeeping (swings.break_events)
         self._i = -1
-        self._bars = []                                           # every closed candle: {i, date, t, t_end, last} - where a fill belongs
-        self.cols = {"date": [], "t": [], "t_end": [], "pos": [], "stop": [], "wait": [], "thr": [], "dist": []}   # thr / dist: the turn size and the stop's distance each decision placed - what the chart says of the run as of a moment
+        self._bars = []                                           # every closed candle: {i, date, start, t, t_end, t_close} - where a fill belongs, when its close was set
+        self.cols = {"date": [], "t": [], "t_end": [], "pos": [], "stop": [], "wait": [], "size": [], "size_at": [], "dist": []}   # size / size_at / dist: the open swing's turn size, the moment it was read (its extreme's close) and the stop's distance each decision placed - what the chart says of the run as of a moment
         self.fl = []                                              # the fills in the chart's words: (bar, in | out, price, why)
         return {"inpos": False, "entry_px": None, "entry_i": None, "entry_t": None, "entry_how": None, "entry_session": None, "best": None, "lvl": None,
                 "re_pos": False, "floor": None, "prev_buy": None, "rest": None, "lost": False, "pending": None, "exit_pending": None,
-                "placed": None, "wait_next": None, "nf": 0, "thr": None, "dist": None, "run": (0, None, None), "leg": 0, "ph": None, "pl": None,
+                "placed": None, "wait_next": None, "nf": 0, "dist": None, "run": (0, None, None), "lv": (None, None), "leg": 0, "ph": None, "pl": None,
                 "entered_i": None, "entry_lvl": None, "start_lvl": None, "start_rest": None, "exit_levels": []}
 
     def _structure(self):
-        return (self._units, self._zz, self._t_prev, self._khi, self._klo, self._brokenU, self._brokenD, self._i)
+        return (self._units, self._zz, self._khi, self._klo, self._brokenU, self._brokenD, self._i)
 
     def _set_structure(self, s):
-        self._units, self._zz, self._t_prev, self._khi, self._klo, self._brokenU, self._brokenD, self._i = s
+        self._units, self._zz, self._khi, self._klo, self._brokenU, self._brokenD, self._i = s
 
     def _step(self, c):
         self._i += 1
@@ -131,7 +130,10 @@ class Swing(CS.CandleStrategy):
             elif hitD:
                 self._brokenD, self._brokenU = kd, None
                 ev = (-1, _fill_down(o, dn))
-        v = self._zz.update(h, l, self._t_prev)
+        uv = {u: x.update(rh, rl, rc) for u, x in self._units.items()}
+        su, tu = (self.q["sunit"], self.q["swin"]), (self.q["stunit"], self.q["stwin"])
+        thr = (uv[su] * self.k if uv[su] is not None else None) if su[0] else self.k / 100.0   # the unit as of this close: the size an extreme this candle makes carries
+        v = self._zz.update(h, l, thr)
         if v is not None:
             if v["hi"]:
                 self._khi = len(piv) - 1
@@ -139,17 +141,13 @@ class Swing(CS.CandleStrategy):
                 self._klo = len(piv) - 1
             if not self.brk:
                 ev = (-1, _fill_down(o, v["lvl"])) if v["hi"] else (1, _fill_up(o, v["lvl"]))
-        uv = {u: x.update(rh, rl, rc) for u, x in self._units.items()}
-        su, tu = (self.q["sunit"], self.q["swin"]), (self.q["stunit"], self.q["stwin"])
-        thr = (uv[su] * self.k if uv[su] is not None else None) if su[0] else self.k / 100.0
-        self._t_prev = thr
         dist = None
         if self.stop in ("trail", "fixed"):
             dist = (uv[tu] * self.k2 if uv[tu] is not None else None) if tu[0] in ("atr", "wig") else self.k2 / 100.0
         leg = 0 if not piv else (-1 if piv[-1]["hi"] else 1)
         t_close = c.get("t_close") or (XT.price_end(self._cal, c["t_end"]) if c.get("t_end") is not None else None)   # the moment its close is set
         return {"i": i, "date": c.get("date"), "t": c.get("t"), "t_end": c.get("t_end"), "t_close": t_close, "o": o, "h": h,
-                "l": l, "c": cl, "ev": ev, "thr": thr, "dist": dist, "run": self._zz.run, "leg": leg, "ph": self._zz.ph, "pl": self._zz.pl}
+                "l": l, "c": cl, "ev": ev, "size": self._zz.size(), "dist": dist, "run": self._zz.run, "lv": self._zz.levels(), "leg": leg, "ph": self._zz.ph, "pl": self._zz.pl}
 
     # ---- reading through the door (the candles: candle_strategy.CandleStrategy)
     def _after_fill(self, door, st, t_end):
@@ -174,7 +172,7 @@ class Swing(CS.CandleStrategy):
         bar = None
         for c in self._new_candles(door):
             bar = self._step(c)
-            self._bars.append({"i": bar["i"], "date": bar["date"], "start": c.get("dateStart", c.get("date")), "t": c["t"], "t_end": c["t_end"]})
+            self._bars.append({"i": bar["i"], "date": bar["date"], "start": c.get("dateStart", c.get("date")), "t": c["t"], "t_end": c["t_end"], "t_close": bar["t_close"]})
             while k < len(fills) and self._in(fills[k], self._bars[-1]):
                 self._fill(st, fills[k], bar["i"])
                 k += 1
@@ -277,7 +275,7 @@ class Swing(CS.CandleStrategy):
                 st["lvl"] = fl_(st["best"] * (1 - sgn * bar["dist"]), st["floor"])
             elif self.stop == "swing":
                 st["lvl"] = fl_(bar["pl"] if sgn > 0 else bar["ph"], st["floor"])
-        st.update(thr=bar["thr"], dist=bar["dist"], run=bar["run"], leg=bar["leg"], ph=bar["ph"], pl=bar["pl"])
+        st.update(dist=bar["dist"], run=bar["run"], lv=bar["lv"], leg=bar["leg"], ph=bar["ph"], pl=bar["pl"])
         own = bar["ev"] is not None and bar["ev"][0] == sgn
         if st["rest"] is not None and (bar["leg"] != sgn or own):
             st["rest"] = None                                     # THE SWING'S DIRECTION: a re-entry rests only while the swing runs with the side; the side's own event takes over
@@ -304,7 +302,9 @@ class Swing(CS.CandleStrategy):
         self.cols["pos"].append(sgn if st["inpos"] else 0)
         self.cols["stop"].append(stop_col)
         self.cols["wait"].append(wait_col)
-        self.cols["thr"].append(bar["thr"])
+        sz = bar["size"]
+        self.cols["size"].append(sz["thr"] if sz is not None else None)
+        self.cols["size_at"].append(self._bars[sz["i"]]["t_close"] if sz is not None else None)   # the extreme's candle is closed: it is this one or an earlier one
         self.cols["dist"].append(bar["dist"])
 
     def _judge_now(self, st, pbar, door):
@@ -323,7 +323,7 @@ class Swing(CS.CandleStrategy):
             ext = part[0] if sgn > 0 else part[1]
             if st["best"] is None or ((ext > st["best"]) if sgn > 0 else (ext < st["best"])):
                 st["best"] = ext
-        st.update(thr=pbar["thr"], dist=pbar["dist"], run=pbar["run"], leg=pbar["leg"], ph=pbar["ph"], pl=pbar["pl"])
+        st.update(dist=pbar["dist"], run=pbar["run"], lv=pbar["lv"], leg=pbar["leg"], ph=pbar["ph"], pl=pbar["pl"])
         if st["inpos"]:
             if self.stop == "trail" and self.ex.stop == "replaced" and pbar["dist"] is not None:
                 st["lvl"] = fl_(st["best"] * (1 - sgn * pbar["dist"]), st["floor"])
@@ -343,14 +343,8 @@ class Swing(CS.CandleStrategy):
     # ---- the orders
     def _exit_levels(self, st):
         sgn = self.sgn
-        d, hiP, loP = st["run"]
-        thr = st["thr"]
-        end_px = None                                             # the swing's confirmation level against the side, as of this decision
-        if thr is not None:
-            if sgn > 0 and d >= 0 and hiP is not None:
-                end_px = hiP * (1 - thr)
-            elif sgn < 0 and d <= 0 and loP is not None:
-                end_px = loP * (1 + thr)
+        dn, up = st["lv"]
+        end_px = dn if sgn > 0 else up                            # the swing's confirmation level against the side, as of this decision: at its extreme's own size
         kd = self._klo if sgn > 0 else self._khi                  # the break's own exit: the last confirmed level against the side
         return end_px, kd
 
@@ -449,7 +443,7 @@ class Swing(CS.CandleStrategy):
                 st["wait_next"] = st["rest"]
             return out, keep
         d, hiP, loP = st["run"]
-        thr = st["thr"]
+        dn, up = st["lv"]
         entries = []
         if self.brk:
             ku = self._khi if sgn > 0 else self._klo
@@ -457,11 +451,10 @@ class Swing(CS.CandleStrategy):
             if ku is not None and ku != broken_with:
                 ev_own = piv[kd]["px"] if kd is not None else None  # the break re-arms the level against it: the exit is the last confirmed level, broken before or not
                 entries.append(("turn", piv[ku]["px"], ev_own, swing_now))
-        elif thr is not None:
-            if sgn > 0 and d <= 0 and loP is not None:
-                entries.append(("turn", loP * (1 + thr), None, loP))      # the turn confirms the running low: the swing stop sits under it
-            elif sgn < 0 and d >= 0 and hiP is not None:
-                entries.append(("turn", hiP * (1 - thr), None, hiP))
+        elif sgn > 0 and up is not None:
+            entries.append(("turn", up, None, loP))                       # the turn confirms the running low at its own size: the swing stop sits under it
+        elif sgn < 0 and dn is not None:
+            entries.append(("turn", dn, None, hiP))
         if st["rest"] is not None:
             entries.append(("re-entry", st["rest"], ev_held, swing_now))
         for kind, lvl, ev_lvl, sw_lvl in entries:
@@ -530,9 +523,9 @@ def _selftest():
     rl = run_swing("T", "swturnfixedpctre", [10, 5], tape(days, flat(mins)), cal, execution=X("swturnfixedpctre", "resting", "resting"))[0]
     got = [(b, d, r9(p), w) for b, d, p, w in rl["fills"]]
     want = [(2, "in", 104.5, "entry"), (4, "out", 99.275, "stop"), (5, "in", 104.6, "re-entry"), (6, "out", 104.5, "stop")]
-    chk("RESTING BUYS BY HAND: the turn bought at its confirmation level 104.5; the fixed stop 99.275 sold before the swing end 99.0; the re-entry rests at 104.5 and fills at 104.6, the open of the finest candle that jumped past it; its stop floored at the lost buy sells at 104.5",
+    chk("RESTING BUYS BY HAND: the turn bought at its confirmation level 104.5; the fixed stop 99.275 sold before the swing end 99.0; the re-entry rests at 104.5 and fills at 104.6, the open of the finest candle that jumped past it; its stop floored at the lost buy sells at 104.5; the walk's first candle places its level like any other (108.9 = its low 99 + 10 %, resting through the second candle)",
         got == want and rl["cols"]["pos"] == [0, 0, 1, 1, 0, 1, 0] and [r9(x) for x in rl["cols"]["stop"]] == [None, None, 99.275, 99.275, 99.275, 104.5, 104.5]
-        and [r9(x) for x in rl["cols"]["wait"]] == [None, None, 104.5, None, None, 104.5, None] and rl["result"].assumed == [], str((got, rl["cols"])))
+        and [r9(x) for x in rl["cols"]["wait"]] == [None, 108.9, 104.5, None, None, 104.5, None] and rl["result"].assumed == [], str((got, rl["cols"])))
 
     # 3. THE TWO STOPS BY HAND: the same turn with a 5 % trail (swturntrailpct 10 5)
     days3 = days[:3] + [C(D[3], 105, 110, 104, 104.2), C(D[4], 104.3, 104.4, 103, 103.5)]
@@ -715,8 +708,9 @@ def _selftest():
     S.run(stw2, "T", srcv, cal)
     wig = _sw.yardstick("wig", [d_["h"] for d_ in dlyv], [d_["l"] for d_ in dlyv], [d_["c"] for d_ in dlyv])
     vw2 = [(p["i"], p["conf"], r9(p["px"])) for p in _sw.lines(vwd, vwd, [(u * 2 if u is not None else None) for u in wig])["piv"]]
-    chk("THE VWAP'S TURN SIZE IS THE REAL RANGES': on a 2x wiggle turn the unit is the real highs, lows and closes' wiggle (= the highs-and-lows chip's), the zigzag the VWAP's",
-        r9(stw2._t_prev) == r9(wig[-1] * 2) and [(p["i"], p["conf"], r9(p["px"])) for p in stw2._zz.piv] == vw2, str((stw2._t_prev, wig[-1] * 2)))
+    sz2 = stw2._zz.size()
+    chk("THE VWAP'S TURN SIZE IS THE REAL RANGES': on a 2x wiggle turn the open swing's size is the real highs, lows and closes' wiggle at its extreme (= the highs-and-lows chip's), the zigzag the VWAP's",
+        sz2 is not None and r9(sz2["thr"]) == r9(wig[sz2["i"]] * 2) and [(p["i"], p["conf"], r9(p["px"])) for p in stw2._zz.piv] == vw2, str((sz2, wig[-1] * 2)))
     quiet_days = {dlyv[40]["date"], dlyv[41]["date"], dlyv[77]["date"]}
     dlyq = [dict(d_, vw=None) if d_["date"] in quiet_days else d_ for d_ in dlyv]
     stq = Swing("T", "swturnvwfixedpct", [3, 2], 1, X("swturnvwfixedpct", "next_open", "next_open"))

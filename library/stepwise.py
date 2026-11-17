@@ -4,8 +4,8 @@ not closed.
 
   AtrUnit   the trailing ATR as a fraction of price (swings.trail_atr_pct, value for value).
   WiggleUnit  the stock's own wiggle, the median true range / close over the whole history so far (swings.wiggle_pct, value for value).
-  ZigZag    the swing structure: the same walk as swings.pivots - a bar judged against the running extreme as of the previous bar and the
-            threshold as of the previous bar; the pivots, the running state after every bar (the trace swings.lines calls `run`), the
+  ZigZag    the swing structure: the same walk as swings.pivots - a bar judged against the running extreme as of the previous bar at the
+            size read at that extreme's candle; the pivots, the running state after every bar (the trace swings.lines calls `run`), the
             last confirmed high and low (its ph / pl).
   Band      the Bollinger band as known at the previous close: the mean +- k population sd of the n closes before it.
 
@@ -125,54 +125,79 @@ class WiggleUnit:
 
 
 class ZigZag:
-    """The swing structure, bar by bar (swings.pivots' walk): bar i is judged against the running extreme as of bar i-1 and the threshold
-    as of bar i-1 (`t_prev`); a bar that crosses the confirmation level confirms the pivot there, whatever else it did; only a bar that
-    confirms nothing moves the running extremes. After each bar: `piv` (the pivots, each {i, px, hi, conf, lvl}), `run` (the running
-    state (direction, running high, running low) as swings.lines traces it), `ph` / `pl` (the last confirmed high / low price)."""
+    """The swing structure, bar by bar (swings.pivots' walk). A SWING'S TURN SIZE IS READ AT ITS EXTREME: each running extreme carries the
+    unit as it stood at the candle that made it (`t`, handed in with that candle - known at its close), re-read only when a new extreme
+    is made; bar i is judged against the running extreme as of bar i-1 at that extreme's own size, so a slide's own wide candles never
+    widen the fall it must make. A bar that crosses the confirmation level confirms the pivot there, whatever else it did; only a bar
+    that confirms nothing moves the running extremes. A candle with no unit is passed over (nothing without a size can be the extreme
+    of a swing measured by one), so the walk begins at the first candle with a unit: it is the first high and the first low, its trace
+    written and its levels placed like any other candle's. After each bar: `piv` (the pivots, each {i, px, hi, conf, lvl, thr}), `run`
+    (the running state (direction, running high, running low) as swings.lines traces it), `ph` / `pl` (the last confirmed high / low
+    price), `levels()` the next candle's two confirmation levels, `size()` the open swing's size and the candle it was read at."""
 
     def __init__(self):
         self.i = -1
         self.piv = []
         self.d, self.hiI, self.hiP, self.loI, self.loP = 0, -1, None, -1, None
+        self.hiT = self.loT = None
         self.run = (0, None, None)
         self.ph = self.pl = None
 
-    def peek(self, h, l, t_prev):
+    def levels(self):
+        """(down, up): the price the next candle must reach to confirm the running high (None while the swing runs down) and the running
+        low (None while it runs up), each at its own extreme's size."""
+        if self.hiP is None:
+            return None, None                                     # no candle with a unit yet: no extreme, nothing to confirm
+        dn = self.hiP * (1 - self.hiT) if self.d >= 0 else None
+        up = self.loP * (1 + self.loT) if self.d <= 0 else None
+        return dn, up
+
+    def size(self):
+        """The open swing's turn size and the candle it was read at, {thr, i}: the running high's in an up-swing, the running low's in a
+        down-swing; None before the first turn, while both extremes are open (swings.lines' `size`)."""
+        if self.d > 0:
+            return {"thr": self.hiT, "i": self.hiI}
+        if self.d < 0:
+            return {"thr": self.loT, "i": self.loI}
+        return None
+
+    def peek(self, h, l):
         """What the NEXT bar would confirm if it ended with this high and low (a candle so far), without stepping: +1 a low (the swing
         turns up), -1 a high (it turns down), 0 nothing - the same test update applies, in the same order."""
         i = self.i + 1
-        if h is None or l is None or t_prev is None or self.hiP is None:
+        if h is None or l is None or self.hiP is None:
             return 0
-        if self.d >= 0 and self.hiI < i and l <= self.hiP * (1 - t_prev):
+        if self.d >= 0 and self.hiI < i and l <= self.hiP * (1 - self.hiT):
             return -1
-        if self.d <= 0 and self.loI < i and h >= self.loP * (1 + t_prev):
+        if self.d <= 0 and self.loI < i and h >= self.loP * (1 + self.loT):
             return 1
         return 0
 
-    def update(self, h, l, t_prev):
-        """Bar i (the next one) with its high and low. Returns the pivot it confirmed, or None."""
+    def update(self, h, l, t):
+        """Bar i (the next one) with its high and low, and the unit as of its close (`t`, the size an extreme it makes carries). Returns
+        the pivot it confirmed, or None."""
         self.i += 1
         i = self.i
-        if h is None or l is None or t_prev is None:
-            return None
+        if h is None or l is None or t is None:
+            return None                                           # a candle with no price or no unit is passed over
+        v = None
         if self.hiP is None:
             self.hiI = self.loI = i
             self.hiP, self.loP = h, l
-            return None                                           # the first bar with a threshold starts the walk; the trace keeps its last value (swings.pivots' own order)
-        v = None
-        if self.d >= 0 and self.hiI < i and l <= self.hiP * (1 - t_prev):
-            v = {"i": self.hiI, "px": self.hiP, "hi": True, "conf": i, "lvl": self.hiP * (1 - t_prev)}
+            self.hiT = self.loT = t                               # the first candle with a unit starts the walk: its own high and low are the first extremes
+        elif self.d >= 0 and self.hiI < i and l <= self.hiP * (1 - self.hiT):
+            v = {"i": self.hiI, "px": self.hiP, "hi": True, "conf": i, "lvl": self.hiP * (1 - self.hiT), "thr": self.hiT}
             self.d = -1
-            self.loI, self.loP = i, l
-        elif self.d <= 0 and self.loI < i and h >= self.loP * (1 + t_prev):
-            v = {"i": self.loI, "px": self.loP, "hi": False, "conf": i, "lvl": self.loP * (1 + t_prev)}
+            self.loI, self.loP, self.loT = i, l, t
+        elif self.d <= 0 and self.loI < i and h >= self.loP * (1 + self.loT):
+            v = {"i": self.loI, "px": self.loP, "hi": False, "conf": i, "lvl": self.loP * (1 + self.loT), "thr": self.loT}
             self.d = 1
-            self.hiI, self.hiP = i, h
+            self.hiI, self.hiP, self.hiT = i, h, t
         else:
             if self.d >= 0 and h >= self.hiP:
-                self.hiI, self.hiP = i, h
+                self.hiI, self.hiP, self.hiT = i, h, t
             if self.d <= 0 and l <= self.loP:
-                self.loI, self.loP = i, l
+                self.loI, self.loP, self.loT = i, l, t
         if v is not None:
             self.piv.append(v)
             if v["hi"]:
@@ -272,18 +297,17 @@ def _selftest():
             thr = [(v * k if v is not None else None) for v in unit] if unit is not None else k / 100.0
             full = _sw.lines(H, L, thr)
             z = ZigZag(); u = AtrUnit() if unit_kind == "atr" else WiggleUnit() if unit_kind == "wig" else None
-            t_prev = None if u is not None else k / 100.0              # a fixed percent is known before the first bar; a unit only from the bar after its first value
             for i, b in enumerate(t):
-                pk = z.peek(b["h"], b["l"], t_prev)
-                vv = z.update(b["h"], b["l"], t_prev)
+                uv = u.update(*_hlc(b)) if u is not None else None
+                t_now = (uv * k if uv is not None else None) if u is not None else k / 100.0   # the unit as of this candle's close
+                pk = z.peek(b["h"], b["l"])
+                vv = z.update(b["h"], b["l"], t_now)
                 if pk != (0 if vv is None else (-1 if vv["hi"] else 1)):
                     ok_z = False; first_bad = first_bad or ("peek", ti, unit_kind, k, i, pk, vv)
-                uv = u.update(*_hlc(b)) if u is not None else None
-                t_prev = (uv * k if uv is not None else None) if u is not None else k / 100.0
                 ph_full = full["ph"][i]; pl_full = full["pl"][i]
                 if full["run"][i] != z.run or ph_full != z.ph or pl_full != z.pl:
                     ok_z = False; first_bad = first_bad or (ti, unit_kind, k, i, full["run"][i], z.run, ph_full, z.ph, pl_full, z.pl)
-            key = lambda ps: [(p["i"], p["px"], p["hi"], p["conf"], round(p["lvl"], 12)) for p in ps]
+            key = lambda ps: [(p["i"], p["px"], p["hi"], p["conf"], round(p["lvl"], 12), round(p["thr"], 12)) for p in ps]
             if key(z.piv) != key(full["piv"]):
                 ok_z = False; first_bad = first_bad or (ti, unit_kind, k, "piv")
             n_piv += len(z.piv)
