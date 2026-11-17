@@ -5576,7 +5576,7 @@
     const ownWords = k => [...Object.values(_subjects.kinds).map(K => ((K.machines || []).find(x => x.key === k) || {}).words), (_subjects.kinds.name.parts.find(x => x.key === k) || {}).words, (_language[k] || {}).words].filter(Boolean).concat([""])[0].toLowerCase();   // its one words: the first that says it
     const KEYS = Object.keys(_machines).concat(Object.keys(_language), _subjects.kinds.name.parts.map(x => x.key)).filter(k => /^[a-z][a-z0-9]+$/.test(k) && (!ownWords(k).split(/[^a-z0-9]+/).includes(k) || ["flow"].includes(k)));   // a key that is no word of its own words ('ret', 'nvwap', 'dollars'), and the money flow's, the case's own example; a key that is a word of its words ('each', 'spectrum', 'others') is a word   // a key whose words are not the key itself: 'ret', 'std', 'nvwap', 'flow', 'dollars'
     const wordsRe = k => new RegExp(ownWords(k).split(" n ").map(x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(" [0-9., ]+ "), "g");   // its own words, a number where they say n
-    const keysIn = t => { const u = " " + t.toLowerCase() + " "; return KEYS.filter(k => { const w = ownWords(k), rest = w ? u.replace(wordsRe(k), " ") : u; return new RegExp("[^a-z0-9]" + k + "[^a-z0-9]").test(rest); }).concat(/~|\$[a-z]|[a-z]+:\d|[a-z]\(/.test(t) ? ["(a spelling)"] : []); };   // a key said where its words should be, or a spelling
+    const keysIn = t => { const u = " " + t.toLowerCase() + " "; return KEYS.filter(k => { const w = ownWords(k), rest = w ? u.replace(wordsRe(k), " ") : u; return new RegExp("[^a-z0-9]" + k + "[^a-z0-9]").test(rest); }).concat(/~|\$[a-z]|[a-z]+:\d|[a-z]\(/.test(t) ? ["(a spelling)"] : [], (t.match(/[A-Z][A-Z0-9]+/g) || []).filter(w => _machines[w.toLowerCase()] && !String(_machines[w.toLowerCase()].words).split(/\s+/).includes(w))); };   // a key said where its words should be, or a spelling; ANY machine's key in capitals outside that machine's own words (/machines: 'LAG 21', 'RET 1')
     const ruleRowLines = async () => {                 // case 1: the buy / sell rules, a row added, its source list as shown
       typeBy("buy / sell rules"); const R = addIt(); if (!R) { throw new Error("no rule added: " + $("indDecides").textContent); }
       _ruleEdId = R.id; flush();
@@ -5638,7 +5638,7 @@
   // THE REST OF THE MENU RULE on MU (cases 1, 3 and 5).
   await step("the rest of the menu rule on MU with SMA 20 and RSI 14, every entry chosen by its words: 1 a rule row's source list holds the candle's facts and the chart's lines once each, no saved line nobody added; 3 net flow, price vs VWAP and vol regime say their parts beside the add row as 'on' names them, no key; 5 the type menu's three groups, a greyed reason with no key", async () => {
     let ok = false, note = "";
-    const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, sresWas = $("indSres").value, onWas = $("indOn").value, perWas = $("indPeriod").value, edWas = _ruleEdId;
+    const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, sresWas = $("indSres").value, onWas = $("indOn").value, perWas = $("indPeriod").value, edWas = _ruleEdId, amongWas = $("indAmong").value;   // the grouping too: the preset sweep passes types that keep their grouping across types
     try {
     const byWords = (sel, w) => { const o = [...$(sel).options].find(o2 => o2.textContent.replace(/\s+/g, " ").trim() === w || o2.textContent.replace(/\s+/g, " ").trim().startsWith(w + " - ")); if (!o) { throw new Error("no entry '" + w + "' in " + sel + ": " + [...$(sel).options].map(o2 => o2.textContent).slice(0, 40).join(" | ")); } return o; };
     const typeBy = w => { const o = byWords("indType", w); $("indType").value = o.value; $("indType").dispatchEvent(new Event("change")); flush(); return o; };   // a type chosen by the words it shows
@@ -5648,7 +5648,7 @@
     const ownWords = k => [...Object.values(_subjects.kinds).map(K => ((K.machines || []).find(x => x.key === k) || {}).words), (_subjects.kinds.name.parts.find(x => x.key === k) || {}).words, (_language[k] || {}).words].filter(Boolean).concat([""])[0].toLowerCase();   // its one words: the first that says it
     const KEYS = Object.keys(_machines).concat(Object.keys(_language), _subjects.kinds.name.parts.map(x => x.key)).filter(k => /^[a-z][a-z0-9]+$/.test(k) && (!ownWords(k).split(/[^a-z0-9]+/).includes(k) || ["flow"].includes(k)));   // a key that is no word of its own words ('ret', 'nvwap', 'dollars'), and the money flow's, the case's own example; a key that is a word of its words ('each', 'spectrum', 'others') is a word   // a key whose words are not the key itself: 'ret', 'std', 'nvwap', 'flow', 'dollars'
     const wordsRe = k => new RegExp(ownWords(k).split(" n ").map(x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(" [0-9., ]+ "), "g");   // its own words, a number where they say n
-    const keysIn = t => { const u = " " + t.toLowerCase() + " "; return KEYS.filter(k => { const w = ownWords(k), rest = w ? u.replace(wordsRe(k), " ") : u; return new RegExp("[^a-z0-9]" + k + "[^a-z0-9]").test(rest); }).concat(/~|\$[a-z]|[a-z]+:\d|[a-z]\(/.test(t) ? ["(a spelling)"] : []); };   // a key said where its words should be, or a spelling
+    const keysIn = t => { const u = " " + t.toLowerCase() + " "; return KEYS.filter(k => { const w = ownWords(k), rest = w ? u.replace(wordsRe(k), " ") : u; return new RegExp("[^a-z0-9]" + k + "[^a-z0-9]").test(rest); }).concat(/~|\$[a-z]|[a-z]+:\d|[a-z]\(/.test(t) ? ["(a spelling)"] : [], (t.match(/[A-Z][A-Z0-9]+/g) || []).filter(w => _machines[w.toLowerCase()] && !String(_machines[w.toLowerCase()].words).split(/\s+/).includes(w))); };   // a key said where its words should be, or a spelling; ANY machine's key in capitals outside that machine's own words (/machines: 'LAG 21', 'RET 1')
     const ruleRowLines = async () => {                 // case 1: the buy / sell rules, a row added, its source list as shown
       typeBy("buy / sell rules"); const R = addIt(); if (!R) { throw new Error("no rule added: " + $("indDecides").textContent); }
       _ruleEdId = R.id; flush();
@@ -5685,15 +5685,24 @@
         const said = $("indDecides").textContent.replace(/\s+/g, " ").trim(), keyed = keysIn(said);
         c3.push({ w, ok: !keyed.length && parts.every(x => said.includes(x)), said, keyed });
       }
+      const swept = [];                              // EVERY PRESET SAYS ITS PARTS WITH NO KEY: each entry of the presets group, chosen by its words, its parts read beside the add row
+      for (const o of [...$("indType").querySelectorAll('optgroup[label="presets"] option')].filter(o2 => !o2.disabled)) {
+        $("indType").value = o.value; $("indType").dispatchEvent(new Event("change")); flush();
+        await until(() => { flush(); return $("indDecides").dataset.says === "1" && !!$("indDecides").textContent; }, 15000);
+        const said = $("indDecides").textContent.replace(/\s+/g, " ").trim(), keyed = keysIn(said);
+        swept.push({ w: o.textContent.replace(/\s+/g, " ").trim(), said, keyed });
+      }
+      const c3all = swept.length > 3 && swept.every(x => !x.keyed.length);
       const c5 = typeMenu();
-      ok = c1.ok && c1on && c3.every(x => x.ok) && c5.ok;
+      ok = c1.ok && c1on && c3.every(x => x.ok) && c3all && c5.ok;
       note = "case 1: " + (c1.ok && c1on) + " (" + c1.texts.join(" | ") + (c1.twice.length ? "; twice: " + c1.twice.join(", ") : "") + (c1.saved.length ? "; nobody added: " + c1.saved.join(", ") : "") + ")"
         + " · case 3: " + c3.every(x => x.ok) + " (" + c3.map(x => x.w + ": '" + x.said + "'" + (x.keyed && x.keyed.length ? " keys " + x.keyed.join(",") : "")).join("; ") + ")"
+        + " · every preset with no key: " + c3all + " (" + swept.length + " swept" + swept.filter(x => x.keyed.length).map(x => "; " + x.w + ": '" + x.said + "' keys " + x.keyed.join(",")).join("") + ")"
         + " · case 5: " + c5.ok + " (groups " + c5.groups.join(" / ") + (c5.keyed.length ? "; a key in: " + c5.keyed.slice(0, 3).join(" | ") : "") + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       activeInds.splice(n0); selectedTicker = tkWas; _dockOpen.chart = chartWas; _ruleEdId = edWas; flush();
-      $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indSres").value = sresWas; $("indOn").value = onWas; $("indPeriod").value = perWas; flush();
+      $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indSres").value = sresWas; $("indOn").value = onWas; $("indPeriod").value = perWas; $("indAmong").value = amongWas; flush();
     }
     log(ok, "the rest of the menu rule on MU with SMA 20 and RSI 14, every entry chosen by its words: 1 a rule row's source list holds the candle's facts and the chart's lines once each, no saved line nobody added; 3 net flow, price vs VWAP and vol regime say their parts beside the add row as 'on' names them, no key; 5 the type menu's three groups, a greyed reason with no key", note);
   });

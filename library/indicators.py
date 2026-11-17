@@ -725,7 +725,9 @@ WORDS = {"open": "open", "high": "high", "low": "low", "close": "close", "volume
          "flow": "money flow", "adx": "ADX", "atr": "ATR", "beta": "beta vs SPY", "boll": "Bollinger", "cmf": "CMF", "cmffine": "CMF (fine)", "streak": "candle streak", "chop": "choppiness index",
          "crsi": "Connors RSI", "ibs": "IBS", "ema": "EMA", "impact": "impact λ", "kama": "KAMA", "macd": "MACD", "rangepct": "range %", "ret": "return", "rsi": "RSI", "secavg": "sector avg",
          "secspy": "sector vs SPY", "sma": "SMA", "std": "spread over n candles", "spectrum": "spectrum EMA", "align": "spectrum alignment", "subavg": "subsector avg", "subsec": "subsector vs sector", "sum": "sum over n candles",
-         "vwema": "VWEMA", "rbeta": "vs market β", "rsec": "vs sector", "rspy": "vs SPY", "rsub": "vs subsector", "nvwap": "VWAP (net $)", "rvwap": "VWAP (range)", "wiggle": "wiggle (lifetime)"}
+         "vwema": "VWEMA", "rbeta": "vs market β", "rsec": "vs sector", "rspy": "vs SPY", "rsub": "vs subsector", "nvwap": "VWAP (net $)", "rvwap": "VWAP (range)", "wiggle": "wiggle (lifetime)",
+         "lag": "the value n candles back", "ln": "ln", "wma": "WMA", "hull": "Hull MA", "kalman": "Kalman trend", "poly": "quadratic fit", "effort": "volume effort", "effpct": "volume rarity",
+         "offex": "off-exchange share", "fmacd": "MACD of the accumulated money flow", "frate": "MACD of money flow"}   # EVERY MACHINE HAS WORDS: the rig refuses a machine without them, so no key is ever said in their place
 MEMBER_LEAVES = {"othersgeo": "the geometric average of the others"}   # the lines a member has only as a member of a group: read inside each, bound to the group on view and that member (group_line.each)
 MEMBER_PLACES = {"rank": "its rank among the group's members", "placed": "how many of the group's members are ranked"}   # A MEMBER'S PLACE AMONG THE GROUP ON VIEW, BY A LINE (group_facts.place_among, the one definition): rank(line), placed(line) - written without a grouping, inside each(...) on a group's chart; with one (~g<grouping>) they are a name's own, among the group its grouping gives it
 NO_EACH = "each member's line reads a group's members: a name's chart is one name, with no members"   # said where an each is asked of a name, and in the add row's menu (subjects)
@@ -2587,7 +2589,7 @@ def _same_words(head):
         return MEMBER_PLACES[head]
     leaf = re.match(r"^([a-z][a-z0-9]*):([0-9.,]+)(?::([a-z]+))?$", head.split("~")[0])
     if leaf:
-        w, nums = WORDS.get(leaf.group(1), leaf.group(1).upper()), leaf.group(2).replace(",", ", ")
+        w, nums = WORDS.get(leaf.group(1), leaf.group(1)), leaf.group(2).replace(",", ", ")   # a machine by its words (every machine has them); a name the language does not know, as it was written
         said = w.replace(" n ", " " + nums + " ") if " n " in w else w + " " + nums   # a machine with numbers: its words with its numbers ('return 1', 'spread over 21 candles', 'SMA 20'), never its key
         return said + (" " + leaf.group(3) if leaf.group(3) else "")
     bare = head.split("~")[0]
@@ -3843,6 +3845,10 @@ def _selftest():
          said_ == ["sum over 21 candles of money flow", "(close % above (sum over 21 candles of dollar volume / sum over 21 candles of volume))", "VWAP (net $)", "for each member: SMA 20 of the geometric average of the others",
                    "for each member: EMA 4 of SMA 3 of close", "for each member: change of RSI 14 of close", "for each member: close"]
          and all(WORDS[k] for k in REGISTRY if k in ("open", "high", "low", "close", "volume", "dollars", "flow")), said_)
+    usual_ = {k: ",".join(str(p[1]) for p in PARAMS.get(k, [])) for k in REGISTRY}
+    keyed_ = {k: t for k, t in ((k, spoken(k + (":" + n if n else ""))) for k, n in usual_.items()) if any(w.lower() in REGISTRY and w not in WORDS.get(w.lower(), "").split() for w in re.findall(r"[A-Z][A-Z0-9]+", t))}
+    chk2("EVERY MACHINE HAS WORDS, AND NO KEY IN CAPITALS IS SAID FOR THEM: each machine of the registry is in WORDS; each said at its usual numbers holds no machine's key in capitals outside that machine's own words (LAG 21, RET 1)",
+         not (set(REGISTRY) - set(WORDS)) and not keyed_ and made_of("$mom121:231,21") == "return 231 of the value 21 candles back" and spoken("lag:21") == "the value 21 candles back", {"no words": sorted(set(REGISTRY) - set(WORDS)), "keyed": keyed_, "12-1": made_of("$mom121:231,21")})
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 

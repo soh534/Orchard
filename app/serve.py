@@ -2617,9 +2617,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import indicators as _ind
             out = {}
             for name, (_ctor, kind, outs, bare, _measure) in _ind.REGISTRY.items():
-                out[name] = {"reads": kind, "lines": None if (bare is not None or callable(outs)) else list(outs),   # a machine read by its bare output lists none; one whose outputs follow its numbers lists none either
+                out[name] = {"reads": kind, "words": _ind.WORDS[name], "lines": None if (bare is not None or callable(outs)) else list(outs),   # a machine read by its bare output lists none; one whose outputs follow its numbers lists none either
                              "source": not callable(outs) and name not in _ind.BENCH_NEEDS and name not in _ind.NEEDS_FLOW and name not in _ind.WINDOWED,
-                             "params": [list(p) for p in _ind.PARAMS.get(name, [])]}   # the numbers it takes: (what each means, its usual value, its least) - indicators.PARAMS, the one place (2026-10-21)
+                             "params": [list(p) for p in _ind.PARAMS.get(name, [])]}   # words: the machine's own (indicators.WORDS, every machine has them, n where its number goes); the numbers it takes: (what each means, its usual value, its least) - indicators.PARAMS, the one place (2026-10-21)
             out[_ind.EACH] = {"reads": "c", "lines": None, "source": True, "params": [], "leaves": dict(_ind.MEMBER_LEAVES), "says": _ind.EACH_WORDS}   # says: the words of a line read for each member, its line's words in the hole
             for k_ in ("place", "placed"):                     # A MEMBER'S PLACE AMONG ITS GROUP, AND HOW MANY HOLD ONE: one line as its input (the add row's 'on')
                 out[k_] = {"reads": "c", "lines": None, "source": True, "params": []}   # EACH (a line written for one name, made for every member): one line as its input, and the leaves a member has besides a name's
