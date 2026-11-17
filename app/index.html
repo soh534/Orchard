@@ -2795,15 +2795,24 @@ async function savedDo(d, act) {                     // save or delete the name 
   fillSaved();
 }
 const _drawn = shallowReactive({});                  // a line's spec -> where it is drawn, the server's word (rules.drawn): "candles", "over" (its input's pane) or "own"; absent while asked
-const _vocab = shallowReactive({}), _vocabAsked = new Set();   // A REACTIVE CACHE (2026-11-01): a rule whose words land becomes complete for whoever read them (the charts asking its run) // an indicator's spec on the chart -> its words as the engine reads it: {family, when, while, measures} | {refused} | null (it speaks none) | {error}; absent while asked
+const _vocab = shallowReactive({}), _vocabAsked = new Map();   // the ask of each key -> its landing (vocabLanded awaits it). A REACTIVE CACHE (2026-11-01): a rule whose words land becomes complete for whoever read them (the charts asking its run) // an indicator's spec on the chart -> its words as the engine reads it: {family, when, while, measures} | {refused} | null (it speaks none) | {error}; absent while asked
 function ruleVocab(spec) {                           // asked with the chart's security: what a line measures there (a line with no source measures the chart's price - 2026-10-09, a line against another line)
   if (!spec) { return null; }
   const key = spec + "|" + (selectedTicker || "");
   if (!(key in _vocab) && !_vocabAsked.has(key)) {
-    _vocabAsked.add(key);
-    fetch("/vocab?s=" + encodeURIComponent(spec) + "&chart=" + encodeURIComponent(selectedTicker || "")).then(r => r.json()).catch(e => ({ error: String(e) })).then(j => { _vocab[key] = j.error ? { error: j.error } : j.words; if (j.drawn) { _drawn[spec] = j.drawn; } });   // the words landed: whoever read them follows (the chips row, the editor, the charts)
+    _vocabAsked.set(key, fetch("/vocab?s=" + encodeURIComponent(spec) + "&chart=" + encodeURIComponent(selectedTicker || "")).then(r => r.json()).catch(e => ({ error: String(e) })).then(j => { _vocab[key] = j.error ? { error: j.error } : j.words; if (j.drawn) { _drawn[spec] = j.drawn; } }));   // the words landed: whoever read them follows (the chips row, the editor, the charts)
   }
   return _vocab[key];
+}
+function showUnitOf(d) {                             // A LINE ADDED IS DRAWN: the volume pane shows one unit at a time, so a line added there turns it to the unit the line measures (dollars or shares). Where a line is drawn is the server's word (homeOf reads it, absent while asked): the pane turns when that word lands, the chip still on the chart
+  vocabLanded(indSpec(d, 0, 10)).then(() => {
+    const cb = $("volDollar"), want = d.of === "dollars";
+    if (activeInds.some(x => x.id === d.id) && homeOf(d) === "vol" && cb.checked !== want) { cb.checked = want; cb.dispatchEvent(new Event("change")); }
+  });
+}
+function vocabLanded(spec) {                         // the server's words on a line (and where it is drawn) once they have landed: asked now if never asked
+  ruleVocab(spec);
+  return _vocabAsked.get(spec + "|" + (selectedTicker || "")) || Promise.resolve();
 }
 const _groupWord = shallowReactive({});              // a line's spec -> how a group's row takes it: the server's word (rule_strategy.group_word)
 function ruleGroupWord(spec) {
@@ -3292,7 +3301,7 @@ function indSpecLine(d, a, b) {                      // A CHIP'S SPEC WITHOUT WH
   const x = activeInds.find(y => y.id === d.ofId), inner = x ? indSpecLine(x, a, b) : null;
   return inner ? s + "(" + inner + (d.ofCol ? ":" + d.ofCol : "") + ")" : null;
 }
-function indOfLabel(d) { if (d.of) { const t = savedOf(d.of); if (t) { return t.words + (t.holes.length ? " " + ((d.of.split(":")[1]) || t.usual) : ""); } return partWords(d.of); } if (d.ofLine) { return indLabel(d.ofLine); } if (d.ofId == null) { return null; } const x = activeInds.find(y => y.id === d.ofId); return x ? indLabelOwn(x) + (d.ofCol ? " " + d.ofCol : "") : "(removed)"; }   // the line an indicator is of, as a person reads it
+function indOfLabel(d) { if (d.of) { const t = savedOf(d.of); if (t) { return t.words + (t.holes.length ? " " + ((d.of.split(":")[1]) || t.usual) : ""); } return partWords(d.of); } if (d.ofLine) { return indLabel(d.ofLine); } if (d.ofId == null) { return null; } const x = activeInds.find(y => y.id === d.ofId); return x ? (x.key === "each" ? "each member's " + (indOfLabel(x) || "close") : indLabelOwn(x)) + (d.ofCol ? " " + d.ofCol : "") : "(removed)"; }   // each member's line says it in the words its own chip says (it has no number of its own)   // the line an indicator is of, as a person reads it
 function savedOf(spec) { const k = spec && spec[0] === "$" ? (spec.slice(1).match(/^[a-z][a-z0-9_]*/) || [""])[0] : ""; return k ? _language[k] || null : null; }   // THE SAVED LINE A LINE WRITTEN AS ITS NAME IS, BY THAT NAME ($key:numbers): its record, whose words the server wrote - a line for every member too (it has no pattern of its own); null for any other line
 function eachChip(d) {                               // A CHIP OF EACH: a line for every member, at any depth - each itself, a saved line that is each, or an indicator of one
   if (!d) { return false; }
@@ -5381,7 +5390,7 @@ $("indAdd").addEventListener("click", async () => {
   if (["rspy", "rbeta", "rsec", "rsub"].includes(key)) { d.mode = $("indMode").value; }   // ratio (default, parameter-free) or roll %
   if (!SRC_NOT.includes(key)) {
     const sv = $("indOn").value;
-    if (sv.startsWith("line:")) { d.of = sv.slice(5); if (homeOf(d) === "vol") { $("volDollar").checked = d.of === "dollars"; } }   // AN INDICATOR OF THE CHART'S VOLUME OR DOLLAR VOLUME (2026-10-15): drawn on the volume pane, which turns to its unit
+    if (sv.startsWith("line:")) { d.of = sv.slice(5); showUnitOf(d); }   // AN INDICATOR OF THE CHART'S VOLUME OR DOLLAR VOLUME (2026-10-15): drawn on the volume pane, which turns to its unit
     else if (sv.startsWith("chip:")) { const [, id, col] = sv.split(":"), sx = activeInds.find(y => y.id === +id); d.ofId = +id; if (col) { d.ofCol = col; } if (sx && sx.key !== "ratio") { if (sx.on) { d.on = sx.on; } } }
     else if (sv === "tk:") { d.on = typedSecurity("indOnTk"); if (!d.on) { delete d.on; } }   // ANY TICKER, typed (2026-10-20): the security holding it
     else if (sv) { d.on = sv; const cb = COMPANIONS.find(x => held(x[1]) === d.on); if (cb) { $(cb[0]).checked = true; } }   // its chart turns on with it
