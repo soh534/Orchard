@@ -66,39 +66,38 @@ def tick(i, n):
 
 
 def pivots(highs, los, thr, state=None, trace=None):
-    """Backward-looking ZigZag on the wicks; thr = fraction or per-bar list. Each pivot: {i, px, hi, conf, lvl}. `state`, when
+    """Backward-looking ZigZag on the wicks; thr = fraction or per-bar list (the unit as of each bar's close). Each pivot: {i, px, hi, conf, lvl, thr}. `state`, when
     given, is filled with the walk's end: the direction and the running extremes - the leg not yet confirmed. `trace`, when
     given (a list), receives the same three facts AFTER EVERY BAR - (direction, running high, running low) - so a reader can
     place an order at the confirmation level the walk itself will judge the next bar against.
     PLACEABLE BY CONSTRUCTION: the level a bar is judged against is the one that could rest on the book from the previous close - the running
-    extreme as of the previous bar (a bar never confirms its own extreme) and the unit as of the previous bar (thr[i-1])."""
+    extreme as of the previous bar (a bar never confirms its own extreme). A SWING'S TURN SIZE IS READ AT ITS EXTREME: the size is the
+    unit at the candle that made the running extreme (thr[hiI] / thr[loI], known at that candle's close), re-read only when a new
+    extreme is made, so a slide's own wide candles never widen the fall it must make. The walk begins at the first candle with a unit:
+    its own high and low are the first extremes. Each pivot carries its size (thr)."""
     N = len(highs)
-    th = (lambda i: (thr[i - 1] if i >= 1 else None)) if isinstance(thr, list) else (lambda i: thr)   # the unit placed at the previous close
+    at = (lambda j: thr[j]) if isinstance(thr, list) else (lambda j: thr)   # the unit as of candle j's close
     piv = []
-    d, hiI, hiP, loI, loP = 0, -1, None, -1, None
+    d, hiI, hiP, loI, loP, hiT, loT = 0, -1, None, -1, None, None, None
     for i in range(N):
         if i & 2047 == 0:
             tick(i, N)
-        h, l = highs[i], los[i]
-        if h is None or l is None:
-            continue
-        t = th(i)
-        if t is None:
-            continue
+        h, l, t = highs[i], los[i], at(i)
+        if h is None or l is None or t is None:
+            continue                                       # a candle with no price or no unit is passed over: nothing without a size can be the extreme of a swing measured by one
         if hiP is None:
-            hiI = loI = i; hiP = h; loP = l
-            continue
-        # previous bar set the level; a bar that crosses it fills there whatever else the bar did; only a bar that confirms nothing
-        # moves the running extremes
-        if d >= 0 and hiI < i and l <= hiP * (1 - t):
-            piv.append({"i": hiI, "px": hiP, "hi": True, "conf": i, "lvl": hiP * (1 - t)}); d = -1; loI, loP = i, l
-        elif d <= 0 and loI < i and h >= loP * (1 + t):
-            piv.append({"i": loI, "px": loP, "hi": False, "conf": i, "lvl": loP * (1 + t)}); d = 1; hiI, hiP = i, h
+            hiI = loI = i; hiP = h; loP = l; hiT = loT = t   # the first candle with a unit starts the walk: its own high and low are the first extremes, its trace written below like any other's
+        # previous bar set the level, each at its own extreme's size; a bar that crosses it fills there whatever else the bar did; only
+        # a bar that confirms nothing moves the running extremes
+        elif d >= 0 and hiI < i and l <= hiP * (1 - hiT):
+            piv.append({"i": hiI, "px": hiP, "hi": True, "conf": i, "lvl": hiP * (1 - hiT), "thr": hiT}); d = -1; loI, loP, loT = i, l, t
+        elif d <= 0 and loI < i and h >= loP * (1 + loT):
+            piv.append({"i": loI, "px": loP, "hi": False, "conf": i, "lvl": loP * (1 + loT), "thr": loT}); d = 1; hiI, hiP, hiT = i, h, t
         else:
             if d >= 0 and h >= hiP:
-                hiI, hiP = i, h
+                hiI, hiP, hiT = i, h, t
             if d <= 0 and l <= loP:
-                loI, loP = i, l
+                loI, loP, loT = i, l, t
         if trace is not None:
             while len(trace) < i:
                 trace.append(trace[-1] if trace else (0, None, None))
@@ -107,7 +106,7 @@ def pivots(highs, los, thr, state=None, trace=None):
         while len(trace) < N:
             trace.append(trace[-1] if trace else (0, None, None))
     if state is not None:
-        state.update({"d": d, "hiI": hiI, "hiP": hiP, "loI": loI, "loP": loP})
+        state.update({"d": d, "hiI": hiI, "hiP": hiP, "loI": loI, "loP": loP, "hiT": hiT, "loT": loT})
     return piv
 
 
@@ -138,7 +137,9 @@ def lines(highs, los, thr):
         arr = knownh if v["hi"] else knownl
         for i in range(v["i"], v["conf"] + 1):
             arr[i] = v["px"]
-    return {"piv": piv, "zig": zig, "ph": ph, "pl": pl, "tail": tail, "knownh": knownh, "knownl": knownl, "run": run}
+    d = st.get("d")
+    size = {"thr": st["hiT"], "i": st["hiI"]} if d and d > 0 else {"thr": st["loT"], "i": st["loI"]} if d and d < 0 else None   # THE OPEN SWING'S SIZE and the candle it was read at (its extreme's); none before the first turn (stepwise.ZigZag.size)
+    return {"piv": piv, "zig": zig, "ph": ph, "pl": pl, "tail": tail, "knownh": knownh, "knownl": knownl, "run": run, "size": size}
 
 
 def fill_up(o, lvl):
@@ -285,11 +286,10 @@ AUTO_MIN = 8                                         # a rung needs this many co
 def auto_scale(entry, H, L, cl, opens, unit):
     """AUTO K: the rung of AUTO_LADDER in force per bar, and the reader's events under it. Each rung runs
     its own causal zigzag; its SCORE at bar t is what the turn reader actually kept per swing there - (exit fill - entry fill) /
-    entry fill, signed by the swing, in units of the rung's threshold known before the entry bar - averaged over its last 10, 20
+    entry fill, signed by the swing, in units of the size of the turn it entered on (the pivot's own, read at its extreme) - averaged over its last 10, 20
     and 40 swings COMPLETED THROUGH BAR t-1, the three means blended. The rung in force = the best score; none above zero = no
     scale pays = None (stand aside). Returns (kA per bar, the rung listened to per bar - the last one in force, the merged raw
-    state and fills, the exit-only bars {bar: why}, the composite structure {piv, ph, pl}, the threshold in force per bar, the
-    per-rung views). NO LOOK-AHEAD by construction: every input of bar t is a fact of bars < t; a rig holds a prefix fixed
+    state and fills, the exit-only bars {bar: why}, the composite structure {piv, ph, pl}, the per-rung views). NO LOOK-AHEAD by construction: every input of bar t is a fact of bars < t; a rig holds a prefix fixed
     while the tape grows."""
     N = len(cl); views = {}
     for k in AUTO_LADDER:
@@ -297,14 +297,15 @@ def auto_scale(entry, H, L, cl, opens, unit):
         sw = lines(H, L, thr)
         traw, tfills = turn_events(sw, cl, opens)
         ev = sorted(tfills); done, kept = [], []
+        size_at = {v["conf"]: v["thr"] for v in sw["piv"]}           # the turn an entry fills on, at its own size: one size per swing, the walk's
         for a_, b_ in zip(ev, ev[1:]):
-            u = thr[a_ - 1] if a_ >= 1 else None
+            u = size_at[a_]
             fa, fb = tfills[a_], tfills[b_]
             if not u or not fa or fb is None:
                 continue
             kept.append((1 if traw[a_] > 0 else -1) * (fb - fa) / fa / u); done.append(b_)
         raw, fills = break_events(sw, cl, opens, H, L) if entry == "swbreak" else (traw, tfills)
-        views[k] = {"sw": sw, "thr": thr, "raw": raw, "fills": fills, "done": done, "kept": kept}
+        views[k] = {"sw": sw, "raw": raw, "fills": fills, "done": done, "kept": kept}
     kA = [None] * N; ptr = {k: 0 for k in AUTO_LADDER}
     for t in range(N):
         best, bk = None, None
@@ -320,7 +321,7 @@ def auto_scale(entry, H, L, cl, opens, unit):
             if best is None or sc > best:
                 best, bk = sc, k
         kA[t] = bk if (best is not None and best > 0) else None
-    raw = [0] * N; rfills = {}; exit_only = {}; lisA = [None] * N; ph = [None] * N; pl = [None] * N; thrA = [None] * N
+    raw = [0] * N; rfills = {}; exit_only = {}; lisA = [None] * N; ph = [None] * N; pl = [None] * N
     state = 0; lis = None; prev = None
     for t in range(N):
         if kA[t] is not None:
@@ -328,7 +329,7 @@ def auto_scale(entry, H, L, cl, opens, unit):
         lisA[t] = lis
         if lis is not None:
             v = views[lis]
-            ph[t], pl[t], thrA[t] = v["sw"]["ph"][t], v["sw"]["pl"][t], v["thr"][t]
+            ph[t], pl[t] = v["sw"]["ph"][t], v["sw"]["pl"][t]
             if t in v["fills"]:
                 state = v["raw"][t]; rfills[t] = v["fills"][t]
                 if kA[t] is None:
@@ -341,7 +342,7 @@ def auto_scale(entry, H, L, cl, opens, unit):
             prev = lis
         raw[t] = state
     piv = sorted((pv for k in AUTO_LADDER for pv in views[k]["sw"]["piv"] if lisA[pv["conf"]] == k), key=lambda pv: pv["conf"])
-    return kA, lisA, raw, rfills, exit_only, {"piv": piv, "ph": ph, "pl": pl}, thrA, views
+    return kA, lisA, raw, rfills, exit_only, {"piv": piv, "ph": ph, "pl": pl}, views
 
 
 STRUCTURES = ("swings", "sweff")                   # the structure, and a measure of it
@@ -440,7 +441,7 @@ def build(q, ps, cands):
     """THE ZIGZAG A NAME ASKS FOR, from its parse, its params and the candles: the inputs, then the structure at k x the unit - or
     under AUTO K (k = 0 on a unit) the rung in force per bar and the events under it. ONE prologue for the chips and the readers
     (library/readers.py): what a reader trades is the zigzag the chip draws. Returns the inputs, `auto`, the structure `sw` (piv,
-    zig, ph, pl, tail, knownh, knownl, run), the threshold `thr`, the `meta` and, under auto, kA / lisA / raw / rfills / exit_only /
+    zig, ph, pl, tail, knownh, knownl, run, size), the `meta` (its `size`: the open swing's, said_size) and, under auto, kA / lisA / raw / rfills / exit_only /
     views (the per-rung views)."""
     kA = raw = rfills = None
     k, unit, H, L, cl, opens, hasHL, real_hl, ropens, Hr, Lr = inputs(q, ps, cands)
@@ -449,19 +450,28 @@ def build(q, ps, cands):
         raise ValueError("auto k needs a unit (xATR or xwiggle): a percent threshold has no ladder to stand on")
     views = None; exit_only = {}; lisA = None
     if auto:
-        kA, lisA, raw, rfills, exit_only, sw, thr, views = auto_scale(q["entry"], H, L, cl, opens, unit)
+        kA, lisA, raw, rfills, exit_only, sw, views = auto_scale(q["entry"], H, L, cl, opens, unit)
         k = last_value(lisA) or 0.0
-        meta = {"thrLast": last_value(thr), "atr": q["sunit"] == "atr", "wig": q["sunit"] == "wig", "k": k, "auto": True, "autoNone": sum(1 for t, v in enumerate(kA) if v is None and lisA[t] is not None), "autoSteps": sum(1 for t in range(1, len(kA)) if lisA[t] != lisA[t - 1])}
+        meta = {"size": said_size(views[k]["sw"]["size"] if k in views else None, cands), "atr": q["sunit"] == "atr", "wig": q["sunit"] == "wig", "k": k, "auto": True, "autoNone": sum(1 for t, v in enumerate(kA) if v is None and lisA[t] is not None), "autoSteps": sum(1 for t in range(1, len(kA)) if lisA[t] != lisA[t - 1])}
     else:
         thr = [(v * k if v is not None else None) for v in unit] if unit is not None else k / 100.0
-        meta = {"thrLast": last_value(thr) if unit is not None else None, "atr": q["sunit"] == "atr", "wig": q["sunit"] == "wig", "k": k}
         sw = lines(H, L, thr)
+        meta = {"size": said_size(sw["size"], cands), "atr": q["sunit"] == "atr", "wig": q["sunit"] == "wig", "k": k}
     if q["basis"] == "cl":
         meta["closes"] = True
     if q["basis"] == "vw":
         meta["vwap"] = True
     return {"k": k, "unit": unit, "H": H, "L": L, "cl": cl, "opens": opens, "hasHL": hasHL, "real_hl": real_hl, "ropens": ropens, "Hr": Hr, "Lr": Lr, "auto": auto,
-            "sw": sw, "thr": thr, "meta": meta, "views": views, "exit_only": exit_only, "lisA": lisA, "kA": kA, "raw": raw, "rfills": rfills}
+            "sw": sw, "meta": meta, "views": views, "exit_only": exit_only, "lisA": lisA, "kA": kA, "raw": raw, "rfills": rfills}
+
+
+def said_size(size, cands):
+    """THE OPEN SWING'S SIZE AS SAID (swings.lines' `size`, the walk's): {thr, at} - its turn size and the moment it was read, the close
+    of its extreme's candle (ms; exchange_time.price_end, the moment the engine's candle sets its close); None before the first turn."""
+    if size is None:
+        return None
+    import exchange_time as XT
+    return {"thr": size["thr"], "at": XT.price_end(XT.Calendar.xnys(), cands[size["i"]]["tEnd"] * 1_000_000) // 1_000_000}
 
 
 def chip(name, ps, cands):
@@ -513,8 +523,21 @@ def _selftest():
     piv = pivots(hs, ls, 0.10)
     chk("swing pivots: bootstrap low@0 (99, conf 1: 110 >= 99*1.1), high@2 (121, conf 3), low@3 (107, conf 5)", [(v["i"], v["px"], v["hi"], v["conf"]) for v in piv] == [(0, 99, False, 1), (2, 121, True, 3), (3, 107, False, 5)], str(piv))
     pv_u = pivots([100, 110, 121, 108, 112, 115], [99, 109, 120, 107, 111, 114], [0.10] * 5 + [0.05])
-    chk("the unit in force is the previous bar's: with the unit dropping to 5 % ON bar 5, bar 5 (115) does not confirm the 107 low - the level placed at bar 4's close was 117.7, not 112.35",
-        [(v["i"], v["conf"]) for v in pv_u] == [(1, 2), (2, 3)], str(pv_u))
+    chk("the size is the extreme's own: with the unit dropping to 5 % ON bar 5, bar 5 (115) does not confirm the 107 low - its size is bar 3's 10 %, the level 117.7, not 112.35; the walk begins at bar 0, the first candle with a unit",
+        [(v["i"], v["conf"], v["thr"]) for v in pv_u] == [(0, 1, 0.10), (2, 3, 0.10)], str(pv_u))
+    pv_x = pivots([100, 120, 115, 110, 105, 101], [100, 120, 115, 110, 105, 101], [0.10, 0.10, 0.20, 0.25, 0.30, 0.30])
+    chk("A SWING'S TURN SIZE IS READ AT ITS EXTREME: the 120 high is made at a 10 % unit; the slide's own wide candles lift the unit to 30 %, yet the 108 level stands and bar 4 (105) confirms it - read at each candle judged, 84 (30 %) would leave the turn unconfirmed",
+        [(v["i"], v["px"], v["hi"], v["conf"], round(v["lvl"], 4), v["thr"]) for v in pv_x][-1] == (1, 120, True, 4, 108.0, 0.10), str(pv_x))
+    sz = lines([100, 90, 100, 120, 115, 113], [100, 90, 100, 120, 115, 113], [0.10, 0.10, 0.10, 0.10, 0.20, 0.25])
+    chk("THE OPEN SWING'S SIZE IS ITS EXTREME'S: the up-swing's high 120 is made at bar 3 at a 10 % unit; the newest unit is 25 %, the size said is 10 % read at bar 3",
+        sz["size"] == {"thr": 0.10, "i": 3} and lines([100, 95], [100, 95], 0.10)["size"] is None, str(sz["size"]))
+    import exchange_time as XT_
+    wk = [{"t": XT_.et("2026-09-28", "00:00") // 1_000_000, "tEnd": XT_.et("2026-10-03", "00:00") // 1_000_000}]
+    chk("the size is said with the moment it was read: the close of its extreme's candle (a week ending Saturday 00:00 reads at Friday's 16:00 close, as the engine's candle sets its close)",
+        said_size({"thr": 0.2662, "i": 0}, wk) == {"thr": 0.2662, "at": XT_.et("2026-10-02", "16:00") // 1_000_000}, str(said_size({"thr": 0.2662, "i": 0}, wk)))
+    s0 = lines([100, 112], [100, 112], 0.10)
+    chk("THE WALK'S FIRST CANDLE IS A CANDLE LIKE ANY OTHER: its trace is written (0, 100, 100) - the levels an order rests at from its close - and the next candle confirms against them (112 >= 110)",
+        s0["run"][0] == (0, 100, 100) and [(v["i"], v["conf"], v["hi"]) for v in s0["piv"]] == [(0, 1, False)], str((s0["run"], s0["piv"])))
     pv_v = pivots([100, 101, 100, 100], [100, 99, 90, 100], 0.10)
     chk("a same-bar V never confirms its own extreme: bar 2 makes the 90 low and rallies past 99 within the bar, yet the low confirms at bar 3, against the 99 level placed at bar 2's close",
         [(v["i"], v["px"], v["hi"], v["conf"], round(v["lvl"], 4)) for v in pv_v] == [(1, 101, True, 2, 90.9), (2, 90, False, 3, 99.0)], str(pv_v))
@@ -536,11 +559,13 @@ def _selftest():
     chk("wiggle: undefined until min_n bars are in (a fresh listing has no wiggle)", wiggle_pct(wh, wl, wcl, min_n=3)[1] is None and abs(wiggle_pct(wh, wl, wcl, min_n=3)[2] - 0.02) < 1e-9)
     chk("wiggle is causal: the tape cut at bar 3 reads the same unit at bar 3", abs(wiggle_pct(wh[:4], wl[:4], wcl[:4], min_n=1)[3] - wg[3]) < 1e-12)
     wc = [100, 104, 100, 106, 101, 110, 103, 112]
-    rw0 = chip("swingswig", [2], [{"h": v, "l": v, "c": v} for v in wc])
-    chk("swingswig on a tape too short for the wiggle: no unit, no threshold, no pivot (a fresh listing)", rw0["meta"]["wig"] and rw0["meta"]["thrLast"] is None and all(v is None for v in rw0["cols"]["zig"]), str(rw0["meta"]))
+    rw0 = chip("swingswig", [2], [{"t": j, "tEnd": j + 1, "h": v, "l": v, "c": v} for j, v in enumerate(wc)])
+    chk("swingswig on a tape too short for the wiggle: no unit, no size, no pivot (a fresh listing)", rw0["meta"]["wig"] and rw0["meta"]["size"] is None and all(v is None for v in rw0["cols"]["zig"]), str(rw0["meta"]))
     saw = [v for j in range(30) for v in (100 + j, 105 + j)]
-    rw = chip("swingswig", [2], [{"h": v, "l": v, "c": v} for v in saw])
-    chk("swingswig: the threshold is k x the wiggle per bar, the meta says wig and the resolved %", rw["meta"]["wig"] and not rw["meta"]["atr"] and rw["meta"]["thrLast"] > 0 and abs(rw["meta"]["thrLast"] - 2 * wiggle_pct(saw, saw, saw)[-1]) < 1e-12, str(rw["meta"]))
+    rw = chip("swingswig", [2], [{"t": j, "tEnd": j + 1, "h": v, "l": v, "c": v} for j, v in enumerate(saw)])
+    wsaw = wiggle_pct(saw, saw, saw); swsaw = lines(saw, saw, [(v * 2 if v is not None else None) for v in wsaw])
+    chk("swingswig: the size is k x the wiggle at the open swing's extreme, said with that candle's close, the meta says wig",
+        rw["meta"]["wig"] and not rw["meta"]["atr"] and swsaw["size"] is not None and rw["meta"]["size"] == {"thr": 2 * wsaw[swsaw["size"]["i"]], "at": swsaw["size"]["i"] + 1}, str((rw["meta"], swsaw["size"])))
     sw = lines(hs, ls, 0.10)
     chk("levels held from each pivot's CONFIRMATION bar: ph null before 3 then 121; pl 99 from bar 1, 107 from bar 5", sw["ph"][2] is None and sw["ph"][3] == 121 and sw["ph"][5] == 121 and sw["pl"][0] is None and sw["pl"][1] == 99 and sw["pl"][4] == 99 and sw["pl"][5] == 107)
     chk("swing tail: from the last confirmed turn (low@3, 107) to the running high as of the end (bar 5, 130), nothing before it",
@@ -561,7 +586,7 @@ def _selftest():
             sd = (sd * 1103515245 + 12345) % 2147483648; nz = (sd / 2147483648.0 - 0.5) * 0.012
             drift = 0.0 if (t < 150 or t >= 450) else (0.006 if ((t - 150) // 50) % 2 == 0 else -0.006)
             c = x * (1 + drift + nz); h = max(x, c) * 1.003; l = min(x, c) * 0.997
-            out.append({"o": x, "h": h, "l": l, "c": c}); x = c
+            out.append({"t": t, "tEnd": t + 1, "o": x, "h": h, "l": l, "c": c}); x = c
         return out
     tp = _tape(600)
     a_full = chip("swingswig", [0], tp); a_pre = chip("swingswig", [0], tp[:400])
@@ -586,7 +611,7 @@ def _selftest():
     # A GAPPING CHOP where every rung loses by construction: closes alternate 100 / 102, each bar gapping half-way toward its close (up bar o 101.5 h 102.5 l 101, down bar o 100.5 h 101 l 99.5), true range 2.5.
     # At 0.5x and 0.75x both turn levels sit inside the gap, so the reader buys the open 101.5 and sells the open 100.5; at 1x it buys 101.96 and sells 99.96; from 1.5x the up level (103.2) is never reached - no swings.
     # (The first attempt used a two-price tape with no gaps: there the 0.5x rung is EXACTLY break-even - a swing of 2 units - and earns a hair, so auto rightly traded it: my expectation was wrong, the code stood.)
-    ch = [({"o": 100.5, "h": 101.0, "l": 99.5, "c": 100.0} if t % 2 == 0 else {"o": 101.5, "h": 102.5, "l": 101.0, "c": 102.0}) for t in range(300)]
+    ch = [dict({"o": 100.5, "h": 101.0, "l": 99.5, "c": 100.0} if t % 2 == 0 else {"o": 101.5, "h": 102.5, "l": 101.0, "c": 102.0}, t=t, tEnd=t + 1) for t in range(300)]
     a_ch = chip("swingswig", [0], ch)
     chk("auto k stands aside when no scale pays: on a gapping chop every rung that turns loses on every swing - no rung is ever in force", all(v is None for v in a_ch["cols"]["autok"]), str(a_ch["meta"]))
     import math as _m
@@ -656,7 +681,7 @@ def _selftest():
     px, cv = 100.0, []
     for t in range(200):
         o = px; c = o * (1 + rg.gauss(0, 0.02)); h = max(o, c) * (1 + abs(rg.gauss(0, 0.006))); l = min(o, c) * (1 - abs(rg.gauss(0, 0.006)))
-        cv.append({"date": "d%03d" % t, "o": o, "h": h, "l": l, "c": c, "vw": None if t in (40, 41, 120) else (o + h + l + c) / 4 * (1 + rg.gauss(0, 0.002))})
+        cv.append({"date": "d%03d" % t, "t": t, "tEnd": t + 1, "o": o, "h": h, "l": l, "c": c, "vw": None if t in (40, 41, 120) else (o + h + l + c) / 4 * (1 + rg.gauss(0, 0.002))})
         px = c
     rv = chip("swingsvwwig", [2], cv)
     rh = chip("swingswig", [2], cv)
@@ -664,8 +689,11 @@ def _selftest():
     unit = yardstick("wig", [c["h"] for c in cv], [c["l"] for c in cv], [c["c"] for c in cv])
     want = lines(vws, vws, [(u * 2 if u is not None else None) for u in unit])
     chk("THE VWAP INPUT: the zigzag on each candle's VWAP, three no-trade candles passed over, its turn size from the real ranges (= the highs-and-lows chip's)",
-        parse("swingsvwwig") == {"entry": "swings", "basis": "vw", "sunit": "wig", "gunit": None, "swin": None, "gwin": None} and rv["meta"].get("vwap") is True and rv["meta"]["thrLast"] == rh["meta"]["thrLast"]
+        parse("swingsvwwig") == {"entry": "swings", "basis": "vw", "sunit": "wig", "gunit": None, "swin": None, "gwin": None} and rv["meta"].get("vwap") is True and rv["meta"]["size"]["thr"] == unit[rv["meta"]["size"]["at"] - 1] * 2
         and rv["cols"]["zig"] == want["zig"] and rv["cols"]["zig"] != rh["cols"]["zig"] and len(want["piv"]) > 5)
+    rcl = chip("swingsclwig", [2], cv)
+    chk("THE CLOSES INPUT: its open swing's size is the real ranges' wiggle at its own extreme, as the highs-and-lows chip's is at its own",
+        rcl["meta"]["size"]["thr"] == unit[rcl["meta"]["size"]["at"] - 1] * 2 and rh["meta"]["size"]["thr"] == unit[rh["meta"]["size"]["at"] - 1] * 2, str((rcl["meta"]["size"], rh["meta"]["size"])))
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 

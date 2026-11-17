@@ -469,7 +469,7 @@ def candles(recipe, avg, size, t0=None, t1=None, eth="0"):
     THE MEMBERS' LINES ARE A LAYER (2026-10-30): a candle reply is candles; the members' lines are served by member_lines on the same
     arguments (the single chart's context, asked by it alone - a stack of eighty circles asks for the lines alone)."""
     parts, _pool = _c.parts_of_eth(eth)
-    return _c.dicts(columns(recipe, avg, size, t0, t1, parts), parts)
+    return _c.dicts(columns(recipe, avg, size, t0, t1, parts), parts, t1)
 
 
 def member_lines(recipe, avg, size, t0=None, t1=None, eth="0"):

@@ -3793,6 +3793,8 @@
 
   // ends, so a strategy on it acts at the next open. AND ONE CANDLE DEFINITION: the chart's candles are the engine's at every size (cut from
   // the open), so a strategy's trades sit one bar after the turns of the swings it reads - the 2026-10-01 1h case drew 1 trade for 18 turns.
+  const sameSize = (a, b) => !!a && !!b && a.thr === b.thr && a.at === b.at;   // one open swing's size, read at one moment (the server's said_size)
+  const sizeSaid = s => s ? (s.thr * 100).toFixed(2) + "% @" + nyLabel(s.at) : String(s);
   const followsTurns = (rects, marks) => {
     const ups = new Set(marks.filter(x => x.dir === "up").map(x => x.t)), downs = new Set(marks.filter(x => x.dir === "down").map(x => x.t));
     const closed = rects.filter(x => x.why !== "open");
@@ -3817,9 +3819,9 @@
       const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D" + winQ("2025-06-02", "2026-09-30") + "&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(specW)).then(x => x.json());
       const m = (r.meta || {})[spec] || {}, mw = (r.meta || {})[specW] || {}, f = followsTurns((r.rects || {})[spec] || [], (r.marks || {})[specW] || []);
       ok = offered && fixed && spec === "swturnvwwig:2~xnext_open/next_open" && specW === "swingsvwwig:2" && /on VWAP/.test(indLabel(d)) && /on VWAP/.test(indLabel(sw))
-        && m.engine === true && m.vwap === true && mw.vwap === true && !m.error && !mw.error && m.thrLast === mw.thrLast && f.ok;
+        && m.engine === true && m.vwap === true && mw.vwap === true && !m.error && !mw.error && sameSize(m.size, mw.size) && f.ok;
       note = "offered=" + offered + " fixed=" + fixed + " specs " + spec + " / " + specW + " · labels '" + (d ? indLabel(d) : "?") + "' / '" + (sw ? indLabel(sw) : "?") + "' · engine=" + m.engine + " vwap=" + m.vwap + "/" + mw.vwap
-        + " errors=" + m.error + "/" + mw.error + " turn size " + m.thrLast + " = " + mw.thrLast + " · " + f.n + " closed trades, each one bar after its turn=" + f.ok;
+        + " errors=" + m.error + "/" + mw.error + " turn size " + sizeSaid(m.size) + " = " + sizeSaid(mw.size) + " · " + f.n + " closed trades, each one bar after its turn=" + f.ok;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); was.forEach(([id, v]) => { $(id).value = v; }); $("indReenter").checked = reWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); $("indUnit").value = unitWas; $("indPeriod").value = perWas; flush(); }
     log(ok, VW_STEP, note);
@@ -3876,9 +3878,9 @@
       const m = (r.meta || {})[spec] || {}, mw = (r.meta || {})[specW] || {};
       ok = hiddenAtr && shownWig && numShown && stopHiddenAtr && stopShown && spec === "swturnwig63trailwig20:2,0.5~xnext_open/resting/replaced" && specW === "swingswig63:2"
         && /2\u00d7wiggle\(63\)/.test(indLabel(d)) && /trailing 0\.5\u00d7wiggle\(20\)/.test(indLabel(d)) && /2\u00d7wiggle\(63\)/.test(indLabel(sw))
-        && m.engine === true && !m.error && !mw.error && m.thrLast != null && m.thrLast === mw.thrLast;
+        && m.engine === true && !m.error && !mw.error && sameSize(m.size, mw.size);
       note = "hidden under ATR=" + hiddenAtr + " shown under wiggle=" + shownWig + " number when checked=" + numShown + " stop: hidden under ATR=" + stopHiddenAtr + " shown=" + stopShown
-        + " · specs " + spec + " / " + specW + " · labels '" + (d ? indLabel(d) : "?") + "' / '" + (sw ? indLabel(sw) : "?") + "' · turn size " + m.thrLast + " = " + mw.thrLast + " errors " + m.error + "/" + mw.error;
+        + " · specs " + spec + " / " + specW + " · labels '" + (d ? indLabel(d) : "?") + "' / '" + (sw ? indLabel(sw) : "?") + "' · turn size " + sizeSaid(m.size) + " = " + sizeSaid(mw.size) + " errors " + m.error + "/" + mw.error;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); was.forEach(([id, v]) => { $(id).value = v; }); $("indReenter").checked = reWas; $("indWinOn").checked = wOn; $("indStopWinOn").checked = swOn; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); $("indUnit").value = unitWas; $("indPeriod").value = perWas; flush(); }
     log(ok, WIN_STEP, note);
@@ -3920,12 +3922,30 @@
       for (const [S, W] of [["swturnclwig:2~xnext_open/next_open", "swingsclwig:2"], ["swturnvwwig:2~xnext_open/next_open", "swingsvwwig:2"]]) {
         const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.NVDA) + "&res=1h" + winQ("2026-08-03", "2026-09-30") + "&ind=" + encodeURIComponent(S) + "," + encodeURIComponent(W)).then(x => x.json());
         const m = (r.meta || {})[S] || {}, mw = (r.meta || {})[W] || {}, f = followsTurns((r.rects || {})[S] || [], (r.marks || {})[W] || []);
-        res.push({ S, ok: !m.error && !mw.error && m.thrLast === mw.thrLast && f.ok, n: f.n, thr: [m.thrLast, mw.thrLast], err: m.error || mw.error });
+        res.push({ S, ok: !m.error && !mw.error && sameSize(m.size, mw.size) && f.ok, n: f.n, thr: [sizeSaid(m.size), sizeSaid(mw.size)], err: m.error || mw.error });
       }
       ok = cut && res.every(x => x.ok);
       note = "cut=" + cut + " (" + cs.slice(0, 7).map(c => wallHM(c.t) + "-" + wallHM(c.tEnd)).join(", ") + ") · " + res.map(x => x.S + ": " + x.n + " closed trades, follows=" + x.ok + " turn " + x.thr.join(" = ") + (x.err ? " ERR " + x.err : "")).join(" · ");
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     log(ok, CUT_STEP, note);
+  });
+
+  // A SWING'S TURN SIZE IS READ AT ITS EXTREME: NVDA at 1 week, 4 x wiggle(20) on closes. The up-swing's highest close is 233.95 (the
+  // week ending 2026-10-02), its size the unit there, 26.62 %, its level 171.68; the slide's own wide weeks lift the unit to 30.47 %
+  // and never widen the fall it must make. The 11-13 close 162.85 confirms the turn, the strategy sells at the 11-16 open 159.015.
+  const EXTREME_STEP = "a swing's turn size is read at its extreme: NVDA at 1 week, the swings chip 4x wiggle(20) on closes says 26.62% as of the close of 2026-10-02, the engine's swing turn says the same, and the trade ends at the 2026-11-16 open, 159.015";
+  await step(EXTREME_STEP, async () => {
+    let ok = false, note = "";
+    try {
+      const S = "swturnclwig20:4~xnext_open/next_open", W = "swingsclwig20:4";
+      const ask = d1 => fetch("/indicators?ticker=" + encodeURIComponent(ID.NVDA) + "&res=1W" + winQ("2025-01-02", d1) + "&ind=" + encodeURIComponent(S) + "," + encodeURIComponent(W)).then(x => x.json());
+      const [r, r2, cd] = await Promise.all([ask("2026-11-09"), ask("2026-11-16"), fetch("/candles?ticker=" + encodeURIComponent(ID.NVDA) + "&res=1W" + winQ("2025-01-02", "2026-11-16")).then(x => x.json())]);
+      const m = (r.meta || {})[S] || {}, mw = (r.meta || {})[W] || {}, cs = cd.candles || cd;
+      const said = sizeSaid(mw.size), out = ((r2.rects || {})[S] || []).find(x => Math.abs(x.p1 - 159.015) < 1e-6 && cs[x.b] && nyLabel(cs[x.b].t).startsWith("2026-11-16"));
+      ok = said === "26.62% @2026-10-02 16:00" && sameSize(m.size, mw.size) && !!out;
+      note = "chip " + said + " · engine " + sizeSaid(m.size) + " · errors " + (m.error || mw.error || "none") + " · the trade's end " + (out ? nyLabel(cs[out.b].t) + " " + out.p1 : "none at the 2026-11-16 open 159.015: " + JSON.stringify(((r2.rects || {})[S] || []).slice(-2)));
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    log(ok, EXTREME_STEP, note);
   });
 
   // bidirectional = long after an up-turn, short after a down-turn; the served series is the POSITION (+1 / 0 / -1); the rects say
@@ -4302,7 +4322,7 @@
 
 
 
-  await step("the view changes no swings: a swings chip reads its own input - highs and lows or closes - and the candles / close line choice changes neither spec; the closes chip's legend says on closes, every pivot sits on a closing price, the turn size is the same as on the highs and lows; a chip made before the input asks for nothing and says so", async () => {
+  await step("the view changes no swings: a swings chip reads its own input - highs and lows or closes - and the candles / close line choice changes neither spec; the closes chip's legend says on closes, every pivot sits on a closing price, each chip says its own open swing's turn size; a chip made before the input asks for nothing and says so", async () => {
     const n0 = activeInds.length, viewWas = $("viewMode").value;
     let ok = false, note = "";
     try {
@@ -4320,11 +4340,11 @@
       const zc = (rc.cols || {})[specC + ":zig"] || [];
       let onClose = 0, spikes = 0;
       for (let t = 1; t + 1 < zc.length; t++) { if (zc[t] != null && zc[t - 1] != null && zc[t + 1] != null && (zc[t] - zc[t - 1]) * (zc[t + 1] - zc[t]) < 0) { spikes++; if (Math.abs(zc[t] - bars[t].c) < 1e-6) { onClose++; } } }
-      ok = viewFree && oldSays && /on closes/.test(indLabel(sdC)) && /on highs and lows/.test(indLabel(sdW)) && !!mc && mc.closes === true && !!mw && mw.closes !== true && mc.thrLast === mw.thrLast && spikes > 20 && onClose === spikes && pc.length > 0 && JSON.stringify(pc.map(x => x.t)) !== JSON.stringify(pw.map(x => x.t));
-      note = "specs in candles " + w1 + " / " + c1 + ", on the line " + w2 + " / " + c2 + " · a chip from before: spec " + indSpec(old, 0, 10) + ", label '" + indLabel(old) + "' · turn size " + (mw && mw.thrLast) + " = " + (mc && mc.thrLast) + " · " + spikes + " pivots on closes, " + onClose + " of them at the bar's close · turns " + pw.length + " on highs and lows, " + pc.length + " on closes";
+      ok = viewFree && oldSays && /on closes/.test(indLabel(sdC)) && /on highs and lows/.test(indLabel(sdW)) && !!mc && mc.closes === true && !!mw && mw.closes !== true && !!mc.size && !!mw.size && spikes > 20 && onClose === spikes && pc.length > 0 && JSON.stringify(pc.map(x => x.t)) !== JSON.stringify(pw.map(x => x.t));
+      note = "specs in candles " + w1 + " / " + c1 + ", on the line " + w2 + " / " + c2 + " · a chip from before: spec " + indSpec(old, 0, 10) + ", label '" + indLabel(old) + "' · turn size " + sizeSaid(mw && mw.size) + " / " + sizeSaid(mc && mc.size) + " (each its own open swing's) · " + spikes + " pivots on closes, " + onClose + " of them at the bar's close · turns " + pw.length + " on highs and lows, " + pc.length + " on closes";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("viewMode").value = viewWas; flush(); }
-    log(ok, "the view changes no swings: a swings chip reads its own input - highs and lows or closes - and the candles / close line choice changes neither spec; the closes chip's legend says on closes, every pivot sits on a closing price, the turn size is the same as on the highs and lows; a chip made before the input asks for nothing and says so", note);
+    log(ok, "the view changes no swings: a swings chip reads its own input - highs and lows or closes - and the candles / close line choice changes neither spec; the closes chip's legend says on closes, every pivot sits on a closing price, each chip says its own open swing's turn size; a chip made before the input asks for nothing and says so", note);
   });
 
   await step("S&P 500 + macro: both universe dropdowns offer it between the index and the world; on the last day its members are exactly the index's plus the macro instruments (gold, the long bond, bitcoin among them), and it names itself in the labels", async () => {

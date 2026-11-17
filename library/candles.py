@@ -971,7 +971,7 @@ def candles(ticker, res="1D", t0=None, t1=None, eth="0", flow=False, progress=No
                 c["mfv"], c["lit"], c["offExchFrac"] = r.get("mfv"), r.get("lit"), r.get("offExchFrac")
         return out
     parts, pool = parts_of_eth(eth)
-    out = dicts(rows(ticker, res, t0, t1, parts, pool, flow, progress=progress), parts, cal, flow)
+    out = dicts(rows(ticker, res, t0, t1, parts, pool, flow, progress=progress), parts, t1, cal, flow)
     if not forming:
         out = [c for c in out if c["di"] is not None]
     return out
@@ -1003,7 +1003,7 @@ def _day_index(dates=None):
     return _DI["map"]
 
 
-def dicts(cols, parts, cal=None, flow=False, dates=None):
+def dicts(cols, parts, end, cal=None, flow=False, dates=None):
     """THE ONE CANDLE AS A DICT, at every size (the chart's, the indicators', a line's): t, tEnd (its start and end, epoch-ms - the
     browser's clock), key (its start), date / dateStart (the trading days it ends / starts in), di / diStart (their index in the dataset's
     calendar, None where it has none), o h l c, v (millions of shares - the candle service's one unit), vw, n, label (the moment it
@@ -1011,7 +1011,10 @@ def dicts(cols, parts, cal=None, flow=False, dates=None):
     on QQQ's candle with the market shut, its slot's end at midnight read as the data still coming: the market still has trading to come into it
     in the parts it holds, as far as the market's data reaches - words' FORMING over known_by's reach,
     whatever its numbers came from and whatever its size), seen (a candle under way only: that reach, epoch-ms - how far its data has
-    come, the moment it is read through; candles.through); `flow`: mfv, lit (millions) and offExchFrac
+    come, the moment it is read through; candles.through). A VIEW IS THE WORLD AS KNOWN AT ITS END: `end` (nanoseconds; None = open) is
+    the end of the stretch the candles were cut to, and the reach is the market's data's as far as that end (min(known_by(now), end)) - a
+    candle the view's end cuts is served as far as it was cut, so it is under way there and read through its cut, never through its end
+    (a week cut at its Monday holds Monday's close, not the week's); `flow`: mfv, lit (millions) and offExchFrac
     (1 - lit / v: the off-exchange share). A value the candle does not have is None - a line of closes alone has no open, high, low,
     volume or VWAP."""
     cal = cal or _cal()
@@ -1021,7 +1024,7 @@ def dicts(cols, parts, cal=None, flow=False, dates=None):
     st_ns, t_, te_ = cols["start"].tolist(), (cols["start"] // 1_000_000).tolist(), (cols["end"] // 1_000_000).tolist()
     o_, h_, l_, c_, vw_ = (cols[k].tolist() for k in ("o", "h", "l", "c", "vw"))
     v_, n_ = (cols["v"] / 1e6).tolist(), np.nan_to_num(cols["n"]).astype(np.int64).tolist()
-    kb = known_by(XT.now_ns())[0]
+    kb = known_by(XT.now_ns())[0] if end is None else min(int(known_by(XT.now_ns())[0]), int(end))
     ends_ns = cols["end"].tolist()
     if flow:
         mf_, li_ = cols["mfv"].tolist(), cols["lit"].tolist()
@@ -1223,7 +1226,7 @@ def line_candles(records, size, cal=None, t0=None, t1=None, dates=None):
     k0, k1 = days_for(cal, size, t0, t1)
     if k1 < k0:
         return []
-    return dicts(reduce(cover(records, size, cal, k0, k1), size, cal, t0, t1, EVERY_PART), EVERY_PART, cal, dates=dates)
+    return dicts(reduce(cover(records, size, cal, k0, k1), size, cal, t0, t1, EVERY_PART), EVERY_PART, t1, cal, dates=dates)
 
 
 def closes_candles(dates, levels, size, t0=None, t1=None, vols=None):
@@ -2162,7 +2165,7 @@ def _run_reach_selftest(chk):
         globals()["known_by"] = lambda t: (int(reach), None)
         s_ = XT.slot_at(cal_r, XT.latest_traded(cal_r, reach, parts) - 1, size, parts)
         nan_ = np.full(1, np.nan)
-        served = dicts({"start": np.array([s_[0]], dtype=np.int64), "end": np.array([s_[1]], dtype=np.int64), "o": nan_, "h": nan_, "l": nan_, "c": nan_, "v": nan_, "vw": nan_, "n": np.zeros(1)}, parts, cal_r, dates=[days[2]])[0]
+        served = dicts({"start": np.array([s_[0]], dtype=np.int64), "end": np.array([s_[1]], dtype=np.int64), "o": nan_, "h": nan_, "l": nan_, "c": nan_, "v": nan_, "vw": nan_, "n": np.zeros(1)}, parts, None, cal_r, dates=[days[2]])[0]
         return through(served) * 1_000_000, run_reach(size, parts, now)
     try:
         cases = [("at a midnight, the day before seen whole", both(thu[0], thu[0], day, SESSION), wed[1]),
@@ -2277,11 +2280,12 @@ def _selftest():
         day_slot = XT.span(cal_u, pu[1], "1D")
         week_slot = XT.span(cal_u, pu[1], "1W")
 
-        def under_u(now, reach, slot, parts):
+        def served_u(now, reach, slot, parts, end=None):
             XT.now_ns = lambda: int(now)
-            globals()["known_by"] = lambda t: (int(reach), None)
+            globals()["known_by"] = lambda t: (min(int(t), int(reach)), None)   # the data seen through every moment up to its reach
             nan_u = np.full(1, np.nan)
-            return dicts({"start": np.array([slot[0]], dtype=np.int64), "end": np.array([slot[1]], dtype=np.int64), "o": nan_u, "h": nan_u, "l": nan_u, "c": nan_u, "v": nan_u, "vw": nan_u, "n": np.zeros(1)}, parts, cal_u, dates=[day_u])[0].get("forming") is True
+            return dicts({"start": np.array([slot[0]], dtype=np.int64), "end": np.array([slot[1]], dtype=np.int64), "o": nan_u, "h": nan_u, "l": nan_u, "c": nan_u, "v": nan_u, "vw": nan_u, "n": np.zeros(1)}, parts, end, cal_u, dates=[day_u])[0]
+        under_u = lambda now, reach, slot, parts, end=None: served_u(now, reach, slot, parts, end).get("forming") is True
         delay_u = arc.FEED_DELAY
         saturday_u = week_slot[1] + 12 * hour_u
         cases_u = [("an hour into the session", under_u(pu[1] + hour_u, pu[1] + hour_u - delay_u, day_slot, SESSION), True),
@@ -2290,12 +2294,18 @@ def _selftest():
                    ("the same moment with the after-hours shown: more can come", under_u(pu[2] + 2 * hour_u, pu[2] + 2 * hour_u, day_slot, EVERY_PART), True),
                    ("its week midweek", under_u(pu[1] + hour_u, pu[1] + hour_u, week_slot, SESSION), True),
                    ("its week with the market shut for the weekend", under_u(saturday_u, saturday_u, week_slot, SESSION), False)]
+        cut_u = served_u(saturday_u, saturday_u, week_slot, SESSION, pu[3])   # the week, its data whole, served to a view ending with this day
+        cases_cut = [("the week a view's end cuts midweek is under way there, read through that end", (cut_u.get("forming"), through(cut_u)), (True, pu[3] // 1_000_000)),
+                     ("the same week to a view ending past it is ended, read through its end", under_u(saturday_u, saturday_u, week_slot, SESSION, saturday_u), False),
+                     ("a view ending past the clock is the clock's", under_u(pu[1] + hour_u, pu[1] + hour_u, week_slot, SESSION, saturday_u), True)]
         edge_u = XT.latest_traded(cal_u, pu[2] + 2 * hour_u, SESSION)
     finally:
         XT.now_ns = was_n2
         globals()["known_by"] = was_k
     chk("A CANDLE IS UNDER WAY WHILE THE MARKET STILL HAS TRADING TO COME INTO IT, AS FAR AS ITS DATA REACHES: the same rule at each size, the parts shown, the feed; with the market shut none is, and the live edge stands at the close the candle stopped at",
         all(got == want for _w, got, want in cases_u) and edge_u == pu[2], [(w, got) for w, got, want in cases_u if got != want])
+    chk("A VIEW IS THE WORLD AS KNOWN AT ITS END: the candles served to a view ending at a moment are read as of the market's data's reach by then - a candle that moment cuts is under way there and read through the cut, never through its end, however far the data has come since",
+        all(got == want for _w, got, want in cases_cut), [(w, got) for w, got, want in cases_cut if got != want])
     _run_reach_selftest(chk)                                # THE MOMENT A RUN'S DATA REACHES IS THE ONE ITS NEWEST CANDLE IS READ THROUGH
     # WHAT A MOMENT'S DATA REACHES (2026-11-01) when the market's reply is another day's, or there is none: the day's start, nothing of it known
     was_f, was_sz, was_mk, was_ms, was_mt = XT.frozen, _cs.sizes, _cs.market, _cs.asked, _cs.market_tail
