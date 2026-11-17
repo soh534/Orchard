@@ -24,6 +24,7 @@ stops at the first one that cannot complete.
   python app/trader.py --once --date 2026-01-02   that exchange date's cycle
   python app/trader.py --ibkr-check paper|live    a read of the account, no order placed
   python app/trader.py --selftest
+  python app/trader.py --frozen-round          a rig: one round as the loop runs it, on the frozen world over copies of the ledgers
   any other word, or none, is refused named, and nothing starts (MODES, read by library/modes.py)
 """
 import os
@@ -60,6 +61,7 @@ MODES = {                                                         # THE TRADER R
     "--once": {"--date": str},                                    # the cycle once: the latest landed date, or the exchange date named
     "--replay": {"<date>": str},                                  # the sim, day by day from that date
     "--loop": {},                                                 # the real run: every round, a new date -> the cycle (the supervisor's child, trader.bat)
+    "--frozen-round": {},                                         # a rig: one round as the loop runs it, on the frozen world (ORCHARD_NOW) over copies of the machine's ledgers in a fresh ORCHARD_STATE, no broker but the simulator
 }
 BOOKS_DIR = _paths.BOOKS                                          # the books' definitions, named once (paths.BOOKS, 2026-10-25)
 
@@ -497,26 +499,21 @@ LOOKBACK = 30                                                     # trading days
 
 def latest_date(book, src=None):
     """THE NEWEST TRADING DAY THE BOOK DECIDES ON (2026-10-11, one rule at every size: a day is decided on once it has ended and the data
-    reaches its end): the newest trading day whose data every name of the book's list reaches whole - read as the door's series of
-    trading days finds it (timeline._Series.seen: the largest stored candles holding each day; a day a name did not trade in is whole
-    once the market's record of it is) - SPY's for a list a rule picks; None when some name's data reaches no day of the last LOOKBACK
-    whole."""
+    reaches its end): the newest trading day whose data every name of the book's list reaches whole - how far a name's data reaches on a
+    trading day is the source's own word (timeline.Source.reach: the furthest its records have seen the day; a day a name did not trade in
+    is whole once the market's record of it is) - SPY's for a list a rule picks; None when some name's data reaches no day of the last
+    LOOKBACK whole."""
     import bisect
     import dataset_query as dq
-    import timeline as TL
     src = src or id_data()
     cal = B._calendar()
-    pre, post = XT.day_parts(cal)[0], XT.day_parts(cal)[3]
-    now = XT.inst(XT.now())
-    k_now = bisect.bisect_right(post.tolist(), now) - 1                # the newest trading day that has ended
-    door = TL.Door(TL.Clock(now), src, cal)
+    post = XT.day_parts(cal)[3]
+    k_now = bisect.bisect_right(post.tolist(), XT.inst(XT.now())) - 1  # the newest trading day that has ended
     names = book.list.get("names") or [dq.holder_of("SPY")]
     last = None
     for n in names:
-        s_ = door.series(n, XT.size_named(1, "day"), int(pre[k_now - LOOKBACK + 1]))
-        s_.extend(int(post[k_now]))
         k = k_now
-        while k > k_now - LOOKBACK and s_.seen(k) < int(post[k]):
+        while k > k_now - LOOKBACK and src.reach(n, k) < int(post[k]):
             k -= 1
         if k <= k_now - LOOKBACK:
             return None
@@ -1005,6 +1002,29 @@ def one_round(books_, brokers, root, ready=gateway_ready, log=say):
     return t
 
 
+def loop_round(load, books_, brokers, root, round_=None, log=say):
+    """ONE ROUND OF THE LOOP, ITS OUTCOME SAID (rounds.said): THE LOOP NEVER DIES ON AN EXCEPTION (the first night) - a book's failure is a
+    halt, anything else ends this round, said in the log and the marker, and the next round tries again - and a failing round is the
+    loop's word at once, the supervisor's alert 'trader failing' until a round passes (every round failed for days on one error, said only
+    in this log). The books are read every round (2026-10-25: a book the pane creates is traded from the next round, no restart; a broken
+    file is this round's error). -> the books the round read (the ones before it when the read itself failed)."""
+    import rounds
+    try:
+        books_ = load()
+        if books_:
+            (round_ or one_round)(books_, brokers, root)
+        else:
+            mark_round("no books", None, {})
+    except Exception as ex:
+        why = "%s: %s" % (type(ex).__name__, str(ex)[:300])
+        log("loop: %s - next round" % why)
+        mark_round("error", None, {"loop": why[:200]})
+        rounds.said("trader", why)
+        return books_
+    rounds.said("trader", None)
+    return books_
+
+
 def halt_book(root, book, t, reason, log=say):
     """A BOOK'S FAILURE HALTS THE BOOK (2026-09-28): the reason enters its ledger as a halt record, its snapshot follows, the pane shows
     it, and the other books run their round. Before this the loop's one try-block abandoned the whole round on the first book's
@@ -1059,6 +1079,52 @@ def replay_from(books_, root, start, log=say):
     return brokers
 
 
+def _frozen_round():
+    """THE ROUND THE LOOP RUNS, ON THE FROZEN WORLD (a rig on the machine's data, never on its books): run with ORCHARD_NOW at the frozen
+    moment (proving.moment) and ORCHARD_STATE a fresh folder. The machine's book definitions are read, their ledgers copied into the folder,
+    and one round runs as the loop runs it (loop_round, one_round, the real latest_date over the store) with the gateway not ready - no IBKR
+    is asked (the IBKR books wait, their mirrors cycle; the folder holds no broker's files, and a broker other than the simulator is refused
+    here). Green: the round passes (its word is not failing) on a close, and every mirror's copied ledger handles that close."""
+    import shutil
+    import rounds
+    ok = True
+
+    def chk(nm, cond, note=""):
+        nonlocal ok
+        ok = ok and bool(cond)
+        print(("PASS " if cond else "FAIL "), nm, "" if cond else note)
+    if _paths.STATE == _paths.LOCAL or XT._PINNED is None:
+        print("REFUSED: the frozen round runs with ORCHARD_NOW set and ORCHARD_STATE a fresh folder (never the machine's state)")
+        return False
+    root = _paths.books_dir()
+    if root.exists():
+        print("REFUSED: %s holds books already - the folder must be fresh" % root)
+        return False
+    shutil.copytree(_paths.LOCAL / "state" / "books", root)
+    real_broker = globals()["make_broker"]
+
+    def sim_only(book, brokers, root_, data=ticker_data):
+        if book.mode != "sim":
+            raise RuntimeError("the frozen round asks no broker but the simulator (%s is %s)" % (book.name, book.mode))
+        return real_broker(book, brokers, root_, data=data)
+    globals()["make_broker"] = sim_only
+    log = lambda m: print("  " + m)
+    try:
+        books_ = B.with_mirrors(B.load(str(BOOKS_DIR)))
+        got = loop_round(lambda: books_, [], {}, str(root), round_=lambda b_, br_, r_: one_round(b_, br_, r_, ready=lambda bks: False, log=log), log=log)
+    finally:
+        globals()["make_broker"] = real_broker
+    mk = fileio.read_json(_paths.round_file())
+    t = mk.get("t")
+    print("now %s; the round's close %s; its words %s" % (XT.wall(XT.inst(XT.now())), t, mk.get("books")))
+    chk("the round passes on the frozen world, on a close: no failing word, the marker's phase the round's own", t and "trader" not in rounds.failing() and mk.get("phase") != "error" and got == books_, (rounds.failing(), mk))
+    mirrors = [b for b in books_ if b.mode == "sim"]
+    handled_ = {b.name: bool(t) and handled(L.replay(b.name, b.capital, L.read(str(root), b.name)), L.read(str(root), b.name), t) for b in mirrors}   # a round with no close handled none
+    chk("every mirror's copied ledger handles the round's close (its cycle ran on it)", mirrors and t and all(handled_.values()), handled_)
+    print("RESULT:", "ALL PASS" if ok else "FAILURES")
+    return ok
+
+
 def _rig_day(m):
     """A fill's session (its open, a moment) as the rig's day."""
     return XT.wall(m)[:10]
@@ -1098,9 +1164,10 @@ def _asked_rig(chk):
         all(str(reading(a)).startswith("refused") for a in refused_) and olds[("--lo",)] == olds[("--l",)] == "--loop" and olds[("--sel",)] == "--selftest"
         and olds[()] == "no mode, the books loaded" and olds[("--date", named)] == "--once",
         ([(a, reading(a)) for a in refused_ if not str(reading(a)).startswith("refused")], olds))
-    chk("...and every starter's words read to its mode: the supervisor's child and trader.bat (--loop), a cycle named, a replay, the account's read",
+    chk("...and every starter's words read to its mode: the supervisor's child and trader.bat (--loop), a cycle named, a replay, the account's read, the frozen round",
         reading(["--loop"]) == ("--loop", {}) and reading(["--once"]) == ("--once", {}) and reading(["--once", "--date", named]) == ("--once", {"--date": named})
         and reading(["--replay", named]) == ("--replay", {"date": named}) and reading(["--ibkr-check", "paper"]) == ("--ibkr-check", {"config": "paper"})
+        and reading(["--frozen-round"]) == ("--frozen-round", {})
         and '"app\\trader.py" --loop' in (ROOT / "app" / "trader.bat").read_text(encoding="ascii"))
 
 
@@ -1108,6 +1175,10 @@ def _selftest():
     import timeline as TL_L
     import timeline as TL
     import datetime as _dt
+    import rounds as _rounds
+    import paths as _pS
+    _started_on = _pS.STATE
+    _left = _rounds.held(_started_on)                             # the state this rig was started on: its rounds as they lie, compared at the end
     _cmd_at = lambda d: XT.stamp(XT.moment(XT.et(d, "08:00")))   # a rig's command acts at 08:00 of its date: after the last day's end, before the next open
     _at = lambda d: XT.stamp(XT.moment(XT.et((_dt.date.fromisoformat(d) + _dt.timedelta(days=1)).isoformat(), "00:30")))   # a rig's cycle runs half an hour after its trading day ended (its midnight)
     DAY = XT.size_named(1, "day")
@@ -2057,6 +2128,44 @@ def _selftest():
     finally:
         MB.definition, MB.model = _defM, _modM
         globals()["id_data"], globals()["ticker_of"] = _idM, _tkM
+    # THE ROUND AS THE LOOP RUNS IT, UNSTUBBED: the newest close every name reaches whole (latest_date, read through the source's own
+    # reach), the whole round over it, and its outcome said (rounds) - every round failed for days on a read of a series' insides
+    import paths as _pR
+    dR =tape[-1]["date"]; dR2 = tape[-3]["date"]
+    nextR = sess[sess.index(dR) + 1]
+    tapeR = lambda: TL.TapeSource({"LA": [(DAY, tape[-60:])], "LB": [(DAY, tape[-60:-2])]})
+    bookR = B.validate({"name": "lr", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["LA", "LB"]}, "slots": 1, "capital": 100000, "mode": "sim"})
+    rootR = Path(tempfile.mkdtemp(prefix="orchard-round-real-"))
+    _idR, _stR, _nowR = id_data, _pR.STATE, XT.now
+    globals()["id_data"] = tapeR
+    _pR.STATE = rootR
+    XT.now = lambda: XT.moment(XT.et(nextR, "00:30"))
+    try:
+        chk("THE NEWEST CLOSE IS THE SOURCE'S WORD: a book's newest close is the newest day every name's data reaches whole - LB's, two days short of LA's",
+            latest_date(bookR, tapeR()) == dR2 and latest_date(B.validate({"name": "la", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["LA"]}, "slots": 1, "capital": 100000, "mode": "sim"}), tapeR()) == dR,
+            str((latest_date(bookR, tapeR()), dR2, dR)))
+        saidR = []
+        L.append(str(rootR), "lr", {"t": dR2, "kind": "done"})          # the close handled already: the round's own reads, not a cycle's (a cycle's data is the store's)
+        tR = one_round([bookR], {}, str(rootR), ready=lambda bks: False, log=saidR.append)
+        chk("A WHOLE ROUND, NOTHING STUBBED BUT THE TAPE: the round reads the newest close every book reaches and says it in its marker",
+            tR == dR2 and json.loads((rootR / "state" / "round.json").read_text(encoding="utf-8"))["t"] == dR2 and not saidR, str((tR, saidR[-3:])))
+        boom = lambda *a, **k: (_ for _ in ()).throw(AttributeError("'_Series' object has no attribute 'seen'"))
+        saidR.clear()
+        got = loop_round(lambda: [bookR], [], {}, str(rootR), round_=boom, log=saidR.append)
+        failR = _rounds.failing(rootR)
+        chk("A ROUND THAT RAISES IS SAID AT ONCE: the loop goes on (the books returned), the log and the marker say it, and the trader's round word is failing, in its words",
+            got == [bookR] and any("next round" in m for m in saidR) and json.loads((rootR / "state" / "round.json").read_text(encoding="utf-8"))["phase"] == "error"
+            and "AttributeError" in failR.get("trader", ""), str((saidR, failR)))
+        loop_round(lambda: [bookR], [], {}, str(rootR), log=saidR.append)
+        chk("...and the next round that passes clears it", "trader" not in _rounds.failing(rootR), _rounds.failing(rootR))
+        loop_round(lambda: (_ for _ in ()).throw(ValueError("a book's file cannot be read")), [bookR], {}, str(rootR), log=saidR.append)
+        chk("a round whose books cannot be read is a failing round too, the books before it kept", "a book's file cannot be read" in _rounds.failing(rootR).get("trader", ""), _rounds.failing(rootR))
+    finally:
+        globals()["id_data"] = _idR
+        _pR.STATE = _stR
+        XT.now = _nowR
+    chk("THE RIG LEFT THE STATE IT WAS STARTED ON UNTOUCHED: its rounds folder (each word's bytes, or its absence) is as it was at the rig's first line",
+        _rounds.held(_started_on) == _left, str((_left, _rounds.held(_started_on))))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
@@ -2065,6 +2174,8 @@ if __name__ == "__main__":
     mode, opt = modes.asked(sys.argv[1:], MODES, "app/trader.py")   # a word it does not know, or none: refused, named, nothing started
     if mode == "--selftest":
         sys.exit(0 if _selftest() else 1)
+    if mode == "--frozen-round":
+        sys.exit(0 if _frozen_round() else 1)
     if mode == "--ibkr-check":
         from brokers.ibkr import Ibkr
         b = Ibkr(config="paper.json" if opt["config"] == "paper" else "config.json")
@@ -2105,17 +2216,9 @@ if __name__ == "__main__":
         born = procs.head(ROOT)
         say("trader loop up (pid %d, code %s)" % (os.getpid(), (born or "?")[:7]))
         while True:
-            try:                                              # THE LOOP NEVER DIES ON AN EXCEPTION (the first night): a book's failure is a halt; anything else is said and tried again next round
-                if born and procs.head(ROOT) not in (None, born):       # A PUSH REACHES THE TRADER: the repo moved under us (the supervisor pulled it) - exit 3 between cycles; the supervisor brings us back on the new code (a child never restarts itself, 2026-09-26)
-                    say("code changed (%s -> %s) - exiting for the supervisor to respawn me" % (born[:7], procs.head(ROOT)[:7]))
-                    sys.exit(3)
-                books_ = load_books()                             # THE BOOKS ARE READ EVERY ROUND (2026-10-25): a book the pane creates is traded from the next round, no restart; a broken file is this round's error, said, tried again
-                if books_:
-                    one_round(books_, brokers, root)
-                else:
-                    mark_round("no books", None, {})              # the session's fact first (the owner keeps the session; the round only reads), the account, the cycle, the commands, the fills round, the marker
-            except Exception as ex:
-                say("loop: %s: %s - next round" % (type(ex).__name__, str(ex)[:300]))
-                mark_round("error", None, {"loop": "%s: %s" % (type(ex).__name__, str(ex)[:200])})
+            if born and procs.head(ROOT) not in (None, born):           # A PUSH REACHES THE TRADER: the repo moved under us (the supervisor pulled it) - exit 3 between cycles; the supervisor brings us back on the new code (a child never restarts itself, 2026-09-26)
+                say("code changed (%s -> %s) - exiting for the supervisor to respawn me" % (born[:7], procs.head(ROOT)[:7]))
+                sys.exit(3)
+            books_ = loop_round(load_books, books_, brokers, root)
             between_rounds(books_, brokers, root)
     raise SystemExit("app/trader.py: %s is in its table of modes but nothing here does it" % mode)

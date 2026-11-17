@@ -152,12 +152,27 @@ def loop():
         if procs.head(HERE.parent) != born:
             os._exit(RELOAD_EXIT)                        # the code changed: the supervisor starts it again
         say = lambda line: print(time.strftime("%Y-%m-%d %H:%M:%S ") + line, flush=True)
-        try:
+        loop_round(say)
+        time.sleep(ROUND_S)
+
+
+def loop_round(say, round_=None):
+    """One round of the loop, its outcome said (rounds.said): a round that cannot be made is said and tried again next round (an ask meets
+    the same refusal in its own words), and is the loop's word at once - the supervisor's alert 'maker failing' until a round passes."""
+    import rounds
+    try:
+        if round_ is not None:
+            round_()
+        else:
             one_round(what_saved_work_reads(), log=say)
             make_trees(what_the_page_opens_on(), log=say)
-        except Exception as ex:                          # a round that cannot be made is said and tried again next round: an ask meets the same refusal in its own words
-            print(time.strftime("%Y-%m-%d %H:%M:%S ") + "a round failed: %s: %s" % (type(ex).__name__, str(ex)[:300]), flush=True)
-        time.sleep(ROUND_S)
+    except Exception as ex:
+        why = "%s: %s" % (type(ex).__name__, str(ex)[:300])
+        say("a round failed: %s" % why)
+        rounds.said("maker", why)
+        return False
+    rounds.said("maker", None)
+    return True
 
 
 def _rig_trees(chk):
@@ -243,6 +258,10 @@ def _selftest():
     import tempfile
     import numpy as np
     import lineage as L
+    import paths
+    import rounds
+    started_on = paths.STATE
+    left = rounds.held(started_on)                       # the state this rig was started on: its rounds as they lie, compared at the end
     fails = []
 
     def chk(name, cond, note=""):
@@ -306,6 +325,20 @@ def _selftest():
         L.TREES, L.BIRTHS, L.CELLS, L.TABLE_DIR, L.VERSION = saved
         L._TABLES.clear(); L._LINES.clear()
     _rig_trees(chk)
+    import tempfile
+    was_state, said_ = paths.STATE, []
+    try:
+        paths.STATE = Path(tempfile.mkdtemp(prefix="orchard-maker-rounds-"))
+        passed = loop_round(said_.append, round_=lambda: (_ for _ in ()).throw(ValueError("could not broadcast input array from shape (2226,) into shape (2225,)")))
+        failing_ = rounds.failing()
+        chk("A ROUND THAT RAISES IS SAID AT ONCE: the loop goes on, its log says it, and the maker's round word is failing, in its words",
+            passed is False and any("a round failed" in m for m in said_) and "broadcast" in failing_.get("maker", ""), (said_, failing_))
+        loop_round(said_.append, round_=lambda: None)
+        chk("...and the next round that passes clears it", "maker" not in rounds.failing(), rounds.failing())
+    finally:
+        paths.STATE = was_state
+    chk("THE RIG LEFT THE STATE IT WAS STARTED ON UNTOUCHED: its rounds folder (each word's bytes, or its absence) is as it was at the rig's first line",
+        rounds.held(started_on) == left, (left, rounds.held(started_on)))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

@@ -83,7 +83,7 @@ ENDED_BY_WINDOWS = 0x40010004
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
 GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/swing_strategy.py", "library/engine_chart.py", "library/readers.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "app/serve.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/holding.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/releases.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py", "library/keeper.py",
-             "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", "library/modes.py",".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest", "app/review.py --selftest")
+             "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", "library/modes.py", "library/rounds.py", ".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest", "app/review.py --selftest")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
 PY = str(_VENV) if _VENV.exists() else sys.executable
 MODES = {                                             # THE SUPERVISOR RUNS ONLY WHEN ASKED TO RUN: every word it knows; the real run is --run, never the absence of a word
@@ -1936,6 +1936,10 @@ class Supervisor:
                     "the facts are built; the check runs again after every build of the world and clears this when every newest candle is the vendor's.")
         if key == "pull not fast-forward":
             return "The live checkout has local changes: they are never made by hand - restore the files (git checkout) and the pull lands."
+        import rounds
+        if key.endswith(" failing") and key[:-len(" failing")] in rounds.failing():
+            return ("Every round of that loop fails (its log says each, with the traceback's line): the loop goes on and does nothing its rounds do - "
+                    "fix the cause and land it; the first round that passes clears this.")
         return "The status page has the details."
 
     def active_events(self):
@@ -1980,6 +1984,9 @@ class Supervisor:
         for b in self.books:
             if b.get("status") in ("halted", "in trouble"):
                 ev["book %s %s" % (b["name"], b.get("status"))] = Alert(b.get("reason", ""), OWNER)
+        import rounds
+        for name, why in rounds.failing().items():                  # A LOOP'S ROUND IS SAID: every looping child's failing round, at once, until one passes (rounds.said)
+            ev["%s failing" % name] = Alert(why, SESSIONS)
         import refresh
         why = refresh.failing()
         if why:
@@ -2621,6 +2628,21 @@ def _versions_rig(check, tmp, py):
               "refresh build failing" in ev_build and "life" in ev_build["refresh build failing"] and "WHAT RESUMES IT" in ev_build["refresh build failing"]
               and "refresh build failing" not in ev_sync and "refresh build failing" not in ev_ok and "refresh build failing" not in ev_none
               and "could not be read" in ev_bent.get("refresh build failing", ""), (ev_build.get("refresh build failing"), sorted(ev_sync), ev_bent.get("refresh build failing")))
+        import rounds as _rn
+        st_was_ = paths.STATE
+        try:
+            paths.STATE = Path(tmp) / "rounds_rig"
+            _rn.said("trader", "AttributeError: '_Series' object has no attribute 'seen'")
+            _rn.said("maker", None)
+            ev_fail = sup_.active_events()
+            _rn.said("trader", None)
+            ev_pass = sup_.active_events()
+        finally:
+            paths.STATE = st_was_
+        check("A LOOP'S FAILING ROUND IS AN ALERT AT ONCE (every trader round failed for days, said only in its own log): a loop whose last round failed is '<name> failing', "
+              "in its words, saying what resumes it; a loop whose round passed is none, and the first round that passes clears it",
+              "seen" in ev_fail.get("trader failing", "") and "WHAT RESUMES IT: Every round of that loop fails" in ev_fail["trader failing"] and "maker failing" not in ev_fail
+              and "trader failing" not in ev_pass, (ev_fail.get("trader failing"), sorted(ev_pass)))
         nw_was = _rf.NEWEST
         try:
             _rf.NEWEST = Path(tmp) / "newest_rig.json"
