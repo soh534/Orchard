@@ -120,7 +120,7 @@
   const mapStamp = a => { const m = $("map"); return m ? m.getAttribute("data-" + a) : null; };   // treemap frame stamp: asof (cursor date | "live") · group · focus · live · rows
   const rankStamp = a => { const b = $("rankBody"); return b ? b.getAttribute("data-" + a) : null; };   // List frame stamp: metric · asof · rows
   const visible = el => el && el.offsetParent != null;
-  const waitText = p => { const h = waitHost(p); return h && h.style.display !== "none" ? h.textContent : ""; };   // what a pane's one wait says now ("" when it waits for nothing)
+  const waitText = p => { const h = waitHost(p); return h && h.style.display !== "none" ? h.title : ""; };   // what a pane's one wait says now, whole (its hover; "" when it waits for nothing)
   const range = () => $("stockRange").textContent;
   // charted (its candles drawn: the head names it and the range counts its candles), panels open - never a leftover of another step; the
   // function it returns puts back what was there before (the panes, the pick, the chart's window).
@@ -2154,6 +2154,32 @@
     const still = idle.join() === busy.join() && busy.join() === after.join();
     log(still && shown, "a wait does not move the UI: the bar lies over the picture",
         (shown ? "both bars drawn · " : "a bar was NOT drawn · ") + (still ? `header row / price pane / strategy HUD at ${idle.join("/")}px idle, busy and after` : `MOVED: idle ${idle.join("/")} · busy ${busy.join("/")} · after ${after.join("/")}`));
+  });
+
+  // count into the chart pane's bar and sets the bar's own width - narrow, then wide.
+  await step("a wait's line is two parts: how far stands whole at the bar's right end at every width, what was asked for takes the rest and is the one cut, whole on hover", async () => {
+    const NAME = "a wait's line is two parts: how far stands whole at the bar's right end at every width, what was asked for takes the rest and is the one cut, whole on hover";
+    let ok = false, note = "";
+    const w = { what: "the strategy: a strategy with a long name over a long window of many candles · 2018-01-02 14:45 \u2192 2026-11-16 16:00", done: 120, total: 693, left: 45 };
+    const tkWas = selectedTicker, dockWas = { ..._dockOpen };
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; _dockFocusPanel = "chart"; flush();   // the chart pane shown: its bar is laid out
+      await until(() => { paint(); return visible($("stockpane")) && !!$("priceChart"); }, 30000);
+      drawWait("chart", w);
+      const h = waitHost("chart"), a = h && h.querySelector(".wwhat"), b = h && h.querySelector(".wfar");
+      if (!a || !b) { throw new Error("the line is one string: " + (h ? h.textContent.slice(0, 80) : "no bar")); }
+      const at = px => {
+        h.style.width = px + "px";
+        const H = h.getBoundingClientRect(), B = b.getBoundingClientRect();
+        return { px, laid: Math.round(H.width) === px, farWhole: b.scrollWidth <= b.clientWidth + 1 && B.right <= H.right + 1 && B.left >= H.left, farText: b.textContent, whatCut: a.scrollWidth > a.clientWidth + 1, whatWhole: a.scrollWidth <= a.clientWidth + 1 };
+      };
+      const narrow = at(240), wide = at(1400);
+      const hover = h.title === w.what + " \u00b7 " + b.textContent;
+      ok = narrow.laid && wide.laid && narrow.farWhole && narrow.whatCut && wide.farWhole && wide.whatWhole && /^120 of 693 \u00b7 about 45 s left$/.test(narrow.farText) && hover;
+      note = "narrow " + JSON.stringify(narrow) + " · wide " + JSON.stringify(wide) + " · whole on hover " + hover;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+    finally { const h = waitHost("chart"); if (h) { h.style.width = ""; drawWait("chart", null); h._key = undefined; } selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
+    log(ok, NAME, note);
   });
 
   // ONE WAIT, SHOWN THE SAME IN EVERY PANE: a pane's ask held (RIGGED: its replies wait while the step holds them, and /progress brings the
@@ -5539,9 +5565,14 @@
         const a_ = L[5].find(x => x.id === g.id), b_ = L[6].find(x => x.id === g.id), q_ = L[7].find(x => x.id === g.id);
         for (let t = 0; t < q_.arr.length; t++) { if (a_.arr[t] != null && b_.arr[t] != null && q_.arr[t] != null) { rWorst = Math.max(rWorst, Math.abs(q_.arr[t] / (a_.arr[t] / b_.arr[t]) - 1)); rChecked++; } }
       }
-      ok = /for each member/.test(says) && offersPreset && !unread.length && leafOffered && same && checked > 50 && worst < 1e-12 && rChecked > 100 && rWorst < 1e-12 && placed && worded;
+      const leaves0 = _machines.each.leaves, rigC = chipOf({ key: "each", id: _indSeq++, color: pickIndColor() });   // RIGGED: a member's leaf whose words begin with "the" - the label is the server's form for each, its line's words in the hole
+      _machines.each.leaves = { ...leaves0, rigleaf: "the rigged leaf" }; rigC.of = "rigleaf";
+      let rigLabel = "";
+      try { rigLabel = indLabel(rigC); } finally { _machines.each.leaves = leaves0; }
+      const sentence = rigLabel === String(_machines.each.says || "").replace("%s", "the rigged leaf") && !/member's the\b/.test(rigLabel) && chips.map(indLabel).every(t => !/each member's /.test(t));   // A CHIP'S LABEL IS A SENTENCE: no prefix of the page's own glued on
+      ok = /for each member/.test(says) && offersPreset && !unread.length && leafOffered && same && checked > 50 && worst < 1e-12 && rChecked > 100 && rWorst < 1e-12 && placed && worded && sentence;
       note = "members " + mem.map(tickerOf).join(" ") + " · the preset says " + JSON.stringify(says) + " · SMA's input offers the preset " + offersPreset + ", what the group cannot read " + JSON.stringify(unread) + " · each offers the others' average " + leafOffered
-        + " · asked " + JSON.stringify(specs) + " · each average on its line's pane, the rest their own=" + placed + ", every chip in words=" + worded + " " + JSON.stringify(chips.map(indLabel)) + " (member lines a pane " + JSON.stringify(counts()) + ", wanted " + JSON.stringify(want) + "; homes " + JSON.stringify(chips.map(d => homeOf(d) === d.id ? "own" : homeOf(d))) + "; panes " + JSON.stringify([...$("stockBody").querySelectorAll("svg")].filter(s => s !== $("priceChart")).map(s => s.dataset.ylog + ":" + [...s.querySelectorAll("path.pline")].map(p => p.dataset.line).join("|")).filter(x => x.length > 2)) + ") · the same members " + same + " · the SMA by hand at " + checked + " candles (largest " + worst.toExponential(1) + ") · the ratio its sides' quotient at " + rChecked + " (largest " + rWorst.toExponential(1) + ")";
+        + " · asked " + JSON.stringify(specs) + " · each average on its line's pane, the rest their own=" + placed + ", every chip in words=" + worded + ", a sentence=" + sentence + " ('" + rigLabel + "') " + JSON.stringify(chips.map(indLabel)) + " (member lines a pane " + JSON.stringify(counts()) + ", wanted " + JSON.stringify(want) + "; homes " + JSON.stringify(chips.map(d => homeOf(d) === d.id ? "own" : homeOf(d))) + "; panes " + JSON.stringify([...$("stockBody").querySelectorAll("svg")].filter(s => s !== $("priceChart")).map(s => s.dataset.ylog + ":" + [...s.querySelectorAll("path.pline")].map(p => p.dataset.line).join("|")).filter(x => x.length > 2)) + ") · the same members " + same + " · the SMA by hand at " + checked + " candles (largest " + worst.toExponential(1) + ") · the ratio its sides' quotient at " + rChecked + " (largest " + rWorst.toExponential(1) + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.length = n0; $("indSres").value = sresWas; $("indPeriod").value = perWas; $("indOn").value = onWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); flush(); }
     log(ok, "the menu holds words: on a group's chart SMA's input lists the indicators on the chart and offers nothing the group cannot read; SMA of the preset, an SMA of that, and the ratio of each member's SMA of its close to its SMA of the others' average each draw one line per member, equal to their parts by hand", note);
