@@ -5375,10 +5375,14 @@
       pick("ratio"); $("indRatA").value = String(sClose.id); $("indRatB").value = String(sOthers.id); $("indAdd").click(); flush();
       const ratio = activeInds[activeInds.length - 1];
       const chips = [preset, sma1, sma2, eOthers, eClose, sClose, sOthers, ratio];
-      const pctEnd = e => / [-−]?[\d,]+(\.\d+)?%$/.test(e.textContent);
-      const panesOf = () => [...$("stockBody").querySelectorAll("svg")].filter(s => s.dataset.ylog === "1" && s !== $("priceChart") && [...s.querySelectorAll("text.lineEnd")].filter(pctEnd).length === 3);
+      // AN AVERAGE OF A LINE IS DRAWN ON THAT LINE'S PANE (rules.drawn): the SMAs of the preset and of each member's lines on their line's pane, the rest a pane of their own - each chip's three member lines
+      const want = [3 * 1, 3 * 2, 3 * 3];                                // the ratio alone; each member's others' average with its SMA; the preset with its SMA and the SMA of that - each member's close and its SMA are on the candles (the price pane)
+      const panesOf = () => [...$("stockBody").querySelectorAll("svg")].filter(s => s.dataset.ylog === "1" && s !== $("priceChart") && [...s.querySelectorAll("path.pline")].some(p => mem.some(m => (p.dataset.line || "").startsWith(tickerOf(m) + " "))));
+      const counts = () => panesOf().map(s => s.querySelectorAll("path.pline").length).sort((p, q) => p - q);
       let panes = [];
-      await until(() => { paint(); panes = panesOf(); return panes.length === chips.length; }, 120000);
+      const homed = () => homeOf(sma1) === preset.id && homeOf(sma2) === preset.id && homeOf(eClose) === "price" && homeOf(sClose) === "price" && homeOf(sOthers) === eOthers.id && [preset, eOthers, ratio].every(d => homeOf(d) === d.id);
+      await until(() => { paint(); panes = panesOf(); return homed() && JSON.stringify(counts()) === JSON.stringify(want); }, 120000);
+      const placed = homed() && JSON.stringify(counts()) === JSON.stringify(want), worded = chips.every(d => !/undefined/.test(indLabel(d)));   // every chip says words
       const W = drawn(), A = W.bv.src._args, at = sp => _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], sp);
       const specs = chips.map(d => indSpec(d, W.a, W.b)), L = specs.map(sp => layerLines(onSlots(at(sp), W.bv), sp, "members"));
       const same = L.every(x => JSON.stringify(x.map(g => g.id)) === JSON.stringify(L[0].map(g => g.id))) && L[0].length === 3;
@@ -5393,9 +5397,9 @@
         const a_ = L[5].find(x => x.id === g.id), b_ = L[6].find(x => x.id === g.id), q_ = L[7].find(x => x.id === g.id);
         for (let t = 0; t < q_.arr.length; t++) { if (a_.arr[t] != null && b_.arr[t] != null && q_.arr[t] != null) { rWorst = Math.max(rWorst, Math.abs(q_.arr[t] / (a_.arr[t] / b_.arr[t]) - 1)); rChecked++; } }
       }
-      ok = /for each member/.test(says) && offersPreset && !unread.length && leafOffered && same && checked > 50 && worst < 1e-12 && rChecked > 100 && rWorst < 1e-12 && panes.length === chips.length;
+      ok = /for each member/.test(says) && offersPreset && !unread.length && leafOffered && same && checked > 50 && worst < 1e-12 && rChecked > 100 && rWorst < 1e-12 && placed && worded;
       note = "members " + mem.map(tickerOf).join(" ") + " · the preset says " + JSON.stringify(says) + " · SMA's input offers the preset " + offersPreset + ", what the group cannot read " + JSON.stringify(unread) + " · each offers the others' average " + leafOffered
-        + " · asked " + JSON.stringify(specs) + " · " + panes.length + " panes of three lines · the same members " + same + " · the SMA by hand at " + checked + " candles (largest " + worst.toExponential(1) + ") · the ratio its sides' quotient at " + rChecked + " (largest " + rWorst.toExponential(1) + ")";
+        + " · asked " + JSON.stringify(specs) + " · each average on its line's pane, the rest their own=" + placed + ", every chip in words=" + worded + " " + JSON.stringify(chips.map(indLabel)) + " (member lines a pane " + JSON.stringify(counts()) + ", wanted " + JSON.stringify(want) + "; homes " + JSON.stringify(chips.map(d => homeOf(d) === d.id ? "own" : homeOf(d))) + "; panes " + JSON.stringify([...$("stockBody").querySelectorAll("svg")].filter(s => s !== $("priceChart")).map(s => s.dataset.ylog + ":" + [...s.querySelectorAll("path.pline")].map(p => p.dataset.line).join("|")).filter(x => x.length > 2)) + ") · the same members " + same + " · the SMA by hand at " + checked + " candles (largest " + worst.toExponential(1) + ") · the ratio its sides' quotient at " + rChecked + " (largest " + rWorst.toExponential(1) + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.length = n0; $("indSres").value = sresWas; $("indPeriod").value = perWas; $("indOn").value = onWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); flush(); }
     log(ok, "the menu holds words: on a group's chart SMA's input lists the indicators on the chart and offers nothing the group cannot read; SMA of the preset, an SMA of that, and the ratio of each member's SMA of its close to its SMA of the others' average each draw one line per member, equal to their parts by hand", note);
