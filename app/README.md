@@ -11,7 +11,7 @@ own console window) and opens your browser to the map. **Close the browser tab
 and the server exits by itself** a few seconds later — nothing left running.
 Closing its console window (or Ctrl-C in it) also stops it.
 
-Or from a terminal: `python viz/serve.py --open`
+Or from a terminal: `python app/serve.py --reload --open`
 
 - Needs **internet** for the d3 [Data-Driven Documents] charting library (CDN); all the
   market data is a **local Polygon cache** on disk.

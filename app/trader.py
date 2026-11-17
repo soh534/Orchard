@@ -21,13 +21,15 @@ stops at the first one that cannot complete.
   python app/trader.py --once                  the latest landed date, every book under books/
   python app/trader.py --loop                  every 10 minutes: a new date -> the cycle
   python app/trader.py --replay 2026-01-02     the sim, day by day from that date (the rig on real data; a sim book's backfill)
+  python app/trader.py --once --date 2026-01-02   that exchange date's cycle
+  python app/trader.py --ibkr-check paper|live    a read of the account, no order placed
   python app/trader.py --selftest
+  any other word, or none, is refused named, and nothing starts (MODES, read by library/modes.py)
 """
 import os
 import sys
 import json
 import time
-import argparse
 import subprocess
 from pathlib import Path
 
@@ -36,6 +38,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))
 
 import fileio
+import modes
 import procs
 import books as B
 import exchange_time as XT
@@ -51,6 +54,13 @@ import picks
 
 import paths as _paths
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
+MODES = {                                                         # THE TRADER RUNS ONLY WHEN ASKED TO: every word it knows; a word it does not know, or none, is refused, named, nothing started
+    "--selftest": {},
+    "--ibkr-check": {"<config>": ("paper", "live")},              # a READ of the IBKR account behind that config: the account, its positions, its live orders, SPHB's contract id - no order is placed
+    "--once": {"--date": str},                                    # the cycle once: the latest landed date, or the exchange date named
+    "--replay": {"<date>": str},                                  # the sim, day by day from that date
+    "--loop": {},                                                 # the real run: every round, a new date -> the cycle (the supervisor's child, trader.bat)
+}
 BOOKS_DIR = _paths.BOOKS                                          # the books' definitions, named once (paths.BOOKS, 2026-10-25)
 
 
@@ -1054,6 +1064,46 @@ def _rig_day(m):
     return XT.wall(m)[:10]
 
 
+def _asked_rig(chk):
+    """THE TRADER RUNS ONLY WHEN ASKED TO: its table read for every starter's words and for words it does not know; the reading before it
+    reproduced in a stand-in (argparse: a prefix of a flag taken for the flag, and no word at all ran on to load the books and print help)."""
+    import argparse
+    import io
+    import contextlib
+
+    def reading(argv):
+        try:
+            return modes.read(argv, MODES)
+        except modes.Refused as r:
+            return "refused: %s" % r
+
+    def old(argv):
+        ap = argparse.ArgumentParser()
+        for f in ("--once", "--loop", "--selftest"):
+            ap.add_argument(f, action="store_true")
+        ap.add_argument("--replay")
+        ap.add_argument("--date", dest="named")
+        ap.add_argument("--ibkr-check")
+        try:
+            got = ap.parse_args(argv)
+        except SystemExit:
+            return "refused"
+        return "--loop" if got.loop else "--once" if got.once or got.named else "--selftest" if got.selftest else "no mode, the books loaded"
+    named = "2026-01-02"
+    with contextlib.redirect_stderr(io.StringIO()):
+        olds = {tuple(a): old(a) for a in (["--lo"], ["--l"], ["--sel"], [], ["--date", named])}
+    refused_ = (["--lo"], ["--l"], ["--sel"], [], ["--date", named], ["--loop", "x"], ["--loop", "--once"], ["--ibkr-check", "demo"], ["--replay"], ["--loop", "--date", named])
+    chk("THE TRADER RUNS ONLY WHEN ASKED TO: a prefix of a flag, no word, an option without its mode, a stray word, two modes, a config it does not know - each refused and named; "
+        "the reading before ran the loop on '--lo' and '--l', the rigs on '--sel', the cycle on a bare --date, and loaded the books on no word",
+        all(str(reading(a)).startswith("refused") for a in refused_) and olds[("--lo",)] == olds[("--l",)] == "--loop" and olds[("--sel",)] == "--selftest"
+        and olds[()] == "no mode, the books loaded" and olds[("--date", named)] == "--once",
+        ([(a, reading(a)) for a in refused_ if not str(reading(a)).startswith("refused")], olds))
+    chk("...and every starter's words read to its mode: the supervisor's child and trader.bat (--loop), a cycle named, a replay, the account's read",
+        reading(["--loop"]) == ("--loop", {}) and reading(["--once"]) == ("--once", {}) and reading(["--once", "--date", named]) == ("--once", {"--date": named})
+        and reading(["--replay", named]) == ("--replay", {"date": named}) and reading(["--ibkr-check", "paper"]) == ("--ibkr-check", {"config": "paper"})
+        and '"app\\trader.py" --loop' in (ROOT / "app" / "trader.bat").read_text(encoding="ascii"))
+
+
 def _selftest():
     import timeline as TL_L
     import timeline as TL
@@ -1069,6 +1119,7 @@ def _selftest():
         nonlocal ok
         ok = ok and bool(cond)
         print(("PASS " if cond else "FAIL "), nm, note)
+    _asked_rig(chk)
     rg = random.Random(3); px = 80.0; tape = []
     sess = B._calendar().dates; k0 = sess.index("2025-01-02")
     for i in range(320):
@@ -2011,16 +2062,12 @@ def _selftest():
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--once", action="store_true"); ap.add_argument("--loop", action="store_true"); ap.add_argument("--replay", metavar="DATE"); ap.add_argument("--selftest", action="store_true")
-    ap.add_argument("--date", metavar="DATE", help="run --once for this exchange date")
-    ap.add_argument("--ibkr-check", metavar="paper|live", help="a READ of the IBKR account behind that config: the account, its positions, its live orders, SPHB's contract id - no order is placed")
-    a = ap.parse_args()
-    if a.selftest:
+    mode, opt = modes.asked(sys.argv[1:], MODES, "app/trader.py")   # a word it does not know, or none: refused, named, nothing started
+    if mode == "--selftest":
         sys.exit(0 if _selftest() else 1)
-    if a.ibkr_check:
+    if mode == "--ibkr-check":
         from brokers.ibkr import Ibkr
-        b = Ibkr(config="paper.json" if a.ibkr_check == "paper" else "config.json")
+        b = Ibkr(config="paper.json" if opt["config"] == "paper" else "config.json")
         c = b.client()
         print("account", b.account, "(%s)" % b.mode)
         print("positions", b.positions())
@@ -2044,15 +2091,17 @@ if __name__ == "__main__":
         return out
     load_books.said = None
     books_ = load_books()
-    if not books_ and not a.loop:
+    if not books_ and mode != "--loop":
         print("no books under", BOOKS_DIR); sys.exit(0)
     root = str(state_root())
-    if a.replay:
-        replay_from(books_, root, a.replay); sys.exit(0)
+    if mode == "--replay":
+        replay_from(books_, root, opt["date"])
+        sys.exit(0)
     brokers = {}
-    if a.once or a.date:
-        run_once(books_, brokers, root, t=a.date, gw=gateway_ready(books_)); sys.exit(0)
-    if a.loop:
+    if mode == "--once":
+        run_once(books_, brokers, root, t=opt.get("--date"), gw=gateway_ready(books_))
+        sys.exit(0)
+    if mode == "--loop":
         born = procs.head(ROOT)
         say("trader loop up (pid %d, code %s)" % (os.getpid(), (born or "?")[:7]))
         while True:
@@ -2069,4 +2118,4 @@ if __name__ == "__main__":
                 say("loop: %s: %s - next round" % (type(ex).__name__, str(ex)[:300]))
                 mark_round("error", None, {"loop": "%s: %s" % (type(ex).__name__, str(ex)[:200])})
             between_rounds(books_, brokers, root)
-    ap.print_help()
+    raise SystemExit("app/trader.py: %s is in its table of modes but nothing here does it" % mode)

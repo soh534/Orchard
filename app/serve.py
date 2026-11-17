@@ -1,6 +1,6 @@
 """Local server that auto-syncs the market-explorer data on every page load.
 
-Open via launch.bat (or run `python app/serve.py --open`). Each load/refresh of
+Open via launch.bat (or run `python app/serve.py --reload --open`; every start names its mode, MODES below). Each load/refresh of
 http://localhost:8765 kicks refresh.main() FIRST — non-blocking: it starts the data
 worker if none runs and writes the derived status — then serves index.html; the page fetches everything it shows from this server's
 endpoints (/members, /candles, /derive, /backtest ...) over .local/derived/dataset.bin, which the
@@ -44,6 +44,7 @@ if os.environ.get("ORCHARD_LOG"):                        # A SERVER OUTLIVES THE
     import fileio as _fileio
     sys.stdout = sys.stderr = _fileio.LineLog(os.environ["ORCHARD_LOG"])
 import procs                                          # noqa: E402  (library/procs.py: the machine's process facts)
+import modes as _modes                                # noqa: E402  (library/modes.py: the one reading of what a program is asked to do)
 import fileio                                         # noqa: E402  (library/fileio.py: whole-file writes, and the reads of files other processes replace)
 import exchange_time as XT                         # every exchange-time fact
 import said as _said                               # A REFUSAL INSIDE A REPLY: its one form (library/said.py)
@@ -3451,7 +3452,7 @@ def _watchdog(server):
             return
 
 
-def _adopt_running():
+def _adopt_running(opt):
     """A launch that finds a HEALTHY Orchard already serving THIS repo on PORT adopts it instead of
     killing it (2026-09-02: a preview-tool server and launch.bat fought for the port — each worker's
     boot killed the other's listener, both crash-looped for a minute, and the page fetched into the
@@ -3467,7 +3468,7 @@ def _adopt_running():
     if here != str(HERE):
         return False
     print(f"Orchard already serving http://localhost:{PORT}/ from {HERE} - adopting it, not starting a second one.")
-    if "--open" in sys.argv:
+    if "--open" in opt:
         _open_browser(f"http://localhost:{PORT}/index.html?v={int(time.time() * 1000)}")
     return True
 
@@ -3510,6 +3511,35 @@ def _rig_stretch(chk):
         (res, whole, so_far, past, back, two, before))
 
 
+def _asked_rig(chk):
+    """THE SERVER RUNS ONLY WHEN ASKED TO: its table read for every starter's words and for words it does not know; the reading before it
+    reproduced in a stand-in (--compute, --worker, --no-reload tested by `in`, the reloading parent when none matched)."""
+    def reading(argv):
+        try:
+            return _modes.read(argv, MODES)
+        except _modes.Refused as r:
+            return "refused: %s" % r
+    old = lambda argv: "--compute" if "--compute" in argv else "--worker" if "--worker" in argv else "--no-reload" if "--no-reload" in argv else "--reload"
+    fell = (["--bogus"], ["8770"], ["8770", "--verfy"], [])
+    refused_ = fell + (["8770", "--worker", "--open"], ["8770", "--worker", "--no-reload"], ["--compute"], ["8770", "--worker", "8771"], ["--selftest", "--verify"])
+    chk("THE SERVER RUNS ONLY WHEN ASKED TO: an unknown word, a port alone, a mangled flag, no word, an option of another mode, two modes - each refused and named; "
+        "the reading before started the reloading parent on the first four",
+        all(str(reading(a)).startswith("refused") for a in refused_) and all(old(a) == "--reload" for a in fell) and "'--verfy' is not a word --worker knows" in reading(["8770", "--worker", "--verfy"]),
+        [(a, reading(a)) for a in refused_ if not str(reading(a)).startswith("refused")])
+    starters = {"the supervisor's server": ["8770", "--worker", "--front", "8770"], "the dev and proving servers": ["8790", "--worker", "--verify"],
+                "a landing's release": ["8761", "--worker", "--compute-off", "--front", "8770"], "a suite's server": ["0", "--verify", "--no-reload"],
+                "a compute child": ["--compute", "51234"], "a preview": ["8770", "--reload", "--open"]}
+    want = {"the supervisor's server": ("--worker", {"port": 8770, "--front": 8770}), "the dev and proving servers": ("--worker", {"port": 8790, "--verify": True}),
+            "a landing's release": ("--worker", {"port": 8761, "--compute-off": True, "--front": 8770}), "a suite's server": ("--no-reload", {"port": 0, "--verify": True}),
+            "a compute child": ("--compute", {"port": 51234}), "a preview": ("--reload", {"port": 8770, "--open": True})}
+    chk("...and every starter's words read to its mode and options: the supervisor's, the dev and proving servers', a landing's, a suite's (port 0 kept), a compute child's, a preview's",
+        all(reading(starters[k]) == want[k] for k in starters), {k: reading(v) for k, v in starters.items() if reading(v) != want[k]})
+    _m, parent = reading(["8770", "--reload", "--verify", "--open", "--front", "8771"])
+    worker_ = {k: v for k, v in parent.items() if k != "--open"}
+    chk("...the reloading parent's worker says its own sentence: the parent's options but --open, read back whole", reading(_modes.write("--worker", worker_, MODES)) == ("--worker", worker_),
+        _modes.write("--worker", worker_, MODES))
+
+
 def _selftest():
     """KEPT CONNECTIONS (2026-10-02): every kind of reply the server gives arrives whole on ONE kept connection - a json reply, the
     heartbeat's bodiless 204, the redirect, a POST with a body (read before its reply), a POST's 404, a static file - and the server
@@ -3524,6 +3554,7 @@ def _selftest():
         print(("PASS " if cond else "FAIL "), name, note)
 
     _rig_stretch(chk)
+    _asked_rig(chk)
 
     class _Counted(_Server):
         accepted = 0
@@ -4322,24 +4353,31 @@ def _cold_cancel_rig(slots_file):
                       "calendar_by_start": by_start, "calendar_by_asks": by_asks, "beside_s": round(beside, 3), "alone_s": round(out["alone"][1] - t1, 3)}))
 
 
+_SERVING = {"[port]": int, "--verify": None, "--compute-off": None, "--front": int, "--watchdog": None}
+MODES = {                                             # THE SERVER RUNS ONLY WHEN ASKED TO: every word it knows; a word it does not know, or none, is refused, named, nothing started
+    "--selftest": {},
+    "--compute": {"<port>": int},                     # a compute child, spawned by its worker on the port the system gave
+    "--worker": _SERVING,                             # the server itself, plus the reload-watch and orphan-guard threads (the supervisor's, a landing's, a suite's start)
+    "--no-reload": dict(_SERVING, **{"--open": None}),    # a plain single process, no auto-reload (a suite's server, a debug run)
+    "--reload": dict(_SERVING, **{"--open": None}),       # a pid-STABLE parent that owns a worker child and starts it again on a code change (a preview tool tracks THIS pid)
+}
+
+
 def main():
-    if "--selftest" in sys.argv:
+    global PORT
+    mode, opt = _modes.asked(sys.argv[1:], MODES, "app/serve.py")
+    if mode == "--selftest":
         sys.exit(0 if _selftest() else 1)
-    # Three roles, chosen by argv:
-    #   (default)   -> supervisor: a pid-STABLE parent that owns a worker child and respawns it on a
-    #                  code change. An external process manager (the preview tool, launch.bat) tracks
-    #                  THIS pid, so reloads never churn its tracked pid or orphan a detached process.
-    #   --worker    -> the actual server, plus the reload-watch + orphan-guard threads.
-    #   --no-reload -> a plain single process (no supervisor, no auto-reload) for CI / manual debug.
-    if "--compute" in sys.argv:                       # the heavy-compute child (spawned by the worker with exactly one digit arg = its port, which the PORT parse above already took)
+    PORT = opt["port"] if "port" in opt else int(os.environ.get("PORT") or 8765)   # the table's port (0: the system gives one; a --front's value is its own, never the port), else the PORT environment, else 8765
+    if mode == "--compute":
         _serve_compute(PORT)
         return
-    if "--worker" not in sys.argv and _adopt_running():   # a LAUNCH (supervisor or --no-reload), never a spawned worker: one server per repo, adopted if it is already up
+    if mode != "--worker" and _adopt_running(opt):   # a LAUNCH (--reload or --no-reload), never a spawned worker: one server per repo, adopted if it is already up
         return
-    if "--worker" not in sys.argv and "--no-reload" not in sys.argv:
-        _supervise()
+    if mode == "--reload":
+        _supervise(opt)
         return
-    _serve()
+    _serve(mode, opt)
 
 
 class _Server(http.server.ThreadingHTTPServer):
@@ -4539,7 +4577,7 @@ def _warm_world():
         print("warm: %s" % str(ex)[:160])
 
 
-def _serve():
+def _serve(mode, opt):
     """The serving process itself — a worker under a supervisor, or a lone --no-reload process. ASKED FOR PORT 0, IT SERVES ON THE ONE THE
     SYSTEM GIVES (a suite's server, app/suite.py): bound first, then that port is PORT for everything after - its compute children's door, its
     readiness, its words - so no two servers asked for a port by the system can ever meet on one."""
@@ -4551,7 +4589,7 @@ def _serve():
     PORT = server.server_address[1]
     server.allow_reuse_address = True                # instant rebind across reloads (HTTPServer sets this already; explicit for intent)
     _OWN["server"] = server
-    if "--compute-off" not in sys.argv:              # the process split (CHILDREN, _Pool); --compute-off = single-process for debugging
+    if "--compute-off" not in opt:                   # the process split (CHILDREN, _Pool); --compute-off = single-process for debugging
         import subprocess
 
         def _spawn(family):
@@ -4567,11 +4605,11 @@ def _serve():
             for _k in range(_Pool.KEEP):
                 _POOL.start(_name)                   # one to work and one to stand ready, warmed from the start; the child knows its family and the worker's door (2026-11-03): a book is asked of the worker, which hands it to the engine's child
         Thread(target=_POOL.retiring, name="the pool's retirement", daemon=True).start()
-    worker = "--worker" in sys.argv
+    worker = mode == "--worker"
     Thread(target=_ask_recorder, name="the ask recorder", daemon=True).start()
     Thread(target=_slo_writer, name="the service level", daemon=True).start()
-    if "--front" in sys.argv:
-        _front = int(sys.argv[sys.argv.index("--front") + 1])
+    if "--front" in opt:
+        _front = opt["--front"]
         _free_port(_front)
         _front_open(_front)
     if worker:
@@ -4581,9 +4619,9 @@ def _serve():
         sup = procs.starter(os.environ.get("ORCHARD_SUP_PID"))
         if sup is not None:
             Thread(target=_orphan_guard, args=(sup, server), daemon=True).start()   # supervisor gone -> don't leak
-    if "--watchdog" in sys.argv:                      # OPT-IN only. Edge puts idle tabs to SLEEP (timers suspend -> heartbeat dies), so the --open auto-exit once killed the server overnight; default is stay up until replaced.
+    if "--watchdog" in opt:                           # OPT-IN only. Edge puts idle tabs to SLEEP (timers suspend -> heartbeat dies), so the --open auto-exit once killed the server overnight; default is stay up until replaced.
         Thread(target=_watchdog, args=(server,), daemon=True).start()
-    if "--open" in sys.argv and not worker:           # a lone process opens its own browser; under a supervisor the parent already did (a reload must not pop a new window)
+    if "--open" in opt and not worker:                # a lone process opens its own browser; under a supervisor the parent already did (a reload must not pop a new window)
         open_url = f"http://localhost:{PORT}/index.html?v={int(time.time() * 1000)}"
         Timer(0.6, lambda: _open_browser(open_url)).start()
     print(f"Orchard {'worker' if worker else 'server'} at http://localhost:{PORT}/  (Ctrl-C to stop)")
@@ -4600,7 +4638,7 @@ def _serve():
         print("\nstopped.")
 
 
-def _supervise():
+def _supervise(opt):
     """Pid-stable parent: owns exactly one worker child (the worker binds the port) and respawns it
     when the worker exits with _RELOAD_EXIT (a settled code change). Any OTHER worker exit — watchdog
     auto-exit, crash, Ctrl-C — brings the supervisor down too. We kill the worker on our way out;
@@ -4610,7 +4648,7 @@ def _supervise():
     import signal
     import atexit
     me = Path(__file__).resolve()
-    child_argv = [sys.executable, str(me), "--worker"] + [a for a in sys.argv[1:] if a != "--open"]
+    child_argv = [sys.executable, str(me)] + _modes.write("--worker", {k: v for k, v in opt.items() if k != "--open"}, MODES)   # its worker says its own sentence: the parent's options but --open
     env = dict(os.environ, ORCHARD_SUP_PID=procs.said(procs.me()))
     proc = {"p": None}
 
@@ -4633,7 +4671,7 @@ def _supervise():
         except (ValueError, OSError, AttributeError):
             pass                                      # SIGTERM may not be settable on every platform
 
-    if "--open" in sys.argv:                           # open the browser ONCE, from here — worker respawns must not pop new windows
+    if "--open" in opt:                                # open the browser ONCE, from here — worker respawns must not pop new windows
         open_url = f"http://localhost:{PORT}/index.html?v={int(time.time() * 1000)}"
         Timer(1.2, lambda: _open_browser(open_url)).start()
     print(f"Orchard supervisor (pid {os.getpid()}) -> worker on http://localhost:{PORT}/  (auto-reloads on code change; Ctrl-C to stop)")
