@@ -1117,6 +1117,8 @@ class Code:
         self.candidate_ahead = False                  # the candidate has commits main has not (main its ancestor, or the two diverged)
         self.queue_refused = {}                       # queue branch -> (its tip, the files that would not apply on main): left until its tip moves
         self.queue_held = {}                          # queue branch -> (its tip, why no line opens the door for it): held until one does
+        self.batch_kept = sup_dir() / "batch.json"
+        self.batch = kept_read(self.batch_kept, {"cand": None, "tips": [], "alone": []}, log)   # THE ONE CANDIDATE: the candidate the queue built and the [name, tip] it holds, in push order; alone: a red batch's tips, built one at a time
         self.transcripts = transcripts_of(self.live)  # the app's own folder for this project: the one place the door reads a review
         self.held = {}                                # "candidate" / "main" -> (its sha, why no line opens the door for it), at this look
         self.records_lock = threading.Lock()          # the records' one writer: the status server's /review and the queue's builds
@@ -1261,25 +1263,31 @@ class Code:
             since = review.commit_time(sha, self.live)
         except ValueError:
             return None, ["the commit's own moment cannot be read here"]
-        why = []
+        why, built, unopened, seen = [], [], [], set()
         for rec in self.review_records():
             if rec.get("sha") != sha:
                 continue
             if rec.get("kind") == "built":
+                if rec.get("of") in seen:
+                    continue
+                seen.add(rec.get("of"))
                 tip = rec.get("of") or ""
                 if tip == sha or tip in _from:
                     why.append("its build names itself")
                     continue
                 words, no = self.door(tip, _from + (sha,))
                 if words:
-                    return "built from %s, %s" % (tip[:7], words), None
-                why.append("its build's tip %s: %s" % (tip[:7], "; ".join(no)))
+                    built.append("built from %s, %s" % (tip[:7], words))
+                else:
+                    unopened.append("its build's tip %s: %s" % (tip[:7], "; ".join(no)))
                 continue
             words, no, _ = self._read_review(rec, sha, since)
             if words:
                 return words, None
             why.append(no)
-        return None, why or ["no record points at it"]
+        if built and not unopened:
+            return " | ".join(built), None              # ONE CANDIDATE OF SEVERAL TIPS opens when every tip it holds opens, and says each
+        return None, why + unopened or ["no record points at it"]
 
     def keep_record(self, rec):
         """THE RECORDS' ONE WRITER: a pointer handed in once its line opens the door (take_review), or the queue's build of a tip. A pointer
@@ -1379,13 +1387,33 @@ class Code:
                               or (self.versions is not None and cand in self.versions.held)))
 
     def _from_queue(self):
-        """THE MERGE QUEUE (2026-11-06, standard practice in place of each session's own landing: wait for the gate, compare the candidate's head with live's, rebase, push): a session pushes its work to
-        queue/<name> whenever it is proven, on any base. When nothing waits on the candidate, the oldest is rebuilt on main here (the design log appends by union) and becomes the candidate; its branch goes.
-        One that does not apply on main is left, with an alert naming its files, until its tip moves. The door is asked before a build; while
-        origin/main is a commit it does not open for, nothing is built on it. A build is kept as a pointer to its tip, so the door opens for it
-        as for its tip, whichever supervisor asks."""
+        """THE MERGE QUEUE TAKES EVERYTHING ACCEPTED AS ONE CANDIDATE: a session pushes its work to queue/<name> whenever it is proven, on any
+        base. When nothing waits on the candidate, every tip the door opens for is rebuilt on main here in push order, each on the ones before
+        it (the design log appends by union), into ONE candidate: one gate (its commits' Proves steps together), one warm, one landing; their
+        branches go. A tip that does not apply on main is left, with an alert naming its files, until its tip moves; one that applies on main
+        but not on the tips before it is left out of this candidate and said, and goes with the next look. A candidate of several tips that
+        went no further (red at its gate, built on a main that moved on, a version that stayed out) is built again from its tips one at a
+        time, in push order, so the one that fails is found and the others land. The door is asked before a build; while origin/main is a
+        commit it does not open for, nothing is built on it. A build is kept as a pointer to each of its tips, so the door opens for it as
+        for its tips, whichever supervisor asks."""
         if self.head and self.origin and self.head != self.origin and self.door(self.origin)[0] is None:
             return
+        b = self.batch
+        if b["cand"] is not None and b["cand"] == self.candidate and len(b["tips"]) > 1 and self._candidate_done():
+            self.log.write("candidate %s of %s went no further: its tips are built again one at a time, in push order" % (b["cand"][:7], ", ".join("%s (%s)" % (n, t[:7]) for n, t in b["tips"])))
+            self.batch = b = {"cand": None, "tips": [], "alone": b["alone"] + b["tips"]}
+            kept_write(self.batch_kept, b)
+        while b["alone"]:
+            (name, tip), rest = b["alone"][0], b["alone"][1:]
+            self.batch = b = dict(b, alone=rest)
+            kept_write(self.batch_kept, b)
+            opened, why = self.door(tip)
+            if opened is None:
+                self.log.write("queue %s (%s): not built alone - no review (%s)" % (name, tip[:7], "; ".join(why)))
+                continue
+            self._build([(name, tip, opened)])
+            return
+        ready = []
         for name, tip in self._queued():
             if self.queue_refused.get(name, (None,))[0] == tip:
                 continue
@@ -1396,29 +1424,52 @@ class Code:
                 self.queue_held[name] = (tip, why)
                 continue
             self.queue_held.pop(name, None)
-            wt = sup_dir() / "queue"
-            self.git("worktree", "remove", "--force", str(wt))
-            shutil.rmtree(wt, ignore_errors=True)
-            self.git("worktree", "prune")
-            c, out, err = self.git("worktree", "add", "--detach", str(wt), tip, timeout=120)
-            if c != 0:
-                self.log.write("queue %s: the worktree could not be made: %s" % (name, (err or out)[:200]))
-                return
-            here = lambda *a: subprocess.run(["git", *a], cwd=str(wt), capture_output=True, text=True, timeout=300, encoding="utf-8", errors="replace")
-            r = here("rebase", self.origin)
+            ready.append((name, tip, opened))
+        if ready:
+            self._build(ready)
+
+    def _build(self, tips):
+        """[(name, tip, the words that opened the door)], in push order -> one candidate on main holding every tip that applies on the ones
+        before it, pushed, its tips' branches gone; nothing pushed when none applies."""
+        wt = sup_dir() / "queue"
+        self.git("worktree", "remove", "--force", str(wt))
+        shutil.rmtree(wt, ignore_errors=True)
+        self.git("worktree", "prune")
+        c, out, err = self.git("worktree", "add", "--detach", str(wt), self.origin, timeout=120)
+        if c != 0:
+            self.log.write("queue: the worktree could not be made: %s" % (err or out)[:200])
+            return
+        here = lambda *a: subprocess.run(["git", *a], cwd=str(wt), capture_output=True, text=True, timeout=300, encoding="utf-8", errors="replace")
+        cur, taken = self.origin, []
+        for name, tip, opened in tips:
+            co = here("checkout", "-q", "--detach", tip)
+            r = here("rebase", cur) if co.returncode == 0 else co      # a tip that cannot be checked out is said as one that does not apply, never taken as built
             if r.returncode != 0:
                 files = here("diff", "--name-only", "--diff-filter=U").stdout.split()
                 here("rebase", "--abort")
-                self.queue_refused[name] = (tip, files)
-                self.log.write("queue %s (%s) does not apply on main %s: %s" % (name, tip[:7], self.origin[:7], ", ".join(files) or (r.stderr or r.stdout)[-200:]))
+                if cur == self.origin:
+                    self.queue_refused[name] = (tip, files)
+                    self.log.write("queue %s (%s) does not apply on main %s: %s" % (name, tip[:7], self.origin[:7], ", ".join(files) or (r.stderr or r.stdout)[-200:]))
+                else:
+                    self.log.write("queue %s (%s) left out of this candidate: it does not apply on %s before it (%s); it goes with the next look"
+                                   % (name, tip[:7], ", ".join(n for n, _t, _o in taken), ", ".join(files) or (r.stderr or r.stdout)[-200:]))
                 continue
-            built = here("rev-parse", "HEAD").stdout.strip()
-            self.keep_record({"kind": "built", "sha": built, "of": tip})   # kept BEFORE the push: a supervisor ended after it strands nothing; a build never pushed is a pointer nothing asks for
-            p = self.git("push", "-q", "origin", "+%s:refs/heads/candidate" % built, ":refs/heads/" + name, timeout=120)   # the candidate is the queue's own: one that went as far as it can is replaced
-            self.log.write("queue %s (%s) -> candidate %s on main %s: %s; %s" % (name, tip[:7], built[:7], self.origin[:7], "ok" if p[0] == 0 else "REFUSED " + (p[2] or p[1])[:200], opened))
-            self.queue_refused.pop(name, None)
-            self.fetch()
+            cur = here("rev-parse", "HEAD").stdout.strip()
+            taken.append((name, tip, opened))
+        if not taken:
             return
+        for _n, tip, _o in taken:
+            self.keep_record({"kind": "built", "sha": cur, "of": tip})   # kept BEFORE the push: a supervisor ended after it strands nothing; a build never pushed is a pointer nothing asks for
+        queued = dict(self._queued())
+        gone = [":refs/heads/" + n for n, tip, _o in taken if queued.get(n) == tip]   # a tip built alone again has no branch left to take
+        p = self.git("push", "-q", "origin", "+%s:refs/heads/candidate" % cur, *gone, timeout=120)   # the candidate is the queue's own: one that went as far as it can is replaced
+        self.log.write("queue %s -> candidate %s on main %s: %s; %s" % (" + ".join("%s (%s)" % (n, t[:7]) for n, t, _o in taken), cur[:7], self.origin[:7],
+                                                                      "ok" if p[0] == 0 else "REFUSED " + (p[2] or p[1])[:200], " | ".join(o for _n, _t, o in taken)))
+        for n, _t, _o in taken:
+            self.queue_refused.pop(n, None)
+        self.batch = dict(self.batch, cand=cur, tips=[[n, t] for n, t, _o in taken])
+        kept_write(self.batch_kept, self.batch)
+        self.fetch()
 
     def _promote(self):
         """THE CANDIDATE (2026-10-05, gated promotion - the merge queue's way): new work is pushed to origin/candidate, never to main.
@@ -3089,6 +3140,52 @@ def _selftest():
           "record - its path the one the door resolved, its offset the integer it seeks to, its kind the line's own (an accept); a line that is no accept and no land keeps "
           "nothing, whatever else is handed", first.get("opened") and all(a.get("opened") for a in again) and not built.get("opened") and len(mine) == 1
           and mine[0]["kind"] == "accept" and mine[0]["transcript"] == code.line_of({"transcript": str(r6), "offset": 0})[0] and mine[0]["offset"] == at10, (first, again, built, mine))
+
+    # (a3c) THE QUEUE TAKES EVERYTHING ACCEPTED AS ONE CANDIDATE: one gate, one landing, each tip's record kept and named; a tip that clashes with one before it is left out and said
+    def queued_tip(name, file_, text, on):
+        g(D, "fetch", "-q", "origin")
+        g(D, "checkout", "-q", "-B", name, on)
+        (D / file_).write_text(text); g(D, "add", file_); g(D, "commit", "-q", "-m", name); g(D, "push", "-q", "origin", "HEAD:queue/" + name)
+        sha_ = rev(D)
+        opened_by(accept_line("claude-fable-x", sha_), sha_)
+        time.sleep(1.1)                                   # push order is the commits' own moments, a second apart
+        return sha_
+    code.fetch()
+    main_b = rev(origin, "main")
+    b1, b2, b3 = queued_tip("b1", "b1.txt", "b1\n", main_b), queued_tip("b2", "b2.txt", "b2\n", main_b), queued_tip("b3", "b1.txt", "b3 clashes with b1\n", main_b)
+    code.gate_cmds = green
+    code.fetch()
+    gates_was = set(code.gate)
+    landed = code.tick()
+    cand_b = rev(origin, "candidate")
+    log_b = tail(slog.path, 400)
+    promo = [x for x in log_b if "promote %s -> main: ok" % cand_b[:7] in x]
+    heads_b = g(origin, "for-each-ref", "--format=%(refname)", "refs/heads/queue").stdout.split()
+    check("THE QUEUE TAKES EVERYTHING ACCEPTED AS ONE CANDIDATE: two accepted tips rebuilt on main into one candidate holding both, one gate, one landing whose line names both tips' accepts, their branches gone",
+          landed and code.head == cand_b and (A / "b1.txt").read_text() == "b1\n" and (A / "b2.txt").exists() and set(code.gate) - gates_was == {cand_b}
+          and promo and "built from %s, accepted by" % b1[:7] in promo[-1] and "built from %s, accepted by" % b2[:7] in promo[-1]
+          and "refs/heads/queue/b1" not in heads_b and "refs/heads/queue/b2" not in heads_b, (landed, cand_b[:7], sorted(set(code.gate) - gates_was), promo[-1:], heads_b))
+    check("...a tip that does not apply on the ones before it is left out of the candidate and said, its branch kept for the next look",
+          "refs/heads/queue/b3" in heads_b and any("queue queue/b3 (%s) left out of this candidate: it does not apply on queue/b1" % b3[:7] in x and "b1.txt" in x for x in log_b), log_b[-6:])
+    g(origin, "update-ref", "-d", "refs/heads/queue/b3")
+    main_c = rev(origin, "main")
+    c1, c2 = queued_tip("c1", "c1.txt", "c1\n", main_c), queued_tip("c2", "c2.txt", "c2\n", main_c)
+    code.gate_cmds = [[py, "-c", "import os, sys; sys.exit(1 if os.path.exists('c2.txt') else 0)"]]   # red wherever c2's work stands
+    code.fetch()
+    gates_was = set(code.gate)
+    code.tick()
+    batch_c = rev(origin, "candidate")
+    red_batch = code.gate.get(batch_c, {}).get("ok") is False and code.head == main_c
+    code.tick()
+    alone_1 = rev(origin, "candidate")
+    code.tick()
+    alone_2 = rev(origin, "candidate")
+    log_c = tail(slog.path, 400)
+    check("...A RED BATCH IS TRIED AGAIN TIP BY TIP: the candidate of both red at its gate, its tips built again one at a time in push order - the first lands, the red one is found and stays out",
+          red_batch and (A / "c1.txt").exists() and not (A / "c2.txt").exists() and code.gate.get(alone_1, {}).get("ok") is True and code.gate.get(alone_2, {}).get("ok") is False
+          and len({batch_c, alone_1, alone_2}) == 3 and any("its tips are built again one at a time" in x for x in log_c) and code.batch["alone"] == [],
+          (red_batch, batch_c[:7], alone_1[:7], alone_2[:7], {k[:7]: v.get("ok") for k, v in code.gate.items() if k not in gates_was}, code.batch))
+    code.gate_cmds = green
 
     # (a2) THE DEV SERVER (2026-10-08): none without its file; with it, the dev checkout's serve.py as the live server is run (a worker
     # that exits 3 on a code change), a verify instance on the live price data with its own state beside the dev checkout; a checkout
