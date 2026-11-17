@@ -553,11 +553,11 @@
      when there is none - and its one line under it. It is laid OVER the picture (a sticky box of no height before the picture's room), so
      a wait never moves anything, and it takes no pointer: every control and the picture under it stay live. The picture dims. */
   .wait { position: sticky; top: 0; height: 0; flex: 0 0 0; z-index: 6; pointer-events: none; overflow: visible; }
-  .wtrack { position: relative; height: 4px; overflow: hidden; background: var(--control); }
-  .wfill { position: absolute; top: 0; left: 0; height: 100%; background: var(--amber); transition: width .15s; }
-  .wfill.moving { width: 34%; animation: wait-slide 1.05s ease-in-out infinite; }
-  @keyframes wait-slide { 0% { left: -34%; } 100% { left: 100%; } }
-  .wline { height: 16px; --line: 16px; padding: 0 8px; font-size: 12px; font-weight: 600; color: var(--pbar-ink); background: var(--bar); border-bottom: 1px solid var(--amber); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wbar { position: relative; height: 18px; overflow: hidden; background: var(--bar); border-bottom: 1px solid var(--amber); }   /* one block, the same thickness counted or not: the fill runs behind the line */
+  .wfill { position: absolute; top: 0; left: 0; height: 100%; background: var(--pbar-fill); transition: width .15s; }
+  .wfill.moving { width: 34%; animation: wait-slide 1.05s ease-in-out infinite alternate; }   /* no count: the block moves, seen from the first moment */
+  @keyframes wait-slide { 0% { left: 0; } 100% { left: 66%; } }
+  .wline { position: relative; height: 18px; --line: 18px; line-height: 18px; padding: 0 8px; font-size: 12px; font-weight: 600; color: var(--pbar-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .waiting .pic { opacity: var(--waiting-opacity); transition: opacity .12s; }
   .leaf text { font-family: sans-serif; pointer-events: none; paint-order: stroke; }
   .sector-label { font: 10px sans-serif; fill: var(--ink-2); font-weight: 600;
@@ -1471,6 +1471,8 @@ function readThrough(i, w, res) {                  // HOW FAR A FORWARD WINDOW I
 function deriveKey(name, set, i, w, cw, res, cwres) { const thr = readThrough(i, w, res); return thr == null ? null : name + "|" + set + "|" + curKey(i) + "|" + w + (cw ? "|cw" + cw : "") + "|r" + (res || "") + (cwres ? "|cr" + cwres : "") + (thr === "" ? "" : "|through" + thr); }   // a served measure's address: of what, as of when, over which window, read through which moment (null: not yet nameable)   // a served measure's address: of what, as of when, over which window
 function deriveAt(name, set, i, w, cw, res, cwres) { const k = deriveKey(name, set, i, w, cw, res, cwres), v = k == null ? undefined : _deriveCache[k]; return v === undefined ? null : v; }   // the landed values, or null - a read, never an ask (the view-models read through it)
 function measureWords(name) { return (METRICS[name] || {}).label || specWords(name) || name; }
+function askWords(role, label, w) { return ({ size: "the size", color: "the colour", price: "the price" }[role] || "the measure") + ": " + label + (w ? " " + winWords(w) : ""); }
+function ctlWords(id) { const o = $(id) && $(id).selectedOptions[0]; return o ? o.textContent.trim() : ""; }
 function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // ASK AND READ: -> {ticker: value|{v,c}} once landed, else null with the ask made (a need's, the suite's). chan = the consumer it serves (size | color | price ...): the task layer holds one ask on it and cancels the one in flight the instant a new key comes. cw = a crowd measure's own window
   const k = deriveKey(name, set, i, w, cw, res, cwres), ch = "derive:" + (chan || name + "|" + set), thr = k == null ? null : readThrough(i, w, res);
   if (k == null) { return null; }                 // its stretch not known yet: asked once the size's slots land
@@ -1479,7 +1481,7 @@ function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // ASK AND READ: -
   taskTouch(ch);   // answered: its words stand on the pane's line while this address is the one asked
   if (_deriveBusy[k] || _deriveErr[k]) { return null; }   // in flight; or a failure standing at this address - asked again when it expires (deriveFailed)
   _deriveBusy[k] = true;
-  const jb = paneJob("map", (chan === "size" ? "tiling " : chan === "color" ? "color " : chan === "price" ? "price " : "deriving ") + measureWords(name) + " · " + uniLabel(set) + " @ " + (paneLabel("map", i) || "?") + " · " + winWords(w) + (cw ? " · crowd " + cw : ""), k);
+  const jb = paneJob("map", askWords(chan, measureWords(name), String(w)) + (cw ? " · crowd " + cw : ""), k);
   task(ch, k, `/derive?name=${encodeURIComponent(name)}&set=${set}&b=${i}${thr === "" ? "" : "&through=" + thr}&${String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job }).promise   /* THE STRETCH: as of the cursor's moment; the window a signed size the server lays by the one cut, or since a moment */
     .then(d => {
       delete _deriveBusy[k]; jb.stop();
@@ -1530,7 +1532,7 @@ function superGet(set, i, win, res) {
   if (hit) { taskTouch(ch, !hit.err, k); return hit; }
   taskTouch(ch);                                   // one ask at a time: a moved cursor supersedes the one in flight at once
   if (taskFlying(ch, k)) { return null; }
-  const jb = paneJob("map", "superclusters: the sets never apart in any tree of the clustering window so far", k);
+  const jb = paneJob("map", "the grouping: superclusters over " + ctlWords("cmWindow"), k);
   task(ch, k, `/superclusters?set=${set}&as_of=${i}&window=${encodeURIComponent(win)}&res=${encodeURIComponent(res)}`, { job: jb.job }).promise
     .then(d => { jb.stop(); if (d && d.aborted) { return; } if (d.error && d.transient) { cacheFailed(_superCache, k, { err: d.error, sets: [] }); return; } _superCache[k] = markRaw(d.error ? { err: d.error, sets: [] } : { sets: d.sets }); })   // superseded: not a failure, nothing kept
     .catch(e => { jb.stop(); cacheFailed(_superCache, k, { err: "the superclusters' reply could not be read (" + String(e && e.message || e) + ")", sets: [] }); });
@@ -1543,7 +1545,7 @@ function rankingGet(set, i, measure, w, cw, res, cwres) {   // THE RANKING A RAN
   if (hit) { taskTouch(ch, !hit.err, k); return hit; }
   taskTouch(ch);                                   // one ranking ask at a time: a moved cursor supersedes the one in flight at once
   if (taskFlying(ch, k)) { return null; }
-  const jb = paneJob("map", "the ranking of " + measureWords(measure) + " \u00b7 " + uniLabel(set), k);
+  const jb = paneJob("map", "the grouping: ranked baskets by " + measureWords(measure), k);
   task(ch, k, `/ranking?set=${set}&as_of=${i}&measure=${encodeURIComponent(measure)}&window=${encodeURIComponent(String(w).replace(/^[-+]/, ""))}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job }).promise
     .then(d => { jb.stop(); if (d && d.aborted) { return; } if (d.error && d.transient) { cacheFailed(_basketRankCache, k, { err: d.error, names: [], vals: {} }); return; } _basketRankCache[k] = markRaw(d.error ? { err: d.error, names: [], vals: {} } : { names: d.names, vals: Object.fromEntries(d.names.map((t, j) => [t, d.values[j]])), why: d.why }); })
     .catch(e => { jb.stop(); cacheFailed(_basketRankCache, k, { err: "the ranking's reply could not be read (" + String(e && e.message || e) + ")", names: [], vals: {} }); });
@@ -1629,10 +1631,10 @@ window.addEventListener("unhandledrejection", e => {
 function waitFacts(p) { return { done: p.done, total: p.total, at: p.at || null, said: p.said || null, left: p.left == null ? null : p.left }; }   // what a reply says of its wait: how far, the moment a run reached, what it waits on, the seconds left
 function waitMoved(a, p) { const s = x => x == null ? -1 : Math.round(x); return !a || a.done !== p.done || a.total !== p.total || a.at !== (p.at || null) || a.said !== (p.said || null) || s(a.left) !== s(p.left); }
 function leftWords(s) { const m = Math.round(s / 60); return s < 60 ? "about " + Math.max(1, Math.round(s)) + " s left" : m < 60 ? "about " + m + " min left" : "about " + Math.floor(m / 60) + " h " + (m % 60) + " min left"; }
-function waitWords(w, ms) {                         // THE ONE LINE: what, how far, how long is left
+function waitWords(w, ms) {
   const far = w.total ? w.done + " of " + w.total : null, at = w.at ? "up to " + new Date(w.at).toISOString().slice(0, 10) : null;
-  const left = w.left != null ? leftWords(w.left) : w.total ? "measuring the pace" : Math.round(ms / 1000) + " s so far, no count yet";
-  return [w.what, far, at, w.said, left].filter(Boolean).join(" · ");
+  const left = w.left != null ? leftWords(w.left) : w.total ? null : Math.round(ms / 1000) + " s so far";
+  return [w.what, w.said, far, at, left].filter(Boolean).join(" \u00b7 ");
 }
 const WAIT_PANES = { map: ["mappane", "mapPic"], chart: ["stockpane", "stockBody"], strategy: ["side", "sideHead"], list: ["rankpane", "rankBody"] };   // a pane: its element (its picture dims while it waits) and the picture's room, its bar laid across the top of it
 function waitHost(pane) { const room = $(WAIT_PANES[pane][1]), prev = room && room.previousElementSibling; return prev && prev.classList.contains("wait") ? prev : null; }   // the pane's bar: the box just before its picture's room
@@ -1648,7 +1650,7 @@ function drawWait(pane, w) {                        // A PANE'S WAIT DRAWN: the 
   const frac = w.total ? Math.max(0, Math.min(1, w.done / w.total)) : null;
   Object.assign(host.dataset, { what: w.what, done: w.total ? String(w.done) : "", total: w.total ? String(w.total) : "", left: w.left != null ? String(Math.round(w.left)) : "", fill: frac != null ? "count" : "moving" });
   host.style.display = "";
-  host.innerHTML = `<div class="wtrack"><div class="wfill${frac == null ? " moving" : ""}"${frac != null ? ` style="width:${(frac * 100).toFixed(1)}%"` : ""}></div></div><div class="wline"></div>`;
+  host.innerHTML = `<div class="wbar"><div class="wfill${frac == null ? " moving" : ""}"${frac != null ? ` style="width:${(frac * 100).toFixed(1)}%"` : ""}></div><div class="wline"></div></div>`;
   const line = host.querySelector(".wline"), paint = () => { line.textContent = waitWords(w, performance.now() - host._since); host.title = line.textContent; };
   paint();
   if (w.left == null && !w.total) { host._tick = setInterval(paint, 1000); }   // with no count the seconds so far tick, so the wait visibly moves
@@ -2518,7 +2520,8 @@ const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = ne
 // THE WORDS ARE THE ENGINE'S (2026-10-05): each indicator's family and words come from /vocab (rule_strategy.vocabulary), never a copy here
 const b64url = str => btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const partOf = q => (_subjects ? _subjects.kinds.name.parts.find(x => x.key === q) : null);   // a candle's part as the server says it: its words, the pane a line of it draws on
-const partWords = q => (partOf(q) || { words: q }).words;
+const partWords = q => (partOf(q) || memberLeafOf(q) || { words: q }).words;   // A LINE'S WORDS HAVE ONE OWNER, THE SERVER: a candle's part, or a member's leaf an operator binds (each) - as a saved line's are its own
+const memberLeafOf = q => { for (const m of Object.values(_machines || {})) { if (m && m.leaves && q in m.leaves) { return { key: q, words: m.leaves[q] }; } } return null; };   // a member's leaf as the server words it (/machines: an operator's leaves)
 const bookWords = k => ((_subjects ? _subjects.kinds.name.book.find(x => x.key === k) : null) || { words: k }).words;
 const partRe = () => new RegExp("^(" + _subjects.kinds.name.parts.map(x => x.key).join("|") + ")(?:~s([^/~]*)(?:/([^~]+))?)?$");   // a candle part's spec: its part, its security and its candles
 stateRaw({ _subjects: null });                       // WHAT EACH KIND OF SUBJECT TAKES (library/subjects.py, /vocab?subjects=1): every menu's set, each thing taken or not with the reason, and the rule row's own words. Nothing on the page lists them
@@ -5242,7 +5245,7 @@ uiView("the chart list", () => {                     // THE LIST'S VIEW: the hea
 });
 function chartWaitOf() {                            // THE CHART PANE'S WAIT (drawn by the one wait): a name fetched from the market, a lifelong cluster a click wants, the lead chart's loads in flight (its candles, each indicator by its chip's words, its profile), the stack's lines, order and lineages - read from what each was asked
   const parts = [], facts = p => p ? { done: p.done, total: p.total, at: p.at, said: p.said, left: p.left } : {};
-  if (_fetchWant && !_fetchErr) { parts.push({ what: tickerOf(_fetchWant) + "'s history from the market's data" }); }
+  if (_fetchWant && !_fetchErr) { parts.push({ what: "the name " + tickerOf(_fetchWant) }); }
   if (_wantGroup) {
     const m = _wantGroup.mT, lin = _lineCache[[m.set, m.b, m.win, m.res, m.cad].join("|")];
     parts.push({ what: tickerOf(_wantGroup.name) + ": the " + recipeWords({ kind: "lineage", set: m.set, window: m.win, res: m.res, cadence: m.cad }) + (lin && lin.err ? " could not be made: " + lin.err : " (re-formings)"), ...(lin && lin.total ? facts(lin) : {}) });
@@ -5257,17 +5260,17 @@ function chartWaitOf() {                            // THE CHART PANE'S WAIT (dr
         const e = m[k];
         if (!e || !e.loading || !e._args || e._args[0] !== tk || e._args[1] !== res) { continue; }
         const words = what === "indicator" ? chipWords(tk, e._args[6] || "") : "";
-        if (words !== null) { parts.push({ what: what === "bars" ? "candles of " + tickerOf(tk) + " at " + sizeWords(res) : what + (words ? " " + words : ""), ...facts(e.prog) }); bars = bars || what === "bars"; }
+        if (words !== null) { parts.push({ what: what === "bars" ? "candles of " + tickerOf(tk) + " at " + sizeWords(res) : what === "indicator" ? "indicator " + words + " on " + tickerOf(tk) : "the volume profile of " + tickerOf(tk), ...facts(e.prog) }); bars = bars || what === "bars"; }
       }
     }
-    if (r0 && r0.wait && !r0.err && !bars && r0.seen) { parts.push({ what: r0.wait.replace(/…$/, "") }); }   // what the lead's candles wait for that is no load (the slots being laid)
+    if (r0 && r0.wait && !r0.err && !bars && r0.seen) { parts.push({ what: "candles of " + tickerOf(tk) + " at " + sizeWords(res) }); }   // what the lead's candles wait for that is no load (the slots being laid)
     if (L.stack) {
       const rows = M.ordered.map(t => M.rows[t]).filter(Boolean), inView = rows.filter(r => r.seen), still = inView.filter(r => !r.bv || r.pending).length;
-      if (still) { parts.push({ what: "the lines in view over this window", done: inView.length - still, total: inView.length }); }
-      if (!M.ranked) { parts.push({ what: "the order over this window" }); }
-      if (L.stack === "clusters" && !L.mT) { parts.push({ what: "the treemap's all-clusters tree" }); }
+      if (still) { parts.push({ what: "the stack: " + ctlWords("stockInterval") + " candles of the lines in view", done: inView.length - still, total: inView.length }); }
+      if (!M.ranked) { parts.push({ what: "the stack: its order by the gap vs SPY" }); }
+      if (L.stack === "clusters" && !L.mT) { parts.push({ what: "the stack: the treemap's all-clusters tree" }); }
       const mT = L.linOn ? mapTree() : null, lin = mT ? _lineCache[[mT.set, mT.b, mT.win, mT.res, mT.cad].join("|")] : null;
-      if (L.linOn && (!lin || lin.computing)) { parts.push({ what: "the lineages in force (clusterings)", ...(lin && lin.total ? facts(lin) : {}) }); }
+      if (L.linOn && (!lin || lin.computing)) { parts.push({ what: "the stack: the lifelong clusters re-formed every " + sizeWords(L.mT ? L.mT.cad : ""), ...(lin && lin.total ? facts(lin) : {}) }); }
     }
   }
   if (!parts.length) { return null; }
@@ -6429,11 +6432,12 @@ function listModelOf() {                         // THE LIST'S MODEL: its rows o
   const { i, W, metric, dir, univ } = F, at = paneLabel("rank", i);
   const MINDV = 5;                                  // $5M/day floor for impact/depth — else "highest impact" is just the thinnest names by definition
   const mlabel = ($("rankMetric").selectedOptions[0] || { textContent: metric }).textContent.trim();
+  const asked = "the List: " + mlabel + " " + winWords(W) + " · " + ctlWords("rankUniv");
   const inFlight = (what, ask) => ({ wait: { label: what }, ask });   // in flight, NAMED (what is ranked, over what, when): the List keeps its last table and its line says what comes - the server's real bar while the job reports
   const failed = (what, err, ask) => ({ info: what + " failed: " + err, rows: [], metric, asof: at, ask });
   if (metric === "setup") {                         // the SETUP SCREEN: names where the breakout detector is live at the slider date — the SERVER's detector over the same matrix (viz/tape.setup_screen via /setups); "broke" (act at next open) above "press" (actionable now)
     const nm = univ === "watch" ? [..._permWatch].join(",") : "";
-    const ask = { key: "setups|" + (univ === "watch" ? "watch:" + nm : "sp500") + "|" + i + "|" + W + "|" + paneRes("rank"), url: "/setups?b=" + i + "&win=" + encodeURIComponent(W) + "&res=" + encodeURIComponent(paneRes("rank")) + (nm ? "&names=" + encodeURIComponent(nm) : ""), rows: true, label: "screening setups · " + (univ === "watch" ? "the watchlist" : "S&P 500") + " @ " + (paneLabel("rank", i) || "?") + " · " + winWords(W) };   // the screen at the List's candle size over its window (the detector's spans in candles of that size)
+    const ask = { key: "setups|" + (univ === "watch" ? "watch:" + nm : "sp500") + "|" + i + "|" + W + "|" + paneRes("rank"), url: "/setups?b=" + i + "&win=" + encodeURIComponent(W) + "&res=" + encodeURIComponent(paneRes("rank")) + (nm ? "&names=" + encodeURIComponent(nm) : ""), rows: true, label: asked };   // the screen at the List's candle size over its window (the detector's spans in candles of that size)
     const srv = _rankSrv[ask.key];
     if (srv === undefined) { return inFlight(ask.label, ask); }
     if (srv.error) { return failed("setup screen", srv.error, ask); }
@@ -6447,9 +6451,8 @@ function listModelOf() {                         // THE LIST'S MODEL: its rows o
   const extraOf = t => !!(INSTR[t] && INSTR[t].extra);
   const hist = paneCur("rank") < cursorRange("rank").hi;   // the List's cursor short of the newest candle (was a moment compared with a slot count: never true, so HISTORICAL was never said)
   if ((univ === "market" || tier) && !["rsred", "vsurge", "dsurge", "vshift", "dshift", "cmf", "offex"].includes(metric)) {   // whole US market (optionally one cap tier) over the chosen window: every name in THE dataset with a bar on both window ends, ≥$2 and ≥$2M/day on the cursor day (viz/derivations.marketrows; cap tiers = shares × price, CS/ADRC). RS-red-days / spikes / shifts / CMF / off-exchange / near-EMA need each stock's own history -> they fall through (offex to the cap-tier scan, the rest to the S&P pool)
-    const whatM = "ranking the " + (tier ? tier + " cap" : "whole US market") + " by " + mlabel + " · " + (paneLabel("rank", i) || "?") + " · " + winWords(W);
-    const ask = listAsk("marketrows", { b: i, win: W, res: F.res, tier }, whatM), srv = _rankSrv[ask.key];
-    if (srv === undefined) { return inFlight(whatM, ask); }
+    const ask = listAsk("marketrows", { b: i, win: W, res: F.res, tier }, asked), srv = _rankSrv[ask.key];
+    if (srv === undefined) { return inFlight(asked, ask); }
     if (srv.error) { return failed("whole-market rows", srv.error, ask); }
     const rows = (metric === "impact" || metric === "depth") ? srv.rows.filter(r => r.dvol >= MINDV) : srv.rows;
     const warn = hist ? " · ⚠ HISTORICAL — the date slider is at " + srv.b + ", not the latest session" : "";
@@ -6457,9 +6460,8 @@ function listModelOf() {                         // THE LIST'S MODEL: its rows o
   }
   if (metric === "offex") {                          // OFF-EXCHANGE share over the window: Σ max(0, a candle's volume − its minutes' volume) ÷ Σ volume, over its candles, each stock vs ITSELF (a $5 and a $500 name compare fairly). Needs each name's minute volume -> S&P 500 (PIT), the watchlist, or a CAP TIER's TOP-N most-liquid names (per-name minutes make the full tier infeasible; thin names are noise). SERVED: viz/derivations.offexrows — a cold whole-S&P scan is a real minute backfill on the server, the bar fills as names land.
     if (univ === "market") { return { info: "off-exchange needs per-name minutes — pick S&P 500, watchlist, or a cap tier (whole market is too many names)", rows: [], metric, asof: at, ask: null }; }
-    const whatO = "off-exchange 1-min flow · " + (tier ? tier + " cap" : wOnly ? "the watchlist" : "S&P 500") + " · " + (paneLabel("rank", i) || "?") + " · " + winWords(W);
-    const ask = listAsk("offexrows", tier ? { b: i, win: W, res: F.res, tier } : { ...poolQ, b: i, win: W, res: F.res }, whatO), srv = _rankSrv[ask.key];
-    if (srv === undefined) { return inFlight(whatO, ask); }
+    const ask = listAsk("offexrows", tier ? { b: i, win: W, res: F.res, tier } : { ...poolQ, b: i, win: W, res: F.res }, asked), srv = _rankSrv[ask.key];
+    if (srv === undefined) { return inFlight(asked, ask); }
     if (srv.error) { return failed("off-exchange scan", srv.error, ask); }
     const res = srv.rows.map(r => ({ ...r, extra: extraOf(r.t) }));
     const warn = hist ? " · ⚠ HISTORICAL — slider at " + srv.b + ", not the latest session" : "";
@@ -6468,9 +6470,8 @@ function listModelOf() {                         // THE LIST'S MODEL: its rows o
   }
   // SERVER-computed rows (viz/derivations.rankrows), bit-exact with the JS this replaced.
   // The browser only maps + sorts + displays them; sort/filter/display stays client (presentation).
-  const whatL = "ranking " + (wOnly ? "the watchlist" : "S&P 500") + " by " + mlabel + " · " + (paneLabel("rank", i) || "?") + " · " + winWords(W);
-  const ask = listAsk("rankrows", { ...poolQ, b: i, win: W, res: F.res }, whatL), srv = _rankSrv[ask.key];   // S&P universe, or the watchlist by names -> {values: {ticker: row}, red: SPY-down-day count}
-  if (srv === undefined) { return inFlight(whatL, ask); }
+  const ask = listAsk("rankrows", { ...poolQ, b: i, win: W, res: F.res }, asked), srv = _rankSrv[ask.key];   // S&P universe, or the watchlist by names -> {values: {ticker: row}, red: SPY-down-day count}
+  if (srv === undefined) { return inFlight(asked, ask); }
   if (srv.error) { return failed("leaderboard", srv.error, ask); }
   if (metric === "rsred" && srv.red < 3) {         // the metric averages over the window's SPY-down days — with too few, every name is null and the empty state reads as a bug. Say WHY, loudly (the count is the server's, from the same SPY series the rows use).
     return { info: (srv.from || "?") + " → " + (srv.to || paneLabel("rank", i) || "?") + " · only " + srv.red + " SPY-down candle" + (srv.red === 1 ? "" : "s") + " (≤−0.5%) in this window — RS · red candles needs ≥3", html: `<div style="padding:10px;color:var(--ink-5)">widen the treemap window (top bar) — a longer window has more red candles; this window has ${srv.red}</div>`, rows: [], metric, asof: at, ask };   // a RESOLVED frame for this metric and date: it says why it has no rows
@@ -8409,30 +8410,32 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
   const refusedOf = (key, ...at) => key != null && deriveKey(key, set, i, ...at) in _deriveRefused;
   const sizeRefused = !F.egoSized && !F.rankMode && refusedOf(sizeKey, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes), colorRefused = !F.since0 && refusedOf(colorKey, F.coW, F.colCw, F.colRes, F.colCwRes);
   if (sizeRefused || colorRefused) { return { wait: { whys: [], err: false, refused: [...new Set([sizeRefused ? sizeM.label : null, colorRefused ? colorM.label : null].filter(Boolean))] } }; }   // answered: no frame to draw and nothing on its way - the last frame stands and the status line says what it shows
-  if (!F.egoSized && !sizeVals) { whys.push("tiling " + sizeM.label + " @ " + at + (sizeM.winFree ? "" : " · " + winWords(F.sizeW) + " at " + sizeWords(F.tileRes))); }
-  if (!colorVals) { whys.push("color " + colorM.label + " @ " + at + " · " + winWords(F.coW) + " at " + sizeWords(F.colRes)); }
+  if (!F.egoSized && !sizeVals) { whys.push(askWords("size", sizeM.label, sizeM.winFree ? "" : F.sizeW)); }
+  if (!colorVals) { whys.push(askWords("color", colorM.label, F.coW)); }
   const kinds = mapScoreKinds(F), gsTile = {}, gsColor = {};
   let gsUndef = false, gsErr = false;
   if (kinds.length) {                              // TERRITORY SCORES: in flight, the frame holds like any input; a measure with no territory meaning: undef - the member means, and the line says so
-    let busy = false;
+    let busy = false, sizeBusy = false, colorBusy = false;
     for (const [gk, sw] of kinds) {
       gsTile[gk] = F.egoSized ? { undef: true, values: {} } : (_gsS.at(gk, sw, sizeKey, F.si, F.sizeW, set, F.tileRes) || { loading: true });
       gsColor[gk] = F.since0 ? { undef: false, values: {} } : (_gsS.at(gk, sw, colorKey, i, F.coW, set, F.colRes) || { loading: true });
-      busy = busy || !!gsTile[gk].loading || !!gsColor[gk].loading;
+      sizeBusy = sizeBusy || !!gsTile[gk].loading; colorBusy = colorBusy || !!gsColor[gk].loading;
+      busy = sizeBusy || colorBusy;
     }
-    if (busy) { whys.push("scoring " + (gmode === "sector" ? "sectors" : "territories") + " as instruments · " + sizeM.label + " + " + colorM.label + " @ " + at); }
+    if (sizeBusy) { whys.push(askWords("size", sizeM.label, sizeM.winFree ? "" : F.sizeW)); }
+    if (colorBusy) { whys.push(askWords("color", colorM.label, F.coW)); }
     else { gsErr = kinds.some(([gk]) => gsTile[gk].err || gsColor[gk].err); gsUndef = gsErr || kinds.some(([gk]) => gsTile[gk].undef); }
   }
   const mT = F.tree ? mapTree() : null;
   const LN = lineByNode(F, mT);                    // THE CIRCLE IS ITS LINEAGE (2026-11-03): each circle's count and birth are its lineage's where one stands
   const pred = (F.predMode !== "off" && mT) ? _predRead(mT, F.coW, mT.set || set, F.predMode === "surprise" ? "surprise" : "predicted") : null;
-  if (pred && pred.loading) { whys.push(pred.label.replace(/…$/, "")); }
-  if (F.tree && !F.scrub && mapCluGate() === "computing") { whys.push("clustering the TREEMAP grouping · " + F.tree.wlbl + " · " + stocks.length + " candidates"); }
+  if (pred && pred.loading) { whys.push("the prediction: the net's answers " + winWords(F.coW)); }
+  if (F.tree && !F.scrub && mapCluGate() === "computing") { whys.push("the grouping: " + ctlWords("mapGroup") + " · " + F.tree.wlbl); }
   let ego = null, egoLine = null;
   if (gmode === "ego") {                           // EGO: the charted name's own neighbourhood as of the cursor - the same set ÷pairwise has in force at that bar
     const ft = F.egoFocus;
     ego = ft ? egoAt(ft, set, i, backCount(F.egoWin), F.egoRes) : null;
-    if (ft && !ego) { whys.push("ego: " + tickerOf(ft) + "'s crowd @ " + at + " · corr " + winWords(F.egoWin) + " into the cursor"); }
+    if (ft && !ego) { whys.push("the grouping: " + tickerOf(ft) + "'s crowd " + winWords(F.egoWin)); }
     else if (ego && ego.at != null) {
       const wl = ego.lo != null ? nyDate(ego.lo) + " → " + nyDate(ego.at) : "";
       egoLine = ego.list.length ? "ego: " + tickerOf(ft) + "'s crowd as of " + nyDate(ego.at) + " — " + ego.list.length + " co-mover" + (ego.list.length === 1 ? "" : "s") + " ≥ " + PAIR_CUT.toFixed(2) + " over " + wl
@@ -9022,7 +9025,7 @@ uiView("the treemap's controls", () => {
 function mapWaitOf() {                              // THE MAP'S WAIT (drawn by the one wait): the server jobs it waits on, else what its frame waits for
   const jobs = Object.values(_jobs).filter(j => j.pane === "map"), M = treemapModel.value;
   if (jobs.length) { const p = jobs.find(j => j.total) || jobs[0]; return { what: jobs.map(j => j.label).join(" + "), done: p.done, total: p.total, at: p.at, said: p.said, left: p.left, since: Math.min(...jobs.map(j => j.since)) }; }
-  if (M && M.wait && !M.wait.refused) { return { what: M.wait.err === "failed" ? "the server failed this ask, asking again" : (M.wait.whys.join(" + ") || "an input this frame did not name (a bug: say what you last changed)"), since: _mapWaitSince || null }; }
+  if (M && M.wait && !M.wait.refused) { const asked = [...new Set(M.wait.whys)].join(" + ") || "an input this frame did not name (a bug: say what you last changed)"; return { what: M.wait.err === "failed" ? asked + " · the server failed it, asking again" : asked, since: _mapWaitSince || null }; }
   return null;
 }
 uiView("the status line", () => {                  // THE STATUS LINE: the shown frame's line (or what was refused) - and the last thing said, for its few seconds; a wait is the map's own bar
@@ -9156,7 +9159,7 @@ function stratWaitOf() {                            // THE STRATEGY PANE'S WAIT 
   const M = btModel.value, sk = $("strategy").value, st = stratOf(sk);
   if (M.state !== "loading") { return null; }
   const P = M.prog;
-  return { what: "the run of " + (st ? st.label : sk) + (sk === "signal" ? " on " + (sigSubject(activeInds.find(x => x.id === signalIndId)) || "") : "") + " · " + M.la + " → " + M.lb, done: P && P.total > 1 ? P.done : null, total: P && P.total > 1 ? P.total : null, at: P ? P.at : null, said: P ? P.said : null, left: P ? P.left : null };   // the Signal test names its subject: the test IS "this rule on this stock"; a count of names when it has more than one
+  return { what: "the strategy: " + (st ? st.label : sk) + (sk === "signal" ? " on " + (sigSubject(activeInds.find(x => x.id === signalIndId)) || "") : "") + " · " + M.la + " → " + M.lb, done: P && P.total > 1 ? P.done : null, total: P && P.total > 1 ? P.total : null, at: P ? P.at : null, said: P ? P.said : null, left: P ? P.left : null };   // the Signal test names its subject: the test IS "this rule on this stock"; a count of names when it has more than one
 }
 const stratPanel = derive(() => {                  // THE PANEL'S MODEL: the run it shows, or the line it says instead (a run on its way is the pane's own bar, over the run it shows)
   if (!panelOpen) { return null; }
