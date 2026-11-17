@@ -2587,7 +2587,9 @@ def _same_words(head):
         return MEMBER_PLACES[head]
     leaf = re.match(r"^([a-z][a-z0-9]*):([0-9.,]+)(?::([a-z]+))?$", head.split("~")[0])
     if leaf:
-        return leaf.group(1).upper() + " " + leaf.group(2).replace(",", ", ") + (" " + leaf.group(3) if leaf.group(3) else "")
+        w, nums = WORDS.get(leaf.group(1), leaf.group(1).upper()), leaf.group(2).replace(",", ", ")
+        said = w.replace(" n ", " " + nums + " ") if " n " in w else w + " " + nums   # a machine with numbers: its words with its numbers ('return 1', 'spread over 21 candles', 'SMA 20'), never its key
+        return said + (" " + leaf.group(3) if leaf.group(3) else "")
     bare = head.split("~")[0]
     return WORDS.get(bare, bare.replace(":", " "))   # a part of the candle or a machine taking no number: its words (WORDS), never its key
 
@@ -3837,8 +3839,8 @@ def _selftest():
          spoken("sma:20(volume)") == "SMA 20 of volume" and spoken("sma:200" + SP) == "SPY's SMA 200 at 1 day candles" and spoken("close~/~sma:50") == "(close / SMA 50)" and spoken("close~d") == "change of close" and spoken("rank~usp500(sma:50(dollars))") == "rank in S&P 500 by average dollar volume 50"
          and "~" not in spoken(R) and "SPY" in spoken(R) and spoken("((") == "this line", spoken(R))
     said_ = [made_of("sum:21(flow)"), made_of("close~%~(sum:21(dollars)~/~sum:21(volume))"), spoken("nvwap"), spoken("sma:20(each(othersgeo))"), spoken("ema:4(sma:3(each(close)))"), spoken("rsi:14(each(close))~d"), spoken("each(close)")]
-    chk2("WORDS, ONE OWNER: a part of the candle and a machine taking no number by their words (WORDS), never their keys; a line over a line for each member wears the each's words around the whole line, at any depth, never glued after a machine's",
-         said_ == ["SUM 21 of money flow", "(close % above (SUM 21 of dollar volume / SUM 21 of volume))", "VWAP (net $)", "for each member: SMA 20 of the geometric average of the others",
+    chk2("WORDS, ONE OWNER: a part of the candle and every machine by their words (WORDS), a number where they say n, never their keys; a line over a line for each member wears the each's words around the whole line, at any depth, never glued after a machine's",
+         said_ == ["sum over 21 candles of money flow", "(close % above (sum over 21 candles of dollar volume / sum over 21 candles of volume))", "VWAP (net $)", "for each member: SMA 20 of the geometric average of the others",
                    "for each member: EMA 4 of SMA 3 of close", "for each member: change of RSI 14 of close", "for each member: close"]
          and all(WORDS[k] for k in REGISTRY if k in ("open", "high", "low", "close", "volume", "dollars", "flow")), said_)
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")

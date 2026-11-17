@@ -2697,11 +2697,11 @@ const CHIP_REFS = ["ofId", "src", "gnd", "a", "b"];  // the chip fields that hol
 function savedLoad() { return fetch("/saved").then(r => r.json()).then(j => { if (j && j.strategies) { _savedStrats = j.strategies; fillSaved(); } }).catch(() => {}); }
 function fillSaved() {                               // THE DROPDOWN'S "saved" GROUP: the saved strategies in name order
   populateStrategySelect();                          // a saved strategy over its universe is a pick in the Strategy box too
-  const sel = $("indType"), was = sel.value, names = Object.keys(_savedStrats), mixes = Object.keys(_savedMixes); let g = sel.querySelector('optgroup[label="saved"]'), gm = sel.querySelector('optgroup[label="saved mixes"]');
+  const sel = $("indType"), was = sel.value, names = Object.keys(_savedStrats), mixes = Object.keys(_savedMixes); let g = sel.querySelector('optgroup[label="saved strategies"]'), gm = sel.querySelector('optgroup[label="saved mixes"]');
   if (mixes.length && !gm) { gm = document.createElement("optgroup"); gm.label = "saved mixes"; sel.appendChild(gm); }
   if (gm) { if (mixes.length) { gm.innerHTML = menu(mixes.map(n => ({ key: "mix:" + n, words: n, taken: true }))); } else { gm.remove(); } }
   if (!names.length) { if (g) { g.remove(); } return; }   // there only when something is saved
-  if (!g) { g = document.createElement("optgroup"); g.label = "saved"; sel.appendChild(g); }
+  if (!g) { g = document.createElement("optgroup"); g.label = "saved strategies"; sel.appendChild(g); }   // the saved strategies, told apart from the indicators and the presets at a glance
   g.innerHTML = "";
   for (const n of names) { const o = document.createElement("option"); o.value = "saved:" + n; o.textContent = n; g.appendChild(o); }
   if ([...sel.options].some(o => o.value === was)) { sel.value = was; }
