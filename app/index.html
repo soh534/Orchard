@@ -4489,10 +4489,17 @@ function swBBLbl(d) { return d.bb ? " \u00b7 outside Bollinger " + d.bb.n + "\u0
 function swLateLbl(d) { return d.late ? " \u00b7 delay \u2264 " + d.late + " candles" : ""; }
 function swThrLbl(d) { return (d.autoK ? "auto" : d.period) + (d.unit === "atr" ? "\u00d7ATR" : d.unit === "wig" ? "\u00d7wiggle" + (d.win ? "(" + d.win + ")" : "") : "%"); }
 function sizeWords(r) { return _sizeWords[r] || r; }   // a candle size as a person says it - the server's words (/calendar words: exchange_time.words)
+function eachBody(d) {                               // A LINE OVER A LINE FOR EACH MEMBER, IN WORDS INSIDE THE EACH'S (indicators._each_body, the server's rule): 'SMA 20 of the geometric average of the others' for an SMA over each member's line, at any depth; null when no each chip is under it
+  if (d.key === "each") { return indOfLabel(d) || partWords("close"); }
+  if (d.ofId == null || d.key === "rank") { return null; }
+  const x = activeInds.find(y => y.id === d.ofId), body = x ? eachBody(x) : null;
+  return body == null ? null : indLabelOwn(d) + (placeChip(d) ? " by " : " of ") + body;
+}
 function indLabel(d) {
   if (d.key === "read") { return d.words; }      // what a strategy read: the server's words for the line                            // chip + pane label: its own, the line it is of, and where it lives when that is another source - or a measure's words when its line is a measure's (ONE WORD FOR ONE FACT, 2026-11-03: "net flow 21", never "sum 21 of money flow")
   const W = languageWords(d);
-  const s = d.key === "each" ? eachWords(indOfLabel(d) || partWords("close")) : W != null ? W : indLabelOwn(d) + (indOfLabel(d) && d.key !== "rank" ? (placeChip(d) ? " by " : " of ") + indOfLabel(d) : "")   // a rank's own words already say the line it ranks BY (2026-10-21) + (daysMade(d) ? " \u00b7 not drawn: made with a period in days - an indicator is fed a count of candles now: remove it and add it again" : "");
+  const E = d.key !== "each" && W == null ? eachBody(d) : null;   // a line over a line for each member: the each's words around the whole line
+  const s = d.key === "each" ? eachWords(indOfLabel(d) || partWords("close")) : W != null ? W : E != null ? eachWords(E) : indLabelOwn(d) + (indOfLabel(d) && d.key !== "rank" ? (placeChip(d) ? " by " : " of ") + indOfLabel(d) : "")   // a rank's own words already say the line it ranks BY (2026-10-21) + (daysMade(d) ? " \u00b7 not drawn: made with a period in days - an indicator is fed a count of candles now: remove it and add it again" : "");
   const whose = d.grp ? grpWords(d.grp) + "'s " : "";   // a group's line says whose it is
   const sz = d.key === "ratio" ? d.sres : sizeTagOf(d);   // its candles: its own, or its source's for an indicator on an indicator
   return whose + ((d.on || sz) ? s + (d.on ? " \u00b7 " + tickerOf(d.on) : "") + (sz ? " \u00b7 " + sizeWords(sz) : "") : s);
