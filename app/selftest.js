@@ -2182,6 +2182,39 @@
     log(ok, NAME, note);
   });
 
+  // A BAR IS A TRACK AND A FILL AT EVERY FRACTION: the chart pane's bar drawn at 0 of 4444 and at half. The track is the bar's own
+  // background composited over the pane behind it (the nearest ancestor with a colour): it is not the pane's colour, and at 0 it spans the
+  // bar's whole width with no fill; at half the fill composited over the track stands further from the pane than the track does.
+  await step("a bar is a track and a fill at every fraction: the track's colour over the pane is not the pane's, at 0 of 4444 the track has the bar's full width and no fill, and at half the fill over it stands further from the pane than the track", async () => {
+    const NAME = "a bar is a track and a fill at every fraction: the track's colour over the pane is not the pane's, at 0 of 4444 the track has the bar's full width and no fill, and at half the fill over it stands further from the pane than the track";
+    let ok = false, note = "";
+    const tkWas = selectedTicker, dockWas = { ..._dockOpen };
+    const rgba = c => { const m = (c || "").match(/rgba?\(([^)]+)\)/); if (!m) { return null; } const v = m[1].split(",").map(x => +x); return [v[0], v[1], v[2], v.length > 3 ? v[3] : 1]; };
+    const over = (top, under) => [0, 1, 2].map(k => top[k] * top[3] + under[k] * (1 - top[3]));
+    const far = (x, y) => Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; _dockFocusPanel = "chart"; flush();
+      await until(() => { paint(); return visible($("stockpane")) && !!$("priceChart"); }, 30000);
+      drawWait("chart", { what: "the rig's wait", done: 0, total: 4444 });
+      const h = waitHost("chart"), bar = h && h.querySelector(".wbar"), fill0 = h && h.querySelector(".wfill");
+      if (!bar || !fill0) { throw new Error("no bar drawn: " + (h ? h.innerHTML.slice(0, 80) : "no host")); }
+      let el = h.parentElement, paneC = null;
+      while (el && !paneC) { const c = rgba(getComputedStyle(el).backgroundColor); if (c && c[3] > 0) { paneC = c; } el = el.parentElement; }
+      const pane = paneC ? paneC.slice(0, 3) : [255, 255, 255];
+      const trackC = rgba(getComputedStyle(bar).backgroundColor), track = over(trackC, pane);
+      const B = bar.getBoundingClientRect(), H = h.getBoundingClientRect(), F0 = fill0.getBoundingClientRect();
+      const full = B.width > 100 && Math.abs(B.width - H.width) <= 1 && F0.width < 1;
+      drawWait("chart", { what: "the rig's wait", done: 2222, total: 4444 });
+      const fill = waitHost("chart").querySelector(".wfill"), fillAt = over(rgba(getComputedStyle(fill).backgroundColor), track);
+      const tinted = far(track, pane) >= 8, stronger = far(fillAt, pane) > far(track, pane) + 8;
+      ok = tinted && full && stronger;
+      note = "the pane " + JSON.stringify(pane) + " · the track " + getComputedStyle(bar).backgroundColor + " over it " + JSON.stringify(track.map(Math.round)) + " (" + far(track, pane).toFixed(1) + " from the pane)"
+        + " · at 0 of 4444 the bar " + Math.round(B.width) + " of " + Math.round(H.width) + " px, the fill " + Math.round(F0.width) + " px · at half the fill over the track " + JSON.stringify(fillAt.map(Math.round)) + " (" + far(fillAt, pane).toFixed(1) + " from the pane)";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+    finally { const h = waitHost("chart"); if (h) { drawWait("chart", null); h._key = undefined; } selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
+    log(ok, NAME, note);
+  });
+
   // ONE WAIT, SHOWN THE SAME IN EVERY PANE: a pane's ask held (RIGGED: its replies wait while the step holds them, and /progress brings the
   // server's count and time left for every job asked), then a control changed under the bar, then released. Each pane: the bar is there at
   // the frame of the ask, before any progress reply; it fills to the server's count with its three facts (what, how far, how long is left);
