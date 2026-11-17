@@ -423,7 +423,7 @@ def own_size(cfg):
     if M is None:
         raise ValueError("no saved mix named %r" % (cfg.get("name") or ""))
     check(M)
-    owns =[S.own_size({"strategy": "signal", "W": 21, "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": cfg["res"], "own": None})
+    owns =[S.own_size({"strategy": "signal", "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": cfg["res"], "own": None})
             for sl in sleeves_of(M) for spec in sl["specs"]]
     return S.own_res(XT.Calendar.xnys(), owns)
 
@@ -455,7 +455,7 @@ def served(cfg):
     for i_sl, sl in enumerate(of_mix):
         D.count(i_sl, len(of_mix))                                            # a first read of every pair counts its sleeves, and stops on a cancel between them
         for spec in sl["specs"]:
-            cfg_s = S.normalize({"strategy": "signal", "view": "chart", "W": int(cfg.get("W") or 21), "t0": t0, "t1": t1, "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": res, "own": None})
+            cfg_s = S.normalize({"strategy": "signal", "view": "chart", "t0": t0, "t1": t1, "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": res, "own": None})
             rk, (books, halted, own) = S._keyed_run(cfg_s, pane_at if pane_at is not None else S.reads_through(cal, S.own_size(cfg_s), "chart", now))
             runs.append((sl, cfg_s, books, halted, own))
             rkeys.append(rk)
