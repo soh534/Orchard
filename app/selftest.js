@@ -7527,9 +7527,9 @@
     let setNow = null;                                 // the fresh set this step asks for: what it leaves behind, for a snapshot from before it landed would bring back a line since deleted
     try {
       selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
-      const S = await fetch("/vocab?subjects=1").then(r => r.json());
+      await subjectsAsk();                             // A MENU IS HELD AGAINST THE SET THE PAGE WAS SERVED, ONE READ: the page asks, and its options are compared with the reply it then holds, never with a second read of another moment
+      const S = _subjects;
       setNow = S;
-      await until(() => !!_subjects && _subjects.stamp === S.stamp, 15000);
       const atr = chipOf({ key: "atr", id: _indSeq++, color: pickIndColor(), period: 14 });
       activeInds.push(atr); flush();
       $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
