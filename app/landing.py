@@ -4,7 +4,7 @@ fast as the old). What it is in the world: the code answering a person is a vers
 everything a person can load; until then the one before it keeps answering. Port 8770 belongs to whichever version is fit.
 
   the warm      in the commit's own folder, on its own ports: what a person can load asked through the server's own door, the runs made first by
-                as many processes as the machine has cores (the kept files are read by every process, each under the code that made it, so nothing the old
+                as many makers as the machine's memory holds (the kept files are read by every process, each under the code that made it, so nothing the old
                 version reads is touched), then one pass, every ask as a person makes it and as many at once as the release has workers: it
                 stands unless the new code refuses what the old one answers (a refusal the old version also gives is an answer; the old
                 one is asked only where the new one refused). How long an ask took is its own [ask] line's, and holds nothing. A version
@@ -34,7 +34,7 @@ sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 ASK_STANDARD_S = 3.0
-WORKERS = os.cpu_count() or 1                      # HOW MANY AT ONCE, ONE WORD: the making's processes and the pass's asks, as many as a release's compute processes (serve.py's _Pool, capped at the machine's logical cores); cores bound it, not memory - eight makers held about 4 GB, so 24 hold about 12 GB beside about 23 GB free
+WORKERS = os.cpu_count() or 1                      # HOW MANY AT ONCE, ONE WORD: the making's processes and the pass's asks, as many as a release's compute processes (serve.py's _Pool, capped at the machine's logical cores); the making is bounded below it by the machine's memory (makers_at_once)
 SAID = ("asks", "secs", "refused_once", "refused_by_both")   # what a warm's verdict says beyond ready and why: the landing's line and its release notes read these
 MAKE_S = 3 * 3600                                  # a making past this has stopped: the version stays out
 REPLAY_S = 120                                     # what the old version answered in the last hour, asked of the new one: never a condition, a bound
@@ -110,34 +110,84 @@ def _specs_to_make():
     return sorted(s for s in specs if s)
 
 
+def answering_port(old_port):
+    """The port of the version answering a person: the one the supervisor names, else the old version's."""
+    return int(os.environ.get("ORCHARD_ANSWERING_PORT") or old_port)
+
+
+def makers_at_once(free, reserve, peak, cores):
+    """THE MAKING IS BOUNDED BY THE MACHINE'S MEMORY: as many makers as the free memory holds of one maker's largest measured peak once what
+    the version answering a person holds now is left beside it - never more than the cores, never fewer than one."""
+    return max(1, min(cores, (int(free) - int(reserve)) // max(1, int(peak))))
+
+
+def _last_peak():
+    """THE MACHINE'S RECORD: the largest peak private memory any maker has held, in bytes (paths.MAKING, once on the machine); None before any making recorded one."""
+    import fileio
+    import paths
+    try:
+        return int(fileio.read_json(paths.MAKING)["peak"])
+    except FileNotFoundError:
+        return None
+
+
+def _answering_holds(old_port):
+    """What the version answering a person holds now: the private memory of the whole trees of its port's owners (procs)."""
+    import procs
+    return procs.held([p_ for o in procs.port_owners(answering_port(old_port)) for p_ in procs.tree(o)])
+
+
 def _make_one(spec):
-    """One strategy's run and book, kept where every process reads them. A refusal is the pass's to judge."""
+    """One strategy's run and book, kept where every process reads them. A refusal is the pass's to judge. -> (seconds, why refused or None, this maker, its peak private memory so far)."""
     import indicators as I
+    import procs
     import rule_strategy as RS
     import rules as RL
     import strategy as S
     t0 = time.time()
+    why = None
     try:
         rule = RL.decode(I.split_costs(I.resolve(spec))[0])
         own = RS.own_res(rule)
         if rule.get("universe") and own:
             S.book_fills(spec, own)
-        return round(time.time() - t0, 1), None
     except Exception as ex:
-        return round(time.time() - t0, 1), "%s: %s" % (type(ex).__name__, str(ex)[:160])
+        why = "%s: %s" % (type(ex).__name__, str(ex)[:160])
+    me = procs.me()
+    return round(time.time() - t0, 1), why, procs.said(me), procs.peak_private(me)
 
 
-def make_all(log=print):
-    """The runs, made by WORKERS processes before the server is asked: nothing moved costs a look at each key."""
+def make_all(old_port, log=print):
+    """The runs, made before the server is asked. With the machine's record of the largest peak a maker has held, by as many makers as
+    the free memory holds of it beside what the version answering a person holds (makers_at_once); with no record, every run made by one maker
+    alone, so the record is the largest of them all. Each maker's peak is read where it made; the largest is said on the making's line
+    and kept as the machine's record, never lowered (a making that only found its runs holds little, and must not size one that makes them)."""
+    import fileio
+    import paths
+    import procs
     specs = _specs_to_make()
     t0 = time.time()
-    slowest, failed = 0.0, 0
-    with concurrent.futures.ProcessPoolExecutor(WORKERS) as pool:                 # each stands where the warm stands (env.stand_as: the landing's)
-        for secs, why in pool.map(_make_one, specs, timeout=MAKE_S):
-            slowest = max(slowest, secs)
-            if why:
-                failed += 1
-    log("%d strategies made or found in %.0f s by %d processes, the slowest %.0f s, %d refused" % (len(specs), time.time() - t0, WORKERS, slowest, failed))
+    peak = _last_peak()
+    free = reserve = None
+    if peak is None:
+        n = 1
+    else:
+        free, reserve = procs.free_memory(), _answering_holds(old_port)
+        n = makers_at_once(free, reserve, peak, WORKERS)
+    with concurrent.futures.ProcessPoolExecutor(n) as pool:                 # each stands where the warm stands (env.stand_as: the landing's)
+        made = list(pool.map(_make_one, specs, timeout=MAKE_S))
+    slowest = max([m[0] for m in made] or [0.0])
+    failed = sum(1 for m in made if m[1])
+    by_maker = {}
+    for _s, _w, who, pk in made:
+        by_maker[who] = max(by_maker.get(who, 0), pk or 0)
+    held = max(list(by_maker.values()) + [peak or 0])
+    if made:
+        fileio.write_json(paths.MAKING, {"peak": held, "at": time.strftime("%Y-%m-%d %H:%M:%S")})
+    G = 2 ** 30
+    log("%d strategies made or found in %.0f s by %d processes (%s), the slowest %.0f s, %d refused; each maker's peak %.1f to %.1f GB, the record %.1f GB"
+        % (len(made), time.time() - t0, n, "no record: one maker alone" if peak is None else "%.1f GB free less the answering version's %.1f GB over a peak of %.1f GB" % (free / G, reserve / G, peak / G),
+           slowest, failed, min(by_maker.values() or [0]) / G, max(by_maker.values() or [0]) / G, held / G))
 
 
 # ---- the asks --------------------------------------------------------------------------------------------------------------------
@@ -215,7 +265,7 @@ def a_pass(asks, new, old, workers=WORKERS, log=print):
 def replay(port, old_port, log=print):
     """What the version answering a person answered in the last hour, asked of the new one: the open view, read before a person asks it. A bound, never a condition (anything else may stay a slower first read)."""
     try:
-        recent = _landing(int(os.environ.get("ORCHARD_ANSWERING_PORT") or old_port), "do=recent")["recent"]
+        recent = _landing(answering_port(old_port), "do=recent")["recent"]
     except (OSError, ValueError, KeyError) as ex:
         log("the old version's last hour could not be read: %s" % str(ex)[:120])
         return
@@ -229,7 +279,7 @@ def replay(port, old_port, log=print):
 def warm(port, old_port, log=print):
     """The whole warm: the runs made, one pass, the last hour replayed once it stands. -> the verdict {ready, why, asks, secs, refused_once, refused_by_both}."""
     t0 = time.time()
-    make_all(log)
+    make_all(old_port, log)
     asks = what_can_load()
     t1 = time.time()
     p = a_pass(asks, lambda p_: ask(port, p_), lambda p_: ask(old_port, p_), log=log)
@@ -454,9 +504,14 @@ def _selftest():
         ok = ok and bool(cond)
         print(("PASS " if cond else "FAIL "), name, note if not cond else "")
 
-    pools, saved_ = [], (globals()["WORKERS"], globals()["_specs_to_make"], concurrent.futures.ProcessPoolExecutor)
+    import fileio as fileio_
+    import procs as procs_
+    G = 2 ** 30
+    pools, wrote = [], []
+    names = ("WORKERS", "_specs_to_make", "_last_peak", "_answering_holds")
+    saved_ = tuple(globals()[n_] for n_ in names) + (concurrent.futures.ProcessPoolExecutor, fileio_.write_json, procs_.free_memory)
 
-    class _Pool:                                       # the making's pool as make_all asks for it: how many at once is what is read
+    class _Pool:                                       # the making's pool as make_all asks for it: how many at once is what is read; two makers, one held 2 GB at most, the other 5
         def __init__(self, n):
             pools.append(n)
 
@@ -467,13 +522,25 @@ def _selftest():
             return False
 
         def map(self, f, xs, timeout=None):
-            return [(0.0, None) for _x in xs]
-    try:
-        globals()["WORKERS"], globals()["_specs_to_make"], concurrent.futures.ProcessPoolExecutor = 3, lambda: ["a", "b"], _Pool
-        make_all(log=lambda *_: None)
-    finally:
-        globals()["WORKERS"], globals()["_specs_to_make"], concurrent.futures.ProcessPoolExecutor = saved_
-    chk("THE MAKING USES THE PASS'S WORD FOR HOW MANY AT ONCE: with WORKERS at 3 the making's pool is 3 processes, never a number of its own", pools == [3], pools)
+            return [(0.0, None, "m%d" % (k % 2), (2 if k % 2 == 0 else 5) * G) for k, _x in enumerate(xs)]
+
+    def making(free, peak, reserve=0, cores=24):
+        """(the pools one making asked for, the record it kept) with the machine's free memory, its record (None: none yet), what the answering version holds and the cores rigged."""
+        del pools[:], wrote[:]
+        globals().update(WORKERS=cores, _specs_to_make=lambda: ["a", "b", "c"], _last_peak=lambda: peak, _answering_holds=lambda old_port: reserve)
+        concurrent.futures.ProcessPoolExecutor, fileio_.write_json, procs_.free_memory = _Pool, (lambda path, obj: wrote.append(obj["peak"])), (lambda: free)
+        try:
+            make_all(0, log=lambda *_: None)
+        finally:
+            globals().update(dict(zip(names, saved_[:4])))
+            concurrent.futures.ProcessPoolExecutor, fileio_.write_json, procs_.free_memory = saved_[4:]
+        return pools[0], wrote[0]
+    roomy, served, small, large, cores4, none_yet = (making(40 * G, 3.3 * G), making(40 * G, 3.3 * G, reserve=10 * G), making(4 * G, 3.3 * G),
+                                                    making(40 * G, 9 * G), making(40 * G, 3.3 * G, cores=4), making(40 * G, None))
+    chk("THE MAKING IS BOUNDED BY THE MACHINE'S MEMORY: 40 GB free over a record of 3.3 GB - 12 makers; the answering version holding 10 GB - 9; 4 GB free - one; a record of 9 GB - 4; "
+        "never more than the cores (4); no record - one maker alone, and the record is the largest peak of every maker (5 GB); a record above what this making held stays (9 GB)",
+        roomy == (12, 5 * G) and served == (9, 5 * G) and small == (1, 5 * G) and large == (4, 9 * G) and cores4 == (4, 5 * G) and none_yet == (1, 5 * G),
+        (roomy, served, small, large, cores4, none_yet))
     asks = [("mix", "a", "/a"), ("mix", "b", "/b")]
 
     def five(t):                                       # an answer as ask() gives it, a Reply: its seconds, its status; a third number: the parts it refuses
