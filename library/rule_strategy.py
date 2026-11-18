@@ -1843,9 +1843,16 @@ def _selftest():
         got_gi = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_gi, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
         rule_ga = {"buy": [{"while": [W("grank" + GT + "(sma:2(dollars))", "top", {"num": 1})]}], "sell": [{"while": [W("grank" + GT + "(sma:2(dollars))", "nottop", {"num": 1})]}]}
         got_ga = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_ga, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
-        AG = "close~/~othersgeo" + GT                                              # A PLACE BY A LINE THAT WAS NOT RANKABLE BEFORE: each member's close over the others of its group
+        AG = "close~/~othersgeo" + GT                                              # each member's close over the others of its group: a price over a line that starts at 100, still a price level
         rule_go = {"buy": [{"while": [W("rank" + GT + "(" + AG + ")", "top", {"num": 1})]}], "sell": [{"while": [W("rank" + GT + "(" + AG + ")", "nottop", {"num": 1})]}]}
-        got_go = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_go, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
+        try:
+            run_rule("T", XR(rule_go, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))
+            said_go = None
+        except ValueError as ex_go:
+            said_go = str(ex_go)
+        RG = "ret:1(" + AG + ")"                                                   # its return over 1 candle: no scale, a place among its peers
+        rule_rg = {"buy": [{"while": [W("rank" + GT + "(" + RG + ")", "top", {"num": 1})]}], "sell": [{"while": [W("rank" + GT + "(" + RG + ")", "nottop", {"num": 1})]}]}
+        got_go = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_rg, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
         vg = vocabulary("gvalue" + GT + "(sma:2)~s/1D", "T")
         vocab_ok = vg is not None and "refused" not in vg and vg["family"] == "line" and vg["measures"] == ("group", GT) and vocabulary("rank" + GT + "(sma:2(dollars))~s/1D", "T")["family"] == "rank"
     finally:
@@ -1856,9 +1863,11 @@ def _selftest():
         "its cluster the top 1 among clusters by its dollars from slot 1's close - bought at 2's open, never sold; the words: a machine over the cluster's line is a line measuring its own grouping, a rank inside it speaks the rank's words",
         got_gi == [(3, "BUY")] and got_ga == [(2, "BUY")] and vocab_ok, (got_gi, got_ga, vg))
     # by hand: {A, T}; A flat at 10, so T's others' line is 100 from slot 1 and T's ratio T / 100; A's others are T's growth, 100 x T / 8, so A's
-    # ratio 0.8 / T; T is 1st where T / 100 > 0.8 / T, T above 8.94 - 9 at slot 1 already (none at slot 0: no step yet): bought at slot 2's open, never sold
-    chk("A RULE READS A PLACE BY A LINE THAT WAS NOT RANKABLE BEFORE: T within the top 1 inside its cluster by its close over the others of its group from slot 1's close - bought at slot 2's open, never sold (by hand)",
-        got_go == [(2, "BUY")], got_go)
+    # ratio 0.8 / T: T is 1st by the level wherever T is above 8.94 - its share price, never its move. By its return over 1 candle (from slot 2,
+    # the ratio's second value): T's own step against A's inverse step, T 1st where T rises - slots 2, 3, 4 (bought at 3's open), not at 5
+    # (11 below 15: sold at 6's open), not at 6, tied at 7 (9 and 9, both 1st: the last close, nothing after it)
+    chk("A RULE READS A PLACE BY WHAT HAS NO SCALE: by its close over the others of its group the rule is refused in the owner's words (it orders the members by their share prices); by its return over 1 candle T is within the top 1 where it rose - bought at slot 3's open, sold at slot 6's (by hand)",
+        said_go is not None and said_go == RL.rank_refusal(AG) and got_go == [(3, "BUY"), (6, "SELL")], (said_go, got_go))
     # A UNIVERSE'S LINE READ BY A RULE (breadth, 2026-10-20): three members' closes in a matrix built in memory; the rule on T buys while the
     # share above their own SMA 2 is above 0.5, sells below - decided at each close from the share as it stood there, the future unreachable
     import breadth as _br

@@ -678,6 +678,19 @@ def geo_line(recipe, size, st, en, parts=_c.SESSION):
     return np.where(has, 100.0 * np.exp(avg_log - _at_birth(M, A, False)), np.nan)
 
 
+def _ranks_read(line):
+    """A RANK READS WHAT HAS NO SCALE, HERE WHERE A MEMBER'S PLACE IS MADE: every rank a member's line holds, at any depth, asked of the one
+    owner (rules.rank_refusal); one that orders the members by their share prices refused in its words."""
+    import indicators as _ind
+    import rules as _rl
+    for _key, name, inner in _ind.member_places(line):
+        if name == "rank":
+            no = _rl.rank_refusal(inner)
+            if no:
+                raise ValueError(no)
+        _ranks_read(inner)
+
+
 def each(recipe, avg, size, line, t0=None, t1=None, eth="0"):
     """EACH: A LINE WRITTEN FOR ONE NAME, MADE FOR EVERY MEMBER - at the candles of `size` the group's chart holds over [t0, t1) (columns on
     the same arguments: aligned by construction), `line` read for each member as on its own chart with the group on view as its group: its
@@ -695,6 +708,7 @@ def each(recipe, avg, size, line, t0=None, t1=None, eth="0"):
     _served serves beside them: in, by, held}."""
     import indicators as _ind
     parts, _pool = _c.parts_of_eth(eth)
+    _ranks_read(line)
     mm, kind, out = _ind.member_machine(line)
     places = bool(_ind.member_places(line))
     cols = columns(recipe, avg, size, t0, t1, parts)
@@ -846,6 +860,7 @@ def _rig_matrix(names, size, a, b, parts, candles_of):
                 cube[i, j, _world.FIELDS.index("o")] = o
                 cube[i, j, _world.FIELDS.index("c")] = c
                 cube[i, j, _world.FIELDS.index("v")] = 1.0
+                cube[i, j, _world.FIELDS.index("vw")] = c                 # a candle that traded has its VWAP: one share at its close
     return _world.Matrix("rig", 0.0, size, tuple(parts), int(a), int(b), list(names), starts, ends, _world.FIELDS, cube, None, 0,
                          np.ones((len(names), len(starts)), dtype=bool), np.arange(len(starts)), False)
 
@@ -918,9 +933,9 @@ def _selftest():
             _gp._TABLES.clear(); _gf._TABLES.clear(); _fx._TABLES.clear()
             gS = {"g": "cluster", "set": "sp500", "window": 2, "res": day}
             Gs = _gp.table(gS, day)
-            name_side = _gf.table("rank" + _gp.tag(gS) + "(close)", day)["vals"]
+            name_side = _gf.table("rank" + _gp.tag(gS) + "(dollars)", day)["vals"]
             dq._load = lambda: fake_ds
-            grp_side = each(R, "rebal", day, "rank(close)", None, b_end)
+            grp_side = each(R, "rebal", day, "rank(dollars)", None, b_end)
             ends_g = columns(R, "rebal", day, None, b_end, _c.SESSION)["end"].tolist()
             at_slot = [list(Gs["ends"]).index(e_) for e_ in ends_g]
             agree, differ, said = 0, 0, []
@@ -1198,13 +1213,24 @@ def _selftest():
             def was_day(m_):                                          # the line as it was drawn before: where the name is in force alone
                 return [v_ if m_ in mem_at(k_) else None for k_, v_ in enumerate(hand_day(m_))]
             oL = each(rL, "rebal", day, PRESET, None, b_end)
-            rkL, plL = each(rL, "rebal", day, "rank(close)", None, b_end), each(rL, "rebal", day, "placed(close)", None, b_end)
+            rkL, plL = each(rL, "rebal", day, "rank(dollars)", None, b_end), each(rL, "rebal", day, "placed(close)", None, b_end)
             rk_ = {m_: rkL["m"][rkL["members"].index(m_)] for m_ in rkL["members"]}
             pl_ = {m_: plL["m"][plL["members"].index(m_)] for m_ in plL["members"]}
             chk("A PLACE INSIDE EACH OVER A LINEAGE IS AMONG THE MEMBERS CHOSEN AT THE CANDLE'S CLOSE: 01-06 among E F G (G 33 1st, F 22 2nd, E 9 3rd; H none), 01-07 - the re-forming close - among E F H (F 20 1st, E 15 2nd, H 6 3rd; G none), three placed at each",
                 [rk_[m_][2] for m_ in ("E", "F", "G", "H")] == [3, 2, 1, None] and [rk_[m_][3] for m_ in ("E", "F", "G", "H")] == [2, 1, None, 3]
                 and [pl_[m_][3] for m_ in ("E", "F", "H")] == [3, 3, 3] and pl_["G"][3] is None, (rk_, pl_))
-            ends_L = columns(rL, "rebal", day, None, b_end, _c.SESSION)["end"].tolist()
+            import rules as _rl_s
+            said_s, want_s = {}, {}
+            for L_, by_ in (("rank(close)", "close"), ("rank(" + PRESET + ")", PRESET), ("rank(sma:12(" + PRESET + "))", "sma:12(" + PRESET + ")"), ("sma:3(rank(" + PRESET + "))", PRESET)):
+                want_s[L_] = _rl_s.rank_refusal(by_)
+                try:
+                    each(rL, "rebal", day, L_, None, b_end)
+                    said_s[L_] = None
+                except ValueError as ex_:
+                    said_s[L_] = str(ex_)
+            chk("A RANK READS WHAT HAS NO SCALE, REFUSED WHERE A MEMBER'S PLACE IS MADE in the one owner's words: by the close, by each member ÷ the others, by an SMA 12 of it, inside a machine over the place",
+                all(said_s[L_] is not None and said_s[L_] == want_s[L_] for L_ in said_s), (said_s, want_s))
+            ends_L =columns(rL, "rebal", day, None, b_end, _c.SESSION)["end"].tolist()
             same_ = lambda a_, b_: (a_ is None) == (b_ is None) and (a_ is None or abs(a_ - b_) <= 1e-12 * abs(b_))
             chk("EACH MEMBER ÷ THE OTHERS OVER A LINEAGE WHOSE MEMBERS CHANGE, by hand at the recipe's ends: G leaves at the re-forming and H joins, F's first price comes after the first candle, H's before it joins - every name's line its own close over the mean log growth of the others in force with a level, 100 at the birth - in force or not",
                 ends_L == [int(e_) for _s, e_ in D] and oL["members"] == ["E", "F", "G", "H"] and all(same_(a_, b_) for m_ in oL["members"] for a_, b_ in zip(oL["m"][oL["members"].index(m_)], hand_day(m_))),
