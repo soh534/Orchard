@@ -851,7 +851,9 @@
     const order = () => hdrs().map(h => h.querySelector("b").dataset.tk);
     const range = () => $("stockRange").textContent;
     const win = () => { const m = /^(.*?) · \d+ candles/.exec(range()); return m ? m[1] : range(); };   // THE WINDOW'S OWN WORDS (its moments): the range line's counts of what is on its way move without the window (2026-11-10, the stack asks what is in view)
-    const full = () => hdrs().length >= 12 && hdrs().every(h => figs(h).length >= 1) && !/ranking/.test(range());
+    const ORDER_WAIT = "the stack: its order by the gap vs SPY";
+    const orderWait = () => { const h = waitHost("chart"); return !!h && h.style.display !== "none" && (h.dataset.what || "").includes(ORDER_WAIT); };   // THE STACK'S OWN WAIT, in the chart pane's bar (chartWaitOf): its order by the gap vs SPY, said while the window's ranking is on its way
+    const full = () => hdrs().length >= 12 && hdrs().every(h => figs(h).length >= 1) && !orderWait();
     let ok = false, note = "";
     try {
       await until(full, 90000); paint();
@@ -862,7 +864,7 @@
       while (performance.now() - t0 < 30000) {       // a tight poll: the first frame drawn with the new window, then every frame until the window's ranking lands
         await new Promise(r => setTimeout(r, 0));
         if (win() === winBefore) { continue; }  // the window has not moved yet: the frame before the click stands
-        if (!atOnce) { atOnce = { blank: hdrs().every(h => figs(h).length === 0), held: order().join() === before.join(), noted: /ranking/.test(range()) }; }   // THE FIRST FRAME WITH THE NEW WINDOW: no figure of the previous window, the rows where they were, the range line says ranking
+        if (!atOnce) { atOnce = { blank: hdrs().every(h => figs(h).length === 0), held: order().join() === before.join(), noted: orderWait() }; }   // THE FIRST FRAME WITH THE NEW WINDOW: no figure of the previous window, the rows where they were, the chart pane's wait says the stack's order is on its way
         if (full()) { break; }
         frames++;
         if (hdrs().some(h => figs(h).length)) { stale++; }
@@ -881,13 +883,13 @@
         .filter(r => r.shown == null || r.want == null || Math.abs(r.shown - r.want) > (r.forming ? 0.5 : 0.051));   // a pane whose last drawn candle is under way: the header and the candles are two reads of a moving edge (a wider tolerance there); settled candles: the rounding alone
       const gainOk = off.length === 0;
       ok = atOnce.blank && atOnce.held && atOnce.noted && landed && orderOk && gainOk && stale === 0 && moved === 0;
-      note = (atOnce.never ? "the window never moved" : "the first frame with the new window: headers blank=" + atOnce.blank + ", rows held=" + atOnce.held + ", ranking noted=" + atOnce.noted)
+      note = (atOnce.never ? "the window never moved" : "the first frame with the new window: headers blank=" + atOnce.blank + ", rows held=" + atOnce.held + ", the stack's wait says its order=" + atOnce.noted)
         + " · " + frames + " frames until the ranking landed: with a figure=" + stale + ", with the rows moved=" + moved
         + " · landed=" + landed + ": " + after.length + " rows, SPY first then by excess=" + orderOk + ", each gain = its own candles' first open -> last close (" + iv + ")=" + gainOk + (gainOk ? "" : " " + JSON.stringify(off));
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally {
       const r0 = win(); click($("stepFwd")); paint();                                   // back where the window was - laid by the server: the step ends only once it has landed and the ranking with it
-      await until(() => win() !== r0, 10000); await until(() => !/ranking|loading/.test(range()), 30000);
+      await until(() => win() !== r0, 10000); await until(() => !orderWait() && !/loading/.test(range()), 30000);
       if (stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); paint(); } selectedTicker = tkWas; paint();
     }
     log(ok, "sector rotation: a window step shows no previous figure, holds the rows, then lands order and gains at once", note);
@@ -3892,8 +3894,9 @@
     const before = (a, b) => !!($(a).compareDocumentPosition($(b)) & Node.DOCUMENT_POSITION_FOLLOWING);   // a comes before b in the row
     let ok = false, note = "";
     try {
-      const groups = [...$("indType").querySelectorAll("optgroup")].map(g => g.label + ":" + g.querySelectorAll("option").length).join(" ");
-      const grouped = /^indicators:\d+ strategies:3( saved:[1-9]\d*)?( saved mixes:[1-9]\d*)?$/.test(groups) && !document.getElementById("stratType");   // indicators, strategies, and the saved ones and saved mixes when there are any (2026-10-15; a saved mix loads from the add row, 2026-11-04)
+      const gs = [...$("indType").querySelectorAll("optgroup")], groups = gs.map(g => g.label + ":" + g.querySelectorAll("option").length).join(" ");
+      const wantGroups = ["indicators", "presets", "strategies"].concat(Object.keys(_savedStrats).length ? ["saved strategies"] : [], Object.keys(_savedMixes).length ? ["saved mixes"] : []);   // the picker's groups in order: the registry's three, then the saved strategies and the saved mixes when there are any (the page's own sets, _savedStrats and _savedMixes, which the server serves)
+      const grouped = gs.map(g => g.label).join("|") === wantGroups.join("|") && gs.every(g => g.querySelectorAll("option").length > 0) && !document.getElementById("stratType");   // each group non-empty, no second picker
       $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change")); flush();
       const ind = before("indType", "indInput") && before("indPeriod", "indOn") && before("indOn", "indSres") && before("indSres", "indAdd") && $("indInput").style.display !== "none" && $("indOn").style.display !== "none";
       $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change")); flush();
@@ -4601,8 +4604,38 @@
       const a = r.cols[spec];
       const math = a[t] != null && Math.abs(a[t] - want) < 1e-6 && a[10] == null && a[t] > 0.3 && a[t] < 3;   // AAPL's beta is a sane number, equal to the regression to 1e-6
       const labels = indLabel(d) === "beta 252" && spec === "beta:252";
-      ok = opens252 && listed && math && labels;
-      note = "opens at 252 with a window box=" + opens252 + ", the ratio pickers list it=" + listed + " | AAPL last bar: beta 252 = " + (a[t] == null ? "null" : a[t].toFixed(4)) + " vs the hand regression " + want.toFixed(4) + " over " + n + " pairs; math=" + math + " labels=" + labels;
+      // THE RATIO THROUGH THE REAL CONTROLS: beta 252 on the top side, the price on the bottom, + add; the chip draws a line equal, at the last candle, to the served beta over the close
+      const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); };
+      pick("ratio"); $("indRatA").value = String(d.id); $("indRatB").value = "price"; $("indRatATk").value = ""; $("indRatBTk").value = ""; $("indAdd").click(); flush();
+      const q = activeInds[activeInds.length - 1], qSpec = q && q.key === "ratio" ? indSpec(q, 0, 10) : null;
+      const rq = qSpec ? await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(qSpec)).then(x => x.json()) : null;
+      const qv = rq && rq.cols[qSpec] ? rq.cols[qSpec][t] : null;
+      const ratioMade = !!qSpec && qv != null && a[t] != null && k[t].c > 0 && Math.abs(qv - a[t] / k[t].c) < 1e-9 * Math.max(1, Math.abs(qv)) && /beta 252/.test(indLabel(q));
+      // 'ON' OF AN SMA HOLDS IT WHOLE: beta 252 is a line on the chart that an average cannot read as its input - greyed, its reason the server's words (no machine key)
+      pick("sma"); $("indPeriod").value = "20"; flush();
+      const optOf = id => [...$("indOn").options].find(o => o.value === "chip:" + id);
+      await until(() => { flush(); const o = optOf(d.id); return !!o && o.disabled; }, 20000);
+      const oB = optOf(d.id), whyB = oB && oB.disabled ? oB.textContent.slice((indLabel(d) + " - ").length) : "";
+      const greyed = !!oB && oB.disabled && oB.textContent === indLabel(d) + " - " + whyB && whyB.length > 10 && !/[~$]|beta:|\w:\d/.test(whyB);
+      // THE FAMILY, THE RULE: every machine the server says is a line, added to the chart, is among a ratio's sides (the page's own words aside: a strategy, a line of the run's, a window-fed or view-length one) - and is greyed under an SMA exactly where the server says it is no source
+      const skip = k_ => STRATEGY_KEYS.includes(k_) || k_ === "hull" || k_ === "read" || IND_WINDOWED.has(k_);
+      const family = Object.keys(_machines).filter(k_ => !k_.startsWith("_") && _machines[k_].line === true && !skip(k_) && [...$("indType").options].some(o => o.value === k_));
+      const missing = [], notGreyed = [], added = [];
+      for (const key of family) {
+        const m_ = _machines[key]; pick(key);
+        const before = activeInds.length; $("indAdd").click(); flush();
+        const c_ = activeInds.length > before ? activeInds[activeInds.length - 1] : null;
+        if (!c_ || c_.key !== key) { continue; }
+        added.push(key);
+        pick("ratio");
+        const have = new Set([...$("indRatA").options].map(o => o.value)), want_ = m_.lines ? m_.lines.map(col => c_.id + ":" + col) : [String(c_.id)];
+        if (!want_.every(v => have.has(v))) { missing.push(key); }
+        if (!m_.source) { pick("sma"); $("indPeriod").value = "20"; await until(() => { flush(); const o = optOf(c_.id) || optOf(c_.id + ":" + (m_.lines || [""])[0]); return !!o && o.disabled; }, 20000).catch(() => null); const o = optOf(c_.id) || optOf(c_.id + ":" + (m_.lines || [""])[0]); if (!(o && o.disabled)) { notGreyed.push(key); } }
+      }
+      const noSrc = added.filter(k_ => !_machines[k_].source);
+      const familyOk = added.length >= 20 && missing.length === 0 && notGreyed.length === 0 && noSrc.includes("beta") && noSrc.includes("rspy") && added.includes("sma");
+      ok = opens252 && listed && math && labels && ratioMade && greyed && familyOk;
+      note = "opens at 252 with a window box=" + opens252 + ", the ratio pickers list it=" + listed + " | AAPL last bar: beta 252 = " + (a[t] == null ? "null" : a[t].toFixed(4)) + " vs the hand regression " + want.toFixed(4) + " over " + n + " pairs; math=" + math + " labels=" + labels + " | the ratio '" + (q ? indLabel(q) : "?") + "' served " + qv + " vs beta / close " + (a[t] / k[t].c) + " made=" + ratioMade + " | SMA's 'on' greys beta 252 with '" + whyB + "' " + greyed + " | the family: " + added.length + " lines added, missing from a ratio's sides [" + missing.join(",") + "], no source and not greyed [" + notGreyed.join(",") + "], no source: [" + noSrc.join(",") + "]";
     } catch (e) { note = "ERR " + e.message; }
     finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); $("indPeriod").value = perWas; flush(); }
     log(ok, "beta vs SPY: cov / var over a window of daily returns, served equal to a hand regression over the two candle series; a ratio can read it", note);
@@ -6542,32 +6575,55 @@
     const tkWas = selectedTicker, chartWas = _dockOpen.chart;
     try {
       const g = { kind: "lineage", set: "sp500", window: "all", res: "1D", cadence: "1W" };
-      let L = null;
-      for (let k = 0; k < 120; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 5000)); }
+      _dockOpen.chart = true;
+      const lineageAt = async res => { let L = null; for (let k = 0; k < 120; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 5000)); } return L; };
+      // THE RULE, by hand from served facts: the change at the recipe's moment is unshown exactly when the members' birth (the served since) is after the start of the last candle the chart drew; where it is served the right edge says it, where it is not NO edge note is drawn
+      const probe = async (R, ownL) => {
+        chartGroupAvg("SNDK", R);
+        await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+        click(periodBtn("6M")); flush();
+        let ML = null;
+        const read = () => { const W = drawn(); if (!W || !W.bv.src) { return null; } const A = W.bv.src._args, me = _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], "members"); return me && !me.loading && !me.err && me.cols ? { W, M: layerLines(onSlots(me, W.bv), "members", "members") } : null; };
+        const edgeEl = () => $("priceChart").querySelector("text.unshownSaid");
+        await until(() => { paint(); ML = read(); const s0 = servedGroup(selectedTicker); return !!ML && !!s0 && (ownL ? $("priceChart").querySelectorAll("path.outOfForce").length > 0 : true) && (!s0.unshown || !!edgeEl()) && /names as of/.test($("stockRange").textContent); }, 120000);   // the edge note is waited for only where the server served a change
+        if (!ML) { throw new Error("the members' lines did not land"); }
+        const sg = servedGroup(selectedTicker), u = sg.unshown, mc = (await (await fetch("/candles?ticker=" + encodeURIComponent(sg.members[0]) + "&res=" + R.res)).json()).candles, lastStart = mc[mc.length - 1].t;   // the members' own last candle at the recipe's size (the group reads its members' candles at that size: its birth is judged against them)
+        const byHand = sg.since > lastStart, edge = (edgeEl() || {}).textContent || "", head = $("stockRange").textContent;
+        const ruleOk = byHand === !!u;
+        const edgeOk = u ? (u.at === sg.since && edge.includes(nyLabel(u.at)) && u.left.every(t => edge.includes(tickerOf(t))) && u.joined.every(t => edge.includes(tickerOf(t))) && (!u.left.length || edge.includes(" left")) && (!u.joined.length || edge.includes(" joined"))) : !edgeEl();
+        const namesOk = head.includes(sg.members.length + " names as of " + nyLabel(R.as_of));
+        return { ML, sg, u, byHand, edge, head, ruleOk, edgeOk, namesOk, side: u ? "a change no candle has shown" : "no change unshown", say: "at " + R.res + " (rule " + ruleOk + ", edge " + edgeOk + ", names " + namesOk + "): since " + nyLabel(sg.since) + " vs the last candle's start " + nyLabel(lastStart) + " by hand " + (byHand ? "unshown" : "shown") + ", served " + (u ? "unshown, edge " + JSON.stringify(edge) : "none, no edge note") };
+      };
+      const L = await lineageAt(g.res);
       const lin = (L.lineages || []).find(x => x.name === ID.SNDK);
       if (!lin) { throw new Error("no lifelong cluster named by SNDK in the clustering: " + (L.error || (L.lineages || []).length)); }
-      _dockOpen.chart = true;
       const R = Object.assign({}, g, { id: lin.id, as_of: L.b });
-      chartGroupAvg("SNDK", R);
-      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
-      click(periodBtn("6M")); flush();
-      let ML = null;
-      const read = () => { const W = drawn(); if (!W || !W.bv.src) { return null; } const A = W.bv.src._args, me = _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], "members"); return me && !me.loading && !me.err && me.cols ? { W, M: layerLines(onSlots(me, W.bv), "members", "members") } : null; };
-      await until(() => { paint(); ML = read(); return !!ML && $("priceChart").querySelectorAll("path.outOfForce").length > 0 && !!$("priceChart").querySelector("text.unshownSaid") && /names as of/.test($("stockRange").textContent); }, 120000);
-      if (!ML) { throw new Error("the members' lines did not land"); }
-      const sg = servedGroup(selectedTicker), u = sg.unshown, b = ML.W.b;
+      const P = await probe(R, true), { ML, sg, u } = P, b = ML.W.b;
       let last = b; while (last >= 0 && !ML.M.some(x => x.arr[last] != null)) { last--; }
       const inLast = ML.M.filter(x => x.inForce[last] === 1).map(x => x.id).sort();
       const want = u ? sg.members.concat(u.left).filter(t => !u.joined.includes(t)).sort() : sg.members.slice().sort();
-      const head = $("stockRange").textContent, edge = ($("priceChart").querySelector("text.unshownSaid") || {}).textContent || "";
+      const head = P.head;
       const headOk = head.includes(sg.members.length + " names as of " + nyLabel(L.b)) && sg.members.every(t => head.includes(tickerOf(t))) && head.includes(recipeWords(R)) && head.includes("re-formed every " + sizeWords(g.cadence));
-      const changeOk = !!u && u.at === L.b && u.left.includes(ID.STX) && !sg.members.includes(ID.STX) && edge.includes(nyLabel(u.at)) && u.left.every(t => edge.includes(tickerOf(t))) && edge.includes(" left");
+      const changeOk = P.ruleOk && P.edgeOk;
       const lastOk = JSON.stringify(inLast) === JSON.stringify(want);
       const stxWords = [...$("priceChart").querySelectorAll("text.outLabel")].filter(e => e.getAttribute("data-names").split("|").includes(tickerOf(ID.STX))).map(e => e.getAttribute("data-words"));
-      const innerOk = stxWords.length > 0 && stxWords.some(w => /^DELL cluster \u00b7 12 names/.test(w)) && !stxWords.some(w => /^AAPL cluster/.test(w));
+      const innerOk = stxWords.length > 0 && stxWords.some(w => /^DELL cluster · 12 names/.test(w)) && !stxWords.some(w => /^AAPL cluster/.test(w));
       const heldN = heldInView(ML.M, ML.W.a, ML.W.b), holdsOk = head.includes(sg.members.length + " names as of " + nyLabel(L.b) + " (re-formed every " + sizeWords(g.cadence) + ")") && head.includes(heldN + " names held by its line at some candle of the view") && heldN > sg.members.length;   // THE HEADER SAYS WHAT ITS LINES HOLD
-      ok = headOk && changeOk && lastOk && innerOk && holdsOk;
-      note = "header " + JSON.stringify(head.slice(0, 220)) + " · its moment and members " + headOk + " · the change " + JSON.stringify(u) + " said at the right edge " + JSON.stringify(edge) + " " + changeOk
+      // ONE BOUNDED LOOK for the other side: the same clustering charted at the other candle sizes the cadence control offers, each read from the server's reply (never a fixed name or date)
+      const seen = [P.side]; let otherOk = true, otherNote = "";
+      const sizes = [...$("cmCad").options].map(o => o.value).filter(Boolean);   // the sizes the control offers, finest first: the look goes to the coarser ones (a finer size makes a table of its own, minutes of work)
+      for (const res of sizes.indexOf(g.res) < 0 ? [] : sizes.slice(sizes.indexOf(g.res) + 1, sizes.indexOf(g.res) + 3)) {
+        if (new Set(seen).size === 2) { break; }
+        try {
+          const L2 = await lineageAt(res), lin2 = (L2.lineages || []).find(x => x.name === ID.SNDK) || (L2.lineages || [])[0];
+          if (!lin2 || L2.computing) { otherNote += " [" + res + ": no lineage served]"; continue; }
+          const Q = await probe(Object.assign({}, g, { res, id: lin2.id, as_of: L2.b }), false);
+          seen.push(Q.side); otherOk = otherOk && Q.ruleOk && Q.edgeOk && Q.namesOk; otherNote += " [" + res + ": " + Q.say + "]";
+        } catch (e) { otherNote += " [" + res + ": " + (e && e.message || e) + "]"; }
+      }
+      ok = headOk && changeOk && lastOk && innerOk && holdsOk && otherOk;
+      note = "header " + JSON.stringify(head.slice(0, 220)) + " · its moment and members " + headOk + " · the rule by hand: " + P.say + " " + changeOk
+        + " · the sides this moment gave: " + [...new Set(seen)].join(", ") + (new Set(seen).size === 2 ? "" : " (the other side did not occur)") + otherNote + " " + otherOk
         + " · in force at the last candle " + inLast.map(tickerOf).join(" ") + " = the header's with the change undone " + lastOk + " · STX's dotted words " + JSON.stringify(stxWords) + " the innermost " + innerOk
         + " · the header says how chosen, " + sg.members.length + " in force and " + heldN + " held over the view " + holdsOk;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }

@@ -2614,20 +2614,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=500)
             return
-        if self.path.startswith("/machines"):              # WHAT EACH INDICATOR IS FED (2026-10-15, the registry's own answer - the page keeps no copy): {name: {reads: "c" (one series) | "bar" (whole candles), lines: its columns or null, source: whether it can be another indicator's source line}}
+        if self.path.startswith("/machines"):              # WHAT EACH INDICATOR IS FED (2026-10-15, the registry's own answer - the page keeps no copy): {name: {reads: "c" (one series) | "bar" (whole candles), lines: its columns or null, line: whether it is a line (one value at each candle: a ratio's side can be it), source: whether it can also be another indicator's source line}}
             import indicators as _ind
             out = {}
             for name, (_ctor, kind, outs, bare, _measure) in _ind.REGISTRY.items():
                 out[name] = {"reads": kind, "words": _ind.WORDS[name], "lines": None if (bare is not None or callable(outs)) else list(outs),   # a machine read by its bare output lists none; one whose outputs follow its numbers lists none either
-                             "source": not callable(outs) and name not in _ind.BENCH_NEEDS and name not in _ind.NEEDS_FLOW and name not in _ind.WINDOWED,
+                             "line": _ind.is_line(name), "source": _ind.is_source(name),
                              "params": [list(p) for p in _ind.PARAMS.get(name, [])]}   # words: the machine's own (indicators.WORDS, every machine has them, n where its number goes); the numbers it takes: (what each means, its usual value, its least) - indicators.PARAMS, the one place (2026-10-21)
-            out[_ind.EACH] = {"reads": "c", "lines": None, "source": True, "params": [], "leaves": dict(_ind.MEMBER_LEAVES), "says": _ind.EACH_WORDS}   # says: the words of a line read for each member, its line's words in the hole
+            out[_ind.EACH] = {"reads": "c", "lines": None, "line": True, "source": True, "params": [], "leaves": dict(_ind.MEMBER_LEAVES), "says": _ind.EACH_WORDS}   # says: the words of a line read for each member, its line's words in the hole
             for k_ in ("place", "placed"):                     # A MEMBER'S PLACE AMONG ITS GROUP, AND HOW MANY HOLD ONE: one line as its input (the add row's 'on')
-                out[k_] = {"reads": "c", "lines": None, "source": True, "params": []}   # EACH (a line written for one name, made for every member): one line as its input, and the leaves a member has besides a name's
+                out[k_] = {"reads": "c", "lines": None, "line": True, "source": True, "params": []}   # EACH (a line written for one name, made for every member): one line as its input, and the leaves a member has besides a name's
             import breadth as _br
-            out[_br.NAME] = {"reads": "c", "lines": None, "source": True, "universes": list(_br.KINDS), "params": [list(p) for p in _br.PARAMS]}   # A UNIVERSE'S LINE (2026-10-20): a line of its own, any one-series indicator can be of it
+            out[_br.NAME] = {"reads": "c", "lines": None, "line": True, "source": True, "universes": list(_br.KINDS), "params": [list(p) for p in _br.PARAMS]}   # A UNIVERSE'S LINE (2026-10-20): a line of its own, any one-series indicator can be of it
             import rank as _rk
-            out["rank"] = {"reads": "c", "lines": None, "source": True, "universes": list(_rk.KINDS)}   # A RANK IN A UNIVERSE (2026-10-21): of a line (the page lists the lines under 'on'); an average of it allowed
+            out["rank"] = {"reads": "c", "lines": None, "line": True, "source": True, "universes": list(_rk.KINDS)}   # A RANK IN A UNIVERSE (2026-10-21): of a line (the page lists the lines under 'on'); an average of it allowed
             import lines as _lines
             import dataset_query as _dqw
             out["_universes"] = dict(_dqw.UNIVERSE_WORDS)
@@ -2659,6 +2659,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 try:
                     _ind_w = __import__("indicators")
                     _ind_w.written(_ind_w.resolve(s_))
+                    try:
+                        _ind_w.machine(_ind_w.resolve(s_))      # the one builder refuses a source that reads beyond the candles in words (BeyondCandles): the add of it would be refused as much as one the writer refuses
+                    except _ind_w.BeyondCandles:
+                        raise
+                    except ValueError:
+                        pass                                    # any other refusal is said where it is raised (the chart's reply), not a line the language does not write
                     unwritten_ = None
                 except ValueError as e_:
                     unwritten_ = str(e_)                          # A LINE THE LANGUAGE DOES NOT WRITE (indicators.written, its one writer): the add of it would be refused, in these words

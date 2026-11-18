@@ -1860,6 +1860,10 @@ def split_of(spec):
     return n.head, n.inner
 
 
+class BeyondCandles(ValueError):
+    """A LINE THAT READS MORE THAN THE CANDLES (a benchmark, the money flow, the window) USED AS ANOTHER INDICATOR'S SOURCE: refused in words by machine(), the one builder; typed so a caller that asks whether a line is writable can tell this refusal from the rest."""
+
+
 def machine(spec, member=False):
     """THE MACHINE OF A SPEC (2026-10-15, the one builder - every reader that feeds candles makes its machine here): (machine, what it is
     fed - 'c' the candle's close or 'bar' the candle, its columns or None). An indicator of another line is the line's machine feeding the
@@ -1916,7 +1920,7 @@ def machine(spec, member=False):
     if lname not in REGISTRY and not (member and (lname in MEMBER_LEAVES or (lname in MEMBER_PLACES and "~" not in line))):
         raise ValueError("%s has no candle-by-candle machine: it cannot be a source line" % spoken(line))
     if lname in BENCH_NEEDS or lname in NEEDS_FLOW or lname in WINDOWED:
-        raise ValueError("%s reads more than the candles (a benchmark, the money flow or the window): it cannot be a source line" % spoken(line))
+        raise BeyondCandles("%s reads more than the candles (a benchmark, the money flow or the window): it cannot be a source line" % spoken(line))
     im, ikind, iouts, ibare = machine(line, member)
     return OF_LINE(Over(ctor(ps), outs, waits_for(name, ps)), im, ikind, _pick(line, iouts, ibare, col)), "bar", outs, bare
 
@@ -2287,6 +2291,18 @@ def basket_rects(rects, cands, members):
 # ---------------------------------------------------------------- the service ---------------------
 NEEDS_FLOW = {"cmffine", "offex"}   # needs the minute-attributed per-candle sums (mfv, lit): each candle's own minutes (the accessor's flow columns, at any size; cold minute months a long fetch) — so these are WINDOWED with a warm-up: computed over cands[i0-N .. i1] and delivered for that span
 WINDOWED = {"rvwap"}   # window-relative indicators: ONE value over the bars the client DISPLAYS — computed over cands[i0..i1] (the client names its visible bar range; the server does the arithmetic) and returned as a constant column over that range, null elsewhere
+
+
+def is_line(name):
+    """A MACHINE IS A LINE: it serves one value at each candle, so a ratio's side can be it (a column of it, where it draws several; the ratio's reader,
+    split_ratio / machine, takes every side the chart serves as a column). Not a line: a machine over the view's window (WINDOWED, NEEDS_FLOW: its length follows the
+    view) or one whose columns follow its numbers (callable outputs: no column to name)."""
+    return not callable(REGISTRY[name][2]) and name not in NEEDS_FLOW and name not in WINDOWED
+
+
+def is_source(name):
+    """A SECOND FACT: a line another indicator can read as its input - a line that reads nothing beyond the candles (machine() refuses a benchmark, the money flow and the window as a source line)."""
+    return is_line(name) and name not in BENCH_NEEDS
 
 
 def series_candles(ticker=None, group=None, res="1D", t0=None, t1=None, eth="0", own=None):
@@ -3276,6 +3292,14 @@ def _raises(fn):
     return False
 
 
+def _raises_as(fn, kind):
+    try:
+        fn()
+    except Exception as e:
+        return isinstance(e, kind)
+    return False
+
+
 def _selftest():
     """Rigged cases with answers known by construction (no dataset): the machines' hand values,
     warm-ups and null-gaps; the day-unit LANDING on 1W (value as of the candle's last session) and on
@@ -3747,6 +3771,10 @@ def _selftest():
     chk2("A MACHINE TAKES ANY LINE: an average of a change, its source after it or inside it (one reading), a ratio with its source after the machine read there as one line; a line that reads whole candles still says so",
          _run("sma:2(close~d)", [{"c": 1.0}, {"c": 3.0}, {"c": 7.0}])[-1] == 3.0 and split_source("sma:5(close" + TG + ")") == ("sma:5(close)", None, "1D") and split_source("sma:5(close)" + TG) == ("sma:5(close)", None, "1D")
          and split_ratio("sma:5(close~/~sma:2)" + TG) is None and split_source("sma:5(close~/~sma:2)" + TG) == ("sma:5(close~/~sma:2)", None, "1D") and reads_bars("sma:5(volume)") and reads_bars("close~/~sma:5(volume)") and not reads_bars("sma:5(ema:3)"))
+    chk2("A LINE IS ONE FACT, A SOURCE ANOTHER: beta (a benchmark's line) is a line a ratio's side can be and no source; an SMA is both; a machine over the view's window or the money flow is neither; one whose columns follow its numbers (the spectrum) is neither; and an SMA over beta is refused in words as a source, typed",
+         is_line("beta") and not is_source("beta") and is_line("sma") and is_source("sma") and is_line("macd") and is_source("macd") and not is_line("rvwap") and not is_source("rvwap") and not is_line("offex") and not is_source("offex") and not is_line("spectrum")
+         and all(is_line(n_) for n_ in BENCH_NEEDS) and not any(is_source(n_) for n_ in BENCH_NEEDS) and all(is_source(n_) == is_line(n_) for n_ in REGISTRY if n_ not in BENCH_NEEDS)
+         and _raises_as(lambda: machine("sma:20(beta:252)"), BeyondCandles) and not _raises(lambda: machine("sma:20(close)")) and not _raises(lambda: machine("beta:252~/~close")))
     chk2("a bare group reads as what it holds; a ratio of a ratio; a tag after a group refused", ratio_sep("(a~/~b)") == RATIO_SEP and split_ratio("(close~/~sma:2)~/~sma:3") == ([], "(close~/~sma:2)", "sma:3") and machine("(close~/~sma:2)~/~sma:3")[0] is not None
          and spec_name("(sma:5)") == "sma" and _raises(lambda: split_source("(close~/~sma:2)" + TG)))
     bad = {"three lines at one level": "a~/~b~/~c", "a separator with no side": "a~/~", "parentheses that do not close": "sma:5(close", "a closing one too many": "sma:5)", "text after a closing parenthesis": "sma:5(close)zz",
