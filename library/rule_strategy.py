@@ -626,6 +626,7 @@ class Worth:
         self.names = []                                             # the names held at each close stepped (a count: 0 while nothing is held)
         self.entry = None                                           # the index (in vals) of the close the position entered in, or None while nothing is held
         self.entry_t = None                                         # the moment of the position's entry fill
+        self.stretches = []                                         # WHAT IS HELD TOGETHER: each stretch of consecutive closes over which the legs held do not change, its own value from 100 (see _stretch)
 
     def step(self, t, fills, price):
         """The value at the close `t`: `fills` {instrument: its book's fills (in order)}, `price(instrument)` its close at t."""
@@ -635,6 +636,7 @@ class Worth:
             self.seen[n] = sum(1 for f in fs if f["t"] <= t)
         start = sum(lg["eq"] for lg in self.legs.values())          # the legs held at the close before, as they stood then
         done = 0.0                                                   # what the legs that left in this candle were worth at their leaving fills
+        left = None                                                  # the position's value at the fills that closed the last of it in this candle
         for _t, _o, n, f in new:
             q = f["qty"] * RL.SIDE_OF[f["side"].lower()]
             lg = self.legs.get(n)
@@ -650,16 +652,44 @@ class Worth:
             if lg["held"] <= TRD.FLAT:
                 done += lg["bank"]
                 del self.legs[n]
+                if not self.legs:
+                    left = self.v * done / start
         if not self.legs:
             self.v, self.entry, self.entry_t = None, None, None
         else:
             for n, lg in self.legs.items():
                 lg["eq"] = lg["bank"] + lg["held"] * (1 + lg["s"] * (price(n) / lg["p0"] - 1))
             self.v = self.v * (done + sum(lg["eq"] for lg in self.legs.values())) / start
+        self._stretch(left)
         self.vals.append(self.v)
         self.names.append(len(self.legs))
         self.ends.append(t)
         return self.v
+
+    def _stretch(self, left):
+        """WHAT IS HELD TOGETHER IS A STRETCH: the closes over which the legs held (instrument and side) do not change; the close in which they change
+        belongs to the stretch that follows. A stretch is its own value, 100 at its base - the position's value at the close before its first
+        close, or 100 where the position begins in it - and the position's value over that base at each of its closes. Its result is its last
+        value less 100; where it ends because all was closed, the value at the leaving fills (`left`) less 100. Nothing held is no stretch. Called
+        in `step` before the close is appended: len(self.vals) is this close's index."""
+        i = len(self.vals)
+        held = sorted([n, "long" if lg["s"] > 0 else "short"] for n, lg in self.legs.items())
+        cur = self.stretches[-1] if self.stretches and self.stretches[-1]["open"] else None
+        new = self.entry == i
+        if cur is not None and (not held or new or held != cur["legs"]):
+            cur["open"] = False
+            cur["result"] = (100 * left / cur["base"] if left is not None else cur["vals"][-1]) - 100
+            cur = None
+        if not held:
+            return
+        if cur is None:
+            base = 100.0 if new else self.vals[-1]
+            self.stretches.append({"a": i, "b": i, "legs": held, "base": base, "vals": [100 * self.v / base], "result": None, "open": True})
+            cur = self.stretches[-1]
+        else:
+            cur["b"] = i
+            cur["vals"].append(100 * self.v / cur["base"])
+        cur["result"] = cur["vals"][-1] - 100
 
     def count(self, back, d):
         """THE NAMES HELD as a side reads them at the step `back` before the last, at its offset: how many legs the books as of that close hold,
@@ -1678,7 +1708,64 @@ def _rig_worth(chk, cal, DAY, tape_of):
     v = [w.step(10, {"A": [F(5, "BUY", 1, 100), F(15, "SELL", 1, 120)]}, {"A": 110}.get)]
     chk("...THE DOOR: the value at a close reads the fills up to it - a sale after the close does not move it", near(v[0], 110) and "A" in w.legs, v)
 
-    def three(Wc):                                                      # the door, legs entered at different opens, since entry: each case's verdict for a Worth made by Wc
+    def stretched(Wc):                                                  # WHAT IS HELD TOGETHER IS A STRETCH: the hand's boundaries, values and results of each case, for a Worth made by Wc
+        sh = lambda w_: [(x_["a"], x_["b"], x_["legs"], [round(y_, 9) for y_ in x_["vals"]], round(x_["result"], 9), x_["open"]) for x_ in w_.stretches]
+        w1 = Wc()
+        for t_, p_ in ((10, 105), (20, 110)):
+            w1.step(t_, {"A": [F(5, "BUY", 1, 100)]}, {"A": p_}.get)
+        one = sh(w1) == [(0, 1, [["A", "long"]], [105.0, 110.0], 10.0, True)]
+        w2 = Wc()
+        for t_, pr_ in ((10, {"A": 110, "B": 55}), (20, {"A": 120, "B": 45})):
+            w2.step(t_, fp, pr_.get)
+        pair = sh(w2) == [(0, 1, [["A", "long"], ["B", "short"]], [100.0, 115.0], 15.0, True)]
+        w3 = Wc()
+        w3.step(10, fa, {"A": 110}.get)
+        w3.step(20, fab, {"A": 110, "B": 50}.get)
+        w3.step(30, fab, {"A": 121, "B": 45}.get)
+        s3 = sh(w3)
+        other = len(s3) == 2 and s3[0] == (0, 0, [["A", "long"]], [110.0], 10.0, False) and s3[1][:3] == (1, 2, [["A", "long"], ["B", "short"]]) and \
+            near(s3[1][3][0], 100.0) and near(s3[1][3][1], 100 * (1.21 + 1.1) / 2.1) and near((1 + s3[0][4] / 100) * (1 + s3[1][4] / 100), w3.vals[2] / 100)
+        w4 = Wc()
+        fx = {"A": [F(5, "BUY", 1, 100), F(15, "SELL", 1, 120)], "B": [F(5, "SELL", 1, 50)]}
+        for t_, pr_ in ((10, {"A": 110, "B": 55}), (20, {"A": 0, "B": 40}), (30, {"A": 0, "B": 45})):
+            w4.step(t_, {"A": fx["A"][:1], "B": fx["B"]} if t_ == 10 else fx, pr_.get)
+        s4 = w4.stretches
+        stays = len(s4) == 2 and s4[0]["legs"] == [["A", "long"], ["B", "short"]] and (s4[0]["a"], s4[0]["b"]) == (0, 0) and s4[1]["legs"] == [["B", "short"]] and (s4[1]["a"], s4[1]["b"]) == (1, 2) \
+            and near(s4[1]["vals"][0], 100 * w4.vals[1] / w4.vals[0]) and near(s4[1]["vals"][1], 100 * w4.vals[2] / w4.vals[0]) and near(s4[0]["result"], w4.vals[0] - 100) and near((1 + s4[0]["result"] / 100) * (1 + s4[1]["result"] / 100), w4.vals[2] / 100)
+        w5 = Wc()
+        fz = {"A": [F(5, "BUY", 2, 100), F(15, "SELL", 1, 120)]}
+        w5.step(10, {"A": fz["A"][:1]}, {"A": 110}.get)
+        w5.step(20, fz, {"A": 100}.get)
+        w5.step(30, {"A": fz["A"] + [F(25, "SELL", 1, 90)]}, {"A": 95}.get)
+        closed = sh(w5) == [(0, 1, [["A", "long"]], [110.0, 110.0], 5.0, False)] and w5.vals[2] is None    # the result is the value at the leaving fills (105), not the last close's 110
+        return [one, pair, other, stays, closed]
+
+    class ChangeToBefore(Worth):                                        # the break: the candle in which what is held changes given to the stretch before
+        def _stretch(self, left):
+            held = sorted([n, "long" if lg["s"] > 0 else "short"] for n, lg in self.legs.items())
+            if self.stretches and self.stretches[-1]["open"] and held and held != self.stretches[-1]["legs"] and self.entry != len(self.vals):
+                self.stretches[-1]["vals"].append(self.v)
+                self.stretches[-1]["b"] = len(self.vals)
+            Worth._stretch(self, left)
+
+    class BaseHundred(Worth):                                           # the break: a continuing stretch's base taken from 100 instead of the close before
+        def _stretch(self, left):
+            was = self.vals[-1] if self.vals else None
+            Worth._stretch(self, left)
+            s_ = self.stretches[-1] if self.stretches else None
+            if s_ is not None and s_["open"] and was is not None and s_["a"] == len(self.vals) and s_["base"] == was:
+                s_["base"], s_["vals"][0] = 100.0, self.v
+
+    class NoLeaving(Worth):                                             # the break: the last stretch's result without the leaving fills
+        def _stretch(self, left):
+            Worth._stretch(self, None)
+    st_good, st_bad = stretched(Worth), [stretched(ChangeToBefore), stretched(BaseHundred), stretched(NoLeaving)]
+    chk("WHAT IS HELD TOGETHER IS A STRETCH, by hand: one leg (one stretch 105, 110: +10), a pair entered at one open (100, 115: +15), legs at different opens (A alone 110 +10; then A and B from 100 over the close before; their product the position's 121), a leg leaving while the other stays (the change candle is the next stretch's; its base the close before), everything closed (the result is the value at the leaving fills: +5, not the last close's +10)",
+        st_good == [True] * 5, st_good)
+    chk("...EACH BREAK OF THE STRETCHES IS RED: the change candle given to the stretch before, a base taken from 100 instead of the close before, the last result without the leaving fills",
+        st_bad[0][2:4] != [True, True] and st_bad[1][2:4] != [True, True] and st_bad[2][4] is False and st_bad[2][:4] == [True] * 4, st_bad)
+
+    def three(Wc):                                                    # the door, legs entered at different opens, since entry: each case's verdict for a Worth made by Wc
         w1 = Wc()
         door = near(w1.step(10, {"A": [F(5, "BUY", 1, 100), F(15, "SELL", 1, 120)]}, {"A": 110}.get), 110)
         w2 = Wc()

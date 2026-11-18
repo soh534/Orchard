@@ -593,7 +593,7 @@ def _selftest():
         I._lines_at = lines_at_was
     chk("THE CHART'S DOOR: a name is computed as what it expands to, once beside the same line written out; each is answered under the words that asked, its expansion left out unless asked; a name unknown says so on its own chip, the others drawn",
         calls == [["sum:21(flow)", "close~%~sma:5"]] and set(got["cols"]) == {"$netflow:21", "sum:21(flow)", "$smadist:5"} and "no saved line" in got["meta"]["$nosuch:3"]["error"], (calls, got))
-    out_ = I._as_asked({"cols": {"macd:1,2,3:hist": [1], "macd:1,2,3~d": [2]}, "marks": {"macd:1,2,3": []}, "vlines": {}, "rects": {}, "ghosts": {}, "meta": {"macd:1,2,3": {"a": 1}}, "shades": {}, "rays": {}, "ribbon": {}, "events": {}}, {"$m": "macd:1,2,3"}, {})
+    out_ = I._as_asked({"cols": {"macd:1,2,3:hist": [1], "macd:1,2,3~d": [2]}, "marks": {"macd:1,2,3": []}, "vlines": {}, "rects": {}, "ghosts": {}, "meta": {"macd:1,2,3": {"a": 1}}, "shades": {}, "rays": {}, "ribbon": {}, "events": {}, "stretches": {}}, {"$m": "macd:1,2,3"}, {})
     chk("a line's columns and marks follow the name; another line that begins with its text is no column of it", set(out_["cols"]) == {"$m:hist", "macd:1,2,3~d"} and "$m" in out_["marks"] and out_["meta"] == {"$m": {"a": 1}}, out_)
 
     # ---- a rule names lines as lines do ----

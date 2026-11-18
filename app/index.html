@@ -2447,7 +2447,7 @@ const _candleS = lazyStore(                           // THE candle source: one 
     } });
 const _indS = lazyStore(                              // THE indicator source (L2): server-computed values per candle for the SAME series a candle entry holds (same seriesQuery => aligned rows), plus the spec list (+ the visible bar range for window-relative specs); the browser draws the arrays, computes nothing
   (tk, res, a, b, eth, own, specs, i0, i1) => "/indicators?" + seriesQuery(tk, res, a, b, eth, own) + "&ind=" + specs + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : ""),
-  d => ({ n: d.n, cols: d.cols || {}, marks: d.marks || {}, vlines: d.vlines || {}, rects: d.rects || {}, ghosts: d.ghosts || {}, meta: d.meta || {}, shades: d.shades || {}, rays: d.rays || {}, ribbon: d.ribbon || {}, events: d.events || {} }),
+  d => ({ n: d.n, cols: d.cols || {}, marks: d.marks || {}, vlines: d.vlines || {}, rects: d.rects || {}, ghosts: d.ghosts || {}, meta: d.meta || {}, shades: d.shades || {}, rays: d.rays || {}, ribbon: d.ribbon || {}, events: d.events || {}, stretches: d.stretches || {} }),
   null,                                                // a landing redraws what read it (A STORE IS DATA AT ADDRESSES, 2026-11-01)
   { progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own),
     lastKey: (tk, res, a, b, eth, own, specs) => _indSeriesKey([tk, res, a, b, eth, own]) + "|" + specs });   // AN INDICATOR HOLDS ITS LAST REPLY ON THESE CANDLES (the store's fact): a strategy re-asked as the window moves keeps its trades on screen   // CMF fine fetches the minute months under its candles cold — the store shows the server's real months-done bar; one indicator load per name
@@ -3459,7 +3459,7 @@ function _indSeriesKey(A) {                        // THE SERIES THE HOLD IS KEY
   return JSON.stringify([A[0], A[1], A[2], A[3], A[4], A[5]]);
 }
 function _indHold(reqs) {                       // what to draw while the next window's layer is on its way: never nothing. The same series and the same chips -> the last landed layer (its arrays are bar-indexed over the whole series, so they sit right under the new window); the same series, other chips -> the panes of the chips still on the chart; another series -> the panes as empty frames with their labels, so the layout never jumps
-  const blank = { lines: [], panes: [], markers: [], vlines: [], trades: [], shades: [], rays: [], shelves: [], ribbon: [], earn: [], earnBars: [], macro: [], vol: {}, bands: [], pending: true };
+  const blank = { lines: [], panes: [], markers: [], vlines: [], trades: [], stretchBands: [], shades: [], rays: [], shelves: [], ribbon: [], earn: [], earnBars: [], macro: [], vol: {}, bands: [], pending: true };
   const live = new Set(), frames = [];
   for (const r of reqs) { if (r.kind === "pane" && r.d && !live.has(r.d.id)) { live.add(r.d.id); frames.push({ d: r.d, opts: { lines: [{ name: indLabel(r.d) + " …", arr: [], color: r.d.color, w: 1 }] } }); } }
   return Object.assign(blank, { panes: frames });
@@ -3474,7 +3474,8 @@ function onSlots(e, bv) {                          // A SERVED LAYER ON THE PANE
   const list = (L, f) => (L || []).map(o => pos(o, f));
   const bySpec = (M, f) => { const out = {}; for (const sp in (M || {})) { out[sp] = list(M[sp], f); } return out; };
   const cols = {}; for (const sp in e.cols) { cols[sp] = arr(e.cols[sp]); }
-  const on = Object.assign({}, e, { cols, marks: bySpec(e.marks, ["t"]), vlines: bySpec(e.vlines, ["t"]), rects: bySpec(e.rects, ["a", "b"]), ghosts: bySpec(e.ghosts, ["a", "b"]), shades: bySpec(e.shades, ["a", "b"]), rays: bySpec(e.rays, ["a", "b"]), ribbon: bySpec(e.ribbon, ["t"]) });
+  const stretched = M => { const out = {}; for (const sp in (M || {})) { out[sp] = M[sp].map(s => ({ ...s, a: at(s.a), b: at(s.b), vs: arr(s.vals.reduce((full, v, i) => { full[s.a + i] = v; return full; }, [])) })); } return out; };   // WHAT WAS HELD TOGETHER on the slots: each stretch's values by slot (vs), its ends as a box's
+  const on = Object.assign({}, e, { cols, stretches: stretched(e.stretches), marks: bySpec(e.marks, ["t"]), vlines: bySpec(e.vlines, ["t"]), rects: bySpec(e.rects, ["a", "b"]), ghosts: bySpec(e.ghosts, ["a", "b"]), shades: bySpec(e.shades, ["a", "b"]), rays: bySpec(e.rays, ["a", "b"]), ribbon: bySpec(e.ribbon, ["t"]) });
   e._on = on; e._onBv = bv;
   return on;
 }
@@ -3534,7 +3535,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     else if (st3.cols) { const s3 = onSlots(st3, bv); vol.offexFrac = s3.cols[offex.spec + ":frac"] || null; vol.offexHot = s3.cols[offex.spec + ":hot"] || null; }   // its two outputs, under the spec that asked
   }
   reqs = reqs.filter(r => r.kind !== "vol");
-  const lines = [], panes = [], markers = [], vlines = [], trades = [], shades = [], rays = [], shelves = [], ribbon = [], earn = [], earnBars = [], macro = [], bands = [];
+  const lines = [], panes = [], markers = [], vlines = [], trades = [], stretchBands = [], shades = [], rays = [], shelves = [], ribbon = [], earn = [], earnBars = [], macro = [], bands = [];
   const volLines = [], toPane = [];                  // AN INDICATOR OF A LINE DRAWS WHERE THAT LINE LIVES (2026-10-15): on the volume pane, or on the pane of the indicator it is of
   const landed = new Map();                           // strategy chip id -> "ok" | "refused": the runs this layer holds (a chip absent from it is still being worked out)
   let rangePane = null, betaPane = null, ratioPane = null;             // range % and wiggle SHARE one pane (one unit: the comparison is the point); every ratio shares one pane around 1 (2026-09-22)
@@ -3580,8 +3581,12 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       if (mr) { landed.set(d.id, mr.error ? "refused" : "ok"); }   // its run is in this layer (the trade strip's row says "working" until it is)
       if (stratNotes(d, mr || {}, lines)) { continue; }   // refused: said, nothing drawn, the other chips unharmed
       for (const m of (S.marks || {})[r.spec] || []) { markers.push({ t: m.t, v: m.v, dir: m.dir, color: m.dir === "up" ? tone("long") : tone("short"), ind: d.id }); }
-      for (const tr of (S.rects || {})[r.spec] || []) { trades.push({ ...tr, ind: d.id, src: name, col: d.color }); }
-      if (mr && mr.value && C[r.spec + ":value"]) { const vw = "the position's value" + (ruleOfMember(d.rule) ? " · " + memberGroupWord() : ""); panes.push({ d, opts: { lines: [{ word: vw, name: vw, arr: C[r.spec + ":value"], color: d.color, w: 1.2 }], refs: [100] } }); }   // A RULE SHOWS WHAT IT READ: the value of what it holds, one line in a pane of its own as an own-pane indicator is drawn - 100 at the position's entry, nothing where nothing is held
+      const held = (S.stretches || {})[r.spec] || [], together = held.some(s => s.legs.length > 1);   // WHAT IS HELD TOGETHER IS A STRETCH: where the rule holds several trades at once its trades' own bands give way to its stretches' (the boxes stay on the chart)
+      for (const tr of (S.rects || {})[r.spec] || []) { trades.push({ ...tr, ind: d.id, src: name, col: d.color, together }); }
+      if (together) {
+        panes.push({ d, opts: { lines: [], refs: [100], stretches: held.map(s => ({ ...s, key: "chip" + d.id, col: d.color })), word: "what is held together, each stretch on its own from 100" } });   // one pane, one small chart per stretch, each from 100: no line crosses from one into the next
+        for (const s of held) { stretchBands.push({ ind: d.id, a: s.a, b: s.b, pct: s.result, legs: s.legs, open: s.open }); }
+      }
       continue;
     }
     if (d.key === "swings" || d.key === "swbreak" || d.key === "swturn") {   // the swing family: lines + marks + day-lines + trade rectangles, all from the server (bar space)
@@ -3728,7 +3733,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     else { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }], yfmt: paneFmt(r.spec) } }); }
   }
   for (const t of toPane) { const P = panes.find(p2 => p2.d && p2.d.id === t.id); if (P && P.opts && P.opts.lines) { const L0 = P.opts.lines.find(x => x.arr && x.arr.length); if (P.opts.rebase && t.ln.baseOf == null && L0) { L0.key = L0.key || "c:" + t.id; t.ln.baseOf = L0.key; } P.opts.lines.push(t.ln); } }   // onto the pane of the line it is of, on that line's base (one base per pane)   // onto the pane of the indicator it is of
-  return { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon, earn, earnBars, macro, vol, volLines, bands, landed };
+  return { lines, panes, markers, vlines, trades, stretchBands, shades, rays, shelves, ribbon, earn, earnBars, macro, vol, volLines, bands, landed };
 }
 const ensureCandles = (...args) => _candleS.ensure(...args);
 const ethSrv = () => { const m = $("ethMode").value; return m === "off" ? "0" : m === "collapse" ? "collapse" : "1"; };   // ethMode -> the /candles eth parameter
@@ -3935,6 +3940,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   const vals = [];
   for (const L of lines) { for (let t = a; t <= b; t++) { if (L.arr[t] != null) { vals.push(L.arr[t]); } } }
   if (hist) { for (let t = a; t <= b; t++) { if (hist[t] != null) { vals.push(hist[t]); } } }
+  if (opts.stretches) { vals.push(100); for (const s of opts.stretches) { for (let t = Math.max(a, s.a); t <= Math.min(b, s.b); t++) { if (s.vs[t] != null) { vals.push(s.vs[t]); } } } }   // ONE SCALE for every stretch's chart, the 100 line in it
   if (bars) { vals.push(0); for (let t = a; t <= b; t++) { if (bars.arr[t] != null) { vals.push(bars.arr[t]); } } }
   if (opts.markers) { for (const mk of opts.markers) { if (mk.t >= a && mk.t <= b && mk.v != null) { vals.push(mk.v); if (mk.lvl != null) { vals.push(mk.lvl); } } } }   // fit the open-price markers too, and a swing's confirmation level
   if (opts.candles) { const c = opts.candles; for (let t = a; t <= b; t++) { if (c.h[t] != null) { vals.push(c.h[t]); } if (c.l[t] != null) { vals.push(c.l[t]); } } }   // candles must fit the full high-low range
@@ -4021,6 +4027,37 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       flush();
     }
   }
+  if (opts.stretches) {                            // WHAT IS HELD TOGETHER, each stretch on its own from 100 (the rule's stretches, served): a thin frame from its first candle to its last, its line from 100 at its left edge, the area between the line and 100 green above and red below, what it holds at its top left, its result at its bottom right; no line runs from one stretch into the next
+    if (opts.word) { svg.append("text").attr("class", "stword").attr("x", pl + 4).attr("y", pt - 3).attr("fill", tone("ink-3")).attr("font-size", 10).text(opts.word); }
+    const y100 = y(100), top = pt, bot = H0 - pb;
+    opts.stretches.forEach((s, i) => {
+      const a2 = Math.max(a, s.a), b2 = Math.min(b, s.b);
+      if (a2 > b2) { return; }
+      const x0 = x(a2) - _slot / 2 + 1, x1 = x(b2) + _slot / 2 - 1, w = Math.max(2, x1 - x0);
+      const held = stretchWord(s.legs);
+      const pts = []; for (let t = a2; t <= b2; t++) { if (s.vs[t] != null) { pts.push([x(t), y(s.vs[t])]); } }
+      const id = "st" + (svgEl.id || "p") + "-" + i, g = svg.append("g").attr("class", "stretch").attr("data-a", s.a).attr("data-b", s.b).attr("data-result", s.result).attr("data-held", held).attr("data-open", s.open ? 1 : 0);
+      const span = lblAt(a2) != null && lblAt(b2) != null ? ", " + lblAt(a2) + " to " + lblAt(b2) : "";
+      g.attr("data-tip", s.key).attr("data-says", held + span + (s.cut ? " (it began before this view)" : ""));
+      const defs = g.append("defs");
+      defs.append("clipPath").attr("id", id + "u").append("rect").attr("x", x0).attr("y", top).attr("width", w).attr("height", Math.max(0, y100 - top));
+      defs.append("clipPath").attr("id", id + "d").append("rect").attr("x", x0).attr("y", y100).attr("width", w).attr("height", Math.max(0, bot - y100));
+      defs.append("clipPath").attr("id", id + "f").append("rect").attr("x", x0).attr("y", top).attr("width", w).attr("height", bot - top);
+      g.append("rect").attr("class", "stframe").attr("x", x0).attr("y", top).attr("width", w).attr("height", bot - top).attr("fill", "none").attr("stroke", tone("border-2")).attr("stroke-dasharray", s.cut ? "3,2" : null);
+      if (pts.length) {
+        pts.unshift([x0, y100]);                   // from 100 at the frame's left edge: the stretch's own base
+        const line = pts.map((p, k) => (k ? "L" : "M") + p[0].toFixed(1) + "," + p[1].toFixed(1)).join(""), area = line + "L" + pts[pts.length - 1][0].toFixed(1) + "," + y100.toFixed(1) + "L" + pts[0][0].toFixed(1) + "," + y100.toFixed(1) + "Z";
+        g.append("path").attr("class", "stfill").attr("d", area).attr("fill", tone("up")).attr("opacity", 0.22).attr("clip-path", "url(#" + id + "u)");
+        g.append("path").attr("class", "stfill").attr("d", area).attr("fill", tone("down")).attr("opacity", 0.22).attr("clip-path", "url(#" + id + "d)");
+        g.append("path").attr("class", "stline").attr("d", line).attr("fill", "none").attr("stroke", s.result >= 0 ? tone("up") : tone("down")).attr("stroke-width", 1.4);
+      }
+      g.append("line").attr("x1", x0).attr("x2", x0 + w).attr("y1", y100).attr("y2", y100).attr("stroke", tone("ink-5")).attr("stroke-width", 0.8);
+      const room = Math.max(0, Math.floor((w - 6) / 5.4));
+      g.append("text").attr("class", "stheld").attr("x", x0 + 3).attr("y", top + 11).attr("fill", tone("ink-3")).attr("font-size", 9.5).text(held.length <= room ? held : room > 1 ? held.slice(0, room - 1) + "…" : "");   // cut where the frame is too narrow, whole on hover
+      g.append("text").attr("class", "stresult").attr("x", x0 + w - 3).attr("y", bot - 3).attr("text-anchor", "end").attr("fill", s.result >= 0 ? tone("up") : tone("down")).attr("font-size", 10).attr("font-weight", 600)
+        .text(w < 30 ? "" : (s.result >= 0 ? "+" : "") + s.result.toFixed(1) + "%" + (s.open ? " (open)" : ""));
+    });
+  }
   if (opts.shades) { for (const sp of opts.shades) { const a2 = Math.max(a, sp.a), b2 = Math.min(b, sp.b); if (a2 > b2) { continue; } svg.append("rect").attr("x", x(a2) - _slot / 2).attr("width", Math.max(1, x(b2) - x(a2) + _slot)).attr("y", pt).attr("height", Math.max(0, H0 - pt - pb)).attr("fill", sp.color || tone("blue-2")).attr("opacity", sp.op || 0.08); } }   // consolidation / absorption shading (under everything)
   if (opts.trades) {
     if (svg.select("defs.hatch").empty()) {
@@ -4048,7 +4085,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   if (opts.ribbon) { for (const rb of opts.ribbon) { if (rb.t < a || rb.t > b) { continue; } svg.append("rect").attr("x", x(rb.t) - _slot / 2).attr("width", Math.max(1, _slot)).attr("y", H0 - pb - 4).attr("height", 3).attr("fill", rb.up ? tone("up") : tone("down")).attr("opacity", 0.75); } }   // trend-state ribbon along the bottom of the pane
   const _stripLbls = [];                           // the strip's numbers: laid with the bands, drawn on the top layer
   if (opts.trades) {
-    const groups = stripGroups(opts.trades, opts.tradeRows || [], a, b);
+    const groups = stripGroups(opts.trades, opts.tradeRows || [], a, b, opts.stretchBands);
     const served = opts.stripServed || null;   // THE STREAKS AND THE TOTALS, served (readers.strip, 2026-10-03): the page sends what is on screen and draws what comes back
     const pitch = STRIP_PITCH, top0 = H0 - pb + 12;
     const rowOf = new Map((opts.tradeRows || []).map((r2, i) => [r2.key, i]));
@@ -4059,7 +4096,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       for (const st of list) {
         const bx = x(st.a2) - _slot / 2, bw = Math.max(1, x(st.b2) - x(st.a2) + _slot), by = top0 + pitch * rowOf.get(key);
         svg.append("rect").attr("class", "tstrip").attr("data-src", key).attr("data-pct", st.pct).attr("data-n", st.n).attr("x", bx).attr("width", bw).attr("y", by).attr("height", 4)
-          .attr("fill", st.pct >= 0 ? tone("up") : tone("down")).attr("opacity", 0.5 + 0.5 * Math.abs(st.pct) / mx).attr("data-tip", key);   // its source named when hovered (sourceLabel)
+          .attr("fill", st.pct >= 0 ? tone("up") : tone("down")).attr("opacity", 0.5 + 0.5 * Math.abs(st.pct) / mx).attr("data-tip", key).attr("data-says", stretchSays(opts.stretchBands, key, st.a2, st.b2, lblAt));   // its source named when hovered (sourceLabel)
         _stripLbls.push({ key, pct: st.pct, cx: bx + bw / 2, y: by - 2, w: bw });   // drawn on the top layer below, where the band is wide enough for the text
       }
       if (R || list0.state !== "ok") {
@@ -4851,7 +4888,7 @@ document.addEventListener("mouseover", e => {      // A STRIP SOURCE NAMED WHEN 
   let ti = null;
   for (const c of el.childNodes) { if (c.nodeName === "title") { ti = c; break; } }
   if (!ti) { ti = document.createElementNS("http://www.w3.org/2000/svg", "title"); el.insertBefore(ti, el.firstChild); }
-  ti.textContent = sourceLabel(el.dataset.tip);
+  ti.textContent = sourceLabel(el.dataset.tip) + (el.dataset.says ? " · " + el.dataset.says : "");   // a stretch (small chart or band) says what it held and when
 });
 function chartGone(ch) {                           // a chart no longer listed: its views stop, its block leaves the page
   ch.view.dispose(); ch.cursor.dispose(); ch.box.remove(); _charts.delete(ch.t); delete _chartBox[ch.t];
@@ -4887,16 +4924,30 @@ function fmtOf(f) {                                // A PANE'S NUMBER FORMAT, na
 }
 const STRIP_PITCH = 14;                            // a strip row: its 4 px band and its number above it
 function stripHeight(rows) { return rows && rows.length ? rows.length * STRIP_PITCH + 4 : 0; }   // the height a price pane's strip takes below its candles
-function stripGroups(trades, rowsIn, a, b) {
+function stretchWord(legs) {                       // what a stretch holds, by ticker: long ... · short ...
+  return [["long", legs.filter(l => l[1] === "long")], ["short", legs.filter(l => l[1] === "short")]].filter(p => p[1].length).map(p => p[0] + " " + p[1].map(l => l[0]).join(", ")).join(" · ");
+}
+function stretchSays(bands, key, a, b, lblAt) {    // WHAT A STRIP BAND HELD, from the stretches it covers: what each held (long ... · short ...) and the band's own span; null where no stretch lies under it
+  const own = (bands || []).filter(s => "chip" + s.ind === key && s.a <= b && s.b >= a);
+  if (!own.length) { return null; }
+  const word = s => stretchWord(s.legs);
+  const from = lblAt(a), to = lblAt(b);
+  return own.map(word).join(" / ") + (from != null && to != null ? ", " + from + " to " + to : "");
+}
+function stripGroups(trades, rowsIn, a, b, bands) {
   const groups = new Map();
   for (let k = rowsIn.length - 1; k >= 0; k--) { const g0 = []; g0.col = rowsIn[k].col; g0.state = rowsIn[k].state || "ok"; groups.set(rowsIn[k].key, g0); }   // rows stack upward, so the LAST chip takes the bottom row
   for (const tr of trades) {
     const a2 = Math.max(a, tr.a), b2 = Math.min(b, tr.b);
-    if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0 || tr.watched || tr.pct == null) { continue; }   // a watched trade was not taken: no band, no part in the total; a trade with no known gain lays none either
+    if (tr.together || a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0 || tr.watched || tr.pct == null) { continue; }   // a trade held together with others gives its band to its stretch (below)   // a watched trade was not taken: no band, no part in the total; a trade with no known gain lays none either
     const key = tr.row || (tr.ind != null ? "chip" + tr.ind : "strategy");
     if (!groups.has(key)) { continue; }            // a source with no row (its chip is hidden) lays no band
     if (tr.share != null && tr.added == null) { groups.get(key).ofBoard = true; }   // a board's chip on a chart: what the fund added is the pane's to say, a chart knows no window of the book
     groups.get(key).push(tr.added != null ? [a2, b2, tr.pct, tr.added] : [a2, b2, tr.pct]);   // a board's trade says what it added to the whole (2026-11-05)
+  }
+  for (const st of bands || []) {                  // WHAT IS HELD TOGETHER IS A STRETCH: its own band, (a, b, result), where the source's trades overlap - the stretches follow one another, so the row makes streaks and a total as for any row
+    const a2 = Math.max(a, st.a), b2 = Math.min(b, st.b), key = "chip" + st.ind;
+    if (a2 <= b2 && groups.has(key)) { groups.get(key).push([a2, b2, st.pct]); }
   }
   return groups;
 }
@@ -5001,7 +5052,7 @@ function chartPlots(t, lead, stack, bv, inst, a, b, yl, ind, tr, size) {   // WH
   }
   if (trs.length || rowsOf.length) {
     const merge = _stripMerge !== false;
-    Object.assign(price, { trades: trs, stripMerge: merge, tradeRows: rowsOf, stripServed: stripFigs(stripGroups(trs, rowsOf, a, b), merge, t) });   // THE STREAKS AND THE TOTALS, served (readers.strip, 2026-10-03): the figures of what is on screen, the chart's held ones while they come
+    Object.assign(price, { trades: trs, stripMerge: merge, tradeRows: rowsOf, stripServed: stripFigs(stripGroups(trs, rowsOf, a, b, (ind && ind.stretchBands) || []), merge, t), stretchBands: (ind && ind.stretchBands) || [] });   // THE STREAKS AND THE TOTALS, served (readers.strip, 2026-10-03): the figures of what is on screen, the chart's held ones while they come
   }
   if (ind && ind.bands && ind.bands.length) { price.bands = ind.bands; }   // a filled band between two served lines (Bollinger)
   if (ind && ind.shades && ind.shades.length) { price.shades = ind.shades; }   // the tape row: consol / coil / setup / absorb shades, wall rays, the Hull ribbon — server shapes in bar space

@@ -143,6 +143,12 @@ def _selftest():
     chk("a row whose bands carry what they added says their sum, and its boxes still make their streaks", bd["added"] == 0.75 and len(bd["streaks"]) == 2 and bd["atOnce"] == 1 and "added" not in strip([(0, 5, 10.0)]), bd)
     ov = strip([(0, 5, 10.0), (3, 8, 20.0), (4, 9, 5.0)])
     chk("A ROW WHOSE TRADES OVERLAP HAS NO SUM: three at once, no streaks, no total, how many said; one that ends where the next begins is one position after another, compounded", ov == {"streaks": [], "total": None, "atOnce": 3} and strip([(0, 5, 10.0), (5, 8, 10.0)])["atOnce"] == 1 and abs(strip([(0, 5, 10.0), (5, 8, 10.0)])["total"] - 21.0) < 1e-9, ov)
+    sb = strip([(0, 3, 19.6), (4, 9, -7.1), (10, 10, -0.3), (11, 20, -8.9), (21, 30, 8.5)], merge=False)
+    sm = strip([(0, 3, 19.6), (4, 9, -7.1), (10, 10, -0.3), (11, 20, -8.9), (21, 30, 8.5)])
+    ow = strip([(0, 3, 19.6), (2, 9, -7.1)])
+    chk("A SOURCE WHOSE TRADES ARE HELD TOGETHER GIVES ITS STRETCHES AS BANDS: stretches follow one another (one's last candle, the next's first after it), so the row is one position after another - one band each with merging off, the total their product (the money's growth: 1.196 x 0.929 x 0.997 x 0.911 x 1.085), the losses of three in a row one streak with merging on; trades that still overlap (another source) give no sum, as before",
+        sb["atOnce"] == 1 and len(sb["streaks"]) == 5 and abs(sb["total"] - ((1.196 * 0.929 * 0.997 * 0.911 * 1.085) - 1) * 100) < 1e-9 and [s_[:2] for s_ in sm["streaks"]] == [[0, 3], [4, 20], [21, 30]] and sm["streaks"][1][3] == 3
+        and abs(sm["total"] - sb["total"]) < 1e-9 and ow == {"streaks": [], "total": None, "atOnce": 2}, (sb, sm, ow))
     chk("swing spec names: entry + the swing's unit + the stop + the stop's unit; the old break+trail name is no spec",
         parse("swturnwig63trailwig20re")["swin"] == 63 and parse("swturnwig63trailwig20re")["stwin"] == 20 and parse("swturnwig63trailwig20re")["re"] is True
         and parse("swturnwigtrailwig")["swin"] is None and parse("swturnwigtrailwig")["stwin"] is None
