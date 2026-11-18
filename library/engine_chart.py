@@ -296,11 +296,8 @@ def chart_rule(ticker, rule, ex, cands, res, i1, source=None, cal=None, cl=None,
             "trades": sum(1 for x in rects if x["why"] != "open"), "halted": _halts(runs, at),
             "decides": run_res, "notes": [note] if note else []}
     cols = {"sig": pos}
-    if "position:value" in set(RL.rule_srcs(rule)):             # A RULE SHOWS WHAT IT READ: the value of the name's position at each candle's close (the last step at or before it)
-        w_ = runs[-1]["strategy"]._worth
-        meta["value"] = "this chart"
-        cols["value"] = _at_candles((w_.ends, w_.vals), cands, hi) + [None] * (len(cands) - hi - 1)
-    return {"cols": cols, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
+    w_ = runs[-1]["strategy"]._worth
+    return {"cols": cols, "marks": marks, "vlines": [], "rects": rects, "meta": meta, "stretches": _stretches(w_.ends, w_.stretches, cands, hi)}
 
 
 _MEMBER_SRC = Memo(16)                                         # a group's members' lines as a rule reads them: one served source per (group, lines, members, data), so a run's key holds it
@@ -393,7 +390,7 @@ def _members(group, rule, ex, cands, res, i1, source, cal, view):
                 r.go(trunc, cut)
             many = runs[0].result(trunc, cut)
             g_ = runs[0].strategy.group
-            said = _CACHE.put(ck, {"members": {m: RS.member_said(runs[0], m, many) for m in members}, "value": (list(g_.ends), list(g_.vals))})
+            said = _CACHE.put(ck, {"members": {m: RS.member_said(runs[0], m, many) for m in members}, "value": (list(g_.ends), [dict(x_) for x_ in g_.stretches])})
         said, worth = said["members"], said["value"]
     for mi, m in enumerate(members):
         scands = I.series_candles(m, None, res, None, t1, "0", None)   # its candles cut where the view ends, as every reader of a view's candles
@@ -418,22 +415,28 @@ def _members(group, rule, ex, cands, res, i1, source, cal, view):
         meta["members"].append(m)
     meta.update({"trades": trades, "assumed": assumed, "halted": halted, "notes": notes, "decides": run_res})
     cols = {"sig": held + [None] * (N - hi - 1)}
-    if worth is not None and "group:value" in set(RL.rule_srcs(rule)):   # A RULE SHOWS WHAT IT READ: the value of all it holds of the group, at each candle's close (the last step at or before it)
-        meta["value"] = "this chart"
-        cols["value"] = _at_candles(worth, cands, hi) + [None] * (N - hi - 1)
-    return {"cols": cols, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
+    stretched = _stretches(worth[0], worth[1], cands, hi) if worth is not None else []
+    return {"cols": cols, "marks": marks, "vlines": [], "rects": rects, "meta": meta, "stretches": stretched}
 
 
-def _at_candles(worth, cands, hi):
-    """A run's series (its steps' moments, their values) at the chart's candles: each candle's the last step at or before the moment it
-    is read through; None before the first step and where the series has none (nothing held)."""
+def _stretches(ends, stretches, cands, hi):
+    """WHAT THE RULE HELD TOGETHER, as stretches on the chart's candles (rule_strategy.Worth.stretches, made where the value is made): a
+    stretch's candles are those whose last step at or before the moment they are read through lies in it; a / b are the first and last of
+    them (as a box's), `vals` its own value from 100 at each (its step's), `legs` [ticker, "long" | "short"], `result` its percentage (the
+    value at the leaving fills where all was closed), `open` while it is still held at the run's end, `cut` where the view's left edge cuts
+    it (the values in view are kept). A step that is no stretch's (nothing held) gives its candle to none."""
     import bisect
-    ends, vals = worth
-    out = []
+    out = {}
     for k in range(hi + 1):
         j = bisect.bisect_right(ends, _c.through(cands[k]) * 1_000_000) - 1
-        out.append(vals[j] if j >= 0 else None)
-    return out
+        for n, x in enumerate(stretches):
+            if x["a"] <= j <= x["b"]:
+                y = out.setdefault(n, {"a": k, "b": k, "vals": [], "cut": k == 0 and j > x["a"]})
+                y["b"] = k
+                y["vals"].append(x["vals"][j - x["a"]])
+                break
+    return [{"a": y["a"], "b": y["b"], "legs": [[str(l_[0]).split("@")[0], l_[1]] for l_ in stretches[n]["legs"]], "vals": y["vals"],
+             "result": stretches[n]["result"], "open": stretches[n]["open"], "cut": y["cut"]} for n, y in sorted(out.items())]
 
 
 def book_subject(ticker, group):
@@ -930,20 +933,31 @@ def _selftest():
         "a short box's %% the mirror of its member's own opens: A 97 -> 104 is %.4f %%, B 48 -> 49 %.4f %%" % (-(104 / 97 - 1) * 100, -(49 / 48 - 1) * 100),
         boxes == hand_b and abs(pct_m[("A", 7)] + (104 / 97 - 1) * 100) < 1e-9 and abs(pct_m[("B", 4)] + (49 / 48 - 1) * 100) < 1e-9 and abs(pct_m[("B", 9)] + (46 / 45 - 1) * 100) < 1e-9
         and got_m["meta"]["members"] == ["A", "B"] and got_m["meta"]["trades"] == 5, (boxes, pct_m, got_m["meta"]))
-    val_v, held_v = got_v["cols"].get("value"), got_v["cols"]["sig"]
-    hand_v4 = 100 * ((109 / 106) + (1 - (46 / 48 - 1))) / 2                    # candle 4: A long from 106, B short from 48 - the closes 109 and 46
-    chk("A RULE SHOWS WHAT IT READ: a rule reading the group's value serves it as a column at the chart's candles - by hand 100 x the mean of A's gain long from 106 and B's short from 48 at candle 4's closes (%.6f); "
-        "none exactly where nothing is held; a rule that reads no value serves none" % hand_v4,
-        val_v is not None and abs(val_v[4] - hand_v4) < 1e-9 and all((val_v[k] is None) == (held_v[k] == 0) for k in range(len(held_v))) and "value" not in got_m["cols"] and got_v["rects"] == got_m["rects"], (val_v, held_v))
+    eqA = lambda c_, p0_, s_: 1 + s_ * (c_ / p0_ - 1)                          # a leg's equity: 1 at its fill, 1 + sign x (close / fill - 1) after
+    hv = {}                                                                    # the hand: each stretch's values and result, from the served boxes' fills and the members' closes (never the reply's stretches)
+    hv[1] = [100 * (eqA(109, 106, 1) + eqA(46, 48, -1)) / 2, 100 * (eqA(99, 106, 1) + eqA(47, 48, -1)) / 2]                       # A long from 106, B short from 48: candles 4 and 5, 100 at the entry
+    hv[2] = [100 * (eqA(99, 106, 1) + eqA(49, 48, -1)) / (eqA(99, 106, 1) + eqA(47, 48, -1))]                                      # A leaves at the open of 6 (99): its leaving fill's equity stays in; B alone from here
+    hv[3] = [100 * eqA(104, 97, -1)]                                                                                               # B out at 49 as A short enters at 97: nothing held between them, so a new position - 100 at A's fill
+    hv[4] = [100 * (eqA(103, 108, 1) + eqA(44, 45, -1)) / 2]                                                                       # a new position at 9: A long from 108, B short from 45
+    hv[5] = [100 * (eqA(103, 108, 1) + eqA(46, 45, -1)) / (eqA(103, 108, 1) + eqA(44, 45, -1))]
+    hv[6] = [100 * eqA(97, 98, -1)]                                                                                                # B out at 46 as A short enters at 98: a new position again; still held at the end
+    res_h = {1: hv[1][-1] - 100, 2: hv[2][-1] - 100, 3: hv[3][-1] - 100, 4: hv[4][-1] - 100, 5: hv[5][-1] - 100, 6: hv[6][-1] - 100}        # 3: all closed at the open of 8, A out at 104 - the value at the leaving fill is the close of 7 itself (104), so the same as its last value
+    hand_s = [(4, 5, [["A", "long"], ["B", "short"]], hv[1], res_h[1], False), (6, 6, [["B", "short"]], hv[2], res_h[2], False), (7, 7, [["A", "short"]], hv[3], res_h[3], False),
+              (9, 9, [["A", "long"], ["B", "short"]], hv[4], res_h[4], False), (10, 10, [["B", "short"]], hv[5], res_h[5], False), (11, 11, [["A", "short"]], hv[6], res_h[6], True)]
+    same = lambda got_, hand_: len(got_) == len(hand_) and all((x_["a"], x_["b"], x_["legs"], x_["open"]) == (h_[0], h_[1], h_[2], h_[5]) and len(x_["vals"]) == len(h_[3]) and all(abs(u_ - w_) < 1e-9 for u_, w_ in zip(x_["vals"], h_[3])) and abs(x_["result"] - h_[4]) < 1e-9 and not x_["cut"] for x_, h_ in zip(got_, hand_))
+    prod_a = (1 + res_h[1] / 100) * (1 + res_h[2] / 100)                                                                            # the first position (4 to 6) as its stretches multiply
+    pair = lambda a_, b_: eqA(a_[0], a_[1], 1) + eqA(b_[0], b_[1], -1)                                                              # A long and B short, as the chain of closes steps them
+    chain_a = (pair((109, 106), (46, 48)) / 2) * (pair((99, 106), (47, 48)) / pair((109, 106), (46, 48))) * ((eqA(99, 106, 1) + eqA(49, 48, -1)) / pair((99, 106), (47, 48)))   # 100 at 4, each close times (equities now / equities before)
+    chk("WHAT IS HELD TOGETHER IS A STRETCH, a rule of the member on a group's chart: by hand from the served boxes' fills and the members' closes - the candle in which what is held changes belongs to the stretch that follows (6: A out at 99, B stays; 7: B out at 49 as A short comes in at 97, nothing held between them: a new position from 100; 9: another, A long 108 and B short 45; 10: A out; 11: B out as A short comes in at 98: a new one), each stretch from 100 over the close before its first candle (or 100 at an entry), its result its last value less 100, the leaving fill's where all is closed (8); the first position's two stretches multiply to its own chain of closes (the third is a position of its own); a rule that reads no value serves the same, and none serves the value column",
+        same(got_v["stretches"], hand_s) and same(got_m["stretches"], hand_s) and abs(prod_a - chain_a) < 1e-9 and "value" not in got_v["cols"] and "value" not in got_v["meta"], (got_v["stretches"], got_m["stretches"]))
     chk("THE CLUSTER'S CANDLE IN A RULE OF THE MEMBER IS THE CLUSTER'S LINE: a row spelled with the line's key (close over 150) reads the line (212 where A closes 106) - both members enter at the open after the first close and stay held; the same row spelled bare reads each member's own close (106, 48), never over 150 - no entry",
         got_k["key"]["cols"]["sig"][0] == 0 and all(x == 2 for x in got_k["key"]["cols"]["sig"][1:]) and got_k["bare"]["rects"] == [] and sorted(x["member"] for x in got_k["key"]["rects"]) == ["A", "B"],
         (got_k["key"]["cols"]["sig"], got_k["bare"]["rects"]))
-    val_n, held_n = got_n["cols"].get("value"), got_n["cols"]["sig"]
-    hand_n = [None] * 4 + [100 * 109 / 106, 100 * 99 / 106] + [None] * 6                       # A long from 106 at candle 4 (closes 109, 99), out at 6's close
-    chk("A NAME'S RULE SHOWS WHAT IT READ TOO: a rule on a name's chart reading the position's value serves it as a column - by hand 100 x close / the entry fill (%.6f at candle 4, %.6f at 5), none where nothing is held; "
-        "a rule that reads none serves none" % (hand_n[4], hand_n[5]),
-        val_n is not None and all((a_ is None and b_ is None) or (a_ is not None and b_ is not None and abs(a_ - b_) < 1e-9) for a_, b_ in zip(val_n[:6], hand_n[:6])) and val_n[6] is None and val_n[7] is None and abs(val_n[8] - 100 * 108 / 104) < 1e-9 and "value" not in got_n0["cols"]
-        and got_n["meta"]["value"] == "this chart", (val_n, held_n))
+    hand_n1 = [100 * 109 / 106, 100 * 99 / 106]                                                # A long from 106 at candle 4 (closes 109, 99), out at the open of 6 (99)
+    chk("A NAME'S RULE SERVES ITS STRETCHES TOO, one for each trade it holds alone: A long from 106 over candles 4 and 5 (100 x close / the fill: %.6f, %.6f), its result the leaving fill's (99 / 106 - 1); the next from 8, 100 at its fill (104): 108; each a single leg; the column of the value is gone" % tuple(hand_n1),
+        len(got_n["stretches"]) >= 2 and (got_n["stretches"][0]["a"], got_n["stretches"][0]["b"], got_n["stretches"][0]["legs"], got_n["stretches"][0]["open"]) == (4, 5, [["A", "long"]], False)
+        and all(abs(u_ - w_) < 1e-9 for u_, w_ in zip(got_n["stretches"][0]["vals"], hand_n1)) and abs(got_n["stretches"][0]["result"] - (99 / 106 - 1) * 100) < 1e-9 and got_n["stretches"][1]["a"] == 8
+        and abs(got_n["stretches"][1]["vals"][0] - 100 * 108 / 104) < 1e-9 and all(len(x_["legs"]) == 1 for x_ in got_n["stretches"]) and "value" not in got_n["cols"] and "value" not in got_n["meta"], got_n["stretches"])
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

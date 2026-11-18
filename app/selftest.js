@@ -7203,8 +7203,7 @@
     log(ok, NAME, note);
   });
 
-  await step("the pair gives back as one: on NXPI's cluster the member ranked first is held long and the last short, and both leave at the open after the position's value stands 10 % below its highest since entry", async () => {
-    const NAME = "the pair gives back as one: on NXPI's cluster the member ranked first is held long and the last short, and both leave at the open after the position's value stands 10 % below its highest since entry";
+  const onNxpiPair = async (NAME, check) => {      // THE PAIR ON NXPI'S CLUSTER, built through the editor and run at the two chart sizes: its served boxes, the legs and the position's value by hand from them; `check` asserts on what is read
     let ok = false, note = "";
     const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value, sresWas = $("indSres").value, ivWas = $("stockInterval").value;
     try {
@@ -7285,7 +7284,7 @@
         const m = (eR.meta || {})[spR] || {};
         if (m.error) { throw new Error("the rule: " + m.error); }
         const cs = W.bv.entryCandles;
-        return { res: wantRes, cs, d0: cs[ia].date, d1: cs[ib].date, R: (eR.rects || {})[spR] || [], val: (eR.cols || {})[spR + ":value"] || null, meta: m, V: lines ? layerLines(es[0], sp[0], "members") : null, Q: lines ? layerLines(es[1], sp[1], "members") : null };
+        return { res: wantRes, cs, d0: cs[ia].date, d1: cs[ib].date, R: (eR.rects || {})[spR] || [], st: (eR.stretches || {})[spR] || [], meta: m, V: lines ? layerLines(es[0], sp[0], "members") : null, Q: lines ? layerLines(es[1], sp[1], "members") : null };
       };
       const moments = X => X.flatMap(x => [x.a >= 0 ? [x.member, x.side, "in", x.a] : null, x.why !== "open" ? [x.member, x.side, "out", x.b] : null]).filter(Boolean);
       const runs = [];
@@ -7328,9 +7327,25 @@
         hand[k] = Vv;
         if (Vv < 0.9 * hi && k + 1 < n) { gbs.push(k + 1); Vv = Vv; }
       }
-      // 1. THE VALUE: the hand's at every close where something is held, none where nothing is
-      const val = D.val; let valApart = 0, valCounted = 0;
-      for (let k = from + 2; k < n; k++) { const h = hand[k], g_ = val ? val[k] : undefined; valCounted += h != null ? 1 : 0; if (g_ === undefined || (h == null) !== (g_ == null) || (h != null && Math.abs(h - g_) > 1e-9)) { valApart++; } }
+      const contAt = k => legs.filter(l => l.a <= k && k <= l.b).some(l => l.a < k && l.b > k);   // a leg held through the open of k (the position goes on); else what is held at k began there: a new position, 100 at its fill
+      ({ ok, note } = await check({ r, ed, said, saysShort, hatched, runs, D, ids, top, bot, n, legs, from, hand, gbs, o_, c_, eq, contAt, choose, SIZES }));
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      activeInds.splice(n0); _ruleEdId = edWas; flush();
+      $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; $("indOn").value = onWas; $("indSres").value = sresWas; flush();
+      $("stockInterval").value = ivWas; $("stockInterval").dispatchEvent(new Event("change"));
+      selectedTicker = tkWas; _dockOpen.chart = chartWas; flush();
+    }
+    log(ok, NAME, note);
+  };
+  await step("the pair gives back as one: on NXPI's cluster the member ranked first is held long and the last short, and both leave at the open after the position's value stands 10 % below its highest since entry", async () => {
+    const NAME = "the pair gives back as one: on NXPI's cluster the member ranked first is held long and the last short, and both leave at the open after the position's value stands 10 % below its highest since entry";
+    await onNxpiPair(NAME, async X => {
+      const { r, ed, said, saysShort, hatched, runs, D, ids, top, bot, n, legs, from, hand, gbs, o_, c_, eq, contAt } = X;
+      let ok = false, note = "";
+      // 1. THE VALUE: the hand's at every close where something is held, none where nothing is - read through the stretches, each over its base
+      let valApart = 0, valCounted = 0;
+      for (let k = from + 2; k < n; k++) { const h = hand[k], s_ = D.st.find(x => x.a <= k && k <= x.b), g_ = s_ ? s_.vals[k - s_.a] : null, want_ = h == null ? null : 100 * h / (contAt(k) ? hand[k - 1] : 100); valCounted += h != null ? 1 : 0; if ((want_ == null) !== (g_ == null) || (want_ != null && Math.abs(want_ - g_) > 1e-9)) { valApart++; } }   // the stretches' own values are the hand's position value over each stretch's base (100 at an entry, else the close before)
       // 2. EVERY LEAVING FILL at the open after the first close where the hand's value is below 0.9 x its highest since the position's entry - both legs at that one open - and nowhere else
       const closed = legs.filter(l => l.a >= 0 && l.b !== Infinity), gbSet = new Set(gbs);
       const elsewhere = closed.filter(l => !gbSet.has(l.b) || l.b <= from + 1).map(l => tickerOf(l.id) + "@" + l.b);
@@ -7341,27 +7356,103 @@
       const entries = new Set(legs.filter(l => l.a >= from + 2).map(l => l.id + "@" + l.a + (l.s === 1 ? "L" : "S"))), wantIn = new Set();
       ids.forEach((id, j) => { for (let i = Math.max(from + 1, 0); i + 1 < n; i++) { const t = top[j][i], b = bot[j][i]; if (t == null || heldAt(id, i) || i + 1 < from + 2) { continue; } if (t <= 1 && !(b <= 1)) { wantIn.add(id + "@" + (i + 1) + "L"); } else if (b <= 1 && !(t <= 1)) { wantIn.add(id + "@" + (i + 1) + "S"); } } });
       const entryApart = [...entries].filter(x => !wantIn.has(x)).concat([...wantIn].filter(x => !entries.has(x))).map(x => x.replace(/^[^@]*/, m => tickerOf(m)));
-      // 4. THE PANE under the chart draws the value, its word at its right end
+      // 4. THE OLD PANE is gone: no line "the position's value" under the chart
       paint();
-      const paneWord = [...document.querySelectorAll("svg text")].some(x => /the position's value \u00b7 /.test(x.textContent));
+      const paneWord = ![...document.querySelectorAll("svg text")].some(x => /the position's value \u00b7 /.test(x.textContent));   // the one continuous line is gone
       // 5. THE SAME FILLS' MOMENTS at the two chart sizes
       const lo = runs.map(g_ => g_.d0).sort().pop(), hiD = runs.map(g_ => g_.d1).sort()[0];
       const inside = g_ => g_.fills.filter(x => x[3] > lo && x[3] <= hiD);
       const said_ = runs.map(g_ => inside(g_).map(x => x.slice(0, 4).join(" ")).sort()), notAtOpen = runs.map(g_ => inside(g_).filter(x => !x[4]).length);
       const sameMoments = said_[0].length >= 2 && said_.every(x => JSON.stringify(x) === JSON.stringify(said_[0])) && notAtOpen.every(x => x === 0);
-      ok = saysShort && !!val && valCounted > 20 && valApart === 0 && gbs.length >= 2 && elsewhere.length === 0 && stayed.length === 0 && positions >= 2 && shortLegs.length >= 2 && longLegs.length >= 2 && entryApart.length === 0 && paneWord && hatched >= 1 && sameMoments && /its value|position's value/.test(said);
-      note = "the rule: " + said + " · the value column " + (val ? "served" : "NOT served") + ", the hand's apart at " + valApart + " of " + valCounted + " candles · give-backs by the hand " + gbs.length + " · legs leaving elsewhere " + JSON.stringify(elsewhere.slice(0, 4))
-        + " · held through a give-back " + JSON.stringify(stayed.slice(0, 3)) + " · long legs " + longLegs.length + ", short " + shortLegs.length + " · entries apart from the hand " + JSON.stringify(entryApart.slice(0, 4)) + " · the pane's word on the chart " + paneWord + " · hatched " + hatched
+      ok = saysShort && D.st.length > 0 && valCounted > 20 && valApart === 0 && gbs.length >= 2 && elsewhere.length === 0 && stayed.length === 0 && positions >= 2 && shortLegs.length >= 2 && longLegs.length >= 2 && entryApart.length === 0 && paneWord && hatched >= 1 && sameMoments && /its value|position's value/.test(said);
+      note = "the rule: " + said + " · the value over each stretch " + (D.st.length ? "served as stretches" : "NOT served") + ", the hand's apart at " + valApart + " of " + valCounted + " candles · give-backs by the hand " + gbs.length + " · legs leaving elsewhere " + JSON.stringify(elsewhere.slice(0, 4))
+        + " · held through a give-back " + JSON.stringify(stayed.slice(0, 3)) + " · long legs " + longLegs.length + ", short " + shortLegs.length + " · entries apart from the hand " + JSON.stringify(entryApart.slice(0, 4)) + " · the old line gone " + paneWord + " · hatched " + hatched
         + " · at " + runs.map(g_ => g_.res).join(" and ") + ": " + said_.map(x => x.length).join(" vs ") + " fills, " + JSON.stringify(notAtOpen) + " not at an open, the same " + sameMoments;
-    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
-    finally {
-      activeInds.splice(n0); _ruleEdId = edWas; flush();
-      $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; $("indOn").value = onWas; $("indSres").value = sresWas; flush();
-      $("stockInterval").value = ivWas; $("stockInterval").dispatchEvent(new Event("change"));
-      selectedTicker = tkWas; _dockOpen.chart = chartWas; flush();
-    }
-    log(ok, NAME, note);
+      return { ok, note };
+    });
   });
+
+  // WHAT IS HELD TOGETHER IS A STRETCH: the same rule, the same run - the stretches, their small charts and their bands, by hand from the served boxes and the members' own candles
+  await step("what is held together is a stretch: on NXPI's cluster each stretch has its own chart from 100 and its own band", async () => {
+    const NAME = "what is held together is a stretch: on NXPI's cluster each stretch has its own chart from 100 and its own band";
+    await onNxpiPair(NAME, async X => {
+      const { r, runs, D, legs, from, hand, n, o_, c_, eq, contAt, choose, SIZES } = X;
+      let ok = false, note = "";
+      const mergeWas = _stripMerge;
+      try {
+        const word = ls => [["long", ls.filter(l => l[1] === "long")], ["short", ls.filter(l => l[1] === "short")]].filter(p2 => p2[1].length).map(p2 => p2[0] + " " + p2[1].map(l => l[0]).join(", ")).join(" · ");
+        const heldAt = k => legs.filter(l => l.a <= k && k < l.b);   // what is held at the close of k: filled at an open up to k, not yet left (it leaves at the open of l.b)
+        const keyOf = l => tickerOf(l.id) + " " + (l.s > 0 ? "long" : "short");
+        // 1. THE HAND'S STRETCHES: the closes over which what is held does not change; the candle in which it changes belongs to the stretch that follows; a new position (nothing of it held before this open) starts from 100
+        const hs = [];
+        for (let k = Math.max(from + 1, 0); k < n; k++) {
+          const hl = heldAt(k), kk = hl.map(keyOf).sort().join(","), prev = hs[hs.length - 1];
+          if (!hl.length) { continue; }
+          const fresh = !contAt(k);
+          if (prev && prev.b === k - 1 && prev.key === kk && !fresh) { prev.b = k; } else { hs.push({ a: k, b: k, key: kk, legs: hl.map(l => [tickerOf(l.id), l.s > 0 ? "long" : "short"]), base: fresh ? 100 : hand[k - 1] }); }
+        }
+        for (const h of hs) {
+          h.vals = []; for (let k = h.a; k <= h.b; k++) { h.vals.push(100 * hand[k] / h.base); }
+          const H = heldAt(h.b), nxt = h.b + 1;
+          h.out = nxt < n && H.every(l => l.b === nxt);   // everything held leaves at the next open: the stretch (and its position) ends at the leaving fills
+          h.open = h.b === n - 1 && H.every(l => l.b === Infinity);
+          if (h.out) { h.left = hand[h.b] * H.reduce((s_, l) => s_ + eq(l, o_(l.id, nxt)), 0) / H.reduce((s_, l) => s_ + eq(l, c_(l.id, h.b)), 0); h.result = 100 * h.left / h.base - 100; } else { h.result = h.vals[h.vals.length - 1] - 100; }
+        }
+        const hsIn = hs.filter(h => h.a >= from + 2), sv = D.st.filter(s_ => s_.a >= from + 2);
+        const sorted = ls => ls.map(l => l.join(" ")).sort().join(",");
+        const same = hsIn.length === sv.length && hsIn.every((h, i) => { const s_ = sv[i]; return s_.a === h.a && s_.b === h.b && sorted(s_.legs) === sorted(h.legs) && s_.open === h.open && !s_.cut && s_.vals.length === h.vals.length && s_.vals.every((v, j) => Math.abs(v - h.vals[j]) < 1e-9) && Math.abs(s_.result - h.result) < 1e-9; });
+        const together = hsIn.some(h => h.legs.length > 1);
+        // 2. THE PRODUCT LAW: the stretches of one position multiply to the position's own result - its value at the leaving fills (or at the last close) over 100
+        let prodOk = true, positions = 0, prod = 1;
+        const prodBad = [];
+        let begun = false;                          // a position the view cut at its left edge has no hand from 100: only a position that begins in the hand is counted
+        hsIn.forEach((h, i) => {
+          if (h.base === 100) { prod = 1; begun = true; }
+          prod *= 1 + h.result / 100;
+          const last = h.out || i === hsIn.length - 1 || hsIn[i + 1].base === 100;
+          if (last && !begun) { return; }
+          if (last) { begun = false; positions++; const want = h.out ? h.left / 100 : hand[h.b] / 100; if (Math.abs(prod - want) > 1e-9) { prodOk = false; prodBad.push([i, h.a, h.out, +prod.toFixed(6), +want.toFixed(6)]); } }
+        });
+        choose("stockInterval", SIZES[0]);   // the chart at the size the boxes were read at: the hand's candles are its
+        await until(() => { paint(); const W0 = drawn(); return !!W0 && !W0.pending && W0.bv.res === SIZES[0] && [...document.querySelectorAll("g.stretch")].length > 0; }, 60000);
+        // 3. THE PANE: one framed chart for each stretch in view, none joined to its neighbour, each from 100 at its left edge, saying what it holds and its result
+        paint();
+        const W = drawn(), ia = Math.max(0, W.bv.candleFrom(W.a)), ib = Math.max(ia, W.bv.candleTo(W.b)), vis = D.st.filter(s_ => s_.b >= ia && s_.a <= ib);
+        const gs = [...document.querySelectorAll("g.stretch")];
+        const fr = gs.map(g => ({ g, f: g.querySelector("rect.stframe"), ps: [...g.querySelectorAll("path.stline")], ref: g.querySelector("line"), held: g.dataset.held, res: g.querySelector("text.stresult"), hd: g.querySelector("text.stheld") }));
+        const resTxt = s_ => (s_.result >= 0 ? "+" : "") + s_.result.toFixed(1) + "%" + (s_.open ? " (open)" : "");
+        let paneBad = [];
+        fr.forEach((q, i) => {
+          const s_ = vis[i]; if (!s_ || !q.f || !q.ref) { paneBad.push("frame " + i + " missing"); return; }
+          const fx = +q.f.getAttribute("x"), fw = +q.f.getAttribute("width"), y100 = +q.ref.getAttribute("y1");
+          const d0 = q.ps.length === 1 ? q.ps[0].getAttribute("d") : "", nums = (d0.match(/-?\d+(\.\d+)?/g) || []).map(Number), xs = nums.filter((_v, j) => j % 2 === 0);
+          if (q.ps.length !== 1 || (d0.match(/M/g) || []).length !== 1) { paneBad.push("stretch " + i + ": " + q.ps.length + " lines, " + (d0.match(/M/g) || []).length + " starts"); }
+          else if (Math.abs(nums[0] - fx) > 0.6 || Math.abs(nums[1] - y100) > 0.6) { paneBad.push("stretch " + i + " does not start at 100 on its left edge: " + nums[0] + "," + nums[1] + " vs " + fx + "," + y100); }
+          if (xs.some(x => x < fx - 0.6 || x > fx + fw + 0.6)) { paneBad.push("stretch " + i + " draws outside its frame"); }
+          if (i && fr[i - 1].f && +fr[i - 1].f.getAttribute("x") + +fr[i - 1].f.getAttribute("width") > fx + 0.01) { paneBad.push("frames " + (i - 1) + " and " + i + " touch"); }
+          if (q.held !== word(s_.legs)) { paneBad.push("stretch " + i + " says '" + q.held + "' not '" + word(s_.legs) + "'"); }
+          const hdTxt = q.hd ? q.hd.textContent : "", cut = hdTxt.replace(/…$/, "");
+          if (!word(s_.legs).startsWith(cut) || (fw > 120 && hdTxt !== word(s_.legs))) { paneBad.push("stretch " + i + " writes '" + hdTxt + "'"); }
+          if (fw >= 80 && (!q.res || q.res.textContent !== resTxt(s_))) { paneBad.push("stretch " + i + " result '" + (q.res && q.res.textContent) + "' not '" + resTxt(s_) + "'"); }
+        });
+        const paneWord = [...document.querySelectorAll("svg text.stword")].some(x => x.textContent === "what is held together, each stretch on its own from 100");
+        const oldLine = ![...document.querySelectorAll("svg text")].some(x => /the position's value · /.test(x.textContent)) && ![...document.querySelectorAll("svg path.stline")].some(p2 => (p2.getAttribute("d").match(/M/g) || []).length > 1);
+        // 4. THE STRIP: the rule's row has one band for each stretch (streaks off) with its result above, its total the product, no "held by" text
+        _stripMerge = false; paint();
+        const key = "chip" + r.id, bands = () => [...document.querySelectorAll("rect.tstrip")].filter(x => x.dataset.src === key).sort((p2, q2) => +p2.getAttribute("x") - +q2.getAttribute("x"));
+        const wantTot = (vis.reduce((m, s_) => m * (1 + s_.result / 100), 1) - 1) * 100, tot = () => [...document.querySelectorAll("text.tstripTot")].find(x => x.dataset.src === key);
+        await until(() => { paint(); const t = tot(); return bands().length === vis.length && !!t && t.dataset.pct !== "" && t.dataset.pct != null && Math.abs(+t.dataset.pct - wantTot) < 1e-6; }, 30000);
+        const bs = bands(), bandRes = bs.map(b_ => +b_.dataset.pct), t0 = tot();
+        const bandsOk = bs.length === vis.length && bandRes.every((v, i) => Math.abs(v - vis[i].result) < 1e-6) && bs.every(b_ => /long|short/.test(b_.dataset.says || ""));
+        const noHeldBy = ![...document.querySelectorAll("svg text")].some(x => /held by \d+ trades at once/.test(x.textContent));
+        ok = D.st.length > 0 && same && hsIn.length >= 4 && together && prodOk && positions >= 2 && fr.length === vis.length && paneBad.length === 0 && paneWord && oldLine && bandsOk && !!t0 && Math.abs(+t0.dataset.pct - wantTot) < 1e-6 && noHeldBy;
+        note = "the hand's stretches " + hsIn.length + " against the reply's " + sv.length + " (the same, to 1e-9: " + same + ") · positions whose stretches multiply to their own result " + positions + " (" + prodOk + " " + JSON.stringify(prodBad) + ") · the pane's frames " + fr.length + " of " + vis.length + " in view " + JSON.stringify(paneBad.slice(0, 3)) + ", its word " + paneWord + ", the old line gone " + oldLine
+          + " · the strip's bands " + bs.length + " of " + vis.length + " " + JSON.stringify(bandRes.map(v => +v.toFixed(2)).slice(0, 6)) + " vs " + JSON.stringify(vis.map(s_ => +s_.result.toFixed(2)).slice(0, 6)) + ", total " + (t0 ? (+t0.dataset.pct).toFixed(3) : "none") + " vs " + wantTot.toFixed(3) + ", no 'held by' text " + noHeldBy;
+      } finally { _stripMerge = mergeWas; paint(); }
+      return { ok, note };
+    });
+  });
+
 
   // A PAIR OPENS TOGETHER AND ENDS TOGETHER (the owner's pair): on NXPI's cluster the member ranked first is bought and the one ranked last sold
   // short at the one open, only while this cluster's position holds no name; nothing is added while the pair is held; both leave by the pair's value.
@@ -7630,10 +7721,12 @@
         } else if (up(i) && i + 1 <= settledK) { at = i + 1; hi = 0; }
       }
       const R = (e.rects || {})[spec] || [], got = R.filter(x => x.why !== "open").map(x => [x.a, x.b]);
-      const col = e.cols[spec + ":value"];
+      const sts = (e.stretches || {})[spec] || [], col = sts.length ? new Array(C.length).fill(null) : null;   // the position's value as the rule's stretches serve it: each trade held alone is a stretch, 100 at its fill; a rule never holding two at once draws no pane of them
+      for (const s_ of sts) { s_.vals.forEach((v_, i_) => { col[s_.a + i_] = v_; }); }
+      const together = sts.some(s_ => s_.legs.length > 1);
       let apart = 0, counted = 0;
       if (col) { for (let i = 1; i <= settledK; i++) { counted++; const a = col[i], b = i > 0 ? val[i] : null; if ((a == null) !== (b == null) || (a != null && Math.abs(a - b) > 1e-9)) { apart++; } } }
-      ok = !!col && got.length >= 3 && JSON.stringify(got) === JSON.stringify(want.filter(w => w[1] <= settledK)) && apart === 0 && counted > 200 && /position.s value/.test(said);
+      ok = !!col && !together && !(e.cols || {})[spec + ":value"] && got.length >= 3 && JSON.stringify(got) === JSON.stringify(want.filter(w => w[1] <= settledK)) && apart === 0 && counted > 200 && /position.s value/.test(said);
       note = "the rule: " + said + " · closed trades " + got.length + " against the hand's " + want.length + " " + (JSON.stringify(got) === JSON.stringify(want.filter(w => w[1] <= settledK)) ? "" : JSON.stringify(got.slice(0, 4)) + " vs " + JSON.stringify(want.slice(0, 4))) + " · the value column " + (col ? "served" : "NOT served") + ", apart from the hand at " + apart + " of " + counted + " candles";
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {

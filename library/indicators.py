@@ -2960,7 +2960,7 @@ def indicators(specs, ticker=None, group=None, res="1D", t0=None, t1=None, eth="
     return _as_asked(out, read, refused)
 
 
-_ANSWERS = ("cols", "marks", "vlines", "rects", "ghosts", "meta", "shades", "rays", "ribbon", "events")
+_ANSWERS = ("cols", "marks", "vlines", "rects", "ghosts", "meta", "shades", "rays", "ribbon", "events", "stretches")
 
 
 def _as_asked(out, read, refused):
@@ -2996,7 +2996,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
     win = lambda arr: list(arr[history()[1]:history()[1] + n_])   # a column of the whole history, on the candles asked
     cols, marks, vlines, rects, meta = {}, {}, {}, {}, {}
     ghosts = {}                                                  # a reader's WATCHED trades (sit out after a loss): followed, not taken - never mixed into rects
-    shades, rays, ribbon, events = {}, {}, {}, {}
+    shades, rays, ribbon, events, stretches = {}, {}, {}, {}, {}
     for k_spec, spec_in in enumerate(specs):
         _sw.tick(k_spec, len(specs))
         if is_each(spec_in) and split_source(spec_in)[1:] == (None, None):   # EACH (a line written for one name, made for every member): the group's layer under the spec that asked (group_line.each)
@@ -3095,6 +3095,8 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                 for k, v in r["cols"].items():
                     cols[spec_in + ":" + k] = v
                 marks[spec_in], vlines[spec_in], rects[spec_in], meta[spec_in] = r["marks"], r["vlines"], r["rects"], r["meta"]
+                if r.get("stretches"):
+                    stretches[spec_in] = r["stretches"]
                 continue
             try:
                 got = _read_on_source(spec_in, base_s, s_tk, s_res, cands, ticker, group, res, t0, t1, eth, i0, i1, own)
@@ -3135,6 +3137,8 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                 import costs as _costs
                 r = dict(r, rects=_costs.net_rects(r["rects"], cost_))
             marks[spec_in], vlines[spec_in], rects[spec_in], meta[spec_in] = r["marks"], r["vlines"], r["rects"], r["meta"]
+            if r.get("stretches"):
+                stretches[spec_in] = r["stretches"]
             continue
         spec, nd = split_deriv(spec_in)                          # a ~d chain: compute the base, then difference nd times under the requested name
         pspec, cost_model = split_costs(spec)                    # a ~c suffix (2026-09-26): the strategy's cost model - the rectangles come out net; the key keeps the suffix
@@ -3269,7 +3273,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                     meta[spec_in] = dict(meta.get(spec_in) or {}, read=read)
             except ValueError as ex_:
                 meta[spec_in] = _said.refused(str(ex_))
-    return {"n": len(cands), "cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "ghosts": ghosts, "meta": meta, "shades": shades, "rays": rays, "ribbon": ribbon, "events": events}
+    return {"n": len(cands), "cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "ghosts": ghosts, "meta": meta, "shades": shades, "rays": rays, "ribbon": ribbon, "events": events, "stretches": stretches}
 
 
 def _layer(spec, got, cols, meta):
