@@ -707,7 +707,8 @@ WORDS = {"open": "open", "high": "high", "low": "low", "close": "close", "volume
          "lag": "the value n candles back", "ln": "ln", "wma": "WMA", "hull": "Hull MA", "kalman": "Kalman trend", "poly": "quadratic fit", "effort": "volume effort", "effpct": "volume rarity",
          "offex": "off-exchange share", "fmacd": "MACD of the accumulated money flow", "frate": "MACD of money flow"}   # EVERY MACHINE HAS WORDS: the rig refuses a machine without them, so no key is ever said in their place
 MEMBER_LEAVES = {"othersgeo": "the geometric average of the others"}   # the lines a member has only as a member of a group: read inside each, bound to the group on view and that member (group_line.each)
-MEMBER_PLACES = {"rank": "its rank among the group's members", "placed": "how many of the group's members are ranked"}   # A MEMBER'S PLACE AMONG THE GROUP ON VIEW, BY A LINE (group_facts.place_among, the one definition): rank(line), placed(line) - written without a grouping, inside each(...) on a group's chart; with one (~g<grouping>) they are a name's own, among the group its grouping gives it
+EXTREMES = {"highest": "the highest among the group's members", "lowest": "the lowest among the group's members"}   # A GROUP READS A LINE DRAWN FOR EACH MEMBER ACROSS ITS MEMBERS: the highest or the lowest of the members' values at a close (group_facts.extreme_among, the one definition) - one fact of the group, the same for every member, written highest(L) / lowest(L) inside each(...)
+MEMBER_PLACES = dict({"rank": "its rank among the group's members", "placed": "how many of the group's members are ranked"}, **EXTREMES)   # A MEMBER'S PLACE AMONG THE GROUP ON VIEW, BY A LINE (group_facts.place_among, the one definition): rank(line), placed(line) - written without a grouping, inside each(...) on a group's chart; with one (~g<grouping>) they are a name's own, among the group its grouping gives it
 NO_EACH = "each member's line reads a group's members: a name's chart is one name, with no members"   # said where an each is asked of a name, and in the add row's menu (subjects)
 NOT_ALONE = "%s is a member's, read against the group on view: it stands inside each(...) on a group's chart"   # a member's leaf outside each
 EACH_READS = "%s reads more than a member's candles (a benchmark, the money flow or the window): each member's line reads its candles and its group alone"
@@ -2062,7 +2063,20 @@ def member_places(spec):
     return member_places(inner)
 
 
-_PRICE_AVERAGES = ("sma", "ema", "wma", "hull", "kama")     # an average of a level is a level of the same kind (rules.PRICE_LINES less the volume-weighted one, which reads a security's own trades)
+def extreme_of(spec):
+    """A LINE THAT IS THE HIGHEST OR THE LOWEST AMONG THE MEMBERS (EXTREMES), as it stands: (highest | lowest, the line each member reads) -
+    the line written for one name (inside each) or each(highest(L)) itself; None for any other line."""
+    if not isinstance(spec, str):
+        return None
+    n = _parse(_named(spec))
+    if n.sep is None and n.inner is not None and spec_name(n.head) == EACH:
+        return extreme_of(_OPERAND.match(n.inner).group(1))
+    if n.sep is None and n.inner is not None and spec_name(n.head) in EXTREMES and "~" not in n.head and n.col is None and not n.nd and n.tk is None and n.size is None:
+        return spec_name(n.head), _OPERAND.match(n.inner).group(1)
+    return None
+
+
+_PRICE_AVERAGES = ("sma", "ema", "wma", "hull", "kama")   # an average of a level is a level of the same kind (rules.PRICE_LINES less the volume-weighted one, which reads a security's own trades)
 
 
 def read_by_change(spec):

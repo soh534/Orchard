@@ -7203,6 +7203,167 @@
     log(ok, NAME, note);
   });
 
+  await step("one condition opens both sides: on NXPI's cluster a row on the cluster reads the highest return among its members", async () => {
+    const NAME = "one condition opens both sides: on NXPI's cluster a row on the cluster reads the highest return among its members";
+    let ok = false, note = "";
+    const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value, sresWas = $("indSres").value, ivWas = $("stockInterval").value;
+    try {
+      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
+      let L = null;
+      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 2000)); }
+      const lin = (L.lineages || []).find(x => x.name === ID.NXPI);
+      if (!lin) { throw new Error("no lifelong cluster named by NXPI in the clustering: " + JSON.stringify((L.lineages || []).length)); }
+      _dockOpen.chart = true;
+      chartGroupAvg("NXPI", Object.assign({}, g, { id: lin.id, as_of: L.b }), "suite");
+      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      const words = o => o.textContent.replace(/\s+/g, " ").trim();
+      const byWords = (sel, w) => { const o = [...$(sel).options].find(o2 => words(o2) === w || words(o2).startsWith(w + " - ")); if (!o) { throw new Error("no entry '" + w + "' in " + sel + ": " + [...$(sel).options].map(words).slice(0, 40).join(" | ")); } return o; };
+      const choose = (sel, w) => { const o = byWords(sel, w); $(sel).value = o.value; $(sel).dispatchEvent(new Event("change")); flush(); return o; };
+      const SIZES = ["1D", "4h"];                         // the chart's candle sizes, the first the one the rule's lines read
+      choose("stockInterval", SIZES[0]); click(periodBtn("1Y")); flush();
+      await until(() => !!_subjects && !!_machines.place, 15000);
+      const addIt = () => { const n_ = activeInds.length; $("indAdd").click(); flush(); return activeInds.length > n_ ? activeInds[activeInds.length - 1] : null; };
+      const addBy = (type, on, n) => { choose("indType", type); if (on != null) { choose("indOn", on); } choose("indSres", "1 day"); if (n != null) { $("indPeriod").value = String(n); } const d = addIt(); if (!d) { throw new Error(type + " was not added: " + $("indDecides").textContent); } return d; };
+      const others = addBy("each member ÷ the others", null, null), sma = addBy("SMA", indLabel(others), 12), ret = addBy("return", indLabel(sma), 21);
+      const placeType = [...$("indType").options].find(o => /rank inside/.test(words(o)));
+      if (!placeType) { throw new Error("the add row offers no rank: " + [...$("indType").options].map(words).join(" | ")); }
+      $("indType").value = placeType.value; $("indType").dispatchEvent(new Event("change")); flush();
+      choose("indOn", indLabel(ret)); const place = addIt();
+      if (!place || place.key !== "place" || sma.key !== "sma" || ret.key !== "ret") { throw new Error("the add row added " + [sma, ret, place].map(d => d && d.key).join(" / ") + ": " + $("indDecides").textContent); }
+      const chipWords = indLabel(ret), smaWords = indLabel(sma);
+      choose("indType", "buy / sell rules"); addIt();
+      const r = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = r.id; flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const btn = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("the editor has no " + p2 + " " + f + ": its controls " + [...ed.querySelectorAll('[data-p="' + p2 + '"]')].map(x => x.dataset.f + "=" + x.value).join(" ")); } if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      const optBy = (p2, f, w) => [...(el(p2, f) || { options: [] }).options].find(o => words(o) === w) || null;
+      const listed = (p2, f) => [...(el(p2, f) || { options: [] }).options].map(o2 => words(o2) + (o2.disabled ? " (greyed: " + o2.title + ")" : "")).join(" | ");
+      const pickBy = (p2, f, w) => { const o = optBy(p2, f, w); if (!o || o.disabled) { throw new Error("no " + (o ? "takeable " : "") + "entry '" + w + "' in " + p2 + " " + f + ": " + listed(p2, f)); } set(p2, f, o.value); };
+      const settled = (p2, f) => { const e2 = el(p2, f); return !!e2 && ![...e2.options].some(o => /asking the server/.test((o.title || "") + o.textContent)); };
+      while (r.rule.buy.length) { btn("dell", "buy.0"); }
+      while (r.rule.sell.length) { btn("dell", "sell.0"); }
+      btn("addl", "buy"); btn("addl", "buy"); btn("addl", "sell"); btn("addl", "sell");
+      const HI = "the highest among its members", LO = "the lowest among its members";
+      const LINES = [["buy.0", "buys", "is within the top", true], ["sell.0", "sells short", "is within the bottom", true], ["sell.1", "sells all that remains", "is outside the top", false], ["buy.1", "buys back all that is short", "is outside the bottom", false]];
+      let greyed = null, groupWord = null, chipsOffered = null;
+      for (const [p2, act, word, trigger] of LINES) {
+        pickBy(p2, "act", act);
+        if (trigger) {                                      // THE ONE CONDITION: a row on the cluster reads the return line drawn for each member as the highest among its members
+          const tp = p2 + ".while.0";
+          groupWord = groupWord || words([...el(tp, "sec").options].find(o => o.value === ""));
+          await until(() => { flush(); return settled(tp, "chip") && !!optBy(tp, "chip", chipWords); }, 20000);
+          chipsOffered = chipsOffered || [smaWords, chipWords].map(w => { const o = optBy(tp, "chip", w); return !!o && !o.disabled; });
+          pickBy(tp, "chip", smaWords);                     // the SMA 12 keeps the share price: neither reading is offered, said in the owner's words
+          const lead = (p3, f, w) => [...(el(p3, f) || { options: [] }).options].find(o => words(o) === w || words(o).startsWith(w + " (")) || null;   // a greyed entry says its reason after its words
+          await until(() => { flush(); return settled(tp, "rank") && !!lead(tp, "rank", HI) && !!lead(tp, "rank", LO); }, 20000);
+          greyed = greyed || [HI, LO].map(w => { const o = lead(tp, "rank", w); return { words: w, greyed: !!o && o.disabled, why: o ? words(o) : "" }; });
+          pickBy(tp, "chip", chipWords);
+          await until(() => { flush(); return settled(tp, "rank") && !!optBy(tp, "rank", HI) && !optBy(tp, "rank", HI).disabled; }, 20000);
+          pickBy(tp, "rank", HI);
+          await until(() => { flush(); return !!el(tp, "what") && !!optBy(tp, "what", "is above"); }, 60000);
+          pickBy(tp, "what", "is above"); pickBy(tp, "obj", "a number"); set(tp, "num", "0");
+          btn("addc", p2);
+        }
+        const rp = trigger ? p2 + ".while.1" : p2 + ".while.0";
+        pickBy(rp, "sec", "the member");
+        await until(() => { flush(); return settled(rp, "chip") && !!optBy(rp, "chip", chipWords); }, 20000);
+        pickBy(rp, "chip", chipWords);
+        await until(() => { flush(); return settled(rp, "rank") && [...el(rp, "rank").options].some(o => /^its rank inside this /.test(words(o)) && !o.disabled); }, 20000);
+        set(rp, "rank", [...el(rp, "rank").options].find(o => /^its rank inside this /.test(words(o))).value);
+        await until(() => { flush(); return !!el(rp, "what") && !!optBy(rp, "what", word); }, 60000);
+        pickBy(rp, "what", word); set(rp, "num", "1");
+      }
+      execUI(set, r, "next_open", "next_open");
+      const said = ruleText(r), rs = ruleServer(r, 0, 10);
+      if (!rs) { throw new Error("the rule is not finished: " + said); }
+      let why = "";
+      const read = wantRes => {                             // the reply at the chart's own size: the rule's boxes, the return of every member, its rank, and the highest among them
+        const W = drawn(); if (!W || !W.bv.src || W.pending || W.bv.res !== wantRes) { why = "the chart at " + wantRes + " not drawn"; return null; }
+        const A = W.bv.src._args, at = sp => _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], sp), ready = e => !!e && !e.loading && !e.err && !!e.cols;
+        const ia = Math.max(0, W.bv.candleFrom(W.a)), ib = Math.max(ia, W.bv.candleTo(W.b));
+        const spR = indSpec(r, W.a, W.b), spRet = indSpec(ret, W.a, W.b), sp = [spRet, indSpec(place, W.a, W.b), spRet.replace(/^(.*?)((?:~s[^()]*)?)$/, "highest($1)$2")];
+        _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], sp[2]);   // the highest is no chip of the chart: asked here, as the page asks what it needs
+        const es = sp.map(at).concat([_indS.at(A[0], A[1], A[2], A[3], A[4], A[5], spR, ia, ib)]), eR = es[es.length - 1];
+        if (es.some(e => e && e.err)) { throw new Error(es.map(e => e && e.err).join(" | ")); }
+        why = "waiting on the replies (the return, its rank, the highest, the rule): " + es.map(e => !e ? "none" : e.err ? "err" : e.loading ? "loading" : !e.cols ? "no columns" : "ready").join(" / ");
+        if (!es.every(ready)) { return null; }
+        const m = (eR.meta || {})[spR] || {};
+        if (m.error) { throw new Error("the rule: " + m.error); }
+        const cs = W.bv.entryCandles;
+        return { cs, d0: cs[ia].date, d1: cs[ib].date, R: (eR.rects || {})[spR] || [], meta: m, V: layerLines(es[0], sp[0], "members"), Q: layerLines(es[1], sp[1], "members"), H: layerLines(es[2], sp[2], "members"), spR };
+      };
+      let D = null;
+      await until(() => { paint(); try { D = read(SIZES[0]); } catch (e) { D = { err: e && e.message || String(e) }; } return !!D; }, 180000);
+      if (!D) { throw new Error("no reply read in 180 s: " + why); }
+      if (D.err) { throw new Error(D.err); }
+      const ids = D.V.map(x => x.id), V = Object.fromEntries(D.V.map(x => [x.id, x.arr])), Q = Object.fromEntries(D.Q.map(x => [x.id, x.arr])), Hs = Object.fromEntries(D.H.map(x => [x.id, x.arr])), n = D.cs.length;
+      // THE HAND'S HIGHEST at each candle: the largest of the members' served returns (unknown where none has one)
+      const hand = new Array(n).fill(null);
+      // the members the group holds at the close are those the rank counts (the same membership rule, the door's): the ones with a rank there
+      const Vf = Object.fromEntries(D.Q.map(x => [x.id, x.arr]));
+      for (let i = 0; i < n; i++) { const v = ids.filter(id => Vf[id][i] != null).map(id => V[id][i]).filter(x => x != null); if (v.length) { hand[i] = Math.max(...v); } }
+      let servedWrong = 0, servedBoth = 0;
+      for (let i = 0; i < n; i++) { for (const id of D.H.map(x => x.id)) { const h = Hs[id][i]; if ((h == null) !== (hand[i] == null) || (h != null && Math.abs(h - hand[i]) > 1e-9 * Math.max(1, Math.abs(h)))) { servedWrong++; } else if (h != null) { servedBoth++; } } }
+      // X: the median of the highest over the view - exceeded at some closes and not at others
+      const have = hand.filter(x => x != null).sort((a, b) => a - b), X = Number(have[Math.floor(have.length / 2)].toPrecision(6));
+      for (const p2 of ["buy.0.while.0", "sell.0.while.0"]) { set(p2, "num", String(X)); }
+      D = null;
+      await until(() => { paint(); try { D = read(SIZES[0]); } catch (e) { D = { err: e && e.message || String(e) }; } return !!D; }, 180000);
+      if (!D) { throw new Error("no reply after X in 180 s: " + why); }
+      if (D.err) { throw new Error(D.err); }
+      const spec = rs.buy[0].while[0].src;
+      const above = hand.map(x => x != null && x > X), nAbove = above.filter(Boolean).length, nBelow = hand.filter((x, i) => x != null && !above[i]).length;
+      // THE HAND'S RANKS from the served return, from either end, among the members ranked there; and each member's place from the served rank
+      const top = ids.map(() => new Array(n).fill(null)), bot = ids.map(() => new Array(n).fill(null));
+      let handWrong = 0;
+      for (let i = 0; i < n; i++) {
+        const here = ids.filter(id => Q[id] && Q[id][i] != null && V[id][i] != null);
+        ids.forEach((id, j) => { if (!here.includes(id)) { return; } top[j][i] = 1 + here.filter(q => V[q][i] > V[id][i]).length; bot[j][i] = 1 + here.filter(q => V[q][i] < V[id][i]).length; if (top[j][i] !== Q[id][i]) { handWrong++; } });
+      }
+      const both = [];
+      const heldAt = (id, k) => { const on = D.R.filter(x => x.member === id && x.a <= k && (x.why === "open" ? k <= x.b : k < x.b)); if (on.length > 1) { both.push(tickerOf(id) + "@" + k); } return on.length ? (on[0].side === "short" ? -1 : 1) : 0; };
+      // THE HAND'S POSITIONS: flat - the highest above X at the close and the member ranked first (and not last) buys, last (and not first) sells short; long leaves outside the top 1, short outside the bottom 1
+      const seam = [], fills = { long: 0, short: 0 }, missed = [];
+      ids.forEach((id, j) => {
+        let s = heldAt(id, 0);
+        for (let i = 0; i + 1 < n; i++) {
+          const t = top[j][i], b = bot[j][i];
+          let nx = s;
+          if (t != null) {
+            if (s === 0) { nx = above[i] ? (t <= 1 && !(b <= 1) ? 1 : b <= 1 && !(t <= 1) ? -1 : 0) : 0; }
+            else if (s === 1 && t > 1) { nx = 0; }
+            else if (s === -1 && b > 1) { nx = 0; }
+          }
+          const got = heldAt(id, i + 1);
+          if (got !== nx) { seam.push(tickerOf(id) + " at " + D.cs[i + 1].date + ": hand " + nx + " boxes " + got + " (highest " + hand[i] + ", top " + t + ", bottom " + b + ", held " + s + ")"); }
+          if (s === 0 && nx !== 0 && got === nx) { fills[nx === 1 ? "long" : "short"]++; }
+          if (s === 0 && nx !== 0 && got !== nx) { missed.push(tickerOf(id) + "@" + i); }
+          s = got;
+        }
+      });
+      // EVERY ENTRY of either side is at the open after a close where the highest stands above X
+      const entries = D.R.filter(x => x.a >= 2), entryOff = entries.filter(x => !above[x.a - 1]).map(x => tickerOf(x.member) + " " + x.side + "@" + x.a);
+      // ONE CLOSE, BOTH SIDES: a long and a short entry decided at one close fill at the same open
+      const byOpen = {};
+      for (const x of entries) { (byOpen[x.a] = byOpen[x.a] || new Set()).add(x.side); }
+      const pairs = Object.values(byOpen).filter(sd => sd.has("long") && sd.has("short")).length;
+      const greyOk = !!greyed && greyed.every(x => x.greyed && /share price/.test(x.why));
+      ok = ids.length >= 3 && servedWrong === 0 && servedBoth > 100 && nAbove >= 10 && nBelow >= 10 && handWrong === 0 && seam.length === 0 && missed.length === 0 && both.length === 0
+        && entries.length >= 4 && entryOff.length === 0 && pairs >= 2 && fills.long > 0 && fills.short > 0 && greyOk && /^this /.test(groupWord || "") && !!chipsOffered && chipsOffered.every(Boolean) && /^highest\(/.test(spec);
+      note = "the rule: " + said + " · the row's line " + spec + " · the subject '" + groupWord + "', the chips offered under it " + JSON.stringify(chipsOffered) + " · the SMA 12's readings greyed " + JSON.stringify(greyed)
+        + " · " + ids.length + " members (" + ids.map(tickerOf).join(" ") + "), the served highest the hand's (apart on " + servedWrong + " of " + (servedWrong + servedBoth) + " cells) · X = " + X + " (the median of the highest; above it at " + nAbove + " closes, not at " + nBelow + "), the hand's ranks apart on " + handWrong
+        + " · positions the hand's, apart on " + seam.length + " " + JSON.stringify(seam.slice(0, 4)) + ", an entry the hand has and the rule missed " + JSON.stringify(missed.slice(0, 4)) + " · long and short at once " + JSON.stringify(both.slice(0, 4))
+        + " · " + entries.length + " entries (" + fills.long + " long, " + fills.short + " short), not after a close above X " + JSON.stringify(entryOff.slice(0, 4)) + " · opens with a long and a short entry together " + pairs;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      activeInds.splice(n0); _ruleEdId = edWas; flush();
+      $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; $("indOn").value = onWas; $("indSres").value = sresWas; flush();
+      $("stockInterval").value = ivWas; $("stockInterval").dispatchEvent(new Event("change"));
+      selectedTicker = tkWas; _dockOpen.chart = chartWas; flush();
+    }
+    log(ok, NAME, note);
+  });
+
   const onNxpiPair = async (NAME, check) => {      // THE PAIR ON NXPI'S CLUSTER, built through the editor and run at the two chart sizes: its served boxes, the legs and the position's value by hand from them; `check` asserts on what is read
     let ok = false, note = "";
     const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value, sresWas = $("indSres").value, ivWas = $("stockInterval").value;

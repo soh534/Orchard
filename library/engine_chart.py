@@ -322,7 +322,8 @@ def _members_source(group, specs, members, res, cut, source, cal):
         base, _tk, sres = I.split_source(spec)
         size = sres or res
         E = _member_each(group, I.split_of(base)[1], size, col)
-        for member in members:
+        across = I.extreme_of(spec) is not None                  # THE HIGHEST OR THE LOWEST AMONG THE MEMBERS: one fact of the group, one series under one key, the same for every member's rule
+        for member in (E["members"][:1] if across else members):
             if member not in E["members"]:
                 continue
             vals = E["m"][E["members"].index(member)]
