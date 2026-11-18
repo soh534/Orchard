@@ -5354,7 +5354,7 @@ function chartLines() {                             // THE CHIPS ON THE CHART TH
     const own = indSpecOwn(x, 0, 10) || "", nm = (own.match(/^[a-z][a-z0-9]*/) || [""])[0], mx = _machines[nm], said = _language[x.key];
     if (said) { if (!said.error) { out.push(["chip:" + x.id, indLabel(x)]); } continue; }   // a preset on the chart: a line
     if (AMONG_ONE.includes(x.key) || x.key === "ratio") { if (own) { out.push(["chip:" + x.id, indLabel(x)]); } continue; }   // a name's line against its group, a ratio: a line
-    if (!mx || !mx.source) { continue; }
+    if (!mx || !mx.line) { continue; }                 // the server's word for a line (one value at each candle); whether an operator can read it as its input is another word (source), said by the refusal onRefused shows
     if (mx.lines) { for (const col of mx.lines) { out.push(["chip:" + x.id + ":" + col, indLabel(x) + " \u00b7 " + col]); } }
     else { out.push(["chip:" + x.id, indLabel(x)]); }
   }
