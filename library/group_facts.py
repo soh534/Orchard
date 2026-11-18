@@ -68,6 +68,11 @@ def split(spec):
         if not inner or n:
             raise ValueError("a %s names the line it orders by: %s~g<grouping>(line)" % (name, name))
         member_line(inner)                                                     # any line a member can read: its own, a group's fact, another security's, a ratio of them, a machine over any - refused in words where none
+        if name == "rank":                                                     # A RANK READS WHAT HAS NO SCALE: the one owner's word (rules.rank_refusal), here where the place is made
+            import rules as _rl
+            no = _rl.rank_refusal(inner)
+            if no:
+                raise ValueError(no)
         return name, g, inner
     if name == "grank":
         if not inner or n:
@@ -75,6 +80,10 @@ def split(spec):
         if I.split_source(inner)[1:] != (None, None) or "~u" in inner or "~g" in inner:   # a source TAG (~s<id>, ~s/<size>), read by the one parser - the distance's '~%~sma' is no source (2026-10-30)
             raise ValueError("the line a %s orders by reads each member's own candles: %r names a source" % (name, inner))
         I.fact(inner)                                                          # one fact: a machine of several names the line it orders by
+        import rules as _rl
+        no = _rl.rank_refusal(inner)                                           # A RANK READS WHAT HAS NO SCALE (the one owner's word)
+        if no:
+            raise ValueError(no)
         return name, g, inner
     if name == "breadth":
         if inner or not n or int(n) < 2:
@@ -844,16 +853,17 @@ def _selftest():
             and np.array_equal(np.isnan(GG4), np.isnan(GG[:, :4])) and np.allclose(np.nan_to_num(GG4), np.nan_to_num(GG[:, :4]), rtol=0, atol=0), (OG4.tolist(), OG[:, :4].tolist()))
         chk("...a machine over it is the engine's, stepped over the name's own series; it names no line and no number",
             line_of("sma:2(othersgeo" + T + ")~s/1D") == (["sma:2"], "othersgeo" + T) and _refused(lambda: split("othersgeo" + T + "(close)"), "no line") and _refused(lambda: split("othersgeo:2" + T), "no line"))
-        col = columns("rank" + T + "(close)", "1D", "A")
+        col = columns("rank" + T + "(dollars)", "1D", "A")
         chk("THE NAME'S COLUMNS: A's rank at each candle (first with C at slot 3, both close at 16), the valued ones alone, closes-only", col["c"].tolist() == [2, 2, 1, 1, 2, 2] and len(col["start"]) == 6, col["c"].tolist())
         chk("REFUSED, SAYING WHY: a rank without its line, a line of a size of its own, a breadth without its period, a machine over the group's line asked as a table with outers split",
             _refused(lambda: split("rank" + T), "names the line") and _refused(lambda: split("rank" + T + "(sma:2~s/1D)"), "size of its own") and _refused(lambda: split("breadth" + T), "period")
-            and _refused(lambda: table("sma:2(rank" + T + "(close))", "1D"), "engine's"))
+            and _refused(lambda: table("sma:2(rank" + T + "(dollars))", "1D"), "engine's"))
     finally:
         _g.MATRIX = _f.MATRIX = None; _g.TREE = None
         dq._load = load_was
         _TABLES.clear(); _g._TABLES.clear(); _f._TABLES.clear()
     _places_rig(chk)
+    _scale_rig(chk)
     _moments_rig(chk)
     print("group_facts: ALL PASS" if not fails else "group_facts: %d FAILED" % len(fails))
     return not fails
@@ -890,8 +900,8 @@ def _moments_rig(chk):
     try:
         _TABLES.clear(); _g._TABLES.clear(); _f._TABLES.clear()
         Gc, Gs = _g.table(gc, size), _g.table(gs, size)
-        Rc, Pc = table("rank" + _g.tag(gc) + "(close)", size)["vals"], table("placed" + _g.tag(gc) + "(close)", size)["vals"]
-        Rs, Ps = table("rank" + _g.tag(gs) + "(close)", size)["vals"], table("placed" + _g.tag(gs) + "(close)", size)["vals"]
+        Rc, Pc = table("rank" + _g.tag(gc) + "(dollars)", size)["vals"], table("placed" + _g.tag(gc) + "(close)", size)["vals"]
+        Rs, Ps = table("rank" + _g.tag(gs) + "(dollars)", size)["vals"], table("placed" + _g.tag(gs) + "(close)", size)["vals"]
         circle_keeps = _g.members_at(Gc, "A", 6) == ["A", "B", "C", "D"] and _g.members_at(Gc, "B", 6) == ["A", "B", "C", "D"] and _g.members_at(Gc, "A", 8) == ["A", "C", "D"] and _g.members_at(Gc, "B", 8) == []
         # slot 6: A 16, B 24, C 23, D none -> B 1st, C 2nd, A 3rd, three placed; in the sector B has no group there -> C 1st, A 2nd, two placed
         chk("A CIRCLE KEEPS ITS NAMES FROM BIRTH UNTIL IT RE-FORMS: B, out of the set from slot 5 and trading on, is held and placed at slot 6 (B 1st, C 2nd, A 3rd, three placed - D has no candle), and in no circle after the re-forming at slot 8",
@@ -905,6 +915,48 @@ def _moments_rig(chk):
             abs(OG[0, 6] / OG[0, 5] - s6) < 1e-12 and abs(OG[0, 7] / OG[0, 6] - s7) < 1e-12, (OG[0, 5:8].tolist(), s6, s7))
     finally:
         _g.MATRIX = _f.MATRIX = None; _g.TREE = None; _g.SECTORS = None
+        dq._load = load_was
+        _TABLES.clear(); _g._TABLES.clear(); _f._TABLES.clear()
+
+
+def _scale_rig(chk):
+    """A PRICE OVER ANOTHER LINE IS STILL A PRICE LEVEL - by construction: one circle of three names priced 10, 100 and 1000, moving +1 %,
+    -1 % and 0 % a candle. Each one's close over the others of its group is the price order at every candle, whatever they do (the reason a
+    rank by it is refused, shown); a place by its return over 1 candle is the order of the moves: A first, C second, B last."""
+    import facts as _f
+    import world as _W
+    k = 8
+    C = np.array([[10.0 * 1.01 ** j for j in range(k)], [100.0 * 0.99 ** j for j in range(k)], [1000.0] * k])
+    ids = ["A", "B", "C"]
+    S = 86_400 * 10 ** 9
+    st_, en_ = np.arange(k, dtype=np.int64) * S, np.arange(k, dtype=np.int64) * S + S
+    F_ = {"o": C, "c": C, "v": np.full(C.shape, 1e6), "vw": C.copy()}
+    load_was = dq._load
+    dq._load = lambda: {"matrix": {"starts": np.array([0], dtype=np.int64), "ends": np.array([XT.now_ns()], dtype=np.int64)}, "mtime": 0, "by_t": {}}
+    g = {"g": "cluster", "set": "sp500", "window": 2, "res": "1D"}
+    T = _g.tag(g)
+    import rules as _rl
+    try:
+        _g.TREE = lambda end_ns, ids_: __import__("comove").hand_tree({t: "r.0" for t in ids})
+        _g.MATRIX = _f.MATRIX = _W.hand(ids, st_, en_, F_, np.ones(C.shape, dtype=bool))
+        _TABLES.clear(); _g._TABLES.clear(); _f._TABLES.clear()
+        OG = table("othersgeo" + T, g["res"])["vals"]
+        ratio = C / OG
+        valued = [j for j in range(k) if not np.isnan(ratio[:, j]).any()]
+        by_price = all(place_among(ratio[:, j])[0].tolist() == [3, 2, 1] for j in valued)
+        word = _rl.rank_refusal("close~/~othersgeo" + T)
+        R = table("rank" + T + "(ret:1(close~/~othersgeo" + T + "))", g["res"])["vals"]
+        ranked = [j for j in range(k) if not np.isnan(R[:, j]).any()]
+        by_move = all(R[:, j].tolist() == [1, 3, 2] for j in ranked)
+        chk("A PRICE OVER ANOTHER LINE IS STILL A PRICE LEVEL, by construction - names at 10, 100, 1000 moving +1 %, -1 %, 0 % a candle: their close over the others is the price order (1000, 100, 10) at every candle, so a place by it is refused in the owner's words; a place by its return over 1 candle is the order of the moves (A, C, B)",
+            len(valued) >= 5 and by_price and word is not None and _refused(lambda: split("rank" + T + "(close~/~othersgeo" + T + ")"), word) and len(ranked) >= 4 and by_move,
+            (ratio.tolist(), R.tolist(), word))
+        brk = np.full(C.shape, np.nan)                                       # BROKEN ON PURPOSE: the place by the level itself, as the old word let it be read
+        for j in valued:
+            brk[:, j] = place_among(ratio[:, j])[0]
+        chk("...RED with the place by the level itself: it never follows the moves", not any(brk[:, j].tolist() == [1, 3, 2] for j in valued), brk.tolist())
+    finally:
+        _g.MATRIX = _f.MATRIX = None; _g.TREE = None
         dq._load = load_was
         _TABLES.clear(); _g._TABLES.clear(); _f._TABLES.clear()
 
@@ -949,7 +1001,7 @@ def _places_rig(chk):
     try:
         _g.TREE = tree
         world(5)
-        R = table("rank" + T + "(close)", g["res"])["vals"]
+        R = table("rank" + T + "(dollars)", g["res"])["vals"]
         P = table("placed" + T + "(close)", g["res"])["vals"]
         chk("A PLACE BY HAND: 1 + the members whose value is larger, equals the better place (A and C 2nd at slot 2, A and C 3rd at slot 3, C and D 4th at slot 4); B with no candle at slot 2 has no place and is not counted (4 placed); E holds no place after it left, F one from the close it joined",
             same(R, top), R.tolist())
@@ -965,11 +1017,11 @@ def _places_rig(chk):
         turned = lambda v: place_among(v)[0]                            # broken on purpose: the order not turned at the bottom
         chk("...RED with the order not turned (the bottom read as the top)", not same(from_bottom(turned), bottom))
         ats_ = [int(e_) // 1_000_000 for e_ in en_]
-        rb_r, rb_o = read_by("rank" + T + "(close)", g["res"], "A", ats_), read_by("othersgeo" + T, g["res"], "A", ats_)
+        rb_r, rb_o = read_by("rank" + T + "(dollars)", g["res"], "A", ats_), read_by("othersgeo" + T, g["res"], "A", ats_)
         chk("A LINE AGAINST ITS GROUP SAYS THE GROUP IT READ, by hand: A's place read the circle chosen at each close - A B C D E through slot 2, A B C D F from slot 3; the others' average read the circle "
             "chosen when each candle began, less A - none at the first, B C D E over slots 1 to 3, B C D F from slot 4; the bases a line reads, at any depth",
             rb_r == [{"i": 0, "n": 5, "ids": list("ABCDE")}, {"i": 3, "n": 5, "ids": list("ABCDF")}] and rb_o == [{"i": 0, "n": 0, "ids": []}, {"i": 1, "n": 4, "ids": list("BCDE")}, {"i": 4, "n": 4, "ids": list("BCDF")}]
-            and bases_in("sma:20(close~/~othersgeo" + T + ")") == ["othersgeo" + T] and bases_in("rank" + T + "(close)~/~othersgeo" + T) == ["rank" + T + "(close)", "othersgeo" + T] and bases_in("sma:20(close)") == [],
+            and bases_in("sma:20(close~/~othersgeo" + T + ")") == ["othersgeo" + T] and bases_in("rank" + T + "(dollars)~/~othersgeo" + T) == ["rank" + T + "(dollars)", "othersgeo" + T] and bases_in("sma:20(close)") == [],
             (rb_r, rb_o))
         # THE OWNER'S WORD, EACH BREAK RED: the one definition replaced by a wrong one, the hand table above must turn red - ties counted apart,
         # a member with no value counted (last), the count counting the unplaced
@@ -1003,7 +1055,7 @@ def _places_rig(chk):
             globals()["place_among"] = by_group(brk)
             try:
                 _TABLES.clear()
-                Rb, Pb = table("rank" + T + "(close)", g["res"])["vals"], table("placed" + T + "(close)", g["res"])["vals"]
+                Rb, Pb = table("rank" + T + "(dollars)", g["res"])["vals"], table("placed" + T + "(close)", g["res"])["vals"]
                 red[word] = not (same(Rb, top) and same(Pb, placed))
             finally:
                 globals()["place_among"] = owner
@@ -1021,38 +1073,47 @@ def _places_rig(chk):
             cursor[last, j] = at
         chk("...the group as it stands at the cursor, read back (broken on purpose): red against the hand places (E unplaced at slot 0, F placed there)", not same(cursor, top), cursor.tolist())
         world(3)
-        R3, P3 = table("rank" + T + "(close)", g["res"])["vals"], table("placed" + T + "(close)", g["res"])["vals"]
+        R3, P3 = table("rank" + T + "(dollars)", g["res"])["vals"], table("placed" + T + "(close)", g["res"])["vals"]
         world(5)
-        R5, P5 = table("rank" + T + "(close)", g["res"])["vals"], table("placed" + T + "(close)", g["res"])["vals"]
+        R5, P5 = table("rank" + T + "(dollars)", g["res"])["vals"], table("placed" + T + "(close)", g["res"])["vals"]
         chk("A LINE'S PAST NEVER MOVES: the places and the counts made with the world through slot 3 and again through slot 5, equal through slot 3", same(R3, R5[:, :4]) and same(P3, P5[:, :4]), (R3.tolist(), R5.tolist()))
-        Q = table("rank" + T + "(close~/~othersgeo" + T + ")", g["res"])["vals"]
-        hand_q = np.full(C.shape, np.nan)
         Gq = _g.table(g, g["res"])
         ratio = np.where(~np.isnan(C) & ~np.isnan(OG), C / OG, np.nan)
-        for j in range(6):
-            for k_, rows in enumerate(_g.held_at(Gq, j)):
-                at, _n = place_among(ratio[rows, j])
-                hand_q[rows, j] = at
-        sma = np.full(C.shape, np.nan)
-        for i in range(6):
-            cols = [j for j in range(6) if not np.isnan(ratio[i, j])]
-            for x, j in enumerate(cols[1:], start=1):
-                sma[i, j] = (ratio[i, cols[x - 1]] + ratio[i, j]) / 2
-        Q2 = table("rank" + T + "(sma:2(close~/~othersgeo" + T + "))", g["res"])["vals"]
-        hand_q2 = np.full(C.shape, np.nan)
-        for j in range(6):
-            for k_, rows in enumerate(_g.held_at(Gq, j)):
-                at, _n = place_among(sma[rows, j])
-                hand_q2[rows, j] = at
-        Qs = table("rank" + T + "(close~/~close~sE)", g["res"])["vals"]
-        chk("ANY LINE A MEMBER CAN READ: its close over the others of its group, an SMA 2 of that (stepped over the candles where both sides have one), its close over another security's - each place the place of the values by hand",
-            same(Q, hand_q) and same(Q2, hand_q2) and same(Qs, top) and not np.isnan(Q2[0, 2]) and split("rank" + T + "(close~/~close~sE)")[2] == "close~/~close~sE",
-            (Q.tolist(), hand_q.tolist(), Q2.tolist(), hand_q2.tolist(), Qs.tolist()))
+        over_e = np.where(~np.isnan(C) & ~np.isnan(C[4]), C / C[4], np.nan)
+
+        def stepped(V, f):
+            """f(previous, this) over each member's candles where the line has a value (the engine's step passes the others over)."""
+            out = np.full(V.shape, np.nan)
+            for i in range(V.shape[0]):
+                cols = [j for j in range(V.shape[1]) if not np.isnan(V[i, j])]
+                for x, j in enumerate(cols[1:], start=1):
+                    out[i, j] = f(V[i, cols[x - 1]], V[i, j])
+            return out
+
+        def placed_by_hand(V):
+            out = np.full(V.shape, np.nan)
+            for j in range(V.shape[1]):
+                for rows in _g.held_at(Gq, j):
+                    out[rows, j] = place_among(V[rows, j])[0]
+            return out
+        sma = stepped(ratio, lambda a_, b_: (a_ + b_) / 2)
+        Q = table("rank" + T + "(ret:1(close~/~othersgeo" + T + "))", g["res"])["vals"]
+        Q2 = table("rank" + T + "((close~/~othersgeo" + T + ")~%~sma:2(close~/~othersgeo" + T + "))", g["res"])["vals"]
+        Qs = table("rank" + T + "(ret:1(close~/~close~sE))", g["res"])["vals"]
+        hand_q, hand_q2 = placed_by_hand(stepped(ratio, lambda a_, b_: b_ / a_ - 1)), placed_by_hand(np.where(np.isnan(sma), np.nan, ratio / sma - 1))
+        hand_qs = placed_by_hand(stepped(over_e, lambda a_, b_: b_ / a_ - 1))
+        chk("ANY LINE A MEMBER CAN READ, ONE WITH NO SCALE: the return over 1 candle of its close over the others of its group, its distance to its own SMA 2 (stepped over the candles where both sides have one), the return of its close over another security's - each place the place of the values by hand",
+            same(Q, hand_q) and same(Q2, hand_q2) and same(Qs, hand_qs) and not np.isnan(Q2[0, 2]) and split("rank" + T + "(ret:1(close~/~close~sE))")[2] == "ret:1(close~/~close~sE)",
+            (Q.tolist(), hand_q.tolist(), Q2.tolist(), hand_q2.tolist(), Qs.tolist(), hand_qs.tolist()))
+        import rules as _rl
+        level_ = {L_: _rl.rank_refusal(L_) for L_ in ("close", "close~/~othersgeo" + T, "sma:2(close~/~othersgeo" + T + ")", "close~/~close~sE")}
+        chk("A RANK READS WHAT HAS NO SCALE, REFUSED WHERE THE PLACE IS MADE in the one owner's words: a place by the close, by its close over the others of its group, by an SMA 2 of that, by its close over another security's",
+            all(w_ and _refused(lambda L_=L_: split("rank" + T + "(" + L_ + ")"), w_) for L_, w_ in level_.items()) and "share price" in level_["close~/~othersgeo" + T], level_)
         chk("REFUSED IN WORDS: a lifelong cluster's place is a cluster's, never a member's; a part with a size of its own",
             _refused(lambda: split("rank" + T + "(rank~l(ret:1))"), "a member has none") and _refused(lambda: split("placed" + T + "(close~/~othersgeo" + T + "~s/1W)")))
         _g.TREE = lambda end_ns, ids_: __import__("comove").hand_tree({"A": "r.0", "B": "r.0", "C": "r.0.0", "D": "r.0.0"})
         world(5)
-        N = table("rank" + T + "(close)", g["res"])["vals"]
+        N = table("rank" + T + "(dollars)", g["res"])["vals"]
         NP = table("placed" + T + "(close)", g["res"])["vals"]
         chk("A CIRCLE INSIDE A CIRCLE: A's group (r.0) holds A B and the circle inside it (C D) - at slot 0 A 3rd of 4; C's group is the inner circle - C 1st, D 2nd of 2",
             N[0, 0] == 3 and N[1, 0] == 2 and N[2, 0] == 1 and N[3, 0] == 2 and NP[0, 0] == 4 and NP[2, 0] == 2 and np.isnan(N[4, 0]), (N[:, 0].tolist(), NP[:, 0].tolist()))

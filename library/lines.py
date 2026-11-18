@@ -612,10 +612,10 @@ def _selftest():
     other = GR.tag({"g": "cluster", "set": "sp500", "window": 3, "res": "1D"})
     top = lambda src: {"buy": [{"exec": "next_open", "while": [{"src": src, "what": "top", "obj": {"num": 5}}]}], "sell": [{"exec": "next_open", "while": [{"src": src, "what": "nottop", "obj": {"num": 5}}]}]}
     chk("A BASKET'S LINE NAMES A SAVED LINE: checked it reads the expansion, so one table for the name and the line written out; a spec carrying its tag resolves to the written tag, by the one resolver and in a rule's rows; another grouping's tag stands as it was",
-        GR.check(bk)["line"] == "sma:50(dollars)" and GR.tag(bk) == plain_tag and I.resolve("rank" + named_tag + "(close)") == "rank" + plain_tag + "(close)"
-        and I.resolve("rank" + other + "(close)") == "rank" + other + "(close)"
-        and I.resolve(RL.encode(top("rank" + named_tag + "(close)" + TAG))) == RL.encode(top("rank" + plain_tag + "(close)" + TAG)) and RL.decode(RL.encode(top("rank" + named_tag + "(close)" + TAG))) == RL.decode(RL.encode(top("rank" + plain_tag + "(close)" + TAG)))
-        and I.resolve(RL.encode(top("rank" + other + "(close)" + TAG))) == RL.encode(top("rank" + other + "(close)" + TAG)), (I.resolve("rank" + named_tag + "(close)"), plain_tag))
+        GR.check(bk)["line"] == "sma:50(dollars)" and GR.tag(bk) == plain_tag and I.resolve("rank" + named_tag + "(ret:21)") == "rank" + plain_tag + "(ret:21)"
+        and I.resolve("rank" + other + "(ret:21)") == "rank" + other + "(ret:21)"
+        and I.resolve(RL.encode(top("rank" + named_tag + "(ret:21)" + TAG))) == RL.encode(top("rank" + plain_tag + "(ret:21)" + TAG)) and RL.decode(RL.encode(top("rank" + named_tag + "(ret:21)" + TAG))) == RL.decode(RL.encode(top("rank" + plain_tag + "(ret:21)" + TAG)))
+        and I.resolve(RL.encode(top("rank" + other + "(ret:21)" + TAG))) == RL.encode(top("rank" + other + "(ret:21)" + TAG)), (I.resolve("rank" + named_tag + "(ret:21)"), plain_tag))
 
     # ---- who names what: one reader over every store that can carry a name ----
     import books as BK

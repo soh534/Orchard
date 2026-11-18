@@ -286,19 +286,82 @@ CIRCLE_NO_MEMBER = "a lifelong circle is no member of a universe: read its rank 
 CIRCLE_NOT_IN_GROUP = "a lifelong circle is a group, not a member of one: read its rank among the lifelong clusters"
 
 
+SCALE_CARRIED = ("input", "total", "spread", "priced")       # the declarations (indicators.REGISTRY) whose output is counted in its input's units: a level over a level stays a level; any other declaration (a return, an RSI) is its own kind of number
+RANK_READS = "Rank its return over n candles or its distance to its own average"
+RANK_LEVEL = "%s is a price level: a name's ranks by dollars a share and a group's line is 100 at its own start, so a rank among its peers says nothing. A rank reads what has no scale: a return, a distance to an average, a ratio of a line to its own, net flow, volume, breadth"
+RANK_STILL = "%s still holds each name's own share price (%s): a rank among its peers orders them by dollars a share. " + RANK_READS
+OVER = {"group": "a price over a line that starts at 100", "number": "a price over a number", "price": "a price over another security's price",
+        "none": "a price over a line with no scale", "under": "a number over a price"}   # why a ratio keeps a share price: what stands on its other side
+
+
+def _scale(spec):
+    """THE SCALE A LINE'S VALUE CARRIES FROM NAME TO NAME: (('price', security), why) - counted in a security's dollars a share, `why` None
+    for a price level itself (a price, a level in its price as the ATR, a machine over one that is itself a level) or the OVER key of a ratio
+    whose share price does not cancel; (None, None) - nothing that differs by a name's price. A ratio A / B (or a distance A / B - 1) has no
+    scale only where A and B are counted in the same thing: the same security's price on both sides (close / its own SMA 20, close / its
+    ATR), or two sides that each have none. A machine around a line keeps its scale when its output is counted in its input's units (an
+    SMA, a total, a band, a change per candle); any other (a return, an RSI) is its own kind of number. Inside each(...), the line each
+    member reads."""
+    import indicators as _ind
+    spec = _ind.resolve(spec)
+    if _ind.is_each(spec):
+        return _scale(_ind.split_of(_ind.split_source(spec)[0])[1])
+    rt = _ind.split_ratio(spec)
+    if rt is None:
+        bare = spec.strip()
+        if bare.startswith("(") and bare.endswith(")") and _ind.split_ratio(bare[1:-1]) is not None:   # a ratio written as one side of another
+            return _scale(bare[1:-1])
+        what = _measured(spec)
+        if what == "price" or _ind.declared(what) == _ind.PRICED:
+            m = measures(spec)
+            return ("price", m[1] if len(m) > 1 else None), None
+        base = _ind.split_source(spec)[0]
+        if what is None and _ind.declared(_ind.spec_name(base)) in (_ind.INPUT, _ind.SPREAD):   # a machine that says nothing a rule reads, counted in its line's units (a band, MACD, a spread): a level when its line is
+            inner = _ind.split_of(base)[1]
+            return (("price", None), None) if inner is None else _scale(inner)
+        return None, None
+    outers, a, b = rt
+    (sa, wa), (sb, _wb) = (_scale(_ind._OPERAND.match(p).group(1)) for p in (a, b))
+    if sa == sb:
+        s, why = None, None
+    elif sb is None:
+        s = sa
+        bside = _ind._OPERAND.match(b).group(1)
+        mb = _measured(bside)
+        why = "number" if _number(bside) else "group" if mb == "group" else "none"
+    elif sa is None:
+        s, why = sb, "under"
+    else:
+        s, why = sa, "price"
+    for o in reversed(outers):                                  # innermost machine first
+        if s is None:
+            break
+        if o != "~d" and _ind.declared(_ind.spec_name(o)) not in SCALE_CARRIED:
+            s, why = None, None
+    return s, why
+
+
+def _number(text):
+    try:
+        float(text)
+        return True
+    except ValueError:
+        return False
+
+
 def rank_refusal(spec):
     """A RANK READS WHAT HAS NO SCALE (2026-11-04, decided under the law - nothing a person can select may be meaningless): why a place among peers by this line means nothing,
     in words, or None when it means something. A price level, or a machine over one that is itself a level (SMA 50, the ATR), ranks a name by dollars a share, and a group's line is 100 at its own start.
-    A return, a distance to an average, a ratio, net flow, volume and breadth have no such scale."""
+    A PRICE OVER ANOTHER LINE IS STILL A PRICE LEVEL: a ratio has no scale only where its two sides are counted in the same thing, so that it cancels (_scale) - each member ÷ the others (its close over
+    the others' line, 100 at the group's birth) and an SMA of it order the members by their share prices. What removes the scale has a rank: a return over n candles, a distance to its own average, a
+    ratio of a line to its own, net flow, volume, breadth. The one owner: every reader of a rank (a universe's, a group's, a member's, a lifelong cluster's, a ranked box) asks it."""
     import indicators as _ind
-    what = _measured(spec)
-    level = what == "price" or _ind.declared(what) == _ind.PRICED
-    if not level and what is None and _ind.split_ratio(spec) is None and _ind.declared(_ind.spec_name(_ind.split_source(spec)[0])) in (_ind.INPUT, _ind.SPREAD):   # a machine that says nothing a rule reads, counted in its line's units (a band, MACD, a spread): a level when its line is
-        inner = _ind.split_of(_ind.split_source(spec)[0])[1]
-        level = inner is None or rank_refusal(inner) is not None
-    if not level:
+    s, why = _scale(spec)
+    if s is None:
         return None
-    return "%s is a price level: a name's ranks by dollars a share and a group's line is 100 at its own start, so a rank among its peers says nothing. A rank reads what has no scale: a return, a distance to an average, a ratio, net flow, volume, breadth" % _ind.spoken(spec)
+    if why is None:
+        return RANK_LEVEL % _ind.spoken(spec)
+    return RANK_STILL % (_ind.spoken(spec), OVER[why])
 
 
 def units(spec, chart=None):
@@ -1132,7 +1195,7 @@ def _selftest():
         return None
     v_b, v_o = vocabulary(bare_), vocabulary(over_)
     chk("A GROUP'S BARE LINE IS ITS OWN BASE: its words take a line alone, a machine over it keeps a number and a line; only the bare line is the base",
-        all(e[2] == "line" for e in v_b["when"] + v_b["while"]) and all(e[2] == "number|line" for e in v_o["when"] + v_o["while"]) and own_base(bare_) and not own_base(over_) and not own_base("close~s/1D") and not own_base("rank" + GT_ + "(close)"), (v_b, v_o))
+        all(e[2] == "line" for e in v_b["when"] + v_b["while"]) and all(e[2] == "number|line" for e in v_o["when"] + v_o["while"]) and own_base(bare_) and not own_base(over_) and not own_base("close~s/1D") and not own_base("rank" + GT_ + "(ret:21)"), (v_b, v_o))
     n_, s_, b_, m_, t_ = row_(bare_, {"num": 100}), row_(bare_, {"src": bare_, "offset": -1}), row_(bare_, {"src": over_}), row_(over_, {"num": 95}), row_(over_, {"src": bare_})
     chk("...refused in words, a number and the line itself: it says why, naming no spec; the line against a machine over it, a machine against a number and against the line stand",
         "100 at every candle" in (n_ or "") and "~g" not in n_ and "100 at every candle" in (s_ or "") and b_ is None and m_ is None and t_ is None, (n_, s_, b_, m_, t_))
@@ -1192,6 +1255,26 @@ def _selftest():
         and comparable("lag:21", "close") and comparable("kalman:20", "close") and drawn("kalman:20") == "candles" and drawn("rvwap") == "candles" and drawn("atr:14") == "own"
         and drawn("sma:20") == "candles" and drawn("rsi:14") == "own" and drawn("ret:21") == "own" and drawn("close~/~sma:5") == "own" and drawn("sma:3(close~/~sma:5)") == "over"
         and drawn("sma:3(close~/~sma:5)~d") == "own" and drawn("rank~usp500(sma:5)") == "own", (bare_wrong, over_wrong))
+    # A RANK READS WHAT HAS NO SCALE: A PRICE OVER ANOTHER LINE IS STILL A PRICE LEVEL - by construction, each line's sides read
+    refused_ = ["$others", "sma:12($others)", "close~/~othersgeo", "sma:12(close~/~othersgeo)", "close~/~close~sAAPL", "close~/~2", "sma:50", "atr:14", "close~d"]
+    ranked_ = ["close~/~sma:20", "ret:21($others)", "ret:21(sma:12($others))", "$others~%~sma:12($others)", "rsi:14", "close~%~sma:20", "close~/~atr:14", "ret:21", "dollars", "sum:21(flow)", "close~/~close~s/1W"]
+    rank_said = lambda: ([s_ for s_ in refused_ if rank_refusal(s_) is None], [s_ for s_ in ranked_ if rank_refusal(s_) is not None])
+    miss_, extra_ = rank_said()
+    chk("A RANK READS WHAT HAS NO SCALE: A PRICE OVER ANOTHER LINE IS STILL A PRICE LEVEL - each member ÷ the others, an SMA 12 of it, a close over the others' line, over another security's close, over a number refused; a close over its own SMA 20 or its ATR, a return over 21 candles of each member ÷ the others and of its SMA 12, its distance to its own SMA 12, an RSI given a rank",
+        not miss_ and not extra_, (miss_, extra_))
+    chk("...THE WORDS NAME THE SHARE PRICE AND WHAT TO READ INSTEAD: each member ÷ the others still holds each name's own share price (a price over a line that starts at 100); a close over AAPL's, over a number, each its own reason",
+        rank_refusal("$others") == "each member ÷ the others still holds each name's own share price (a price over a line that starts at 100): a rank among its peers orders them by dollars a share. " + RANK_READS
+        and "another security's price" in rank_refusal("close~/~close~sAAPL") and "a price over a number" in rank_refusal("close~/~2") and "is a price level" in rank_refusal("sma:50"), rank_refusal("$others"))
+    owner_ = globals()["_scale"]
+    try:
+        globals()["_scale"] = lambda s_: (None, None) if I_d.split_ratio(I_d.resolve(s_)) is not None or I_d.is_each(I_d.resolve(s_)) else owner_(s_)   # BROKEN ON PURPOSE: the old word, every ratio has no scale
+        red_ratio = rank_said()[0]
+        globals()["_scale"] = lambda s_: ((("price", None), "group") if I_d.split_ratio(I_d.resolve(s_)) is not None and owner_(I_d._OPERAND.match(I_d.split_ratio(I_d.resolve(s_))[1]).group(1))[0] else owner_(s_))   # BROKEN ON PURPOSE: a ratio never cancels, its outer machines ignored
+        red_cancel = rank_said()[1]
+    finally:
+        globals()["_scale"] = owner_
+    chk("...RED under each break: every ratio said to have no scale (the old word) lets each member ÷ the others and its SMA be ranked; a ratio that never cancels refuses a close over its own SMA 20 and the return of each member ÷ the others",
+        "$others" in red_ratio and "sma:12($others)" in red_ratio and "close~/~close~sAAPL" in red_ratio and "close~/~sma:20" in red_cancel and "ret:21($others)" in red_cancel, (red_ratio, red_cancel))
     print("RESULT: " + ("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
     return not fails
 
