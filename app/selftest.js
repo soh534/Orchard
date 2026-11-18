@@ -6850,6 +6850,235 @@
     log(ok, NAME, note);
   });
 
+  // A LINE MOVES ONE SIGNED POSITION: a sell line that enters sells short, a buy line that leaves buys back. On NXPI's lifelong cluster the
+  // member's rank by the return over 21 of the SMA 12 of each member ÷ the others, four lines chosen by their words: 'buys' within the top 1,
+  // 'sells all that remains' outside it, 'sells short' within the bottom 1, 'buys back all that is short' outside it - each member's
+  // position at every candle is the hand's from the served return (flat: the top buys, the bottom sells short; long: outside the top leaves;
+  // short: outside the bottom leaves; one side at a time, so a member going from the top to the bottom takes two opens), long and short boxes
+  // on more than one member each, every short box said as a short and its % the mirror of its member's own opens, the same moments at 4 hours.
+  await step("a rule sells short: on NXPI's cluster the member ranked first is held long and the member ranked last is held short", async () => {
+    const NAME = "a rule sells short: on NXPI's cluster the member ranked first is held long and the member ranked last is held short";
+    let ok = false, note = "";
+    const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value, sresWas = $("indSres").value, ivWas = $("stockInterval").value;
+    try {
+      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
+      let L = null;
+      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 2000)); }
+      const lin = (L.lineages || []).find(x => x.name === ID.NXPI);
+      if (!lin) { throw new Error("no lifelong cluster named by NXPI in the clustering: " + JSON.stringify((L.lineages || []).length)); }
+      _dockOpen.chart = true;
+      chartGroupAvg("NXPI", Object.assign({}, g, { id: lin.id, as_of: L.b }), "suite");
+      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      const words = o => o.textContent.replace(/\s+/g, " ").trim();
+      const byWords = (sel, w) => { const o = [...$(sel).options].find(o2 => words(o2) === w || words(o2).startsWith(w + " - ")); if (!o) { throw new Error("no entry '" + w + "' in " + sel + ": " + [...$(sel).options].map(words).slice(0, 40).join(" | ")); } return o; };
+      const choose = (sel, w) => { const o = byWords(sel, w); $(sel).value = o.value; $(sel).dispatchEvent(new Event("change")); flush(); return o; };
+      const SIZES = ["1D", "4h"];                         // the two chart candle sizes, the first the one the rule's lines read
+      choose("stockInterval", SIZES[0]); click(periodBtn("1Y")); flush();
+      await until(() => !!_subjects && !!_machines.place, 15000);
+      const addIt = () => { const n_ = activeInds.length; $("indAdd").click(); flush(); return activeInds.length > n_ ? activeInds[activeInds.length - 1] : null; };
+      const addBy = (type, on, n) => { choose("indType", type); if (on != null) { choose("indOn", on); } choose("indSres", "1 day"); if (n != null) { $("indPeriod").value = String(n); } const d = addIt(); if (!d) { throw new Error(type + " was not added: " + $("indDecides").textContent); } return d; };
+      const others = addBy("each member ÷ the others", null, null), sma = addBy("SMA", indLabel(others), 12), ret = addBy("return", indLabel(sma), 21);
+      const placeType = [...$("indType").options].find(o => /rank inside/.test(words(o)));
+      if (!placeType) { throw new Error("the add row offers no rank: " + [...$("indType").options].map(words).join(" | ")); }
+      $("indType").value = placeType.value; $("indType").dispatchEvent(new Event("change")); flush();
+      choose("indOn", indLabel(ret)); const place = addIt();   // who is ranked at a candle: the hand ranks among these
+      if (!place || place.key !== "place" || sma.key !== "sma" || ret.key !== "ret") { throw new Error("the add row added " + [sma, ret, place].map(d => d && d.key).join(" / ") + ": " + $("indDecides").textContent); }
+      const chipWords = indLabel(ret);
+      choose("indType", "buy / sell rules"); addIt();
+      const r = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = r.id; flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const btn = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("the editor has no " + p2 + " " + f + ": its controls " + [...ed.querySelectorAll('[data-p="' + p2 + '"]')].map(x => x.dataset.f + "=" + x.value).join(" ")); } if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      const optBy = (p2, f, w) => [...(el(p2, f) || { options: [] }).options].find(o => words(o) === w) || null;
+      const pickBy = (p2, f, w) => { const o = optBy(p2, f, w); if (!o || o.disabled) { throw new Error("no " + (o ? "takeable " : "") + "entry '" + w + "' in " + p2 + " " + f + ": " + [...(el(p2, f) || { options: [] }).options].map(o2 => words(o2) + (o2.disabled ? " (greyed: " + o2.title + ")" : "")).join(" | ")); } set(p2, f, o.value); };
+      const settled = (p2, f) => { const e2 = el(p2, f); return !!e2 && ![...e2.options].some(o => /asking the server/.test((o.title || "") + o.textContent)); };
+      while (r.rule.buy.length) { btn("dell", "buy.0"); }
+      while (r.rule.sell.length) { btn("dell", "sell.0"); }
+      btn("addl", "buy"); btn("addl", "buy"); btn("addl", "sell"); btn("addl", "sell");
+      const LINES = [["buy.0", "buys", "is within the top"], ["sell.0", "sells all that remains", "is outside the top"], ["sell.1", "sells short", "is within the bottom"], ["buy.1", "buys back all that is short", "is outside the bottom"]];
+      const actMenus = {};
+      for (const [p2, act, word] of LINES) {
+        actMenus[p2.split(".")[0]] = [...el(p2, "act").options].map(words);
+        pickBy(p2, "act", act);
+        const rp = p2 + ".while.0";
+        pickBy(rp, "sec", "the member");
+        await until(() => { flush(); return settled(rp, "chip") && !!optBy(rp, "chip", chipWords); }, 20000);
+        pickBy(rp, "chip", chipWords);
+        await until(() => { flush(); return settled(rp, "rank") && [...el(rp, "rank").options].some(o => /^its rank inside this /.test(words(o)) && !o.disabled); }, 20000);
+        set(rp, "rank", [...el(rp, "rank").options].find(o => /^its rank inside this /.test(words(o))).value);
+        await until(() => { flush(); return !!el(rp, "what") && !!optBy(rp, "what", word); }, 60000);
+        pickBy(rp, "what", word); set(rp, "num", "1");
+      }
+      execUI(set, r, "next_open", "next_open");
+      const said = ruleText(r), rs = ruleServer(r, 0, 10);
+      const saysShort = /sells short/.test(said) && /buys back all that is short/.test(said) && !/long only/.test(ed.textContent);
+      if (!rs) { throw new Error("the rule is not finished: " + said); }
+      let why = "";
+      const read = (wantRes, lines) => {                   // the reply the chart asked at its own candle size: the rule's boxes, and (lines) the return and its rank for each member
+        const W = drawn(); if (!W || !W.bv.src || W.pending || W.bv.res !== wantRes) { why = "the chart at " + wantRes + " not drawn"; return null; }
+        const A = W.bv.src._args, at = sp => _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], sp), ready = e => !!e && !e.loading && !e.err && !!e.cols;
+        const ia = Math.max(0, W.bv.candleFrom(W.a)), ib = Math.max(ia, W.bv.candleTo(W.b));
+        const spR = indSpec(r, W.a, W.b), sp = lines ? [ret, place].map(d => indSpec(d, W.a, W.b)) : [];
+        const es = sp.map(at).concat([_indS.at(A[0], A[1], A[2], A[3], A[4], A[5], spR, ia, ib)]), eR = es[es.length - 1];
+        if (es.some(e => e && e.err)) { throw new Error(es.map(e => e && e.err).join(" | ")); }
+        why = "waiting on the replies at " + wantRes;
+        if (!es.every(ready)) { return null; }
+        const m = (eR.meta || {})[spR] || {};
+        if (m.error) { throw new Error("the rule: " + m.error); }
+        const cs = W.bv.entryCandles;
+        return { res: wantRes, cs, d0: cs[ia].date, d1: cs[ib].date, R: (eR.rects || {})[spR] || [], meta: m, V: lines ? layerLines(es[0], sp[0], "members") : null, Q: lines ? layerLines(es[1], sp[1], "members") : null };
+      };
+      const moments = X => X.flatMap(x => [x.a >= 0 ? [x.member, x.side, "in", x.a] : null, x.why !== "open" ? [x.member, x.side, "out", x.b] : null]).filter(Boolean);
+      const runs = [];
+      let hatched = 0;
+      for (const size of SIZES) {
+        choose("stockInterval", size); paint();
+        let g_ = null;
+        await until(() => { paint(); try { g_ = read(size, !runs.length); } catch (e) { g_ = { err: e && e.message || String(e) }; } return !!g_; }, 180000);
+        if (!g_) { throw new Error("no reply read at " + size + " in 180 s: " + why); }
+        if (g_.err) { throw new Error("at " + size + ": " + g_.err); }
+        const opens = k => k === 0 || g_.cs[k - 1].date !== g_.cs[k].date;
+        g_.fills = moments(g_.R).filter(x => x[3] < g_.cs.length).map(([m, sd, io, k]) => [tickerOf(m), sd, io, g_.cs[k].date, opens(k)]);
+        if (!runs.length) { await until(() => { paint(); return [...document.querySelectorAll("#priceChart rect.tbox")].length > 0; }, 30000); hatched = [...document.querySelectorAll("#priceChart rect.tbox")].filter(x => /hatch/.test(x.getAttribute("fill") || "")).length; }   // ON THE CHART: a short box drawn as a short is drawn, hatched
+        runs.push(g_);
+      }
+      const D = runs[0], ids = D.V.map(x => x.id), V = Object.fromEntries(D.V.map(x => [x.id, x.arr])), Q = Object.fromEntries(D.Q.map(x => [x.id, x.arr])), n = D.cs.length;
+      // THE HAND'S RANKS from the served return: from the top 1 + those larger, from the bottom 1 + those smaller, among the members ranked there
+      const top = ids.map(() => new Array(n).fill(null)), bot = ids.map(() => new Array(n).fill(null));
+      let handWrong = 0, ranked = 0;
+      for (let i = 0; i < n; i++) {
+        const here = ids.filter(id => Q[id] && Q[id][i] != null && V[id][i] != null);
+        ids.forEach((id, j) => { if (!here.includes(id)) { return; } top[j][i] = 1 + here.filter(q => V[q][i] > V[id][i]).length; bot[j][i] = 1 + here.filter(q => V[q][i] < V[id][i]).length; ranked++; if (top[j][i] !== Q[id][i]) { handWrong++; } });
+      }
+      // WHAT EACH MEMBER HOLDS AT A CANDLE, read off its boxes: 1 long, -1 short, 0 flat; two at once is a fault
+      const both = [];
+      const heldAt = (id, k) => { const on = D.R.filter(x => x.member === id && x.a <= k && (x.why === "open" ? k <= x.b : k < x.b)); if (on.length > 1) { both.push(tickerOf(id) + "@" + k); } return on.length ? (on[0].side === "short" ? -1 : 1) : 0; };
+      // THE HAND'S POSITIONS: from what each member held at the view's first candle, one close at a time - flat: within the top 1 buys, within
+      // the bottom 1 sells short (both at once: nothing); long: outside the top 1 leaves; short: outside the bottom 1 leaves; no rank: as it was
+      const seam = [], prop = { long: 0, short: 0, twoOpens: 0 };
+      ids.forEach((id, j) => {
+        let s = heldAt(id, 0);
+        for (let i = 0; i + 1 < n; i++) {
+          const t = top[j][i], b = bot[j][i];
+          let nx = s;
+          if (t != null) {
+            if (s === 0) { nx = t <= 1 && !(b <= 1) ? 1 : b <= 1 && !(t <= 1) ? -1 : 0; }
+            else if (s === 1 && t > 1) { nx = 0; }
+            else if (s === -1 && b > 1) { nx = 0; }
+          }
+          const got = heldAt(id, i + 1);
+          if (got !== nx) { seam.push(tickerOf(id) + " at " + D.cs[i + 1].date + ": hand " + nx + " boxes " + got + " (top " + t + ", bottom " + b + ", held " + s + ")"); }
+          if (t != null && t <= 1 && got === 1) { prop.long++; }
+          if (b != null && b <= 1 && got === -1) { prop.short++; }
+          if (t != null && ((t <= 1 && s === -1) || (b <= 1 && s === 1)) && got === 0) { prop.twoOpens++; }
+          s = got;
+        }
+      });
+      // EVERY CANDLE, BY THE SIDE: the member held long at i + 1 is ranked first at i, the one held short ranked last - never another
+      let wrongSide = 0;
+      for (let i = 0; i + 1 < n; i++) { ids.forEach((id, j) => { const h = heldAt(id, i + 1); if (top[j][i] == null) { return; } if ((h === 1 && top[j][i] > 1) || (h === -1 && bot[j][i] > 1)) { wrongSide++; } }); }
+      const longs = D.R.filter(x => x.a >= 0 && x.side === "long"), shorts = D.R.filter(x => x.a >= 0 && x.side === "short");
+      const nLongM = new Set(longs.map(x => x.member)).size, nShortM = new Set(shorts.map(x => x.member)).size;
+      // A SHORT BOX'S %: the mirror of its member's own move between its two fills (the opens of its entry and exit sessions), by hand
+      const cand = {};
+      for (const id of new Set(shorts.map(x => x.member))) { const cj = await (await fetch("/candles?ticker=" + encodeURIComponent(id) + "&res=" + SIZES[0])).json(); cand[id] = Object.fromEntries((cj.candles || []).map(c => [c.date, c])); }
+      const pctWrong = [], closedShorts = shorts.filter(x => x.why !== "open");
+      for (const x of closedShorts) {
+        const c0 = cand[x.member][D.cs[x.a].date], c1 = cand[x.member][D.cs[x.b].date];
+        const hand = c0 && c1 ? -(c1.o / c0.o - 1) * 100 : null;
+        if (hand == null || Math.abs(hand - x.pct) > 1e-6 || Math.abs(x.p1 / x.p0 - c1.o / c0.o) > 1e-9) { pctWrong.push(tickerOf(x.member) + " " + D.cs[x.a].date + ".." + D.cs[x.b].date + ": " + x.pct + " vs hand " + hand); }
+      }
+      const lo = runs.map(g_ => g_.d0).sort().pop(), hi = runs.map(g_ => g_.d1).sort()[0];
+      const inside = g_ => g_.fills.filter(x => x[3] > lo && x[3] <= hi);
+      const said_ = runs.map(g_ => inside(g_).map(x => x.slice(0, 4).join(" ")).sort()), notAtOpen = runs.map(g_ => inside(g_).filter(x => !x[4]).length);
+      const sameMoments = said_[0].length >= 2 && said_.every(x => JSON.stringify(x) === JSON.stringify(said_[0])) && notAtOpen.every(x => x === 0);
+      const menusOk = JSON.stringify(actMenus.buy) === JSON.stringify(["buys", "buys back all that is short", "buys back a share of what is short"]) && JSON.stringify(actMenus.sell) === JSON.stringify(["sells all that remains", "sells a share of what is held", "sells short"]);
+      ok = menusOk && saysShort && ids.length >= 3 && ranked > 100 && handWrong === 0 && seam.length === 0 && both.length === 0 && wrongSide === 0 && prop.long > 0 && prop.short > 0
+        && nLongM >= 2 && nShortM >= 2 && closedShorts.length >= 1 && pctWrong.length === 0 && D.R.every(x => ids.includes(x.member) && (x.side === "long" || x.side === "short")) && hatched >= 1 && sameMoments;
+      note = "the menus " + JSON.stringify(actMenus) + " · the rule: " + said + " · " + ids.length + " members (" + ids.map(tickerOf).join(" ") + "), " + ranked + " ranks, the hand apart on " + handWrong
+        + " · positions the hand's, apart on " + seam.length + " " + JSON.stringify(seam.slice(0, 4)) + " · long and short at once " + JSON.stringify(both.slice(0, 4)) + " · held on the wrong side " + wrongSide + " · candles held long by the first " + prop.long + ", short by the last " + prop.short + ", the second open of a side change " + prop.twoOpens
+        + " · " + longs.length + " long boxes over " + nLongM + " members, " + shorts.length + " short over " + nShortM + " · short boxes' % the mirror of the opens, apart on " + JSON.stringify(pctWrong.slice(0, 4)) + " of " + closedShorts.length + " · hatched boxes on the chart " + hatched
+        + " · at " + runs.map(g_ => g_.res).join(" and ") + " inside " + lo + " .. " + hi + ": " + said_.map(x => x.length).join(" vs ") + " fills, " + JSON.stringify(notAtOpen) + " not at a session's open, the same " + sameMoments + (sameMoments ? "" : " " + said_.map(x => JSON.stringify(x.slice(0, 6))).join(" vs "));
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      activeInds.splice(n0); _ruleEdId = edWas; flush();
+      $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; $("indOn").value = onWas; $("indSres").value = sresWas; flush();
+      $("stockInterval").value = ivWas; $("stockInterval").dispatchEvent(new Event("change"));
+      selectedTicker = tkWas; _dockOpen.chart = chartWas; flush();
+    }
+    log(ok, NAME, note);
+  });
+
+  // A SHORT ON ONE STOCK: MU, 'sells short' when the close crosses below SMA 20 and 'buys back all that is short' when it crosses above, at
+  // the next open - every short box opens at the open after a cross below and closes at the open after the next cross above, by hand from
+  // the served closes and SMA; beside it the long rule written the other way holds exactly the candles the short one does not.
+  await step("a rule sells short on one stock: MU sold short at the open after its close crosses below SMA 20 and bought back at the open after it crosses above; the long rule written the other way holds every other candle", async () => {
+    const NAME = "a rule sells short on one stock: MU sold short at the open after its close crosses below SMA 20 and bought back at the open after it crosses above; the long rule written the other way holds every other candle";
+    let ok = false, note = "";
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;
+    let back = null;
+    try {
+      back = await stage({ chart: ID.MU });
+      const s20 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 20 });
+      activeInds.push(s20); flush();
+      const words = o => o.textContent.replace(/\s+/g, " ").trim();
+      const build = async lines => {                    // a rule through the editor: each line its act, [close] [word] [SMA 20], by their words
+        $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click(); flush();
+        const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id; flush();
+        await until(() => ruleVocab(indSpec(s20, 0, 10)) !== undefined && ruleVocab("close") !== undefined, 15000); flush();
+        const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+        const btn = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };
+        const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("the editor has no " + p2 + " " + f); } e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+        const pickBy = (p2, f, w) => { const o = [...(el(p2, f) || { options: [] }).options].find(o2 => words(o2) === w || words(o2).startsWith(w)); if (!o || o.disabled) { throw new Error("no entry '" + w + "' in " + p2 + " " + f + ": " + [...(el(p2, f) || { options: [] }).options].map(words).join(" | ")); } set(p2, f, o.value); };
+        while (d.rule.buy.length) { btn("dell", "buy.0"); }
+        while (d.rule.sell.length) { btn("dell", "sell.0"); }
+        for (const [side, act, word] of lines) {
+          btn("addl", side); const p2 = side + "." + (d.rule[side].length - 1);
+          pickBy(p2, "act", act);
+          set(p2 + ".while.0", "chip", "candle"); set(p2 + ".while.0", "part", "close");
+          await until(() => rowVocab(d.rule[side][d.rule[side].length - 1].while[0]) !== undefined, 15000); flush();
+          pickBy(p2 + ".while.0", "what", word); set(p2 + ".when", "obj", String(s20.id));   // a moment word: the row is the line's moment
+        }
+        execUI(set, d, "next_open", "next_open");
+        return d;
+      };
+      const short = await build([["sell", "sells short", "crosses below"], ["buy", "buys back all that is short", "crosses above"]]);
+      const saidShort = ruleText(short);
+      const long = await build([["buy", "buys", "crosses above"], ["sell", "sells all that remains", "crosses below"]]);
+      const specs = [indSpec(short, 0, 10), indSpec(long, 0, 10), indSpec(s20, 0, 10)];
+      if (specs.some(x => !x)) { throw new Error("unfinished: " + JSON.stringify(specs) + " · " + saidShort); }
+      const [e, cj] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.MU) + "&res=1D&ind=" + specs.map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.MU) + "&res=1D").then(x => x.json())]);
+      if (!e || e.error || !e.cols) { throw new Error("the server's reply: " + (e && e.error)); }
+      const err = specs.map(s_ => ((e.meta || {})[s_] || {}).error).find(x => x);
+      if (err) { throw new Error(err); }
+      const C = cj.candles.map(x => x.c), O = cj.candles.map(x => x.o), S = e.cols[specs[2]];
+      const settledK = cj.candles.findLastIndex(x => !x.forming);
+      const known = (...v) => v.every(x => x != null);
+      const dn = i => i > 0 && known(C[i - 1], S[i - 1], C[i], S[i]) && !(C[i - 1] < S[i - 1]) && C[i] < S[i];
+      const up = i => i > 0 && known(C[i - 1], S[i - 1], C[i], S[i]) && !(C[i - 1] > S[i - 1]) && C[i] > S[i];
+      // THE HAND: from flat, short at the open after a cross below; bought back at the open after the next cross above
+      const want = []; let at = null;
+      for (let i = 1; i + 1 <= settledK; i++) { if (at == null && dn(i)) { at = i + 1; } else if (at != null && up(i)) { want.push([at, i + 1]); at = null; } }
+      const RS_ = (e.rects || {})[specs[0]] || [], RL_ = (e.rects || {})[specs[1]] || [];
+      const got = RS_.filter(x => x.why !== "open").map(x => [x.a, x.b]);
+      const allShort = RS_.length > 0 && RS_.every(x => x.side === "short"), allLong = RL_.length > 0 && RL_.every(x => x.side === "long");
+      const pctOk = RS_.filter(x => x.why !== "open").every(x => Math.abs(x.pct + (O[x.b] / O[x.a] - 1) * 100) < 1e-6);
+      // THE OTHER WAY: from the first fill of either, every candle held by exactly one of the two rules
+      const held = (R, k) => R.some(x => x.a <= k && (x.why === "open" ? k <= x.b : k < x.b));
+      const first = Math.max(Math.min(...RS_.map(x => x.a), ...RL_.map(x => x.a)), 0) + 1;
+      let neither = 0, bothHeld = 0, counted = 0;
+      for (let k = first; k <= settledK; k++) { const a = held(RS_, k), b = held(RL_, k); counted++; if (a && b) { bothHeld++; } if (!a && !b) { neither++; } }
+      ok = /sells short/.test(saidShort) && /buys back all that is short/.test(saidShort) && allShort && allLong && got.length >= 5 && JSON.stringify(got) === JSON.stringify(want) && pctOk && counted > 200 && neither === 0 && bothHeld === 0;
+      note = "the rule: " + saidShort + " · " + RS_.length + " short boxes, all short " + allShort + ", the long rule's " + RL_.length + " all long " + allLong + " · closed shorts " + got.length + " against the hand's " + want.length + " the same " + (JSON.stringify(got) === JSON.stringify(want)) + (JSON.stringify(got) === JSON.stringify(want) ? "" : " " + JSON.stringify(got.slice(0, 5)) + " vs " + JSON.stringify(want.slice(0, 5)))
+        + " · each short's % the mirror of the opens " + pctOk + " · from candle " + first + ", " + counted + " candles: held by neither " + neither + ", by both " + bothHeld;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush();
+      if (back) { back(); }
+    }
+    log(ok, NAME, note);
+  });
+
   await step("both ends of one line of ranks by the return over 21 candles of each member ÷ the others: on a lifelong cluster each member's rank by it, 1 + those larger from the top and 1 + those smaller from the bottom, one member first at each end; on each member's chart a rule within the bottom 1 beside one within the top 1 holds the members at the two ends, ties sharing the better rank", async () => {
     const NAME = "both ends of one line of ranks by the return over 21 candles of each member ÷ the others: on a lifelong cluster each member's rank by it, 1 + those larger from the top and 1 + those smaller from the bottom, one member first at each end; on each member's chart a rule within the bottom 1 beside one within the top 1 holds the members at the two ends, ties sharing the better rank";
     let ok = false, note = "";
@@ -8081,7 +8310,7 @@
       set(P, "chip", "candle");
       same("name: a part", el(P, "part"), nm.parts, [empty]); same("name: its candles", el(P, "res"), nm.sizes);
       set(P, "part", "close"); same("name: read as", el(P, "rank"), nm.read_as.map(it => it.key && it.taken ? { ...it, taken: false, why: nm.parts.find(q => q.key === "close").why_rank } : it));
-      same("name: the book's position", { options: [...el(P, "chip").options].filter(o => o.value === "position") }, [{ key: "position", taken: false, why: S.grammar.reads.find(x => x.key === "entry").why_buy }]);
+      same("name: the book's position", { options: [...el(P, "chip").options].filter(o => o.value === "position") }, [{ key: "position", taken: false, why: S.grammar.reads.find(x => x.key === "entry").why_enter }]);
       same("a sell row's position", { options: [...el("sell.0.while.0", "chip").options].filter(o => o.value === "position") }, [{ key: "position", taken: true }]);
       // A NAME NO SET HOLDS: the membership a run reads, said in the menu
       selectedTicker = ID.SPY; flush();
@@ -8346,7 +8575,7 @@
       while (d.rule.sell.length) { click("dell", "sell.0"); }
       click("addl", "buy"); click("addl", "sell"); click("addl", "sell"); click("addl", "sell");
       const sellOpts = [...el("sell.0.while.0", "chip").options].map(o => o.value), buyOpts = [...el("buy.0.while.0", "chip").options].map(o => o.value);
-      const posOpt0 = p2 => [...el(p2, "chip").options].find(o => o.value === "position"), posOffered = !posOpt0("sell.0.while.0").disabled && posOpt0("buy.0.while.0").disabled && posOpt0("buy.0.while.0").textContent.includes("a sell line's");   // the position is a sell line's: greyed on a buy line, saying so
+      const posOpt0 = p2 => [...el(p2, "chip").options].find(o => o.value === "position"), posOffered = !posOpt0("sell.0.while.0").disabled && posOpt0("buy.0.while.0").disabled && posOpt0("buy.0.while.0").textContent.includes("a leaving line's");   // the position is a leaving line's: greyed on a buy line that buys, saying so
       set("buy.0.while.0", "chip", "candle"); set("buy.0.while.0", "part", "close"); set("buy.0.while.0", "what", "cross_up"); set("buy.0.when", "obj", String(s10.id)); set("buy.0", "exec", "next_open");
       const priceVsEntry = (p2, what, k) => {                    // the candle's close / high against the position's entry price + k x the ATR at entry
         set(p2, "what", what); set(p2, "obj", "position"); set(p2, "obj.addOn", true); set(p2, "obj.addK", String(k)); set(p2, "obj.addChip", String(atr.id)); set(p2, "obj.add.read", "entry");
@@ -8356,7 +8585,7 @@
       click("addc", "sell.1"); set("sell.1.while.1", "chip", "position"); set("sell.1.while.1", "part", "sold");
       await until(() => rowVocab(d.rule.sell[1].while[1]) !== undefined, 15000); flush();
       set("sell.1.while.1", "what", "above"); set("sell.1.while.1", "num", "0"); set("sell.1.while.1", "not", true);
-      set("sell.1", "partOn", "share"); set("sell.1", "partPct", "50"); set("sell.1", "exec", "resting");
+      set("sell.1", "act", "leave-share"); set("sell.1", "partPct", "50"); set("sell.1", "exec", "resting");
       set("sell.2.while.0", "chip", "candle"); set("sell.2.while.0", "part", "close"); set("sell.2.while.0", "what", "below"); set("sell.2.while.0", "obj", String(s10.id));
       click("addc", "sell.2"); set("sell.2.while.1", "chip", "position"); set("sell.2.while.1", "part", "sold");
       await until(() => rowVocab(d.rule.sell[2].while[1]) !== undefined, 15000); flush();
@@ -8387,7 +8616,7 @@
       const legsIn = B.legs.filter(x => x.why !== "open" && !x.carried).map(lk), boxesIn = R.filter(x => x.a >= 0 && cs[x.a].t > B.starts[0] && cs[x.b].tEnd <= bEnd).map(rk);
       const seam = legsIn.length >= 3 && legsIn.join() === boxesIn.join() && B.legs.some(x => x.parts) && Math.abs(bt.ledger.resid) < 1e-9;
       ok = posOffered && restOffer && asWritten && said && parts && seam;
-      note = "the position offered in sell lines only=" + posOffered + " | resting offered to the reaching row alone=" + restOffer + " | the rows as written=" + asWritten + " | the words say the share, + k x line, at entry, the guard=" + said
+      note = "the position offered in leaving lines only=" + posOffered + " | resting offered to the reaching row alone=" + restOffer + " | the rows as written=" + asWritten + " | the words say the share, + k x line, at entry, the guard=" + said
         + " | " + R.length + " trades, " + parted.length + " sold in parts - half at the entry + 2.25 x the deciding close's ATR, parts summing to the whole, the gain their weighted sum=" + parts
         + " | the Signal test's " + legsIn.length + " trades inside its window are the chart's " + boxesIn.length + ", part for part, its ledger reconciling=" + seam + (seam ? "" : " (Signal test " + legsIn.slice(0, 2).join(" ; ") + " · chart " + boxesIn.slice(0, 2).join(" ; ") + ")");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }

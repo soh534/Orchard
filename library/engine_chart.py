@@ -823,6 +823,42 @@ def _selftest():
         RS_d.lines_of = lines_was
     chk("ONE DECODE OF A RULE PER ASK: read twice inside an ask, checked once and each reader its own copy (one's change is not the other's); outside an ask, each read checks it",
         inside == 1 and outside == 2 and "slots" not in r2 and x1 is x2, (inside, outside, r2.get("slots")))
+    # A RULE OF THE MEMBER WITH BOTH SIDES: each member's run on its own candles, every box tagged with its member and its side - a long
+    # where its buy line entered, a short where its sell line entered - drawn on its line (its level over its close, one factor a member),
+    # a short box's % the mirror of the member's own move between its fills; by hand on two members of a hand group (closes ->
+    # A 100 100 100 106 109 99 97 104 108 103 98 97, B 50 50 50 48 46 47 49 48 45 44 46 47, each candle opening at the close before)
+    import group_line as GL_m
+    k_m = cal.index("2025-03-03")
+    days_m = cal.dates[k_m:k_m + 12]
+    cl_m = {"A": [100, 100, 100, 106, 109, 99, 97, 104, 108, 103, 98, 97], "B": [50, 50, 50, 48, 46, 47, 49, 48, 45, 44, 46, 47]}
+    rows_m = {n: [{"date": d, "o": float(c_[max(i - 1, 0)]), "h": float(max(c_[max(i - 1, 0)], c_[i])), "l": float(min(c_[max(i - 1, 0)], c_[i])), "c": float(c_[i]), "v": 1, "vw": float(c_[i])} for i, d in enumerate(days_m)] for n, c_ in cl_m.items()}
+    src_m = TL.TapeSource({n: [(DAY, rs_), (FINE, [{"t": cal.open(r_["date"]), "o": r_["o"], "h": r_["h"], "l": r_["l"], "c": r_["c"], "v": 1} for r_ in rs_])] for n, rs_ in rows_m.items()})
+    cands_m = [{"date": d, "dateStart": d, "t": span_ms(d)[0], "tEnd": span_ms(d)[1], "c": 1.0} for d in days_m]
+    fac = {"A": 2.0, "B": 0.5}                                                # each member's line over its close
+    import rules as RL_m
+    import rule_strategy as RS_m
+    ab, bl = {"src": "close", "what": "above", "obj": {"src": "sma:3"}}, {"src": "close", "what": "below", "obj": {"src": "sma:3"}}
+    rule_m = {"buy": [{"while": [ab], "exec": "next_open"}, {"while": [ab], "exec": "next_open", "act": "leave"}],
+              "sell": [{"while": [bl], "exec": "next_open"}, {"while": [bl], "exec": "next_open", "act": "enter"}]}
+    RL_m.check(rule_m)
+    was_m = (GL_m.member_lines, globals()["_member_source"], __import__("indicators").series_candles)
+    GL_m.member_lines = lambda recipe, avg, res, t0, t1: {"members": ["A", "B"], "m": [[fac[n] * c_ for c_ in cl_m[n]] for n in ("A", "B")]}
+    globals()["_member_source"] = lambda group, specs, m, res, cut, source, cal_: src_m
+    __import__("indicators").series_candles = lambda m, *a_, **k_: [{"t": span_ms(d)[0], "tEnd": span_ms(d)[1], "c": float(c_)} for d, c_ in zip(days_m, cl_m[m])]
+    try:
+        _CACHE.clear()
+        got_m = _members({"recipe": None, "avg": None}, rule_m, RS_m.lines_of(rule_m, DAY), cands_m, DAY, None, None, cal, (None, None))
+    finally:
+        GL_m.member_lines, globals()["_member_source"], __import__("indicators").series_candles = was_m
+    boxes = sorted((x["member"], x["side"], x["a"], x["b"], round(x["p0"], 9), round(x["p1"], 9), x["why"] == "open") for x in got_m["rects"])
+    hand_b = sorted([("A", "long", 4, 6, 212.0, 198.0, False), ("A", "short", 7, 8, 194.0, 208.0, False), ("A", "long", 9, 10, 216.0, 206.0, False), ("A", "short", 11, 11, 196.0, 194.0, True),
+                     ("B", "short", 4, 7, 24.0, 24.5, False), ("B", "short", 9, 11, 22.5, 23.0, False)])
+    pct_m = {(x["member"], x["a"]): x["pct"] for x in got_m["rects"]}
+    chk("A RULE OF THE MEMBER WITH BOTH SIDES, by hand: A bought at 4 (106 > SMA 102), sold at 6 (99 < 104.7), short at 7 (97 < 101.7, flat: two opens), bought back at 8 (104 > 100), bought at 9, sold at 10, "
+        "short at 11 and held; B short at 4 (48 < 49.3), bought back at 7 (49 > 47.3), short at 9, bought back at 11 - every box tagged with its member and its side, drawn at the member's factor (A x 2, B x 0.5); "
+        "a short box's %% the mirror of its member's own opens: A 97 -> 104 is %.4f %%, B 48 -> 49 %.4f %%" % (-(104 / 97 - 1) * 100, -(49 / 48 - 1) * 100),
+        boxes == hand_b and abs(pct_m[("A", 7)] + (104 / 97 - 1) * 100) < 1e-9 and abs(pct_m[("B", 4)] + (49 / 48 - 1) * 100) < 1e-9 and abs(pct_m[("B", 9)] + (46 / 45 - 1) * 100) < 1e-9
+        and got_m["meta"]["members"] == ["A", "B"] and got_m["meta"]["trades"] == 5, (boxes, pct_m, got_m["meta"]))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

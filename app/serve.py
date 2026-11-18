@@ -2677,7 +2677,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     raw_ = g("rule")[5:]
                     rule_ = json.loads(_b64.urlsafe_b64decode(raw_ + "=" * (-len(raw_) % 4)).decode("utf-8"))
                     end_, lv_ = _rs.lines_facts(rule_, g("res"), (g("chart") or None))   # on the chart's candles: which words the rule reads on its own decides what can rest
-                    body_ = _exe.panel_lines(tuple(ln.get("exec") or "" for ln in rule_["buy"]), tuple(ln.get("exec") or "" for ln in rule_["sell"]), rule_.get("unclear"), end_, lv_)
+                    body_ = _exe.panel_lines(tuple(ln.get("exec") or "" for ln in rule_["buy"]), tuple(ln.get("exec") or "" for ln in rule_["sell"]), _rl.entering(rule_), rule_.get("unclear"), end_, lv_)
                 else:
                     body_ = _exe.panel(g("end") == "1", g("entry"), g("exit"), g("trail") == "1", g("form"))
                 self._reply(json.dumps(body_).encode(), code=200)

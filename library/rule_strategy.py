@@ -51,7 +51,15 @@ them. Nothing here prices a fill.
   the others. THE BOOK'S LINES (2026-10-18): the candles held (the closes of that size's candles since the buy filled - matcher.position's
   fill) and the last trade's gain in percent (matcher.last_closed) - before the first trade there is none, which is known: a row on its
   gain is false, its negation true (a value not known yet is another thing). EVENT FACTS: delay = candles from the pivot to the candle that confirms it (a turn) / from the broken level's confirmation
-  to the break (a break) - for a resting order, as it is if the next candle confirms it. Long only.
+  to the break (a break) - for a resting order, as it is if the next candle confirms it.
+  A LINE MOVES ONE SIGNED POSITION (rules: a line's act): the state at a close is flat, held long or held short. Flat, an entering buy line
+  that fires buys and an entering sell line that fires sells short (both at one close: nothing), the universe asked for either; held long,
+  the leaving sell lines act; held short, the leaving buy lines act, the mirror - the share bought back the largest any firing line asks,
+  the resting ones at their levels, one group. An entering line never fires while anything is held, a leaving line never on the other
+  side's position, so a name goes from long to short in two opens. An entry carries its own side's exits from its fill (a buy the leaving
+  sell lines, a sale short the leaving buy lines). The position's lines read the same for a short: its entry price is the price it was
+  sold at, the candles held and since entry count from that fill, the share sold is the share bought back, and the last trade's gain is
+  the mirror of the price's move (trades.gain: its side times the move).
 
   decision_res(rule, chart_res)               the candle size the rule steps at: the finest its words read
   lines_facts(rule, chart_res) what each line's execution rests on: (the lines ending their candle, the lines with a level)
@@ -75,6 +83,7 @@ import rules as RL
 import simulate as S
 import stepwise as SW
 import swings as _sw
+import trades as TRD
 import exchange_time as XT
 from memo import Memo
 
@@ -560,11 +569,16 @@ def lines_of(rule, chart_res="1D", chart=None):
     the one law)."""
     RL.check(rule, chart)
     end_input, levels = lines_facts(rule, chart_res, chart)
-    return E.Lines(tuple(ln["exec"] for ln in rule["buy"]), tuple(ln["exec"] for ln in rule["sell"]), rule.get("unclear")).check(end_input, levels)
+    return E.Lines(tuple(ln["exec"] for ln in rule["buy"]), tuple(ln["exec"] for ln in rule["sell"]), frozenset(RL.entering(rule)), rule.get("unclear")).check(end_input, levels)
 
 
 def _num(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _out_side(q):
+    """THE SIDE WHOSE LEAVING LINES MOVE A POSITION OF SIGN q BACK TOWARD NOTHING: a long's sell lines, a short's buy lines."""
+    return "sell" if q > 0 else "buy"
 
 
 FILL = object()                                                     # the entry price of the position an entry decision opens: its fill, not known yet
@@ -659,10 +673,10 @@ class Rule(CS.CandleStrategy):
         self._i = -1
         self._pos = None                                            # the position the book holds at this decision (matcher.position) - read, never kept
         self._last = None                                           # the last position it closed (matcher.last_closed)
-        self._held_q = 0.0                                          # what the fills drawn so far hold: the chart's position column
+        self._held_q = 0.0                                          # what the fills drawn so far hold, signed: the chart's position column
         self.cols = {"date": [], "t": [], "t_end": [], "pos": []}
         self.fl = []                                                # the fills in the chart's words: (bar, in | out, price, why, quantity)
-        return {"nf": 0, "buy": False, "sell": None}                # what the last close decided for the next open: a buy, the share to sell (1: all that remains)
+        return {"nf": 0, "buy": False, "short": False, "sell": None}   # what the last close decided for the next open: a buy, a sale short, the share of what is held to give back (1: all that remains)
 
     # ---- the words, one candle at a time
     def _step(self, c):
@@ -952,13 +966,13 @@ class Rule(CS.CandleStrategy):
         finally:
             self._t_step = saved
 
-    def _firing(self, part, kind):
-        """The lines of a side acting `kind` (next_open at a close, at_close before one) that fire on the candle just stepped - each read only
-        at its own words' closes (_due): its when happened on it (its conditions as known at the close before, when the event was armed),
-        or - a line of conditions alone - they hold at its close."""
+    def _firing(self, part, kind, act):
+        """The lines of a side doing `act` (enter | leave) and acting `kind` (next_open at a close, at_close before one) that fire on the
+        candle just stepped - each read only at its own words' closes (_due): its when happened on it (its conditions as known at the close
+        before, when the event was armed), or - a line of conditions alone - they hold at its close."""
         out = []
         for j, ln in enumerate(self.rule[part]):
-            if ln["exec"] != kind or not self._due(part, j):
+            if ln["exec"] != kind or RL.act_of(part, ln) != act or not self._due(part, j):
                 continue
             wh = ln.get("when")
             if wh is not None:
@@ -977,17 +991,18 @@ class Rule(CS.CandleStrategy):
                 out.append(j)
         return out
 
-    def _share(self, js):
-        """The share of what is held a sell decision sells: the largest any firing line asks (a line saying none: all that remains, 1)."""
-        return max((self.rule["sell"][j].get("part", 1.0) for j in js), default=None)
+    def _share(self, side, js):
+        """The share of what is held a leaving decision gives back: the largest any firing line of `side` asks (a line saying none: all that
+        remains, 1)."""
+        return max((self.rule[side][j].get("part", 1.0) for j in js), default=None)
 
-    def _resting(self, side):
-        """The orders a side's resting lines rest for the next candle, as known at this close: (kind, level, why, line) per line whose other
-        conditions hold - at its swing event's level, or at the level its reaching row's object stands at (the highest of it for the high to
-        reach up to, the lowest for the low to reach down to; an entry decision's: (FILL, delta) - the fill + delta)."""
+    def _resting(self, side, act):
+        """The orders a side's resting lines doing `act` rest for the next candle, as known at this close: (kind, level, why, line) per line
+        whose other conditions hold - at its swing event's level, or at the level its reaching row's object stands at (the highest of it for
+        the high to reach up to, the lowest for the low to reach down to; an entry decision's: (FILL, delta) - the fill + delta)."""
         out = []
         for j, ln in enumerate(self.rule[side]):
-            if ln["exec"] != "resting":
+            if ln["exec"] != "resting" or RL.act_of(side, ln) != act:
                 continue
             kind_, row, way = self._trig[(side, j)]
             if kind_ == "swing":
@@ -1009,14 +1024,16 @@ class Rule(CS.CandleStrategy):
 
     # ---- fills, drawn
     def _draw_fill(self, f, i):
-        """A fill on the chart's candles: in or out, its price and quantity (a part sold leaves the rest held)."""
-        q = f["qty"]
-        if f["side"] == "BUY":
-            self.fl.append((i, "in", f["price"], "entry", q))
-            self._held_q += q
+        """A fill on the chart's candles: in (it moves the one signed position away from nothing) or out (back toward it), its price and
+        quantity (a part given back leaves the rest held)."""
+        q = f["qty"] * RL.SIDE_OF[f["side"].lower()]
+        if abs(self._held_q) <= TRD.FLAT or (q > 0) == (self._held_q > 0):
+            self.fl.append((i, "in", f["price"], "entry", f["qty"]))
         else:
-            self.fl.append((i, "out", f["price"], f["why"] or "signal", q))
-            self._held_q = max(0.0, self._held_q - q)
+            self.fl.append((i, "out", f["price"], f["why"] or "signal", f["qty"]))
+        self._held_q += q
+        if abs(self._held_q) <= TRD.FLAT:
+            self._held_q = 0.0
 
     # ---- the decision
     def decide(self, door, book, state):
@@ -1041,7 +1058,7 @@ class Rule(CS.CandleStrategy):
                 self.cols["date"].append(bar["date"])
                 self.cols["t"].append(bar["t"])
                 self.cols["t_end"].append(bar["t_end"])
-                self.cols["pos"].append(1 if self._held_q > 1e-12 else 0)
+                self.cols["pos"].append(1 if self._held_q > TRD.FLAT else -1 if self._held_q < -TRD.FLAT else 0)   # the one signed position's side: long 1, short -1
         for f in fills[k:]:
             self._draw_fill(f, self._i + 1)
         now = door.now()
@@ -1076,37 +1093,47 @@ class Rule(CS.CandleStrategy):
         return self._name in u["list"]
 
     def _decide_close(self, st, kind):
-        """At a close (or before it): whether a buy line acting `kind` fires while flat - and the name is in the rule's universe at that
-        moment (2026-10-20) -, the share a selling one sells while held (a name that left the universe is still sold)."""
-        held = self._pos is not None
-        st["buy"] = (not held) and bool(self._firing("buy", kind)) and self._in_universe(self._t_step)
-        st["sell"] = self._share(self._firing("sell", kind)) if held else None
+        """At a close (or before it), THE ONE SIGNED POSITION'S NEXT MOVE: flat - whether a buy line that enters fires (a buy) and whether a
+        sell line that enters fires (a sale short), each while the name is in the rule's universe at that moment (2026-10-20), both at one
+        close ordering nothing; held - the share the leaving lines of the side that moves it back toward nothing give back (a long's sell
+        lines, a short's buy lines; a name that left the universe still leaves). An entering line never fires while anything is held, a
+        leaving line never on the other side's position: a name goes from long to short in two opens."""
+        if self._pos is None:
+            up, down = bool(self._firing("buy", kind, "enter")), bool(self._firing("sell", kind, "enter"))
+            ok = (up or down) and self._in_universe(self._t_step)    # the universe asked only where a line fires
+            st["buy"], st["short"], st["sell"] = ok and up and not down, ok and down and not up, None
+            return
+        side = _out_side(self._pos["qty"])
+        st["buy"], st["short"], st["sell"] = False, False, self._share(side, self._firing(side, kind, "leave"))
 
     def _orders(self, st, bar, book):
         ends = CS.ends_session(self._cal, bar["t_close"])   # its close is the session's: an order for after it goes at the next open
         grp = "r%d" % bar["i"]
         out = []
         moment = self.ex.moment
-        if self._pos is not None:                                    # held: the resting sell lines at their levels, and what the close decided - one group, so what one sells the others no longer do
+        if self._pos is not None:                                    # held: the resting leaving lines at their levels, and what the close decided - one group, so what one gives back the others no longer do
+            side = _out_side(book.pos)
             qty = abs(book.pos)
-            for kind, lvl, why, j in self._resting("sell"):
-                out.append(M.Order("SELL", kind, lvl, qty * self.rule["sell"][j].get("part", 1.0), why, oca=grp))
+            for kind, lvl, why, j in self._resting(side, "leave"):
+                out.append(M.Order(side.upper(), kind, lvl, qty * self.rule[side][j].get("part", 1.0), why, oca=grp))
             if st["sell"] is not None:
-                out.append(E.act(moment, "SELL", qty * st["sell"], "signal", reached=True, ends_session=ends, oca=grp))
+                out.append(E.act(moment, side.upper(), qty * st["sell"], "signal", reached=True, ends_session=ends, oca=grp))
             return out
-        self._pos = FILL                                             # an entry decision: the sell lines priced for the position it opens - nothing sold, its entry price its fill
+        self._pos = FILL                                             # an entry decision: the leaving lines priced for the position it opens - nothing given back, its entry price its fill
         try:
-            kids = tuple(M.Child("SELL", kind, level=None if isinstance(lvl, tuple) else lvl, delta=lvl[1] if isinstance(lvl, tuple) else None,
-                                 part=self.rule["sell"][j].get("part"), why=why) for kind, lvl, why, j in self._resting("sell"))
-            rest = self._resting("buy")
+            kids = {s_: tuple(M.Child(_out_side(RL.SIDE_OF[s_]).upper(), kind, level=None if isinstance(lvl, tuple) else lvl, delta=lvl[1] if isinstance(lvl, tuple) else None,
+                                      part=self.rule[_out_side(RL.SIDE_OF[s_])][j].get("part"), why=why) for kind, lvl, why, j in self._resting(_out_side(RL.SIDE_OF[s_]), "leave"))
+                    for s_ in ("buy", "sell")}                       # each entry's own exits: a buy's the leaving sell lines, a sale short's the leaving buy lines
+            rest = [(s_,) + r_ for s_ in ("buy", "sell") for r_ in self._resting(s_, "enter")]
         finally:
             self._pos = None
-        for kind, lvl, why, _j in rest:
+        for s_, kind, lvl, why, _j in rest:
             if isinstance(lvl, tuple):
-                continue                                             # a buy's level is never the fill it would make
-            out.append(M.Order("BUY", kind, lvl, 1.0, why, oca=grp if len(rest) > 1 else None, children=kids))
-        if st["buy"]:
-            out.append(E.act(moment, "BUY", 1.0, "entry", reached=True, ends_session=ends, children=kids))
+                continue                                             # an entry's level is never the fill it would make
+            out.append(M.Order(s_.upper(), kind, lvl, 1.0, why, oca=grp if len(rest) > 1 else None, children=kids[s_]))   # the resting entries of both sides one group: one entry, never two
+        for s_, fires in (("buy", st["buy"]), ("sell", st["short"])):
+            if fires:
+                out.append(E.act(moment, s_.upper(), 1.0, "entry", reached=True, ends_session=ends, children=kids[s_]))
         return out
 
 
@@ -1660,6 +1687,91 @@ def _selftest():
     chk("lines with no when at the next open: close 106 > SMA 102 on bar 3 -> in at bar 4's open 107; 99 < 104.7 on bar 5 -> out at bar 6's open 98; 104 > 100 on bar 7 -> in at bar 8's open 105",
         ro == [(4, "in", 107.0), (6, "out", 98.0), (8, "in", 105.0)], ro)
     chk("...and at the close, judged a minute before it on the candle so far: in at 106 (bar 3), out at 99 (bar 5), in at 104 (bar 7)", rc == [(3, "in", 106.0), (5, "out", 99.0), (7, "in", 104.0)], rc)
+
+    # ---- A LINE MOVES ONE SIGNED POSITION: a sell line that enters sells short, a buy line that leaves buys back - by hand on small tapes
+    def run_s(rule, rows, *ex):
+        """(fills as (bar, in | out, price, BUY | SELL, quantity), the run's final book) - each fill's side read from the book's record."""
+        cs, sr = mk(rows)
+        r = run_rule("T", XR(rule, *ex) if ex else rule, sr, cal, end=_rig_end(cal, cs[-1]["date"]))[0]   # a rule whose lines state their own execution, as it is
+        bk = r["result"].fills
+        return [(b, a, round(px, 4), f["side"], round(f["qty"], 6)) for (b, a, px, *_w), f in zip(r["fills"], bk)], r
+    SHORT_ = lambda w_: dict(w_, act="enter")
+    BACK_ = lambda w_: dict(w_, act="leave")
+    up3, dn3 = {"while": [above3]}, {"while": [below3]}
+    sh1, _r = run_s({"sell": [SHORT_(dn3)], "buy": [BACK_(up3)]}, st6, *NN)
+    chk("SELLS SHORT AND BUYS BACK, by hand (closes 100 100 100 106 109 99 97 104 108, SMA 3): 99 < 104.7 on bar 5 -> sold short at bar 6's open 98; 104 > 100 on bar 7 -> bought back at bar 8's open 105; "
+        "the long rule's entries on bars 3 and 8 (above its SMA) buy nothing - a short-only rule enters only short; the trade a short, its gain the mirror -(105 / 98 - 1)",
+        sh1 == [(6, "in", 98.0, "SELL", 1.0), (8, "out", 105.0, "BUY", 1.0)] and _r["cols"]["pos"][6:8] == [-1, -1] and _r["cols"]["pos"][8] == 0
+        and abs(TRD.gain(TRD.of_fills(_r["result"].fills)[0]) + (105 / 98 - 1)) < 1e-12 and TRD.of_fills(_r["result"].fills)[0]["side"] == -1, (sh1, _r["cols"]["pos"]))
+    two, _r = run_s({"buy": [up3, BACK_(up3)], "sell": [dn3, SHORT_(dn3)]}, st6, *NN)
+    chk("AN ENTERING LINE NEVER FIRES WHILE ANYTHING IS HELD, A LEAVING LINE NEVER ON THE OTHER SIDE: bought at bar 4 (106 > 102 on bar 3); on bar 5 (below) the long is sold at bar 6 and the sale short "
+        "waits - it fires on bar 6 (97 < 101.7), short at bar 7's open 97; on bar 7 (above) the short is bought back at bar 8 and the buy waits: long to short takes two opens, never one order",
+        two == [(4, "in", 107.0, "BUY", 1.0), (6, "out", 98.0, "SELL", 1.0), (7, "in", 97.0, "SELL", 1.0), (8, "out", 105.0, "BUY", 1.0)], two)
+    always = {"src": "close", "what": "above", "obj": {"num": 0}}
+    never = {"src": "close", "what": "below", "obj": {"num": 0}}
+    none_, _r = run_s({"buy": [{"while": [always]}, BACK_({"while": [never]})], "sell": [SHORT_({"while": [always]}), {"while": [never]}]}, st6, *NN)
+    chk("BOTH ENTERING LINES AT ONE FLAT CLOSE ORDER NOTHING: a buy and a sale short that fire at every close - no fill, no order resting", none_ == [] and not _r["result"].book.orders and _r["result"].book.pos == 0, (none_, _r["result"].book.orders))
+    half, _r = run_s({"sell": [SHORT_(dn3)], "buy": [BACK_(dict(up3, part=0.5))]}, st6, *NN)
+    chk("A SHARE BOUGHT BACK LEAVES THE REST SHORT: sold short at bar 6 (98), half bought back at bar 8's open (105) - the book holds -0.5, the trade open with half of it",
+        half == [(6, "in", 98.0, "SELL", 1.0), (8, "out", 105.0, "BUY", 0.5)] and abs(_r["result"].book.pos + 0.5) < 1e-12 and _r["cols"]["pos"][8] == -1, (half, _r["result"].book.pos))
+    tape_r = [{"o": 100, "h": 100, "l": 100, "c": 100}] * 3 + [{"o": 100, "h": 101, "l": 94, "c": 95}, {"o": 96, "h": 99, "l": 95, "c": 97}, {"o": 97, "h": 112, "l": 96, "c": 108},
+                                                              {"o": 107, "h": 108, "l": 100, "c": 101}, {"o": 100, "h": 100, "l": 88, "c": 89}]
+    stop_r = {"exec": "resting", "act": "leave", "while": [{"src": "high", "what": "above", "obj": {"num": 110}}]}
+    tgt_r = {"exec": "resting", "act": "leave", "while": [{"src": "low", "what": "below", "obj": {"src": "position:entry", "add": {"k": -0.1, "src": "close", "at": "entry"}}}]}
+    rr_, _r = run_s({"sell": [dict(SHORT_(dn3), exec="next_open")], "buy": [stop_r, tgt_r]}, tape_r)
+    chk("THE RESTING BUY-BACK LINES, by hand: 95 < SMA 3 98.3 on bar 3 -> short at bar 4's open 96, the stop resting above at 110 and the target below at the entry - 0.1 x the close at entry "
+        "(96 - 9.5 = 86.5); bar 5 trades up to 112 -> bought back AT the stop 110; 101 < 102 on bar 6 -> short at bar 7's open 100, its target 100 - 10.1 = 89.9, and bar 7 trades down to 88 -> bought back AT 89.9",
+        rr_ == [(4, "in", 96.0, "SELL", 1.0), (5, "out", 110.0, "BUY", 1.0), (7, "in", 100.0, "SELL", 1.0), (7, "out", 89.9, "BUY", 1.0)], rr_)
+    # THE MIRROR: a short-only rule on a tape is the long-only rule on the tape turned over (each price K - p: the high the low), fill for fill
+    K_ = 2 * max(c["h"] for c in tape)
+    mirror = [{"o": K_ - c["o"], "h": K_ - c["l"], "l": K_ - c["h"], "c": K_ - c["c"]} for c in tape]
+    xdn, xup = {"src": "close", "what": "cross_down", "obj": {"src": "sma:5"}}, {"src": "close", "what": "cross_up", "obj": {"src": "sma:5"}}
+    stop_s = {"exec": "resting", "act": "leave", "while": [{"src": "high", "what": "above", "obj": {"src": "position:entry", "add": {"k": 0.3, "src": "atr:5", "at": "entry"}}}]}
+    stop_l = {"exec": "resting", "while": [{"src": "low", "what": "below", "obj": {"src": "position:entry", "add": {"k": -0.3, "src": "atr:5", "at": "entry"}}}]}
+    ms_, rs_m = run_s({"sell": [{"when": xdn, "exec": "next_open", "act": "enter"}], "buy": [{"when": xup, "exec": "next_open", "act": "leave"}, stop_s]}, tape)
+    ml_, rl_m = run_s({"buy": [{"when": xup, "exec": "next_open"}], "sell": [{"when": xdn, "exec": "next_open"}, stop_l]}, mirror)
+    trs, trl = TRD.of_fills(rs_m["result"].fills), TRD.of_fills(rl_m["result"].fills)
+    gains = [(TRD.gain(a_, a_["parts"][-1]["price"] if a_["held"] else None), TRD.gain(b_, b_["parts"][-1]["price"] if b_["held"] else None)) for a_, b_ in zip(trs, trl) if not a_["held"]]
+    chk("THE MIRROR: the short-only rule (sells short when the close crosses below SMA 5, buys back above it or at its stop the entry + 0.3 x the ATR 5 at entry) on a jagged gapping tape is the long-only rule "
+        "on the tape turned over (K - each price, the high the low) fill for fill - the same candles, each price K - the other's, its stop's fills too; each trade's gain in dollars the same, its sign the same (%d fills, %d trades)" % (len(ms_), len(gains)),
+        len(ms_) >= 10 and len(ms_) == len(ml_) and all(a_[:2] == b_[:2] and a_[4] == b_[4] and {a_[3], b_[3]} == {"BUY", "SELL"} for a_, b_ in zip(ms_, ml_))
+        and all(abs(f_s["price"] + f_l["price"] - K_) < 1e-9 and f_s["kind"] == f_l["kind"] and f_s["t"] == f_l["t"] for f_s, f_l in zip(rs_m["result"].fills, rl_m["result"].fills))
+        and len(gains) >= 4 and all((g_s > 0) == (g_l > 0) for g_s, g_l in gains)
+        and all(abs(a_["side"] * (a_["parts"][-1]["price"] - a_["entry"]) - b_["side"] * (b_["parts"][-1]["price"] - b_["entry"])) < 1e-6 for a_, b_ in zip(trs, trl) if not a_["held"]),
+        (ms_[:6], ml_[:6], gains[:4]))
+    stops_hit = [f for f in rs_m["result"].fills if f["side"] == "BUY" and f["kind"] == "STP"]
+    chk("...and the stop above acts in it: the short is bought back at its stop on some trades (%d)" % len(stops_hit), len(stops_hit) >= 1, len(stops_hit))
+
+    # EVERY POSITION WORD READ FOR A SHORT, by the engine at each decision, equals the hand's: the entry price its sale's price, the candles held
+    # the closes since that fill, the share sold the share bought back, the highest high and the lowest low since entry, the last trade's gain
+    # the mirror of its price's move in percent
+    class _Words(Rule):
+        def _decide_close(self, st, kind):
+            got = None
+            if self._pos is not None:
+                got = (self._line("position:entry", 0, {}), self._line("position:held", 0, {}), self._line("position:sold", 0, {}),
+                       self._line("high", 0, {"take": "highest", "since": "entry"}), self._line("low", 0, {"take": "lowest", "since": "entry"}))
+            g_ = self._line("trade:gain", 0, {})
+            self.said.append((self._i, got, None if g_ is NO_TRADE else round(g_, 9)))
+            Rule._decide_close(self, st, kind)
+    pos_rows = [{"o": 100, "h": 100, "l": 100, "c": 100}] * 3 + [{"o": 100, "h": 101, "l": 94, "c": 95}, {"o": 96, "h": 98, "l": 93, "c": 94}, {"o": 93, "h": 95, "l": 91, "c": 92},
+                                                                {"o": 92, "h": 100, "l": 92, "c": 99}, {"o": 100, "h": 102, "l": 99, "c": 101}, {"o": 102, "h": 103, "l": 89, "c": 90}, {"o": 91, "h": 92, "l": 87, "c": 88}]
+    keep_ = {"while": [{"src": "close", "what": "above", "obj": {"src": "high", "take": "highest", "since": "entry"}}, {"src": "close", "what": "below", "obj": {"src": "low", "take": "lowest", "since": "entry"}}], "act": "leave"}   # never fires: the stretches since entry kept
+    sold_ = {"src": "position:sold", "what": "above", "obj": {"num": 0}}
+    rule_w = XR({"sell": [SHORT_(dn3)], "buy": [BACK_(dict(up3, part=0.5)), BACK_({"while": [above3, sold_]}), keep_]}, *NN)
+    cs_w, sr_w = mk(pos_rows)
+    stg_w = _Words("T", rule_w)
+    stg_w.said = []
+    run_w = S.Run(stg_w, ["T"], cal, "auto", stg_w.ex.matcher_unclear)
+    run_w.go(sr_w, _rig_end(cal, cs_w[-1]["date"]))
+    fw = [(f["side"], f["price"], f["qty"]) for f in run_w.result(sr_w).fills]
+    hand_w = [(3, None, None), (4, (96, 1, 0.0, 98, 93), None), (5, (96, 2, 0.0, 98, 91), None), (6, (96, 3, 0.0, 100, 91), None), (7, (96, 4, 0.5, 102, 91), None),
+              (8, None, round(-100 * (0.5 * (100 / 96 - 1) + 0.5 * (102 / 96 - 1)), 9)), (9, (91, 1, 0.0, 92, 87), round(-100 * (0.5 * (100 / 96 - 1) + 0.5 * (102 / 96 - 1)), 9))]
+    said_w = [(i_, None if g_ is None else tuple(round(x_, 9) for x_ in g_), t_) for i_, g_, t_ in stg_w.said if i_ >= 3]
+    chk("EVERY POSITION WORD READ FOR A SHORT, by hand: sold short at bar 4's open 96 (95 < 98.3); at each close after, the entry price 96, the candles held 1, 2, 3, 4, the share bought back 0 then 0.5 "
+        "(half at bar 7's open 100: 99 > 95 on bar 6), the highest high since entry 98 -> 100 -> 102 and the lowest low 93 -> 91; the rest bought back at bar 8's open 102 (some sold, 101 > 97.3); "
+        "flat at bar 8 the last trade's gain the mirror, -(0.5 x (100/96 - 1) + 0.5 x (102/96 - 1)) in percent; short again at bar 9's open 91 (90 < 96.7): its own entry, held 1, its own stretch",
+        fw == [("SELL", 96.0, 1.0), ("BUY", 100.0, 0.5), ("BUY", 102.0, 0.5), ("SELL", 91.0, 1.0)] and said_w == hand_w, (fw, said_w))
     dl_ = {}
     w3 = SwingWords(SWs)
     for i, c in enumerate(tape):

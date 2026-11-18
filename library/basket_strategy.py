@@ -136,6 +136,8 @@ def rule_basket(line, membership, rule, res="1D", follow="rebal"):
         raise ValueError(NEXT_OPEN_ONLY)
     if any("part" in ln for ln in rule.get("sell") or []):
         raise ValueError("a cluster's basket buys and sells one unit: a sell line sells all of it")
+    if RL.entering(rule) != {("buy", i) for i in range(len(rule.get("buy") or []))}:
+        raise ValueError(SHORT_NOT_BUILT + " - a line that sells short or buys back is no basket's")
     why = refusal(rule)
     if why:
         raise ValueError(why)
@@ -501,15 +503,16 @@ def _selftest():
                 lambda: rule_basket(L, MA, XN({"buy": [{"while": [{"src": "sma:5~/~adx:14", "what": "above", "obj": {"num": 1}}]}], "sell": rule["sell"]})),
                 lambda: swing_basket(L, MA, "swturn", [3], NN),
                 lambda: swing_basket(L, MA, "swturnshortcl", [3], NN),
-                lambda: swing_basket(L, MA, "swturncl", [3], E.Execution("resting", "resting"))):
+                lambda: swing_basket(L, MA, "swturncl", [3], E.Execution("resting", "resting")),
+                lambda: rule_basket(L, MA, XN({"sell": [dict(rule["sell"][0], act="enter")], "buy": [dict(rule["buy"][0], act="leave")]}))):
         try:
             mk_()
             bad.append(None)
         except ValueError as e:
             bad.append(str(e))
-    chk("refused, each said: an execution other than the next open; swings read on highs and lows; an indicator that reads highs and lows; a ratio with such a side; a swing strategy on highs and lows, its short side, its resting orders",
+    chk("refused, each said: an execution other than the next open; swings read on highs and lows; an indicator that reads highs and lows; a ratio with such a side; a swing strategy on highs and lows, its short side, its resting orders; a rule that sells short and buys back",
         bad[0] == NEXT_OPEN_ONLY and bad[1] and "swings on the closes" in bad[1] and bad[2] and "ATR 14" in bad[2] and bad[3] and "ADX 14" in bad[3]
-        and bad[4] and "on the closes" in bad[4] and bad[5] == SHORT_NOT_BUILT and bad[6] == NEXT_OPEN_ONLY, bad)
+        and bad[4] and "on the closes" in bad[4] and bad[5] == SHORT_NOT_BUILT and bad[6] == NEXT_OPEN_ONLY and bool(bad[7]) and bad[7].startswith(SHORT_NOT_BUILT), bad)
     sw_rule = {"buy": [{"when": {"src": "swingscl:3", "what": "upturn"}}], "sell": [{"when": {"src": "swingscl:3", "what": "downturn"}}]}
     a_ = run_basket(swing_basket(L, MB, "swturncl", [3], NN, follow="hold"), src, cal, end=XT.stretch(cal, None, days[-1])[1])
     b_ = run_basket(rule_basket(L, MB, XN(sw_rule), follow="hold"), src, cal, end=XT.stretch(cal, None, days[-1])[1])
