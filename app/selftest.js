@@ -7489,7 +7489,7 @@
         if (Vv < 0.9 * hi && k + 1 < n) { gbs.push(k + 1); Vv = Vv; }
       }
       const contAt = k => legs.filter(l => l.a <= k && k <= l.b).some(l => l.a < k && l.b > k);   // a leg held through the open of k (the position goes on); else what is held at k began there: a new position, 100 at its fill
-      ({ ok, note } = await check({ r, ed, said, saysShort, hatched, runs, D, ids, top, bot, n, legs, from, hand, gbs, o_, c_, eq, contAt, choose, SIZES }));
+      ({ ok, note } = await check({ r, ed, said, saysShort, hatched, runs, D, ids, top, bot, n, legs, from, hand, gbs, o_, c_, eq, contAt, choose, SIZES, read }));
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       activeInds.splice(n0); _ruleEdId = edWas; flush();
@@ -7537,7 +7537,7 @@
   await step("what is held together is a stretch: on NXPI's cluster each stretch has its own chart from 100 and its own band", async () => {
     const NAME = "what is held together is a stretch: on NXPI's cluster each stretch has its own chart from 100 and its own band";
     await onNxpiPair(NAME, async X => {
-      const { r, runs, D, legs, from, hand, n, o_, c_, eq, contAt, choose, SIZES } = X;
+      const { r, runs, D, legs, from, hand, n, o_, c_, eq, contAt, choose, SIZES, read } = X;
       let ok = false, note = "";
       const mergeWas = _stripMerge;
       try {
@@ -7588,7 +7588,8 @@
           const fx = +q.f.getAttribute("x"), fw = +q.f.getAttribute("width"), y100 = +q.ref.getAttribute("y1");
           const d0 = q.ps.length === 1 ? q.ps[0].getAttribute("d") : "", nums = (d0.match(/-?\d+(\.\d+)?/g) || []).map(Number), xs = nums.filter((_v, j) => j % 2 === 0);
           if (q.ps.length !== 1 || (d0.match(/M/g) || []).length !== 1) { paneBad.push("stretch " + i + ": " + q.ps.length + " lines, " + (d0.match(/M/g) || []).length + " starts"); }
-          else if (Math.abs(nums[0] - fx) > 0.6 || Math.abs(nums[1] - y100) > 0.6) { paneBad.push("stretch " + i + " does not start at 100 on its left edge: " + nums[0] + "," + nums[1] + " vs " + fx + "," + y100); }
+          else if (s_.a >= ia && !s_.cut && (Math.abs(nums[0] - fx) > 0.6 || Math.abs(nums[1] - y100) > 0.6)) { paneBad.push("stretch " + i + " does not start at 100 on its left edge: " + nums[0] + "," + nums[1] + " vs " + fx + "," + y100); }
+          else if (!(s_.a >= ia && !s_.cut) && nums[0] < fx + 0.5) { paneBad.push("stretch " + i + " begun left of the view starts at the frame's left edge: " + nums[0] + "," + nums[1]); }
           if (xs.some(x => x < fx - 0.6 || x > fx + fw + 0.6)) { paneBad.push("stretch " + i + " draws outside its frame"); }
           if (i && fr[i - 1].f && +fr[i - 1].f.getAttribute("x") + +fr[i - 1].f.getAttribute("width") > fx + 0.01) { paneBad.push("frames " + (i - 1) + " and " + i + " touch"); }
           if (q.held !== word(s_.legs)) { paneBad.push("stretch " + i + " says '" + q.held + "' not '" + word(s_.legs) + "'"); }
@@ -7628,7 +7629,88 @@
         ok = D.st.length > 0 && same && hsIn.length >= 4 && together && prodOk && positions >= 2 && fr.length === vis.length && paneBad.length === 0 && paneWord && oldLine && bandsOk && !!t0 && Math.abs(+t0.dataset.pct - wantTot) < 1e-6 && noHeldBy;
         note = "the hand's stretches " + hsIn.length + " against the reply's " + sv.length + " (the same, to 1e-9: " + same + ") · positions whose stretches multiply to their own result " + positions + " (" + prodOk + " " + JSON.stringify(prodBad) + ") · the pane's frames " + fr.length + " of " + vis.length + " in view " + JSON.stringify(paneBad.slice(0, 3)) + ", its word " + paneWord + ", the old line gone " + oldLine
           + " · the strip's bands " + bs.length + " of " + vis.length + " " + JSON.stringify(bandRes.map(v => +v.toFixed(2)).slice(0, 6)) + " vs " + JSON.stringify(vis.map(s_ => +s_.result.toFixed(2)).slice(0, 6)) + ", total " + (t0 ? (+t0.dataset.pct).toFixed(3) : "none") + " vs " + wantTot.toFixed(3) + ", no 'held by' text " + noHeldBy;
+        // 5. THE STRETCHES LIE UNDER THEIR BOXES AT EVERY CANDLE SIZE: by hand from the served boxes of the size asked - the candles at which the set of boxes held is the same (a box is held at k when box.a <= k < box.b, to the last candle while open), never from the reply's stretches
+        const wordOf = ls => ls.map(l => l.join(" ")).sort().join(",");
+        const keep = (run, a) => run.cs[a].date >= runs[0].cs[from + 2].date;   // a position entered before the view is not valued: the stretches are those that begin after its legs are out (the first size's `from`, the same day at every size)
+        const frameOf = run => {
+          const hf = []; let cur = null;
+          for (let k = 0; k < run.cs.length; k++) {
+            const hl = run.R.filter(x => x.a <= k && (x.why === "open" || k < x.b)), key = hl.map(x => tickerOf(x.member) + " " + x.side).sort().join(",");
+            if (!hl.length) { cur = null; continue; }
+            if (cur && cur.key === key) { cur.b = k; } else { cur = { a: k, b: k, key, legs: hl.map(x => [tickerOf(x.member), x.side]) }; hf.push(cur); }
+          }
+          return hf.filter(h => keep(run, h.a));
+        };
+        const framesBad = run => {
+          const hf = frameOf(run), sv_ = run.st.filter(s_ => keep(run, s_.a)), bad = [];
+          if (hf.length !== sv_.length) { bad.push("the hand has " + hf.length + " stretches, the reply " + sv_.length); }
+          hf.forEach((h, i) => { const s_ = sv_[i]; if (s_ && (s_.a !== h.a || s_.b !== h.b || wordOf(s_.legs) !== wordOf(h.legs) || s_.cut)) { bad.push("candles " + h.a + " to " + h.b + " by the boxes, " + s_.a + " to " + s_.b + " served"); } });
+          return { bad, count: hf.length };
+        };
+        const f1 = framesBad(runs[0]);
+        choose("stockInterval", SIZES[1]);
+        let r2 = null;
+        await until(() => { paint(); const W2 = drawn(); if (!W2 || W2.pending || W2.bv.res !== SIZES[1] || ![...document.querySelectorAll("g.stretch")].length) { return false; } try { r2 = read(SIZES[1], false); } catch (e) { r2 = null; } return !!r2; }, 120000);
+        const f2 = framesBad(r2);
+        // 5b. THE VALUES AT THE SECOND SIZE: each stretch's value at a candle is the first size's hand value of the last of its own steps known when that candle is read through (the steps' ends, the candles' ends); none before its first step is known
+        const vals2 = { bad: [], counted: 0, nones: 0 };
+        frameOf(r2).forEach((h, i) => {
+          const s_ = r2.st.filter(x => keep(r2, x.a))[i]; if (!s_) { return; }
+          const day = r2.cs[h.a].date, h1 = hsIn.find(x => runs[0].cs[x.a].date === day && sorted(x.legs) === wordOf(h.legs));
+          if (!h1) { vals2.bad.push("no stretch of the first size begins on " + day); return; }
+          if (s_.vals.length !== h.b - h.a + 1) { vals2.bad.push("candles " + h.a + " to " + h.b + " have " + s_.vals.length + " values"); return; }
+          for (let k = h.a; k <= h.b; k++) {
+            const c = r2.cs[k], at = c.forming ? c.seen : c.tEnd; let j = -1;
+            for (let q = h1.a; q <= h1.b; q++) { if (runs[0].cs[q].tEnd <= at) { j = q; } }
+            const want = j < 0 ? null : h1.vals[j - h1.a], got = s_.vals[k - h.a];
+            vals2.counted++; vals2.nones += want == null ? 1 : 0;
+            if ((want == null) !== (got == null) || (want != null && Math.abs(want - got) > 1e-9)) { vals2.bad.push("candle " + k + " of " + h.a + " to " + h.b + ": " + got + " not " + want); }
+          }
+        });
+        // 5c. THE STRIP'S BANDS AT THE SECOND SIZE lie from their stretch's first candle to its last: against the frames drawn from the same stretches and against the boxes' own fills (a band begins where a box does and, unless held, ends where one ends)
+        _stripMerge = false; paint();
+        const W2 = drawn(), ia2 = Math.max(0, W2.bv.candleFrom(W2.a)), ib2 = Math.max(ia2, W2.bv.candleTo(W2.b)), vis2 = r2.st.filter(s_ => s_.b >= ia2 && s_.a <= ib2);
+        await until(() => { paint(); return bands().length === vis2.length && vis2.length > 0; }, 30000);
+        const bs2 = bands(), fr2 = [...document.querySelectorAll("g.stretch")].map(g => g.querySelector("rect.stframe")), tb = [...document.querySelectorAll("#priceChart rect.tbox")].map(e => ({ x: +e.getAttribute("x"), r: +e.getAttribute("x") + +e.getAttribute("width") }));
+        const bandBad = []; let bandWhole = 0;
+        bs2.forEach((b_, i) => {
+          const s_ = vis2[i], f = fr2[i]; if (!s_ || !f) { bandBad.push("band " + i + " has no stretch or frame"); return; }
+          const bx = +b_.getAttribute("x"), bw = +b_.getAttribute("width"), fx = +f.getAttribute("x"), fw = +f.getAttribute("width");
+          if (Math.abs(bx + 1 - fx) > 0.6 || (fw > 2.01 && Math.abs(bx + bw - 1 - fx - fw) > 0.6)) { bandBad.push("band " + i + " at " + bx.toFixed(1) + "+" + bw.toFixed(1) + " is not under its frame " + fx.toFixed(1) + "+" + fw.toFixed(1)); }
+          if (s_.a >= ia2 && s_.b + 1 <= ib2 && !s_.cut) {
+            bandWhole++;
+            const slot = bw / (s_.b - s_.a + 1);
+            const at = x_ => tb.some(t => Math.abs(t.x - x_) < 0.6 || Math.abs(t.r - x_) < 0.6);   // what is held changes where a box begins or ends: the candle of a fill
+            if (!at(bx + slot / 2)) { bandBad.push("band " + i + " begins where no box begins or ends (candle " + s_.a + ")"); }
+            if (!s_.open && !at(bx + bw + slot / 2)) { bandBad.push("band " + i + " ends where no box begins or ends (candle " + s_.b + ")"); }
+          }
+        });
         if (window.__holdForShot) { window.__shotReady = true; await until(() => !!window.__shotTaken, 90000); }   // a picture of the chart as the step leaves it, taken from outside when asked
+        // 6. SCROLLED so that a stretch begins left of the view: its line starts at its first value there, never at the 100 line unless it is 100; a stretch whose first candle is in view still starts at 100
+        const iS = r2.st.findIndex((s_, i) => keep(r2, s_.a) && s_.b - s_.a >= 2 && !!r2.st[i + 1] && r2.st[i + 1].b < r2.cs.length);
+        let scroll = { ok: false, note: "no stretch of three candles with another after it to scroll between" };
+        if (iS >= 0) {
+          const S = r2.st[iS], S2 = r2.st[iS + 1], tA = r2.cs[S.a + 1].t, tB = r2.cs[S2.b].tEnd;
+          await askWindow({ a: tA, b: tB }, { auto: false });
+          let r3 = null, W3 = null;
+          await until(() => { paint(); W3 = drawn(); if (!W3 || W3.pending || W3.bv.res !== SIZES[1] || Math.abs(winMs()[0] - tA) > 1) { return false; } try { r3 = read(SIZES[1], false); } catch (e) { r3 = null; } return !!r3 && [...document.querySelectorAll("g.stretch")].length > 0; }, 120000);
+          paint(); W3 = drawn();
+          const ia3 = Math.max(0, W3.bv.candleFrom(W3.a)), ib3 = Math.max(ia3, W3.bv.candleTo(W3.b)), vis3 = r3.st.filter(s_ => s_.b >= ia3 && s_.a <= ib3), gs3 = [...document.querySelectorAll("g.stretch")], bad3 = []; let began = 0, cutLeft = 0;
+          gs3.forEach((g, i) => {
+            const s_ = vis3[i], f = g.querySelector("rect.stframe"), ref = g.querySelector("line"), ps = [...g.querySelectorAll("path.stline")]; if (!s_ || !f || !ref || ps.length !== 1) { return; }
+            const nums = (ps[0].getAttribute("d").match(/-?\d+(\.\d+)?/g) || []).map(Number), fx = +f.getAttribute("x"), y100 = +ref.getAttribute("y1");
+            if (s_.a >= ia3 && !s_.cut) { began++; if (Math.abs(nums[0] - fx) > 0.6 || Math.abs(nums[1] - y100) > 0.6) { bad3.push("the stretch from candle " + s_.a + " in view does not start at 100 at its edge: " + nums[0] + "," + nums[1]); } }
+            else {
+              cutLeft++;
+              const first = s_.vals.slice(Math.max(0, ia3 - s_.a)).find(v => v != null);
+              if (nums[0] < fx + 0.5 || (Math.abs(nums[1] - y100) < 0.05 && !(first != null && Math.abs(first - 100) < 1e-6))) { bad3.push("the stretch begun at candle " + s_.a + " left of the view (first candle " + ia3 + ") starts at " + nums[0].toFixed(1) + "," + nums[1].toFixed(1) + " (the 100 line at " + y100.toFixed(1) + ", its first value " + first + ")"); }
+            }
+          });
+          scroll = { ok: bad3.length === 0 && began >= 1 && cutLeft >= 1, note: "the view from candle " + ia3 + ": " + cutLeft + " stretch begun left of it, " + began + " begun in it, " + JSON.stringify(bad3.slice(0, 3)) };
+        }
+        ok = ok && f1.bad.length === 0 && f1.count >= 4 && f2.bad.length === 0 && f2.count >= 4 && f2.count === f1.count && vals2.bad.length === 0 && vals2.counted > 20 && bandBad.length === 0 && bandWhole >= 2 && scroll.ok;
+        note += " · by the boxes at " + SIZES[0] + ": " + f1.count + " stretches, apart " + JSON.stringify(f1.bad.slice(0, 3)) + "; at " + SIZES[1] + ": " + f2.count + ", apart " + JSON.stringify(f2.bad.slice(0, 3))
+          + " · the values at " + SIZES[1] + " " + vals2.counted + " candles (" + vals2.nones + " none), apart " + JSON.stringify(vals2.bad.slice(0, 3)) + " · its bands " + bs2.length + " of " + vis2.length + " (" + bandWhole + " whole in view), apart " + JSON.stringify(bandBad.slice(0, 3)) + " · scrolled: " + scroll.note;
       } finally { _stripMerge = mergeWas; paint(); }
       return { ok, note };
     });

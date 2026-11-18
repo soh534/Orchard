@@ -646,10 +646,12 @@ class Worth:
         start = sum(lg["eq"] for lg in self.legs.values())          # the legs held at the close before, as they stood then
         done = 0.0                                                   # what the legs that left in this candle were worth at their leaving fills
         left = None                                                  # the position's value at the fills that closed the last of it in this candle
+        changed = []                                                 # the moments (trades.moment) of the fills of this step that added or removed a leg: what is held changes at them
         for _t, _o, n, f in new:
             q = f["qty"] * RL.SIDE_OF[f["side"].lower()]
             lg = self.legs.get(n)
             if lg is None:
+                changed.append(TRD.moment(f))
                 if not self.legs:                                    # nothing of the subject held: a new position, 100 from this fill
                     self.v, start, done, self.entry, self.entry_t = 100.0, 0.0, 0.0, len(self.vals), f["t"]
                 self.legs[n] = {"s": 1 if q > 0 else -1, "p0": f["price"], "q0": abs(q), "held": 1.0, "bank": 0.0, "eq": 1.0}
@@ -659,6 +661,7 @@ class Worth:
             lg["bank"] += share * (1 + lg["s"] * (f["price"] / lg["p0"] - 1))
             lg["held"] -= share
             if lg["held"] <= TRD.FLAT:
+                changed.append(TRD.moment(f))
                 done += lg["bank"]
                 del self.legs[n]
                 if not self.legs:
@@ -669,31 +672,34 @@ class Worth:
             for n, lg in self.legs.items():
                 lg["eq"] = lg["bank"] + lg["held"] * (1 + lg["s"] * (price(n) / lg["p0"] - 1))
             self.v = self.v * (done + sum(lg["eq"] for lg in self.legs.values())) / start
-        self._stretch(left)
+        self._stretch(left, min(changed) if changed else None, max(changed) if changed else None)
         self.vals.append(self.v)
         self.names.append(len(self.legs))
         self.ends.append(t)
         return self.v
 
-    def _stretch(self, left):
+    def _stretch(self, left, first, last):
         """WHAT IS HELD TOGETHER IS A STRETCH: the closes over which the legs held (instrument and side) do not change; the close in which they change
         belongs to the stretch that follows. A stretch is its own value, 100 at its base - the position's value at the close before its first
         close, or 100 where the position begins in it - and the position's value over that base at each of its closes. Its result is its last
         value less 100; where it ends because all was closed, the value at the leaving fills (`left`) less 100. Nothing held is no stretch. Called
-        in `step` before the close is appended: len(self.vals) is this close's index."""
+        in `step` before the close is appended: len(self.vals) is this close's index. WHAT IS HELD CHANGES AT A FILL'S MOMENT: `first` / `last`
+        the first and last moment of the step's fills that added or removed a leg (None where none did); a stretch ends (t1) at the first, the
+        next begins (t0) at the last, an open one has no end - its place on any chart's candles is by these moments (trades.candle_of), its values by its steps."""
         i = len(self.vals)
         held = sorted([n, "long" if lg["s"] > 0 else "short"] for n, lg in self.legs.items())
         cur = self.stretches[-1] if self.stretches and self.stretches[-1]["open"] else None
         new = self.entry == i
         if cur is not None and (not held or new or held != cur["legs"]):
             cur["open"] = False
+            cur["t1"] = first
             cur["result"] = (100 * left / cur["base"] if left is not None else cur["vals"][-1]) - 100
             cur = None
         if not held:
             return
         if cur is None:
             base = 100.0 if new else self.vals[-1]
-            self.stretches.append({"a": i, "b": i, "legs": held, "base": base, "vals": [100 * self.v / base], "result": None, "open": True})
+            self.stretches.append({"a": i, "b": i, "legs": held, "base": base, "vals": [100 * self.v / base], "result": None, "open": True, "t0": last, "t1": None})
             cur = self.stretches[-1]
         else:
             cur["b"] = i
@@ -1750,29 +1756,78 @@ def _rig_worth(chk, cal, DAY, tape_of):
         return [one, pair, other, stays, closed]
 
     class ChangeToBefore(Worth):                                        # the break: the candle in which what is held changes given to the stretch before
-        def _stretch(self, left):
+        def _stretch(self, left, first, last):
             held = sorted([n, "long" if lg["s"] > 0 else "short"] for n, lg in self.legs.items())
             if self.stretches and self.stretches[-1]["open"] and held and held != self.stretches[-1]["legs"] and self.entry != len(self.vals):
                 self.stretches[-1]["vals"].append(self.v)
                 self.stretches[-1]["b"] = len(self.vals)
-            Worth._stretch(self, left)
+            Worth._stretch(self, left, first, last)
 
     class BaseHundred(Worth):                                           # the break: a continuing stretch's base taken from 100 instead of the close before
-        def _stretch(self, left):
+        def _stretch(self, left, first, last):
             was = self.vals[-1] if self.vals else None
-            Worth._stretch(self, left)
+            Worth._stretch(self, left, first, last)
             s_ = self.stretches[-1] if self.stretches else None
             if s_ is not None and s_["open"] and was is not None and s_["a"] == len(self.vals) and s_["base"] == was:
                 s_["base"], s_["vals"][0] = 100.0, self.v
 
     class NoLeaving(Worth):                                             # the break: the last stretch's result without the leaving fills
-        def _stretch(self, left):
-            Worth._stretch(self, None)
+        def _stretch(self, left, first, last):
+            Worth._stretch(self, None, first, last)
     st_good, st_bad = stretched(Worth), [stretched(ChangeToBefore), stretched(BaseHundred), stretched(NoLeaving)]
     chk("WHAT IS HELD TOGETHER IS A STRETCH, by hand: one leg (one stretch 105, 110: +10), a pair entered at one open (100, 115: +15), legs at different opens (A alone 110 +10; then A and B from 100 over the close before; their product the position's 121), a leg leaving while the other stays (the change candle is the next stretch's; its base the close before), everything closed (the result is the value at the leaving fills: +5, not the last close's +10)",
         st_good == [True] * 5, st_good)
     chk("...EACH BREAK OF THE STRETCHES IS RED: the change candle given to the stretch before, a base taken from 100 instead of the close before, the last result without the leaving fills",
         st_bad[0][2:4] != [True, True] and st_bad[1][2:4] != [True, True] and st_bad[2][4] is False and st_bad[2][:4] == [True] * 4, st_bad)
+
+    def moments(Wc):                                                    # WHAT IS HELD CHANGES AT A FILL'S MOMENT: each stretch's (t0, t1) by hand, for a Worth made by Wc
+        sm = lambda w_: [(x_["t0"], x_["t1"]) for x_ in w_.stretches]
+        w1 = Wc()
+        w1.step(10, fa, {"A": 110}.get)
+        w1.step(20, fab, {"A": 110, "B": 50}.get)
+        w1.step(30, fab, {"A": 121, "B": 45}.get)
+        apart = sm(w1) == [(5, 15), (15, None)]                         # B's fill (15) ends the first stretch and begins the second; the open one has no end
+        w2 = Wc()
+        fz_ = {"A": [F(5, "BUY", 2, 100), F(15, "SELL", 1, 120)]}
+        w2.step(10, {"A": fz_["A"][:1]}, {"A": 110}.get)
+        w2.step(20, fz_, {"A": 100}.get)
+        w2.step(30, {"A": fz_["A"] + [F(25, "SELL", 1, 90)]}, {"A": 95}.get)
+        closed = sm(w2) == [(5, 25)]                                    # the share given back at 15 changes no leg; the leaving fill (25) is the end
+        w3 = Wc()
+        fq = {"A": [F(5, "BUY", 1, 100)], "B": [F(5, "SELL", 1, 50)]}
+        w3.step(10, fq, {"A": 110, "B": 55}.get)
+        fq2 = {"A": fq["A"] + [F(12, "SELL", 1, 110)], "B": fq["B"], "C": [F(18, "BUY", 1, 30)]}
+        w3.step(20, fq2, {"B": 50, "C": 30}.get)
+        swap = sm(w3) == [(5, 12), (18, None)]                          # a leg out at 12, another in at 18, one step: the end is the first fill's moment, the beginning the last's
+        w4 = Wc()
+        fcl = {"A": [F(5, "BUY", 1, 100), F(12, "SELL", 1, 110)]}
+        w4.step(10, {"A": fcl["A"][:1]}, {"A": 110}.get)
+        w4.step(20, {"A": fcl["A"] + [F(14, "BUY", 1, 112)]}, {"A": 113}.get)
+        again = sm(w4) == [(5, 12), (14, None)]                         # all closed and a new position in one step's fills: the one ends at 12, the next begins at 14
+        w5 = Wc()
+        fm = {"A": [F(5, "BUY", 1, 100), dict(F(11, "SELL", 1, 110), res="close")]}
+        w5.step(10, {"A": fm["A"][:1]}, {"A": 105}.get)
+        w5.step(20, fm, {"A": 110}.get)
+        auction = sm(w5) == [(5, 10)]                                   # a closing-auction print lies just before the close it is stamped at (trades.moment: t - 1) - here stamped 11, the moment 10
+        return [apart, closed, swap, again, auction]
+
+    class OpenAtTheClose(Worth):                                        # the break: a stretch's beginning taken from the close of the step it began in
+        def step(self, t, fills, price):
+            n = len(self.vals)
+            v = Worth.step(self, t, fills, price)
+            for x_ in self.stretches:
+                if x_["a"] == n:
+                    x_["t0"] = t
+            return v
+
+    class EndAtTheLast(Worth):                                          # the break: a stretch's end taken from the last fill of the step
+        def _stretch(self, left, first, last):
+            Worth._stretch(self, left, last, last)
+    mo_good, mo_bad = moments(Worth), [moments(OpenAtTheClose), moments(EndAtTheLast)]
+    chk("WHAT IS HELD CHANGES AT A FILL'S MOMENT, by hand: a stretch begins at the moment of the last fill that added or removed a leg in its step and ends at the first one's of the step that ended it (legs at different opens: 5-15 then 15-; a share given back changes no leg: 5-25; a leg out at 12 and another in at 18: 5-12 then 18-; closed and opened again in one step: 5-12 then 14-; a closing-auction print one nanosecond before its stamp)",
+        mo_good == [True] * 5, mo_good)
+    chk("...EACH BREAK OF THE MOMENTS IS RED: a beginning taken from the step's close (the beginnings), an end taken from the last fill of the step (the swap and the reopening)",
+        mo_bad[0][0] is False and mo_bad[1][2] is False and mo_bad[1][3] is False and mo_bad[0] != [True] * 5 and mo_bad[1] != [True] * 5, mo_bad)
 
     def three(Wc):                                                    # the door, legs entered at different opens, since entry: each case's verdict for a Worth made by Wc
         w1 = Wc()

@@ -421,23 +421,38 @@ def _members(group, rule, ex, cands, res, i1, source, cal, view):
 
 
 def _stretches(ends, stretches, cands, hi):
-    """WHAT THE RULE HELD TOGETHER, as stretches on the chart's candles (rule_strategy.Worth.stretches, made where the value is made): a
-    stretch's candles are those whose last step at or before the moment they are read through lies in it; a / b are the first and last of
-    them (as a box's), `vals` its own value from 100 at each (its step's), `legs` [ticker, "long" | "short"], `result` its percentage (the
-    value at the leaving fills where all was closed), `open` while it is still held at the run's end, `cut` where the view's left edge cuts
-    it (the values in view are kept). A step that is no stretch's (nothing held) gives its candle to none."""
+    """WHAT THE RULE HELD TOGETHER, as stretches on the chart's candles (rule_strategy.Worth.stretches, made where the value is made): what is
+    held changes at a fill's moment, so a stretch lies where its boxes do - from the candle of the moment it began (t0) to the one before the
+    candle of the moment it ended (t1; to the chart's last while held), placed by the one owner of a moment's candle (trades.candle_of), never
+    by the rule's steps. a / b are its first and last candle (as a box's, at least one), `vals` one for each, its own value from 100 at the last
+    of ITS steps known at the moment the candle is read through (None while none is), `legs` [ticker, "long" | "short"], `result` its percentage
+    (the value at the leaving fills where all was closed), `open` while it is still held at the run's end, `cut` where it began before the
+    chart's first candle (the values in view are kept). One wholly before the first candle or after the last is not served."""
     import bisect
-    out = {}
-    for k in range(hi + 1):
-        j = bisect.bisect_right(ends, _c.through(cands[k]) * 1_000_000) - 1
-        for n, x in enumerate(stretches):
-            if x["a"] <= j <= x["b"]:
-                y = out.setdefault(n, {"a": k, "b": k, "vals": [], "cut": k == 0 and j > x["a"]})
-                y["b"] = k
-                y["vals"].append(x["vals"][j - x["a"]])
-                break
-    return [{"a": y["a"], "b": y["b"], "legs": [[str(l_[0]).split("@")[0], l_[1]] for l_ in stretches[n]["legs"]], "vals": y["vals"],
-             "result": stretches[n]["result"], "open": stretches[n]["open"], "cut": y["cut"]} for n, y in sorted(out.items())]
+    cs = cands[:hi + 1]
+    starts, cend = [c["t"] * 1_000_000 for c in cs], [c["tEnd"] * 1_000_000 for c in cs]
+    known = [bisect.bisect_right(ends, _c.through(c) * 1_000_000) - 1 for c in cs]      # at each candle, the last step known when it is read through
+    out = []
+    for x in stretches:
+        a = T.candle_of(x["t0"], starts, cend)
+        if a > hi:
+            continue
+        if x["t1"] is None:
+            b = hi
+        else:
+            e = T.candle_of(x["t1"], starts, cend)
+            if e < 0:
+                continue
+            b = max(e - 1, a, 0)
+        cut = a < 0
+        a = max(a, 0)
+        vals = []
+        for k in range(a, b + 1):
+            j = min(known[k], x["b"])
+            vals.append(x["vals"][j - x["a"]] if j >= x["a"] else None)
+        out.append({"a": a, "b": b, "legs": [[str(l_[0]).split("@")[0], l_[1]] for l_ in x["legs"]], "vals": vals,
+                    "result": x["result"], "open": x["open"], "cut": cut})
+    return out
 
 
 def book_subject(ticker, group):
@@ -923,6 +938,17 @@ def _selftest():
         rule_n0 = {"buy": rule_n["buy"], "sell": rule_n["sell"][:1]}
         _CACHE.clear()
         got_n0 = chart_rule("A", rule_n0, RS_m.lines_of(rule_n0, DAY), cands_m, DAY, None, source=src_m, cal=cal)
+        rows_h = [dict(r_, o=93.0, l=min(r_["l"], 93.0), h=max(r_["h"], 93.0)) if i == 6 else r_ for i, r_ in enumerate(rows_m["A"])]   # A's candle 6 opens at 93, not at the close before it (99): the leaving fill is not the last close
+        src_h = TL.TapeSource({"A": [(DAY, rows_h), (FINE, [{"t": cal.open(r_["date"]), "o": r_["o"], "h": r_["h"], "l": r_["l"], "c": r_["c"], "v": 1} for r_ in rows_h])]})
+        half = XT.size_named(4, "hour")
+        cands_h = [{"date": d, "dateStart": d, "t": a_ // 1_000_000, "tEnd": b_ // 1_000_000, "c": 1.0} for d in days_m for a_, b_ in XT.spans(cal, cal.open(d), cal.close(d), half, TL.SESSION)]   # two chart candles to a day
+        rule_h = {"buy": [{"while": [{"src": "close~s/1D", "what": "above", "obj": {"src": "sma:3~s/1D"}}], "exec": "next_open"}],
+                  "sell": [{"while": [{"src": "close~s/1D", "what": "below", "obj": {"src": "sma:3~s/1D"}}], "exec": "next_open"}]}   # a rule that decides once a day, drawn on a chart of half-day candles
+        RL_m.check(rule_h)
+        _CACHE.clear()
+        got_h1 = chart_rule("A", rule_h, RS_m.lines_of(rule_h, DAY), cands_m, DAY, None, source=src_h, cal=cal)
+        _CACHE.clear()
+        got_h2 = chart_rule("A", rule_h, RS_m.lines_of(rule_h, half), cands_h, half, None, source=src_h, cal=cal)
     finally:
         GL_m.member_lines, globals()["_members_source"], __import__("indicators").series_candles, globals()["_line_source"] = was_m
     boxes = sorted((x["member"], x["side"], x["a"], x["b"], round(x["p0"], 9), round(x["p1"], 9), x["why"] == "open") for x in got_m["rects"])
@@ -959,6 +985,56 @@ def _selftest():
         len(got_n["stretches"]) >= 2 and (got_n["stretches"][0]["a"], got_n["stretches"][0]["b"], got_n["stretches"][0]["legs"], got_n["stretches"][0]["open"]) == (4, 5, [["A", "long"]], False)
         and all(abs(u_ - w_) < 1e-9 for u_, w_ in zip(got_n["stretches"][0]["vals"], hand_n1)) and abs(got_n["stretches"][0]["result"] - (99 / 106 - 1) * 100) < 1e-9 and got_n["stretches"][1]["a"] == 8
         and abs(got_n["stretches"][1]["vals"][0] - 100 * 108 / 104) < 1e-9 and all(len(x_["legs"]) == 1 for x_ in got_n["stretches"]) and "value" not in got_n["cols"] and "value" not in got_n["meta"], got_n["stretches"])
+    # A STRETCH IS PLACED BY THE MOMENTS WHAT IS HELD CHANGED, AS ITS BOXES ARE, AT EVERY CANDLE SIZE: a rule that decides once a day (buys at the open of
+    # day 4, sells at the open of day 6: the leaving fill 93, not the close before it 99; again from 8 to 10), drawn on the day's own candles and on candles
+    # of half a day - each stretch lies from its box's first candle to the one before its box's last (the candle of the leaving fill is the next stretch's or none),
+    # its values by its own steps known at the moment each candle is read through, its result by the leaving fill
+    day_end = [c_["tEnd"] for c_ in cands_m]                                                 # a step (a day's close) is known at its candle's end
+    cl_a = cl_m["A"]
+    steps_h = [(4, 5, 106.0, 93.0), (8, 9, 104.0, 103.0)]                                    # each position: its steps, its fill, its leaving fill
+    def hand_frames(got_):
+        boxes_ = sorted((x_["a"], x_["b"]) for x_ in got_["rects"] if x_["why"] != "open")
+        return [(a_, b_ - 1) for a_, b_ in boxes_]
+    def hand_vals(chart_, frame_, steps_):
+        out_ = []
+        for k_ in range(frame_[0], frame_[1] + 1):
+            known_ = [j_ for j_ in range(steps_[0], steps_[1] + 1) if day_end[j_] <= _c.through(chart_[k_])]
+            out_.append(None if not known_ else 100 * cl_a[known_[-1]] / steps_[2])
+        return out_
+    def placed(got_, chart_, frames_):
+        st_ = got_["stretches"]
+        return len(st_) == len(frames_) == len(steps_h) and all(
+            (x_["a"], x_["b"], x_["legs"], x_["open"], x_["cut"]) == (f_[0], f_[1], [["A", "long"]], False, False) and len(x_["vals"]) == len(hand_vals(chart_, f_, s_))
+            and all((u_ is None and w_ is None) or (u_ is not None and w_ is not None and abs(u_ - w_) < 1e-9) for u_, w_ in zip(x_["vals"], hand_vals(chart_, f_, s_)))
+            and abs(x_["result"] - (s_[3] / s_[2] - 1) * 100) < 1e-9 for x_, f_, s_ in zip(st_, frames_, steps_h))
+    fr1, fr2 = hand_frames(got_h1), hand_frames(got_h2)
+    chk("A STRETCH LIES UNDER ITS BOXES AT THE RULE'S OWN SIZE: bought at the open of 4 (106), sold at the open of 6 at 93 (the close before it is 99), again 8 to 10 - the stretches (4, 5) and (8, 9), the values 100 x close / the fill, the first's result the leaving fill's (93 / 106 - 1 = %.4f %%, not the last close's)" % ((93 / 106 - 1) * 100),
+        fr1 == [(4, 5), (8, 9)] and placed(got_h1, cands_m, fr1), (fr1, got_h1["stretches"]))
+    chk("...AND AT CANDLES OF HALF A STEP: the same boxes on two candles to a day are (8, 12) and (16, 20) - the stretches (8, 11) and (16, 19), not a step late; each candle holds its stretch's value at the last step known when it is read through (None before the first step's close is known: on the day's two candles it is not yet), the result as before",
+        fr2 == [(8, 11), (16, 19)] and placed(got_h2, cands_h, fr2) and got_h2["stretches"][0]["vals"][0] is None, (fr2, got_h2["stretches"]))
+    ms_ = lambda x_: x_ * 1_000_000
+    cs_ = [{"t": 50 * k_, "tEnd": 50 * (k_ + 1), "c": 1.0} for k_ in range(7)]               # candles 50 ms each; the steps are read at 110, 210, 310 - later than the two candles of the step's span
+    ends_s = [ms_(110), ms_(210), ms_(310)]
+    sx = lambda a_, b_, t0_, t1_, vals_, open_=False: {"a": a_, "b": b_, "legs": [["A@x", "long"]], "vals": vals_, "result": vals_[-1] - 100, "open": open_, "t0": None if t0_ is None else ms_(t0_), "t1": None if t1_ is None else ms_(t1_)}
+    got_s = _stretches(ends_s, [sx(0, 1, 10, 210, [101.0, 102.0]), sx(2, 2, 210, None, [103.0], True)], cs_, 6)
+    got_c = _stretches(ends_s, [sx(0, 1, -5, 60, [101.0, 102.0]), sx(2, 2, -9, -1, [103.0]), sx(2, 2, 60, 60, [104.0]), sx(2, 2, 400, None, [105.0], True)], cs_, 6)
+    chk("A STRETCH IS PLACED BY THE MOMENTS OF ITS FILLS ON THE CHART'S CANDLES (trades.candle_of): fills at 10 and 210 ms on candles of 50 ms are candles 0 to 3 (the end's candle is the next's), the open one from 4 to the last; the values are the last of its own steps known at the moment each is read through (steps known at 110, 210, 310: candle 2 and 3 read the first step, candle 6 the third) - None before; a stretch begun before the first candle is cut at 0, one wholly before it is not served, one inside one candle keeps it, one after the chart is not served",
+        [(x_["a"], x_["b"], x_["vals"], x_["cut"], x_["open"], x_["result"]) for x_ in got_s] == [(0, 3, [None, None, 101.0, 101.0], False, False, 102.0 - 100), (4, 6, [None, None, 103.0], False, True, 3.0)]
+        and [(x_["a"], x_["b"], x_["cut"]) for x_ in got_c] == [(0, 0, True), (1, 1, False)], (got_s, got_c))
+    def by_steps(ends, stretches, cands, hi):                                                  # the break: placed by the step indexes (the last step at or before the moment read through lies in it)
+        import bisect
+        out_ = {}
+        for k_ in range(hi + 1):
+            j_ = bisect.bisect_right(ends, _c.through(cands[k_]) * 1_000_000) - 1
+            for n_, x_ in enumerate(stretches):
+                if x_["a"] <= j_ <= x_["b"]:
+                    y_ = out_.setdefault(n_, {"a": k_, "b": k_, "vals": []})
+                    y_["b"] = k_
+                    y_["vals"].append(x_["vals"][j_ - x_["a"]])
+                    break
+        return [(y_["a"], y_["b"]) for n_, y_ in sorted(out_.items())]
+    chk("...PLACED BY THE STEPS (the landed way) IS RED: the same case lies later than its fills (steps known at 110 and 210 put the first stretch at 2 to 5 on the half-step candles)",
+        by_steps(ends_s, [sx(0, 1, 10, 210, [101.0, 102.0]), sx(2, 2, 210, None, [103.0], True)], cs_, 6) != [(x_["a"], x_["b"]) for x_ in got_s], by_steps(ends_s, [sx(0, 1, 10, 210, [101.0, 102.0]), sx(2, 2, 210, None, [103.0], True)], cs_, 6))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
