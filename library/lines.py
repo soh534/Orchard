@@ -585,7 +585,7 @@ def _selftest():
     lines_at_was = I._lines_at
     def fake(specs, *a):
         calls.append(list(specs))
-        return {"n": 1, "cols": {s_: [1.0] for s_ in specs}, "marks": {}, "vlines": {}, "rects": {}, "ghosts": {}, "meta": {}, "shades": {}, "rays": {}, "ribbon": {}, "events": {}, "members": []}
+        return {"n": 1, "cols": {s_: [1.0] for s_ in specs}, "marks": {}, "vlines": {}, "rects": {}, "ghosts": {}, "meta": {}, "shades": {}, "rays": {}, "ribbon": {}, "events": {}, "stretches": {}, "members": []}
     I._lines_at = fake
     try:
         got = I.indicators(["$netflow:21", "sum:21(flow)", "$smadist:5", "$nosuch:3"], ticker="X")
