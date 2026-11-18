@@ -184,7 +184,7 @@ def family(spec):
         return "macd"
     if name in ("rank", "grank"):                              # a rank in a universe, inside a group, or a group's among groups (group_facts, 2026-10-23)
         return "rank"
-    if name in ("group", "gvalue", "othersgeo", "groupgeo", "placed"):   # placed: how many hold a place in its group by a line - a count, a line a place is read against     # a group's own line (group_facts, 2026-10-23): a line, 100 at the candle read; its value of a line; the geometric average of its group, or of its others, one line through time
+    if name in ("group", "gvalue", "othersgeo", "groupgeo", "placed", "highest", "lowest"):   # highest, lowest: the group's one fact of a line drawn for each member, a line; placed: how many hold a place in its group by a line - a count, a line a place is read against     # a group's own line (group_facts, 2026-10-23): a line, 100 at the candle read; its value of a line; the geometric average of its group, or of its others, one line through time
         return "line"
     if name in FACT_LEVELS:
         return "line"
@@ -221,6 +221,9 @@ def unit_of(spec, chart=None):
         return ("price", chart) if BOOK[bk][0] == "price" else (BOOK[bk][0],)
     if _ind.is_each(spec):                                     # a member's line: the unit of the line each member reads
         return unit_of(_ind.split_of(_ind.split_source(spec)[0])[1], chart)
+    ext = _ind.extreme_of(spec)
+    if ext is not None:                                        # the highest or the lowest among the members: counted in the line's own unit
+        return unit_of(ext[1], chart)
     rt = _ind.split_ratio(spec)
     if rt is not None:                                          # A RATIO (2026-10-20): its own kind of number - what A measures over what B measures;
         outers, a, b = rt                                       # A DISTANCE (2026-10-21, A~%~B = A / B - 1): a share, signed - its own kind too; the machines around it carry its unit out
@@ -353,6 +356,9 @@ def _scale(spec):
     spec = _ind.resolve(spec)
     if _ind.is_each(spec):
         return _scale(_ind.split_of(_ind.split_source(spec)[0])[1])
+    ext = _ind.extreme_of(spec)
+    if ext is not None:                                          # the highest or the lowest among the members of a line is counted in that line's own units
+        return _scale(ext[1])
     rt = _ind.split_ratio(spec)
     if rt is None:
         bare = spec.strip()
@@ -409,6 +415,25 @@ def rank_refusal(spec):
     if why is None:
         return RANK_LEVEL % _ind.spoken(spec)
     return RANK_STILL % (_ind.spoken(spec), OVER[why])
+
+
+ACROSS_LEVEL = "%s is a price level: a name's is its dollars a share and a group's line is 100 at its own start, so the %s among the members says nothing. The %s among the members reads what has no scale: a return, a distance to an average, a ratio of a line to its own, net flow, volume, breadth"
+ACROSS_STILL = "%s still holds each name's own share price (%s): the %s among the members is just the %s one. The %s among the members reads what has no scale: a return over n candles or a distance to its own average"
+
+
+def across_refusal(spec, name=None):
+    """A RANK READS WHAT HAS NO SCALE, ACROSS THE MEMBERS TOO: why the highest or the lowest among a group's members by this line means nothing, in words, or None when it
+    means something. The same law and the same reading of the line's scale as a rank (rank_refusal: one owner, _scale) - the highest among the members of a line that keeps each
+    name's share price is just the highest-priced member. `name`: highest or lowest, or None for either."""
+    import indicators as _ind
+    s, why = _scale(spec)
+    if s is None:
+        return None
+    word = name or "highest or lowest"
+    if why is None:
+        return ACROSS_LEVEL % (_ind.spoken(spec), word, word)
+    priced = {"highest": "highest-priced", "lowest": "lowest-priced"}.get(name, "highest- or lowest-priced")
+    return ACROSS_STILL % (_ind.spoken(spec), OVER[why], word, priced, word)
 
 
 def units(spec, chart=None):

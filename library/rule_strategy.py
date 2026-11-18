@@ -225,6 +225,8 @@ def member_series(spec, name, col=None):
     (group_line.each), under one name the maker serves (engine_chart.chart_rule) and Sourced reads; a place read from the bottom the same
     chip's other end (group_facts.end_series)."""
     import group_facts as _gf
+    if I.extreme_of(spec) is not None:                                    # THE HIGHEST OR THE LOWEST AMONG THE MEMBERS is one fact of the group: one series under one key, read by every member's rule alike
+        return _gf.end_series(spec + MEMBER_SIGN + "across", col or "top")
     return _gf.end_series(spec + MEMBER_SIGN + str(name), col or "top")
 
 
@@ -492,6 +494,13 @@ def vocabulary(spec, chart=None):
             v["why_rank"] = RL.rank_refusal(spec)                     # THIS LINE'S RANK AMONG ITS PEERS: why it says nothing (a price level), None when it says something - of this line, never of its machine's usual
         except ValueError as e:
             v["why_rank"] = str(e)
+        ext = I.extreme_of(spec)
+        if ext is not None:                                           # THE HIGHEST OR THE LOWEST AMONG THE MEMBERS of a line that keeps each name's share price is refused by its one owner, in its words
+            no = RL.across_refusal(ext[1], ext[0])
+            if no:
+                return {"refused": no}
+        if v["member"]:                                               # THE SAME LAW ACROSS THE MEMBERS: why the highest or the lowest among the members of this line says nothing (it keeps each name's share price), None when it says something - of this line, asked of the one owner (rules.across_refusal)
+            v["why_across"] = RL.across_refusal(I.split_of(I.split_source(spec)[0])[1])
         v["measures"] = RL.measures(spec, chart)
         v["units"] = RL.units(spec, chart)                            # what may be added to it (+ k x line, 2026-10-17)
         timed, chain = RL.per_chain(spec, chart)
@@ -1901,6 +1910,47 @@ def _rig_worth(chk, cal, DAY, tape_of):
         Rule._line = was_l
     chk("...RED when a row under the group reads the member's own leg: A leaves alone at the open after its own 10 % fall (close 3), before the pair does",
         got_own != hand_p and got_own["A"][-1][0] == cal.open(days[4]) and got_own["A"][-1][0] < leave_p, got_own)
+    # THE HIGHEST AMONG THE MEMBERS OPENS A SIDE FOR ANOTHER MEMBER: the group's highest of the line drawn for each member is one series, served under one key
+    # and read by A's rule and B's alike. By hand (X = 1, the highest at each close 0..7: none, 0.5, 2, 2, 0.5, 3, 3, 0.5; A's own line 5 at every close, B's 0.1):
+    # B enters short ("sells short": its own line below 0.5 and the highest above X) at the open after the first close that is above X - close 2 - at 45 (its
+    # candle 3's open is close 2); with X = 2.5 first at close 5, filled at the open of candle 6 (50); A (own line 5, never below 0.5) never
+    ASP = "each(highest(close~/~othersgeo))"
+    own_p = "each(close~/~othersgeo)"
+    hi_p = [None, 0.5, 2.0, 2.0, 0.5, 3.0, 3.0, 0.5]
+    own_v = {"A": [5.0] * 8, "B": [0.1] * 8}
+    short_when = lambda x_: {"buy": [{"while": [{"src": "close", "what": "below", "obj": {"num": -1}}], "exec": "next_open", "act": "leave"}], "sell": [{"while": [{"src": ASP, "what": "above", "obj": {"num": x_}}, {"src": own_p, "what": "below", "obj": {"num": 0.5}}], "exec": "next_open", "act": "enter"}]}
+
+    def across_run(rule_, per_member=False):
+        mk = lambda vs_: [_cn_p.Rows.of(DAY, [{"t": XT.stretch(cal, d, d)[0], "o": None, "h": None, "l": None, "c": v_, "v": None, "vw": None, "n": None} for d, v_ in zip(days[:8], vs_) if v_ is not None], cal)]
+        served = {}
+        for sp_, col_ in member_specs(rule_):
+            for m_ in ("A", "B"):
+                if sp_ == ASP:
+                    served[member_series(sp_, m_, col_)] = mk(own_v[m_] if per_member else hi_p)           # per member: the break - each reads its own value
+                else:
+                    served[member_series(sp_, m_, col_)] = mk(own_v[m_])
+        src_ = BS_p.Served(src_p, served)
+        run_ = member_runs(["A", "B"], rule_, DAY, cal)[0]
+        run_.go(src_, end_p)
+        many_ = run_.result(src_, end_p)
+        return {n: [(f["t"], f["side"], f["price"]) for f in many_.of(n).fills[:2]] for n in ("A", "B")}
+    keys_p = {member_series(ASP, m_, "top") for m_ in ("A", "B")}
+    got_x1, got_x2 = across_run(short_when(1.0)), across_run(short_when(2.5))
+    hand_x1, hand_x2 = {"A": [], "B": [(cal.open(days[3]), "SELL", 45.0)]}, {"A": [], "B": [(cal.open(days[6]), "SELL", 50.0)]}
+    chk("THE HIGHEST AMONG THE MEMBERS OPENS A SIDE FOR ANOTHER MEMBER: one series of the group under one key (%d), read by A's rule and B's alike - B sells short at the open after the first close the highest of the line drawn for each member stands above X (X = 1: close 2, filled at 45; X = 2.5: close 5, filled at 50), A, whose own line is never below 0.5, never" % len(keys_p),
+        len(keys_p) == 1 and got_x1 == hand_x1 and got_x2 == hand_x2, (keys_p, got_x1, hand_x1, got_x2, hand_x2))
+    was_ms = member_series
+
+    def own_key(spec, name, col=None):                                  # the break: the series is each member's own, the member's name in the key
+        import group_facts as _gf_k
+        return _gf_k.end_series(spec + MEMBER_SIGN + str(name), col or "top")
+    globals()["member_series"] = own_key
+    try:
+        got_own_hi = across_run(short_when(1.0), per_member=True)
+    finally:
+        globals()["member_series"] = was_ms
+    chk("...RED when the row reads the member's own value instead of the group's highest: B, whose own line is 0.1, never enters, and the group's highest (3 at close 5) opens nothing",
+        got_own_hi != hand_x1 and got_own_hi["B"] == [] and got_own_hi["A"] == [], got_own_hi)
     # CANDLES HELD OF THE GROUP'S POSITION: A is bought at the first open (candle 1), B sold short later (its close falls below 46 only at close 2, its
     # fill the open of candle 3); the group's candles held count from A's fill, the candle it lies in and each one after: 1 at close 1, 2 at close 2, 3 at
     # close 3 - above 2 first at close 3, so BOTH leave at the open of candle 4, B whose own leg is one candle old included (B's own count would be 1 there
@@ -2326,6 +2376,14 @@ def _selftest():
         wr["ret:21(sma:12($others))"] is None and wr["sma:12(close~/~sma:20)"] is None and wr["rsi:14"] is None
         and all(wr[k] == RL.rank_refusal(k) and isinstance(wr[k], str) and "share price" in wr[k] for k in ("sma:12($others)", "$others"))
         and all(isinstance(wr[k], str) and "price level" in wr[k] for k in ("sma:20", "close", "sma:12(close)")), wr)
+    lvl_e, ret_e = "each(sma:12(close~/~othersgeo))", "each(ret:21(sma:12(close~/~othersgeo)))"
+    vx = {s_: vocabulary(s_) for s_ in ("highest(" + lvl_e + ")", "lowest(" + lvl_e + ")", "highest(" + ret_e + ")", "lowest(" + ret_e + ")", "highest(each(rank(ret:21(sma:12(close~/~othersgeo)))))", lvl_e, ret_e)}
+    chk("THE HIGHEST AND THE LOWEST AMONG THE MEMBERS OF A LINE THAT KEEPS THE SHARE PRICE ARE REFUSED BY THE ONE OWNER, in its words adapted (the highest of each member over the others, an SMA of it, is just the highest-priced member): "
+        "the return over 21 candles of that SMA, and a place, are read as a line (is above / below / crosses); the member's line says the same law of itself (why_across)",
+        all("refused" in vx["%s(%s)" % (w_, lvl_e)] and vx["%s(%s)" % (w_, lvl_e)]["refused"] == RL.across_refusal("sma:12(close~/~othersgeo)", w_) and "share price" in vx["%s(%s)" % (w_, lvl_e)]["refused"] and w_ in vx["%s(%s)" % (w_, lvl_e)]["refused"] for w_ in ("highest", "lowest"))
+        and all(vx[k]["family"] == "line" and [w[0] for w in vx[k]["while"]] == ["above", "below"] and vx[k]["measures"] == vx[ret_e]["measures"] for k in ("highest(" + ret_e + ")", "lowest(" + ret_e + ")"))
+        and vx["highest(each(rank(ret:21(sma:12(close~/~othersgeo)))))"]["family"] == "line"
+        and vx[lvl_e]["why_across"] == RL.across_refusal("sma:12(close~/~othersgeo)") and vx[ret_e]["why_across"] is None, vx)
     # AN INDICATOR ON ANOTHER SOURCE, READ BY A RULE (2026-10-06): S's weekly line read on T's daily candles - never inside S's week
     wd = [d for d in cal.dates if "2025-03-03" <= d <= "2025-04-04"]                  # five whole weeks, Mon .. Fri
     s_close = {0: 10.0, 1: 12.0, 2: 11.0, 3: 13.0, 4: 13.0}

@@ -688,7 +688,37 @@ def _ranks_read(line):
             no = _rl.rank_refusal(inner)
             if no:
                 raise ValueError(no)
+        if name in _ind.EXTREMES:
+            no = _rl.across_refusal(inner, name)
+            if no:
+                raise ValueError(no)
         _ranks_read(inner)
+
+
+EXTREME_ALONE = "the highest or the lowest among the members is read as it stands, one fact of the group: %s - read an average or a place of it on the row that reads it"
+
+
+def _across(recipe, avg, size, name, inner, t0, t1, eth):
+    """THE HIGHEST OR THE LOWEST AMONG THE MEMBERS OF A LINE WRITTEN FOR EACH MEMBER - a fact of the GROUP at each candle, from what was known at its close: `inner` read for every member (each), the largest (highest) or smallest (lowest) of
+    the values of the members the group holds at the candle's close (Members.members_at, the membership a place counts among) that have one (group_facts.extreme_among, the one definition); unknown where none has a value. The same series is
+    served for every member listed (one fact of the group, the layer's own shape), so a row of the group and a row of a member read one value."""
+    import group_facts as _gf
+    parts, _pool = _c.parts_of_eth(eth)
+    cols = columns(recipe, avg, size, t0, t1, parts)
+    en_v = np.asarray(cols["end"], dtype=np.int64)
+    M, _lev, _A, _Aless, _beside = geo_kept(recipe, parts)
+    names = list(M.names)
+    if not len(en_v):
+        return _served(M, names, en_v, [[] for _ in names])
+    E = each(recipe, avg, size, inner, t0, t1, eth)
+    V = np.full((len(names), len(en_v)), np.nan)
+    for j, m in enumerate(E["members"]):
+        V[names.index(m)] = [np.nan if x is None else x for x in E["m"][j]]
+    _n, held = M.members_at(en_v, en_v + 1)
+    end = "top" if name == "highest" else "bottom"
+    got = [_gf.extreme_among(np.where(held[:, c], V[:, c], np.nan), end) for c in range(len(en_v))]
+    series = [None if x != x else float(x) for x in got]
+    return _served(M, names, en_v, [list(series) for _ in names])
 
 
 def each(recipe, avg, size, line, t0=None, t1=None, eth="0", end="top"):
@@ -710,6 +740,11 @@ def each(recipe, avg, size, line, t0=None, t1=None, eth="0", end="top"):
     import indicators as _ind
     parts, _pool = _c.parts_of_eth(eth)
     _ranks_read(line)
+    ext = _ind.extreme_of(line)
+    if ext is not None:
+        return _across(recipe, avg, size, ext[0], ext[1], t0, t1, eth)
+    if any(name in _ind.EXTREMES for _key, name, _inner in _ind.member_places(line)):
+        raise ValueError(EXTREME_ALONE % _ind.spoken(line))
     mm, kind, out = _ind.member_machine(line)
     places = bool(_ind.member_places(line))
     own_place = _ind.member_places(line)[0][0] if places and _ind.spec_name(_ind.split_of(line)[0]) in _ind.MEMBER_PLACES else None   # the line itself a place: the one `end` turns
@@ -1234,6 +1269,17 @@ def _selftest():
                     said_s[L_] = str(ex_)
             chk("A RANK READS WHAT HAS NO SCALE, REFUSED WHERE A MEMBER'S PLACE IS MADE in the one owner's words: by the close, by each member ÷ the others, by an SMA 12 of it, inside a machine over the place",
                 all(said_s[L_] is not None and said_s[L_] == want_s[L_] for L_ in said_s), (said_s, want_s))
+            dlL = each(rL, "rebal", day, "dollars", None, b_end)
+            dv_ = {m_: dlL["m"][dlL["members"].index(m_)] for m_ in dlL["members"]}
+            hiL, loL = each(rL, "rebal", day, "highest(dollars)", None, b_end), each(rL, "rebal", day, "lowest(dollars)", None, b_end)
+            def among_hand(k_, pick_):                                  # by hand: among the members the group holds at the close of candle k_ that have a value there
+                got_ = [dv_[m_][k_] for m_ in (("E", "F", "G") if k_ <= 2 else ("E", "F", "H")) if m_ in dv_ and dv_[m_][k_] is not None]   # the group on view at the close: the re-forming close (candle 3) already holds the new members
+                return pick_(got_) if got_ else None
+            hand_hi, hand_lo = [among_hand(k_, max) for k_ in range(6)], [among_hand(k_, min) for k_ in range(6)]
+            same_hi = lambda lay_, hand_: lay_["members"] and all(lay_["m"][i_] == hand_ for i_ in range(len(lay_["members"])))
+            chk("THE HIGHEST AND THE LOWEST AMONG THE MEMBERS INSIDE EACH OVER A LINEAGE, BY HAND from the members' own values among those the group holds at the candle's close: at 01-06 among E F G (33 and 9), at 01-07 - the re-forming close - among E F H (20 and 6, G's own value left out), one fact served for every member, unknown where none has a value",
+                same_hi(hiL, hand_hi) and same_hi(loL, hand_lo) and abs(hand_hi[2] - 33e-6) < 1e-12 and abs(hand_lo[2] - 9e-6) < 1e-12 and abs(hand_hi[3] - 20e-6) < 1e-12 and abs(hand_lo[3] - 6e-6) < 1e-12
+                and dv_["G"][3] is not None and dv_["G"][3] > hand_hi[3], (hiL["m"], hand_hi, loL["m"], hand_lo, dv_))
             ends_L =columns(rL, "rebal", day, None, b_end, _c.SESSION)["end"].tolist()
             same_ = lambda a_, b_: (a_ is None) == (b_ is None) and (a_ is None or abs(a_ - b_) <= 1e-12 * abs(b_))
             chk("EACH MEMBER ÷ THE OTHERS OVER A LINEAGE WHOSE MEMBERS CHANGE, by hand at the recipe's ends: G leaves at the re-forming and H joins, F's first price comes after the first candle, H's before it joins - every name's line its own close over the mean log growth of the others in force with a level, 100 at the birth - in force or not",

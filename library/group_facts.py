@@ -495,6 +495,20 @@ def place_among(v, groups=None, end="top"):
     return out, np.bincount(L, minlength=int(lab.max()) + 1 if len(lab) else 0)[lab]
 
 
+def extreme_among(v, end="top"):
+    """THE HIGHEST OR THE LOWEST AMONG A GROUP'S MEMBERS - THE ONE DEFINITION, beside the place (place_among: the member whose place is 1 from
+    that end): `v` the members' values of a line at one candle, already only the members the group holds at that close (NaN: no value) -> the
+    largest value from the top, the smallest from the bottom; NaN where no member has one: unknown, never 0. A member with no value is not
+    counted."""
+    if end not in ENDS:
+        raise ValueError("the highest or the lowest among the members: %r" % (end,))
+    v = np.asarray(v, dtype=np.float64)
+    have = v[~np.isnan(v)]
+    if not len(have):
+        return np.nan
+    return float(have.max() if end == "top" else have.min())
+
+
 def _within(vals, G, count=False):
     """name x slot -> {end: each name's place among the names its group holds with a value at the slot, from that end (place_among)}, or -
     count - how many of them hold a place; NaN where it has no group, or no value (a place) or no member valued (a count)."""
@@ -1127,6 +1141,10 @@ def _places_rig(chk):
             all(w_ and _refused(lambda L_=L_: split("rank" + T + "(" + L_ + ")"), w_) for L_, w_ in level_.items()) and "share price" in level_["close~/~othersgeo" + T], level_)
         chk("REFUSED IN WORDS: a lifelong cluster's place is a cluster's, never a member's; a part with a size of its own",
             _refused(lambda: split("rank" + T + "(rank~l(ret:1))"), "a member has none") and _refused(lambda: split("placed" + T + "(close~/~othersgeo" + T + "~s/1W)")))
+        nan_ = float("nan")
+        ex_ = [extreme_among(v_, e_) for v_, e_ in (([3.0, 7.0, 7.0], "top"), ([3.0, 7.0, 7.0], "bottom"), ([nan_, 2.0, nan_, -4.0], "top"), ([nan_, 2.0, nan_, -4.0], "bottom"), ([-5.0, -1.0], "top"), ([0.0, nan_], "bottom"))]
+        chk("THE HIGHEST AND THE LOWEST AMONG THE MEMBERS, BY HAND: a tie is the one value; a member with no value is not counted (not read as 0: the highest of -5 and -1 is -1, the lowest of 0 and none is 0); none with a value is unknown, at either end; an end that is neither is refused",
+            ex_[:2] == [7.0, 3.0] and ex_[2:] == [2.0, -4.0, -1.0, 0.0] and np.isnan(extreme_among([nan_, nan_], "top")) and np.isnan(extreme_among([], "bottom")) and _refused(lambda: extreme_among([1.0], "middle")), ex_)
         _g.TREE = lambda end_ns, ids_: __import__("comove").hand_tree({"A": "r.0", "B": "r.0", "C": "r.0.0", "D": "r.0.0"})
         world(5)
         N = table("rank" + T + "(dollars)", g["res"])["vals"]

@@ -75,11 +75,13 @@ AGAINST = "close~/~" + OTHERS                           # A NAME'S LINE AGAINST 
 PLACE_SPELLING = {"place": "rank", "placed": "placed"}   # the language's own words for a place and for how many hold one (group_facts.PLACES; indicators.MEMBER_PLACES inside each)
 OTHERS_NO_GROUP = "a group's own line has no group of its own: on a group's chart each member reads the others as its leaf, each member's the geometric average of the others"
 AGAINST_NO_GROUP = "a group's own line has no group of its own: on a group's chart, each member ÷ the others is this line for every member"
-EACH_MEMBER = "a line drawn for each member: read it with the subject 'the member'"
+EACH_MEMBER = "a line drawn for each member: read it with the subject 'the member', or across its members as the highest or the lowest of them"
+ACROSS_NEEDS = "the highest or the lowest among a group's members reads a line drawn for each member: add one to the chart first (each member ÷ the others, or a line made of it)"
 EACH_NO_TILE = "each member's line is a line for every member of a group: a tile shows one number per name"
 NO_UNIVERSE_LINE = "a universe has one line of its own, its breadth: read a name's rank in it instead"
 NOT_A_NAME = "a name is no lifelong circle: this reads the lifelong clusters a strategy trades"
 NOT_A_MEMBER = "a %s is no member of a universe: read its rank among its own kind"
+ACROSS = [{"key": k, "words": "the %s among its members" % k, "taken": True} for k in I.EXTREMES]   # A GROUP READS A LINE DRAWN FOR EACH MEMBER ACROSS ITS MEMBERS (group_facts.extreme_among): the highest or the lowest of the members' values at a close - two entries of a group subject's read-as, the spelling the language's own (indicators.EXTREMES)
 MEMBER_RANK = {"key": "member", "words": "its rank inside", "taken": True}   # a member's line read as its rank inside the group on view (each(rank(L))): the page names the group
 NO_WORDS = "it has no words a rule can use"
 NO_TICKER = "this chart has no ticker"
@@ -90,7 +92,7 @@ CUBE_SAYS = {"laying": "its cube is being laid: read name by name until it stand
 NOT_YET_UNIVERSE = "a row cannot yet read a machine over a universe's breadth"
 NO_POSITION_YET = "a line that enters holds no position yet: this is a leaving line's"
 NO_MOMENTS = "it has no moments"
-GRAMMAR = {"row": {"candle": "candle", "position": "the position", "trade": "the last trade", "delay": "the moment's delay", "delay_why": "only beside a swing moment", "gline": "its line", "breadth": "breadth above own SMA n", "no_moments": NO_MOMENTS, "each_member": EACH_MEMBER, "how": {"sum": "its members' sum", "mean": "its members' mean"}},   # what a row reads besides a line: each its words
+GRAMMAR = {"row": {"candle": "candle", "position": "the position", "trade": "the last trade", "delay": "the moment's delay", "delay_why": "only beside a swing moment", "gline": "its line", "breadth": "breadth above own SMA n", "no_moments": NO_MOMENTS, "each_member": EACH_MEMBER, "across_needs": ACROSS_NEEDS, "how": {"sum": "its members' sum", "mean": "its members' mean"}},   # what a row reads besides a line: each its words
            "reads": [{"key": "at", "words": "offset", "taken": True}, {"key": "entry", "words": "at entry", "taken": True, "line": "leave", "why_enter": NO_POSITION_YET}, {"key": "highest", "words": "highest of", "taken": True}, {"key": "lowest", "words": "lowest of", "taken": True}],   # where a side reads its line
            "over": [{"key": "last", "words": "the last", "taken": True}, {"key": "since", "words": "since entry", "taken": True, "line": "leave", "why_enter": NO_POSITION_YET}],   # the stretch a highest or a lowest is of
            "delay": [{"key": "<=", "words": "at most", "taken": True}, {"key": ">=", "words": "at least", "taken": True}],   # the moment's delay
@@ -252,9 +254,9 @@ def _read_as(kind):
     if kind == "name":
         return [as_is] + uni(True) + inside(None) + [{"key": "life", "words": "its rank among the lifelong clusters", "taken": False, "why": NOT_A_NAME}]
     if kind == "lifelong":
-        return [as_is] + uni(False) + inside(RL.CIRCLE_NOT_IN_GROUP) + [{"key": "life", "words": "its rank among the lifelong clusters", "taken": True}]
+        return [as_is] + uni(False) + inside(RL.CIRCLE_NOT_IN_GROUP) + [{"key": "life", "words": "its rank among the lifelong clusters", "taken": True}] + [dict(x) for x in ACROSS]
     if kind in GROUPS:
-        return [as_is] + uni(False) + [{"key": "gamong", "words": "its rank among its kind", "taken": True}]
+        return [as_is] + uni(False) + [{"key": "gamong", "words": "its rank among its kind", "taken": True}] + [dict(x) for x in ACROSS]
     return [as_is]
 
 
@@ -410,6 +412,10 @@ def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):
     chk("A UNIVERSE HAS ITS BREADTH: no candle, no saved line; a machine that reads one series can run over its line, one that reads whole candles says why",
         all(not x["taken"] for x in u["parts"] + u["lines"] + u["swings"]) and by("universe", "machines")["sma"]["taken"] and not by("universe", "machines")["ibs"]["taken"] and "whole candles" in by("universe", "machines")["ibs"]["why"] and not by("universe", "machines")["rule"]["taken"], u["parts"])
     chk("READ AS: a name's rank in a universe, a circle's among the circles and nothing else, never the other way", by("name", "read_as")["sp500"]["taken"] and not by("name", "read_as")["life"]["taken"] and by("lifelong", "read_as")["life"]["taken"] and not by("lifelong", "read_as")["sp500"]["taken"] and not by("lifelong", "read_as")["gin:sector"]["taken"] and by("group", "read_as")["gamong"]["taken"], by("name", "read_as"))
+    chk("A GROUP READS A LINE DRAWN FOR EACH MEMBER ACROSS ITS MEMBERS: 'the highest among its members' and 'the lowest among its members' are two entries of the read-as of a group, a sector and a lifelong circle, from the language's own words (indicators.EXTREMES), and of no name's, no tile's and no universe's (no members there); the same two spellings are what a row reads (rule_strategy.vocabulary accepts highest(each(L)) and lowest(each(L)))",
+        all([x["key"] for x in S[k_]["read_as"] if x["key"] in I.EXTREMES] == list(I.EXTREMES) for k_ in GROUPS) and all(not any(x["key"] in I.EXTREMES for x in S[k_].get("read_as", [])) for k_ in S if k_ not in GROUPS)
+        and by("group", "read_as")["highest"]["words"] == "the highest among its members" and by("lifelong", "read_as")["lowest"]["words"] == "the lowest among its members"
+        and all(RS.vocabulary(k_ + "(each(ret:21(close)))").get("family") == "line" for k_ in I.EXTREMES), [(k_, [x["key"] for x in S[k_].get("read_as", [])]) for k_ in S])
     chk("...a rank inside a group is one item per kind of group, in that kind's word", {x["key"] for x in S["name"]["read_as"] if x["key"].startswith("gin:")} == {"gin:" + g for g in GP_WORDS} and by("name", "read_as")["gin:super"]["words"] == "its rank inside its supercluster", S["name"]["read_as"])
     chk("A SIZE IS OFFERED BY WHAT THE WORLD HOLDS: every kind the same sizes, 'as the chart' first, the largest next; a size with no cube says what the click does on a universe and a group, and nothing on a name", [x["key"] for x in S["name"]["sizes"]] == ["", "1W", "1D", "2h", "15m", "1m"] and all([x["key"] for x in S[k]["sizes"]] == [x["key"] for x in S["name"]["sizes"]] for k in KINDS) and all(x["taken"] for k in KINDS for x in S[k]["sizes"]) and not any("says" in x for x in S["name"]["sizes"]), S["group"]["sizes"])
     states = WD.cube_states()
