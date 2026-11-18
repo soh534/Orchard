@@ -167,7 +167,9 @@ def loop_round(say, round_=None):
             one_round(what_saved_work_reads(), log=say)
             make_trees(what_the_page_opens_on(), log=say)
     except Exception as ex:
-        why = "%s: %s" % (type(ex).__name__, str(ex)[:300])
+        import traceback
+        at = traceback.extract_tb(ex.__traceback__)[-1]                  # the innermost frame: where it rose, in the error's own words
+        why = "%s: %s - at %s:%d in %s" % (type(ex).__name__, " ".join(str(ex)[:300].split()), os.path.basename(at.filename), at.lineno, at.name)
         say("a round failed: %s" % why)
         rounds.said("maker", why)
         return False
@@ -329,10 +331,13 @@ def _selftest():
     was_state, said_ = paths.STATE, []
     try:
         paths.STATE = Path(tempfile.mkdtemp(prefix="orchard-maker-rounds-"))
-        passed = loop_round(said_.append, round_=lambda: (_ for _ in ()).throw(ValueError("could not broadcast input array from shape (2226,) into shape (2225,)")))
+        def deep():                                      # the place a failing round rose in: a frame below the round
+            raise ValueError("could not broadcast input array from shape (2226,) into shape (2225,)")
+        passed = loop_round(said_.append, round_=lambda: deep())
         failing_ = rounds.failing()
-        chk("A ROUND THAT RAISES IS SAID AT ONCE: the loop goes on, its log says it, and the maker's round word is failing, in its words",
-            passed is False and any("a round failed" in m for m in said_) and "broadcast" in failing_.get("maker", ""), (said_, failing_))
+        frame_ = "maker.py:%d in deep" % (deep.__code__.co_firstlineno + 1)
+        chk("A ROUND THAT RAISES IS SAID AT ONCE: the loop goes on, its log says it, and the maker's round word is failing, in its words and the innermost frame it rose in (file:line in its function), one line",
+            passed is False and any("a round failed" in m and frame_ in m and "\n" not in m for m in said_) and "broadcast" in failing_.get("maker", "") and frame_ in failing_.get("maker", ""), (said_, failing_, frame_))
         loop_round(said_.append, round_=lambda: None)
         chk("...and the next round that passes clears it", "maker" not in rounds.failing(), rounds.failing())
     finally:
