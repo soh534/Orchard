@@ -7345,7 +7345,7 @@
       let ok = false, note = "";
       // 1. THE VALUE: the hand's at every close where something is held, none where nothing is - read through the stretches, each over its base
       let valApart = 0, valCounted = 0;
-      for (let k = from + 2; k < n; k++) { const h = hand[k], s_ = D.st.find(x => x.a <= k && k <= x.b), g_ = s_ ? s_.vals[k - s_.a] : null, want_ = h == null ? null : 100 * h / (contAt(k) ? hand[k - 1] : 100); valCounted += h != null ? 1 : 0; if ((want_ == null) !== (g_ == null) || (want_ != null && Math.abs(want_ - g_) > 1e-9)) { valApart++; } }   // the stretches' own values are the hand's position value over each stretch's base (100 at an entry, else the close before)
+      for (let k = from + 2; k < n; k++) { const h = hand[k], s_ = D.st.find(x => x.a <= k && k <= x.b), g_ = s_ ? s_.vals[k - s_.a] : null, want_ = h == null || !s_ ? null : 100 * h / (contAt(s_.a) ? hand[s_.a - 1] : 100); valCounted += h != null ? 1 : 0; if ((want_ == null) !== (g_ == null) || (want_ != null && Math.abs(want_ - g_) > 1e-9)) { valApart++; } }   // the stretches' own values are the hand's position value over each stretch's base (100 at an entry, else the close before)
       // 2. EVERY LEAVING FILL at the open after the first close where the hand's value is below 0.9 x its highest since the position's entry - both legs at that one open - and nowhere else
       const closed = legs.filter(l => l.a >= 0 && l.b !== Infinity), gbSet = new Set(gbs);
       const elsewhere = closed.filter(l => !gbSet.has(l.b) || l.b <= from + 1).map(l => tickerOf(l.id) + "@" + l.b);
@@ -7448,6 +7448,7 @@
         ok = D.st.length > 0 && same && hsIn.length >= 4 && together && prodOk && positions >= 2 && fr.length === vis.length && paneBad.length === 0 && paneWord && oldLine && bandsOk && !!t0 && Math.abs(+t0.dataset.pct - wantTot) < 1e-6 && noHeldBy;
         note = "the hand's stretches " + hsIn.length + " against the reply's " + sv.length + " (the same, to 1e-9: " + same + ") · positions whose stretches multiply to their own result " + positions + " (" + prodOk + " " + JSON.stringify(prodBad) + ") · the pane's frames " + fr.length + " of " + vis.length + " in view " + JSON.stringify(paneBad.slice(0, 3)) + ", its word " + paneWord + ", the old line gone " + oldLine
           + " · the strip's bands " + bs.length + " of " + vis.length + " " + JSON.stringify(bandRes.map(v => +v.toFixed(2)).slice(0, 6)) + " vs " + JSON.stringify(vis.map(s_ => +s_.result.toFixed(2)).slice(0, 6)) + ", total " + (t0 ? (+t0.dataset.pct).toFixed(3) : "none") + " vs " + wantTot.toFixed(3) + ", no 'held by' text " + noHeldBy;
+        if (window.__holdForShot) { window.__shotReady = true; await until(() => !!window.__shotTaken, 90000); }   // a picture of the chart as the step leaves it, taken from outside when asked
       } finally { _stripMerge = mergeWas; paint(); }
       return { ok, note };
     });
