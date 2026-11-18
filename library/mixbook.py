@@ -180,11 +180,12 @@ def coid(book, sleeve_index, ticker, tkey, why):
     return "%s_%s_%s.s%d_%s" % (book.name, ticker, tkey, sleeve_index, why.replace("_", "").replace("-", ""))
 
 
-def orders(book, state, mixdef, models, marks, tkey):
+def orders(book, state, mixdef, models, marks, tkey, log):
     """THE BOOK'S ORDERS FOR THE NEXT OPEN from every sleeve's models at this close: `models[sleeve name][ticker] = (rows, holds)`. The book
-    follows each sleeve's model on the sleeve's own lot: the model out while the lot is held - sold (follow); the model holding past the
-    next open while no lot is held - bought with a slot (follow); the model's own orders otherwise - a sell of the lot, a buy of a slot
-    (none while the book is not running). Returns [books.Order] with the sleeve on each."""
+    follows each sleeve's model out on the sleeve's own lot: the model out while the lot is held - sold (follow); the model's own orders
+    otherwise - a sell of the lot, a buy of a slot (none while the book is not running). AN ENTRY THE BOOK MISSED IS NOT TAKEN LATER: the
+    model holding past the next open while no lot is held - nothing for the name (said through `log`), the book takes the model's next
+    entry. Returns [books.Order] with the sleeve on each."""
     import books as B
     out = []
     for si, sl in enumerate(mixdef["sleeves"]):
@@ -200,10 +201,8 @@ def orders(book, state, mixdef, models, marks, tkey):
             if lot is not None and lot.qty > 0 and not holds and state.status != "removed":
                 out.append(B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=lot.qty, why="follow", coid=coid(book, si, tk, tkey, "follow"), sleeve=sl["name"]))
                 continue
-            if lot is None and holds and not leaving and state.status == "running":
-                q = slot_qty(state, sl, mark, marks)
-                if q > 0:
-                    out.append(B.Order(ticker=tk, side="BUY", type="MOO", level=None, qty=q, why="follow", coid=coid(book, si, tk, tkey, "follow"), sleeve=sl["name"], mark=mark))
+            if lot is None and holds and not leaving and state.status == "running":   # the model's entry belongs to the close it became true at, the buy to the next open; the lot was not bought then - not bought late
+                log("%s: the model has held it since before this close and the book was not in at its entry - not bought late; the book takes the model's next entry (%s)" % (tk, sl["name"]))
                 continue
             for od in rows:
                 if od["side"] == "SELL":
@@ -286,7 +285,8 @@ def _selftest():
     st.sleeves = sl
     buy = [{"side": "BUY", "type": "MOO", "level": None, "pct": None, "floor": None, "why": "turn", "children": []}]
     models = {"a": {"X": (buy, False), "Y": (buy, False)}, "b": {"X": (buy, False)}}   # a model entering at the next open is flat at this close
-    ods = orders(book, st, mixdef, models, marks, "20260102")
+    saidM = []
+    ods = orders(book, st, mixdef, models, marks, "20260102", saidM.append)
     got = [(o.sleeve, o.ticker, o.side, o.qty, o.coid) for o in ods]
     chk("THE ORDERS: a buys X 500 (half of 100,000 at 100) and Y 1000 (half at 50), b buys X 500 (all of 50,000 at 100) - two lots of X, one per sleeve; the client ids carry the ticker second, the sleeve's place in the key, the why last",
         got == [("a", "X", "BUY", 500, "mb_X_20260102.s0_turn"), ("a", "Y", "BUY", 1000, "mb_Y_20260102.s0_turn"), ("b", "X", "BUY", 500, "mb_X_20260102.s1_turn")], got)
@@ -303,13 +303,19 @@ def _selftest():
         abs(money(st2, "a", m2) - 104998.0) < 1e-9 and abs(money(st2, "b", m2) - 54999.0) < 1e-9 and abs(equity(st2, m2) - 109997.0) < 1e-9, (money(st2, "a", m2), money(st2, "b", m2), equity(st2, m2)))
     sell = [{"side": "SELL", "type": "MOO", "level": None, "pct": None, "floor": None, "why": "turn-exit", "children": []}]
     models2 = {"a": {"X": (sell, True), "Y": ([], True)}, "b": {"X": ([], True)}}     # a holds X with its exit resting, holds Y steady; b holds X steady
-    ods2 = orders(book, st2, mixdef, models2, m2, "20260105")
+    ods2 = orders(book, st2, mixdef, models2, m2, "20260105", saidM.append)
     chk("A SELL takes the sleeve's whole lot and only its own: a sells X 500 with the model's why (b's 500 stays); the steady lots rest",
         [(o.sleeve, o.ticker, o.side, o.qty, o.coid) for o in ods2] == [("a", "X", "SELL", 500, "mb_X_20260105.s0_turnexit")], [(o.sleeve, o.ticker, o.side, o.qty, o.coid) for o in ods2])
     models3 = {"a": {"X": ([], False), "Y": ([], True)}, "b": {"X": ([], True), "Y": ([], True)}}   # a's model is out of X with no order (the book missed the exit); b's model holds Y the book never bought
-    ods3 = orders(book, st2, mixdef, models3, m2, "20260105")
-    chk("THE FOLLOW: a lot the model no longer holds is sold; a name the model holds without a lot is bought with a slot - b has no free slot (X held), so nothing",
-        [(o.sleeve, o.ticker, o.side, o.qty, o.why) for o in ods3] == [("a", "X", "SELL", 500, "follow")], [(o.sleeve, o.ticker, o.side, o.qty, o.why) for o in ods3])
+    ods3 = orders(book, st2, mixdef, models3, m2, "20260105", saidM.append)
+    chk("THE FOLLOW: a lot the model no longer holds is sold; a name the model holds without a lot is not bought (b's Y) - said once",
+        [(o.sleeve, o.ticker, o.side, o.qty, o.why) for o in ods3] == [("a", "X", "SELL", 500, "follow")] and [m for m in saidM if m.startswith("Y: ")] == ["Y: the model has held it since before this close and the book was not in at its entry - not bought late; the book takes the model's next entry (b)"],
+        ([(o.sleeve, o.ticker, o.side, o.qty, o.why) for o in ods3], saidM))
+    saidM4 = []
+    ods4 = orders(book, st, mixdef, {"a": {"X": ([], True), "Y": (buy, False)}}, marks, "20260102", saidM4.append)   # no lot anywhere, two free slots in a: the model holds X since before this close and enters Y at the next open
+    chk("AN ENTRY THE BOOK MISSED IS NOT TAKEN LATER: a free slot, the model holding X without a lot - nothing for X, said once; Y's entry at the next open is bought",
+        [(o.sleeve, o.ticker, o.side, o.qty, o.why) for o in ods4] == [("a", "Y", "BUY", 1000, "turn")] and saidM4 == ["X: the model has held it since before this close and the book was not in at its entry - not bought late; the book takes the model's next entry (a)"],
+        ([(o.sleeve, o.ticker, o.side, o.qty, o.why) for o in ods4], saidM4))
     i1 = interest(st2, 0.06, end_of("2026-01-05"), end_of("2026-01-06"))
     chk("THE INTEREST: 6 % a year on 50,003 borrowed over one night (1/365.25 of a year) = 8.22", abs(i1 - 50003.0 * 0.06 / 365.25) < 1e-9, i1)
     chk("THE RESET IS DUE at 2026-01-30's close (the next session, 02-02, begins February), not at 01-29's; the first cycle whatever the day; never after the first with reset 'never'",
