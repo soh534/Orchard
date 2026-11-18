@@ -113,7 +113,14 @@ WORDS = {
 OBJECTS = {"number": "a number", "line": "a line it is comparable with"}   # what a word's object may be
 CANDLE_PARTS = {"open": "price", "high": "price", "low": "price", "close": "price", "volume": "vol", "dollars": "vol"}   # THE CANDLE'S FACTS, THE ONE OWNER: what the market reports for a candle, each existing with the candle - the pane a line of it draws on; what each measures is its machine's declaration (indicators.REGISTRY), its words the machines' (indicators.WORDS). Nothing computed from them is one: the money flow is an indicator (AMOUNTS)
 AMOUNTS = ("flow",)                                  # A MACHINE WHOSE LINE IS AN AMOUNT OF ITS CANDLE (indicators.FLOW, the candle's money flow, signed dollars): an amount over its candle's trading time as the candle's own dollars are (per_chain); what it measures is its declaration
-BOOK = {"position:entry": ("price", "leave"), "position:sold": ("sold", "leave"), "position:held": ("held", "leave"), "trade:gain": ("gain", "any")}   # THE BOOK'S LINES (2026-10-17 / 2026-10-18): what each measures and whose line it is - the position's a leaving line's, the last trade's any line's
+BOOK = {"position:entry": ("price", "leave"), "position:sold": ("sold", "leave"), "position:held": ("held", "leave"), "position:value": ("value", "any"), "trade:gain": ("gain", "any"),
+        "group:entry": ("price", "leave"), "group:sold": ("sold", "leave"), "group:held": ("held", "any"), "group:value": ("value", "any")}   # THE BOOK'S LINES (2026-10-17 / 2026-10-18): what each measures and whose line it is - the position's a leaving line's, the last trade's any line's; THE POSITION'S VALUE any line's (it has one whenever something of its subject is held); position: the leg the rule runs for, group: all a rule of the member holds of the group together
+VALUES = ("position:value", "group:value")           # THE POSITION'S VALUE (rule_strategy.Worth): read like a line - at an offset, the highest / lowest of its last n or since the position's entry
+GROUP_LEG = {"group:entry": "a rule of the member holds a leg of each member: several legs have no one entry price - read the member's",
+             "group:sold": "a rule of the member holds a leg of each member: several legs have no one share sold - read the member's"}   # the position's parts that are one leg's facts, under the group's subject: refused in the words the editor greys them with (subjects)
+LINE_NOT_MEMBER = "the cluster's candle is read through its own line only in a rule of the member: in this rule it is the chart's own candle - read it under this chart"   # the line's key in a row of a rule that holds no member
+GROUP_NOT_MEMBER = "this rule reads no member's line: it holds this chart itself, one instrument - read its position under this chart"   # all a rule holds of a group, in a rule that holds no member
+VALUE_AT_ENTRY = "the position's value is 100 at its entry: read it at an offset, or its highest / lowest"
 ACTS = {"buy": ("enter", "leave"), "sell": ("leave", "enter")}   # A LINE'S ACT, each side's first its own (said by saying nothing): a buy line enters, a sell line leaves - the other is written
 ACT_WORDS = {("buy", "enter", False): "buys", ("buy", "leave", False): "buys back all that is short", ("buy", "leave", True): "buys back a share of what is short",
              ("sell", "leave", False): "sells all that remains", ("sell", "leave", True): "sells a share of what is held", ("sell", "enter", False): "sells short"}   # THE ONE TABLE OF A LINE'S ACT IN WORDS: (side, act, gives back a share) -> its words; the editor's menu, the line's sentence
@@ -562,14 +569,27 @@ def _side_bad(d, act):
         return LAST_GONE
     bk = book_line(who)
     if bk:
+        if bk in GROUP_LEG:
+            return GROUP_LEG[bk]
         if BOOK[bk][1] == "leave" and act != "leave":
             return "%s: the position's - a leaving line's (an entry is decided while nothing is held)" % _ind.spoken(who)
         _b, tk, res = _ind.split_source(who)
-        if tk or (res is not None and (bk != "position:held" or not _size_ok(res))):
+        if tk or (res is not None and (BOOK[bk][0] != "held" or not _size_ok(res))):
             return "%s: the book's line is its own - only the candles held may name a candle size" % _ind.spoken(bk)
+        if bk in VALUES:                                          # the position's value is read like a line, since entry the position's own
+            if d.get("at") is not None:
+                return VALUE_AT_ENTRY
+            if "since" in d and d["since"] != "entry":
+                return "%s: a stretch since entry, got since %r" % (who, d["since"])
+            return _reading_bad(d, who, "leave")                   # since entry is the position's own: any line's, as the value is
         if any(k in d for k in READING):
             return "%s is read as it stands: no offset, no at entry, no highest / lowest" % _ind.spoken(who)
         return None
+    return _reading_bad(d, who, act)
+
+
+def _reading_bad(d, who, act):
+    """Where a side reads a line: an offset, at entry, or the highest / lowest of a stretch (see _side_bad)."""
     off = d.get("offset", 0)
     if not _whole(off) or off > 0:
         return "%s: an offset is 0 (the candle the row is read at) or a number of its candles before it (-1, -2 ...): %r" % (who, off)
@@ -810,7 +830,38 @@ def _check(rule, chart, execs):
             raise ValueError(NO_WAY_OUT % (ACT_WORDS[(side, "enter", False)], other, ACT_WORDS[(other, "leave", False)].split(" all")[0]))
     if "holding" in rule and (any(s_ == "sell" for s_, _i in ins) or any(act_of("buy", ln) == "leave" for ln in rule["buy"])):
         raise ValueError("a holding's position is long: its sell lines leave and its buy lines enter - a line that sells short or buys back is no holding's yet")
+    srcs = [s_ for s_ in rule_srcs(rule)]
+    if any((book_line(s_) or "").startswith("group:") for s_ in srcs) and not any(_is_each(s_) for s_ in srcs):
+        raise ValueError(GROUP_NOT_MEMBER)
+    if any(_names_line(s_) for s_ in srcs) and not any(_is_each(s_) for s_ in srcs):
+        raise ValueError(LINE_NOT_MEMBER)
     return rule
+
+
+def _names_line(spec):
+    """A row's line reading the cluster's own line through its key (basket_strategy.LINE: close~s<key>, at the chart's size or another)."""
+    import basket_strategy as _bs
+    return isinstance(spec, str) and ("~s" + _bs.LINE) in spec
+
+
+def _is_each(spec):
+    import indicators as _ind
+    return isinstance(spec, str) and _ind.is_each(spec)
+
+
+def rule_srcs(rule):
+    """Every line a rule's rows read: each row's, its object's and the line added to it."""
+    for side in ("buy", "sell"):
+        for ln in rule.get(side) or []:
+            for c in ([ln["when"]] if ln.get("when") is not None else []) + list(ln.get("while") or []):
+                if "src" not in c:
+                    continue
+                yield c["src"]
+                o = c.get("obj")
+                if isinstance(o, dict) and "src" in o:
+                    yield o["src"]
+                    if isinstance(o.get("add"), dict) and "src" in o["add"]:
+                        yield o["add"]["src"]
 
 
 # ---------------------------------------------------------------- the spec ---
@@ -1362,7 +1413,33 @@ def _selftest():
         globals()["_scale"] = owner_
     chk("...RED under each break: every ratio said to have no scale (the old word) lets each member ÷ the others and its SMA be ranked; a ratio that never cancels refuses a close over its own SMA 20 and the return of each member ÷ the others",
         "$others" in red_ratio and "sma:12($others)" in red_ratio and "close~/~close~sAAPL" in red_ratio and "close~/~sma:20" in red_cancel and "ret:21($others)" in red_cancel, (red_ratio, red_cancel))
-    print("RESULT: " + ("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
+    # THE POSITION'S VALUE: read like a line by any line, at an offset or the highest / lowest of its last n or since the position's entry,
+    # + k x the same; never at entry (100 by its definition) nor at a size; the group's in a rule of the member alone, its one-leg parts refused
+    mem = {"src": "each(close~/~othersgeo)", "what": "above", "obj": {"num": 1}}
+    giveback = lambda s_: {"src": s_, "what": "below", "obj": {"src": s_, "take": "highest", "since": "entry", "add": {"k": -0.1, "src": s_, "take": "highest", "since": "entry"}}}
+
+    def said_v(rows, buy_rows=None):
+        try:
+            check({"buy": [{"while": buy_rows or [mem], "exec": "next_open"}], "sell": [{"while": rows, "exec": "next_open"}]})
+            return None
+        except ValueError as e:
+            return str(e)
+    ok_v = [said_v([giveback("group:value")]), said_v([giveback("position:value")]), said_v([{"src": "group:value", "offset": -1, "what": "below", "obj": {"num": 95}}]),
+            said_v([{"src": "position:value", "take": "lowest", "n": 3, "what": "below", "obj": {"num": 95}}]), said_v([mem], [mem, {"src": "group:value", "what": "above", "obj": {"num": 100}}]),
+            said_v([{"src": "group:held~s/1D", "what": "above", "obj": {"num": 5}}])]
+    no_v = [said_v([{"src": "group:value", "at": "entry", "what": "below", "obj": {"num": 1}}]), said_v([{"src": "group:entry", "what": "below", "obj": {"num": 1}}]), said_v([{"src": "group:sold", "what": "above", "obj": {"num": 0}}]),
+            said_v([giveback("group:value")], [{"src": "close", "what": "above", "obj": {"num": 1}}]), said_v([{"src": "position:value~s/1D", "what": "below", "obj": {"num": 1}}]),
+            said_v([{"src": "group:value", "what": "below", "obj": {"src": "close"}}])]
+    chk("THE POSITION'S VALUE IS READ LIKE A LINE: the give-back of the group's and of the leg's (below its highest since entry + -0.1 x the same), an offset, the lowest of the last 3, an entering line reading the group's, the group's candles held - all taken",
+        ok_v == [None] * 6, ok_v)
+    chk("...REFUSED IN WORDS: at entry (100 by its definition), the group's entry price and share sold (one leg's facts: read the member's), the group's in a rule of no member, a size on the value, the value against a price",
+        no_v[0] == VALUE_AT_ENTRY and no_v[1] == GROUP_LEG["group:entry"] and no_v[2] == GROUP_LEG["group:sold"] and no_v[3] == GROUP_NOT_MEMBER and no_v[4] is not None and "candle size" in no_v[4] and no_v[5] is not None and "measure" in no_v[5], no_v)
+    import basket_strategy as _bsk
+    key_row = {"src": "close~s" + _bsk.LINE, "what": "above", "obj": {"num": 1}}
+    k_ok, k_no = said_v([key_row]), said_v([key_row], [{"src": "close", "what": "above", "obj": {"num": 1}}])
+    chk("THE CLUSTER'S CANDLE SPELLED WITH THE LINE'S KEY is taken in a rule of the member, refused in words (one text) in a rule that holds no member",
+        k_ok is None and k_no == LINE_NOT_MEMBER, (k_ok, k_no))
+    print("RESULT: " +("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
     return not fails
 
 

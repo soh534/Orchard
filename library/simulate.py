@@ -74,6 +74,25 @@ class Strategy:
         return Decision(state=state)
 
 
+class Each(Strategy):
+    """A STRATEGY OF EACH NAME, STEPPED TOGETHER: one strategy per name (`of`: {name: its strategy}, all of one candle size and one
+    decision time, given), each deciding at its own moments (its own schedule, as a run over that name alone has it), on its own book,
+    with its own memory - the books carried by one matcher loop over the union of the moments. `at(door, books, T)` is told every book as
+    of each moment before the names due there decide: what the names hold together (rule_strategy.Members: the value of a group's
+    position). A name whose market cannot be told, or whose data a decision needs does not exist, stops alone, naming itself
+    (Run.halts): the others go on, as their own runs would."""
+
+    def __init__(self, of, size, before_close):
+        self.of = dict(of)
+        self.size, self.before_close = size, before_close
+
+    def initial_state(self):
+        return {n: s.initial_state() for n, s in self.of.items()}
+
+    def at(self, door, books, T):
+        return None
+
+
 @dataclass
 class Result:
     name: str
@@ -162,6 +181,13 @@ class ManyResult:
     halted: dict = None                             # {"at", "why"}: the run stopped there; nothing after `at` is reported
     decisions: int = 0
     settled: dict = field(default_factory=dict)
+    halts: dict = field(default_factory=dict)       # name -> {"at", "why"}: an Each run's name that stopped there alone
+
+    def of(self, name):
+        """One name's part of an Each run, as that name's own run says it (a Result)."""
+        b = self.books.get(name)
+        h = self.halts.get(name)
+        return Result(name, fills=list(b.fills) if b is not None else [], halted=h, book=b, decisions=self.decisions)
 
 
 class _Books(dict):
@@ -202,6 +228,8 @@ class Run:
         self.state = _copy.deepcopy(strategy.initial_state())
         self.prev = None                                           # the last decision's moment
         self.decisions, self.assumed, self.settled, self.halted = 0, [], {}, None
+        self.each = isinstance(strategy, Each)                     # each name its own strategy, its own moments (Each)
+        self.halts = {}                                            # name -> {"at", "why"}: that name stopped there alone (an Each run's)
         self._door = None
 
     def __getstate__(self):
@@ -234,8 +262,12 @@ class Run:
         it). `stages`: moments in order - returns [(its last decision's moment, the run as it stood there, as bytes)] instead, one for each decision that is the last at or
         before one of them. What a stage read ends at that decision, whatever moment asked for it; a moment before the run's first decision has no stage and is passed. `progress(k, n, T)` before each decision: the k-th of the n to make, at the moment T."""
         door = self._door = TL.Door(TL.Clock(self.prev or 0), source, self.cal)
-        instants = _moments(self.strategy, self.names, door, source, self.cal, end, self.prev)
-        ends = {n: source.ended(n) for n in self.names}           # each name's life's end (Source.ended): None while it lives
+        if self.each:                                              # each name at its own moments, as its own run's schedule
+            own = {n: set(_moments(self.strategy.of[n], [n], door, source, self.cal, end, self.prev)) for n in self.names}
+            instants = sorted(set().union(*own.values())) if own else []
+        else:
+            instants = _moments(self.strategy, self.names, door, source, self.cal, end, self.prev)
+        ends = self._ends = {n: source.ended(n) for n in self.names}   # each name's life's end (Source.ended): None while it lives
         kept = None
         due, staged = list(stages or ()), []
 
@@ -255,11 +287,14 @@ class Run:
             stage_at(T)
             if self.prev is not None:
                 for n in self.names:
-                    if not self.books[n].orders:
+                    if not self.books[n].orders or n in self.halts:
                         continue
                     try:
                         self.books[n], assumed = M.advance(self.books[n], n, self.prev, T, source, self.cal, self.mode, self.unclear, stats=self.settled)
                     except M.Halt as ex:
+                        if self.each:
+                            self.halts[n] = {"at": self.prev, "why": str(ex)}
+                            continue
                         self.halted = {"at": self.prev, "why": ("%s: %s" % (n, ex)) if not self.one else str(ex)}
                         break
                     self.assumed += assumed
@@ -269,6 +304,11 @@ class Run:
                 if self.halted is not None:
                     break
             door._clock.advance(T)
+            if self.each:
+                self._each_decide(door, T, [n for n in self.names if T in own[n] and n not in self.halts])
+                self.decisions += 1
+                self.prev = T
+                continue
             if self.one:
                 view = self.books[self.names[0]].clone()
             else:
@@ -296,6 +336,29 @@ class Run:
             self._lives(ends, source, self.prev, end if end is not None else source.latest(), carry=True)
         return staged if stages is not None else kept
 
+    def _each_decide(self, door, T, due):
+        """AN Each RUN'S MOMENT: the strategy told every book as it stands at T, then each name due at T decides on its own book with its
+        own memory, as its own run would (a decision that finds no data stops that name alone)."""
+        self.strategy.at(door, self.books, T)
+        for n in due:
+            try:
+                d = self.strategy.of[n].decide(door, self.books[n].clone(), self.state[n])
+            except TL.NoData as ex:
+                self.halts[n] = {"at": T, "why": str(ex)}
+                continue
+            b = self.books[n]
+            if d.cancel is True:
+                b.orders = []
+            elif d.cancel:
+                gone = set(d.cancel)
+                b.orders = [od for od in b.orders if od.id not in gone]
+            for od in d.place:
+                M.place(b, od, T, self.cal)
+            e = self._ends.get(n)
+            if e is not None and e <= T:
+                b.orders = []                                      # a name whose life has ended takes no orders: none could ever fill
+            self.state[n] = d.state
+
     def _lives(self, ends, source, t0, t1, carry=False):
         """AN INSTRUMENT'S LIFE ENDS: CASH AT ITS LAST CLOSE (2026-10-06; in the engine 2026-11-02): each name whose life ended
         inside (t0, t1] (Source.ended; t1 None: no bound) - the market carried to its end first when `carry` (past the run's last
@@ -304,7 +367,7 @@ class Run:
         for n in self.names:
             e = ends.get(n)
             b = self.books[n]
-            if e is None or e <= t0 or (t1 is not None and e > t1) or (abs(b.pos) <= 1e-12 and not b.orders):
+            if e is None or e <= t0 or (t1 is not None and e > t1) or (abs(b.pos) <= 1e-12 and not b.orders) or n in self.halts:
                 continue
             try:
                 if carry and b.orders:
@@ -312,6 +375,9 @@ class Run:
                     self.assumed += assumed
                 self.books[n] = M.life_end(b, n, e, source, self.cal)
             except M.Halt as ex:
+                if self.each:
+                    self.halts[n] = {"at": t0, "why": str(ex)}
+                    continue
                 self.halted = {"at": t0, "why": ("%s: %s" % (n, ex)) if not self.one else str(ex)}
                 return
 
@@ -345,16 +411,22 @@ class Run:
         """What the run says so far (a Result for one name, a ManyResult for several); `until`: each book carried past the last decision
         to that moment by the matcher alone - on a copy, the run itself still continuable from its last decision."""
         if not self.one:
-            res = ManyResult(assumed=list(self.assumed), halted=self.halted, decisions=self.decisions, settled=dict(self.settled))
+            res = ManyResult(assumed=list(self.assumed), halted=self.halted, decisions=self.decisions, settled=dict(self.settled), halts=dict(self.halts))
             books = dict(self.books)
             if until is not None and self.halted is None and self.prev is not None and until > self.prev:
                 for n, b in self.books.items():
-                    if not b.orders:
+                    if not b.orders or n in self.halts:
                         continue
                     try:
                         books[n], assumed = M.advance(b.clone(), n, self.prev, until, source, self.cal, self.mode, self.unclear, stats=res.settled)
                         res.assumed += assumed
+                        e = source.ended(n) if self.each else None
+                        if e is not None and self.prev < e <= until:
+                            books[n] = M.life_end(books[n], n, e, source, self.cal)   # its life ended on the way: cash at its last close, as its own run's
                     except M.Halt as ex:
+                        if self.each:
+                            res.halts[n] = {"at": self.prev, "why": str(ex)}
+                            continue
                         res.halted = {"at": self.prev, "why": "%s: %s" % (n, ex)}
                         break
             res.books = {n: b for n, b in books.items() if b.fills or b.orders}
