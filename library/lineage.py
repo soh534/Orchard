@@ -746,46 +746,64 @@ def lines(g, avg, parts=_c.SESSION):
 
 
 def _lines_made(g, avg, parts, b, key, stands, path, step):
-    """lines()' making, once on the machine (kept.one): from the kept file when it holds (the clusters alive made again), else whole; step at each lineage."""
+    """lines()' making, once on the machine (kept.one); step at each lineage. A KEPT LINE CONTINUES OVER THE CANDLES THE WORLD GAINS: the kept
+    file holds where its lineages are the table's and its slots are the beginning of the slots read now (the same moments, in order) - its
+    arrays continue to the slots read now and only the lines that can still change after its last slot are made again (A MOVED CANDLE UNDER
+    WAY MOVES THE CLUSTERS ALIVE AT IT, NEVER THE 869 FROM THEIR FIRST CANDLE: only their members' candles are read for it); else every line
+    is made whole. What is answered and kept is always over the slots read now, L, Lo, starts and ends of one width."""
     kept = _lines_load(path, stands) if path is not None else None
     T = table(g)
     lids = sorted(set().union(*[set(per) for per in T["periods"]]))
-    alive = {lid for lid in lids if T["ended"].get(lid) is None}
-    again = kept is not None and kept["ids"] == lids                           # A MOVED CANDLE UNDER WAY MOVES THE CLUSTERS ALIVE AT IT, NEVER THE 869 FROM THEIR FIRST CANDLE (2026-11-05: 11 s once a minute, on every strategy over them, while the market's data moves); only their members' candles are read for it
-    names = sorted(set().union(*[set(x["members"]) for per in T["periods"] for lid, x in per.items() if lid in alive or not again]))
-    if CELLS is not None:
-        cells = lambda ids: CELLS(ids, g["res"], None, int(b), parts)   # a rig's cells (the world is not read)
-        st, en = cells(names)[:2]
-    else:
+
+    def moving(kept_):
+        """The lineages whose lines can still change after the kept slots: those alive, and those whose end lies after the kept slots' last
+        end (a line has no value after its end); every one where nothing is kept."""
+        if kept_ is None:
+            return set(lids)
+        last = int(np.max(kept_["ends"], initial=np.iinfo(np.int64).min))
+        return {lid for lid in lids if T["ended"].get(lid) is None or int(T["ended"][lid]) > last}
+
+    def read(lids_):
+        """The slots read now and the cells of the members of `lids_` over them: (starts, ends, cells(ids))."""
+        names = sorted(set().union(*[set(x["members"]) for per in T["periods"] for lid, x in per.items() if lid in lids_]))
+        if CELLS is not None:
+            cells_ = lambda ids: CELLS(ids, g["res"], None, int(b), parts)   # a rig's cells (the world is not read)
+            st_, en_ = cells_(names)[:2]
+            return np.asarray(st_, dtype=np.int64), np.asarray(en_, dtype=np.int64), cells_
         ds = dq._load()
         M = _world.matrix(ds, "full", dq.FLOOR, g["res"], int(ds["matrix"]["starts"][0]), int(b), parts, ids=names)
-        st, en = np.asarray(M.starts, dtype=np.int64), np.asarray(M.ends, dtype=np.int64)
+        st_, en_ = np.asarray(M.starts, dtype=np.int64), np.asarray(M.ends, dtype=np.int64)
         O, C = M.vals("o", 0, M.m), M.vals("c", 0, M.m)
 
-        def cells(ids):
+        def cells_(ids):
             rows = [M.row[t] for t in ids if t in M.row]
-            return st, en, O[rows], C[rows], [M.ids[r_] for r_ in rows]
+            return st_, en_, O[rows], C[rows], [M.ids[r_] for r_ in rows]
+        return st_, en_, cells_
+
+    if kept is not None and kept["ids"] != lids:
+        kept = None
+    made = moving(kept)
+    st, en, cells = read(made)
+    w = 0 if kept is None else len(kept["starts"])
+    if kept is not None and not (w <= len(st) and np.array_equal(kept["starts"], st[:w]) and np.array_equal(kept["ends"], en[:w])):
+        kept, w = None, 0                                                      # the kept slots are not the beginning of those read now (a past candle moved, another cut): made whole
+        made = moving(kept)
+        st, en, cells = read(made)
     recipe = lambda lid: {"kind": "lineage", "set": g["set"], "as_of": int(b) // 1_000_000, "window": g["window"], "res": g["res"], "cadence": g["cadence"], "id": lid}
-    if again:
-        L, Lo = np.array(kept["L"]), np.array(kept["Lo"])
-        for i, lid in enumerate(lids):
-            step(i, len(lids))
-            if lid in alive:
-                P = LineagePath(LineageMembers(recipe(lid), b, parts, cells=cells), avg)
-                L[i], Lo[i] = P.L, P.Lo
-        return _LINES.put(key, dict(kept, L=L, Lo=Lo, key=key))
-    Ls, Los, born, ended = [], [], [], []
+    L, Lo = np.full((len(lids), len(st)), np.nan), np.full((len(lids), len(st)), np.nan)
+    born, ended = np.zeros(len(lids), dtype=np.int64), [None] * len(lids)
+    if kept is not None:
+        L[:, :w], Lo[:, :w] = kept["L"], kept["Lo"]                           # a line kept that cannot change: no value after its end
+        born[:], ended[:] = kept["born"], kept["ended"]
     for i, lid in enumerate(lids):
         step(i, len(lids))
-        P = LineagePath(LineageMembers(recipe(lid), b, parts, cells=cells), avg)
-        Ls.append(P.L)
-        Los.append(P.Lo)
-        born.append(P.born_at)
-        ended.append(P.ended_at)
-    out = {"ids": lids, "row": {t: i for i, t in enumerate(lids)}, "born": np.asarray(born, dtype=np.int64), "ended": ended, "starts": st, "ends": en,
-           "L": np.vstack(Ls) if Ls else np.zeros((0, len(st))), "Lo": np.vstack(Los) if Los else np.zeros((0, len(st))), "key": key}
-    if path is not None:
-        _lines_save(path, stands, out)
+        if lid in made:
+            P = LineagePath(LineageMembers(recipe(lid), b, parts, cells=cells), avg)
+            L[i], Lo[i] = P.L, P.Lo
+            born[i], ended[i] = P.born_at, P.ended_at
+    out = {"ids": lids, "row": {t: i for i, t in enumerate(lids)}, "born": born, "ended": ended, "starts": st, "ends": en, "L": L, "Lo": Lo, "key": key}
+    if path is not None and not (kept is not None and w == len(st)):
+        _lines_save(path, stands, out)                                          # the file is written when its slots are not those read now: once per candle gained, never for a candle under way that moved
     return _LINES.put(key, out)
 
 
@@ -1159,6 +1177,76 @@ def _selftest():
         CELLS, globals()["_cells_read"] = cells_was, read_was
         LineagePath.__init__ = was_init
         chk("A CANDLE UNDER WAY THAT MOVES: only the clusters still alive are stepped, and the lines are exactly those stepped whole from every first candle", stepped_n == alive_n and np.array_equal(XK4["L"], XK5["L"], equal_nan=True) and np.array_equal(XK4["Lo"], XK5["Lo"], equal_nan=True) and not np.array_equal(XK4["L"], XK1["L"], equal_nan=True), (stepped_n, alive_n))
+        # A KEPT LINE CONTINUES OVER THE CANDLES THE WORLD GAINS: the lines kept over the first k slots, then the cells answer more slots
+        # (the market's data reached past a slot's end) under the same key - the kept arrays continue to the slots read now
+        def first_slots(k_, moved=False):
+            def cells_k(ids, res, a, b_, parts_):
+                st_, en_, O_, C_, nm_ = cells_was(ids, res, a, b_, parts_)
+                st_, en_ = st_[:k_].copy(), en_[:k_].copy()
+                if moved:
+                    st_[0] += U // 2                                           # a past candle's start moved: the kept slots are not the beginning of these
+                return st_, en_, np.array(O_[:, :k_], dtype=np.float64), np.array(C_[:, :k_], dtype=np.float64), nm_
+            return cells_k
+
+        def whole_over(cells_k):                                               # the lines made whole over these cells, kept in no file
+            global CELLS, TABLE_DIR
+            CELLS, dir_ = cells_k, TABLE_DIR
+            TABLE_DIR = None
+            _LINES.clear()
+            try:
+                return lines(g, "rebal", _c.SESSION)
+            finally:
+                TABLE_DIR = dir_
+
+        def over(k_from, k_to, moved=False):
+            """The lines kept over the first k_from slots, then read over k_to: (the answer or the error's words, the paths stepped, the file's width after, the file rewritten, the whole making over k_to)."""
+            global CELLS, TABLE_DIR
+            TABLE_DIR = Path(_tf.mkdtemp(prefix="orchard-lines-wide-"))
+            try:
+                CELLS = first_slots(k_from)
+                _LINES.clear()
+                lines(g, "rebal", _c.SESSION)
+                f_ = next(TABLE_DIR.glob("lines_*.npz"))
+                bytes_was = f_.read_bytes()
+                CELLS = first_slots(k_to, moved)
+                _LINES.clear()
+                made_lines.clear()
+                LineagePath.__init__ = lambda self, *a_, **k__: (made_lines.append(1), was_init(self, *a_, **k__))[1]
+                try:
+                    got_ = lines(g, "rebal", _c.SESSION)
+                except Exception as ex_:
+                    got_ = "%s: %s" % (type(ex_).__name__, ex_)
+                finally:
+                    LineagePath.__init__ = was_init
+                stepped_ = len(made_lines)
+                with np.load(f_, allow_pickle=False) as z_:
+                    width_ = z_["L"].shape[1]
+                return got_, stepped_, width_, f_.read_bytes() != bytes_was, whole_over(first_slots(k_to, moved))
+            finally:
+                CELLS = cells_was
+                TABLE_DIR = was_dir_2
+                _LINES.clear()
+
+        def same(A_, B_):
+            return (not isinstance(A_, str) and A_["ids"] == B_["ids"] and A_["ended"] == B_["ended"] and np.array_equal(A_["born"], B_["born"]) and np.array_equal(A_["starts"], B_["starts"])
+                    and np.array_equal(A_["ends"], B_["ends"]) and A_["L"].shape == A_["Lo"].shape == (len(A_["ids"]), len(A_["starts"]))
+                    and np.array_equal(A_["L"], B_["L"], equal_nan=True) and np.array_equal(A_["Lo"], B_["Lo"], equal_nan=True))
+        n_all = len(XK1["ids"])
+        row_Y = XK1["row"][Y]
+        g1, s1_, w1_, re1, wh1 = over(7, 8)
+        chk("A KEPT LINE CONTINUES OVER A CANDLE THE WORLD GAINS: kept over 7 slots, the cells answering 8 under the same key - no error, every array 8 wide, each line equal to the line made whole over the 8 to the digit, Y (ended inside the kept slots) no value in the new one, only the clusters still alive stepped, the kept file now 8 wide",
+            same(g1, wh1) and np.isnan(g1["L"][row_Y, 7]) and not np.isnan(g1["L"][row_Y, 6]) and s1_ == alive_n and w1_ == 8 and re1, g1 if isinstance(g1, str) else (s1_, alive_n, w1_, re1))
+        g3, s3_, w3_, re3, wh3 = over(5, 8)
+        chk("...three candles gained at once (kept over 5 slots, read over 8): the same rule - each line equal to the line made whole over the 8, Y (ended after the kept slots: its end at the close of slot 6) stepped again with the clusters alive, the kept file now 8 wide",
+            same(g3, wh3) and not np.isnan(g3["L"][row_Y, 6]) and s3_ == alive_n + 1 and w3_ == 8 and re3, g3 if isinstance(g3, str) else (s3_, alive_n, w3_, re3))
+        g0, s0_, w0_, re0, wh0 = over(8, 8)
+        chk("...none gained (kept over 8, read over 8): the file read, only the clusters still alive stepped, the file not written again, equal to the line made whole",
+            same(g0, wh0) and s0_ == alive_n and w0_ == 8 and not re0, g0 if isinstance(g0, str) else (s0_, alive_n, w0_, re0))
+        gm, sm_, wm_, rem, whm = over(7, 8, moved=True)
+        chk("A KEPT FILE WHOSE SLOTS ARE NOT THE BEGINNING OF THOSE READ NOW (a past candle's start moved): made whole, every lineage stepped, equal to a fresh making, the file now the new slots'",
+            same(gm, whm) and sm_ == n_all and wm_ == 8 and rem and np.array_equal(gm["starts"], first_slots(8, True)(["A"], g["res"], None, 0, _c.SESSION)[0]), gm if isinstance(gm, str) else (sm_, n_all, wm_, rem))
+        chk("THE SEAM OF THE TWO PATHS: continued after a gain (one candle: the 3 lines alive of 4 stepped, the kept row of the ended one taken; three candles: all 4 can still change) equals made whole after it (every lineage stepped), array for array - ids, births, ends, slots, closes, opens",
+            same(g1, wh1) and same(g3, wh3) and s1_ == n_all - 1 and s3_ == n_all, (s1_, s3_, n_all))
         TABLE_DIR = was_dir
         _LINES.clear()
         XL = lines(g, "rebal", _c.SESSION)
