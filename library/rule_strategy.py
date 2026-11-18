@@ -623,6 +623,7 @@ class Worth:
         self.legs = {}                                              # instrument -> {"s": sign, "p0": its fill price, "q0": its quantity, "held": the share still held, "bank": what the shares given back are worth, "eq": its equity at the last close}
         self.seen = {}                                              # instrument -> the fills of its book stepped so far
         self.vals, self.ends = [], []                              # the value at each close stepped, and that close's moment
+        self.names = []                                             # the names held at each close stepped (a count: 0 while nothing is held)
         self.entry = None                                           # the index (in vals) of the close the position entered in, or None while nothing is held
         self.entry_t = None                                         # the moment of the position's entry fill
 
@@ -656,8 +657,15 @@ class Worth:
                 lg["eq"] = lg["bank"] + lg["held"] * (1 + lg["s"] * (price(n) / lg["p0"] - 1))
             self.v = self.v * (done + sum(lg["eq"] for lg in self.legs.values())) / start
         self.vals.append(self.v)
+        self.names.append(len(self.legs))
         self.ends.append(t)
         return self.v
+
+    def count(self, back, d):
+        """THE NAMES HELD as a side reads them at the step `back` before the last, at its offset: how many legs the books as of that close hold,
+        0 while nothing is held - a count, known at every close. Before the first close stepped nothing was held: 0."""
+        top = len(self.names) - 1 - back + d.get("offset", 0)
+        return 0 if top < 0 else self.names[top]
 
     def _leaves(self, n, f):
         lg = self.legs.get(n)
@@ -909,6 +917,8 @@ class Rule(CS.CandleStrategy):
             if bk in ("position:value", "group:value"):                # THE POSITION'S VALUE: the leg the rule runs for, or all it holds of the group (Worth)
                 w = self._worth if bk == "position:value" else self._group
                 return None if (p is FILL and w is self._worth) else w.read(back, d)
+            if bk in ("position:names", "group:names"):                 # THE NAMES HELD: the leg the rule runs for (1 or 0), or every leg it holds of the group - a count, 0 while nothing is held
+                return (self._worth if bk == "position:names" else self._group).count(back, d)
             if bk == "group:held":
                 return self._held(self._group.entry_t, self._steps[-1 - back] if len(self._steps) > back else None, I.split_source(src)[2])
             if bk == "trade:gain":
@@ -1829,6 +1839,75 @@ def _rig_worth(chk, cal, DAY, tape_of):
         Rule._line = was_l
     chk("...RED when the group's candles held count from the member's own fill: B, one candle old at close 3, leaves later than A",
         got_oe != hand_h and got_oe["B"][-1][0] > got_oe["A"][-1][0], got_oe)
+
+    # THE NAMES HELD, BY HAND: a count, 0 while nothing is held, known at every close. A long from 5, B short from 15, A out at 25 (a fill at 35 is after
+    # the close of 30): closes 4 / 10 / 20 / 30 / 40 hold 0 / 1 / 2 / 1 / 0 ... close 30 holds B alone, close 40 B out at 35 - nothing
+    fn = {"A": [F(5, "BUY", 1, 100), F(25, "SELL", 1, 110)], "B": [F(15, "SELL", 1, 50), F(35, "BUY", 1, 50)]}
+    pn = {"A": 100, "B": 50}.get
+    w_n = Worth()
+    ns_n = [(w_n.step(t_, fn, pn), w_n.names[-1])[1] for t_ in (4, 10, 20, 30, 40)]
+    chk("THE NAMES HELD ARE A COUNT KNOWN AT EVERY CLOSE: A long from 5, B short from 15, A out at 25, B out at 35 - closes 4, 10, 20, 30, 40 hold 0 / 1 / 2 / 1 / 0 names (0 while nothing is held, never unknown); a fill after a close is not in it (close 4 holds none of the fills at 5 or later)",
+        ns_n == [0, 1, 2, 1, 0] and all(isinstance(x_, int) for x_ in w_n.names), (ns_n, w_n.names))
+    chk("...read at its offset: the close before the last holds what it held, the one before the run none",
+        [w_n.count(0, {}), w_n.count(1, {}), w_n.count(0, {"offset": -1}), w_n.count(0, {"offset": -9})] == [0, 1, 1, 0], [w_n.count(0, {}), w_n.count(1, {})])
+    was_s = Worth.step
+
+    def counts_late(self, t, fills, price):                              # the break: the count takes every fill of the books, one after its close too
+        v_ = was_s(self, t, fills, price)
+        self.names[-1] = sum(1 for fs_ in fills.values() if fs_)
+        return v_
+    Worth.step = counts_late
+    try:
+        w_l = Worth()
+        got_l = [w_l.step(4, fn, pn), w_l.names[-1]][1]
+    finally:
+        Worth.step = was_s
+    chk("...RED when the count takes a fill after its close: at close 4 it counts both names, none held", got_l == 2 and ns_n[0] == 0, got_l)
+
+    # A PAIR OPENS TOGETHER AND NOTHING IS ADDED TO IT: A (closes 100 ...) is above 80 and B (50 ...) below it at the first close - the entering rows hold while
+    # the group holds no name, so A is bought and B sold short at the one open (candle 1). C is at 80 (neither) until close 2, where it is above 80 while the pair is
+    # held: it is NOT bought. The pair leaves when the group's candles held pass 2 (close 3, its fills at the open of candle 4); the count is 0 at close 4, and
+    # the rows hold again: A and C bought and B sold short, all at the open of candle 5. By hand:
+    gn = {"src": "group:names", "what": "below", "obj": {"num": 1}}
+    src_n = tape_by({"A": [100, 101, 102, 103, 104, 105, 106, 107], "B": [50, 49, 48, 47, 48, 49, 50, 51], "C": [80, 80, 90, 90, 90, 90, 90, 90]})
+    rule_n = {"buy": [{"while": [{"src": "close", "what": "above", "obj": {"num": 80}}, each_p, gn], "exec": "next_open"}, {"while": [gh], "exec": "next_open", "act": "leave"}],
+              "sell": [{"while": [gh], "exec": "next_open"}, {"while": [{"src": "close", "what": "below", "obj": {"num": 80}}, each_p, gn], "exec": "next_open", "act": "enter"}]}
+
+    def trio_run(rule_, src_):
+        served = {member_series(sp_, m_, col_): [_cn_p.Rows.of(DAY, [{"t": XT.stretch(cal, d, d)[0], "o": None, "h": None, "l": None, "c": 1.0, "v": None, "vw": None, "n": None} for d in days[:8]], cal)] for sp_, col_ in member_specs(rule_) for m_ in ("A", "B", "C")}
+        src_ = BS_p.Served(src_, served)
+        run_ = member_runs(["A", "B", "C"], rule_, DAY, cal)[0]
+        run_.go(src_, end_p)
+        many_ = run_.result(src_, end_p)
+        return {n: [(f["t"], f["side"], f["price"]) for f in many_.of(n).fills] for n in ("A", "B", "C")}
+    got_n = trio_run(rule_n, src_n)
+    hand_n = {"A": [(cal.open(days[1]), "BUY", 100.0), (cal.open(days[4]), "SELL", 103.0), (cal.open(days[5]), "BUY", 104.0)],
+              "B": [(cal.open(days[1]), "SELL", 50.0), (cal.open(days[4]), "BUY", 47.0), (cal.open(days[5]), "SELL", 48.0)],
+              "C": [(cal.open(days[5]), "BUY", 90.0)]}
+    chk("A PAIR OPENS TOGETHER AND NOTHING IS ADDED TO IT: A long and B short at the open of candle 1; C, above 80 from close 2 while the pair is held, is not bought; both leave at the open of candle 4; the count is 0 at close 4 and A, C and B enter at the one open of candle 5, by hand",
+        got_n == hand_n, (got_n, hand_n))
+    was_n = Rule._line
+
+    def own_leg(self, src, back, d, col=None):                          # the break: the group's count read from the member's own leg
+        return was_n(self, "position:names" if RL.book_line(src) == "group:names" else src, back, d, col)
+    Rule._line = own_leg
+    try:
+        got_nl = trio_run(rule_n, src_n)
+    finally:
+        Rule._line = was_n
+    chk("...RED when the group's count is read from the member's own leg: C, holding none itself, is bought at the open of candle 3 while the pair is held",
+        got_nl != hand_n and any(f_[0] == cal.open(days[3]) and f_[1] == "BUY" for f_ in got_nl["C"]), got_nl)
+    was_c = Worth.count
+
+    def unknown_flat(self, back, d):                                    # the break: the count unknown while nothing is held
+        v_ = was_c(self, back, d)
+        return None if v_ == 0 else v_
+    Worth.count = unknown_flat
+    try:
+        got_nu = trio_run(rule_n, src_n)
+    finally:
+        Worth.count = was_c
+    chk("...RED when the count is unknown while nothing is held: no entering row ever holds, nothing is bought", got_nu != hand_n and all(not v_ for v_ in got_nu.values()), got_nu)
 
 
 def _held_at(fills, t):

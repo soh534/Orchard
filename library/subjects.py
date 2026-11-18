@@ -48,9 +48,9 @@ SPELLINGS = {"each": "each({line})", "othersof": OTHERS, "place": "rank({line})"
              "swturn": "swturn:{n}", "swbreak": "swbreak:{n}", "rule": "rule"}   # each composite as the language writes it, its open places {named}: the class reads it (rules.klass)
 PRESET_WORDS = {"against": "close ÷ the others of its group"}   # A PRESET THE PROGRAM NAMES BESIDE THE SAVED LINES: close over the others of its group, its one choice the grouping (AGAINST)
 SWINGS = {"hl": "highs and lows", "cl": "closes", "vw": "VWAP"}
-BOOK = {"position:entry": "entry price", "position:sold": "share sold", "position:held": "candles held", "position:value": "its value", "trade:gain": "gain %",
-        "group:entry": "entry price", "group:sold": "share sold", "group:held": "candles held", "group:value": "its value"}   # the book's lines: rules.BOOK says what each measures and whose it is
-POS_PARTS = ("entry", "sold", "held", "value")          # THE POSITION'S PARTS, in the editor's order
+BOOK = {"position:entry": "entry price", "position:sold": "share sold", "position:held": "candles held", "position:value": "its value", "position:names": "names held", "trade:gain": "gain %",
+        "group:entry": "entry price", "group:sold": "share sold", "group:held": "candles held", "group:value": "its value", "group:names": "names held"}   # the book's lines: rules.BOOK says what each measures and whose it is
+POS_PARTS = ("entry", "sold", "held", "value", "names")          # THE POSITION'S PARTS, in the editor's order
 NO_MEMBER_HELD = "this rule reads no member's line: it holds no member - read the position under this chart"
 GROUP_NOT_RUN = "the group's names are not run on a name's chart: read this chart's position"
 TILE_MEASURES = {"marketcap": ("Market cap", {"signed": False, "window": False}), "return": ("Return (window)", {"signed": True, "window": True}), "price": ("Price", {"signed": False, "window": False}),
@@ -544,7 +544,7 @@ def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):
                         agree.append((k_, it["key"], form, x["key"], x["why"], said_no))
     chk("A POSITION ROW'S SUBJECT IS SAID AND TRUE, ONE TABLE: what the set offers of the position under each subject rules.check reads; what it greys for one leg's facts it refuses in the same words; "
         "on a group's chart this chart's position in a rule of the member is the group's (its value, candles held), the member's the member's leg (all four parts); a rule of no member reads no group's position, refused in words",
-        not agree and [x["spec"] for x in by("group", "subjects")[""]["position"]["of_member"] if x["taken"]] == ["group:held", "group:value"]
+        not agree and [x["spec"] for x in by("group", "subjects")[""]["position"]["of_member"] if x["taken"]] == ["group:held", "group:value", "group:names"]
         and all(x["taken"] for x in by("group", "subjects")["member"]["position"]["of_member"]) and not any(x["taken"] for x in by("group", "subjects")["member"]["position"]["own"])
         and not any(x["taken"] for x in by("name", "subjects")["grp:cluster"]["position"]["own"]) and refusal("group:value", False) == RL.GROUP_NOT_MEMBER, agree)
     import basket_strategy as _bsk

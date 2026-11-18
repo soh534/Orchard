@@ -3054,7 +3054,7 @@ function ruleEditorHtml() {
     }
     else {
       own.push({ key: "candle", words: candleWord(c), taken: true });
-      own.push(leaves || c.chip === "position" ? { key: "position", words: W.position, taken: true } : { key: "position", words: W.position, taken: false, why: G.reads.find(x => x.key === "entry").why_enter });   // the position: a leaving line's
+      own.push(leaves || c.chip === "position" || posItems(c).some(x => x.taken && x.line === "any") ? { key: "position", words: W.position, taken: true } : { key: "position", words: W.position, taken: false, why: G.reads.find(x => x.key === "entry").why_enter });   // the position: a leaving line's
       own.push({ key: "trade", words: W.trade, taken: true });
     }
     const rest = !moment && !c.gsub && !c.uni ? [{ key: "fact:delay", words: W.delay, taken: swing, why: swing ? null : W.delay_why }] : [];
@@ -3124,7 +3124,7 @@ function ruleEditorHtml() {
   };
   const bookItems = kind => _subjects.kinds.name.book.filter(x => x.key.startsWith(kind + ":")).map(x => ({ ...x, key: x.key.slice(kind.length + 1) }));   // the book's lines of the position, of the last trade (rules.BOOK)
   const ofMember = ruleOfMember(d.rule), posItems = r => _subjects.kinds[chartKind()].subjects.find(it => it.key === (r.member ? "member" : "")).position[ofMember ? "of_member" : "own"];   // A SUBJECT'S POSITION IS SAID AND TRUE (subjects._position): the parts this row's subject holds, as this rule holds it - one leg, or all a rule of the member holds of the group
-  const posCtl = (r, p, pre, entryOnly) => sel(p, pre + "part", menu(posItems(r).filter(x => !entryOnly || x.key === entryOnly).map(x => ({ key: x.spec.startsWith("position:") ? x.key : x.spec, words: x.words, taken: x.taken, why: x.why })), r.part ? (r.fam === "group" ? "group:" : "") + r.part : "", "choose a part ..."))   // THE POSITION'S PART (2026-10-17 / 18): its entry price, its share sold, the candles held - on the chart's candles or a size it names
+  const posCtl = (r, p, pre, entryOnly, leaves) => sel(p, pre + "part", menu(posItems(r).filter(x => !entryOnly || x.key === entryOnly).map(x => ({ key: x.spec.startsWith("position:") ? x.key : x.spec, words: x.words, taken: x.taken && !(x.line === "leave" && leaves === false), why: x.taken && x.line === "leave" && leaves === false ? G.reads.find(y => y.key === "entry").why_enter : x.why })), r.part ? (r.fam === "group" ? "group:" : "") + r.part : "", "choose a part ..."))   // THE POSITION'S PART (2026-10-17 / 18): its entry price, its share sold, the candles held - on the chart's candles or a size it names
     + (r.part === "held" ? resCtl(r, p, pre) : "");
   const tradeCtl = (r, p) => sel(p, "part", menu(bookItems("trade"), r.part || ""));   // THE LAST TRADE'S PART (2026-10-18): its gain in percent
   const spanCtl = (r, p, pre, leaves) => {
@@ -3193,7 +3193,7 @@ function ruleEditorHtml() {
     if (!c.fact && !book && c.chip != null && c.chip !== "candle" && !isBreadth && rowHasOwnSize(c)) { h += resCtl(c, p, ""); }   // a line with no candles of its own, or a group's line, read at the row's candles; one that names them has no second place for them
     if (!c.fact && !book && !c.uni && (c.chip === "candle" || (c.chip != null && !isBreadth && !isGline))) { h += readAsCtl(c, p, ""); }   // READ AS: as is, its rank in a universe or inside its group; a group's rank among groups
     if (!c.fact && !c.gsub && c.rank === "gin") { h += groupCtl(c, p); }   // the group it is ranked inside: the treemap's controls after the read-as
-    if (!c.fact && c.chip === "position") { h += posCtl(c, p, "", null) + (c.part === "value" ? spanCtl(c, p, "", leaves) : ""); }   // the position's value is read like a line: an offset, the highest / lowest of its last n or since the position's entry   // THE POSITION (2026-10-17 / 18): its entry price, its share sold or its candles held, read as they stand
+    if (!c.fact && c.chip === "position") { h += posCtl(c, p, "", null, leaves) + (c.part === "value" ? spanCtl(c, p, "", leaves) : ""); }   // the position's value is read like a line: an offset, the highest / lowest of its last n or since the position's entry   // THE POSITION (2026-10-17 / 18): its entry price, its share sold or its candles held, read as they stand
     if (!c.fact && c.chip === "trade") { h += tradeCtl(c, p); }   // THE LAST TRADE (2026-10-18): its gain, read as it stands
     const fam = !c.fact && c.chip != null && !book ? ((rowInfo(c).v || {}).family || null) : null;
     if (fam && fam !== "swings") { h += spanCtl(c, p, "", leaves); }   // where the line is read - a moment or the highest / lowest of a stretch (a swings indicator speaks of its structure at the row's candle)

@@ -649,6 +649,14 @@ def _selftest():
         said_mb[0] == 1 and isinstance(said_mb[1], str) and "the sleeve 's'" in said_mb[1] and "buy line 1 buys back all that is short" in said_mb[1] and "long only" in said_mb[1], said_mb)
     group_r = {"buy": [{"while": [ab_], "exec": "next_open"}], "sell": [{"while": [{"src": "group:value", "what": "below", "obj": {"src": "group:value", "take": "highest", "since": "entry", "add": {"k": -0.1, "src": "group:value", "take": "highest", "since": "entry"}}}], "exec": "next_open"}]}
     own_r = {"buy": [{"while": [ab_], "exec": "next_open"}], "sell": [{"while": [{"src": "position:value", "what": "below", "obj": {"num": 90}}], "exec": "next_open"}]}
+    names_r = {"buy": [{"while": [ab_, {"src": "group:names", "what": "below", "obj": {"num": 1}}], "exec": "next_open"}], "sell": [{"while": [{"src": "position:value", "what": "below", "obj": {"num": 90}}], "exec": "next_open"}]}
+    try:
+        long_only_rule("mx", "s", names_r)
+        said_nm = None
+    except ValueError as e:
+        said_nm = str(e)
+    chk("...A RULE READING THE NAMES THE GROUP'S POSITION HOLDS is refused for a paper book in the same words as its value, naming the sleeve",
+        isinstance(said_nm, str) and "the sleeve 's'" in said_nm and "position of a group" in said_nm, said_nm)
     said_g = []
     for r_ in (group_r, own_r):
         try:

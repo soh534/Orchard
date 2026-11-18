@@ -113,9 +113,11 @@ WORDS = {
 OBJECTS = {"number": "a number", "line": "a line it is comparable with"}   # what a word's object may be
 CANDLE_PARTS = {"open": "price", "high": "price", "low": "price", "close": "price", "volume": "vol", "dollars": "vol"}   # THE CANDLE'S FACTS, THE ONE OWNER: what the market reports for a candle, each existing with the candle - the pane a line of it draws on; what each measures is its machine's declaration (indicators.REGISTRY), its words the machines' (indicators.WORDS). Nothing computed from them is one: the money flow is an indicator (AMOUNTS)
 AMOUNTS = ("flow",)                                  # A MACHINE WHOSE LINE IS AN AMOUNT OF ITS CANDLE (indicators.FLOW, the candle's money flow, signed dollars): an amount over its candle's trading time as the candle's own dollars are (per_chain); what it measures is its declaration
-BOOK = {"position:entry": ("price", "leave"), "position:sold": ("sold", "leave"), "position:held": ("held", "leave"), "position:value": ("value", "any"), "trade:gain": ("gain", "any"),
-        "group:entry": ("price", "leave"), "group:sold": ("sold", "leave"), "group:held": ("held", "any"), "group:value": ("value", "any")}   # THE BOOK'S LINES (2026-10-17 / 2026-10-18): what each measures and whose line it is - the position's a leaving line's, the last trade's any line's; THE POSITION'S VALUE any line's (it has one whenever something of its subject is held); position: the leg the rule runs for, group: all a rule of the member holds of the group together
+BOOK = {"position:entry": ("price", "leave"), "position:sold": ("sold", "leave"), "position:held": ("held", "leave"), "position:value": ("value", "any"), "position:names": ("names", "any"), "trade:gain": ("gain", "any"),
+        "group:entry": ("price", "leave"), "group:sold": ("sold", "leave"), "group:held": ("held", "any"), "group:value": ("value", "any"), "group:names": ("names", "any")}   # THE BOOK'S LINES (2026-10-17 / 2026-10-18): what each measures and whose line it is - the position's a leaving line's, the last trade's any line's; THE POSITION'S VALUE any line's (it has one whenever something of its subject is held); position: the leg the rule runs for, group: all a rule of the member holds of the group together
 VALUES = ("position:value", "group:value")           # THE POSITION'S VALUE (rule_strategy.Worth): read like a line - at an offset, the highest / lowest of its last n or since the position's entry
+NAMES = ("position:names", "group:names")           # THE NAMES HELD (rule_strategy.Worth.count): a count - 0 while nothing is held, known at every close - read as it stands or at an offset, never as a stretch
+NAMES_STANDS = "the names held are a count at one close: read it as it stands or at an offset - no at entry, no highest / lowest"
 GROUP_LEG = {"group:entry": "a rule of the member holds a leg of each member: several legs have no one entry price - read the member's",
              "group:sold": "a rule of the member holds a leg of each member: several legs have no one share sold - read the member's"}   # the position's parts that are one leg's facts, under the group's subject: refused in the words the editor greys them with (subjects)
 LINE_NOT_MEMBER = "the cluster's candle is read through its own line only in a rule of the member: in this rule it is the chart's own candle - read it under this chart"   # the line's key in a row of a rule that holds no member
@@ -576,6 +578,10 @@ def _side_bad(d, act):
         _b, tk, res = _ind.split_source(who)
         if tk or (res is not None and (BOOK[bk][0] != "held" or not _size_ok(res))):
             return "%s: the book's line is its own - only the candles held may name a candle size" % _ind.spoken(bk)
+        if bk in NAMES:                                           # the names held: a count at one close, as it stands or at an offset
+            if any(k in d for k in ("at", "take", "n", "since")):
+                return NAMES_STANDS
+            return _reading_bad(d, who, "leave")
         if bk in VALUES:                                          # the position's value is read like a line, since entry the position's own
             if d.get("at") is not None:
                 return VALUE_AT_ENTRY
@@ -1434,6 +1440,15 @@ def _selftest():
         ok_v == [None] * 6, ok_v)
     chk("...REFUSED IN WORDS: at entry (100 by its definition), the group's entry price and share sold (one leg's facts: read the member's), the group's in a rule of no member, a size on the value, the value against a price",
         no_v[0] == VALUE_AT_ENTRY and no_v[1] == GROUP_LEG["group:entry"] and no_v[2] == GROUP_LEG["group:sold"] and no_v[3] == GROUP_NOT_MEMBER and no_v[4] is not None and "candle size" in no_v[4] and no_v[5] is not None and "measure" in no_v[5], no_v)
+    names_ok = [said_v([{"src": "group:names", "what": "above", "obj": {"num": 1}}]), said_v([{"src": "position:names", "what": "below", "obj": {"num": 1}}]),
+                said_v([{"src": "group:names", "offset": -1, "what": "above", "obj": {"num": 0}}]), said_v([mem], [mem, {"src": "group:names", "what": "below", "obj": {"num": 1}}])]
+    names_no = [said_v([{"src": "group:names", "at": "entry", "what": "above", "obj": {"num": 1}}]), said_v([{"src": "group:names", "take": "highest", "n": 3, "what": "above", "obj": {"num": 1}}]),
+                said_v([{"src": "position:names", "take": "lowest", "since": "entry", "what": "below", "obj": {"num": 1}}]), said_v([{"src": "group:names", "what": "above", "obj": {"num": 1}}], [{"src": "close", "what": "above", "obj": {"num": 1}}]),
+                said_v([{"src": "position:names~s/1D", "what": "above", "obj": {"num": 1}}]), said_v([{"src": "group:names", "what": "above", "obj": {"src": "close"}}])]
+    chk("THE NAMES HELD ARE A COUNT READ AS IT STANDS OR AT AN OFFSET: the group's and the leg's against a number, the group's at the close before, an entering line reading the group's - all taken",
+        names_ok == [None] * 4, names_ok)
+    chk("...REFUSED IN WORDS: at entry, the highest / lowest of a stretch (a count is read at one close), the group's in a rule of no member, a size on it, the count against a price",
+        names_no[0] == NAMES_STANDS and names_no[1] == NAMES_STANDS and names_no[2] == NAMES_STANDS and names_no[3] == GROUP_NOT_MEMBER and names_no[4] is not None and "candle size" in names_no[4] and names_no[5] is not None and "measure" in names_no[5], names_no)
     import basket_strategy as _bsk
     key_row = {"src": "close~s" + _bsk.LINE, "what": "above", "obj": {"num": 1}}
     k_ok, k_no = said_v([key_row]), said_v([key_row], [{"src": "close", "what": "above", "obj": {"num": 1}}])
