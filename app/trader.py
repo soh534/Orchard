@@ -269,7 +269,7 @@ def derive_orders_mix(book, st, t, end, data, ledger, log=say):
     """A MIX BOOK'S ORDERS FROM A SESSION'S END (2026-10-25: paper-trade the frontier from the Strategy pane). The mix's sleeves
     (mixbook.definition: each a saved strategy with its universe and its slots), each run by the rule engine over every name of its
     universe as the data stood at t's end (mixbook.model, by permanent id through the store's own source - the engine's seat, as the pane
-    runs it); the book follows each model on the sleeve's own lot, a buy sized from the sleeve's money (mixbook.orders). The ledger
+    runs it); the book follows each model out on the sleeve's own lot, a buy sized from the sleeve's money, never a late one (mixbook.orders). The ledger
     speaks the broker's tickers (mix_marks). A name filled since that close keeps its rows as placed (its id already filled is never placed
     again). A removed book sells every lot at the next open. Returns (orders, marks by ticker, tkey), as derive_orders does."""
     cal = B._calendar()
@@ -295,7 +295,7 @@ def derive_orders_mix(book, st, t, end, data, ledger, log=say):
         for od in (last or {}).get("orders", []):
             if od["ticker"] == tk:
                 orders.append(B.Order(**od))
-    orders += MB.orders(book, st, mixdef, models, marks, tkey)
+    orders += MB.orders(book, st, mixdef, models, marks, tkey, lambda m: log("[%s %s] %s" % (book.name, t, m)))
     if st.status == "removed":
         orders = [B.Order(ticker=p.ticker, side="SELL", type="MOO", level=None, qty=p.qty, why="removed", coid=MB.coid(book, [s["name"] for s in mixdef["sleeves"]].index(p.sleeve), p.ticker, tkey, "removed"), sleeve=p.sleeve) for p in st.positions.values()]
     for o in orders:
@@ -315,8 +315,9 @@ def derive_orders(book, st, t, end, data, ledger, log=say):
     surely hold after the next open (the held quantity less a resize sale: the sale and a stop can both fill at the open and leave
     the book flat, never short; a resize buy is not counted on until it fills, when the exits follow); a removed book's positions
     sold at the next open. THE MODEL IS THE ENGINE (2026-10-02, step 4): each name's book strategy run over its data through the end of t
-    at the book's candle size (books.alpha) - what rests then and whether it holds; the book follows the model's position at the next
-    open (a model selling at that open is not bought into). A name's mark is the close of trading day t, read through the door at its
+    at the book's candle size (books.alpha) - what rests then and whether it holds; the book follows the model out at the next open (a
+    sale when the model is out while the book holds), never in: it buys only at the open after the model's entry became true, and an
+    entry it missed is not bought later - it takes the model's next entry. A name's mark is the close of trading day t, read through the door at its
     end. Returns (orders, marks, tkey), tkey the client ids' submission key - unique per derivation from one day."""
     import timeline as TL
     cal = B._calendar()
@@ -378,12 +379,8 @@ def derive_orders(book, st, t, end, data, ledger, log=say):
             resize.pop(tk, None)
             log("[%s %s] %s: the model is out at this close, the book still holds %d - sold at the next open (follow)" % (book.name, t, tk, held.qty))
             continue
-        if held is None and model_in and not leaving and st.status == "running":  # the model holds past the next open, the book does not (a buy it filled that the broker did not): in at the next open with the model's exits attached, when a slot and the cash allow
-            qty = B.allocation(book, st, tk, marks[tk], marks)
-            if qty > 0:
-                ch = [{"side": "SELL", "type": "STP", "level": od["level"], "pct": None, "floor": None, "why": od["why"], "qty": qty} for od in model if od["side"] == "SELL" and od.get("level") is not None]
-                orders.append(B.Order(ticker=tk, side="BUY", type="MOO", level=None, qty=qty, why="follow", children=ch, coid="%s_%s_%s_follow" % (book.name, tk, tkey)))
-                log("[%s %s] %s: the model holds since before this close, the book does not - bought at the next open with the model's exits (follow)" % (book.name, t, tk))
+        if held is None and model_in and not leaving and st.status == "running":  # AN ENTRY THE BOOK MISSED IS NOT TAKEN LATER: the model's entry belongs to the close its condition became true, the buy to the next open; the book was not in then (not running, paused, no order, no slot or cash) - nothing for the name until the model's next entry
+            log("[%s %s] %s: the model has held it since before this close and the book was not in at its entry - not bought late; the book takes the model's next entry" % (book.name, t, tk))
             continue
         for od in model:
             if od["side"] == "SELL":
@@ -1219,11 +1216,11 @@ def _selftest():
             op = (by_date[_rig_day(f["session"])], f["price"])
         else:
             etr.append((op[0], by_date[_rig_day(f["session"])], round(op[1], 6), round(f["price"], 6))); op = None
-    held40 = [x for x in etr if x[0] <= 40 < x[1]]                # the model holds at the book's first close: the book buys at the next open (follow)
-    want = [(41, x[1], round(tape[41]["o"], 6), x[3]) for x in held40] + [x for x in etr if x[0] >= 41]
-    chk("THE BOOK ON THE ENGINE: the trader's cycle, day by day through the ledger and the sim broker, makes the engine's own trades exactly - entry and exit sessions and prices (%d trades%s)" % (len(want), ", the first a follow of the position the model held at the book's first close" if held40 else ""),
+    held40 = [x for x in etr if x[0] <= 40 < x[1]]                # the model already in at the book's first close: that trade is not the book's, whole (nothing bought late, nothing sold)
+    want = [x for x in etr if x[0] >= 41]                         # the engine's trades whose entry was decided at or after the book's first close
+    chk("THE BOOK ON THE ENGINE: the trader's cycle, day by day through the ledger and the sim broker, makes the engine's own trades whose entry was decided at or after the book's first close, exactly - entry and exit sessions and prices (%d trades%s)" % (len(want), "; the trade the model was already in at that close absent whole" if held40 else ""),
         trades == want and len(want) >= 5, "first difference " + str(next(((a, b) for a, b in zip(trades, want) if a != b), None)) + " got %d want %d" % (len(trades), len(want)))
-    # model decides at each week's last close; the trades are the engine's own, the first a follow of what the model held at the start
+    # model decides at each week's last close; the trades are the engine's own whose entry was decided from the book's first close on
     bookW = B.validate({"name": "tw", "rule": "swturnclwig20:2~xnext_open/next_open", "res": "1W", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
     rootW1 = tempfile.mkdtemp(prefix="orchard-traderW-"); brokersW = {}
     tapeW = []; pxW = 80.0; rgW = random.Random(5); kW = sess.index("2023-01-03")
@@ -1250,11 +1247,11 @@ def _selftest():
         else:
             eW.append((op[0], byW[_rig_day(f["session"])], round(op[1], 6), round(f["price"], 6))); op = None
     heldW = [x for x in eW if x[0] <= startW < x[1]]
-    wantW = [(startW + 1, x[1], round(tapeW[startW + 1]["o"], 6), x[3]) for x in heldW] + [x for x in eW if x[0] > startW]
+    wantW = [x for x in eW if x[0] > startW]                      # a trade the model was already in at the book's first close is absent whole
     wk_end = lambda d: XT.span(B._calendar(), day_end(d) - 1, "1W")[1] == day_end(d)            # the week's candle ends with this day's
     weekly = all(wk_end(tapeW[x[0] - 1]["date"]) for x in eW)                                     # every engine entry follows a week's end
     chk("A WEEKLY BOOK ON THE ENGINE: cycled every session from session %d, it makes the engine's trades exactly - every entry and exit at the open after a week's last close (%d trades%s)"
-        % (startW, len(wantW), ", the first a follow of the position the model held at the book's first close" if heldW else ""),
+        % (startW, len(wantW), "; the trade the model was already in at the book's first close absent whole" if heldW else ""),
         trW == wantW and len(wantW) >= 4 and weekly, "first difference " + str(next(((a, b) for a, b in zip(trW, wantW) if a != b), None)) + " got %d want %d" % (len(trW), len(wantW)))
     shutil.rmtree(rootW1, ignore_errors=True)
     root3 = tempfile.mkdtemp(prefix="orchard-trader3-")
@@ -1768,8 +1765,57 @@ def _selftest():
         B.alpha = _oa
     chk("the model buys at the next open while the book already holds 10: no follow sale, no second buy - the held 10 carry the entry's exits, the trail from the mark (100 x 0.99) and the turn-exit at its level",
         [(o.side, o.type, o.qty, o.why, round(o.level, 4)) for o in oE] == [("SELL", "TRAIL", 10, "trail", 99.0), ("SELL", "STP", 10, "turn-exit", 95.0)], str([(o.side, o.type, o.qty, o.why, o.level) for o in oE]))
-    chk("the model holds while the book is flat with a free slot: the book buys at the next open, marked follow, with the model's exits attached as stops at their levels",
-        w2 == "ok" and bk2.placed and bk2.placed[-1][0][:4] == ("BUY", "MOO", 1000, "follow") and bk2.placed[-1][0][5] == [("STP", 98.5, "trail"), ("STP", 95.0, "turn-exit")], str((w2, bk2.placed[-1:])))
+    late = lambda said, tk: [m for m in said if ("] %s: the model has held it since before this close and the book was not in at its entry - not bought late; the book takes the model's next entry" % tk) in m]
+    chk("AN ENTRY THE BOOK MISSED IS NOT TAKEN LATER: the model holds while the book is flat with a free slot - nothing placed, said once in the book's log",
+        w2 == "ok" and (not bk2.placed or bk2.placed[-1] == []) and len(late(saidF, "T")) == 1, str((w2, bk2.placed[-1:], late(saidF, "T"))))
+    # AN ENTRY THE BOOK MISSED IS NOT TAKEN LATER, round by round: the model's state per close (stubbed), the book's rounds on the ledger
+    sessN = B._calendar().dates; kN = sessN.index("2026-09-28")
+    dN = sessN[kN:kN + 8]                                             # d0 .. d7: the closes the rounds stand on
+    dataN = tape_of({"T": [{"date": d, "o": 100.0, "h": 101.0, "l": 99.0, "c": 100.0} for d in sessN[sessN.index("2026-09-01"):kN + 8]]})
+    stateN = {}
+
+    def model_by_close(book_, tk, src, end, cal=None):                 # the model at the close the round stands on: flat, entering at the next open, in, or leaving at it
+        kind = stateN[next(d for d in dN if day_end(d) == end)]
+        return {"flat": lambda: ([], False), "entering": lambda: model_entering(book_, tk, src, end), "in": lambda: model_in(book_, tk, src, end), "leaving": lambda: model_leaving(book_, tk, src, end)}[kind]()
+
+    def rounds_n(name, plan, rounds, cmds=()):                         # plan: close -> the model's state; rounds: the closes the book's round runs on; cmds: (close, cmd) entered after that close's round
+        stateN.clear(); stateN.update(plan)
+        rootN = tempfile.mkdtemp(prefix="orchard-trader-")
+        L.append(rootN, name, {"t": "2026-09-25", "kind": "pick", "names": ["T"]}); L.append(rootN, name, {"t": "2026-09-25", "kind": "done"})
+        bN = B.validate({"name": name, "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["T"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+        out = {}
+        for d in rounds:
+            bkN = _Bk({}); saidN = []
+            w = cycle(bN, d, bkN, dataN, rootN, _at(d), log=saidN.append)
+            out[d] = (w, [o for ods in bkN.placed for o in ods], len(late(saidN, "T")))
+            for dc, cmd in cmds:
+                if dc == d:
+                    L.append(rootN, name, {"t": d, "kind": "cmd", "cmd": cmd})
+        ordered = [(r["t"], o["side"], o["why"]) for r in L.read(rootN, name) if r["kind"] == "orders" for o in r["orders"]]
+        shutil.rmtree(rootN, ignore_errors=True)
+        return out, ordered
+    try:
+        B.alpha = model_by_close
+        planA = {dN[0]: "in", dN[1]: "in", dN[2]: "in", dN[3]: "leaving", dN[4]: "flat", dN[5]: "entering"}
+        outA, ordA = rounds_n("na", planA, dN[:6])
+        planB = {dN[0]: "flat", dN[1]: "entering", dN[2]: "in", dN[3]: "in"}
+        outB, ordB = rounds_n("nb", planB, [dN[0], dN[2], dN[3]])
+        planC = {dN[0]: "flat", dN[1]: "entering", dN[2]: "in", dN[3]: "in"}
+        outC, ordC = rounds_n("nc", planC, dN[:4], cmds=[(dN[0], "pause"), (dN[1], "resume")])
+        planC2 = {dN[0]: "flat", dN[1]: "entering", dN[2]: "entering"}
+        outC2, ordC2 = rounds_n("nd", planC2, dN[:3], cmds=[(dN[0], "pause"), (dN[1], "resume")])
+    finally:
+        B.alpha = _oa
+    flat_said = lambda r: r[0] == "ok" and r[1] == [] and r[2] == 1
+    chk("(a) the model in at the book's first three closes while the book is flat with a free slot: nothing placed on any of those rounds, each says it once; nothing when the model leaves or is flat; the model's next entry is bought at its open",
+        all(flat_said(outA[d]) for d in dN[:3]) and all(outA[d][:3] == ("ok", [], 0) for d in dN[3:5])
+        and outA[dN[5]][0] == "ok" and [o[:4] for o in outA[dN[5]][1]] == [("BUY", "MOO", 1000, "turn")] and outA[dN[5]][2] == 0 and ordA == [(dN[5], "BUY", "turn")], str((outA, ordA)))
+    chk("(b) a round missed: the book's last round two closes back, the model entered at the close between - not bought late (said once); nor on the next round",
+        outB[dN[0]][:3] == ("ok", [], 0) and flat_said(outB[dN[2]]) and flat_said(outB[dN[3]]) and ordB == [], str((outB, ordB)))
+    chk("(c) a book paused over an entry and resumed after: nothing on the paused round, not bought late on the rounds after the resume (said once each)",
+        outC[dN[0]][:3] == ("ok", [], 0) and outC[dN[1]][1] == [] and flat_said(outC[dN[2]]) and flat_said(outC[dN[3]]) and ordC == [], str((outC, ordC)))
+    chk("(c) ...an entry that becomes true at the first close after the resume is bought at its open",
+        outC2[dN[1]][1] == [] and outC2[dN[2]][0] == "ok" and [o[:4] for o in outC2[dN[2]][1]] == [("BUY", "MOO", 1000, "turn")] and ordC2 == [(dN[2], "BUY", "turn")], str((outC2, ordC2)))
     # THE NAME FROM THE ROW; A SET PLACED AGAIN WITHOUT ITS FILLED PARENT; A PAUSED BOOK RECONCILED (2026-09-29)
     rootU = Path(tempfile.mkdtemp(prefix="orchard-trader-"))
     bu = B.validate({"name": "u_book", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["HOOD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
