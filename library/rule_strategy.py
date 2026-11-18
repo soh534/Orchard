@@ -1763,6 +1763,73 @@ def _rig_worth(chk, cal, DAY, tape_of):
     chk("...THE GROUP'S VALUE IS STEPPED AT EVERY MOMENT FROM EVERY MEMBER'S BOOK, by the same Worth: at each close it is None exactly where neither member holds anything",
         len(g.vals) == len(ends) and all((g.vals[i] is None) == all(_held_at(many.of(n).fills, ends[i]) == 0 for n in ("A", "B")) for i in range(len(ends))) and any(v_ is not None for v_ in g.vals), list(zip(ends, g.vals))[:6])
 
+    # THE PAIR LEAVES BY THE PAIR'S VALUE, NOT A LEG'S: A is bought and B sold short at the one open (the first decision's), both leave at the open after the
+    # GROUP's value stands 10 % below its highest since entry. By hand, each close (A long from 100, B short from 50; a leg's equity 100 x close / 100 and
+    # 100 x (2 - close / 50), the pair's the mean of the two):
+    #   close 1: A 110 -> 110, B 49 -> 102, pair 106 (highest 106)    close 2: A 120 -> 120 (its highest), B 45 -> 110, pair 115 (highest 115)
+    #   close 3: A 106 -> 106 = 88.3 % of its highest: A's OWN 10 % fall; B 40 -> 120, pair 113 = 98.3 % of 115: not fallen
+    #   close 4: A 104, B 42 -> 116, pair 110 = 95.7 %            close 5: A 105, B 50 -> 100, pair 102.5 = 89.1 % of 115: the PAIR's 10 % fall
+    # so both leave at the open after close 5 (A sold at 105, B bought back at 50); a leg reading its own value would leave A alone at the open after close 3
+    import candles as _cn_p
+    import basket_strategy as BS_p
+    each_p = {"src": "each(close~/~othersgeo)", "what": "above", "obj": {"num": 0}}   # a rule of the group's position is a rule of the member (rules.check): the member's line, served 1 at every candle, is above 0
+    ca = {"A": [100, 110, 120, 106, 104, 105, 103, 102], "B": [50, 49, 45, 40, 42, 50, 51, 52]}
+    tape_by = lambda cs: tape_of({n: [{"date": d, "o": float(c_[max(i - 1, 0)]), "h": float(max(c_[max(i - 1, 0)], c_[i])), "l": float(min(c_[max(i - 1, 0)], c_[i])), "c": float(c_[i]), "v": 1000, "vw": float(c_[i])} for i, d in enumerate(days[:8])] for n, c_ in cs.items()})
+    src_p, end_p = tape_by(ca), _rig_end(cal, days[7])
+    gv = {"src": "group:value", "what": "below", "obj": {"src": "group:value", "take": "highest", "since": "entry", "add": {"k": -0.1, "src": "group:value", "take": "highest", "since": "entry"}}}
+    rule_p = {"buy": [{"while": [{"src": "close", "what": "above", "obj": {"num": 80}}, each_p], "exec": "next_open"}, {"while": [gv], "exec": "next_open", "act": "leave"}],
+              "sell": [{"while": [gv], "exec": "next_open"}, {"while": [{"src": "close", "what": "below", "obj": {"num": 80}}, each_p], "exec": "next_open", "act": "enter"}]}
+
+
+    def pair_run(rule_, src_):
+        served = {member_series(sp_, m_, col_): [_cn_p.Rows.of(DAY, [{"t": XT.stretch(cal, d, d)[0], "o": None, "h": None, "l": None, "c": 1.0, "v": None, "vw": None, "n": None} for d in days[:8]], cal)] for sp_, col_ in member_specs(rule_) for m_ in ("A", "B")}
+        src_ = BS_p.Served(src_, served)
+        run_ = member_runs(["A", "B"], rule_, DAY, cal)[0]
+        run_.go(src_, end_p)
+        many_ = run_.result(src_, end_p)
+        return {n: [(f["t"], f["side"], f["price"]) for f in many_.of(n).fills[:2]] for n in ("A", "B")}      # each member's entry and its way out: the rule enters again once its rows turn true again
+    got_p = pair_run(rule_p, src_p)
+    leave_p = cal.open(days[6])
+    hand_p = {"A": [(cal.open(days[1]), "BUY", 100.0), (leave_p, "SELL", 105.0)], "B": [(cal.open(days[1]), "SELL", 50.0), (leave_p, "BUY", 50.0)]}
+    chk("THE PAIR LEAVES BY THE PAIR'S VALUE, NOT A LEG'S: A long from 100 and B short from 50, A's own value 10 % below its highest at close 3 (106 of 120) while the pair's is 98.3 % of its highest (113 of 115) - neither leaves there; the pair's stands 10 % below at close 5 (102.5 of 115) and both leave at the next open, A at 105 and B bought back at 50, by hand",
+        got_p == hand_p, (got_p, hand_p))
+    was_l = Rule._line
+
+    def own_value(self, src, back, d, col=None):                        # the break: a row under the group reads the member's own leg
+        return was_l(self, "position:value" if RL.book_line(src) == "group:value" else src, back, d, col)
+    Rule._line = own_value
+    try:
+        got_own = pair_run(rule_p, src_p)
+    finally:
+        Rule._line = was_l
+    chk("...RED when a row under the group reads the member's own leg: A leaves alone at the open after its own 10 % fall (close 3), before the pair does",
+        got_own != hand_p and got_own["A"][-1][0] == cal.open(days[4]) and got_own["A"][-1][0] < leave_p, got_own)
+    # CANDLES HELD OF THE GROUP'S POSITION: A is bought at the first open (candle 1), B sold short later (its close falls below 46 only at close 2, its
+    # fill the open of candle 3); the group's candles held count from A's fill, the candle it lies in and each one after: 1 at close 1, 2 at close 2, 3 at
+    # close 3 - above 2 first at close 3, so BOTH leave at the open of candle 4, B whose own leg is one candle old included (B's own count would be 1 there
+    # and reach 3 only at close 5)
+    src_h = tape_by({"A": [100, 101, 102, 103, 104, 105, 106, 107], "B": [50, 49, 45, 47, 48, 49, 50, 51]})
+    gh = {"src": "group:held", "what": "above", "obj": {"num": 2}}
+    rule_h = {"buy": [{"while": [{"src": "close", "what": "above", "obj": {"num": 80}}, each_p], "exec": "next_open"}, {"while": [gh], "exec": "next_open", "act": "leave"}],
+              "sell": [{"while": [gh], "exec": "next_open"}, {"while": [{"src": "close", "what": "below", "obj": {"num": 46}}, each_p], "exec": "next_open", "act": "enter"}]}
+    got_h = pair_run(rule_h, src_h)
+    hand_h = {"A": [(cal.open(days[1]), "BUY", 100.0), (cal.open(days[4]), "SELL", 103.0)], "B": [(cal.open(days[3]), "SELL", 45.0), (cal.open(days[4]), "BUY", 47.0)]}
+    chk("CANDLES HELD OF THE GROUP'S POSITION COUNT FROM ITS ENTRY: A filled at the open of candle 1, B at the open of candle 3 - above 2 candles held first at close 3, and both leave at the open of candle 4, B after one candle of its own, by hand",
+        got_h == hand_h, (got_h, hand_h))
+
+    def own_entry(self, src, back, d, col=None):                        # the break: the group's candles held counted from the member's own fill
+        p_ = self._pos
+        if RL.book_line(src) == "group:held":
+            return None if p_ is None else (0 if p_ is FILL else self._held(p_["filled"], self._steps[-1 - back] if len(self._steps) > back else None, I.split_source(src)[2]))
+        return was_l(self, src, back, d, col)
+    Rule._line = own_entry
+    try:
+        got_oe = pair_run(rule_h, src_h)
+    finally:
+        Rule._line = was_l
+    chk("...RED when the group's candles held count from the member's own fill: B, one candle old at close 3, leaves later than A",
+        got_oe != hand_h and got_oe["B"][-1][0] > got_oe["A"][-1][0], got_oe)
+
 
 def _held_at(fills, t):
     """The signed quantity the fills up to moment t hold."""
