@@ -4056,7 +4056,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       defs.append("clipPath").attr("id", id + "f").append("rect").attr("x", x0).attr("y", top).attr("width", w).attr("height", bot - top);
       g.append("rect").attr("class", "stframe").attr("x", x0).attr("y", top).attr("width", w).attr("height", bot - top).attr("fill", "none").attr("stroke", tone("border-2")).attr("stroke-dasharray", s.cut ? "3,2" : null);
       if (pts.length) {
-        pts.unshift([x0, y100]);                   // from 100 at the frame's left edge: the stretch's own base
+        if (a2 === s.a && !s.cut) { pts.unshift([x0, y100]); }   // from 100 at the frame's left edge where the stretch's own first candle is that edge: its own base; a stretch begun left of the view starts at the value it has there
         const line = pts.map((p, k) => (k ? "L" : "M") + p[0].toFixed(1) + "," + p[1].toFixed(1)).join(""), area = line + "L" + pts[pts.length - 1][0].toFixed(1) + "," + y100.toFixed(1) + "L" + pts[0][0].toFixed(1) + "," + y100.toFixed(1) + "Z";
         g.append("path").attr("class", "stfill").attr("d", area).attr("fill", tone("up")).attr("opacity", 0.22).attr("clip-path", "url(#" + id + "u)");
         g.append("path").attr("class", "stfill").attr("d", area).attr("fill", tone("down")).attr("opacity", 0.22).attr("clip-path", "url(#" + id + "d)");
