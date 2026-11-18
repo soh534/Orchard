@@ -609,6 +609,82 @@ def _stepped(c, j):
     return out
 
 
+class Worth:
+    """THE VALUE OF A POSITION (the position's value, rules.BOOK position:value / group:value): the money held in its legs as bought, every
+    entry the same money - 100 at the position's entry (the first fill while nothing of the subject is held, measured from that fill), and
+    at each close times (the legs' equity now / the same legs' equity at the close before), a leg counted over every candle it was held
+    in: the candle it filled in from its fill, the candle it left in up to its leaving fill. A leg's equity is 1 at its fill and
+    1 + sign x (price / fill - 1) after; a share given back stays at what it was given back for until the leg is wholly out. None while
+    nothing is held. No re-balancing, no count of legs, no money: a name is a group of one - the same code for the member's leg and for
+    everything a rule holds of a group. Stepped at each close with the books as of that close (the door: a fill after it is not seen)."""
+
+    def __init__(self):
+        self.v = None                                               # the value at the last close stepped
+        self.legs = {}                                              # instrument -> {"s": sign, "p0": its fill price, "q0": its quantity, "held": the share still held, "bank": what the shares given back are worth, "eq": its equity at the last close}
+        self.seen = {}                                              # instrument -> the fills of its book stepped so far
+        self.vals, self.ends = [], []                              # the value at each close stepped, and that close's moment
+        self.entry = None                                           # the index (in vals) of the close the position entered in, or None while nothing is held
+        self.entry_t = None                                         # the moment of the position's entry fill
+
+    def step(self, t, fills, price):
+        """The value at the close `t`: `fills` {instrument: its book's fills (in order)}, `price(instrument)` its close at t."""
+        new = sorted([(f["t"], 0 if self._leaves(n, f) else 1, n, f) for n, fs in fills.items() for f in fs[self.seen.get(n, 0):] if f["t"] <= t],
+                     key=lambda x: (x[0], x[1]))                    # in time order; at one moment a leaving fill before an entry
+        for n, fs in fills.items():
+            self.seen[n] = sum(1 for f in fs if f["t"] <= t)
+        start = sum(lg["eq"] for lg in self.legs.values())          # the legs held at the close before, as they stood then
+        done = 0.0                                                   # what the legs that left in this candle were worth at their leaving fills
+        for _t, _o, n, f in new:
+            q = f["qty"] * RL.SIDE_OF[f["side"].lower()]
+            lg = self.legs.get(n)
+            if lg is None:
+                if not self.legs:                                    # nothing of the subject held: a new position, 100 from this fill
+                    self.v, start, done, self.entry, self.entry_t = 100.0, 0.0, 0.0, len(self.vals), f["t"]
+                self.legs[n] = {"s": 1 if q > 0 else -1, "p0": f["price"], "q0": abs(q), "held": 1.0, "bank": 0.0, "eq": 1.0}
+                start += 1.0
+                continue
+            share = min(lg["held"], abs(q) / lg["q0"])
+            lg["bank"] += share * (1 + lg["s"] * (f["price"] / lg["p0"] - 1))
+            lg["held"] -= share
+            if lg["held"] <= TRD.FLAT:
+                done += lg["bank"]
+                del self.legs[n]
+        if not self.legs:
+            self.v, self.entry, self.entry_t = None, None, None
+        else:
+            for n, lg in self.legs.items():
+                lg["eq"] = lg["bank"] + lg["held"] * (1 + lg["s"] * (price(n) / lg["p0"] - 1))
+            self.v = self.v * (done + sum(lg["eq"] for lg in self.legs.values())) / start
+        self.vals.append(self.v)
+        self.ends.append(t)
+        return self.v
+
+    def _leaves(self, n, f):
+        lg = self.legs.get(n)
+        return lg is not None and (RL.SIDE_OF[f["side"].lower()] > 0) != (lg["s"] > 0)
+
+    def read(self, back, d):
+        """The value as a side reads it at the step `back` before the last: at its offset, or the highest / lowest of its last n ending
+        there or since the position's entry (the subject's, not one leg's); None where nothing is held at one of them."""
+        top = len(self.vals) - 1 - back + d.get("offset", 0)
+        if top < 0:
+            return None
+        take = d.get("take")
+        if take is None:
+            vs = [self.vals[top]]
+        elif "since" in d:
+            if self.entry is None or self.entry > top:
+                return None
+            vs = self.vals[self.entry:top + 1]
+        else:
+            if top - d["n"] + 1 < 0:
+                return None
+            vs = self.vals[top - d["n"] + 1:top + 1]
+        if any(v is None for v in vs):
+            return None
+        return vs[0] if take is None else (max(vs) if take == "highest" else min(vs))
+
+
 class Rule(CS.CandleStrategy):
     """The strategy chip over one name (see the module head)."""
     drawn = True                                                    # a chart reads its candles (cols); a book's piece does not
@@ -632,6 +708,7 @@ class Rule(CS.CandleStrategy):
             if "per" in o:
                 self._per.setdefault((c["src"], None), {})[o["per"]] = RL.per_chain(c["src"])[1]
         self._trig = {(side, i): _trigger(ln, self._ext) for side in ("buy", "sell") for i, ln in enumerate(rule[side])}
+        self._group = None                                          # what the rule holds of the group, together (Members' Worth): a rule of the member's
         self._name, self._universe = name, rule.get("universe")   # THE UNIVERSE (2026-10-20): a buy only while the name is in it at the decision; a list is static. Plain state, never a closure: the chart's machine cache pickles the machine
 
     def _ext(self, src):
@@ -674,6 +751,9 @@ class Rule(CS.CandleStrategy):
         self._pos = None                                            # the position the book holds at this decision (matcher.position) - read, never kept
         self._last = None                                           # the last position it closed (matcher.last_closed)
         self._held_q = 0.0                                          # what the fills drawn so far hold, signed: the chart's position column
+        self._worth = Worth()                                       # the value of the position in the name, at each step (Worth)
+        self._book_fills = []                                       # the book's fills as of this decision: what the value at a step reads (those up to its close)
+        self._last_c = None                                         # the last close stepped: a step without a candle of its own values the leg at it
         self.cols = {"date": [], "t": [], "t_end": [], "pos": []}
         self.fl = []                                                # the fills in the chart's words: (bar, in | out, price, why, quantity)
         return {"nf": 0, "buy": False, "short": False, "sell": None}   # what the last close decided for the next open: a buy, a sale short, the share of what is held to give back (1: all that remains)
@@ -691,6 +771,8 @@ class Rule(CS.CandleStrategy):
             self._push(k, v.step(c), c["t_end"])
         self._advance_sources(self._t_last if self._t_last is not None else c["t"], c["t_end"])
         self._mark()
+        self._last_c = c["c"]
+        self._worth.step(c["t_end"], {self.name: self._book_fills}, lambda n: c["c"])
         self._steps.append(c["t_end"])
         del self._steps[:-3]                                    # the moments of the last closes: a held row counts to the one it is read at
         self._ev = ev
@@ -709,6 +791,7 @@ class Rule(CS.CandleStrategy):
         ev = {}
         self._advance_sources(self._t_last if self._t_last is not None else now, now, ev)   # its own lines had no candle: they stand where they stood
         self._mark()
+        self._worth.step(now, {self.name: self._book_fills}, lambda n: self._last_c)
         self._ev = ev
         self._t_step = now
         self._t_last = now
@@ -767,10 +850,10 @@ class Rule(CS.CandleStrategy):
             self._at_step[k].append(o["n"])
 
     def _words(self):
-        return (self._sw, self._val, self._xw, self._own, self._whole, self._at_step, self._shist, self._ev, self._i, self._t_step, self._t_last, self._perm)
+        return (self._sw, self._val, self._xw, self._own, self._whole, self._at_step, self._shist, self._ev, self._i, self._t_step, self._t_last, self._perm, self._worth, self._last_c)
 
     def _set_words(self, w):
-        self._sw, self._val, self._xw, self._own, self._whole, self._at_step, self._shist, self._ev, self._i, self._t_step, self._t_last, self._perm = w
+        self._sw, self._val, self._xw, self._own, self._whole, self._at_step, self._shist, self._ev, self._i, self._t_step, self._t_last, self._perm, self._worth, self._last_c = w
 
     def _vals(self, k, back, off=0, last=1):
         """A line's values as the step `back` steps before the last (0 = the last) stood: its candle at `off` (0 the one it stood at, -1 the
@@ -823,6 +906,11 @@ class Rule(CS.CandleStrategy):
         bk = RL.book_line(src)
         if bk is not None:
             p = self._pos
+            if bk in ("position:value", "group:value"):                # THE POSITION'S VALUE: the leg the rule runs for, or all it holds of the group (Worth)
+                w = self._worth if bk == "position:value" else self._group
+                return None if (p is FILL and w is self._worth) else w.read(back, d)
+            if bk == "group:held":
+                return self._held(self._group.entry_t, self._steps[-1 - back] if len(self._steps) > back else None, I.split_source(src)[2])
             if bk == "trade:gain":
                 r = (self._last or {}).get("result")
                 return NO_TRADE if self._last is None else (None if r is None else 100.0 * r)
@@ -1043,6 +1131,7 @@ class Rule(CS.CandleStrategy):
         fills = book.fills[st["nf"]:]
         st["nf"] = len(book.fills)
         self._pos, self._last = M.position(book), M.last_closed(book)   # the position and the last trade: the book's own facts, read at each decision
+        self._book_fills = book.fills
         k = 0
         bar = None
         nx = self.ex.moment == "next_open"
@@ -1135,6 +1224,38 @@ class Rule(CS.CandleStrategy):
             if fires:
                 out.append(E.act(moment, s_.upper(), 1.0, "entry", reached=True, ends_session=ends, children=kids[s_]))
         return out
+
+
+class Members(S.Each):
+    """A RULE OF THE MEMBER ON A GROUP'S CHART, ITS MEMBERS STEPPED TOGETHER (simulate.Each): the rule over each member the chart shows,
+    each member's Rule on its own book reading its own lines through the one door, at its own moments - and, at every moment, the value
+    of everything the rule holds of the group together (Worth over every member's book as of that moment, each leg at its member's
+    close), which each member's Rule reads as the group's position (rules.BOOK group:value, group:held)."""
+
+    def __init__(self, members, rule, res):
+        rules = {m: Rule(m, rule, res) for m in members}
+        S.Each.__init__(self, rules, decision_res(rule, res), any(r.before_close for r in rules.values()))
+        self.group = Worth()
+        for r in rules.values():
+            r._group = self.group
+
+    def at(self, door, books, T):
+        def price(n):
+            return door.candles(n, self.size).last()["c"]
+        self.group.step(T, {n: b.fills for n, b in books.items()}, price)
+
+
+def member_runs(members, rule, res, cal=None, mode="auto"):
+    """The rule of the member over every member in `members` (at least one), in ONE run (Members) - not yet run (simulate.Run)."""
+    stg = Members(members, rule, res)
+    return [S.Run(stg, list(members), cal, mode, stg.of[members[0]].ex.matcher_unclear, one=False)]
+
+
+def member_said(run, name, many):
+    """One member's part of the one run (`many` its ManyResult: run.result), in the chart's words, as candle_strategy.said says a run
+    over that member alone."""
+    stg = run.strategy.of[name]
+    return {"side": 1, "result": many.of(name), "fills": list(stg.fl), "cols": {k: list(v) for k, v in stg.cols.items()}, "strategy": stg}
 
 
 def rule_runs(name, rule, res="1D", cal=None, mode="auto", member_lines=False, drawn=True):
@@ -1512,6 +1633,141 @@ def _rig_reads(chk):
             p_next == p_fresh and p_next["A"] != p_was["A"], (p_next, p_fresh, p_was))
     finally:
         W.matrix, W.members_of, dq._load, _c.known_by, W.laid_through, W.holder_version, Reads._seen_read = saved
+
+
+def _rig_worth(chk, cal, DAY, tape_of):
+    """THE POSITION'S VALUE BY HAND (Worth), and the members stepped together (Members) equal to their own runs."""
+    F = lambda t, side, qty, px: {"t": t, "side": side, "qty": qty, "price": px}
+    near = lambda a, b: a is not None and b is not None and abs(a - b) < 1e-9
+    w = Worth()
+    v = [w.step(10, {"A": [F(5, "BUY", 1, 100)]}, {"A": 105}.get), w.step(20, {"A": [F(5, "BUY", 1, 100)]}, {"A": 110}.get)]
+    chk("THE VALUE OF ONE LONG LEG: 100 at its fill, then its own growth - bought at 100, closes 105 and 110: 105 and 110", near(v[0], 105) and near(v[1], 110), v)
+    w = Worth()
+    v = [w.step(10, {"A": [F(5, "SELL", 1, 100)]}, {"A": 90}.get)]
+    chk("...one short leg: sold short at 100, a close of 90 is worth 110", near(v[0], 110), v)
+    w = Worth()
+    fp = {"A": [F(5, "BUY", 1, 100)], "B": [F(5, "SELL", 1, 50)]}
+    v = [w.step(10, fp, {"A": 110, "B": 55}.get), w.step(20, fp, {"A": 120, "B": 45}.get)]
+    chk("...A PAIR ENTERED AT ONE OPEN IS THE MEAN OF ITS LEGS' GAINS: A long from 100, B short from 50 - closes (110, 55): (10 % - 10 %) / 2 -> 100; (120, 45): (20 % + 10 %) / 2 -> 115", near(v[0], 100) and near(v[1], 115), v)
+    w = Worth()
+    fa = {"A": [F(5, "BUY", 1, 100)]}
+    fab = {"A": [F(5, "BUY", 1, 100)], "B": [F(15, "SELL", 1, 50)]}
+    v = [w.step(10, fa, {"A": 110}.get), w.step(20, fab, {"A": 110, "B": 50}.get), w.step(30, fab, {"A": 121, "B": 45}.get)]
+    chk("...LEGS ENTERED AT DIFFERENT OPENS: no leg's entry moves the value by itself - A from 100 is 110; B enters short at 50 and closes there, A unchanged: still 110; then (121, 45): 110 x (1.21 + 1.1) / (1.1 + 1)",
+        near(v[0], 110) and near(v[1], 110) and near(v[2], 110 * (1.21 + 1.1) / 2.1), v)
+    w = Worth()
+    fs = {"A": [F(5, "BUY", 2, 100), F(15, "SELL", 1, 120)]}
+    v = [w.step(10, {"A": fs["A"][:1]}, {"A": 110}.get), w.step(20, fs, {"A": 100}.get), w.step(30, {"A": fs["A"] + [F(25, "SELL", 1, 90)]}, {"A": 95}.get)]
+    chk("...A SHARE GIVEN BACK STAYS AT WHAT IT WAS GIVEN BACK FOR: half of 2 sold at 120, the close 100 - (0.5 x 1.2 + 0.5 x 1.0) = 1.1, the value 110 still; the rest sold at 90: nothing held, no value",
+        near(v[0], 110) and near(v[1], 110) and v[2] is None and w.read(0, {}) is None, v)
+    w = Worth()
+    v = [w.step(10, fa, {"A": 110}.get), w.step(20, fab, {"A": 130, "B": 50}.get), w.step(30, fab, {"A": 100, "B": 50}.get)]
+    hi = w.read(0, {"take": "highest", "since": "entry"})
+    chk("...SINCE ENTRY IS THE POSITION'S: its highest since A's fill (the subject's entry), not since B's - 110, 130 x ..., the highest the second close's", near(hi, max(x for x in v if x is not None)) and near(hi, v[1]) and w.entry == 0, (v, hi, w.entry))
+    w = Worth()
+    v = [w.step(10, {"A": [F(5, "BUY", 1, 100), F(15, "SELL", 1, 120)]}, {"A": 110}.get)]
+    chk("...THE DOOR: the value at a close reads the fills up to it - a sale after the close does not move it", near(v[0], 110) and "A" in w.legs, v)
+
+    def three(Wc):                                                      # the door, legs entered at different opens, since entry: each case's verdict for a Worth made by Wc
+        w1 = Wc()
+        door = near(w1.step(10, {"A": [F(5, "BUY", 1, 100), F(15, "SELL", 1, 120)]}, {"A": 110}.get), 110)
+        w2 = Wc()
+        v2 = [w2.step(10, fa, {"A": 110}.get), w2.step(20, fab, {"A": 110, "B": 50}.get)]
+        opens = near(v2[1], 110)
+        w3 = Wc()
+        v3 = [w3.step(10, fa, {"A": 110}.get), w3.step(20, fab, {"A": 100, "B": 50}.get), w3.step(30, fab, {"A": 105, "B": 50}.get)]
+        since = near(w3.read(0, {"take": "highest", "since": "entry"}), 110)
+        return [door, opens, since]
+
+    class NextFill(Worth):                                              # the break: the value made from the next candle's fill
+        def step(self, t, fills, price):
+            return Worth.step(self, t + 10, fills, price)
+
+    class EntryMoves(Worth):                                            # the break: the value the mean of the legs' gains from their own fills - a leg's entry moves it
+        def step(self, t, fills, price):
+            Worth.step(self, t, fills, price)
+            if self.legs:
+                self.v = self.vals[-1] = 100 * sum(1 + lg["s"] * (price(n) / lg["p0"] - 1) for n, lg in self.legs.items()) / len(self.legs)
+            return self.v
+
+    class LegSince(Worth):                                              # the break: since entry taken from the last leg's fill
+        def step(self, t, fills, price):
+            was = set(self.legs)
+            Worth.step(self, t, fills, price)
+            if set(self.legs) - was:
+                self.entry = len(self.vals) - 1
+            return self.v
+    good, bad = three(Worth), [three(NextFill), three(EntryMoves), three(LegSince)]
+    chk("...EACH BREAK OF THE VALUE IS RED in its own case: made from the next candle's fill (the door), a leg's entry moving it (the mean of the legs' own gains: B entering leaves A's 110 at 105), since entry from the last leg's fill (the highest 110 at A's close before B entered)",
+        good == [True] * 3 and [b_[k] for k, b_ in enumerate(bad)] == [False] * 3, (good, bad))
+    # THE MEMBERS STEPPED TOGETHER: one run (Members) equals each member's own run, fill for fill; the group's value beside them by hand
+    days = [d for d in cal.dates if d >= "2026-04-01"][:14]
+    cl = {"A": [100, 101, 103, 106, 104, 99, 97, 100, 105, 108, 104, 101, 99, 103], "B": [50, 49, 48, 50, 52, 51, 48, 47, 49, 52, 53, 50, 49, 48]}
+    rows = {n: [{"date": d, "o": float(c_[max(i - 1, 0)]), "h": float(max(c_[max(i - 1, 0)], c_[i])), "l": float(min(c_[max(i - 1, 0)], c_[i])), "c": float(c_[i]), "v": 1000, "vw": float(c_[i])} for i, d in enumerate(days)] for n, c_ in cl.items()}
+    src = tape_of(rows)
+    end = _rig_end(cal, days[-1])
+    ab, bl = {"src": "close", "what": "above", "obj": {"src": "sma:3"}}, {"src": "close", "what": "below", "obj": {"src": "sma:3"}}
+    rule = {"buy": [{"while": [ab], "exec": "next_open"}, {"while": [ab], "exec": "next_open", "act": "leave"}],
+            "sell": [{"while": [bl], "exec": "next_open"}, {"while": [bl], "exec": "next_open", "act": "enter"}]}
+    key = lambda fs: [(f["t"], f["side"], f["qty"], round(f["price"], 9), f["why"]) for f in fs]
+    alone = {n: key(run_rule(n, rule, src, cal, DAY, end)[0]["result"].fills) for n in ("A", "B")}
+
+    def together():
+        runs = member_runs(["A", "B"], rule, DAY, cal)
+        runs[0].go(src, end)
+        return runs[0], runs[0].result(src, end)
+    run, many = together()
+    one = {n: key(many.of(n).fills) for n in ("A", "B")}
+    was = S.Run._each_decide
+
+    def crossed(self, door, T, due):                                    # the break: each member handed the other's book
+        self.strategy.at(door, self.books, T)
+        names = list(self.names)
+        for n in due:
+            o = names[1 - names.index(n)]
+            d = self.strategy.of[n].decide(door, self.books[o].clone(), self.state[n])
+            for od in d.place:
+                M.place(self.books[n], od, T, self.cal)
+            if d.cancel is True:
+                self.books[n].orders = [od for od in self.books[n].orders if od in d.place]
+            self.state[n] = d.state
+    S.Run._each_decide = crossed
+    try:
+        _r, many_x = together()
+    finally:
+        S.Run._each_decide = was
+    crossed_ = {n: key(many_x.of(n).fills) for n in ("A", "B")}
+    chk("THE MEMBERS STEPPED TOGETHER IN ONE RUN ARE THEIR OWN RUNS, fill for fill: each member's Rule on its own book at its own moments (%d and %d fills); red with each member handed the other's book" % (len(one["A"]), len(one["B"])),
+        one == alone and len(one["A"]) > 2 and len(one["B"]) > 2 and crossed_ != alone, (one, alone))
+    # A NAME IS A GROUP OF ONE, end to end: bought at the next open while the close is above its SMA 3, all of it sold at the next open
+    # after the first close where its value stands 5 % below its highest since entry - by hand, the value 100 x close / the entry fill
+    gb = {"src": "position:value", "what": "below", "obj": {"src": "position:value", "take": "highest", "since": "entry", "add": {"k": -0.05, "src": "position:value", "take": "highest", "since": "entry"}}}
+    rule_g = {"buy": [{"while": [ab], "exec": "next_open"}], "sell": [{"while": [gb], "exec": "next_open"}]}
+    got_g = [(f["side"], f["price"]) for f in run_rule("A", rule_g, src, cal, DAY, end)[0]["result"].fills]
+    c_, hand_g, held_, p0_, hi_ = cl["A"], [], False, None, None
+    for i in range(len(c_) - 1):
+        if not held_:
+            if i >= 2 and c_[i] > sum(c_[i - 2:i + 1]) / 3:
+                hand_g.append(("BUY", float(c_[i])))                    # the next candle opens at this close
+                held_, p0_, hi_ = True, float(c_[i]), None
+            continue
+        v_ = 100 * c_[i] / p0_
+        hi_ = v_ if hi_ is None else max(hi_, v_)
+        if v_ < 0.95 * hi_:
+            hand_g.append(("SELL", float(c_[i])))
+            held_ = False
+    chk("...A NAME IS A GROUP OF ONE: the give-back of its own position's value (below its highest since entry + -0.05 x the same) leaves at the open after the first close 5 %% below the highest of 100 x close / the entry fill, by hand (%d fills)" % len(hand_g),
+        len(hand_g) >= 4 and any(s_ == "SELL" for s_, _p in hand_g) and got_g == hand_g, (got_g, hand_g))
+    g = run.strategy.group
+    ends = g.ends
+    chk("...THE GROUP'S VALUE IS STEPPED AT EVERY MOMENT FROM EVERY MEMBER'S BOOK, by the same Worth: at each close it is None exactly where neither member holds anything",
+        len(g.vals) == len(ends) and all((g.vals[i] is None) == all(_held_at(many.of(n).fills, ends[i]) == 0 for n in ("A", "B")) for i in range(len(ends))) and any(v_ is not None for v_ in g.vals), list(zip(ends, g.vals))[:6])
+
+
+def _held_at(fills, t):
+    """The signed quantity the fills up to moment t hold."""
+    q = sum(f["qty"] * RL.SIDE_OF[f["side"].lower()] for f in fills if f["t"] <= t)
+    return 0 if abs(q) <= TRD.FLAT else q
 
 
 def _rig_end(cal, d):
@@ -2463,6 +2719,7 @@ def _selftest():
         and all(same_s(col_s[s_][k], eng_s[s_].get(rows_x[k]["t_end"])) for s_ in col_s for k in range(first_s, len(rows_x)))
         and col_s[sma_s][first_s + 3] is None and col_s[sma_s][first_s + 4] is not None and col_s[bare_r][first_s] is not None,
         ({s_: col_s[s_][first_s - 1:first_s + 6] for s_ in col_s}, {s_: [eng_s[s_].get(rows_x[k]["t_end"]) for k in range(first_s - 1, first_s + 6)] for s_ in col_s}, chart_s.get("meta")))
+    _rig_worth(chk, cal, DAY, tape_of)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

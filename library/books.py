@@ -234,6 +234,8 @@ def long_only_rule(name, sleeve, rule):
             if RL.act_of(side, ln) != RL.ACTS[side][0]:
                 raise ValueError("book %s: the sleeve %r - its %s line %d %s, and a book is long only: it buys from nothing held and sells what is held"
                                  % (name, sleeve, side, i + 1, RL.ACT_WORDS[(side, RL.act_of(side, ln), False)]))
+    if any((RL.book_line(s_) or "").startswith("group:") for s_ in RL.rule_srcs(rule)):
+        raise ValueError("book %s: the sleeve %r reads the position of a group - all it holds of the group together - and a book holds each name on its own: no group's position is a book's yet" % (name, sleeve))
 
 
 _CAL = []
@@ -645,6 +647,17 @@ def _selftest():
             said_mb.append(str(e))
     chk("A PAPER BOOK IS LONG ONLY, FOR A RULE TOO: a sleeve whose rule buys and sells what it holds is taken; one that sells short (and buys back) is refused naming the sleeve, the line and its act",
         said_mb[0] == 1 and isinstance(said_mb[1], str) and "the sleeve 's'" in said_mb[1] and "buy line 1 buys back all that is short" in said_mb[1] and "long only" in said_mb[1], said_mb)
+    group_r = {"buy": [{"while": [ab_], "exec": "next_open"}], "sell": [{"while": [{"src": "group:value", "what": "below", "obj": {"src": "group:value", "take": "highest", "since": "entry", "add": {"k": -0.1, "src": "group:value", "take": "highest", "since": "entry"}}}], "exec": "next_open"}]}
+    own_r = {"buy": [{"while": [ab_], "exec": "next_open"}], "sell": [{"while": [{"src": "position:value", "what": "below", "obj": {"num": 90}}], "exec": "next_open"}]}
+    said_g = []
+    for r_ in (group_r, own_r):
+        try:
+            long_only_rule("mx", "s", r_)
+            said_g.append(None)
+        except ValueError as e:
+            said_g.append(str(e))
+    chk("...A RULE READING A GROUP'S POSITION is refused for a paper book in words, naming the sleeve; its own position's value is the book's own name's, taken",
+        isinstance(said_g[0], str) and "the sleeve 's'" in said_g[0] and "position of a group" in said_g[0] and said_g[1] is None, said_g)
     # THE MODEL AT A CLOSE IS THE ENGINE'S RUN AT THAT CLOSE (2026-10-02, step 4): a weekly book on the closes, at every third close of
     # a 700-session tape - what alpha says rests and whether it holds = what the full run held at that close and filled at the next open
     import math, random

@@ -48,7 +48,11 @@ SPELLINGS = {"each": "each({line})", "othersof": OTHERS, "place": "rank({line})"
              "swturn": "swturn:{n}", "swbreak": "swbreak:{n}", "rule": "rule"}   # each composite as the language writes it, its open places {named}: the class reads it (rules.klass)
 PRESET_WORDS = {"against": "close ÷ the others of its group"}   # A PRESET THE PROGRAM NAMES BESIDE THE SAVED LINES: close over the others of its group, its one choice the grouping (AGAINST)
 SWINGS = {"hl": "highs and lows", "cl": "closes", "vw": "VWAP"}
-BOOK = {"position:entry": "entry price", "position:sold": "share sold", "position:held": "candles held", "trade:gain": "gain %"}   # the book's lines: rules.BOOK says what each measures and whose it is
+BOOK = {"position:entry": "entry price", "position:sold": "share sold", "position:held": "candles held", "position:value": "its value", "trade:gain": "gain %",
+        "group:entry": "entry price", "group:sold": "share sold", "group:held": "candles held", "group:value": "its value"}   # the book's lines: rules.BOOK says what each measures and whose it is
+POS_PARTS = ("entry", "sold", "held", "value")          # THE POSITION'S PARTS, in the editor's order
+NO_MEMBER_HELD = "this rule reads no member's line: it holds no member - read the position under this chart"
+GROUP_NOT_RUN = "the group's names are not run on a name's chart: read this chart's position"
 TILE_MEASURES = {"marketcap": ("Market cap", {"signed": False, "window": False}), "return": ("Return (window)", {"signed": True, "window": True}), "price": ("Price", {"signed": False, "window": False}),
                  "dollarvol": ("Dollar volume (window)", {"signed": False, "window": True}), "dvspike": ("$vol spike (loudest day)", {"signed": False, "window": True}),
                  "align": ("Spectrum alignment (window = max period)", {"signed": False, "window": True, "zero_ok": True}), "alignvel": ("Alignment slope (day over day; window = max period)", {"signed": True, "window": True}),
@@ -79,6 +83,7 @@ NOT_A_MEMBER = "a %s is no member of a universe: read its rank among its own kin
 MEMBER_RANK = {"key": "member", "words": "its rank inside", "taken": True}   # a member's line read as its rank inside the group on view (each(rank(L))): the page names the group
 NO_WORDS = "it has no words a rule can use"
 NO_TICKER = "this chart has no ticker"
+NO_MEMBERS = "this chart has no members"
 CUBE_SAYS = {"laying": "its cube is being laid: read name by name until it stands",
              "would lay": "no cube yet: read name by name, and the world lays one of %(needs).1f GB",
              "does not fit": "no cube and no room for one (%(needs).1f GB, %(free).1f free, %(reserve).0f kept): read name by name"}
@@ -91,7 +96,7 @@ GRAMMAR = {"row": {"candle": "candle", "position": "the position", "trade": "the
            "delay": [{"key": "<=", "words": "at most", "taken": True}, {"key": ">=", "words": "at least", "taken": True}],   # the moment's delay
            "acts": {side: [{"key": act + ("-share" if share else ""), "words": RL.ACT_WORDS[(side, act, share)], "taken": True, "act": act, "said": RL.SHARE_WORDS[side] % "{pct}" if share else RL.ACT_WORDS[(side, act, share)], "line": dict({"act": act} if act != RL.ACTS[side][0] else {}, **({"part": None} if share else {}))}
                           for act in RL.ACTS[side] for share in ((False, True) if act == "leave" else (False,))] for side in ("buy", "sell")},   # A LINE'S ACT, each side's menu from the one table (rules.ACT_WORDS), its side's first act first: the fields the line is written with ("part": None - the share's number to type)
-           "objects": [{"key": "num", "words": "a number", "taken": True}, {"key": "candle", "words": "candle", "taken": True}, {"key": "position", "words": "the position's entry price", "taken": True}]}   # what a word can be compared with, besides a line on the chart
+           "objects": [{"key": "num", "words": "a number", "taken": True}, {"key": "candle", "words": "candle", "taken": True}, {"key": "position", "words": "the position's entry price", "taken": True}, {"key": "pvalue", "words": "the position's value", "taken": True}]}   # what a word can be compared with, besides a line on the chart
 
 
 def _usual(name):
@@ -253,14 +258,32 @@ def _read_as(kind):
     return [as_is]
 
 
+def _position(family, why=None):
+    """The position's parts a row of this subject reads, each with its spelling (rules.BOOK) - `family` 'position' (one leg: the chart's
+    own, or the member's) or 'group' (all a rule of the member holds of the group); taken, or greyed in the words rules.check refuses it
+    with (rules.GROUP_LEG), or in `why` for every part (a subject whose position this rule cannot hold)."""
+    out = []
+    for p in POS_PARTS:
+        spec = family + ":" + p
+        no = why or RL.GROUP_LEG.get(spec)
+        out.append(dict({"key": p, "words": BOOK[spec], "spec": spec, "taken": no is None, "line": RL.BOOK[spec][1]}, **({"why": no} if no else {})))
+    return out
+
+
 def _subject_menu(kind):
-    """What a row's subject can be on a chart of this kind: the chart's own, a universe, the ticker's groups (a security the page adds: the ones it has at hand). A chart of no ticker has no ticker's group."""
+    """What a row's subject can be on a chart of this kind: the chart's own, a universe, the ticker's groups (a security the page adds: the ones it has at hand). A chart of no ticker has no ticker's group.
+    A SUBJECT'S POSITION IS SAID AND TRUE: each subject a rule can hold says the position's parts it reads, as the rule holds it - `own`
+    where the rule holds this chart itself (one instrument), `of_member` where it is a rule of the member (a leg of each member)."""
     import dataset_query as dq
     if kind not in CHART_KINDS:
         return []
-    member = [{"key": "member", "words": "the member", "taken": True, "read_as": [{"key": "", "words": "as is", "taken": True}, MEMBER_RANK]}] if kind in GROUPS else []   # THE MEMBER: on a group's chart a row reads a line drawn for each member (each), for the member - the rule run for each one; how it reads one is its own: as is, or its rank inside the group on view (the page names the group)
-    return [{"key": "", "words": "this chart", "taken": True}] + member + [{"key": "uni:" + u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()] + [
-        dict({"key": "grp:" + g, "words": "ticker's " + w[0], "taken": kind == "name"}, **({} if kind == "name" else {"why": NO_TICKER})) for g, w in GROUPINGS.items()]
+    member = [dict({"key": "member", "words": "the member", "taken": kind in GROUPS, "read_as": [{"key": "", "words": "as is", "taken": True}, MEMBER_RANK],
+                    "position": {"own": _position("position", NO_MEMBER_HELD if kind in GROUPS else NO_MEMBERS), "of_member": _position("position", None if kind in GROUPS else NO_MEMBERS)}}, **({} if kind in GROUPS else {"why": NO_MEMBERS}))]   # THE MEMBER: served on every chart, taken on a group's chart (a row reads a line drawn for each member (each), for the member - the rule run for each one; how it reads one is its own: as is, or its rank inside the group on view (the page names the group); its position the member's own leg), greyed on any other with its reason (a name's chart has no members)
+    chart = {"own": _position("position"), "of_member": _position("group") if kind in GROUPS else _position("position")}   # this chart's: its own position; on a group's chart, in a rule of the member, all it holds of the group together
+    import basket_strategy as _bs
+    this = dict({"key": "", "words": "this chart", "taken": True, "position": chart}, **({"line": _bs.LINE} if kind in GROUPS else {}))   # on a group's chart, its own line's key: a rule of the member reads the cluster's candle spelled with it (a bare part is the member's)
+    return [this] + member + [{"key": "uni:" + u, "words": t, "taken": True} for u, t in dq.UNIVERSE_WORDS.items()] + [
+        dict({"key": "grp:" + g, "words": "ticker's " + w[0], "taken": kind == "name"}, **({} if kind == "name" else {"why": NO_TICKER}), **({"position": {"own": _position("position", GROUP_NOT_RUN), "of_member": _position("position", GROUP_NOT_RUN)}} if kind == "name" else {})) for g, w in GROUPINGS.items()]
 
 
 _EVER = {}                                               # (the world's version, a universe) -> the ids it ever held
@@ -495,9 +518,38 @@ def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):
     chk("WHAT A GROUP'S ROW IS SAID TO READ, THE READER READS, each in the one spelling the row writes (a ratio, a saved line, a nested machine among them)", not unread, unread[:4])
     chk("...A GROUP'S OWN CHART DRAWS WHAT ITS VALUE AT A CANDLE CANNOT YET: MACD is defined, so a row of the ticker's group says not yet, never that it means nothing; net flow and a distance read on a row", by("group", "machines")["macd"]["taken"] and by("group", "machines")["macd"]["row"] is False and by("group", "machines")["macd"]["not_yet"] is True and by("group", "machines")["macd"]["why_row"].startswith("not yet: ") and by("group", "lines")["netflow"]["row"] and by("group", "lines")["smadist"]["row"], by("group", "machines")["macd"])
     chk("...ONE SPELLING: a group's close is its line, every other line its value; a machine written over its line is refused", RS.group_word("close")["form"] == "group{T}" and RS.group_word("sma:50")["form"] == "gvalue{T}(sma:50)" and RS.group_word("close~/~sma:50")["form"] == "gvalue{T}(close~/~sma:50)" and RS.group_word("$smadist:50")["form"] == "gvalue{T}($smadist:50)" and "refused" in RS.vocabulary("sma:50(group" + T0 + ")~s/1D", "T"), RS.group_word("close~/~sma:50"))
-    chk("THE MEMBER: on a group's, a sector's and a lifelong circle's chart a row's subject can be the member, read as is or as its rank inside the group on view; a name's chart has no member",
-        all(by(k_, "subjects")["member"]["taken"] and by(k_, "subjects")["member"]["words"] == "the member" and [x["key"] for x in by(k_, "subjects")["member"]["read_as"]] == ["", "member"] for k_ in GROUPS) and all("member" not in by(k_, "read_as") for k_ in KINDS) and "member" not in by("name", "subjects") and "member" not in by("name", "read_as"),
+    chk("THE MEMBER: every chart's set serves the member, read as is or as its rank inside the group on view - taken exactly on a group's, a sector's and a lifelong circle's chart, greyed on a name's chart with its reason in words (a saved rule of the member restored on a name's chart finds its subject to say)",
+        all(by(k_, "subjects")["member"]["words"] == "the member" and [x["key"] for x in by(k_, "subjects")["member"]["read_as"]] == ["", "member"] and by(k_, "subjects")["member"]["taken"] == (k_ in GROUPS) and (k_ in GROUPS or by(k_, "subjects")["member"]["why"] == "this chart has no members") for k_ in CHART_KINDS) and all("member" not in by(k_, "read_as") for k_ in KINDS) and "member" not in by("name", "read_as")
+        and not any(x["taken"] for f_ in ("own", "of_member") for x in by("name", "subjects")["member"]["position"][f_]),
         [by(k_, "subjects").get("member") for k_ in KINDS])
+    each_row = {"src": "each(close~/~othersgeo)", "what": "above", "obj": {"num": 1}}   # a row of the member: the rule is a rule of the member
+
+    def refusal(spec, member):
+        rows = [{"src": spec, "what": "below", "obj": {"num": 100}}]
+        r_ = {"buy": [{"while": [each_row] if member else [{"src": "close", "what": "above", "obj": {"num": 1}}], "exec": "next_open"}], "sell": [{"while": rows, "exec": "next_open"}]}
+        try:
+            RL.check(r_)
+        except ValueError as e:
+            return str(e)
+        return None
+    agree = []
+    for k_ in CHART_KINDS:
+        for it in S[k_]["subjects"]:
+            for form, member in (("own", False), ("of_member", True)):
+                for x in (it.get("position") or {}).get(form, []):
+                    said_no = refusal(x["spec"], member)
+                    if x["taken"] and said_no is not None:
+                        agree.append((k_, it["key"], form, x["key"], "taken but refused", said_no))
+                    if not x["taken"] and x["why"] in (RL.GROUP_LEG.get(x["spec"]),) and said_no != x["why"]:
+                        agree.append((k_, it["key"], form, x["key"], x["why"], said_no))
+    chk("A POSITION ROW'S SUBJECT IS SAID AND TRUE, ONE TABLE: what the set offers of the position under each subject rules.check reads; what it greys for one leg's facts it refuses in the same words; "
+        "on a group's chart this chart's position in a rule of the member is the group's (its value, candles held), the member's the member's leg (all four parts); a rule of no member reads no group's position, refused in words",
+        not agree and [x["spec"] for x in by("group", "subjects")[""]["position"]["of_member"] if x["taken"]] == ["group:held", "group:value"]
+        and all(x["taken"] for x in by("group", "subjects")["member"]["position"]["of_member"]) and not any(x["taken"] for x in by("group", "subjects")["member"]["position"]["own"])
+        and not any(x["taken"] for x in by("name", "subjects")["grp:cluster"]["position"]["own"]) and refusal("group:value", False) == RL.GROUP_NOT_MEMBER, agree)
+    import basket_strategy as _bsk
+    chk("A GROUP'S CHART SAYS ITS OWN LINE'S KEY: this chart's subject on every group's chart carries the key a rule of the member spells the cluster's candle with (basket_strategy.LINE), on a name's chart none",
+        all(by(k_, "subjects")[""].get("line") == _bsk.LINE for k_ in GROUPS) and "line" not in by("name", "subjects")[""], [by(k_, "subjects")[""].get("line") for k_ in GROUPS])
     said_ok = [x for x in S["name"]["machines"] if x.get("rule")]
     chk("...what a rule is said to speak, it speaks", all(_rule(_usual(x["key"]))[0] and RL.family(_usual(x["key"])) == x["family"] for x in said_ok) and by("name", "machines")["boll"]["rule"] is False and by("name", "machines")["boll"]["why_rule"] == NO_WORDS, len(said_ok))
     print("RESULT:", "ALL PASS" if not fails else "FAIL")

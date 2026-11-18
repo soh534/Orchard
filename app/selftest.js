@@ -6906,6 +6906,144 @@
     log(ok, NAME, note);
   });
 
+  // A SAVED RULE OF THE MEMBER ON A NAME'S CHART: the server's set serves "the member" for every chart (subjects._subject_menu), taken on a group's and greyed in words on a name's, so a view that restores such a rule on a name's chart finds the row's subject to say. Built on NXPI's lifelong cluster through the controls (a row of the member: the SMA 12 of each member ÷ the others, above 1 / below 1, both sides), then the chart is a single name with the rule's chip still on it.
+  await step("a saved rule of the member restored on a name's chart: the page draws and throws nothing, the editor opens, the row's subject reads 'the member' greyed with the server's words, and the rule's chip says the server's refusal", async () => {
+    const NAME = "a saved rule of the member restored on a name's chart: the page draws and throws nothing, the editor opens, the row's subject reads 'the member' greyed with the server's words, and the rule's chip says the server's refusal";
+    let ok = false, note = "";
+    const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value, sresWas = $("indSres").value;
+    let back = null;
+    try {
+      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
+      let L = null;
+      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 2000)); }
+      const lin = (L.lineages || []).find(x => x.name === ID.NXPI);
+      if (!lin) { throw new Error("no lifelong cluster named by NXPI in the clustering: " + JSON.stringify((L.lineages || []).length)); }
+      _dockOpen.chart = true;
+      chartGroupAvg("NXPI", Object.assign({}, g, { id: lin.id, as_of: L.b }), "suite");
+      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      const words = o => o.textContent.replace(/\s+/g, " ").trim();
+      const byWords = (sel, w) => { const o = [...$(sel).options].find(o2 => words(o2) === w || words(o2).startsWith(w + " - ")); if (!o) { throw new Error("no entry '" + w + "' in " + sel + ": " + [...$(sel).options].map(words).slice(0, 40).join(" | ")); } return o; };
+      const choose = (sel, w) => { const o = byWords(sel, w); $(sel).value = o.value; $(sel).dispatchEvent(new Event("change")); flush(); return o; };
+      click(periodBtn("1Y")); flush();
+      await until(() => !!_subjects && !!_machines.place, 15000);
+      const addIt = () => { const n_ = activeInds.length; $("indAdd").click(); flush(); return activeInds.length > n_ ? activeInds[activeInds.length - 1] : null; };
+      const addBy = (type, on, n) => { choose("indType", type); if (on != null) { choose("indOn", on); } choose("indSres", "1 day"); if (n != null) { $("indPeriod").value = String(n); } const d = addIt(); if (!d) { throw new Error(type + " was not added: " + $("indDecides").textContent); } return d; };
+      const others = addBy("each member ÷ the others", null, null), sma = addBy("SMA", indLabel(others), 12), ret = addBy("return", indLabel(sma), 21);
+      choose("indType", "buy / sell rules"); addIt();
+      const r = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = r.id; flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const btn = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("the editor has no " + p2 + " " + f + ": its controls " + [...ed.querySelectorAll('[data-p="' + p2 + '"]')].map(x => x.dataset.f + "=" + x.value).join(" ") + " · its row " + JSON.stringify(r.rule.buy[0]).slice(0, 300)); } if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      const opt = (p2, f, key) => [...(el(p2, f) || { options: [] }).options].find(o => o.value === key) || null;
+      const optBy = (p2, f, w) => [...(el(p2, f) || { options: [] }).options].find(o => words(o) === w) || null;
+      while (r.rule.buy.length) { btn("dell", "buy.0"); }
+      while (r.rule.sell.length) { btn("dell", "sell.0"); }
+      btn("addl", "buy"); btn("addl", "sell");
+      const settled = (p2, f) => { const e2 = el(p2, f); return !!e2 && ![...e2.options].some(o => /asking the server/.test((o.title || "") + o.textContent)); };
+      for (const p2 of ["buy.0.while.0", "sell.0.while.0"]) {
+        const mo = optBy(p2, "sec", "the member"); if (!mo) { throw new Error("no subject 'the member': " + [...el(p2, "sec").options].map(words).join(" | ")); }
+        set(p2, "sec", mo.value);
+        await until(() => { flush(); return settled(p2, "chip") && !!optBy(p2, "chip", indLabel(sma)); }, 20000);
+        set(p2, "chip", optBy(p2, "chip", indLabel(sma)).value);   // the SMA 12 of each member ÷ the others: a line the chart draws for each member
+        const wantWhat = p2.startsWith("buy") ? "is above" : "is below";
+        await until(() => { flush(); return !!el(p2, "what") && !!optBy(p2, "what", wantWhat); }, 60000);
+        set(p2, "what", optBy(p2, "what", wantWhat).value); set(p2, "num", "1");
+      }
+      execUI(set, r, "next_open", "next_open");
+      if (!ruleOfMember(r.rule)) { throw new Error("the rule built is no rule of the member: " + JSON.stringify(r.rule).slice(0, 300)); }
+      const errs0 = errs.length;
+      back = await stage({ chart: ID.MU });   // a name's chart, the rule's chip still on it
+      _ruleEdId = r.id; flush();
+      const legend = () => $("priceChart").textContent;
+      const said = await until(() => { paint(); flush(); return /not drawn: /.test(legend()) && /no members/.test(legend()); }, 30000);
+      const sec = el("buy.0.while.0", "sec"), mem = sec ? [...sec.options].find(o => o.value === "member") : null;
+      const rowWords = mem ? words(mem) : null, rowGrey = mem ? mem.disabled : null, rowWhy = mem ? mem.title || "" : "";
+      const the = ((_subjects.kinds.name.subjects.find(it => it.key === "member") || {}).why) || "";
+      const thrown = errs.slice(errs0);
+      ok = !!ed.textContent && !!sec && sec.value === "member" && !!mem && rowWords.startsWith("the member") && rowGrey === true && the === "this chart has no members" && (rowWhy + " " + rowWords).includes(the) && said && thrown.length === 0;
+      note = "the editor opened " + !!ed.textContent + " · the row's subject " + JSON.stringify(sec && sec.value) + " reads " + JSON.stringify(rowWords) + " greyed " + rowGrey + " with " + JSON.stringify(rowWhy) + " · the server's words " + JSON.stringify(the) + " · the chip says it " + said + " (" + JSON.stringify(legend().slice(-500)) + ") · uncaught " + JSON.stringify(thrown);
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      if (back) { back(); }
+      activeInds.splice(n0); _ruleEdId = edWas; flush();
+      $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; $("indOn").value = onWas; $("indSres").value = sresWas; flush();
+      selectedTicker = tkWas; _dockOpen.chart = chartWas; flush();
+    }
+    log(ok, NAME, note);
+  });
+
+  // A SAVED STRATEGY OF THE MEMBER LOADED (addSaved): a rule is of the member when a row reads a line drawn for each member - the server's word on that line (ruleVocab), asked when the chip is added. The page derives each row's subject from that word, so loading before the word has landed must derive again when it does: the strategy built through the controls on NXPI's lifelong cluster is saved as a recipe, taken off the chart, the page's vocabulary forgotten, and loaded again.
+  await step("a saved strategy of the member loaded onto a cluster's chart before the server has said what its lines are: its rows come back under 'the member' once it has, the editor says so, nothing thrown", async () => {
+    const NAME = "a saved strategy of the member loaded onto a cluster's chart before the server has said what its lines are: its rows come back under 'the member' once it has, the editor says so, nothing thrown";
+    let ok = false, note = "";
+    const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value, sresWas = $("indSres").value;
+    let back = null;
+    try {
+      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
+      let L = null;
+      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 2000)); }
+      const lin = (L.lineages || []).find(x => x.name === ID.NXPI);
+      if (!lin) { throw new Error("no lifelong cluster named by NXPI in the clustering: " + JSON.stringify((L.lineages || []).length)); }
+      _dockOpen.chart = true;
+      chartGroupAvg("NXPI", Object.assign({}, g, { id: lin.id, as_of: L.b }), "suite");
+      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      const words = o => o.textContent.replace(/\s+/g, " ").trim();
+      const byWords = (sel, w) => { const o = [...$(sel).options].find(o2 => words(o2) === w || words(o2).startsWith(w + " - ")); if (!o) { throw new Error("no entry '" + w + "' in " + sel + ": " + [...$(sel).options].map(words).slice(0, 40).join(" | ")); } return o; };
+      const choose = (sel, w) => { const o = byWords(sel, w); $(sel).value = o.value; $(sel).dispatchEvent(new Event("change")); flush(); return o; };
+      click(periodBtn("1Y")); flush();
+      await until(() => !!_subjects && !!_machines.place, 15000);
+      const addIt = () => { const n_ = activeInds.length; $("indAdd").click(); flush(); return activeInds.length > n_ ? activeInds[activeInds.length - 1] : null; };
+      const addBy = (type, on, n) => { choose("indType", type); if (on != null) { choose("indOn", on); } choose("indSres", "1 day"); if (n != null) { $("indPeriod").value = String(n); } const d = addIt(); if (!d) { throw new Error(type + " was not added: " + $("indDecides").textContent); } return d; };
+      const others = addBy("each member ÷ the others", null, null), sma = addBy("SMA", indLabel(others), 12), ret = addBy("return", indLabel(sma), 21);
+      choose("indType", "buy / sell rules"); addIt();
+      const r = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = r.id; flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const btn = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("the editor has no " + p2 + " " + f + ": its controls " + [...ed.querySelectorAll('[data-p="' + p2 + '"]')].map(x => x.dataset.f + "=" + x.value).join(" ") + " · its row " + JSON.stringify(r.rule.buy[0]).slice(0, 300)); } if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      const opt = (p2, f, key) => [...(el(p2, f) || { options: [] }).options].find(o => o.value === key) || null;
+      const optBy = (p2, f, w) => [...(el(p2, f) || { options: [] }).options].find(o => words(o) === w) || null;
+      while (r.rule.buy.length) { btn("dell", "buy.0"); }
+      while (r.rule.sell.length) { btn("dell", "sell.0"); }
+      btn("addl", "buy"); btn("addl", "sell");
+      const settled = (p2, f) => { const e2 = el(p2, f); return !!e2 && ![...e2.options].some(o => /asking the server/.test((o.title || "") + o.textContent)); };
+      for (const p2 of ["buy.0.while.0", "sell.0.while.0"]) {
+        const mo = optBy(p2, "sec", "the member"); if (!mo) { throw new Error("no subject 'the member': " + [...el(p2, "sec").options].map(words).join(" | ")); }
+        set(p2, "sec", mo.value);
+        await until(() => { flush(); return settled(p2, "chip") && !!optBy(p2, "chip", indLabel(sma)); }, 20000);
+        set(p2, "chip", optBy(p2, "chip", indLabel(sma)).value);   // the SMA 12 of each member ÷ the others: a line the chart draws for each member
+        const wantWhat = p2.startsWith("buy") ? "is above" : "is below";
+        await until(() => { flush(); return !!el(p2, "what") && !!optBy(p2, "what", wantWhat); }, 60000);
+        set(p2, "what", optBy(p2, "what", wantWhat).value); set(p2, "num", "1");
+      }
+      execUI(set, r, "next_open", "next_open");
+      if (!ruleOfMember(r.rule)) { throw new Error("the rule built is no rule of the member: " + JSON.stringify(r.rule).slice(0, 300)); }
+      const rec = JSON.parse(JSON.stringify(recipeOf(r)));
+      activeInds.splice(n0); _ruleEdId = null; flush();   // the chips and the rule off the chart; the page forgets what the server said of their lines
+      for (const k of Object.keys(_vocab)) { delete _vocab[k]; }
+      _vocabAsked.clear();
+      _savedStrats["__walk"] = rec;
+      const errs0 = errs.length;
+      const d = addSaved("__walk");
+      const atOnce = ruleOfMember(d.rule);   // before the server's word: whatever it is, it is not the final word
+      await until(() => { flush(); return ruleOfMember(d.rule); }, 20000);
+      const rows = ["buy", "sell"].map(sd => d.rule[sd][0].while[0]);
+      _ruleEdId = d.id; flush();
+      const sec0 = el("buy.0.while.0", "sec"), shown = sec0 ? words([...sec0.options].find(o => o.value === sec0.value) || sec0) : null;
+      const thrown = errs.slice(errs0);
+      ok = rows.every(c => c.member === true) && ruleOfMember(d.rule) && !!sec0 && sec0.value === "member" && /^the member/.test(shown || "") && thrown.length === 0;
+      note = "loaded at once as a rule of the member " + atOnce + " · afterwards " + ruleOfMember(d.rule) + " · its rows' subjects " + JSON.stringify(rows.map(c => c.member)) + " · the editor's subject " + JSON.stringify(sec0 && sec0.value) + " reads " + JSON.stringify(shown) + " · uncaught " + JSON.stringify(thrown);
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      delete _savedStrats["__walk"];
+      activeInds.splice(n0); _ruleEdId = edWas; flush();
+      $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; $("indOn").value = onWas; $("indSres").value = sresWas; flush();
+      selectedTicker = tkWas; _dockOpen.chart = chartWas; flush();
+    }
+    log(ok, NAME, note);
+  });
+
+
+
   // A LINE MOVES ONE SIGNED POSITION: a sell line that enters sells short, a buy line that leaves buys back. On NXPI's lifelong cluster the
   // member's rank by the return over 21 of the SMA 12 of each member ÷ the others, four lines chosen by their words: 'buys' within the top 1,
   // 'sells all that remains' outside it, 'sells short' within the bottom 1, 'buys back all that is short' outside it - each member's
@@ -7065,6 +7203,166 @@
     log(ok, NAME, note);
   });
 
+  await step("the pair gives back as one: on NXPI's cluster the member ranked first is held long and the last short, and both leave at the open after the position's value stands 10 % below its highest since entry", async () => {
+    const NAME = "the pair gives back as one: on NXPI's cluster the member ranked first is held long and the last short, and both leave at the open after the position's value stands 10 % below its highest since entry";
+    let ok = false, note = "";
+    const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value, sresWas = $("indSres").value, ivWas = $("stockInterval").value;
+    try {
+      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
+      let L = null;
+      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 2000)); }
+      const lin = (L.lineages || []).find(x => x.name === ID.NXPI);
+      if (!lin) { throw new Error("no lifelong cluster named by NXPI in the clustering: " + JSON.stringify((L.lineages || []).length)); }
+      _dockOpen.chart = true;
+      chartGroupAvg("NXPI", Object.assign({}, g, { id: lin.id, as_of: L.b }), "suite");
+      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      const words = o => o.textContent.replace(/\s+/g, " ").trim();
+      const byWords = (sel, w) => { const o = [...$(sel).options].find(o2 => words(o2) === w || words(o2).startsWith(w + " - ")); if (!o) { throw new Error("no entry '" + w + "' in " + sel + ": " + [...$(sel).options].map(words).slice(0, 40).join(" | ")); } return o; };
+      const choose = (sel, w) => { const o = byWords(sel, w); $(sel).value = o.value; $(sel).dispatchEvent(new Event("change")); flush(); return o; };
+      const SIZES = ["1D", "4h"];                         // the two chart candle sizes, the first the one the rule's lines read
+      choose("stockInterval", SIZES[0]); click(periodBtn("1Y")); flush();
+      await until(() => !!_subjects && !!_machines.place, 15000);
+      const addIt = () => { const n_ = activeInds.length; $("indAdd").click(); flush(); return activeInds.length > n_ ? activeInds[activeInds.length - 1] : null; };
+      const addBy = (type, on, n) => { choose("indType", type); if (on != null) { choose("indOn", on); } choose("indSres", "1 day"); if (n != null) { $("indPeriod").value = String(n); } const d = addIt(); if (!d) { throw new Error(type + " was not added: " + $("indDecides").textContent); } return d; };
+      const others = addBy("each member ÷ the others", null, null), sma = addBy("SMA", indLabel(others), 12), ret = addBy("return", indLabel(sma), 21);
+      const placeType = [...$("indType").options].find(o => /rank inside/.test(words(o)));
+      if (!placeType) { throw new Error("the add row offers no rank: " + [...$("indType").options].map(words).join(" | ")); }
+      $("indType").value = placeType.value; $("indType").dispatchEvent(new Event("change")); flush();
+      choose("indOn", indLabel(ret)); const place = addIt();   // who is ranked at a candle: the hand ranks among these
+      if (!place || place.key !== "place" || sma.key !== "sma" || ret.key !== "ret") { throw new Error("the add row added " + [sma, ret, place].map(d => d && d.key).join(" / ") + ": " + $("indDecides").textContent); }
+      const chipWords = indLabel(ret);
+      choose("indType", "buy / sell rules"); addIt();
+      const r = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = r.id; flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const btn = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("the editor has no " + p2 + " " + f + ": its controls " + [...ed.querySelectorAll('[data-p="' + p2 + '"]')].map(x => x.dataset.f + "=" + x.value).join(" ")); } if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      const optBy = (p2, f, w) => [...(el(p2, f) || { options: [] }).options].find(o => words(o) === w) || null;
+      const pickBy = (p2, f, w) => { const o = optBy(p2, f, w); if (!o || o.disabled) { throw new Error("no " + (o ? "takeable " : "") + "entry '" + w + "' in " + p2 + " " + f + ": " + [...(el(p2, f) || { options: [] }).options].map(o2 => words(o2) + (o2.disabled ? " (greyed: " + o2.title + ")" : "")).join(" | ")); } set(p2, f, o.value); };
+      const settled = (p2, f) => { const e2 = el(p2, f); return !!e2 && ![...e2.options].some(o => /asking the server/.test((o.title || "") + o.textContent)); };
+      while (r.rule.buy.length) { btn("dell", "buy.0"); }
+      while (r.rule.sell.length) { btn("dell", "sell.0"); }
+      btn("addl", "buy"); btn("addl", "buy"); btn("addl", "sell"); btn("addl", "sell");
+      const LINES = [["buy.0", "buys", "is within the top"], ["sell.0", "sells short", "is within the bottom"]];
+      const actMenus = {};
+      for (const [p2, act, word] of LINES) {
+        actMenus[p2.split(".")[0]] = [...el(p2, "act").options].map(words);
+        pickBy(p2, "act", act);
+        const rp = p2 + ".while.0";
+        pickBy(rp, "sec", "the member");
+        await until(() => { flush(); return settled(rp, "chip") && !!optBy(rp, "chip", chipWords); }, 20000);
+        pickBy(rp, "chip", chipWords);
+        await until(() => { flush(); return settled(rp, "rank") && [...el(rp, "rank").options].some(o => /^its rank inside this /.test(words(o)) && !o.disabled); }, 20000);
+        set(rp, "rank", [...el(rp, "rank").options].find(o => /^its rank inside this /.test(words(o))).value);
+        await until(() => { flush(); return !!el(rp, "what") && !!optBy(rp, "what", word); }, 60000);
+        pickBy(rp, "what", word); set(rp, "num", "1");
+      }
+      for (const [p2, act] of [["sell.1", "sells all that remains"], ["buy.1", "buys back all that is short"]]) {   // the give-back: the pair's value 10 % below its highest since entry
+        pickBy(p2, "act", act);
+        const rp = p2 + ".while.0";
+        pickBy(rp, "sec", "this lifelong cluster");
+        pickBy(rp, "chip", "the position");
+        await until(() => { flush(); return settled(rp, "part") && !!optBy(rp, "part", "its value"); }, 20000);
+        pickBy(rp, "part", "its value");
+        await until(() => { flush(); return !!optBy(rp, "what", "is below"); }, 20000);
+        pickBy(rp, "what", "is below"); pickBy(rp, "obj", "the position's value");
+        set(rp, "obj.read", "highest"); set(rp, "obj.over", "since");
+        set(rp, "obj.addOn", true); set(rp, "obj.addK", "-0.1"); pickBy(rp, "obj.addChip", "the position's value"); set(rp, "obj.add.read", "highest"); set(rp, "obj.add.over", "since");
+      }
+      execUI(set, r, "next_open", "next_open");
+      const said = ruleText(r), rs = ruleServer(r, 0, 10);
+      const saysShort = /sells short/.test(said) && /buys back all that is short/.test(said) && !/long only/.test(ed.textContent);
+      if (!rs) { throw new Error("the rule is not finished: " + said); }
+      let why = "";
+      const read = (wantRes, lines) => {                   // the reply the chart asked at its own candle size: the rule's boxes, and (lines) the return and its rank for each member
+        const W = drawn(); if (!W || !W.bv.src || W.pending || W.bv.res !== wantRes) { why = "the chart at " + wantRes + " not drawn"; return null; }
+        const A = W.bv.src._args, at = sp => _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], sp), ready = e => !!e && !e.loading && !e.err && !!e.cols;
+        const ia = Math.max(0, W.bv.candleFrom(W.a)), ib = Math.max(ia, W.bv.candleTo(W.b));
+        const spR = indSpec(r, W.a, W.b), sp = lines ? [ret, place].map(d => indSpec(d, W.a, W.b)) : [];
+        const es = sp.map(at).concat([_indS.at(A[0], A[1], A[2], A[3], A[4], A[5], spR, ia, ib)]), eR = es[es.length - 1];
+        if (es.some(e => e && e.err)) { throw new Error(es.map(e => e && e.err).join(" | ")); }
+        why = "waiting on the replies at " + wantRes;
+        if (!es.every(ready)) { return null; }
+        const m = (eR.meta || {})[spR] || {};
+        if (m.error) { throw new Error("the rule: " + m.error); }
+        const cs = W.bv.entryCandles;
+        return { res: wantRes, cs, d0: cs[ia].date, d1: cs[ib].date, R: (eR.rects || {})[spR] || [], val: (eR.cols || {})[spR + ":value"] || null, meta: m, V: lines ? layerLines(es[0], sp[0], "members") : null, Q: lines ? layerLines(es[1], sp[1], "members") : null };
+      };
+      const moments = X => X.flatMap(x => [x.a >= 0 ? [x.member, x.side, "in", x.a] : null, x.why !== "open" ? [x.member, x.side, "out", x.b] : null]).filter(Boolean);
+      const runs = [];
+      let hatched = 0;
+      for (const size of SIZES) {
+        choose("stockInterval", size); paint();
+        let g_ = null;
+        await until(() => { paint(); try { g_ = read(size, !runs.length); } catch (e) { g_ = { err: e && e.message || String(e) }; } return !!g_; }, 180000);
+        if (!g_) { throw new Error("no reply read at " + size + " in 180 s: " + why); }
+        if (g_.err) { throw new Error("at " + size + ": " + g_.err); }
+        const opens = k => k === 0 || g_.cs[k - 1].date !== g_.cs[k].date;
+        g_.fills = moments(g_.R).filter(x => x[3] < g_.cs.length).map(([m, sd, io, k]) => [tickerOf(m), sd, io, g_.cs[k].date, opens(k)]);
+        if (!runs.length) { await until(() => { paint(); return [...document.querySelectorAll("#priceChart rect.tbox")].length > 0; }, 30000); hatched = [...document.querySelectorAll("#priceChart rect.tbox")].filter(x => /hatch/.test(x.getAttribute("fill") || "")).length; }   // ON THE CHART: a short box drawn as a short is drawn, hatched
+        runs.push(g_);
+      }
+      const D = runs[0], ids = D.V.map(x => x.id), V = Object.fromEntries(D.V.map(x => [x.id, x.arr])), Q = Object.fromEntries(D.Q.map(x => [x.id, x.arr])), n = D.cs.length;
+      const top = ids.map(() => new Array(n).fill(null)), bot = ids.map(() => new Array(n).fill(null));
+      for (let i = 0; i < n; i++) {
+        const here = ids.filter(id => Q[id] && Q[id][i] != null && V[id][i] != null);
+        ids.forEach((id, j) => { if (!here.includes(id)) { return; } top[j][i] = 1 + here.filter(q => V[q][i] > V[id][i]).length; bot[j][i] = 1 + here.filter(q => V[q][i] < V[id][i]).length; });
+      }
+      // THE LEGS from the served boxes (a = the candle whose open filled it, b = the candle whose open it left at; a box still open has no b) and each member's own candles
+      const cand = {};
+      for (const id of ids) { const cj = await (await fetch("/candles?ticker=" + encodeURIComponent(id) + "&res=" + SIZES[0])).json(); cand[id] = Object.fromEntries((cj.candles || []).map(c => [c.date, c])); }
+      const o_ = (id, k) => cand[id][D.cs[k].date].o, c_ = (id, k) => cand[id][D.cs[k].date].c;
+      const legs = D.R.map(x => ({ id: x.member, s: x.side === "short" ? -1 : 1, a: x.a, b: x.why === "open" ? Infinity : x.b }));
+      const pre = legs.filter(l => l.a < 0), from = pre.length ? Math.max(...pre.map(l => l.b)) : -1;   // a position entered before the view is not valued: the hand starts where those legs are out
+      const eq = (l, p) => 1 + l.s * (p / o_(l.id, l.a) - 1);
+      const hand = new Array(n).fill(null), gbs = [];
+      let Vv = null, hi = null;
+      for (let k = Math.max(from + 1, 0); k < n; k++) {
+        const held = legs.filter(l => l.a <= k && k <= l.b), cont = held.some(l => l.a < k && l.b > k), fresh = held.filter(l => l.a === k);
+        if (!cont && !fresh.length) { Vv = null; hi = null; continue; }
+        if (!cont) { Vv = 100 * fresh.reduce((s_, l) => s_ + eq(l, c_(l.id, k)), 0) / fresh.length; hi = Vv; }   // nothing of it held before this open: a new position, 100 at its first fill
+        else {
+          const use = held.filter(l => l.a < k || l.a === k);
+          Vv *= use.reduce((s_, l) => s_ + (l.b === k ? eq(l, o_(l.id, k)) : eq(l, c_(l.id, k))), 0) / use.reduce((s_, l) => s_ + (l.a === k ? 1 : eq(l, c_(l.id, k - 1))), 0);
+          hi = Math.max(hi, Vv);
+        }
+        hand[k] = Vv;
+        if (Vv < 0.9 * hi && k + 1 < n) { gbs.push(k + 1); Vv = Vv; }
+      }
+      // 1. THE VALUE: the hand's at every close where something is held, none where nothing is
+      const val = D.val; let valApart = 0, valCounted = 0;
+      for (let k = from + 2; k < n; k++) { const h = hand[k], g_ = val ? val[k] : undefined; valCounted += h != null ? 1 : 0; if (g_ === undefined || (h == null) !== (g_ == null) || (h != null && Math.abs(h - g_) > 1e-9)) { valApart++; } }
+      // 2. EVERY LEAVING FILL at the open after the first close where the hand's value is below 0.9 x its highest since the position's entry - both legs at that one open - and nowhere else
+      const closed = legs.filter(l => l.a >= 0 && l.b !== Infinity), gbSet = new Set(gbs);
+      const elsewhere = closed.filter(l => !gbSet.has(l.b) || l.b <= from + 1).map(l => tickerOf(l.id) + "@" + l.b);
+      const stayed = []; for (const g_ of gbs) { for (const l of legs) { if (l.a < g_ && l.b > g_ && l.a > from) { stayed.push(tickerOf(l.id) + " held through " + g_); } } }
+      const positions = new Set(gbs).size, shortLegs = legs.filter(l => l.s === -1 && l.a > from), longLegs = legs.filter(l => l.s === 1 && l.a > from);
+      // 3. THE NEXT ENTRIES ARE THE RULE'S OWN: a member flat at a close and ranked first (last) there, and not both, is bought (sold short) at the next open - and no other
+      const heldAt = (id, i) => legs.some(l => l.id === id && l.a <= i && i < l.b);
+      const entries = new Set(legs.filter(l => l.a >= from + 2).map(l => l.id + "@" + l.a + (l.s === 1 ? "L" : "S"))), wantIn = new Set();
+      ids.forEach((id, j) => { for (let i = Math.max(from + 1, 0); i + 1 < n; i++) { const t = top[j][i], b = bot[j][i]; if (t == null || heldAt(id, i) || i + 1 < from + 2) { continue; } if (t <= 1 && !(b <= 1)) { wantIn.add(id + "@" + (i + 1) + "L"); } else if (b <= 1 && !(t <= 1)) { wantIn.add(id + "@" + (i + 1) + "S"); } } });
+      const entryApart = [...entries].filter(x => !wantIn.has(x)).concat([...wantIn].filter(x => !entries.has(x))).map(x => x.replace(/^[^@]*/, m => tickerOf(m)));
+      // 4. THE PANE under the chart draws the value, its word at its right end
+      paint();
+      const paneWord = [...document.querySelectorAll("svg text")].some(x => /the position's value \u00b7 /.test(x.textContent));
+      // 5. THE SAME FILLS' MOMENTS at the two chart sizes
+      const lo = runs.map(g_ => g_.d0).sort().pop(), hiD = runs.map(g_ => g_.d1).sort()[0];
+      const inside = g_ => g_.fills.filter(x => x[3] > lo && x[3] <= hiD);
+      const said_ = runs.map(g_ => inside(g_).map(x => x.slice(0, 4).join(" ")).sort()), notAtOpen = runs.map(g_ => inside(g_).filter(x => !x[4]).length);
+      const sameMoments = said_[0].length >= 2 && said_.every(x => JSON.stringify(x) === JSON.stringify(said_[0])) && notAtOpen.every(x => x === 0);
+      ok = saysShort && !!val && valCounted > 20 && valApart === 0 && gbs.length >= 2 && elsewhere.length === 0 && stayed.length === 0 && positions >= 2 && shortLegs.length >= 2 && longLegs.length >= 2 && entryApart.length === 0 && paneWord && hatched >= 1 && sameMoments && /its value|position's value/.test(said);
+      note = "the rule: " + said + " · the value column " + (val ? "served" : "NOT served") + ", the hand's apart at " + valApart + " of " + valCounted + " candles · give-backs by the hand " + gbs.length + " · legs leaving elsewhere " + JSON.stringify(elsewhere.slice(0, 4))
+        + " · held through a give-back " + JSON.stringify(stayed.slice(0, 3)) + " · long legs " + longLegs.length + ", short " + shortLegs.length + " · entries apart from the hand " + JSON.stringify(entryApart.slice(0, 4)) + " · the pane's word on the chart " + paneWord + " · hatched " + hatched
+        + " · at " + runs.map(g_ => g_.res).join(" and ") + ": " + said_.map(x => x.length).join(" vs ") + " fills, " + JSON.stringify(notAtOpen) + " not at an open, the same " + sameMoments;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      activeInds.splice(n0); _ruleEdId = edWas; flush();
+      $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; $("indOn").value = onWas; $("indSres").value = sresWas; flush();
+      $("stockInterval").value = ivWas; $("stockInterval").dispatchEvent(new Event("change"));
+      selectedTicker = tkWas; _dockOpen.chart = chartWas; flush();
+    }
+    log(ok, NAME, note);
+  });
+
   // A SHORT ON ONE STOCK: MU, 'sells short' when the close crosses below SMA 20 and 'buys back all that is short' when it crosses above, at
   // the next open - every short box opens at the open after a cross below and closes at the open after the next cross above, by hand from
   // the served closes and SMA; beside it the long rule written the other way holds exactly the candles the short one does not.
@@ -7135,6 +7433,70 @@
     log(ok, NAME, note);
   });
 
+
+  // THE POSITION'S VALUE ON ONE STOCK: a name is a group of one - MU bought when its close crosses above SMA 20, sold at the open after the position's
+  // value stands 10 % below its highest since entry; by hand from the served candles: every exit at the open after the first close where
+  // close / the entry fill x 100 is below 0.9 x its highest since the fill candle, and the value the pane draws is that, none where nothing is held.
+  await step("the position's value on one stock: MU bought when its close crosses above SMA 20 is sold at the open after the position's value stands 10 % below its highest since entry", async () => {
+    const NAME = "the position's value on one stock: MU bought when its close crosses above SMA 20 is sold at the open after the position's value stands 10 % below its highest since entry";
+    let ok = false, note = "";
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;
+    let back = null;
+    try {
+      back = await stage({ chart: ID.MU });
+      const s20 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 20 });
+      activeInds.push(s20); flush();
+      const words = o => o.textContent.replace(/\s+/g, " ").trim();
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click(); flush();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id; flush();
+      await until(() => ruleVocab(indSpec(s20, 0, 10)) !== undefined && ruleVocab("close") !== undefined, 15000); flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const btn = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("the editor has no " + p2 + " " + f); } if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      const pickBy = (p2, f, w) => { const o = [...(el(p2, f) || { options: [] }).options].find(o2 => words(o2) === w); if (!o || o.disabled) { throw new Error("no entry '" + w + "' in " + p2 + " " + f + ": " + [...(el(p2, f) || { options: [] }).options].map(words).join(" | ")); } set(p2, f, o.value); };
+      while (d.rule.buy.length) { btn("dell", "buy.0"); }
+      while (d.rule.sell.length) { btn("dell", "sell.0"); }
+      btn("addl", "buy"); btn("addl", "sell");
+      set("buy.0.while.0", "chip", "candle"); set("buy.0.while.0", "part", "close");
+      await until(() => rowVocab(d.rule.buy[0].while[0]) !== undefined, 15000); flush();
+      pickBy("buy.0.while.0", "what", "crosses above"); set("buy.0.when", "obj", String(s20.id));
+      const sp = "sell.0.while.0";
+      pickBy(sp, "chip", "the position");
+      await until(() => { flush(); return !!el(sp, "part"); }, 15000);
+      pickBy(sp, "part", "its value");
+      await until(() => { flush(); return !!el(sp, "what") && [...el(sp, "what").options].some(o => words(o) === "is below"); }, 15000);
+      pickBy(sp, "what", "is below"); pickBy(sp, "obj", "the position's value");
+      set(sp, "obj.read", "highest"); set(sp, "obj.over", "since");
+      set(sp, "obj.addOn", true); set(sp, "obj.addK", "-0.1"); pickBy(sp, "obj.addChip", "the position's value"); set(sp, "obj.add.read", "highest"); set(sp, "obj.add.over", "since");
+      execUI(set, d, "next_open", "next_open");
+      const said = ruleText(d), spec = indSpec(d, 0, 10);
+      if (!spec) { throw new Error("unfinished: " + said); }
+      const [e, cj] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.MU) + "&res=1D&ind=" + [spec, indSpec(s20, 0, 10)].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.MU) + "&res=1D").then(x => x.json())]);
+      if (!e || e.error || !e.cols) { throw new Error("the server's reply: " + (e && e.error)); }
+      const err = ((e.meta || {})[spec] || {}).error; if (err) { throw new Error(err); }
+      const C = cj.candles.map(x => x.c), O = cj.candles.map(x => x.o), S = e.cols[indSpec(s20, 0, 10)], settledK = cj.candles.findLastIndex(x => !x.forming);
+      const up = i => i > 0 && [C[i - 1], S[i - 1], C[i], S[i]].every(x => x != null) && !(C[i - 1] > S[i - 1]) && C[i] > S[i];
+      // THE HAND: bought at the open after a cross above while flat; the value 100 x close / the fill; out at the open after the first close 10 % below its highest since the fill candle
+      const want = [], val = new Array(C.length).fill(null); let at = null, hi = 0;
+      for (let i = 1; i <= settledK; i++) {
+        if (at != null) {
+          const v = 100 * C[i] / O[at]; val[i] = v; hi = Math.max(hi, v);
+          if (v < 0.9 * hi && i + 1 <= settledK) { want.push([at, i + 1]); at = null; }
+        } else if (up(i) && i + 1 <= settledK) { at = i + 1; hi = 0; }
+      }
+      const R = (e.rects || {})[spec] || [], got = R.filter(x => x.why !== "open").map(x => [x.a, x.b]);
+      const col = e.cols[spec + ":value"];
+      let apart = 0, counted = 0;
+      if (col) { for (let i = 1; i <= settledK; i++) { counted++; const a = col[i], b = i > 0 ? val[i] : null; if ((a == null) !== (b == null) || (a != null && Math.abs(a - b) > 1e-9)) { apart++; } } }
+      ok = !!col && got.length >= 3 && JSON.stringify(got) === JSON.stringify(want.filter(w => w[1] <= settledK)) && apart === 0 && counted > 200 && /position.s value/.test(said);
+      note = "the rule: " + said + " · closed trades " + got.length + " against the hand's " + want.length + " " + (JSON.stringify(got) === JSON.stringify(want.filter(w => w[1] <= settledK)) ? "" : JSON.stringify(got.slice(0, 4)) + " vs " + JSON.stringify(want.slice(0, 4))) + " · the value column " + (col ? "served" : "NOT served") + ", apart from the hand at " + apart + " of " + counted + " candles";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush();
+      if (back) { back(); }
+    }
+    log(ok, NAME, note);
+  });
   await step("both ends of one line of ranks by the return over 21 candles of each member ÷ the others: on a lifelong cluster each member's rank by it, 1 + those larger from the top and 1 + those smaller from the bottom, one member first at each end; on each member's chart a rule within the bottom 1 beside one within the top 1 holds the members at the two ends, ties sharing the better rank", async () => {
     const NAME = "both ends of one line of ranks by the return over 21 candles of each member ÷ the others: on a lifelong cluster each member's rank by it, 1 + those larger from the top and 1 + those smaller from the bottom, one member first at each end; on each member's chart a rule within the bottom 1 beside one within the top 1 holds the members at the two ends, ties sharing the better rank";
     let ok = false, note = "";
