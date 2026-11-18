@@ -3,12 +3,19 @@ what the indicators on the chart can say.
 
 THE LANGUAGE. A rule is lines; the lines are alternatives (OR). A line is at most one WHEN (an event: the moment to act) and any number of
 WHILE conditions, all of which must hold (AND); any condition can be negated (NOT). A line of conditions alone means. EACH LINE STATES ITS EXECUTION (2026-10-17: library/execution.check_lines
-holds the law): resting at its level, at the next open, or at the close; a SELL line states how much it sells - a share of what is held,
-or (said by saying nothing) all that remains.
+holds the law): resting at its level, at the next open, or at the close.
+A LINE MOVES ONE SIGNED POSITION: a strategy's position in a name is one signed quantity - a buy line moves it up, a sell line down. A
+line's ACT says which way it moves it: it ENTERS (from nothing held: a buy line buys, a sell line sells short) or it LEAVES (all, or a
+share, of what is held on the other side of nothing: a sell line sells what is long, a buy line buys back what is short). Its act said by
+saying nothing is its side's own first act (ACTS: a buy line enters, a sell line leaves), so the act is written only where it is the
+other one; a LEAVING line states how much it gives back - a share of what is held, or (said by saying nothing) all that remains. A line
+that enters needs a way out: a leaving line on the other side.
 
   rule   = {"buy": [line, ...], "sell": [line, ...], "unclear": "hit" | "missed"?}    the unclear minute where one can happen
-  line   = {"when": clause, "while": [cond, ...], "exec": "resting" | "next_open" | "at_close", "part": p?}
-                                                                     a when, conditions, or both; part (a sell line's): 0 < p <= 1
+  line   = {"when": clause, "while": [cond, ...], "exec": "resting" | "next_open" | "at_close", "act": a?, "part": p?}
+                                                                     a when, conditions, or both; act: the side's other act
+                                                                     (a buy line's "leave", a sell line's "enter"); part (a
+                                                                     leaving line's): 0 < p <= 1
   clause = side + {"what": <a word of its family>, "obj": object, "each": n?}
   side   = {"src": <a line>} + where it is read: "offset": k? (one moment, k <= 0) | "at": "entry" (one moment) |
            "take": "highest" | "lowest" with "n": n (its last n candles, ending at "offset": k?) or "since": "entry" (ending at "offset": k?)
@@ -38,10 +45,11 @@ the line averages its candles. So the number means the same on every chart; on c
 at one moment (a stretch's highest has no one candle's trading time); an average no number converts exactly (adaptive, volume-weighted) is
 compared with lines only. A price, a level, the book's lines take a bare number.
 THE BOOK'S LINES, read as they stand (no offset, no at entry, no highest / lowest, no each): position:entry - the price the position was
-bought at, in its security's price; position:sold - the share of it sold so far; position:held~s/<size> - the closes of that size's candles
-since the buy filled (the chart's when no size: the candle the fill lies in and each after it, once ended) - a sell line's, a buy being
-decided while nothing is held; trade:gain - the last closed trade's gain in percent, any line's (not known before the first trade: a row
-on it then satisfies nothing, negated or not).
+entered at, in its security's price (a long's buy, a short's sale); position:sold - the share of it given back so far (sold of a long,
+bought back of a short); position:held~s/<size> - the closes of that size's candles since the entry filled (the chart's when no size: the
+candle the fill lies in and each after it, once ended) - a leaving line's, an entry being decided while nothing is held; trade:gain - the
+last closed trade's gain in percent (a short gains when the price falls), any line's (not known before the first trade: a row on it then
+satisfies nothing, negated or not). At entry and since entry are a leaving line's too.
 + k x LINE (2026-10-17): an object plus k times another line counted in its units - a price plus
 a distance in that price ("the entry price + -1.5 x the ATR at entry"), a volume plus a volume ("the volume 1 back + 0.15 x the volume 1
 back" - what 'greater by 15%' said, deleted with it).
@@ -105,7 +113,13 @@ WORDS = {
 OBJECTS = {"number": "a number", "line": "a line it is comparable with"}   # what a word's object may be
 CANDLE_PARTS = {"open": "price", "high": "price", "low": "price", "close": "price", "volume": "vol", "dollars": "vol"}   # THE CANDLE'S FACTS, THE ONE OWNER: what the market reports for a candle, each existing with the candle - the pane a line of it draws on; what each measures is its machine's declaration (indicators.REGISTRY), its words the machines' (indicators.WORDS). Nothing computed from them is one: the money flow is an indicator (AMOUNTS)
 AMOUNTS = ("flow",)                                  # A MACHINE WHOSE LINE IS AN AMOUNT OF ITS CANDLE (indicators.FLOW, the candle's money flow, signed dollars): an amount over its candle's trading time as the candle's own dollars are (per_chain); what it measures is its declaration
-BOOK = {"position:entry": ("price", "sell"), "position:sold": ("sold", "sell"), "position:held": ("held", "sell"), "trade:gain": ("gain", "any")}   # THE BOOK'S LINES (2026-10-17 / 2026-10-18): what each measures and whose line it is - the position's a sell line's, the last trade's any line's
+BOOK = {"position:entry": ("price", "leave"), "position:sold": ("sold", "leave"), "position:held": ("held", "leave"), "trade:gain": ("gain", "any")}   # THE BOOK'S LINES (2026-10-17 / 2026-10-18): what each measures and whose line it is - the position's a leaving line's, the last trade's any line's
+ACTS = {"buy": ("enter", "leave"), "sell": ("leave", "enter")}   # A LINE'S ACT, each side's first its own (said by saying nothing): a buy line enters, a sell line leaves - the other is written
+ACT_WORDS = {("buy", "enter", False): "buys", ("buy", "leave", False): "buys back all that is short", ("buy", "leave", True): "buys back a share of what is short",
+             ("sell", "leave", False): "sells all that remains", ("sell", "leave", True): "sells a share of what is held", ("sell", "enter", False): "sells short"}   # THE ONE TABLE OF A LINE'S ACT IN WORDS: (side, act, gives back a share) -> its words; the editor's menu, the line's sentence
+SHARE_WORDS = {"buy": "buys back %s of what is short", "sell": "sells %s of what is held"}   # a leaving line's share said as its number
+NO_WAY_OUT = "a line that %s needs a way out: a %s line that %s - none is written"
+SIDE_OF = {"buy": 1, "sell": -1}                     # the way a side moves the one signed position
 TAKES = ("highest", "lowest")                        # how a stretch of a line's candles is read (2026-10-18)
 TIMED = ("volume", "dollars", "change of price", "change of volume", "change of dollars")   # what a line measures when its value is an amount over its candle's trading time
 LINEAR = ("sma", "ema", "wma", "hull")               # the averages of such an amount a number converts through exactly
@@ -114,6 +128,25 @@ LAST_GONE = "'last' was replaced (2026-10-18): a side reads the highest or the l
 HELD_GONE = "the position held and the last trade are lines now (2026-10-18): the position \u00b7 candles held, the last trade \u00b7 gain - remove this strategy and add it again"
 FACT_LEVELS = ("breadth",)                           # a universe's line (breadth.py, 2026-10-20) that is its own kind of number; a machine's measure is its declaration (indicators.REGISTRY)
 RATIO_SEP = "~/~"                                    # indicators.RATIO_SEP: a ratio of two indicators is a line
+
+
+def act_of(side, ln):
+    """A line's act: 'enter' or 'leave' - its side's own first act when it says none (ACTS)."""
+    return ln.get("act", ACTS[side][0])
+
+
+def act_words(side, ln):
+    """A LINE'S ACT IN WORDS (ACT_WORDS, the one table): 'sells short', 'buys back all that is short', a leaving line's share as its number
+    ('sells 50% of what is held'); its side's first act whole ('buys', 'sells all that remains')."""
+    a = act_of(side, ln)
+    if "part" in ln and _num(ln["part"]):
+        return SHARE_WORDS[side] % ("%g%%" % round(100 * ln["part"], 6))
+    return ACT_WORDS[(side, a, "part" in ln)]
+
+
+def entering(rule):
+    """The lines that enter, {(side, i)}: a buy line that buys, a sell line that sells short."""
+    return {(side, i) for side in ("buy", "sell") for i, ln in enumerate(rule.get(side) or []) if act_of(side, ln) == "enter"}
 
 
 def book_line(spec):
@@ -518,19 +551,19 @@ def _num(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
-def _side_bad(d, side):
+def _side_bad(d, act):
     """WHERE A SIDE READS ITS LINE (2026-10-18): at one moment - an offset (0, or a number of its candles before: the door
-    has no future) or at entry (a sell line's) - or the highest / lowest over a stretch: its last n candles (2 or more) ending at an offset,
-    or since entry (a sell line's) ending at one; the book's lines as they stand (the position's a sell line's; the candles held on the
-    chart's candles or a size it names)."""
+    has no future) or at entry (a leaving line's) - or the highest / lowest over a stretch: its last n candles (2 or more) ending at an
+    offset, or since entry (a leaving line's) ending at one; the book's lines as they stand (the position's a leaving line's; the candles
+    held on the chart's candles or a size it names). `act`: the act of the line the side is in."""
     import indicators as _ind
     who = d["src"]
     if "last" in d:
         return LAST_GONE
     bk = book_line(who)
     if bk:
-        if BOOK[bk][1] == "sell" and side != "sell":
-            return "%s: the position's - a sell line's (a buy is decided while nothing is held)" % _ind.spoken(who)
+        if BOOK[bk][1] == "leave" and act != "leave":
+            return "%s: the position's - a leaving line's (an entry is decided while nothing is held)" % _ind.spoken(who)
         _b, tk, res = _ind.split_source(who)
         if tk or (res is not None and (bk != "position:held" or not _size_ok(res))):
             return "%s: the book's line is its own - only the candles held may name a candle size" % _ind.spoken(bk)
@@ -546,8 +579,8 @@ def _side_bad(d, side):
             return "%s: a line is read at one moment - an offset or at entry - got %r" % (who, at)
         if any(k in d for k in ("offset", "take", "n", "since")):
             return "%s: at entry is one moment - no offset, no highest / lowest beside it" % who
-        if side != "sell":
-            return "%s at entry: a sell line's - a buy is decided while nothing is held" % who
+        if act != "leave":
+            return "%s at entry: a leaving line's - an entry is decided while nothing is held" % who
         return None
     if take is None:
         return "%s: a stretch of candles is read as its highest or its lowest - say which" % who if ("n" in d or "since" in d) else None
@@ -560,8 +593,8 @@ def _side_bad(d, side):
     if "since" in d:
         if d["since"] != "entry":
             return "%s: a stretch since entry, got since %r" % (who, d["since"])
-        if side != "sell":
-            return "%s since entry: a sell line's - a buy is decided while nothing is held" % who
+        if act != "leave":
+            return "%s since entry: a leaving line's - an entry is decided while nothing is held" % who
     return None
 
 
@@ -570,7 +603,7 @@ def _reading(d):
     return tuple(d.get(k) for k in READING)
 
 
-def _clause_ok(c, part, negatable, chart=None, side="buy"):
+def _clause_ok(c, part, negatable, chart=None, act="enter"):
     import indicators as _ind
     allowed = {"src", "what", "obj", "each", "last"} | set(READING) | ({"not"} if negatable else set())
     if not isinstance(c, dict) or set(c) - allowed or "src" not in c or "what" not in c:
@@ -585,7 +618,7 @@ def _clause_ok(c, part, negatable, chart=None, side="buy"):
         return "%s speaks of its structure's events and state at the candle the row is read at: no offset, no at entry, no highest / lowest, no each" % _ind.spoken(c["src"])
     if f == "macd" and any(k in c for k in ("take", "n", "since")):
         return "%s compares its line with its signal (or zero) candle by candle: read at one moment, not as the highest / lowest of a stretch" % _ind.spoken(c["src"])
-    bad = _side_bad(c, side)
+    bad = _side_bad(c, act)
     if bad:
         return bad
     kinds = w[1].split("|") if w[1] else []
@@ -622,7 +655,7 @@ def _clause_ok(c, part, negatable, chart=None, side="buy"):
         if timed is False and "per" in obj:
             return "%s is not an amount over its candle's trading time - its number takes no per" % _ind.spoken(c["src"])
     if line:
-        bad = _side_bad(obj, side)
+        bad = _side_bad(obj, act)
         if bad:
             return bad
         if not comparable(c["src"], obj["src"], chart):
@@ -633,7 +666,7 @@ def _clause_ok(c, part, negatable, chart=None, side="buy"):
                 return "+ k x line is a number k and a line: %r" % (add,)
             if family(add["src"]) != "line":
                 return "%s is not a line that can be added" % _ind.spoken(add["src"])
-            bad = _side_bad(add, side)
+            bad = _side_bad(add, act)
             if bad:
                 return bad
             if not same_units(obj["src"], add["src"], chart):
@@ -737,20 +770,23 @@ def _check(rule, chart, execs):
         raise ValueError("the unclear minute is hit or missed, got %r" % (rule["unclear"],))
     for part in ("buy", "sell"):
         lines = rule.get(part)
-        if not lines:
-            raise ValueError("a rule needs at least one %s line" % part)
+        if not isinstance(lines, list):
+            raise ValueError("a rule's %s lines are a list: %r" % (part, lines))
         for ln in lines:
             if isinstance(ln, dict) and ("on" in ln or "if" in ln):
                 raise ValueError("this strategy was written before the rules' vocabulary (2026-10-05) - remove it and add it again")
-            if not isinstance(ln, dict) or set(ln) - {"when", "while", "exec", "part"} or (ln.get("when") is None and not ln.get("while")):
+            if not isinstance(ln, dict) or set(ln) - {"when", "while", "exec", "act", "part"} or (ln.get("when") is None and not ln.get("while")):
                 raise ValueError("bad line %r: a when, conditions, or both - with its execution" % (ln,))
             if ln.get("exec") not in EXECS and (execs or ln.get("exec") not in (None, "")):
                 raise ValueError("each line states its execution (2026-10-17) - resting, next_open or at_close: %r" % (ln.get("exec"),))
-            if "part" in ln and (part != "sell" or not _num(ln["part"]) or not 0 < ln["part"] <= 1):
-                raise ValueError("a sell line sells a share of what is held, above 0 and at most 1 (none said: all that remains) - a buy line none: %r" % (ln.get("part"),))
+            if "act" in ln and ln["act"] != ACTS[part][1]:
+                raise ValueError("a %s line %s by saying nothing; the act it can say is %r (it %s) - got %r" % (part, ACT_WORDS[(part, ACTS[part][0], False)].split(" ")[0], ACTS[part][1], ACT_WORDS[(part, ACTS[part][1], False)], ln["act"]))
+            act = act_of(part, ln)
+            if "part" in ln and (act != "leave" or not _num(ln["part"]) or not 0 < ln["part"] <= 1):
+                raise ValueError("a leaving line gives back a share of what is held, above 0 and at most 1 (none said: all that remains) - a line that enters takes the name's whole slot, no share: %r" % (ln.get("part"),))
             wh = ln.get("when")
             if wh is not None:
-                bad = _clause_ok(wh, "when", False, chart, part)
+                bad = _clause_ok(wh, "when", False, chart, act)
                 if bad:
                     raise ValueError(bad)
             swing_when = wh is not None and family(wh["src"]) == "swings"
@@ -762,9 +798,18 @@ def _check(rule, chart, execs):
                     if not ok:
                         raise ValueError("bad fact %r (the moment's delay, only on a line whose when is a swing event: at least / at most a number of candles)" % (c,))
                 else:
-                    bad = _clause_ok(c, "while", True, chart, part)
+                    bad = _clause_ok(c, "while", True, chart, act)
                     if bad:
                         raise ValueError(bad)
+    ins = entering(rule)
+    if not ins:
+        raise ValueError("a rule needs a line that enters: a buy line that buys, or a sell line that sells short")
+    for side in ("buy", "sell"):
+        other = "sell" if side == "buy" else "buy"
+        if any(s_ == side for s_, _i in ins) and not any(act_of(other, ln) == "leave" for ln in rule[other]):
+            raise ValueError(NO_WAY_OUT % (ACT_WORDS[(side, "enter", False)], other, ACT_WORDS[(other, "leave", False)].split(" all")[0]))
+    if "holding" in rule and (any(s_ == "sell" for s_, _i in ins) or any(act_of("buy", ln) == "leave" for ln in rule["buy"])):
+        raise ValueError("a holding's position is long: its sell lines leave and its buy lines enter - a line that sells short or buys back is no holding's yet")
     return rule
 
 
@@ -1066,16 +1111,16 @@ def _selftest():
         except ValueError as e:
             off_bad.append(str(e))
     chk("refused by name: an offset ahead (the subject's, the object's) or not a whole number; a stretch of 1; a line against itself read the same way; an offset on swings; an "
-        "offset on a number; at entry or the position in a buy line; at entry beside an offset; a moment that is not entry; an offset on the position's line; + k x a "
+        "offset on a number; at entry or the position in a line that enters; at entry beside an offset; a moment that is not entry; an offset on the position's line; + k x a "
         "line in other units, k not a number, an added line over 'last'; MACD added; 'last' (replaced, 2026-10-18); a stretch without its highest / lowest; a highest without its "
-        "stretch, or with both; a reading that is neither; since entry in a buy line; MACD's highest; each on a moment, each of 1, each on the book's line; the candles held in a buy "
-        "line, on a size the calendar does not know; the last trade on a size; a line against itself read the same way over a stretch",
+        "stretch, or with both; a reading that is neither; since entry in a line that enters; MACD's highest; each on a moment, each of 1, each on the book's line; the candles held in a line that "
+        "enters, on a size the calendar does not know; the last trade on a size; a line against itself read the same way over a stretch",
         len(off_bad) == 30 and "an offset is 0" in off_bad[0] and "an offset is 0" in off_bad[1] and "2 or more" in off_bad[2] and "says nothing" in off_bad[4]
-        and "no offset, no at entry" in off_bad[5] and "a buy is decided while nothing is held" in off_bad[7] and "a buy is decided while nothing is held" in off_bad[8]
+        and "no offset, no at entry" in off_bad[5] and "an entry is decided while nothing is held" in off_bad[7] and "an entry is decided while nothing is held" in off_bad[8]
         and "not counted in" in off_bad[12] and "'last' was replaced" in off_bad[14] and "'last' was replaced" in off_bad[16] and "say which" in off_bad[17]
-        and "one of them" in off_bad[18] and "one of them" in off_bad[19] and "highest or its lowest, got" in off_bad[20] and "since entry: a sell line's" in off_bad[21]
+        and "one of them" in off_bad[18] and "one of them" in off_bad[19] and "highest or its lowest, got" in off_bad[20] and "since entry: a leaving line's" in off_bad[21]
         and "candle by candle" in off_bad[22] and "a moment is true on one candle" in off_bad[23] and "2 or more" in off_bad[24] and "stand as they are" in off_bad[25]
-        and "a sell line's" in off_bad[26] and "speaks no words" in off_bad[27] and "only the candles held may name" in off_bad[28] and "says nothing" in off_bad[29], off_bad)
+        and "a leaving line's" in off_bad[26] and "speaks no words" in off_bad[27] and "only the candles held may name" in off_bad[28] and "says nothing" in off_bad[29], off_bad)
     # THE TWO IDEAS (2026-10-18): a side at one moment or the highest / lowest over a stretch; a row on each of its last n candles; the book's lines
     two_ok = X({"buy": [{"while": [{"src": "close~s/1D", "what": "below", "obj": {"src": "open~s/1D"}, "each": 3},
                                    {"src": "close~s/1D", "what": "above", "obj": {"src": "close~s/1D", "take": "highest", "n": 252, "offset": -1}},
@@ -1135,7 +1180,7 @@ def _selftest():
     chk("a rule in every word kind is accepted: a MACD cross with the close above an average and a negated level as conditions, a line of conditions alone (in an up-swing, the close above an EMA), a level's cross, a swing event with its delay and the last trade's gain",
         check(good) is good)
     bad = []
-    for rr in (X({"buy": [up]}),
+    for rr in (X({"buy": [up], "sell": []}),
                X({"buy": [{"when": {"src": SW, "what": "sideways"}}], "sell": [dn]}),
                X({"buy": [{"while": []}], "sell": [dn]}),
                X({"buy": [{"when": {"src": "rsi:14", "what": "cross_up"}}], "sell": [dn]}),
@@ -1158,10 +1203,47 @@ def _selftest():
             check(rr)
         except ValueError as e:
             bad.append(str(e))
-    chk("loud: no sell side; a word the swings do not say; an empty line; a level's cross with no number; a price line crossing a line it is not comparable with; MACD's cross given an object; an indicator with no words; a while used as a when (in an up-swing); a delay on a line whose when is not a swing event; a rule written before the vocabulary; an execution beside the lines; rising (not a word); the price words (deleted 2026-10-16); a line without its execution, one not of the three; a buy line's part; a part of 0; an unclear minute neither hit nor missed; greater by (deleted 2026-10-17) - each an error",
-        len(bad) == 19 and "before the rules' vocabulary" in bad[9] and "is not a while of" in bad[12] and "each line states its execution" in bad[13] and "a sell line sells a share" in bad[15]
+    chk("loud: no way out (a buy line that buys, no sell line); a word the swings do not say; an empty line; a level's cross with no number; a price line crossing a line it is not comparable with; MACD's cross given an object; an indicator with no words; a while used as a when (in an up-swing); a delay on a line whose when is not a swing event; a rule written before the vocabulary; an execution beside the lines; rising (not a word); the price words (deleted 2026-10-16); a line without its execution, one not of the three; a buy line's part; a part of 0; an unclear minute neither hit nor missed; greater by (deleted 2026-10-17) - each an error",
+        len(bad) == 19 and "before the rules' vocabulary" in bad[9] and "is not a while of" in bad[12] and "each line states its execution" in bad[13] and "needs a way out" in bad[0] and "a leaving line gives back a share" in bad[15] and "a leaving line gives back a share" in bad[16]
         and "is not a while of" in bad[18], bad)
-    base_u = {"buy": [{"exec": "next_open", "while": [{"src": "close", "what": "above", "obj": {"src": "sma:20"}}]}], "sell": [{"exec": "next_open", "while": [{"src": "close", "what": "below", "obj": {"src": "sma:20"}}]}]}
+    # A LINE'S ACT: a sell line that enters sells short, a buy line that leaves buys back - said only where it is not its side's first
+    below20, above20 = {"src": "close", "what": "below", "obj": {"src": "sma:20"}}, {"src": "close", "what": "above", "obj": {"src": "sma:20"}}
+    shorts = X({"sell": [{"while": [below20], "act": "enter"}], "buy": [{"while": [above20], "act": "leave"}]})
+    both_ = X({"buy": [{"while": [above20]}, {"while": [above20], "act": "leave", "part": 0.5}], "sell": [{"while": [below20]}, {"while": [below20], "act": "enter"}]})
+    stop_ = X({"sell": [{"while": [below20], "act": "enter"}],
+               "buy": [{"exec": "resting", "act": "leave", "while": [{"src": "high", "what": "above", "obj": {"src": "position:entry", "add": {"k": 1.5, "src": "atr:14", "at": "entry"}}}]},
+                       {"act": "leave", "while": [{"src": "close", "what": "below", "obj": {"src": "low", "take": "lowest", "since": "entry"}}, {"src": "position:held", "what": "above", "obj": {"num": 10}}]}]})
+    act_ok = []
+    for rr in (shorts, both_, stop_):
+        try:
+            act_ok.append(check(rr, A) is rr)
+        except ValueError as e:
+            act_ok.append(str(e))
+    act_bad = []
+    for rr in (X({"sell": [{"while": [below20], "act": "enter", "part": 0.5}], "buy": [{"while": [above20], "act": "leave"}]}),
+               X({"buy": [{"while": [above20], "part": 0.5}], "sell": [{"while": [below20]}]}),
+               X({"sell": [{"while": [below20], "act": "enter"}, {"while": [below20]}], "buy": [{"while": [above20]}]}),
+               X({"buy": [{"while": [above20]}], "sell": [{"while": [below20], "act": "enter"}]}),
+               X({"sell": [{"while": [below20], "act": "short"}], "buy": [{"while": [above20], "act": "leave"}]}),
+               X({"buy": [{"while": [above20], "act": "enter"}], "sell": [{"while": [below20]}]}),
+               X({"buy": [{"while": [above20], "act": "leave"}], "sell": [{"while": [below20]}]}),
+               X({"sell": [{"while": [{"src": "close", "what": "below", "obj": {"src": "position:entry"}}], "act": "enter"}], "buy": [{"while": [above20], "act": "leave"}]}),
+               X({"holding": {"set": "sp500", "grouping": {"g": "name"}, "legs": [{"share": 1.0, "who": "every"}]}, "slots": 1, "sell": [{"while": [below20], "act": "enter"}], "buy": [{"while": [above20], "act": "leave"}]})):
+        try:
+            check(rr, A)
+            act_bad.append(None)
+        except ValueError as e:
+            act_bad.append(str(e))
+    said_ = [act_words(s_, ln) for s_, ln in (("buy", {}), ("buy", {"act": "leave"}), ("buy", {"act": "leave", "part": None}), ("sell", {}), ("sell", {"part": None}), ("sell", {"act": "enter"}), ("sell", {"part": 0.5}), ("buy", {"act": "leave", "part": 0.25}))]
+    chk("A LINE'S ACT: a short rule (sells short, buys back), a rule with both sides' lines (a share bought back), a resting buy-back stop at the entry + 1.5 x the ATR at entry and a buy-back reading since entry and the candles held - accepted; "
+        "refused in words: a share on a line that enters (a sale short, a buy); a sale short with no buy back, a buy with no sale out (the way out); an act that is no word; the side's own first act said; no line that enters; the position on a line that enters; a short in a holding. "
+        "The words, one table: buys / buys back all that is short / buys back a share of what is short / sells all that remains / sells a share of what is held / sells short, a share as its number",
+        act_ok == [True, True, True] and None not in act_bad and len(act_bad) == 9 and "takes the name's whole slot" in act_bad[0] and "takes the name's whole slot" in act_bad[1]
+        and "a line that sells short needs a way out: a buy line that buys back" in act_bad[2] and "a line that buys needs a way out: a sell line that sells" in act_bad[3]
+        and "the act it can say is 'enter'" in act_bad[4] and "a buy line buys by saying nothing" in act_bad[5] and "needs a line that enters" in act_bad[6] and "a leaving line's" in act_bad[7] and "no holding's" in act_bad[8]
+        and said_ == ["buys", "buys back all that is short", "buys back a share of what is short", "sells all that remains", "sells a share of what is held", "sells short", "sells 50% of what is held", "buys back 25% of what is short"]
+        and entering(both_) == {("buy", 0), ("sell", 1)}, (act_ok, act_bad, said_))
+    base_u ={"buy": [{"exec": "next_open", "while": [{"src": "close", "what": "above", "obj": {"src": "sma:20"}}]}], "sell": [{"exec": "next_open", "while": [{"src": "close", "what": "below", "obj": {"src": "sma:20"}}]}]}
     def u_ok(u, slots=1):
         try:
             check(dict(base_u, universe=u, slots=slots) if slots is not None else dict(base_u, universe=u))

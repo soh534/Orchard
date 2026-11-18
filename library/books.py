@@ -225,6 +225,17 @@ def model(book, ticker="-"):
     return SS.Swing(ticker, name, ps, 1, ex, book.res)
 
 
+def long_only_rule(name, sleeve, rule):
+    """A PAPER BOOK IS LONG ONLY, for a rule too (rules.py: a line's act): a rule with a sell line that enters (sells short) or a buy line
+    that leaves (buys back) is refused for the book, in words - the trader places buys from nothing held and sales of what is held."""
+    import rules as RL
+    for side in ("buy", "sell"):
+        for i, ln in enumerate(rule[side]):
+            if RL.act_of(side, ln) != RL.ACTS[side][0]:
+                raise ValueError("book %s: the sleeve %r - its %s line %d %s, and a book is long only: it buys from nothing held and sells what is held"
+                                 % (name, sleeve, side, i + 1, RL.ACT_WORDS[(side, RL.act_of(side, ln), False)]))
+
+
 _CAL = []
 
 
@@ -617,6 +628,23 @@ def _selftest():
             refused += 1
     chk("refused loudly: an unknown key, a bad mode, exits resting (not placed on the engine yet), a memo token (not on the engine), a short side, no execution, an intraday candle, no candle size, an empty list, a rule list with no cadence, a path as a name, a missing capital",
         refused == len(bad), "%d of %d" % (refused, len(bad)))
+    # A PAPER BOOK IS LONG ONLY, FOR A RULE TOO: a mix book's sleeve whose rule sells short or buys back is refused in words where the book reads
+    # its sleeves (mixbook.definition); the same rule long only is taken
+    import mixbook as _mb
+    import rules as _rl
+    ab_, bl_ = {"src": "close~s/1D", "what": "above", "obj": {"src": "sma:20~s/1D"}}, {"src": "close~s/1D", "what": "below", "obj": {"src": "sma:20~s/1D"}}
+    long_r = {"buy": [{"while": [ab_], "exec": "next_open"}], "sell": [{"while": [bl_], "exec": "next_open"}], "universe": {"list": ["SPHB@2018-01-02"]}, "slots": 1}
+    short_r = {"sell": [{"while": [bl_], "exec": "next_open", "act": "enter"}], "buy": [{"while": [ab_], "exec": "next_open", "act": "leave"}], "universe": {"list": ["SPHB@2018-01-02"]}, "slots": 1}
+    mbook = Book(name="mx", rule="mix:m", res="", list={}, slots=0, capital=100000.0)
+    said_mb = []
+    for r_ in (long_r, short_r):
+        try:
+            d_ = _mb.definition(mbook, mixes={"m": {"sleeves": [{"name": "s", "allocation": 1.0}], "reset": "never", "borrowing": 0.0}}, saved={"s": {"spec": _rl.encode(r_)}}, names_of=lambda u: list(u["list"]))
+            said_mb.append(len(d_["sleeves"]))
+        except ValueError as e:
+            said_mb.append(str(e))
+    chk("A PAPER BOOK IS LONG ONLY, FOR A RULE TOO: a sleeve whose rule buys and sells what it holds is taken; one that sells short (and buys back) is refused naming the sleeve, the line and its act",
+        said_mb[0] == 1 and isinstance(said_mb[1], str) and "the sleeve 's'" in said_mb[1] and "buy line 1 buys back all that is short" in said_mb[1] and "long only" in said_mb[1], said_mb)
     # THE MODEL AT A CLOSE IS THE ENGINE'S RUN AT THAT CLOSE (2026-10-02, step 4): a weekly book on the closes, at every third close of
     # a 700-session tape - what alpha says rests and whether it holds = what the full run held at that close and filled at the next open
     import math, random
