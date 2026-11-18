@@ -3949,6 +3949,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   const vv = opts.log ? vals.filter(v => v > 0) : vals;   // a logarithmic axis holds positive values alone
   let lo = d3.min(vv), hi = d3.max(vv);
   if (lo == null) { lo = opts.log ? 1 : 0; hi = lo + 1; } if (lo === hi) { hi = lo + 1; }
+  if (opts.stretches) { const padS = (hi - lo) * 0.08; lo -= padS; hi += padS; }   // THE SMALL CHARTS' ONE SCALE IS PADDED (8 % of its range above and below): no line runs under the words a frame holds
   if (opts.yLock) { lo = opts.yLock.lo; hi = opts.yLock.hi; }   // y-axis lock: keep the frozen price range while scrubbing (out-of-range content clips at the pane edge)
   if (svgEl.id === "priceChart") { _lastPriceDom = { lo, hi }; }   // remembered so the lock button can capture "what's on screen now"
   if (svgEl.id === "volChart") { _lastVolDom = { lo, hi }; }
@@ -3964,6 +3965,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   const yDec = d0 => (d0 == null ? d0 : (yfmt === fmtNum ? Math.max(d0, 2) : d0));   // a price axis reads two decimals at least (IBKR's way); a pane with its own unit (volume) keeps its own digits
   if (!opts.heat) { const tks = yTicks(y, nyt, !!opts.log), dec = yDec(tks.length > 1 ? d3.precisionFixed(tks[1] - tks[0]) : null); for (const v of tks) {   // y gridlines + value labels, each carrying the digits the tick step needs (d3.precisionFixed; a heat pane's y-axis is its ROW LABELS — numeric ticks would be noise)
     svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(v)).attr("y2", y(v)).attr("stroke", tone("control"));
+    if (opts.stretches && Math.abs(y(v) - y(100)) < 11) { continue; }       // the small charts' own 100 is named at the axis below: no second label beside it
     if (y(v) > H0 - pb - 6 || y(v) < pt + 6) { continue; }
     svg.append("text").attr("class", "ytick").attr("x", W0 - pr + 4).attr("y", y(v) + 3).attr("text-anchor", "start").attr("fill", tone("ink-5")).attr("font-size", 9).text(yfmt(v, dec));
   } }
@@ -4030,6 +4032,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   if (opts.stretches) {                            // WHAT IS HELD TOGETHER, each stretch on its own from 100 (the rule's stretches, served): a thin frame from its first candle to its last, its line from 100 at its left edge, the area between the line and 100 green above and red below, what it holds at its top left, its result at its bottom right; no line runs from one stretch into the next
     if (opts.word) { svg.append("text").attr("class", "stword").attr("x", pl + 4).attr("y", pt - 3).attr("fill", tone("ink-3")).attr("font-size", 10).text(opts.word); }
     const y100 = y(100), top = pt, bot = H0 - pb;
+    svg.append("text").attr("class", "st100").attr("x", W0 - pr + 4).attr("y", y100 + 3).attr("fill", tone("ink-4")).attr("font-size", 9).text("100");   // the 100 line's name at the right axis
     opts.stretches.forEach((s, i) => {
       const a2 = Math.max(a, s.a), b2 = Math.min(b, s.b);
       if (a2 > b2) { return; }
@@ -4054,7 +4057,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       g.append("line").attr("x1", x0).attr("x2", x0 + w).attr("y1", y100).attr("y2", y100).attr("stroke", tone("ink-5")).attr("stroke-width", 0.8);
       const room = Math.max(0, Math.floor((w - 6) / 5.4));
       g.append("text").attr("class", "stheld").attr("x", x0 + 3).attr("y", top + 11).attr("fill", tone("ink-3")).attr("font-size", 9.5).text(held.length <= room ? held : room > 1 ? held.slice(0, room - 1) + "…" : "");   // cut where the frame is too narrow, whole on hover
-      g.append("text").attr("class", "stresult").attr("x", x0 + w - 3).attr("y", bot - 3).attr("text-anchor", "end").attr("fill", s.result >= 0 ? tone("up") : tone("down")).attr("font-size", 10).attr("font-weight", 600)
+      g.append("text").attr("class", "stresult").attr("x", x0 + w - 3).attr("y", bot - 5).attr("text-anchor", "end").attr("fill", s.result >= 0 ? tone("up") : tone("down")).attr("font-size", 10).attr("font-weight", 600)
         .text(w < 30 ? "" : (s.result >= 0 ? "+" : "") + s.result.toFixed(1) + "%" + (s.open ? " (open)" : ""));
     });
   }
@@ -4678,8 +4681,9 @@ $("ddSplit").addEventListener("mousedown", e => {            // strategy panel: 
 function _paneDef(key, ch) { return key === "price" ? (ch && ch.shared && !ch.lead ? 1.5 : 4) : key === "vol" ? 1 : 2; }   // a companion's price pane at the weight the index pane always had beside the single chart
 function _paneList(ch) {                          // a chart's panes top-to-bottom with their weight keys (THE CHART IS AN OBJECT, 2026-10-31)
   const list = [{ el: ch.price, key: "price" }];
+  for (const el of ch.subs) { if (el.classList.contains("stretchpane")) { list.push({ el, key: el.dataset.wkey }); } }   // WHAT IS HELD TOGETHER STANDS FIRST UNDER THE PRICE PANE: it measures the trades the price pane draws, so it sits beneath the boxes it explains, above the volume and every indicator pane
   if (ch.vol.style.display !== "none") { list.push({ el: ch.vol, key: "vol" }); }
-  for (const el of ch.subs) { list.push({ el, key: el.dataset.wkey }); }
+  for (const el of ch.subs) { if (!el.classList.contains("stretchpane")) { list.push({ el, key: el.dataset.wkey }); } }
   return list;
 }
 function _paneDefOf(p, ch) { return p.el.dataset.wdef ? +p.el.dataset.wdef : _paneDef(p.key, ch); }   // a pane's own default weight
@@ -4692,6 +4696,8 @@ function _paneWeightOf(p, ch, W) { const w = (W[_layoutOf(ch)] || {})[p.key], fl
 function layoutChartPanes(ch) {                   // THE PANES' STRUCTURE: a drag handle between each pair of panes, inside the chart's own block; their heights from the page's weights (shareTheArea) - never the picture's, so no redraw lays them out from weights a drag has moved
   ch.box.querySelectorAll(".hsplit").forEach(el => el.remove());
   const panes = _paneList(ch);
+  for (const p of panes) { ch.box.appendChild(p.el); }   // the DOM follows the list: the one place the panes' order is made
+  if (ch.vol.style.display === "none") { ch.box.appendChild(ch.vol); }   // a volume pane that is not shown stands last, out of the way of the order
   for (let i = 0; i < panes.length - 1; i++) {
     const a = panes[i], b = panes[i + 1];
     const sp = document.createElement("div");
@@ -5080,7 +5086,7 @@ function chartPlots(t, lead, stack, bv, inst, a, b, yl, ind, tr, size) {   // WH
   const onExch = V.offexFrac ? va.map((v, i) => (v != null && V.offexFrac[i] != null) ? v * (1 - V.offexFrac[i]) : null) : null;   // on-exchange (lit) portion; the amber cap is the rest
   const vol = hasVol ? { lines: (ind && ind.volLines) || [], bars: { arr: va, onExch, effort: V.effort || null, effpct: V.effpct || null, offexHot: V.offexHot || null, name: volName(), color: tone("hover"), oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null },
                          yfmt: { vol: page.volDollar }, xlabels: labelArr, yLock: volLock(), pinSpan, offexNote: V.offexNote || null, earn: evEarn, macro: evMacro, rGutter: price.rGutter, page } : null;   // THE GUTTER IS THE FRAME'S (2026-09-16): every pane under the price pane keeps the profile column
-  const subs = (ind ? ind.panes : []).map(p => ({ id: p.d.id, wkey: "ind" + p.d.id, cls: (p.d.auto ? "subpane sig" : "subpane") + (p.d.key === "sweff" ? " thin" : ""), floor: p.floor || null,
+  const subs = (ind ? ind.panes : []).map(p => ({ id: p.d.id, wkey: "ind" + p.d.id, cls: (p.d.auto ? "subpane sig" : "subpane") + (p.d.key === "sweff" ? " thin" : "") + (p.opts.stretches ? " stretchpane" : ""), floor: p.floor || null,
                                                   opts: Object.assign({}, p.opts, { xlabels: labelArr, pinSpan, earn: evEarn, macro: evMacro, rGutter: price.rGutter, page }) }));   // subpanes (RSI / ATR / MACD…): one svg per chip, the server's arrays, the same bar space
   return { price, vol, subs, members, stripH: stripHeight(price.tradeRows), dataPrice: useCandle ? vm : useCurves ? "curves" : vm === "vwap" ? "vwap" : "closes" };
 }

@@ -7435,6 +7435,25 @@
           if (!word(s_.legs).startsWith(cut) || (fw > 120 && hdTxt !== word(s_.legs))) { paneBad.push("stretch " + i + " writes '" + hdTxt + "'"); }
           if (fw >= 80 && (!q.res || q.res.textContent !== resTxt(s_))) { paneBad.push("stretch " + i + " result '" + (q.res && q.res.textContent) + "' not '" + resTxt(s_) + "'"); }
         });
+        // 3b. THE PANE'S PLACE, HEIGHT AND WORDS (read from the drawn page): the first pane under the price pane; the height of an ordinary indicator pane of this chart; every result inside its frame and the pane, shown once
+        const stPane = gs.length ? gs[0].closest("svg") : null;
+        if (!stPane) { paneBad.push("no pane"); } else {
+          const blk = stPane.parentElement, kids = [...blk.children].filter(e => e.tagName.toLowerCase() === "svg"), pr_ = blk.querySelector("svg.cprice");
+          if (kids[0] !== pr_ || kids[1] !== stPane) { paneBad.push("the pane is not the first under the price pane: " + kids.map(e => e.getAttribute("class")).join(",")); }
+          const others = [...blk.querySelectorAll("svg.subpane")].filter(e => e !== stPane && !e.classList.contains("thin")), sh = stPane.getBoundingClientRect().height;
+          if (!others.length) { paneBad.push("no other indicator pane to compare the height with"); } else if (others.some(e => Math.abs(e.getBoundingClientRect().height - sh) > 1.5)) { paneBad.push("pane height " + sh.toFixed(1) + " vs indicator panes " + others.map(e => e.getBoundingClientRect().height.toFixed(1)).join(",")); }
+          const pb_ = stPane.getBoundingClientRect();
+          fr.forEach((q, i) => {
+            const shown = [...q.g.querySelectorAll("text.stresult")].filter(t => t.textContent !== "");
+            if (shown.length > 1) { paneBad.push("stretch " + i + " shows its result " + shown.length + " times"); }
+            for (const t of shown) {
+              const tb = t.getBoundingClientRect(), fb = q.f.getBoundingClientRect();
+              if (tb.left < fb.left + 1 || tb.right > fb.right - 1 || tb.top < fb.top + 1 || tb.bottom > fb.bottom - 2 || tb.bottom > pb_.bottom - 2 || tb.top < pb_.top) { paneBad.push("stretch " + i + " result lies on or beyond its frame: " + [tb.left, tb.top, tb.right, tb.bottom].map(Math.round) + " in " + [fb.left, fb.top, fb.right, fb.bottom].map(Math.round)); }
+            }
+            if (q.hd && q.hd.textContent) { const hb = q.hd.getBoundingClientRect(), fb = q.f.getBoundingClientRect(); if (hb.left < fb.left || hb.right > fb.right + 0.5 || hb.top < fb.top) { paneBad.push("stretch " + i + " holds its words outside its frame"); } }
+          });
+          if (!stPane.querySelector("text.st100")) { paneBad.push("no 100 at the right axis"); }
+        }
         const paneWord = [...document.querySelectorAll("svg text.stword")].some(x => x.textContent === "what is held together, each stretch on its own from 100");
         const oldLine = ![...document.querySelectorAll("svg text")].some(x => /the position's value · /.test(x.textContent)) && ![...document.querySelectorAll("svg path.stline")].some(p2 => (p2.getAttribute("d").match(/M/g) || []).length > 1);
         // 4. THE STRIP: the rule's row has one band for each stretch (streaks off) with its result above, its total the product, no "held by" text
