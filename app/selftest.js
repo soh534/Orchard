@@ -9022,6 +9022,56 @@
     }
     log(ok, "a saved strategy picked in the Strategy pane runs: chosen through the select itself, its chip is the saved one, its run lands with no error and the page throws nothing", note);
   });
+  // A STRATEGY BEING MADE SAYS SO WHERE IT WAS ASKED AND CROWDS NOTHING ELSE: a saved strategy over the S&P 500 whose run nothing holds (its own
+  // number) picked and on the chart - the chart's wait line says the strategy in the Strategy pane's own words with the names done of total
+  // off, the wait line has none of it at once
+  await step("a strategy being made says so on the chart: its run made on the ask, the chart's wait line says it in the Strategy pane's words with the names done of total rising; another name's candles and an indicator answer within the standard meanwhile; the chip removed, the line is gone at once", async () => {
+    const NAME = "a strategy being made says so on the chart: its run made on the ask, the chart's wait line says it in the Strategy pane's words with the names done of total rising; another name's candles and an indicator answer within the standard meanwhile; the chip removed, the line is gone at once";
+    const OWN_S = 3;
+    const back = await stage({ chart: ID.AAPL, panels: ["strategy"] });
+    let ok = false, note = "";
+    const skWas = $("strategy").value, n0 = activeInds.length, nm = "the suite's strategy being made", t0s = Date.now();
+    const post = (u, b) => fetch(u, { method: "POST", body: JSON.stringify(b) }).then(r => r.json());
+    const what = p => { const h = waitHost(p); return h && h.style.display !== "none" ? (h.dataset.what || "") : ""; }, count = () => { const h = waitHost("chart"); return h && h.dataset.total ? { done: +h.dataset.done, total: +h.dataset.total } : null; };
+    try {
+      const num = 100 + (Date.now() % 1000003) / 1e6;   // its own number: a run nothing holds
+      const row = (what, o) => Object.assign({ src: "close~s/1D", what, obj: { num } }, o);   // the candle's own part: a recipe that needs no indicator of its own
+      const lines = o => ({ buy: [{ exec: "next_open", while: [row("above", o)] }], sell: [{ exec: "next_open", while: [row("below", o)] }] });
+      const rule = Object.assign(lines({}), { universe: { kind: "sp500" }, slots: 5 });
+      const spec = "rule:" + b64url(JSON.stringify(rule)), saved = await post("/saved?do=save&name=" + encodeURIComponent(nm), { rule: lines({ res: "1D" }), universe: rule.universe, slots: rule.slots, spec, key: "rule" });   // the recipe as the page saves it (recipeOf: a candle part's row names its candles)
+      if (saved.error) { throw new Error("the save: " + saved.error); }
+      await savedLoad(); paint();
+      if (!(await until(() => [...$("strategy").options].some(o => o.value === "saved:" + nm && !o.disabled), 15000))) { throw new Error("the saved strategy is not offered"); }
+      $("strategy").value = "saved:" + nm; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      const chipD = activeInds.find(x => x.id === signalIndId);
+      note = "picked: the pick " + $("strategy").value + ", its chip " + (chipD ? chipD.saved : "none") + " · ";
+      let c1 = null, c2 = null, paneWhat = "", chartWhat = "";
+      const counted = await until(() => { paint(); const c = count(); if (c && c.total > 1 && what("chart")) { c1 = c; paneWhat = what("strategy"); chartWhat = what("chart"); return true; } return false; }, 300000);
+      const said = counted && !!paneWhat && paneWhat.startsWith("the strategy: ") && chartWhat.includes(paneWhat);
+      const other = ID.MSFT, q = "ticker=" + encodeURIComponent(other) + "&res=1D&t0=" + _calT.pre[_dayIdx.get("2025-01-02")] + "&t1=" + _life[1] + "&eth=0", jc = "making-c-" + Date.now(), ji = "making-i-" + Date.now();
+      selectedTicker = other; paint();
+      const [rc, ri] = await Promise.all([fetch("/candles?" + q + "&job=" + jc), fetch("/indicators?" + q + "&ind=" + encodeURIComponent("ema:23") + "&job=" + ji)]);
+      const okC = rc.ok && !!((await rc.json()).candles || []).length, okI = ri.ok && !((await ri.json()).error);
+      const rec = await (await fetch("/asks")).json(), done = (rec.worker || {}).done || [], wallOf = j => { const d = done.filter(a => a.path.includes(j)).pop(); return d ? d.wall : null; };
+      const wc = wallOf(jc), wi = wallOf(ji), light = okC && okI && wc != null && wi != null && wc < OWN_S && wi < OWN_S;
+      const rose = await until(() => { paint(); const c = count(); if (c && c.total === c1.total && c.done > c1.done) { c2 = c; return true; } return false; }, 300000);
+      const stillMade = what("chart").includes(paneWhat);
+      const d = activeInds.find(x => x.id === signalIndId);
+      if (d) { activeInds.splice(activeInds.indexOf(d), 1); }
+      flush(); paint();
+      const after = what("chart"), gone = !!d && !after.includes("the strategy: ") && !after.includes(nm);
+      ok = said && light && rose && stillMade && gone;
+      note += "in " + Math.round((Date.now() - t0s) / 1000) + " s · the chart's line '" + chartWhat.slice(0, 200) + "' holds the Strategy pane's '" + paneWhat.slice(0, 120) + "' " + said + " · names done " + (c1 ? c1.done + " of " + c1.total : "none") + " then " + (c2 ? c2.done + " of " + c2.total : "none") + " " + rose
+        + " · another name meanwhile: candles " + okC + " in " + wc + " s, an indicator " + okI + " in " + wi + " s (the ask record) " + light + " · the chip removed, the line '" + after.slice(0, 160) + "' " + gone;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      setStrategy("none"); if (skWas !== "none" && !skWas.startsWith("saved:")) { setStrategy(skWas); }
+      activeInds.splice(n0); flush();
+      await post("/saved?do=delete&name=" + encodeURIComponent(nm), {}).catch(() => {}); await savedLoad();
+      back();
+    }
+    log(ok, NAME, note);
+  });
   await step("a measure's word says what its number is at every size: no menu of the List or the map names a day", async () => {
     const said = id => [...$(id).options].map(o => o.textContent);
     const named = [...said("rankMetric"), ...said("sizeMetric"), ...said("colorMetric")].filter(w => /\bdays?\b|\bdaily\b/i.test(w));

@@ -102,7 +102,11 @@ def waits_into(d):
     _TL.waits = d
 
 
-MAKING_WAITS = ("the engine's run being made", "a run another ask is making", "a book another ask is making")   # THE WAITS THAT ARE A RUN BEING MADE, named once: the ask's waits under these names are the making of what the ask needs, which the server says at the pane (get_progress) and does not count against the standard (serve.py)
+RUN_MADE = "the engine's run being made"          # an ask waiting on the making of the run it needs (strategy._shared_run)
+RUN_TURN = "a turn among the strategies being made"   # ... while that making waits for its turn among the makings on the machine (strategy._turn: "waiting for N strategies being made before it")
+RUN_ELSEWHERE = "a run another ask is making"     # a kept run another ask makes (kept.go)
+BOOK_ELSEWHERE = "a book another ask is making"   # a book another ask makes (strategy.book_fills)
+MAKING_WAITS = (RUN_MADE, RUN_TURN, RUN_ELSEWHERE, BOOK_ELSEWHERE)   # THE WAITS THAT ARE A RUN BEING MADE, named once - the engine writes these names and no others: the ask's waits under them are the making of what the ask needs, which the server says at the pane (get_progress) and does not count against the standard (serve.py)
 
 
 def waited(name, seconds):
