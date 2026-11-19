@@ -5212,14 +5212,14 @@ function tradedSubjects() {                       // THE NAMES THE SHOWN RUN HEL
   return first.filter(([tk]) => chartable(tk)).sort((p, q) => (p[1] - q[1]) || (p[0] < q[0] ? -1 : 1)).map(([tk]) => [B.names[tk] || tickerOf(tk), (INSTR[tk] && INSTR[tk].name) || "", tk]);
 }
 function chartSubjects(t) {                        // THE SUBJECTS (the need's): a fixed head (the single chart's companions above it; a stack's SPY, then QQQ behind its box) and a tail (the single chart; the sector ETFs; the circles; the lineages) in the window's served order
-  const masked = !!(_quiz && !_quiz.revealed), stack = masked || (stackMode === "traded" && !panelOpen) ? "" : stackMode;   // a masked quiz is the single chart alone: its fence beats the mode; a closed Strategy pane puts no strategy on the chart
+  const masked = !!(_quiz && !_quiz.revealed), traded = stackMode === "traded" && panelOpen ? tradedSubjects() : [], stack = masked || (stackMode === "traded" && !traded.length) ? "" : stackMode;
   const comp = masked ? [] : COMPANIONS.filter(([box]) => $(box).checked).map(([, tk, nm]) => [tk, nm, held(tk)]).filter(x => x[2]);
   let head = [], tail = [], mT = null, lin = null, circles = [];
   if (!stack) {
     if (!t || !chartable(t)) { return null; }      // nothing to chart: no block stays
     head = comp.filter(x => x[2] !== t); tail = [[tickerOf(t), (INSTR[t] && INSTR[t].name) || "", t]];
   } else if (stack === "traded") {
-    tail = tradedSubjects();                        // no head: a row a name held in the window, each its own chart
+    tail = traded;                                  // no head: a row a name held in the window, each its own chart
   } else {
     const spy = ["SPY", "S&P 500", held("SPY")];
     head = [spy, ...comp.filter(x => x[2] !== spy[2])];
@@ -9260,13 +9260,13 @@ const btLegs = (() => { let memoFor = null, memo = null; return derive(() => {  
   const R = M.state === "ready" ? M : (M.state === "loading" && K && K.sk === M.sk && K.sig === M.sig) ? K : null;
   if (!R) { return null; }
   const C = R.E._args ? _btChartS.at(...R.E._args) : null, E = C && !C.loading && !C.err ? C : null;   // THE CHART'S TRADES (2026-11-07): the run through the data as it stands, at the chart's closes - never the pane's run, valued at its own
-  if (!E) { return memo && memo.sk === R.sk ? memo : null; }   // on their way: the same strategy's trades as last landed
+  if (!E) { return memo && memo.sk === R.sk && memo.sig === R.sig ? memo : null; }   // on their way: the same strategy's trades as last landed
   if (E === memoFor) { return memo; }  // the same run: the same maps (a chart's picture compares them by identity)
   const bt = E.bt, legsBy = new Map(), addsBy = new Map();
   for (const L of bt.legs) { if (!legsBy.has(L.ticker)) { legsBy.set(L.ticker, []); } legsBy.get(L.ticker).push(L); }
   if (bt.adds) { for (const di in bt.adds) { for (const a2 of bt.adds[di]) { if (a2.price != null) { if (!addsBy.has(a2.tk)) { addsBy.set(a2.tk, []); } addsBy.get(a2.tk).push({ t: +di, v: a2.price, stage: a2.stage }); } } } }
   const sleeves = E.mix ? E.mix.sleeves.map(x => x.name) : [];   // a mix's accounts in order - its sleeves, or every pair of a set's pairs: a lane each, on a chart of a name it held in the window
-  memoFor = E; memo = markRaw({ sk: R.sk, legsBy, addsBy, all: bt.legs, sleeves, word: E.mix && E.mix.pairs ? "pair" : "sleeve", names: E.names || {}, readDs: readChipsOf(E.reads, E.mix ? E.mix.sleeves.map(x => x.name) : []) });
+  memoFor = E; memo = markRaw({ sk: R.sk, sig: R.sig, legsBy, addsBy, all: bt.legs, sleeves, word: E.mix && E.mix.pairs ? "pair" : "sleeve", names: E.names || {}, readDs: readChipsOf(E.reads, E.mix ? E.mix.sleeves.map(x => x.name) : []) });
   return memo;
 }); })();
 const btLegsShown = derive(() => {                 // THE LEGS HELD IN THE SHOWN WINDOW, by name: a leg whose held span - its buy to its last sell, an open one to where it is marked - meets the window [a, b) (one carried in from before the window counts); the stack of the names traded is made of them: its rows, each row's lanes and the reads under it

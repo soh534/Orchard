@@ -9042,11 +9042,16 @@
       if (saved.error) { throw new Error("the save: " + saved.error); }
       await savedLoad(); paint();
       if (!(await until(() => [...$("strategy").options].some(o => o.value === "saved:" + nm && !o.disabled), 15000))) { throw new Error("the saved strategy is not offered"); }
+      const sma = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 20 }); activeInds.push(sma); flush();   // a line of the chart's own, drawn before the pick: what must stay drawn while the run is made
+      const lineOf = () => [...document.querySelectorAll("#priceChart text.lineEnd")].some(e => e.textContent === indLabel(sma));
+      if (!(await until(() => { paint(); return lineOf(); }, 30000))) { throw new Error("the chart's own line was not drawn before the pick"); }
+      const picture = () => { const pc = document.querySelector("#priceChart"), W = _drawnWin; return { svg: !!pc, candles: !!pc && !!W && W.bv.n > 0 && pc._ch && pc._ch.bv === W.bv ? W.bv.candleTo(W.b) - Math.max(0, W.bv.candleFrom(W.a)) + 1 : 0, line: lineOf(), marks: document.querySelectorAll("#stockBody rect.tbox, #stockBody rect.tstrip").length, tk: pc && pc._ch ? pc._ch.t : null }; };   // the chart's own picture as the page draws it: its svg, the candles of the view it drew, its indicator's line, any trade mark
+      const pictureWords = P => "svg " + P.svg + ", candles " + P.candles + ", line " + P.line + ", trade marks " + P.marks + ", of " + (P.tk ? tickerOf(P.tk) : "none");
       $("strategy").value = "saved:" + nm; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
       const chipD = activeInds.find(x => x.id === signalIndId);
       note = "picked: the pick " + $("strategy").value + ", its chip " + (chipD ? chipD.saved : "none") + " · ";
-      let c1 = null, c2 = null, paneWhat = "", chartWhat = "";
-      const counted = await until(() => { paint(); const c = count(); if (c && c.total > 1 && what("chart")) { c1 = c; paneWhat = what("strategy"); chartWhat = what("chart"); return true; } return false; }, 300000);
+      let c1 = null, c2 = null, paneWhat = "", chartWhat = "", P1 = null, P2 = null;
+      const counted = await until(() => { paint(); const c = count(); if (c && c.total > 1 && what("chart")) { c1 = c; paneWhat = what("strategy"); chartWhat = what("chart"); P1 = picture(); return true; } return false; }, 300000);
       const said = counted && !!paneWhat && paneWhat.startsWith("the strategy: ") && chartWhat.includes(paneWhat);
       const other = ID.MSFT, q = "ticker=" + encodeURIComponent(other) + "&res=1D&t0=" + _calT.pre[_dayIdx.get("2025-01-02")] + "&t1=" + _life[1] + "&eth=0", jc = "making-c-" + Date.now(), ji = "making-i-" + Date.now();
       selectedTicker = other; paint();
@@ -9056,13 +9061,48 @@
       const wc = wallOf(jc), wi = wallOf(ji), light = okC && okI && wc != null && wi != null && wc < OWN_S && wi < OWN_S;
       const rose = await until(() => { paint(); const c = count(); if (c && c.total === c1.total && c.done > c1.done) { c2 = c; return true; } return false; }, 300000);
       const stillMade = what("chart").includes(paneWhat);
+      await until(() => { paint(); P2 = picture(); return P2.svg && P2.candles > 0 && P2.line; }, 15000); P2 = picture();
+      const stands = P => !!P && P.svg && P.candles > 0 && P.line && P.marks === 0;   // THE CHART KEEPS ITS PICTURE WHILE THE RUN IS MADE: its svg in the page, the view's candles, its indicator's line, none of the strategy's trades yet
       const d = activeInds.find(x => x.id === signalIndId);
       if (d) { activeInds.splice(activeInds.indexOf(d), 1); }
       flush(); paint();
       const after = what("chart"), gone = !!d && !after.includes("the strategy: ") && !after.includes(nm);
-      ok = said && light && rose && stillMade && gone;
-      note += "in " + Math.round((Date.now() - t0s) / 1000) + " s · the chart's line '" + chartWhat.slice(0, 200) + "' holds the Strategy pane's '" + paneWhat.slice(0, 120) + "' " + said + " · names done " + (c1 ? c1.done + " of " + c1.total : "none") + " then " + (c2 ? c2.done + " of " + c2.total : "none") + " " + rose
+      ok = said && light && rose && stillMade && gone && stands(P1) && stands(P2);
+      note += "in " + Math.round((Date.now() - t0s) / 1000) + " s · the chart's own picture while it is made: at " + (c1 ? c1.done + " of " + c1.total : "none") + " (" + (P1 ? pictureWords(P1) : "none") + ") " + stands(P1) + ", at " + (c2 ? c2.done + " of " + c2.total : "none") + " (" + (P2 ? pictureWords(P2) : "none") + ") " + stands(P2) + " · the chart's line '" + chartWhat.slice(0, 200) + "' holds the Strategy pane's '" + paneWhat.slice(0, 120) + "' " + said + " · names done " + (c1 ? c1.done + " of " + c1.total : "none") + " then " + (c2 ? c2.done + " of " + c2.total : "none") + " " + rose
         + " · another name meanwhile: candles " + okC + " in " + wc + " s, an indicator " + okI + " in " + wi + " s (the ask record) " + light + " · the chip removed, the line '" + after.slice(0, 160) + "' " + gone;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      setStrategy("none"); if (skWas !== "none" && !skWas.startsWith("saved:")) { setStrategy(skWas); }
+      activeInds.splice(n0); flush();
+      await post("/saved?do=delete&name=" + encodeURIComponent(nm), {}).catch(() => {}); await savedLoad();
+      back();
+    }
+    log(ok, NAME, note);
+  });
+  // ... and the small case: a saved strategy over the sector funds (a run that lands in seconds) - when it lands the strategy's trades ARE on the chart and its wait line is gone
+  await step("a strategy being made says so on the chart, and when it lands draws its trades there: a saved strategy over the sector funds, its run landed, the chart holds the names' picture with the strategy's trade marks and the wait line has none of it", async () => {
+    const NAME = "a strategy being made says so on the chart, and when it lands draws its trades there: a saved strategy over the sector funds, its run landed, the chart holds the names' picture with the strategy's trade marks and the wait line has none of it";
+    const back = await stage({ chart: ID.AAPL, panels: ["strategy"] });
+    let ok = false, note = "";
+    const skWas = $("strategy").value, n0 = activeInds.length, nm = "the suite's small strategy made";
+    const post = (u, b) => fetch(u, { method: "POST", body: JSON.stringify(b) }).then(r => r.json());
+    const chartSays = () => { const h = waitHost("chart"); return h && h.style.display !== "none" ? (h.dataset.what || "") : ""; };
+    try {
+      const num = 100 + (Date.now() % 1000003) / 1e6;   // its own number: a run nothing holds
+      const row = (what, o) => Object.assign({ src: "close~s/1D", what, obj: { num } }, o);
+      const lines = o => ({ buy: [{ exec: "next_open", while: [row("above", o)] }], sell: [{ exec: "next_open", while: [row("below", o)] }] });
+      const rule = Object.assign(lines({}), { universe: { kind: "sectorfunds" }, slots: 3 });
+      const spec = "rule:" + b64url(JSON.stringify(rule)), saved = await post("/saved?do=save&name=" + encodeURIComponent(nm), { rule: lines({ res: "1D" }), universe: rule.universe, slots: rule.slots, spec, key: "rule" });
+      if (saved.error) { throw new Error("the save: " + saved.error); }
+      await savedLoad(); paint();
+      if (!(await until(() => [...$("strategy").options].some(o => o.value === "saved:" + nm && !o.disabled), 15000))) { throw new Error("the saved strategy is not offered"); }
+      $("strategy").value = "saved:" + nm; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      let R = null;
+      const landed = await until(() => { paint(); const F = stratFrame.value; R = F && F.args ? _btChartS.at(...F.args) : null; return !!R && !R.loading && !R.err; }, 300000);
+      const marks = () => document.querySelectorAll("#stockBody rect.tbox, #stockBody rect.tstrip").length;
+      const drawn = await until(() => { paint(); return !!document.querySelector("#priceChart") && marks() > 0 && !chartSays().includes("the strategy: "); }, 60000);
+      ok = landed && drawn;
+      note = "its trades landed " + landed + (R && R.err ? " with an error: " + R.err : "") + " · the chart's svg " + !!document.querySelector("#priceChart") + ", trade marks " + marks() + ", the wait line '" + chartSays().slice(0, 120) + "' · drawn with its trades and no wait " + drawn;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       setStrategy("none"); if (skWas !== "none" && !skWas.startsWith("saved:")) { setStrategy(skWas); }
