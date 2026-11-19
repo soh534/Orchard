@@ -10710,10 +10710,8 @@
       for (let e = 0; e < A.length - 1 && e + 1 <= settled; e++) { if (!pos && up(e)) { wantAt.push(e + 1); pos = true; } else if (pos && dn(e)) { pos = false; } }
       const R1 = r1.rects[ruleSpec] || [], boxes1 = R1.length >= 3 && R1.map(x => x.a).join() === wantAt.join() && R1.filter(x => x.why !== "open").every(x => dn(x.b - 1));
       const dbg = [...R1.map(x => x.a).filter(a => !wantAt.includes(a)).map(a => "engine-only a=" + a + " why=" + JSON.stringify(R1.find(x => x.a === a)) + " A[a-2..a]=" + [a - 2, a - 1, a].map(i => A[i]).join("/") + " B=" + [a - 2, a - 1, a].map(i => B[i]).join("/")), ...wantAt.filter(a => !R1.some(x => x.a === a)).map(a => "hand-only a=" + a)].join(" ; ") + " (len " + A.length + ", settled " + settled + ", first B known at " + B.findIndex(x => x != null) + ")";
-      const c2 = await cjOf(SZ2), r2 = await indOf(SZ2, [ruleSpec, smaSpec]), R2 = r2.rects[ruleSpec] || [];
-      const A2 = c2.map(x => x.c), B2 = r2.cols[smaSpec], settled2 = c2.findLastIndex(x => !x.forming), want2 = []; let pos2 = false;   /* the same hand rule at the second size */
-      for (let e = 0; e < A2.length - 1 && e + 1 <= settled2; e++) { if (!pos2 && known(A2[e], B2[e]) && A2[e] > B2[e]) { want2.push(e + 1); pos2 = true; } else if (pos2 && known(A2[e], B2[e]) && A2[e] < B2[e]) { pos2 = false; } }
-      const boxes2 = R2.length >= 3 && R2.map(x => x.a).sort((p, q) => p - q).join() === want2.join();
+      const c2 = await cjOf(SZ2), r2 = await indOf(SZ2, [ruleSpec]), R2 = r2.rects[ruleSpec] || [];
+      const hostOf = t => c2.findIndex(c => c.t <= t && t < c.tEnd), want2 = wantAt.map(i => hostOf(c1[i].t)), boxes2 = R2.length >= 3 && R2.map(x => x.a).sort((p, q) => p - q).join() === want2.sort((p, q) => p - q).join();   /* the rule's rows read their own candles: its entries are the same moments on every chart, hosted on this size's candles */
       // 3. THE STRATEGY: three inputs in order, each offering only what is defined
       const S = addRow("strategy");
       const rulesOnChart = activeInds.filter(x => x.key === "rule").map(x => String(x.id));
