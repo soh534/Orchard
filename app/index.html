@@ -2639,7 +2639,7 @@ function refSpec(r) {                                // A LINE IN A ROW AS THE E
   if (r.chip === "candle") { if (!r.part) { return null; } const on_ = r.on || (r.cl ? lineKey() : ""), tag = on_ || r.res ? "~s" + on_ + (r.res ? "/" + r.res : "") : ""; return rankWrap(r, r.part, tag); }   // the candle's part, read as is or as its rank
   if (r.chip === "position") { return r.part ? (r.fam || "position") + ":" + r.part + (r.part === "held" && r.res ? "~s/" + r.res : "") : null; }   // a position row's family (subjects._position): one leg's ("position") or all a rule of the member holds of the group ("group")   // THE POSITION'S LINES (2026-10-17 / 18): the book's entry price, share sold, the candles held on its candles
   if (r.chip === "trade") { return r.part ? "trade:" + r.part : null; }   // THE LAST TRADE'S LINE (2026-10-18): its gain in percent
-  const x = activeInds.find(y => y.id === r.chip); if (!x || x.key === "rule") { return null; }
+  const x = activeInds.find(y => y.id === r.chip); if (!x || STRATEGY_KEYS.includes(x.key)) { return null; }
   if (r.member || isAcross(r.rank)) { const s_ = indSpec(x, 0, 10), lead = r.member ? (r.rank === "member" ? "rank" : null) : r.rank; return !s_ ? null : lead ? s_.replace(/^(.*?)((?:~s[^()]*)?)$/, lead + "($1)$2") : s_; }   // A GROUP ROW READS THE SAME CHIP ACROSS ITS MEMBERS (the highest or the lowest of them: indicators.EXTREMES, the server's read-as of a group subject)   // THE MEMBER'S LINE: the chip drawn for each member, read for the member - as is, or its rank inside the group on view (each(rank(L)))
   if (!r.on && !r.cl && (!r.res || !rowHasOwnSize(r)) && !r.rank) { return indSpec(x, 0, 10); }   // the row changes nothing: the chip's own spec, whole (a two-sided chip carries its sizes inside - a tag after it was a second size, found on the live sleeves 2026-10-23)
   const base = indSpecLine(x, 0, 10); if (!base) { return null; }
@@ -2762,10 +2762,7 @@ function savedChip(name) {
 function addSaved(name) {                            // A SAVED STRATEGY ADDED (2026-10-15): each indicator its rows read - the one on the chart that computes the same line, else added from the recipe - then its lines on those
   const R = _savedStrats[name]; if (!R) { return null; }
   if (R.board) {                                     // A SAVED BOARD: a strategy that reads no rule - its collection, its heights, its costs
-    const S = chipOf({ key: "strategy", id: _indSeq++, color: pickIndColor(), ruleId: "none", universe: JSON.parse(JSON.stringify(R.universe)), board: { ...R.board }, saved: name });
-    if (R.costs) { S.costs = { ...R.costs }; }
-    activeInds.push(S);
-    return S;
+    return strategyChipOf("none", { universe: R.universe, board: R.board, costs: R.costs, saved: name });
   }
   const born = {};                                  // the chips added here, by what they compute: a chip of a group says its spec once the server's word has landed
   const idOf = spec => { if (spec != null && spec in born) { return born[spec]; } const x = spec == null ? null : activeInds.find(y => !STRATEGY_KEYS.includes(y.key) && indSpec(y, 0, 10) === spec); return x ? x.id : null; };
@@ -2809,13 +2806,22 @@ function addSaved(name) {                            // A SAVED STRATEGY ADDED (
   const reads = [...new Set(ruleRows(d.rule).map(r => r.chip).filter(c => typeof c === "number"))].map(lineById).filter(Boolean).map(x => indSpec(x, 0, 10));
   Promise.all(reads.map(vocabLanded)).then(() => { const now = activeInds.find(x => x.id === d.id); if (now) { deriveMember(now.rule); respell(now.rule); } });   // whether a line is drawn for each member is the server's word (ruleVocab), which has not landed for a chip just added: the kind is derived again where the word is known
   if (!own) { return d; }
-  const S = chipOf({ key: "strategy", id: _indSeq++, color: pickIndColor(), ruleId: d.id, saved: name });
-  if (R.costs) { S.costs = { ...R.costs }; }
-  if (R.holding) { S.holding = JSON.parse(JSON.stringify(R.holding)); }   // A HOLDING (library/holding.py): its set, its grouping and its legs, carried as saved (its editor is not built yet)
-  if (R.universe) { S.universe = JSON.parse(JSON.stringify(R.universe)); }   // what it trades (2026-10-20)
-  if (R.slots >= 1) { S.slots = R.slots; }           // and its slots (2026-10-24)
+  return strategyChipOf(d.id, { universe: R.universe, slots: R.slots >= 1 ? R.slots : null, holding: R.holding, costs: R.costs, saved: name });   // a holding (library/holding.py) is carried as saved (its editor is not built yet)
+}
+function strategyChipOf(ruleId, own) {               // THE ONE MAKER OF A STRATEGY CHIP, from its rule chip's number (or "none": a board reads no rule) and what it trades, its money, its costs and its saved name: a saved strategy added and an old kept layout's rule chip that carried a universe both come through here
+  const S = chipOf({ key: "strategy", id: _indSeq++, color: pickIndColor(), ruleId });
+  for (const k of ["universe", "slots", "board", "holding", "costs", "saved"]) { if (own[k] != null) { S[k] = JSON.parse(JSON.stringify(own[k])); } }
   activeInds.push(S);
   return S;
+}
+function splitOldRules() {                           // A KEPT LAYOUT'S OLD RULE CHIP THAT CARRIED A UNIVERSE, A HOLDING OR A BOARD was a rule and a strategy in one: on load it becomes its two parts - the rule chip (its rows, unnamed, as a saved strategy's rule is) and the strategy chip (that rule, what it trades, its money) - never a rule chip that asks a spec with a universe
+  for (const d of activeInds.filter(x => x.key === "rule" && (x.universe || x.holding || x.board))) {
+    const own = { universe: d.universe, slots: d.slots, board: d.board, holding: d.holding, costs: d.costs, saved: d.saved };
+    for (const k of Object.keys(own)) { delete d[k]; }
+    const S = strategyChipOf(d.board ? "none" : d.id, own);   // a board reads no rule: its rows go with it
+    if (own.board) { activeInds.splice(activeInds.indexOf(d), 1); }
+    if (signalIndId === d.id) { signalIndId = S.id; }
+  }
 }
 function recipeWhole(d) {                            // A RECIPE IS SAVED WHOLE - the one owner of "this strategy can be saved": the recipe as the page asks it (a saved strategy is its spec), or why it waits. The save's offer (its button) and its act (savedDo) both read it, each at its own moment, so a click the frame has not redrawn for yet sends nothing the store refuses
   const R = recipeOf(d);
@@ -2969,6 +2975,7 @@ function ruleExecHtml(d, esc) {                      // the editor's execution r
   return h;
 }
 function ruleServer(d, a, b, rows) {                 // the chip's rule as the engine reads it - or null while any part is unfinished or names an indicator that is gone; `rows`: each line's execution not asked yet (the panel asks what each line can take)
+  if (d.key === "strategy") { const c = strategyRule(d); return c ? ruleServer(c, a, b, rows) : null; }   // A STRATEGY IS BUILT BY THE SAME BUILDER: its rule chip's rows with its own collection, money and costs
   const R = d.rule;
   if (R && d.board) {                                // A BOARD HAS NO ROWS (2026-11-05): unfinished while its universe names nothing or a number is not typed
     const u = d.universe, B = d.board;
@@ -3057,6 +3064,7 @@ function ruleLineWords(ln, side) {
   return cs.length ? share + "whenever " + cs.map(cond).join(" and ") : "(an empty line)";
 }
 function ruleText(d) {                               // the rule as one line of words - the chip's label and the editor's footer
+  if (d.key === "strategy") { const c = strategyRule(d); return c ? ruleText(c) : "(no rule)"; }   // a strategy's words are its composition's
   const R = d.rule; if (!R) { return "(no rule)"; }
   if (ruleOld(d)) { return ruleOldWhy(d) + " - remove it and add it again"; }
   if (d.board) { const B = d.board; return "on " + universeWords(d) + " \u00b7 the money by height: SMA " + B.n + " of the log close at " + sizeWords(B.size) + " candles, a gap of " + +(B.d * 100).toFixed(6) + " % worth twice the money, re-set at each " + sizeWords(B.reset) + " candle"; }
@@ -3289,7 +3297,7 @@ function rowsReading(id) {                           // how many sides of how ma
 }
 function rowResubject(r) {                           // A ROW'S SUBJECT MOVED: its line goes with it, the same line of the new subject - this chip where the row alone made and reads it, else the one on the chart or a new one beside it
   const x = typeof r.chip === "number" ? lineById(r.chip) : null;
-  if (!x || x.key === "rule") { return; }
+  if (!x || STRATEGY_KEYS.includes(x.key)) { return; }
   const over = r.gsub ? { grp: JSON.parse(JSON.stringify(r.grp)) } : r.on ? { on: r.on } : {}, whose = o => canon({ grp: o.grp || null, on: o.on || null });
   if (whose(x) === whose(over)) { return; }
   const def = o => { const c2 = { ...o }; for (const f of ["id", "color", "byRow", "hide", "grp", "on"]) { delete c2[f]; } return canon(c2); };
@@ -6490,6 +6498,7 @@ function loadView() {
   $("indUnit").dispatchEvent(new Event("change"));   // the k box named for the restored unit
   if ("selectedTicker" in v) { selectedTicker = v.selectedTicker; }
   if ("signalIndId" in v) { signalIndId = v.signalIndId; }
+  splitOldRules();                                   // an old rule chip with a universe is a rule chip and a strategy chip now (after the Signal test's chip is read: the test follows it to the strategy)
   if ("_sigStock" in v) { _sigStock = v._sigStock || null; }   // the test's own stock rides with the layout (the writer is bypassed here on purpose: a restore is not an event)
   else if (v.strategy === "signal" && v.selectedTicker) { _sigStock = v.selectedTicker; }   // a layout saved before the test had a stock of its own (2026-09-14): its stock was the pin then - the one-time reading of the old format
   if ("signalExec" in v) { signalExec = v.signalExec; }
