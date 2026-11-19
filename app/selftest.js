@@ -7583,6 +7583,26 @@
         const fr = gs.map(g => ({ g, f: g.querySelector("rect.stframe"), ps: [...g.querySelectorAll("path.stline")], ref: g.querySelector("line"), held: g.dataset.held, res: g.querySelector("text.stresult"), hd: g.querySelector("text.stheld") }));
         const resTxt = s_ => (s_.result >= 0 ? "+" : "") + s_.result.toFixed(1) + "%" + (s_.open ? " (open)" : "");
         let paneBad = [];
+        // 3a. A STRETCH'S LINE ENDS AT ITS RESULT: read from the drawing alone (the 100 line and one drawn point of a served value give the pane's straight scale); a stretch that has ended (not open, its own last candle in view) has one more point than its candles, at the frame's right edge, at 100 + its result; an open one, or one running past the view, ends at its last served value
+        const endsAtResult = (vs_, ia_, ib_) => {
+          const bad = [], bites = [], gs_ = [...document.querySelectorAll("g.stretch")]; let ended = 0;
+          gs_.forEach((g, i) => {
+            const s_ = vs_[i], f = g.querySelector("rect.stframe"), ref = g.querySelector("line"), ps = [...g.querySelectorAll("path.stline")];
+            if (!s_ || !f || !ref || ps.length > 1) { bad.push("stretch " + i + ": no frame, 100 line or single line"); return; }
+            if (!ps.length) { if (s_.vals.some((v, j) => v != null && s_.a + j >= ia_ && s_.a + j <= ib_)) { bad.push("stretch " + i + " has values in view and draws no line"); } return; }   // a stretch none of whose values is known in view draws no line
+            const nums = (ps[0].getAttribute("d").match(/-?\d+(\.\d+)?/g) || []).map(Number), pts = []; for (let j = 0; j + 1 < nums.length; j += 2) { pts.push([nums[j], nums[j + 1]]); }
+            const fx = +f.getAttribute("x"), fw = +f.getAttribute("width"), y100 = +ref.getAttribute("y1");
+            const lead = s_.a >= ia_ && !s_.cut ? 1 : 0, inView = []; for (let t = Math.max(ia_, s_.a); t <= Math.min(ib_, s_.b); t++) { if (s_.vals[t - s_.a] != null) { inView.push(s_.vals[t - s_.a]); } }
+            let k = -1; inView.forEach((v, j) => { if (Math.abs(v - 100) > 0.5 && (k < 0 || Math.abs(v - 100) > Math.abs(inView[k] - 100))) { k = j; } });   // the point farthest from 100: the scale read by it is the least spoilt by the path's rounding to a tenth of a pixel
+            if (k < 0) { bad.push("stretch " + i + ": no served value apart from 100 to read the scale by"); return; }
+            const per = (pts[lead + k][1] - y100) / (inView[k] - 100), last = inView[inView.length - 1], closed = !s_.open && s_.b <= ib_;
+            const want = closed ? 100 + s_.result : last, end = pts[pts.length - 1];
+            if (closed) { ended++; if (Math.abs(s_.result - (last - 100)) > 0.05) { bites.push(i + ": last value " + last.toFixed(2) + ", result " + s_.result.toFixed(2)); } if (Math.abs(end[0] - (fx + fw)) > 0.6) { bad.push("stretch " + i + " ends at x " + end[0] + ", not its frame's right edge " + (fx + fw)); } }
+            if (Math.abs(end[1] - (y100 + (want - 100) * per)) > 0.6) { bad.push("stretch " + i + (closed ? " (ended)" : " (open or running on)") + " ends at y " + end[1] + ", drawn value " + (100 + (end[1] - y100) / per).toFixed(2) + ", wanted " + want.toFixed(2) + (closed ? " (its result, its last value " + last.toFixed(2) + ")" : "")); }
+          });
+          return { bad, bites, ended, open: vs_.filter(s_ => s_.open).length };
+        };
+        const end1 = endsAtResult(vis, ia, ib);
         fr.forEach((q, i) => {
           const s_ = vis[i]; if (!s_ || !q.f || !q.ref) { paneBad.push("frame " + i + " missing"); return; }
           const fx = +q.f.getAttribute("x"), fw = +q.f.getAttribute("width"), y100 = +q.ref.getAttribute("y1");
@@ -7685,6 +7705,7 @@
             if (!s_.open && !at(bx + bw + slot / 2)) { bandBad.push("band " + i + " ends where no box begins or ends (candle " + s_.b + ")"); }
           }
         });
+        const end2 = endsAtResult(vis2, ia2, ib2);
         if (window.__holdForShot) { window.__shotReady = true; await until(() => !!window.__shotTaken, 90000); }   // a picture of the chart as the step leaves it, taken from outside when asked
         // 6. SCROLLED so that a stretch begins left of the view: its line starts at its first value there, never at the 100 line unless it is 100; a stretch whose first candle is in view still starts at 100
         const iS = r2.st.findIndex((s_, i) => keep(r2, s_.a) && s_.b - s_.a >= 2 && !!r2.st[i + 1] && r2.st[i + 1].b < r2.cs.length);
@@ -7708,8 +7729,9 @@
           });
           scroll = { ok: bad3.length === 0 && began >= 1 && cutLeft >= 1, note: "the view from candle " + ia3 + ": " + cutLeft + " stretch begun left of it, " + began + " begun in it, " + JSON.stringify(bad3.slice(0, 3)) };
         }
-        ok = ok && f1.bad.length === 0 && f1.count >= 4 && f2.bad.length === 0 && f2.count >= 4 && f2.count === f1.count && vals2.bad.length === 0 && vals2.counted > 20 && bandBad.length === 0 && bandWhole >= 2 && scroll.ok;
-        note += " · by the boxes at " + SIZES[0] + ": " + f1.count + " stretches, apart " + JSON.stringify(f1.bad.slice(0, 3)) + "; at " + SIZES[1] + ": " + f2.count + ", apart " + JSON.stringify(f2.bad.slice(0, 3))
+        ok = ok && f1.bad.length === 0 && f1.count >= 4 && f2.bad.length === 0 && f2.count >= 4 && f2.count === f1.count && vals2.bad.length === 0 && vals2.counted > 20 && bandBad.length === 0 && bandWhole >= 2 && scroll.ok && end1.bad.length === 0 && end1.bites.length >= 1 && end1.ended >= 1 && end2.bad.length === 0 && end2.bites.length >= 1 && end2.ended >= 1;
+        note += " · the line ends at its result, at " + SIZES[0] + ": " + end1.ended + " ended, " + end1.open + " open, apart " + JSON.stringify(end1.bad.slice(0, 3)) + ", biting (last value vs result) " + JSON.stringify(end1.bites.slice(0, 3)) + "; at " + SIZES[1] + ": " + end2.ended + " ended, " + end2.open + " open, apart " + JSON.stringify(end2.bad.slice(0, 3)) + ", biting " + JSON.stringify(end2.bites.slice(0, 3))
+          + " · by the boxes at " + SIZES[0] + ": " + f1.count + " stretches, apart " + JSON.stringify(f1.bad.slice(0, 3)) + "; at " + SIZES[1] + ": " + f2.count + ", apart " + JSON.stringify(f2.bad.slice(0, 3))
           + " · the values at " + SIZES[1] + " " + vals2.counted + " candles (" + vals2.nones + " none), apart " + JSON.stringify(vals2.bad.slice(0, 3)) + " · its bands " + bs2.length + " of " + vis2.length + " (" + bandWhole + " whole in view), apart " + JSON.stringify(bandBad.slice(0, 3)) + " · scrolled: " + scroll.note;
       } finally { _stripMerge = mergeWas; paint(); }
       return { ok, note };

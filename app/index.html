@@ -3948,7 +3948,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   const vals = [];
   for (const L of lines) { for (let t = a; t <= b; t++) { if (L.arr[t] != null) { vals.push(L.arr[t]); } } }
   if (hist) { for (let t = a; t <= b; t++) { if (hist[t] != null) { vals.push(hist[t]); } } }
-  if (opts.stretches) { vals.push(100); for (const s of opts.stretches) { for (let t = Math.max(a, s.a); t <= Math.min(b, s.b); t++) { if (s.vs[t] != null) { vals.push(s.vs[t]); } } } }   // ONE SCALE for every stretch's chart, the 100 line in it
+  if (opts.stretches) { vals.push(100); for (const s of opts.stretches) { for (let t = Math.max(a, s.a); t <= Math.min(b, s.b); t++) { if (s.vs[t] != null) { vals.push(s.vs[t]); } } if (!s.open && s.b <= b && s.b >= a) { vals.push(100 + s.result); } } }   // ONE SCALE for every stretch's chart, the 100 line in it
   if (bars) { vals.push(0); for (let t = a; t <= b; t++) { if (bars.arr[t] != null) { vals.push(bars.arr[t]); } } }
   if (opts.markers) { for (const mk of opts.markers) { if (mk.t >= a && mk.t <= b && mk.v != null) { vals.push(mk.v); if (mk.lvl != null) { vals.push(mk.lvl); } } } }   // fit the open-price markers too, and a swing's confirmation level
   if (opts.candles) { const c = opts.candles; for (let t = a; t <= b; t++) { if (c.h[t] != null) { vals.push(c.h[t]); } if (c.l[t] != null) { vals.push(c.l[t]); } } }   // candles must fit the full high-low range
@@ -4056,6 +4056,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       defs.append("clipPath").attr("id", id + "f").append("rect").attr("x", x0).attr("y", top).attr("width", w).attr("height", bot - top);
       g.append("rect").attr("class", "stframe").attr("x", x0).attr("y", top).attr("width", w).attr("height", bot - top).attr("fill", "none").attr("stroke", tone("border-2")).attr("stroke-dasharray", s.cut ? "3,2" : null);
       if (pts.length) {
+        if (!s.open && b2 === s.b) { pts.push([x1, y(100 + s.result)]); }   // A STRETCH THAT HAS ENDED HAS ONE MORE POINT THAN ITS CANDLES: its value at the moment it ended (its result, which for all closed is the value at the leaving fills), at the frame's right edge, the mirror of its first point; where the view's right edge cuts it, or it is open, it has none
         if (a2 === s.a && !s.cut) { pts.unshift([x0, y100]); }   // from 100 at the frame's left edge where the stretch's own first candle is that edge: its own base; a stretch begun left of the view starts at the value it has there
         const line = pts.map((p, k) => (k ? "L" : "M") + p[0].toFixed(1) + "," + p[1].toFixed(1)).join(""), area = line + "L" + pts[pts.length - 1][0].toFixed(1) + "," + y100.toFixed(1) + "L" + pts[0][0].toFixed(1) + "," + y100.toFixed(1) + "Z";
         g.append("path").attr("class", "stfill").attr("d", area).attr("fill", tone("up")).attr("opacity", 0.22).attr("clip-path", "url(#" + id + "u)");
