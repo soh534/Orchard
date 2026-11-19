@@ -6723,7 +6723,7 @@
       const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("the editor has no " + p2 + " " + f + ": its controls " + [...ed.querySelectorAll('[data-p="' + p2 + '"]')].map(x => x.dataset.f + "=" + x.value).join(" ") + " · its row " + JSON.stringify(r.rule.buy[0]).slice(0, 300)); } if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
       const opt = (p2, f, key) => [...(el(p2, f) || { options: [] }).options].find(o => o.value === key) || null;
       const optBy = (p2, f, w) => [...(el(p2, f) || { options: [] }).options].find(o => words(o) === w) || null;
-      const tradesRow = !!el("rule", "universe") && /TRADES/.test(ed.textContent) && el("rule", "universe").value === "";   // the TRADES row as on every chart: it trades the chart it is on
+      const tradesRow = !el("rule", "universe") && !el("rule", "money") && !/TRADES|MONEY/.test(ed.textContent);   // a rule is lines and rows only: no TRADES row, no money - what it trades is a strategy's
       while (r.rule.buy.length) { btn("dell", "buy.0"); }
       while (r.rule.sell.length) { btn("dell", "sell.0"); }
       btn("addl", "buy"); btn("addl", "sell");
@@ -6806,7 +6806,7 @@
       const greyedOk = smaRead.greyed && /share price/.test(smaRead.words + " " + smaRead.why) && /^its rank inside this lifelong cluster/.test(smaRead.words) && !retRead.greyed && retRead.words === "its rank inside this lifelong cluster";
       ok = tradesRow && memberWord === "the member" && greyedOk && bottomWords.every(x => !!x) && bottomWords[0] === "enters the bottom" && bottomWords[1] === "leaves the bottom"
         && ids.length >= 3 && ranked > 100 && handWrong === 0 && seam.length === 0 && untagged === 0 && entries >= 3 && members >= 2 && /the member's/.test(said) && sameMoments;
-      note = "the editor: the TRADES row trading this chart " + tradesRow + " · a person's lines " + JSON.stringify(lineWords) + " · subject " + JSON.stringify(memberWord) + " · the SMA 12 read as " + JSON.stringify(smaRead) + " · the return read as " + JSON.stringify(retRead) + " · the bottom's words " + JSON.stringify(bottomWords)
+      note = "the editor: no TRADES row, no money " + tradesRow + " · a person's lines " + JSON.stringify(lineWords) + " · subject " + JSON.stringify(memberWord) + " · the SMA 12 read as " + JSON.stringify(smaRead) + " · the return read as " + JSON.stringify(retRead) + " · the bottom's words " + JSON.stringify(bottomWords)
         + " · the rule: " + said + " · its row reads " + src + " · " + ids.length + " members (" + ids.map(tickerOf).join(" ") + "), " + ranked + " ranks, the hand apart on " + handWrong + " · " + entries + " entries in view over " + members + " members (" + per.join(", ") + ") · every member's entries and exits the hand's, apart on " + JSON.stringify(seam) + " · boxes of no member " + untagged
         + " · at " + runs.map(g_ => g_.res).join(" and ") + " inside the sessions " + lo + " .. " + hi + ": " + said_.map(x => x.length).join(" vs ") + " fills, " + JSON.stringify(notAtOpen) + " not at a session's open, the same " + sameMoments + (sameMoments ? "" : " " + said_.map(x => JSON.stringify(x.slice(0, 6))).join(" vs ")) + " · notes " + JSON.stringify(D.meta.notes || []);
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
@@ -8848,12 +8848,13 @@
   await step("a saved strategy stands once on the chart, a chip is one box: adding it again shows the one there, the Strategy pane's pick reads the same one, an edited one is another; a long chip keeps one border and its cross; the page's frame carries the chips", async () => {
     let ok = false, note = "";
     const n0 = activeInds.length, typeWas = $("indType").value, nm = Object.keys(_savedStrats).find(k => _savedStrats[k].rule && !_savedStrats[k].universe) || Object.keys(_savedStrats).find(k => _savedStrats[k].rule), tkWas = selectedTicker, chartWas = _dockOpen.chart;
-    const copies = () => activeInds.filter(x => x.key === "rule" && x.saved === nm).length;
+    const kindKey = isStrategyRecipe(_savedStrats[nm]) ? "strategy" : "rule";   // a saved rule stands as a rule chip, a saved strategy as its strategy chip (its rule chip beside it, unnamed)
+    const copies = () => activeInds.filter(x => x.key === kindKey && x.saved === nm).length;
     const add = () => { $("indType").value = "saved:" + nm; $("indAdd").click(); flush(); };
     try {
       selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
       add();
-      const one = copies() === 1, d = activeInds.find(x => x.key === "rule" && x.saved === nm);
+      const one = copies() === 1, d = activeInds.find(x => x.key === kindKey && x.saved === nm);
       await until(() => { paint(); return !savedEdited(d); }, 4000);
       d.hide = true; flush();
       add();
@@ -8878,8 +8879,8 @@
     const post = (u, b2) => fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b2) }).then(r2 => r2.json());
     const optOf = n => [...$("strategy").options].find(o => o.value === "saved:" + n);
     try {
-      const names = Object.keys(_savedStrats).filter(k => _savedStrats[k].rule);
-      const every = names.every(k => !!optOf(k)), rightGrey = names.every(k => optOf(k).disabled === !(_savedStrats[k].universe || _savedStrats[k].holding));   // a strategy runs as itself when it names what it trades: a universe, or a holding's set and grouping
+      const names = Object.keys(_savedStrats).filter(k => _savedStrats[k].rule && isStrategyRecipe(_savedStrats[k])), ruleNames = Object.keys(_savedStrats).filter(k => _savedStrats[k].rule && !isStrategyRecipe(_savedStrats[k]));
+      const every = names.every(k => !!optOf(k)), rightGrey = names.every(k => !optOf(k).disabled) && ruleNames.every(k => !optOf(k));   // the pane lists the strategies - a recipe naming what it trades (a universe, a holding, a board) - each a pick; a saved rule is no strategy: it is added from the add row
       const c0 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 50, sres: "1D" });
       activeInds.push(c0);
       const rw = what => ({ chip: c0.id, what, obj: { num: 0 }, not: false });
@@ -8888,9 +8889,9 @@
       await until(() => { paint(); return !!recipeWhole(d).recipe; }, 15000);   // the save is offered once its recipe is whole (its rows' words landed)
       _saveName[d.id] = nm;
       await savedDo(d, "save");
-      const o = optOf(nm), atOnce = !!o && o.disabled && o.textContent.includes("it trades the chart it is on");
+      const o = optOf(nm), ro = [...$("indType").options].find(x => x.value === "saved:" + nm), atOnce = !o && !!ro && ro.parentElement.label === "saved rules";   // a saved rule reaches the add row's "saved rules" at once, never the Strategy pane
       _ruleEdId = d.id;
-      window.chartIsLifelong = () => true; const saysOnLife = ruleEditorHtml().includes("choose the lifelong clusters here");
+      window.chartIsLifelong = () => true; const saysOnLife = !ruleEditorHtml().includes("choose the lifelong clusters here") && !/TRADES/.test(ruleEditorHtml());   // a rule's editor says nothing of what it trades, on a lifelong chart or elsewhere
       window.chartIsLifelong = () => false; const silentElse = !ruleEditorHtml().includes("choose the lifelong clusters here");
       window.chartIsLifelong = lifeWas;
       const wordWas = window.subjectWord;
@@ -8898,7 +8899,7 @@
       const whose = candleWord({}) === "this lifelong cluster's candle (its prices)" && candleWord({ on: "X" }) === "candle";
       window.subjectWord = wordWas;
       ok = names.length > 0 && every && rightGrey && atOnce && saysOnLife && silentElse && whose;
-      note = names.length + " saved rules: every one listed " + every + ", greyed exactly when it names nothing it trades (no universe, no holding) " + rightGrey + " · a save reaches the list at once, greyed with why " + atOnce + " · the editor says it on a lifelong chart " + saysOnLife + ", elsewhere nothing " + silentElse + " · the candle says whose it is " + whose;
+      note = names.length + " saved strategies: every one a pick, no saved rule among them (" + ruleNames.length + ") " + every + "/" + rightGrey + " · a saved rule reaches the add row's saved rules at once, not the pane " + atOnce + " · a rule's editor has no trades words on a lifelong chart " + saysOnLife + ", elsewhere " + silentElse + " · the candle says whose it is " + whose;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       window.chartIsLifelong = lifeWas; activeInds.length = n0; _ruleEdId = edWas; flush();
@@ -10490,11 +10491,12 @@
       const candle = async (p2, part) => { set(p2, "chip", "candle"); set(p2, "part", part); set(p2, "res", "1D"); await settle(p2); };
       await candle("buy.0.while.0", "close"); set("buy.0.while.0", "what", "above"); set("buy.0.while.0", "obj", String(s50.id)); set("buy.0", "exec", "next_open");
       await candle("sell.0.while.0", "close"); set("sell.0.while.0", "what", "below"); set("sell.0.while.0", "obj", String(s50.id)); set("sell.0", "exec", "next_open");
+      const S = strategyChipOf(d.id, {}); _ruleEdId = S.id; flush();   // the strategy over the rule: what it trades and its money are its editor's
       set("rule", "universe", "list");
       set("rule", "universeList", "AAPL, MSFT, NVDA");
-      await until(() => d.universe && d.universe.list && d.universe.list.length === 3, 15000);
+      await until(() => S.universe && S.universe.list && S.universe.list.length === 3, 15000);
       flush(); set("rule", "slots", "3");
-      _savedStrats = Object.assign({}, _savedStrats, { [SAVED]: recipeOf(d) });
+      _savedStrats = Object.assign({}, _savedStrats, { [SAVED]: recipeOf(S) });
       activeInds.splice(n0); _ruleEdId = edWas; flush();
       populateStrategySelect();
       const opt = [...$("strategy").options].find(o => o.value === "saved:" + SAVED), offered = !!opt && opt.parentElement.label === "saved strategies";
@@ -10543,9 +10545,9 @@
       const candle = async (p2, part) => { set(p2, "chip", "candle"); set(p2, "part", part); set(p2, "res", s50.sres); await settle(p2); };
       await candle("buy.0.while.0", "close"); set("buy.0.while.0", "what", "above"); set("buy.0.while.0", "obj", String(s50.id)); set("buy.0", "exec", "next_open");
       await candle("sell.0.while.0", "close"); set("sell.0.while.0", "what", "below"); set("sell.0.while.0", "obj", String(s50.id)); set("sell.0", "exec", "next_open");
-      d.holding = { set: "sectorfunds", grouping: { g: "name" }, legs: [{ share: 1, who: "every" }] }; d.slots = 3;   // its editor is not built yet: the saved form carries it, three positions at once, a third of the book each
-      const spoken = !!ruleServer(d, 0, 10) && JSON.stringify(ruleServer(d, 0, 10).holding) === JSON.stringify(d.holding) && ruleServer(d, 0, 10).slots === 3;
-      _savedStrats = Object.assign({}, _savedStrats, { [SAVED]: recipeOf(d) });
+      const S = strategyChipOf(d.id, { holding: { set: "sectorfunds", grouping: { g: "name" }, legs: [{ share: 1, who: "every" }] }, slots: 3 });   // a strategy over its rule: its editor does not build a holding yet, the saved form carries it - three positions at once, a third of the book each
+      const SR = ruleServer(strategyRule(S), 0, 10), spoken = !!SR && JSON.stringify(SR.holding) === JSON.stringify(S.holding) && SR.slots === 3;
+      _savedStrats = Object.assign({}, _savedStrats, { [SAVED]: recipeOf(S) });
       activeInds.splice(n0); _ruleEdId = edWas; flush();
       populateStrategySelect();
       const opt = [...$("strategy").options].find(o => o.value === "saved:" + SAVED), offered = !!opt && !opt.disabled && opt.parentElement.label === "saved strategies";
@@ -10572,8 +10574,7 @@
     try {
       await until(() => !!_subjects, 15000);
       selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
-      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click(); flush();
-      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id; flush();
+      const d = strategyChipOf("none", {}), ed = $("ruleEd"); _ruleEdId = d.id; flush();   // a board reads no rule: a strategy chip of no rule, its collection and its money chosen in its editor
       const el = f => ed.querySelector('[data-p="rule"][data-f="' + f + '"]');
       const set = (f, v) => { const e2 = el(f); if (!e2) { throw new Error("no control " + f); } e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
       set("universe", "sectorfunds");
@@ -10648,6 +10649,140 @@
       setStrategy("none"); stackClear(); if (stackMode === "sectors") { click($("sectorsBtn")); } activeInds.splice(n0); _ruleEdId = edWas; panelOpen = panelWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); selectedTicker = tkWas; flush();
       for (const p of PICKS) { await fetch("/saved?do=delete&name=" + encodeURIComponent(nm + " " + p), { method: "POST" }).catch(() => {}); }
       await savedLoad();
+    }
+    log(ok, NAME, note);
+  });
+
+  // INDICATOR -> RULE -> STRATEGY (the owner's model): an indicator is a line; a rule is buy / sell lines over indicators - every entry and exit on the
+  // chart on view, no collection, no money; a strategy is a rule, what it trades and its money - the thing that is ON VIEW (the stack of every name it
+  // traded), drawing nothing on a single chart. THE BASE'S SPEC below is the one the old one-entry editor gave for the same choices (SMA 50, close above /
+  // below it, next open, the S&P 500, a fixed slot each, 10), taken once from the base page (ebafbd3) and kept here as a constant.
+  await step("indicator, then rule, then strategy: the rule is lines and rows only and draws every entry on the chart; the strategy is that rule, what it trades and its money, and is what is on view - the stack of the names it traded, nothing of it on a single chart; saved, it comes back whole; a saved rule is no strategy", async () => {
+    const NAME = "indicator, then rule, then strategy: the rule is lines and rows only and draws every entry on the chart; the strategy is that rule, what it trades and its money, and is what is on view - the stack of the names it traded, nothing of it on a single chart; saved, it comes back whole; a saved rule is no strategy";
+    const BASE_SPEC = "rule:eyJidXkiOlt7ImV4ZWMiOiJuZXh0X29wZW4iLCJ3aGlsZSI6W3sic3JjIjoiY2xvc2V-cy8xRCIsIndoYXQiOiJhYm92ZSIsIm9iaiI6eyJzcmMiOiJzbWE6NTB-cy8xRCJ9fV19XSwic2VsbCI6W3siZXhlYyI6Im5leHRfb3BlbiIsIndoaWxlIjpbeyJzcmMiOiJjbG9zZX5zLzFEIiwid2hhdCI6ImJlbG93Iiwib2JqIjp7InNyYyI6InNtYTo1MH5zLzFEIn19XX1dLCJ1bml2ZXJzZSI6eyJraW5kIjoic3A1MDAifSwic2xvdHMiOjEwfQ";
+    const decode = sp => JSON.parse(atob(sp.replace(/^rule:/, "").replace(/-/g, "+").replace(/_/g, "/")));
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker, panelWas = panelOpen, skWas = $("strategy").value, nmS = "the suite's strategy over its rule", nmR = "the suite's rule alone";
+    let ok = false, note = "";
+    const post = u => fetch(u, { method: "POST" }).catch(() => {});
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
+      const SZ = [...$("indSres").options].map(o => o.value).find(v => v), SZ2 = SIZES().find(v => v !== SZ);
+      const addRow = (type, fields) => { $("indType").value = type; $("indType").dispatchEvent(new Event("change")); flush(); for (const [id, v] of Object.entries(fields || {})) { $(id).value = v; } const n = activeInds.length; $("indAdd").click(); flush(); return activeInds.length > n ? activeInds[activeInds.length - 1] : null; };
+      const optOf = (sel, v) => [...$(sel).options].find(o => o.value === v);
+      // 1. THE INDICATOR: SMA 50 through the add row
+      const s50 = addRow("sma", { indPeriod: "50", indSres: SZ });
+      const smaOk = !!s50 && s50.key === "sma" && s50.period === 50 && s50.sres === SZ;
+      // 2. THE RULE: its editor is lines and rows only
+      const offeredRule = !!optOf("indType", "rule") && optOf("indType", "rule").parentElement.label === "strategies" && !!optOf("indType", "strategy") && optOf("indType", "strategy").parentElement.label === "strategies" && optOf("indType", "strategy").textContent === "buy / sell strategy";
+      const d = addRow("rule"), ed = $("ruleEd");
+      _ruleEdId = d.id;
+      await until(() => ruleVocab(indSpec(s50, 0, 10)) !== undefined, 15000);
+      flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("no control " + p2 + " " + f + " - the editor holds: " + [...ed.querySelectorAll("[data-f]")].map(x => x.dataset.p + "." + x.dataset.f).join(" ")); } e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      const settle = async p2 => { await until(() => { const [o, k] = ruleEdAt(d, p2); return rowVocab(o[k]) !== undefined; }, 15000); flush(); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addl", "sell");
+      const candle = async (p2, part) => { set(p2, "chip", "candle"); set(p2, "part", part); set(p2, "res", SZ); await settle(p2); };
+      await candle("buy.0.while.0", "close"); set("buy.0.while.0", "what", "above"); set("buy.0.while.0", "obj", String(s50.id)); set("buy.0", "exec", "next_open");
+      await candle("sell.0.while.0", "close"); set("sell.0.while.0", "what", "below"); set("sell.0.while.0", "obj", String(s50.id)); set("sell.0", "exec", "next_open");
+      const noTrades = !el("rule", "universe") && !el("rule", "money") && !el("rule", "slots") && !el("rule", "boardN") && !/TRADES|MONEY/.test(ed.textContent) && /BUY/.test(ed.textContent) && /SELL/.test(ed.textContent);
+      const ruleSpec = indSpec(d, 0, 10), ruleBody = decode(ruleSpec), keysOk = !["universe", "slots", "board", "holding"].some(k => k in ruleBody) && ruleBody.buy.length === 1 && ruleBody.sell.length === 1;
+      const ruleWords = indLabel(d).startsWith("rule · ");
+      // its boxes are every entry: the served candles' closes against the served SMA, at the rule's own size and at another chart size
+      const cjOf = res => fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=" + res + "&eth=0").then(x => x.json()).then(j => j.candles);
+      const indOf = async (res, specs) => { const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=" + res + "&eth=0&ind=" + specs.map(encodeURIComponent).join(",")).then(x => x.json()); if (r.error) { throw new Error(r.error); } return r; };
+      const smaSpec = indSpec(s50, 0, 10), c1 = await cjOf(SZ), r1 = await indOf(SZ, [ruleSpec, smaSpec]);
+      const A = c1.map(x => x.c), B = r1.cols[smaSpec], settled = c1.findLastIndex(x => !x.forming), known = (...v) => v.every(x => x != null);
+      const up = e => known(A[e - 1], B[e - 1], A[e], B[e]) && A[e - 1] <= B[e - 1] && A[e] > B[e], dn = e => known(A[e - 1], B[e - 1], A[e], B[e]) && A[e - 1] >= B[e - 1] && A[e] < B[e];
+      const wantAt = []; let pos = false;
+      for (let e = 1; e < A.length - 1 && e + 1 <= settled; e++) { if (!pos && up(e)) { wantAt.push(e + 1); pos = true; } else if (pos && dn(e)) { pos = false; } }
+      const R1 = r1.rects[ruleSpec] || [], boxes1 = R1.length >= 3 && R1.map(x => x.a).join() === wantAt.join() && R1.filter(x => x.why !== "open").every(x => dn(x.b - 1));
+      const c2 = await cjOf(SZ2), r2 = await indOf(SZ2, [ruleSpec]), R2 = r2.rects[ruleSpec] || [];
+      const hostOf = t => c2.findIndex(c => c.t <= t && t < c.tEnd), want2 = wantAt.map(i => hostOf(c1[i].t)), boxes2 = R2.length >= 3 && R2.map(x => x.a).sort((p, q) => p - q).join() === want2.sort((p, q) => p - q).join();
+      // 3. THE STRATEGY: three inputs in order, each offering only what is defined
+      const S = addRow("strategy");
+      const rulesOnChart = activeInds.filter(x => x.key === "rule").map(x => String(x.id));
+      const ruleOpts = () => [...el("strategy", "ofRule").options].filter(o => o.value && o.value !== "none").map(o => o.value);
+      const offersRules = S && ruleOpts().join() === rulesOnChart.join() && [...el("strategy", "ofRule").options].some(o => o.value === "none" && o.disabled);
+      const noThisChart = !_subjects.grammar.trades.some(t => t.words === "this chart" || t.key === "") && ![...ed.querySelectorAll("select")].some(s2 => [...s2.options].some(o => o.textContent === "this chart"));
+      const unfinished0 = indSpec(S, 0, 10) === null && /choose its rule/.test(ed.textContent);
+      set("strategy", "ofRule", String(d.id));
+      const unfinished1 = indSpec(S, 0, 10) === null && /choose what it trades/.test(ed.textContent);
+      set("rule", "universe", "sp500");
+      set("rule", "money", "slots");
+      set("rule", "slots", "10");
+      const order = [...ed.querySelectorAll("[data-f]")].map(x => x.dataset.f), inOrder = order.indexOf("ofRule") < order.indexOf("universe") && order.indexOf("universe") < order.indexOf("money") && order.indexOf("money") < order.indexOf("slots");
+      const askedSpec = indSpec(S, 0, 10), sameSpec = askedSpec === BASE_SPEC && canon(decode(askedSpec)) === canon(decode(BASE_SPEC));
+      const onView = signalIndId === S.id && panelOpen && $("strategy").value === "signal" && d.hide === true && d.sigHid === true;
+      const ready = await until(() => { paint(); const M = btModel.value; return M.state === "ready" && !!M.E && !!M.E.bt; }, 600000);
+      const E = ready ? btModel.value.E : null, [wa, wb] = winMs();
+      const legsNames = new Set(E ? E.bt.legs.filter(L => L.inT < wb && (wa == null || L.outT >= wa)).map(L => L.ticker) : []);
+      const shown = tradedSubjects().map(x => x[2]);
+      const namesOk = legsNames.size > 0 && shown.length === legsNames.size && shown.every(tk => legsNames.has(tk)) && stackMode === "traded";
+      const hdrs = () => [...$("stockBody").querySelectorAll(".chdr")].map(h => h.querySelector("b").dataset.tk);
+      const drawn = await until(() => { paint(); const h = hdrs(); return shown.length > 0 && shown.every(tk => h.includes(tk)); }, 120000);
+      const noneOnSingle = !indRequests(0, 10, ID.AAPL).some(q => q.d === S || q.d === d);   // the strategy draws nothing; its rule chip is hidden while the strategy is on view
+      const askedByPane = (() => { const F = stratFrame.value; return !!F && !!F.args && F.args[6] === BASE_SPEC; })();
+      // remove the strategy chip: the single chart with the rule's boxes is back
+      const idxS = activeInds.indexOf(S);
+      $("indChips").querySelector('.cx[data-idx="' + idxS + '"]').click(); flush();
+      const back = stackMode !== "traded" && signalIndId == null && $("strategy").value === "none" && !d.hide && indRequests(0, 10, ID.AAPL).some(q => q.d === d && q.spec === ruleSpec);
+      // 4. SAVED: the strategy, then the same added from "saved strategies" and picked in the Strategy pane on another chart
+      const S2 = strategyChipOf(d.id, { universe: { kind: "sp500" }, slots: 10 });
+      _ruleEdId = S2.id; flush();
+      await until(() => { paint(); return !!recipeWhole(S2).recipe; }, 15000);
+      _saveName[S2.id] = nmS; await savedDo(S2, "save");
+      const savedOk = !!_savedStrats[nmS] && _savedStrats[nmS].spec === BASE_SPEC && isStrategyRecipe(_savedStrats[nmS]);
+      const listedS = !!optOf("indType", "saved:" + nmS) && optOf("indType", "saved:" + nmS).parentElement.label === "saved strategies" && !!optOf("strategy", "saved:" + nmS);
+      $("indClear").click(); flush();
+      selectedTicker = ID.AAPL; flush();
+      $("indType").value = "saved:" + nmS; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click(); flush();
+      const kinds = activeInds.map(x => x.key).join(), standing = kinds === "sma,rule,strategy" || (activeInds.some(x => x.key === "sma") && activeInds.some(x => x.key === "rule") && activeInds.filter(x => x.key === "strategy").length === 1);
+      const S3 = activeInds.find(x => x.key === "strategy"), R3 = S3 ? strategyRuleChip(S3) : null;
+      const reOn = !!S3 && !!R3 && signalIndId === S3.id && panelOpen && S3.saved === nmS && !indLabel(S3).includes("edited") && !savedEdited(S3) && indSpec(S3, 0, 10) === _savedStrats[nmS].spec;
+      const ready3 = await until(() => { paint(); const M = btModel.value; return M.state === "ready" && !!M.E && !!M.E.bt && stackMode === "traded"; }, 600000);
+      const names3 = tradedSubjects().map(x => x[2]).sort().join();
+      $("indClear").click(); flush();
+      selectedTicker = ID.MSFT; flush();
+      $("strategy").value = "saved:" + nmS; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      const ready4 = await until(() => { paint(); const M = btModel.value; return M.state === "ready" && !!M.E && !!M.E.bt && stackMode === "traded"; }, 600000);
+      const S4 = activeInds.find(x => x.key === "strategy"), samePick = !!S4 && signalIndId === S4.id && S4.saved === nmS && indSpec(S4, 0, 10) === _savedStrats[nmS].spec && tradedSubjects().map(x => x[2]).sort().join() === names3 && names3 === [...shown].sort().join();
+      // a saved rule alone is listed under "saved rules", never in the Strategy pane
+      const d4 = activeInds.find(x => x.key === "rule");
+      _saveName[d4.id] = nmR; await savedDo(d4, "save");
+      const ruleSaved = !!_savedStrats[nmR] && !isStrategyRecipe(_savedStrats[nmR]) && !!optOf("indType", "saved:" + nmR) && optOf("indType", "saved:" + nmR).parentElement.label === "saved rules" && !optOf("strategy", "saved:" + nmR);
+      // a rule of the member is greyed as a strategy's rule with the server's reason; the board reads no rule
+      $("indClear").click(); flush(); setStrategy("none"); flush();
+      const sm = addRow("sma", { indPeriod: "50", indSres: SZ });
+      const dm = chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: null, while: [{ chip: sm.id, member: true, what: "above", obj: { num: 0 }, not: false }], exec: "next_open" }], sell: [] } });
+      activeInds.push(dm); flush();
+      const Sm = addRow("strategy"); _ruleEdId = Sm.id; flush();
+      const memOpt = [...el("strategy", "ofRule").options].find(o => o.value === String(dm.id));
+      const memberGrey = ruleOfMember(dm.rule) && !!memOpt && memOpt.disabled && memOpt.textContent.includes(_subjects.grammar.member_trades);
+      set("rule", "universe", "sectorfunds");
+      const noneOpt = () => [...el("strategy", "ofRule").options].find(o => o.value === "none");
+      const noneGreyWithSlots = !!noneOpt() && noneOpt().disabled;
+      set("rule", "money", "board");
+      const noneOffered = !noneOpt().disabled && [...el("strategy", "ofRule").options].find(o => o.value === String(dm.id)).disabled;
+      set("strategy", "ofRule", "none");
+      const boardSpec = indSpec(Sm, 0, 10), boardBody = boardSpec ? decode(boardSpec) : null;
+      const boardOk = !!boardBody && boardBody.universe.kind === "sectorfunds" && !!boardBody.board && !("slots" in boardBody) && canon(boardBody.board) === canon(_subjects.grammar.money.find(x => x.key === "board").usual);
+      ok = smaOk && offeredRule && noTrades && keysOk && ruleWords && boxes1 && boxes2 && offersRules && noThisChart && unfinished0 && unfinished1 && inOrder && sameSpec && onView && ready && namesOk && drawn && noneOnSingle && askedByPane && back
+        && savedOk && listedS && standing && reOn && ready3 && samePick && ready4 && ruleSaved && memberGrey && noneGreyWithSlots && noneOffered && boardOk;
+      note = "SMA 50 by the add row " + smaOk + " · both entries in the add row's strategies " + offeredRule + " · the rule's editor: no trades row, no money " + noTrades + ", its spec no universe / slots / board " + keysOk + ", its words " + ruleWords
+        + " · its boxes are the " + wantAt.length + " crossings of the served close and SMA: at " + SZ + " " + R1.length + " " + boxes1 + ", at " + SZ2 + " " + R2.length + " " + boxes2
+        + " · the strategy's rule input offers exactly the rule chips " + offersRules + " (" + ruleOpts().join() + "), no 'this chart' anywhere " + noThisChart + ", unfinished says what is missing " + unfinished0 + "/" + unfinished1 + ", inputs in order " + inOrder
+        + " · the asked spec is the base's " + sameSpec + " · on view " + onView + " · the run landed " + ready + ", the stack is the legs' names " + namesOk + " (" + shown.length + " of " + legsNames.size + ") drawn " + drawn + " · nothing of it on a single chart " + noneOnSingle + " · the pane asks the same spec " + askedByPane + " · removed, the single chart with the rule's boxes is back " + back
+        + " · saved " + savedOk + ", listed under saved strategies and in the pane " + listedS + " · added from saved strategies: its parts stand (" + kinds + ") " + standing + ", on view, not edited, the stored spec " + reOn + " (landed " + ready3 + ") · picked in the pane on another chart: the same view " + samePick + " (landed " + ready4 + ")"
+        + " · the saved rule alone is under saved rules and not in the pane " + ruleSaved + " · a rule of the member greyed with the server's reason " + memberGrey + " · no rule is greyed with slots " + noneGreyWithSlots + ", offered with the money by height " + noneOffered + ", the board's spec " + boardOk;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      setStrategy("none"); $("indClear").click(); activeInds.splice(n0); _ruleEdId = edWas; panelOpen = panelWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); selectedTicker = tkWas; flush();
+      await post("/saved?do=delete&name=" + encodeURIComponent(nmS)); await post("/saved?do=delete&name=" + encodeURIComponent(nmR)); await savedLoad();
+      if (skWas && skWas !== "none" && !skWas.startsWith("saved:")) { setStrategy(skWas); }
     }
     log(ok, NAME, note);
   });
