@@ -3,16 +3,16 @@
 fast as the old). What it is in the world: the code answering a person is a version, and a version is fit to answer once it has answered
 everything a person can load; until then the one before it keeps answering. Port 8770 belongs to whichever version is fit.
 
-  the warm      in the commit's own folder, on its own ports: what a person can load asked through the server's own door, the runs made first by
-                as many makers as the machine's memory holds (the kept files are read by every process, each under the code that made it, so nothing the old
-                version reads is touched), then one pass, every ask as a person makes it and as many at once as the release has workers: it
+  the warm      in the commit's own folder, on its own ports: what a person can load asked through the server's own door - the menus and each page's
+                newest open, no ask that carries a strategy (a strategy's run is made when a person asks it; a landing makes none) - one pass, every ask
+                as a person makes it and as many at once as the release has workers: it
                 stands unless the new code refuses what the old one answers (a refusal the old version also gives is an answer; the old
                 one is asked only where the new one refused). How long an ask took is its own [ask] line's, and holds nothing. A version
                 that refuses what the old one answers stays out
   the hand-over the listening socket shared with the new server (a port with no gap and no hop); the old one stops accepting, closes its
                 kept connections, finishes the asks in flight and exits
   the watch     --watch: the proof of a real landing. It reaches only the port a person uses, so it cannot warm the version it measures; each
-                saved thing's first ask after the switch counts, its reply kept under no earlier ask; each reply names the code that made it
+                thing a landing holds, its first ask after the switch counts; each reply names the code that made it
 
   python app/landing.py --warm <port> <the old version's port>    the last line is the verdict, as json
   python app/landing.py --watch <the port a person uses> <out.jsonl>    until the code answering has moved and every saved thing has been read once
@@ -34,172 +34,43 @@ sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 ASK_STANDARD_S = 3.0
-WORKERS = os.cpu_count() or 1                      # HOW MANY AT ONCE, ONE WORD: the making's processes and the pass's asks, as many as a release's compute processes (serve.py's _Pool, capped at the machine's logical cores); the making is bounded below it by the machine's memory (makers_at_once)
+WORKERS = os.cpu_count() or 1                      # HOW MANY AT ONCE, ONE WORD: the pass's asks, as many as a release's compute processes (serve.py's _Pool, capped at the machine's logical cores)
 SAID = ("asks", "secs", "refused_once", "refused_by_both")   # what a warm's verdict says beyond ready and why: the landing's line and its release notes read these
-MAKE_S = 3 * 3600                                  # a making past this has stopped: the version stays out
 REPLAY_S = 120                                     # what the old version answered in the last hour, asked of the new one: never a condition, a bound
 
 
-def _own_size(spec):
-    """The candles a strategy decides on, when its rows name them; the world's own when they read the chart's."""
-    import dataset_query as dq
-    import indicators as I
-    import rule_strategy as RS
-    import rules as RL
-    try:
-        return RS.own_res(RL.decode(I.split_costs(I.resolve(spec))[0])) or dq.SIZE
-    except ValueError:
-        return dq.SIZE
+def carries_a_strategy(path):
+    """Does an ask carry a strategy: a /backtest, a /book, or an /indicators whose `ind` names a rule (a rule chip is spelled `rule:`)? What a person asks of
+    a strategy is the run it makes, and that run is an ask's to make, never a landing's or a probe's."""
+    parts = urllib.parse.urlsplit(path)
+    if parts.path in ("/backtest", "/book"):
+        return True
+    return parts.path == "/indicators" and any("rule:" in v for v in urllib.parse.parse_qs(parts.query).get("ind", []))
 
 
 def what_can_load():
-    """[(kind, name, path)]: what must be held before a switch - everything a person can load, asked as the page asks it: the menu, every saved strategy as the Strategy box, the chart's trades and the chart's chip ask it, every saved mix in the Strategy box and on the chart, and each page's newest open."""
-    import dataset_query as dq
-    import exchange_time as XT
-    import mix as MX
-    import saved_strategies as SS
-    ds = dq._load()
-    first = int(ds["matrix"]["starts"][0]) // 1_000_000
-    now = XT.now_ns() // 1_000_000
-    any_chart = dq.holder_of("SPY", ds)
-    window = "&W=126&t0=%d&t1=%d&benchmark=%s" % (first, now, urllib.parse.quote(any_chart))
+    """[(kind, name, path)]: what must be held before a switch and what the probe asks - the three menus (what each subject takes, the saved strategies, the saved
+    mixes) and each page's newest open, asked as the page asks them, less every ask that carries a strategy (carries_a_strategy: no saved strategy, no mix, no
+    page open that is one). A strategy's run is a derivation, made when something asks it; a landing and a probe are not that asker."""
     out = [("menu", "what each subject takes", "/vocab?subjects=1"), ("menu", "the saved strategies", "/saved"), ("menu", "the saved mixes", "/mixes")]
-    for name, recipe in SS.every().items():
-        spec = recipe["spec"]                                     # a saved strategy is its spec, asked as the page asks it (saved_strategies refuses a save without one)
-        size, q = _own_size(spec), urllib.parse.quote(spec)
-        u = recipe.get("universe") or {}
-        if u:
-            pane = "/backtest?strategy=signal" + window + "&res=" + size + "&spec=" + q + "&col=" + q + "&exec=open"
-            out.append(("strategy", name, pane))
-            out.append(("chart trades", name, pane + "&view=chart"))   # THE CHART'S TRADES: the same book through the moment its data reaches, as the page asks it (its key and view=chart)
-        chart = (u.get("list") or [any_chart])[0]
-        out.append(("chart", name, "/indicators?ticker=" + urllib.parse.quote(chart) + "&res=" + size + "&ind=" + q))
-    for name, M in MX.every().items():
-        try:
-            size = _own_size(MX.sleeves_of(M)[0]["specs"][0])
-        except (ValueError, IndexError, KeyError):
-            size = dq.SIZE
-        pane = "/backtest?strategy=mix&name=" + urllib.parse.quote(name) + "&mixv=warm" + window + "&res=" + size
-        out.append(("mix", name, pane))
-        out.append(("mix chart trades", name, pane + "&view=chart"))
     return out + the_page_opens()
 
 
 def the_page_opens():
     """[("open", whose, path)]: what each browser's newest page open asked to show the view it restored (serve's opens.json; 2026-11-07, the
-    session: a release is not fit until it answers those within the standard too) - asked as a person asked them."""
+    session: a release is not fit until it answers those within the standard too) - asked as a person asked them, less those that carry a strategy."""
     import fileio
     import paths
     try:
         opens = fileio.read_json(paths.STATE / "opens.json")
     except FileNotFoundError:                          # no page has opened here yet: nothing to ask; a file that cannot be read is an error, and travels up
         return []
-    return [("open", "%s's page open" % browser, path) for browser, o in sorted(opens.items()) for path in o.get("asks", [])]
-
-
-def _specs_to_make():
-    """Every strategy a saved thing runs, once: what the eight processes make."""
-    import mix as MX
-    import saved_strategies as SS
-    specs = {r["spec"] for r in SS.every().values() if r.get("universe")}
-    for M in MX.every().values():
-        try:
-            specs |= {s for sl in MX.sleeves_of(M) for s in sl["specs"]}
-        except (ValueError, KeyError):
-            pass                                       # a mix that cannot say its sleeves: the pass asks it and the server's word stands
-    return sorted(s for s in specs if s)
+    return [("open", "%s's page open" % browser, path) for browser, o in sorted(opens.items()) for path in o.get("asks", []) if not carries_a_strategy(path)]
 
 
 def answering_port(old_port):
     """The port of the version answering a person: the one the supervisor names, else the old version's."""
     return int(os.environ.get("ORCHARD_ANSWERING_PORT") or old_port)
-
-
-def makers_at_once(free, reserve, peak, cores):
-    """THE MAKING IS BOUNDED BY THE MACHINE'S MEMORY: as many makers as the free memory holds of one maker's largest measured peak once what
-    the version answering a person holds now is left beside it - never more than the cores, never fewer than one."""
-    return max(1, min(cores, (int(free) - int(reserve)) // max(1, int(peak))))
-
-
-def _record():
-    """THE MACHINE'S RECORD (paths.MAKING, once on the machine): {peak: bytes, born: "measure" | "seed"} - the largest peak private memory a
-    maker has held, saying where it was born: a making's own measure, or a seed set by hand before any making measured; None before either."""
-    import fileio
-    import paths
-    try:
-        return fileio.read_json(paths.MAKING)
-    except FileNotFoundError:
-        return None
-
-
-def recorded(was, measured):
-    """THE RECORD AFTER A MAKING: a measure is never lowered by a later measure; a seed is never kept over one. -> the record to keep, or None when nothing was measured."""
-    if not measured:
-        return None
-    if was is not None and was.get("born") == "measure":
-        return {"peak": max(int(was["peak"]), int(measured)), "born": "measure"}
-    return {"peak": int(measured), "born": "measure"}
-
-
-def _answering_holds(old_port):
-    """What the version answering a person holds now: the private memory of the whole trees of its port's owners (procs)."""
-    import procs
-    return procs.held([p_ for o in procs.port_owners(answering_port(old_port)) for p_ in procs.tree(o)])
-
-
-def _make_one(spec):
-    """One strategy's run and book, kept where every process reads them. A refusal is the pass's to judge. -> (seconds, why refused or None, this maker, its peak private memory so far)."""
-    import indicators as I
-    import procs
-    import rule_strategy as RS
-    import rules as RL
-    import strategy as S
-    t0 = time.time()
-    why = None
-    try:
-        rule = RL.decode(I.split_costs(I.resolve(spec))[0])
-        own = RS.own_res(rule)
-        if rule.get("universe") and own:
-            S.book_fills(spec, own)
-    except Exception as ex:
-        why = "%s: %s" % (type(ex).__name__, str(ex)[:160])
-    me = procs.me()
-    return round(time.time() - t0, 1), why, procs.said(me), procs.peak_private(me)
-
-
-def make_all(old_port, log=print):
-    """The runs, made before the server is asked. With the machine's record of the largest peak a maker has held, by as many makers as
-    the free memory holds of it beside what the version answering a person holds (makers_at_once); with no record, every run made by one maker
-    alone, so the record is the largest of them all. Each maker's peak is read where it made; the largest is said on the making's line
-    and kept as the machine's record (recorded: a measure never lowered by a later one, a seed never kept over a measure)."""
-    import fileio
-    import paths
-    import procs
-    specs = _specs_to_make()
-    t0 = time.time()
-    rec = _record()
-    peak = int(rec["peak"]) if rec is not None else None
-    free = reserve = None
-    if peak is None:
-        n = 1
-    else:
-        free, reserve = procs.free_memory(), _answering_holds(old_port)
-        n = makers_at_once(free, reserve, peak, WORKERS)
-    with concurrent.futures.ProcessPoolExecutor(n) as pool:                 # each stands where the warm stands (env.stand_as: the landing's)
-        made = list(pool.map(_make_one, specs, timeout=MAKE_S))
-    slowest = max([m[0] for m in made] or [0.0])
-    failed = sum(1 for m in made if m[1])
-    by_maker = {}
-    for _s, _w, who, pk in made:
-        by_maker[who] = max(by_maker.get(who, 0), pk or 0)
-    kept = recorded(rec, max(by_maker.values() or [0]))
-    if kept is not None:
-        fileio.write_json(paths.MAKING, dict(kept, at=time.strftime("%Y-%m-%d %H:%M:%S")))
-    held = (kept or rec or {"peak": 0})["peak"]
-    G = 2 ** 30
-    log("%d strategies made or found in %.0f s by %d processes (%s), the slowest %.0f s, %d refused; each maker's peak %.1f to %.1f GB, the record %.1f GB"
-        % (len(made), time.time() - t0, n, "no record: one maker alone" if peak is None else "%.1f GB free less the answering version's %.1f GB over a %s of %.1f GB" % (free / G, reserve / G, rec.get("born", "measure"), peak / G),
-           slowest, failed, min(by_maker.values() or [0]) / G, max(by_maker.values() or [0]) / G, held / G))
 
 
 # ---- the asks --------------------------------------------------------------------------------------------------------------------
@@ -289,9 +160,8 @@ def replay(port, old_port, log=print):
 
 
 def warm(port, old_port, log=print):
-    """The whole warm: the runs made, one pass, the last hour replayed once it stands. -> the verdict {ready, why, asks, secs, refused_once, refused_by_both}."""
+    """The whole warm: one pass, the last hour replayed once it stands. -> the verdict {ready, why, asks, secs, refused_once, refused_by_both}."""
     t0 = time.time()
-    make_all(old_port, log)
     asks = what_can_load()
     t1 = time.time()
     p = a_pass(asks, lambda p_: ask(port, p_), lambda p_: ask(old_port, p_), log=log)
@@ -330,20 +200,15 @@ def leave(old_port):
 
 # ---- the proof of a real landing -------------------------------------------------------------------------------------------------
 def watch(front, out, log=print):
-    """Asks through the port a person uses only, one every second or so, naming what answered; when the code moves, every saved thing is read once (a chart's on a name no ask has read), and the verdict is what those first reads took. It cannot warm the new version: until the switch nothing here reaches it."""
-    import dataset_query as dq
+    """Asks through the port a person uses only, one every second or so, naming what answered; when the code moves, every thing a landing holds (what_can_load: the menus and the page opens, no ask that carries a strategy) is read once, and the verdict is what those first reads took. It cannot warm the new version: until the switch nothing here reaches it."""
     asks = what_can_load()
-    ds = dq._load()
-    names = [m["t"] for m in ds["recs"] if m.get("sp")]
-    any_chart = urllib.parse.quote(dq.holder_of("SPY", ds))
     rows, seen = [], None
     n = 0
 
     def one(kind, name, path, first):
         nonlocal n
         n += 1
-        fresh = path.replace("ticker=" + any_chart, "ticker=" + urllib.parse.quote(names[n % len(names)]))   # a chart no ask has read: the book underneath is the kept one
-        got = ask(front, fresh)
+        got = ask(front, path)
         row = {"at": time.time(), "kind": kind, "name": name, "secs": round(got.secs, 2), "status": got.status, "code": got.code, "made": got.made, "refused": got.refused, "first": first}
         rows.append(row)
         with open(out, "a", encoding="utf-8") as f:
@@ -363,8 +228,7 @@ def watch(front, out, log=print):
     wrong = [r for r in firsts if r["code"] != row["code"]]
     over = [r for r in firsts if r["secs"] > ASK_STANDARD_S]
     lost = [r for r in rows if r["status"] == 0]
-    runs = [int(r["made"] or 0) for r in firsts if r["kind"] in ("strategy", "mix")]
-    verdict = {"asks": len(firsts), "slowest": max(r["secs"] for r in firsts), "over": [(r["kind"], r["name"], r["secs"]) for r in over], "wrong_code": len(wrong), "unanswered": len(lost), "refused": [(r["kind"], r["name"], r["status"], r["refused"]) for r in firsts if r["status"] >= 400 or r["refused"]], "runs_made_in_the_first_reads": max(runs) - min(runs) if runs else 0}
+    verdict = {"asks": len(firsts), "slowest": max(r["secs"] for r in firsts), "over": [(r["kind"], r["name"], r["secs"]) for r in over], "wrong_code": len(wrong), "unanswered": len(lost), "refused": [(r["kind"], r["name"], r["status"], r["refused"]) for r in firsts if r["status"] >= 400 or r["refused"]]}
     log("first reads after the switch: " + json.dumps(verdict))
     return not over and not wrong and not lost
 
@@ -517,45 +381,34 @@ def _selftest():
         print(("PASS " if cond else "FAIL "), name, note if not cond else "")
 
     import fileio as fileio_
-    import procs as procs_
-    G = 2 ** 30
-    pools, wrote = [], []
-    names = ("WORKERS", "_specs_to_make", "_record", "_answering_holds")
-    saved_ = tuple(globals()[n_] for n_ in names) + (concurrent.futures.ProcessPoolExecutor, fileio_.write_json, procs_.free_memory)
+    import mix as mix_
+    import saved_strategies as saved_
+    hand_opens = {"p": {"asks": ["/candles?ticker=A", "/backtest?strategy=mix&name=m&res=x", "/book?spec=a", "/indicators?ticker=A&ind=rule%3AAAA",
+                                 "/indicators?ticker=A&ind=ema%3A20%2Crule%3ABBB", "/indicators?ticker=A&ind=ema%3A20"]}}
+    was_ = (fileio_.read_json, saved_.every, mix_.every, ask, _landing)
+    asked = []
 
-    class _Pool:                                       # the making's pool as make_all asks for it: how many at once is what is read; two makers, one held 2 GB at most, the other 5
-        def __init__(self, n):
-            pools.append(n)
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-        def map(self, f, xs, timeout=None):
-            return [(0.0, None, "m%d" % (k % 2), (2 if k % 2 == 0 else 5) * G) for k, _x in enumerate(xs)]
-
-    def making(free, peak, reserve=0, cores=24, born="measure"):
-        """(the pools one making asked for, the record it kept) with the machine's free memory, its record (None: none yet), what the answering version holds and the cores rigged."""
-        del pools[:], wrote[:]
-        globals().update(WORKERS=cores, _specs_to_make=lambda: ["a", "b", "c"], _record=lambda: None if peak is None else {"peak": peak, "born": born}, _answering_holds=lambda old_port: reserve)
-        concurrent.futures.ProcessPoolExecutor, fileio_.write_json, procs_.free_memory = _Pool, (lambda path, obj: wrote.append(obj["peak"] if obj["born"] == "measure" else None)), (lambda: free)
-        try:
-            make_all(0, log=lambda *_: None)
-        finally:
-            globals().update(dict(zip(names, saved_[:4])))
-            concurrent.futures.ProcessPoolExecutor, fileio_.write_json, procs_.free_memory = saved_[4:]
-        return pools[0], wrote[0]
-    roomy, served, small, large, cores4, none_yet = (making(40 * G, 3.3 * G), making(40 * G, 3.3 * G, reserve=10 * G), making(4 * G, 3.3 * G),
-                                                    making(40 * G, 9 * G), making(40 * G, 3.3 * G, cores=4), making(40 * G, None))
-    chk("THE MAKING IS BOUNDED BY THE MACHINE'S MEMORY: 40 GB free over a record of 3.3 GB - 12 makers; the answering version holding 10 GB - 9; 4 GB free - one; a record of 9 GB - 4; "
-        "never more than the cores (4); no record - one maker alone, and the record is the largest peak of every maker (5 GB); a record above what this making held stays (9 GB)",
-        roomy == (12, 5 * G) and served == (9, 5 * G) and small == (1, 5 * G) and large == (4, 9 * G) and cores4 == (4, 5 * G) and none_yet == (1, 5 * G),
-        (roomy, served, small, large, cores4, none_yet))
-    seeded, over = making(40 * G, 9 * G, born="seed"), making(40 * G, 9 * G)
-    chk("A SEED IS REPLACED BY THE FIRST MAKING THAT MEASURES: a seed of 9 GB sizes the making (4) and gives way to the 5 GB measured; a measure of 9 GB is never lowered by a 5 GB one",
-        seeded == (4, 5 * G) and over == (4, 9 * G) and recorded({"peak": 1, "born": "seed"}, 0) is None, (seeded, over))
+    def hand_read(path, *a, **k):                      # the page opens as a hand set holds them; nothing else of the store is read
+        if Path(path).name == "opens.json":
+            return hand_opens
+        return was_[0](path, *a, **k)
+    globals().update(ask=lambda port, path, timeout=None: (asked.append(path), Reply(secs=0.1, status=200))[1],
+                     _landing=lambda *a, **k: (_ for _ in ()).throw(OSError("no old version in this rig")))
+    fileio_.read_json = hand_read
+    saved_.every = lambda: {"s1": {"spec": "rule:AAA", "universe": {"list": ["XYZ"]}}, "s2": {"spec": "rule:BBB"}}
+    mix_.every = lambda: {"m1": {}}
+    try:
+        listed = what_can_load()
+        verdict = warm(1, 2, log=lambda *_: None)
+    finally:
+        fileio_.read_json, saved_.every, mix_.every = was_[:3]
+        globals().update(ask=was_[3], _landing=was_[4])
+    want = ["/vocab?subjects=1", "/saved", "/mixes", "/candles?ticker=A", "/indicators?ticker=A&ind=ema%3A20"]
+    chk("A LANDING CALCULATES NO STRATEGY: with two saved strategies (one with a universe), a mix, and page opens holding a /candles ask, a /backtest ask, a /book ask, an /indicators ask with a rule chip, one holding "
+        "a rule beside a plain indicator, and one with a plain indicator, what a person can load is the three menus, the /candles ask and the plain /indicators ask - nothing else; the warm of that hand release asks exactly those (each once), "
+        "and its verdict has today's keys",
+        [p_ for _k, _n, p_ in listed] == want and sorted(asked) == sorted(want) and all(k_ in verdict for k_ in SAID + ("ready", "why", "secs")) and verdict["ready"] and verdict["asks"] == 5,
+        ([p_ for _k, _n, p_ in listed], sorted(asked), verdict))
     asks = [("mix", "a", "/a"), ("mix", "b", "/b")]
 
     def five(t):                                       # an answer as ask() gives it, a Reply: its seconds, its status; a third number: the parts it refuses

@@ -213,6 +213,7 @@ def _said_of(e):
     return str(e) if isinstance(e, (ValueError, _dq.NoSuchSecurity)) else f"{type(e).__name__}: {e}"
 
 
+from derivations import MAKING_WAITS         # THE WAITS THAT ARE A RUN BEING MADE (library/derivations.py): an ask's seconds in them are what the page says at the pane, and are not counted against the standard
 from landing import ASK_STANDARD_S
 SLOW_ASK_S = 2.0                               # an ask this long says its own time in the log (Handler.handle_one_request)
 _ASKS = {}                                     # thread id -> the ask it is serving in this process: what /asks shows, what an ask's log line says ran beside it
@@ -1398,6 +1399,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         _ASKS_DONE.append({"path": path[:200], "wall": round(wall, 3), "stopped_ms": self._ask_stopped})
         machine = bool(self.headers.get("X-Orchard-Machine"))
         waited = wall if self._ask_cancelled_at is None else max(0.0, min(wall, wall - (time.time() - self._ask_cancelled_at)))
+        waited = _counted_wait(waited, self._ask_waits)
         if not machine and not self.headers.get("X-Ask-Sent") and not path.startswith(_RECENT_NOT):
             code = self._answered_by or _CODE_COMMIT                  # the release that answered it: this one, or the one a page of another version was routed to (its minutes are its own)
             _slo_note(waited, path, code)
@@ -4158,6 +4160,17 @@ def _selftest():
     chk("THE WAIT ENDS AT THE CANCEL (2026-11-07: three boot asks the page cancelled a second in were counted 5.6 s, and raised the alert): an ask whose work ran on past "
         "its cancel is counted from its start to the cancel's arrival, short of its work; one never cancelled for all of its work - what the record says, never how fast the machine was",
         abs(cancelled - to_cancel) <= 0.01 and cancelled < work_c and abs(whole - work_w) <= 0.01, (cancelled, to_cancel, work_c, whole, work_w))
+    _SLO.clear()
+    _slo_note(_counted_wait(240.0, {"the engine's run being made": 238.0}), "/backtest?made")
+    _slo_note(_counted_wait(240.0, {"a run another ask is making": 100.0, "a book another ask is making": 138.0}), "/backtest?two")
+    _slo_note(_counted_wait(243.0, {"the engine's run being made": 238.0}), "/backtest?five")
+    _slo_note(_counted_wait(4.0, {"the names' live tails": 3.9}), "/chart")
+    by_route = dict(list(_SLO.values())[0][4])
+    _SLO.clear()
+    said_in_code = {n for f in ("strategy.py", "kept.py") for n in re.findall(r'D\.waited\("([^"]+)"', (HERE.parent / "library" / f).read_text(encoding="utf-8"))}
+    chk("A RUN BEING MADE IS NOT A PERSON'S WAIT (an ask that is the first to need a run waits its making; the page says so at the pane): an ask of 240 s of which 238 s are the run being made is not over, "
+        "nor is one split between a run and a book another ask makes; 5 s of anything else is (243 s with 238 s of the making; 4 s of another wait); the names are the three the engine writes, from the one place (derivations.MAKING_WAITS)",
+        by_route == {"/backtest": [3, 1, 5.0], "/chart": [1, 1, 4.0]} and said_in_code == set(MAKING_WAITS), (by_route, said_in_code))
     head = procs.head(HERE.parent)
     chk("EVERY REPLY NAMES THE CODE THAT MADE IT: a forwarded one the child's, and how many runs the child made whole; the next on the same connection this process's own, a static file's too, naming this checkout's commit",
         forwarded.getheader("X-Orchard-Code") == "the child's code" and forwarded.getheader("X-Orchard-Made") == "7"
@@ -4421,6 +4434,12 @@ DRAIN_S = 600                                  # how long a server that has left
 FRESH_S = 5.0                                  # how long a server that has left the port waits for the first ask on a connection, from that connection's own accept: closing one is a refusal the browser does not ask again, one kept idle it does
 
 
+def _counted_wait(waited, waits):
+    """WHAT A PERSON WAITED THAT THE STANDARD JUDGES: an ask's seconds less those it spent in the making of a run it needs (MAKING_WAITS, named in its [ask] line
+    and said at its pane): a run is made once, by the ask that first needs it, and what that ask waits is the making's own time. The rest of the ask is counted."""
+    return max(0.0, waited - sum(waits.get(n, 0.0) for n in MAKING_WAITS))
+
+
 def _slo_note(wall, path, code=None):
     m = int(time.time() // 60)
     over = wall > ASK_STANDARD_S
@@ -4440,7 +4459,7 @@ def _slo_writer():
     """THE SERVICE LEVEL OF THE ASKS (2026-11-06, standard practice: a service level read from what was served): each minute a person asked anything, how many asks, how many over the standard, the slowest -
     a line of logs/slo.jsonl, naming the release that served them (its commit: the supervisor judges the release answering a person on its own minutes) and the same by route (the path without its
     query: an alert held across a landing ends when the release answering a person serves its route within the standard). Every ask the page makes but its ticks; never the machine's own (a warm's, a
-    probe's, a child's ask for a book: X-Orchard-Machine). Each ask is counted for what a person waited (2026-11-07): one the page cancelled, up to its cancel."""
+    probe's, a child's ask for a book: X-Orchard-Machine). Each ask is counted for what a person waited (2026-11-07): one the page cancelled, up to its cancel, and less the seconds it spent in the making of a run it needed (_counted_wait)."""
     import paths as _pt
     while True:
         time.sleep(20)
