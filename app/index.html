@@ -1728,7 +1728,7 @@ const _btS = lazyStore(                             // THE backtest source: one 
   { progress: true, slot: (sk, W, t0, t1, res, tk) => sk + "|" + (tk || "") });   // a landed run is read by its address (the panel's and the charts' view-models)   // one run per strategy and name: a new window for the same pair supersedes the run in flight, in the browser and on the server
 const _btChartS = lazyStore(
   (...args) => _btS.key(...args) + "&view=chart",
-  d => ({ bt: d.bt, names: d.names || null, mix: d.mix || null, reads: d.reads || null }),
+  d => ({ bt: d.bt, t1: d.t1, names: d.names || null, clustering: d.clustering || null, mix: d.mix || null, reads: d.reads || null }),
   null,
   { progress: true, slot: (sk, W, t0, t1, res, tk) => "chart|" + sk + "|" + (tk || "") });
 function signalCol(d, spec) {                       // the served column the Signal test reads for a chip: the base chip's output (swings: zig, macd family: hist, impact: impact, else the spec itself) with the derivative suffixes carried
@@ -5226,7 +5226,7 @@ function tradedSubjects() {                       // THE NAMES THE SHOWN RUN HEL
   const B = btLegs.value, by = btLegsShown.value;
   if (!B || !by) { return []; }
   const first = [...by].map(([tk, legs]) => [tk, Math.min(...legs.map(L => L.inT))]);
-  return first.filter(([tk]) => chartable(tk)).sort((p, q) => (p[1] - q[1]) || (p[0] < q[0] ? -1 : 1)).map(([tk]) => [B.names[tk] || tickerOf(tk), (INSTR[tk] && INSTR[tk].name) || "", tk]);
+  return first.map(([tk, t]) => [instrumentKey(tk, B), t, tk]).filter(([key]) => chartable(key)).sort((p, q) => (p[1] - q[1]) || (p[2] < q[2] ? -1 : 1)).map(([key,, tk]) => [B.names[tk] || tickerOf(tk), (INSTR[key] && INSTR[key].name) || "", key]);
 }
 function chartSubjects(t) {                        // THE SUBJECTS (the need's): a fixed head (the single chart's companions above it; a stack's SPY, then QQQ behind its box) and a tail (the single chart; the sector ETFs; the circles; the lineages) in the window's served order
   const masked = !!(_quiz && !_quiz.revealed), traded = stackMode === "traded" && panelOpen ? tradedSubjects() : [], stack = masked || (stackMode === "traded" && !traded.length) ? "" : stackMode;
@@ -6270,16 +6270,16 @@ $("tradesHdr").addEventListener("click", e => {          // the panel's list-mod
 });
 $("stockFollow").addEventListener("click", e => { if (e.target.classList.contains("flink")) { selectedTicker = null; } });   // jump back to the strategy's stock
 $("tradesHdr").addEventListener("click", e => { const by = e.target.dataset && e.target.dataset.by; if (by) { _tradesByName = by === "names"; } });
-function instrumentKey(tk) {                         // A LIFELONG CLUSTER A RUN HELD OPENS ITS CHART, ALIVE OR ENDED (2026-11-04, R4): its record from the run's own clustering, as of the run's end
-  const K = btShown.value, g = K && K.E && K.E.clustering;
+function instrumentKey(tk, run) {                    // A RUN'S INSTRUMENT -> A CHART'S RECORD, THE ONE RESOLUTION (a trade list's click and the stack of the names traded ask it, each with the run its legs come from): a lifelong cluster a run held, alive or ended (2026-11-04, R4), is its record from the run's own clustering, as of the run's end, keyed by the run's own key (one record per lineage id)
+  const g = run && run.clustering;
   if (!String(tk).startsWith("\u2300") || INSTR[tk] || !g) { return tk; }
-  return groupInstr(tk.slice(1), { kind: "lineage", set: g.set, window: g.window, res: g.res, cadence: g.cadence, id: tk.slice(1), as_of: K.E.t1 });
+  return groupInstr(tk.slice(1), { kind: "lineage", set: g.set, window: g.window, res: g.res, cadence: g.cadence, id: tk.slice(1), as_of: run.t1 });
 }
 $("tradesList").addEventListener("click", e => {
   const row = e.target.closest(".trow");
   if (!row) { return; }
   exitStack();
-  row.dataset.tk = instrumentKey(row.dataset.tk);
+  row.dataset.tk = instrumentKey(row.dataset.tk, btShown.value && btShown.value.E);
   if (row.dataset.at != null) {                        // LEDGER row: an EVENT click — center the row's own candle (the buy's on BUY rows, the sell's on SELL rows) in the
     const at0 = +row.dataset.at, v = viewAsk();
     if (!v) { return; }
@@ -9232,7 +9232,7 @@ const btLegs = (() => { let memoFor = null, memo = null; return derive(() => {  
   for (const L of bt.legs) { if (!legsBy.has(L.ticker)) { legsBy.set(L.ticker, []); } legsBy.get(L.ticker).push(L); }
   if (bt.adds) { for (const di in bt.adds) { for (const a2 of bt.adds[di]) { if (a2.price != null) { if (!addsBy.has(a2.tk)) { addsBy.set(a2.tk, []); } addsBy.get(a2.tk).push({ t: +di, v: a2.price, stage: a2.stage }); } } } }
   const sleeves = E.mix ? E.mix.sleeves.map(x => x.name) : [];   // a mix's accounts in order - its sleeves, or every pair of a set's pairs: a lane each, on a chart of a name it held in the window
-  memoFor = E; memo = markRaw({ sk: R.sk, sig: R.sig, legsBy, addsBy, all: bt.legs, sleeves, word: E.mix && E.mix.pairs ? "pair" : "sleeve", names: E.names || {}, readDs: readChipsOf(E.reads, E.mix ? E.mix.sleeves.map(x => x.name) : []) });
+  memoFor = E; memo = markRaw({ sk: R.sk, sig: R.sig, legsBy, addsBy, all: bt.legs, t1: E.t1, clustering: E.clustering, sleeves, word: E.mix && E.mix.pairs ? "pair" : "sleeve", names: E.names || {}, readDs: readChipsOf(E.reads, E.mix ? E.mix.sleeves.map(x => x.name) : []) });
   return memo;
 }); })();
 const btLegsShown = derive(() => {                 // THE LEGS HELD IN THE SHOWN WINDOW, by name: a leg whose held span - its buy to its last sell, an open one to where it is marked - meets the window [a, b) (one carried in from before the window counts); the stack of the names traded is made of them: its rows, each row's lanes and the reads under it
