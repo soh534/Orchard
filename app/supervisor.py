@@ -1827,9 +1827,10 @@ class Supervisor:
         self.said = procs.said(procs.me())            # this supervisor as its children know it: its pid and its moment (ORCHARD_SUP_PID)
         self.port = port
         self.code = code if code is not None else Code(self.live, self.log)
+        if code is None:
+            self.code.refresh_heads()                 # a supervisor that MAKES its own code duty reads its checkout's heads here, at its birth; a code duty handed in keeps what its maker gave it
+        self.born = self.code.head                    # THE COMMIT THIS PROCESS WAS BORN AT: the head its code duty holds as it is built (none for a duty never read: nothing is then ever marked)
         self.probe = Probe(server_port, answering=lambda: self.code.versions.sha, log=self.log) if children is None else None   # a rig's supervisor, handed its children, asks nothing of a port
-        self.code.refresh_heads()                     # THE BIRTH COMMIT IS READ HERE, at construction, by the reader the comparison uses: every supervisor knows it before anything else
-        self.born = self.code.head
         if children is None:
             self.code.versions = Versions(self.live, self.log, self.said, server_port)
             children = default_children(self.live, self.said, self.code.versions.first(self.code.head), server_port, trader)
@@ -3547,9 +3548,11 @@ def _selftest():
     cl = tmp / "born"
     g(tmp, "clone", "-q", str(origin), str(cl))
     cl_head = rev(cl)
-    codeC = Code(cl, slog)
-    supC = Supervisor(live=cl, children=[], code=codeC, notifier=Notifier(slog, send=lambda s_, b_: None, popup=lambda t_, b_: None), port=0)
+    supC = Supervisor(live=cl, children=[], notifier=Notifier(slog, send=lambda s_, b_: None, popup=lambda t_, b_: None), port=0)   # no code duty handed in: it makes its own and reads the heads, as run() does
+    codeC = supC.code
     check("a supervisor built the way run() builds it knows its birth commit: the clone's head as the rig reads it with its own git call", bool(cl_head) and supC.born == cl_head, (supC.born, cl_head))
+    supU = Supervisor(live=cl, children=[], code=Code(cl, slog), notifier=Notifier(slog, send=lambda s_, b_: None, popup=lambda t_, b_: None), port=0)
+    check("a code duty handed in keeps what its maker gave it: one never read has no head, so no birth commit and nothing is ever marked", supU.born is None and supU.code.head is None and supU.loaded_changed == [] and supU.reload is None, (supU.born, supU.code.head))
     supC.code_last = time.time()                                        # the code duty is not started: nothing fetches or lands here
     diff_asks = []
     git_real = codeC.git
