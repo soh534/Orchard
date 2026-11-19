@@ -27,7 +27,8 @@ Five duties, nothing else:
             one email per event while it lasts (.local/supervisor/notify.json, filled once by --set-notify; absent = recorded,
             not sent - the status page says so).
 
-The supervisor's own code changes only by an explicit restart: the status says when supervisor.py moved since it started.
+The supervisor is born at a commit (its checkout's head at its start) and runs the files it loaded then: it goes back to the keeper (exit 3) only when a
+file it loaded differs at the checkout's head from that commit; a landing that changes none of them leaves it alone, and the status says which loaded files changed.
 
   python app/supervisor.py --run               run: the real supervisor and its children (launch.bat's word); refused while another holds its port
   any other word, or none, is refused named, and nothing starts (MODES, read by library/modes.py)
@@ -1114,6 +1115,7 @@ class Code:
         self.gate_cmds = gate_cmds
         self.versions = None
         self.head = None
+        self.reads = 0                                # how many times the heads were read: a failing ask about a head is asked again at the next read, never at every tick
         self.origin = None
         self.head_subject = ""
         self.head_when = ""
@@ -1144,6 +1146,7 @@ class Code:
         return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
 
     def refresh_heads(self):
+        self.reads += 1
         c, out, _ = self.git("rev-parse", "HEAD")
         self.head = out if c == 0 and out else None
         c, out, _ = self.git("rev-parse", "origin/main")
@@ -1790,6 +1793,31 @@ def set_notify():
 
 
 # ---- the supervisor --------------------------------------------------------------------------------------------------------------
+def loaded_files():
+    """The files this process has loaded from its checkout, as git names them (relative to the checkout, forward slashes): every module in sys.modules whose
+    file lies under the checkout it was loaded from. Derived, never listed."""
+    root = ROOT.resolve()
+    out = set()
+    for m in list(sys.modules.values()):
+        f = getattr(m, "__file__", None)
+        if not f:
+            continue
+        try:
+            out.add(Path(f).resolve().relative_to(root).as_posix())
+        except ValueError:
+            continue
+    return out
+
+
+def changed_loaded(changed, loaded):
+    """Of the files that differ between two commits, those this process loaded: it is on old code exactly when there is one."""
+    return sorted(set(changed) & set(loaded))
+
+
+def changed_words(files):
+    return ", ".join(files[:3]) + ((" and %d more" % (len(files) - 3)) if len(files) > 3 else "")
+
+
 class Supervisor:
     def __init__(self, live=ROOT, children=None, code=None, notifier=None, port=PORT, server_port=SERVER_PORT, trader=True):
         self.live = Path(live)
@@ -1800,8 +1828,9 @@ class Supervisor:
         self.port = port
         self.code = code if code is not None else Code(self.live, self.log)
         self.probe = Probe(server_port, answering=lambda: self.code.versions.sha, log=self.log) if children is None else None   # a rig's supervisor, handed its children, asks nothing of a port
+        self.code.refresh_heads()                     # THE BIRTH COMMIT IS READ HERE, at construction, by the reader the comparison uses: every supervisor knows it before anything else
+        self.born = self.code.head
         if children is None:
-            self.code.refresh_heads()
             self.code.versions = Versions(self.live, self.log, self.said, server_port)
             children = default_children(self.live, self.said, self.code.versions.first(self.code.head), server_port, trader)
             self.code.versions.children = children
@@ -1817,15 +1846,35 @@ class Supervisor:
         self.books = []
         self.disk = {}
         self.keeper = Keeper(self.log)
-        self.born = self.code.head                    # THE COMMIT THIS PROCESS WAS BORN AT: the head of its checkout when it started (the one the "supervisor up" line names) - every module it imported is that commit's
-        self.reload = None                            # why this supervisor is about to exit 3 for the keeper (its checkout left the commit it was born at; a /restart asked)
+        self.judged = None                            # the head whose changed files were last asked of git and met against the files this process loaded
+        self.asked = None                             # the read (Code.reads) at which git was last asked: one ask per read at most, so a failing ask is not repeated at every tick
+        self.loaded_changed = []                      # the files this process loaded that differ at the checkout's head from the commit it was born at: it runs old code exactly when there is one
+        self.reload = None                            # why this supervisor is about to exit 3 for the keeper (a file it loaded changed after a landed pull; a /restart asked)
         self.probe_busy = False
         self.http = None
 
-    def left_birth(self):
-        """The checkout's head, as the code duty last read it, is not the commit this process was born at: it runs old code. A head that cannot be read is no answer."""
+    def judge_head(self):
+        """A process is on old code only when a file it LOADED differs: the head the code duty last read, against the commit this process was born at. One git ask
+        per head (the names of the files that differ), met against the files loaded now. An unreadable head or a failing ask is no answer."""
         head = self.code.head
-        return bool(self.born and head and head != self.born)
+        if not (self.born and head):
+            self.loaded_changed = []
+            return
+        if head == self.born:
+            self.judged = None
+            self.loaded_changed = []
+            return
+        if head == self.judged or self.asked == self.code.reads:
+            return
+        self.asked = self.code.reads
+        try:
+            c, out, _ = self.code.git("diff", "--name-only", self.born, head)
+        except (subprocess.SubprocessError, OSError):
+            return
+        if c != 0:
+            return
+        self.judged = head
+        self.loaded_changed = changed_loaded(out.splitlines(), loaded_files())
 
     # -- duties
     def _probe_thread(self):
@@ -2013,8 +2062,10 @@ class Supervisor:
         if now - self.gw_last >= 15.0:
             self.gw_last = now
             self._side_facts()
-        if not self.reload and not self.code_busy and self.left_birth():   # THE CHECKOUT LEFT THE COMMIT I WAS BORN AT (a landed pull): the keeper brings me back on the new one
-            self.reload = "the checkout left the commit I was born at (%s -> %s)" % (self.born[:7], self.code.head[:7])
+        if not self.reload and not self.code_busy:
+            self.judge_head()
+            if self.loaded_changed:                   # A FILE I LOADED DIFFERS AT THE CHECKOUT'S HEAD (a landed pull): the keeper brings me back on it
+                self.reload = "the checkout left the commit I was born at (%s -> %s) and changed files I loaded: %s" % (self.born[:7], self.code.head[:7], changed_words(self.loaded_changed))
         active = self.active_events()
         for k, text in active.items():
             if not any(e["key"] == k for e in self.events[-50:]):
@@ -2039,7 +2090,7 @@ class Supervisor:
     def build_status(self, active):
         st = {"now": now_s(), "host": socket.gethostname(),
               "supervisor": {"pid": self.pid, "port": self.port, "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.started)),
-                             "uptime_s": round(time.time() - self.started), "born": self.born, "checkout_left_birth": self.left_birth(), "live": str(self.live)},
+                             "uptime_s": round(time.time() - self.started), "born": self.born, "loaded_files_changed": list(self.loaded_changed), "live": str(self.live)},
               "code": self.code.status(), "children": [ch.status() for ch in self.children],
               "experience": {"probe": self.probe.last, "service_level": self.probe.service_level(), "standing": self.probe.standing} if self.probe is not None else None, "gateway": self.gateway, "books": self.books, "trader": trader_round(),
               "notify": {"configured": self.notifier.configured(), "popups": True, "active": sorted(active),
@@ -2182,7 +2233,7 @@ const esc = s => String(s == null ? "" : s).replace(/[&<>]/g, c => ({"&":"&amp;"
 const ago = s => s == null ? "" : (s < 90 ? s + " s" : s < 5400 ? Math.round(s / 60) + " min" : s < 172800 ? (s / 3600).toFixed(1) + " h" : Math.round(s / 86400) + " d");
 function render(d) {
   const sup = d.supervisor, c = d.code;
-  document.getElementById("hd").textContent = d.host + " · " + d.now + " · pid " + sup.pid + " · up " + ago(sup.uptime_s) + (sup.checkout_left_birth ? " · the checkout left the commit this supervisor was born at (" + (sup.born || "?").slice(0, 7) + ") - it restarts" : "");
+  document.getElementById("hd").textContent = d.host + " · " + d.now + " · pid " + sup.pid + " · up " + ago(sup.uptime_s) + (sup.loaded_files_changed.length ? " · files this supervisor loaded changed since its birth commit " + (sup.born || "?").slice(0, 7) + ": " + sup.loaded_files_changed.join(", ") + " - it restarts" : "");
   const g = c.gate, p = c.pull, f = c.fetch;
   document.getElementById("code").innerHTML =
     `<div><span class="k">HEAD</span> <b>${esc((c.head || "?").slice(0, 7))}</b> ${esc(c.head_subject)} <small>${esc(c.head_when)}</small></div>` +
@@ -3481,24 +3532,51 @@ def _selftest():
     rq = urllib.request.Request("http://127.0.0.1:%d/restart" % port, method="POST")
     ans = json.loads(urllib.request.urlopen(rq, timeout=5).read().decode("utf-8"))
     check("POST /restart marks the supervisor for the keeper: it will exit 3 at the next tick", ans.get("restarting") is True and sup.reload and "restart asked" in sup.reload, sup.reload)
-    wait_until = time.time() + 30
-    while sup.code_busy and time.time() < wait_until:
-        time.sleep(0.05)                                                # the code duty the first tick started has finished: nothing writes the head while the next ticks are judged
-    head_real, born_real = sup.code.head, sup.born
-    sup.code.head = "abcdef0" + "1" * 33                                # hand strings: the rig's expected words are not names the code under test binds
-    sup.reload = None; sup.born = "1234567" + "2" * 33
-    sup.tick()
-    check("a supervisor whose checkout left the commit it was born at marks itself for the keeper, in words naming both commits", sup.reload and "left the commit I was born at" in sup.reload and "1234567 -> abcdef0" in sup.reload, sup.reload)
-    sup.reload = None; sup.born = sup.code.head
-    sup.tick()
-    check("a supervisor whose checkout stands at the commit it was born at marks nothing", sup.reload is None, sup.reload)
-    sup.reload = None; sup.code.head = None
-    sup.tick()
-    check("a head that cannot be read marks nothing", sup.reload is None, sup.reload)
-    sup.reload = None; sup.code.head = "abcdef0" + "1" * 33; sup.born = "1234567" + "2" * 33; sup.code_busy = True
-    sup.tick()
-    check("a pull under way (the code duty busy) marks nothing", sup.reload is None, sup.reload)
-    sup.code_busy = False; sup.reload = None; sup.code.head = head_real; sup.born = born_real
+    # A PROCESS IS ON OLD CODE ONLY WHEN A FILE IT LOADED DIFFERS: (1) the judgement with hand sets
+    check("the judgement: changed names meeting the loaded names are those; changed names meeting none are none",
+          changed_loaded(["app/landing.py", "notes.txt"], {"app/landing.py", "app/supervisor.py"}) == ["app/landing.py"] and changed_loaded(["notes.txt"], {"app/landing.py"}) == []
+          and changed_words(["a", "b", "c", "d", "e"]) == "a, b, c and 2 more" and changed_words(["a", "b"]) == "a, b")
+    # (2) the derivation on this real process
+    lf = loaded_files()
+    check("the files this process loaded are derived from sys.modules: supervisor, landing and procs are in, nothing is outside the checkout, no backslash",
+          {"app/supervisor.py", "app/landing.py", "library/procs.py"} <= lf and not any("\\" in f_ or f_.startswith("..") or ":" in f_ or f_.startswith("/") for f_ in lf), sorted(lf)[:5])
+    # (3) the seam on a clone the rig writes: a supervisor built as run() builds it, no birth commit set by hand
+    cl = tmp / "born"
+    g(tmp, "clone", "-q", str(origin), str(cl))
+    cl_head = rev(cl)
+    codeC = Code(cl, slog)
+    supC = Supervisor(live=cl, children=[], code=codeC, notifier=Notifier(slog, send=lambda s_, b_: None, popup=lambda t_, b_: None), port=0)
+    check("a supervisor built the way run() builds it knows its birth commit: the clone's head as the rig reads it with its own git call", bool(cl_head) and supC.born == cl_head, (supC.born, cl_head))
+    supC.code_last = time.time()                                        # the code duty is not started: nothing fetches or lands here
+    diff_asks = []
+    git_real = codeC.git
+    def git_counted(*a, **k):
+        if a and a[0] == "diff":
+            diff_asks.append(a)
+        return git_real(*a, **k)
+    codeC.git = git_counted
+    (cl / "notes_rig.txt").write_text("a file no module is loaded from\n"); g(cl, "add", "notes_rig.txt"); g(cl, "commit", "-q", "-m", "notes")
+    codeC.refresh_heads()
+    supC.tick(); supC.tick()
+    check("a head whose changed files meet no loaded file marks nothing, and git is asked once for that head", supC.reload is None and supC.loaded_changed == [] and len(diff_asks) == 1, (supC.reload, diff_asks))
+    landing_text = (cl / "app" / "landing.py").read_text(encoding="utf-8")
+    (cl / "app" / "landing.py").write_text(landing_text + "\n# a change the rig made\n", encoding="utf-8"); g(cl, "commit", "-q", "-am", "landing")
+    codeC.refresh_heads()
+    supC.tick()
+    check("a head whose changed files meet a loaded file marks the supervisor, in words naming both commits and the file",
+          supC.reload and cl_head[:7] in supC.reload and rev(cl)[:7] in supC.reload and "app/landing.py" in supC.reload and "notes_rig.txt" not in supC.reload and supC.loaded_changed == ["app/landing.py"], supC.reload)
+    supC.reload = None
+    supC.tick(); supC.tick()
+    check("git is asked once per head, not per tick", len(diff_asks) == 2, diff_asks)
+    # (4) a pull under way and a head that cannot be read mark nothing
+    supC.reload = None; supC.code_busy = True
+    supC.tick()
+    check("a pull under way (the code duty busy) marks nothing, though a loaded file differs", supC.reload is None, supC.reload)
+    supC.code_busy = False
+    head_C = codeC.head; codeC.head = None
+    supC.tick()
+    check("a head that cannot be read marks nothing", supC.reload is None and supC.loaded_changed == [], (supC.reload, supC.loaded_changed))
+    codeC.head = head_C
     page = urllib.request.urlopen("http://127.0.0.1:%d/" % port, timeout=5).read().decode("utf-8")
     check("the page is served", "Orchard supervisor" in page)
     try:
