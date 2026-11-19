@@ -128,6 +128,7 @@ ACT_WORDS = {("buy", "enter", False): "buys", ("buy", "leave", False): "buys bac
              ("sell", "leave", False): "sells all that remains", ("sell", "leave", True): "sells a share of what is held", ("sell", "enter", False): "sells short"}   # THE ONE TABLE OF A LINE'S ACT IN WORDS: (side, act, gives back a share) -> its words; the editor's menu, the line's sentence
 SHARE_WORDS = {"buy": "buys back %s of what is short", "sell": "sells %s of what is held"}   # a leaving line's share said as its number
 NO_WAY_OUT = "a line that %s needs a way out: a %s line that %s - none is written"
+MEMBER_OVER_COLLECTION = "a rule of the member trades inside the group on view: over a collection it is not built yet"   # a row reading a line drawn for each member, in a strategy that trades a collection: refused, never run
 SIDE_OF = {"buy": 1, "sell": -1}                     # the way a side moves the one signed position
 TAKES = ("highest", "lowest")                        # how a stretch of a line's candles is read (2026-10-18)
 TIMED = ("volume", "dollars", "change of price", "change of volume", "change of dollars")   # what a line measures when its value is an amount over its candle's trading time
@@ -864,6 +865,8 @@ def _check(rule, chart, execs):
     srcs = [s_ for s_ in rule_srcs(rule)]
     if any((book_line(s_) or "").startswith("group:") for s_ in srcs) and not any(_is_each(s_) for s_ in srcs):
         raise ValueError(GROUP_NOT_MEMBER)
+    if "universe" in rule and any(_is_each(s_) for s_ in srcs):
+        raise ValueError(MEMBER_OVER_COLLECTION)
     if any(_names_line(s_) for s_ in srcs) and not any(_is_each(s_) for s_ in srcs):
         raise ValueError(LINE_NOT_MEMBER)
     return rule
@@ -1479,6 +1482,15 @@ def _selftest():
     k_ok, k_no = said_v([key_row]), said_v([key_row], [{"src": "close", "what": "above", "obj": {"num": 1}}])
     chk("THE CLUSTER'S CANDLE SPELLED WITH THE LINE'S KEY is taken in a rule of the member, refused in words (one text) in a rule that holds no member",
         k_ok is None and k_no == LINE_NOT_MEMBER, (k_ok, k_no))
+    over = []
+    for u_ in ({"kind": "sp500"}, {"list": ["AAPL"]}):
+        try:
+            check({"buy": [{"while": [mem], "exec": "next_open"}], "sell": [{"while": [dict(mem, what="below")], "exec": "next_open"}], "universe": u_, "slots": 10})
+            over.append(None)
+        except ValueError as e:
+            over.append(str(e))
+    chk("A RULE OF THE MEMBER OVER A COLLECTION is refused in words at the rule's check (the S&P 500, a list), the same rule with no collection taken",
+        over == [MEMBER_OVER_COLLECTION] * 2 and said_v([mem]) is None, (over, said_v([mem])))
     print("RESULT: " +("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
     return not fails
 

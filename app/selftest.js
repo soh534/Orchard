@@ -5581,7 +5581,7 @@
       const oP = [...$("indOn").options].find(o2 => o2.value === "chip:" + P.id), why = oP ? oP.textContent.slice(indLabel(P).length + 3) : "";
       $("indOn").value = "chip:" + P.id; const none = addIt() === null && $("indDecides").textContent.includes(why);
       const c2 = !!oP && oP.disabled && oP.textContent.startsWith(indLabel(P) + " - ") && !!why && !keysIn(why).length && none;
-      typeBy("each member's"); onBy("this chart"); $("indSres").value = ""; const E = addIt();
+      typeBy("each member's"); onBy("the chart on view"); $("indSres").value = ""; const E = addIt();
       if (!E) { throw new Error("each member's close was not added: " + $("indDecides").textContent); }
       typeBy("SMA"); onBy(indLabel(E)); $("indPeriod").value = "20"; const S20 = addIt();
       if (!S20) { throw new Error("SMA 20 on each member's close was not added: " + $("indDecides").textContent); }
@@ -5636,8 +5636,8 @@
 
       selectedTicker = ID.MU; _dockOpen.chart = true; flush();
       await until(() => { flush(); return !!_subjects && !!_machines.sma; }, 15000);
-      typeBy("SMA"); onBy("this chart"); $("indSres").value = ""; $("indPeriod").value = "20"; const S20 = addIt();
-      typeBy("RSI"); onBy("this chart"); $("indSres").value = ""; $("indPeriod").value = "14"; const R14 = addIt();
+      typeBy("SMA"); onBy("the chart on view"); $("indSres").value = ""; $("indPeriod").value = "20"; const S20 = addIt();
+      typeBy("RSI"); onBy("the chart on view"); $("indSres").value = ""; $("indPeriod").value = "14"; const R14 = addIt();
       if (!S20 || !R14) { throw new Error("SMA 20 / RSI 14 not added: " + $("indDecides").textContent); }
       const c1 = await ruleRowLines();
       const c1on = [S20, R14].every(x => c1.texts.some(t => t.startsWith(indLabel(x))));
