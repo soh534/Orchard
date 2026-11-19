@@ -16,8 +16,8 @@ spectrum — the EMA spectrum, its param = the MAX period — fans to spec+":<pe
 period in its geometric ladder, so the column SET follows the param, not the name; align:126b —
 the same ladder collapsed to the aligned-pair FRACTION — fans to spec+":v|hi|lo", hi/lo being the
 value only above / at-or-below the 0.5 majority, so the pane paints the state without client math).
-The whole-series swing family (the swings chip, the swing readers) lives in swings.py and readers.py; the registry below composes
-their grammars. Formulas replicate the browser's (emaSeries/smaSeries/rsiSeries/atrSeries/macdSeries — the parity
+The whole-series swing family (the swings chip) lives in swings.py; the registry below composes
+its grammar. Formulas replicate the browser's (emaSeries/smaSeries/rsiSeries/atrSeries/macdSeries — the parity
 targets): EMA seeded by the SMA of the first p values; Wilder RSI seeded on
 the first change; Wilder ATR seeded by the mean of the first p true ranges; MACD = EMA(f)-EMA(s),
 signal = EMA(sig) of the line, hist = line - signal.
@@ -35,7 +35,6 @@ import candles as _c
 import dataset_query as dq
 import exchange_time as XT
 import lines as _sl
-import readers as _rd
 import said as _said
 import selection as _sel
 import swings as _sw
@@ -615,9 +614,8 @@ class OFFEX:
 
 
 # ---------------------------------------------------------------- the swing family (whole-series) ------
-# The structure (swings, sweff) lives in library/swings.py, the readers that trade it (swbreak, swturn) in library/readers.py -
-# split out 2026-09-28. Their names are decided by READING them: each module's parse is the one grammar of its names, and a name
-# belongs when it parses. Here the two are one registry for the evaluator and the spec check.
+# The structure (swings, sweff) lives in library/swings.py; its turns and breaks are a buy / sell rule's moments (rule_strategy.SwingWords).
+# Its names are decided by READING them: swings.parse is the one grammar of its names, and a name belongs when it parses.
 def _series_asof(fn, name, ps, cands, i1):
     """A whole-series structure (the swings) computed on the candles of its series ENDED by the moment the client's last VISIBLE
     candle (i1) is read through - candles.known_index, the one cut every reader on a chart reads by - its columns padded back to the
@@ -636,20 +634,18 @@ def _series_asof(fn, name, ps, cands, i1):
 
 
 class _SeriesNames:
-    """The whole-series names: a structure name (swings.parse) or a reader name (readers.parse) - membership by parsing."""
+    """The whole-series names: a structure name (swings.parse) - membership by parsing."""
     def __contains__(self, name):
-        return _sw.is_name(name) or _rd.is_name(name)
+        return _sw.is_name(name)
 
     def __getitem__(self, name):
         if _sw.is_name(name):
             return _sw.chip
-        if _rd.is_name(name):
-            raise KeyError("%s is a strategy: the engine runs it (library/engine_chart.py), never a series function" % name)   # (2026-10-03: the old fold removed)
         raise KeyError(name)
 
 
 SERIES_FN = _SeriesNames()                           # whole-series indicators: name -> fn(name, params, cands) -> {cols, marks, vlines, rects, meta}
-SERIES_GRAMMAR = _sw.GRAMMAR + " | " + _rd.GRAMMAR
+SERIES_GRAMMAR = _sw.GRAMMAR
 
 
 # ---------------------------------------------------------------- the tape overlays (window-relative) ---
@@ -1752,7 +1748,7 @@ def tag(spec, t):
 
 
 def split_costs(spec):
-    """'swturnwig:2,0.5~c0.005/1/100/0' -> ('swturnwig:2,0.5', the cost model); none -> (spec, None). The cost model is a tag (tag: ~c and its four
+    """'swingswig:2,0.5~c0.005/1/100/0' -> ('swingswig:2,0.5', the cost model); none -> (spec, None). The cost model is a tag (tag: ~c and its four
     numbers, wherever it stands outside the parentheses): a line whose side begins with c (A~/~close, ~/~cmf:20) carries no costs."""
     base, c = tag(_named(spec), "c")
     if c is None:
@@ -2861,7 +2857,7 @@ def _read_on_source(spec_in, base, s_tk, s_res, cands, ticker, group, res, t0, t
     placed on the chart's candles (candles.known_index, _place_on). A strategy, a ratio and the tape's window shapes read the chart's
     own series."""
     name = parse_spec(split_deriv(base)[0])[0] if not base.startswith("rule:") else None
-    if name is None or _rd.is_name(name) or name in WINDOW_FN or name in EVENT_FN:
+    if name is None or name in WINDOW_FN or name in EVENT_FN:
         raise ValueError("%s reads the chart's own series at the chart's candles" % spoken(base))
     s_res_ = s_res or res
     eth = "0"
@@ -2880,28 +2876,18 @@ def _read_on_source(spec_in, base, s_tk, s_res, cands, ticker, group, res, t0, t
 
 
 def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, t0, t1, eth, i1):
-    """A SWING STRATEGY ON ITS SOURCE (2026-10-06: the weekly swing turn on QQQ / SPY for reading the market): run on another
-    ticker's candles, or deciding at a set candle size, and drawn on the chart's candles by its fills' real sessions (engine_chart: its
-    position held between its decisions; a trade's path its own prices) - the buy / sell rules too (2026-10-06), at a session or longer
-    or intraday (2026-10-07)."""
+    """A STRATEGY ON ITS SOURCE (2026-10-06: for reading the market): the buy / sell rules run on another ticker's candles and
+    drawn on the chart's candles by its fills' real sessions (engine_chart: its position held between its decisions; a trade's path its
+    own prices)."""
     import engine_chart as _ec
+    import rule_strategy as _rs
     pspec, cost_model = split_costs(base)
-    book_ = False
-    if pspec.startswith("rule:"):                                # the buy / sell rules (2026-10-06): on another ticker like a swing strategy - never at a candle size of their own (2026-10-07: they decide at their words')
-        import rule_strategy as _rs
-        if s_res:
-            raise ValueError(_rs.NO_RULE_SIZE)
-        rule_, execution_ = _ec.split_rule(pspec, res)
-        what = ("rule", rule_)
-        book_ = bool(rule_.get("universe"))                      # THE BOOK'S TRADES ON THIS CHART (2026-11-03): a strategy over a universe is one book - a chart shows the trades it took on its subject
-        run = (lambda tk, **kw: _ec.chart_book(*_ec.book_subject(tk, None), pspec, execution_, cands, res, i1, **kw)) if book_ else (lambda tk, **kw: _ec.chart_rule(tk, rule_, execution_, cands, res, i1, **kw))
-    else:
-        pspec, execution_ = _ec.split_execution(pspec)
-        if execution_ is None:
-            raise ValueError("a strategy states its entry, exits, stop and unclear minute: %r has none" % base)
-        name, ps = parse_spec(pspec)
-        what = ("swing", name, tuple(ps))
-        run = lambda tk, **kw: _ec.chart(tk, name, ps, execution_, cands, res, i1, run_res=s_res, **kw)
+    if s_res:                                                    # the buy / sell rules (2026-10-06): on another ticker - never at a candle size of their own (2026-10-07: they decide at their words')
+        raise ValueError(_rs.NO_RULE_SIZE)
+    rule_, execution_ = _ec.split_rule(pspec, res)
+    what = ("rule", rule_)
+    book_ = bool(rule_.get("universe"))                          # THE BOOK'S TRADES ON THIS CHART (2026-11-03): a strategy over a universe is one book - a chart shows the trades it took on its subject
+    run = (lambda tk, **kw: _ec.chart_book(*_ec.book_subject(tk, None), pspec, execution_, cands, res, i1, **kw)) if book_ else (lambda tk, **kw: _ec.chart_rule(tk, rule_, execution_, cands, res, i1, **kw))
     if s_tk:
         scands = series_candles(s_tk, None, res, None, t1, eth, None)
         cl = [scands[k]["c"] if k is not None else None for k in _c.known_index(scands, cands)]   # its own closes on the chart's candles
@@ -3098,7 +3084,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
             continue
         base_s, s_tk, s_res = split_source(spec_in)
         if base_s != spec_in:                                    # AN INDICATOR ON ANOTHER SOURCE (2026-10-06): computed there, read at the chart's candles
-            if base_s.startswith("rule:") or _rd.is_name(base_s.split(":", 1)[0]):   # a strategy: run there, drawn on the chart's candles by its real fills
+            if base_s.startswith("rule:"):                     # a strategy: run there, drawn on the chart's candles by its real fills
                 import matcher as _mt
                 import timeline as _tl
                 try:
@@ -3163,41 +3149,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                     arr = _diff(arr)
                 cols[spec_in + k[len(spec):]] = arr
             continue
-        import engine_chart as _ec
-        try:
-            pspec, execution_ = _ec.split_execution(pspec)      # a ~x suffix (2026-10-01): the strategy's entry / exits / stop / unclear minute - part of what it is
-        except ValueError as ex_:
-            meta[spec], marks[spec], vlines[spec], rects[spec] = _said.refused(str(ex_)), [], [], []
-            continue
         name, ps = parse_spec(pspec)
-        if _rd.is_name(name):                                    # A SWING STRATEGY IS THE ENGINE'S RUN (library/engine_chart.py, step 3): one run per chart, cut at the visible end
-            import matcher as _mt
-            import timeline as _tl
-            try:
-                if own:
-                    raise ValueError("a strategy trades a security: an own-moves lens has no orders an engine can fill")
-                if execution_ is None:
-                    raise ValueError("a strategy states its entry, exits, stop and unclear minute: %r has none" % spec)
-                if group is not None:                          # A CLUSTER (2026-10-06): its members bought and sold together (library/basket_strategy.py)
-                    if cost_model is not None:
-                        raise ValueError("a cluster's trading costs are not figured yet: take the costs off this strategy")
-                    r = _ec.chart_basket(group, ("swing", name, tuple(ps)), execution_, cands, res, i1)
-                else:
-                    r = _ec.chart(ticker, name, ps, execution_, cands, res, i1)
-            except (ValueError, _tl.NoData, _mt.Halt) as ex_:
-                meta[spec], marks[spec], vlines[spec], rects[spec] = _said.refused(str(ex_)), [], [], []
-                continue
-            except Exception as ex_:                            # anything else (a minute fetch that failed): said on this chip, the chart's other chips unharmed
-                meta[spec], marks[spec], vlines[spec], rects[spec] = _said.refused("%s: %s" % (type(ex_).__name__, ex_)), [], [], []
-                continue
-            for k, v in r["cols"].items():
-                cols[spec + ":" + k] = v
-            rr = r["rects"]
-            if cost_model is not None:
-                import costs as _costs
-                rr = _costs.net_rects(rr, cost_model)
-            marks[spec], vlines[spec], rects[spec], meta[spec] = r["marks"], r["vlines"], rr, r["meta"]
-            continue
         if name in SERIES_FN:                                    # whole-series indicators (the swing structure): several columns + marks/vlines/rects, bar unit
             if _sw.is_name(name) and _sw.parse(name)["basis"] == "vw" and (group is not None or own):   # THE VWAP INPUT reads a security's own trades
                 meta[spec], marks[spec], vlines[spec], rects[spec] = _said.refused("the VWAP input reads a security's trades: a group average or an own-moves lens has none"), [], [], []
@@ -3613,14 +3565,14 @@ def _selftest():
         got_ == second_ and same_, {t_: g_ for t_, g_ in got_.items() if g_ != second_[t_]})
     lines_ = {"close~s/1D~d": "close~d~s/1D", "close~d~s/1D": "close~d~s/1D", "(close~sQQQ@2018-01-02/1D)~/~close~sSPY@2018-01-02/1D": "close~sQQQ@2018-01-02/1D~/~close~sSPY@2018-01-02/1D",
               "rank~usp500(sma:50.0(dollars))": "rank~usp500(sma:50(dollars))", "(close~/~sma:20)~d": "close~/~sma:20~d", "(close~d)~/~sma:20": "(close~d)~/~sma:20", "sma:5(macd:12,26,9:sig)": "sma:5(macd:12,26,9:sig)",
-              "swturnwig:2,0.50~xnext_open/resting/replaced~c0.0050/1.0/100/0": "swturnwig:2,0.5~xnext_open/resting/replaced~c0.005/1/100/0"}
+              "swingswig:2,0.50~xnext_open/resting/replaced~c0.0050/1.0/100/0": "swingswig:2,0.5~xnext_open/resting/replaced~c0.005/1/100/0"}
     wr_ = {t_: written(t_) for t_ in lines_}
     chk("...every line's text written one way: a term's changes before its source, a side's grouping only where it groups, a strategy's execution and costs in their writers' text; the written text written again is itself",
         wr_ == lines_ and all(written(w_) == w_ for w_ in wr_.values()), {t_: w_ for t_, w_ in wr_.items() if w_ != lines_[t_]})
-    page_ = {"swturnclwig20:2~xnext_open/next_open~sQQQ@2018-01-02/1W": "swturnclwig20:2~sQQQ@2018-01-02/1W~xnext_open/next_open",
-             "swturnclwig20:2~xnext_open/next_open~sQQQ@2018-01-02/1h": "swturnclwig20:2~sQQQ@2018-01-02/1h~xnext_open/next_open",
-             "swturnwig:2~xnext_open/resting/replaced~sQQQ@2018-01-02/1W~c0.005/1/100/0": "swturnwig:2~sQQQ@2018-01-02/1W~xnext_open/resting/replaced~c0.005/1/100/0",
-             "swturnclwig20:2~sQQQ@2018-01-02/1W~xnext_open/next_open": "swturnclwig20:2~sQQQ@2018-01-02/1W~xnext_open/next_open"}
+    page_ = {"swingsclwig20:2~xnext_open/next_open~sQQQ@2018-01-02/1W": "swingsclwig20:2~sQQQ@2018-01-02/1W~xnext_open/next_open",
+             "swingsclwig20:2~xnext_open/next_open~sQQQ@2018-01-02/1h": "swingsclwig20:2~sQQQ@2018-01-02/1h~xnext_open/next_open",
+             "swingswig:2~xnext_open/resting/replaced~sQQQ@2018-01-02/1W~c0.005/1/100/0": "swingswig:2~sQQQ@2018-01-02/1W~xnext_open/resting/replaced~c0.005/1/100/0",
+             "swingsclwig20:2~sQQQ@2018-01-02/1W~xnext_open/next_open": "swingsclwig20:2~sQQQ@2018-01-02/1W~xnext_open/next_open"}
     pw_ = {t_: written(t_) for t_ in page_}
     chk("...A STRATEGY'S EXECUTION IS A TAG: a strategy on another source in the page's order (its execution before its source) is read whole and written as the writer's (the source, then the execution, then the costs), the same text from either order",
         pw_ == page_ and len(set(pw_[t_] for t_ in list(page_)[::3])) == 1, {t_: w_ for t_, w_ in pw_.items() if w_ != page_[t_]})
@@ -3639,18 +3591,18 @@ def _selftest():
         rest_, x_ = tag(rest_, "x")
         return (tree_(rest_), _exq.parse(x_).text() if x_ is not None else None, _co_.parse(c_) if c_ is not None else None)
     sides_ = [["(close" + "".join(p_) + ")" for p_ in _it.permutations(["~d", "~sQQQ@2018-01-02/1W"])], ["(sma:20.0" + "".join(p_) + ")" for p_ in _it.permutations(["~d", "~sSPY@2018-01-02/1W"])]]
-    every_ = ["swturnclwig20:2.0(" + a_ + "~/~" + b_ + "~d)" + "".join(p_) for a_ in sides_[0] for b_ in sides_[1]
+    every_ = ["swingsclwig20:2.0(" + a_ + "~/~" + b_ + "~d)" + "".join(p_) for a_ in sides_[0] for b_ in sides_[1]
               for p_ in _it.permutations(["~d", "~s/1W", "~xnext_open/resting/replaced", "~c0.0050/1.0/100/0"])]
     r0_, w0_ = read_(every_[0]), written(every_[0])
     bad_ = [t_ for t_ in every_ if read_(t_) != r0_ or written(t_) != w0_]
     chk("...A STRATEGY'S TAGS ARE READ WHEREVER THEY STAND: one text carrying every tag the writer knows - a ratio of two sources, each side with its own change and source, the ratio's change, the strategy's change, source, execution and cost model - in every order of its parts (%d texts) reads to one strategy and writes to the one text, read again the same" % len(every_),
         len(every_) == 96 and not bad_ and written(w0_) == w0_ and read_(w0_) == r0_ and r0_[1] == "next_open/resting/replaced" and r0_[2] == _co_.parse("0.005/1/100/0")
-        and w0_ == "swturnclwig20:2(close~d~sQQQ@2018-01-02/1W~/~sma:20~d~sSPY@2018-01-02/1W~d)~d~s/1W~xnext_open/resting/replaced~c0.005/1/100/0", (w0_, bad_[:3]))
+        and w0_ == "swingsclwig20:2(close~d~sQQQ@2018-01-02/1W~/~sma:20~d~sSPY@2018-01-02/1W~d)~d~s/1W~xnext_open/resting/replaced~c0.005/1/100/0", (w0_, bad_[:3]))
     chk("...a tag is never the x or c that begins a ratio's side, nor one inside the parentheses (the inner line's)",
         tag("close~/~cmf:20", "c") == ("close~/~cmf:20", None) and tag("close~%~close~sSPY@2018-01-02/1W", "c")[1] is None and tag("sma:5(close~xnext_open/next_open)", "x")[1] is None)
     chk("...no text names no fact: an empty one is written, and resolved, as itself", written("") == "" and written("  ") == "" and resolve("") == "")
     chk("...a cost suffix is ~c and its four numbers at the end: a ratio whose side begins with c carries none",
-        split_costs("close~/~cmf:20") == ("close~/~cmf:20", None) and split_costs("(close~sQQQ/1D)~/~close~sSPY/1D")[1] is None and split_costs("swturnwig:2~c0.005/1/100/0")[1]["per_share"] == 0.005)
+        split_costs("close~/~cmf:20") == ("close~/~cmf:20", None) and split_costs("(close~sQQQ/1D)~/~close~sSPY/1D")[1] is None and split_costs("swingswig:2~c0.005/1/100/0")[1]["per_share"] == 0.005)
     chk("...the reader refuses what names nothing: a line's inner name spelled out, a machine of several named by none, an output it has not",
         _raises(lambda: fact("sma:20:" + LINE)) and _raises(lambda: fact("macd:12,26,9")) and _raises(lambda: fact("macd:12,26,9:nope")) and _raises(lambda: fact("rsi:14:x")))
     up = _runs("align:5", bars(list(range(1, 13))))       # ladder [2,3,4,5]: longest seeds at bar 5
@@ -3658,11 +3610,11 @@ def _selftest():
     dn = _runs("align:5", bars(list(range(13, 1, -1))));  chk("alignment: 0.0 on a straight fall", dn[-1]["v"] == 0.0)
     fl = _runs("align:5", bars([7] * 12));                chk("alignment: ties are strictly NOT aligned -> 0.0 on constant closes", fl[-1]["v"] == 0.0)
     chk("alignment: hi/lo split == v masked at the 0.5 majority", all((x["hi"] == x["v"] and x["lo"] is None) if (x["v"] is not None and x["v"] > 0.5) else (x["hi"] is None and x["lo"] == x["v"]) for x in up + dn if x["v"] is not None))
-    chk("the whole-series registry composes the two grammars: a structure name and a reader name are in, a stop on the structure is not, and each name goes to its own module",
-        "swingsclwig" in SERIES_FN and "swturnbothclwigtrailwigre" in SERIES_FN and "swingswigtrailwig" not in SERIES_FN and "swtrailatr" not in SERIES_FN
-        and SERIES_FN["swingswig"] is _sw.chip and _raises(lambda: SERIES_FN["swturnwig"]) and _raises(lambda: SERIES_FN["ema"]) and SERIES_GRAMMAR.startswith(_sw.GRAMMAR))
-    base_sp, cm = split_costs("swturnwig:2,0.5~c0.005/1/100/0.05")
-    chk("split_costs: the base spec and the model; no suffix -> None", base_sp == "swturnwig:2,0.5" and cm["slip"] == 0.05 and cm["shares"] == 100 and split_costs("ema:20") == ("ema:20", None))
+    chk("the whole-series registry is the structure's grammar: a structure name is in, a stop on the structure is not, and it goes to the structure's module",
+        "swingsclwig" in SERIES_FN and "swingswigtrailwig" not in SERIES_FN and "swtrailatr" not in SERIES_FN
+        and SERIES_FN["swingswig"] is _sw.chip and _raises(lambda: SERIES_FN["ema"]) and SERIES_GRAMMAR == _sw.GRAMMAR)
+    base_sp, cm = split_costs("swingswig:2,0.5~c0.005/1/100/0.05")
+    chk("split_costs: the base spec and the model; no suffix -> None", base_sp == "swingswig:2,0.5" and cm["slip"] == 0.05 and cm["shares"] == 100 and split_costs("ema:20") == ("ema:20", None))
     # AN INDICATOR ON ANOTHER SOURCE (2026-10-06): the tag, and the source's outputs placed on the chart's candles
     chk("the source tag: another ticker at a set size, this series at a set size, another ticker at the chart's size; a derivative chain stays on the source; none",
         split_source("sma:200~sSPY/1W") == ("sma:200", "SPY", "1W") and split_source("swingsclwig20:2~s/1W") == ("swingsclwig20:2", None, "1W")

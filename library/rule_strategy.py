@@ -1,11 +1,11 @@
 """THE STRATEGY CHIP ON THE ENGINE (2026-10-03; the cleanup's fill step - one fill law; 2026-10-05: the indicators' own words): a rule
 written in what the indicators on the chart can say (library/rules.py: buy lines and sell lines - a when and while conditions per line, OR
-between lines, AND inside, NOT per condition; each indicator family's words, rules.WORDS) run by the engine as the swing strategies are:
+between lines, AND inside, NOT per condition; each indicator family's words, rules.WORDS) run by the engine:
 it reads only through the door, one closed candle at a time, and places the orders its stated execution gives its wants; the matcher fills
 them. Nothing here prices a fill.
 
-  ITS WORDS, ONE CLOSED CANDLE AT A TIME. A swings indicator's four events (SwingWords: the swing strategies' structure - the zigzag at k x
-  its unit, library/stepwise.py - turns and breaks together, as swing_strategy.Swing steps them); any other indicator's values (its own
+  ITS WORDS, ONE CLOSED CANDLE AT A TIME. A swings indicator's four events (SwingWords: the swings indicator's structure - the zigzag at k x
+  its unit, library/stepwise.py - turns and breaks together); any other indicator's values (its own
   machine from indicators.REGISTRY fed each candle as it closes - a machine reads its bars in order, so a value is what was known at that
   close; MACD's line and signal; an indicator that reads a benchmark beside the stock is refused by name until the door carries one); a
   swings indicator's STATE (the swing its structure is in: up from the close that confirms an up-turn to the close that confirms the next
@@ -32,7 +32,7 @@ them. Nothing here prices a fill.
   against the chart's security) - read as any value is, at its own candles (another size or source through Sourced), so EMA 50 daily
   crosses above SMA 200 daily when it was at or below it at the last close and above it at this one; the rule checks at the finest of the
   two lines' sizes (both are its words' sizes).
-  ITS EXECUTION (library/execution.py, stated as a swing strategy states it - entry and exits, the unclear minute where one can happen):
+  ITS EXECUTION (library/execution.py - entry and exits, the unclear minute where one can happen):
     resting    a line's event rests as an order at its level from the decision before (a buy: a stop on the way up, a limit on the
                way down; a sell the other way) while the line's conditions hold at that close - only where every line of that side
                has an event: a line of conditions alone has no level to rest at (execution.Execution.check refuses it)
@@ -99,7 +99,7 @@ def _down(o, lvl):
 
 
 class SwingWords:
-    """A swings chip's four events, one candle at a time - the structure swing_strategy.Swing steps (the zigzag at k x the unit, the
+    """A swings chip's four events, one candle at a time - the swings indicator's structure (the zigzag at k x the unit, the
     unit on the real ranges, the breaks of the last confirmed levels as known at the previous close)."""
 
     def __init__(self, spec):
@@ -2186,8 +2186,6 @@ def _selftest():
         r1 and "cannot rest" in r1 and r2 and "one moment" in r2 and r3 and "next open" in r3 and r4_ and "benchmark" in r4_ and r5 and "cannot rest" in r5 and r6 and "before the rules' vocabulary" in r6, (r1, r2, r3, r4_, r5, r6))
 
     # ---- THE OLD FOLD'S RIGS, ON THE ENGINE (2026-10-03): its behaviour is the strategy chip's specification
-    import swing_strategy as SS
-
     def mk(rows):
         ds = [d for d in cal.dates if d >= "2023-01-03"][:len(rows)]
         cs = [dict(r, date=d, v=1000, vw=r["c"]) for d, r in zip(ds, rows)]
@@ -2224,14 +2222,71 @@ def _selftest():
             out.append({"o": o, "h": max(o, c) * (1 + jag / 2), "l": min(o, c) * (1 - jag / 2), "c": c})
         return out
     tape = zz([1.5, 1.5, 4, 4, 1.5, 4, 2.5, 1.2, 3, 1.3, 3.5, 1.2, 4, 1.5, 1.4, 5, 1.2, 3], jag=0.02)
-    cs_t, sr_t = mk(tape)
-    for label, rule, chip, ex_ in (("swing turn", turn10, "swturn", NR), ("swing break", {"buy": [bu], "sell": [bd]}, "swbreak", NR),
-                                   ("swing turn on the closes", {"buy": [{"when": W("swingscl:10", "upturn")}], "sell": [{"when": W("swingscl:10", "downturn")}]}, "swturncl", NN),
-                                   ("swing turn as two states (no event: in while in an up-swing, out while in a down-swing) at the next open", {"buy": [{"while": [W(SWs, "up_swing")]}], "sell": [{"while": [W(SWs, "down_swing")]}]}, "swturn", NN)):
+
+    def hand_events(rows, thr, on_closes):
+        """BY HAND, apart from SwingWords: each candle's events {event: the price through its level} and the swing it closes in - a zigzag
+        of `thr` on the highs and lows (the closes alone on_closes): the running high confirmed when a candle's low reaches it x (1 - thr),
+        the running low when a high reaches it x (1 + thr); a break when a high reaches the last confirmed high not broken yet (a low the
+        low), both at once the nearer to the open; a gap through a level fills at the open."""
+        out, d, hi, lo, ph, pl, bU, bD = [], 0, None, None, None, None, None, None
+        for i, r in enumerate(rows):
+            o, h, l = (r["c"], r["c"], r["c"]) if on_closes else (r["o"], r["h"], r["l"])
+            ev = {}
+            up_b = ph is not None and ph != bU and h >= ph[1]
+            dn_b = pl is not None and pl != bD and l <= pl[1]
+            if up_b and dn_b:
+                up_b, dn_b = (False, True) if o - pl[1] <= ph[1] - o else (True, False)
+            if up_b:
+                bU, bD = ph, None
+                ev["breakup"] = max(o, ph[1])
+            if dn_b:
+                bD, bU = pl, None
+                ev["breakdown"] = min(o, pl[1])
+            if hi is None:
+                hi, lo = (i, h), (i, l)
+            elif d >= 0 and hi[0] < i and l <= hi[1] * (1 - thr):
+                ph, d, lo = hi, -1, (i, l)
+                ev["downturn"] = min(o, hi[1] * (1 - thr))
+            elif d <= 0 and lo[0] < i and h >= lo[1] * (1 + thr):
+                pl, d, hi = lo, 1, (i, h)
+                ev["upturn"] = max(o, lo[1] * (1 + thr))
+            else:
+                if d >= 0 and h >= hi[1]:
+                    hi = (i, h)
+                if d <= 0 and l <= lo[1]:
+                    lo = (i, l)
+            out.append((ev, d))
+        return out
+
+    def hand_fills(rows, evs, buy, sell, sell_rests):
+        """BY HAND, a long-only book: `buy` / `sell` (candle's events, its swing) -> fires at that close; the buy fills at the next open,
+        the sell at the next open or, resting, at the price through its level from the fill on."""
+        out, held, want = [], False, None
+        for i, (r, (ev, d)) in enumerate(zip(rows, evs)):
+            if want == "in":
+                out.append((i, "in", round(r["o"], 4)))
+                held = True
+            elif want == "out":
+                out.append((i, "out", round(r["o"], 4)))
+                held = False
+            want = None
+            if held and sell_rests and sell(ev, d) is not None:
+                out.append((i, "out", round(sell(ev, d), 4)))
+                held = False
+            elif held and not sell_rests and sell(ev, d) is not None:
+                want = "out"
+            if not held and want is None and buy(ev, d) is not None:
+                want = "in"
+        return out
+    ev_of = lambda name_: lambda ev, d: ev.get(name_)
+    swing_of = lambda side_: lambda ev, d: 0 if d == side_ else None
+    for label, rule, ex_, on_cl, buy_, sell_ in (("swing turn", turn10, NR, False, ev_of("upturn"), ev_of("downturn")),
+                                                ("swing break", {"buy": [bu], "sell": [bd]}, NR, False, ev_of("breakup"), ev_of("breakdown")),
+                                                ("swing turn on the closes", {"buy": [{"when": W("swingscl:10", "upturn")}], "sell": [{"when": W("swingscl:10", "downturn")}]}, NN, True, ev_of("upturn"), ev_of("downturn")),
+                                                ("swing turn as two states (no event: in while in an up-swing, out while in a down-swing) at the next open", {"buy": [{"while": [W(SWs, "up_swing")]}], "sell": [{"while": [W(SWs, "down_swing")]}]}, NN, False, swing_of(1), swing_of(-1))):
         a = run_(rule, tape, *ex_)
-        sw = SS.run_swing("T", chip, [10], sr_t, cal, execution=E.Execution(*ex_), end=_rig_end(cal, cs_t[-1]["date"]))[0]
-        b = [(i, act, round(px, 4)) for i, act, px, *_w in sw["fills"]]
-        chk("THE SEAM - the %s strategy is a sentence of the strategy chip: on the engine, the same trades fill for fill on a jagged gapping tape (%d fills)" % (label, len(b)), a == b and len(b) >= 10, (len(a), len(b), a[:4], b[:4]))
+        b = hand_fills(tape, hand_events(tape, 0.10, on_cl), buy_, sell_, ex_[1] == "resting")
+        chk("THE SEAM - the %s is a rule on the swings indicator's moments: on the engine, the fills the hand computes on a jagged gapping tape, fill for fill (%d fills)" % (label, len(b)), a == b and len(b) >= 10, (len(a), len(b), [(x, y) for x, y in zip(a, b) if x != y][:3]))
     ev_bars = {"upturn": set(), "breakup": set()}
     w_ = SwingWords(SWs)
     for i, c in enumerate(tape):

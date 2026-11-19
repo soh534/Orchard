@@ -42,10 +42,10 @@ TITLES = {"ibs": "INTERNAL BAR STRENGTH: where each candle closed in its own ran
           "rule": "buy and sell lines built from the indicators on the chart (an event, conditions, AND / OR / NOT), run on the engine (library/rule_strategy.py)"}   # what a menu's hover says of an item
 NOT_OFFERED = set(RL.CANDLE_PARTS) | {                         # the candle's facts: PARTS offers them
                "hull", "wma", "kalman", "lag", "ln", "poly", "effort", "effpct", "fmacd", "frate", "offex"}   # machines a saved line or a measure is built of, never offered by themselves
-COMPOSITES = {"each": "each member's", "othersof": "the others of its group", "place": "rank inside its group", "placed": "how many are ranked in its group", "deriv": "derivative", "ratio": "ratio of two indicators", "sweff": "swing efficiency", "swings": "swings (zigzag)", "rspec": "vs spectrum", "swturn": "swing turn", "swbreak": "swing break", "rule": "buy / sell rules"}
+COMPOSITES = {"each": "each member's", "othersof": "the others of its group", "place": "rank inside its group", "placed": "how many are ranked in its group", "deriv": "derivative", "ratio": "ratio of two indicators", "sweff": "swing efficiency", "swings": "swings (zigzag)", "rspec": "vs spectrum", "rule": "buy / sell rules"}
 OTHERS = "othersgeo"                                    # THE OTHERS OF ITS GROUP, before its grouping's tag: the geometric average of the names its group holds less itself (group_facts.GEO), a line of the group read for a name
 SPELLINGS = {"each": "each({line})", "othersof": OTHERS, "place": "rank({line})", "placed": "placed({line})", "deriv": "{line}~d", "ratio": "{a}~/~{b}", "sweff": "sweff:{n}", "swings": "swings:{n}", "rspec": "rspec",
-             "swturn": "swturn:{n}", "swbreak": "swbreak:{n}", "rule": "rule"}   # each composite as the language writes it, its open places {named}: the class reads it (rules.klass)
+             "rule": "rule"}   # each composite as the language writes it, its open places {named}: the class reads it (rules.klass)
 PRESET_WORDS = {"against": "close ÷ the others of its group"}   # A PRESET THE PROGRAM NAMES BESIDE THE SAVED LINES: close over the others of its group, its one choice the grouping (AGAINST)
 SWINGS = {"hl": "highs and lows", "cl": "closes", "vw": "VWAP"}
 BOOK = {"position:entry": "entry price", "position:sold": "share sold", "position:held": "candles held", "position:value": "its value", "position:names": "names held", "trade:gain": "gain %",

@@ -1,5 +1,4 @@
-"""A CLUSTER TRADED ON THE ENGINE (2026-10-06): a strategy over one series - a buy / sell rule (library/rule_strategy.py) or a swing turn or break (library/swing_strategy.py),
-unchanged - reads the cluster's line as if it were one security's closes; this strategy turns its buy into a buy of every member and its
+"""A CLUSTER TRADED ON THE ENGINE (2026-10-06): a strategy over one series - a buy / sell rule (library/rule_strategy.py), unchanged - reads the cluster's line as if it were one security's closes; this strategy turns its buy into a buy of every member and its
 sell into the sale of every member held. The engine fills each member on its own candles (simulate.run_many, the matcher).
 
   THE LINE. The cluster's line as the chart draws it (candles.group_candles - the one definition), served beside the members by
@@ -142,21 +141,6 @@ def rule_basket(line, membership, rule, res="1D", follow="rebal"):
     if why:
         raise ValueError(why)
     return Basket(line, membership, RS.Rule(line, rule, res), follow)
-
-
-def swing_basket(line, membership, spec, ps, execution, res="1D", follow="rebal"):
-    """A swing turn or break over the cluster's line, trading its members as the line holds them - its long side (a short side is not
-    built for a cluster)."""
-    import readers as _rd
-    import swing_strategy as SS
-    if execution is None or execution.entry != "next_open" or execution.exit != "next_open":
-        raise ValueError(NEXT_OPEN_ONLY)
-    q = _rd.parse(spec)
-    if q["basis"] != "cl":
-        raise ValueError("a cluster's line has its closes alone: read the swings on the closes")
-    if q["side"] == "short":
-        raise ValueError(SHORT_NOT_BUILT)
-    return Basket(line, membership, SS.Swing(line, spec, ps, 1, execution, res), follow)
 
 
 SHORT_NOT_BUILT = "the short side of a cluster is not built yet: its long side alone trades"
@@ -441,7 +425,6 @@ def run_basket(stg, source, cal=None, end=None, mode="auto"):
 
 
 def _selftest():
-    import execution as E
     fails = []
 
     def chk(name, cond, note=""):
@@ -470,8 +453,7 @@ def _selftest():
     tapes[L] = [{"date": d, "o": None, "h": None, "l": None, "c": float(v), "v": None, "vw": None} for d, v in zip(days, line)]
     src = tape(tapes, closes_only=(L,))
     rule = {"buy": [{"when": {"src": "close", "what": "cross_up", "obj": {"src": "sma:2"}}}], "sell": [{"when": {"src": "close", "what": "cross_down", "obj": {"src": "sma:2"}}}]}
-    NN = E.Execution("next_open", "next_open")
-    XN = lambda r, k="next_open": {s_: [dict(ln, exec=k) if isinstance(ln, dict) else ln for ln in r[s_]] for s_ in ("buy", "sell")}   # each line stating its execution (the rigs' rules are about their words)
+    XN =lambda r, k="next_open": {s_: [dict(ln, exec=k) if isinstance(ln, dict) else ln for ln in r[s_]] for s_ in ("buy", "sell")}   # each line stating its execution (the rigs' rules are about their words)
     dend = lambda d_: XT.stretch(cal, d_, d_)[1]                        # a trading day's end under the cut (its midnight): a re-forming is a candle's end
     MB = Membership([(dend(days[0]), ["A", "B", "C"])])               # a group chosen at day 0's end: bought and held from there (prices flat to day 4: its weights equal at the first entry)
     out = run_basket(rule_basket(L, MB, XN(rule), follow="hold"), src, cal, end=XT.stretch(cal, None, days[-1])[1])
@@ -501,24 +483,15 @@ def _selftest():
                 lambda: rule_basket(L, MA, XN({"buy": [{"when": {"src": "swings:10", "what": "upturn"}}], "sell": rule["sell"]})),
                 lambda: rule_basket(L, MA, XN({"buy": [{"while": [{"src": "atr:14", "what": "above", "obj": {"num": 1}}]}], "sell": rule["sell"]})),
                 lambda: rule_basket(L, MA, XN({"buy": [{"while": [{"src": "sma:5~/~adx:14", "what": "above", "obj": {"num": 1}}]}], "sell": rule["sell"]})),
-                lambda: swing_basket(L, MA, "swturn", [3], NN),
-                lambda: swing_basket(L, MA, "swturnshortcl", [3], NN),
-                lambda: swing_basket(L, MA, "swturncl", [3], E.Execution("resting", "resting")),
                 lambda: rule_basket(L, MA, XN({"sell": [dict(rule["sell"][0], act="enter")], "buy": [dict(rule["buy"][0], act="leave")]}))):
         try:
             mk_()
             bad.append(None)
         except ValueError as e:
             bad.append(str(e))
-    chk("refused, each said: an execution other than the next open; swings read on highs and lows; an indicator that reads highs and lows; a ratio with such a side; a swing strategy on highs and lows, its short side, its resting orders; a rule that sells short and buys back",
+    chk("refused, each said: an execution other than the next open; swings read on highs and lows; an indicator that reads highs and lows; a ratio with such a side; a rule that sells short and buys back",
         bad[0] == NEXT_OPEN_ONLY and bad[1] and "swings on the closes" in bad[1] and bad[2] and "ATR 14" in bad[2] and bad[3] and "ADX 14" in bad[3]
-        and bad[4] and "on the closes" in bad[4] and bad[5] == SHORT_NOT_BUILT and bad[6] == NEXT_OPEN_ONLY and bool(bad[7]) and bad[7].startswith(SHORT_NOT_BUILT), bad)
-    sw_rule = {"buy": [{"when": {"src": "swingscl:3", "what": "upturn"}}], "sell": [{"when": {"src": "swingscl:3", "what": "downturn"}}]}
-    a_ = run_basket(swing_basket(L, MB, "swturncl", [3], NN, follow="hold"), src, cal, end=XT.stretch(cal, None, days[-1])[1])
-    b_ = run_basket(rule_basket(L, MB, XN(sw_rule), follow="hold"), src, cal, end=XT.stretch(cal, None, days[-1])[1])
-    key_ = lambda o: [(t["entry"], t["exit"], round(t["value"], 12)) for t in o["trades"]] + [("open", (o["open"] or {}).get("entry"))]
-    chk("THE SEAM: a swing turn on the cluster's line (3 %% turns on its closes) trades the members exactly as its buy / sell rule does (when the swings turn up / down) - %d trades" % len(a_["trades"]),
-        key_(a_) == key_(b_) and len(a_["trades"]) >= 1, (key_(a_), key_(b_)))
+        and bool(bad[4]) and bad[4].startswith(SHORT_NOT_BUILT), bad)
     sw_ok = rule_basket(L, MA, XN({"buy": [{"when": {"src": "swingscl:10", "what": "upturn"}}], "sell": [{"when": {"src": "swingscl:10", "what": "downturn"}}]}))
     chk("swings on the closes and indicators that read closes run on the line", sw_ok is not None and refusal({"buy": [{"while": [{"src": "macd:12,26,9", "what": "above_signal"}, {"src": "rsi:14", "what": "below", "obj": {"num": 70}}]}], "sell": rule["sell"]}) is None)
     # A CLUSTER'S RULE READING ANOTHER TICKER (2026-10-06): X's own candles, highs and lows included - the market filter on a cluster chart

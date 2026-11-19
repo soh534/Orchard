@@ -1,5 +1,5 @@
 """A STRATEGY ON ENDED CANDLES (2026-10-03; one rule at every size 2026-10-11): what every strategy that decides on candles shares, in one
-place - the swing strategies (library/swing_strategy.py), the strategy chip (library/rule_strategy.py) and the signal test
+place - the strategy chip (library/rule_strategy.py) and the signal test
 (library/signal_strategy.py). Its candle size (any size value: 15m, 1h, 1D, 1W ...), when it decides (at each candle's end, or a minute before
 its close is set when its execution acts at the close: execution.decision_time - the run loop works the moments out), the candles that
 ended since its last decision - read through the door, so only what has ended - and, before a close, the candle so far (the door's).

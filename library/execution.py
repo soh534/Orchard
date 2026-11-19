@@ -33,7 +33,7 @@ EACH LINE ITS OWN (2026-10-17): a strategy's buy lines and sell lines each state
 kind - a stop sold at the next open beside a target resting at its level. The law is the same over lines (check_lines): every kind from
 its list, ONE decision moment for the whole strategy (no line at the next open beside one at the close; resting fits either), resting only
 for a line with a level known before the candle trades, an end input only at the next open, the unclear minute stated exactly when an exit
-rests and a buy rests (or the stop trails). A swing strategy is one buy line and one exit line (Execution); a rule's execution is its
+rests and a buy rests (or the stop trails). A strategy of one buy line and one exit line is an Execution; a rule's execution is its
 lines' (Lines).
 
 The rule lives here once: `check_lines` refuses what cannot be; `panel` / `panel_lines` say the same rule to the add row and the rule
@@ -277,7 +277,7 @@ def parse(tail):
 
 
 def panel(end_input, entry, exit, trail, form, rest_entry=True, rest_exit=True):
-    """The add row's choices for a swing strategy, given what is chosen so far ("" = not yet): the SAME rule check() enforces, said for the
+    """The choices of one buy line and one exit line, given what is chosen so far ("" = not yet): the SAME rule check() enforces, said for the
     panel. Returns {"values": what each select holds after the rule (a value the others rule out is cleared, a fixed one set), "entry" /
     "exit": {"fixed": the only value or None, "offered": {value: True | False (greyed)}}, "form": None (no trailing stop: no select) or
     {"offered": ...}, "unclear": {"state": "choose" | "none" | "later", "text": the greyed select's words}, "decides": words or ""}.

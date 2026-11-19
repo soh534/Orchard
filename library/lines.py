@@ -302,7 +302,7 @@ def _spec_names(x):
 
 def kept_names(path=None):
     """WHO NAMES WHAT, THE ONE READER (2026-11-04: the construction must not be able to hold a name that resolves to nothing): every name kept in every store that can
-    carry one, as (the holder in words, what it names): ("line", key) a saved line named inside a spec, ("strategy", name) a mix's sleeve, ("mix", name) a book trading a saved mix.
+    carry one, as (the holder in words, what it names): ("line", key) a saved line named inside a spec, ("strategy", name) a mix's sleeve or a book trading a saved strategy, ("mix", name) a book trading a saved mix.
     The stores: the saved lines, the saved strategies, the saved mixes, the books."""
     import books as BK
     import mix as MX
@@ -321,6 +321,8 @@ def kept_names(path=None):
             yield "the book %r" % book, ("line", key)
         if str(rule).startswith(BK.MIX_RULE):
             yield "the book %r" % book, ("mix", str(rule)[len(BK.MIX_RULE):])
+        if str(rule).startswith(BK.SAVED_RULE):
+            yield "the book %r" % book, ("strategy", str(rule)[len(BK.SAVED_RULE):])
 
 
 def named_by(kind, name, path=None):
@@ -634,6 +636,7 @@ def _selftest():
     (who_home / "mixes.json").write_text(json.dumps({"the mix": {"sleeves": [{"name": "leader", "allocation": 1.0}], "reset": "never", "borrowing": 0}}), encoding="utf-8")
     (who_home / "books" / "b1.json").write_text(json.dumps({"name": "b1", "rule": "mix:the mix", "capital": 1, "mode": "paper"}), encoding="utf-8")
     (who_home / "books" / "b2.json").write_text(json.dumps({"name": "b2", "rule": RL.encode({"buy": [row_("$bk:3")], "sell": [row_("$bk:3")]})}), encoding="utf-8")
+    (who_home / "books" / "b3.json").write_text(json.dumps({"name": "b3", "rule": "saved:packed"}), encoding="utf-8")
     keep = globals()["PATH"], SS.PATH, PT.MIXES, PT.BOOKS
     globals()["PATH"], SS.PATH, PT.MIXES, PT.BOOKS = pl_, who_home / "strategies.json", who_home / "mixes.json", who_home / "books"
     try:
@@ -642,6 +645,8 @@ def _selftest():
         chk("... a name packed in a rule's spec is found; a book's rule too", "the saved strategy 'packed'" in (refused(lambda: delete("tagged")) or "") and "the book 'b2'" in (refused(lambda: delete("bk")) or ""))
         said_s = refused(lambda: SS.delete("leader"))
         chk("ONE RULE FOR EVERY DEFINITION: a saved strategy a mix's sleeve names is refused, by the mix's name; one no mix names goes", said_s is not None and "the mix 'the mix'" in said_s and "plain" not in str(SS.delete("plain")) and "leader" in SS.every(), said_s)
+        said_b = refused(lambda: SS.delete("packed"))
+        chk("... a saved strategy a book trades (saved:<name>) is refused at its delete, by the book's name", said_b is not None and "the book 'b3'" in said_b and "packed" in SS.every(), said_b)
         said_m = refused(lambda: MX.delete("the mix"))
         said_r = refused(lambda: MX.rename("the mix", "another", MX.every()["the mix"]))
         chk("... a saved mix a book trades is refused at its delete and at its rename, by the book's name", said_m is not None and "the book 'b1'" in said_m and said_r is not None and "the book 'b1'" in said_r and "the mix" in MX.every(), (said_m, said_r))

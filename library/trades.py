@@ -570,6 +570,42 @@ def in_window(placed, closes, val, a, b):
     return out
 
 
+def strip(bands, merge=True):
+    """THE TRADE STRIP'S NUMBERS (2026-10-03, served - the page compounded them): `bands` = one source's trades on screen as
+    (a, b, pct) - the visible part of each trade and its whole gain in percent. merge: consecutive bands of one sign become one
+    streak spanning the run, its percentage the run's compounded result. -> {"streaks": [[a, b, pct, n]] in order of start,
+    "total": every band's percentage compounded (the same merged or not), None with no bands, "atOnce": the most positions held at once}.
+    A ROW WHOSE TRADES OVERLAP HAS NO SUM (2026-11-04, a name held by several pairs of a mix read 'Σ +730.8%' against a whole of x2.15): compounding is one position after
+    another; several at once multiply into a number that means nothing, so such a row gives no streaks and no total, only how many it holds. One that ends at the open another begins at is no overlap.
+    WHAT A ROW ADDED TO THE WHOLE (2026-11-05, the board): a band may carry a fourth number, what its trade added to the book in points (strategy.backtest, the ledger's own): -> "added", their sum. Compounding such a row's boxes would only give the fund's own gain."""
+    added = [x[3] for x in bands if len(x) > 3]
+    bands = [x[:3] for x in bands]
+    said = {"added": sum(added)} if added else {}
+    open_ends, at_once = [], 0
+    for a, b, _p in sorted(bands, key=lambda x: x[0]):
+        open_ends = [e for e in open_ends if e > a]
+        open_ends.append(b)
+        at_once = max(at_once, len(open_ends))
+    if at_once > 1:
+        return dict(said, streaks=[], total=None, atOnce=at_once)
+    out = []
+    for a, b, p in sorted(bands, key=lambda x: x[0]):
+        last = out[-1] if out else None
+        if merge and last is not None and (last[2] < 0) == (p < 0):
+            last[1] = max(last[1], b)
+            last[2] = ((1 + last[2] / 100) * (1 + p / 100) - 1) * 100
+            last[3] += 1
+        else:
+            out.append([a, b, p, 1])
+    total = None
+    if bands:
+        m = 1.0
+        for _a, _b, p in bands:
+            m *= 1 + p / 100
+        total = (m - 1) * 100
+    return dict(said, streaks=out, total=total, atOnce=at_once)
+
+
 # ---------------------------------------------------------------- selftest ------------------------------
 def _selftest():
     fails = []
@@ -791,6 +827,23 @@ def _selftest():
     chk("A POSITION REFUSED AT ITS FIRST LEG STAYS REFUSED: S's leg E not taken at candle 2 (Q holds the one slot), its leg F not taken at candle 3 though Q's sale freed the slot there; the book holds nothing after Q",
         [(t_["key"], t_.get("position")) for t_ in takenr] == [("C", "Q")] and sorted((t_["key"], t_.get("position")) for t_ in skippedr) == [("E", "S"), ("F", "S")] and all(h_ is None for h_ in hr[3:]),
         ([(t_["key"], t_.get("position")) for t_ in takenr], [(t_["key"], t_.get("position")) for t_ in skippedr], hr))
+    # ---- THE TRADE STRIP (strip): streaks, the total, what a row added, a row held at once
+    bd = strip([(0, 5, 10.0, 1.25), (5, 8, -20.0, -0.5)], False)
+    chk("a row whose bands carry what they added says their sum, and its boxes still make their streaks", bd["added"] == 0.75 and len(bd["streaks"]) == 2 and bd["atOnce"] == 1 and "added" not in strip([(0, 5, 10.0)]), bd)
+    ov = strip([(0, 5, 10.0), (3, 8, 20.0), (4, 9, 5.0)])
+    chk("A ROW WHOSE TRADES OVERLAP HAS NO SUM: three at once, no streaks, no total, how many said; one that ends where the next begins is one position after another, compounded", ov == {"streaks": [], "total": None, "atOnce": 3} and strip([(0, 5, 10.0), (5, 8, 10.0)])["atOnce"] == 1 and abs(strip([(0, 5, 10.0), (5, 8, 10.0)])["total"] - 21.0) < 1e-9, ov)
+    sb = strip([(0, 3, 19.6), (4, 9, -7.1), (10, 10, -0.3), (11, 20, -8.9), (21, 30, 8.5)], merge=False)
+    sm = strip([(0, 3, 19.6), (4, 9, -7.1), (10, 10, -0.3), (11, 20, -8.9), (21, 30, 8.5)])
+    ow = strip([(0, 3, 19.6), (2, 9, -7.1)])
+    chk("A SOURCE WHOSE TRADES ARE HELD TOGETHER GIVES ITS STRETCHES AS BANDS: stretches follow one another (one's last candle, the next's first after it), so the row is one position after another - one band each with merging off, the total their product (the money's growth: 1.196 x 0.929 x 0.997 x 0.911 x 1.085), the losses of three in a row one streak with merging on; trades that still overlap (another source) give no sum, as before",
+        sb["atOnce"] == 1 and len(sb["streaks"]) == 5 and abs(sb["total"] - ((1.196 * 0.929 * 0.997 * 0.911 * 1.085) - 1) * 100) < 1e-9 and [s_[:2] for s_ in sm["streaks"]] == [[0, 3], [4, 20], [21, 30]] and sm["streaks"][1][3] == 3
+        and abs(sm["total"] - sb["total"]) < 1e-9 and ow == {"streaks": [], "total": None, "atOnce": 2}, (sb, sm, ow))
+    s1 = strip([(5, 7, -2.0), (0, 2, 10.0), (3, 4, 10.0), (8, 9, -5.0), (10, 12, 4.0)])
+    chk("the strip merged: in order of start, +10 and +10 make one +21 streak over 0..4 (two trades), -2 and -5 one -6.9 over 5..9, +4 alone; the total compounds every band",
+        [[a, b, round(p, 6), n] for a, b, p, n in s1["streaks"]] == [[0, 4, 21.0, 2], [5, 9, -6.9, 2], [10, 12, 4.0, 1]] and abs(s1["total"] - (1.1 * 1.1 * 0.98 * 0.95 * 1.04 - 1) * 100) < 1e-9, str(s1))
+    s2 = strip([(5, 7, -2.0), (0, 2, 10.0), (3, 4, 10.0)], merge=False)
+    chk("the strip unmerged: every trade its own band, the same total; no bands = no total",
+        [[a, b, p, n] for a, b, p, n in s2["streaks"]] == [[0, 2, 10.0, 1], [3, 4, 10.0, 1], [5, 7, -2.0, 1]] and abs(s2["total"] - (1.1 * 1.1 * 0.98 - 1) * 100) < 1e-9 and strip([]) == {"streaks": [], "total": None, "atOnce": 0}, str(s2))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
