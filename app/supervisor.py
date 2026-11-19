@@ -3559,8 +3559,8 @@ def _selftest():
     codeC.refresh_heads()
     supC.tick(); supC.tick()
     check("a head whose changed files meet no loaded file marks nothing, and git is asked once for that head", supC.reload is None and supC.loaded_changed == [] and len(diff_asks) == 1, (supC.reload, diff_asks))
-    landing_text = (cl / "app" / "landing.py").read_text(encoding="utf-8")
-    (cl / "app" / "landing.py").write_text(landing_text + "\n# a change the rig made\n", encoding="utf-8"); g(cl, "commit", "-q", "-am", "landing")
+    (cl / "app").mkdir(exist_ok=True)                                   # the clone of the rig's own origin holds no app/: the rig writes the file a loaded module's name stands for
+    (cl / "app" / "landing.py").write_text("# a file the rig wrote under a loaded module's name\n", encoding="utf-8"); g(cl, "add", "app/landing.py"); g(cl, "commit", "-q", "-m", "landing")
     codeC.refresh_heads()
     supC.tick()
     check("a head whose changed files meet a loaded file marks the supervisor, in words naming both commits and the file",
