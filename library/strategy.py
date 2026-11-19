@@ -934,8 +934,8 @@ def book_fills(spec, chart_res):
     not taken), through the data's end, at the strategy's own candles (rule_strategy.decision_res - the finest its rows read, the chart's
     when they name none - so a rule whose rows name their candles has one book for every chart size). -> {instruments: every name the rule
     ran on; fills: {instrument: the fills of the trades the book took on it}; notTaken: {instrument: how many of its signals found no free
-    slot}; own: the book's candle size; slots; universe; halted}. Kept per strategy, data version and reach (engine_chart.chart_book reads
-    it for every chart; the Strategy pane's run is the same book over its window)."""
+    slot}; own: the book's candle size; slots; universe; halted}. Kept per strategy, data version and reach (the Strategy pane's run, the paper
+    books and the backups read it; a chart draws no book: a strategy is the stack of the names it traded)."""
     import engine_chart as _ec
     import kept as KP
     import rule_strategy as RS

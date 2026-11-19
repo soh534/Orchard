@@ -183,6 +183,8 @@ def chart_rule(ticker, rule, ex, cands, res, i1, source=None, cal=None, cl=None,
     import rule_strategy as RS
     import rules as RL
     cal = cal or XT.Calendar.xnys()
+    if "universe" in rule:
+        raise ValueError(RL.STRATEGY_NOT_ON_A_CHART)
     if RS.member_specs(rule):
         if group is None:
             raise ValueError(RS.NO_MEMBER)
@@ -358,80 +360,7 @@ def _stretches(ends, stretches, cands, hi):
     return out
 
 
-def book_subject(ticker, group):
-    """WHAT THIS CHART IS, AS A BOOK NAMES ITS INSTRUMENTS (2026-11-03): a security by its id; a lifelong cluster by its clustering and its
-    id (lineage.Instruments: the book's KEY + id, of ITS clustering - the same id in another clustering is another cluster); any other
-    group by its kind alone (no book trades it). -> (("security", id) | ("lineage", the clustering, id) | ("group", kind), its words)."""
-    import selection as _sel
-    if group is None:
-        return ("security", ticker), str(ticker).split("@")[0]
-    r = _sel.check(group["recipe"])
-    if r["kind"] == "lineage":
-        import lineage as _ln
-        return ("lineage", _ln._grouping(r), r["id"]), "this lifelong cluster"
-    return ("group", r["kind"]), "this " + {"super": "supercluster"}.get(r["kind"], r["kind"])
-
-
-def universe_words(u):
-    """A strategy's universe in words (what its book runs on)."""
-    import dataset_query as dq
-    if "lineages" in u:
-        g = u["lineages"]
-        return "the lifelong clusters of %s (%s candles over %s, re-formed each %s)" % (dq.UNIVERSE_WORDS.get(g.get("set"), g.get("set")), XT.words(g.get("res")), "all history" if g.get("window") == "all" else "%s candles" % g.get("window"), XT.words(g.get("cadence")))
-    if "list" in u:
-        return "a list of %d names" % len(u["list"])
-    return dq.UNIVERSE_WORDS.get(u.get("kind"), str(u.get("kind")))
-
-
-def _instrument(subject, B):
-    """The book's instrument this chart's subject is, or None: a security by its id among the names the rule ran on; a lifelong cluster by
-    its id among them when the book's clustering is the chart's (lineage.check: the same grouping) - never by the id alone."""
-    if subject[0] == "security":
-        return subject[1] if subject[1] in B["instruments"] else None
-    if subject[0] == "lineage":
-        import lineage as _ln
-        u = B["universe"]
-        if "lineages" not in u or _ln.check(u["lineages"]) != _ln.check(subject[1]):
-            return None
-        key = _ln.KEY + subject[2]
-        return key if key in B["instruments"] else None
-    return None
-
-
-def chart_book(subject, words, spec, ex, cands, res, i1, cal=None, cl=None, book=None):
-    """THE BOOK'S TRADES ON THIS CHART (2026-11-03: the trades on the
-    clusters). A strategy that trades a universe is ONE book (strategy.book_fills, shared by every chart): on a chart whose subject is one
-    of the book's instruments the chip's marks and boxes are THE TRADES THE BOOK TOOK on it - the same trades the Strategy pane lists - as
-    of the visible end (a fill after it not yet made; a trade held there open), each box's path the chart's own closes (`cl` another
-    series' on the chart's candles); a subject the book never ran on (SPY above a stack of lifelong clusters, a cluster of another
-    clustering, a sector) draws nothing and says so. Before: a chart ran the rule on its subject alone - every signal, the slots ignored -
-    boxes that were never the strategy's trades. `book`: a rig's hand book in place of strategy.book_fills."""
-    import strategy as _eng
-    cal = cal or XT.Calendar.xnys()
-    N = len(cands)
-    meta = {"engine": True, "rule": True, "book": True, "execution": ex.words(), "reads": ex.reads()}
-    if not N:
-        return _empty(meta)
-    hi = N - 1 if i1 is None else max(0, min(N - 1, int(i1)))
-    at = _c.through(cands[hi]) * 1_000_000                       # as of the moment the visible candle is read through, as every reader on a chart
-    B = book if book is not None else _eng.book_fills(spec, res)
-    meta.update({"decides": B["own"], "slots": B["slots"], "halted": [{"at": XT.wall(B["halted"]["at"]), "why": B["halted"]["why"]}] if B["halted"] and B["halted"]["at"] <= at else []})
-    key = _instrument(subject, B)
-    if key is None:
-        return _empty(dict(meta, trades=0, notes=["%s is not one the strategy trades: its book runs on %s" % (words, universe_words(B["universe"]))]))
-    fills = [f for f in B["fills"].get(key, []) if f["t_end"] <= at]
-    oc, marks, rects, tagged = _boxes([(key, fills)], cands, hi, ex, cl)
-    if B.get("board"):                                           # a board's trade says the share it held (2026-11-05): its opening fill's money
-        for r_, t_ in zip(rects, [t for t in oc["trades"] if t["end"] >= 0]):
-            r_["share"] = t_["fill0"]["qty"] * t_["fill0"]["price"]
-    pos = [oc["pos"][k] for k in range(hi + 1)] + [None] * (N - hi - 1)
-    n_not = B["notTaken"].get(key, 0)
-    meta.update({"trades": sum(1 for x in rects if x["why"] != "open"), "assumed": sum(1 for x in tagged if x[7]),
-                 "notes": ["the book's trades on %s: %d%s" % (words, len(rects), (" \u00b7 %d signals found no free slot" % n_not) if n_not else "")]})
-    return {"cols": {"sig": pos}, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
-
-
-_LINES = Memo(8)                                               # a cluster's line beside its members: one data source per cluster (a run's cache key holds it; memo.py: the request threads share it)
+_LINES = Memo(8)                                              # a cluster's line beside its members: one data source per cluster (a run's cache key holds it; memo.py: the request threads share it)
 
 
 def _line_source(group, source):
@@ -488,7 +417,10 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
     import basket_strategy as BS
     import candles as _c
     import group_line as GL
+    import rules as RL
     cal = cal or XT.Calendar.xnys()
+    if what[0] == "rule" and "universe" in what[1]:
+        raise ValueError(RL.STRATEGY_NOT_ON_A_CHART)
     start = group.get("bought")                       # the moment the group is bought at the open of (selection.bought): the run's key holds it
     src = _line_source(group, source)
     import rule_strategy as RS
@@ -673,25 +605,19 @@ def _selftest():
     r3 = _runs("RIGT", ("k",), runner, cands_r, "1D", None, rsrc, cal)
     chk("THE RUN IS KEPT WITH HOW FAR ITS DATA REACHED: asked again with the data as it was, the kept run; the data reached the cut since, run again - never the run made short of it",
         len(calls) == 2 and r1[0] == r2[0] == ["run 1"] and r3[0] == ["run 2"], (calls, r1, r2, r3))
-    # THE BOOK'S TRADES ON THIS CHART (2026-11-03): a hand book whose fills on T are the rule's run's own (the run cut at bar 300: `fresh`) -
-    # T's chart draws exactly those boxes as of bar 300 (the drawing is chart_rule()'s own), the one held there open, nothing past it, and says
-    # how many of T's signals found no free slot; a security the book never ran on draws nothing and says so; a lifelong cluster is the
-    # book's instrument only in the book's own clustering - the same id in a clustering of another cadence is another cluster
-    B = {"instruments": {"T", "U"}, "fills": {"T": list(fresh.fills)}, "notTaken": {"T": 2}, "own": "1D", "slots": 1, "universe": {"list": ["T", "U"]}, "halted": None}
-    bk = chart_book(("security", "T"), "T", "rule:x", ex2, cands, "1D", i1, cal=cal, book=B)
-    bk_closed = [(x["a"], x["b"], round(x["p0"], 9), round(x["p1"], 9)) for x in bk["rects"] if x["why"] != "open"]
-    bk_open = [x for x in bk["rects"] if x["why"] == "open"]
-    none = chart_book(("security", "X"), "X", "rule:x", ex2, cands, "1D", i1, cal=cal, book=B)
-    g1 = {"g": "cluster", "set": "sp500", "window": "all", "res": "1D", "cadence": "1W"}
-    B2 = dict(B, instruments={"\u2300x"}, fills={"\u2300x": list(fresh.fills)}, notTaken={}, universe={"lineages": g1, "avg": "members"})
-    own_cl = chart_book(("lineage", dict(g1), "x"), "this lifelong cluster", "rule:x", ex2, cands, "1D", i1, cal=cal, book=B2)
-    other = chart_book(("lineage", dict(g1, cadence="1M"), "x"), "this lifelong cluster", "rule:x", ex2, cands, "1D", i1, cal=cal, book=B2)
-    chk("THE BOOK'S TRADES ON THIS CHART: the book's fills on T drawn as T's chart draws its own run - the same %d closed boxes as of bar 300, the open one at bar 300, nothing past it, the signals not taken said; a name the book never ran on draws nothing and says so; a lifelong cluster is the book's in its own clustering alone" % len(closed),
-        bk_closed == closed and len(bk_open) <= 1 and all(x["b"] <= i1 for x in bk["rects"]) and bk["cols"]["sig"][i1 + 1:] == [None] * (len(cands) - i1 - 1) and bk["meta"]["trades"] == len(closed)
-        and bk["meta"]["book"] is True and "2 signals found no free slot" in bk["meta"]["notes"][0]
-        and none["rects"] == [] and none["meta"]["trades"] == 0 and "X is not one the strategy trades" in none["meta"]["notes"][0] and "a list of 2 names" in none["meta"]["notes"][0]
-        and [(x["a"], x["b"]) for x in own_cl["rects"]] == [(x["a"], x["b"]) for x in bk["rects"]] and other["rects"] == [] and "this lifelong cluster is not one the strategy trades" in other["meta"]["notes"][0] and "re-formed each" in other["meta"]["notes"][0],
-        (bk_closed[:3], closed[:3], bk["meta"].get("notes"), none["meta"].get("notes"), other["meta"].get("notes")))
+    # A STRATEGY DRAWS NOTHING ON A CHART: a chart draws a rule (every entry on what it shows); the same rule asked with a collection is a
+    # strategy - refused in words by both readers a chart has (a name's rule, a cluster's), where the one without a collection is run
+    import rules as RL_t
+    refused = []
+    for ask_ in (lambda: chart_rule("T", dict(rule_t, universe={"list": ["T", "U"]}), ex2, cands, "1D", i1, cal=cal),
+                 lambda: chart_basket(None, ("rule", dict(rule_t, universe={"kind": "sp500"})), ex2, cands, "1D", i1, cal=cal)):
+        try:
+            ask_()
+            refused.append(None)
+        except ValueError as e_:
+            refused.append(str(e_))
+    chk("A STRATEGY DRAWS NOTHING ON A CHART: a rule asked with a collection is refused in the one word by a name's chart reader and a cluster's, never run; the same rule with none is the chart's to draw (%d closed boxes)" % len(closed),
+        refused == [RL_t.STRATEGY_NOT_ON_A_CHART] * 2 and len(closed) > 0, refused)
     # ONE CUT FOR EVERY CHART READER; A STRUCTURE IS MADE OF ENDED CANDLES: a swing structure and a rule buying on its up-turn, on the
     # chart's own candles and on another series' larger candles, asked at a moment inside a candle under way, the series' candle before it
     # ended after the chart's last ended one - the structure's last mark the up-turn, the rule's buy at the open of the candle under way in

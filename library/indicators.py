@@ -2886,8 +2886,7 @@ def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, t0, t1, et
         raise ValueError(_rs.NO_RULE_SIZE)
     rule_, execution_ = _ec.split_rule(pspec, res)
     what = ("rule", rule_)
-    book_ = bool(rule_.get("universe"))                          # THE BOOK'S TRADES ON THIS CHART (2026-11-03): a strategy over a universe is one book - a chart shows the trades it took on its subject
-    run = (lambda tk, **kw: _ec.chart_book(*_ec.book_subject(tk, None), pspec, execution_, cands, res, i1, **kw)) if book_ else (lambda tk, **kw: _ec.chart_rule(tk, rule_, execution_, cands, res, i1, **kw))
+    run = lambda tk, **kw: _ec.chart_rule(tk, rule_, execution_, cands, res, i1, **kw)
     if s_tk:
         scands = series_candles(s_tk, None, res, None, t1, eth, None)
         cl = [scands[k]["c"] if k is not None else None for k in _c.known_index(scands, cands)]   # its own closes on the chart's candles
@@ -2895,7 +2894,7 @@ def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, t0, t1, et
     elif group is not None:
         if cost_model is not None:
             raise ValueError("a cluster's trading costs are not figured yet: take the costs off this strategy")
-        r = _ec.chart_book(*_ec.book_subject(None, group), pspec, execution_, cands, res, i1) if book_ else _ec.chart_basket(group, what, execution_, cands, res, i1, run_res=s_res)
+        r = _ec.chart_basket(group, what, execution_, cands, res, i1, run_res=s_res)
     else:
         r = run(ticker)
     if cost_model is not None:
@@ -3118,9 +3117,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                 if own:
                     raise ValueError("a strategy trades a security: an own-moves lens has no orders an engine can fill")
                 rule_, ex_ = _ec.split_rule(spec_in, res)
-                if rule_.get("universe"):                      # THE BOOK'S TRADES ON THIS CHART (2026-11-03): a strategy over a universe is one book - this chart shows the trades it took on its subject
-                    r = _ec.chart_book(*_ec.book_subject(ticker, group), spec_in, ex_, cands, res, i1)
-                elif group is not None and not _rs_m.member_specs(rule_):   # A CLUSTER (2026-10-06): its members bought and sold together (library/basket_strategy.py)
+                if group is not None and not _rs_m.member_specs(rule_):   # A CLUSTER (2026-10-06): its members bought and sold together (library/basket_strategy.py)
                     r = _ec.chart_basket(group, ("rule", rule_), ex_, cands, res, i1)
                 else:                                          # a name's rule; a rule of the member, run for each member the group's chart shows
                     r = _ec.chart_rule(ticker, rule_, ex_, cands, res, i1, group=group, view=(t0, t1))

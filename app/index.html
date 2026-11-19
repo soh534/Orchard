@@ -2818,7 +2818,7 @@ function splitOldRules() {                           // A KEPT LAYOUT'S OLD RULE
   for (const d of activeInds.filter(x => x.key === "rule" && (x.universe || x.holding || x.board))) {
     const own = { universe: d.universe, slots: d.slots, board: d.board, holding: d.holding, costs: d.costs, saved: d.saved };
     for (const k of Object.keys(own)) { delete d[k]; }
-    const S = strategyChipOf(d.board ? "none" : d.id, own);   // a board reads no rule: its rows go with it
+    const S = strategyChipOf(own.board ? "none" : d.id, own);   // a board reads no rule: its rows go with it
     if (own.board) { activeInds.splice(activeInds.indexOf(d), 1); }
     if (signalIndId === d.id) { signalIndId = S.id; }
   }
