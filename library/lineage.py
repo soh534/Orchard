@@ -493,6 +493,24 @@ def first_birth(recipe):
     return int(T["born"][r["id"]])
 
 
+def in_force_to(g, lids, b):
+    """THE LAST MOMENT EACH LINEAGE LIVED, SEEN FROM THE MOMENT b (ms): {id: ms}. A lineage lives from its first birth to the birth that ended
+    it (in force at every moment m with born <= m < ended, members_at's own reading); a record of it names a moment of its life. Seen from b:
+    a lineage still living at b is as of b; one that ended before b is as of the millisecond holding the nanosecond before the birth that
+    ended it - the last moment members_at answers it. Refused where an id is not in the table and where b is before its first birth."""
+    g = check(g)
+    T = table(g)
+    out = {}
+    for lid in lids:
+        if lid not in T["born"]:
+            raise ValueError("no lineage %s in %s" % (lid, sel.packed(g)))
+        if int(T["born"][lid]) > int(b) * 1_000_000:
+            raise ValueError("lineage %s was not yet born at %s" % (lid, XT.wall(int(b) * 1_000_000)))
+        ended = T["ended"].get(lid)
+        out[lid] = int(b) if ended is None or int(ended) > int(b) * 1_000_000 else (int(ended) - 1) // 1_000_000
+    return out
+
+
 def innermost(per):
     """A NAME INSIDE NESTED CLUSTERS IS SAID BY THE INNERMOST ONE THAT HELD IT: over a period's lineages ({id: {members}}), each name ->
     the lineage holding it with the fewest names - the smallest set that held it (equal sizes: the smaller id) - one answer whatever the
@@ -1055,6 +1073,31 @@ def _selftest():
             [a_["name"] for a_ in al] == ["A", "D", "G"] and al[0]["n"] == 4 and al[0]["since"] == bs[0] // 1_000_000 and al[2]["since"] == bs[1] // 1_000_000 and alive(g, int(en[0])) == [], al)
         rX = {"kind": "lineage", "set": "sp500", "window": "all", "res": "1D", "cadence": "1W", "id": X, "as_of": int(en[5]) // 1_000_000}
         chk("THE RECIPE: the members at its moment are the period's (A B C F inside the second period), the first birth is X's", members_at(rX) == ["A", "B", "C", "F"] and first_birth(rX) == bs[0], members_at(rX))
+        # THE LAST MOMENT A LINEAGE LIVED, SEEN FROM A MOMENT (ms): Y ends at the third birth, so seen from after it Y is as of the millisecond before that birth
+        # (members_at answers Y's last members there and refuses one millisecond later); X lives through all, so it is the moment itself; Y seen from inside its life is that
+        # moment; W, born at the third birth, seen from before it is refused; an id not in the table is refused
+        b_end = int(en[7]) // 1_000_000
+        last_y = bs[2] // 1_000_000 - 1
+        at_ = in_force_to(g, [X, Y, Z, W], b_end)
+        inside_ = in_force_to(g, [X, Y], int(en[5]) // 1_000_000)
+        refused_w = refused_id = False
+        try:
+            in_force_to(g, [W], int(en[5]) // 1_000_000)
+        except ValueError:
+            refused_w = True
+        try:
+            in_force_to(g, ["no|such"], b_end)
+        except ValueError:
+            refused_id = True
+        rY0 = dict(rX, id=Y)
+        refused_after = False
+        try:
+            members_at(dict(rY0, as_of=last_y + 1))
+        except ValueError:
+            refused_after = True
+        chk("THE LAST MOMENT A LINEAGE LIVED: Y seen from after its end is the millisecond before the birth that ended it - members_at answers Y's last members (D E) there and refuses one millisecond later; X is the moment itself; Y seen from inside its life is that moment; W seen from before its birth, and an id not in the table, are refused",
+            at_ == {X: b_end, Y: last_y, Z: b_end, W: b_end} and members_at(dict(rY0, as_of=at_[Y])) == ["D", "E"] and refused_after
+            and inside_ == {X: int(en[5]) // 1_000_000, Y: int(en[5]) // 1_000_000} and refused_w and refused_id, (at_, inside_, refused_w, refused_id, refused_after))
         P = LineagePath(LineageMembers(rX, int(en[7]), _c.SESSION), "rebal")
         # by hand: the step into candle j is the mean of close / previous close over the members in force when candle j began (the last birth at or before its start)
         # candles 0-1: period 1's members A B C (the past before the birth with the first members); the birth candle is 1 (ends at bs[0]) -> 100 there
