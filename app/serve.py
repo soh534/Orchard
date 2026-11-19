@@ -3662,6 +3662,98 @@ def _rig_making_alone(chk, started):
                 procs.kill_tree(procs.of(m[1].pid))
 
 
+def _rig_two_makings(chk):
+    """TWO MAKINGS HELD AT ONCE, AND THE ANSWERING PROCESS ANSWERS: the real pool and a real answering server in this process, two real engine
+    children, two different rigged slow makings asked through the answering server one after the other, each holding its turn (the machine's
+    record holds two) - while both are held /ping answers, a light ask answers within the standard and /progress says both counts; then the
+    first ends, then the second. The silence is measured: the longest wait of a /ping sent every quarter second."""
+    global _POOL
+    import http.client
+    import subprocess
+    import tempfile
+    import paths as _pt
+    tmp = Path(tempfile.mkdtemp(prefix="orchard-two-makings-"))
+    fileio.write_json(_pt.MAKING, {"peak": 1, "born": "seed"})          # the machine's memory holds two makings by construction
+    ticks = {"slowA": 60, "slowB": 80}                                    # a quarter second each: the first is made in 15 s, the second in 20 s
+    script = ("import sys, os, time, json; port = sys.argv[1]; sys.argv = [sys.argv[0], '--compute', port]; sys.path.insert(0, %r)\n"
+              "import serve, strategy as S, derivations as D; from pathlib import Path\n"
+              "TICKS = %r\n"
+              "def make_of(spec):\n    def make():\n        open(%r, 'a').write('began ' + spec + '\\n')\n        for k in range(TICKS[spec]):\n"
+              "            D.tick(k, TICKS[spec]); time.sleep(0.25)\n        return ([(spec, [{'t_end': 1}])], None, '1D')\n    return make\n"
+              "def served(cfg):\n    if cfg['spec'] in TICKS:\n"
+              "        return (cfg['spec'],), lambda: {'made': S._shared_run(('rig-two', cfg['spec']), Path(%r) / ('run_' + cfg['spec'] + '.json'), make_of(cfg['spec']))[0][0][0], 'pid': os.getpid()}\n"
+              "    return ('kept', cfg['spec']), lambda: {'kept': cfg['spec'], 'pid': os.getpid()}\n"
+              "S.served = served\nserve._serve_compute(int(port))\n") % (str(HERE), ticks, str(tmp / "began.txt"), str(tmp))
+
+    def _spawn_rigged(family):
+        s_ = socket.socket()
+        s_.bind(("127.0.0.1", 0))
+        cport = s_.getsockname()[1]
+        s_.close()
+        return cport, subprocess.Popen([sys.executable, "-c", script, str(cport)], env=dict(os.environ, ORCHARD_SUP_PID=procs.said(procs.me()), ORCHARD_FAMILY=family),
+                                       cwd=str(HERE), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    was_pool = _POOL
+    rm = _Pool(_spawn_rigged, 4)
+    rm.start("engine")
+    rm.start("engine")
+    t0 = time.time()
+    while time.time() - t0 < 60 and not all(m[2] for m in rm._members["engine"]):
+        time.sleep(0.2)
+    _POOL = rm
+    front = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
+    Thread(target=front.serve_forever, daemon=True).start()
+    got = {}
+
+    def _ask(name, path):
+        t_ = time.perf_counter()
+        c_ = http.client.HTTPConnection("127.0.0.1", front.server_address[1], timeout=120)
+        c_.request("GET", path)
+        r_ = c_.getresponse()
+        body = r_.read()
+        got[name] = (r_.status, json.loads(body) if body else None, time.perf_counter() - t_, time.perf_counter())
+        c_.close()
+
+    def _began():
+        return [ln.split()[1] for ln in (tmp / "began.txt").read_text().splitlines()] if (tmp / "began.txt").exists() else []
+    run = "/backtest?strategy=signal&spec=%s&res=1D&t0=1&t1=2&job=%s"
+    th = {}
+    try:
+        th["A"] = Thread(target=_ask, args=("A", run % ("slowA", "j2-A")))
+        th["A"].start()
+        t0 = time.time()
+        while time.time() - t0 < 30 and "slowA" not in _began():
+            time.sleep(0.05)
+        time.sleep(1.0)
+        t_b = time.perf_counter()
+        th["B"] = Thread(target=_ask, args=("B", run % ("slowB", "j2-B")))
+        th["B"].start()
+        pings, longest = [], 0.0
+        while time.perf_counter() - t_b < 8.0:                             # a /ping a quarter second apart, both makings held (the first ends ~13 s after the second's ask)
+            _ask("ping", "/ping")
+            pings.append(got["ping"][2])
+            longest = max(longest, got["ping"][2])
+            time.sleep(0.25)
+        both = sorted(set(_began()))
+        _ask("light", run % ("kept", "j2-light"))
+        _ask("progress", "/progress?jobs=j2-A,j2-B")
+        prog = (got["progress"][1] or {}).get("jobs") or {}
+        held = {k: (v or {}).get("total") for k, v in prog.items()}
+        print("two makings held: the answering process's longest /ping %.1f s (of %d), the light ask %.1f s, progress %s" % (longest, len(pings), got["light"][2], held), flush=True)
+        th["A"].join(120)
+        th["B"].join(120)
+        chk("TWO MAKINGS HELD AT ONCE, THE ANSWERING PROCESS ANSWERS: two different runs being made in two engine children, each under its turn, and while both are held "
+            "every /ping answers within a second, a light ask of the engine family within the standard, and /progress says both counts; then the first is made, then the second",
+            both == ["slowA", "slowB"] and longest < 1.0 and got["light"][0] == 200 and got["light"][2] < ASK_STANDARD_S and held == {"j2-A": 60, "j2-B": 80}
+            and got["A"][1]["made"] == "slowA" and got["B"][1]["made"] == "slowB" and got["A"][3] < got["B"][3],
+            (both, round(longest, 2), got.get("light"), held, got.get("A"), got.get("B")))
+    finally:
+        _POOL = was_pool
+        front.shutdown()
+        for m in rm._members["engine"]:
+            if m[1] is not None:
+                procs.kill_tree(procs.of(m[1].pid))
+
+
 def _selftest():
     """KEPT CONNECTIONS (2026-10-02): every kind of reply the server gives arrives whole on ONE kept connection - a json reply, the
     heartbeat's bodiless 204, the redirect, a POST with a body (read before its reply), a POST's 404, a static file - and the server
@@ -4145,6 +4237,7 @@ def _selftest():
         if m[1] is not None:
             procs.kill_tree(procs.of(m[1].pid))
     _rig_making_alone(chk, started)
+    _rig_two_makings(chk)
     import paths as _pt
 
     pair_in = threading.Barrier(2, timeout=60)        # A AND B ARE IN THE CHILD AT ONCE BY CONSTRUCTION (2026-11-10: a loaded machine ran the two one after the other, and the rig read A beside nobody)
