@@ -102,6 +102,9 @@ def waits_into(d):
     _TL.waits = d
 
 
+MAKING_WAITS = ("the engine's run being made", "a run another ask is making", "a book another ask is making")   # THE WAITS THAT ARE A RUN BEING MADE, named once: the ask's waits under these names are the making of what the ask needs, which the server says at the pane (get_progress) and does not count against the standard (serve.py)
+
+
 def waited(name, seconds):
     d = getattr(_TL, "waits", None)
     if d is not None and seconds >= 0.001:
