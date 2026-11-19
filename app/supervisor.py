@@ -39,7 +39,6 @@ The supervisor's own code changes only by an explicit restart: the status says w
   --run's options: --port N (status, default 8700)  --server-port N (the app server, default 8770)  --no-trader (a machine that serves but does not trade)
 """
 import datetime
-import hashlib
 import re
 import json
 import os
@@ -1818,17 +1817,15 @@ class Supervisor:
         self.books = []
         self.disk = {}
         self.keeper = Keeper(self.log)
-        self.own_hash = self._own_hash()
-        self.reload = None                            # why this supervisor is about to exit 3 for the keeper (its own file changed after a landed pull; a /restart asked)
+        self.born = self.code.head                    # THE COMMIT THIS PROCESS WAS BORN AT: the head of its checkout when it started (the one the "supervisor up" line names) - every module it imported is that commit's
+        self.reload = None                            # why this supervisor is about to exit 3 for the keeper (its checkout left the commit it was born at; a /restart asked)
         self.probe_busy = False
         self.http = None
 
-    @staticmethod
-    def _own_hash():
-        try:
-            return hashlib.sha1(Path(__file__).read_bytes()).hexdigest()
-        except Exception:
-            return None
+    def left_birth(self):
+        """The checkout's head, as the code duty last read it, is not the commit this process was born at: it runs old code. A head that cannot be read is no answer."""
+        head = self.code.head
+        return bool(self.born and head and head != self.born)
 
     # -- duties
     def _probe_thread(self):
@@ -2016,8 +2013,8 @@ class Supervisor:
         if now - self.gw_last >= 15.0:
             self.gw_last = now
             self._side_facts()
-        if not self.reload and not self.code_busy and self._own_hash() != self.own_hash:   # MY OWN FILE CHANGED (a landed pull): the keeper brings me back on it
-            self.reload = "app/supervisor.py changed since I started (the pull landed)"
+        if not self.reload and not self.code_busy and self.left_birth():   # THE CHECKOUT LEFT THE COMMIT I WAS BORN AT (a landed pull): the keeper brings me back on the new one
+            self.reload = "the checkout left the commit I was born at (%s -> %s)" % (self.born[:7], self.code.head[:7])
         active = self.active_events()
         for k, text in active.items():
             if not any(e["key"] == k for e in self.events[-50:]):
@@ -2042,7 +2039,7 @@ class Supervisor:
     def build_status(self, active):
         st = {"now": now_s(), "host": socket.gethostname(),
               "supervisor": {"pid": self.pid, "port": self.port, "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.started)),
-                             "uptime_s": round(time.time() - self.started), "own_changed": self._own_hash() != self.own_hash, "live": str(self.live)},
+                             "uptime_s": round(time.time() - self.started), "born": self.born, "checkout_left_birth": self.left_birth(), "live": str(self.live)},
               "code": self.code.status(), "children": [ch.status() for ch in self.children],
               "experience": {"probe": self.probe.last, "service_level": self.probe.service_level(), "standing": self.probe.standing} if self.probe is not None else None, "gateway": self.gateway, "books": self.books, "trader": trader_round(),
               "notify": {"configured": self.notifier.configured(), "popups": True, "active": sorted(active),
@@ -2185,7 +2182,7 @@ const esc = s => String(s == null ? "" : s).replace(/[&<>]/g, c => ({"&":"&amp;"
 const ago = s => s == null ? "" : (s < 90 ? s + " s" : s < 5400 ? Math.round(s / 60) + " min" : s < 172800 ? (s / 3600).toFixed(1) + " h" : Math.round(s / 86400) + " d");
 function render(d) {
   const sup = d.supervisor, c = d.code;
-  document.getElementById("hd").textContent = d.host + " · " + d.now + " · pid " + sup.pid + " · up " + ago(sup.uptime_s) + (sup.own_changed ? " · supervisor.py CHANGED since start - restart it" : "");
+  document.getElementById("hd").textContent = d.host + " · " + d.now + " · pid " + sup.pid + " · up " + ago(sup.uptime_s) + (sup.checkout_left_birth ? " · the checkout left the commit this supervisor was born at (" + (sup.born || "?").slice(0, 7) + ") - it restarts" : "");
   const g = c.gate, p = c.pull, f = c.fetch;
   document.getElementById("code").innerHTML =
     `<div><span class="k">HEAD</span> <b>${esc((c.head || "?").slice(0, 7))}</b> ${esc(c.head_subject)} <small>${esc(c.head_when)}</small></div>` +
@@ -3484,10 +3481,24 @@ def _selftest():
     rq = urllib.request.Request("http://127.0.0.1:%d/restart" % port, method="POST")
     ans = json.loads(urllib.request.urlopen(rq, timeout=5).read().decode("utf-8"))
     check("POST /restart marks the supervisor for the keeper: it will exit 3 at the next tick", ans.get("restarting") is True and sup.reload and "restart asked" in sup.reload, sup.reload)
-    sup.reload = None; sup.own_hash = "not-my-file-any-more"
+    wait_until = time.time() + 30
+    while sup.code_busy and time.time() < wait_until:
+        time.sleep(0.05)                                                # the code duty the first tick started has finished: nothing writes the head while the next ticks are judged
+    head_real, born_real = sup.code.head, sup.born
+    sup.code.head = "abcdef0" + "1" * 33                                # hand strings: the rig's expected words are not names the code under test binds
+    sup.reload = None; sup.born = "1234567" + "2" * 33
     sup.tick()
-    check("a supervisor whose own file changed marks itself for the keeper", sup.reload and "changed since I started" in sup.reload, sup.reload)
-    sup.reload = None; sup.own_hash = sup._own_hash()
+    check("a supervisor whose checkout left the commit it was born at marks itself for the keeper, in words naming both commits", sup.reload and "left the commit I was born at" in sup.reload and "1234567 -> abcdef0" in sup.reload, sup.reload)
+    sup.reload = None; sup.born = sup.code.head
+    sup.tick()
+    check("a supervisor whose checkout stands at the commit it was born at marks nothing", sup.reload is None, sup.reload)
+    sup.reload = None; sup.code.head = None
+    sup.tick()
+    check("a head that cannot be read marks nothing", sup.reload is None, sup.reload)
+    sup.reload = None; sup.code.head = "abcdef0" + "1" * 33; sup.born = "1234567" + "2" * 33; sup.code_busy = True
+    sup.tick()
+    check("a pull under way (the code duty busy) marks nothing", sup.reload is None, sup.reload)
+    sup.code_busy = False; sup.reload = None; sup.code.head = head_real; sup.born = born_real
     page = urllib.request.urlopen("http://127.0.0.1:%d/" % port, timeout=5).read().decode("utf-8")
     check("the page is served", "Orchard supervisor" in page)
     try:
