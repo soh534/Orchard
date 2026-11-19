@@ -72,7 +72,7 @@ library/edgar_fin.py                     day-list           6
 library/edgar_fin.py                     day-word           3
 library/edgar_text.py                    day-list           1
 library/edgar_text.py                    day-word           3
-library/engine_chart.py                  size-arg          11
+library/engine_chart.py                  size-arg           8
 library/events.py                        day-api            7
 library/events.py                        day-list           8
 library/events.py                        day-word           8

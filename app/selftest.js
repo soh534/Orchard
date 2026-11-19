@@ -1773,7 +1773,7 @@
       const lins = tradedSubjects().map(x => x[2]);
       const want = Math.min(8, lins.length);                                         // the book is one run: eight panes drawn prove every pane reads it (the rest are the suite's clock)
       const boxesOf = pn => [...pn.querySelectorAll("rect.tbox")].map(r2 => r2.dataset.t).filter(Boolean);
-      const seen9 = chartIn0 && await seeEach(b => boxesOf(b).length > 0, 1200000, [...$("stockBody").querySelectorAll(".cpane")].slice(0, want)), seenSaid = seeSaid;
+      const seen9 = chartIn0 && await seeEach(b => boxesOf(b).length > 0, 120000, [...$("stockBody").querySelectorAll(".cpane")].slice(0, want)), seenSaid = seeSaid;
       const landed = seen9;
       const spy = await (await fetch("/candles?ticker=" + encodeURIComponent(spyTk) + "&res=" + mT.res + "&eth=0")).json(), lastC = spy.candles[spy.candles.length - 1], t1 = lastC.tEnd || lastC.t + 1;   // through the END of the last candle: the panes draw through it (a window ending at its start left the last day's fills out of the run)
       const R = await (await fetch("/backtest?strategy=signal&W=21&t0=0&t1=" + t1 + "&res=" + mT.res + "&ticker=" + encodeURIComponent(spyTk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(spec) + "&exec=open")).json();
@@ -1795,9 +1795,13 @@
       const spyOk = !lins.includes(spyTk) && !paneOf(spyTk) && !byTk[runKeyOf(spyTk)];   // a name the strategy does not trade has no pane in the stack of the names traded, and no leg in the run
       if (!spyOk) { diffs.push("SPY: in the stack " + lins.includes(spyTk) + ", a pane " + !!paneOf(spyTk) + ", legs " + (byTk[runKeyOf(spyTk)] || []).length); }
       const recIds = lins.map(tk => INSTR[tk].recipe ? unpack(INSTR[tk].recipe).id : null), distinctOk = lins.length > 0 && new Set(lins).size === lins.length && new Set(recIds).size === recIds.length && lins.every((tk, i) => runKeyOf(tk) === "⌀" + recIds[i]);   // one record per lineage id: two traded clusters never share a record, and each pane's key maps back to its own id's legs
-      const endedLins = lins.filter(tk => (byTk[runKeyOf(tk)] || []).some(x => x.why === "life ended")), endedPane = endedLins.length ? paneOf(endedLins[0]) : null;
-      let endedWords = "no traded cluster ended before the run's end";
-      if (endedLins.length) { endedWords = endedLins.length + " ended; the first: " + (endedPane ? "pane " + (await seeEach(b => boxesOf(b).length > 0, 300000, [endedPane])) + (endedPane.querySelector(".err, .cerr") ? " ERR " + endedPane.querySelector(".err, .cerr").textContent : "") : "NO PANE (past the drawn " + want + ")"); }
+      const atOf = (R.clustering && R.clustering.at) || {}, endedI = lins.findIndex((tk, i) => atOf[recIds[i]] < R.t1), endedTk = endedI >= 0 ? lins[endedI] : null, endedPane = endedTk ? paneOf(endedTk) : null;   // AN ENDED CLUSTER IS CHOSEN BY THE REPLY: the run's clustering says, for each cluster a trade names, the last moment it lived at or before the run's end (at) - one that ended before the run's end has an at earlier than it
+      let endedWords = "NO traded cluster ended before the run's end (the reply's at is never earlier than the run's end)", endedOk = false;
+      if (endedTk) {
+        const drew = !!endedPane && await seeEach(b => !!b._ch && !!b._ch.bv && b._ch.bv.n > 0, 120000, [endedPane]), bvE = endedPane && endedPane._ch ? endedPane._ch.bv : null, lastI = bvE ? (() => { let i = bvE.n - 1; while (i >= 0 && bvE.c[i] == null) { i--; } return i; })() : -1, lastEnd = lastI >= 0 ? bvE.ends[lastI] : null, atE = atOf[recIds[endedI]], errE = endedPane ? endedPane.querySelector(".err, .cerr") : null, hdrE = endedPane ? endedPane.querySelector(".chdr").textContent.trim() : "";
+        endedOk = drew && lastEnd != null && lastEnd <= atE + 1 && !errE && !/error|no lineage|refused/i.test(hdrE);   // its pane draws; its last candle ends no later than the millisecond after the last it lived (the birth that ended it); no error words
+        endedWords = "an ended cluster " + recIds[endedI] + " as of " + nyLabel(atE) + " (the run ends " + nyLabel(R.t1) + "): pane drawn " + drew + ", last candle with a price ends " + (lastEnd != null ? nyLabel(lastEnd) : "none") + ", header \"" + hdrE + "\"" + (errE ? " ERR " + errE.textContent : "") + " " + endedOk;
+      }
       if (!distinctOk) { diffs.push("the rows' ids are not distinct or do not map back: " + JSON.stringify(recIds.slice(0, 5))); }
       const traded = Object.keys(byTk), namesOk = traded.length > 0 && traded.every(k => /^\S+ cluster \u00b7 \d+ names \u00b7 since \d{4}-\d\d-\d\d$/.test(names[k] || ""));
       const noStock = !!signalCfg() && signalCfg().tk === "";
@@ -1806,6 +1810,19 @@
       const chartIn = testOk && await until(() => { paint(); const C = chartRun(); return !!C && !C.loading; }, 900000), Cr = chartRun(), chartErr = Cr && Cr.err ? String(Cr.err) : (chartIn ? "" : "the chart's run never landed");
       const legsT = testOk ? M2.E.bt.legs : [], tradedT = lins.find(tk => { const r2 = unpack(INSTR[tk].recipe); return legsT.some(x => x.ticker === "\u2300" + r2.id); });
       const onChart = !chartErr && !!tradedT && runKeyOf(tradedT) === "\u2300" + unpack(INSTR[tradedT].recipe).id && (_btLegsBy.get(runKeyOf(tradedT)) || []).length === legsT.filter(x => x.ticker === runKeyOf(tradedT)).length;
+      // THE TRADE LIST'S DOOR: the Strategy pane's list of the names the book held, a click on the row of the cluster that ended before the run's end, opens that cluster's chart as of the last moment it lived - candles, no error words
+      let doorOk = false, doorWords = "no ended cluster to click";
+      if (endedTk) {
+        const eid = recIds[endedI], tkWas = selectedTicker, byWas = _tradesByName, panelWas = panelOpen, rowSel = '#tradesList .trow[data-tk="⌀' + eid + '"]';
+        panelOpen = true; _tradesByName = true; paint();
+        const rowE = await until(() => { paint(); return !!document.querySelector(rowSel); }, 60000) ? document.querySelector(rowSel) : null;
+        if (rowE) { rowE.click(); flush(); }
+        const keyE = rowE ? rowE.dataset.tk : null, asOfE = keyE && INSTR[keyE] && INSTR[keyE].recipe ? unpack(INSTR[keyE].recipe).as_of : null;
+        const openedE = !!rowE && selectedTicker === keyE && await until(() => { paint(); const W = _drawnWin; return !!W && !W.pending && W.bv.n > 0 && W.bv.lastCandle() >= 0; }, 120000), errsE = ($("chart").textContent.match(/no lineage|error/i) || [""])[0];
+        doorOk = !!rowE && asOfE === atOf[eid] && openedE && !errsE;
+        doorWords = "the list's row of " + eid + (rowE ? " opens its chart as of " + (asOfE != null ? nyLabel(asOfE) : "none") + " (the reply's at " + nyLabel(atOf[eid]) + "): drawn " + openedE + (errsE ? " ERR " + errsE : "") : ": NO ROW") + " " + doorOk;
+        panelOpen = panelWas; _tradesByName = byWas; selectedTicker = tkWas; flush();
+      }
       setStrategy("none"); flush();
       const sleeve = "the suite's leader sleeve", post = (u, b2) => fetch(u, { method: "POST", body: JSON.stringify(b2) }).then(r2 => r2.json());
       const savedS = await post("/saved?do=save&name=" + encodeURIComponent(sleeve), { rule: rs, spec, key: "rule" });
@@ -1815,10 +1832,10 @@
       const mixOk = !savedS.error && !savedM.error && !mixR.error && !!mixR.bt && mixR.bt.legs.length > 0 && !!mixR.names && mixR.bt.legs.every(x => !!mixR.names[x.ticker]);
       const heldNames = R.instruments || [], someName = heldNames.find(r => String(r.t).startsWith("\u2300"));
       let opensCluster = false;
-      if (someName) { const cq = await fetch("/candles?group=" + encodeURIComponent(someName.t) + "&recipe=" + b64url(JSON.stringify({ kind: "lineage", set: R.clustering.set, window: R.clustering.window, res: R.clustering.res, cadence: R.clustering.cadence, id: someName.t.slice(1), as_of: R.t1 })) + "&res=" + R.clustering.res + "&avg=rebal").then(x => x.json()); opensCluster = !cq.error && (cq.candles || []).length > 0; }
-      ok = built && onView0 && flowing && landed && compared >= want && same === compared && boxes >= 1 && spyOk && distinctOk && !/ERR|NO PANE|pane false/.test(endedWords) && namesOk && testOk && onChart && mixOk && opensCluster;
+      if (someName) { const cq = await fetch("/candles?group=" + encodeURIComponent(someName.t) + "&recipe=" + b64url(JSON.stringify({ kind: "lineage", set: R.clustering.set, window: R.clustering.window, res: R.clustering.res, cadence: R.clustering.cadence, id: someName.t.slice(1), as_of: R.clustering.at[someName.t.slice(1)] })) + "&res=" + R.clustering.res + "&avg=rebal").then(x => x.json()); opensCluster = !cq.error && (cq.candles || []).length > 0; }
+      ok = built && onView0 && flowing && landed && compared >= want && same === compared && boxes >= 1 && spyOk && distinctOk && endedOk && namesOk && testOk && onChart && mixOk && opensCluster && doorOk;
       note = heldNames.length + " names held, one's recipe opens its candles " + opensCluster + " · its Signal test, no stock named " + testOk + ", on a circle's chart " + onChart + (chartErr ? " (" + chartErr + ")" : "") + " · a mix of it " + mixOk + " " + (mixR.error || savedS.error || savedM.error || (mixR.bt ? mixR.bt.legs.length + " trades" : "")) + " · ";
-      note += (landed ? "" : "NOT LANDED: read as they came into view " + seen9 + (seenSaid ? " (" + seenSaid + ")" : "") + " · ") + "built in the editor " + built + " (" + (rs && rs.buy[0].while[0].src) + ") \u00b7 a candles ask 15 s into the book answered in " + candlesMs + " ms " + flowing + " \u00b7 " + lins.length + " panes, " + compared + " compared with the Strategy run's " + legs.length + " legs: " + same + " trade for trade, " + boxes + " boxes \u00b7 SPY's pane none and said " + spyOk + " \u00b7 ids distinct, each its own legs " + distinctOk + " \u00b7 " + endedWords + " \u00b7 every traded cluster named " + namesOk + " (" + (names[traded[0]] || "-") + ")" + (diffs.length ? " \u00b7 DIFFERS " + diffs.join(" ; ") : "");
+      note += (landed ? "" : "NOT LANDED: read as they came into view " + seen9 + (seenSaid ? " (" + seenSaid + ")" : "") + " · ") + "built in the editor " + built + " (" + (rs && rs.buy[0].while[0].src) + ") \u00b7 a candles ask 15 s into the book answered in " + candlesMs + " ms " + flowing + " \u00b7 " + lins.length + " panes, " + compared + " compared with the Strategy run's " + legs.length + " legs: " + same + " trade for trade, " + boxes + " boxes \u00b7 SPY's pane none and said " + spyOk + " \u00b7 ids distinct, each its own legs " + distinctOk + " \u00b7 " + endedWords + " \u00b7 " + doorWords + " \u00b7 every traded cluster named " + namesOk + " (" + (names[traded[0]] || "-") + ")" + (diffs.length ? " \u00b7 DIFFERS " + diffs.join(" ; ") : "");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
     finally {
       setStrategy("none"); panelOpen = panelOn; activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush();

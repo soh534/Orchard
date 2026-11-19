@@ -1338,7 +1338,7 @@ def _reply(cfg, strat, cal, ds, books, halted, own, bench, g0, res_b, whole, ins
         out = {"bt": {"legs": legs}, "res": cfg["res"], "t0": cfg["t0"] // 1_000_000, "t1": cfg["t1"] // 1_000_000,
                "names": run_names(legs, instrument_words(cfg, books) if lifelong else None, [bench] if bench else ())}
         if lifelong:
-            out["clustering"] = _lineage_clustering(cfg)             # a lifelong cluster's chart is named by its clustering: the fact is in every reply of the run
+            out["clustering"] = _lineage_clustering(cfg, legs)       # a lifelong cluster's chart is named by its clustering: the fact is in every reply of the run
         return out
     notes = ["the engine stopped at %s: %s" % (XT.wall(halted["at"]), halted["why"])] if (halted and halted["at"] <= cut) else []
     bt, acct = backtest(Gb, cfg, books, ab, bb, bench=bench)
@@ -1364,7 +1364,7 @@ def _reply(cfg, strat, cal, ds, books, halted, own, bench, g0, res_b, whole, ins
     reply["instruments"] = by_instrument(out["legs"], led["pnl"])
     reply["names"] = run_names(out["legs"], instrument_words(cfg, books) if lifelong else None, [bench] if bench else ())
     if lifelong:
-        reply["clustering"] = _lineage_clustering(cfg)
+        reply["clustering"] = _lineage_clustering(cfg, out["legs"])
     return reply
 
 
@@ -1390,12 +1390,16 @@ def by_instrument(legs, pnl):
     return rows
 
 
-def _lineage_clustering(cfg):
-    """The clustering a run over the lifelong clusters trades: what the page charts one of its instruments by."""
+def _lineage_clustering(cfg, legs):
+    """The clustering a run over the lifelong clusters trades, ONE MAKER FOR EVERY REPLY OF THE RUN: what the page charts one of its
+    instruments by, and "at" - for each cluster a leg names, the last moment (ms) at or before the run's end that it lived (lineage.in_force_to:
+    a cluster that ended before the run's end is charted as of the last moment it lived)."""
     import indicators as I
+    import lineage as _ln
     import rules as RL
     g, _avg = _lineage_universe(RL.decode(I.split_costs(cfg["spec"])[0]))
-    return {k: g[k] for k in ("set", "window", "res", "cadence")}
+    lids = sorted({L["ticker"][len(_ln.KEY):] for L in legs if L["ticker"].startswith(_ln.KEY)})
+    return {**{k: g[k] for k in ("set", "window", "res", "cadence")}, "at": _ln.in_force_to(g, lids, int(cfg["t1"]) // 1_000_000)}
 
 
 def bench_of(cfg, ds):
