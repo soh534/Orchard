@@ -1335,8 +1335,11 @@ def _reply(cfg, strat, cal, ds, books, halted, own, bench, g0, res_b, whole, ins
     lifelong = _lineage_lines(cfg) is not None
     if cfg["view"] == "chart":                                     # A CHART'S RUN CARRIES WHAT A CHART DRAWS: its trades by their moments and what names them - the record per candle is the pane's
         legs = by_moments(book_legs(Gb, account(Gb, books, bb, _shares_of(cfg)), ab, bb, _shares_of(cfg)))
-        return {"bt": {"legs": legs}, "res": cfg["res"], "t0": cfg["t0"] // 1_000_000, "t1": cfg["t1"] // 1_000_000,
-                "names": run_names(legs, instrument_words(cfg, books) if lifelong else None, [bench] if bench else ())}
+        out = {"bt": {"legs": legs}, "res": cfg["res"], "t0": cfg["t0"] // 1_000_000, "t1": cfg["t1"] // 1_000_000,
+               "names": run_names(legs, instrument_words(cfg, books) if lifelong else None, [bench] if bench else ())}
+        if lifelong:
+            out["clustering"] = _lineage_clustering(cfg)             # a lifelong cluster's chart is named by its clustering: the fact is in every reply of the run
+        return out
     notes = ["the engine stopped at %s: %s" % (XT.wall(halted["at"]), halted["why"])] if (halted and halted["at"] <= cut) else []
     bt, acct = backtest(Gb, cfg, books, ab, bb, bench=bench)
     if acct.get("skipped"):
