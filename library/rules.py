@@ -128,6 +128,7 @@ ACT_WORDS = {("buy", "enter", False): "buys", ("buy", "leave", False): "buys bac
              ("sell", "leave", False): "sells all that remains", ("sell", "leave", True): "sells a share of what is held", ("sell", "enter", False): "sells short"}   # THE ONE TABLE OF A LINE'S ACT IN WORDS: (side, act, gives back a share) -> its words; the editor's menu, the line's sentence
 SHARE_WORDS = {"buy": "buys back %s of what is short", "sell": "sells %s of what is held"}   # a leaving line's share said as its number
 NO_WAY_OUT = "a line that %s needs a way out: a %s line that %s - none is written"
+STRATEGY_NOT_ON_A_CHART = "a strategy that trades a collection draws nothing on a chart: view it in the Strategy pane, where the chart area is every name it traded"   # a chart draws a RULE (every entry on what it shows); a rule asked with a collection is a strategy - refused at the chart's readers (engine_chart), never drawn
 MEMBER_OVER_COLLECTION = "a rule of the member trades inside the group on view: over a collection it is not built yet"   # a row reading a line drawn for each member, in a strategy that trades a collection: refused, never run
 SIDE_OF = {"buy": 1, "sell": -1}                     # the way a side moves the one signed position
 TAKES = ("highest", "lowest")                        # how a stretch of a line's candles is read (2026-10-18)
