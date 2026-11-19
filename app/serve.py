@@ -1045,8 +1045,8 @@ _hb_lock = Lock()
 
 
 def _ec_words(bk):
-    """A book's rule in words (library/engine_chart.describe) and its candle size: what the Books pane says. A MIX BOOK'S (2026-10-25): the
-    mix's sleeves with their allocations, its reset and its borrowing, as saved."""
+    """A book's rule in words and its candle size: what the Books pane says - the saved strategy it trades by its name. A MIX BOOK'S
+    (2026-10-25): the mix's sleeves with their allocations, its reset and its borrowing, as saved."""
     if bk.mix is not None:
         import mix as _mix
         M = _mix.every().get(bk.mix)
@@ -1054,8 +1054,7 @@ def _ec_words(bk):
             return "the mix %s - not among the saved mixes" % bk.mix
         return "the mix %s: %s · reset %s · borrowing %g %% a year" % (bk.mix, ", ".join("%s × %g" % (s["name"], s["allocation"]) for s in M["sleeves"]),
                                                                         "never" if M["reset"] == _mix.NEVER else "at each %s candle" % XT.words(M["reset"]), 100 * float(M["borrowing"]))
-    import engine_chart
-    return "%s · %s candles" % (engine_chart.describe(bk.rule), XT.words(bk.res))
+    return "the saved strategy %s · %s candles" % (bk.saved, XT.words(bk.res))
 
 class _ClientGone(Exception):
     """The browser went away mid-request (a superseded fetch aborted, F5, a closed tab): the request is over and nobody is left to
@@ -2384,11 +2383,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 derivations._progdone(job)
             return
         # THE TRADE STRIP (2026-10-03): the page names each source's trades on screen (row key: a, b, pct; ...) and
-        # whether a run of one sign merges; the streaks and the row's total come back (readers.strip).
+        # whether a run of one sign merges; the streaks and the row's total come back (trades.strip).
         # /strip?merge=1&rows=chip3:0,4,2.5;6,9,-1.25|strategy:
         if self.path.startswith("/strip"):
             from urllib.parse import urlparse, parse_qs
-            import readers as _rd
+            import trades as _trd
             q = parse_qs(urlparse(self.path).query)
             try:
                 merge = (q.get("merge") or ["1"])[0] == "1"
@@ -2399,7 +2398,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     for band in [b for b in body.split(";") if b]:
                         got = band.split(",")
                         bands.append((int(got[0]), int(got[1])) + tuple(float(x) for x in got[2:]))
-                    out[key] = _rd.strip(bands, merge)
+                    out[key] = _trd.strip(bands, merge)
                 self._reply(json.dumps({"rows": out}).encode(), code=200)
             except ValueError as e:
                 self._reply(json.dumps({"error": "a strip row is key:a,b,pct;... - %s" % e}).encode(), code=400)
@@ -2701,20 +2700,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 self._reply(json.dumps({"error": _said_of(e)}).encode(), code=500)
             return
-        if self.path.startswith("/execution"):              # THE ADD ROW'S EXECUTION CHOICES (2026-10-01): the panel asks the one rule (library/execution.panel) which options a select offers, which are fixed, whether the trailing stop's form and the unclear minute exist - the browser keeps no copy
+        if self.path.startswith("/execution"):              # A RULE'S EXECUTION CHOICES (2026-10-01): the editor asks the one rule (library/execution.panel_lines) which options a select offers, which are fixed, whether the unclear minute exists - the browser keeps no copy
             from urllib.parse import urlparse, parse_qs
             import execution as _exe
             q = parse_qs(urlparse(self.path).query)
             g = lambda k: (q.get(k) or [""])[0]
             try:
-                if g("rule"):                                  # THE STRATEGY CHIP (2026-10-03; each line its own, 2026-10-17): what each line can take comes from the rule itself - the lines whose swings end their candle, the lines with a level
-                    import base64 as _b64, rules as _rl, rule_strategy as _rs
-                    raw_ = g("rule")[5:]
-                    rule_ = json.loads(_b64.urlsafe_b64decode(raw_ + "=" * (-len(raw_) % 4)).decode("utf-8"))
-                    end_, lv_ = _rs.lines_facts(rule_, g("res"), (g("chart") or None))   # on the chart's candles: which words the rule reads on its own decides what can rest
-                    body_ = _exe.panel_lines(tuple(ln.get("exec") or "" for ln in rule_["buy"]), tuple(ln.get("exec") or "" for ln in rule_["sell"]), _rl.entering(rule_), rule_.get("unclear"), end_, lv_)
-                else:
-                    body_ = _exe.panel(g("end") == "1", g("entry"), g("exit"), g("trail") == "1", g("form"))
+                if not g("rule"):
+                    raise ValueError("the execution's choices are a rule's: ask with rule=rule:<its spec>")
+                import base64 as _b64, rules as _rl, rule_strategy as _rs   # THE STRATEGY CHIP (2026-10-03; each line its own, 2026-10-17): what each line can take comes from the rule itself - the lines whose swings end their candle, the lines with a level
+                raw_ = g("rule")[5:]
+                rule_ = json.loads(_b64.urlsafe_b64decode(raw_ + "=" * (-len(raw_) % 4)).decode("utf-8"))
+                end_, lv_ = _rs.lines_facts(rule_, g("res"), (g("chart") or None))   # on the chart's candles: which words the rule reads on its own decides what can rest
+                body_ = _exe.panel_lines(tuple(ln.get("exec") or "" for ln in rule_["buy"]), tuple(ln.get("exec") or "" for ln in rule_["sell"]), _rl.entering(rule_), rule_.get("unclear"), end_, lv_)
                 self._reply(json.dumps(body_).encode(), code=200)
             except ValueError as e:                        # a rule the language refuses: said, the editor shows it
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
@@ -4437,7 +4435,7 @@ def _one_saved_work_rig(chk):
     one = Path(_tfo.mkdtemp(prefix="orchard-one-"))
     local = one / "machine" / "x" / ".local"
     own = one / "machine" / "OrchardData"
-    (own / "books").mkdir(parents=True)
+    (own / "books_2").mkdir(parents=True)
     local.mkdir(parents=True)
     import rules as _RLo
     base_rule = {"buy": [{"exec": "next_open", "while": [{"src": "rsi:2~s/1D", "what": "below", "obj": {"num": 5}}]}], "sell": [{"exec": "next_open", "while": [{"src": "rsi:2~s/1D", "what": "above", "obj": {"num": 70}}]}]}
@@ -4503,7 +4501,7 @@ def _one_saved_work_rig(chk):
                            capture_output=True, text=True, timeout=120, cwd=str(HERE), env=dict(base_env, ORCHARD_LOCAL=str(local), **env_more))
             books[name] = Path(got.stdout.strip().splitlines()[-1]) if got.stdout.strip() else got.stderr[-300:]
         chk("...AND ITS BOOKS ARE ITS OWN: live reads the books' definitions, a dev server its state's (the books run on live alone)",
-            books["live"] == (own / "books").resolve() and books["dev"] == (one / "devstate" / "books_defs").resolve(), books)
+            books["live"] == (own / "books_2").resolve() and books["dev"] == (one / "devstate" / "books_defs").resolve(), books)
     finally:
         for p_ in procs_.values():
             if p_.poll() is None:

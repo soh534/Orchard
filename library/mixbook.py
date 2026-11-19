@@ -43,7 +43,7 @@ def definition(book, mixes=None, saved=None, names_of=None):
             raise ValueError("book %s: the sleeve %r was saved before the mix existed - open it on the chart and save it again" % (book.name, sl["name"]))
         rule = RL.decode(I.split_costs(spec)[0])
         import books as B
-        B.long_only_rule(book.name, sl["name"], rule)                    # a paper book is long only (books.long_only_rule)
+        B.long_only_rule(book.name, "the sleeve %r" % sl["name"], rule)                   # a paper book is long only (books.long_only_rule)
         import rule_strategy as RS
         if RS.read_sizes(rule, DAY) != RS.read_sizes(rule, XT.size_named(1, "week")):   # the sizes it reads change with the chart's: a row says 'as the chart'
             raise ValueError("book %s: the sleeve %r has a row that reads the chart's candles - a paper book has no chart: name the candles in every row and save it again" % (book.name, sl["name"]))

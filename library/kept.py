@@ -137,7 +137,7 @@ MADE = [0]                                       # how many runs this process ha
 HERE = Path(__file__).resolve().parent
 LIBRARY = {p.stem for p in HERE.glob("*.py")}
 NOT_THE_CODE = {"lines", "world", "candles", "candle_store", "candles_archive", "dataset_query", "dataset_meta", "derivations", "kept", "ingest", "identity", "reference", "polygon_fetch", "tables", "paths", "fileio", "env", "memo", "procs"}   # THE DATA'S OWN LAYERS: what they answer is what a derivation read (world.cells_id, the membership), so a change to how they answer moves that, not this
-ENGINE = ("simulate", "execution", "matcher", "timeline", "rule_strategy", "swing_strategy", "candle_strategy", "basket_strategy", "signal_strategy", "netflow_strategy")   # what a kept run's code is followed from
+ENGINE = ("simulate", "execution", "matcher", "timeline", "rule_strategy", "candle_strategy", "basket_strategy", "signal_strategy", "netflow_strategy")   # what a kept run's code is followed from
 
 
 def _plain(v):
@@ -1374,14 +1374,13 @@ def _answered_world_selftest(chk):
     fix log. What the world answered moves on the cell, what the store answered on the fix, an untouched name on neither."""
     import candle_store as cs_
     import candles as C
-    import execution as E
     import polygon_fetch as pf_
+    import rule_strategy as RS
     import simulate as S
-    import swing_strategy as SS
     import timeline as TL
     import world as W
     DAY = C.DATASET_SIZE
-    ex = E.Execution("next_open", "next_open")
+    turn = {"buy": [{"when": {"src": "swingsclwig20:2", "what": "upturn"}, "exec": "next_open"}], "sell": [{"when": {"src": "swingsclwig20:2", "what": "downturn"}, "exec": "next_open"}]}
     with C._rig_world(["A", "B", "C"], 30, ["A", "C"], 25) as R:
         cal = R.cal
         cut = R.day(29)[1]
@@ -1395,7 +1394,7 @@ def _answered_world_selftest(chk):
         def make_of(n):
             def mk():
                 made[n] = made.get(n, 0) + 1
-                return [S.Run(SS.Swing(n, "swturnclwig20", [2], 1, ex, DAY), [n], cal)]
+                return [S.Run(RS.Rule(n, turn, DAY), [n], cal)]
             return mk
         first, reach = R.day(0)[0], int(R.ends[-1])
 
@@ -1455,8 +1454,7 @@ def _selftest():
     import tempfile
     import simulate as S
     import timeline as TL
-    import swing_strategy as SS
-    import execution as E
+    import rule_strategy as RS
     fails = []
 
     def chk(name, cond, note=""):
@@ -1541,8 +1539,8 @@ def _selftest():
         days.append({"date": d, "o": o, "h": max(o, c) * (1 + abs(rng.gauss(0, 0.006))), "l": min(o, c) * (1 - abs(rng.gauss(0, 0.006))), "c": c, "v": 1000})
         px = c
     src = TL.TapeSource({"T": [(DAY, days)]})
-    ex = E.Execution("next_open", "next_open")
-    make = lambda: [S.Run(SS.Swing("T", "swturnclwig20", [2], 1, ex, DAY), ["T"], cal)]
+    turn = lambda src_, exec_: {"buy": [{"when": {"src": src_, "what": "upturn"}, "exec": exec_}], "sell": [{"when": {"src": src_, "what": "downturn"}, "exec": exec_}]}   # a rule on a swings indicator's turns
+    make = lambda: [S.Run(RS.Rule("T", turn("swingsclwig20:2", "next_open"), DAY), ["T"], cal)]
     key = lambda r: [(f["t"], f["side"], round(f["price"], 9), f["qty"]) for f in r.books["T"].fills]
     end_of = lambda d: XT.stretch(cal, d, d)[1]
     full = make()[0]
@@ -1780,8 +1778,7 @@ def _selftest():
         px_s = dy_["c"]
     short_of = lambda d_: int(mins_s[d_][-30]["t"])                     # seen to the end of one of its own minutes, thirty before its last
     tape_s = SeenTape({"T": [(DAY, days_s), (FINE_s, fine_s)]})
-    ex_c = E.Execution("at_close", "at_close", "replaced")
-    make_s = lambda: [S.Run(SS.Swing("T", "swturnwigtrailwigre", [2, 0.5], 1, ex_c, DAY), ["T"], cal)]
+    make_s = lambda: [S.Run(RS.Rule("T", turn("swingswig20:2", "at_close"), DAY), ["T"], cal)]
     made_s = []
 
     def make_one():

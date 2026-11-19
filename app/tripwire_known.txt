@@ -11,8 +11,8 @@ app/index.html                           size-arg          19
 app/refresh.py                           day-api            2
 app/refresh.py                           day-key            1
 app/refresh.py                           size-arg           1
-app/selftest.js                          colour-literal    80
-app/selftest.js                          size-arg          94
+app/selftest.js                          colour-literal    77
+app/selftest.js                          size-arg          93
 app/selftest.js                          size-compare       2
 app/selftest.js                          size-word         11
 app/serve.py                             day-api           10
@@ -34,7 +34,7 @@ library/audit_data.py                    day-word           5
 library/basket_strategy.py               day-api            4
 library/basket_strategy.py               day-key            1
 library/basket_strategy.py               day-word           2
-library/basket_strategy.py               size-arg           4
+library/basket_strategy.py               size-arg           3
 library/books.py                         day-api            1
 library/books.py                         day-word           1
 library/books.py                         size-arg           2
@@ -72,7 +72,7 @@ library/edgar_fin.py                     day-list           6
 library/edgar_fin.py                     day-word           3
 library/edgar_text.py                    day-list           1
 library/edgar_text.py                    day-word           3
-library/engine_chart.py                  size-arg          14
+library/engine_chart.py                  size-arg          11
 library/events.py                        day-api            7
 library/events.py                        day-list           8
 library/events.py                        day-word           8
@@ -115,8 +115,6 @@ library/simulate.py                      size-arg           2
 library/sp500_universe.py                day-api            1
 library/strategy.py                      day-key            2
 library/strategy.py                      size-arg           9
-library/swing_strategy.py                day-key            3
-library/swing_strategy.py                size-arg          10
 library/tables.py                        size-arg           1
 library/tape.py                          colour-literal    28
 library/tape.py                          size-arg           1

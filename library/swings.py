@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """THE SWING STRUCTURE (an indicator family, whole-series): the zigzag on the wicks or the closes at a threshold that is a fixed %
-("swings:3" = 3 %), k x the trailing ATR % ("swingsatr:2") or k x the stock's own wiggle ("swingswig:2"); its EVENTS as resting
-orders - a turn's confirmation (turn_events), the touch of a confirmed level (break_events); AUTO K (k = 0 on a unit: the rung in
+("swings:3" = 3 %), k x the trailing ATR % ("swingsatr:2") or k x the stock's own wiggle ("swingswig:2"); its turns as resting
+orders (turn_events: what AUTO K scores a rung by); AUTO K (k = 0 on a unit: the rung in
 force per bar, chosen from the past); the swing efficiency; and the two chips the chart draws (swings, sweff). Split out of
-indicators.py 2026-09-28: the structure here, the readers that trade it in library/readers.py (they import this module; this
-module knows nothing of them), the spec grammar and the evaluator in indicators.py.
+indicators.py 2026-09-28: the structure here, the spec grammar and the evaluator in indicators.py; a rule trades its moments
+(library/rule_strategy.py SwingWords).
 
 Whole-series functions, not machines: the zigzag is hindsight by nature (drawn between CONFIRMED pivots), so it can only be
 produced over the series; the levels (ph / pl), the marks and the events are lookahead-free by construction - each pivot is used
@@ -169,50 +169,6 @@ def turn_events(sw, closes, opens=None):
     return out, fills
 
 
-def break_events(sw, closes, opens, highs, lows):
-    """SWING BREAK as EVENTS, as RESTING ORDERS (a break
-    is an event, not a state). A BREAK is the first touch of a confirmed swing high not yet broken - the level known at the
-    previous close - filled there or at the open through it; a DOWN-BREAK the first touch of a confirmed swing low not yet
-    broken. Each confirmed level breaks once; the opposite event re-arms the levels (a long's own exit is the touch of the last
-    confirmed low, broken before or not). There is no state between events: a stop-out leaves the reader flat and the next
-    break of a new confirmed high enters again (CVNA 2023-02-01: the old +1/-1 machine ignored that break because its state was
-    still +1 from the break before the stop-out, and sat out the move). Returns (dir, {bar: fill}): dir = the last event's
-    direction per bar, 0 before the first; on a flat book that touches both levels on one bar the level nearer the open is the
-    one reached first. The close-based _swing_break stays for the engine's ported strategies."""
-    N = len(closes); out = [None] * N; s = 0; fills = {}
-    piv = sw["piv"]
-    hiAt, loAt = [None] * N, [None] * N                  # the last confirmed high / low as of the previous close, by pivot index
-    for k, v in enumerate(piv):
-        arr = hiAt if v["hi"] else loAt
-        for i in range(v["conf"] + 1, N):
-            arr[i] = k
-    brokenU = brokenD = None                             # the level already broken in each direction; re-armed by the opposite event
-    for i in range(N):
-        if closes[i] is None or i == 0:
-            out[i] = s
-            continue
-        o = opens[i] if opens is not None else None
-        h = highs[i] if highs is not None and highs[i] is not None else closes[i]
-        l = lows[i] if lows is not None and lows[i] is not None else closes[i]
-        ku, kd = hiAt[i], loAt[i]
-        up = piv[ku]["px"] if ku is not None else None
-        dn = piv[kd]["px"] if kd is not None else None
-        hitU = ku is not None and ku != brokenU and h >= up
-        hitD = kd is not None and kd != brokenD and l <= dn
-        if hitU and hitD:                                # both levels reached on one bar: the bar left its open toward the nearer one first
-            o_ = o if o is not None else closes[i]
-            if o_ - dn <= up - o_:
-                hitU = False
-            else:
-                hitD = False
-        if hitU:
-            s = 1; brokenU, brokenD = ku, None; fills[i] = fill_up(o, up)
-        elif hitD:
-            s = -1; brokenD, brokenU = kd, None; fills[i] = fill_down(o, dn)
-        out[i] = s
-    return out, fills
-
-
 def yardstick(kind, H, L, cl, window=None):
     """The yardstick per bar: a typical candle's range (x ATR, its 63-candle mean), the stock's own wiggle (lifetime, or the median over
     the last `window` candles), or none (percent)."""
@@ -283,7 +239,7 @@ AUTO_NS = (10, 20, 40)                               # the score blends the mean
 AUTO_MIN = 8                                         # a rung needs this many completed swings before it may be chosen
 
 
-def auto_scale(entry, H, L, cl, opens, unit):
+def auto_scale(H, L, cl, opens, unit):
     """AUTO K: the rung of AUTO_LADDER in force per bar, and the reader's events under it. Each rung runs
     its own causal zigzag; its SCORE at bar t is what the turn reader actually kept per swing there - (exit fill - entry fill) /
     entry fill, signed by the swing, in units of the size of the turn it entered on (the pivot's own, read at its extreme) - averaged over its last 10, 20
@@ -304,8 +260,7 @@ def auto_scale(entry, H, L, cl, opens, unit):
             if not u or not fa or fb is None:
                 continue
             kept.append((1 if traw[a_] > 0 else -1) * (fb - fa) / fa / u); done.append(b_)
-        raw, fills = break_events(sw, cl, opens, H, L) if entry == "swbreak" else (traw, tfills)
-        views[k] = {"sw": sw, "raw": raw, "fills": fills, "done": done, "kept": kept}
+        views[k] = {"sw": sw, "raw": traw, "fills": tfills, "done": done, "kept": kept}
     kA = [None] * N; ptr = {k: 0 for k in AUTO_LADDER}
     for t in range(N):
         best, bk = None, None
@@ -394,7 +349,7 @@ def unit_window(unit, rest):
 
 def parse(name):
     """'swingsclwig' -> entry swings, basis cl, sunit wig; 'sweffwiggatr' -> entry sweff, sunit wig, gunit atr (the ground's unit). The
-    structure has no side, no stop, no gate: those are a reader's words (readers.parse)."""
+    structure has no side, no stop, no gate: what trades it is a rule."""
     e, rest = entry_of(name, STRUCTURES)
     basis, sunit, swin, rest = basis_unit(rest)
     gunit = gwin = None
@@ -439,8 +394,7 @@ def inputs(q, ps, cands):
 
 def build(q, ps, cands):
     """THE ZIGZAG A NAME ASKS FOR, from its parse, its params and the candles: the inputs, then the structure at k x the unit - or
-    under AUTO K (k = 0 on a unit) the rung in force per bar and the events under it. ONE prologue for the chips and the readers
-    (library/readers.py): what a reader trades is the zigzag the chip draws. Returns the inputs, `auto`, the structure `sw` (piv,
+    under AUTO K (k = 0 on a unit) the rung in force per bar and the events under it. ONE prologue for the chips. Returns the inputs, `auto`, the structure `sw` (piv,
     zig, ph, pl, tail, knownh, knownl, run, size), the `meta` (its `size`: the open swing's, said_size) and, under auto, kA / lisA / raw / rfills / exit_only /
     views (the per-rung views)."""
     kA = raw = rfills = None
@@ -450,7 +404,7 @@ def build(q, ps, cands):
         raise ValueError("auto k needs a unit (xATR or xwiggle): a percent threshold has no ladder to stand on")
     views = None; exit_only = {}; lisA = None
     if auto:
-        kA, lisA, raw, rfills, exit_only, sw, views = auto_scale(q["entry"], H, L, cl, opens, unit)
+        kA, lisA, raw, rfills, exit_only, sw, views = auto_scale(H, L, cl, opens, unit)
         k = last_value(lisA) or 0.0
         meta = {"size": said_size(views[k]["sw"]["size"] if k in views else None, cands), "atr": q["sunit"] == "atr", "wig": q["sunit"] == "wig", "k": k, "auto": True, "autoNone": sum(1 for t, v in enumerate(kA) if v is None and lisA[t] is not None), "autoSteps": sum(1 for t in range(1, len(kA)) if lisA[t] != lisA[t - 1])}
     else:
@@ -493,7 +447,7 @@ def chip(name, ps, cands):
             ug = yardstick("" if gk == "pct" else gk, Hr, Lr, cl, q["gwin"] if q["gunit"] is not None else q.get("swin"))
             if kg == 0 and ug is None:
                 raise ValueError("an auto ground needs a unit (gatr or gwig)")
-            small = auto_scale("swings", H, L, cl, opens, ug)[5]["piv"] if kg == 0 else lines(H, L, [(v * kg if v is not None else None) for v in ug] if ug is not None else kg / 100.0)["piv"]
+            small = auto_scale(H, L, cl, opens, ug)[5]["piv"] if kg == 0 else lines(H, L, [(v * kg if v is not None else None) for v in ug] if ug is not None else kg / 100.0)["piv"]
             eff = efficiency2(sw["piv"], small, cl, back)
             meta["ground"] = {"k": kg, "unit": gk}
         else:
@@ -578,8 +532,8 @@ def _selftest():
     # the chip's grammar: the structure and its measure, a basis, a unit, the measure's ground; a side, a stop or a gate is a reader's word and no structure name
     chk("swings names: the structure's grammar reads the basis, the unit and the measure's ground; a reader's side, stop or gate is refused",
         parse("swingswig") == {"entry": "swings", "basis": "", "sunit": "wig", "gunit": None, "swin": None, "gwin": None} and parse("swingsclatr") == {"entry": "swings", "basis": "cl", "sunit": "atr", "gunit": None, "swin": None, "gwin": None}
-        and parse("sweffwiggatr") == {"entry": "sweff", "basis": "", "sunit": "wig", "gunit": "atr", "swin": None, "gwin": None} and is_name("sweffcl") and not is_name("swingswigtrailwig") and not is_name("swturnwig")
-        and not is_name("swingsbb") and not is_name("swingssit") and not is_name("swturngwig") and not is_name("sweffbothwig") and not is_name("swefftrailpct") and not is_name("ema"))
+        and parse("sweffwiggatr") == {"entry": "sweff", "basis": "", "sunit": "wig", "gunit": "atr", "swin": None, "gwin": None} and is_name("sweffcl") and not is_name("swingswigtrailwig")
+        and not is_name("swingsbb") and not is_name("swingssit") and not is_name("sweffbothwig") and not is_name("swefftrailpct") and not is_name("ema"))
     def _tape(n):
         out = []; x = 100.0; sd = 12345
         for t in range(n):
@@ -635,7 +589,7 @@ def _selftest():
     pairs = [(a_, b_) for a_, b_ in zip(r_eg["cols"]["eff"], r_e3["cols"]["eff"]) if a_ is not None and b_ is not None]
     chk("the ground spec: a finer zigzag only adds ground, so the score is never further from 0 than the plain one; the ground's unit token and an auto ground parse, a reader does not take them",
         len(pairs) > 100 and sum(1 for a_, b_ in pairs if abs(a_) <= abs(b_) + 1e-9) >= 0.97 * len(pairs) and r_eg["meta"]["ground"] == {"k": 0.5, "unit": "wig"} and chip("sweffwiggatr", [3, 2, 0], tp)["meta"]["ground"]["unit"] == "atr"
-        and chip("sweffwig", [3, 2, 0.5], tp)["meta"]["ground"]["unit"] == "wig" and not is_name("swturngwig") and not is_name("swingsgwig"), str(r_eg["meta"]) + " " + str(sum(1 for a_, b_ in pairs if abs(a_) <= abs(b_) + 1e-9)) + "/" + str(len(pairs)))
+        and chip("sweffwig", [3, 2, 0.5], tp)["meta"]["ground"]["unit"] == "wig" and not is_name("swingsgwig"), str(r_eg["meta"]) + " " + str(sum(1 for a_, b_ in pairs if abs(a_) <= abs(b_) + 1e-9)) + "/" + str(len(pairs)))
     r_ef = chip("sweffwig", [2, 3], tp); r_es = chip("swingswig", [2], tp)
     chk("swing efficiency as a spec: it reads the same pivots the swings chip draws, an odd span is lifted to the next even one, the values stay within -1..+1, the auto form parses, a reader's options do not",
         r_ef["meta"]["back"] == 4 and r_ef["cols"]["eff"] == efficiency(lines([c["h"] for c in tp], [c["l"] for c in tp], [(v * 2 if v is not None else None) for v in wiggle_pct([c["h"] for c in tp], [c["l"] for c in tp], [c["c"] for c in tp])])["piv"], [c["c"] for c in tp], 4)

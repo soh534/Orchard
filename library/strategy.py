@@ -3,8 +3,7 @@ returns the `bt` object (held / equity / legs / drawdowns, one entry per candle 
 the panel and the chart draw it and compute nothing ([[server-computes-client-renders]]).
 
 THE TRADES ARE THE ENGINE'S (2026-10-03, engine step 5): every fill the pane shows is the matcher's, from a strategy the engine ran - the
-Signal test's strategy chip (a swing strategy or the buy / sell rules, at the chart's candle size: library/swing_strategy.py,
-library/rule_strategy.py), its plain indicator held while above zero (library/signal_strategy.py), Net-flow follow over the index's
+Signal test's strategy chip (the buy / sell rules: library/rule_strategy.py), its plain indicator held while above zero (library/signal_strategy.py), Net-flow follow over the index's
 members (library/netflow_strategy.py, simulate.run_many). The run reaches the data's end; the pane's window cuts it. THE ACCOUNTING IS
 PER CANDLE (2026-10-13, step 4c: one rule at every size): a grid of candles of the window's size over its stretch (the world matrix over
 the names the run traded and the benchmark). THE TRADES ARE THE BOOK'S (2026-10-18, one source for every pane: library/trades.py,
@@ -346,15 +345,6 @@ for _k, _v in STRATEGIES.items():
     _v["key"] = _k
 
 
-def _engine_strategy(spec):
-    """Is a Signal-test spec a strategy the engine runs as itself (a swing strategy or the buy / sell rules) - not a value held above zero."""
-    spec = str(spec or "")
-    if spec.startswith("rule:"):
-        return True
-    import readers as _rd
-    return _rd.is_name(spec.split(":")[0])
-
-
 def _lineage_universe(rule):
     """The lifelong clusters a rule trades: (the clustering, the averaging) - refused by name when it names none."""
     import group_line as _gl
@@ -443,19 +433,6 @@ def _signal_runs(cfg, src, cal, end):
                         halted = r["result"].halted
             return books, halted, own
         runs = RS.run_piece(tk, rule, _one_reads(cfg), src, cal, res, end)  # ONE CHART'S RUN IS A PIECE LIKE A UNIVERSE'S (2026-11-04): a new slot or a memory miss costs a read and what is new, never the whole run again
-    elif _engine_strategy(spec):
-        import candle_strategy as CS
-        import rule_strategy as RS
-        import swing_strategy as SS
-        said, _costs = I.split_costs(I.split_deriv(spec)[0])
-        base, ex = _ec.split_execution(said)
-        if ex is None:
-            raise ValueError("a strategy states its entry, exits, stop and unclear minute: %r has none" % spec)
-        name, ps = I.parse_spec(base)
-        sides = len(SS.swing_runs(tk, name, ps, ex, res, cal))
-        reads = _one_reads(cfg)
-        runs = [CS.said(RS.kept_piece(("swing-piece", said, str(tk), str(res), k), lambda k_=k: SS.swing_runs(tk, name, ps, ex, res, cal)[k_], tk, reads, src, end), src, end) for k in range(sides)]
-        own = res                                                       # a swing strategy decides at the chart's candles
     else:
         import execution as E
         import rule_strategy as RS
@@ -823,7 +800,7 @@ def own_size(cfg):
 
 
 def _one_reads(cfg):
-    """WHAT A RUN ON ONE CHART READS, as rule_strategy.Reads says it: a rule by its rows; a value held above zero, that line at the chart's candles; a swing strategy, its own name's candles at the chart's;
+    """WHAT A RUN ON ONE CHART READS, as rule_strategy.Reads says it: a rule by its rows; a value held above zero, that line at the chart's candles;
     net-flow follow, every member's at the chart's, and who was in the set."""
     import indicators as I
     import rule_strategy as RS
@@ -833,8 +810,7 @@ def _one_reads(cfg):
         return RS.Reads({"buy": [], "sell": [], "universe": {"kind": "sp500"}}, NF.membership().names, res)
     if spec.startswith("rule:"):
         return RS.Reads(_rule_of(cfg), [cfg["ticker"]], res)
-    rows = [] if _engine_strategy(spec) else [{"while": [{"src": I.split_deriv(spec)[0]}]}]
-    return RS.Reads({"buy": rows, "sell": []}, [cfg["ticker"]], res)
+    return RS.Reads({"buy": [{"while": [{"src": I.split_deriv(spec)[0]}]}], "sell": []}, [cfg["ticker"]], res)
 
 
 def one_read_id(cfg, cut):
@@ -1839,9 +1815,9 @@ def _selftest():
         chk("A KEPT BOOK READ WHILE ANOTHER WRITES IT: a reader beside a writer for two seconds finds the book every time, and the writer is never refused",
             len(seen_) > 50 and all(seen_) and not refused_, "%d reads, %d found nothing | refused: %s" % (len(seen_), seen_.count(False), refused_[:2]))
         one_ = lambda spec_, res_=DAY_: _one_reads({"strategy": "signal", "spec": spec_, "col": spec_, "ticker": "A", "res": res_})
-        chk("WHAT A RUN ON ONE CHART READS: a value held reads its line at the chart's candles, its own name's and any a word names; a swing strategy its own at the chart's; a rule its rows' sizes",
+        chk("WHAT A RUN ON ONE CHART READS: a value held reads its line at the chart's candles, its own name's and any a word names; a rule its rows' sizes",
             one_("ret:21").sizes == [DAY_] and one_("ret:21").names == ["A"] and one_("ret:21").others == [] and one_("ret:21", MO_).sizes == [MO_] and one_("close~sB").others == ["B"]
-            and one_("ret:21~d").names == ["A"] and one_("swturn:10~xnext_open/next_open").sizes == [DAY_] and one_("swturn:10~xnext_open/next_open").others == [] and one_(spec_d).sizes == [DAY_] and one_(spec_d, MO_).sizes == [DAY_], (one_("ret:21").sizes, one_("close~sB").others))
+            and one_("ret:21~d").names == ["A"] and one_(spec_d).sizes == [DAY_] and one_(spec_d, MO_).sizes == [DAY_], (one_("ret:21").sizes, one_("close~sB").others))
         global BOOK_FROM, RUN_READ
         asked = []
         real_load, real_from = dq._load, BOOK_FROM
