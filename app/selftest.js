@@ -1794,6 +1794,11 @@
       }
       const spyOk = !lins.includes(spyTk) && !paneOf(spyTk) && !byTk[runKeyOf(spyTk)];   // a name the strategy does not trade has no pane in the stack of the names traded, and no leg in the run
       if (!spyOk) { diffs.push("SPY: in the stack " + lins.includes(spyTk) + ", a pane " + !!paneOf(spyTk) + ", legs " + (byTk[runKeyOf(spyTk)] || []).length); }
+      const recIds = lins.map(tk => INSTR[tk].recipe ? unpack(INSTR[tk].recipe).id : null), distinctOk = lins.length > 0 && new Set(lins).size === lins.length && new Set(recIds).size === recIds.length && lins.every((tk, i) => runKeyOf(tk) === "⌀" + recIds[i]);   // one record per lineage id: two traded clusters never share a record, and each pane's key maps back to its own id's legs
+      const endedLins = lins.filter(tk => (byTk[runKeyOf(tk)] || []).some(x => x.why === "life ended")), endedPane = endedLins.length ? paneOf(endedLins[0]) : null;
+      let endedWords = "no traded cluster ended before the run's end";
+      if (endedLins.length) { endedWords = endedLins.length + " ended; the first: " + (endedPane ? "pane " + (await seeEach(b => boxesOf(b).length > 0, 300000, [endedPane])) + (endedPane.querySelector(".err, .cerr") ? " ERR " + endedPane.querySelector(".err, .cerr").textContent : "") : "NO PANE (past the drawn " + want + ")"); }
+      if (!distinctOk) { diffs.push("the rows' ids are not distinct or do not map back: " + JSON.stringify(recIds.slice(0, 5))); }
       const traded = Object.keys(byTk), namesOk = traded.length > 0 && traded.every(k => /^\S+ cluster \u00b7 \d+ names \u00b7 since \d{4}-\d\d-\d\d$/.test(names[k] || ""));
       const noStock = !!signalCfg() && signalCfg().tk === "";
       const ranS = await until(() => { paint(); const M2 = btModel.value; return M2.state === "ready" || M2.state === "failed"; }, 900000), M2 = btModel.value, testOk = ranS && M2.state === "ready" && noStock;
@@ -1811,9 +1816,9 @@
       const heldNames = R.instruments || [], someName = heldNames.find(r => String(r.t).startsWith("\u2300"));
       let opensCluster = false;
       if (someName) { const cq = await fetch("/candles?group=" + encodeURIComponent(someName.t) + "&recipe=" + b64url(JSON.stringify({ kind: "lineage", set: R.clustering.set, window: R.clustering.window, res: R.clustering.res, cadence: R.clustering.cadence, id: someName.t.slice(1), as_of: R.t1 })) + "&res=" + R.clustering.res + "&avg=rebal").then(x => x.json()); opensCluster = !cq.error && (cq.candles || []).length > 0; }
-      ok = built && onView0 && flowing && landed && compared >= want && same === compared && boxes >= 1 && spyOk && namesOk && testOk && onChart && mixOk && opensCluster;
+      ok = built && onView0 && flowing && landed && compared >= want && same === compared && boxes >= 1 && spyOk && distinctOk && !/ERR|NO PANE|pane false/.test(endedWords) && namesOk && testOk && onChart && mixOk && opensCluster;
       note = heldNames.length + " names held, one's recipe opens its candles " + opensCluster + " · its Signal test, no stock named " + testOk + ", on a circle's chart " + onChart + (chartErr ? " (" + chartErr + ")" : "") + " · a mix of it " + mixOk + " " + (mixR.error || savedS.error || savedM.error || (mixR.bt ? mixR.bt.legs.length + " trades" : "")) + " · ";
-      note += (landed ? "" : "NOT LANDED: read as they came into view " + seen9 + (seenSaid ? " (" + seenSaid + ")" : "") + " · ") + "built in the editor " + built + " (" + (rs && rs.buy[0].while[0].src) + ") \u00b7 a candles ask 15 s into the book answered in " + candlesMs + " ms " + flowing + " \u00b7 " + lins.length + " panes, " + compared + " compared with the Strategy run's " + legs.length + " legs: " + same + " trade for trade, " + boxes + " boxes \u00b7 SPY's pane none and said " + spyOk + " \u00b7 every traded cluster named " + namesOk + " (" + (names[traded[0]] || "-") + ")" + (diffs.length ? " \u00b7 DIFFERS " + diffs.join(" ; ") : "");
+      note += (landed ? "" : "NOT LANDED: read as they came into view " + seen9 + (seenSaid ? " (" + seenSaid + ")" : "") + " · ") + "built in the editor " + built + " (" + (rs && rs.buy[0].while[0].src) + ") \u00b7 a candles ask 15 s into the book answered in " + candlesMs + " ms " + flowing + " \u00b7 " + lins.length + " panes, " + compared + " compared with the Strategy run's " + legs.length + " legs: " + same + " trade for trade, " + boxes + " boxes \u00b7 SPY's pane none and said " + spyOk + " \u00b7 ids distinct, each its own legs " + distinctOk + " \u00b7 " + endedWords + " \u00b7 every traded cluster named " + namesOk + " (" + (names[traded[0]] || "-") + ")" + (diffs.length ? " \u00b7 DIFFERS " + diffs.join(" ; ") : "");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
     finally {
       setStrategy("none"); panelOpen = panelOn; activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush();
@@ -10700,13 +10705,15 @@
       const indOf = async (res, specs) => { const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=" + res + "&eth=0&ind=" + specs.map(encodeURIComponent).join(",")).then(x => x.json()); if (r.error) { throw new Error(r.error); } return r; };
       const smaSpec = indSpec(s50, 0, 10), c1 = await cjOf(SZ), r1 = await indOf(SZ, [ruleSpec, smaSpec]);
       const A = c1.map(x => x.c), B = r1.cols[smaSpec], settled = c1.findLastIndex(x => !x.forming), known = (...v) => v.every(x => x != null);
-      const up = e => known(A[e - 1], B[e - 1], A[e], B[e]) && A[e - 1] <= B[e - 1] && A[e] > B[e], dn = e => known(A[e - 1], B[e - 1], A[e], B[e]) && A[e - 1] >= B[e - 1] && A[e] < B[e];
+      const up = e => known(A[e], B[e]) && A[e] > B[e], dn = e => known(A[e], B[e]) && A[e] < B[e];   /* the row's own words: a state, above / below, both values known */
       const wantAt = []; let pos = false;
-      for (let e = 1; e < A.length - 1 && e + 1 <= settled; e++) { if (!pos && up(e)) { wantAt.push(e + 1); pos = true; } else if (pos && dn(e)) { pos = false; } }
+      for (let e = 0; e < A.length - 1 && e + 1 <= settled; e++) { if (!pos && up(e)) { wantAt.push(e + 1); pos = true; } else if (pos && dn(e)) { pos = false; } }
       const R1 = r1.rects[ruleSpec] || [], boxes1 = R1.length >= 3 && R1.map(x => x.a).join() === wantAt.join() && R1.filter(x => x.why !== "open").every(x => dn(x.b - 1));
       const dbg = [...R1.map(x => x.a).filter(a => !wantAt.includes(a)).map(a => "engine-only a=" + a + " why=" + JSON.stringify(R1.find(x => x.a === a)) + " A[a-2..a]=" + [a - 2, a - 1, a].map(i => A[i]).join("/") + " B=" + [a - 2, a - 1, a].map(i => B[i]).join("/")), ...wantAt.filter(a => !R1.some(x => x.a === a)).map(a => "hand-only a=" + a)].join(" ; ") + " (len " + A.length + ", settled " + settled + ", first B known at " + B.findIndex(x => x != null) + ")";
-      const c2 = await cjOf(SZ2), r2 = await indOf(SZ2, [ruleSpec]), R2 = r2.rects[ruleSpec] || [];
-      const hostOf = t => c2.findIndex(c => c.t <= t && t < c.tEnd), want2 = wantAt.map(i => hostOf(c1[i].t)), boxes2 = R2.length >= 3 && R2.map(x => x.a).sort((p, q) => p - q).join() === want2.sort((p, q) => p - q).join();
+      const c2 = await cjOf(SZ2), r2 = await indOf(SZ2, [ruleSpec, smaSpec]), R2 = r2.rects[ruleSpec] || [];
+      const A2 = c2.map(x => x.c), B2 = r2.cols[smaSpec], settled2 = c2.findLastIndex(x => !x.forming), want2 = []; let pos2 = false;   /* the same hand rule at the second size */
+      for (let e = 0; e < A2.length - 1 && e + 1 <= settled2; e++) { if (!pos2 && known(A2[e], B2[e]) && A2[e] > B2[e]) { want2.push(e + 1); pos2 = true; } else if (pos2 && known(A2[e], B2[e]) && A2[e] < B2[e]) { pos2 = false; } }
+      const boxes2 = R2.length >= 3 && R2.map(x => x.a).sort((p, q) => p - q).join() === want2.join();
       // 3. THE STRATEGY: three inputs in order, each offering only what is defined
       const S = addRow("strategy");
       const rulesOnChart = activeInds.filter(x => x.key === "rule").map(x => String(x.id));
@@ -10783,7 +10790,7 @@
       ok = smaOk && offeredRule && noTrades && keysOk && ruleWords && boxes1 && boxes2 && offersRules && noThisChart && unfinished0 && unfinished1 && inOrder && sameSpec && onView && ready && namesOk && drawn && noneOnSingle && askedByPane && back
         && savedOk && listedS && standing && reOn && ready3 && samePick && ready4 && ruleSaved && memberGrey && noneGreyWithSlots && noneOffered && boardOk;
       note = "SMA 50 by the add row " + smaOk + " · both entries in the add row's strategies " + offeredRule + " · the rule's editor: no trades row, no money " + noTrades + ", its spec no universe / slots / board " + keysOk + ", its words " + ruleWords
-        + " · its boxes are the " + wantAt.length + " crossings of the served close and SMA: at " + SZ + " " + R1.length + " " + boxes1 + " [" + dbg + "], at " + SZ2 + " " + R2.length + " " + boxes2
+        + " · its boxes are the " + wantAt.length + " entries of the served close above the served SMA (a state, held or not): at " + SZ + " " + R1.length + " " + boxes1 + " [" + dbg + "], at " + SZ2 + " " + R2.length + " " + boxes2
         + " · the strategy's rule input offers exactly the rule chips " + offersRules + " (" + ruleOpts().join() + "), no 'this chart' anywhere " + noThisChart + ", unfinished says what is missing " + unfinished0 + "/" + unfinished1 + ", inputs in order " + inOrder
         + " · the asked spec is the base's " + sameSpec + " · on view " + onView + " · the run landed " + ready + ", the stack is the legs' names " + namesOk + " (" + shown.length + " of " + legsNames.size + "; not shown: " + [...legsNames].filter(tk => !shown.includes(tk)).map(tk => tk + " chartable " + chartable(tk) + " legs " + (btLegsShown.value && btLegsShown.value.has(tk))).join(", ") + ") drawn " + drawn + " · nothing of it on a single chart " + noneOnSingle + " · the pane asks the same spec " + askedByPane + " · removed, the single chart with the rule's boxes is back " + back
         + " · saved " + savedOk + ", listed under saved strategies and in the pane " + listedS + " · added from saved strategies: its parts stand (" + kinds + ") " + standing + ", on view, not edited, the stored spec " + reOn + " (landed " + ready3 + ") · picked in the pane on another chart: the same view " + samePick + " (landed " + ready4 + ")"
