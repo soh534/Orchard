@@ -53,6 +53,14 @@ _VERIFY = "--verify" in sys.argv
 if _VERIFY:                                         # the sim standing in for every IBKR book, no data worker - dev/staging on the laptop, the suite's target in the supervisor's gate
     os.environ.setdefault("ORCHARD_STATE", str(HERE.parent / ".local" / "verify"))   # paths.verify_state's rule
 PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.get("PORT") or 8765)   # port from argv (launch.json) > PORT env > default 8765
+import strategy as _strategy                       # THE MAKINGS' ONE COUNT (strategy.making_procs), read by the pool at every ask it places - loaded with the process, never half made under an ask
+
+
+def _making_pids():
+    """The pids making a strategy's run on the machine now (the makings' one count): the pool gives their members no other work (_Pool.take)."""
+    return _strategy.making_procs()
+
+
 def _tree_scores(path):
     """/gderive over the TREE's territories (kind tree|own) is a WORLD-FAMILY request (2026-09-06): it needs the world tree, and
     the family that builds trees is the only one allowed to build them - measured with the browser's request timings, the
@@ -101,29 +109,34 @@ class _Pool:
     def __init__(self, spawn, cap):
         self._lock = Lock()
         self._spawn, self._cap = spawn, cap        # spawn(family) -> (port, process), a member started
-        self._members = {}                         # family -> [[port, process or None, ready, {work: asks in flight}, idle since (monotonic) or None while it serves]]
+        self._members = {}                         # family -> [[port, process or None, ready, {work: asks in flight}, idle since (monotonic) or None while it serves, its interpreter's pid once ready]]
         self._home = {}                            # (family, work) -> the port that last served it
         self._jobs = {}                            # job -> the port its ask runs on
+        self.making = _making_pids                 # () -> the pids making a strategy's run on the machine now (the makings' one count, strategy.making_procs)
 
-    def add(self, family, port, proc=None, ready=False):
+    def add(self, family, port, proc=None, ready=False, pid=None):
         with self._lock:
-            self._members.setdefault(family, []).append([port, proc, ready, {}, time.monotonic()])
+            self._members.setdefault(family, []).append([port, proc, ready, {}, time.monotonic(), pid])
 
     def start(self, family):
         port, proc = self._spawn(family)
         self.add(family, port, proc)
         Thread(target=self._until_ready, args=(port, proc), name="a member's start", daemon=True).start()
+        return port
 
     def _until_ready(self, port, proc):
         import urllib.request
         while proc is None or proc.poll() is None:
             try:
-                urllib.request.urlopen("http://127.0.0.1:%d/ping" % port, timeout=2).read()
+                with urllib.request.urlopen("http://127.0.0.1:%d/ping" % port, timeout=2) as r:
+                    r.read()
+                    pid = int(r.headers["X-Orchard-Pid"])
                 with self._lock:
                     for ms in self._members.values():
                         for m in ms:
                             if m[0] == port:
                                 m[2] = True
+                                m[5] = pid
                 return
             except Exception:
                 time.sleep(0.2)
@@ -133,25 +146,38 @@ class _Pool:
         return m[1] is None or m[1].poll() is None
 
     def take(self, family, work, job=None):
-        """The port an ask of `family` doing `work` is served on, counted in flight until give()."""
+        """The port an ask of `family` doing `work` is served on, counted in flight until give(). A MAKING DOES NOT SHARE ITS PROCESS WITH A PERSON'S
+        OTHER ASKS: a member making a strategy's run (the machine's one count says its pid) is given no other work - only an ask of the very work
+        it serves, which waits for that same run - and is not counted against the cap; when every member is making, one more is started at once
+        and the ask goes to it."""
         grow = False
+        making = self.making()
         with self._lock:
             ms = self._members[family] = [m for m in self._members.get(family, []) if self._alive(m)]
-            ready = [m for m in ms if m[2]]
-            home = next((m for m in ready if m[0] == self._home.get((family, work))), None)
-            pick = home if home is not None and set(home[3]) <= {work} else None
+            free = [m for m in ms if m[5] not in making]
+            ready = [m for m in free if m[2]]
+            home = next((m for m in ms if m[2] and m[0] == self._home.get((family, work))), None)
+            if home is not None and home[5] in making:
+                pick = home if work in home[3] else None
+                home = None
+            else:
+                pick = home if home is not None and set(home[3]) <= {work} else None
             if pick is None:
                 pick = next((m for m in ready if not m[3]), None)
             if pick is None:
-                pick = home or min(ready or ms, key=lambda m: sum(m[3].values()), default=None)
-            if pick is None:
+                pick = home or min(ready or free, key=lambda m: sum(m[3].values()), default=None)
+            if pick is not None:
+                pick[3][work] = pick[3].get(work, 0) + 1
+                pick[4] = None
+                self._home[(family, work)] = pick[0]
+                if job:
+                    self._jobs[job] = pick[0]
+                grow = not any(not m[3] for m in free) and sum(1 for v in self._members.values() for m in v if m[5] not in making) < self._cap
+        if pick is None:
+            if not ms:
                 raise RuntimeError("no process of the %s family is running" % family)
-            pick[3][work] = pick[3].get(work, 0) + 1
-            pick[4] = None
-            self._home[(family, work)] = pick[0]
-            if job:
-                self._jobs[job] = pick[0]
-            grow = not any(not m[3] for m in ms) and sum(len(v) for v in self._members.values()) < self._cap
+            self.start(family)                         # every member making a run: one more, now - the ask goes to it as it starts (_proxy's door is tried again until it binds)
+            return self.take(family, work, job)
         if grow:
             Thread(target=self.start, args=(family,), name="a member's start", daemon=True).start()
         return pick[0]
@@ -1717,6 +1743,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if self.path.startswith("/ping"):    # page heartbeat (see watchdog)
                 self.send_response(204)
                 self.send_header("X-Orchard", str(HERE))   # identity: WHICH checkout is serving here — a second launch adopts a healthy Orchard-for-this-repo instead of killing it (_adopt_running)
+                self.send_header("X-Orchard-Pid", str(os.getpid()))   # the interpreter itself (a venv's python.exe may be a launcher above it): the pool knows a member making a run by it (_Pool.take)
                 self.end_headers()
                 return
             if self._door():
@@ -3548,6 +3575,93 @@ def _asked_rig(chk):
         _modes.write("--worker", worker_, MODES))
 
 
+def _rig_making_alone(chk, started):
+    """A MAKING DOES NOT SHARE ITS PROCESS WITH A PERSON'S OTHER ASKS: the pool's choice on members made by hand with the machine's makings handed
+    in, then two real engine children - one making a rigged slow run under its turn, a light ask beside it."""
+    import http.client
+    import subprocess
+    import tempfile
+    hm = _Pool(lambda family: (started.append(family), (9300 + len(started), None))[1], 2)
+    hm.add("engine", 1, ready=True, pid=101)
+    hm.add("engine", 2, ready=True, pid=102)
+    making_ = set()
+    hm.making = lambda: making_
+    run_w, light_w = _work_key("/backtest?strategy=signal&spec=big&res=1D&job=a"), _work_key("/backtest?strategy=signal&spec=light&res=1D&job=b")
+    p_run = hm.take("engine", run_w, "j-run")
+    making_.add(100 + p_run)
+    p_light = hm.take("engine", light_w, "j-light")
+    p_same = hm.take("engine", run_w, "j-same")
+    hm.give(p_light, "engine", light_w, "j-light")
+    p_light2 = hm.take("engine", light_w, "j-light2")
+    chk("A MAKING DOES NOT SHARE ITS PROCESS WITH A PERSON'S OTHER ASKS: a member making a run (the machine's count names its process) is given no other work - a light ask goes to another, "
+        "and so does the light work's next ask though the making member is idle of it; an ask of the very work it makes, which waits for that same run, stays with it",
+        p_light != p_run and p_same == p_run and p_light2 == p_light, (p_run, p_light, p_same, p_light2))
+    n0 = len(started)
+    h1 = _Pool(lambda family: (started.append(family), (9400 + len(started), None))[1], 1)
+    h1.add("engine", 1, ready=True, pid=101)
+    h1.making = lambda: {101}
+    p_at_cap = h1.take("engine", light_w, "j-cap")
+    chk("...at the cap, every member making: one more is started at once and the light ask goes to it - the cap counts no making member",
+        p_at_cap != 1 and started[n0:] == ["engine"], (p_at_cap, started[n0:]))
+    tmp = Path(tempfile.mkdtemp(prefix="orchard-making-alone-"))
+    script = ("import sys, os, time, json; port = sys.argv[1]; sys.argv = [sys.argv[0], '--compute', port]; sys.path.insert(0, %r)\n"
+              "import serve, strategy as S, derivations as D; from pathlib import Path\n"
+              "def make():\n    open(%r, 'a').write('made\\n')\n    for k in range(40):\n        D.tick(k, 40); time.sleep(0.15)\n    return ([('SLOW', [{'t_end': 1}])], None, '1D')\n"
+              "def served(cfg):\n    if cfg['spec'] == 'slow':\n        return ('slow',), lambda: {'made': S._shared_run(('rig-slow',), Path(%r), make)[0][0][0], 'pid': os.getpid()}\n"
+              "    return ('kept', cfg['spec']), lambda: {'kept': cfg['spec'], 'pid': os.getpid()}\n"
+              "S.served = served\nserve._serve_compute(int(port))\n") % (str(HERE), str(tmp / "made.txt"), str(tmp / "run_rigslow.json"))
+
+    def _spawn_rigged(family):
+        s_ = socket.socket()
+        s_.bind(("127.0.0.1", 0))
+        cport = s_.getsockname()[1]
+        s_.close()
+        return cport, subprocess.Popen([sys.executable, "-c", script, str(cport)], env=dict(os.environ, ORCHARD_SUP_PID=procs.said(procs.me()), ORCHARD_FAMILY=family),
+                                       cwd=str(HERE), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    rm = _Pool(_spawn_rigged, 4)
+    rm.start("engine")
+    rm.start("engine")
+    t0 = time.time()
+    while time.time() - t0 < 60 and not all(m[2] for m in rm._members["engine"]):
+        time.sleep(0.2)
+    got = {}
+
+    def _ask(name, port, path):
+        t_ = time.perf_counter()
+        c_ = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+        c_.request("GET", path)
+        got[name] = (json.loads(c_.getresponse().read()), time.perf_counter() - t_)
+        c_.close()
+    try:
+        slow = "/backtest?strategy=signal&spec=slow&res=1D&t0=1&t1=2"
+        p_s1 = rm.take("engine", _work_key(slow), "j-s1")
+        th1 = Thread(target=_ask, args=("s1", p_s1, slow + "&job=j-s1"))
+        th1.start()
+        t0 = time.time()
+        while time.time() - t0 < 30 and not rm.making():
+            time.sleep(0.05)
+        making_pid = sorted(rm.making())
+        maker = [m[0] for m in rm._members["engine"] if m[5] in making_pid]
+        light = "/backtest?strategy=signal&spec=kept&res=1D&t0=1&t1=2"
+        p_l = rm.take("engine", _work_key(light), "j-l")
+        _ask("light", p_l, light + "&job=j-l")
+        p_s2 = rm.take("engine", _work_key(slow), "j-s2")
+        th2 = Thread(target=_ask, args=("s2", p_s2, slow + "&job=j-s2"))
+        th2.start()
+        th1.join(120)
+        th2.join(120)
+        made = (tmp / "made.txt").read_text().count("made") if (tmp / "made.txt").exists() else 0
+        chk("...TWO REAL ENGINE CHILDREN: while one makes a rigged slow run under its turn, a light ask of the engine family answers within the standard and is not served by the "
+            "making child; the asks for the run being made all go to it and get the one result, made once",
+            maker == [p_s1] and p_l != p_s1 and got["light"][0]["pid"] not in making_pid and got["light"][1] < ASK_STANDARD_S and p_s2 == p_s1
+            and got["s1"][0] == got["s2"][0] and got["s1"][0]["made"] == "SLOW" and made == 1,
+            (maker, p_s1, p_l, p_s2, making_pid, got, made))
+    finally:
+        for m in rm._members["engine"]:
+            if m[1] is not None:
+                procs.kill_tree(procs.of(m[1].pid))
+
+
 def _selftest():
     """KEPT CONNECTIONS (2026-10-02): every kind of reply the server gives arrives whole on ONE kept connection - a json reply, the
     heartbeat's bodiless 204, the redirect, a POST with a body (read before its reply), a POST's 404, a static file - and the server
@@ -4030,6 +4144,7 @@ def _selftest():
     for m in rp._members["candles"]:
         if m[1] is not None:
             procs.kill_tree(procs.of(m[1].pid))
+    _rig_making_alone(chk, started)
     import paths as _pt
 
     pair_in = threading.Barrier(2, timeout=60)        # A AND B ARE IN THE CHILD AT ONCE BY CONSTRUCTION (2026-11-10: a loaded machine ran the two one after the other, and the rig read A beside nobody)
@@ -4164,13 +4279,14 @@ def _selftest():
     _slo_note(_counted_wait(240.0, {"the engine's run being made": 238.0}), "/backtest?made")
     _slo_note(_counted_wait(240.0, {"a run another ask is making": 100.0, "a book another ask is making": 138.0}), "/backtest?two")
     _slo_note(_counted_wait(243.0, {"the engine's run being made": 238.0}), "/backtest?five")
+    _slo_note(_counted_wait(240.0, {"a turn among the strategies being made": 180.0, "the engine's run being made": 58.0}), "/backtest?turn")
     _slo_note(_counted_wait(4.0, {"the names' live tails": 3.9}), "/chart")
     by_route = dict(list(_SLO.values())[0][4])
     _SLO.clear()
-    said_in_code = {n for f in ("strategy.py", "kept.py") for n in re.findall(r'D\.waited\("([^"]+)"', (HERE.parent / "library" / f).read_text(encoding="utf-8"))}
     chk("A RUN BEING MADE IS NOT A PERSON'S WAIT (an ask that is the first to need a run waits its making; the page says so at the pane): an ask of 240 s of which 238 s are the run being made is not over, "
-        "nor is one split between a run and a book another ask makes; 5 s of anything else is (243 s with 238 s of the making; 4 s of another wait); the names are the three the engine writes, from the one place (derivations.MAKING_WAITS)",
-        by_route == {"/backtest": [3, 1, 5.0], "/chart": [1, 1, 4.0]} and said_in_code == set(MAKING_WAITS), (by_route, said_in_code))
+        "nor is one split between a run and a book another ask makes, nor one that waited its turn among the strategies being made ('waiting for N strategies being made before it') and then its making; "
+        "5 s of anything else is (243 s with 238 s of the making; 4 s of another wait)",
+        by_route == {"/backtest": [4, 1, 5.0], "/chart": [1, 1, 4.0]}, by_route)
     head = procs.head(HERE.parent)
     chk("EVERY REPLY NAMES THE CODE THAT MADE IT: a forwarded one the child's, and how many runs the child made whole; the next on the same connection this process's own, a static file's too, naming this checkout's commit",
         forwarded.getheader("X-Orchard-Code") == "the child's code" and forwarded.getheader("X-Orchard-Made") == "7"

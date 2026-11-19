@@ -5382,6 +5382,8 @@ function chartWaitOf() {                            // THE CHART PANE'S WAIT (dr
       if (L.linOn && (!lin || lin.computing)) { parts.push({ what: "the stack: the lifelong clusters re-formed every " + sizeWords(L.mT ? L.mT.cad : ""), ...(lin && lin.total ? facts(lin) : {}) }); }
     }
   }
+  const F = stratFrame.value, C = F.active && F.BS && !F.empty ? _btChartS.at(...F.args) : null;
+  if (C && C.loading) { parts.push(runWaitOf(F, C.prog)); }   // THE CHART'S TRADES ON THEIR WAY (the strategy's run through the data, view=chart): said in the Strategy pane's own words, with the server's count and the time left
   if (!parts.length) { return null; }
   const p = parts.find(x => x.total) || parts[0];
   return { what: parts.map(x => x.what).join(" + "), done: p.done, total: p.total, at: p.at, said: p.said, left: p.left };
@@ -9302,10 +9304,12 @@ uiView("the benchmark menu", () => {
 function mixWord(sk) { return (_savedMixes[sk.slice(4)] || {}).pairs ? "pairs" : "sleeves"; }   // what a mix's accounts are called: a pair of a set, else a sleeve
 function stratWaitOf() {                            // THE STRATEGY PANE'S WAIT (drawn by the one wait): the run on its way - which run, over which window, and the server's count of it
   if (!panelOpen) { return null; }
-  const M = btModel.value, sk = $("strategy").value, st = stratOf(sk);
-  if (M.state !== "loading") { return null; }
-  const P = M.prog;
-  return { what: "the strategy: " + (st ? st.label : sk) + (sk === "signal" ? " on " + (sigSubject(activeInds.find(x => x.id === signalIndId)) || "") : "") + " · " + M.la + " → " + M.lb, done: P && P.total > 1 ? P.done : null, total: P && P.total > 1 ? P.total : null, at: P ? P.at : null, said: P ? P.said : null, left: P ? P.left : null };   // the Signal test names its subject: the test IS "this rule on this stock"; a count of names when it has more than one
+  const M = btModel.value;
+  return M.state === "loading" ? runWaitOf(M, M.prog) : null;
+}
+function runWaitOf(R, P) {                          // A STRATEGY'S RUN ON ITS WAY, IN THE STRATEGY PANE'S WORDS - the pane's own wait and the chart's trades alike (chartWaitOf): R the run asked (its pick, its window's two labels), P the server's count of it
+  const sk = R.sk, st = stratOf(sk);
+  return { what: "the strategy: " + (st ? st.label : sk) + (sk === "signal" ? " on " + (sigSubject(activeInds.find(x => x.id === signalIndId)) || "") : "") + " · " + R.la + " → " + R.lb, done: P && P.total > 1 ? P.done : null, total: P && P.total > 1 ? P.total : null, at: P ? P.at : null, said: P ? P.said : null, left: P ? P.left : null };   // the Signal test names its subject: the test IS "this rule on this stock"; a count of names when it has more than one
 }
 const stratPanel = derive(() => {                  // THE PANEL'S MODEL: the run it shows, or the line it says instead (a run on its way is the pane's own bar, over the run it shows)
   if (!panelOpen) { return null; }

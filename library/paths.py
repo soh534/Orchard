@@ -34,7 +34,8 @@ LINES = Path(os.environ.get("ORCHARD_LINES") or (DATA_HOME / "saved_lines_own.js
 LINES_SEED = DATA / "saved_lines_seed.json"   # the definitions the program ships, in git, read from the code's own checkout
 BOOKS = Path(os.environ.get("ORCHARD_BOOKS") or (DATA_HOME / "books")).resolve()
 RING = Path(os.environ.get("ORCHARD_RING") or (LOCAL / "ring")).resolve()   # THE MACHINE'S RING (2026-10-28, ring.py): the video segments of its Orchard windows (video/<machine>) - the machine's, whichever server received them (the dev server shares LOCAL); a test server is given its own (ORCHARD_RING, set by the suite). A server's own frame ring (the pages' frames) is under its STATE
-MAKING = LOCAL / "making.json"   # THE MACHINE'S MAKING RECORD: the largest peak private memory one maker of a warm has held (landing.make_all) - once on the machine, read by every instance
+MAKING = LOCAL / "making.json"   # THE MACHINE'S MAKING RECORD: the largest peak private memory a process making a strategy's run has held (strategy.py, the makings' one count) - once on the machine, read by every instance
+MAKINGS = LOCAL / "makings"      # THE MAKINGS' ONE COUNT: a turn file per strategy's run being made on the machine, held by the process making it (strategy.py) - every engine child of every release reads and takes them
 MIXES = Path(os.environ.get("ORCHARD_MIXES") or (DATA_HOME / "saved_mixes.json")).resolve()
 
 

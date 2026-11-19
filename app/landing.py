@@ -146,9 +146,10 @@ def a_pass(asks, new, old, workers=WORKERS, log=print):
 
 
 def replay(port, old_port, log=print):
-    """What the version answering a person answered in the last hour, asked of the new one: the open view, read before a person asks it. A bound, never a condition (anything else may stay a slower first read)."""
+    """What the version answering a person answered in the last hour, asked of the new one: the open view, read before a person asks it - less every ask that carries a strategy
+    (carries_a_strategy: its run is made when a person asks it, never by a landing). A bound, never a condition (anything else may stay a slower first read)."""
     try:
-        recent = _landing(answering_port(old_port), "do=recent")["recent"]
+        recent = [p for p in _landing(answering_port(old_port), "do=recent")["recent"] if not carries_a_strategy(p)]
     except (OSError, ValueError, KeyError) as ex:
         log("the old version's last hour could not be read: %s" % str(ex)[:120])
         return
@@ -409,6 +410,14 @@ def _selftest():
         "and its verdict has today's keys",
         [p_ for _k, _n, p_ in listed] == want and sorted(asked) == sorted(want) and all(k_ in verdict for k_ in SAID + ("ready", "why", "secs")) and verdict["ready"] and verdict["asks"] == 5,
         ([p_ for _k, _n, p_ in listed], sorted(asked), verdict))
+    replayed = []
+    globals().update(ask=lambda port, path, timeout=None: (replayed.append(path), Reply(secs=0.1, status=200))[1],
+                     _landing=lambda *a, **k: {"recent": ["/backtest?strategy=signal&spec=rule%3AAAA&res=1D", "/candles?ticker=A"]})
+    try:
+        replay(1, 2, log=lambda *_: None)
+    finally:
+        globals().update(ask=was_[3], _landing=was_[4])
+    chk("...NOR DOES ITS REPLAY: the old version's last hour holding a /backtest and a /candles, only the /candles is asked of the new one", replayed == ["/candles?ticker=A"], replayed)
     asks = [("mix", "a", "/a"), ("mix", "b", "/b")]
 
     def five(t):                                       # an answer as ask() gives it, a Reply: its seconds, its status; a third number: the parts it refuses

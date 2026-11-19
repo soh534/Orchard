@@ -539,7 +539,140 @@ class _Making:
 
     def __init__(self, job):
         self.job, self.askers, self.out, self.err = job, 0, None, None
+        self.queued = False                                      # waiting for its turn among the makings on the machine (_turn)
         self.done = threading.Event()
+
+
+# ---------------------------------------------------------------- the makings' one count on the machine ----------------------------
+def recorded(was, measured):
+    """THE MACHINE'S RECORD AFTER A MAKING (paths.MAKING: {peak: bytes, born: "measure" | "seed"}): a measure is never lowered by a later
+    measure; a seed is never kept over one. -> the record to keep, or None when nothing was measured."""
+    if not measured:
+        return None
+    if was is not None and was.get("born") == "measure":
+        return {"peak": max(int(was["peak"]), int(measured)), "born": "measure"}
+    return {"peak": int(measured), "born": "measure"}
+
+
+def _record():
+    """The machine's record of the largest peak private memory a process making a run has held, or None before any making measured and no seed."""
+    try:
+        return fileio.read_json(paths.MAKING)
+    except FileNotFoundError:
+        return None
+
+
+def may_begin(making, free, peak, still):
+    """THE MAKINGS THE MACHINE'S MEMORY HOLDS AT ONCE: as many as the free memory holds of one making's largest measured peak, never fewer
+    than one. A making begins when none is in flight, or when the free memory, less what the makings in flight may still take on their way
+    to that peak (`still`), holds one more; with no record (nothing measured, no seed) one at a time."""
+    if making == 0:
+        return True
+    if peak is None:
+        return False
+    return int(free) - int(still) >= int(peak)
+
+
+def makings():
+    """THE MAKINGS IN FLIGHT ON THE MACHINE (paths.MAKINGS): {a turn's name: what its maker says - {"by": "pid@born", and while it counts
+    "done", "total", "at"}} for every turn whose lock is held. A process that ended let its lock go with it (the system's own lock), so a
+    turn whose process no longer lives is never counted."""
+    out = {}
+    for p in paths.MAKINGS.glob("*.turn"):
+        if fileio.held(p):
+            try:
+                out[p.name] = json.loads(fileio.said(p) or "{}")
+            except ValueError:
+                out[p.name] = {}                                 # met mid-write: its maker, unread this once
+    return out
+
+
+def making_procs():
+    """The processes making a run on the machine now (procs' pids) - the pool keeps a member among them out of every other ask (serve.py)."""
+    import procs
+    return {p.pid for p in (procs.heard(w.get("by")) for w in makings().values()) if p is not None}
+
+
+def _held_by(w):
+    """What the process a turn names holds now (private memory, bytes); 0 before it has said who it is."""
+    import procs
+    p = procs.heard(w.get("by"))
+    return procs.held([p]) if p is not None else 0
+
+
+def _taking():
+    return fileio.FileLock(paths.MAKINGS / "taking.lock")      # every turn is taken and every record kept under it: the count read and a turn taken as one
+
+
+class _Turn:
+    """A MAKING'S TURN, HELD: its lock in the machine's one count, saying who makes it and how far it is (a process waiting for the same run
+    reads it); its end measures the making process's peak into the machine's record (recorded) and lets the turn go."""
+
+    def __init__(self, lk, job):
+        import procs
+        self.lk, self.job, self.by = lk, job, procs.said(procs.me())
+        self.lk.say(json.dumps({"by": self.by}))
+        self.over = threading.Event()
+        self.th = threading.Thread(target=self._say, name="a making's turn", daemon=True)
+        self.th.start()
+
+    def _say(self):
+        import derivations as D
+        while not self.over.wait(0.5):
+            p = D._PROGRESS.get(self.job)
+            self.lk.say(json.dumps(dict({"by": self.by}, **({"done": p[0], "total": p[1], "at": p[2]} if p else {}))))
+
+    def end(self):
+        import procs
+        self.over.set()
+        self.th.join()
+        try:
+            with _taking():
+                kept = recorded(_record(), procs.peak_private(procs.me()))
+                if kept is not None:
+                    fileio.write_json(paths.MAKING, dict(kept, at=time.strftime("%Y-%m-%d %H:%M:%S")))
+        finally:
+            self.lk.__exit__(None, None, None)
+
+
+def _turn(path, m):
+    """THE MAKING TAKES ITS TURN IN THE MACHINE'S ONE COUNT before it makes (_make_run: the run neither in memory nor kept): with the count
+    and a turn taken as one (_taking), it begins when the machine's memory holds one more (may_begin); else it waits, its askers told
+    "waiting for N strategies being made before it". A turn is the run's own file's name: the same run being made by another process is
+    waited for, its count said here, never made twice. -> the turn held (_Turn), or None when the other process's making has ended (its
+    kept file is read again). Its job's cancel (no ask wants it) stops the wait."""
+    import derivations as D
+    import procs
+    name = path.name + ".turn"
+    tp = paths.MAKINGS / name
+    paths.MAKINGS.mkdir(parents=True, exist_ok=True)
+    while True:
+        with _taking():
+            now = makings()
+            if name not in now:
+                rec = _record()
+                peak = int(rec["peak"]) if rec is not None else None
+                still = 0 if peak is None else sum(max(0, peak - _held_by(w)) for w in now.values())
+                if may_begin(len(now), procs.free_memory() if now else 0, peak, still):
+                    lk = fileio.FileLock(tp, wait=None)          # free: no process holds it (makings), and every turn is taken under _taking
+                    lk.__enter__()
+                    m.queued = False
+                    D._SAID.pop(m.job, None)
+                    return _Turn(lk, m.job)
+        if name in now:
+            m.queued = False
+            D._SAID.pop(m.job, None)
+            while fileio.held(tp):
+                w = makings().get(name) or {}
+                if "total" in w:
+                    D.note(m.job, w["done"], w["total"], w.get("at"))
+                D.check()
+                time.sleep(0.5)
+            return None
+        m.queued = True
+        D._SAID[m.job] = "waiting for %d %s being made before it" % (len(now), "strategy" if len(now) == 1 else "strategies")
+        D.check()
+        time.sleep(0.5)
 
 
 def _make_run(key, m, path, make):
@@ -552,10 +685,16 @@ def _make_run(key, m, path, make):
     D.bind(m.job)
     t0 = time.perf_counter()
     n_ = KP.tally()
-    to_keep = None
+    to_keep = turn = None
     try:
         kept = _run_kept(path, key)
+        while kept is None and turn is None:                     # NOT FOUND: A MAKING, WHICH TAKES ITS TURN AMONG THE MAKINGS ON THE MACHINE (_turn) - or finds the run another process made meanwhile
+            turn = _turn(path, m)
+            kept = _run_kept(path, key)                          # read again with the turn in hand: a run another process kept before this turn began is found, never made twice
         if kept is not None:
+            if turn is not None:
+                turn.end()
+                turn = None
             m.out = kept
         else:
             with KP.holding() as held:
@@ -572,14 +711,18 @@ def _make_run(key, m, path, make):
             if to_keep is not None:
                 writing = _KEEPING[str(path)] = threading.Event()
         m.done.set()
-    if to_keep is not None:                                     # KEPT ON DISK FOR EVERY PROCESS ONCE ITS ASKERS HAVE IT: no reply waits on the copy (a failure here is this thread's, in the log); a read here waits for it
-        try:
-            _run_keep(path, key, to_keep)
-        finally:
-            with _FLIGHT_LOCK:
-                if _KEEPING.get(str(path)) is writing:
-                    _KEEPING.pop(str(path))
-            writing.set()
+    try:
+        if to_keep is not None:                                 # KEPT ON DISK FOR EVERY PROCESS ONCE ITS ASKERS HAVE IT: no reply waits on the copy (a failure here is this thread's, in the log); a read here waits for it
+            try:
+                _run_keep(path, key, to_keep)
+            finally:
+                with _FLIGHT_LOCK:
+                    if _KEEPING.get(str(path)) is writing:
+                        _KEEPING.pop(str(path))
+                writing.set()
+    finally:
+        if turn is not None:                                    # the turn let go once the run is kept: a process waiting for the same run reads it then
+            turn.end()
 
 
 def _run_left(m):
@@ -605,9 +748,14 @@ def _shared_run(key, path, make):
             m = _RUN_FLIGHT[key] = _Making("run-" + hashlib.sha1(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:12])
             threading.Thread(target=_make_run, args=(key, m, path, make), daemon=True).start()
         m.askers += 1
-    t_wait = time.perf_counter()
+    t_wait = t_last = time.perf_counter()
+    queued = 0.0
     try:
         while not m.done.wait(0.25):
+            t_now = time.perf_counter()
+            if m.queued:
+                queued += t_now - t_last
+            t_last = t_now
             p = D._PROGRESS.get(m.job)
             D._prog(job, p[0] if p else 0, p[1] if p else 1)      # this ask's own job cancelled: it stops waiting, the making goes on
             said = D._SAID.get(m.job)
@@ -617,7 +765,8 @@ def _shared_run(key, path, make):
                 else:
                     D._SAID.pop(job, None)
     finally:
-        D.waited("the engine's run being made", time.perf_counter() - t_wait)   # A WAIT ON ANOTHER'S MAKING IS NAMED: in the ask's line, never its unexplained rest
+        D.waited(D.RUN_TURN, queued)                              # its turn among the makings on the machine
+        D.waited(D.RUN_MADE, time.perf_counter() - t_wait - queued)   # A WAIT ON ANOTHER'S MAKING IS NAMED: in the ask's line, never its unexplained rest
         with _FLIGHT_LOCK:
             m.askers -= 1
             if m.askers == 0 and not m.done.is_set():
@@ -845,7 +994,7 @@ def book_fills(spec, chart_res):
             while not fl.wait(0.25):
                 D._prog(job, 0, 1)                                   # a waiting ask's own job cancelled: it stops waiting (the making goes on under the first ask's job)
         finally:
-            D.waited("a book another ask is making", time.perf_counter() - t_wait)
+            D.waited(D.BOOK_ELSEWHERE, time.perf_counter() - t_wait)
     try:
         return _book_make(key, spec, chart_res, cfg, own, rule, ds, cut)
     finally:
@@ -1846,6 +1995,7 @@ def _selftest():
     _rig_one_rule_one_key(chk)
     _rig_run_reach(chk)
     _rig_kept_after(chk)
+    _rig_makings(chk)
     if fails:
         raise SystemExit("strategy selftest FAILED:" + "".join(chr(10) + "  - " + f for f in fails))
     print("strategy selftest OK: the pane's accounting of the engine's books - %d checks" % 15)
@@ -2002,6 +2152,98 @@ def _rig_one_rule_one_key(chk):
     rb = json.dumps(_rule_of({"spec": as_sent(b), "res": day}), sort_keys=True)
     chk("ONE RULE, ONE KEPT BOOK: a rule sent in two key orders, its numbers and a line written two ways, is one text a book is kept by and one rule a run is kept by",
         as_sent(a) != as_sent(b) and ka == kb and ra == rb, (ka[:60], kb[:60]))
+
+
+def _rig_makings(chk):
+    """THE MAKINGS' ONE COUNT ON THE MACHINE, by construction: hand makings that block until told, the machine's record and its free memory
+    rigged to hold one making, then two; a turn left by a process that no longer lives; the same run asked from two processes."""
+    import derivations as D
+    import procs
+    import subprocess
+    import sys
+    import tempfile as _tf
+    G = 2 ** 30
+    td = Path(_tf.mkdtemp(prefix="orchard-makings-"))
+    free_was = procs.free_memory
+    fileio.write_json(paths.MAKING, {"peak": 10 * G, "born": "measure"})
+
+    def ask_two(free):
+        procs.free_memory = lambda: free
+        gates, began, got, said, waits = {}, [], {}, {}, {}
+
+        def make_of(nm):
+            def make_():
+                began.append(nm)
+                gates[nm].wait(20)
+                return ([(nm, [{"t_end": 1}])], None, "1D")
+            return make_
+
+        def ask_(nm):
+            D.bind("job-mk-" + nm)
+            D.waits_into(waits.setdefault(nm, {}))
+            try:
+                got[nm] = _shared_run(("mk", nm, free), td / ("run_%s_%d.json" % (nm, free // G)), make_of(nm))
+            finally:
+                D._progdone("job-mk-" + nm)
+        for nm in ("one", "two"):
+            gates[nm] = threading.Event()
+        th = {nm: threading.Thread(target=ask_, args=(nm,)) for nm in ("one", "two")}
+        th["one"].start()
+        t0 = time.time()
+        while not began and time.time() - t0 < 10:
+            time.sleep(0.05)
+        th["two"].start()
+        time.sleep(1.5)
+        said["while one"] = D._SAID.get("job-mk-two")
+        both = sorted(began)
+        gates["one"].set()
+        th["one"].join(20)
+        t0 = time.time()
+        while len(began) < 2 and time.time() - t0 < 10:
+            time.sleep(0.05)
+        gates["two"].set()
+        th["two"].join(20)
+        t0 = time.time()
+        while makings() and time.time() - t0 < 10:              # a turn is let go once its run is kept, after its askers have it
+            time.sleep(0.05)
+        procs.free_memory = free_was
+        return both, sorted(began), sorted(got), said, waits
+    try:
+        both1, after1, got1, said1, waits1 = ask_two(15 * G)
+        chk("THE MAKINGS' ONE COUNT: with the machine's record (10 GB a making) and its free memory (15 GB) holding one making, two different runs asked - one is made, the other's "
+            "ask says 'waiting for 1 strategy being made before it' and its line names the wait; the first told to end, the second is made",
+            both1 == ["one"] and after1 == ["one", "two"] and got1 == ["one", "two"] and said1["while one"] == "waiting for 1 strategy being made before it"
+            and waits1["two"].get(D.RUN_TURN, 0) >= 1.0 and not makings(), (both1, after1, got1, said1, waits1, makings()))
+        both2, _a2, got2, said2, _w2 = ask_two(25 * G)
+        chk("...with the free memory holding two, both are made at once, and nothing waits for a turn", both2 == ["one", "two"] and got2 == ["one", "two"] and said2["while one"] is None, (both2, said2))
+        rec = fileio.read_json(paths.MAKING)
+        chk("...each making's peak is measured where it is made: a measure is never lowered by a later one", rec["peak"] == 10 * G and rec["born"] == "measure", rec)
+        chk("...THE RECORD'S RULE: a measure never lowered by a later measure, a seed never kept over a measure, nothing measured keeps nothing",
+            recorded({"peak": 9, "born": "measure"}, 5) == {"peak": 9, "born": "measure"} and recorded({"peak": 9, "born": "seed"}, 5) == {"peak": 5, "born": "measure"} and recorded(None, 0) is None)
+        chk("...THE RULE: none in flight begins whatever the memory; no record, one at a time; else the free memory less what those in flight may still take holds one more",
+            may_begin(0, 0, None, 0) and not may_begin(1, 99, None, 0) and may_begin(2, 30, 10, 20) and not may_begin(2, 29, 10, 20))
+        lib = str(HERE)
+        dead = subprocess.Popen([sys.executable, "-c", "import sys, os, json; sys.path.insert(0, sys.argv[1]); import fileio, procs; lk = fileio.FileLock(sys.argv[2], wait=None); lk.__enter__(); "
+                                 "lk.say(json.dumps({'by': procs.said(procs.me())})); print('held', flush=True); sys.stdin.readline(); os._exit(0)", lib, str(paths.MAKINGS / "left.json.turn")],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        dead.stdout.readline()
+        while_alive = sorted(makings())
+        dead.stdin.write("end\n")
+        dead.stdin.flush()
+        dead.wait(20)
+        chk("A TURN LEFT BY A PROCESS THAT NO LONGER LIVES IS NOT COUNTED: a process holding a turn is counted; ended without letting it go, its turn is not",
+            while_alive == ["left.json.turn"] and not makings() and (paths.MAKINGS / "left.json.turn").exists(), (while_alive, makings()))
+        two = ("import sys, time; sys.path.insert(0, sys.argv[1]); import strategy as S, procs; from pathlib import Path\n"
+               "def make():\n    open(sys.argv[2], 'a').write('made\\n'); time.sleep(3.0); return ([('X', [{'t_end': 1}])], None, '1D')\n"
+               "print(S._shared_run(('two', 1), Path(sys.argv[3]), make)[0][0][0], flush=True)\n"
+               "while any(w.get('by') == procs.said(procs.me()) for w in S.makings().values()):\n    time.sleep(0.1)\n")   # a process that lives on (a server) keeps its run and lets its turn go after its askers have the run
+        made_ = td / "made.txt"
+        ps = [subprocess.Popen([sys.executable, "-c", two, lib, str(made_), str(td / "run_two.json")], stdout=subprocess.PIPE, text=True) for _k in range(2)]
+        outs = [p_.communicate(timeout=120)[0].strip() for p_ in ps]
+        chk("THE SAME RUN ASKED FROM TWO PROCESSES IS MADE ONCE: one makes it under its turn, the other waits for that turn and reads the run it kept",
+            outs == ["X", "X"] and made_.read_text().count("made") == 1, (outs, made_.read_text() if made_.exists() else None))
+    finally:
+        procs.free_memory = free_was
 
 
 if __name__ == "__main__":
