@@ -1855,7 +1855,7 @@ class Supervisor:
 
     def judge_head(self):
         """A process is on old code only when a file it LOADED differs: the head the code duty last read, against the commit this process was born at. One git ask
-        per head (the names of the files that differ), met against the files loaded now. An unreadable head or a failing ask is no answer."""
+        per head (the names of the files that differ), met against the files loaded now. An unreadable head or a failing step is no answer: it is said and asked again at the next read of the heads."""
         head = self.code.head
         if not (self.born and head):
             self.loaded_changed = []
@@ -1867,14 +1867,17 @@ class Supervisor:
         if head == self.judged or self.asked == self.code.reads:
             return
         self.asked = self.code.reads
-        try:
-            c, out, _ = self.code.git("diff", "--name-only", self.born, head)
-        except (subprocess.SubprocessError, OSError):
-            return
-        if c != 0:
+        try:                                          # the ask and the meeting are one step: whatever is raised here is said, and the loop lives (a raise out of tick ends the supervisor and every child under it)
+            c, out, err = self.code.git("diff", "--name-only", self.born, head)
+            if c != 0:
+                raise RuntimeError("git diff exited %d: %s" % (c, err[:200]))
+            met = changed_loaded(out.splitlines(), loaded_files())
+        except Exception as ex:
+            self.loaded_changed = []
+            self.log.write("judging the head failed: %s" % ex)
             return
         self.judged = head
-        self.loaded_changed = changed_loaded(out.splitlines(), loaded_files())
+        self.loaded_changed = met
 
     # -- duties
     def _probe_thread(self):
@@ -3577,7 +3580,29 @@ def _selftest():
     supC.tick()
     check("a head that cannot be read marks nothing", supC.reload is None and supC.loaded_changed == [], (supC.reload, supC.loaded_changed))
     codeC.head = head_C
-    page = urllib.request.urlopen("http://127.0.0.1:%d/" % port, timeout=5).read().decode("utf-8")
+    (cl / "notes_rig2.txt").write_text("a second file no module is loaded from\n"); g(cl, "add", "notes_rig2.txt"); g(cl, "commit", "-q", "-m", "notes two")
+    codeC.refresh_heads()
+    asks_before = len(diff_asks)
+    loaded_real = globals()["loaded_files"]
+    def loaded_raises():
+        raise OSError("a path the rig says cannot be placed")
+    globals()["loaded_files"] = loaded_raises
+    try:
+        raised = None
+        try:
+            supC.reload = None; supC.tick(); supC.tick()
+        except Exception as ex:
+            raised = ex
+        said_failing = any("judging the head failed: a path the rig says cannot be placed" in l_ for l_ in tail(supC.log.path, 20))
+        check("A RAISE WHILE JUDGING THE HEAD IS SAID AND THE LOOP LIVES: tick does not raise, nothing is marked, the log holds the line, and git is not asked again before the heads are read again",
+              raised is None and supC.reload is None and supC.loaded_changed == [] and said_failing and len(diff_asks) == asks_before + 1, (raised, supC.reload, supC.loaded_changed, said_failing, len(diff_asks) - asks_before))
+    finally:
+        globals()["loaded_files"] = loaded_real
+    codeC.refresh_heads()
+    supC.tick()
+    check("the heads read again, the same head is judged and marks as before", supC.reload and "app/landing.py" in supC.reload and supC.loaded_changed == ["app/landing.py"], (supC.reload, supC.loaded_changed))
+    supC.reload = None
+    page =urllib.request.urlopen("http://127.0.0.1:%d/" % port, timeout=5).read().decode("utf-8")
     check("the page is served", "Orchard supervisor" in page)
     try:
         urllib.request.urlopen("http://127.0.0.1:%d/log/nope" % port, timeout=5)
