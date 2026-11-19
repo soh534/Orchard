@@ -7364,6 +7364,155 @@
     log(ok, NAME, note);
   });
 
+  // A SAVED ROW THAT READS A LINE ACROSS THE MEMBERS COMES BACK AS THE GROUP'S ROW: the pair rule of the step above is built on NXPI's cluster
+  // through the editor and saved through the editor's own save; the chips and the page's memory of the server's words are cleared, ANOTHER
+  // cluster is charted and the saved strategy added before the server has said what its lines are. Once it has, the two spike rows stand under
+  // "this cluster" read as the highest among its members, the rule the page asks for is the saved one character for character, and its boxes
+  // are a long for every short - at both chart sizes. The row's subject is read from its line AND its read-as, never stored.
+  await step("a saved strategy whose row reads the highest among the members loaded onto another cluster's chart: its rows come back as the cluster's, the rule asked is the saved one, a short opens beside a long", async () => {
+    const NAME = "a saved strategy whose row reads the highest among the members loaded onto another cluster's chart: its rows come back as the cluster's, the rule asked is the saved one, a short opens beside a long", SAVE = "suite across the members load";
+    let ok = false, note = "";
+    const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value, sresWas = $("indSres").value, ivWas = $("stockInterval").value;
+    try {
+      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
+      let L = null;
+      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 2000)); }
+      const lin = (L.lineages || []).find(x => x.name === ID.NXPI);
+      if (!lin) { throw new Error("no lifelong cluster named by NXPI in the clustering: " + JSON.stringify((L.lineages || []).length)); }
+      _dockOpen.chart = true;
+      const chartOn = async l => { chartGroupAvg(tickerOf(l.name), Object.assign({}, g, { id: l.id, as_of: L.b }), "suite"); await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000); };
+      await chartOn(lin);
+      const words = o => o.textContent.replace(/\s+/g, " ").trim();
+      const byWords = (sel, w) => { const o = [...$(sel).options].find(o2 => words(o2) === w || words(o2).startsWith(w + " - ")); if (!o) { throw new Error("no entry '" + w + "' in " + sel + ": " + [...$(sel).options].map(words).slice(0, 40).join(" | ")); } return o; };
+      const choose = (sel, w) => { const o = byWords(sel, w); $(sel).value = o.value; $(sel).dispatchEvent(new Event("change")); flush(); return o; };
+      const SIZES = ["1D", "4h"];                         // the chart's candle sizes, the first the one the rule's lines read
+      choose("stockInterval", SIZES[0]); click(periodBtn("1Y")); flush();
+      await until(() => !!_subjects && !!_machines.place, 15000);
+      const addIt = () => { const n_ = activeInds.length; $("indAdd").click(); flush(); return activeInds.length > n_ ? activeInds[activeInds.length - 1] : null; };
+      const addBy = (type, on, n) => { choose("indType", type); if (on != null) { choose("indOn", on); } choose("indSres", "1 day"); if (n != null) { $("indPeriod").value = String(n); } const d = addIt(); if (!d) { throw new Error(type + " was not added: " + $("indDecides").textContent); } return d; };
+      const others = addBy("each member ÷ the others", null, null), sma = addBy("SMA", indLabel(others), 12), ret = addBy("return", indLabel(sma), 21);
+      const chipWords = indLabel(ret), smaWords = indLabel(sma);
+      choose("indType", "buy / sell rules"); addIt();
+      const r = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = r.id; flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const btn = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("the editor has no " + p2 + " " + f + ": its controls " + [...ed.querySelectorAll('[data-p="' + p2 + '"]')].map(x => x.dataset.f + "=" + x.value).join(" ")); } if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      const optBy = (p2, f, w) => [...(el(p2, f) || { options: [] }).options].find(o => words(o) === w) || null;
+      const pickBy = (p2, f, w) => { const o = optBy(p2, f, w); if (!o || o.disabled) { throw new Error("no " + (o ? "takeable " : "") + "entry '" + w + "' in " + p2 + " " + f + ": " + [...(el(p2, f) || { options: [] }).options].map(o2 => words(o2) + (o2.disabled ? " (greyed: " + o2.title + ")" : "")).join(" | ")); } set(p2, f, o.value); };
+      const settled = (p2, f) => { const e2 = el(p2, f); return !!e2 && ![...e2.options].some(o => /asking the server/.test((o.title || "") + o.textContent)); };
+      while (r.rule.buy.length) { btn("dell", "buy.0"); }
+      while (r.rule.sell.length) { btn("dell", "sell.0"); }
+      btn("addl", "buy"); btn("addl", "buy"); btn("addl", "sell"); btn("addl", "sell");
+      const HI = "the highest among its members";
+      for (const [p2, act, word, trigger] of [["buy.0", "buys", "is within the top", true], ["sell.0", "sells short", "is within the bottom", true], ["sell.1", "sells all that remains", "is outside the top", false], ["buy.1", "buys back all that is short", "is outside the bottom", false]]) {
+        pickBy(p2, "act", act);
+        if (trigger) {                                      // THE ONE CONDITION: a row on the cluster reads the return line drawn for each member as the highest among its members
+          const tp = p2 + ".while.0";
+          await until(() => { flush(); return settled(tp, "chip") && !!optBy(tp, "chip", chipWords); }, 20000);
+          pickBy(tp, "chip", chipWords);
+          await until(() => { flush(); return settled(tp, "rank") && !!optBy(tp, "rank", HI) && !optBy(tp, "rank", HI).disabled; }, 20000);
+          pickBy(tp, "rank", HI);
+          await until(() => { flush(); return !!el(tp, "what") && !!optBy(tp, "what", "is above"); }, 60000);
+          pickBy(tp, "what", "is above"); pickBy(tp, "obj", "a number"); set(tp, "num", "0.1");
+          btn("addc", p2);
+        }
+        const rp = trigger ? p2 + ".while.1" : p2 + ".while.0";
+        pickBy(rp, "sec", "the member");
+        await until(() => { flush(); return settled(rp, "chip") && !!optBy(rp, "chip", chipWords); }, 20000);
+        pickBy(rp, "chip", chipWords);
+        await until(() => { flush(); return settled(rp, "rank") && [...el(rp, "rank").options].some(o => /^its rank inside this /.test(words(o)) && !o.disabled); }, 20000);
+        set(rp, "rank", [...el(rp, "rank").options].find(o => /^its rank inside this /.test(words(o))).value);
+        await until(() => { flush(); return !!el(rp, "what") && !!optBy(rp, "what", word); }, 60000);
+        pickBy(rp, "what", word); set(rp, "num", "1");
+      }
+      execUI(set, r, "next_open", "next_open");
+      // SAVED through the editor's own save, under a name of the step's
+      const box = ed.querySelector('[data-f="savename"]'); box.value = SAVE; box.dispatchEvent(new Event("input", { bubbles: true })); flush();
+      if (!await until(() => { flush(); const b = ed.querySelector('button[data-act="save"]'); return !!b && !b.disabled; }, 30000)) { throw new Error("the editor offers no save: " + ((ed.querySelector(".rsavewhy") || {}).textContent || "")); }
+      ed.querySelector('button[data-act="save"]').click();
+      if (!await until(() => { flush(); return SAVE in _savedStrats && r.saved === SAVE; }, 15000)) { throw new Error("the save did not land: " + ((_saveSay[r.id]) || "")); }
+      const stored = (await (await fetch("/saved")).json()).strategies[SAVE], storedSpec = stored && stored.spec;
+      const spikeSrc = stored.rule.buy[0].while[0].src, spikeRank = stored.rule.buy[0].while[0].rank;
+      if (!/^highest\(/.test(spikeSrc) || spikeRank !== "highest") { throw new Error("the saved row is not the highest among the members: " + JSON.stringify(stored.rule.buy[0].while[0])); }
+      // ANOTHER cluster: chips and rule off the chart, the page forgets what the server said of their lines, the saved strategy added before it has said it again
+      activeInds.splice(n0); _ruleEdId = null; flush();
+      for (const k of Object.keys(_vocab)) { delete _vocab[k]; }
+      _vocabAsked.clear();
+      const others_ = (L.lineages || []).filter(x => x.id !== lin.id && (x.members == null || x.members.length >= 3));
+      const tried = [];
+      let d = null, D = null, why = "", took = null;
+      const read = wantRes => {                             // the reply at the chart's own size: the rule's boxes, and the key it was asked by
+        const W = drawn(); if (!W || !W.bv.src || W.pending || W.bv.res !== wantRes) { why = "the chart at " + wantRes + " not drawn"; return null; }
+        const A = W.bv.src._args, ia = Math.max(0, W.bv.candleFrom(W.a)), ib = Math.max(ia, W.bv.candleTo(W.b));
+        const spR = indSpec(d, W.a, W.b), eR = _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], spR, ia, ib);
+        if (eR && eR.err) { throw new Error(eR.err); }
+        why = "waiting on the rule's reply at " + wantRes;
+        if (!eR || eR.loading || !eR.cols) { return null; }
+        const m = (eR.meta || {})[spR] || {};
+        if (m.error) { throw new Error("the rule: " + m.error); }
+        return { res: wantRes, spR, R: (eR.rects || {})[spR] || [], cs: W.bv.entryCandles };
+      };
+      const seen = D_ => { const Ls = D_.R.filter(x => x.side === "long"), Ss = D_.R.filter(x => x.side === "short"), at = new Set(Ls.map(x => x.a)); return { longs: Ls.length, shorts: Ss.length, pairs: Ss.filter(x => at.has(x.a)).length }; };   // pairs: a short that opens at the candle a long opens at (one condition, both sides)
+      const rule64 = sp => { const m = /^rule:(.*)$/.exec(String(sp)); return m ? canon(JSON.parse(atob(m[1].replace(/-/g, "+").replace(/_/g, "/")))) : null; };   // a rule's key is its text in base 64: the same rule whatever order its parts were written in
+      for (const cand of others_.slice(0, 8)) {
+        await chartOn(cand);
+        choose("stockInterval", SIZES[0]); flush();
+        d = addSaved(SAVE);
+        const atOnce = d.rule.buy[0].while[0].member === true;   // before the server's word: whatever it is, it is not the final word
+        const rowsAt = () => ["buy", "sell"].map(sd => d.rule[sd][0].while[0]);
+        await until(() => { flush(); return !!ruleServer(d, 0, 10) && rowsAt().every(c => typeof c.chip === "number" && rowVocab(c) !== undefined); }, 30000);
+        D = null;
+        await until(() => { paint(); try { D = read(SIZES[0]); } catch (e) { D = { err: e && e.message || String(e) }; } return !!D; }, 180000);
+        if (!D) { throw new Error("no reply read in 180 s: " + why); }
+        if (D.err) { throw new Error(D.err); }
+        const s_ = seen(D);
+        tried.push(tickerOf(cand.name) + " " + s_.longs + "/" + s_.shorts);
+        if (s_.longs >= 1 && s_.shorts >= 1) { took = { cand, atOnce }; break; }
+        activeInds.splice(n0); _ruleEdId = null; flush();
+        for (const k of Object.keys(_vocab)) { delete _vocab[k]; }
+        _vocabAsked.clear();
+      }
+      if (!took) { throw new Error("no other cluster opens a pair under the saved rule: tried " + tried.join(", ") + " · its row on the last " + JSON.stringify(d && d.rule.buy[0].while[0]).slice(0, 300) + " · " + why); }
+      _ruleEdId = d.id; flush();
+      const spikes = ["buy.0", "sell.0"].map(p2 => { const sec = el(p2 + ".while.0", "sec"), rk = el(p2 + ".while.0", "rank"), pick = s2 => s2 ? words([...s2.options].find(o => o.value === s2.value) || s2) : null; return { sec: pick(sec), rank: pick(rk), src: refSpec(d.rule[p2.split(".")[0]][0].while[0]), member: d.rule[p2.split(".")[0]][0].while[0].member === true }; });
+      const spikesOk = spikes.every(s_ => /^this /.test(s_.sec || "") && s_.rank === HI && !s_.member && /^highest\(/.test(s_.src || ""));
+      const memberRows = ["buy.0", "sell.0"].map(p2 => d.rule[p2.split(".")[0]][0].while[1].member === true);
+      const runs = [];
+      for (const size of SIZES) {
+        choose("stockInterval", size); paint();
+        let g_ = null;
+        await until(() => { paint(); try { g_ = read(size); } catch (e) { g_ = { err: e && e.message || String(e) }; } return !!g_; }, 180000);
+        if (!g_) { throw new Error("no reply read at " + size + " in 180 s: " + why); }
+        if (g_.err) { throw new Error("at " + size + ": " + g_.err); }
+        runs.push(Object.assign({ res: size, spR: g_.spR }, seen(g_)));
+      }
+      const specSame = !!rule64(storedSpec) && runs.every(x => rule64(x.spR) === rule64(storedSpec)), edited = savedEdited(d);
+      const boxesOk = runs.every(x => x.longs >= 1 && x.shorts >= 1 && x.pairs >= 1);
+      ok = spikesOk && memberRows.every(Boolean) && specSame && !edited && boxesOk;
+      note = "saved on NXPI's cluster, loaded on " + tickerOf(took.cand.name) + "'s (tried " + tried.join(", ") + ") · the row's reading at once (before the server's word) member " + took.atOnce + " · the spike rows " + JSON.stringify(spikes)
+        + " · the rows beside them the member's " + JSON.stringify(memberRows) + " · the rule asked is the saved one " + specSame + " (" + JSON.stringify(runs.map(x => rule64(x.spR) === rule64(storedSpec))) + "), edited " + edited + (specSame ? "" : " · saved " + String(storedSpec).slice(0, 700) + " · asked " + String(runs[0].spR).slice(0, 700))
+        + " · boxes " + runs.map(x => x.res + ": " + x.longs + " long / " + x.shorts + " short, " + x.pairs + " shorts open where a long opens").join(" · ");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      let gone = null;
+      try {
+        if (SAVE in _savedStrats) {                          // the editor's own delete of the strategy this step made
+          const d2 = activeInds.find(x => x.key === "rule" && x.saved === SAVE);
+          if (d2) { _ruleEdId = d2.id; flush(); const e2 = $("ruleEd"), b = e2.querySelector('button[data-act="delsaved"]'); if (b && !b.disabled) { b.click(); await until(() => { flush(); return !(SAVE in _savedStrats); }, 15000); } }
+        }
+        if (SAVE in _savedStrats) { await fetch("/saved?do=delete&name=" + encodeURIComponent(SAVE), { method: "POST" }).then(x => x.json()).then(j => { _savedStrats = j.strategies || {}; }).catch(() => {}); }
+        gone = !(SAVE in ((await (await fetch("/saved")).json()).strategies || {}));
+      } catch (e) { gone = false; }
+      if (ok && !gone) { ok = false; }
+      note += " · deleted through the editor, gone from /saved " + gone;
+      activeInds.splice(n0); _ruleEdId = edWas; flush();
+      $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; $("indOn").value = onWas; $("indSres").value = sresWas; flush();
+      $("stockInterval").value = ivWas; $("stockInterval").dispatchEvent(new Event("change"));
+      selectedTicker = tkWas; _dockOpen.chart = chartWas; flush();
+    }
+    log(ok, NAME, note);
+  });
+
   const onNxpiPair = async (NAME, check) => {      // THE PAIR ON NXPI'S CLUSTER, built through the editor and run at the two chart sizes: its served boxes, the legs and the position's value by hand from them; `check` asserts on what is read
     let ok = false, note = "";
     const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value, sresWas = $("indSres").value, ivWas = $("stockInterval").value;
