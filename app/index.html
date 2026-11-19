@@ -2921,7 +2921,7 @@ function isStrategyRecipe(R) { return !!R && !!(R.universe || R.holding || R.boa
 function strategyRuleChip(S) { return typeof S.ruleId === "number" ? activeInds.find(x => x.id === S.ruleId && x.key === "rule") || null : null; }   // the rule chip on the chart a strategy reads
 function strategyRule(S) {                           // A STRATEGY AS THE ONE BUILDER READS IT (ruleServer): its rule chip's rows, unclear minute and where it lives, with its own collection, money and costs - the very chip a rule over a universe was; null while its rule is not chosen, gone, or does not fit its money
   const r = strategyRuleChip(S);
-  if (S.ruleId == null || (S.ruleId === "none" && !S.board) || (S.ruleId !== "none" && (!r || S.board))) { return null; }
+  if (S.ruleId == null || (!S.universe && !S.holding && !S.board) || (S.ruleId === "none" && !S.board) || (S.ruleId !== "none" && (!r || S.board))) { return null; }
   const c = { key: "rule", id: S.id, rule: r ? r.rule : { buy: [], sell: [] } };
   if (r && r.unclear) { c.unclear = r.unclear; }
   if (r && r.on) { c.on = r.on; }

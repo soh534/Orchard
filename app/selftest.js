@@ -10718,6 +10718,7 @@
       const askedSpec = indSpec(S, 0, 10), sameSpec = askedSpec === BASE_SPEC && canon(decode(askedSpec)) === canon(decode(BASE_SPEC));
       const onView = signalIndId === S.id && panelOpen && $("strategy").value === "signal" && d.hide === true && d.sigHid === true;
       const ready = await until(() => { paint(); const M = btModel.value; return M.state === "ready" && !!M.E && !!M.E.bt; }, 600000);
+      await until(() => { paint(); return tradedSubjects().length > 0; }, 600000);   // the chart's trades are the chart's own run (it lands after the pane's)
       const E = ready ? btModel.value.E : null, [wa, wb] = winMs();
       const legsNames = new Set(E ? E.bt.legs.filter(L => L.inT < wb && (wa == null || L.outT >= wa)).map(L => L.ticker) : []);
       const shown = tradedSubjects().map(x => x[2]);
@@ -10744,11 +10745,13 @@
       const S3 = activeInds.find(x => x.key === "strategy"), R3 = S3 ? strategyRuleChip(S3) : null;
       const reOn = !!S3 && !!R3 && signalIndId === S3.id && panelOpen && S3.saved === nmS && !indLabel(S3).includes("edited") && !savedEdited(S3) && indSpec(S3, 0, 10) === _savedStrats[nmS].spec;
       const ready3 = await until(() => { paint(); const M = btModel.value; return M.state === "ready" && !!M.E && !!M.E.bt && stackMode === "traded"; }, 600000);
+      await until(() => { paint(); return tradedSubjects().length > 0; }, 600000);
       const names3 = tradedSubjects().map(x => x[2]).sort().join();
       $("indClear").click(); flush();
       selectedTicker = ID.MSFT; flush();
       $("strategy").value = "saved:" + nmS; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
       const ready4 = await until(() => { paint(); const M = btModel.value; return M.state === "ready" && !!M.E && !!M.E.bt && stackMode === "traded"; }, 600000);
+      await until(() => { paint(); return tradedSubjects().length > 0; }, 600000);
       const S4 = activeInds.find(x => x.key === "strategy"), samePick = !!S4 && signalIndId === S4.id && S4.saved === nmS && indSpec(S4, 0, 10) === _savedStrats[nmS].spec && tradedSubjects().map(x => x[2]).sort().join() === names3 && names3 === [...shown].sort().join();
       // a saved rule alone is listed under "saved rules", never in the Strategy pane
       const d4 = activeInds.find(x => x.key === "rule");
