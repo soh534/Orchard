@@ -100,6 +100,83 @@
   const RX = (d, entry, exit) => { for (const ln of d.rule.buy) { ln.exec = entry; } for (const ln of d.rule.sell) { ln.exec = exit; } return d; };   // a strategy chip whose buy lines act `entry` and sell lines `exit` (each line states its execution, 2026-10-17)
   const specExec = sp => { const m = /^rule:([A-Za-z0-9_-]+)$/.exec(sp || ""); if (!m) { return null; } const j = JSON.parse(atob(m[1].replace(/-/g, "+").replace(/_/g, "/"))); return [...new Set(j.buy.map(l => l.exec))].join(",") + "/" + [...new Set(j.sell.map(l => l.exec))].join(","); };   // a strategy chip's spec -> its buy lines' executions / its sell lines'
   const execUI = (set, d, entry, exit) => { d.rule.buy.forEach((_ln, i) => set("buy." + i, "exec", entry)); d.rule.sell.forEach((_ln, i) => set("sell." + i, "exec", exit)); };   // the same through each line's own select in the editor
+  // A STEP MAKES WHAT IT STANDS ON: a step that needs a saved strategy or mix makes it in the proving server's own state through the page's controls (the
+  // to change, a step never names an item of it. A SLEEVE is a saved strategy: the rule's rows over one list of names, saved by name from its editor.
+  const ownSave = async (made, name, rule, list) => {
+    const S = strategyChipOf(rule.id, { universe: { list }, slots: list.length > 1 ? 3 : 1 });   // the strategy over the rule: what it trades and its money
+    _ruleEdId = S.id; flush();
+    await until(() => { flush(); const b = $("ruleEd").querySelector('button[data-act="save"]'); return !!b && !b.disabled; }, 60000);   // offered once the strategy is whole
+    const ed = $("ruleEd"), box = ed.querySelector('[data-f="savename"]'); box.value = name; box.dispatchEvent(new Event("input", { bubbles: true })); flush();
+    ed.querySelector('button[data-act="save"]').click();
+    if (!(await until(() => name in _savedStrats, 30000))) { throw new Error("the strategy " + name + " was not saved: " + (_saveSay[S.id] || "no word")); }
+    made.strategies.push(name);
+    activeInds.splice(activeInds.indexOf(S), 1); _ruleEdId = null; flush();
+  };
+  const ownMix = async (made, name, sleeves, reset) => {   // the mix editor's own controls: its name, a sleeve and its allocation each, its reset, saved
+    $("strategy").value = "mix:"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+    await until(() => $("mixEd").style.display !== "none" && !!$("mixEd").querySelector('[data-mf="name"]'), 10000);
+    const ed = $("mixEd");
+    const set = (sel, v) => { const e = ed.querySelector(sel); if (!e) { throw new Error("no control " + sel); } e.value = v; e.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+    const press = act => { const b = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === act); if (!b) { throw new Error("no button " + act); } b.click(); flush(); };
+    set('[data-mf="name"]', name);
+    sleeves.forEach((nm, i) => { press("add"); set('[data-mf="sleeve"][data-i="' + i + '"]', nm); set('[data-mf="allocation"][data-i="' + i + '"]', "1"); });
+    set('[data-mf="reset"]', reset); set('[data-mf="borrowing"]', "0");
+    press("save");
+    if (!(await until(() => $("strategy").value === "mix:" + name && !!_savedMixes[name], 15000))) { throw new Error("the mix " + name + " was not saved"); }
+    made.mixes.push(name);
+  };
+  const ownDrop = async made => {   // what the step made goes with it: the mixes first (they read the strategies)
+    for (const nm of made.mixes) { if (_savedMixes[nm]) { await fetch("/mixes?do=delete&name=" + encodeURIComponent(nm), { method: "POST" }).catch(() => null); } }
+    for (const nm of made.strategies) { if (nm in _savedStrats) { await fetch("/saved?do=delete&name=" + encodeURIComponent(nm), { method: "POST" }).catch(() => null); } }
+    await mixesLoad(); await savedLoad();
+    activeInds.splice(made.n0); _ruleEdId = null; flush();
+  };
+  const ownFront = async (made, mixName) => {   // two sleeves: a short-lived dip rule over the eleven sector funds (a name it held long ago and not lately), and SPY while its RSI 14 stands above / below 50
+    const funds = ["XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI", "XLB", "XLU", "XLRE", "XLC"], h = await holders(funds.concat(["SPY"]));
+    if (funds.concat(["SPY"]).some(t => !h[t])) { throw new Error("a fund is not in this world: " + funds.concat(["SPY"]).filter(t => !h[t]).join(",")); }
+    const r2 = chipOf({ key: "rsi", id: _indSeq++, color: pickIndColor(), period: 2, sres: "1D" }), r14 = chipOf({ key: "rsi", id: _indSeq++, color: pickIndColor(), period: 14, sres: "1D" });
+    const dip = RX(chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: null, while: [{ chip: r2.id, what: "below", obj: { num: 5 }, not: false }] }], sell: [{ when: null, while: [{ chip: r2.id, what: "above", obj: { num: 70 }, not: false }] }] } }), "next_open", "next_open");
+    const mid = what => [{ chip: r14.id, what, obj: { num: 50 }, not: false }];
+    const trend = RX(chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: null, while: mid("above") }], sell: [{ when: null, while: mid("below") }] } }), "next_open", "next_open");
+    activeInds.push(r2, r14, dip, trend); flush();
+    const names = [made.prefix + " dip", made.prefix + " trend"];
+    await ownSave(made, names[0], dip, funds.map(t => h[t]));
+    await ownSave(made, names[1], trend, [h.SPY]);
+    await ownMix(made, mixName, names, "never");
+    activeInds.splice(made.n0); _ruleEdId = null; flush();
+  };
+  const ownPair = async (made, mixName) => {   // every pair of a list of two names: the mix editor's pairs, its defaults (the log of the ratio against its SMA 50)
+    $("strategy").value = "mix:"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+    await until(() => $("mixEd").style.display !== "none" && !!$("mixEd").querySelector('[data-mf="name"]'), 10000);
+    const ed = $("mixEd");
+    const set = (sel, v) => { const e = ed.querySelector(sel); if (!e) { throw new Error("no control " + sel); } e.value = v; e.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+    set('[data-mf="name"]', mixName); set('[data-mf="kind"]', "pairs"); set('[data-mf="pairSet"]', "list"); set('[data-mf="pairList"]', "SPY, SPDN");
+    await until(() => { const m = _mixEd; return !!m && !!m.pairs && (m.pairs.universe.list || []).length === 2; }, 10000); flush();
+    set('[data-mf="reset"]', "never");
+    [...ed.querySelectorAll("button")].find(x => x.dataset.mact === "save").click(); flush();
+    if (!(await until(() => $("strategy").value === "mix:" + mixName && !!_savedMixes[mixName], 15000))) { throw new Error("the mix " + mixName + " was not saved"); }
+    made.mixes.push(mixName);
+  };
+  const ownLeader = async (made, mixName) => {   // the SPDN / SPY leader: SPY is held while the ratio of the two names lies below its SMA 50, SPDN while above - two sleeves of one name each, reading one comparison
+    const h = await holders(["SPY", "SPDN"]);
+    if (!h.SPY || !h.SPDN) { throw new Error("SPY or SPDN is not in this world"); }
+    const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); };
+    const add = async () => { const n = activeInds.length; $("indAdd").click(); if (!(await until(() => activeInds.length > n, 15000))) { throw new Error("the add row added nothing: " + $("indDecides").textContent); } return activeInds[activeInds.length - 1]; };
+    pick("ratio"); $("indRatA").value = "price"; $("indRatB").value = "price"; $("indRatA").dispatchEvent(new Event("change")); $("indRatB").dispatchEvent(new Event("change")); flush();
+    $("indRatATk").value = "SPDN"; $("indRatBTk").value = "SPY";
+    const ratio = await add();
+    pick("sma"); $("indOn").value = "chip:" + ratio.id; $("indOn").dispatchEvent(new Event("change")); flush(); $("indPeriod").value = "50";
+    const avg = await add();
+    const row = what => [{ chip: ratio.id, what, obj: { chip: avg.id }, not: false }];
+    const rule = (buy, sell) => RX(chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: null, while: row(buy) }], sell: [{ when: null, while: row(sell) }] } }), "next_open", "next_open");
+    const names = [made.prefix + " spy", made.prefix + " spdn"];
+    const spy = rule("below", "above"), spdn = rule("above", "below");
+    activeInds.push(spy, spdn); flush();
+    await ownSave(made, names[0], spy, [h.SPY]);
+    await ownSave(made, names[1], spdn, [h.SPDN]);
+    await ownMix(made, mixName, names, "never");
+    activeInds.splice(made.n0); _ruleEdId = null; flush();   // the chips were the sleeves' making: a saved strategy carries its own rows
+  };
   // A WAIT SPENDS THE SERVER'S OWN TIME (2026-11-04, world's finding: every wait that ended a step was a wall-clock assertion while an ask of the page was still working, so a loaded machine reddened correctness steps; 9 of the gate's red lines were one such clock): a wait's budget counts each reply's work on the server (X-Ask-Work, its thread's CPU) and the wall only while the page has no ask in flight. A slow server cannot fail a correctness step; a page that never asks still fails; a page looping asks still ends; an ask that never answers is the suite's cap to say. How slow is the slow-ask log's and the machine's map's to show, never the suite's to redden.
   const __ask = window.__ask = window.__ask || { flying: 0, work: 0, idle: 0, last: Date.now(), credited: 0 };
   const spent = () => { const now = Date.now(); if (__ask.flying === 0) { __ask.idle += now - __ask.last; } __ask.last = now; return __ask.idle + __ask.work; };
@@ -1150,11 +1227,11 @@
   // colours and order as they were.
   await step("the equity chart reads the result against its comparison: the strategy's line and the comparison's opaque, every sleeve's at the context opacity, no width changed", async () => {
     const back = await stage({ chart: ID.SPY, panels: ["strategy"] });
-    const MIX = "research · spy/spdn leader", pickWas = $("strategy").value;
+    const made = { n0: activeInds.length, strategies: [], mixes: [], prefix: "step · equity chart" }, MIX = "step · equity chart leader", pickWas = $("strategy").value;
     let ok = false, note = "";
     try {
       _dockFocusPanel = "strategy"; paint();
-      if (!_savedMixes[MIX]) { throw new Error("the saved mix " + MIX + " is not among the saved mixes"); }
+      await ownLeader(made, MIX);
       $("strategy").value = "mix:" + MIX; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
       const drawn = await until(() => { paint(); return btModel.value.state === "ready" && document.querySelectorAll("#chart path.eqctx").length >= 2 && !!document.querySelector("#chart path.eqmain") && !!document.querySelector("#chart path.eqbench"); }, 180000);
       const op = el => el.getAttribute("opacity") == null ? 1 : +el.getAttribute("opacity"), wd = el => +el.getAttribute("stroke-width");
@@ -1164,7 +1241,7 @@
       ok = drawn && whole && faintOk && widths && order === ["eqbench"].concat(ctx.map(() => "eqctx"), ["eqmain"]).join(" ");
       note = "drawn " + drawn + " · the strategy's opacity " + op(main) + ", the comparison's " + op(bench) + " · the sleeves' " + ctx.map(op).join(", ") + " (the context's " + faint + ") · widths " + [main, bench].concat(ctx).map(wd).join(", ") + " · order " + order;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
-    finally { $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); back(); }
+    finally { $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); _mixEd = null; await ownDrop(made); back(); }
     log(ok, "the equity chart reads the result against its comparison: the strategy's line and the comparison's opaque, every sleeve's at the context opacity, no width changed", note);
   });
   // A FAILED SET ASK IS SAID, NEVER AN EMPTY SET: rigged, the S&P 500 + macro membership at a fresh cursor answered once with a server's
@@ -10279,10 +10356,10 @@
       _dockFocusPanel = "strategy"; click(periodBtn("1Y")); paint();   // a year, as the page's own period lays it (its candles the period's): the run's legs and the lines' turns read at the same candles
       await until(() => lenIs("1Y"), 15000);
       const NAME = "a mix shows what it read: picked on SPY's chart, the spy/spdn leader draws exactly the units of the rules that held SPY in the window - one pane of SPDN ÷ SPY and its SMA 50 saying SPY's side in its sleeve's colour - a lane each sleeve that held SPY in the window, carrying SPY's legs alone; every leg of each sleeve begins and ends at the next open after its side of the two lines turned, and no turn in the window goes without its leg";
-      const MIX = "research · spy/spdn leader", pickWas = $("strategy").value;
+      const ownMade = { n0: activeInds.length, strategies: [], mixes: [], prefix: "step · mix reads" }, MIX = "step · mix reads leader", pickWas = $("strategy").value;
       let ok = false, note = "";
       try {
-        if (!_savedMixes[MIX]) { throw new Error("the saved mix " + MIX + " is not among the saved mixes"); }
+        await ownLeader(ownMade, MIX);
         $("strategy").value = "mix:" + MIX; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();   // the Strategy pane's own pick
         exitStack(); flush();                          // read on SPY's chart alone: the pick stacks the names traded; a single chart is its name's row
         await until(() => { flush(); return btModel.value.state === "ready" && !!_btMix && (_btReads || []).length === 2; }, 180000);
@@ -10344,7 +10421,7 @@
         note = "the pane's lines " + R.map(d => d.words).join(" & ") + " " + paneOk + " (" + (sub ? L2.map(l => l.name + "/" + l.color).join(" | ") : "no read pane among " + (P ? (P.subs || []).map(x => x.id).join(",") : "no picture")) + ")" + " · units drawn " + drawnIds + " (the rules that held SPY: " + wantIds + ") · captions " + caps.map(c => c[0]).join(" / ") + " " + capOk + " · the lanes " + drawnLanes + " (the sleeves that held SPY: " + wantLanes + ") " + rowsOk + " · no lane names another name " + namedOk + (named.length ? " (" + named.slice(0, 2).join(", ") + ")" : "") + " · " + tboxes.length + " boxes, every one explained " + cornered + " (a " + (fits.length ? (fits[0].g === yOf ? "scale fitted within " + fits[0].worst.toFixed(2) + " px" : "") : "no scale") + "; corners and sides: " + Object.entries(how).map(([k2, v]) => k2 + " " + v).join(", ") + (unexplained.length ? "; UNEXPLAINED " + unexplained.slice(0, 4).join(" | ") : "") + "), edged in their sleeves' colours " + edged
           + " · THE SEAM: SPY's turns " + wS.length + " = its leg ends " + gS.length + ", SPDN's " + wD.length + " = " + gD.length + " " + seamOk + " · turns whose fill lies after the window: " + (after.length ? after.join(", ") : "none") + (seamOk ? "" : " (turns not legs: " + wS.filter(x => !gS.includes(x)).concat(wD.filter(x => !gD.includes(x))).slice(0, 3).join(", ") + "; legs not turns: " + gS.filter(x => !wS.includes(x)).concat(gD.filter(x => !wD.includes(x))).slice(0, 3).join(", ") + ")");
       } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
-      finally { $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); }
+      finally { $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); _mixEd = null; await ownDrop(ownMade); }
       log(ok, NAME, note);
     } finally { back(); }
   });
@@ -10353,12 +10430,12 @@
   // (a streak of two trades or more among them), then switched off with the unmerged figures held back until the step lets them land.
   await step("a held strip stands only for its own streaks setting: switched off while the unmerged figures are on their way, no merged streak is drawn; landed, every band is the gain of its own box", async () => {
     const back = await stage({ chart: ID.SPY, panels: ["strategy"] });
-    const MIX = "research · spy/spdn leader", pickWas = $("strategy").value, mergeWas = _stripMerge, fetch0 = window.fetch;
+    const made = { n0: activeInds.length, strategies: [], mixes: [], prefix: "step · held strip" }, MIX = "step · held strip leader", pickWas = $("strategy").value, mergeWas = _stripMerge, fetch0 = window.fetch;
     let ok = false, note = "", release = () => {}, asked = 0;
     try {
       _dockFocusPanel = "strategy"; click(periodBtn("1Y")); paint();
       await until(() => lenIs("1Y"), 15000);
-      if (!_savedMixes[MIX]) { throw new Error("the saved mix " + MIX + " is not among the saved mixes"); }
+      await ownLeader(made, MIX);
       _stripMerge = true;
       $("strategy").value = "mix:" + MIX; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
       exitStack(); flush();                          // SPY's chart alone
@@ -10384,7 +10461,7 @@
       note = "merged: a streak of two trades or more " + streak + " · switched off, the unmerged figures held back (asked " + asked + "): the bands drawn meanwhile hold " + (during.length ? during.join(", ") : "nothing") + " trades each - no streak " + noStreak
         + " · landed " + landed + ": " + (boxes.length - wrong.length) + "/" + boxes.length + " boxes' bands their own gain" + (wrong.length ? " · WRONG " + wrong.slice(0, 3).join("; ") : "");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
-    finally { release(); window.fetch = fetch0; _stripMerge = mergeWas; $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); await back(); }
+    finally { release(); window.fetch = fetch0; _stripMerge = mergeWas; $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); _mixEd = null; await ownDrop(made); await back(); }
     log(ok, "a held strip stands only for its own streaks setting: switched off while the unmerged figures are on their way, no merged streak is drawn; landed, every band is the gain of its own box", note);
   });
   // A ROW IS ITS NAME'S CHART: the stack a strategy's pick makes holds a row for each name it held in the shown window (a leg carried in
@@ -10395,11 +10472,10 @@
   // themselves - their legs, their reads - and the window the step lays.
   await step("the names a strategy traded, stacked by its pick: a row a name held in the shown window in the order first entered, each its candles with its own trade boxes and a lane for each sleeve that held it there, each band's number its box's gain; under each row exactly the reads of the rules that held it, each saying its own side; nothing above the first row; a pair's one line under both its names; each count says what it counts; a click on a name leaves the stack", async () => {
     const back = await stage({ chart: ID.SPY, panels: ["strategy"] });
-    const FRONT = "research · the frontier, exit on qqq sleeves, no ibs", PAIR = "researcher: spy/spdn pair, sma 50", pickWas = $("strategy").value, mergeWas = _stripMerge;
+    const made = { n0: activeInds.length, strategies: [], mixes: [], prefix: "step · stack" }, FRONT = "step · stack traded", PAIR = "step · stack pair", pickWas = $("strategy").value, mergeWas = _stripMerge;
     let ok = false, note = "";
     const thisRun = () => { flush(); const R = btModel.value, C = R.state === "ready" && R.E && R.E._args ? _btChartS.at(...R.E._args) : null; return C && !C.loading && !C.err ? C : null; };   // this window's own chart run: until it lands the charts show the last run of the same strategy
     const pick = async mix => {                    // the mix picked in the Strategy pane: its stack standing on this window's own run
-      if (!_savedMixes[mix]) { throw new Error("the saved mix " + mix + " is not among the saved mixes"); }
       $("strategy").value = "mix:" + mix; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
       const stood = await until(() => { const C = thisRun(), B = btLegs.value, M = chartListModel.value; return !!C && !!B && B.all === C.bt.legs && !!M && M.L.stack === "traded" && M.ordered.length > 0 && [...heldIn(C).keys()].every(tk => chartable(tk)); }, 180000);   // every name held in the window chartable: its record landed (the page asks those it holds none of)
       if (!stood) { throw new Error(mix + ": the stack did not stand on this window's own run (stack " + stackMode + ", run " + btModel.value.state + ")"); }
@@ -10436,7 +10512,8 @@
     try {
       _dockFocusPanel = "strategy"; setView(days(Math.max(0, dates.length - 126), dates.length - 1, $("stockInterval").value), true); paint();   // the last 126 trading days at the chart's own candles
       _stripMerge = false;                         // a band a trade: its number the trade's own
-      // THE FRONTIER WITHOUT ITS IBS SLEEVE: four sleeves on three names; the window holds two of them, each held by one sleeve
+      // A MIX OF TWO SLEEVES the step makes: the window holds the names some sleeve held in it, and some name was held only before it
+      await ownFront(made, FRONT); await ownPair(made, PAIR);
       const C = await pick(FRONT), stacked = stackMode === "traded";
       const by = heldIn(C), want = firstOrder(by), M = chartListModel.value, order = M.ordered, B = btLegs.value, mS = B.sleeves;
       const gone = [...new Set(C.bt.legs.map(L => L.ticker))].filter(tk => !by.has(tk));   // held by the run, but only outside the window
@@ -10491,7 +10568,7 @@
       ok = stacked && rowsOk && seen && lanesOk && boxesOk && holdsOk && readsOk && aboveOk && countsOk && seenP && pairOk && aboveP && left;
       note += " · a click on " + (orderP[1] ? tickerOf(orderP[1]) : "a second row (none)") + " left the stack " + left;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
-    finally { _stripMerge = mergeWas; $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); await back(); }
+    finally { _stripMerge = mergeWas; $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); _mixEd = null; await ownDrop(made); await back(); }
     log(ok, "the names a strategy traded, stacked by its pick: a row a name held in the shown window in the order first entered, each its candles with its own trade boxes and a lane for each sleeve that held it there, each band's number its box's gain; under each row exactly the reads of the rules that held it, each saying its own side; nothing above the first row; a pair's one line under both its names; each count says what it counts; a click on a name leaves the stack", note);
   });
   // the words say it; the Signal test of the whole equals the mean of the three names' own runs from the run's start (each its own book,
