@@ -3830,7 +3830,7 @@
     let ok = false, note = "";
     try {
       const gs = [...$("indType").querySelectorAll("optgroup")], groups = gs.map(g => g.label + ":" + g.querySelectorAll("option").length).join(" ");
-      const wantGroups = ["indicators", "presets", "strategies"].concat(Object.keys(_savedStrats).length ? ["saved strategies"] : [], Object.keys(_savedMixes).length ? ["saved mixes"] : []);   // the picker's groups in order: the registry's three, then the saved strategies and the saved mixes when there are any (the page's own sets, _savedStrats and _savedMixes, which the server serves)
+      const savedOf = own => Object.keys(_savedStrats).some(k => isStrategyRecipe(_savedStrats[k]) === own), wantGroups = ["indicators", "presets", "strategies"].concat(savedOf(false) ? ["saved rules"] : [], savedOf(true) ? ["saved strategies"] : [], Object.keys(_savedMixes).length ? ["saved mixes"] : []);   // the picker's groups in order: the registry's three, then the saved rules and the saved strategies (each there when a saved recipe is of its kind, the kind read by the page's isStrategyRecipe), then the saved mixes when there are any (the page's own sets, _savedStrats and _savedMixes, which the server serves)
       const grouped = gs.map(g => g.label).join("|") === wantGroups.join("|") && gs.every(g => g.querySelectorAll("option").length > 0) && !document.getElementById("stratType");   // each group non-empty, no second picker
       $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change")); flush();
       const ind = before("indType", "indInput") && before("indPeriod", "indOn") && before("indOn", "indSres") && before("indSres", "indAdd") && $("indInput").style.display !== "none" && $("indOn").style.display !== "none";
@@ -4636,7 +4636,7 @@
   // that buys where the swings turn up (break up) and sells where they turn down (break down), at the next open, trades at the open after
   // a moment the swings indicator itself shows - its turn marks read from the served reply, its breaks worked by hand from those marks and
   // the closes - at two chart sizes; saved through the editor and added on another name's chart, the asked rule is the saved one.
-  await step("swing turn and swing break are a rule's moments: the add row's strategies group offers 'buy / sell rules' and nothing named swing; with the swings (closes, 4 x wiggle, 1 week candles of a name) on a chart, a rule buying where they turn up and selling where they turn down, then where they break up and break down, at the next open, trades at the open after a moment of the swings indicator's own reply at two chart sizes; saved through the editor and added on another name's chart, the rule asked is the saved one, not edited", async () => {
+  await step("swing turn and swing break are a rule's moments: the add row's strategies group offers the rule and the strategy and nothing named swing; with the swings (closes, 4 x wiggle, 1 week candles of a name) on a chart, a rule buying where they turn up and selling where they turn down, then where they break up and break down, at the next open, trades at the open after a moment of the swings indicator's own reply at two chart sizes; saved through the editor and added on another name's chart, the rule asked is the saved one, not edited", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, qqqWas = $("showNdq").checked, nm = "suite swings turn rule";
     const ctl = ["indType", "indOn", "indSres", "indPeriod", "indUnit", "indInput", "indWin"].map(id => [id, $(id).value]), winOnWas = $("indWinOn").checked;
     const json = u => fetch(u).then(r2 => r2.json());
@@ -4645,7 +4645,7 @@
       const src = "1W";                                                   // the swings' source candles, picked in the add row
       _dockOpen.chart = true; selectedTicker = ID.AAPL; flush();
       const strat = [...$("indType").querySelectorAll('optgroup[label="strategies"] option')].map(o => o.textContent), everyOption = [...$("indType").options].map(o => o.value + " " + o.textContent);
-      const menuOk = strat.join("|") === "buy / sell rules" && !everyOption.some(t => /swturn|swbreak|swing (turn|break)/i.test(t));   // the first assertion: the menu offers the rules alone
+      const stratWant = (_subjects.kinds[addKind()].machines.concat(_subjects.kinds[addKind()].lines)).filter(x => STRATEGY_KEYS.includes(x.key)).map(x => x.words), menuOk = stratWant.length > 0 && strat.join("|") === stratWant.join("|") && !everyOption.some(t => /swturn|swbreak|swing (turn|break)/i.test(t));   // the first assertion: the strategies group offers the registry's strategy words (the served entries the page's STRATEGY_KEYS names: a rule and a strategy), and nothing in the picker is named swing
       const addSw = k => {   // the swings through the add row: the closes, k x wiggle(20), a name's candles of the source size
         $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change")); flush();
         $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); flush(); $("indPeriod").value = String(k);
@@ -4739,7 +4739,7 @@
       activeInds.length = n0; _ruleEdId = edWas; flush();
       for (const [id, v] of ctl) { $(id).value = v; } $("indWinOn").checked = winOnWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); $("showNdq").checked = qqqWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(viewWas, true); paint();
     }
-    log(ok, "swing turn and swing break are a rule's moments: the add row's strategies group offers 'buy / sell rules' and nothing named swing; the swings and a rule on their turns and breaks trade at the open after a moment of the indicator's own reply, at two chart sizes; saved and added on another name's chart the rule is the saved one", note);
+    log(ok, "swing turn and swing break are a rule's moments: the add row's strategies group offers the rule and the strategy and nothing named swing; the swings and a rule on their turns and breaks trade at the open after a moment of the indicator's own reply, at two chart sizes; saved and added on another name's chart the rule is the saved one", note);
   });
 
   // THE INDICATORS' OWN WORDS (2026-10-05): a MACD cross with the price above a moving average, built through the editor's controls, held to the chart's own served MACD, SMA and closes.
@@ -5584,8 +5584,8 @@
     const typeMenu = () => {                           // case 5: the type menu's groups as shown, a greyed entry's reason
       const groups = [...$("indType").querySelectorAll("optgroup")].filter(g => g.children.length).map(g => g.label);
       const greyed = [...$("indType").options].filter(o => o.disabled).map(o => o.textContent.replace(/\s+/g, " ").trim()), keyed = greyed.filter(t => keysIn(t).length).map(t => t + " [" + keysIn(t).join(",") + "]");
-      const order = ["indicators", "presets", "saved strategies"].filter(g => groups.includes(g));
-      return { ok: order.length === 3 && groups.filter(g => order.includes(g)).join() === order.join() && !keyed.length, groups, keyed };
+      const order = ["indicators", "presets"].concat(Object.keys(_savedStrats).some(k => isStrategyRecipe(_savedStrats[k])) ? ["saved strategies"] : []);   // the saved strategies' group is there when a saved recipe is a strategy (the page's isStrategyRecipe)
+      return { ok: order.length >= 2 && groups.filter(g => order.includes(g)).join() === order.join() && order.every(g => groups.includes(g)) && !keyed.length, groups, keyed };
     };
 
       const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
@@ -5656,8 +5656,8 @@
     const typeMenu = () => {                           // case 5: the type menu's groups as shown, a greyed entry's reason
       const groups = [...$("indType").querySelectorAll("optgroup")].filter(g => g.children.length).map(g => g.label);
       const greyed = [...$("indType").options].filter(o => o.disabled).map(o => o.textContent.replace(/\s+/g, " ").trim()), keyed = greyed.filter(t => keysIn(t).length).map(t => t + " [" + keysIn(t).join(",") + "]");
-      const order = ["indicators", "presets", "saved strategies"].filter(g => groups.includes(g));
-      return { ok: order.length === 3 && groups.filter(g => order.includes(g)).join() === order.join() && !keyed.length, groups, keyed };
+      const order = ["indicators", "presets"].concat(Object.keys(_savedStrats).some(k => isStrategyRecipe(_savedStrats[k])) ? ["saved strategies"] : []);   // the saved strategies' group is there when a saved recipe is a strategy (the page's isStrategyRecipe)
+      return { ok: order.length >= 2 && groups.filter(g => order.includes(g)).join() === order.join() && order.every(g => groups.includes(g)) && !keyed.length, groups, keyed };
     };
 
       selectedTicker = ID.MU; _dockOpen.chart = true; flush();
