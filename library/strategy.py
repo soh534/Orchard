@@ -550,10 +550,24 @@ def may_begin(making, free, peak, still):
     return int(free) - int(still) >= int(peak)
 
 
-def makings():
-    """THE MAKINGS IN FLIGHT ON THE MACHINE (paths.MAKINGS): {a turn's name: what its maker says - {"by": "pid@born", and while it counts
-    "done", "total", "at"}} for every turn whose lock is held. A process that ended let its lock go with it (the system's own lock), so a
-    turn whose process no longer lives is never counted."""
+def _remove_turn(p):
+    """A TURN'S FILE REMOVED, under the taking lock (_taking) by whoever holds it: the turn's own process at its end, or whoever counts and finds
+    the lock of a turn file free. Windows refuses to remove a file another handle holds open (a sharing or lock violation): that file is a
+    turn in flight, or one a reader has open this instant, and is left - never an error. Any other failure travels up."""
+    try:
+        p.unlink()
+    except FileNotFoundError:
+        pass
+    except PermissionError as e:
+        if getattr(e, "winerror", None) not in (32, 33):
+            raise
+
+
+def _counted():
+    """THE MAKINGS IN FLIGHT, counted by whoever holds the taking lock (_taking): {a turn's name: what its maker says - {"by": "pid@born", and
+    while it counts "done", "total", "at"}} for every turn whose lock is held. A process that ended let its lock go with it (the system's own
+    lock), so a turn whose process no longer lives is never counted: its file, found with its lock free, is removed here - a turn's file lives
+    as long as its turn (_Turn.end removes it), and what a process that died left lasts until the next count."""
     out = {}
     for p in paths.MAKINGS.glob("*.turn"):
         if fileio.held(p):
@@ -561,7 +575,16 @@ def makings():
                 out[p.name] = json.loads(fileio.said(p) or "{}")
             except ValueError:
                 out[p.name] = {}                                 # met mid-write: its maker, unread this once
+        else:
+            _remove_turn(p)
     return out
+
+
+def makings():
+    """THE MAKINGS IN FLIGHT ON THE MACHINE (paths.MAKINGS): the count (_counted) read under the taking lock, as a turn is taken under it."""
+    paths.MAKINGS.mkdir(parents=True, exist_ok=True)
+    with _taking():
+        return _counted()
 
 
 def making_procs():
@@ -603,13 +626,20 @@ class _Turn:
         import procs
         self.over.set()
         self.th.join()
+        gone = False
         try:
             with _taking():
-                kept = recorded(_record(), procs.peak_private(procs.me()))
-                if kept is not None:
-                    fileio.write_json(paths.MAKING, dict(kept, at=time.strftime("%Y-%m-%d %H:%M:%S")))
+                try:
+                    kept = recorded(_record(), procs.peak_private(procs.me()))
+                    if kept is not None:
+                        fileio.write_json(paths.MAKING, dict(kept, at=time.strftime("%Y-%m-%d %H:%M:%S")))
+                finally:
+                    self.lk.__exit__(None, None, None)           # the turn let go, and its file removed under the lock every turn is taken and counted under:
+                    gone = True                                  # no process is between making a turn's file and locking it while it goes
+                    _remove_turn(self.lk.path)
         finally:
-            self.lk.__exit__(None, None, None)
+            if not gone:
+                self.lk.__exit__(None, None, None)               # the taking lock was not had: the turn is let go, its file left for the next count
 
 
 def _turn(path, m):
@@ -625,7 +655,7 @@ def _turn(path, m):
     paths.MAKINGS.mkdir(parents=True, exist_ok=True)
     while True:
         with _taking():
-            now = makings()
+            now = _counted()
             if name not in now:
                 rec = _record()
                 peak = int(rec["peak"]) if rec is not None else None
@@ -1979,6 +2009,7 @@ def _selftest():
     _rig_run_reach(chk)
     _rig_kept_after(chk)
     _rig_makings(chk)
+    _rig_turn_files(chk)
     if fails:
         raise SystemExit("strategy selftest FAILED:" + "".join(chr(10) + "  - " + f for f in fails))
     print("strategy selftest OK: the pane's accounting of the engine's books - %d checks" % 15)
@@ -2215,7 +2246,7 @@ def _rig_makings(chk):
         dead.stdin.flush()
         dead.wait(20)
         chk("A TURN LEFT BY A PROCESS THAT NO LONGER LIVES IS NOT COUNTED: a process holding a turn is counted; ended without letting it go, its turn is not",
-            while_alive == ["left.json.turn"] and not makings() and (paths.MAKINGS / "left.json.turn").exists(), (while_alive, makings()))
+            while_alive == ["left.json.turn"] and not makings() and not (paths.MAKINGS / "left.json.turn").exists(), (while_alive, makings()))
         two = ("import sys, time; sys.path.insert(0, sys.argv[1]); import strategy as S, procs; from pathlib import Path\n"
                "def make():\n    open(sys.argv[2], 'a').write('made\\n'); time.sleep(3.0); return ([('X', [{'t_end': 1}])], None, '1D')\n"
                "print(S._shared_run(('two', 1), Path(sys.argv[3]), make)[0][0][0], flush=True)\n"
@@ -2227,6 +2258,85 @@ def _rig_makings(chk):
             outs == ["X", "X"] and made_.read_text().count("made") == 1, (outs, made_.read_text() if made_.exists() else None))
     finally:
         procs.free_memory = free_was
+
+
+def _rig_turn_files(chk):
+    """A TURN'S FILE LIVES AS LONG AS ITS TURN, by construction, in a folder of its own: turns taken and ended one after another leave no file and
+    the count reads none; a hand process ended without ending its turn leaves its file, which the next count does not count and removes; a
+    turn in flight in another process is counted and its file stays; the count after many past makings costs what it costs after none."""
+    import subprocess
+    import sys
+    import tempfile as _tf
+    import types
+    folder_was, held_was = paths.MAKINGS, fileio.held
+    paths.MAKINGS = Path(_tf.mkdtemp(prefix="orchard-turn-files-"))
+    lib = str(HERE)
+    hand = ("import sys, os, json; sys.path.insert(0, sys.argv[1]); import fileio, procs; lk = fileio.FileLock(sys.argv[2], wait=None); lk.__enter__(); "
+            "lk.say(json.dumps({'by': procs.said(procs.me())})); print('held', flush=True); sys.stdin.readline(); os._exit(0)")
+
+    def start(name):
+        pr = subprocess.Popen([sys.executable, "-c", hand, lib, str(paths.MAKINGS / name)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        pr.stdout.readline()
+        return pr
+
+    def stop(pr):
+        pr.stdin.write("end\n")
+        pr.stdin.flush()
+        pr.wait(20)
+
+    def past(n):
+        for k in range(n):
+            _turn(Path("past_%d.json" % k), types.SimpleNamespace(job="job-turn-file-%d" % k, queued=False)).end()
+
+    def listing():
+        return sorted(f.name for f in paths.MAKINGS.iterdir())
+
+    def count_time():
+        best = None
+        for _k in range(20):
+            t0 = time.perf_counter()
+            makings()
+            took = time.perf_counter() - t0
+            best = took if best is None else min(best, took)
+        return best
+    try:
+        n = 50
+        reads = []
+
+        def held_(path):
+            reads.append(Path(path).name)
+            return held_was(path)
+        past(n)
+        fileio.held = held_
+        try:
+            counted = makings()
+        finally:
+            fileio.held = held_was
+        chk("A TURN'S FILE ENDS WITH ITS TURN: %d turns taken and ended one after another leave no file but the lock's own, and the count after them reads no file" % n,
+            listing() == ["taking.lock"] and counted == {} and reads == [], (len(listing()), counted, reads))
+        gone = start("gone.turn")
+        stop(gone)
+        before = listing()
+        counted = makings()
+        chk("...A LEFTOVER OF A PROCESS THAT DIED: its file is there, the next count does not count it and removes it, and no other file goes",
+            "gone.turn" in before and counted == {} and listing() == ["taking.lock"], (before, counted, listing()))
+        live = start("live.turn")
+        counted = makings()
+        again = listing()
+        chk("...A TURN IN FLIGHT IN ANOTHER PROCESS is counted by the count, and its file is still there after it",
+            sorted(counted) == ["live.turn"] and "live.turn" in again, (counted, again))
+        stop(live)
+        counted = makings()
+        chk("...and once that process has ended without ending its turn, its file is a leftover the next count removes",
+            counted == {} and listing() == ["taking.lock"], (counted, listing()))
+        t_none = count_time()
+        past(10 * n)
+        t_many = count_time()
+        chk("...THE COUNT'S COST FOLLOWS THE MAKINGS IN FLIGHT: after %d past makings one count takes %.4f s, after none %.4f s - within a factor of two" % (10 * n, t_many, t_none),
+            listing() == ["taking.lock"] and t_many <= 2 * t_none, (t_none, t_many, len(listing())))
+    finally:
+        fileio.held = held_was
+        paths.MAKINGS = folder_was
 
 
 if __name__ == "__main__":
