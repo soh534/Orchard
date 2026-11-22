@@ -381,9 +381,13 @@ def load_facts(built=None):
 
 # ---------------------------------------------------------------- the matrix --------------------------------------------------------
 def _cells_of(name, size, a, b, parts, world):
-    """THE ONE READ A CUBE'S CELLS COME FROM: the name's candles through the one accessor, from the world handed in."""
+    """THE ONE READ A CUBE'S CELLS COME FROM: the name's candles through the one accessor, read through the RECORDS of the world handed in
+    (its securities' tickers, splits and lives) and nothing it holds. A ROW LAID AGAIN IS READ FROM THE STORE, NEVER FROM THE CUBE IT IS
+    LAID INTO: every record the accessor reads asks the world it is read through for the cells it holds (world.held_rows - a reader's
+    record walked by an execution), so a world with cells answered the laying with the row it was replacing; a world of records alone
+    holds no cube at any size (_holder), so no record, memo or window can answer a laying with cells."""
     import candles
-    return candles.rows(name, size, a, b, parts, False, False, world=world)
+    return candles.rows(name, size, a, b, parts, False, False, world={"by_t": world["by_t"]})
 
 
 def lay(slot_starts, starts, cols, cube_row, fields=FIELDS):
@@ -2146,6 +2150,148 @@ def _provenance_selftest(sample=400):
     return not fails
 
 
+def _relaid_selftest(chk):
+    """A ROW LAID AGAIN IS READ FROM THE STORE, NEVER FROM THE CUBE IT IS LAID INTO, through the real keep_cube, the real accessor and a
+    scratch store of hand minutes (no stand-in for a read): two names' minutes over three trading days, the universes' cube laid at two
+    sizes over them; then a split enters the facts for one name and the cube is kept again. Its row must be what a cube laid fresh from
+    the same store and the new facts holds - cell for cell, digest for digest - the other name not read again, and a reader after it reads
+    the split's candles. The same rule at each size."""
+    import json as _json
+    import tempfile
+    import candles
+    import candle_store as cs
+    import candles_archive as arc
+    import dataset_query as dq
+    import ingest
+    import paths as _p
+    import polygon_fetch as pf
+    cal = XT.Calendar.xnys()
+    G = globals()
+    sizes = [XT.size_named(4, "hour"), XT.size_named(1, "hour")]
+    days = [d for d in cal.dates if d >= "2024-03-04"][:4]
+    week, after = days[:3], days[3]
+    split_day = week[-1]
+    ms = 1_000_000
+    hhmm = ("08:00", "09:30", "10:45", "12:15", "14:00", "15:59", "17:30")       # every part of the trading day
+    high, low = 900.0, 100.0                                                  # the split name's price before and after its split
+    factor = low / high                                                       # the split's factor, as its prices say it
+    asked_at = XT.et(after, "02:00")                                          # the archive asked once every day of the week settled
+    now = XT.et(after, "03:00")
+
+    def bars(nm, d):
+        base = (high if d < split_day else low) if nm == "S" else 50.0
+        return [{"t": XT.et(d, hm) // ms, "o": base, "h": base * 1.01, "l": base * 0.99, "c": base * (1 + 0.001 * i), "v": 1000.0 + i, "vw": base, "n": 10}
+                for i, hm in enumerate(hhmm)]
+
+    def facts_of(splits):
+        life0, end_ = int(XT.parts_ns(cal, week[0])[0]), int(XT.parts_ns(cal, week[-1])[3])
+        return {"built": "rig-relaid-%d" % len(splits), "span": [life0, end_],
+                "securities": [{"t": nm, "holder": True, "stretches": [[nm, life0, end_]], "split_moments": list(splits) if nm == "S" else [], "life": [life0, None]} for nm in ("A", "S")]}
+
+    sl = XT.stretches(cal, [(d, d) for d in week])
+    st = np.array([s_ for s_, _e in sl], dtype=np.int64)
+    en = np.array([e_ for _s, e_ in sl], dtype=np.int64)
+
+    def world_of(facts):
+        by_t = dq.identity_of(cube_inputs(facts))["by_t"]
+        mx = {"size": candles.DATASET_SIZE, "starts": st, "ends": en, "cube": np.zeros((2, len(st), len(FIELDS))), "row": {"A": 0, "S": 1}}
+        return {"matrix": mx, "by_t": by_t, "recs": list(by_t.values()), "dates": list(week), "built": facts["built"], "mtime": facts["built"]}
+
+    td = Path(tempfile.mkdtemp(prefix="orchard-relaid-"))
+    state = {}
+    reads = []
+    real = (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen, candles._held, ingest.live_tail, candles.rows, G["load_facts"], G["universe_names"], G["WORLD"])
+    plain_rows = candles.rows
+
+    def counted_rows(sid, *a, **k):                                           # every read the laying makes, by name (the read itself the real one)
+        reads.append(sid)
+        return plain_rows(sid, *a, **k)
+
+    def asked(*a, **k):
+        raise RuntimeError("the rig's store asked the archive or the feed: %r" % (a,))
+
+    def keep(size, world_dir):
+        G["WORLD"] = world_dir
+        _CUBES.clear()
+        return keep_cube(size, log=lambda *_: None)
+
+    def row_of(size, world_dir, nm):                                          # the name's laid cells and digests through the cube's reach
+        G["WORLD"] = world_dir
+        _CUBES.clear()
+        C = cube(size)
+        j = int(np.searchsorted(C["ends"], C["reach"], side="right"))
+        r = C["row"][nm]
+        return np.array(C["cube"][r, :j, :]), np.array(C["digests"][r, :j]), C
+    out = {}
+    try:
+        _p.ARCHIVE, _p.DERIVED = td / "archive", td / "derived"
+        candles._held, ingest.live_tail = asked, asked
+        XT.frozen = lambda: False
+        XT.now = lambda: XT.moment(now)
+        for nm in ("A", "S"):
+            arc.add({"size": cs.archive_size(candles.FINEST), "scope": nm, "url": "rig", "asked": {"from": week[0], "to": week[-1]}, "asked_at": asked_at // XT.NS,
+                     "got_at": asked_at // XT.NS, "pages": [_json.dumps({"results": [b for d in week for b in bars(nm, d)]}).encode()]})
+        before, split = facts_of([]), facts_of([[int(XT.parts_ns(cal, split_day)[0]), factor]])
+        G["load_facts"] = lambda built=None: state["facts"]
+        G["universe_names"] = lambda ds_: ["A", "S"]
+        dq._load = lambda: state["ds"]
+        candles.rows = counted_rows
+        for z in sizes:
+            kept_dir, fresh_dir = td / ("kept-%d" % len(out)), td / ("fresh-%d" % len(out))
+            state["facts"], state["ds"] = before, world_of(before)
+            first = keep(z, kept_dir)
+            cells0, _dg0, _C0 = row_of(z, kept_dir, "S")
+            state["facts"], state["ds"] = split, world_of(split)
+            n0 = len(reads)
+            again = keep(z, kept_dir)
+            read_again = list(reads[n0:])
+            cells1, dg1, C1 = row_of(z, kept_dir, "S")
+            other1 = row_of(z, kept_dir, "A")[0]
+            fresh = keep(z, fresh_dir)
+            cells_f, dg_f, _Cf = row_of(z, fresh_dir, "S")
+            stale_dir = td / ("stale-%d" % len(out))                          # THE MACHINE'S CUBE: S's row as it stood before the split, stamped with the split's inputs, laid by older code
+            state["facts"], state["ds"] = before, world_of(before)
+            keep(z, stale_dir)
+            jd = fileio.read_json(cube_json(z))
+            jd["laid"]["S"], jd["laid_from"] = _inputs_of(split)["S"], {"code": "an older builder"}
+            fileio.write_json(cube_json(z), jd)
+            state["facts"], state["ds"] = split, world_of(split)
+            anew = keep(z, stale_dir)
+            cells_n, dg_n, _Cn = row_of(z, stale_dir, "S")
+            G["WORLD"] = kept_dir
+            _CUBES.clear()
+            reader = plain_rows("S", z, int(C1["starts"][0]), int(C1["reach"]), candles.EVERY_PART)
+            vc = FIELDS.index("c")
+            lay_c = cells_f[:, vc][~np.isnan(cells_f[:, vc])]
+            out[z] = {"first": first, "again": again, "fresh": fresh, "read_again": read_again, "anew": anew["why"],
+                      "anew_right": np.array_equal(cells_n, cells_f, equal_nan=True) and np.array_equal(dg_n, dg_f),
+                      "moved": not np.array_equal(cells0, cells_f, equal_nan=True),          # the split moved the row: a rig whose two lays agree would prove nothing
+                      "as_before": np.array_equal(cells1, cells0, equal_nan=True),          # the row written back as it stood
+                      "cells": np.array_equal(cells1, cells_f, equal_nan=True), "digests": np.array_equal(dg1, dg_f),
+                      "other": np.array_equal(other1, row_of(z, fresh_dir, "A")[0], equal_nan=True),
+                      "reader": np.array_equal(np.asarray(reader["c"]), lay_c) and len(lay_c) > 0,
+                      "split_read": bool(np.nanmax(np.asarray(reader["c"])) < (high + low) / 2 < np.nanmax(cells0[:, vc]))}   # every candle at the price after the split; before it, the raw ones
+    except Exception as ex:
+        import traceback
+        out["error"] = "%s: %s %s" % (type(ex).__name__, ex, traceback.format_exc()[-600:])
+    finally:
+        (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen, candles._held, ingest.live_tail, candles.rows, G["load_facts"], G["universe_names"], G["WORLD"]) = real
+        _CUBES.clear()
+    for z in sizes:
+        o = out.get(z)
+        if o is None:
+            chk("A ROW LAID AGAIN IS READ FROM THE STORE (%s): the rig ran" % z, False, out.get("error"))
+            continue
+        chk("A ROW LAID AGAIN IS READ FROM THE STORE, NEVER FROM THE CUBE IT IS LAID INTO (%s): a split entered the facts for S, the cube kept again -> S's row laid again "
+            "and alone (the other name not read again), its cells and digests those of a cube laid fresh from the same store and the new facts" % z,
+            o["first"]["why"] == "no cube yet" and o["again"]["why"] is None and o["again"]["again"] == 1 and o["read_again"] == ["S"] and o["moved"]
+            and o["cells"] and o["digests"] and o["other"] and not o["as_before"],
+            {k: o[k] for k in ("again", "read_again", "moved", "as_before", "cells", "digests", "other")})
+        chk("...a reader after it (the accessor, no world handed in) reads the split's candles from the cube (%s)" % z, o["reader"] and o["split_read"], {k: o[k] for k in ("reader", "split_read")})
+        chk("...A CUBE LAID BY OLDER CODE WITH A ROW STANDING WRONG UNDER ITS NEW INPUTS COMES RIGHT BY THE RULE (%s): the builder changed, laid anew, S's row that of the fresh cube" % z,
+            o["anew"] == "the builder changed" and o["anew_right"], {k: o[k] for k in ("anew", "anew_right")})
+
+
 def _one_version_selftest(chk):
     """THE NEWEST CANDLE HAS ONE VERSION (2026-11-04): over real slots, a hand cube and a hand store that says other numbers: the store moved under the cube, as the vendor's rewrite moves it. A rig whose store equals its cube would prove nothing."""
     import candles
@@ -2213,9 +2359,8 @@ def _one_version_selftest(chk):
         h_sl = XT.slots(cal, a0, int(en[0]), hour, EVERY_PART)
         h_st, h_en = np.array([s_ for s_, _e in h_sl], dtype=np.int64), np.array([e_ for _s, e_ in h_sl], dtype=np.int64)
         h_cells = np.full((1, len(h_st), len(FIELDS)), 7.0)
-        import world as this_                                                  # the accessor's own import of this module, run as a script a second copy of it
-        cube_was, this_was = globals()["cube"], this_.cube
-        globals()["cube"] = this_.cube = lambda size_: {"cube": h_cells, "row": {"A": 0, "NOTLAID": 0}, "laid": {"A": "its inputs"}, "starts": h_st, "ends": h_en, "reach": int(h_en[-1])} if size_ == hour else None
+        cube_was = globals()["cube"]
+        globals()["cube"] = lambda size_: {"cube": h_cells, "row": {"A": 0, "NOTLAID": 0}, "laid": {"A": "its inputs"}, "starts": h_st, "ends": h_en, "reach": int(h_en[-1])} if size_ == hour else None
         state["slots"] = (h_st, h_en)
         try:
             every = candles.rows("A", hour, a0, int(en[0]), EVERY_PART)
@@ -2226,7 +2371,7 @@ def _one_version_selftest(chk):
             none_two = laid_through(ds, XT.size_named(2, "hour"))
             at_hour, at_day = laid_through(ds, hour), laid_through(ds, "1D")
         finally:
-            globals()["cube"], this_.cube = cube_was, this_was
+            globals()["cube"] = cube_was
             state.pop("slots")
         n_ses = int(candles._keys(cal, h_st, h_en, hour, candles.SESSION, False)[2].sum())
         other_size = td_one / "world"
@@ -2827,7 +2972,7 @@ def _rig_selftest():
     chk("A BUILD'S KEY IS THE CODE THAT DECIDES WHAT IT WRITES: a comment and a docstring inside the laying, a new function, a rig's edit anywhere else in this file move neither the cube's code nor the facts' - no cube laid again",
         copy_with(lambda s: s.replace("def lay(slot_starts, starts, cols, cube_row, fields=FIELDS):\n", "def lay(slot_starts, starts, cols, cube_row, fields=FIELDS):\n    # a comment\n", 1).replace("Place a security's candles", "Place a security's own candles", 1).replace("def facts_path():", "def a_new_thing():\n    return 1\n\n\ndef facts_path():", 1)) == here_)
     laid_else = copy_with(lambda s: s.replace("cube_row[j, f_i] = cols[f]", "cube_row[j, f_i] = cols[f] * 2", 1))
-    read_else = copy_with(lambda s: s.replace("return candles.rows(name, size, a, b, parts, False, False, world=world)", "return candles.rows(name, size, a, b, parts, False, True, world=world)", 1))
+    read_else = copy_with(lambda s: s.replace('return candles.rows(name, size, a, b, parts, False, False, world={"by_t": world["by_t"]})', 'return candles.rows(name, size, a, b, parts, False, True, world={"by_t": world["by_t"]})', 1))
     fields_else = copy_with(lambda s: s.replace('FIELDS = ("o", "h", "l", "c", "v", "vw", "n")', 'FIELDS = ("o", "h", "l", "c", "v", "vw")', 1))
     facts_else = copy_with(lambda s: s.replace('"kind": "commodity" if (holder and label in comm) else "stock",', '"kind": "commodity" if (holder and label in comm) else "stock2",', 1))
     import importlib.util as _iu
@@ -3283,6 +3428,7 @@ def _rig_selftest():
     chk("THE CUBE READS A SECURITY'S LABELS AS THE WORLD DOES: a living holder and one whose life ended, read through the build's own world (the cube's inputs alone) "
         "and the loaded world - the same labels, the ended one's none past its end", via == as_loaded and as_loaded["GONE"][1] == [] and as_loaded["LIVE"][1] != [], (via, as_loaded))
     _one_version_selftest(chk)
+    _relaid_selftest(chk)
     g_ = np.array([[True, True, True, False], [True, True, True, True]])
     r_ = np.array([[1.0, np.nan, 2.0, 3.0], [np.nan, 5.0, np.nan, 6.0]])
     chk("WHO A CALCULATION COUNTS (counted, the one owner): in the group by its own rule AND with information at the slot - a gap, before a first candle and after leaving the group are one case, never counted as unchanged",
@@ -3295,9 +3441,13 @@ def _rig_selftest():
 
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
-        ok = _rig_selftest()
-        if facts_path().exists():
-            ok = _provenance_selftest() and ok
+        # THE SELFTEST RUNS IN THE ONE MODULE EVERY READER IMPORTS: run as a script this file is `__main__`, a second copy beside the
+        # `world` the accessor and every other module import, so a rig setting state here would leave theirs untouched; the entry hands
+        # the whole selftest to that module, and no rig has two copies to keep in step
+        import world as one_
+        ok = one_._rig_selftest()
+        if one_.facts_path().exists():
+            ok = one_._provenance_selftest() and ok
         else:
             print("SKIP  the facts' provenance: no facts built on this machine yet")
         print("RESULT:", "ALL PASS" if ok else "FAIL")
