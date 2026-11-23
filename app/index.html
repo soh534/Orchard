@@ -4078,20 +4078,20 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       const x0 = x(a2) - _slot / 2 + 1, x1 = x(b2) + _slot / 2 - 1, w = Math.max(2, x1 - x0);
       const held = stretchWord(s.legs);
       const pts = []; for (let t = a2; t <= b2; t++) { if (s.vs[t] != null) { pts.push([x(t), y(s.vs[t])]); } }
-      const id = "st" + (svgEl.id || "p") + "-" + i, g = svg.append("g").attr("class", "stretch").attr("data-a", s.a).attr("data-b", s.b).attr("data-result", s.result).attr("data-held", held).attr("data-open", s.open ? 1 : 0);
+      const g = svg.append("g").attr("class", "stretch").attr("data-a", s.a).attr("data-b", s.b).attr("data-result", s.result).attr("data-held", held).attr("data-open", s.open ? 1 : 0);
       const span = lblAt(a2) != null && lblAt(b2) != null ? ", " + lblAt(a2) + " to " + lblAt(b2) : "";
       g.attr("data-tip", s.key).attr("data-says", held + span + (s.cut ? " (it began before this view)" : ""));
-      const defs = g.append("defs");
-      defs.append("clipPath").attr("id", id + "u").append("rect").attr("x", x0).attr("y", top).attr("width", w).attr("height", Math.max(0, y100 - top));
-      defs.append("clipPath").attr("id", id + "d").append("rect").attr("x", x0).attr("y", y100).attr("width", w).attr("height", Math.max(0, bot - y100));
-      defs.append("clipPath").attr("id", id + "f").append("rect").attr("x", x0).attr("y", top).attr("width", w).attr("height", bot - top);
       g.append("rect").attr("class", "stframe").attr("x", x0).attr("y", top).attr("width", w).attr("height", bot - top).attr("fill", "none").attr("stroke", tone("border-2")).attr("stroke-dasharray", s.cut ? "3,2" : null);
       if (pts.length) {
         if (!s.open && b2 === s.b) { pts.push([x1, y(100 + s.result)]); }   // A STRETCH THAT HAS ENDED HAS ONE MORE POINT THAN ITS CANDLES: its value at the moment it ended (its result, which for all closed is the value at the leaving fills), at the frame's right edge, the mirror of its first point; where the view's right edge cuts it, or it is open, it has none
         if (a2 === s.a && !s.cut) { pts.unshift([x0, y100]); }   // from 100 at the frame's left edge where the stretch's own first candle is that edge: its own base; a stretch begun left of the view starts at the value it has there
-        const line = pts.map((p, k) => (k ? "L" : "M") + p[0].toFixed(1) + "," + p[1].toFixed(1)).join(""), area = line + "L" + pts[pts.length - 1][0].toFixed(1) + "," + y100.toFixed(1) + "L" + pts[0][0].toFixed(1) + "," + y100.toFixed(1) + "Z";
-        g.append("path").attr("class", "stfill").attr("d", area).attr("fill", tone("up")).attr("opacity", 0.22).attr("clip-path", "url(#" + id + "u)");
-        g.append("path").attr("class", "stfill").attr("d", area).attr("fill", tone("down")).attr("opacity", 0.22).attr("clip-path", "url(#" + id + "d)");
+        const line = pts.map((p, k) => (k ? "L" : "M") + p[0].toFixed(1) + "," + p[1].toFixed(1)).join("");
+        const cross = []; pts.forEach((p, k) => { if (k && (pts[k - 1][1] - y100) * (p[1] - y100) < 0) { const f = (y100 - pts[k - 1][1]) / (p[1] - pts[k - 1][1]); cross.push([pts[k - 1][0] + f * (p[0] - pts[k - 1][0]), y100]); } cross.push(p); });   // the line with a point where it crosses the 100
+        for (const [part, side] of [["up", Math.min], ["down", Math.max]]) {   // THE COLOUR ABOVE 100 IS ITS OWN SHAPE, the area between the line and 100 where the line stands above, and below likewise: the line held to its side of 100 and closed along 100, so nothing is cut, named or looked up (the pane's scale is made from these very values and the frame spans their x, so nothing lies outside the frame)
+          if (!cross.some(p => (part === "up" ? p[1] < y100 : p[1] > y100))) { continue; }
+          const edge = cross.map((p, k) => (k ? "L" : "M") + p[0].toFixed(1) + "," + side(p[1], y100).toFixed(1)).join("");
+          g.append("path").attr("class", "stfill").attr("d", edge + "L" + cross[cross.length - 1][0].toFixed(1) + "," + y100.toFixed(1) + "L" + cross[0][0].toFixed(1) + "," + y100.toFixed(1) + "Z").attr("fill", tone(part)).attr("opacity", 0.22);
+        }
         g.append("path").attr("class", "stline").attr("d", line).attr("fill", "none").attr("stroke", s.result >= 0 ? tone("up") : tone("down")).attr("stroke-width", 1.4);
       }
       g.append("line").attr("x1", x0).attr("x2", x0 + w).attr("y1", y100).attr("y2", y100).attr("stroke", tone("ink-5")).attr("stroke-width", 0.8);
