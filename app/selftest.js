@@ -7653,7 +7653,7 @@
         if (Vv < 0.9 * hi && k + 1 < n) { gbs.push(k + 1); Vv = Vv; }
       }
       const contAt = k => legs.filter(l => l.a <= k && k <= l.b).some(l => l.a < k && l.b > k);   // a leg held through the open of k (the position goes on); else what is held at k began there: a new position, 100 at its fill
-      ({ ok, note } = await check({ r, ed, said, saysShort, hatched, runs, D, ids, top, bot, n, legs, from, hand, gbs, o_, c_, eq, contAt, choose, SIZES, read }));
+      ({ ok, note } = await check({ r, ed, said, saysShort, hatched, runs, D, ids, top, bot, n, legs, from, hand, gbs, o_, c_, eq, contAt, choose, SIZES, read, addIt }));
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       activeInds.splice(n0); _ruleEdId = edWas; flush();
@@ -7898,6 +7898,56 @@
           + " · by the boxes at " + SIZES[0] + ": " + f1.count + " stretches, apart " + JSON.stringify(f1.bad.slice(0, 3)) + "; at " + SIZES[1] + ": " + f2.count + ", apart " + JSON.stringify(f2.bad.slice(0, 3))
           + " · the values at " + SIZES[1] + " " + vals2.counted + " candles (" + vals2.nones + " none), apart " + JSON.stringify(vals2.bad.slice(0, 3)) + " · its bands " + bs2.length + " of " + vis2.length + " (" + bandWhole + " whole in view), apart " + JSON.stringify(bandBad.slice(0, 3)) + " · scrolled: " + scroll.note;
       } finally { _stripMerge = mergeWas; paint(); }
+      return { ok, note };
+    });
+  });
+
+  // THE COLOUR OF A STRETCH'S SMALL CHART IS CUT BY ITS OWN FRAME: two rules on one cluster's chart make two stretch panes; in every stretch of both, a point between its line and its 100, near its left end and near its right end, is covered by that stretch's own colour
+  await step("the colour of a stretch's small chart is cut by its own frame: with two rules on NXPI's cluster every stretch of both panes is coloured over its whole width", async () => {
+    const NAME = "the colour of a stretch's small chart is cut by its own frame: with two rules on NXPI's cluster every stretch of both panes is coloured over its whole width";
+    await onNxpiPair(NAME, async X => {
+      const { r, choose, SIZES, addIt } = X;
+      let ok = false, note = "";
+      choose("stockInterval", SIZES[0]);
+      click(periodBtn("Max")); flush();   // the whole history: a pane's first stretch in view is its first, so the two panes number their stretches from the same start
+      choose("indType", "buy / sell rules");
+      const r2 = addIt();
+      if (!r2) { throw new Error("the second rule was not added"); }
+      r2.rule = JSON.parse(JSON.stringify(r.rule));   // the same rule, its give-back a different depth: its stretches end elsewhere, so its frames are not the first pane's
+      let halved = 0;
+      for (const ln of [].concat(r2.rule.buy, r2.rule.sell)) { for (const c of ln.while || []) { if (c.obj && c.obj.add && c.obj.add.k != null) { c.obj.add.k = c.obj.add.k / 2; halved++; } } }
+      flush(); paint();
+      const panes = () => [...document.querySelectorAll("#stockBody svg")].filter(sv => !!sv.querySelector(":scope > g.stretch"));
+      await until(() => { paint(); const ps_ = panes(); return ps_.length >= 2 && ps_.every(sv => sv.querySelectorAll(":scope > g.stretch").length > 0); }, 120000);
+      paint();
+      const ps = panes(), read = [];
+      for (const sv of ps) {
+        sv.scrollIntoView({ block: "center" });
+        const m = sv.getScreenCTM(), rows = [];
+        for (const g of sv.querySelectorAll(":scope > g.stretch")) {
+          const ref = g.querySelector(":scope > line"), line = g.querySelector(":scope > path.stline"), fr = g.querySelector(":scope > rect.stframe");
+          if (!ref || !line || !fr) { continue; }
+          const y100 = +ref.getAttribute("y1"), fx = +fr.getAttribute("x"), fw = +fr.getAttribute("width");
+          const nums = (line.getAttribute("d").match(/-?\d+(\.\d+)?/g) || []).map(Number), pts = [];
+          for (let j = 0; j + 1 < nums.length; j += 2) { pts.push([nums[j], nums[j + 1]]); }
+          const apart = pts.filter(p2 => Math.abs(p2[1] - y100) >= 8 && p2[0] > fx && p2[0] < fx + fw);   // aimable: the line stands away from its 100 by enough to put a point between
+          if (!apart.length) { continue; }
+          const aims = apart.length > 1 ? [apart[0], apart[apart.length - 1]] : [apart[0]];   // the aimable vertices nearest its left end and its right end
+          const hits = aims.map(p2 => {
+            const q = sv.createSVGPoint(); q.x = p2[0]; q.y = (p2[1] + y100) / 2; const c = q.matrixTransform(m);
+            const here = document.elementsFromPoint(c.x, c.y), mine = here.filter(e => e.classList && e.classList.contains("stfill") && g.contains(e)), want = tone(q.y < y100 ? "up" : "down"), top_ = document.elementFromPoint(c.x, c.y);
+            return { x: Math.round(p2[0]), covered: mine.length > 0, one: mine.length === 1 && mine[0].getAttribute("fill") === want, paneIsNearest: !!top_ && top_.closest("svg") === sv, inView: c.x >= 0 && c.y >= 0 && c.x < innerWidth && c.y < innerHeight };
+          });
+          rows.push({ a: g.dataset.a, hits });
+        }
+        read.push(rows);
+      }
+      const all = read.flat().flatMap(rw => rw.hits.map(h => ({ a: rw.a, ...h })));
+      const missed = read.map((rows, k) => rows.flatMap(rw => rw.hits.filter(h => !h.covered).map(h => "pane " + k + " stretch " + rw.a + " at x " + h.x)).slice(0, 4));
+      const unseen = all.filter(h => !h.inView).length, manyOrWrong = all.filter(h => !h.one).length, nested = all.filter(h => !h.paneIsNearest).length;   // (a) exactly one fill of the stretch covers the point and it is the tone of the point's side; (b) the topmost element's nearest svg is the pane itself
+      ok = manyOrWrong === 0 && nested === 0 && ps.length === 2 && read.every(rows => rows.length >= 2) && all.length >= 8 && unseen === 0 && missed.every(m_ => m_.length === 0) && halved >= 1;
+      note = ps.length + " stretch panes, " + read.map(rows => rows.length + " stretches aimed").join(" / ") + ", " + all.length + " points between a line and its 100, " + unseen + " out of the viewport, not one fill of its side's tone " + manyOrWrong + ", nearest svg not the pane " + nested + ", uncovered " + JSON.stringify(missed.flat()) + ", the second rule's give-backs halved " + halved + "";
+      click(periodBtn("1Y")); flush();
       return { ok, note };
     });
   });
