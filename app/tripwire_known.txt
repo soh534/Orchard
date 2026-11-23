@@ -43,7 +43,7 @@ library/brokers/ibkr.py                  day-api            4
 library/brokers/ibkr.py                  day-word           8
 library/brokers/sim.py                   day-api            4
 library/candle_store.py                  day-api            7
-library/candle_store.py                  day-word          13
+library/candle_store.py                  day-word           6
 library/candle_store.py                  size-arg         165
 library/candle_strategy.py               size-arg          12
 library/candles.py                       day-api           50
