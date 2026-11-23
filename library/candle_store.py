@@ -12,7 +12,8 @@ session's rows come from the archive frame that holds it newest and settled (can
 POLYGON'S REPLIES: its size names, its stamps, its whole-market replies.
 
 KEPT CURRENT FROM THE ARCHIVE (refresh, under the file's lock): nothing new in the pack - nothing to do; new frames holding only sessions
-after the file's last - their rows appended; a frame holding an earlier session (Polygon corrected it) - its rows put in place.
+after the file's last - their rows appended; a frame holding an earlier session (Polygon corrected it) - its rows put in place; which
+sessions moved is asked of the file's table.
 
 THE WHOLE MARKET'S PACK: where the archive holds a whole-market pack for a size (a session's candles of every security in one reply), it
 is the source of every security's file of that size - refresh_market writes each session the pack holds into the files of the securities
@@ -25,16 +26,27 @@ candles lie inside a part of the trading day (a fixed length - keepable) is a fi
 reducer (candles.reduce_rows) from the security's file of the largest published size that fits inside it (source_of; a
 size from the largest published size that fits), every part of the day, raw (splits and identity are the record's, as for a published
 file), its VWAP the cell's six decimals - made at the first read of (size, security) and brought up to its source as every file is to its
-pack (_refresh_kept): sessions the source holds settled that the kept file lacks, or put again (its fix log), reduced again from the kept
-candle holding the first changed session to the end and written in place (a fix of the kept file logged when kept rows are replaced); the
+pack (_refresh_kept, one path): from the first session where what it read differs from what its source holds, reduced again from the kept
+candle holding that session's first row to the end and written with its table (the first kept row that differs logged); the
 source's tail, the session under way, never kept (the accessor reads it from the source per ask); a source row breaking the data's own law
 refused at the build, naming the scope and the moment. A size made of trading days (a week, a month) is reduced from the day candles on
 each read, as it is: a few hundred rows, and the accessor's cover reads records day by day, which a candle spanning days does not fit. The
-header names the source and the state it was brought up to (src, src_n, src_last, src_fix). kept_sizes() lists them; published() and
-keepable() tell the kinds apart; a kept record serves asks of its own size alone (candles.StoreRecord).
+header names the source (src) and the whole identity of what it read (src_id). kept_sizes() lists them; published() and keepable() tell
+the kinds apart; a kept record serves asks of its own size alone (candles.StoreRecord).
 
-File:   b"OCS2" | uint32 header_len | header JSON padded to HEADER bytes | int64 rows [n, 9]
-Header: {"size", "scope", "fields", "scales", "null", "rows", "pack_bytes", "frames", "first", "last"}   rows = the rows a reader trusts
+A FILE SAYS WHAT IT HOLDS, SESSION BY SESSION; A FILE BUILT FROM ANOTHER NAMES WHAT IT READ: after the rows, a table - one entry per
+session the rows hold (a built file: per session it read of its source), in time order: the session's first moment, the index of its
+first row, its identity (a digest of that session's rows as stored: held_sessions, the store's one word for it), and in a built file the
+source's identity of that session as read. The header names the count of entries and the file's whole identity (id: a digest of the
+entries' moments and identities; a built file's src_id, the same of the identities it read). The table names the generation of the write
+that made it, and is the table only when that is the file's generation and the bytes after the rows are exactly it (_bound): rows
+written by code that knows no table leave a table that is not this one, and the one writer makes it again from the rows before it is
+used. A built file is current exactly when its src_id is its source's id: two headers, nothing asked of the archive (table).
+
+File:   b"OCS2" | uint32 header_len | header JSON padded to HEADER - 16 bytes | int64 generation | float64 its write's start |
+        int64 rows [n, 9] | int64 table [k, 4] | int64 trailer [3]: the table's mark, the generation that made it, k
+Header: {"size", "scope", "fields", "scales", "null", "rows", "first", "last", "sessions", "id"} and a published file's "pack_bytes",
+        "frames" (the pack it was brought up to), a whole-market file's "source", a built file's "src", "src_id"   rows = the rows a reader trusts
 
   refresh(size, scope)            the file brought up to its pack (returns the header)
   read(size, scope, t0, t1)       the rows starting in [t0, t1) (nanoseconds) as real-unit columns: start, end int64; o h l c v vw n
@@ -42,16 +54,18 @@ Header: {"size", "scope", "fields", "scales", "null", "rows", "pack_bytes", "fra
   read_ints(size, scope)          the whole file's int64 rows (the dataset build copies cells)
   sessions(size, scope)           (first, last) session the file holds, or None
   head(size, scope)               a file's header as the last bring-up left it (what a reader asks; it writes nothing)
+  table(size, scope)              (the header, the table) of one generation: what the file holds, session by session (None where not bound)
   bring_up(log, asked=...)        the refresh's: each file there brought up to its pack or source, each file the serving program's reads asked for made (want_file)
   read_rows(path, t0, t1)         (the header, the rows in the stretch) of one generation: a write where the file stands is never half seen (_steady, _in_place)
   refresh_market(size)            every security's file of `size` brought up to the whole-market pack (returns its state)
   asked(size, scope)              when each session's data was last seen: the moment the archive last asked it, by trading day
-  fix_seq() / fixes_since(seq)    THE FIX LOG: every rewrite of a session the store already held before a newer one (a correction, a
-                                  history filled in late) - what a kept run asks to know whether the data it read is still the data
+  fix_seq() / fixes_since(seq)    THE FIX LOG, until its last reader goes: every write that changes what a file holds of a session, from
+                                  the first such session (no writer decides) - what a cube and a kept run ask to know whether the data they read is still the data
   scopes(size) / sizes()          the securities with a file of `size` / the sizes the archive holds
 
 Run: python candle_store.py (rigs on a temporary archive and store)."""
 import contextlib
+import hashlib
 import json
 import bisect
 import os
@@ -237,7 +251,7 @@ def _head_at(fh, path, g):
     h = json.loads(fh.read(hl).decode("utf-8"))
     if h.get("fields") != FIELDS or h.get("scales") != SCALES or h.get("null") != NULL:
         return None                                  # another format: rebuilt, never read with this one's arithmetic
-    if "src" in h and "src_pack" not in h:           # a kept file from before its header named the state of its source (2026-10-31; 93 stood on 2026-11-04, last written that day, and until a reader stopped writing the first read rewrote them): another format, never read
+    if "src" in h and "src_id" not in h:             # a built file that does not name what it read of its source: another format, never read (its numbers from the source in memory), written again by the bring-up
         return None
     _HEADS.put(str(path), (key, h))
     return h
@@ -281,7 +295,7 @@ def _write_head(fh, h):
 
 @contextlib.contextmanager
 def _in_place(path):
-    """THE ONE WRITER'S WRITE WHERE THE FILE STANDS (the caller holds its lock): the generation odd before a row is touched, even after the last; a write that raised says so at once."""
+    """THE ONE WRITER'S WRITE WHERE THE FILE STANDS (the caller holds its lock): the generation odd before a row is touched, even after the last; a write that raised says so at once. Yields (the open file, the generation it will stand at when the write ends)."""
     with open(path, "r+b") as fh:
         g = _generation(fh)[0]
         if g & 1:
@@ -290,7 +304,7 @@ def _in_place(path):
         fh.write(_GENERATION.pack(g + 1, time.time()))
         fh.flush()
         try:
-            yield fh
+            yield fh, g + 2
             fh.flush()
         except BaseException:
             fh.seek(_GEN_AT)
@@ -302,21 +316,182 @@ def _in_place(path):
         fh.flush()
 
 
-def _new_file(path, h, rows):
-    """A file written beside its place and put there at once: a reader meets the old one or this one."""
+_TABLE = int.from_bytes(b"OCSTABLE", "little", signed=True)   # the table's mark: the first cell of its trailer
+_ENTRY = 4                                        # a table's entry, int64 x 4: the session's first moment, the index of its first row, its identity, the identity its source held of it (0 in a file read from a pack)
+_TRAILER = 3                                      # after the entries, int64 x 3: the mark, the generation of the write that made the table, the count of entries
+
+
+def _digest(b):
+    return int.from_bytes(hashlib.blake2b(b, digest_size=8).digest(), "little", signed=True)
+
+
+_NONE_HELD = _digest(b"")                         # the identity of a session read whose rows reduce to none
+
+
+def held_sessions(rows, base=0):
+    """WHAT A FILE HOLDS OF EACH SESSION, THE STORE'S ONE WORD FOR IT: `rows` (in time order, as the file stores them) -> the table's
+    entries [n, 4], one per session they hold, in time order: the session's first moment (the calendar's stretch of it), the index of its
+    first row (counted from `base`), its identity (a digest of that session's rows exactly as stored), 0 for the source's. What a file
+    holds of a session is the rows themselves: two files hold the same of a session exactly when the identities are equal."""
+    rows = np.ascontiguousarray(rows, dtype=np.int64)
+    if not len(rows):
+        return np.empty((0, _ENTRY), dtype=np.int64)
+    when = _sessions_of(rows[:, 0])
+    cut = np.flatnonzero(when[1:] != when[:-1]) + 1
+    firsts = np.concatenate([[0], cut]).astype(np.int64)
+    ends = np.concatenate([cut, [len(rows)]]).astype(np.int64)
+    out = np.zeros((len(firsts), _ENTRY), dtype=np.int64)
+    out[:, 0] = _session_stretches(list(when[firsts]))[:, 0]
+    out[:, 1] = firsts + base
+    out[:, 2] = [_digest(rows[a:b].tobytes()) for a, b in zip(firsts.tolist(), ends.tolist())]
+    return out
+
+
+def _whole(tab, col):
+    """A file's whole identity: a digest of its entries' moments and the identities in `col` (2 its own, 3 what it read of its source)."""
+    return _digest(np.ascontiguousarray(tab[:, [0, col]], dtype=np.int64).tobytes())
+
+
+def _named(h, tab):
+    """The header naming its table: the count of entries and the file's whole identity (id); a file built from another also the whole
+    identity of what it read (src_id), which is its source's id exactly when it read what the source holds."""
+    out = dict(h, sessions=int(len(tab)), id=_whole(tab, 2))
+    if "src" in h:
+        out["src_id"] = _whole(tab, 3)
+    return out
+
+
+def _ends(tab, n):
+    """The first and last session a table's `n` rows hold, {first, last} (None for none)."""
+    count = np.diff(np.append(tab[:, 1], n))
+    live = tab[count > 0]
+    if not len(live):
+        return {"first": None, "last": None}
+    named = _sessions_of(live[[0, -1], 0])
+    return {"first": named[0], "last": named[1]}
+
+
+def _table_bytes(tab, g):
+    return np.ascontiguousarray(tab, dtype=np.int64).tobytes() + struct.pack("<3q", _TABLE, g, len(tab))
+
+
+def _bound(fh, h, g, whole=True):
+    """THE TABLE, BOUND TO ITS ROWS BY ARITHMETIC: the entries after the rows of the open file at generation g, or None when those bytes are
+    not the table of these rows - it names another generation (code that knows no table replaced a block where it stands, moving the
+    generation alone), or the file's length is not the rows' and the table's (that code appended and cut after its rows, or wrote the
+    file whole). The header's count and identities are believed only here, beside it. whole=False: True for a table bound, unread."""
+    e = h.get("sessions")
+    if not isinstance(e, int) or e < 0:
+        return None
+    at = HEADER + h["rows"] * _ROW
+    if os.fstat(fh.fileno()).st_size != at + (e * _ENTRY + _TRAILER) * 8:
+        return None
+    fh.seek(at + e * _ENTRY * 8)
+    mark, gen, n = struct.unpack("<3q", fh.read(_TRAILER * 8))
+    if mark != _TABLE or gen != g or n != e:
+        return None
+    if not whole:
+        return True
+    fh.seek(at)
+    tab = np.frombuffer(fh.read(e * _ENTRY * 8), dtype=np.int64).reshape(e, _ENTRY)
+    if h.get("id") != _whole(tab, 2) or ("src" in h and h.get("src_id") != _whole(tab, 3)):
+        return None
+    return tab
+
+
+def _table_at(path, whole=True, wait=True):
+    """(the file's header, its table) of one generation (_steady); the table None when it is not bound to the rows; (None, None) with no
+    file of this format. wait=False: the writer's own view, under its lock."""
+    try:
+        return _steady(path, lambda fh, h: _bound(fh, h, _generation(fh)[0], whole), wait)
+    except FileNotFoundError:
+        return None, None
+
+
+def table(size, scope, root=None):
+    """WHAT A FILE HOLDS, SESSION BY SESSION, as the last bring-up left it: (its header, its table [n, 4]: first moment, first row,
+    identity, the source's identity read) of one generation; the table None where the rows were written by code that knows no table (the
+    bring-up makes it again); (None, None) with no file of this format. What a keeper asks to know whether what it read is what the store
+    holds: a header's id (and a built file's src_id) is the file's whole identity only beside its table, never read alone."""
+    return _table_at(path_of(size, scope, root))
+
+
+def _new_file(path, h, rows, tab):
+    """A file written beside its place and put there at once: a reader meets the old one or this one. Header, rows and table of one
+    generation (0). Returns the header written."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".%d.tmp" % os.getpid())
+    hh = _named(h, tab)
     with open(tmp, "wb") as fh:
-        _write_head(fh, h)
+        _write_head(fh, hh)
         fh.write(_GENERATION.pack(0, 0.0))
         fh.write(rows.tobytes())
+        fh.write(_table_bytes(tab, 0))
     fileio.replace(tmp, path)
+    return hh
+
+
+def _write_in_place(path, h, tab, lo=None, rows=None):
+    """THE ONE WRITER'S WRITE WHERE THE FILE STANDS (under the file's lock): header, rows and table one generation - `rows` written from
+    row `lo` (None: the rows stand), the table after the file's h["rows"] rows, the file cut there. Returns the header written."""
+    hh = _named(h, tab)
+    with _in_place(path) as (fh, g):
+        if rows is not None:
+            fh.seek(HEADER + lo * _ROW)
+            fh.write(rows.tobytes())
+        fh.seek(HEADER + h["rows"] * _ROW)
+        fh.write(_table_bytes(tab, g))
+        fh.truncate()
+        _write_head(fh, hh)
+    return hh
+
+
+def _tabled(path, h):
+    """THE ONE WRITER MAKES THE TABLE AGAIN FROM THE ROWS (under the file's lock), where the bytes after them are not this generation's
+    table: the table is a pure function of the rows, so this is its definition, not a second way. -> (the header, the table)."""
+    with fileio.open_read(path) as fh:
+        fh.seek(HEADER)
+        rows = np.frombuffer(fh.read(h["rows"] * _ROW), dtype=np.int64).reshape(h["rows"], len(FIELDS))
+    tab = held_sessions(rows)
+    return _write_in_place(path, h, tab), tab
+
+
+def _first_moved(was, now):
+    """The first session whose rows differ between two runs of rows read from the same row on, None when they are the same."""
+    common = min(len(was), len(now))
+    differ = np.flatnonzero((was[:common] != now[:common]).any(axis=1))
+    k = int(differ[0]) if len(differ) else (common if len(was) != len(now) else None)
+    if k is None:
+        return None
+    return _sessions_of([min(int(x[k, 0]) for x in (was, now) if k < len(x))])[0]
+
+
+def _first_unlike(path, rows):
+    """A FILE OF ANOTHER FORMAT WRITTEN AGAIN (or one left part done) as `rows`: the first session whose rows differ from the rows it held,
+    which are read for that comparison alone (a cube or a kept run can have read them under the code that wrote them); where they cannot
+    be read, the first session `rows` hold, or with none the calendar's first. None when they are the same."""
+    was = None
+    try:
+        with fileio.open_read(path) as fh:
+            magic, hl = struct.unpack("<4sI", fh.read(8))
+            h = json.loads(fh.read(hl).decode("utf-8")) if magic == MAGIC else None
+            if isinstance(h, dict) and h.get("fields") == FIELDS and h.get("scales") == SCALES and h.get("null") == NULL and not _generation(fh)[0] & 1:
+                n = int(h["rows"])
+                fh.seek(HEADER)
+                b = fh.read(n * _ROW)
+                if len(b) == n * _ROW:
+                    was = np.frombuffer(b, dtype=np.int64).reshape(n, len(FIELDS))
+    except (OSError, ValueError, struct.error, KeyError, TypeError):
+        was = None
+    if was is None:
+        return _sessions_of(rows[:1, 0] if len(rows) else _session_stretches([""])[:, 0])[0]
+    return _first_moved(was, rows)
 
 
 def _sessions_of(start):
-    """The session (ISO date) of each row's start (nanoseconds)."""
+    """The session (ISO date) of each row's start (nanoseconds), as an array of them."""
     cal = XT.Calendar.xnys()
-    return [cal.dates[int(k)] for k in XT.days_of(cal, start)]
+    return np.array(cal.dates, dtype=object)[XT.days_of(cal, np.asarray(start, dtype=np.int64))]
 
 
 def _polygon_session(c):
@@ -339,8 +514,13 @@ def refresh(size, scope, arch=None, root=None):
             raise ValueError("%s: a size made of trading days is reduced from the day candles on each read, never kept" % size)
         return _refresh_kept(size, scope, arch, root)
     if market(size, arch):
-        if path.exists() and _head(path) is None:            # a file of another format: this security's file written again from the whole pack
-            _rebuild_one(size, scope, arch, root)
+        if path.exists() and _table_at(path, False)[1] is None:   # a file of another format, or rows written by code that knows no table: under the market's lock, the one writer
+            with _writes(), fileio.FileLock(_mstate_path(size, root).with_suffix(".lock")):
+                h, bound = _table_at(path, False, wait=False)
+                if h is None:                            # another format: this security's file written again from the whole pack
+                    _whole_from_pack(size, scope, arch, root)
+                elif bound is None:
+                    _tabled(path, h)
         return _head(path) if path.exists() else None
     asz = archive_size(size)
     pack = arc.path_of(asz, scope, arch)
@@ -348,48 +528,49 @@ def refresh(size, scope, arch=None, root=None):
         pb = os.path.getsize(pack)
     except OSError:
         return None
-    h = _head(path) if path.exists() else None
-    if h is not None and h["pack_bytes"] == pb:
+    h, bound = _table_at(path, False) if path.exists() else (None, None)
+    if h is not None and h["pack_bytes"] == pb and bound:
         return h
     with _writes(), fileio.FileLock(path.with_suffix(".lock")):
-        h = _head(path) if path.exists() else None
+        h, tab = _table_at(path, wait=False) if path.exists() else (None, None)
         frames = arc.frames(asz, scope, arch)
-        if h is not None and h["pack_bytes"] == pb:
+        if h is not None and h["pack_bytes"] == pb and tab is not None:
             return h
         held = arc.held(asz, scope, arch)
         tl = _tail_file(size, scope, root)
         settling = tl["session"] if tl is not None and tl["session"] in held else None   # the session under way, in the pack now: a cube may have laid the feed's numbers, and only the log says they moved (world._rewritten)
+        pk = {"pack_bytes": pb, "frames": len(frames)}
         if h is not None:
+            if tab is None:                                  # rows written by code that knows no table: the one writer makes it from them
+                h, tab = _tabled(path, h)
             changed = sorted(d for d, i in held.items() if i >= h["frames"])
+            moved = []
             if changed:                                      # new sessions or corrected ones
                 got = arc.read(asz, scope, changed[0], changed[-1], arch)
                 cset = set(changed)
                 rows = encode([c for c in got if _polygon_session(c) in cset], size, "%s %s" % (size, scope))
-                moved = _moved_sessions(path, changed, rows)
-                fixed = [d for d in moved if h["last"] is not None and d <= h["last"]]
-                if settling is not None and settling in changed and settling not in fixed:
-                    fixed = sorted(fixed + [settling])
-                if fixed:                                    # A FIX NAMES WHAT MOVED (2026-11-04): a session the file held, or one before its last, whose numbers are not what the file holds: logged before it is written
-                    log_fix(size, scope, fixed[0], root)
-                if moved:                                    # their rows put in place (_put), from the first that moved through the last
-                    span = _session_stretches([moved[0], moved[-1]])
-                    _put(size, scope, changed[changed.index(moved[0]):changed.index(moved[-1]) + 1], rows[(rows[:, 0] >= span[0, 0]) & (rows[:, 0] < span[1, 1])], root)
-                    h = _head(path)
-            h = dict(h, pack_bytes=pb, frames=len(frames))
-            with _in_place(path) as fh:
-                _write_head(fh, h)
+                moved = _moved_sessions(tab, changed, rows)
+            told = moved[:1] + ([settling] if settling is not None and settling in changed else [])
+            if told:                                         # NO WRITER DECIDES WHETHER A CHANGE DESERVES A NOTE: every session whose rows the write changes, appended or put again, from the first; the session settling from the feed's tail too (a cube may have laid the feed's numbers) - logged before it is written
+                log_fix(size, scope, min(told), root)
+            if moved:                                        # their rows put in place (_put), from the first that moved through the last, with the pack named, one generation
+                span = _session_stretches([moved[0], moved[-1]])
+                h = _put(size, scope, changed[changed.index(moved[0]):changed.index(moved[-1]) + 1], rows[(rows[:, 0] >= span[0, 0]) & (rows[:, 0] < span[1, 1])], root, pk)
+            else:
+                h = _write_in_place(path, dict(h, **pk), tab)
             if settling is not None:
                 _tail_path(size, scope, root).unlink(missing_ok=True)
             return h
-        if settling is not None:                             # a cube can have laid the feed's numbers with no file of the name yet
-            log_fix(size, scope, settling, root)
+        held_in = sorted(held)                               # the whole file, from the archive
+        rows = encode(arc.read(asz, scope, held_in[0], held_in[-1], arch), size, "%s %s" % (size, scope)) if held_in else np.empty((0, len(FIELDS)), dtype=np.int64)
+        told = [x for x in (settling, _first_unlike(path, rows) if path.exists() else None) if x is not None]
+        if told:                                             # a file of another format written again: from the first session whose rows differ from what it held; and a cube can have laid the feed's numbers with no file of the name yet
+            log_fix(size, scope, min(told), root)
+        if settling is not None:
             _tail_path(size, scope, root).unlink(missing_ok=True)
-        days = sorted(held)                                  # the whole file, from the archive
-        rows = encode(arc.read(asz, scope, days[0], days[-1], arch), size, "%s %s" % (size, scope)) if days else np.empty((0, len(FIELDS)), dtype=np.int64)
-        h = {"size": size, "scope": scope, "fields": FIELDS, "scales": SCALES, "null": NULL, "rows": int(len(rows)), "pack_bytes": pb,
-             "frames": len(frames), "first": days[0] if days else None, "last": days[-1] if days else None}
-        _new_file(path, h, rows)
-        return h
+        tab = held_sessions(rows)
+        h = dict({"size": size, "scope": scope, "fields": FIELDS, "scales": SCALES, "null": NULL, "rows": int(len(rows))}, **pk, **_ends(tab, len(rows)))
+        return _new_file(path, h, rows, tab)
 
 
 def encode_cols(cols):
@@ -448,108 +629,76 @@ def _reduced(cols, keep, size, scope):
     return encode_cols(_cn.reduce_rows({k: v[keep] for k, v in cols.items()}, size, XT.Calendar.xnys(), None, None, _cn.EVERY_PART, False))
 
 
-def _src_pack(size, scope, arch, root):
-    """THE PACK A SOURCE FILE WAS BROUGHT UP TO, NAMED (2026-10-31): its bytes and frames - a whole-market size's, the market's pack state.
-    The feed's tail is the store's alone, never the pack's, so a tail written leaves it as it was; a frame put in the pack moves it."""
-    if market(size, arch):
-        st = _read_state(_mstate_path(size, root))
-        return [st.get("pack_bytes"), st.get("frames")]
-    h = _head(path_of(size, scope, root))
-    return None if h is None else [h.get("pack_bytes"), h.get("frames")]
-
-
-def _fixes_for(size, scope, seq, arch, root):
-    """The fixes logged after the `seq`-th that touch `scope`'s file of `size` (a whole-market size's are logged under the pack's scope)."""
-    want = {scope, pf.MARKET} if market(size, arch) else {scope}
-    return [f for f in fixes_since(seq, root) if f["size"] == size and f["scope"] in want]
+def _current(h, bound, src, sh, sbound):
+    """A BUILT FILE IS CURRENT EXACTLY WHEN WHAT IT READ IS WHAT ITS SOURCE HOLDS: it names the source, and the whole identity of what it
+    read is the source's whole identity - two headers, each believed only beside its table (_bound)."""
+    return h is not None and bound is not None and sh is not None and sbound is not None and h.get("src") == src and h["src_id"] == sh["id"]
 
 
 def _refresh_kept(size, scope, arch, root):
-    """A KEPT SIZE'S FILE BROUGHT UP TO ITS SOURCE (see the module's doc, 2026-10-31). Returns its header (None when the source holds
-    nothing for the scope). THE KEPT FILE NAMES THE PACK ITS SOURCE WAS BROUGHT UP TO (src_pack, 2026-10-31): current while the source's
-    pack is the one named - two headers read, nothing asked of the archive; a pack moved - its settled sessions and fixes read, the
-    candles from the first changed session reduced again, or the header alone named again when no settled session changed."""
-    cal = XT.Calendar.xnys()
-    src = source_of(size, cal, arch)
-    sh = refresh(src, scope, arch, root)
-    if sh is None:
+    """A FILE BUILT FROM ANOTHER BROUGHT UP TO IT, ONE PATH (a kept size's file from its source file; see the module's doc). Returns its
+    header (None when the source holds nothing for the scope). Current - the two headers' identities equal - it is not written at all,
+    nothing asked of the archive and no row opened. Not current: the first entry where (the source's moment, the source's identity) is not
+    (the built file's moment, the identity it read) - a file not there, of another format or naming another source differs at its first;
+    from the built candle holding that session's first row to the end, the source's rows reduced again (_reduced), compared with the rows
+    the file holds from there (the first that differs logged), and written with its table as one generation. Made again whole is the same
+    path with the first difference at the start: a new file or a write in place is how the bytes reach the disk, and decides nothing."""
+    src = source_of(size, None, arch)
+    if refresh(src, scope, arch, root) is None:              # the source brought up to its pack, its table made where it had none
         return None
-    path = path_of(size, scope, root)
-    pack = _src_pack(src, scope, arch, root)
-
-    def current(h):
-        return h is not None and h.get("src") == src and h.get("src_pack") == pack
-    h = _head(path) if path.exists() else None
-    if current(h):
+    path, sp = path_of(size, scope, root), path_of(src, scope, root)
+    sh, sbound = _table_at(sp, False)
+    h, bound = _table_at(path, False) if path.exists() else (None, None)
+    if _current(h, bound, src, sh, sbound):
         return h
     with _writes(), fileio.FileLock(path.with_suffix(".lock")):
-        h = _head(path) if path.exists() else None
-        if current(h):
-            return h
-        tl = tail_of(src, scope, root, arch)
-        held = sorted(d for d in _held_frames(src, scope, arch, root) if tl is None or d != tl[0])
-        n_held, last_held = len(held), (held[-1] if held else None)
-        nfix = fix_seq(root)
+        h, tab = _table_at(path, wait=False) if path.exists() else (None, None)
+        if h is not None and h.get("src") != src:            # built from another source: nothing it read is this source's
+            tab = None
 
-        whole = h is None or h.get("src") != src
-        firsts = []
-        if not whole:                                        # what changed in the source since the file was brought up to it: sessions gained, sessions put again (its fixes) - read before the source's rows
-            fixes = _fixes_for(src, scope, h.get("src_fix", 0), arch, root)
-            gained = [d for d in held if h.get("src_last") is None or d > h["src_last"]]
-            firsts = [f["first"] for f in fixes] + gained[:1]
-            if not firsts and n_held == h.get("src_n") and last_held == h.get("src_last"):   # the pack moved, no settled session with it (a frame of the session under way): the rows stand, the header names the pack
-                hh = dict(h, src_pack=pack, src_fix=nfix)
-                with _in_place(path) as fh:
-                    _write_head(fh, hh)
-                return hh
-            if not firsts:                                   # fewer sessions, a pack rebuilt: made whole
-                whole = True
-        moved = 0 if whole else int(_session_stretches([min(firsts)])[0, 0])   # WHAT MOVED, NOT THE WHOLE SOURCE (2026-11-04: a name's minutes read whole and walked in Python, for each kept size, stood 1,184 s of CPU in one ask)
-        src_cols = read(src, scope, moved, 2 ** 62, arch, root)   # the source's rows (the session under way among them: dropped below)
-        settled = _inside(src_cols["start"], _session_stretches(held))   # the source's settled sessions alone: never its tail
-        since = 0
-        if not whole:
-            at = np.flatnonzero(settled)                     # THE KEPT CANDLE HOLDING THE FIRST CHANGED SESSION'S FIRST ROW: from it to the end, reduced again
-            if len(at):
-                span = XT.span(cal, int(src_cols["start"][at[0]]), size)
-                since = int(span[0]) if span is not None else int(src_cols["start"][at[0]])
-            else:
-                whole = True
-        if whole and moved:                                  # nothing of the source from there: made whole
-            src_cols = read(src, scope, 0, 2 ** 62, arch, root)
-            settled = _inside(src_cols["start"], _session_stretches(held))
-        rows = _reduced(src_cols, settled & (src_cols["start"] >= since), size, scope)
-        if whole or not path.exists():
-            hh = {"size": size, "scope": scope, "fields": FIELDS, "scales": SCALES, "null": NULL, "rows": int(len(rows)), "pack_bytes": 0, "frames": 0,
-                  "first": _sessions_of(rows[:1, 0])[0] if len(rows) else None, "last": _sessions_of(rows[-1:, 0])[0] if len(rows) else None,
-                  "src": src, "src_n": n_held, "src_last": last_held, "src_fix": nfix, "src_pack": pack}
-            _new_file(path, hh, rows)
-            return hh
-        n = h["rows"]
-        with _in_place(path) as fh:
-            lo, hi = 0, n                                    # the first kept row starting at or after `since`: from there the file is written again
-            while lo < hi:
-                mid = (lo + hi) // 2
-                if _start_at(fh, mid) < since:
-                    lo = mid + 1
-                else:
-                    hi = mid
-            fh.seek(HEADER + lo * _ROW)
-            cur_ = np.frombuffer(fh.read((n - lo) * _ROW), dtype=np.int64).reshape(n - lo, len(FIELDS))
-            common = min(len(cur_), len(rows))
-            differ = np.flatnonzero((cur_[:common] != rows[:common]).any(axis=1))
-            first_diff = int(differ[0]) if len(differ) else (common if len(cur_) != len(rows) else None)
-            if first_diff is not None and first_diff < n - lo:   # A FIX NAMES WHAT MOVED: kept rows that differ, the kept file's own fix from the first of them, logged before it is written; none when the source's re-put moved none of its rows (a run that read it names the source too: candles.StoreRecord.files)
-                log_fix(size, scope, _sessions_of([_start_at(fh, lo + first_diff)])[0], root)
-            fh.seek(HEADER + lo * _ROW)
-            fh.write(rows.tobytes())
-            fh.truncate()
-            nn = lo + len(rows)
-            first_s = h["first"] if lo else (_sessions_of(rows[:1, 0])[0] if len(rows) else None)
-            last_s = _sessions_of(rows[-1:, 0])[0] if len(rows) else (_sessions_of([_start_at(fh, nn - 1)])[0] if nn else None)
-            hh = dict(h, rows=nn, first=first_s, last=last_s, src=src, src_n=n_held, src_last=last_held, src_fix=nfix, src_pack=pack)
-            _write_head(fh, hh)
-        return hh
+        def from_source(fh, sh_):
+            st = _bound(fh, sh_, _generation(fh)[0])
+            if st is None:
+                return None
+            m = 0 if tab is None else min(len(st), len(tab))
+            neq = np.flatnonzero((st[:m, 0] != tab[:m, 0]) | (st[:m, 2] != tab[:m, 3])) if m else np.empty(0, dtype=np.int64)
+            k = int(neq[0]) if len(neq) else m
+            a = int(st[k, 1]) if k < len(st) else sh_["rows"]
+            fh.seek(HEADER + a * _ROW)
+            got = np.frombuffer(fh.read((sh_["rows"] - a) * _ROW), dtype=np.int64).reshape(sh_["rows"] - a, len(FIELDS))
+            return st, k, got
+        sh, got = _steady(sp, from_source, wait=False)
+        if got is None:
+            raise ValueError("%s %s: its source %s holds no table of its rows; the bring-up makes it" % (size, scope, src))
+        stab, k, src_rows = got
+        if tab is not None and k == len(stab) and k == len(tab):    # what it read is what the source holds (the source written again meanwhile)
+            return h
+        rows = _reduced(columns(src_rows), np.ones(len(src_rows), dtype=bool), size, scope)   # THE FIRST SESSION THAT DIFFERS: from the built candle holding its first row to the end, made again
+        lo = 0 if k == 0 else (int(tab[k, 1]) if k < len(tab) else h["rows"])
+        part = np.zeros((len(stab) - k, _ENTRY), dtype=np.int64)    # ONE ENTRY FOR EVERY SESSION IT READ: the moment, its first built row, the built identity, the source's
+        part[:, 0], part[:, 3] = stab[k:, 0], stab[k:, 2]
+        part[:, 1] = lo + np.searchsorted(rows[:, 0], part[:, 0], side="left")
+        own = held_sessions(rows, lo)
+        at = np.searchsorted(part[:, 0], own[:, 0])
+        if len(own) and (at.max() >= len(part) or (part[at, 0] != own[:, 0]).any()):
+            raise ValueError("%s %s: a built row lies in no session its source holds" % (size, scope))
+        part[:, 2] = _NONE_HELD
+        part[at, 2] = own[:, 2]
+        if h is not None:                                    # the rows it holds from there: the first that differs is logged before it is written
+            with fileio.open_read(path) as fh:
+                fh.seek(HEADER + lo * _ROW)
+                cur = np.frombuffer(fh.read((h["rows"] - lo) * _ROW), dtype=np.int64).reshape(h["rows"] - lo, len(FIELDS))
+            first = _first_moved(cur, rows)
+        else:
+            first = _first_unlike(path, rows) if path.exists() else None   # a file made where none stood logs nothing: a reader read the same rows, made in memory by the same function
+        if first is not None:
+            log_fix(size, scope, first, root)
+        tab2 = part if k == 0 else np.concatenate([tab[:k], part])
+        n = lo + len(rows)
+        hh = dict({"size": size, "scope": scope, "fields": FIELDS, "scales": SCALES, "null": NULL, "rows": int(n), "src": src}, **_ends(tab2, n))
+        if lo == 0:
+            return _new_file(path, hh, rows, tab2)
+        return _write_in_place(path, hh, tab2, lo, rows)
 
 
 def read_ints(size, scope, root=None):
@@ -572,41 +721,34 @@ def _market_head(size, scope, rows):
             "first": _sessions_of(rows[:1, 0])[0] if len(rows) else None, "last": _sessions_of(rows[-1:, 0])[0] if len(rows) else None}
 
 
-def _moved_sessions(path, changed, rows):
-    """A FRAME IS NOT A FACT THAT MOVED (2026-11-04: a frame holding seven sessions put again logged the first of them and rewrote all seven, where on 150 sampled files 611 sessions were put again and 86 moved, 19 fixes moved nothing and 7 of 97 named the session that did): of the sessions `changed` (sorted), those whose rows `rows` are not what the file holds."""
-    spans = _session_stretches(changed)
-    _h, cur = read_rows(path, int(spans[0, 0]), int(spans[-1, 1]))
-    empty = np.empty((0, len(FIELDS)), dtype=np.int64)
-    out = []
-    for d, (a, b) in zip(changed, spans):
-        now = rows[(rows[:, 0] >= a) & (rows[:, 0] < b)]
-        was = empty if cur is None else cur[(cur[:, 0] >= a) & (cur[:, 0] < b)]
-        if not np.array_equal(now, was):
-            out.append(d)
-    return out
+def _moved_sessions(tab, changed, rows):
+    """A FRAME IS NOT A FACT THAT MOVED (2026-11-04: a frame holding seven sessions put again logged the first of them and rewrote all seven, where on 150 sampled files 611 sessions were put again and 86 moved, 19 fixes moved nothing and 7 of 97 named the session that did): of the sessions `changed` (sorted), those whose rows `rows` are not what the file holds - asked of its table (held_sessions), never of its rows again."""
+    was = dict(zip(_sessions_of(tab[:, 0]).tolist(), tab[:, 2].tolist()))
+    now = held_sessions(rows)
+    put = dict(zip(_sessions_of(now[:, 0]).tolist(), now[:, 2].tolist()))
+    return [x for x in changed if was.get(x) != put.get(x)]
 
 
-def _put(size, scope, days, rows, root):
-    """A security's rows of the sessions `days` (sorted) replaced by `rows` (encode()d, in time order): appended when every one of `days`
-    is after the file's last session; written in place of the old when the old block has as many rows; else the file rewritten."""
+def _put(size, scope, days, rows, root, extra=None):
+    """A security's rows of the sessions `days` (sorted) replaced by `rows` (encode()d, in time order), header, rows and table one
+    generation, the header's `extra` keys set in the same write: appended when every one of `days` is after the file's last session; written
+    in place of the old when the old block has as many rows; else the file rewritten. Returns the header (unwritten when nothing changed)."""
     path = path_of(size, scope, root)
     there = path.exists()
-    h = _head(path) if there else None
+    h, tab = _table_at(path, wait=False) if there else (None, None)
     if h is None:
         if there:                                            # another format, or a write left part done: never over with these sessions alone
             raise _Unreadable(path)
-        _new_file(path, _market_head(size, scope, rows), rows)
-        return
+        return _new_file(path, dict(_market_head(size, scope, rows), **(extra or {})), rows, held_sessions(rows))
+    if tab is None:                                          # rows written by code that knows no table: the one writer makes it from them
+        h, tab = _tabled(path, h)
+    hx = dict(h, **(extra or {}))
+    n = h["rows"]
     if h["last"] is None or days[0] > h["last"]:
         if not len(rows):
-            return
-        with _in_place(path) as fh:
-            fh.seek(HEADER + h["rows"] * _ROW)
-            fh.write(rows.tobytes())
-            fh.truncate()
-            _write_head(fh, dict(h, rows=h["rows"] + len(rows), first=h["first"] or _sessions_of(rows[:1, 0])[0], last=_sessions_of(rows[-1:, 0])[0]))
-        return
-    n = h["rows"]
+            return h if hx == h else _write_in_place(path, hx, tab)
+        tab2 = np.concatenate([tab, held_sessions(rows, n)])
+        return _write_in_place(path, dict(hx, rows=n + len(rows), **_ends(tab2, n + len(rows))), tab2, n, rows)
     t0 = XT.parts_ns(XT.Calendar.xnys(), days[0])[0]
     with fileio.open_read(path) as fh:
         lo, hi = 0, n                                        # the first row of the earliest session being put
@@ -620,32 +762,25 @@ def _put(size, scope, days, rows, root):
         tail = np.frombuffer(fh.read((n - lo) * _ROW), dtype=np.int64).reshape(n - lo, len(FIELDS))
     if not len(tail) or set(_sessions_of(tail[:, 0])) <= set(days):    # the sessions put are the file's last: cut there, append
         if np.array_equal(tail, rows):
-            return
-        with _in_place(path) as fh:
-            fh.seek(HEADER + lo * _ROW)
-            fh.write(rows.tobytes())
-            fh.truncate()
-            nn = lo + len(rows)
-            last = _sessions_of(rows[-1:, 0])[0] if len(rows) else (_sessions_of([_start_at(fh, nn - 1)])[0] if nn else None)
-            _write_head(fh, dict(h, rows=nn, last=last, first=h["first"] if lo else (_sessions_of(rows[:1, 0])[0] if len(rows) else None)))
-        return
+            return h if hx == h else _write_in_place(path, hx, tab)
+        tab2 = np.concatenate([tab[tab[:, 1] < lo], held_sessions(rows, lo)])
+        return _write_in_place(path, dict(hx, rows=lo + len(rows), **_ends(tab2, lo + len(rows))), tab2, lo, rows)
     with fileio.open_read(path) as fh:
         fh.seek(HEADER)
         cur = np.frombuffer(fh.read(h["rows"] * _ROW), dtype=np.int64).reshape(h["rows"], len(FIELDS))
-    sess = np.array(_sessions_of(cur[:, 0]))
+    sess = _sessions_of(cur[:, 0])
     inside = np.isin(sess, days)
     k = np.flatnonzero(inside)
     if len(k) == len(rows) and len(k) and k[-1] - k[0] + 1 == len(k):
         if np.array_equal(cur[k], rows):
-            return
-        with _in_place(path) as fh:
-            fh.seek(HEADER + int(k[0]) * _ROW)
-            fh.write(rows.tobytes())
-        return
+            return h if hx == h else _write_in_place(path, hx, tab)
+        tab2 = np.concatenate([tab[~np.isin(_sessions_of(tab[:, 0]), days)], held_sessions(rows, int(k[0]))])
+        tab2 = tab2[np.argsort(tab2[:, 0], kind="stable")]
+        return _write_in_place(path, dict(hx, **_ends(tab2, n)), tab2, int(k[0]), rows)
     new = np.concatenate([cur[~inside], rows]) if len(rows) else cur[~inside]
     new = new[np.argsort(new[:, 0], kind="stable")]
-    hh = dict(h, rows=int(len(new)), first=_sessions_of(new[:1, 0])[0] if len(new) else None, last=_sessions_of(new[-1:, 0])[0] if len(new) else None)
-    _new_file(path, hh, new)
+    tab2 = held_sessions(new)
+    return _new_file(path, dict(hx, rows=int(len(new)), **_ends(tab2, len(new))), new, tab2)
 
 
 _TAILS = Memo(4096)                               # str(its path) -> (its stat, the tail as this process read it)
@@ -893,10 +1028,8 @@ def refresh_market(size, arch=None, root=None, progress=None):
         held = arc.held(asz, mk, arch)
         fr = arc.frames(asz, mk, arch)
         changed = sorted(d for d, i in held.items() if st["held"].get(d) != i)
-        newest = max(st["held"]) if st["held"] else None
-        fixed = [d for d in changed if newest is not None and d <= newest]
-        if fixed:                                            # a session held before, or one before the newest held, put again: logged before it is written
-            log_fix(size, mk, fixed[0], root)
+        if changed and st["held"]:                           # NO WRITER DECIDES WHETHER A CHANGE DESERVES A NOTE: every session a new frame holds, put again or taken in after the newest, from the first - logged once for every security's file, before it is written; the files made where none stood log nothing
+            log_fix(size, mk, changed[0], root)
         tickers = set(st["tickers"])
         for c0 in range(0, len(changed), MARKET_CHUNK):
             chunk = changed[c0:c0 + MARKET_CHUNK]
@@ -941,12 +1074,11 @@ def _whole_from_pack(size, scope, arch, root):
     for d in sorted(held):
         cands += [c for c in arc._by_session(arc._results(arc.pages(asz, mk, fr[held[d]], arch)), fr[held[d]][0], {d}).get(d, []) if c.get("T") == scope]
     rows = encode(cands, size, "%s %s" % (size, scope))
-    _new_file(path_of(size, scope, root), _market_head(size, scope, rows), rows)
-
-
-def _rebuild_one(size, scope, arch=None, root=None):
-    with _writes(), fileio.FileLock(_mstate_path(size, root).with_suffix(".lock")):
-        _whole_from_pack(size, scope, arch, root)
+    path = path_of(size, scope, root)
+    first = _first_unlike(path, rows) if path.exists() else None
+    if first is not None:                                    # a file of another format written again: from the first session whose rows differ from what it held, as every security's file of the size is logged
+        log_fix(size, mk, first, root)
+    _new_file(path, _market_head(size, scope, rows), rows, held_sessions(rows))
 
 
 def _read_state(sp):
@@ -1110,7 +1242,11 @@ def read(size, scope, t0, t1, arch=None, root=None, at=None):
     rp = reply(size, root, at) if market(size, arch) else None   # THE SESSION UNDER WAY IS THE MARKET'S ONE REPLY, or the name's tail
     tl = None if rp is not None else _tail_standing(size, scope, arch, root)
     stop = min(t1, rp["since"]) if rp is not None else (t1 if tl is None else min(t1, tl["since"]))
-    h, settled = read_rows(path, int(t0), stop)
+    try:                                                     # the rows and, of a file built from another, its table: one generation
+        h, got = _steady(path, lambda fh, h_: (_rows_in(fh, h_, int(t0), stop), _bound(fh, h_, _generation(fh)[0]) if "src" in h_ else None))
+    except FileNotFoundError:
+        h, got = None, None
+    settled, tab = (None, None) if got is None else got
     if h is None and market(size, arch) and path.exists():   # no pack of its own to read through: said at the pane, and asked of the refresh
         want_file(size, scope, root)
         raise ValueError("%s %s: its file is of another format, or a write was left part done; the refresh writes it again" % (size, scope))
@@ -1122,7 +1258,7 @@ def read(size, scope, t0, t1, arch=None, root=None, at=None):
         under = tl["rows"]
     if under is not None:
         under = under[(under[:, 0] >= int(t0)) & (under[:, 0] < t1)]
-    pieces = [x for x in (settled, _behind(size, scope, h, path, arch, root, int(t0), stop), under) if x is not None and len(x)]
+    pieces = [x for x in (settled, _behind(size, scope, h, tab, path, arch, root, int(t0), stop), under) if x is not None and len(x)]
     m = np.concatenate(pieces) if len(pieces) > 1 else (pieces[0] if pieces else None)
     if m is None:
         return empty
@@ -1131,12 +1267,13 @@ def read(size, scope, t0, t1, arch=None, root=None, at=None):
     return columns(m)
 
 
-_LACKS = Memo(budget=64 * 1024 * 1024, weigh=lambda v: 4 * v[2].nbytes)   # str(path) -> ((the pack's bytes, the frames its file had seen), the sessions the file lacks, their stretches)
-_BEHIND = Memo(budget=256 * 1024 * 1024, weigh=lambda v: v[3].nbytes)   # str(path) -> ((the pack's bytes, the frames its file had seen), the first of the lacking sessions made, past the last, their rows in the file's cells)
+_LACKS = Memo(budget=64 * 1024 * 1024, weigh=lambda v: 4 * v[2].nbytes)   # str(path) -> (what it read: the pack's bytes and what the file holds, the sessions the file lacks, their stretches)
+_BEHIND = Memo(budget=256 * 1024 * 1024, weigh=lambda v: v[3].nbytes)   # str(path) -> (what it read, as _LACKS's, the first of the lacking sessions made, past the last, their rows in the file's cells)
 
 
-def _behind(size, scope, h, path, arch, root, t0, t1):
-    """THE SESSIONS THE PACK HOLDS AND THE FILE DOES NOT: the rows of those in [t0, t1), made in memory the way the file would make them (encode from the pack; a kept size _reduced from its source), written nowhere, kept here while the pack stands; what memory holds grows, so a making that reads a name's history at growing moments pays one reduce in all. What lies behind a file between two bring-ups (an old month asked just now, a day just taken in) and a file not made yet. A session the file holds in an older version is not one of them: its newer version comes with the bring-up, whole. A file not there is asked of the refresh (want_file)."""
+def _behind(size, scope, h, tab, path, arch, root, t0, t1):
+    """THE SESSIONS THE PACK HOLDS AND THE FILE DOES NOT: the rows of those in [t0, t1), made in memory the way the file would make them (encode from the pack; a kept size _reduced from its source), written nowhere, kept here while what they were made from stands; what memory holds grows, so a making that reads a name's history at growing moments pays one reduce in all. What lies behind a file between two bring-ups (an old month asked just now, a day just taken in) and a file not made yet. A session the file holds in an older version is not one of them: its newer version comes with the bring-up, whole. A file not there is asked of the refresh (want_file).
+    A published file: the pack's own derivation, the frames it has not seen. A file built from another (`tab` its table of the read's generation, None where not bound): behind nothing when it is current with its source and the source with its pack (two headers); else the sessions its source holds settled, in its file or behind it, that the built file's table has no entry of (a table not bound: those it holds no row of). A reader never makes a table: where its source's is not bound it asks the pack, as it always has."""
     if market(size, arch):
         return None
     own = published(size, arch)
@@ -1147,21 +1284,30 @@ def _behind(size, scope, h, path, arch, root, t0, t1):
     if pb is None:
         return None
     if h is None:
-        seen, n = None, 0
         want_file(size, scope, root)
+    if own:
+        n = 0 if h is None else h["frames"]
+        if h is not None and h["pack_bytes"] == pb:
+            return None
+        key = (pb, n)
     else:
-        seen, n = (h["pack_bytes"], h["frames"]) if own else h["src_pack"]
-    if seen == pb:
-        return None
+        sh, sbound = _table_at(path_of(src, scope, root), False)
+        if _current(h, tab, src, sh, sbound) and (market(src, arch) or sh["pack_bytes"] == pb):
+            return None
+        n = 0
+        key = (pb, None if h is None else (h["src_id"] if tab is not None and h.get("src") == src else ("rows", h["rows"], os.stat(path).st_mtime_ns)))
     hit = _LACKS.get(str(path))
-    if hit is None or hit[0] != (pb, n):
+    if hit is None or hit[0] != key:
         tl = None if own else tail_of(src, scope, root, arch)
         lack = sorted(d for d, i in _held_frames(src, scope, arch, root).items() if i >= n and (tl is None or d != tl[0]))
+        if not own and tab is not None and h.get("src") == src:   # those the built file's table has no entry of
+            have = set(_sessions_of(tab[:, 0]).tolist())
+            lack = [x for x in lack if x not in have]
         spans = _session_stretches(lack)
-        if h is not None:                                    # those the file holds no row of
+        if h is not None and (own or tab is None or h.get("src") != src):   # those the file holds no row of
             none = [k for k in range(len(lack)) if read_rows(path, int(spans[k, 0]), int(spans[k, 1]))[1] is None]
             lack, spans = [lack[k] for k in none], spans[none]
-        hit = ((pb, n), lack, spans)
+        hit = (key, lack, spans)
         _LACKS.put(str(path), hit)
     lack, spans = hit[1], hit[2]
     i0, i1 = int(np.searchsorted(spans[:, 1], t0, side="right")), int(np.searchsorted(spans[:, 0], t1, side="left"))
@@ -1265,14 +1411,13 @@ def bring_up(log=print, arch=None, root=None, asked=()):
     for size in sizes(arch):
         if not market(size, arch):
             for scope in scopes(size, root):
-                h = head(size, scope, root)
-                if h is None or h["pack_bytes"] != _pack_bytes(size, scope, arch, root):
+                h, bound = _table_at(path_of(size, scope, root), False)
+                if h is None or bound is None or h["pack_bytes"] != _pack_bytes(size, scope, arch, root):
                     up(size, scope, "files")
     for size in kept_sizes(root, arch):
         src = source_of(size, None, arch)
         for scope in scopes(size, root):
-            h = head(size, scope, root)
-            if h is None or h.get("src") != src or h.get("src_pack") != _src_pack(src, scope, arch, root):
+            if not _current(*_table_at(path_of(size, scope, root), False), src, *_table_at(path_of(src, scope, root), False)):
                 up(size, scope, "kept")
     for size, scope in asked:
         if head(size, scope, root) is None:
@@ -1334,8 +1479,8 @@ def _selftest():
     log_appends = [(f["scope"], f["first"]) for f in fixes_since(0, S)]
     arc.add(rep("R", d[1], d[1], [bar(d[1], 0, 11.5)]), A)        # Polygon corrects an earlier session
     chk("a correction of an earlier session: the newest frame's candles read", list(read("1m", "R", 0, END, A, S)["c"]) == [10.0, 10.25, 11.5, 12.0, 13.0])
-    chk("THE FIX LOG: later sessions appended log nothing; the correction of an earlier one is logged, its first session named",
-        log_appends == [] and [(f["size"], f["scope"], f["first"]) for f in fixes_since(0, S)] == [("1m", "R", d[1])] and fix_seq(S) == 1)
+    chk("THE FIX LOG, NO WRITER DECIDING: the file made where none stood logs nothing; later sessions appended are logged from the first of them, the correction of an earlier one from its first session",
+        log_appends == [("R", d[2])] and [(f["size"], f["scope"], f["first"]) for f in fixes_since(0, S)] == [("1m", "R", d[2]), ("1m", "R", d[1])] and fix_seq(S) == 2, fixes_since(0, S))
     mid = (XT.parts_ns(cal, d[5])[1] // XT.NS) + 30 * 60
     arc.add(rep("R", d[4], d[5], [bar(d[4], 1, 14.0), bar(d[5], 2, 15.0)], asked=mid), A)
     chk("a frame asked inside a session adds the sessions it holds settled, never the one under way",
@@ -1385,6 +1530,7 @@ def _selftest():
     chk("A TAIL THAT SETTLES IS A LOGGED REWRITE: a cube may have laid the feed's numbers, and with no entry it would hold them for good; the settled rows replace them, the log naming the session",
         was_ts == [4.0, 5.0] and now_ts == [4.0, 5.5] and [(f["size"], f["scope"], f["first"]) for f in fixes_since(seq_ts, S)] == [("1m", "TS", d[1])], (was_ts, now_ts, fixes_since(seq_ts, S)))
     was_c = list(read(KS, "R", 0, END, A, S)["c"])
+    raw4 = path_of(KS, "R", S).read_bytes()
     arc.add(rep("R", d[7], d[7], [bar(d[7], 0, 18.0)], asked=(XT.parts_ns(cal, d[7])[1] // XT.NS) + 30 * 60), A)   # a frame asked inside the session under way: the pack moves, no session settles
     g4 = read(KS, "R", 0, END, A, S)
     h4, hs = _head(path_of(KS, "R", S)), _head(path_of("1m", "R", S))
@@ -1393,8 +1539,8 @@ def _selftest():
         read(KS, "R", 0, END, A, S)
     finally:
         arc.held = held_was
-    chk("a frame of the session under way moves the source's pack and settles nothing: the kept rows stand, the header names the pack it was brought up to, the next read asks nothing of the archive",
-        list(g4["c"]) == was_c and h4["src_pack"] == [hs["pack_bytes"], hs["frames"]] and asked_arc == [], (list(g4["c"]), was_c, h4.get("src_pack"), asked_arc))
+    chk("a frame of the session under way moves the source's pack and settles nothing: it moves no identity, so the kept file is not written at all (its bytes as they were, what it read the source's whole identity), the next read asks nothing of the archive",
+        list(g4["c"]) == was_c and path_of(KS, "R", S).read_bytes() == raw4 and h4["src_id"] == hs["id"] and asked_arc == [], (list(g4["c"]), was_c, h4.get("src_id"), hs.get("id"), asked_arc))
     arc.add(rep("N", d[0], d[0], [{"t": ms(d[0], 0), "o": None, "h": None, "l": None, "c": 5.0, "v": 0, "vw": None, "n": 0}]), A)
     g = read("1m", "N", 0, END, A, S)
     chk("a missing value is none (NaN), never zero", np.isnan(g["o"][0]) and np.isnan(g["vw"][0]) and g["c"][0] == 5.0 and g["v"][0] == 0)
@@ -1443,12 +1589,21 @@ def _selftest():
     refresh_market("1D", M, MS)
     chk("a corrected session put in place; one that drops a security removes its row", list(read("1D", "A", 0, END, M, MS)["c"]) == [10.0, 11.5, 12.0, 13.0]
         and list(read("1D", "BBw", 0, END, M, MS)["c"]) == [20.0, 23.0])
-    chk("...the whole market's corrections logged once for every security's file, from the earliest session put again",
-        [(f["size"], f["scope"], f["first"]) for f in fixes_since(0, MS)] == [("1D", pf.MARKET, d[1])])
+    chk("...the whole market's writes logged once for every security's file, no writer deciding: the first making nothing, the later session appended from it, the corrections from the earliest session put again",
+        [(f["size"], f["scope"], f["first"]) for f in fixes_since(0, MS)] == [("1D", pf.MARKET, d[3]), ("1D", pf.MARKET, d[1])], fixes_since(0, MS))
     mt0 = os.path.getmtime(path_of("1D", "A", MS))
     arc.add(mrep(d[3], [dbar("A", d[3], 13.0), dbar("BBw", d[3], 23.0)]), M)   # asked again, the same: a confirmation
     refresh_market("1D", M, MS)
     chk("asked again with the same answer: nothing rewritten", os.path.getmtime(path_of("1D", "A", MS)) == mt0)
+    MF = td / "mstore_fresh"                                 # g. the whole market's files: each file's table is its rows', and every file is a fresh store's
+    refresh_market(sizes(M)[0], M, MF)
+    g_bad = []
+    for sc_ in scopes(sizes(M)[0], MS):
+        (hm_, tm_), (hf_, tf_) = table(sizes(M)[0], sc_, MS), table(sizes(M)[0], sc_, MF)
+        if tm_ is None or not np.array_equal(tm_, held_sessions(read_ints(sizes(M)[0], sc_, MS))) or not np.array_equal(read_ints(sizes(M)[0], sc_, MS), read_ints(sizes(M)[0], sc_, MF)) or tf_ is None or not np.array_equal(tm_, tf_) or hm_["id"] != hf_["id"]:
+            g_bad.append(sc_)
+    chk("THE WHOLE MARKET'S FILES: after a session appended, one put in place and one dropping a security, each file's table is the table of its rows, bound, and every file is a fresh store's",
+        g_bad == [] and len(scopes(sizes(M)[0], MS)) == 2, g_bad)
     chk("a security's file of a whole-market size is read through refresh like any other", list(read("1D", "A", 0, END, M, MS)["c"]) == [10.0, 11.5, 12.0, 13.0]
         and sizes(M) == ["1D"])
     KW = XT.size_named(1, "week")
@@ -1536,14 +1691,23 @@ def _selftest():
     arc.add(rep("OLD", d[0], d[1], [bar(d[0], 0, 3.0), bar(d[1], 0, 4.0)]), A)
     refresh(KO, "OLD", A, S)
     p_o = path_of(KO, "OLD", S)
-    with open(p_o, "r+b") as fh:
-        _write_head(fh, {k_: v_ for k_, v_ in _head(p_o).items() if k_ != "src_pack"})
+    h_o = _head(p_o)                                         # e. THE DOOR: the header a kept file had before it named what it read, its rows lacking the source's last session
+    raw_o = p_o.read_bytes()
+    with open(p_o, "wb") as fh:
+        _write_head(fh, dict({k_: v_ for k_, v_ in h_o.items() if k_ not in ("src_id", "sessions", "id")}, rows=1, last=d[0], pack_bytes=0, frames=0,
+                             src_pack=[1, 1], src_n=2, src_last=d[1], src_fix=0))
+        fh.write(raw_o[_GEN_AT:HEADER + _ROW])
     _HEADS.clear()
     mt_o, raw_o = os.path.getmtime(p_o), p_o.read_bytes()
     seen_o = list(read_plain(KO, "OLD", 0, END, A, S)["c"])
-    chk("A KEPT FILE FROM BEFORE ITS HEADER NAMED ITS SOURCE'S STATE is another format: no error at the pane, its numbers from the source in memory, the file not touched", seen_o == [3.0, 4.0] and head(KO, "OLD", S) is None and os.path.getmtime(p_o) == mt_o and p_o.read_bytes() == raw_o, seen_o)
+    chk("THE DOOR: a kept file with the header of before (src_pack, src_n, src_last, src_fix, no src_id) whose rows lack a session its source holds is another format: no error at the pane, the session answered from the source in memory, the file not touched by the read",
+        seen_o == [3.0, 4.0] and head(KO, "OLD", S) is None and os.path.getmtime(p_o) == mt_o and p_o.read_bytes() == raw_o, seen_o)
+    seq_o = fix_seq(S)
     bring_up(lambda *_: None, A, S, asked=list(WANTED_FILES))
-    chk("...the refresh writes it again, naming it, and it reads as any other", (head(KO, "OLD", S) or {}).get("src_pack") is not None and list(read_plain(KO, "OLD", 0, END, A, S)["c"]) == [3.0, 4.0], head(KO, "OLD", S))
+    h_o2 = head(KO, "OLD", S) or {}
+    chk("...the bring-up writes it again, naming what it read and no key of before, logs the fix naming that session, and it reads as any other",
+        h_o2.get("src_id") == head(source_of(KO, cal, A), "OLD", S)["id"] and not {"src_pack", "src_n", "src_last", "src_fix"} & set(h_o2) and list(read_plain(KO, "OLD", 0, END, A, S)["c"]) == [3.0, 4.0]
+        and [(f["size"], f["scope"], f["first"]) for f in fixes_since(seq_o, S) if f["scope"] == "OLD"] == [(KO, "OLD", d[1])], (h_o2, fixes_since(seq_o, S)))
     # A FIX NAMES WHAT MOVED (2026-11-04): one frame putting three sessions again, one of them with another number
     arc.add(rep("FX", d[0], d[3], [bar(d[0], 0, 1.0), bar(d[1], 0, 2.0), bar(d[2], 0, 3.0), bar(d[3], 0, 4.0)]), A)
     refresh("1m", "FX", A, S)
@@ -1572,7 +1736,7 @@ def _selftest():
     half, on = threading.Event(), threading.Event()
 
     def stops_half_way():
-        with _in_place(p_g) as fh:
+        with _in_place(p_g) as (fh, _g):
             fh.seek(HEADER)
             fh.write(new_g[:1].tobytes())
             fh.flush()
@@ -1594,11 +1758,11 @@ def _selftest():
     raw_g = p_g.read_bytes()
     p_g.write_bytes(raw_g[:_GEN_AT] + b" " * 16 + raw_g[HEADER:])
     chk("...a file written before there was a generation holds spaces there and reads as any other", list(read_plain("1m", "GEN", 0, END, A, S)["c"]) == [9.0, 9.0])
-    with _in_place(p_g) as fh:
+    with _in_place(p_g) as (fh, _g):
         pass
     chk("...and takes one at its next write", _head(p_g) is not None and list(read_plain("1m", "GEN", 0, END, A, S)["c"]) == [9.0, 9.0])
     try:
-        with _in_place(p_g) as fh:
+        with _in_place(p_g) as (fh, _g):
             fh.seek(HEADER)
             fh.write(rows_g[:1].tobytes())
             raise OSError("the disk is full")
@@ -1696,8 +1860,9 @@ def _selftest():
     chk("...a frozen instance has none, reads the file as it is and writes none", froze)
     arc.add(mrep(sd, [dbar("A", sd, 11.75), dbar("Z", sd, 31.75)]), MP)
     refresh_market("1D", MP, MR)
-    chk("...THE DAY SETTLED IN THE PACK: the reply is over (no session under way, no stamp); the reads are the archive's rows; a settling is no fix",
-        reply("1D", MR) is None and market_tail("1D", MR) is None and tail_of("1D", "A", MR, MP) is None and rd_c("A") == [10.0, 10.0, 11.75] and rd_c("Z") == [30.0, 30.0, 31.75] and fix_seq(MR) == seq_r, (rd_c("A"), fix_seq(MR), seq_r))
+    chk("...THE DAY SETTLED IN THE PACK: the reply is over (no session under way, no stamp); the reads are the archive's rows; the settling logged like every session a write takes in (a cube can have laid the reply's numbers)",
+        reply("1D", MR) is None and market_tail("1D", MR) is None and tail_of("1D", "A", MR, MP) is None and rd_c("A") == [10.0, 10.0, 11.75] and rd_c("Z") == [30.0, 30.0, 31.75]
+        and [(f["scope"], f["first"]) for f in fixes_since(seq_r, MR)] == [(pf.MARKET, sd)], (rd_c("A"), fixes_since(seq_r, MR)))
     chk("...as of a reach of its replies too: a settled day's reply is never read", reply("1D", MR, r1) is None and market_tail("1D", MR, at=r1) is None and rd_at("A", r1) == [10.0, 10.0, 11.75], rd_at("A", r1))
     _REPLIES.clear()
     _KEPT_REPLIES.clear()                                        # the readers let go
@@ -1822,6 +1987,186 @@ def _selftest():
     chk("...a line still being written is read when its end has arrived", c3 and c4)
     chk("...a log cut shorter, or rewritten longer under other lines, is read again from its start", c5 and c6)
     chk("...THE HANDLE STOPS NO ONE: the log deleted while held goes at once and reads as none; another file at its name is read from its start", c7 and c8)
+    # A FILE SAYS WHAT IT HOLDS, SESSION BY SESSION; A FILE BUILT FROM ANOTHER NAMES WHAT IT READ: every file of a store against a store made
+    # fresh from the same archive, after every step of a sequence of the vendor's answers
+    quiet = lambda *_: None
+    KA, KB = XT.size_named(5, "minute"), XT.size_named(15, "minute")
+    zs = ["1m", KA, KB]
+
+    def ints(z, name, root_):
+        try:
+            return read_ints(z, name, root_)
+        except (ValueError, FileNotFoundError):
+            return None
+
+    def days_held(z, name, root_):
+        r_ = ints(z, name, root_)
+        return [] if r_ is None else sorted(set(_sessions_of(r_[:, 0])))
+
+    def first_moved(was_, now_):
+        """The first session whose rows differ between two versions of a file, None when none does."""
+        was_ = np.empty((0, len(FIELDS)), dtype=np.int64) if was_ is None else was_
+        now_ = np.empty((0, len(FIELDS)), dtype=np.int64) if now_ is None else now_
+        common_ = min(len(was_), len(now_))
+        dif_ = np.flatnonzero((was_[:common_] != now_[:common_]).any(axis=1))
+        k_ = int(dif_[0]) if len(dif_) else (common_ if len(was_) != len(now_) else None)
+        if k_ is None:
+            return None
+        at_ = [int(x_[k_, 0]) for x_ in (was_, now_) if k_ < len(x_)]
+        return _sessions_of([min(at_)])[0]
+
+    def bars_at(day, ks, c0):
+        return [bar(day, k_, c0 + 0.01 * k_) for k_ in ks]
+
+    def _oracle_table(z, name, root_, arch_):
+        """A file's table as the rig says it from the file's own rows, session by session, by hand: [moment, first row, a digest of the
+        session's rows, the digest of the source's rows of that session (0 for a file read from a pack)]."""
+        r_ = read_ints(z, name, root_)
+        src_ = None if published(z, arch_) else read_ints(source_of(z, cal, arch_), name, root_)
+        out_ = []
+        names_ = list(_sessions_of(r_[:, 0])) if len(r_) else []
+        for s_ in sorted(set(names_)) if src_ is None else sorted(set(_sessions_of(src_[:, 0]))):
+            a_, b_ = _session_stretches([s_])[0]
+            mine_ = r_[(r_[:, 0] >= a_) & (r_[:, 0] < b_)]
+            theirs_ = 0 if src_ is None else _digest(src_[(src_[:, 0] >= a_) & (src_[:, 0] < b_)].tobytes())
+            out_.append([a_, int(np.searchsorted(r_[:, 0], a_)), _digest(mine_.tobytes()), theirs_])
+        return np.array(out_, dtype=np.int64).reshape(-1, _ENTRY)
+    # a. THE REPORT'S CASE: three settled sessions, files at the published size and two kept sizes; the last session answered empty, then in full again
+    AE, SE = td / "archive_e", td / "store_e"
+    arc.add(rep("E", d[0], d[2], bars_at(d[0], [0, 1, 7], 1.0) + bars_at(d[1], [0, 1, 7], 2.0) + bars_at(d[2], [0, 1, 7], 3.0)), AE)
+    for z in zs:
+        refresh(z, "E", AE, SE)
+    arc.add(rep("E", d[2], d[2], [], asked=arc.settled_at(d[2], cal) // XT.NS + 120), AE)
+    bring_up(quiet, AE, SE)
+    out_e = {z: days_held(z, "E", SE) for z in zs}
+    arc.add(rep("E", d[2], d[2], bars_at(d[2], [0, 1, 7], 3.0), asked=arc.settled_at(d[2], cal) // XT.NS + 180), AE)
+    bring_up(quiet, AE, SE)
+    back_e = {z: days_held(z, "E", SE) for z in zs}
+    chk("THE REPORT'S CASE: a session held, answered empty by a later frame, then in full again - every file, at the published size and at each kept size, holds it again",
+        all(out_e[z] == d[:2] for z in zs) and all(back_e[z] == d[:3] for z in zs), (out_e, back_e))
+    # b and c. THE ORACLE AND THE LOG at every step of two sequences: emptied and returned at the file's last session, and in its middle
+    full_ = {d[0]: [0, 1, 7], d[1]: [0, 1, 2], d[2]: [0, 5, 20], d[3]: [0, 3, 16]}
+
+    def seq_of(gone):
+        return [("the first sessions", [(d[0], d[2], bars_at(d[0], full_[d[0]], 1.0) + bars_at(d[1], full_[d[1]], 2.0) + bars_at(d[2], full_[d[2]], 3.0))]),
+                ("a new session", [(d[3], d[3], bars_at(d[3], full_[d[3]], 4.0))]),
+                ("a correction of equal length", [(d[1], d[1], bars_at(d[1], full_[d[1]], 2.5))]),
+                ("a correction that comes back thinner", [(d[2], d[2], bars_at(d[2], [0], 3.0))]),
+                ("a session emptied", [(gone, gone, [])]),
+                ("the session returned", [(gone, gone, bars_at(gone, full_[gone], 9.0))]),
+                ("a confirmation", [(gone, gone, bars_at(gone, full_[gone], 9.0))]),
+                ("a frame putting several sessions again, one moved", [(d[1], d[3], bars_at(d[1], full_[d[1]], 2.5 if gone != d[1] else 9.0) + bars_at(d[2], [0, 1], 3.0)
+                                                                         + bars_at(d[3], full_[d[3]], 4.0 if gone != d[3] else 9.0))]),
+                ("a frame of the session under way alone", [(d[4], d[4], bars_at(d[4], [0], 5.0), (XT.parts_ns(cal, d[4])[1] // XT.NS) + 30 * 60)])]
+    oracle_bad, log_bad = [], []
+    for si, gone in enumerate([d[3], d[1]]):
+        AQ, SQ = td / ("archive_q%d" % si), td / ("store_q%d" % si)
+        step_at = arc.settled_at(d[3], cal) // XT.NS + 60
+        for k, (what, replies) in enumerate(seq_of(gone)):
+            was_q = {z: ints(z, "Q", SQ) for z in zs}
+            seq_q = fix_seq(SQ)
+            for rp_ in replies:
+                step_at += 60
+                arc.add(rep("Q", rp_[0], rp_[1], rp_[2], asked=rp_[3] if len(rp_) > 3 else step_at), AQ)
+            if k == 0:
+                for z in zs:
+                    refresh(z, "Q", AQ, SQ)
+            else:
+                bring_up(quiet, AQ, SQ)
+            FQ = td / ("fresh_q%d_%d" % (si, k))
+            for z in zs:
+                refresh(z, "Q", AQ, FQ)
+            logged_q = fixes_since(seq_q, SQ)
+            for z in zs:
+                now_q, fresh_q = ints(z, "Q", SQ), ints(z, "Q", FQ)
+                if now_q is None or fresh_q is None or not np.array_equal(now_q, fresh_q):
+                    oracle_bad.append((gone, what, z, "rows", None if now_q is None else len(now_q), None if fresh_q is None else len(fresh_q)))
+                (hq, tq), (hf, tf) = table(z, "Q", SQ), table(z, "Q", FQ)
+                if tq is None or tf is None or not np.array_equal(tq, tf) or not np.array_equal(tq, _oracle_table(z, "Q", SQ, AQ)):
+                    oracle_bad.append((gone, what, z, "table"))
+                elif (hq["id"], hq.get("src_id")) != (hf["id"], hf.get("src_id")) or (not published(z, AQ) and hq["src_id"] != table(hq["src"], "Q", SQ)[0]["id"]):
+                    oracle_bad.append((gone, what, z, "identity"))
+                moved_q = first_moved(was_q[z], now_q) if k else None
+                if moved_q is not None and not any(f_["size"] == z and f_["scope"] == "Q" and f_["first"] <= moved_q for f_ in logged_q):
+                    log_bad.append((gone, what, z, moved_q, [(f_["size"], f_["first"]) for f_ in logged_q]))
+    chk("THE ORACLE: after every step - a new session, corrections of equal length and thinner, a session emptied and returned at the file's last session and in its middle, a confirmation, a frame putting several again, a frame of the session under way - every file holds the rows of a store made fresh from the same archive",
+        oracle_bad == [], oracle_bad)
+    chk("THE LOG: every file whose rows changed in a step is named by an entry logged in that step at or before the first session that changed", log_bad == [], log_bad)
+    # d. THE TABLE IS BOUND TO ITS ROWS: rows written by a writer that knows no table (the code that answers until the switch, and after a step back)
+    P1 = zs[0]
+    AB, SB = td / "archive_b", td / "store_b"
+    step_b = arc.settled_at(d[3], cal) // XT.NS + 60
+    arc.add(rep("B", d[0], d[1], bars_at(d[0], [0, 1, 7], 1.0) + bars_at(d[1], [0, 1, 7], 2.0), asked=step_b), AB)
+    for z in zs:
+        refresh(z, "B", AB, SB)
+    pb_b = path_of(P1, "B", SB)
+
+    def knows_no_table(lo_, new_):
+        """The older writer: rows written from row lo_, the file cut after them when they reach its end, the header written again keeping every key it does not know."""
+        h_ = _head(pb_b)
+        n_ = max(h_["rows"], lo_ + len(new_))
+        with _in_place(pb_b) as (fh_, _g):
+            fh_.seek(HEADER + lo_ * _ROW)
+            fh_.write(new_.tobytes())
+            if lo_ + len(new_) >= h_["rows"]:
+                fh_.truncate()
+            _write_head(fh_, dict(h_, rows=n_, last=_sessions_of(new_[-1:, 0])[0], pack_bytes=os.path.getsize(arc.path_of(archive_size(P1), "B", AB)), frames=len(arc.frames(archive_size(P1), "B", AB))))
+    arc.add(rep("B", d[2], d[2], bars_at(d[2], [0, 3], 3.0), asked=step_b + 60), AB)
+    knows_no_table(_head(pb_b)["rows"], encode(bars_at(d[2], [0, 3], 3.0), P1, "rig", cal))
+    stale_a = table(P1, "B", SB)
+    bring_up(quiet, AB, SB)
+    FB = td / "fresh_b1"
+    for z in zs:
+        refresh(z, "B", AB, FB)
+    same_a = all(np.array_equal(ints(z, "B", SB), ints(z, "B", FB)) and np.array_equal(table(z, "B", SB)[1], table(z, "B", FB)[1]) for z in zs)
+    arc.add(rep("B", d[1], d[1], bars_at(d[1], [0, 1, 7], 2.5), asked=step_b + 120), AB)
+    knows_no_table(3, encode(bars_at(d[1], [0, 1, 7], 2.5), P1, "rig", cal))
+    stale_b = table(P1, "B", SB)
+    bring_up(quiet, AB, SB)
+    FB2 = td / "fresh_b2"
+    for z in zs:
+        refresh(z, "B", AB, FB2)
+    same_b = all(np.array_equal(ints(z, "B", SB), ints(z, "B", FB2)) and np.array_equal(table(z, "B", SB)[1], table(z, "B", FB2)[1]) for z in zs)
+    chk("THE TABLE IS BOUND TO ITS ROWS: rows appended and the file cut after them by a writer that knows no table - the stale table is never read as the table, the next bring-up makes it again and the built files follow (every file as a fresh store's)",
+        stale_a[0] is not None and stale_a[1] is None and same_a, (stale_a[1], same_a))
+    chk("...a block of equal length replaced where it stands, only the generation moved: the same", stale_b[0] is not None and stale_b[1] is None and same_b, (stale_b[1], same_b))
+    # f. CURRENT IS TWO HEADERS: a bring-up with nothing changed opens no row and asks nothing of the archive; a frame of the session under way alone writes no built file
+    counted_f = {"rows": 0, "archive": 0, "reduced": 0, "table made": 0}
+    was_f = {"_rows_in": globals()["_rows_in"], "_reduced": globals()["_reduced"], "_tabled": globals()["_tabled"], "held_sessions": globals()["held_sessions"]}
+    was_arc = (arc.held, arc.read, arc.frames)
+
+    def counting_f(name_, what_):
+        def f_(*a_, **k_):
+            counted_f[what_] += 1
+            return was_f[name_](*a_, **k_)
+        return f_
+
+    def counting_arc(fn_):
+        def f_(*a_, **k_):
+            counted_f["archive"] += 1
+            return fn_(*a_, **k_)
+        return f_
+    built_f = [p_ for z in zs[1:] for p_ in (SB / z).glob("s~*.bin")]
+    bytes_f = {str(p_): p_.read_bytes() for p_ in built_f}
+    src_f = pb_b.read_bytes()
+    globals().update({"_rows_in": counting_f("_rows_in", "rows"), "_reduced": counting_f("_reduced", "reduced"), "_tabled": counting_f("_tabled", "table made"), "held_sessions": counting_f("held_sessions", "table made")})
+    arc.held, arc.read, arc.frames = (counting_arc(x_) for x_ in was_arc)
+    try:
+        done_f = bring_up(quiet, AB, SB)
+        quiet_f = dict(counted_f)
+        arc.held, arc.read, arc.frames = was_arc
+        arc.add(rep("B", d[4], d[4], bars_at(d[4], [0], 5.0), asked=(XT.parts_ns(cal, d[4])[1] // XT.NS) + 30 * 60), AB)
+        arc.held, arc.read, arc.frames = (counting_arc(x_) for x_ in was_arc)
+        counted_f.update({k_: 0 for k_ in counted_f})
+        bring_up(quiet, AB, SB)
+        under_f = dict(counted_f)
+    finally:
+        globals().update(was_f)
+        arc.held, arc.read, arc.frames = was_arc
+    chk("CURRENT IS TWO HEADERS: a bring-up with nothing changed opens no row, makes no table, asks nothing of the archive and writes nothing",
+        quiet_f == {"rows": 0, "archive": 0, "reduced": 0, "table made": 0} and done_f["failed"] == 0 and done_f["files"] == 0 and done_f["kept"] == 0, (quiet_f, done_f))
+    chk("...a pack moved by a frame of the session under way alone writes no built file: the source's header names its pack, nothing is reduced, every built file's bytes as they were",
+        under_f["reduced"] == 0 and len(bytes_f) == 2 and all(p_.read_bytes() == bytes_f[str(p_)] for p_ in built_f) and pb_b.read_bytes() != src_f, under_f)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
