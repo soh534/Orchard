@@ -122,5 +122,5 @@ library/timeline.py                      day-api           20
 library/timeline.py                      day-key            1
 library/timeline.py                      day-word          12
 library/timeline.py                      size-arg          12
-library/world.py                         day-api            7
+library/world.py                         day-api            6
 library/world.py                         size-arg          88

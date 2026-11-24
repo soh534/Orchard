@@ -202,6 +202,26 @@ def _scope_days(asz, scope, cal):
     return frozenset((np.flatnonzero(held >= 0) + k0).tolist())
 
 
+NOTHING_READ = 0                                     # a reading's word for a trading day no record held
+_SALTS = {}                                          # (size, scope) -> the number a file's identities are mixed with
+
+
+def _read_ids(size, scope, rd, firsts):
+    """ONE IDENTITY A DAY OF WHAT A RECORD READ: the store's reading `rd` (candle_store.reading: [n, 2], a session's first moment and its
+    identity) of the file of `size` and `scope`, for the days beginning at `firsts` - each the session's identity (one answered with no
+    row: the store's word for none) mixed with the file it was read from, so a day read from another file is another identity."""
+    import candle_store as cs
+    salt = _SALTS.get((size, scope))
+    if salt is None:
+        salt = _SALTS[(size, scope)] = int.from_bytes(hashlib.blake2b(("%s|%s" % (size, scope)).encode(), digest_size=8).digest(), "little")
+    ident = np.full(len(firsts), cs._NONE_HELD, dtype=np.int64)
+    if len(rd) and len(firsts):
+        at = np.searchsorted(firsts, rd[:, 0])
+        ok = (at < len(firsts)) & (np.asarray(firsts)[np.minimum(at, len(firsts) - 1)] == rd[:, 0])
+        ident[at[ok]] = rd[ok, 1]
+    return (ident.view(np.uint64) ^ np.uint64(salt)).view(np.int64)
+
+
 class StoreRecord(Record):
     """A SECURITY'S STORED CANDLES OF ONE SIZE IN THE CANDLE STORE: under the names it carried (label_stretches), its splits applied (before
     a split's first session prices x factor, volume / factor), the data's own law checked; a record kept as whole-market replies holds a
@@ -382,21 +402,49 @@ class StoreRecord(Record):
             answered.store(self.sid, self.size, int(out["start"][mine][0]), int(out["end"][mine][-1]), self.files())
         return out
 
-    def _read(self, k0, k1, at=None):
+    def reading(self, k0, k1, at=None):
+        """WHAT ITS READ OF TRADING DAYS k0..k1 IS MADE OF NOW, ASKED WITHOUT READING A ROW: one identity a day (_read_ids over the store's
+        reading of each of its tickers' stretches - candle_store.reading)."""
+        import candle_store as cs
+        firsts, ends = _days(self.cal, k0, k1)
+        out = np.full(k1 - k0 + 1, NOTHING_READ, dtype=np.int64)
+        for _lab, scope, lo, hi in self._labels(k0, k1):
+            out[lo - k0:hi - k0 + 1] = _read_ids(self.size, scope, cs.reading(self.size, scope, int(firsts[lo - k0]), int(ends[hi - k0]), at=at), firsts[lo - k0:hi - k0 + 1])
+        return out
+
+    def read_reading(self, k0, k1, at=None):
+        """Its candles of trading days k0..k1 and what they were made of, one identity a day, of the same reads (candle_store.read_reading).
+        A reading is of the store's rows: a world holding cells of these days would answer them, and is refused (the laying reads through
+        a world of records alone, world._cells_of)."""
+        cols, held_end, ids = self._read(k0, k1, at, True)
+        mine = cols["start"] >= held_end
+        if mine.any():
+            answered.store(self.sid, self.size, int(cols["start"][mine][0]), int(cols["end"][mine][-1]), self.files())
+        return cols, ids
+
+    def _read(self, k0, k1, at=None, reading=False):
         """The candles of trading days k0..k1 and where the world's held stretch ends: A CANDLE THE WORLD HOLDS IS READ FROM THE WORLD
         (an execution walking a record's candles read the store's rows of the very candle the decision read from the world's
         cells - two versions of one candle between a correction and its laying): the world's cells through its held end (world.held_rows,
-        the one accessor), the store's rows after it."""
+        the one accessor), the store's rows after it. `reading`: also one identity a day of what the store's reads answered (read_reading)."""
         import candle_store as cs
         import world as W_
-        pre, _op, _cl, post = XT.day_parts(self.cal)
-        got = W_.held_rows(self.ds, self.sid, self.size, int(pre[k0]), int(post[k1]), EVERY_PART)
-        held_end = int(pre[k0]) if got is None else got[1]
+        firsts, ends = _days(self.cal, k0, k1)
+        got = W_.held_rows(self.ds, self.sid, self.size, int(firsts[0]), int(ends[-1]), EVERY_PART)
+        held_end = int(firsts[0]) if got is None else got[1]
+        if reading and got is not None:
+            raise ValueError("%s %s: a reading is of the store's rows, and the world holds cells of these days" % (self.sid, self.size))
+        ids = np.full(k1 - k0 + 1, NOTHING_READ, dtype=np.int64) if reading else None
         parts = []
         for lab, scope, lo, hi in self._labels(k0, k1):
-            a_ = max(int(pre[lo]), held_end)                         # the store read from the world's held end: what the world answered is never read twice
-            if a_ < int(post[hi]):
-                parts.append(cs.read(self.size, scope, a_, int(post[hi]), at=at))   # the file's rows, its tail (the session under way) among them
+            a_ = max(int(firsts[lo - k0]), held_end)                 # the store read from the world's held end: what the world answered is never read twice
+            if a_ < int(ends[hi - k0]):
+                if reading:
+                    p_, rd = cs.read_reading(self.size, scope, a_, int(ends[hi - k0]), at=at)
+                    ids[lo - k0:hi - k0 + 1] = _read_ids(self.size, scope, rd, firsts[lo - k0:hi - k0 + 1])
+                    parts.append(p_)
+                else:
+                    parts.append(cs.read(self.size, scope, a_, int(ends[hi - k0]), at=at))   # the file's rows, its tail (the session under way) among them
         parts = [p for p in parts if len(p["start"])]
         out = _empty_rows() if not parts else {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
         out = _take(out, np.argsort(out["start"], kind="stable"))
@@ -415,6 +463,8 @@ class StoreRecord(Record):
             hc = got[0]
             after = out["start"] >= held_end
             out = {k: np.concatenate([np.asarray(hc[k], dtype=out[k].dtype), out[k][after]]) for k in out}
+        if reading:
+            return out, held_end, ids
         return out, held_end
 
 
@@ -553,7 +603,7 @@ def seen_of(records, size, cal, k0, k1, asking=True):
     return seen
 
 
-def cover(records, size, cal, k0, k1, t1=None):
+def cover(records, size, cal, k0, k1, t1=None, ids=None):
     """THE BEST STORED CANDLES FOR EACH TRADING DAY k0..k1: of the records whose candles lie inside candles of `size` (exchange_time.nests),
     for each day the largest that holds it (a week from its 1-day candles, today from its 1-minute ones while no 1-day candle of it is held).
     `records` the largest first. A Cover: the columns {start, end, o h l c v vw n, fed}, in time order, and how far each day is seen.
@@ -561,7 +611,8 @@ def cover(records, size, cal, k0, k1, t1=None):
     candles that have ended by t1 - a record whose candle straddles t1 leaves that day to the next, down to the smallest, whose candles
     ending after t1 are dropped (the candle as of the last whole one) - except the record's own tail, the feed's candle under way, when
     t1 lies at or past its reach (before it the tail straddles t1 like any other). A candle has ended by t1 when its end has passed - one
-    rule, whatever parts are shown (2026-10-15: a shortcut that called a candle complete at its last shown part's end is deleted)."""
+    rule, whatever parts are shown (2026-10-15: a shortcut that called a candle complete at its last shown part's end is deleted).
+    `ids` (int64, one a day k0..k1): written with what each day's candles were made of, of the very reads that gave them (read_reading)."""
     rest = set(range(k0, k1 + 1))
     parts = []
     seen = np.full(max(0, k1 - k0 + 1), NEVER, dtype=np.int64)
@@ -574,7 +625,11 @@ def cover(records, size, cal, k0, k1, t1=None):
         have = _record_seen(r, a, b, rest, t1, seen, k0)
         if not have:
             continue
-        got = r.read(min(have), max(have), t1)
+        lo = min(have)
+        if ids is None:
+            got = r.read(lo, max(have), t1)
+        else:
+            got, rid = r.read_reading(lo, max(have), t1)
         dk = XT.days_of(cal, got["start"])
         on = np.isin(dk, np.fromiter(have, dtype=np.int64))
         if t1 is not None:                              # THE CANDLE HOLDING THE STRETCH'S END IS BUILT AS IT STANDS THERE: a stored candle ending after the end is no part of it
@@ -589,6 +644,9 @@ def cover(records, size, cal, k0, k1, t1=None):
                 else:
                     on &= ~((dk == d) & strad)        # the smallest record: the candle as of its last whole one
         parts.append(_take(got, on))
+        if ids is not None:
+            mine = np.fromiter(have, dtype=np.int64, count=len(have))
+            ids[mine - k0] = rid[mine - lo]
         rest -= have
     parts = [p for p in parts if len(p["start"])]
     if not parts:
@@ -744,6 +802,13 @@ def candle_seen_of(cov, cal, S, E):
     return candle_seen(pre[cov.k0:cov.k0 + n], post[cov.k0:cov.k0 + n], cov.seen, S, E)
 
 
+def _days(cal, k0, k1):
+    """THE BOUNDS OF TRADING DAYS k0..k1: each one's first moment and its end, as moments (the calendar's own arrays, cut to the stretch) -
+    what a record's read is cut by and what a reading's days begin at."""
+    pre, _op, _cl, post = XT.day_parts(cal)
+    return np.asarray(pre[k0:k1 + 1], dtype=np.int64), np.asarray(post[k0:k1 + 1], dtype=np.int64)
+
+
 def days_for(cal, size, t0=None, t1=None):
     """The trading days (k0, k1) the candles of `size` overlapping [t0, t1) are read from: the candle holding t0 whole from its start, and
     every day begun before t1. A READ CUT AT A MOMENT READS NO DAY BEGUN AFTER IT: the candle holding t1 is built as it stands there, and
@@ -885,13 +950,67 @@ def _past_held(sid, ds, cal, size, t0, t1, parts, pool, progress):
     return _stored(sid, ds, cal, size, t0, t1, parts, pool, False, progress)
 
 
-def _stored(sid, ds, cal, size, t0, t1, parts, pool, flow, progress):
-    """The security's candles of `size` over [t0, t1) from the store and the feed's reply (see rows)."""
+def read_reading(sid, size, t0, t1, parts, world):
+    """THE ONE ACCESSOR'S READ AND WHAT IT WAS MADE OF (the laying's read, world._cells_of): the candles rows answers for the records of
+    `world` alone, and (k0, firsts, ids) - for each trading day k0.. of the read (beginning at the moments `firsts`) one identity of what its candles were made of, of the very reads
+    that gave them: the store's reading of the file the day's record read it from (cover's choice: the largest record that holds the day;
+    candle_store.read_reading), mixed with that file (_read_ids); NOTHING_READ for a day no record held. A change of any row of any session
+    of a file a day reads moves that day's identity and no other's; the session under way is candle_store.UNDER_WAY's."""
+    rd = {"rows": True}
+    cols = _stored(sid, world, _cal(), size, t0, t1, parts, False, False, None, rd)
+    return cols, (rd["k0"], rd["firsts"], rd["ids"])
+
+
+def reading(sid, size, t0, t1, world):
+    """WHAT read_reading WOULD ANSWER NOW, ASKED WITHOUT READING A ROW: (k0, firsts, ids) of the same days, each day the largest record that holds
+    it now (holds: nothing asked) and the store's reading of its file (candle_store.reading - the tables, no row where they are bound).
+    Equal to read_reading's day for day when nothing moved: a keeper compares the two to know what to read again. A stretch ending at the
+    end of a candle of `size` (a cube's reach) is the one asked: no stored candle straddles it, so cover's choice is holds' alone. A READING
+    IS EXACT OR REFUSED: a stretch ending anywhere else is refused, naming it - never answered approximately."""
+    cal = _cal()
+    sp = None if t1 is None else XT.span(cal, int(t1) - 1, size)
+    if sp is None or sp[1] != int(t1):
+        raise ValueError("%s %s: no reading of the stretch ending %s - it ends at no candle's end of the size, and a reading is exact or not "
+                         "answered" % (sid, size, "at no moment" if t1 is None else XT.wall(int(t1), True)))
+    rd = {"rows": False}
+    _stored(sid, world, cal, size, t0, t1, None, False, False, None, rd)
+    return rd["k0"], rd["firsts"], rd["ids"]
+
+
+def _held_reading(recs, size, cal, k0, k1, t1, ids):
+    """reading's choice: for each day the largest record serving `size` that holds it now, its reading written into `ids`."""
+    rest = set(range(k0, k1 + 1))
+    for r in recs:
+        if not rest:
+            break
+        if not serves(r, size, cal):
+            continue
+        have = r.holds(min(rest), max(rest), rest, t1) & rest
+        if not have:
+            continue
+        lo = min(have)
+        got = r.reading(lo, max(have), t1)
+        mine = np.fromiter(have, dtype=np.int64, count=len(have))
+        ids[mine - k0] = got[mine - lo]
+        rest -= have
+
+
+def _stored(sid, ds, cal, size, t0, t1, parts, pool, flow, progress, rd=None):
+    """The security's candles of `size` over [t0, t1) from the store and the feed's reply (see rows). `rd`: a reading asked
+    (read_reading, reading) - its days' first index and their identities written into it; {"rows": False} reads no row."""
     k0, k1 = days_for(cal, size, t0, t1)
+    ids = None
+    if rd is not None:
+        ids = rd["ids"] = np.full(max(0, k1 - k0 + 1), NOTHING_READ, dtype=np.int64)
+        rd["k0"], rd["firsts"] = k0, _days(cal, k0, k0 + len(ids) - 1)[0]
+        if not rd["rows"]:
+            if k1 >= k0:
+                _held_reading(store_records(sid, ds, cal, progress, size), size, cal, k0, k1, t1, ids)
+            return None
     if k1 < k0:
         return _empty_rows(flow, ok=True)
     recs = store_records(sid, ds, cal, progress, size)
-    out = reduce(cover(recs, size, cal, k0, k1, t1), size, cal, t0, t1, parts, pool)
+    out = reduce(cover(recs, size, cal, k0, k1, t1, ids), size, cal, t0, t1, parts, pool)
     if flow:
         out = dict(out)
         fl = cover(recs, FLOW_SIZE, cal, k0, k1, t1).cols    # the candle's own FLOW_SIZE candles, whichever stored candles built its prices
