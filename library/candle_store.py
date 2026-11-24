@@ -1232,24 +1232,89 @@ def _start_at(fh, k):
 PIECE_ROWS = 8192                                    # rows a read takes at once between two checks of the asking job (72 bytes a row: 590 KB)
 
 
+UNDER_WAY = _digest(b"the session under way")    # what a read answers of the session under way (the market's reply, the name's tail): the feed's candles, which have no identity - equal to no settled session's, so a keeper that laid them reads the session again once it settles, whatever it settles to
+
+
 def read(size, scope, t0, t1, arch=None, root=None, at=None):
     """The rows starting in [t0, t1) (nanoseconds) as real-unit columns {start, end: int64; o h l c v vw n: float64 with NaN for none}: A READER NEVER WRITES A NAME'S FILE (2026-11-04: the first reader after a re-asked month rewrote the name's file and every kept size of it
     under the store's one lock, a cluster pane paying for every member it ever had: an ask stood 2,684 s, 1,212 s of it on that lock, and stopped 1,319 s after its cancel). The file as the last bring-up left it; a session the pack holds and the file lacks, from the pack, in memory;
-    the session under way from the market's reply (as of `at`: reply) or the name's tail. A session the vendor revised reads its older rows until the refresh brings the file up. Empty columns when it holds none."""
+    the session under way from the market's reply (as of `at`: reply) or the name's tail. A session the vendor revised reads its older rows until the refresh brings the file up. Empty columns when it holds none.
+    A built file current with its source and the source with its pack is read as its rows alone: two headers, no entry of a table loaded."""
+    return _read(size, scope, t0, t1, arch, root, at, False)[0]
+
+
+def read_reading(size, scope, t0, t1, arch=None, root=None, at=None):
+    """A READ AND WHAT IT WAS MADE OF, ONE GENERATION: (read's columns, its reading - reading's [n, 2] for the same read, the identities of
+    exactly the rows answered, the file's rows and table read as one generation (_steady), the sessions behind it made once for both)."""
+    return _read(size, scope, t0, t1, arch, root, at, True)
+
+
+def reading(size, scope, t0, t1, arch=None, root=None, at=None):
+    """WHAT A READ OF [t0, t1) IS MADE OF NOW, SESSION BY SESSION, THE STORE'S ONE WORD FOR IT: [n, 2] int64 in time order - each session the
+    read answers whose first moment lies in the stretch, its first moment and its identity (held_sessions: a digest of its rows exactly as
+    stored), only sessions answered with rows; the session under way (the market's reply or the name's tail) UNDER_WAY. Where the file's
+    table is bound its entries say it and no row is read; a session the pack holds and the file lacks, held_sessions of the rows made in
+    memory the way the bring-up makes them (_behind), so the bring-up that writes it changes no identity; a table not bound (rows written
+    by code that knows no table), held_sessions of the file's rows, which is the table's definition. A keeper that laid a read remembers
+    read_reading's answer and compares it with this one: equal, session by session, exactly when the store answers what it read."""
+    return _read(size, scope, t0, t1, arch, root, at, None)[1]
+
+
+def _read(size, scope, t0, t1, arch, root, at, want):
+    """read (want False), read_reading (True), reading (None: no row read where the table is bound)."""
     t1 = min(int(t1), XT.now_ns())                           # no row begun after now (a frozen instance's now is its pinned moment; the wall clock holds no later row)
+    t0 = int(t0)
     empty = {f: np.empty(0, dtype=np.int64 if f in ("start", "end") else np.float64) for f in FIELDS}
     path = path_of(size, scope, root)
     rp = reply(size, root, at) if market(size, arch) else None   # THE SESSION UNDER WAY IS THE MARKET'S ONE REPLY, or the name's tail
     tl = None if rp is not None else _tail_standing(size, scope, arch, root)
-    stop = min(t1, rp["since"]) if rp is not None else (t1 if tl is None else min(t1, tl["since"]))
-    try:                                                     # the rows and, of a file built from another, its table: one generation
-        h, got = _steady(path, lambda fh, h_: (_rows_in(fh, h_, int(t0), stop), _bound(fh, h_, _generation(fh)[0]) if "src" in h_ else None))
+    since = rp["since"] if rp is not None else (None if tl is None else tl["since"])
+    stop = t1 if since is None else min(t1, since)
+    whole = _whole_sessions_end(t0, stop) if want is not False else stop   # a reading names whole sessions: the rows of one cut at the stop are read through its end
+    built = not published(size, arch)
+
+    def settled_of(fh, h_):                                  # the rows, and the table where it is asked: one generation
+        g = _generation(fh)[0]
+        if want is False:
+            bound = _bound(fh, h_, g, False) if built else None
+            current = bool(bound) and _current_with_pack(size, scope, h_, arch, root)
+            return _rows_in(fh, h_, t0, stop), (None if current or not bound else _bound(fh, h_, g)), current
+        tab_ = _bound(fh, h_, g)
+        rows_ = _rows_in(fh, h_, t0, stop) if want else None
+        own_ = None
+        if tab_ is None:                                     # rows written by code that knows no table: what its table would be, from the rows
+            got_ = _rows_in(fh, h_, t0, whole)
+            own_ = held_sessions(got_) if got_ is not None else np.empty((0, _ENTRY), dtype=np.int64)
+        current = built and tab_ is not None and _current_with_pack(size, scope, h_, arch, root)
+        return rows_, (tab_, own_), current
+    try:
+        h, got = _steady(path, settled_of)
     except FileNotFoundError:
         h, got = None, None
-    settled, tab = (None, None) if got is None else got
     if h is None and market(size, arch) and path.exists():   # no pack of its own to read through: said at the pane, and asked of the refresh
         want_file(size, scope, root)
         raise ValueError("%s %s: its file is of another format, or a write was left part done; the refresh writes it again" % (size, scope))
+    settled, tabs, current = (None, None, False) if got is None else got
+    tab = tabs if want is False else (None if tabs is None else tabs[0])
+    behind = _behind(size, scope, h, tab, current, path, arch, root, t0, whole)
+    rd = None
+    if want is not False:
+        held = tab if tab is not None else (None if tabs is None else tabs[1])
+        parts_ = [] if held is None else [held[(held[:, 0] >= t0) & (held[:, 0] < stop)][:, [0, 2]]]
+        if behind is not None and len(behind):
+            mine = held_sessions(behind)
+            parts_.append(mine[(mine[:, 0] >= t0) & (mine[:, 0] < stop)][:, [0, 2]])
+        if since is not None and since < t1:                 # the session under way: the feed's, no identity
+            sa, sb = _session_stretches(list(_sessions_of([since])))[0]
+            if sb > t0:
+                parts_.append(np.array([[sa, UNDER_WAY]], dtype=np.int64))
+        rd = np.concatenate(parts_) if parts_ else np.empty((0, 2), dtype=np.int64)
+        rd = rd[rd[:, 1] != _NONE_HELD]
+        rd = rd[np.argsort(rd[:, 0], kind="stable")]
+        if want is None:
+            return None, rd
+    if behind is not None and whole != stop:
+        behind = behind[behind[:, 0] < stop]
     under = None
     if rp is not None:
         got = rp["index"].get(scope)
@@ -1257,28 +1322,44 @@ def read(size, scope, t0, t1, arch=None, root=None, at=None):
     elif tl is not None:
         under = tl["rows"]
     if under is not None:
-        under = under[(under[:, 0] >= int(t0)) & (under[:, 0] < t1)]
-    pieces = [x for x in (settled, _behind(size, scope, h, tab, path, arch, root, int(t0), stop), under) if x is not None and len(x)]
+        under = under[(under[:, 0] >= t0) & (under[:, 0] < t1)]
+    pieces = [x for x in (settled, behind, under) if x is not None and len(x)]
     m = np.concatenate(pieces) if len(pieces) > 1 else (pieces[0] if pieces else None)
     if m is None:
-        return empty
+        return empty, rd
     if len(pieces) > 1 and (np.diff(m[:, 0]) < 0).any():
         m = m[np.argsort(m[:, 0], kind="stable")]
-    return columns(m)
+    return columns(m), rd
+
+
+def _whole_sessions_end(t0, stop):
+    """The end of the last session beginning before `stop` (at least `stop`): a reading's rows are its sessions' whole rows."""
+    if stop <= t0:
+        return stop
+    return max(stop, int(_session_stretches(list(_sessions_of([stop - 1])))[0, 1]))
+
+
+def _current_with_pack(size, scope, h, arch, root):
+    """A BUILT FILE BEHIND NOTHING: current with its source (two headers, each beside its table, unread) and the source with its pack."""
+    src = source_of(size, None, arch)
+    sh, sbound = _table_at(path_of(src, scope, root), False)
+    return _current(h, True, src, sh, sbound) and (market(src, arch) or sh["pack_bytes"] == _pack_bytes(src, scope, arch, root))
 
 
 _LACKS = Memo(budget=64 * 1024 * 1024, weigh=lambda v: 4 * v[2].nbytes)   # str(path) -> (what it read: the pack's bytes and what the file holds, the sessions the file lacks, their stretches)
 _BEHIND = Memo(budget=256 * 1024 * 1024, weigh=lambda v: v[3].nbytes)   # str(path) -> (what it read, as _LACKS's, the first of the lacking sessions made, past the last, their rows in the file's cells)
 
 
-def _behind(size, scope, h, tab, path, arch, root, t0, t1):
+def _behind(size, scope, h, tab, current, path, arch, root, t0, t1):
     """THE SESSIONS THE PACK HOLDS AND THE FILE DOES NOT: the rows of those in [t0, t1), made in memory the way the file would make them (encode from the pack; a kept size _reduced from its source), written nowhere, kept here while what they were made from stands; what memory holds grows, so a making that reads a name's history at growing moments pays one reduce in all. What lies behind a file between two bring-ups (an old month asked just now, a day just taken in) and a file not made yet. A session the file holds in an older version is not one of them: its newer version comes with the bring-up, whole. A file not there is asked of the refresh (want_file).
-    A published file: the pack's own derivation, the frames it has not seen. A file built from another (`tab` its table of the read's generation, None where not bound): behind nothing when it is current with its source and the source with its pack (two headers); else the sessions its source holds settled, in its file or behind it, that the built file's table has no entry of (a table not bound: those it holds no row of). A reader never makes a table: where its source's is not bound it asks the pack, as it always has."""
+    A published file: the pack's own derivation, the frames it has not seen. A file built from another (`tab` its table of the read's generation, None where not bound or not loaded): behind nothing when `current` (_current_with_pack, asked by the read in the same generation: two headers, no entry loaded); else the sessions its source holds settled, in its file or behind it, that the built file's table has no entry of (a table not bound: those it holds no row of). A reader never makes a table: where its source's is not bound it asks the pack, as it always has."""
     if market(size, arch):
         return None
     own = published(size, arch)
     if not own and not keepable(size, arch):
         raise ValueError("%s: a size made of trading days is reduced from the day candles on each read, never kept" % size)
+    if current:                                              # a built file current with its source, and the source with its pack (the read's own word)
+        return None
     src = size if own else source_of(size, None, arch)
     pb = _pack_bytes(src, scope, arch, root)
     if pb is None:
@@ -1291,9 +1372,6 @@ def _behind(size, scope, h, tab, path, arch, root, t0, t1):
             return None
         key = (pb, n)
     else:
-        sh, sbound = _table_at(path_of(src, scope, root), False)
-        if _current(h, tab, src, sh, sbound) and (market(src, arch) or sh["pack_bytes"] == pb):
-            return None
         n = 0
         key = (pb, None if h is None else (h["src_id"] if tab is not None and h.get("src") == src else ("rows", h["rows"], os.stat(path).st_mtime_ns)))
     hit = _LACKS.get(str(path))
@@ -1408,12 +1486,12 @@ def bring_up(log=print, arch=None, root=None, asked=()):
         if time.time() - t_said > 60:
             t_said = time.time()
             log("the store: %s (%.0f s)" % (done, time.time() - t0))
-    for size in sizes(arch):
-        if not market(size, arch):
-            for scope in scopes(size, root):
-                h, bound = _table_at(path_of(size, scope, root), False)
-                if h is None or bound is None or h["pack_bytes"] != _pack_bytes(size, scope, arch, root):
-                    up(size, scope, "files")
+    for size in sizes(arch):                                 # EVERY FILE OF EVERY SIZE HAS ITS TABLE: a whole market's file is brought up by refresh_market, and made its table here where it has none
+        mk = market(size, arch)
+        for scope in scopes(size, root):
+            h, bound = _table_at(path_of(size, scope, root), False)
+            if h is None or bound is None or (not mk and h["pack_bytes"] != _pack_bytes(size, scope, arch, root)):
+                up(size, scope, "files")
     for size in kept_sizes(root, arch):
         src = source_of(size, None, arch)
         for scope in scopes(size, root):
@@ -1906,7 +1984,7 @@ def _selftest():
         said_f = str(ex)
     chk("A MARKET FILE OF ANOTHER FORMAT is said at the pane, never read as no candles, and asked of the refresh", said_f is not None and "another format" in said_f and ("1D", "A") in WANTED_FILES, said_f)
     done_f = bring_up(lambda *_: None, M, MS, asked=list(WANTED_FILES))
-    chk("...which writes it again", done_f["wanted"] == 1 and len(read_plain("1D", "A", 0, END, M, MS)["start"]) > 0, done_f)
+    chk("...which writes it again: the bring-up walks every file of the market's size too, and writes this one before the wants are asked", done_f["files"] == 1 and done_f["wanted"] == 0 and _table_at(pm_f)[1] is not None and len(read_plain("1D", "A", 0, END, M, MS)["start"]) > 0, done_f)
     # THE FROZEN WORLD (2026-10-31): a proving instance (exchange_time pinned) reads the machine's files as they are - never brought up to
     # the archive, never written - and every read, every session's asked moment, is cut at its moment; no tail is its
     was = XT._PINNED
@@ -2167,6 +2245,50 @@ def _selftest():
         quiet_f == {"rows": 0, "archive": 0, "reduced": 0, "table made": 0} and done_f["failed"] == 0 and done_f["files"] == 0 and done_f["kept"] == 0, (quiet_f, done_f))
     chk("...a pack moved by a frame of the session under way alone writes no built file: the source's header names its pack, nothing is reduced, every built file's bytes as they were",
         under_f["reduced"] == 0 and len(bytes_f) == 2 and all(p_.read_bytes() == bytes_f[str(p_)] for p_ in built_f) and pb_b.read_bytes() != src_f, under_f)
+    # g. THE IDENTITIES A READ ANSWERS: of every settled session, held_sessions of the rows answered (the file's, its table's); a session
+    # answered from behind has the identity the bring-up then writes for it, and the bring-up changes no identity a reading answers
+    settled_g = lambda r_: r_[r_[:, 1] != UNDER_WAY]
+    g_bad = []
+    for z in zs:
+        _cols_g, rd_g = read_reading(z, "B", 0, END, AB, SB)
+        own_g = held_sessions(ints(z, "B", SB))[:, [0, 2]]
+        own_g = own_g[own_g[:, 1] != _NONE_HELD]
+        if not np.array_equal(settled_g(rd_g), own_g) or not np.array_equal(settled_g(rd_g), table(z, "B", SB)[1][:, [0, 2]][table(z, "B", SB)[1][:, 2] != _NONE_HELD]) or not np.array_equal(reading(z, "B", 0, END, AB, SB), rd_g):
+            g_bad.append((z, "read", settled_g(rd_g).tolist(), own_g.tolist()))
+    arc.add(rep("B", d[3], d[3], bars_at(d[3], [0, 2, 7], 4.0), asked=step_b + 180), AB)   # a settled session the files do not hold yet: answered from behind
+    first_g = int(_session_stretches([d[3]])[0, 0])
+    behind_g = {z: reading(z, "B", 0, END, AB, SB) for z in zs}
+    lacked_g = [z for z in zs if first_g in held_sessions(ints(z, "B", SB))[:, 0].tolist()]   # the files hold it not yet: what was answered was made in memory
+    bring_up(quiet, AB, SB)
+    for z in zs:
+        after_g = reading(z, "B", 0, END, AB, SB)
+        ent_g = table(z, "B", SB)[1]
+        ent_g = ent_g[ent_g[:, 0] == first_g]
+        if first_g not in settled_g(behind_g[z])[:, 0].tolist() or not np.array_equal(behind_g[z], after_g) or len(ent_g) != 1 or int(ent_g[0, 2]) != int(behind_g[z][behind_g[z][:, 0] == first_g][0, 1]):
+            g_bad.append((z, "behind", behind_g[z].tolist(), after_g.tolist()))
+    chk("THE IDENTITIES A READ ANSWERS: at every size, read_reading's identity of each settled session is held_sessions of the rows it answered and the table's entry, reading answers the same "
+        "without the rows; a session answered from behind (the pack holds it, the files not yet) has the identity the bring-up then writes, and that bring-up changes no identity a reading answers",
+        g_bad == [] and lacked_g == [], (g_bad, lacked_g))
+    # A READ OF A CURRENT BUILT FILE: two headers, each beside its bound table unread - no entry loaded, nothing digested
+    loaded_g = {"entries": 0, "digested": 0}
+    was_g = {"_bound": globals()["_bound"], "_whole": globals()["_whole"]}
+
+    def bound_g(fh_, h_, g_, whole=True):
+        loaded_g["entries"] += 1 if whole else 0
+        return was_g["_bound"](fh_, h_, g_, whole)
+
+    def whole_g(*a_, **k_):
+        loaded_g["digested"] += 1
+        return was_g["_whole"](*a_, **k_)
+    globals().update({"_bound": bound_g, "_whole": whole_g})
+    try:
+        cur_g = [z for z in zs[1:] if _current_with_pack(z, "B", table(z, "B", SB)[0], AB, SB)]
+        loaded_g.update({k_: 0 for k_ in loaded_g})
+        rows_g = [len(read(z, "B", 0, END, AB, SB)["start"]) for z in zs[1:]]
+    finally:
+        globals().update(was_g)
+    chk("A READ OF A CURRENT BUILT FILE loads no entry of any table and digests nothing: two headers, each beside its table bound and unread",
+        cur_g == zs[1:] and loaded_g == {"entries": 0, "digested": 0} and all(n_ > 0 for n_ in rows_g), (cur_g, loaded_g, rows_g))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

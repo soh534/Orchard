@@ -99,7 +99,7 @@ def _facts_roots():
 def _cube_code():
     """The code a cube's cells are laid by: the one read of a name's candles, their laying on the slots, the fields kept."""
     import kept
-    return hashlib.sha256((kept.code_id(_cells_of, lay, _digests) + repr(FIELDS)).encode()).hexdigest()
+    return hashlib.sha256((kept.code_id(_cells_of, lay, _digests, _Reading, _remember) + repr(FIELDS)).encode()).hexdigest()
 
 
 def facts_path():
@@ -148,7 +148,7 @@ def sweep_cubes(json_p):
     stem = json_p.stem
     gone = []
     for p in json_p.parent.glob(stem + "*"):
-        if p.suffix in (".bin", ".cells") and p.stem != keep and (p.stem == stem or p.name.startswith(stem + "~")):
+        if p.suffix in (".bin", ".cells", ".read") and p.stem != keep and (p.stem == stem or p.name.startswith(stem + "~")):
             try:
                 p.unlink()
                 gone.append(p.name)
@@ -385,9 +385,10 @@ def _cells_of(name, size, a, b, parts, world):
     (its securities' tickers, splits and lives) and nothing it holds. A ROW LAID AGAIN IS READ FROM THE STORE, NEVER FROM THE CUBE IT IS
     LAID INTO: every record the accessor reads asks the world it is read through for the cells it holds (world.held_rows - a reader's
     record walked by an execution), so a world with cells answered the laying with the row it was replacing; a world of records alone
-    holds no cube at any size (_holder), so no record, memo or window can answer a laying with cells."""
+    holds no cube at any size (_holder), so no record, memo or window can answer a laying with cells. -> (the columns, what they were read
+    from: candles.read_reading's (k0, firsts, ids), one identity per trading day, kept beside the cells - _Reading)."""
     import candles
-    return candles.rows(name, size, a, b, parts, False, False, world={"by_t": world["by_t"]})
+    return candles.read_reading(name, size, a, b, parts, {"by_t": world["by_t"]})
 
 
 def lay(slot_starts, starts, cols, cube_row, fields=FIELDS):
@@ -464,6 +465,104 @@ def _digest_map(cube_path, shape, mode="r"):
     return mapped
 
 
+MIXED = int.from_bytes(hashlib.blake2b(b"a trading day laid from two reads", digest_size=8).digest(), "little", signed=True)   # a day whose cells came from two reads that differ: equal to no reading, so the next pass reads it again
+READ_HEAD = DIGEST_HEAD + 16                             # bytes at the front of a reading file: the lay it belongs to, then its rows and trading days (int64 x 2)
+
+
+def _reading_file(cube_path):
+    """The file beside a cube holding what each row read: one identity per trading day (candles.read_reading)."""
+    return Path(cube_path).with_suffix(".read")
+
+
+class _Reading:
+    """WHAT EACH ROW READ, BESIDE ITS CELLS (the keeper's alone: no reader maps it): for each row and each trading day from the json's
+    read_from (a calendar index, the first day a whole row's read reads) the identity of what its cells were read from - the one accessor's
+    read_reading, written with the cells, before the row is listed as laid. Made wider in a new file, what it held copied in, when a read
+    reaches past the days it has room for; a file whose head names another lay is none (the cube is another format: laid anew)."""
+
+    def __init__(self, cube_path, rows, new=False):
+        self.p, self.head, self.rows, self.mm = _reading_file(cube_path), _digest_head(cube_path), int(rows), None
+        if new:
+            self._make(0)
+            return
+        try:
+            with open(self.p, "rb") as f:
+                got = f.read(READ_HEAD)
+        except FileNotFoundError:
+            got = b""
+        if len(got) != READ_HEAD or got[:DIGEST_HEAD] != self.head:
+            raise ValueError("%s: no reading of this lay beside its cells" % Path(cube_path).name)
+        shape = tuple(int(x) for x in np.frombuffer(got[DIGEST_HEAD:], dtype=np.int64))
+        self.mm = np.memmap(self.p, dtype=np.int64, mode="r+", offset=READ_HEAD, shape=shape)
+
+    def _make(self, width):
+        old = None if self.mm is None else np.array(self.mm)
+        self.mm = None
+        tmp = self.p.with_name(self.p.name + ".%d.tmp" % os.getpid())
+        with open(tmp, "wb") as f:
+            f.write(self.head + np.array([self.rows, width], dtype=np.int64).tobytes())
+            f.truncate(READ_HEAD + self.rows * width * 8)
+        mm = np.memmap(tmp, dtype=np.int64, mode="r+", offset=READ_HEAD, shape=(self.rows, width))
+        mm[:] = MIXED
+        if old is not None:
+            mm[:old.shape[0], :old.shape[1]] = old
+        mm.flush()
+        del mm
+        fileio.replace(tmp, self.p)
+        self.mm = np.memmap(self.p, dtype=np.int64, mode="r+", offset=READ_HEAD, shape=(self.rows, width))
+
+    def get(self, r, c0, n):
+        """Row r's identities of n days from column c0; MIXED past what it holds."""
+        out = np.full(n, MIXED, dtype=np.int64)
+        w = self.mm.shape[1]
+        if c0 < w:
+            out[:min(n, w - c0)] = self.mm[r, c0:min(c0 + n, w)]
+        return out
+
+    def put(self, r, c0, ids):
+        if c0 + len(ids) > self.mm.shape[1]:
+            self._make(c0 + len(ids) + max(64, (c0 + len(ids)) // ROOM))
+        self.mm[r, c0:c0 + len(ids)] = ids
+
+    def flush(self):
+        self.mm.flush()
+
+    def close(self):
+        self.mm.flush()
+        self.mm = None
+
+
+def _remember(rm, r, rd, base, starts, jlo):
+    """ROW r READ `rd` (candles.read_reading's (k0, firsts, ids)) INTO ITS CELLS FROM SLOT jlo: its reading written for those days. A read
+    begun inside a trading day whose earlier cells the row already holds (a slot before jlo begins in that day) keeps that day's identity
+    only where the two reads agree; else MIXED, read again by the next pass."""
+    k0, firsts, ids = rd
+    ids = np.array(ids, dtype=np.int64)
+    if len(ids) and jlo > 0 and int(starts[jlo - 1]) >= int(firsts[0]) and rm.get(r, k0 - base, 1)[0] != ids[0]:
+        ids[0] = MIXED
+    rm.put(r, k0 - base, ids)
+
+
+def _to_read_again(rows, rm, base, size, a, b, world, ends):
+    """WHAT TO READ AGAIN, ONE ANSWER FOR THE MATRIX AND THE UNIVERSES' CUBES: for each (name, its row) laid over [a, b), what it read
+    (its reading) against what the one accessor reads there now (candles.reading: the store's tables, no row) - {name: the slot holding
+    the first trading day whose identities differ, either way: a session it read that the store no longer answers, one the store answers
+    that it never read, a session answered otherwise}. Nothing moved, nothing answered and no row of any file read."""
+    import candles
+    out = {}
+    if b <= a:
+        return out
+    by_t = {"by_t": world["by_t"]}
+    for t, r in rows:
+        k0, firsts, ids = candles.reading(t, size, a, b, by_t)
+        if not len(ids):
+            continue
+        differ = np.flatnonzero(rm.get(r, k0 - base, len(ids)) != ids)
+        if len(differ):
+            out[t] = int(np.searchsorted(ends, int(firsts[differ[0]]), side="right"))
+    return out
+
+
 def cube_inputs(facts):
     """WHAT A CUBE IS LAID FROM, IN THE FACTS (2026-10-19): the facts' span, and each security's id, whether it holds its ticker, its
     tickers over time, its splits and its life - what a read of its candles needs (candles.store_records: the tickers it is asked by, the
@@ -475,7 +574,7 @@ def cube_inputs(facts):
 def build_matrix(size="1D", set_name=SET, parts=EVERY_PART, log=print, progress=None):
     """THE MATRIX BUILD: every security of the newest facts at `size` over the facts' span, each read through the one accessor and laid on the slots of the one cut. CONTINUED IN PLACE (2026-11-04,
     keep_cube's law: one new session wrote a whole new 3 GB cube, 354-1473 s of the worker's core, and every derivation went cold): the slots new since the json listed them are laid for
-    every row, the cube's digests with them; a row is laid again whole only when its own inputs moved (a split, a ticker's stretch); what the store logged a rewrite of (_rewritten) is read again from the slot it took again; a name new to the
+    every row, the cube's digests with them; a row is laid again whole only when its own inputs moved (a split, a ticker's stretch); a row whose reading (each trading day's identity of what its cells were read from, kept beside them: _Reading) differs from what the store answers now (_to_read_again) is read again from the first slot that differs; a name new to the
     facts takes a free row; and the json, read whole by every reader and naming what they may read, is replaced last. Newer facts that move nothing a cell holds (a share count, a name) only
     pair the cube with them: nothing read, the same file, a new json. A CUBE IS LAID AGAIN - A NEW FILE, its room for the names and slots to come - only when the code that decides a cell changed
     (_cube_code), the calendar's slots moved under the ones it has, or the room ran out. THE SLOTS END WHERE THE RECORDS REACH (2026-11-07,
@@ -509,15 +608,17 @@ def build_matrix(size="1D", set_name=SET, parts=EVERY_PART, log=print, progress=
         why = "its rows are full"
     t_start = time.time()
     if why is None:
-        return _continue_matrix(cur, json_p, facts, inputs, ident, b, starts, ends, parts, log, progress, cs)
+        return _continue_matrix(cur, json_p, facts, inputs, ident, b, starts, ends, parts, log, progress)
     n = len(secs)
     log(f"the matrix of {set_name} at {size}: {why} - laying {n} securities x {m} slots ({XT.wall(a)} .. {XT.wall(b)})")
     cube = np.full((n, m, len(FIELDS)), np.nan, dtype=np.float64)
     first = np.full(n, -1, dtype=np.int64)
     last = np.full(n, -1, dtype=np.int64)
     digests = np.empty((n, m, 2), dtype=np.uint64)
+    reads = []
     for i, f in enumerate(secs):
-        cols = _cells_of(f["t"], size, a, b, parts, ident)
+        cols, rd = _cells_of(f["t"], size, a, b, parts, ident)
+        reads.append(rd)
         fl = lay(starts, cols["start"], cols, cube[i])
         if fl is not None:
             first[i], last[i] = fl
@@ -545,8 +646,13 @@ def build_matrix(size="1D", set_name=SET, parts=EVERY_PART, log=print, progress=
     out_d[:laid_n, :m] = digests[keep]
     out_d.flush()
     del out_d
+    base = reads[0][0] if reads else 0                                         # every row read whole from the span's start: one first trading day
+    rm = _Reading(cube_p, room[0], new=True)
+    for r_, i in enumerate(np.flatnonzero(keep)):
+        _remember(rm, r_, reads[i], base, starts, 0)
+    rm.close()
     fileio.write_json(json_p, {"size": size, "set": set_name, "parts": list(parts), "shape": list(room), "ids": ids_kept, "starts": starts.tolist(), "ends": ends.tolist(), "first": first[keep].tolist(), "last": last[keep].tolist(),
-                               "file": cube_p.name, "facts_built": facts["built"], "built": built, "laid_from": {"code": code}, "fix_seq": cs.fix_seq(), "laid": {t: inputs[t] for t in ids_kept}})   # the json is read whole, never mapped: replaced under its readers
+                               "file": cube_p.name, "facts_built": facts["built"], "built": built, "laid_from": {"code": code}, "read_from": int(base), "laid": {t: inputs[t] for t in ids_kept}})   # the json is read whole, never mapped: replaced under its readers
     gone = sweep_cubes(json_p)
     log(f"wrote {json_p.parent.name}/{cube_p.name} ({np.prod(room) * 8 / 1e9:.2f} GB: {laid_n} securities x {m} slots, room for {room[0] - laid_n} and {room[1] - m}) in {time.time() - t_start:.0f}s" + (f"; swept {', '.join(gone)}" if gone else ""))
     return {"securities": laid_n, "slots": m, "bytes": int(np.prod(room)) * 8, "laid": why}
@@ -559,24 +665,28 @@ def _laid_end(facts, ident, size, parts):
     return min(int(facts["span"][1]), candles.reached_through(size, [f["t"] for f in facts["securities"]], ident, parts))
 
 
-def _continue_matrix(cur, json_p, facts, inputs, ident, b, starts, ends, parts, log, progress, cs):
+def _continue_matrix(cur, json_p, facts, inputs, ident, b, starts, ends, parts, log, progress):
     """The cube on disk brought up to the facts, in place (see build_matrix), the json last; its slots through b. -> what it did."""
     size = cur["size"]
     m_old, m = len(cur["starts"]), len(starts)
-    fix_seq = cs.fix_seq()
     laid = dict(cur["laid"])
     row_of = {t: i for i, t in enumerate(cur["ids"])}
     again = {f["t"] for f in facts["securities"] if f["t"] in row_of and laid[f["t"]] != inputs[f["t"]]}
     joined = [f["t"] for f in facts["securities"] if f["t"] not in row_of]
-    moved = {t: j for t, j in _rewritten(cur["fix_seq"], facts, cs, size, ends, XT.Calendar.xnys()).items() if t in row_of and t not in again and j < min(m_old, m)}
-    t_start = time.time()
-    if m == m_old and not again and not joined and not moved:
-        fileio.write_json(json_p, dict(cur, facts_built=facts["built"], paired=time.strftime("%Y-%m-%dT%H:%M:%S"), fix_seq=fix_seq))
-        log(f"the matrix of {cur['set']} at {size}: nothing it holds moved ({cur['file']}, laid {cur['built']}) - paired with the facts of {facts['built']}")
-        return {"securities": len(cur["ids"]), "slots": m, "bytes": 0, "paired": cur["file"]}
     a = int(facts["span"][0])
     file_ = json_p.parent / cur["file"]
     shape = tuple(cur["shape"])
+    base = int(cur["read_from"])
+    rm = _Reading(file_, shape[0])
+    stood = min(m_old, m)                                                      # THE STRETCH EVERY ROW WAS LAID OVER AND STILL LISTS: what it read there against what the store answers now
+    moved = {t: j for t, j in _to_read_again([(f["t"], row_of[f["t"]]) for f in facts["securities"] if f["t"] in row_of and f["t"] not in again], rm, base, size, a,
+                                             int(cur["ends"][stood - 1]) if stood else a, ident, ends).items() if j < stood}
+    t_start = time.time()
+    if m == m_old and not again and not joined and not moved:
+        rm.close()
+        fileio.write_json(json_p, dict(cur, facts_built=facts["built"], paired=time.strftime("%Y-%m-%dT%H:%M:%S")))
+        log(f"the matrix of {cur['set']} at {size}: nothing it holds moved ({cur['file']}, laid {cur['built']}) - paired with the facts of {facts['built']}")
+        return {"securities": len(cur["ids"]), "slots": m, "bytes": 0, "paired": cur["file"]}
     cube = np.memmap(file_, dtype=np.float64, mode="r+", shape=shape)
     digests = _digest_map(file_, shape, "r+")
     ids, first, last = list(cur["ids"]), list(cur["first"]), list(cur["last"])
@@ -588,7 +698,7 @@ def _continue_matrix(cur, json_p, facts, inputs, ident, b, starts, ends, parts, 
             done["stepped_back"] += 1
 
     def whole(t, r):                                                           # a row laid from its first candle; one with no candle at all is no row
-        cols = _cells_of(t, size, a, b, parts, ident)
+        cols, rd = _cells_of(t, size, a, b, parts, ident)
         block = np.full((m, len(FIELDS)), np.nan)
         fl = lay(starts, cols["start"], cols, block)
         if fl is None and r is None:
@@ -596,6 +706,7 @@ def _continue_matrix(cur, json_p, facts, inputs, ident, b, starts, ends, parts, 
         r = len(ids) if r is None else r
         cube[r, :m, :] = block
         digests[r, :m] = _digests(block[None], starts, FIELDS)[0]
+        _remember(rm, r, rd, base, starts, 0)
         if r == len(ids):
             ids.append(t)
             first.append(-1)
@@ -615,7 +726,8 @@ def _continue_matrix(cur, json_p, facts, inputs, ident, b, starts, ends, parts, 
             block = np.full((m - lo, len(FIELDS)), np.nan)
             fl = None
             if t in in_facts:                                                  # a security the facts no longer hold has no candle to come: nothing is read for it
-                cols = _cells_of(t, size, int(starts[lo]), b, parts, ident)
+                cols, rd = _cells_of(t, size, int(starts[lo]), b, parts, ident)
+                _remember(rm, r, rd, base, starts, lo)
                 on = cols["start"] >= starts[lo]                               # the accessor answers every candle overlapping the stretch; the row holds those begun in it
                 if not on.all():
                     cols = {kk: v[on] for kk, v in cols.items()}
@@ -638,8 +750,9 @@ def _continue_matrix(cur, json_p, facts, inputs, ident, b, starts, ends, parts, 
             done["joined"] += 1
     cube.flush()
     digests.flush()
+    rm.close()
     del cube, digests
-    fileio.write_json(json_p, dict(cur, ids=ids, first=first, last=last, starts=starts.tolist(), ends=ends.tolist(), facts_built=facts["built"], fix_seq=fix_seq, laid=laid, brought=time.strftime("%Y-%m-%dT%H:%M:%S")))
+    fileio.write_json(json_p, dict(cur, ids=ids, first=first, last=last, starts=starts.tolist(), ends=ends.tolist(), facts_built=facts["built"], laid=laid, brought=time.strftime("%Y-%m-%dT%H:%M:%S")))
     log(f"the matrix of {cur['set']} at {size}: continued in place ({cur['file']}): {done['continued']} rows through {m} slots, {done['moved']} rewritten, {done['again']} laid again, {done['joined']} joined, {done['stepped_back']} ended where the reach stepped back, in {time.time() - t_start:.0f}s")
     return dict(done, securities=len(ids), slots=m, bytes=0, continued_in=cur["file"])
 
@@ -1168,7 +1281,7 @@ def held_files():
                 keep = _NAMED.put(key, Path(named).stem if named else "")   # a json is read again only when it moves (the disk line asks every 15 s)
         except (OSError, ValueError):
             continue
-        out += [p for p in j.parent.glob(j.stem + "~*") if p.suffix in (".bin", ".cells") and p.stem != keep]
+        out += [p for p in j.parent.glob(j.stem + "~*") if p.suffix in (".bin", ".cells", ".read") and p.stem != keep]
     folder = paths.kept_dir("members")
     if folder.exists():
         living = releases.codes("members")
@@ -1272,7 +1385,8 @@ def cube(size):
     """THE UNIVERSES' CUBE AT `size` AS IT STANDS ON DISK, or None: {names (its rows, in order), row, laid (name -> the hash of the inputs its
     row was laid from: the rows whose cells are whole), starts / ends (its slots: the one cut over every part of the trading day, from the
     facts' start through the calendar's end when it was laid), reach (the moment through which its cells are laid, AS OF THIS PROCESS'S NOW),
-    cube (memory-mapped, read only - a row not in `laid` and a cell past `reach` are never read), fix_seq, laid_from, file, built}. Loaded
+    cube (memory-mapped, read only - a row not in `laid` and a cell past `reach` are never read), read_from (the calendar index of the first
+    trading day of each row's reading, kept beside the cells for the keeper alone: _Reading), laid_from, file, built}. Loaded
     again when its json changed (keep_cube writes the cells in place and the json last).
     A CUBE IS READ AS OF NOW: the machine's refresh lays a cube on as each slot ends, past a frozen instance's moment, and what it laid after
     that moment is the future there. So the reach read here is never past now, and every reader of the cube - held_rows, laid_through,
@@ -1295,7 +1409,7 @@ def cube(size):
     mm = np.memmap(j.parent / d["file"], dtype=np.float64, mode="r", shape=tuple(d["shape"]))
     c = {"size": d["size"], "names": d["names"], "row": {t: i for i, t in enumerate(d["names"])}, "laid": d["laid"],
          "starts": np.array(d["starts"], dtype=np.int64), "ends": np.array(d["ends"], dtype=np.int64), "reach": min(int(d["reach"]), XT.now_ns()),
-         "brought": d.get("brought"), "cube": mm, "digests": _digest_map(j.parent / d["file"], d["shape"]), "fix_seq": d["fix_seq"], "laid_from": d["laid_from"], "file": d["file"], "built": d["built"], "facts_built": d["facts_built"]}
+         "brought": d.get("brought"), "cube": mm, "digests": _digest_map(j.parent / d["file"], d["shape"]), "read_from": d.get("read_from"), "laid_from": d["laid_from"], "file": d["file"], "built": d["built"], "facts_built": d["facts_built"]}
     with _CUBES_LOCK:
         _CUBES[str(size)] = (mt, c)
     return c
@@ -1344,30 +1458,6 @@ def _inputs_of(facts):
             for f in facts["securities"]}
 
 
-def _rewritten(seq, facts, cs, size, ends, cal):
-    """WHAT THE STORE REWROTE SINCE A CUBE READ IT (2026-11-04: the vendor revises a session for a day or two and later still, so no candle is ever final, and a rewrite of a record kept as whole-market replies is logged under the market's scope, which named no row: such a row
-    never took the revision): the fix log after `seq`, {name: the first slot it took again}. A fix names one ticker, or under the market's scope every name; only a record this cube's candles can be made of moves its cells."""
-    import polygon_fetch as pf
-    scopes = _scopes_of(facts)
-    names = [f["t"] for f in facts["securities"]]
-    out = {}
-    fixes = [fx for fx in cs.fixes_since(seq) if XT.nests(cal, fx["size"], size)]
-    for fx, (t0, _t1) in zip(fixes, XT.stretches(cal, [(fx["first"], fx["first"]) for fx in fixes])):     # the log speaks in trading days: the calendar's door into moments
-        j = int(np.searchsorted(ends, t0, side="right"))
-        for t in (names if fx["scope"] == pf.MARKET else scopes.get(str(fx["scope"]), ())):
-            out[t] = min(out.get(t, j), j)
-    return out
-
-
-def _scopes_of(facts):
-    """The store's scopes (the tickers a security's candles are filed under) -> the names that carried them."""
-    out = {}
-    for f in facts["securities"]:
-        for st in f["stretches"]:
-            out.setdefault(str(st[0]).replace("-", "."), set()).add(f["t"])
-    return out
-
-
 MACHINE_ROOM = 100 * 10 ** 9
 
 
@@ -1391,7 +1481,8 @@ _LAYS = Memo(cap=64)                                                            
 
 def last_lay():
     """THE BYTES THE LAST LAYING WROTE - the machine's next large write, as measured (the keeper's need, keeper.py): of every matrix json under the world (a lay under
-    way's too), the one whose lay was built last; its cube and the digests beside it, as the disk holds them. A lay allocates its whole room when its files are made,
+    way's too), the one whose lay was built last; its cube, the digests and the reading beside it, as the disk holds them (a lay of an
+    earlier format wrote no reading). A lay allocates its whole room when its files are made,
     so these are the bytes it wrote. -> {"file", "built", "bytes"}, or None while the world holds no cube."""
     best = None
     for j in WORLD.glob("*/*.json"):
@@ -1411,6 +1502,9 @@ def last_lay():
             n = cube_p.stat().st_size + _digest_file(cube_p).stat().st_size
         except FileNotFoundError:
             continue
+        rf = _reading_file(cube_p)
+        if rf.exists():
+            n += rf.stat().st_size
         if best is None or built > best["built"]:
             best = {"file": "%s/%s" % (j.parent.name, file_), "built": built, "bytes": n}
     return best
@@ -1439,7 +1533,8 @@ def keep_cube(size, log=print):
     facts' start through the calendar's end (every part of the trading day; an ask's parts are among them), one row per name the universes
     ever held (universe_names) with room for names that join; then CONTINUED IN PLACE at every call, the json last: the slots settled since
     its reach laid for every laid row, through the last candle every name's records have seen through (candles.reached_through); a name whose inputs changed (a split, a
-    ticker's stretch) laid again whole, one the store rewrote since read again from the slot it took again (_rewritten); a name the universes
+    ticker's stretch) laid again whole, one whose reading differs from what the store answers now read again from the first slot that
+    differs (_to_read_again: each row keeps beside its cells one identity per trading day of what it read, _Reading); a name the universes
     took in laid in a free row. Laid anew - a new file, the old swept once no process maps it - when this builder's code changed, the
     calendar's slots over the new stretch differ from the cube's (a changed holiday), the store's reach passed its last slot or its rows are
     full. The lay reads through the accessor as any reader does - the archive asked for what it lacks (the data worker's own pass is where
@@ -1466,15 +1561,14 @@ def keep_cube(size, log=print):
     names = universe_names(ds)
     code = _cube_code()
     final = candles.reached_through(size, names, ds)                       # THE WORLD LAYS ONLY THE CANDLES ITS RECORDS REACH (2026-11-07)
-    fix_seq = cs.fix_seq()
     j = cube_json(size)
     j.parent.mkdir(parents=True, exist_ok=True)
     a0 = int(mx["starts"][0])
+    in_names = set(names)
     with fileio.FileLock(j.with_suffix(".lock")):
         C = cube(size)
         why = _why_anew(C, size, names, final, code, cal)
         moved = {}
-        seq_from = fix_seq if C is None else C["fix_seq"]                     # A REVISION IS NOT LOST TO A RESTART (2026-11-04): the fix log's place as of before this pass, in every json along the way; only the last, the pass whole, names the new one
         under = j.with_suffix(".laying.json")                                 # A LAY SURVIVES A RESTART (2026-11-04: a lay of 3000 s beside a landing an hour would never finish): how far a new file over a standing cube has come, beside it
         if why is not None:
             span_end = XT.horizon(cal)                                       # through the calendar's end: room for every slot it knows
@@ -1490,10 +1584,11 @@ def keep_cube(size, log=print):
             if was is not None:                                               # the lay a restart stopped, continued: the rows it finished stand, each read again only if its inputs or its candles moved since
                 mm = np.memmap(j.parent / was["file"], dtype=np.float64, mode="r+", shape=tuple(was["shape"]))
                 dg = _digest_map(j.parent / was["file"], tuple(was["shape"]), "r+")
-                state = dict(was, fix_seq=fix_seq, facts_built=facts["built"])
-                seq_from = was["fix_seq"]
+                rm = _Reading(j.parent / was["file"], was["shape"][0])
+                state = dict(was, facts_built=facts["built"])
                 again = {t for t in names if was["laid"].get(t) != inputs.get(t)}
-                moved = {t: k_ for t, k_ in _rewritten(was["fix_seq"], facts, cs, size, ends, cal).items() if t not in again and t in was["laid"]}
+                row_w = {t: i for i, t in enumerate(was["names"])}
+                moved = _to_read_again([(t, row_w[t]) for t in names if t not in again and t in was["laid"]], rm, was["read_from"], size, a0, int(was["reach"]), ds, ends)
                 log(f"the universes' cube at {size}: {why} - continuing the lay in {was['file']}: {len(was['laid'])} names laid, {len(again)} to go")
             else:
                 file = j.parent / (UNIVERSES_SET + "~" + built.replace("-", "").replace(":", "") + ".bin")
@@ -1506,21 +1601,22 @@ def keep_cube(size, log=print):
                     raise NoRoom("a lay here needs %.0f GB and the disk has %.0f GB free, %.0f GB of it the machine's room: not started" % (room["needs"] / 1e9, room["free"] / 1e9, room["reserve"] / 1e9))
                 mm = np.memmap(file, dtype=np.float64, mode="w+", shape=(cap, len(starts), len(FIELDS)))
                 dg = _digest_map(file, (cap, len(starts)), "w+")
+                rm = _Reading(file, cap, new=True)
                 state = {"size": size, "set": UNIVERSES_SET, "parts": list(EVERY_PART), "shape": [cap, len(starts), len(FIELDS)], "names": [], "laid": {},
-                         "starts": starts.tolist(), "ends": ends.tolist(), "reach": a0, "file": file.name, "built": built, "fix_seq": fix_seq,
+                         "starts": starts.tolist(), "ends": ends.tolist(), "reach": a0, "file": file.name, "built": built, "read_from": None,
                          "laid_from": {"code": code}, "facts_built": facts["built"]}
-                seq_from = fix_seq
                 again = set(names)
                 log(f"the universes' cube at {size}: {why} - laying {len(names)} names x {len(starts)} slots ({XT.wall(a0)} .. {XT.wall(span_end)}), room for {cap - len(names)} more")
         else:
             starts, ends = C["starts"], C["ends"]
             mm = np.memmap(j.parent / C["file"], dtype=np.float64, mode="r+", shape=C["cube"].shape)
             dg = _digest_map(j.parent / C["file"], C["cube"].shape, "r+")
+            rm = _Reading(j.parent / C["file"], C["cube"].shape[0])
             state = {"size": size, "set": UNIVERSES_SET, "parts": list(EVERY_PART), "shape": list(C["cube"].shape), "names": list(C["names"]), "laid": dict(C["laid"]),
-                     "starts": starts.tolist(), "ends": ends.tolist(), "reach": C["reach"], "file": C["file"], "built": C["built"], "fix_seq": fix_seq,
+                     "starts": starts.tolist(), "ends": ends.tolist(), "reach": C["reach"], "file": C["file"], "built": C["built"], "read_from": C["read_from"],
                      "laid_from": {"code": code}, "facts_built": facts["built"], "brought": C.get("brought")}
             again = {t for t in names if t not in C["laid"] or C["laid"][t] != inputs.get(t)}
-            moved = {t: j for t, j in _rewritten(C["fix_seq"], facts, cs, size, ends, cal).items() if t not in again and t in C["row"]}
+            moved = _to_read_again([(t, C["row"][t]) for t in names if t not in again], rm, C["read_from"], size, a0, int(C["reach"]), ds, ends)
         for t in names:
             if t not in state["names"]:
                 state["names"].append(t)
@@ -1542,13 +1638,16 @@ def keep_cube(size, log=print):
                     state["laid"][t] = inputs[t]                            # nothing settled yet to lay: whole by construction
                 continue
             with candles.lacking() as q:
-                cols = _cells_of(t, size, lo, reach, EVERY_PART, ds)
+                cols, rd = _cells_of(t, size, lo, reach, EVERY_PART, ds)
             if q.lacked:
                 done["lacking"] += 1
                 state["laid"].pop(t, None)                                  # read through the accessor until the archive holds it whole
                 pending.discard(t)
                 continue
             r = row_of[t]
+            if state["read_from"] is None:                                    # a new lay's first row, read whole from the facts' start: the first trading day every whole read reads
+                state["read_from"] = int(rd[0])
+            _remember(rm, r, rd, state["read_from"], starts, jlo)
             on = (cols["start"] >= starts[jlo]) & (cols["start"] <= starts[jhi - 1])   # the accessor answers every candle overlapping [lo, reach); the cube holds those begun in it
             if not on.all():
                 cols = {kk: v[on] for kk, v in cols.items()}
@@ -1567,11 +1666,13 @@ def keep_cube(size, log=print):
             if time.time() - t_json > JSON_EVERY:                           # a long lay: the names laid so far serve (while the cube on disk still holds names this one lacks, they wait beside it, for a restart to continue) - whole rows through the new reach, continued rows through the old one until all are
                 mm.flush()
                 dg.flush()
-                fileio.write_json(under if held else j, dict(state, fix_seq=seq_from, laid={t_: h_ for t_, h_ in state["laid"].items() if t_ not in pending}, reach=reach if why is not None else old_reach))
+                rm.flush()
+                fileio.write_json(under if held else j, dict(state, laid={t_: h_ for t_, h_ in state["laid"].items() if t_ not in pending}, reach=reach if why is not None else old_reach))
                 t_json = time.time()
                 log(f"  {size} {k + 1}/{len(order)} ({time.time() - t_start:.0f}s)")
         mm.flush()
         dg.flush()
+        rm.close()
         del mm, dg
         state["reach"] = reach
         state["brought"] = time.strftime("%Y-%m-%dT%H:%M:%S")
@@ -1667,7 +1768,7 @@ def bring_up_cubes(asked=(), log=print):
     stand, _anew, _first, nobody = _cube_work(asked, log)
     for z in nobody:
         p = size_folder(z)
-        back = {q.name: _bytes_back(q) for q in p.glob(UNIVERSES_SET + "*") if q.suffix in (".bin", ".cells")}
+        back = {q.name: _bytes_back(q) for q in p.glob(UNIVERSES_SET + "*") if q.suffix in (".bin", ".cells", ".read")}
         gone = sweep_cubes(p / (UNIVERSES_SET + ".json"))
         if gone:
             log(f"the universes' cube at {z}: no json and no one asks - swept {', '.join(gone)}, {sum(back[n] for n in gone) / 1e9:.1f} GB given back")
@@ -2200,12 +2301,12 @@ def _relaid_selftest(chk):
     td = Path(tempfile.mkdtemp(prefix="orchard-relaid-"))
     state = {}
     reads = []
-    real = (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen, candles._held, ingest.live_tail, candles.rows, G["load_facts"], G["universe_names"], G["WORLD"])
-    plain_rows = candles.rows
+    real = (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen, candles._held, ingest.live_tail, candles.read_reading, G["load_facts"], G["universe_names"], G["WORLD"])
+    plain_rows, plain_read = candles.rows, candles.read_reading
 
     def counted_rows(sid, *a, **k):                                           # every read the laying makes, by name (the read itself the real one)
         reads.append(sid)
-        return plain_rows(sid, *a, **k)
+        return plain_read(sid, *a, **k)
 
     def asked(*a, **k):
         raise RuntimeError("the rig's store asked the archive or the feed: %r" % (a,))
@@ -2235,7 +2336,7 @@ def _relaid_selftest(chk):
         G["load_facts"] = lambda built=None: state["facts"]
         G["universe_names"] = lambda ds_: ["A", "S"]
         dq._load = lambda: state["ds"]
-        candles.rows = counted_rows
+        candles.read_reading = counted_rows
         for z in sizes:
             kept_dir, fresh_dir = td / ("kept-%d" % len(out)), td / ("fresh-%d" % len(out))
             state["facts"], state["ds"] = before, world_of(before)
@@ -2275,7 +2376,7 @@ def _relaid_selftest(chk):
         import traceback
         out["error"] = "%s: %s %s" % (type(ex).__name__, ex, traceback.format_exc()[-600:])
     finally:
-        (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen, candles._held, ingest.live_tail, candles.rows, G["load_facts"], G["universe_names"], G["WORLD"]) = real
+        (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen, candles._held, ingest.live_tail, candles.read_reading, G["load_facts"], G["universe_names"], G["WORLD"]) = real
         _CUBES.clear()
     for z in sizes:
         o = out.get(z)
@@ -2290,6 +2391,238 @@ def _relaid_selftest(chk):
         chk("...a reader after it (the accessor, no world handed in) reads the split's candles from the cube (%s)" % z, o["reader"] and o["split_read"], {k: o[k] for k in ("reader", "split_read")})
         chk("...A CUBE LAID BY OLDER CODE WITH A ROW STANDING WRONG UNDER ITS NEW INPUTS COMES RIGHT BY THE RULE (%s): the builder changed, laid anew, S's row that of the fresh cube" % z,
             o["anew"] == "the builder changed" and o["anew_right"], {k: o[k] for k in ("anew", "anew_right")})
+
+
+def _reading_selftest(chk):
+    """A ROW NAMES WHAT IT READ, through the real store, the real accessor, the matrix and the universes' cube, the fix log silenced at
+    every write (log_fix a no-op) - over three names' minutes (each name's own frames, a kept size built from them) and over the whole
+    market's replies (one frame a session for every name, brought up through refresh_market: f): (a) the newest session taken in empty
+    then returned in full; (b) one session of one name replaced by others of the same count; (c) a pass with nothing moved; (g) a session
+    read from behind (the pack holds it, the files not yet), then the bring-up that writes it: no row read again; (d) after every step
+    both keepers and a cube laid fresh into an empty folder agree cell for cell; THE ACCESSOR'S SEAM after every step: the reading asked
+    without a row equals the one answered with the rows, a change moves its own day's identity and no other's, a stretch ending at no
+    candle's end is refused; (e) a lay a restart stopped, a session of a finished row changed meanwhile: the rows finished stand, that one
+    is read again from that session, the rest laid."""
+    for market in (False, True):
+        _rig_reading(chk, market)
+
+
+def _rig_reading(chk, market):
+    import json as _json
+    import tempfile
+    import candles
+    import candle_store as cs
+    import candles_archive as arc
+    import dataset_query as dq
+    import ingest
+    import paths as _p
+    cal = XT.Calendar.xnys()
+    G = globals()
+    z = XT.size_named(1, "day") if market else XT.size_named(1, "hour")
+    kind = "the whole market's replies at %s" % z if market else "each name's minutes, kept at %s" % z
+    days = [d for d in cal.dates if d >= "2024-03-04"][:6]
+    hhmm = ("08:00", "09:30", "10:45", "12:15", "14:00", "15:59", "17:30")
+    names = ("A", "B", "C")
+    when = {"t": XT.et(days[3], "20:00")}                                     # the machine's clock: moved as sessions land
+    ms = 1_000_000
+
+    def bars(nm, d, base=50.0):
+        if market:
+            return [{"T": nm, "t": XT.parts_ns(cal, d)[2] // ms, "o": base, "h": base * 1.01, "l": base * 0.99, "c": base + 1, "v": 1000.0, "vw": base, "n": 10}]
+        return [{"t": XT.et(d, hm) // ms, "o": base, "h": base * 1.01, "l": base * 0.99, "c": base + i, "v": 1000.0 + i, "vw": base, "n": 10} for i, hm in enumerate(hhmm)]
+
+    def add(d, by_name):                                                      # the frames of one session, asked once it settled: one for every name (the market's), or one a name
+        at = XT.et(cal.dates[cal.index(d) + 1], "02:00") // XT.NS
+        frames = [("@market", [c for nm in names for c in by_name.get(nm, [])])] if market else [(nm, c) for nm, c in by_name.items()]
+        for scope, cands in frames:
+            arc.add({"size": cs.archive_size(z if market else candles.FINEST), "scope": scope, "url": "rig", "asked": {"from": d, "to": d}, "asked_at": at, "got_at": at,
+                     "pages": [_json.dumps({"results": cands}).encode()]})
+    life0, end_ = int(XT.parts_ns(cal, days[0])[0]), int(XT.parts_ns(cal, days[-1])[3])
+    facts = {"built": "rig-reading", "span": [life0, end_], "securities": [{"t": nm, "holder": True, "stretches": [[nm, life0, end_]], "split_moments": [], "life": [life0, None]} for nm in names]}
+    by_t = dq.identity_of(cube_inputs(facts))["by_t"]
+    td = Path(tempfile.mkdtemp(prefix="orchard-reading-"))
+    real = (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen, candles._held, ingest.live_tail, cs.log_fix, cs._rows_in, G["load_facts"], G["universe_names"], G["WORLD"],
+            G["_cube_code"], G["_cells_of"], G["JSON_EVERY"])
+    reads = []
+    rows_in = cs._rows_in
+
+    def counted(fh, h, t0, t1):                                               # every row the store reads, by file
+        got = rows_in(fh, h, t0, t1)
+        reads.append((h.get("scope"), h.get("size"), 0 if got is None else len(got)))
+        return got
+
+    def asked(*a, **k):
+        raise RuntimeError("the rig's store asked the archive or the feed: %r" % (a,))
+    out = {}
+    world_ = {"by_t": by_t}
+
+    def bring():                                                              # the refresh process: every file brought up (the log silent)
+        if market:
+            cs.refresh_market(z)
+            return
+        for nm in names:
+            for sz in [candles.FINEST, z]:
+                cs.refresh(sz, nm)
+
+    def both(step, brought=True):                                             # a pass of both keepers, and a cube laid fresh; their cells by name; the accessor's two readings
+        if brought:
+            bring()
+        n0 = len(reads)
+        G["WORLD"] = td / "kept"
+        _CUBES.clear()
+        mx_r = build_matrix(z, "rigset", log=lambda *_: None)
+        k_r = keep_cube(z, log=lambda *_: None)
+        got = {"reads": reads[n0:], "mx": mx_r, "cube": k_r}
+        _CUBES.clear()
+        b_ = got["b"] = int(cube(z)["reach"])                                # the readings over the stretch the cube holds
+        n1 = len(reads)
+        got["asked"] = {nm: candles.reading(nm, z, life0, b_, world_) for nm in names}
+        got["asked_rows"] = len(reads) - n1
+        got["answered"] = {nm: candles.read_reading(nm, z, life0, b_, EVERY_PART, world_)[1] for nm in names}
+        mx = load_matrix(z, "rigset")
+        C = cube(z)
+        jc = int(np.searchsorted(C["ends"], C["reach"], side="right"))
+        G["WORLD"] = td / ("fresh-%s" % step)
+        _CUBES.clear()
+        keep_cube(z, log=lambda *_: None)
+        F = cube(z)
+        cells = lambda Q, r, j_: np.array(Q[r, :j_, :])
+        m_ = len(mx["starts"])
+        got["agree"] = all(np.array_equal(cells(mx["cube"], mx["row"][nm], m_), cells(C["cube"], C["row"][nm], m_), equal_nan=True)
+                           and np.array_equal(cells(C["cube"], C["row"][nm], jc), cells(F["cube"], F["row"][nm], jc), equal_nan=True) for nm in names) and m_ == jc and F["reach"] == C["reach"]
+        got["c"] = {nm: cells(C["cube"], C["row"][nm], jc)[:, FIELDS.index("c")] for nm in names}
+        got["starts"] = np.asarray(C["starts"][:jc])
+        G["WORLD"] = td / "kept"
+        _CUBES.clear()
+        return got
+    try:
+        _p.ARCHIVE, _p.DERIVED = td / "archive", td / "derived"
+        cs._MARKET.clear()                                                    # whether a whole-market pack is there: looked at afresh in this archive
+        candles._held, ingest.live_tail = asked, asked
+        cs.log_fix = lambda *a, **k: None                                      # NO NOTE IS EVER WRITTEN: what moved is known by looking
+        cs._rows_in = counted
+        XT.frozen = lambda: False
+        XT.now = lambda: XT.moment(when["t"])
+        G["load_facts"] = lambda built=None: facts
+        G["universe_names"] = lambda ds_: list(names)
+        dq._load = lambda: {"matrix": {"size": "1D", "starts": np.array([life0]), "ends": np.array([end_]), "cube": None, "row": {}}, "by_t": by_t, "recs": list(by_t.values()), "built": "rig-reading", "mtime": "rig-reading"}
+        for d in days[:3]:
+            add(d, {nm: bars(nm, d) for nm in names})
+        out["laid"] = both("laid")
+        add(days[3], {nm: ([] if nm == "A" else bars(nm, days[3])) for nm in names})   # (a) THE TAKING OUT: the newest session answered with no candle for A, in full for the others
+        when["t"] = XT.et(days[4], "20:00")
+        out["out"] = both("out")
+        add(days[3], {nm: bars(nm, days[3]) for nm in names} if market else {"A": bars("A", days[3])})   # ... THE RETURN, no note of it
+        out["back"] = both("back")
+        add(days[1], {nm: bars(nm, days[1], 51.0 if nm == "B" else 50.0) for nm in names} if market else {"B": bars("B", days[1], 51.0)})   # (b) A REVISION WHERE IT STANDS: B's second session, as many candles, other numbers
+        out["rev"] = both("rev")
+        out["still"] = both("still")                                          # (c) NOTHING MOVED
+        add(days[4], {nm: bars(nm, days[4]) for nm in names})                 # (g) A SESSION THE FILES DO NOT HOLD YET: read from behind, then brought up
+        when["t"] = XT.et(days[5], "20:00")
+        out["behind"] = both("behind", brought=False)
+        out["brought"] = both("brought")
+        try:                                                                  # THE REFUSAL: a reading of a stretch ending at no candle's end
+            candles.reading("A", z, life0, out["brought"]["b"] - 1, world_)
+            out["refused"] = None
+        except ValueError as ex:
+            out["refused"] = str(ex)
+        code = G["_cube_code"]()                                              # (e) A LAY A RESTART STOPPED: the builder changed, the lay stopped after two rows
+        G["_cube_code"] = lambda: code + "|the rig's next builder"
+        G["JSON_EVERY"] = -1.0
+        cells_of, laid_n = G["_cells_of"], []
+
+        def stops(*a, **k):
+            if len(laid_n) == 2:
+                raise KeyboardInterrupt("the rig's restart")
+            laid_n.append(a[0])
+            return cells_of(*a, **k)
+        G["_cells_of"] = stops
+        _CUBES.clear()
+        try:
+            keep_cube(z, log=lambda *_: None)
+        except KeyboardInterrupt:
+            pass
+        G["_cells_of"] = cells_of
+        under = json_e = None
+        if cube_json(z).with_suffix(".laying.json").exists():
+            json_e = fileio.read_json(cube_json(z).with_suffix(".laying.json"))
+            under = sorted(json_e["laid"])
+        add(days[2], {nm: bars(nm, days[2], 52.0 if nm == laid_n[1] else 50.0) for nm in names} if market else {laid_n[1]: bars(laid_n[1], days[2], 52.0)})   # meanwhile: a finished row's session revised
+        bring()
+        n0 = len(reads)
+        _CUBES.clear()
+        res_e = keep_cube(z, log=lambda *_: None)
+        C = cube(z)
+        jc = int(np.searchsorted(C["ends"], C["reach"], side="right"))
+        reads_e = reads[n0:]
+        G["WORLD"] = td / "fresh-restart"
+        _CUBES.clear()
+        keep_cube(z, log=lambda *_: None)
+        F = cube(z)
+        out["restart"] = {"stopped": laid_n, "under": under, "res": res_e, "reads": reads_e, "file": C["file"] == (json_e or {}).get("file"),
+                          "agree": all(np.array_equal(np.array(C["cube"][C["row"][nm], :jc, :]), np.array(F["cube"][F["row"][nm], :jc, :]), equal_nan=True) for nm in names) and F["reach"] == C["reach"]}
+        G["WORLD"] = td / "kept"
+    except Exception as ex:
+        import traceback
+        out["error"] = "%s: %s %s" % (type(ex).__name__, ex, traceback.format_exc()[-3000:])
+    finally:
+        (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen, candles._held, ingest.live_tail, cs.log_fix, cs._rows_in, G["load_facts"], G["universe_names"], G["WORLD"],
+         G["_cube_code"], G["_cells_of"], G["JSON_EVERY"]) = real
+        cs._MARKET.clear()
+        _CUBES.clear()
+    if "error" in out:
+        chk("A ROW NAMES WHAT IT READ (%s): the rig ran" % kind, False, out["error"])
+        return
+    st = out["brought"]["starts"]
+    at_day = lambda k: int(np.searchsorted(st, XT.parts_ns(cal, days[k])[0]))
+    d1, d2, d3, d4 = at_day(1), at_day(2), at_day(3), at_day(4)
+    held = lambda o, nm, a, b: int(np.isfinite(o["c"][nm][a:b]).sum())
+    names_read = lambda o: sorted({s for s, sz, n in o["reads"] if n})
+    rows_read = lambda o: sum(n for _s, _z, n in o["reads"])
+    chk("(a) THE RETURN WITH NO NOTE (%s): A's newest session taken in empty is laid empty, and when it returns in full with nothing logged A's row holds it again - "
+        "read from that session's slot on, no other name's file read; the matrix, the universes' cube and a cube laid fresh agree after each step" % kind,
+        out["laid"]["agree"] and out["out"]["agree"] and out["back"]["agree"] and held(out["out"], "A", d3, d4) == 0 and held(out["out"], "B", d3, d4) > 0
+        and held(out["back"], "A", d3, d4) == held(out["back"], "B", d3, d4) > 0 and names_read(out["back"]) == ["A"] and out["back"]["cube"]["moved"] == 1,
+        {k: (out[k]["agree"], out[k]["cube"], out[k]["mx"], names_read(out[k])) for k in ("laid", "out", "back")})
+    chk("(b) A REVISION WHERE IT STANDS (%s): B's second session put again with as many candles, nothing logged - its slots hold the new numbers, the cells before it byte-equal, "
+        "and only B's file read, from that session on" % kind,
+        out["rev"]["agree"] and np.array_equal(out["rev"]["c"]["B"][:d1], out["back"]["c"]["B"][:d1], equal_nan=True) and not np.array_equal(out["rev"]["c"]["B"][d1:d2], out["back"]["c"]["B"][d1:d2], equal_nan=True)
+        and names_read(out["rev"]) == ["B"] and out["rev"]["cube"]["moved"] == 1 and out["rev"]["mx"].get("moved") == 1,
+        (out["rev"]["cube"], out["rev"]["mx"], names_read(out["rev"])))
+    chk("(c) NOTHING MOVED (%s): a pass of both keepers reads no row of any file (the store's tables answer), and agrees" % kind,
+        out["still"]["agree"] and rows_read(out["still"]) == 0 and out["still"]["mx"].get("paired") is not None, (out["still"]["mx"], out["still"]["cube"], out["still"]["reads"][:6]))
+    behind_ok = (held(out["behind"], "A", d4, len(st)) == 0 and out["behind"]["b"] < out["brought"]["b"] and names_read(out["brought"]) == list(names)) if market         else (held(out["behind"], "A", d4, len(st)) > 0 and out["behind"]["b"] == out["brought"]["b"] and rows_read(out["brought"]) == 0)
+    chk("(g) FROM BEHIND, THEN BROUGHT UP (%s): a session the pack holds and the files not yet is laid from what the store makes of it in memory (the market's files have "
+        "nothing behind them: the session comes with refresh_market, and is then read once, as new), and the bring-up that writes it makes no row of either keeper read again" % kind,
+        out["behind"]["agree"] and behind_ok and out["brought"]["agree"]
+        and out["brought"]["cube"]["moved"] == 0 and not out["brought"]["mx"].get("moved"), (out["behind"]["cube"], out["brought"]["cube"], out["brought"]["mx"], out["brought"]["reads"][:6]))
+    seam_bad = []
+    steps = ("laid", "out", "back", "rev", "still", "behind", "brought")
+    for k in steps:
+        for nm in names:
+            (ka, fa, ia), (kb, fb, ib) = out[k]["asked"][nm], out[k]["answered"][nm]
+            if ka != kb or not np.array_equal(fa, fb) or not np.array_equal(ia, ib):
+                seam_bad.append((k, nm))
+        if out[k]["asked_rows"]:
+            seam_bad.append((k, "a reading asked read rows", out[k]["asked_rows"]))
+
+    def moved_days(k_was, k_now, nm):
+        (k0, fw, iw), (_k, fn, in_) = out[k_was]["asked"][nm], out[k_now]["asked"][nm]
+        n_ = min(len(iw), len(in_))
+        return [str(XT.wall(int(fn[i]))[:10]) for i in np.flatnonzero(iw[:n_] != in_[:n_])]
+    one_day = (moved_days("out", "back", "A") == [days[3]] and moved_days("out", "back", "B") == [] and moved_days("back", "rev", "B") == [days[1]]
+               and moved_days("back", "rev", "A") == moved_days("back", "rev", "C") == [] and moved_days("rev", "still", "B") == [])
+    chk("THE ACCESSOR'S SEAM (%s): after every step the reading asked without reading a row equals the one answered with the rows, day for day; a session's change moves "
+        "that day's identity and no other day's, no other name's" % kind, seam_bad == [] and one_day,
+        (seam_bad, moved_days("out", "back", "A"), moved_days("back", "rev", "B")))
+    chk("A READING IS EXACT OR REFUSED (%s): a stretch ending at no candle's end is refused, naming the stretch" % kind,
+        out["refused"] is not None and "no candle's end" in out["refused"], out["refused"])
+    R = out["restart"]
+    gone = sorted(set(names) - set(R["stopped"]))
+    chk("(e) A LAY A RESTART STOPPED (%s): the rows it finished stand; a finished row whose session changed meanwhile is read again from that session, the row it never laid laid whole, "
+        "the other finished row not read; the cube equals one laid fresh" % kind,
+        R["under"] == sorted(R["stopped"]) and R["file"] and R["agree"] and sorted({s for s, _z, n in R["reads"] if n}) == sorted([R["stopped"][1]] + gone)
+        and R["res"]["moved"] == 1 and R["res"]["laid"] == len(gone), (R["stopped"], R["under"], R["res"], sorted({s for s, _z, n in R["reads"] if n}), R["file"], R["agree"]))
 
 
 def _one_version_selftest(chk):
@@ -2323,7 +2656,7 @@ def _one_version_selftest(chk):
     saved = (candles.store_records, candles.cover, candles.reduce, dq._load, candles._cal)
     state = {}
 
-    def cover_(recs, size_, cal_, k0, k1, t1=None):
+    def cover_(recs, size_, cal_, k0, k1, t1=None, ids=None):
         return ("the store", size_)
 
     def reduce_(cov, size_, cal_, t0=None, t1=None, parts=(False, True, False), pool=False):
@@ -2378,7 +2711,7 @@ def _one_version_selftest(chk):
         (other_size / "1-month").mkdir(parents=True)
         cells_o = np.memmap(other_size / "1-month" / "c.bin", dtype=np.float64, mode="w+", shape=(1, 1, len(FIELDS)))
         del cells_o
-        (other_size / "1-month" / (UNIVERSES_SET + ".json")).write_text(json.dumps({"size": "1M", "names": ["A"], "laid": {"A": "x"}, "starts": [0], "ends": [1], "reach": 1, "file": "c.bin", "shape": [1, 1, len(FIELDS)], "fix_seq": 0, "laid_from": {}, "built": "b", "facts_built": "f"}))
+        (other_size / "1-month" / (UNIVERSES_SET + ".json")).write_text(json.dumps({"size": "1M", "names": ["A"], "laid": {"A": "x"}, "starts": [0], "ends": [1], "reach": 1, "file": "c.bin", "shape": [1, 1, len(FIELDS)], "read_from": 0, "laid_from": {}, "built": "b", "facts_built": "f"}))
         world_was = globals()["WORLD"]
         globals()["WORLD"] = other_size
         _CUBES.clear()
@@ -2465,6 +2798,32 @@ def _newest_selftest(chk):
         and all(hi_ == int(e4[-1]) for l_, _lo, hi_ in asked), (got, asked, stored))
 
 
+def _rig_hand_reading(peek):
+    """A RIG'S ONE ACCESSOR OF CANDLES HELD BY HAND, for the rigs that lay a cube from a hand reader: candles.read_reading and
+    candles.reading made from the rig's candles.rows (looked up at each call, so a rig that wraps it is seen) and peek[0] (the same hand
+    candles, read without being counted): each trading day's identity a digest of every number the hand holds that day - a change of the
+    hand's candles of a day moves that day's identity alone, as a store's would."""
+    import candles as _cn
+    cal = XT.Calendar.xnys()
+
+    def ids_of(sid, size, t0, t1):
+        k0, k1 = _cn.days_for(cal, size, t0, t1)
+        firsts, ends = _cn._days(cal, k0, k1)
+        out = []
+        for a_, b_ in zip(firsts, ends):
+            c = peek[0](sid, size, int(a_), int(b_))
+            b = np.asarray(c["start"], dtype=np.int64).tobytes() + b"".join(np.asarray(c.get(f, []), dtype=np.float64).tobytes() for f in FIELDS)
+            out.append(int.from_bytes(hashlib.blake2b(b, digest_size=8).digest(), "little", signed=True))
+        return k0, firsts, np.array(out, dtype=np.int64)
+
+    def read_reading(sid, size, t0, t1, parts, world):
+        return _cn.rows(sid, size, t0, t1, parts, False, False, world=world), ids_of(sid, size, t0, t1)
+
+    def reading(sid, size, t0, t1, world):
+        return ids_of(sid, size, t0, t1)
+    return read_reading, reading
+
+
 def _rig_selftest():
     """The matrix laid by hand and the floor over slots by hand."""
     fails = []
@@ -2517,6 +2876,9 @@ def _rig_selftest():
         del m1, m2, m3
         import candles as _cn                                                  # THE BUILD READS BY THE FACTS IT BUILDS (2026-10-16): a security the loaded world never knew
         seen, rows_was = [], _cn.rows
+        peek6 = [lambda *a_: {"start": np.empty(0, dtype=np.int64)}]
+        reading_was = (_cn.read_reading, _cn.reading)
+        _cn.read_reading, _cn.reading = _rig_hand_reading(peek6)
         def _rows(sid, size, t0=None, t1=None, parts=None, pool=False, flow=False, progress=None, world=None):
             seen.append((sid, world is not None and sid in world["by_t"]))
             return {"start": np.empty(0, dtype=np.int64)}
@@ -2539,11 +2901,15 @@ def _rig_selftest():
         cells_now = {"A": {0: 10.0, 1: 11.0}, "NEW@2024-03-07": {1: 21.0}}     # the store as the hand reader answers it: name -> slot -> close
         asked6 = []
 
+        def hand6(s_, size_, a_, b_, *x_, **k_):
+            js = sorted(j_ for j_ in cells_now.get(s_, {}) if j_ < len(ss) and int(a_) <= int(ss[j_]) < int(b_))
+            return dict({f_: np.array([cells_now[s_][j_] for j_ in js], dtype=np.float64) for f_ in FIELDS}, start=np.array([int(ss[j_]) for j_ in js], dtype=np.int64))
+
         def rows6(s_, size_, a_, b_, *x_, **k_):
             asked6.append((s_, int(a_)))
-            js = sorted(j_ for j_ in cells_now.get(s_, {}) if int(a_) <= int(ss[j_]) < int(b_))
-            return dict({f_: np.array([cells_now[s_][j_] for j_ in js], dtype=np.float64) for f_ in FIELDS}, start=np.array([int(ss[j_]) for j_ in js], dtype=np.int64))
+            return hand6(s_, size_, a_, b_)
         _cn.rows = rows6
+        peek6[0] = hand6
         try:
             jz = matrix_json("1D", SET)
             j_before = fileio.read_json(jz)
@@ -2578,54 +2944,43 @@ def _rig_selftest():
             c4, d4, full4, true4 = whole_true(j4a)
             chk("A SPLIT ON ONE NAME: ITS ROW LAID AGAIN, in place, from its first candle; the same file; no other name read; its digests what its new cells say",
                 r4.get("again") == 1 and j4a["file"] == j2["file"] and [x_[0] for x_ in asked6] == ["A"] and asked6[0][1] == int(ss[0]) and np.array_equal(d4, true4) and c4[0, 1] == 11.5 and (d4[0, 0] == d2[0, 0]).all() and (d4[0, 1] != d2[0, 1]).all() and np.array_equal(d4[1], d2[1]), (r4, asked6))
-            fixes6 = [{"seq": j4a["fix_seq"] + 1, "size": "1m", "scope": "NEW", "first": XT.wall(int(ss[1]))[:10], "at": 0.0}]
-            fx_was, seq_was = _cs.fixes_since, _cs.fix_seq
-            _cs.fixes_since = lambda seq, *a_: [x_ for x_ in fixes6 if x_["seq"] > seq]
-            _cs.fix_seq = lambda *a_: fixes6[-1]["seq"]
-            try:
-                cells_now["NEW@2024-03-07"][1] = 22.5
-                facts_v("2024-03-05T00:00:08", lambda s_: s_.update(split_moments=[[int(ss[1]), 3.0]]))
-                asked6.clear()
-                r5 = build_matrix("1D", SET, log=lambda *_: None)
-                j5 = fileio.read_json(jz)
-                c5, d5, full5, true5 = whole_true(j5)
-                row_new = j5["ids"].index("NEW@2024-03-07")
-                chk("A FIX THE STORE LOGGED: the rows carrying that ticker read again from the session it took again, no other; the digests moved for it alone",
-                    r5.get("moved") == 1 and asked6 == [("NEW@2024-03-07", int(ss[1]))] and np.array_equal(d5, true5) and c5[row_new, 1] == 22.5 and np.array_equal(d5[0], d4[0]) and (d5[row_new, -1] != d4[row_new, -1]).all(), (r5, asked6))
-                asked6.clear()
-                r6 = build_matrix("1D", SET, log=lambda *_: None)
-                chk("...asked again with nothing moved: nothing read, nothing laid", r6.get("paired") == j5["file"] and not asked6, r6)
-                cells_now["A"][1], cells_now["NEW@2024-03-07"][1] = 11.75, 23.25
-                fixes6.append({"seq": fixes6[-1]["seq"] + 1, "size": "1D", "scope": "@market", "first": XT.wall(int(ss[1]))[:10], "at": 0.0})
-                facts_v("2024-03-05T00:00:08b", lambda s_: s_.update(split_moments=[[int(ss[1]), 3.0]]))
-                asked6.clear()
-                r_m = build_matrix("1D", SET, log=lambda *_: None)
-                j_m = fileio.read_json(jz)
-                c_m, d_m, full_m, true_m = whole_true(j_m)
-                chk("A WHOLE-MARKET REWRITE THE STORE LOGGED (the market's scope, no ticker in it): every row read again from that session's slot and none before it, in place; the cells and digests what the store says now; the digests before it stand",
-                    r_m.get("moved") == 2 and sorted(asked6) == [("A", int(ss[1])), ("NEW@2024-03-07", int(ss[1]))] and j_m["file"] == j5["file"] and np.array_equal(d_m, true_m) and c_m[0, 1] == 11.75 and c_m[row_new, 1] == 23.25
-                    and np.array_equal(d_m[:, 0], d5[:, 0]) and (d_m[0, 1] != d5[0, 1]).all(), (r_m, asked6))
-                cells_now["A"].pop(1)
-                fixes6.append({"seq": fixes6[-1]["seq"] + 1, "size": "1D", "scope": "A", "first": XT.wall(int(ss[1]))[:10], "at": 0.0})
-                facts_v("2024-03-05T00:00:08c", lambda s_: s_.update(split_moments=[[int(ss[1]), 3.0]]))
-                build_matrix("1D", SET, log=lambda *_: None)
-                j_t = fileio.read_json(jz)
-                took_away = j_t["last"][0] == 0 and j_t["first"][0] == 0 and np.array_equal(whole_true(j_t)[1], whole_true(j_t)[3])
-                cells_now["A"][1] = 11.75
-                fixes6.append({"seq": fixes6[-1]["seq"] + 1, "size": "1D", "scope": "A", "first": XT.wall(int(ss[1]))[:10], "at": 0.0})
-                facts_v("2024-03-05T00:00:08d", lambda s_: s_.update(split_moments=[[int(ss[1]), 3.0]]))
-                build_matrix("1D", SET, log=lambda *_: None)
-                j_b = fileio.read_json(jz)
-                d5 = whole_true(j_b)[1]
-                chk("...A REVISION THAT TOOK A CANDLE AWAY: the row's last slot goes back to the last it holds, and comes on again when the candle returns", took_away and j_b["last"][0] == 1, (j_t["last"], j_b["last"]))
-                cal_z = XT.Calendar.xnys()
-                fixes6.append({"seq": fixes6[-1]["seq"] + 1, "size": "1D", "scope": "@market", "first": cal_z.dates[cal_z.index(XT.wall(int(ss[1]))[:10]) + 200], "at": 0.0})
-                facts_v("2024-03-05T00:00:08e", lambda s_: s_.update(split_moments=[[int(ss[1]), 3.0]]))
-                asked6.clear()
-                r_l = build_matrix("1D", SET, log=lambda *_: None)
-                chk("...a rewrite of a session after the cube's last slot moves no row: it comes with its slot", r_l.get("paired") == j5["file"] and not asked6, (r_l, asked6))
-            finally:
-                _cs.fixes_since, _cs.fix_seq = fx_was, seq_was
+            cells_now["NEW@2024-03-07"][1] = 22.5
+            facts_v("2024-03-05T00:00:08", lambda s_: s_.update(split_moments=[[int(ss[1]), 3.0]]))
+            asked6.clear()
+            r5 = build_matrix("1D", SET, log=lambda *_: None)
+            j5 = fileio.read_json(jz)
+            c5, d5, full5, true5 = whole_true(j5)
+            row_new = j5["ids"].index("NEW@2024-03-07")
+            chk("A SESSION THE STORE REWROTE, NO NOTE TOLD: the row whose reading of it differs from what the store answers now read again from that session's slot, no other; the digests moved for it alone",
+                r5.get("moved") == 1 and asked6 == [("NEW@2024-03-07", int(ss[1]))] and np.array_equal(d5, true5) and c5[row_new, 1] == 22.5 and np.array_equal(d5[0], d4[0]) and (d5[row_new, -1] != d4[row_new, -1]).all(), (r5, asked6))
+            asked6.clear()
+            r6 = build_matrix("1D", SET, log=lambda *_: None)
+            chk("...asked again with nothing moved: nothing read, nothing laid", r6.get("paired") == j5["file"] and not asked6, r6)
+            cells_now["A"][1], cells_now["NEW@2024-03-07"][1] = 11.75, 23.25
+            facts_v("2024-03-05T00:00:08b", lambda s_: s_.update(split_moments=[[int(ss[1]), 3.0]]))
+            asked6.clear()
+            r_m = build_matrix("1D", SET, log=lambda *_: None)
+            j_m = fileio.read_json(jz)
+            c_m, d_m, full_m, true_m = whole_true(j_m)
+            chk("ONE SESSION REWRITTEN FOR EVERY NAME: every row whose reading of it moved read again from that session's slot and none before it, in place; the cells and digests what the store says now; the digests before it stand",
+                r_m.get("moved") == 2 and sorted(asked6) == [("A", int(ss[1])), ("NEW@2024-03-07", int(ss[1]))] and j_m["file"] == j5["file"] and np.array_equal(d_m, true_m) and c_m[0, 1] == 11.75 and c_m[row_new, 1] == 23.25
+                and np.array_equal(d_m[:, 0], d5[:, 0]) and (d_m[0, 1] != d5[0, 1]).all(), (r_m, asked6))
+            cells_now["A"].pop(1)
+            facts_v("2024-03-05T00:00:08c", lambda s_: s_.update(split_moments=[[int(ss[1]), 3.0]]))
+            build_matrix("1D", SET, log=lambda *_: None)
+            j_t = fileio.read_json(jz)
+            took_away = j_t["last"][0] == 0 and j_t["first"][0] == 0 and np.array_equal(whole_true(j_t)[1], whole_true(j_t)[3])
+            cells_now["A"][1] = 11.75
+            facts_v("2024-03-05T00:00:08d", lambda s_: s_.update(split_moments=[[int(ss[1]), 3.0]]))
+            build_matrix("1D", SET, log=lambda *_: None)
+            j_b = fileio.read_json(jz)
+            d5 = whole_true(j_b)[1]
+            chk("...A REVISION THAT TOOK A CANDLE AWAY: the row's last slot goes back to the last it holds, and comes on again when the candle returns", took_away and j_b["last"][0] == 1, (j_t["last"], j_b["last"]))
+            cells_now["A"][len(ss)] = 13.0                                   # a candle the store holds after the cube's last slot
+            facts_v("2024-03-05T00:00:08e", lambda s_: s_.update(split_moments=[[int(ss[1]), 3.0]]))
+            asked6.clear()
+            r_l = build_matrix("1D", SET, log=lambda *_: None)
+            chk("...a candle the store holds after the cube's last slot moves no row: it comes with its slot", r_l.get("paired") == j5["file"] and not asked6, (r_l, asked6))
             # a session lands and a name joins: the facts' span one slot on
             span_end_was = int(slots[-1][1])
             more_slots = XT.slots(XT.Calendar.xnys(), int(ss[0]), span_end_was + 5 * 86_400 * 10 ** 9, "1D", EVERY_PART)
@@ -2689,6 +3044,7 @@ def _rig_selftest():
             ss = ss_was
         finally:
             _cn.rows = rows_was
+            _cn.read_reading, _cn.reading = reading_was
         j4 = fileio.read_json(matrix_json("1D", SET))
         mx3 = load_matrix("1D", SET)
         n3, m3 = len(mx3["ids"]), len(mx3["starts"])
@@ -2972,7 +3328,8 @@ def _rig_selftest():
     chk("A BUILD'S KEY IS THE CODE THAT DECIDES WHAT IT WRITES: a comment and a docstring inside the laying, a new function, a rig's edit anywhere else in this file move neither the cube's code nor the facts' - no cube laid again",
         copy_with(lambda s: s.replace("def lay(slot_starts, starts, cols, cube_row, fields=FIELDS):\n", "def lay(slot_starts, starts, cols, cube_row, fields=FIELDS):\n    # a comment\n", 1).replace("Place a security's candles", "Place a security's own candles", 1).replace("def facts_path():", "def a_new_thing():\n    return 1\n\n\ndef facts_path():", 1)) == here_)
     laid_else = copy_with(lambda s: s.replace("cube_row[j, f_i] = cols[f]", "cube_row[j, f_i] = cols[f] * 2", 1))
-    read_else = copy_with(lambda s: s.replace('return candles.rows(name, size, a, b, parts, False, False, world={"by_t": world["by_t"]})', 'return candles.rows(name, size, a, b, parts, False, True, world={"by_t": world["by_t"]})', 1))
+    read_else = copy_with(lambda s: s.replace('return candles.read_reading(name, size, a, b, parts, {"by_t": world["by_t"]})', 'return candles.read_reading(name, size, a, b, parts, {"by_t": world})', 1))
+    kept_else = copy_with(lambda s: s.replace("        ids[0] = MIXED\n", "        ids[0] = 0\n", 1))
     fields_else = copy_with(lambda s: s.replace('FIELDS = ("o", "h", "l", "c", "v", "vw", "n")', 'FIELDS = ("o", "h", "l", "c", "v", "vw")', 1))
     facts_else = copy_with(lambda s: s.replace('"kind": "commodity" if (holder and label in comm) else "stock",', '"kind": "commodity" if (holder and label in comm) else "stock2",', 1))
     import importlib.util as _iu
@@ -2991,9 +3348,9 @@ def _rig_selftest():
         spec2.loader.exec_module(fresh)
         chk("...THE CODE HASHED IS THE CODE LOADED: a pull changing the laying under a running process moves nothing that process keys by; the process started after it reads the new code",
             before == under and fresh._cube_code() != before)
-    chk("...and a change to how a cell is laid, how its candles are read or which fields it keeps moves the cube's code alone; a change to how a record is built moves the facts' alone",
-        laid_else[0] != here_[0] and laid_else[1] == here_[1] and read_else[0] != here_[0] and fields_else[0] != here_[0] and facts_else[0] == here_[0] and facts_else[1] != here_[1],
-        (laid_else, read_else, fields_else, facts_else))
+    chk("...and a change to how a cell is laid, how its candles are read, what a row keeps of what it read or which fields it keeps moves the cube's code alone; a change to how a record is built moves the facts' alone",
+        laid_else[0] != here_[0] and laid_else[1] == here_[1] and read_else[0] != here_[0] and kept_else[0] != here_[0] and kept_else[1] == here_[1] and fields_else[0] != here_[0] and facts_else[0] == here_[0] and facts_else[1] != here_[1],
+        (laid_else, read_else, kept_else, fields_else, facts_else))
     try:
         lay(ss, np.array([ss[1] + 1]), cols, cube[1]); bad = False
     except ValueError:
@@ -3155,24 +3512,31 @@ def _rig_selftest():
     facts_c = {"built": "rig-cube", "securities": [{"t": t_, "holder": True, "stretches": [[t_, int(ss4[0]), int(se4[-1])]], "split_moments": [], "life": [0, None]} for t_ in ("A", "B", "L")]}
     names_c = ["A", "B", "L"]
     lacking = {"L"}
-    ver_c, asked_c = [1.0], []
+    asked_c = []
+    vday, over = [1.0, 1.0, 1.0, 1.0], {}                                     # THE HAND STORE: each of the four days' close for every name, and (name, day) -> a name's own close there
+
+    def hand_c(sid, size, t0, t1, parts=EVERY_PART):
+        sl = XT.slots(cal, t0, t1, size, parts)
+        st = np.array([s for s, _e in sl], dtype=np.int64)
+        k_ = np.clip(np.searchsorted(day_start, st, side="right") - 1, 0, 3)
+        vals = np.array([over.get((sid, int(x)), vday[int(x)]) for x in k_], dtype=np.float64)
+        out = {f: vals.copy() for f in FIELDS}
+        out["start"], out["end"] = st, np.array([e for _s, e in sl], dtype=np.int64)
+        return out
+
     def rows_c(sid, size, t0=None, t1=None, parts=None, pool=False, flow=False, progress=None, world=None):
         q_ = _cn._lack()
         if q_ is not None and sid in lacking:
             q_.lacked = True
         asked_c.append((sid, int(t0), int(t1), tuple(parts)))
-        sl = XT.slots(cal, t0, t1, size, parts)
-        out = {f: np.full(len(sl), ver_c[0]) for f in FIELDS}
-        out["start"], out["end"] = np.array([s for s, _e in sl], dtype=np.int64), np.array([e for _s, e in sl], dtype=np.int64)
-        return out
+        return hand_c(sid, size, t0, t1, parts)
     day_start = [int(XT.parts_ns(cal, d)[0]) for d in days4]
     day_end = [int(XT.parts_ns(cal, d)[3]) for d in days4]
     settled_c = [day_start[2]]                                                 # the store final through the third day's start: two days settled
-    fixes_c = []
-    saved = (_cn.rows, _cn.reached_through, _cn.live_ahead, _cn.known_by, _cs2.fix_seq, _cs2.fixes_since, _dq2._load, G["load_facts"], G["universe_names"], G["WORLD"])
+    saved = (_cn.rows, _cn.read_reading, _cn.reading, _cn.reached_through, _cn.live_ahead, _cn.known_by, _dq2._load, G["load_facts"], G["universe_names"], G["WORLD"])
     _cn.rows, _cn.reached_through, _cn.live_ahead = rows_c, (lambda size, sids, ds=None, parts=EVERY_PART, records=None: settled_c[0]), (lambda *a, **k: None)
     _cn.known_by = lambda t: (int(t), None)
-    _cs2.fix_seq, _cs2.fixes_since = (lambda root=None: len(fixes_c)), (lambda seq, root=None: fixes_c[seq:])
+    _cn.read_reading, _cn.reading = _rig_hand_reading([hand_c])
     _dq2._load, G["load_facts"], G["universe_names"] = (lambda: ds_c), (lambda built=None: facts_c), (lambda ds: list(names_c))
     tdc = Path(tempfile.mkdtemp(prefix="orchard-world-cube-"))
     G["WORLD"] = tdc
@@ -3194,7 +3558,7 @@ def _rig_selftest():
         Bt = matrix(ds_c, "full", 0.0, hour, a0c, reach1, EVERY_PART, ids=["A", "B", "L"])        # L unlaid: built through the accessor
         n_built = len(asked_c)
         chk("ONE NAME THE CUBE DOES NOT HOLD COSTS ONLY ITSELF: A and B beside the unlaid L are read from the cube, the accessor asked for L alone; A's and B's cells the view's, L's the accessor's",
-            [q[0] for q in asked_c[n_asked:n_built]] == ["L"] and np.array_equal(Bt.vals("c", 0, Bt.m)[:2], V.vals("c", 0, V.m), equal_nan=True) and np.all(Bt.vals("c", 0, Bt.m)[2] == ver_c[0]),
+            [q[0] for q in asked_c[n_asked:n_built]] == ["L"] and np.array_equal(Bt.vals("c", 0, Bt.m)[:2], V.vals("c", 0, V.m), equal_nan=True) and np.all(Bt.vals("c", 0, Bt.m)[2] == 1.0),
             (asked_c[n_asked:n_built], Bt.ids))
         every = XT.slots(cal, a0c, reach1, hour, EVERY_PART)
         chk("A VIEW OF THE CUBE: the names it holds whole over a stretch inside its reach read nothing - a view (no cube of its own), its cells the accessor's cell for cell against the "
@@ -3227,11 +3591,11 @@ def _rig_selftest():
         Jm = matrix(ds_c, "full", 0.0, hour, a0c, day_end[2], EVERY_PART, ids=["A", "L"])          # past the cube's reach with a name it does not hold
         rc_ = int(C1["reach"])
         chk("ONE NAME THE CUBE DOES NOT HOLD, PAST ITS REACH: the stretch it holds asks the accessor for that name alone, the rest of the stretch for both, and it reads as one",
-            isinstance(Jm, Joined) and Jm.m == len(XT.slots(cal, a0c, day_end[2], hour, EVERY_PART)) and np.all(Jm.vals("c", 0, Jm.m) == ver_c[0])
+            isinstance(Jm, Joined) and Jm.m == len(XT.slots(cal, a0c, day_end[2], hour, EVERY_PART)) and np.all(Jm.vals("c", 0, Jm.m) == 1.0)
             and all(q[0] == "L" for q in asked_c[n_mix:] if q[1] < rc_) and {q[0] for q in asked_c[n_mix:] if q[1] >= rc_} == {"A", "L"},
             (Jm.m, [q[:2] for q in asked_c[n_mix:]], rc_))
         # the store settles the third day: the cube continued in place - the same file, the new slots laid for A and B from the old reach, L still lacking
-        ver_c[0], settled_c[0] = 2.0, day_start[3]
+        vday[2], vday[3], settled_c[0] = 2.0, 2.0, day_start[3]
         n0 = len(asked_c)
         r2 = keep_cube(hour, log=lambda *_: None)
         C2 = cube_of(hour)
@@ -3270,8 +3634,7 @@ def _rig_selftest():
             digests_true(C2) and np.array_equal(read_ids(V_old, kk), id_kk) and np.array_equal(id_kk, _digests(np.stack([V2.vals(f_, 0, kk, masked=False) for f_ in FIELDS], axis=2), V2.starts[:kk], FIELDS)[:, -1])
             and not (read_ids(V2, V2.m) == id_kk).all(), (kk, V2.m))
         # a correction of A's candles logged since: A laid again whole, B untouched
-        fixes_c.append({"seq": 1, "size": "1m", "scope": "A", "first": days4[0], "at": 0.0})
-        ver_c[0] = 3.0
+        over.update({("A", k_): 3.0 for k_ in range(4)})                  # no note of it anywhere: the store's candles of A moved
         n0 = len(asked_c)
         r3 = keep_cube(hour, log=lambda *_: None)
         V3 = matrix(ds_c, "full", 0.0, hour, a0c, reach2, EVERY_PART, ids=["A", "B"])
@@ -3283,8 +3646,7 @@ def _rig_selftest():
         # A REVISION IS NOT LOST TO A RESTART: a pass over two rewritten rows stopped after the first; the next pass still takes the second
         class _Stopped(Exception):
             pass
-        fixes_c.append({"seq": 2, "size": "1m", "scope": "A", "first": days4[1], "at": 0.0})
-        fixes_c.append({"seq": 3, "size": "1m", "scope": "B", "first": days4[1], "at": 0.0})
+        over[("A", 1)], over[("B", 1)] = 3.5, 2.5
         rows_m, every_m, plain_m, n_m = [], G["JSON_EVERY"], _cn.rows, len(asked_c)
         G["JSON_EVERY"] = 0.0
 
@@ -3306,11 +3668,13 @@ def _rig_selftest():
         chk("A REVISION IS NOT LOST TO A RESTART: a pass stopped after the first of two rewritten rows, with a json written along the way; the next pass still reads the second again", stopped_m and "B" in [x[0] for x in asked_c[n_m2:]] and r_m["moved"] == 2, (stopped_m, asked_c[n_m:], r_m))
         # B's inputs change (a split): B laid again whole
         facts_c["securities"][1]["split_moments"] = [[int(ss4[1]), 2.0]]
+        over.update({("B", k_): 3.0 for k_ in range(4)})
         r4 = keep_cube(hour, log=lambda *_: None)
         V4 = matrix(ds_c, "full", 0.0, hour, a0c, reach2, EVERY_PART, ids=["A", "B"])
         chk("B'S INPUTS MOVED (a split): B's row laid again whole (3.0 throughout), nothing else", r4["again"] == 1 and r4["continued"] == 0 and r4["laid"] == 0 and np.all(V4.vals("c", 0, V4.m)[1] == 3.0), r4)
         # a name joins the universes: a free row; L's candles arrive: laid
         names_c.append("N"); facts_c["securities"].append({"t": "N", "holder": True, "stretches": [["N", int(ss4[0]), int(se4[-1])]], "split_moments": [], "life": [0, None]})
+        over.update({(t_, k_): 3.0 for t_ in ("L", "N") for k_ in range(4)})
         lacking.clear()
         r5 = keep_cube(hour, log=lambda *_: None)
         C5 = cube_of(hour)
@@ -3370,7 +3734,7 @@ def _rig_selftest():
             C_r["file"] == prog_r["file"] and not (set(rows_after) & finished_r) and set(rows_after) | finished_r == set(C_r["laid"]) and np.array_equal(np.array(C_r["cube"])[[C_r["row"][t_] for t_ in C6["names"]]], cells_before[[C6["row"][t_] for t_ in C6["names"]]], equal_nan=True) and digests_true(C_r) and not under_r.exists() and r_again["why"] == "the builder changed",
             (r_again, rows_after, finished_r))
         jd = fileio.read_json(cube_json(hour)); jd["laid_from"] = {"code": "an older builder"}; fileio.write_json(cube_json(hour), jd)
-        fileio.write_json(under_r, {"laid_from": {"code": "a lay of other code"}, "starts": [], "ends": [], "file": "gone.bin", "names": [], "shape": [1, 1, 1], "laid": {}, "fix_seq": 0})
+        fileio.write_json(under_r, {"laid_from": {"code": "a lay of other code"}, "starts": [], "ends": [], "file": "gone.bin", "names": [], "shape": [1, 1, 1], "laid": {}, "read_from": 0})
         r_new = keep_cube(hour, log=lambda *_: None)
         chk("...progress of other code is no progress: a new lay", r_new["laid"] == len(C_r["names"]) and not under_r.exists(), r_new)
         _CUBES.clear()
@@ -3408,7 +3772,7 @@ def _rig_selftest():
             "(the view's slice had been forced to a day: at the first instant after the final candle the facts table held that candle twice)",
             W6.view and W6.m == 0 and W6.member.shape == (1, 0) and W7.view and W7.m == 0 and W7.member.shape == (1, 0), (W6.m, W6.view, W6.member.shape, W7.m, W7.view))
     finally:
-        _cn.rows, _cn.reached_through, _cn.live_ahead, _cn.known_by, _cs2.fix_seq, _cs2.fixes_since, _dq2._load, G["load_facts"], G["universe_names"], G["WORLD"] = saved
+        _cn.rows, _cn.read_reading, _cn.reading, _cn.reached_through, _cn.live_ahead, _cn.known_by, _dq2._load, G["load_facts"], G["universe_names"], G["WORLD"] = saved
         _CUBES.clear(); WANTS.clear(); _KEPT.clear()
     # THE CUBE READS A SECURITY'S LABELS AS THE WORLD DOES (2026-11-10: a life that ended ends its labels, and the build's own world - the cube's inputs
     # alone - did not carry the life: every refresh build failed 'life' from 10:04 to the fix, the matrix kept on older facts): a living holder and one
@@ -3429,6 +3793,7 @@ def _rig_selftest():
         "and the loaded world - the same labels, the ended one's none past its end", via == as_loaded and as_loaded["GONE"][1] == [] and as_loaded["LIVE"][1] != [], (via, as_loaded))
     _one_version_selftest(chk)
     _relaid_selftest(chk)
+    _reading_selftest(chk)
     g_ = np.array([[True, True, True, False], [True, True, True, True]])
     r_ = np.array([[1.0, np.nan, 2.0, 3.0], [np.nan, 5.0, np.nan, 6.0]])
     chk("WHO A CALCULATION COUNTS (counted, the one owner): in the group by its own rule AND with information at the slot - a gap, before a first candle and after leaving the group are one case, never counted as unchanged",
