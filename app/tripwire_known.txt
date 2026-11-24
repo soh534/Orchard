@@ -21,10 +21,10 @@ app/serve.py                             day-word          11
 app/serve.py                             size-arg           6
 app/size_rig.py                          size-arg           5
 app/supervisor.py                        colour-literal    24
-app/trader.py                            day-api           12
+app/trader.py                            day-api            8
 app/trader.py                            day-key            1
 app/trader.py                            day-list           2
-app/trader.py                            day-word          18
+app/trader.py                            day-word          10
 app/trader.py                            size-arg           1
 library/account.py                       day-key            1
 library/audit_data.py                    day-api            1

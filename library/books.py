@@ -279,7 +279,8 @@ def alpha(book, ticker, source, end, cal=None):
     the book's candle size, its book carried to that moment by the matcher (a weekly strategy's Wednesday: its Monday open filled, nothing
     decided since). Returns (rows, held): the orders resting then - what rests at the broker during the next session - in the trader's
     shape (side, type, level, pct, floor, why, children), quantities left to the book; and whether the model holds then. A run that stops
-    (no data for what it must read) is an error, never a guess."""
+    (no data for what it must read) is an error, never a guess; a run not known through `end` (a candle it decides on not yet seen through
+    its end - simulate.Run.known) raises timeline.NotKnownYet, never the state of an earlier moment."""
     import simulate as S
     import timeline as TL
     import exchange_time as XT
@@ -288,6 +289,8 @@ def alpha(book, ticker, source, end, cal=None):
     res = S.run(stg, ticker, TL.Truncated(source, cal, end), cal, unclear=stg.ex.matcher_unclear, until=end)
     if res.halted is not None:
         raise RuntimeError("book %s: %s: the model stopped at %s: %s" % (book.name, ticker, XT.wall(res.halted["at"]), res.halted["why"]))
+    if res.known < end:                                       # THE MODEL AT A MOMENT IS KNOWN OR IS NOT: never an earlier state as the state at `end`
+        raise TL.NotKnownYet([{"name": ticker, "size": "/".join(stg.decision_sizes()), "known": res.known, "asked": int(end)}])
     nxt = XT.next_session(cal, end)[0]
     rows = []
     for od in res.book.orders:
@@ -769,6 +772,23 @@ def _rigs(chk):
     for i in range(700):                                          # a trend that turns every few months under daily noise: the weekly swings trade on it
         o = px_ * (1 + rg_.gauss(0, 0.007)); c = o * (1 + 0.02 * math.sin(i / 11.0) + rg_.gauss(0, 0.012))
         bars_.append({"date": cal_.dates[k0_ + i], "o": o, "h": max(o, c) * (1 + abs(rg_.gauss(0, 0.005))), "l": min(o, c) * (1 - abs(rg_.gauss(0, 0.005))), "c": c}); px_ = c
+    # (f) THE RUN'S WORD AND THE MODEL'S: a run's known-through reaches the moment asked exactly when alpha answers at it - T's 1-day record
+    # holding the day asked 4 min 25 s short of its end (alpha raises NotKnownYet, never the state of the close before), then past it
+    bf_ = validate({"name": "f", "rule": SAVED_RULE + "turn", "res": "1D", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
+    stf_ = model(bf_, "T")
+    df_ = bars_[100]["date"]; ef_ = _XT.stretch(cal_, df_, df_)[1]
+    seenf_ = []
+    for af_ in (ef_ - 265 * 10 ** 9, ef_ + 60 * 10 ** 9):
+        srcf_ = _TL.TapeSource.of_records({"T": [_TL.rig_asked_rows(_XT.size_named(1, "day"), bars_[:101], af_, df_)]})
+        kn_ = _S.run(stf_, "T", _TL.Truncated(srcf_, cal_, ef_), cal_, unclear=stf_.ex.matcher_unclear, until=ef_).known
+        try:
+            alpha(bf_, "T", srcf_, ef_, cal_)
+            ans_ = True
+        except _TL.NotKnownYet:
+            ans_ = False
+        seenf_.append((kn_ >= ef_, ans_))
+    chk("(f) THE RUN SAYS HOW FAR IT IS DECIDED: known-through >= the moment asked exactly when alpha answers - asked short of the day's end not known (NotKnownYet), past it answered",
+        seenf_ == [(False, False), (True, True)], str(seenf_))
     for wk_rule, wk_res, every in ((SAVED_RULE + "turn closes weekly 2", "1W", 1), (SAVED_RULE + "turn", "1D", 3)):
         bw = validate({"name": "w", "rule": wk_rule, "res": wk_res, "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
         stg_ = model(bw, "T")

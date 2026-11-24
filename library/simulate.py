@@ -102,6 +102,13 @@ class Result:
     book: M.Book = None
     decisions: int = 0
     settled: dict = field(default_factory=dict)     # the matcher's count: session stretches settled by a coarser candle ("coarse"), walked at the finest prices ("finest")
+    knowing: object = None                          # () -> THE MOMENT THE RUN IS KNOWN THROUGH (Run.known, asked through `known`)
+
+    @property
+    def known(self):
+        """THE MOMENT THE RUN IS KNOWN THROUGH (Run.known), computed when it is asked (a run on the chart never asks it): its state at a
+        moment after it is not known yet. None when the run was given no moment and its source has no clock."""
+        return self.knowing() if self.knowing is not None else None
 
 
 def _moments(strategy, names, door, source, cal, end=None, after=None):
@@ -182,12 +189,19 @@ class ManyResult:
     decisions: int = 0
     settled: dict = field(default_factory=dict)
     halts: dict = field(default_factory=dict)       # name -> {"at", "why"}: an Each run's name that stopped there alone
+    knowing: object = None                          # () -> THE MOMENT THE RUN IS KNOWN THROUGH (Run.known, asked through `known`)
+
+    @property
+    def known(self):
+        """THE MOMENT THE RUN IS KNOWN THROUGH (Run.known), computed when it is asked (a run on the chart never asks it): its state at a
+        moment after it is not known yet. None when the run was given no moment and its source has no clock."""
+        return self.knowing() if self.knowing is not None else None
 
     def of(self, name):
         """One name's part of an Each run, as that name's own run says it (a Result)."""
         b = self.books.get(name)
         h = self.halts.get(name)
-        return Result(name, fills=list(b.fills) if b is not None else [], halted=h, book=b, decisions=self.decisions)
+        return Result(name, fills=list(b.fills) if b is not None else [], halted=h, book=b, decisions=self.decisions, knowing=self.knowing)
 
 
 class _Books(dict):
@@ -262,6 +276,7 @@ class Run:
         it). `stages`: moments in order - returns [(its last decision's moment, the run as it stood there, as bytes)] instead, one for each decision that is the last at or
         before one of them. What a stage read ends at that decision, whatever moment asked for it; a moment before the run's first decision has no stage and is passed. `progress(k, n, T)` before each decision: the k-th of the n to make, at the moment T."""
         door = self._door = TL.Door(TL.Clock(self.prev or 0), source, self.cal)
+        self._end = end
         if self.each:                                              # each name at its own moments, as its own run's schedule
             own = {n: set(_moments(self.strategy.of[n], [n], door, source, self.cal, end, self.prev)) for n in self.names}
             instants = sorted(set().union(*own.values())) if own else []
@@ -407,11 +422,24 @@ class Run:
                 raise ValueError("an order for %s, not one of the run's names" % n)
             M.place(self.books[n], od, T, self.cal)
 
+    def known(self, source, t):
+        """THE MOMENT THE RUN IS KNOWN THROUGH, ASKED AT THE MOMENT t (A RUN SAYS HOW FAR IT IS DECIDED): the least, over every series it
+        decides from and every size it decides at, of how far that series' data of that size reaches by t (Source.reached - the door's own
+        rule, the one _moments stops by). At or past t: everything the run decides on by t is known; short of it, its state at t is not yet
+        a fact (the run stopped where its data did, and says so)."""
+        pairs = [(r_, sz) for n in self.names for r_ in self.strategy.of[n].reads([n]) for sz in self.strategy.of[n].decision_sizes()] if self.each             else [(n, sz) for n in self.strategy.reads(self.names) for sz in self.strategy.decision_sizes()]
+        return min((int(source.reached(n, t, sz)) for n, sz in pairs), default=int(t))
+
     def result(self, source=None, until=None):
-        """What the run says so far (a Result for one name, a ManyResult for several); `until`: each book carried past the last decision
-        to that moment by the matcher alone - on a copy, the run itself still continuable from its last decision."""
+        """What the run says so far (a Result for one name, a ManyResult for several), with the moment it is known through (known: at
+        `until`, else at the end it was run to - None when it was given none and its source has no clock); `until`: each book carried past
+        the last decision to that moment by the matcher alone - on a copy, the run itself still continuable from its last decision."""
+        asked = until if until is not None else getattr(self, "_end", None)
+        if asked is None and source is not None:
+            asked = source.horizon() if source.horizon() is not None else source.latest()
+        knowing = (lambda: self.known(source, asked)) if (source is not None and asked is not None) else None
         if not self.one:
-            res = ManyResult(assumed=list(self.assumed), halted=self.halted, decisions=self.decisions, settled=dict(self.settled), halts=dict(self.halts))
+            res = ManyResult(assumed=list(self.assumed), halted=self.halted, decisions=self.decisions, settled=dict(self.settled), halts=dict(self.halts), knowing=knowing)
             books = dict(self.books)
             if until is not None and self.halted is None and self.prev is not None and until > self.prev:
                 for n, b in self.books.items():
@@ -433,7 +461,7 @@ class Run:
             res.fills = {n: b.fills for n, b in books.items() if b.fills}
             return res
         name = self.names[0]
-        res = Result(name, assumed=list(self.assumed), halted=self.halted, decisions=self.decisions, settled=dict(self.settled))
+        res = Result(name, assumed=list(self.assumed), halted=self.halted, decisions=self.decisions, settled=dict(self.settled), knowing=knowing)
         book = self.books[name]
         if until is not None and self.halted is None and self.prev is not None and until > self.prev:
             try:

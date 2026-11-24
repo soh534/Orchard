@@ -1864,8 +1864,9 @@ def _reach_selftest(chk):
             XT.now_ns = lambda: t
             C_._held = C_._live = lambda *a, **k: None                                      # the engine's own asks of what it lacks: the lay's, not this check's
             src = _Hand()
+            d1_ = "1D"                                                                      # the size the engine reads A at: its reach is asked of the same
             view = TL.Door(TL.Clock(t), src, cal).candles("A", "1D")
-            eng[w_] = (any(int(view[i]["t_end"]) == end_of(week[2]) for i in range(len(view))), int(src.reached("A", t)))
+            eng[w_] = (any(int(view[i]["t_end"]) == end_of(week[2]) for i in range(len(view))), int(src.reached("A", t, d1_)))
         finally:
             XT.now_ns, C_._held, C_._live = was
     try:
