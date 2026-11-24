@@ -592,7 +592,7 @@ def reached_by(cal, seen, replies, t):
     once per territory)."""
     import numpy as np
     t = int(t)
-    k = int(_begun(cal, t))
+    k = int(_begun(cal, t - 1))                                          # THE DAY HOLDING t IS THE ONE ITS LAST INSTANT LIES IN: at a day's end, that day - never the next one begun there, which no data reaches by t (a day ending at t, never asked, was a day behind that held nothing back)
     if k < 0:
         return t, None
     start, _op, _cl, end = _day_arrays(cal)
@@ -800,6 +800,14 @@ def parts_at(cal, t):
 def horizon(cal):
     """THE MOMENT THE CALENDAR REACHES: the end of its last trading day (2026-11-03: the universes' cube is laid through it)."""
     return int(_day_arrays(cal)[3][-1])
+
+
+def newest_ended(cal, t):
+    """THE NEWEST TRADING DAY ENDED BY THE MOMENT t (its end at or before t), as its date - None before the first: the day a book decides
+    on is the calendar's fact, never a reading of the data (whether what the decision reads is known is the decision's own read)."""
+    import numpy as np
+    k = int(np.searchsorted(_day_arrays(cal)[3], int(t), side="right")) - 1
+    return cal.dates[k] if k >= 0 else None
 
 
 def last_closes(cal, ends):

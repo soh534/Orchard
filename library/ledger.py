@@ -10,6 +10,9 @@ line. Every record carries the exchange date it belongs to and a kind:
   pick    {"t", "kind": "pick", "names": [...]}                                            the list in force from this close
   cmd     {"t", "kind": "cmd", "cmd": pause | resume | remove}                              a command the trader acted on
   halt    {"t", "kind": "halt", "reason"}                                                   the risk stage's refusal / the ladder's end
+  undecided {"t", "kind": "undecided", "unknown": [{"name", "size", "known", "asked"}]}    the close of t was never decided: the next open passed
+          while what the decision reads was not known (each name, the size read, the moment its data was known through, the moment asked);
+          written before that close's done - nothing was sent; no effect on the state
   done    {"t", "kind": "done"}                                                             the book completed this exchange date
 
 replay(records) rebuilds the BookState from the lines alone; the snapshot is a convenience rebuilt from the ledger and CHECKED
@@ -229,6 +232,8 @@ def replay(name, capital, records):
             pass                                              # THE RECONCILE'S VIEW OF THE POSITIONS (2026-10-03): a first disagreement, and their agreeing again - facts the next round reads, no effect on the state
         elif k in ("order_end", "resend", "resend_failed", "slip"):      # what became of an opening order, IBKR's word and the trader's deed (2026-11-04): only a fill moves the money
             pass
+        elif k == "undecided":
+            pass                                              # A CLOSE NEVER DECIDED: what it read was not known before the next open - a fact about the decision, no effect on the state ('done' follows)
         elif k == "sync":
             pass                                              # THE RECONCILE'S DEEDS (2026-09-29): what was cancelled or re-placed at the broker to match the intent - a fact about orders, no effect on the state
         else:

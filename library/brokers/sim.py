@@ -31,6 +31,8 @@ import matcher as M
 import timeline as TL
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
+_SESSION_SIZE = XT.size_named(1, "day")                  # a book is carried trading day by trading day (exchange date t): the reach it asks is of that day's candle
+
 
 def view_of(positions, rows):
     """THE BROKER'S WORD AS THE SIM KNOWS IT (the verify instance's stand-in for IBKR): every resting row and its children PreSubmitted
@@ -139,7 +141,7 @@ class Sim(Broker):
         if not self.cal.has(t):
             return None
         k = self.cal.index(t)
-        r = src.reach(tk, k)
+        r = src.reach(tk, k, _SESSION_SIZE)                       # how far the trading day's candle is seen - the matcher settles a session from the largest record holding it, opened to finer ones only where it must
         if r == C.NEVER:
             return None
         return min(r, XT.day_parts(self.cal)[3][k])

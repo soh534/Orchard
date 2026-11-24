@@ -60,12 +60,12 @@ def _go(kkey, make, src, end, live):
     return runs
 
 
-def _runs(ticker, key, runner, cands, res, i1, source, cal, run_res=None):
+def _runs(ticker, key, runner, cands, res, i1, source, cal, sizes, run_res=None):
     """THE RUN OF A CHART, READ AS OF ITS VISIBLE END, one per chart (see the module head): the strategy run by `runner(source cut where the
     chart's newest candle is read through, cal, its candle size, end)` - candles.through: its end, or for a candle under way what its data
     has seen, so a decision at a candle ended inside it is made and a fill at an open that has happened is in it - cached by `key` with that
     moment. `run_res` (2026-10-06): the strategy decides at its own candle size (a rule on weekly candles on a 1-day chart), drawn on the
-    chart's. Returns (runs, hi - the visible candle, at - the moment it is read through: what every reader of the run reads it as of), or
+    chart's; `sizes` the sizes it decides at (its key holds how far its data of each reached, the least). Returns (runs, hi - the visible candle, at - the moment it is read through: what every reader of the run reads it as of), or
     None for a chart with no candles."""
     rres = run_res or res
     N = len(cands)
@@ -74,7 +74,7 @@ def _runs(ticker, key, runner, cands, res, i1, source, cal, run_res=None):
     hi = N - 1 if i1 is None else max(0, min(N - 1, int(i1)))
     src = source or TL.StoreSource()
     cut = _c.through(cands[-1]) * 1_000_000                      # the run as of the moment the chart's newest candle is read through
-    reached = int(src.reached(ticker, cut))                       # THE RUN IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31): a run made before the data reached its cut is another run
+    reached = min(int(src.reached(ticker, cut, s_)) for s_ in sizes)   # THE RUN IS KEPT WITH HOW FAR ITS DATA REACHED (2026-10-31), the data of the candles it decides at (A REACH HAS A READER): a run made before a candle it reads was known is another run
     ck = (ticker,) + tuple(key) + (rres, res, cut, reached, id(source) if source is not None else None)
     hit = _CACHE.get(ck)
     if hit is None:
@@ -191,7 +191,7 @@ def chart_rule(ticker, rule, ex, cands, res, i1, source=None, cal=None, cl=None,
         return _members(group, rule, ex, cands, res, i1, source, cal, view or (None, None))
     run_res = RS.decision_res(rule, res)
     got = _runs(ticker, ("rule", _json.dumps(rule, sort_keys=True), text(ex)), lambda src, cal_, _rres, end: [CS.said(r, src, end) for r in _go(("rule", ticker, _json.dumps(rule, sort_keys=True), text(ex), res), lambda: RS.rule_runs(ticker, rule, res, cal_), src, end, source is None)],
-                cands, res, i1, source, cal, run_res)
+                cands, res, i1, source, cal, RS.read_sizes(rule, res), run_res)
     if got is None:
         return _empty({"engine": True, "rule": True})
     runs, hi, at = got
@@ -287,7 +287,7 @@ def _members(group, rule, ex, cands, res, i1, source, cal, view):
     said, worth = {}, None
     if members:
         src = _members_source(group, specs, members, res, cut, _line_source(group, source), cal)   # the members' data with the group's line beside them under its key: a row of the cluster's candle is spelled with it
-        ck = ("members", _json.dumps(rule, sort_keys=True), text(ex), tuple(members), res, cut, tuple(int(src.reached(m, cut)) for m in members), id(src))
+        ck = ("members", _json.dumps(rule, sort_keys=True), text(ex), tuple(members), res, cut, tuple(min(int(src.reached(m, cut, s_)) for s_ in RS.read_sizes(rule, res)) for m in members), id(src))
         said = _CACHE.get(ck)
         if said is None:
             trunc = TL.Truncated(src, cal, cut)                      # the run as of the moment the chart's newest candle is read through
@@ -439,7 +439,7 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
     got = _runs(BS.LINE, ("basket",) + wkey + (text(ex), tuple(members), tuple(MB.births), group["set"], float(group["floor"]), group["avg"], start),
                 lambda src_, cal_, eres, end: BS.said(_go(("basket",) + wkey + (text(ex), tuple(members), tuple(MB.births), group["set"], float(group["floor"]), group["avg"], start, group.get("born"), eres, res),
                                                           lambda: BS.basket_runs(make(eres), cal_), src_, end, source is None)[0]),
-                cands, res, i1, src, cal, run_res)
+                cands, res, i1, src, cal, RS.read_sizes(what[1], res), run_res)
     if got is None:
         return _empty({"engine": True, "rule": True, "basket": len(members)})
     out, hi, at = got
@@ -593,16 +593,16 @@ def _selftest():
             self.at = 0
         def records(self, name):
             return []
-        def reached(self, name, t):
-            return min(int(t), self.at)
+        def reached(self, name, t, size):
+            return min(int(t), self.at[size])
     rsrc, calls = _Reach(), []
     runner = lambda src_, cal_, rres_, cut_: (calls.append(cut_), ["run %d" % len(calls)])[1]
     cands_r = [{"t": 1, "tEnd": 1_000, "forming": False}, {"t": 2, "tEnd": 2_000, "forming": False}]
-    rsrc.at = 1_500_000_000                                          # the data short of the cut (2_000 ms)
-    r1 = _runs("RIGT", ("k",), runner, cands_r, "1D", None, rsrc, cal)
-    r2 = _runs("RIGT", ("k",), runner, cands_r, "1D", None, rsrc, cal)
-    rsrc.at = 2_000_000_000                                          # the data reached the cut
-    r3 = _runs("RIGT", ("k",), runner, cands_r, "1D", None, rsrc, cal)
+    rsrc.at = {DAY: 1_500_000_000}                                  # the data short of the cut (2_000 ms)
+    r1 = _runs("RIGT", ("k",), runner, cands_r, "1D", None, rsrc, cal, [DAY])
+    r2 = _runs("RIGT", ("k",), runner, cands_r, "1D", None, rsrc, cal, [DAY])
+    rsrc.at = {DAY: 2_000_000_000}                                  # the data reached the cut
+    r3 = _runs("RIGT", ("k",), runner, cands_r, "1D", None, rsrc, cal, [DAY])
     chk("THE RUN IS KEPT WITH HOW FAR ITS DATA REACHED: asked again with the data as it was, the kept run; the data reached the cut since, run again - never the run made short of it",
         len(calls) == 2 and r1[0] == r2[0] == ["run 1"] and r3[0] == ["run 2"], (calls, r1, r2, r3))
     # A STRATEGY DRAWS NOTHING ON A CHART: a chart draws a rule (every entry on what it shows); the same rule asked with a collection is a

@@ -39,6 +39,29 @@ class NoData(Exception):
     """Data the engine or a strategy needs does not exist in the source."""
 
 
+class NotKnownYet(Exception):
+    """INFORMATION NOT KNOWN YET: a fact asked of a moment whose data has not been asked far enough - each of `unknown` a dict {name, size,
+    known: the moment its data of that size is known through, asked: the moment asked}. Not an error and not a guess: the same question
+    asked once the data is seen answers it. Several put together are one (NotKnownYet.of)."""
+
+    def __init__(self, unknown):
+        self.unknown = list(unknown)
+        super().__init__(self.words())
+
+    @staticmethod
+    def of(errors):
+        """Several put together, one."""
+        return NotKnownYet([u for e in errors for u in e.unknown])
+
+    def words(self, first=3):
+        names = sorted({str(u["name"]) for u in self.unknown})
+        least = min((u["known"] for u in self.unknown), default=None)
+        asked = max((u["asked"] for u in self.unknown), default=None)
+        return "%d name%s not known yet at %s (%s%s), known through %s" % (
+            len(names), "" if len(names) == 1 else "s", XT.wall(int(asked)) if asked is not None else "?", ", ".join(names[:first]),
+            " ..." if len(names) > first else "", XT.wall(int(max(least, 0))) if least is not None else "?")
+
+
 def _c():
     import candles
     return candles
@@ -54,22 +77,19 @@ class Source:
         """The series' records (candles.Record), the largest size first - what every size is built from."""
         raise NotImplementedError
 
-    def reach(self, name, k):
-        """THE MOMENT THE SERIES' DATA REACHES ON TRADING DAY k (calendar index; one rule 2026-10-11): the furthest any of its records has
-        seen the day (candles.Record.seen) - candles.WHOLE for a day it did not live in, candles.NEVER for one whose data has not come."""
-        C = _c()
-        out = C.NEVER
-        for r in self.records(name):
-            out = max(out, int(r.seen(k, k, r.held(k, k))[0]))
-        return out
+    def reach(self, name, k, size):
+        """THE MOMENT THE SERIES' DATA REACHES ON TRADING DAY k FOR A READER OF CANDLES OF `size` (calendar index; A REACH HAS A READER): the
+        door's own rule (candles.seen_of - what its candles' `ok` is read from): the record that holds the day, the largest that serves the
+        size first, says how far it is seen; a day none holds, the furthest a serving record has seen it - candles.WHOLE for a day the series
+        did not live in, candles.NEVER for one whose data has not come. Two answers about one day (a name's 1-minute candles, the whole
+        market's 1-day candles) are asked at different moments: how far a day is seen has no answer without the candles read."""
+        return int(_c().seen_of(self.records(name), size, XT.Calendar.xnys(), k, k)[0])
 
-    def reached(self, name, t):
-        """THE MOMENT THE SERIES' DATA REACHES BY THE MOMENT t (2026-10-31; 2026-11-10: the calendar's one walk,
-        exchange_time.reached_by, over how far the series' records have seen each day - the same walk the served candles' known_by is): the
-        day holding t seen through t, every day before it through its end; a day seen short holds the reach at what it saw - what a run or a
-        candle as of t can be built from. (It read the day begun by t alone: at Thursday 00:10 with Wednesday seen to 23:06 it said Thursday
-        00:00, and a run kept under that reach stayed kept once Wednesday was seen whole.)"""
-        return XT.reached_by(XT.Calendar.xnys(), lambda k: self.reach(name, k), list, t)[0]
+    def reached(self, name, t, size):
+        """THE MOMENT THE SERIES' DATA OF CANDLES OF `size` REACHES BY THE MOMENT t (the calendar's one walk, exchange_time.reached_by, over
+        reach for that size - the same walk the served candles' known_by is): the day holding t seen through t, every day before it through
+        its end; a day seen short holds the reach at what it saw - what a run or a candle of that size as of t can be built from."""
+        return XT.reached_by(XT.Calendar.xnys(), lambda k: self.reach(name, k, size), list, t)[0]
 
     def latest(self):
         """The latest moment any data could exist (None: none beyond what the records hold) - the wall clock for a source with a feed;
@@ -158,6 +178,38 @@ class TapeSource(Source):
 
     def ended(self, name):
         return self._ended.get(name)
+
+    @classmethod
+    def of_records(cls, records):
+        """Hand-built records, {name: [candles.Record, ...]} (a rig's records as a vendor answered them: rig_asked_rows)."""
+        src = cls()
+        order = lambda rs: _c().largest_first(XT.Calendar.xnys(), [r.size for r in rs])
+        src._r = {name: sorted([r.named(name) for r in rs], key=lambda r, o=order(rs): o.index(r.size)) for name, rs in records.items()}
+        return src
+
+
+def rig_asked_rows(size, rows, asked, through):
+    """A RIG'S RECORD AS THE VENDOR ANSWERED IT AT A MOMENT (A REACH HAS A READER): candles of `size` given as TapeSource's are, holding
+    every trading day through the date `through` (a day of them without a candle: the series did not trade then), each seen as far as
+    the answer was asked - `asked`, the moment of the ask less the feed's delay: a day it ended before is seen whole, the day it falls in
+    up to it; the days after `through` not seen. The store's own rule (candles.StoreRecord.seen), in memory."""
+    C = _c()
+    cal = XT.Calendar.xnys()
+    post = XT.day_parts(cal)[3]
+    last = cal.index(through)
+
+    class Asked(C.Rows):
+        def holds(self, k0, k1, want=None, at=None):
+            return set(range(k0, min(k1, last) + 1))
+
+        def held(self, k0, k1, want=None, at=None):
+            return self.holds(k0, k1, want, at)
+
+        def seen(self, k0, k1, held, at=None):
+            ks = np.arange(k0, k1 + 1)
+            return np.where(ks > last, C.NEVER, np.where(post[np.clip(ks, 0, len(post) - 1)] <= int(asked), C.WHOLE, int(asked))).astype(np.int64)
+
+    return Asked.of(size, rows, cal)
 
 
 class StoreSource(Source):
@@ -663,8 +715,8 @@ class WithLines(Source):
     def first(self, name, size):
         return Source.first(self, name, size) if self._line(name) else self._in.first(name, size)
 
-    def reach(self, name, k):
-        return Source.reach(self, name, k) if self._line(name) else self._in.reach(name, k)
+    def reach(self, name, k, size):
+        return Source.reach(self, name, k, size) if self._line(name) else self._in.reach(name, k, size)
 
     def finest(self, name):
         return self._in.finest(name)
@@ -756,7 +808,7 @@ class Door:
         sp = XT.span(self._cal, now, size)
         if sp is None or sp[0] >= now:                                 # a candle begun at or after now: nothing of it is known, whatever the data reaches
             return None
-        lim = self._src.reached(name, now)                             # as far as the data reaches into the trading day holding now
+        lim = self._src.reached(name, now, size)                       # as far as the data of the candles read reaches into the trading day holding now
         recs = [_Cut(r, lim, self._cal) for r in self._src.records(name)]
         k0, k1 = C.days_for(self._cal, size, sp[0], now)
         if k1 < k0:
@@ -933,8 +985,8 @@ def _selftest():
     dtr = Door(Clock(cal.close("2024-01-04")), tr, cal)
     chk("the data as it stood at the 4th's close: the trading-day candles of the 2nd and 3rd; every finest candle of the 4th; nothing of the 5th",
         [r["date"] for r in dtr.candles("T", DAY)] == ["2024-01-02", "2024-01-03"] and len([r for r in dtr.candles("T", FINE) if r["date"] == "2024-01-04"]) == per["2024-01-04"]
-        and not [r for r in dtr.candles("T", FINE) if r["date"] == "2024-01-05"] and tr.reach("T", cal.index("2024-01-04")) == cal.close("2024-01-04")
-        and tr.reach("T", cal.index("2024-01-05")) < cal.open("2024-01-05"))
+        and not [r for r in dtr.candles("T", FINE) if r["date"] == "2024-01-05"] and tr.reach("T", cal.index("2024-01-04"), FINE) == cal.close("2024-01-04")
+        and tr.reach("T", cal.index("2024-01-05"), FINE) < cal.open("2024-01-05"))
     trailing = lambda rows: [None if i < 2 else sum(r["c"] for r in rows[i - 2:i + 1]) / 3 for i in range(len(rows))]
     centered = lambda rows: [None if (i < 1 or i + 1 >= len(rows)) else sum(r["c"] for r in rows[i - 1:i + 2]) / 3 for i in range(len(rows))]
     chk("the causality check passes a trailing 3-day average", causal_series(trailing, days, range(1, len(days) + 1)) == [])
@@ -980,9 +1032,29 @@ def _selftest():
     uw = TapeSource({"T": [(DAY, days[:7]), (FINE, [m for m in fine if m["t"] < reach])]})
     k7 = cal.index(d7)
     chk("the data reaches the end of its newest candle: 11:03 for a session whose finest candles run through 11:02; cut at 10:00, the cut; the days before it whole",
-        uw.reach("T", k7) == reach and Truncated(uw, cal, XT.et(d7, "10:00")).reach("T", k7) == XT.et(d7, "10:00") and uw.reach("T", k7 - 1) == _cndl.WHOLE
-        and uw.reach("T", k7 + 1) == _cndl.NEVER)
-    v5 = [r for r in Door(Clock(XT.et(d7, "12:30")), uw, cal).candles("T", "5m") if r["date"] == d7]
+        uw.reach("T", k7, FINE) == reach and Truncated(uw, cal, XT.et(d7, "10:00")).reach("T", k7, FINE) == XT.et(d7, "10:00") and uw.reach("T", k7 - 1, FINE) == _cndl.WHOLE
+        and uw.reach("T", k7 + 1, FINE) == _cndl.NEVER)
+    # THE REACH AND THE DOOR NEVER DISAGREE (A REACH HAS A READER): over a grid of the two records' ask moments (the 1-day record asked
+    # 4 min 25 s short of the day's end or past it; the finest asked short of its last candle's end or past the day's end), and a day held
+    # with no candle, for each reader size: reach >= the day's end exactly when the door at that end knows the day's last candle of that
+    # size, or the day is known to hold none
+    e7 = int(XT.day_parts(cal)[3][k7])
+    last_fine = [{"t": XT.et(d7, "15:59"), "o": days[7]["c"], "h": days[7]["c"], "l": days[7]["c"], "c": days[7]["c"]}]
+    grid, agree = [], True
+    for aD in (e7 - 265 * 10 ** 9, e7 + 60 * 10 ** 9):
+        for aF in (XT.et(d7, "15:59") + 30 * 10 ** 9, e7 + 60 * 10 ** 9):
+            for held_none in (False, True):
+                src7 = TapeSource.of_records({"T": [rig_asked_rows(DAY, days[:7] if held_none else days[:8], aD, d7), rig_asked_rows(FINE, [] if held_none else last_fine, aF, d7)]})
+                for size in (DAY, FINE):
+                    got = Door(Clock(e7), src7, cal).candles("T", size)
+                    lastc = got.last() if len(got) else None
+                    knows = (lastc is not None and lastc["date"] == d7) or (held_none and {DAY: aD, FINE: aF}[size] > e7)   # by construction: the record that holds the day for that reader, asked past its end
+                    said = src7.reach("T", k7, size) >= e7
+                    grid.append((aD > e7, aF > e7, held_none, size, said, lastc is not None and lastc["date"] == d7))
+                    agree &= said == knows and (held_none or said == (lastc is not None and lastc["date"] == d7))
+    chk("THE REACH HAS A READER - THE SEAM: over the ask moments x reader sizes x a day held with no candle, the reach for a size says the day whole exactly when the door at its end knows that size's last candle of it (or it holds none); the 11-21 case - the finest seen past the end, the 1-day short - whole for the finest reader, short for the 1-day one",
+        agree and (False, True, False, DAY, False, False) in grid and (False, True, False, FINE, True, True) in grid, str(grid))
+    v5 =[r for r in Door(Clock(XT.et(d7, "12:30")), uw, cal).candles("T", "5m") if r["date"] == d7]
 
     class _Blind:                                                                 # a record blind to the data's edge: every day seen whole
         def __init__(self, r):

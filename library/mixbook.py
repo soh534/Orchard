@@ -72,7 +72,7 @@ def model(book, sleeve, ticker, source, end, cal=None):
     """ONE SLEEVE'S MODEL OF ONE NAME AT A SESSION'S END (`end`, a moment; the rule engine, as the pane runs it): the sleeve's rule over the
     name's data as it stood then (the door), stepping at the finest candles its rows read. Returns (rows, holds): the market-on-open
     orders resting for the next session, in the trader's shape, and whether the model holds then. A run that stops is an error, never
-    a guess."""
+    a guess; a run not known through `end` raises timeline.NotKnownYet (books.alpha)."""
     import books as B
     import rule_strategy as RS
     import timeline as TL
@@ -81,6 +81,8 @@ def model(book, sleeve, ticker, source, end, cal=None):
     res = runs[0]["result"]
     if res.halted is not None:
         raise RuntimeError("book %s: %s: %s: the model stopped at %s: %s" % (book.name, sleeve["name"], ticker, XT.wall(res.halted["at"]), res.halted["why"]))
+    if res.known < end:                                       # THE MODEL AT A MOMENT IS KNOWN OR IS NOT (books.alpha's word): never an earlier state as the state at `end`
+        raise TL.NotKnownYet([{"name": ticker, "size": "/".join(runs[0]["strategy"].decision_sizes()), "known": res.known, "asked": int(end)}])
     nxt = XT.next_session(cal, end)[0]
     rows = []
     for od in res.book.orders:
