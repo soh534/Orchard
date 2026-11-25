@@ -10,10 +10,18 @@ line. Every record carries the exchange date it belongs to and a kind:
   pick    {"t", "kind": "pick", "names": [...]}                                            the list in force from this close
   cmd     {"t", "kind": "cmd", "cmd": pause | resume | remove}                              a command the trader acted on
   halt    {"t", "kind": "halt", "reason"}                                                   the risk stage's refusal / the ladder's end
-  undecided {"t", "kind": "undecided", "unknown": [{"name", "size", "known", "asked"}]}    the close of t was never decided: the next open passed
-          while what the decision reads was not known (each name, the size read, the moment its data was known through, the moment asked);
-          written before that close's done - nothing was sent; no effect on the state
-  done    {"t", "kind": "done"}                                                             the book completed this exchange date
+  undecided {"t", "kind": "undecided", "why", "unknown": [{"name", "size", "known", "asked"}]}    the close of t could not be decided: its
+          next open passed first - why (said from what was known when it was written: the book halted, what the decision read not known,
+          an error, no round reaching it), and when what it read was not known, each name, the size read, the moment its data was known
+          through, the moment asked; written before that close's done - nothing was sent; no effect on the state
+  done    {"t", "kind": "done"}                                                             the end mark of a closed day (its orders, or its undecided)
+
+WHERE A BOOK STANDS (THE BOOK'S ROUND): a day is CLOSED by one of two records only - its decision (an orders record: the close it was
+decided from) or its undecided record; `done` ends the same fact. The replay's `closed` is the newest closed day - never read from a
+clock nor from any other record's date; the book stands at the trading day after it (trader.stands: the calendar's step). THE DATE
+RULE IS FOR FACTS: a record that is a fact of a day (FACTS: the session something happened in, or the close it was computed at or
+closes) is never dated before the newest fact; a LABEL (LABELS: a command, a capital move, a halt, the reconcile's notes) carries the
+day the book stood at when it was written, is not compared, and nothing reads its date. A kind of neither is refused.
 
 replay(records) rebuilds the BookState from the lines alone; the snapshot is a convenience rebuilt from the ledger and CHECKED
 against it on every start - anything that cannot be rebuilt from the ledger does not exist. Appends are flushed and fsynced;
@@ -26,6 +34,9 @@ import fileio
 from books import BookState, Position
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
+FACTS = frozenset(("fill", "fee", "orders", "pick", "done", "undecided", "reset", "interest", "order_end", "resend", "resend_failed", "slip", "entryday"))   # a fact of a day: the session it happened in, or the close it was computed at or closes
+LABELS = frozenset(("cmd", "capital", "halt", "sync", "differ", "agree"))   # the day the book stood at when written: not compared, read by nothing
+
 
 def state_dir(root, name):
     d = Path(root) / name
@@ -35,16 +46,19 @@ def state_dir(root, name):
 
 def append(root, name, rec):
     """Append one record to the book's ledger, durably: the line is flushed and fsynced before this returns. A record needs a
-    date and a kind; the date must not go backwards."""
+    date and a kind of FACTS or LABELS; a fact's date must not go back before the newest fact's - a label's is not compared."""
     if "t" not in rec or "kind" not in rec:
         raise ValueError("a ledger record carries t and kind: %r" % rec)
+    if rec["kind"] not in FACTS and rec["kind"] not in LABELS:
+        raise ValueError("ledger %s: record kind %r is neither a fact of a day nor a label" % (name, rec["kind"]))
     d = state_dir(root, name); p = d / "ledger.jsonl"
-    last = None
-    if p.exists():
+    if rec["kind"] in FACTS:
+        last = None
         for r in read(root, name):
-            last = r["t"]
-    if last is not None and rec["t"] < last:
-        raise ValueError("ledger %s: a record for %s after %s" % (name, rec["t"], last))
+            if r["kind"] in FACTS:
+                last = r["t"] if last is None or r["t"] > last else last
+        if last is not None and rec["t"] < last:
+            raise ValueError("ledger %s: a %s for %s after the fact of %s" % (name, rec["kind"], rec["t"], last))
     line = json.dumps(rec, separators=(",", ":"), sort_keys=True)
     with open(p, "a", encoding="utf-8") as f:
         f.write(line + "\n"); f.flush(); os.fsync(f.fileno())
@@ -226,6 +240,7 @@ def replay(name, capital, records):
             st.last_t = r["t"]
         elif k == "orders":
             st.decided = r["from"] if st.decided is None or r["from"] > st.decided else st.decided   # THE DECIDED CLOSE (2026-10-03): written before the broker is asked, so a close decided and then halted counts
+            st.closed = r["from"] if st.closed is None or r["from"] > st.closed else st.closed      # a decision closes the day it was decided from
         elif k == "entryday":
             pass                                              # THE ENTRY DAY'S READING (2026-09-29): a buy filled at the open (its stop live that day) or at its level (the close judges) - a fact about orders, no effect on the state
         elif k in ("differ", "agree"):
@@ -233,7 +248,7 @@ def replay(name, capital, records):
         elif k in ("order_end", "resend", "resend_failed", "slip"):      # what became of an opening order, IBKR's word and the trader's deed (2026-11-04): only a fill moves the money
             pass
         elif k == "undecided":
-            pass                                              # A CLOSE NEVER DECIDED: what it read was not known before the next open - a fact about the decision, no effect on the state ('done' follows)
+            st.closed = r["t"] if st.closed is None or r["t"] > st.closed else st.closed            # A DAY THAT COULD NOT BE DECIDED before its next open: closed, nothing sent ('done' follows)
         elif k == "sync":
             pass                                              # THE RECONCILE'S DEEDS (2026-09-29): what was cancelled or re-placed at the broker to match the intent - a fact about orders, no effect on the state
         else:
@@ -386,6 +401,31 @@ def _selftest():
         append(root, "sphb", {"t": "2026-09-20", "kind": "done"}); chk("a record dated before the last is refused", False)
     except ValueError:
         chk("a record dated before the last is refused", True)
+    # THE DATE RULE IS FOR FACTS (R10): every fact kind dated before the newest fact is refused; every label of any date is taken, and
+    # a label dated after the newest fact moves no fact's floor; a kind of neither is refused
+    rootR = tempfile.mkdtemp(prefix="orchard-ledger-")
+    append(rootR, "r", {"t": "2026-09-24", "kind": "orders", "from": "2026-09-24", "at": "20260924-16:00:00", "orders": []})
+    append(rootR, "r", {"t": "2026-09-24", "kind": "done"})
+    refusedR = {}
+    for k in sorted(FACTS):
+        try:
+            append(rootR, "r", {"t": "2026-09-23", "kind": k}); refusedR[k] = False
+        except ValueError:
+            refusedR[k] = True
+    body = {"cmd": {"cmd": "resume"}, "capital": {"capital": 100.0}, "halt": {"reason": "x"}, "differ": {"positions": {}}}
+    for k in sorted(LABELS):
+        for t_ in ("2026-09-01", "2026-12-31"):
+            append(rootR, "r", dict({"t": t_, "kind": k}, **body.get(k, {})))
+    append(rootR, "r", {"t": "2026-09-25", "kind": "fill", "ticker": "X", "side": "BUY", "price": 1.0, "qty": 1, "why": "turn", "coid": "c"})
+    try:
+        append(rootR, "r", {"t": "2026-09-25", "kind": "nope"}); odd = False
+    except ValueError:
+        odd = True
+    recR = read(rootR, "r")
+    chk("THE DATE RULE IS FOR FACTS: each of the %d fact kinds dated before the newest fact is refused; each of the %d label kinds is taken dated before and after it, and a fill of the session after the last close is taken after a label dated weeks later; a kind of neither is refused"
+        % (len(FACTS), len(LABELS)), all(refusedR.values()) and len(recR) == 2 + 2 * len(LABELS) + 1 and recR[-1]["kind"] == "fill" and odd and not (FACTS & LABELS), str(refusedR))
+    stR = replay("r", 100, recR + [{"t": "2026-09-25", "kind": "undecided", "why": "x"}, {"t": "2026-09-25", "kind": "done"}])
+    chk("the last closed day is the replay's: the newest orders 'from' or undecided day, whatever the labels' dates", replay("r", 100, recR).closed == "2026-09-24" and stR.closed == "2026-09-25", (replay("r", 100, recR).closed, stR.closed))
     st_sh = replay("x", 1000, [{"t": "d", "kind": "fill", "ticker": "A", "side": "SELL", "price": 10.0, "qty": 3, "why": "trail", "coid": "x_A_d_trail"}])
     chk("a sell of what is not held opens a SHORT - the fact the broker reported, never refused: -3 at the fill, the cash up", st_sh.positions["A"].qty == -3 and st_sh.positions["A"].entry == 10.0 and abs(st_sh.cash - 1030.0) < 1e-9)
     st_kl = replay("x", 1000, [{"t": "d", "kind": "fill", "ticker": "A", "side": "SELL", "price": 10.0, "qty": 3, "why": "trail", "coid": "x_A_d_trail"},

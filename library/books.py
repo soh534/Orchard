@@ -114,6 +114,7 @@ class BookState:
     reason: str = ""
     last_t: str | None = None                                 # the last exchange date the book completed
     decided: str | None = None                                # the newest close the book's orders were decided from (an orders record's "from", 2026-10-03)
+    closed: str | None = None                                 # THE LAST CLOSED DAY: the newest day an orders record was decided from or an undecided record closes - the book stands at the trading day after it (ledger.stands)
     capital: float = 0.0                                      # THE ALLOCATION IN FORCE (2026-09-28): the file's capital until a capital record moves it
     sleeves: dict = field(default_factory=dict)               # A MIX BOOK'S SLEEVES (2026-10-25): sleeve -> {"cash": its own cash (negative = borrowed), "base": the money handed at the last reset}
 
