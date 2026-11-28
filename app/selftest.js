@@ -6590,7 +6590,8 @@
   // force inside nested clusters is said by the innermost that held it. THE SUBJECT IS THE SERVED LIST'S, never a name of this file: the
   // lineages /lineages serves at the moment, walked from the smallest (the end of its order, largest first), skipping one born at the
   // moment itself (it lived through no re-forming: nothing of it can be out of force); the first whose chart draws a dotted stretch's
-  // words for a name that two or more lifelong clusters held then, within a bounded look. THE INNERMOST BY HAND: at the candle a stretch
+  // words for a name that two or more lifelong clusters held then, every served lineage looked at until one does; every nested name of its
+  // chart is judged. Each is charted under the name the clusters stack gives it (its bearer's ticker). THE INNERMOST BY HAND: at the candle a stretch
   // begins, the lineages /lineages serves there and each one's members as the group reply of its recipe at that birth serves them; the
   // holders of the name, the fewest names first (equal sizes: the smaller id); the words name the first and its count of names in its
   // last period (the /lineages reply at the last moment it is served), never another holder.
@@ -6628,21 +6629,18 @@
         const key = Lp.b + "|" + x.id;
         if (!memAt.has(key)) {
           const rec = Object.assign({}, g, { id: x.id, as_of: Lp.b });
-          const e = await (await fetch("/candles?group=" + encodeURIComponent("⌀" + x.name) + "&recipe=" + b64url(JSON.stringify(rec)) + "&res=" + g.res + "&t0=" + Lp.b + "&t1=" + Lp.b)).json();
+          const e = await (await fetch("/candles?group=" + encodeURIComponent("⌀" + tickerOf(x.name)) + "&recipe=" + b64url(JSON.stringify(rec)) + "&res=" + g.res + "&t0=" + Lp.b + "&t1=" + Lp.b)).json();
           if (!Array.isArray(e.members)) { throw new Error("the group reply of " + x.name + " at " + nyLabel(Lp.b) + " names no members: " + (e.error || JSON.stringify(e).slice(0, 120))); }
           memAt.set(key, e.members);
         }
         return memAt.get(key);
       };
-      // THE NESTED NAMES A CHART SAYS: each dotted stretch's words (text.outLabel) for each name it carries, with the lifelong clusters that held that name when the stretch's first candle began - those with two or more holders (at most LOOK_PERIODS candles' clusterings read)
-      const LOOK_SUBJECTS = 12, LOOK_PERIODS = 3;
+      // THE NESTED NAMES A CHART SAYS: each dotted stretch's words (text.outLabel) for each name it carries, with the lifelong clusters that held that name when the stretch's first candle began - those with two or more holders (every label's candle read: the clusterings are cached by their birth)
       const nestedSaid = async (W, M) => {
-        const byTk = new Map(M.map(x => [tickerOf(x.id), x.id])), out = [], periods = new Set();
+        const byTk = new Map(M.map(x => [tickerOf(x.id), x.id])), out = [];
         for (const el of $("priceChart").querySelectorAll("text.outLabel")) {
           const at = slotMs(W.bv, +el.getAttribute("data-a"))[0];
           const Lp = await lineagesFrom(at);
-          if (!periods.has(Lp.b) && periods.size >= LOOK_PERIODS) { continue; }
-          periods.add(Lp.b);
           const mems = await Promise.all(Lp.lineages.map(x => membersOf(Lp, x)));
           for (const tk of el.getAttribute("data-names").split("|")) {
             const id = byTk.get(tk);
@@ -6657,16 +6655,15 @@
       let lin = null, P = null, cases = [], walked = [];
       for (const x of L.lineages.slice().reverse()) {
         if (x.since === L.b) { continue; }
-        if (walked.length >= LOOK_SUBJECTS) { break; }
         const Rx = Object.assign({}, g, { id: x.id, as_of: L.b });
-        const Px = await probe(Rx, x.name);
+        const Px = await probe(Rx, tickerOf(x.name));
         paint();
         const labels = $("priceChart").querySelectorAll("text.outLabel").length;
         const found = labels ? await nestedSaid(Px.ML.W, Px.ML.M) : [];
         walked.push(x.name + " (" + x.n + " names): " + labels + " dotted words, " + found.length + " nested");
         if (found.length) { lin = x; P = Px; cases = found; break; }
       }
-      if (!lin) { throw new Error("no served lifelong cluster of the " + LOOK_SUBJECTS + " looked at says a nested name out of force: " + walked.join("; ")); }
+      if (!lin) { throw new Error("no served lifelong cluster says a nested name out of force: " + walked.join("; ")); }
       const R = Object.assign({}, g, { id: lin.id, as_of: L.b });
       const { ML, sg, u } = P, b = ML.W.b;
       let last = b; while (last >= 0 && !ML.M.some(x => x.arr[last] != null)) { last--; }
@@ -6709,7 +6706,7 @@
         try {
           const L2 = await lineageAt(res, nowAt), lin2 = (L2.lineages || []).find(x => x.name === lin.name) || (L2.lineages || [])[0];
           if (!lin2 || L2.computing) { otherNote += " [" + res + ": no lineage served]"; continue; }
-          const Q = await probe(Object.assign({}, g, { res, id: lin2.id, as_of: L2.b }), lin2.name);
+          const Q = await probe(Object.assign({}, g, { res, id: lin2.id, as_of: L2.b }), tickerOf(lin2.name));
           seen.push(Q.side); otherOk = otherOk && Q.ruleOk && Q.edgeOk && Q.namesOk; otherNote += " [" + res + ": " + Q.say + "]";
         } catch (e) { otherNote += " [" + res + ": " + (e && e.message || e) + "]"; }
       }
