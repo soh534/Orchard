@@ -538,17 +538,20 @@ def _books_forward(remote, path, method):
 
 
 _BROKER_READERS = {}
-_BROKER_WORDS = {}                                    # what is asked of the broker -> {"word": its last answer, "asking": the moment a read under way began, or None}
+_BROKER_WORDS = {}                                    # what is asked of the broker -> {"word": its last answer, "beside": the key of the ask that started the read that gave it, "asking": the moment a read under way began (in words), or None}
 _BROKER_LOCK = Lock()
 
 
-def _broker_word(key, read):
+def _broker_word(key, read, beside=None):
     """THE BROKER'S WORD AS LAST READ (2026-11-06, the Books pane stood 17 s on every poll: each ask read IBKR's view of each paper book in turn on its
     own path, and with no order resting the live-orders read polls four times 1.5 s apart): an outside fact arrives when it arrives - the reader is
     answered at once with the last answer this server read for `key`, the moment in its own words (a view's `at`), and a read is started when none is
-    under way (one at a time a key), its answer the next ask's. Before the first answer lands: {"pending": the moment the read began}."""
+    under way (one at a time a key), its answer the next ask's. Before the first answer lands: {"pending": the moment the read began}.
+    A BOOK'S BROKER WORD IS KEYED BY THE LEDGERS IT IS JUDGED BESIDE (2026-11-28): with `beside` (what the asker judges the word against - the
+    ledgers' version), the last word is served only when the ask that started its read had the same `beside`; any other word is answered as
+    one on its way - the read under way, or one started now under this ask's `beside`. A caller that judges nothing passes none."""
     with _BROKER_LOCK:
-        ent = _BROKER_WORDS.setdefault(key, {"word": None, "asking": None})
+        ent = _BROKER_WORDS.setdefault(key, {"word": None, "beside": None, "asking": None})
         if ent["asking"] is None:
             ent["asking"] = time.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -558,15 +561,17 @@ def _broker_word(key, read):
                 except Exception as ex:
                     w = _said.refused("%s: %s" % (type(ex).__name__, str(ex)[:200]))
                 with _BROKER_LOCK:
-                    ent["word"], ent["asking"] = w, None
+                    ent["word"], ent["beside"], ent["asking"] = w, beside, None
             Thread(target=go, daemon=True, name="the broker's word").start()
-        return ent["word"] if ent["word"] is not None else {"pending": ent["asking"]}
+        if ent["word"] is not None and (beside is None or ent["beside"] == beside):
+            return ent["word"]
+        return {"pending": ent["asking"]}
 
 
-def _broker_view(mode, stand_in=None, book=None):
+def _broker_view(mode, stand_in=None, book=None, beside=None):
     """THE BROKER'S LIVE VIEW FOR THE PANE (2026-09-26): the adapter's pure read, as last read (_broker_word: the pane answers whatever IBKR's gateway
     is doing - the Sunday maintenance window, a lapsed session, a slow read). One reader per book lives in this process (its session reused); an error
-    is said as the view, never swallowed."""
+    is said as the view, never swallowed. `beside`: what the word is judged against (_broker_word)."""
     if _VERIFY:                                                        # the verify instance: the sim's word stands in for the broker's (its resting set, its positions)
         return stand_in
     from brokers.ibkr import Ibkr
@@ -574,7 +579,7 @@ def _broker_view(mode, stand_in=None, book=None):
     rd = _BROKER_READERS.get((key, book))
     if rd is None:
         rd = _BROKER_READERS[(key, book)] = Ibkr(config=key, book=book)   # one reader per book: it sees the book's own orders and executions (the account's positions are offset by the caller)
-    return _broker_word(("view", key, book), rd.view)
+    return _broker_word(("view", key, book), rd.view, beside=beside)
 
 
 def _broker_said(bv):
@@ -636,8 +641,11 @@ def _books_view():
         return {"books": [], "root": str(_books_root())}
     out = []
     fills_by = {}
-    for bk in B.with_mirrors(_books_defs()):                        # every IBKR book with its mirror right after it (2026-09-29)
+    served = B.with_mirrors(_books_defs())
+    ledgers = lambda: L.version(str(_books_root()), [b.name for b in served])   # A BOOK'S BROKER WORD IS KEYED BY THE LEDGERS IT IS JUDGED BESIDE (2026-11-28): every ledger this ask serves - more than a verdict reads (its own, its account mates'), so the mate rule stays the account layer's
+    for bk in served:                                                # every IBKR book with its mirror right after it (2026-09-29)
         try:
+            judged_at = ledgers() if bk.mode in ("ibkr-paper", "ibkr-live") else None   # before the first ledger read that feeds this book's verdict
             recs = L.read(str(_books_root()), bk.name)
             fills_by[bk.name] = [r for r in recs if r["kind"] == "fill"]
             st = L.replay(bk.name, bk.capital, recs)
@@ -661,7 +669,8 @@ def _books_view():
                         "curve": curve, "maxdd": L.max_drawdown(curve), "fills": sum(1 for r in recs if r["kind"] == "fill"), "tail": recs[-30:]})
             out[-1]["equity_now"] = None                                        # THE HEADLINE IS NOW (2026-09-26): a paper book's from the broker's verdict, a sim book's from its positions at a live quote; None = the pane says "at the last close"
             if bk.mode in ("ibkr-paper", "ibkr-live") and _books_remote() is None:   # THE BROKER'S WORD, intraday (2026-09-26): asked of IBKR by the trader machine's server when the pane asks; the laptop's server forwards the whole /books there
-                bv = _broker_view(bk.mode, stand_in=(_sim_view(_lots_by_ticker(st), [B.Order(**o) for o in (last_orders or {}).get("orders", []) if o.get("coid") not in {r.get("coid") for r in recs if r["kind"] == "fill"}]) if _VERIFY else None), book=bk.name)
+                bv = _broker_view(bk.mode, stand_in=(_sim_view(_lots_by_ticker(st), [B.Order(**o) for o in (last_orders or {}).get("orders", []) if o.get("coid") not in {r.get("coid") for r in recs if r["kind"] == "fill"}]) if _VERIFY else None), book=bk.name,
+                                  beside=judged_at)                     # A BOOK'S BROKER WORD IS KEYED BY THE LEDGERS IT IS JUDGED BESIDE (2026-11-28): a reading begun beside other ledgers is not this book's word - pending until one begun beside these lands
                 waits = None
                 if _broker_said(bv):                                    # the account's positions less the OTHER books' holdings on it = this book's (several books on one account, 2026-09-28) - the account layer's one rule
                     import account as _A
@@ -678,6 +687,10 @@ def _books_view():
                         bv = dict(bv, positions=pos)
                 today_ny = XT.today()
                 vd = None if waits else B.broker_verdict(out[-1]["resting"], st.by_ticker(), bv, cash=st.cash, recorded=[r for r in recs if r["kind"] == "fill" and r["t"] == today_ny], judged=L.judged(recs)) if _broker_said(bv) else None
+                now_at = ledgers()                                      # after the last ledger read that fed the verdict (the mates' through the account layer)
+                if now_at != judged_at:                                 # THE LEDGERS MOVED UNDER THE ASK: what was judged no longer stands beside these - the word on its way, a read started beside them
+                    moved = _broker_view(bk.mode, stand_in=None, book=bk.name, beside=now_at)
+                    bv, vd, waits = (moved if (moved is not None and "pending" in moved) else {"pending": time.strftime("%Y-%m-%d %H:%M:%S")}), None, None
                 out[-1]["broker"] = {"view": bv, "verdict": vd, "waiting": waits}   # waiting: the mate whose ledger cannot be replayed, in the trader's words
                 out[-1]["equity_now"] = vd.get("equity_now") if vd else None
                 if _broker_said(bv):                                    # the rows at the broker's own marks - the headline's source (a ticker IBKR does not mark keeps the latest close)
@@ -3948,6 +3961,114 @@ def _selftest():
         "a second ask meanwhile starting no other read; then the last word (its own moment), its next read under way; a failed read said as the word",
         "pending" in w1 and "pending" in w2 and not _broker_said(w1) and w3.get("at") == "read 1" and _broker_said(w3) and w4.get("at") == "read 2" and "the gateway said no" in w5.get("error", "")
         and max(s1, s2, s3) < 0.2 and _SlowIbkr.reads >= 3, (w1, w2, w3, w4, w5, round(max(s1, s2, s3), 3), _SlowIbkr.reads))
+    # A BOOK'S BROKER WORD IS KEYED BY THE LEDGERS IT IS JUDGED BESIDE (2026-11-28): a broker whose view takes 0.3 s, each read numbered -
+    # without `beside` the last word as before; with it, only a word whose read was started by an ask beside the same, else pending with a read under way
+    class _CountedIbkr:
+        reads = 0
+
+        def view(self):
+            _CountedIbkr.reads += 1
+            n = _CountedIbkr.reads
+            time.sleep(0.3)
+            return {"at": "read %d" % n, "orders": [], "fills": [], "positions": {}, "values": {}}
+    was_v = globals()["_VERIFY"]
+    globals()["_VERIFY"] = False
+    _BROKER_READERS[("paper.json", "rig-since")] = _CountedIbkr()
+    try:
+        ask_s = lambda beside: _broker_view("ibkr-paper", book="rig-since", beside=beside)
+        ask_s(None)
+        time.sleep(0.5)
+        sa = ask_s(None)                                         # (a) read 1 served; read 2 starts, beside nothing
+        time.sleep(0.5)
+        sb = ask_s("K1")                                         # read 2 was not started beside K1: pending, read 3 starts beside K1
+        sb_reading = _BROKER_WORDS[("view", "paper.json", "rig-since")]["asking"] is not None
+        time.sleep(0.5)
+        sk1 = ask_s("K1")                                        # read 3, beside K1: served; read 4 starts beside K1
+        sd1 = ask_s("K2")                                        # (b) the word read beside K1 is not K2's: pending, read 4 under way, no other read
+        time.sleep(0.5)
+        sd2 = ask_s("K2")                                        # (d) read 4, begun beside K1, landed after the ask moved to K2: still pending, read 5 starts beside K2
+        time.sleep(0.5)
+        reads5 = _CountedIbkr.reads                              # five reads begun so far: none started beside one under way
+        sc = ask_s("K2")                                         # (c) read 5, begun beside K2: served to K2
+    finally:
+        globals()["_VERIFY"] = was_v
+        _BROKER_READERS.pop(("paper.json", "rig-since"), None)
+        _BROKER_WORDS.pop(("view", "paper.json", "rig-since"), None)
+    chk("A BOOK'S BROKER WORD IS KEYED BY THE LEDGERS IT IS JUDGED BESIDE (2026-11-28): without beside the last word is served as before; a word read beside K1 is served to K1 "
+        "and not to K2 (pending, a read under way); a read begun beside K1 that lands after the ask moved to K2 is still pending; the read begun beside K2 is served to K2",
+        sa.get("at") == "read 1" and "pending" in sb and sb_reading and sk1.get("at") == "read 3" and "pending" in sd1 and "pending" in sd2 and sc.get("at") == "read 5" and reads5 == 5,
+        (sa, sb, sb_reading, sk1, sd1, sd2, sc, reads5))
+    # THE SEAM (2026-11-28, A BOOK'S BROKER WORD IS KEYED BY THE LEDGERS IT IS JUDGED BESIDE): through _books_view itself - two flat paper books
+    # on one account in a folder of their own (the state and the books' home pointed there for the rig, their definitions handed in), their
+    # ledgers written with ledger.append, IBKR a planted fake for each. Once judged, a record appended to the book's own ledger, then to its
+    # mate's, makes the book's next answer the word on its way - no verdict, no headline from the broker - until a read begun beside the
+    # ledgers as they now are judges again; and a record landing in the middle of the ask (written from inside the account layer's call)
+    # makes that very answer the word on its way
+    import account as _A, books as _B, ledger as _L, paths as _pp, tempfile as _tf0
+
+    class _FlatIbkr:
+        reads = 0
+
+        def view(self):
+            _FlatIbkr.reads += 1
+            n = _FlatIbkr.reads
+            time.sleep(0.2)
+            return {"at": "read %d" % n, "orders": [], "fills": [], "positions": {}, "values": {}}
+    seam = Path(_tf0.mkdtemp(prefix="orchard-seam-"))
+    (seam / "defs").mkdir()
+    was_v, was_state, was_books, was_defs, was_others = globals()["_VERIFY"], _pp.STATE, _pp.BOOKS, globals()["_books_defs"], _A.others_holdings
+    _BROKER_READERS[("paper.json", "rig-seam")] = _FlatIbkr()
+    _BROKER_READERS[("paper.json", "rig-mate")] = _FlatIbkr()
+    globals()["_VERIFY"] = False
+    _pp.STATE, _pp.BOOKS = seam, seam / "defs"
+    rig_books = [_B.Book(name=nm, rule="saved:rig", res=_B.RES[0], list={"names": []}, slots=1, capital=100000.0, mode="ibkr-paper") for nm in ("rig-seam", "rig-mate")]   # the books' size is read by nothing here: the first the books know
+    globals()["_books_defs"] = lambda: list(rig_books)
+    landed = []
+
+    def _others_with_a_write(*a, **k):                          # a record landing in the middle of the ask: written to the mate's ledger from inside the account layer's call, once
+        if not landed:
+            landed.append(1)
+            _L.append(str(_books_root()), "rig-mate", {"t": "2026-11-27", "kind": "done"})
+        return was_others(*a, **k)
+    try:
+        for nm in ("rig-seam", "rig-mate"):
+            _L.append(str(_books_root()), nm, {"t": "2026-11-27", "kind": "pick", "names": []})
+        the_book = lambda: next(b for b in _books_view()["books"] if b["name"] == "rig-seam")
+
+        def judged_again():
+            got, t_w = the_book(), time.time()
+            while got["broker"]["verdict"] is None and time.time() - t_w < 10:
+                time.sleep(0.1)
+                got = the_book()
+            return got
+        first = the_book()
+        judged1 = judged_again()
+        _L.append(str(_books_root()), "rig-seam", {"t": "2026-11-27", "kind": "done"})
+        own = the_book()                                         # the book's own ledger moved since the word on hand was read
+        judged2 = judged_again()
+        _L.append(str(_books_root()), "rig-mate", {"t": "2026-11-27", "kind": "done"})
+        mate = the_book()                                        # the mate's ledger moved since the word on hand was read
+        judged3 = judged_again()
+        _A.others_holdings = _others_with_a_write
+        under = the_book()                                       # a mate's record lands while this ask is judging
+        _A.others_holdings = was_others
+        judged4 = judged_again()
+    finally:
+        globals()["_VERIFY"], globals()["_books_defs"] = was_v, was_defs
+        _A.others_holdings = was_others
+        _pp.STATE, _pp.BOOKS = was_state, was_books
+        for nm in ("rig-seam", "rig-mate"):
+            _BROKER_READERS.pop(("paper.json", nm), None)
+            _BROKER_WORDS.pop(("view", "paper.json", nm), None)
+    waits_on = lambda b: "pending" in b["broker"]["view"] and b["broker"]["verdict"] is None and b["equity_now"] is None
+    is_judged = lambda b: b["broker"]["verdict"] is not None and b["equity_now"] is not None
+    chk("THE SEAM (2026-11-28, A BOOK'S BROKER WORD IS KEYED BY THE LEDGERS IT IS JUDGED BESIDE): through _books_view - the first ask pending, then judged against the fake's word; "
+        "a record appended to the book's own ledger makes its next answer the word on its way, with no verdict and no headline from the broker; a read begun beside the ledgers as they are judges again",
+        waits_on(first) and is_judged(judged1) and waits_on(own) and is_judged(judged2), (first["broker"], judged1["broker"], own["broker"], judged2["broker"]))
+    chk("THE MATE (2026-11-28): a record appended to the account mate's ledger makes the book's next answer the word on its way, no verdict; a read begun beside the ledgers as they are judges again",
+        waits_on(mate) and is_judged(judged3), (mate["broker"], judged3["broker"]))
+    chk("UNDER THE ASK (2026-11-28): a mate's record landing while the ask judges (written from inside the account layer's call) makes that very answer the word on its way, no verdict; the next read judges again",
+        landed == [1] and waits_on(under) and is_judged(judged4), (landed, under["broker"], judged4["broker"]))
     # THE BROKER'S FILES ARE THE INSTANCE'S (2026-10-02): complete (fake) live keys in a data folder - an instance whose state is that
     # folder (the live machine: STATE = LOCAL) finds them; an instance with its own state (a verify instance) does not
     import json as _json, subprocess as _sp, tempfile as _tf

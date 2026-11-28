@@ -76,6 +76,20 @@ def read(root, name):
     return out
 
 
+def version(root, names):
+    """THE LEDGERS' VERSION (2026-11-28, A BOOK'S BROKER WORD IS KEYED BY THE LEDGERS IT IS JUDGED BESIDE): a digest of the ledger bytes of the
+    named books, in name order - each name, then its ledger's bytes (a book without a ledger gives its name and nothing). Equal ledgers give
+    an equal version; an append to any of them, or the account layer's repair replacing one, gives another. A pure read through the file layer."""
+    import hashlib
+    h = hashlib.sha256()
+    for name in sorted(names):
+        p = Path(root) / name / "ledger.jsonl"
+        body = fileio.read_bytes(p) if p.exists() else b""
+        h.update(("%s\0%d\0" % (name, len(body))).encode("utf-8"))
+        h.update(body)
+    return h.hexdigest()
+
+
 def opening_ends(records):
     """WHAT BECAME OF THE OPENING ORDERS IBKR ENDED UNFILLED, in the newest session any ended (2026-11-04, THE PAPER BOOK AT A LATE OPEN) - the pane's words, from the ledger alone: one
     row per order, oldest first: t, at, ticker, side, qty, status, reason (IBKR's), and when it was sent again sent (its client id), sent_at, failed (why the sending failed: its state is
@@ -522,6 +536,24 @@ def _selftest():
     release.set()
     th.join()
     chk("THE SNAPSHOT WRITTEN WHILE A READER HOLDS IT (2026-11-09, the supervisor's page reads it): the write waits out the read and lands, never refused", wrote == "written" and read_snapshot(root, "sphb") == asdict(st), wrote)
+    # THE LEDGERS' VERSION (2026-11-28): equal for equal ledgers, whatever the folder and the order the names are given in; another after an
+    # append to any named book; other names, another version; a book without a ledger counts by its name
+    rootW, rootW2 = tempfile.mkdtemp(prefix="orchard-ledger-"), tempfile.mkdtemp(prefix="orchard-ledger-")
+    for rw in (rootW, rootW2):
+        append(rw, "w", {"t": "2026-09-24", "kind": "pick", "names": ["SPHB"]})
+        append(rw, "m", {"t": "2026-09-24", "kind": "pick", "names": ["QQQ"]})
+    v_same, v_other = version(rootW, ["w", "m"]), version(rootW2, ["m", "w"])
+    v_none = version(rootW, ["w", "m", "absent"])
+    append(rootW, "m", {"t": "2026-09-24", "kind": "done"})
+    v_mate = version(rootW, ["w", "m"])
+    append(rootW, "w", {"t": "2026-09-24", "kind": "done"})
+    v_own = version(rootW, ["w", "m"])
+    append(rootW, "x", {"t": "2026-09-24", "kind": "done"})
+    v_unnamed = version(rootW, ["w", "m"])
+    chk("THE LEDGERS' VERSION: equal for equal ledgers in two folders, the names in either order; an append to either named book gives another each time; "
+        "another name (one without a ledger) gives another; an unnamed book does not count",
+        v_same == v_other and len({v_same, v_mate, v_own, v_none}) == 4 and version(rootW, ["w"]) != version(rootW, ["m"]) and v_unnamed == v_own,
+        (v_same[:8], v_other[:8], v_none[:8], v_mate[:8], v_own[:8]))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
