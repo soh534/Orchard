@@ -6583,28 +6583,33 @@
     log(ok, NAME, note);
   });
 
-  // A HEADER SAYS WHOSE MEMBERS IT NAMES AND AS OF WHEN; A CHANGE NO CANDLE HAS SHOWN YET IS SAID: SNDK's lifelong cluster of the S&P 500
-  // over all history, re-formed every week, charted at the frozen world's last moment - a re-forming of that cluster (STX left it), with
-  // no candle begun after it. The header names the members as of that moment, with the moment; the last candle draws the members it read
-  // (those, with the names that left, less the names that joined); the change is said in words at the right edge. The chart's words are
-  // its recipe's. A name out of force inside nested clusters is said by the innermost that held it (STX in the week after 2026-08-29:
-  // the 12-name DELL cluster inside its ancestor AAPL's).
-  await step("a header says whose members it names and as of when: SNDK's lifelong cluster, re-formed every week, charted at the moment it was re-formed - the header names the members as of that moment, the last candle the members it read, the change no candle shows is said at the right edge, the words are the recipe's; a name out of force in nested clusters is said by the innermost", async () => {
+  // A HEADER SAYS WHOSE MEMBERS IT NAMES AND AS OF WHEN; A CHANGE NO CANDLE HAS SHOWN YET IS SAID: a lifelong cluster of the S&P 500 over
+  // all history, re-formed every week, charted at the frozen world's last moment - the moment of its last re-forming. The header names
+  // the members as of that moment, with the moment; the last candle draws the members it read (those, with the names that left, less the
+  // names that joined); a change no candle shows is said in words at the right edge. The chart's words are its recipe's. A name out of
+  // force inside nested clusters is said by the innermost that held it. THE SUBJECT IS THE SERVED LIST'S, never a name of this file: the
+  // lineages /lineages serves at the moment, walked from the smallest (the end of its order, largest first), skipping one born at the
+  // moment itself (it lived through no re-forming: nothing of it can be out of force); the first whose chart draws a dotted stretch's
+  // words for a name that two or more lifelong clusters held then, within a bounded look. THE INNERMOST BY HAND: at the candle a stretch
+  // begins, the lineages /lineages serves there and each one's members as the group reply of its recipe at that birth serves them; the
+  // holders of the name, the fewest names first (equal sizes: the smaller id); the words name the first and its count of names in its
+  // last period (the /lineages reply at the last moment it is served), never another holder.
+  await step("a header says whose members it names and as of when: the smallest lifelong cluster the server serves whose chart says a name out of force held by nested clusters, re-formed every week, charted at the moment it was re-formed - the header names the members as of that moment, the last candle the members it read, the change no candle shows is said at the right edge, the words are the recipe's; a name out of force in nested clusters is said by the innermost", async () => {
     let ok = false, note = "";
     const tkWas = selectedTicker, chartWas = _dockOpen.chart;
     try {
       const g = { kind: "lineage", set: "sp500", window: "all", res: "1D", cadence: "1W" };
       _dockOpen.chart = true;
-      const lineageAt = async res => { let L = null; for (let k = 0; k < 120; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 5000)); } return L; };
+      const lineageAt = async (res, at) => { let L = null; for (let k = 0; k < 120; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + at + "&win=" + g.window + "&res=" + res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 5000)); } if (L.error) { throw new Error("/lineages at " + nyLabel(at) + ": " + L.error); } return L; };
       // THE RULE, by hand from served facts: the change at the recipe's moment is unshown exactly when the members' birth (the served since) is after the start of the last candle the chart drew; where it is served the right edge says it, where it is not NO edge note is drawn
-      const probe = async (R, ownL) => {
-        chartGroupAvg("SNDK", R);
+      const probe = async (R, name) => {
+        chartGroupAvg(name, R);
         await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
         click(periodBtn("6M")); flush();
         let ML = null;
         const read = () => { const W = drawn(); if (!W || !W.bv.src) { return null; } const A = W.bv.src._args, me = _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], "members"); return me && !me.loading && !me.err && me.cols ? { W, M: layerLines(onSlots(me, W.bv), "members", "members") } : null; };
         const edgeEl = () => $("priceChart").querySelector("text.unshownSaid");
-        await until(() => { paint(); ML = read(); const s0 = servedGroup(selectedTicker); return !!ML && !!s0 && (ownL ? $("priceChart").querySelectorAll("path.outOfForce").length > 0 : true) && (!s0.unshown || !!edgeEl()) && /names as of/.test($("stockRange").textContent); }, 120000);   // the edge note is waited for only where the server served a change
+        await until(() => { paint(); ML = read(); const s0 = servedGroup(selectedTicker); return !!ML && !!s0 && (!s0.unshown || !!edgeEl()) && /names as of/.test($("stockRange").textContent); }, 120000);   // the edge note is waited for only where the server served a change
         if (!ML) { throw new Error("the members' lines did not land"); }
         const sg = servedGroup(selectedTicker), u = sg.unshown, mc = (await (await fetch("/candles?ticker=" + encodeURIComponent(sg.members[0]) + "&res=" + R.res)).json()).candles, lastStart = mc[mc.length - 1].t;   // the members' own last candle at the recipe's size (the group reads its members' candles at that size: its birth is judged against them)
         const byHand = sg.since > lastStart, edge = (edgeEl() || {}).textContent || "", head = $("stockRange").textContent;
@@ -6613,11 +6618,57 @@
         const namesOk = head.includes(sg.members.length + " names as of " + nyLabel(R.as_of));
         return { ML, sg, u, byHand, edge, head, ruleOk, edgeOk, namesOk, side: u ? "a change no candle has shown" : "no change unshown", say: "at " + R.res + " (rule " + ruleOk + ", edge " + edgeOk + ", names " + namesOk + "): since " + nyLabel(sg.since) + " vs the last candle's start " + nyLabel(lastStart) + " by hand " + (byHand ? "unshown" : "shown") + ", served " + (u ? "unshown, edge " + JSON.stringify(edge) : "none, no edge note") };
       };
-      const L = await lineageAt(g.res);
-      const lin = (L.lineages || []).find(x => x.name === ID.SNDK);
-      if (!lin) { throw new Error("no lifelong cluster named by SNDK in the clustering: " + (L.error || (L.lineages || []).length)); }
+      const nowAt = _calT.post[dates.length - 1];
+      const L = await lineageAt(g.res, nowAt);
+      if (!(L.lineages || []).length) { throw new Error("the clustering serves no lifelong cluster at " + nyLabel(nowAt)); }
+      // WHAT THE SERVER SERVES AT A CANDLE, read once each: the lineages in force when it began, and each one's members at that birth (the group reply of its recipe)
+      const linAt = new Map(), memAt = new Map();
+      const lineagesFrom = async at => { if (!linAt.has(at)) { linAt.set(at, await lineageAt(g.res, at)); } return linAt.get(at); };
+      const membersOf = async (Lp, x) => {
+        const key = Lp.b + "|" + x.id;
+        if (!memAt.has(key)) {
+          const rec = Object.assign({}, g, { id: x.id, as_of: Lp.b });
+          const e = await (await fetch("/candles?group=" + encodeURIComponent("⌀" + x.name) + "&recipe=" + b64url(JSON.stringify(rec)) + "&res=" + g.res + "&t0=" + Lp.b + "&t1=" + Lp.b)).json();
+          if (!Array.isArray(e.members)) { throw new Error("the group reply of " + x.name + " at " + nyLabel(Lp.b) + " names no members: " + (e.error || JSON.stringify(e).slice(0, 120))); }
+          memAt.set(key, e.members);
+        }
+        return memAt.get(key);
+      };
+      // THE NESTED NAMES A CHART SAYS: each dotted stretch's words (text.outLabel) for each name it carries, with the lifelong clusters that held that name when the stretch's first candle began - those with two or more holders (at most LOOK_PERIODS candles' clusterings read)
+      const LOOK_SUBJECTS = 12, LOOK_PERIODS = 3;
+      const nestedSaid = async (W, M) => {
+        const byTk = new Map(M.map(x => [tickerOf(x.id), x.id])), out = [], periods = new Set();
+        for (const el of $("priceChart").querySelectorAll("text.outLabel")) {
+          const at = slotMs(W.bv, +el.getAttribute("data-a"))[0];
+          const Lp = await lineagesFrom(at);
+          if (!periods.has(Lp.b) && periods.size >= LOOK_PERIODS) { continue; }
+          periods.add(Lp.b);
+          const mems = await Promise.all(Lp.lineages.map(x => membersOf(Lp, x)));
+          for (const tk of el.getAttribute("data-names").split("|")) {
+            const id = byTk.get(tk);
+            if (id == null) { throw new Error("a dotted stretch names " + tk + ", no line of the members' layer"); }
+            const holders = Lp.lineages.map((x, j) => ({ x, n: mems[j].length, has: mems[j].includes(id) })).filter(h => h.has);
+            if (holders.length >= 2) { out.push({ id, tk, at, Lp, holders, words: el.getAttribute("data-words") }); }
+          }
+        }
+        return out;
+      };
+      // THE SUBJECT: the served list from its smallest, the first whose chart says a nested name (a lineage born at the moment is skipped: it lived through no re-forming)
+      let lin = null, P = null, cases = [], walked = [];
+      for (const x of L.lineages.slice().reverse()) {
+        if (x.since === L.b) { continue; }
+        if (walked.length >= LOOK_SUBJECTS) { break; }
+        const Rx = Object.assign({}, g, { id: x.id, as_of: L.b });
+        const Px = await probe(Rx, x.name);
+        paint();
+        const labels = $("priceChart").querySelectorAll("text.outLabel").length;
+        const found = labels ? await nestedSaid(Px.ML.W, Px.ML.M) : [];
+        walked.push(x.name + " (" + x.n + " names): " + labels + " dotted words, " + found.length + " nested");
+        if (found.length) { lin = x; P = Px; cases = found; break; }
+      }
+      if (!lin) { throw new Error("no served lifelong cluster of the " + LOOK_SUBJECTS + " looked at says a nested name out of force: " + walked.join("; ")); }
       const R = Object.assign({}, g, { id: lin.id, as_of: L.b });
-      const P = await probe(R, true), { ML, sg, u } = P, b = ML.W.b;
+      const { ML, sg, u } = P, b = ML.W.b;
       let last = b; while (last >= 0 && !ML.M.some(x => x.arr[last] != null)) { last--; }
       const inLast = ML.M.filter(x => x.inForce[last] === 1).map(x => x.id).sort();
       const want = u ? sg.members.concat(u.left).filter(t => !u.joined.includes(t)).sort() : sg.members.slice().sort();
@@ -6625,8 +6676,30 @@
       const headOk = head.includes(sg.members.length + " names as of " + nyLabel(L.b)) && sg.members.every(t => head.includes(tickerOf(t))) && head.includes(recipeWords(R)) && head.includes("re-formed every " + sizeWords(g.cadence));
       const changeOk = P.ruleOk && P.edgeOk;
       const lastOk = JSON.stringify(inLast) === JSON.stringify(want);
-      const stxWords = [...$("priceChart").querySelectorAll("text.outLabel")].filter(e => e.getAttribute("data-names").split("|").includes(tickerOf(ID.STX))).map(e => e.getAttribute("data-words"));
-      const innerOk = stxWords.length > 0 && stxWords.some(w => /^DELL cluster · 12 names/.test(w)) && !stxWords.some(w => /^AAPL cluster/.test(w));
+      // THE INNERMOST BY HAND: of the holders, the fewest names (equal sizes: the smaller id); its words are its bearer's first ticker, its count of names in its last period - the /lineages reply at the last candle of the view it is served at, or at the moment - and never another holder's bearer
+      const lastN = new Map();
+      const countOf = async (H, c) => {
+        if (lastN.has(H.id)) { return lastN.get(H.id); }
+        let n = (L.lineages.find(x => x.id === H.id) || {}).n;
+        for (let k = ML.W.b; n == null && k >= ML.W.a; k--) {
+          const at = slotMs(ML.W.bv, k)[0];
+          if (at < c.at) { break; }
+          const Lk = await lineagesFrom(at), hit = Lk.lineages.find(x => x.id === H.id);
+          if (hit) { n = hit.n; }
+        }
+        if (n == null) { throw new Error("the innermost " + H.name + " is served at no candle from " + nyLabel(c.at)); }
+        lastN.set(H.id, n);
+        return n;
+      };
+      const bearer = x => String(x.name).split("@")[0];
+      const innerSaid = [];
+      for (const c of cases) {
+        const hs = c.holders.slice().sort((p, q) => p.n - q.n || (p.x.id < q.x.id ? -1 : p.x.id > q.x.id ? 1 : 0));
+        const H = hs[0].x, n = await countOf(H, c), want = bearer(H) + " cluster · " + n + " names";
+        const others = hs.slice(1).map(h => bearer(h.x)).filter(w => w !== bearer(H));
+        innerSaid.push({ tk: c.tk, at: c.at, want, words: c.words, held: hs.map(h => bearer(h.x) + " " + h.n), ok: c.words.startsWith(want) && !others.some(w => c.words.startsWith(w + " cluster")) });
+      }
+      const innerOk = innerSaid.length > 0 && innerSaid.every(s => s.ok);
       const heldN = heldInView(ML.M, ML.W.a, ML.W.b), holdsOk = head.includes(sg.members.length + " names as of " + nyLabel(L.b) + " (re-formed every " + sizeWords(g.cadence) + ")") && head.includes(heldN + " names held by its line at some candle of the view") && heldN > sg.members.length;   // THE HEADER SAYS WHAT ITS LINES HOLD
       // ONE BOUNDED LOOK for the other side: the same clustering charted at the other candle sizes the cadence control offers, each read from the server's reply (never a fixed name or date)
       const seen = [P.side]; let otherOk = true, otherNote = "";
@@ -6634,20 +6707,20 @@
       for (const res of sizes.indexOf(g.res) < 0 ? [] : sizes.slice(sizes.indexOf(g.res) + 1, sizes.indexOf(g.res) + 3)) {
         if (new Set(seen).size === 2) { break; }
         try {
-          const L2 = await lineageAt(res), lin2 = (L2.lineages || []).find(x => x.name === ID.SNDK) || (L2.lineages || [])[0];
+          const L2 = await lineageAt(res, nowAt), lin2 = (L2.lineages || []).find(x => x.name === lin.name) || (L2.lineages || [])[0];
           if (!lin2 || L2.computing) { otherNote += " [" + res + ": no lineage served]"; continue; }
-          const Q = await probe(Object.assign({}, g, { res, id: lin2.id, as_of: L2.b }), false);
+          const Q = await probe(Object.assign({}, g, { res, id: lin2.id, as_of: L2.b }), lin2.name);
           seen.push(Q.side); otherOk = otherOk && Q.ruleOk && Q.edgeOk && Q.namesOk; otherNote += " [" + res + ": " + Q.say + "]";
         } catch (e) { otherNote += " [" + res + ": " + (e && e.message || e) + "]"; }
       }
       ok = headOk && changeOk && lastOk && innerOk && holdsOk && otherOk;
-      note = "header " + JSON.stringify(head.slice(0, 220)) + " · its moment and members " + headOk + " · the rule by hand: " + P.say + " " + changeOk
+      note = "the subject " + lin.name + " (" + lin.n + " names, the served list walked from its smallest: " + walked.join("; ") + ") · header " + JSON.stringify(head.slice(0, 220)) + " · its moment and members " + headOk + " · the rule by hand: " + P.say + " " + changeOk
         + " · the sides this moment gave: " + [...new Set(seen)].join(", ") + (new Set(seen).size === 2 ? "" : " (the other side did not occur)") + otherNote + " " + otherOk
-        + " · in force at the last candle " + inLast.map(tickerOf).join(" ") + " = the header's with the change undone " + lastOk + " · STX's dotted words " + JSON.stringify(stxWords) + " the innermost " + innerOk
+        + " · in force at the last candle " + inLast.map(tickerOf).join(" ") + " = the header's with the change undone " + lastOk + " · the nested names' dotted words " + JSON.stringify(innerSaid.slice(0, 4).map(s => s.tk + " at " + nyLabel(s.at) + " held by " + s.held.join(" > ") + ": " + JSON.stringify(s.words) + " want " + JSON.stringify(s.want) + " " + s.ok)) + " (" + innerSaid.filter(s => s.ok).length + " of " + innerSaid.length + ") the innermost " + innerOk
         + " · the header says how chosen, " + sg.members.length + " in force and " + heldN + " held over the view " + holdsOk;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { selectedTicker = tkWas; _dockOpen.chart = chartWas; flush(); }
-    log(ok, "a header says whose members it names and as of when: SNDK's lifelong cluster, re-formed every week, charted at the moment it was re-formed - the header names the members as of that moment, the last candle the members it read, the change no candle shows is said at the right edge, the words are the recipe's; a name out of force in nested clusters is said by the innermost", note);
+    log(ok, "a header says whose members it names and as of when: the smallest lifelong cluster the server serves whose chart says a name out of force held by nested clusters, re-formed every week, charted at the moment it was re-formed - the header names the members as of that moment, the last candle the members it read, the change no candle shows is said at the right edge, the words are the recipe's; a name out of force in nested clusters is said by the innermost", note);
   });
 
   // A CLICK ON A LIFELONG CLUSTER WHOSE HISTORY IS STILL BEING MADE IS THE WANTED INPUT: lifelong clusters at a cadence whose lineage table the
