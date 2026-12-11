@@ -630,6 +630,14 @@ def _pct(x, base):
     return round((x / base - 1) * 100, 2) if (x is not None and base) else None
 
 
+def _book_state(bk):
+    """A book's ledger and its state replayed from it (ledger.replay) - the one way this server reads where a book stands: the pane's view and
+    the command door both."""
+    import ledger as L
+    recs = L.read(str(_books_root()), bk.name)
+    return recs, L.replay(bk.name, bk.capital, recs)
+
+
 def _books_view():
     """Every book's definition and state, from the ledger alone (ledger.replay), with the equity by completed date at that
     date's close, the resting orders (the last orders record), the positions marked at the latest close, and the ledger's tail."""
@@ -646,9 +654,8 @@ def _books_view():
     for bk in served:                                                # every IBKR book with its mirror right after it (2026-09-29)
         try:
             judged_at = ledgers() if bk.mode in ("ibkr-paper", "ibkr-live") else None   # before the first ledger read that feeds this book's verdict
-            recs = L.read(str(_books_root()), bk.name)
+            recs, st = _book_state(bk)
             fills_by[bk.name] = [r for r in recs if r["kind"] == "fill"]
-            st = L.replay(bk.name, bk.capital, recs)
             mark_of = lambda tk, d: _dq.close_asof(_dq.named_on(tk, d), d)   # THE LEDGER SPEAKS THE BROKER'S TICKERS (2026-10-08): a position is priced as the security its ticker named on the date
             curve = L.equity_curve(bk.name, bk.capital, recs, mark_of)   # THE EQUITY BY COMPLETED DATE: the ledger's, each position at its last close on or before the date (2026-10-03)
             asof = XT.today()
@@ -661,7 +668,8 @@ def _books_view():
                 equity = None if any(v is None for v in vals.values()) else st.cash + sum(p.qty * vals[p.ticker] for p in st.positions.values())
             last_orders = L.last_orders(recs)
             out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "rule_words": _ec_words(bk), "list": bk.list, "slots": bk.slots, "capital": st.capital, "capital_file": bk.capital, "repick": bk.repick,
-                        "status": st.status, "reason": st.reason, "last_t": st.last_t, "picked_on": st.picked_on, "names": st.names, "cash": round(st.cash, 2), "equity": round(equity, 2) if equity is not None else None, "ret": _pct(equity, st.capital),
+                        "status": st.status, "reason": st.reason, "takes": [] if bk.name.endswith(B.MIRROR) else L.takes(st.status),   # WHAT A BOOK TAKES IS ITS STATE'S FACT (2026-12-11): the ledger's word for its replayed status, drawn by the pane; a mirror takes none - its book's commands reach it
+                        "last_t": st.last_t, "picked_on": st.picked_on, "names": st.names, "cash": round(st.cash, 2), "equity": round(equity, 2) if equity is not None else None, "ret": _pct(equity, st.capital),
                         "positions": [{"ticker": p.ticker, "sid": _dq.named_on(p.ticker, st.last_t or XT.today()), "qty": p.qty, "entry": p.entry, "t": p.t, "why": p.why, "mark": marks.get(p.ticker), "mark_pct": _pct(marks.get(p.ticker), p.entry), "sleeve": p.sleeve} for p in st.positions.values()],   # re-marked below when the headline has a live source
                         "mix": bk.mix, "sleeves": _sleeves_view(st, marks) if bk.mix is not None else None,   # A MIX BOOK (2026-10-25): the mix it trades and its sleeves' money
                         "list_tickers": {sid: _dq.ticker_on(sid, XT.today()) for sid in (bk.list.get("names") or []) if sid in _dq._load()["by_t"]},   # the book's list names securities by id; the pane shows the tickers they carry
@@ -713,7 +721,7 @@ def _books_view():
                 out[-1]["sleeves"] = _sleeves_view(st, marks)
         except Exception as ex:                          # ONE BOOK'S LEDGER, ONE BOOK'S TROUBLE (2026-09-28): a ledger that cannot be replayed is served as such, the other books as themselves - it blacked out the whole pane
             out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "rule_words": _ec_words(bk), "list": bk.list, "slots": bk.slots, "capital": bk.capital, "repick": bk.repick, "costs": getattr(bk, "costs", None),
-                        "status": "unreplayable", "reason": "the ledger cannot be replayed - %s: %s" % (type(ex).__name__, str(ex)[:300]), "positions": [], "fills": 0, "cash": None, "equity": None, "curve": [], "resting": [], "last_t": None})
+                        "status": "unreplayable", "reason": "the ledger cannot be replayed - %s: %s" % (type(ex).__name__, str(ex)[:300]), "takes": [], "positions": [], "fills": 0, "cash": None, "equity": None, "curve": [], "resting": [], "last_t": None})   # takes none: without a state no state command is taken (the replay at the command door refuses as this does)
             if bk.mode in ("ibkr-paper", "ibkr-live"):                # THE BROKER'S WORD STANDS WHATEVER THE LEDGER'S STATE: the account's positions, orders and fills for this book are facts the broker holds - the one thing to look at when the ledger cannot be replayed
                 try:
                     out[-1]["broker"] = {"view": _broker_view(bk.mode, stand_in=None, book=bk.name), "verdict": None}
@@ -838,8 +846,9 @@ def _mirror_gap(paper, mirror, pf, mf):
 
 
 def _books_cmd(name, cmd):
-    """Append a command line for the trader; the book (or a book's mirror) must exist and the command be one of its three."""
-    import books as B, re as _re
+    """Append a command line for the trader; the book (or a book's mirror) must exist, the command be one the ledger names, and a state command one
+    the book takes in its replayed status (ledger.takes: WHAT A BOOK TAKES IS ITS STATE'S FACT, 2026-12-11)."""
+    import books as B, re as _re, ledger as _L
     value = None
     if cmd.startswith("capital:"):                                     # THE CAPITAL COMMAND (2026-09-28): capital:<dollars> - the allocation set from the pane
         try:
@@ -849,16 +858,20 @@ def _books_cmd(name, cmd):
         if not (0 < value <= 100_000_000):
             raise ValueError("capital: a positive number of dollars")
         cmd = "capital"
-    if cmd not in ("pause", "resume", "remove", "capital"):
-        raise ValueError("command %r (pause | resume | remove | capital:<dollars>)" % cmd)
+    if cmd not in _L.COMMANDS:
+        raise ValueError("command %r (%s | capital:<dollars>)" % (cmd, " | ".join(_L.STATE_COMMANDS)))
     if name.endswith(B.MIRROR):
         raise ValueError("a mirror takes the commands of its book - address %s" % name[:-len(B.MIRROR)])
     bk = next((b for b in _books_defs() if b.name == name), None)
     if not _re.match(r"^[a-z0-9_\-]{1,40}$", name) or bk is None:
         raise ValueError("no book named %r" % name)
+    if cmd in _L.STATE_COMMANDS:
+        status = _book_state(bk)[1].status
+        taken = _L.takes(status)
+        if cmd not in taken:
+            raise ValueError("book %s is %s: it takes %s - not %s" % (name, status, " or ".join(taken) or "no command", cmd))
     targets = [name] + ([name + B.MIRROR] if bk.mode in ("ibkr-paper", "ibkr-live") else [])   # ONE COMMAND, TWO QUEUES (2026-09-29): the book's and its mirror's
-    import ledger as _L
-    line = {"cmd": cmd, "at": time.strftime("%Y-%m-%d %H:%M:%S"), **({"value": value} if value is not None else {})}
+    line ={"cmd": cmd, "at": time.strftime("%Y-%m-%d %H:%M:%S"), **({"value": value} if value is not None else {})}
     for tg in targets:
         _L.queue_command(_books_root(), tg, line)
     return {"ok": True, "name": name, "cmd": cmd + ((" %s" % "{:,.0f}".format(value)) if value is not None else ""),
@@ -4069,6 +4082,45 @@ def _selftest():
         waits_on(mate) and is_judged(judged3), (mate["broker"], judged3["broker"]))
     chk("UNDER THE ASK (2026-11-28): a mate's record landing while the ask judges (written from inside the account layer's call) makes that very answer the word on its way, no verdict; the next read judges again",
         landed == [1] and waits_on(under) and is_judged(judged4), (landed, under["broker"], judged4["broker"]))
+    # WHAT A BOOK TAKES IS ITS STATE'S FACT (2026-12-11, weekly_paper halted two weeks with Resume greyed by the page's own copy of the rule):
+    # THE SEAM - a halted paper book and a paused sim book in a folder of their own (the state and the books' home pointed there, their
+    # definitions handed in, the verify stand-in for the broker: no adapter is made), their ledgers written with ledger.append. Through
+    # _books_view and _books_cmd themselves: each served with what its replayed status takes, the mirror with none; the door queues what is
+    # taken (the halted book's resume, to its mirror too) and refuses in words what is not (pause on the halted, pause on the paused)
+    takes_at = Path(_tf0.mkdtemp(prefix="orchard-takes-"))
+    (takes_at / "defs").mkdir()
+    was_v, was_state, was_books, was_defs = globals()["_VERIFY"], _pp.STATE, _pp.BOOKS, globals()["_books_defs"]
+    globals()["_VERIFY"] = True
+    _pp.STATE, _pp.BOOKS = takes_at, takes_at / "defs"
+    rig_takes = [_B.Book(name="rig-halted", rule="saved:rig", res=_B.RES[0], list={"names": []}, slots=1, capital=100000.0, mode="ibkr-paper"),
+                 _B.Book(name="rig-paused", rule="saved:rig", res=_B.RES[0], list={"names": []}, slots=1, capital=100000.0, mode="sim")]
+    globals()["_books_defs"] = lambda: list(rig_takes)
+
+    def refusal(nm, c):
+        try:
+            _books_cmd(nm, c)
+            return None
+        except ValueError as ex:
+            return str(ex)
+    try:
+        _L.append(str(_books_root()), "rig-halted", {"t": "2026-12-10", "kind": "halt", "reason": "the rig's halt"})
+        _L.append(str(_books_root()), "rig-paused", {"t": "2026-12-10", "kind": "cmd", "cmd": "pause"})
+        served_t = {b["name"]: b for b in _books_view()["books"]}
+        no_pause_h, no_pause_p = refusal("rig-halted", "pause"), refusal("rig-paused", "pause")
+        took_h = _books_cmd("rig-halted", "resume")
+        queued_h = [[c["cmd"] for c in _L.pending_commands(str(_books_root()), nm, _L.read(str(_books_root()), nm))] for nm in ("rig-halted", "rig-halted" + _B.MIRROR)]
+    finally:
+        globals()["_VERIFY"], globals()["_books_defs"] = was_v, was_defs
+        _pp.STATE, _pp.BOOKS = was_state, was_books
+    h_, p_, m_ = served_t.get("rig-halted", {}), served_t.get("rig-paused", {}), served_t.get("rig-halted" + _B.MIRROR, {})
+    chk("WHAT A BOOK TAKES IS ITS STATE'S FACT (2026-12-11), THE SEAM: through _books_view a halted book is served taking resume and remove, never pause; a paused book resume and remove; "
+        "the halted book's mirror is served taking none",
+        h_.get("status") == "halted" and h_.get("takes") == ["resume", "remove"] and p_.get("status") == "paused" and p_.get("takes") == ["resume", "remove"]
+        and m_.get("mirror_of") == "rig-halted" and m_.get("takes") == [], {k: (v.get("status"), v.get("takes")) for k, v in served_t.items()})
+    chk("THE DOOR (2026-12-11): resume for the halted book is queued, to its mirror too; pause for the halted book and for the paused one is refused in words that name the book, its status and what it takes",
+        took_h.get("ok") is True and queued_h == [["resume"], ["resume"]]
+        and no_pause_h is not None and all(w in no_pause_h for w in ("rig-halted", "halted", "resume", "remove", "pause"))
+        and no_pause_p is not None and all(w in no_pause_p for w in ("rig-paused", "paused", "resume")), (took_h, queued_h, no_pause_h, no_pause_p))
     # THE BROKER'S FILES ARE THE INSTANCE'S (2026-10-02): complete (fake) live keys in a data folder - an instance whose state is that
     # folder (the live machine: STATE = LOCAL) finds them; an instance with its own state (a verify instance) does not
     import json as _json, subprocess as _sp, tempfile as _tf

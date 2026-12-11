@@ -4585,7 +4585,7 @@
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     log(ok, KEPT_STEP, note);
   });
-  await step("the Books pane: /books serves every book with its state replayed from its ledger (name, mode, rule, list, capital, equity, positions, resting orders, status); the pane draws a row per book with pause / resume / remove; a command for a book that does not exist is refused", async () => {
+  await step("the Books pane: /books serves every book with its state replayed from its ledger (name, mode, rule, list, capital, equity, positions, resting orders, status, the commands it takes); the pane draws a row per book with pause / resume / remove, each offered exactly when the book takes it - a halted book resumes from the pane; a command for a book that does not exist, or one the book does not take, is refused", async () => {
     let ok = false, note = "";
     try {
       const d = await fetch("/books").then(r => r.json());
@@ -4600,14 +4600,29 @@
       const mirrored = !!m && m.mirror_of === bn && m.mode === "sim" && !!mrow && mrow.textContent.includes("mirror of " + bn) && !!m.gap && "equity_now" in m.gap && Array.isArray(m.gap.fills) && mrow.querySelectorAll("button").length === 0 && !mrow.querySelector("input.capbox")   // no controls of its own (2026-09-29): it takes the commands of its book
         && (d.books || []).findIndex(x => x.name === bn + ".mirror") === (d.books || []).findIndex(x => x.name === bn) + 1;
       const drawn = !!row && !!b.rule_words && row.textContent.includes(b.rule_words) && [...row.querySelectorAll("span")].some(x => x.title === b.rule) && row.textContent.includes("resting for the next bar") && [...row.querySelectorAll("button")].filter(x => ["pause", "resume", "remove"].includes(x.textContent.trim())).length === 3 && !!row.querySelector("input.capbox") && [...row.querySelectorAll("button")].some(x => x.textContent.trim() === "set");   // the three commands, and the allocation box with its set button (the capital command, 2026-09-28)
+      // WHAT A BOOK TAKES IS ITS STATE'S FACT (2026-12-11): every book's row offers each command exactly when the served takes holds it; a mirror takes none and has no controls
+      const cmdBtn = (r, c) => r && [...r.querySelectorAll("button")].find(x => x.textContent.trim() === c);
+      const offers = (d.books || []).map(x => {
+        const r = $("booksBody").querySelector(`.bookrow[data-book="${x.name}"]`);
+        const each = x.mirror_of ? (Array.isArray(x.takes) && x.takes.length === 0) : (Array.isArray(x.takes) && ["pause", "resume", "remove"].every(c => !!cmdBtn(r, c) && cmdBtn(r, c).disabled === !x.takes.includes(c)));
+        return { name: x.name, status: x.status, takes: x.takes, each };
+      });
+      const offered = offers.length > 0 && offers.every(o => o.each);
+      const h = (d.books || []).find(x => x.status === "halted" && !x.mirror_of), hrow = h && $("booksBody").querySelector(`.bookrow[data-book="${h.name}"]`);   // the halted book the proving instance stands on (proving.prepare)
+      const haltedRow = !!hrow && !!cmdBtn(hrow, "resume") && !cmdBtn(hrow, "resume").disabled && !!cmdBtn(hrow, "pause") && cmdBtn(hrow, "pause").disabled;
+      _dockOpen.books = wasOpen; flush();
       const refused = await fetch("/books/cmd?name=nosuchbook&cmd=pause", { method: "POST" }).then(r => r.status === 400);
       const badCmd = await fetch("/books/cmd?name=" + bn + "&cmd=explode", { method: "POST" }).then(r => r.status === 400);
       const mirrorCmd = await fetch("/books/cmd?name=" + bn + ".mirror&cmd=pause", { method: "POST" }).then(r => r.status === 400);   // a mirror is not addressed: its book is
-      _dockOpen.books = wasOpen; flush();
-      ok = shape && consistent && drawn && refused && badCmd && mirrored && mirrorCmd;
-      note = bn + " served=" + !!b + " shape=" + shape + " the equity the curve's last completed date's, every row marked now with its moment said=" + consistent + " row drawn with three commands=" + drawn + " unknown book refused=" + refused + " unknown command refused=" + badCmd + " command to a mirror refused=" + mirrorCmd + " mirror row after it with the gap, no controls of its own=" + mirrored + (b ? " | " + b.status + ", equity " + b.equity + ", " + b.resting.length + " resting, last " + b.last_t : "");
+      const untaken = h ? await fetch("/books/cmd?name=" + h.name + "&cmd=pause", { method: "POST" }).then(async r => [r.status, (await r.json()).error || ""]) : [0, ""];   // pause is not taken by a halted book: refused in words
+      const untakenSaid = untaken[0] === 400 && [h.name, "halted", "resume", "pause"].every(w => untaken[1].includes(w));
+      const resumed = h ? await fetch("/books/cmd?name=" + h.name + "&cmd=resume", { method: "POST" }).then(r => r.status === 200) : false;   // resume is taken: queued (no trader runs on a proving instance)
+      ok = shape && consistent && drawn && refused && badCmd && mirrored && mirrorCmd && offered && haltedRow && untakenSaid && resumed;
+      note = bn + " served=" + !!b + " shape=" + shape + " the equity the curve's last completed date's, every row marked now with its moment said=" + consistent + " row drawn with three commands=" + drawn + " unknown book refused=" + refused + " unknown command refused=" + badCmd + " command to a mirror refused=" + mirrorCmd + " mirror row after it with the gap, no controls of its own=" + mirrored
+        + " every row offers what its book takes=" + offered + (offered ? "" : " " + JSON.stringify(offers.filter(o => !o.each))) + " halted book " + (h ? h.name : "none served") + " row: resume on, pause off=" + haltedRow + " its pause refused in words=" + untakenSaid + (untakenSaid ? "" : " " + JSON.stringify(untaken)) + " its resume queued=" + resumed
+        + (b ? " | " + b.status + ", equity " + b.equity + ", " + b.resting.length + " resting, last " + b.last_t : "");
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    log(ok, "the Books pane: /books serves every book with its state replayed from its ledger; the pane draws a row per book with pause / resume / remove; a paper book's mirror comes right after it with the gap; unknown book or command refused", note);
+    log(ok, "the Books pane: /books serves every book with its state replayed from its ledger; the pane draws a row per book with pause / resume / remove, each offered exactly when the book takes it (a halted book: resume, never pause); a paper book's mirror comes right after it with the gap; unknown book or command, or a command the book does not take, refused", note);
   });
   await step("a book says what became of an opening order: IBKR's reason, the market order sent in its place, its fill and its slip against the official open", async () => {
     let ok = false, note = "";
