@@ -231,51 +231,6 @@ def words_of(core, t=None):
     return " ".join([hit[1]["words"]] + hit[2]) if hit else None
 
 
-_TAG = re.compile(r"(?<![%/])~s[^~()]*")                       # where a line lives; a ratio's separator before a machine (~%~sma:50) is not
-_MACHINE_OWN = re.compile(r"[a-z][a-z0-9]*:\{[^{}]+\}")           # a machine's own line wears the machine's spec, not a name (the page's fill)
-_OVER = re.compile(r"([a-z][a-z0-9]*:[0-9.,]+|g?rank~[^()]*)\((.+)\)")   # a machine, or a rank, over a line
-
-
-def named_of(spec, t=None):
-    """A LINE AS THE MENUS NAME IT NOW (2026-11-04: a saved rule's net flow row opened empty once the chips named their lines): a line written out that is a saved line,
-    by its name with its numbers and where it lives ('sum:63(flow)~s/1D' -> '$netflow:63~s/1D'), under a machine too; a machine's own line and any other as it stands. One security and
-    size throughout, or it stands."""
-    t = table() if t is None else t
-    tags = set(_TAG.findall(spec))
-    if len(tags) > 1:
-        return spec
-    tag = tags.pop() if tags else ""
-    core = spec.replace(tag, "") if tag else spec
-    hit = _written(core, t)
-    if hit is not None and not _MACHINE_OWN.fullmatch(hit[1]["spec"]):
-        return "$" + hit[0] + (":" + ",".join(hit[2]) if hit[2] else "") + tag
-    over = _OVER.fullmatch(core)
-    if over:
-        inner = named_of(over.group(2), t)
-        if inner != over.group(2):
-            return over.group(1) + "(" + inner + ")" + tag
-    return spec
-
-
-def _size_it_names(spec):
-    """The one candle size a line written out names, on every side; None when it names none or several."""
-    sizes = {tag.rsplit("/", 1)[1] for tag in _TAG.findall(spec) if "/" in tag}
-    return sizes.pop() if len(sizes) == 1 else None
-
-
-def in_names(recipe, t=None):
-    """A KEPT RECIPE AS THE PAGE READS IT: every line it names (its rows' src and chipSpec, its indicators' spec, their refs) as the menus name it now. The store keeps what was saved; a
-    definition renamed or a line named later reaches every recipe, with nothing to migrate. A row's size beside a line that names the same size is the same fact in two places (2026-11-04): the
-    page reads the line's; a row saying another stands as it is, so it is seen."""
-    t = table() if t is None else t
-    if isinstance(recipe, dict):
-        two_places = isinstance(recipe.get("chipSpec"), str) and recipe.get("res") is not None and _size_it_names(recipe["chipSpec"]) == recipe["res"]
-        return {k: (named_of(v, t) if k in ("spec", "chipSpec", "src") and isinstance(v, str) else {f: named_of(s, t) if isinstance(s, str) else s for f, s in v.items()} if k == "refs" and isinstance(v, dict) else in_names(v, t)) for k, v in recipe.items() if not (two_places and k == "res")}
-    if isinstance(recipe, list):
-        return [in_names(v, t) for v in recipe]
-    return recipe
-
-
 def _spec_names(x):
     """The saved lines a kept value names, wherever it carries them: a text; a rule's spec (its rows, packed); a grouping's tag (its recipe, packed); any list or map of those."""
     import rules as RL
@@ -487,19 +442,6 @@ def _selftest():
         print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else "  " + str(note)))
         if not cond:
             fails.append(name)
-    t_n = {"netflow": {"spec": "sum:{n}(flow)", "words": "net flow", "holes": [{"hole": "n", "words": "n", "usual": 21}]}, "return": {"spec": "ret:{n}", "words": "return", "holes": [{"hole": "n", "words": "n", "usual": 21}]},
-           "smadist": {"spec": "close~%~sma:{n}", "words": "distance", "holes": [{"hole": "n", "words": "n", "usual": 50}]}, "fixed": {"spec": "sum:5(flow)", "words": "five", "holes": []}, "named": {"spec": "$netflow:3", "words": "by name", "holes": []}}
-    named_cases = [("sum:63(flow)~s/1D", "$netflow:63~s/1D"), ("sum:63(flow)~sSPY@2018-01-02/1D", "$netflow:63~sSPY@2018-01-02/1D"), ("sum:63(flow)", "$netflow:63"), ("sma:5(sum:63(flow))~s/1D", "sma:5($netflow:63)~s/1D"), ("ret:21~s/1D", "ret:21~s/1D"), ("sma:50~s/1D", "sma:50~s/1D"),
-                   ("close~s/1D~%~sma:50~s/1D", "$smadist:50~s/1D"), ("close~sA/1D~%~sma:50~sB/1D", "close~sA/1D~%~sma:50~sB/1D"), ("sum:5(flow)", "$netflow:5"), ("$netflow:63~s/1D", "$netflow:63~s/1D"), ("rule:abc", "rule:abc")]
-    got_n = [named_of(a, t_n) for a, _b in named_cases]
-    chk("A LINE AS THE MENUS NAME IT: a line written out that is a saved line by its name, its numbers and where it lives, under a machine too, a distance on both sides; a machine's own line, another line, a line reading two places and a name as they stand",
-        got_n == [b for _a, b in named_cases], list(zip(got_n, [b for _a, b in named_cases])))
-    rec_n = {"spec": "rule:abc", "indicators": [{"spec": "sum:63(flow)~s/1D", "def": {"key": "netflow", "period": 63, "refs": {"ofId": "sum:63(flow)~s/1D"}}}], "rule": {"buy": [{"while": [{"src": "sum:63(flow)~sS/1D", "chipSpec": "sum:63(flow)~s/1D", "what": "above", "obj": {"src": "sma:5(sum:63(flow))~s/1D", "chipSpec": "sma:5(sum:63(flow))~s/1D"}}]}]}}
-    in_n = in_names(rec_n, t_n)
-    chk("A KEPT RECIPE AS THE PAGE READS IT: its rows, their objects, its indicators and their refs in today's names; what it was saved with stands in the store",
-        in_n["indicators"][0]["spec"] == "$netflow:63~s/1D" and in_n["indicators"][0]["def"]["refs"]["ofId"] == "$netflow:63~s/1D" and in_n["rule"]["buy"][0]["while"][0]["src"] == "$netflow:63~sS/1D" and in_n["rule"]["buy"][0]["while"][0]["obj"]["chipSpec"] == "sma:5($netflow:63)~s/1D"
-        and in_n["spec"] == "rule:abc" and rec_n["indicators"][0]["spec"] == "sum:63(flow)~s/1D", in_n)
-
     def refused(fn):
         try:
             fn()

@@ -8997,32 +8997,38 @@
     finally { window.fetch = f0; }
     log(ok, "an answer already held stops the ask it made pointless: back on an address already read, the ask in flight for another is cancelled at the server at once, on every channel a held answer can stand on", note);
   });
-  await step("a saved rule opens whole: a row reading a saved line written out finds the chip that names it, never a hole, and the chip does not read as edited", async () => {
+  // A SAVED STRATEGY IS SERVED AS THE STORE HOLDS IT (2026-12-11): one writer spells every saved text and nothing respells it on the way out, so
+  // a formula built by hand that is a saved line's definition (an SMA over the dollar volume, the average dollar volume's) comes back as the
+  // formula, a line picked by its name as the name - each chip the page builds from the recipe spells what the store holds, so none reads as edited
+  await step("a saved rule opens whole, served as the store holds it: a row reading a formula built by hand that is a saved line's definition and a row reading the saved line picked by its name each find their chip, never a hole, the formula served as the formula and the name as the name, and the chip does not read as edited", async () => {
     let ok = false, note = "";
-    const nm = "the suite's written-out rule", n0 = activeInds.length;
+    const nm = "the suite's formula and name rule", n0 = activeInds.length;
     const post = (u, b2) => fetch(u, { method: "POST", body: JSON.stringify(b2) }).then(r2 => r2.json());
     try {
-      const SPY = ID.SPY || "SPY@2018-01-02", written = "sum:63(flow)~s/1D", there = "sum:63(flow)~s" + SPY + "/1D";
-      const rows = what => [{ src: written, chipSpec: written, what, obj: { num: 0 } }, { src: there, chipSpec: written, on: SPY, what, obj: { num: 0 } }];
+      const SPY = ID.SPY || "SPY@2018-01-02", formula = "sma:20(dollars)~s/1D", there = "sma:20(dollars)~s" + SPY + "/1D", named = "$netflow:63~s/1D";
+      const rows = what => [{ src: formula, chipSpec: formula, what, obj: { num: 0 } }, { src: there, chipSpec: formula, on: SPY, what, obj: { num: 0 } }, { src: named, chipSpec: named, what, obj: { num: 0 } }];
       const rule = { buy: [{ when: null, while: rows("above"), exec: "next_open" }], sell: [{ when: null, while: rows("below"), exec: "next_open" }] };
-      const spec = "rule:" + b64url(JSON.stringify({ buy: [{ while: [{ src: written, what: "above", obj: { num: 0 } }], exec: "next_open" }], sell: [{ while: [{ src: written, what: "below", obj: { num: 0 } }], exec: "next_open" }] }));
-      const said = await post("/saved?do=save&name=" + encodeURIComponent(nm), { rule, spec, key: "rule", indicators: [{ spec: written, def: { key: "netflow", color: pickIndColor(), period: 63, sres: "1D" } }] });
+      const spec = "rule:" + b64url(JSON.stringify({ buy: [{ while: [{ src: formula, what: "above", obj: { num: 0 } }, { src: named, what: "above", obj: { num: 0 } }], exec: "next_open" }], sell: [{ while: [{ src: formula, what: "below", obj: { num: 0 } }], exec: "next_open" }] }));
+      const indicators = [{ spec: formula, def: { key: "sma", color: pickIndColor(), period: 20, of: "dollars", sres: "1D" } }, { spec: named, def: { key: "netflow", color: pickIndColor(), period: 63, sres: "1D" } }];
+      const said = await post("/saved?do=save&name=" + encodeURIComponent(nm), { rule, spec, key: "rule", indicators });
       await savedLoad();
-      const R = _savedStrats[nm], servedNamed = !said.error && !!R && R.indicators[0].spec === "$netflow:63~s/1D";
+      const R = _savedStrats[nm], texts = R ? [R.indicators[0].spec, R.indicators[1].spec, R.rule.buy[0].while[0].src, R.rule.buy[0].while[2].chipSpec] : null;
+      const asStored = !said.error && !!R && JSON.stringify(texts) === JSON.stringify([formula, named, formula, named]) && JSON.stringify(said.strategies[nm]) === JSON.stringify(R);
       const d = addSaved(nm);
       flush();
       const rs = d.rule.buy[0].while, chipIs = rs.map(r2 => r2.chip != null && !!activeInds.find(x => x.id === r2.chip)), noHole = chipIs.every(Boolean) && !rs.map(r2 => ruleWords(r2, "while")).join().includes("(choose)");
       const whereKept = rs[1].on === SPY;
+      const spelled = [rs[0], rs[2]].map(r2 => { const x = activeInds.find(y => y.id === r2.chip); return x ? indSpec(x, 0, 10) : null; });
       await until(() => { paint(); return rs.every(r2 => rowVocab(r2) !== undefined); }, 15000);
       const notEdited = !savedEdited(d);
-      ok = servedNamed && noHole && whereKept && notEdited;
-      note = "served in today's names " + servedNamed + " (" + (said.error || (R && R.indicators[0].spec)) + ") · every row has its chip, no hole " + noHole + " · a row read elsewhere keeps where " + whereKept + " · the chip is not 'edited' " + notEdited;
+      ok = asStored && noHole && whereKept && notEdited && spelled[0] === formula && spelled[1] === named;
+      note = "served as the store holds it " + asStored + " (" + (said.error || JSON.stringify(texts)) + ") · every row has its chip, no hole " + noHole + " · a row read elsewhere keeps where " + whereKept + " · the chips spell " + JSON.stringify(spelled) + " · the chip is not 'edited' " + notEdited;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       activeInds.length = n0; flush();
       await post("/saved?do=delete&name=" + encodeURIComponent(nm), {}).catch(() => {}); await savedLoad();
     }
-    log(ok, "a saved rule opens whole: a row reading a saved line written out finds the chip that names it, never a hole, and the chip does not read as edited", note);
+    log(ok, "a saved rule opens whole, served as the store holds it: a row reading a formula built by hand that is a saved line's definition and a row reading the saved line picked by its name each find their chip, never a hole, the formula served as the formula and the name as the name, and the chip does not read as edited", note);
   });
   await step("a row offers no size its line names: a line at a set size has no size control, one with none has it, a pick carries no second size, and every saved rule opens so, unedited", async () => {
     let ok = false, note = "";
@@ -9047,18 +9053,19 @@
       const offered = [], edited = [];
       for (const nm of names) {
         const m0 = activeInds.length, sv = addSaved(nm); flush();
-        const rows = rowsOf(sv), lines = rows.filter(q => typeof q.c.chip === "number" && !rowHasOwnSize(q.c));
+        const rd = sv.key === "strategy" ? strategyRuleChip(sv) : sv;   // each saved item read by the page's own reader of its kind: a saved rule is its rule chip, a saved strategy its strategy chip, whose rows are those of the rule chip it reads (a board reads none)
+        const rows = rd ? rowsOf(rd) : [], lines = rows.filter(q => typeof q.c.chip === "number" && !rowHasOwnSize(q.c));
         await until(() => { paint(); return !savedEdited(sv); }, 4000);
-        for (const q of lines) { if (sizeCtls(sv, q.pt, q.li, q.ri)) { offered.push(nm + " " + q.pt + q.ri); } }
+        for (const q of lines) { if (sizeCtls(rd, q.pt, q.li, q.ri)) { offered.push(nm + " " + q.pt + q.ri); } }
         if (savedEdited(sv)) {
-          const a = recipeKey(recipeOf(sv)), b = recipeKey(_savedStrats[nm]);
+          const mine = recipeOf(sv), a = mine ? recipeKey(mine) : "(unfinished)", b = recipeKey(_savedStrats[nm]);
           let at = 0; while (at < a.length && a[at] === b[at]) { at++; }
           edited.push(nm + " opened " + a.slice(Math.max(0, at - 50), at + 60) + " saved " + b.slice(Math.max(0, at - 50), at + 60));
         }
         activeInds.length = m0; _ruleEdId = edWas; flush();
       }
       ok = onSized === 0 && onBare === 1 && sameSpec && bareAt && saysItsOwn && names.length > 0 && !offered.length && !edited.length;
-      note = "a sized line's row has " + onSized + " size control, a bare line's " + onBare + " · a stale row size moves no spec " + sameSpec + " · a bare line reads its row's " + bareAt + " · the words are the line's " + saysItsOwn + " · " + names.length + " saved rules opened: offering a second size " + JSON.stringify(offered.slice(0, 5)) + " · reading as edited " + edited.length + " " + JSON.stringify(edited.slice(0, 3));
+      note = "a sized line's row has " + onSized + " size control, a bare line's " + onBare + " · a stale row size moves no spec " + sameSpec + " · a bare line reads its row's " + bareAt + " · the words are the line's " + saysItsOwn + " · " + names.length + " saved strategies opened, as the store holds them: offering a second size " + JSON.stringify(offered.slice(0, 5)) + " · reading as edited " + edited.length + " of " + names.length + (edited.length ? " " + JSON.stringify(edited.map(e => e.split(" opened ")[0])) + " " + JSON.stringify(edited.slice(0, 3)) : "");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.length = n0; _ruleEdId = edWas; flush(); }
     log(ok, "a row offers no size its line names: a line at a set size has no size control, one with none has it, a pick carries no second size, and every saved rule opens so, unedited", note);

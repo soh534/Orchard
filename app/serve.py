@@ -355,11 +355,6 @@ def _client_gone(sock):
         return True
 
 
-def _lines_in_names(strategies):
-    import lines as _lines
-    return _lines.in_names(strategies)
-
-
 class _Drops:
     """A CANCEL REACHES THE WORK (2026-11-04, the task system's law in the server): while a child works on an ask the worker's thread is
     blocked on the child and nobody reads the page's connection, so a page that dropped its ask left the child working for nobody (a pane's
@@ -1931,7 +1926,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     got = _ss.delete(name)
                 else:
                     raise ValueError("/saved?do=save or do=delete, with a name")
-                self._reply(json.dumps({"strategies": _lines_in_names(got)}).encode(), code=200)
+                self._reply(json.dumps({"strategies": got}).encode(), code=200)   # the store as it holds it (A SAVED STRATEGY IS SERVED AS THE STORE HOLDS IT)
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
             return
@@ -2650,10 +2645,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 self._reply(json.dumps({"error": _said_of(e)}).encode(), code=500)
             return
-        if self.path.startswith("/saved"):                # the saved strategies, in name order (library/saved_strategies.py)
+        if self.path.startswith("/saved"):                # the saved strategies, in name order, as the store holds them (library/saved_strategies.py: one writer spells every saved text, nothing respells it)
             import saved_strategies as _ss
             try:
-                self._reply(json.dumps({"strategies": _ss.served()}).encode(), code=200)
+                self._reply(json.dumps({"strategies": _ss.every()}).encode(), code=200)
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=500)
             return
@@ -4652,6 +4647,22 @@ def _one_saved_work_rig(chk):
     try:
         up("live", live_port, [], {})
         up("dev", dev_port, ["--verify"], {"ORCHARD_STATE": str(one / "devstate")})
+        hand = "sma:20(dollars)~s/1D"                                                   # a formula built by hand that is the average dollar volume's own definition (the shipped line sma:{n}(dollars))
+        hand_rule = {"buy": [{"exec": "next_open", "while": [{"src": hand, "what": "above", "obj": {"num": 0}}]}], "sell": [{"exec": "next_open", "while": [{"src": hand, "what": "below", "obj": {"num": 0}}]}]}
+        seam = {"rule": {"buy": [{"when": None, "exec": "next_open", "while": [{"src": hand, "chipSpec": hand, "what": "above", "obj": {"num": 0}}]}], "sell": []}, "spec": _RLo.encode(hand_rule),
+                "indicators": [{"spec": hand, "def": {"key": "sma", "period": 20, "of": "dollars", "sres": "1D"}}]}
+        store = own / "saved_strategies_5.json"
+        said_save = ask(live_port, "/saved?do=save&name=seam", seam)["strategies"]
+        at_save = fileio.read_json(store)
+        listed = [ask(port_, "/saved")["strategies"] for port_ in (live_port, dev_port)]
+        said_del = ask(live_port, "/saved?do=delete&name=seam", {})["strategies"]
+        texts_ = lambda all_: (lambda r_: (r_["indicators"][0]["spec"], r_["rule"]["buy"][0]["while"][0]["src"], r_["rule"]["buy"][0]["while"][0]["chipSpec"]) if r_ else None)(all_.get("seam"))   # its indicator, its row's line, its chip's
+        at_del = fileio.read_json(store)
+        chk("A SAVED STRATEGY IS SERVED AS THE STORE HOLDS IT (the seam, 2026-12-11): through the real handlers of live and of a dev server, the reply to a save, the list on each and the reply to a delete are "
+            "the store file's own content - a formula built by hand that is a saved line's definition comes back as the formula in its indicator, its row's line and its chip's, never respelled as the line's name",
+            said_save == at_save == listed[0] == listed[1] and said_del == at_del and "seam" not in said_del
+            and all(texts_(x) == (hand,) * 3 for x in [said_save] + listed),
+            {"replied": said_save.get("seam"), "stored": at_save.get("seam"), "listed": [x.get("seam") for x in listed]})
         ths = [threading.Thread(target=saver, args=(live_port, "live")), threading.Thread(target=saver, args=(dev_port, "dev"))]
         for th in ths:
             th.start()
