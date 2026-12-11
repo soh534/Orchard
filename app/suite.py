@@ -353,7 +353,7 @@ def _run(port, keep, timeout, log, only, standing, server_log, left):
     restarted = None                                             # a server started under the open page, its listener not yet read
     if standing:                                                 # THE STANDING PROVING SERVER: its state written afresh, then the steps on it once it runs this code at this moment
         port = proving.PORT
-        proving.prepare(proving.STANDING)
+        proving.prepare(proving.STANDING, proving.moment())
         now_ms = standing_ready(port, log)
         if now_ms is None:
             return False
@@ -369,7 +369,7 @@ def _run(port, keep, timeout, log, only, standing, server_log, left):
         now_ms = int(env["ORCHARD_NOW"])
         if not env.get("ORCHARD_STATE"):                         # ITS STATE ITS OWN: a suite beside another in the same checkout writes nothing the other's server reads
             made.append(own_state(paths.verify_state(ROOT), swept))
-        env.update(proving.prepare(Path(env.get("ORCHARD_STATE") or made[0])))   # its throwaway state (proving.prepare): a test's save or book never reaches the machine's
+        env.update(proving.prepare(Path(env.get("ORCHARD_STATE") or made[0]), now_ms))   # its throwaway state (proving.prepare): a test's save or book never reaches the machine's
         env["PYTHONIOENCODING"] = "utf-8"
         state = Path(env["ORCHARD_STATE"])                       # its ring: the frames the page posts are kept there
         slog = open(server_log, "ab")
