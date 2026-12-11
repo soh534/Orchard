@@ -633,9 +633,13 @@ def _book_state(bk):
     return recs, L.replay(bk.name, bk.capital, recs)
 
 
-def _books_view():
+def _books_view(facts=False):
     """Every book's definition and state, from the ledger alone (ledger.replay), with the equity by completed date at that
-    date's close, the resting orders (the last orders record), the positions marked at the latest close, and the ledger's tail."""
+    date's close, the resting orders (the last orders record), the positions marked at the latest close, and the ledger's tail.
+    THE COMMAND FACTS (`facts`, /books/facts - 2026-12-12, A COMMAND IS ANSWERED WHERE IT IS PRESSED): per book only what a command on its way
+    reads - name, status, reason, heading, takes, pending - and the trader's last round, made by this same code before anything else is read:
+    the ledgers and the queues, this machine's own files; no broker word, no quote, no mark, no curve is asked (the pane's each-second read
+    while a command waits)."""
     import books as B, ledger as L, dataset_query as _dq
     from brokers.sim import view_of as _sim_view
     import paths as _paths
@@ -648,8 +652,14 @@ def _books_view():
     ledgers = lambda: L.version(str(_books_root()), [b.name for b in served])   # A BOOK'S BROKER WORD IS KEYED BY THE LEDGERS IT IS JUDGED BESIDE (2026-11-28): every ledger this ask serves - more than a verdict reads (its own, its account mates'), so the mate rule stays the account layer's
     for bk in served:                                                # every IBKR book with its mirror right after it (2026-09-29)
         try:
-            judged_at = ledgers() if bk.mode in ("ibkr-paper", "ibkr-live") else None   # before the first ledger read that feeds this book's verdict
+            judged_at = ledgers() if (bk.mode in ("ibkr-paper", "ibkr-live") and not facts) else None   # before the first ledger read that feeds this book's verdict
             recs, st = _book_state(bk)
+            pending = [dict(c, waited_s=_waited_s(c)) for c in L.pending_commands(str(_books_root()), bk.name, recs)]   # THE QUEUE'S UNTAKEN LINES, each with the seconds since it was given (the server's clock, the line's moment)
+            heading = L.heading(st.status, pending)                     # A COMMAND IS ANSWERED WHERE IT IS PRESSED (2026-12-12): where the queue leads - the ledger's word, beside where the book stands
+            cmd_facts = {"name": bk.name, "status": st.status, "reason": st.reason, "heading": heading, "takes": [] if bk.name.endswith(B.MIRROR) else L.takes(heading), "pending": pending}   # THE COMMAND FACTS; WHAT A BOOK TAKES IS ITS STATE'S FACT (2026-12-11), ASKED OF WHERE IT HEADS (2026-12-12): the ledger's word for the status its queue leads to; a mirror takes none - its book's commands reach it
+            if facts:
+                out.append(cmd_facts)
+                continue
             fills_by[bk.name] = [r for r in recs if r["kind"] == "fill"]
             mark_of = lambda tk, d: _dq.close_asof(_dq.named_on(tk, d), d)   # THE LEDGER SPEAKS THE BROKER'S TICKERS (2026-10-08): a position is priced as the security its ticker named on the date
             curve = L.equity_curve(bk.name, bk.capital, recs, mark_of)   # THE EQUITY BY COMPLETED DATE: the ledger's, each position at its last close on or before the date (2026-10-03)
@@ -662,15 +672,12 @@ def _books_view():
                 vals = dict(marks)                                   # each position at the latest close known (the marks above)
                 equity = None if any(v is None for v in vals.values()) else st.cash + sum(p.qty * vals[p.ticker] for p in st.positions.values())
             last_orders = L.last_orders(recs)
-            pending = [dict(c, waited_s=_waited_s(c)) for c in L.pending_commands(str(_books_root()), bk.name, recs)]   # THE QUEUE'S UNTAKEN LINES, each with the seconds since it was given (the server's clock, the line's moment)
-            heading = L.heading(st.status, pending)                     # A COMMAND IS ANSWERED WHERE IT IS PRESSED (2026-12-12): where the queue leads - the ledger's word, beside where the book stands
-            out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "rule_words": _ec_words(bk), "list": bk.list, "slots": bk.slots, "capital": st.capital, "capital_file": bk.capital, "repick": bk.repick,
-                        "status": st.status, "reason": st.reason, "heading": heading, "takes": [] if bk.name.endswith(B.MIRROR) else L.takes(heading),   # WHAT A BOOK TAKES IS ITS STATE'S FACT (2026-12-11), ASKED OF WHERE IT HEADS (2026-12-12): the ledger's word for the status its queue leads to, drawn by the pane; a mirror takes none - its book's commands reach it
+            out.append({**cmd_facts, "mode": bk.mode, "rule": bk.rule, "rule_words": _ec_words(bk), "list": bk.list, "slots": bk.slots, "capital": st.capital, "capital_file": bk.capital, "repick": bk.repick,
                         "last_t": st.last_t, "picked_on": st.picked_on, "names": st.names, "cash": round(st.cash, 2), "equity": round(equity, 2) if equity is not None else None, "ret": _pct(equity, st.capital),
                         "positions": [{"ticker": p.ticker, "sid": _dq.named_on(p.ticker, st.last_t or XT.today()), "qty": p.qty, "entry": p.entry, "t": p.t, "why": p.why, "mark": marks.get(p.ticker), "mark_pct": _pct(marks.get(p.ticker), p.entry), "sleeve": p.sleeve} for p in st.positions.values()],   # re-marked below when the headline has a live source
                         "mix": bk.mix, "sleeves": _sleeves_view(st, marks) if bk.mix is not None else None,   # A MIX BOOK (2026-10-25): the mix it trades and its sleeves' money
                         "list_tickers": {sid: _dq.ticker_on(sid, XT.today()) for sid in (bk.list.get("names") or []) if sid in _dq._load()["by_t"]},   # the book's list names securities by id; the pane shows the tickers they carry
-                        "resting": (last_orders or {}).get("orders", []), "resting_from": (last_orders or {}).get("from"), "opening_ends": L.opening_ends(recs), "pending": pending,
+                        "resting": (last_orders or {}).get("orders", []), "resting_from": (last_orders or {}).get("from"), "opening_ends": L.opening_ends(recs),
                         "curve": curve, "maxdd": L.max_drawdown(curve), "fills": sum(1 for r in recs if r["kind"] == "fill"), "tail": recs[-30:]})
             out[-1]["equity_now"] = None                                        # THE HEADLINE IS NOW (2026-09-26): a paper book's from the broker's verdict, a sim book's from its positions at a live quote; None = the pane says "at the last close"
             if bk.mode in ("ibkr-paper", "ibkr-live") and _books_remote() is None:   # THE BROKER'S WORD, intraday (2026-09-26): asked of IBKR by the trader machine's server when the pane asks; the laptop's server forwards the whole /books there
@@ -717,13 +724,18 @@ def _books_view():
             if bk.mix is not None:
                 out[-1]["sleeves"] = _sleeves_view(st, marks)
         except Exception as ex:                          # ONE BOOK'S LEDGER, ONE BOOK'S TROUBLE (2026-09-28): a ledger that cannot be replayed is served as such, the other books as themselves - it blacked out the whole pane
-            out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "rule_words": _ec_words(bk), "list": bk.list, "slots": bk.slots, "capital": bk.capital, "repick": bk.repick, "costs": getattr(bk, "costs", None),
-                        "status": "unreplayable", "reason": "the ledger cannot be replayed - %s: %s" % (type(ex).__name__, str(ex)[:300]), "heading": "unreplayable", "takes": [], "positions": [], "fills": 0, "cash": None, "equity": None, "curve": [], "resting": [], "last_t": None})   # takes none: without a state no state command is taken (the replay at the command door refuses as this does)
+            cmd_facts = {"name": bk.name, "status": "unreplayable", "reason": "the ledger cannot be replayed - %s: %s" % (type(ex).__name__, str(ex)[:300]), "heading": "unreplayable", "takes": [], "pending": []}   # takes none: without a state no state command is taken (the replay at the command door refuses as this does)
+            if facts:
+                out.append(cmd_facts)
+                continue
+            out.append({**cmd_facts, "mode": bk.mode, "rule": bk.rule, "rule_words": _ec_words(bk), "list": bk.list, "slots": bk.slots, "capital": bk.capital, "repick": bk.repick, "costs": getattr(bk, "costs", None), "positions": [], "fills": 0, "cash": None, "equity": None, "curve": [], "resting": [], "last_t": None})
             if bk.mode in ("ibkr-paper", "ibkr-live"):                # THE BROKER'S WORD STANDS WHATEVER THE LEDGER'S STATE: the account's positions, orders and fills for this book are facts the broker holds - the one thing to look at when the ledger cannot be replayed
                 try:
                     out[-1]["broker"] = {"view": _broker_view(bk.mode, stand_in=None, book=bk.name), "verdict": None}
                 except Exception as ex2:
                     out[-1]["broker"] = {"view": None, **_said.refused(str(ex2)[:200])}
+    if facts:
+        return {"books": out, "trader": _trader_round(), "facts": True}
     for b in out:
         b["ret_now"] = _pct(b.get("equity_now"), b.get("capital"))   # THE PANE RENDERS, THE SERVER COMPUTES (2026-10-03): the returns, not the browser
     by_name = {b["name"]: b for b in out}
@@ -3117,7 +3129,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if remote and not self.headers.get("X-Orchard-Forwarded"):
                 self._reply(json.dumps(_books_forward(remote, self.path, "GET")).encode(), code=200)
                 return
-            self._reply(json.dumps(_books_view()).encode(), code=200)
+            self._reply(json.dumps(_books_view(facts=self.path.startswith("/books/facts"))).encode(), code=200)   # /books/facts: THE COMMAND FACTS alone (the pane's each-second read while a command waits) - no broker word, no quote
             return
         if self.path.startswith("/portfolio"):
             if active_count() > 100:                 # leak tripwire, not a working limit (~12 threads healthy, ~30 under the suites): if the client lifecycle ever regresses, the dock says so within minutes instead of the machine silently saturating for hours (the 2026-08-24 incident ran invisible — no console, no log)
@@ -3959,7 +3971,7 @@ def _selftest():
            "/wderive?x=1": "world", "/predict?x=1": "world", "/lineages?x=1": "world", "/backtest?x=1": "engine", "/book?x=1": "engine", "/candles?ticker=A": "candles",
            "/gains?series=a": "candles", "/indicators?ind=sma": "candles", "/profile?src=vol": "candles"}
     took = {p: [n for n, t in CHILDREN if t(p)] for p in list(fam) + ["/status", "/progress?jobs=a", "/cancel?job=a", "/index.html", "/events", "/datastatus",
-                                                                     "/books", "/books/new?mix=x&capital=1&mode=sim", "/books/cmd?name=a&cmd=pause"]}   # A ROUTE IS A NAME (2026-11-03): the Books pane's asks are the worker's, not /book's
+                                                                     "/books", "/books/facts", "/books/new?mix=x&capital=1&mode=sim", "/books/cmd?name=a&cmd=pause"]}   # A ROUTE IS A NAME (2026-11-03): the Books pane's asks are the worker's, not /book's
     chk("THE COMPUTE CHILDREN, ONE TABLE: each family's ask goes to exactly its child - the candle family's to its own; the page, its ticks, progress and cancel stay with the worker; "
         "A ROUTE IS A NAME: /books, /books/new and /books/cmd are the worker's, not the engine's /book",
         all(took[p] == [n] for p, n in fam.items()) and all(took[p] == [] for p in took if p not in fam), str(took))
@@ -4142,6 +4154,19 @@ def _selftest():
         _pp.round_file(takes_at).parent.mkdir(parents=True, exist_ok=True)
         _pp.round_file(takes_at).write_text(json.dumps({"at": "2026-12-12 02:24:10", "epoch": time.time() - 30, "phase": "fills"}), encoding="utf-8")
         trader_w = _books_view()["trader"]
+        # THE COMMAND FACTS (2026-12-12): with the commands on their way, counting stand-ins in the broker reader's and the quote reader's place -
+        # five asks of the command facts start no read of either; one full ask starts the paper book's broker read
+        asked = {"view": 0, "quote": 0}
+        was_bv, was_bq = globals()["_broker_view"], globals()["_broker_quote"]
+        globals()["_broker_view"] = lambda *a, **k: (asked.__setitem__("view", asked["view"] + 1), was_bv(*a, **k))[1]
+        globals()["_broker_quote"] = lambda *a, **k: (asked.__setitem__("quote", asked["quote"] + 1), was_bq(*a, **k))[1]
+        try:
+            facts_n = [_books_view(facts=True) for _i in range(5)]
+            asked_facts = dict(asked)
+            full_f = _books_view()
+            asked_full = dict(asked)
+        finally:
+            globals()["_broker_view"], globals()["_broker_quote"] = was_bv, was_bq
     finally:
         globals()["_VERIFY"], globals()["_books_defs"] = was_v, was_defs
         _pp.STATE, _pp.BOOKS = was_state, was_books
@@ -4163,6 +4188,12 @@ def _selftest():
     chk("THE DOOR (2026-12-12): a second resume is refused in words naming the book, the resume on its way and its moment, and what it takes; a pause is taken in, and the book then heads to paused",
         second_r is not None and all(w in second_r for w in ("rig-halted", "resume on its way since " + str(hw_.get("pending", [{}])[0].get("at", "?"))[11:], "pause or remove", "not resume"))
         and took_p.get("ok") is True and served_p.get("rig-halted", {}).get("heading") == "paused" and served_p.get("rig-halted", {}).get("takes") == ["resume", "remove"], (second_r, took_p, served_p.get("rig-halted", {}).get("heading")))
+    fact_of = lambda b_: (b_.get("name"), b_.get("status"), b_.get("reason"), b_.get("heading"), b_.get("takes"), [(c.get("cmd"), c.get("at"), isinstance(c.get("waited_s"), int)) for c in b_.get("pending", [])])
+    trader_of = lambda t_: None if t_ is None else (t_.get("at"), t_.get("phase"), t_.get("silent"), t_.get("wait_s"))
+    chk("THE COMMAND FACTS (2026-12-12, /books/facts): five asks with a resume and a pause on their way start no broker read and no quote read, and each serves per book exactly the full reply's name, status, reason, heading, takes and pending (nothing else) and its trader; one full ask starts the paper book's broker read",
+        asked_facts == {"view": 0, "quote": 0} and asked_full == {"view": 1, "quote": 0}
+        and all([fact_of(x) for x in f_["books"]] == [fact_of(x) for x in full_f["books"]] and all(set(x) == {"name", "status", "reason", "heading", "takes", "pending"} for x in f_["books"]) and trader_of(f_["trader"]) == trader_of(full_f["trader"]) for f_ in facts_n)
+        and any(x.get("pending") for x in full_f["books"]), (asked_facts, asked_full, [fact_of(x) for x in facts_n[0]["books"]], [fact_of(x) for x in full_f["books"]]))
     chk("THE TRADER'S LAST ROUND (2026-12-12): none served where no marker is written; the marker's moment and phase served as written, not silent at 30 s, with the wait between rounds",
         trader_none is None and trader_w is not None and trader_w.get("at") == "2026-12-12 02:24:10" and trader_w.get("phase") == "fills" and trader_w.get("silent") is False and 25 <= trader_w.get("age_s", 0) <= 40
         and trader_w.get("wait_s") == _rounds_t.ROUND_SECS, (trader_none, trader_w))

@@ -6899,7 +6899,7 @@ const _usd = v => (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString(undefined,
 // failed send stays in the row of its book until the next command there.
 stateRaw({ _booksData: null, _booksSent: {}, _booksErr: {}, _booksTaken: {} });   // the books as the server replays them (/books); per book: the press on its way to the server ({cmd, answered}), the refusal or failed send, the lines seen taken
 stateNames({ _booksAt: 0, _booksBusy: false });
-memory({ _booksAgain: false });                    // a read asked while one is in flight: read again when it lands (the answer to a press is followed by a read begun after it)
+memory({ _booksAgain: false, _booksReads: 0 });    // a read asked while one is in flight: read again when it lands (the answer to a press is followed by a read begun after it); how many reads have landed
 const _booksWaiting = d => !!d && !d.error && (d.books || []).some(b => (b.pending || []).length);   // any command on its way, as last served
 need("the books", () => { if (paneShows("books")) { untracked(() => fetchBooks(false)); } });   // THE PANEL'S NEED: read when it opens (when 30 s old); the poll beside it
 uiView("the books' button", () => ({ busy: _booksBusy, waiting: _booksWaiting(_booksData) }), V => { const btn = $("booksRefresh"); btn.disabled = V.busy && !V.waiting; btn.textContent = V.waiting ? "reading each second" : V.busy ? "reading…" : "refresh"; });
@@ -6917,16 +6917,25 @@ function _booksTakenBy(was, d) {                   // per book, the lines the la
   }
   return out;
 }
-function fetchBooks(force) {
+function _booksMerged(was, f) {                   // THE COMMAND FACTS (/books/facts) laid into the rows the pane holds: each book's status, reason, heading, takes and pending, and the trader's last round; null when the rows held are not the same books (a full read then)
+  if (!was || was.error || f.error || (was.books || []).map(b => b.name).join("|") !== (f.books || []).map(b => b.name).join("|")) { return null; }
+  const by = Object.fromEntries(f.books.map(b => [b.name, b]));
+  return Object.assign({}, was, { trader: f.trader, books: was.books.map(b => Object.assign({}, b, by[b.name])) });
+}
+function fetchBooks(force, facts) {                // facts: the command facts alone (the each-second read while a command waits - this machine's own files, nothing asked of IBKR); else the whole books
   if (_booksBusy) { if (force) { _booksAgain = true; } return; }
   if (!force && Date.now() - _booksAt < 30000) { return; }
   _booksBusy = true;
   const began = Date.now();
-  const done = () => { _booksBusy = false; _booksAt = Date.now(); if (_booksAgain) { _booksAgain = false; fetchBooks(true); } };
-  fetch("/books").then(r => r.json()).then(d => {
-    _booksTaken = _booksTakenBy(_booksData, d);
+  const done = () => { _booksBusy = false; _booksReads++; if (!facts) { _booksAt = Date.now(); } if (_booksAgain) { _booksAgain = false; fetchBooks(true); } };
+  fetch(facts ? "/books/facts" : "/books").then(r => r.json()).then(d => {
+    const next = facts ? _booksMerged(_booksData, d) : d;
+    if (next === null) { _booksAgain = true; done(); return; }
+    const taken = _booksTakenBy(_booksData, next);
+    if (facts && Object.keys(taken).some(k => taken[k] !== _booksTaken[k])) { _booksAgain = true; }   // a line seen waiting is taken: one whole read at once, so the row's numbers and the broker's word follow
+    _booksTaken = taken;
     _booksSent = Object.fromEntries(Object.entries(_booksSent).filter(([_n, s]) => s.answered == null || s.answered > began));   // a press answered before this read began is drawn by it
-    _booksData = d; done();
+    _booksData = next; done();
   }).catch(e => { _booksData = { error: "the books feed's reply could not be read (" + String(e && e.message || e) + ")" }; done(); });
 }
 function bookCmd(name, cmd) {
@@ -7691,7 +7700,7 @@ $("dockPort").addEventListener("click", () => { _dockOpen.portfolio = !_dockOpen
 $("dockBooks").addEventListener("click", () => { _dockOpen.books = !_dockOpen.books; if (_dockOpen.books) { _dockFocusPanel = "books"; } });
 $("booksRefresh").addEventListener("click", () => fetchBooks(true));
 $("dockReset").addEventListener("click", () => { _dockTree = null; _dockVer++; });   // the default layout again
-setInterval(() => { if (paneShows("books") && !document.hidden && !_booksBusy && (_booksWaiting(_booksData) || Date.now() - _booksAt >= 30000)) { fetchBooks(true); } }, 1000);
+setInterval(() => { if (paneShows("books") && !document.hidden && !_booksBusy) { if (Date.now() - _booksAt >= 30000) { fetchBooks(true); } else if (_booksWaiting(_booksData)) { fetchBooks(true, true); } } }, 1000);
 $("dockFund").addEventListener("click", () => { _dockOpen.fund = !_dockOpen.fund; if (_dockOpen.fund) { _dockFocusPanel = "fund"; } });
 stateNames({ _hdrCompact: false });               // THE COMPACT HEADER: the charts get the height (see the CSS block for the why)
 $("hdrClps").addEventListener("click", () => { _hdrCompact = !_hdrCompact; });
