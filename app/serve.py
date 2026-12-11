@@ -871,7 +871,7 @@ def _books_cmd(name, cmd):
         if cmd not in taken:
             raise ValueError("book %s is %s: it takes %s - not %s" % (name, status, " or ".join(taken) or "no command", cmd))
     targets = [name] + ([name + B.MIRROR] if bk.mode in ("ibkr-paper", "ibkr-live") else [])   # ONE COMMAND, TWO QUEUES (2026-09-29): the book's and its mirror's
-    line ={"cmd": cmd, "at": time.strftime("%Y-%m-%d %H:%M:%S"), **({"value": value} if value is not None else {})}
+    line = {"cmd": cmd, "at": time.strftime("%Y-%m-%d %H:%M:%S"), **({"value": value} if value is not None else {})}
     for tg in targets:
         _L.queue_command(_books_root(), tg, line)
     return {"ok": True, "name": name, "cmd": cmd + ((" %s" % "{:,.0f}".format(value)) if value is not None else ""),

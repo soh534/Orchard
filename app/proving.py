@@ -53,7 +53,7 @@ def env(base=None):
     return out
 
 
-def prepare(state):
+def prepare(state, at):
     """A proving server's throwaway state, written afresh: copies of the machine's saved strategies, mixes, watchlist and books (a test's save or book never reaches them), its own machine ring. -> the environment that names them."""
     state = Path(state)
     state.mkdir(parents=True, exist_ok=True)
@@ -70,19 +70,20 @@ def prepare(state):
         f.unlink()
     for f in paths.BOOKS.glob("*.json"):
         (bdefs / f.name).write_bytes(f.read_bytes())
-    halted_book(state, bdefs)
+    halted_book(state, bdefs, at)
     wl = state / "watchlist.txt"
     wl.write_text(paths.WATCHLIST.read_text(encoding="utf-8") if paths.WATCHLIST.exists() else "", encoding="utf-8")
     return {"ORCHARD_STATE": str(state), "ORCHARD_STRATEGIES": str(strat), "ORCHARD_MIXES": str(mixes), "ORCHARD_LINES": str(lns), "ORCHARD_BOOKS": str(bdefs), "ORCHARD_WATCHLIST": str(wl),
             "ORCHARD_RING": str(state / "ring_machine")}
 
 
-def halted_book(state, bdefs):
+def halted_book(state, bdefs, at):
     """A HALTED BOOK OF ITS OWN (2026-12-11, WHAT A BOOK TAKES IS ITS STATE'S FACT): the first of the copied definitions again, named HALTED and
     in sim, its ledger written afresh under the instance's state (ledger.append, the one writer) as one halt record - so the Books pane's
     step sees a halted book served and drawn without any book of the machine's being touched. No copied definition: no halted book (the step
     says none was served). The halt is a label: it carries the day a book that has closed none stands at, at the instance's moment (the
-    trader's rule) - the newest day ended by the first open after it."""
+    trader's rule) - the newest day ended by the first open after it. `at`: that moment, epoch ms, handed in by the caller who has the world
+    (this reads none)."""
     import json
     import shutil
     import exchange_time as XT
@@ -96,7 +97,7 @@ def halted_book(state, bdefs):
     d = json.loads(defs[0].read_text(encoding="utf-8"))
     (bdefs / (HALTED + ".json")).write_text(json.dumps(dict(d, name=HALTED, mode="sim")), encoding="utf-8")
     cal = XT.Calendar.xnys()
-    stood = XT.newest_ended(cal, XT.next_session(cal, moment() * 1_000_000)[0])
+    stood = XT.newest_ended(cal, XT.next_session(cal, int(at) * 1_000_000)[0])
     ledger.append(str(paths.books_dir(state)), HALTED, {"t": stood, "kind": "halt", "reason": "the proving instance's halted book: resume it from the pane"})
 
 
@@ -116,7 +117,7 @@ def standing_env(root, log=print):
     home's (the shared trees linked in), its state written afresh."""
     out = env({})
     link_shared(log)
-    out.update(prepare(STANDING))
+    out.update(prepare(STANDING, int(out["ORCHARD_NOW"])))   # the moment the instance is pinned at
     return out
 
 
@@ -238,16 +239,17 @@ def _selftest():
         st = Path(td) / "state"
         (st / "books_defs").mkdir(parents=True)
         (st / "books_defs" / "made_by_a_test.json").write_text("{}")
-        e2 = prepare(st)
+        e2 = prepare(st, 1_793_376_000_000)                     # a moment by construction: Friday 2026-10-30 12:00 New York, inside its session
         paths.BOOKS = was_books
         import json
         import ledger as _L
-        halted_ =_L.replay(HALTED, 1, _L.read(str(paths.books_dir(st)), HALTED))
+        halted_ = _L.replay(HALTED, 1, _L.read(str(paths.books_dir(st)), HALTED))
+        halt_t = _L.read(str(paths.books_dir(st)), HALTED)[0]["t"]   # the first open after Friday noon is Monday's; the newest day ended by it is Friday 2026-10-30
         made_ = json.loads((st / "books_defs" / (HALTED + ".json")).read_text(encoding="utf-8"))
         c3 = (s1 != s2 and s1 == s1b and sorted(p.name for p in (st / "books_defs").glob("*.json")) == [HALTED + ".json", "b1.json"]
-              and halted_.status == "halted" and "resume" in _L.takes(halted_.status) and made_ == {"name": HALTED, "mode": "sim"} and len(_L.read(str(paths.books_dir(st)), HALTED)) == 1
+              and halted_.status == "halted" and "resume" in _L.takes(halted_.status) and made_ == {"name": HALTED, "mode": "sim"} and len(_L.read(str(paths.books_dir(st)), HALTED)) == 1 and halt_t == "2026-10-30"
               and Path(e2["ORCHARD_STRATEGIES"]).exists() and Path(e2["ORCHARD_MIXES"]).exists() and Path(e2["ORCHARD_WATCHLIST"]).parent == st and e2["ORCHARD_STATE"] == str(st))
-    print(("PASS " if c3 else "FAIL ") + "the code a server runs is named by its files' times (a file touched: another name); a proving server's state is written afresh (a book a test made is gone, the checkout's books copied, the saved lists copied, a halted book of its own made from the first, its ledger one halt)")
+    print(("PASS " if c3 else "FAIL ") + "the code a server runs is named by its files' times (a file touched: another name); a proving server's state is written afresh (a book a test made is gone, the checkout's books copied, the saved lists copied, a halted book of its own made from the first, its ledger one halt labelled with the day the handed moment stands at)", halt_t)
     ok &= c3
     import exchange_time as XT
     cal = XT.Calendar.xnys()
