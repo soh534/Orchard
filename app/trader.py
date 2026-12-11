@@ -1203,7 +1203,7 @@ def act_commands(books_, brokers, root, at, log=say, data=ticker_data):
             acted = []
             for c in L.pending_commands(root, book.name, ledger):
                 cmd = c.get("cmd")
-                if cmd not in ("pause", "resume", "remove", "capital"):
+                if cmd not in L.COMMANDS:
                     log("[%s] command %r is not one of pause / resume / remove / capital - left in the queue" % (book.name, cmd))
                     break
                 L.append(root, book.name, {"t": t, "kind": "cmd", "cmd": cmd})

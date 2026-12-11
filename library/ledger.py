@@ -37,6 +37,22 @@ import env  # noqa: E402,F401                        # where this process stands
 FACTS = frozenset(("fill", "fee", "orders", "pick", "done", "undecided", "reset", "interest", "order_end", "resend", "resend_failed", "slip", "entryday"))   # a fact of a day: the session it happened in, or the close it was computed at or closes
 LABELS = frozenset(("cmd", "capital", "halt", "sync", "differ", "agree"))   # the day the book stood at when written: not compared, read by nothing
 
+# WHAT A BOOK TAKES IS ITS STATE'S FACT (2026-12-11): each state command - the statuses a book takes it in, the status it leads to. The one
+# word: replay reads where a command leads from here, the server serves what a book takes from here, the page draws it, the door refuses
+# what is not taken. A halted book is resumed from the pane: resume is taken when halted. The reason (a halt's) stands until the book runs.
+STATE_COMMANDS = {"pause": (("running",), "paused"),
+                  "resume": (("paused", "halted"), "running"),
+                  "remove": (("running", "paused", "halted"), "removed")}
+COMMANDS = tuple(STATE_COMMANDS) + ("capital",)                      # every command a book's queue carries: the state commands and the capital command (its effect the capital record's)
+STATUSES = tuple(dict.fromkeys(s for taken, to in STATE_COMMANDS.values() for s in taken + (to,)))   # running, paused, halted, removed - every status the word names (halted: a halt record's)
+
+
+def takes(status):
+    """The state commands a book in `status` takes, in the word's order; a removed book takes none. A status the word does not name is refused."""
+    if status not in STATUSES:
+        raise ValueError("a book's status is one of %s, not %r" % (", ".join(STATUSES), status))
+    return [c for c, (taken, _to) in STATE_COMMANDS.items() if status in taken]
+
 
 def state_dir(root, name):
     d = Path(root) / name
@@ -228,12 +244,10 @@ def replay(name, capital, records):
         elif k == "pick":
             st.names = list(r["names"]); st.picked_on = r["t"]
         elif k == "cmd":
-            if r["cmd"] == "pause":
-                st.status = "paused"
-            elif r["cmd"] == "resume":
-                st.status = "running"; st.reason = ""
-            elif r["cmd"] == "remove":
-                st.status = "removed"
+            if r["cmd"] in STATE_COMMANDS:                            # a recorded command is applied whatever the status was: the ledger holds what was taken
+                st.status = STATE_COMMANDS[r["cmd"]][1]
+                if st.status == "running":
+                    st.reason = ""
             elif r["cmd"] == "capital":
                 pass                                              # acted on: the capital record that follows carries the effect
             else:
@@ -504,6 +518,32 @@ def _selftest():
     (Path(rootQ) / "q" / "commands.jsonl").write_text('{"cmd": "pause"}\n{"cmd": "capital", "value": 30000}\n\n{"cmd": "resume"}\n', encoding="utf-8")
     chk("three lines, none taken: all three pending, blank lines skipped", [c["cmd"] for c in pending_commands(rootQ, "q", [])] == ["pause", "capital", "resume"])
     chk("two cmd records in the ledger: the third line alone is pending", [c["cmd"] for c in pending_commands(rootQ, "q", [{"kind": "cmd"}, {"kind": "fill"}, {"kind": "cmd"}])] == ["resume"])
+    # WHAT A BOOK TAKES IS ITS STATE'S FACT (2026-12-11): the owner's word written out here by hand - for every status, the state commands it
+    # takes; each taken command replayed from that status leads where the word says; a halted book takes resume, never pause; removed takes none
+    word = {"running": ["pause", "remove"], "paused": ["resume", "remove"], "halted": ["resume", "remove"], "removed": []}
+    leads = {"pause": "paused", "resume": "running", "remove": "removed"}
+    into = {"running": [], "paused": [{"t": "d", "kind": "cmd", "cmd": "pause"}], "halted": [{"t": "d", "kind": "halt", "reason": "the rig's halt"}], "removed": [{"t": "d", "kind": "cmd", "cmd": "remove"}]}
+    stood = {s: replay("k", 100, into[s]).status for s in word}
+    taken_ok = {s: takes(s) == word[s] for s in word}
+    led = {(s, c): replay("k", 100, into[s] + [{"t": "d", "kind": "cmd", "cmd": c}]).status for s in word for c in word[s]}
+    try:
+        takes("unreplayable"); odd_status = False
+    except ValueError:
+        odd_status = True
+    chk("WHAT A BOOK TAKES IS ITS STATE'S FACT: for each of the %d statuses the state commands it takes are the word's, in its order; every taken command replayed from that status leads where the word says; a status the word does not name is refused"
+        % len(word), all(stood[s] == s for s in word) and all(taken_ok.values()) and all(led[(s, c)] == leads[c] for (s, c) in led) and len(led) == 6 and set(STATUSES) == set(word) and set(STATE_COMMANDS) == set(leads) and odd_status,
+        (stood, taken_ok, led))
+    chk("a HALTED book takes resume and not pause; a removed book takes none; every command a queue carries is a state command or capital",
+        "resume" in takes("halted") and "pause" not in takes("halted") and takes("removed") == [] and COMMANDS == ("pause", "resume", "remove", "capital"), (takes("halted"), takes("removed"), COMMANDS))
+    seq = [{"t": "d", "kind": "cmd", "cmd": "pause"}, {"t": "d", "kind": "cmd", "cmd": "resume"}, {"t": "d", "kind": "cmd", "cmd": "resume"}, {"t": "d", "kind": "halt", "reason": "r"},
+           {"t": "d", "kind": "cmd", "cmd": "pause"}, {"t": "d", "kind": "cmd", "cmd": "remove"}, {"t": "d", "kind": "cmd", "cmd": "resume"}, {"t": "d", "kind": "cmd", "cmd": "capital"}]
+    walked = [(lambda s_: (s_.status, s_.reason))(replay("k", 100, seq[:i + 1])) for i in range(len(seq))]
+    try:
+        replay("k", 100, seq + [{"t": "d", "kind": "cmd", "cmd": "explode"}]); odd_cmd = False
+    except ValueError:
+        odd_cmd = True
+    chk("a recorded command is applied whatever the status was, as every existing ledger was replayed: two resumes in a row run, a halt's reason stands through pause and remove until the book runs again, capital leaves the status; an unknown command raises",
+        walked == [("paused", ""), ("running", ""), ("running", ""), ("halted", "r"), ("paused", "r"), ("removed", "r"), ("running", ""), ("running", "")] and odd_cmd, walked)
     # A BOOK'S EQUITY BY COMPLETED DATE (2026-10-03): the replay at each done record, marked at the last close on or before it; no price = unknown
     recE = [{"t": "2026-09-01", "kind": "fill", "ticker": "X", "side": "BUY", "price": 10.0, "qty": 100, "why": "turn", "coid": "e_X_1"}, {"t": "2026-09-01", "kind": "done"},
             {"t": "2026-09-02", "kind": "done"}, {"t": "2026-09-03", "kind": "fill", "ticker": "Y", "side": "BUY", "price": 20.0, "qty": 10, "why": "turn", "coid": "e_Y_1"},

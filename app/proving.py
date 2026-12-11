@@ -33,6 +33,7 @@ import paths
 KEPT = paths.PROVING / "kept"
 STANDING = paths.PROVING / "standing"               # the standing proving server's own state
 PORT = 8780                                         # the standing proving server (its compute children N+1 .. N+3)
+HALTED = "a_halted_book"                            # the halted book a proving instance stands on (prepare): the Books pane's step offers it resume, never pause
 
 
 def moment():
@@ -69,10 +70,34 @@ def prepare(state):
         f.unlink()
     for f in paths.BOOKS.glob("*.json"):
         (bdefs / f.name).write_bytes(f.read_bytes())
+    halted_book(state, bdefs)
     wl = state / "watchlist.txt"
     wl.write_text(paths.WATCHLIST.read_text(encoding="utf-8") if paths.WATCHLIST.exists() else "", encoding="utf-8")
     return {"ORCHARD_STATE": str(state), "ORCHARD_STRATEGIES": str(strat), "ORCHARD_MIXES": str(mixes), "ORCHARD_LINES": str(lns), "ORCHARD_BOOKS": str(bdefs), "ORCHARD_WATCHLIST": str(wl),
             "ORCHARD_RING": str(state / "ring_machine")}
+
+
+def halted_book(state, bdefs):
+    """A HALTED BOOK OF ITS OWN (2026-12-11, WHAT A BOOK TAKES IS ITS STATE'S FACT): the first of the copied definitions again, named HALTED and
+    in sim, its ledger written afresh under the instance's state (ledger.append, the one writer) as one halt record - so the Books pane's
+    step sees a halted book served and drawn without any book of the machine's being touched. No copied definition: no halted book (the step
+    says none was served). The halt is a label: it carries the day a book that has closed none stands at, at the instance's moment (the
+    trader's rule) - the newest day ended by the first open after it."""
+    import json
+    import shutil
+    import exchange_time as XT
+    import ledger
+    held = paths.books_dir(state) / HALTED
+    if held.exists():
+        shutil.rmtree(held)
+    defs = sorted(bdefs.glob("*.json"))
+    if not defs:
+        return
+    d = json.loads(defs[0].read_text(encoding="utf-8"))
+    (bdefs / (HALTED + ".json")).write_text(json.dumps(dict(d, name=HALTED, mode="sim")), encoding="utf-8")
+    cal = XT.Calendar.xnys()
+    stood = XT.newest_ended(cal, XT.next_session(cal, moment() * 1_000_000)[0])
+    ledger.append(str(paths.books_dir(state)), HALTED, {"t": stood, "kind": "halt", "reason": "the proving instance's halted book: resume it from the pane"})
 
 
 def code_stamp(root):
@@ -215,9 +240,14 @@ def _selftest():
         (st / "books_defs" / "made_by_a_test.json").write_text("{}")
         e2 = prepare(st)
         paths.BOOKS = was_books
-        c3 = (s1 != s2 and s1 == s1b and sorted(p.name for p in (st / "books_defs").glob("*.json")) == ["b1.json"]
+        import json
+        import ledger as _L
+        halted_ =_L.replay(HALTED, 1, _L.read(str(paths.books_dir(st)), HALTED))
+        made_ = json.loads((st / "books_defs" / (HALTED + ".json")).read_text(encoding="utf-8"))
+        c3 = (s1 != s2 and s1 == s1b and sorted(p.name for p in (st / "books_defs").glob("*.json")) == [HALTED + ".json", "b1.json"]
+              and halted_.status == "halted" and "resume" in _L.takes(halted_.status) and made_ == {"name": HALTED, "mode": "sim"} and len(_L.read(str(paths.books_dir(st)), HALTED)) == 1
               and Path(e2["ORCHARD_STRATEGIES"]).exists() and Path(e2["ORCHARD_MIXES"]).exists() and Path(e2["ORCHARD_WATCHLIST"]).parent == st and e2["ORCHARD_STATE"] == str(st))
-    print(("PASS " if c3 else "FAIL ") + "the code a server runs is named by its files' times (a file touched: another name); a proving server's state is written afresh (a book a test made is gone, the checkout's books copied, the saved lists copied)")
+    print(("PASS " if c3 else "FAIL ") + "the code a server runs is named by its files' times (a file touched: another name); a proving server's state is written afresh (a book a test made is gone, the checkout's books copied, the saved lists copied, a halted book of its own made from the first, its ledger one halt)")
     ok &= c3
     import exchange_time as XT
     cal = XT.Calendar.xnys()
