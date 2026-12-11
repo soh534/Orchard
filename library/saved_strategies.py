@@ -5,7 +5,7 @@ rows read as the page defines them (each beside its spec - the one identity: add
 same line). A name is one strategy: saving under a name replaces it. The file is written whole (fileio) and reaches GitHub when it is
 committed by the machine as it changes (app/backup.py). The live server reads and writes it there; a dev server and a test server (the suite's, the gate's) each work on a copy of their own (2026-11-05).
 
-  every(path=None)               {name: recipe}, in name order
+  every(path=None)               {name: recipe}, in name order: what the server serves (the list, and the reply to a save or a delete), as the store holds it
   save(name, recipe, path=None)  -> all (the recipe's texts as the writer writes them, whatever the page sent)
   delete(name, path=None)        -> all
   unwritten(path=None)           [(name, where, the text, the writer's)] - every saved text not in the writer's form
@@ -40,12 +40,6 @@ def every(path=None):
     if not isinstance(got, dict):
         raise ValueError("%s is not a list of named strategies" % p)
     return {k: got[k] for k in sorted(got, key=str.casefold)}
-
-
-def served(path=None):
-    """What the page reads: every saved strategy with its lines as the menus name them now (lines.in_names); the store keeps what was saved."""
-    import lines as _lines
-    return _lines.in_names(every(path))
 
 
 def written(recipe):
@@ -159,6 +153,22 @@ def _selftest():
     chk("THE WRITER WRITES EVERY FACT ONE WAY - a saved strategy's: a store holding the page's spelling is listed, every text of it (%d); saved, the recipe holds the writer's texts - its spec one string decoding to the same rule, its indicator and its rows' lines written one way - and nothing is listed" % len(before),
         len(before) == 3 and got["spec"] == _RL.written(as_page(rr)) and _RL.decode(got["spec"]) == _RL.decode(as_page(rr)) and got["indicators"][0]["spec"] == "rsi:2~s/1D"
         and got["rule"]["buy"][0]["while"][0]["src"] == "rsi:2~s/1D" and got["rule"]["buy"][0]["while"][0]["chipSpec"] == "rsi:2~s/1D" and unwritten(q) == [], (before, got.get("spec")))
+
+    def as_kept(line, key):
+        """A recipe reading one line (a hand-built formula, or a saved line picked by its name) as the page saves it: its rule's spec, its row, its indicator."""
+        rr_ = {"buy": [{"while": [{"src": line, "what": "above", "obj": {"num": 0}}], "exec": "next_open"}], "sell": [{"while": [{"src": line, "what": "below", "obj": {"num": 0}}], "exec": "next_open"}]}
+        return {"spec": as_page(rr_), "indicators": [{"spec": line, "def": key}],
+                "rule": {"buy": [{"when": None, "while": [{"src": line, "chipSpec": line, "what": "above", "obj": {"num": 0}}], "exec": "next_open"}], "sell": []}}
+    k = Path(tempfile.mkdtemp(prefix="orchard-saved-")) / "strategies.json"
+    formula, name = "sma:20(dollars)~s/1D", "$dollarvol:20~s/1D"
+    save("built by hand", as_kept(formula, {"key": "sma", "period": 20, "of": "dollars", "sres": "1D"}), k)
+    save("picked by name", as_kept(name, {"key": "dollarvol", "period": 20, "sres": "1D"}), k)
+    kept = every(k)
+    texts = lambda r: (_json.loads(_RL.text_of(r["spec"]))["buy"][0]["while"][0]["src"], r["indicators"][0]["spec"], r["rule"]["buy"][0]["while"][0]["src"], r["rule"]["buy"][0]["while"][0]["chipSpec"])
+    chk("A SAVED STRATEGY IS SERVED AS THE STORE HOLDS IT - ONE WRITER SPELLS EVERY SAVED TEXT: with the line table holding the average dollar volume as an SMA over the dollar volume, a recipe saved with that "
+        "formula built by hand comes back as the formula in its spec, its indicator, its row's line and its chip's; one saved with the saved line picked by its name comes back as the name; what the store returns is its file",
+        lines.table()["dollarvol"]["spec"] == "sma:{n}(dollars)" and texts(kept["built by hand"]) == (formula,) * 4 and texts(kept["picked by name"]) == (name,) * 4
+        and kept == fileio.read_json(k), {n_: texts(r) for n_, r in kept.items()})
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
