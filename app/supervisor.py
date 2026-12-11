@@ -478,26 +478,16 @@ class Child:
                 "probe_misses": self.misses if self.probe else None}
 
 
-TRADER_ROUND_S = 120                                  # the loop's cadence (trader.py: time.sleep(120))
-TRADER_STALE_ROUNDS = 3                               # a marker older than this many rounds = the trader is silent (my default, 2026-09-29)
-
-
 def trader_round():
-    """THE TRADER'S ROUND MARKER (2026-09-29): what the loop last did and when (.local/state/round.json, written by trader.mark_round
-    every round), with its age; None when there is none. A loop in sync is silent in its log - this is how that differs from a
-    loop that is stuck."""
-    p = paths.round_file(LOCAL)
-    try:
-        d = fileio.read_json(p)
-    except Exception:
-        return None
-    d["age_s"] = round(time.time() - float(d.get("epoch") or 0))
-    d["stale"] = d["age_s"] > TRADER_ROUND_S * TRADER_STALE_ROUNDS
-    return d
+    """THE TRADER'S ROUND MARKER (2026-09-29): what the loop last did and when, with its age and whether it is silent - read by its one reader
+    (rounds.trader_marker, the Books pane's too), under this instance's state; None when there is none. A loop in sync is silent in its log -
+    this is how that differs from a loop that is stuck."""
+    import rounds
+    return rounds.trader_marker(LOCAL)
 
 
 def trader_fresh():
-    """The trader child's liveness probe: its marker is younger than TRADER_STALE_ROUNDS rounds."""
+    """The trader child's liveness probe: its marker is younger than rounds.SILENT_ROUNDS rounds."""
     d = trader_round()
     return bool(d) and not d["stale"]
 
@@ -3463,12 +3453,13 @@ def _selftest():
     c4.stop()
     dead = subprocess.Popen([py, "-c", "pass"]); dead_p = procs.of(dead.pid); dead.wait()
     check("running: mine yes, a finished one no", procs.running(procs.me()) and not procs.running(dead_p))
-    rj = LOCAL / "state" / "round.json"; rj.parent.mkdir(parents=True, exist_ok=True)
+    import rounds as _rn_t
+    rj = paths.round_file(LOCAL); rj.parent.mkdir(parents=True, exist_ok=True)
     check("no round marker: the trader is not fresh, the phrase says no round yet", trader_round() is None and not trader_fresh() and trader_phrase(None) == "trader: no round yet")
     rj.write_text(json.dumps({"at": "x", "epoch": time.time() - 30, "pid": 5, "code": "abc", "phase": "fills", "t": "2026-09-28", "books": {"sphb_paper": 0, "sphb_paper:sync": "synced", "beta15_paper": 0}}), encoding="utf-8")
     d_ = trader_round()
     check("a marker 30 s old: fresh, not stale, its phrase names the phase, the date, the pid and the books' words (a sync deed shown, a quiet fill count too)", trader_fresh() and not d_["stale"] and 25 <= d_["age_s"] <= 40 and trader_phrase(d_).startswith("trader round fills") and "sphb_paper:sync synced" in trader_phrase(d_) and "pid 5" in trader_phrase(d_), trader_phrase(d_))
-    rj.write_text(json.dumps({"at": "x", "epoch": time.time() - TRADER_ROUND_S * TRADER_STALE_ROUNDS - 5, "pid": 5, "code": "abc", "phase": "starting", "t": None, "books": {}}), encoding="utf-8")
+    rj.write_text(json.dumps({"at": "x", "epoch": time.time() - _rn_t.ROUND_SECS * _rn_t.SILENT_ROUNDS - 5, "pid": 5, "code": "abc", "phase": "starting", "t": None, "books": {}}), encoding="utf-8")
     check("a marker older than three rounds: stale, the probe misses, the phrase says SILENT", not trader_fresh() and trader_round()["stale"] and trader_phrase(trader_round()).startswith("TRADER SILENT: round starting"), trader_phrase(trader_round()))
     rj.unlink()
     check("the gateway child is the session owner, probed by its fact; without a paper config there is none", gateway_child(A) is None)

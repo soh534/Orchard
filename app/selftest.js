@@ -4585,7 +4585,7 @@
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     log(ok, KEPT_STEP, note);
   });
-  await step("the Books pane: /books serves every book with its state replayed from its ledger (name, mode, rule, list, capital, equity, positions, resting orders, status, the commands it takes); the pane draws a row per book with pause / resume / remove, each offered exactly when the book takes it - a halted book resumes from the pane; a command for a book that does not exist, or one the book does not take, is refused", async () => {
+  await step("the Books pane: /books serves every book with its state replayed from its ledger (name, mode, rule, list, capital, equity, positions, resting orders, status, where its queue leads, the commands it takes); the pane draws a row per book with pause / resume / remove, each offered exactly when the book takes it - a halted book resumes from the pane; a press is answered where it is pressed; a command for a book that does not exist, or one the book does not take, is refused", async () => {
     let ok = false, note = "";
     try {
       const d = await fetch("/books").then(r => r.json());
@@ -4610,19 +4610,51 @@
       const offered = offers.length > 0 && offers.every(o => o.each);
       const h = (d.books || []).find(x => x.status === "halted" && !x.mirror_of), hrow = h && $("booksBody").querySelector(`.bookrow[data-book="${h.name}"]`);   // the halted book the proving instance stands on (proving.prepare)
       const haltedRow = !!hrow && !!cmdBtn(hrow, "resume") && !cmdBtn(hrow, "resume").disabled && !!cmdBtn(hrow, "pause") && cmdBtn(hrow, "pause").disabled;
-      _dockOpen.books = wasOpen; flush();
       const refused = await fetch("/books/cmd?name=nosuchbook&cmd=pause", { method: "POST" }).then(r => r.status === 400);
       const badCmd = await fetch("/books/cmd?name=" + bn + "&cmd=explode", { method: "POST" }).then(r => r.status === 400);
       const mirrorCmd = await fetch("/books/cmd?name=" + bn + ".mirror&cmd=pause", { method: "POST" }).then(r => r.status === 400);   // a mirror is not addressed: its book is
       const untaken = h ? await fetch("/books/cmd?name=" + h.name + "&cmd=pause", { method: "POST" }).then(async r => [r.status, (await r.json()).error || ""]) : [0, ""];   // pause is not taken by a halted book: refused in words
       const untakenSaid = untaken[0] === 400 && [h.name, "halted", "resume", "pause"].every(w => untaken[1].includes(w));
-      const resumed = h ? await fetch("/books/cmd?name=" + h.name + "&cmd=resume", { method: "POST" }).then(r => r.status === 200) : false;   // resume is taken: queued (no trader runs on a proving instance)
-      ok = shape && consistent && drawn && refused && badCmd && mirrored && mirrorCmd && offered && haltedRow && untakenSaid && resumed;
+      // A COMMAND IS ANSWERED WHERE IT IS PRESSED (2026-12-12): Resume pressed with the real button on the halted book - busy at once; then the row shows where the book stands and
+      // where it heads, the line given with its seconds counting, Resume greyed and Pause offered, /books read about every second; a second resume sent through the page's own
+      // sender (as a page drawn before the first would) is refused in words that stay in the row past the next read. No trader runs on a proving instance: the taking is the trader rig's
+      const press = {};
+      if (h) {
+        const rowNow = () => $("booksBody").querySelector(`.bookrow[data-book="${h.name}"]`), byCmd = c => rowNow() && rowNow().querySelector(`button[data-cmd="${c}"]`);
+        const pause = ms => new Promise(r => setTimeout(r, ms));
+        byCmd("resume").click(); flush();
+        press.busy = !!byCmd("resume") && byCmd("resume").disabled && byCmd("resume").textContent.includes("sent") && ["pause", "remove"].every(c => !!byCmd(c) && byCmd(c).disabled);
+        for (let i = 0; i < 100 && !(rowNow() && rowNow().querySelector(".bookwait") && !_booksSent[h.name]); i++) { await pause(100); flush(); }
+        const sd = _booksData, served = ((sd && sd.books) || []).find(x => x.name === h.name) || {}, line = () => (rowNow() && rowNow().querySelector(".bookwait") ? rowNow().querySelector(".bookwait").textContent : "");
+        const lt = line(), stood = rowNow() && rowNow().querySelector(".bookstate") ? rowNow().querySelector(".bookstate").textContent.replace(/\s+/g, " ").trim() : "";
+        press.served = served.status === "halted" && served.heading === "running" && JSON.stringify(served.takes) === '["pause","remove"]' && (served.pending || []).length === 1 && served.pending[0].cmd === "resume";
+        press.drawn = stood === "halted → running" && lt.startsWith("resume given " + String((served.pending || [{}])[0].at || "?").slice(11) + " · ") && /\d+ s/.test(lt);
+        press.trader = !sd.trader ? lt.includes("no trader round is known here") : sd.trader.silent ? lt.includes("it is not running") : lt.includes("waiting for the trader");
+        press.buttons = !!byCmd("resume") && byCmd("resume").disabled && !byCmd("pause").disabled && !byCmd("remove").disabled;
+        const n1 = +((lt.match(/(\d+) s/) || [])[1]), reads = new Set([_booksAt]);
+        for (let i = 0; i < 32; i++) { await pause(100); reads.add(_booksAt); }
+        flush();
+        const n2 = +((line().match(/(\d+) s/) || [])[1]);
+        press.counts = n2 > n1; press.polls = reads.size - 1 >= 2;
+        bookCmd(h.name, "resume");
+        for (let i = 0; i < 100 && !_booksErr[h.name]; i++) { await pause(100); }
+        const at0 = _booksAt;
+        for (let i = 0; i < 50 && _booksAt === at0; i++) { await pause(100); }
+        flush();
+        const err = rowNow() && rowNow().querySelector(".bookerr") ? rowNow().querySelector(".bookerr").textContent : "";
+        press.kept = _booksAt !== at0 && err.includes(h.name + " has resume on its way since") && err.includes("not resume");
+        const around = await fetch("/books/cmd?name=" + h.name + "&cmd=resume", { method: "POST" }).then(async r => [r.status, (await r.json()).error || ""]);
+        press.around = around[0] === 400 && around[1].includes("has resume on its way since") && around[1].includes("pause or remove");
+        press.seen = { stood, lt, n: [n1, n2], reads: reads.size - 1, err, around };
+      }
+      _dockOpen.books = wasOpen; flush();
+      const answered = !!h && ["busy", "served", "drawn", "trader", "buttons", "counts", "polls", "kept", "around"].every(k => press[k] === true);
+      ok = shape && consistent && drawn && refused && badCmd && mirrored && mirrorCmd && offered && haltedRow && untakenSaid && answered;
       note = bn + " served=" + !!b + " shape=" + shape + " the equity the curve's last completed date's, every row marked now with its moment said=" + consistent + " row drawn with three commands=" + drawn + " unknown book refused=" + refused + " unknown command refused=" + badCmd + " command to a mirror refused=" + mirrorCmd + " mirror row after it with the gap, no controls of its own=" + mirrored
-        + " every row offers what its book takes=" + offered + (offered ? "" : " " + JSON.stringify(offers.filter(o => !o.each))) + " halted book " + (h ? h.name : "none served") + " row: resume on, pause off=" + haltedRow + " its pause refused in words=" + untakenSaid + (untakenSaid ? "" : " " + JSON.stringify(untaken)) + " its resume queued=" + resumed
+        + " every row offers what its book takes=" + offered + (offered ? "" : " " + JSON.stringify(offers.filter(o => !o.each))) + " halted book " + (h ? h.name : "none served") + " row: resume on, pause off=" + haltedRow + " its pause refused in words=" + untakenSaid + (untakenSaid ? "" : " " + JSON.stringify(untaken)) + " its Resume pressed: " + ["busy", "served", "drawn", "trader", "buttons", "counts", "polls", "kept", "around"].map(k => k + "=" + press[k]).join(" ") + (answered ? "" : " " + JSON.stringify(press.seen || {}))
         + (b ? " | " + b.status + ", equity " + b.equity + ", " + b.resting.length + " resting, last " + b.last_t : "");
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    log(ok, "the Books pane: /books serves every book with its state replayed from its ledger; the pane draws a row per book with pause / resume / remove, each offered exactly when the book takes it (a halted book: resume, never pause); a paper book's mirror comes right after it with the gap; unknown book or command, or a command the book does not take, refused", note);
+    log(ok, "the Books pane: /books serves every book with its state replayed from its ledger; the pane draws a row per book with pause / resume / remove, each offered exactly when the book takes it (a halted book: resume, never pause); Resume pressed is busy at once, then halted → running with the line given and its seconds, Resume greyed, read each second, a second resume refused in the row; a paper book's mirror comes right after it with the gap; unknown book or command, or a command the book does not take, refused", note);
   });
   await step("a book says what became of an opening order: IBKR's reason, the market order sent in its place, its fill and its slip against the official open", async () => {
     let ok = false, note = "";

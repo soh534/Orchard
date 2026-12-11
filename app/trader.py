@@ -51,6 +51,7 @@ from brokers.sim import Sim
 from brokers.base import NotAcceptedYet
 from brokers import session as SESSION
 import picks
+from rounds import ROUND_SECS                                     # the wait between rounds: one definition, beside the marker's one reader (rounds.trader_marker) that judges it
 
 import paths as _paths
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
@@ -1002,32 +1003,54 @@ def slips_owed(book, end, data, root, log=say):
 
 
 WATCH_SECS = 5                                                         # how often IBKR's word is read while it works an opening order past its bell
-ROUND_SECS = 120
+QUEUE_NAP_SECS = 1                                                     # how often the books' queues are read while waiting: a press is taken by a round begun within about a second, so it is answered within the round's own seconds
 
 
-def between_rounds(books_, brokers, root, log=say, sleep=time.sleep):
+def untaken(root, book):
+    """How many lines of a book's queue the trader has not taken (ledger.pending_commands, the count against the ledger's cmd records)."""
+    return len(L.pending_commands(root, book.name, L.read(root, book.name)))
+
+
+def between_rounds(books_, brokers, root, left=None, log=say, sleep=time.sleep):
     """THE WAIT BETWEEN ROUNDS (2026-11-04, THE PAPER BOOK AT A LATE OPEN: a cancel answered at the next round was minutes late): a round's wait, woken at the bell, and while IBKR works an
-    opening order its word is read at once and again, so a late auction's cancel is answered within seconds. The rounds keep everything else."""
+    opening order its word is read at once and again, so a late auction's cancel is answered within seconds. The rounds keep everything else.
+    A COMMAND IS TAKEN WHEN IT ARRIVES (2026-12-12): the wait ends when a book's queue holds an untaken line the round just ended did not leave there -
+    `left`, per book, the untaken lines its taking left (act_commands); a book that taking did not reach, what this wait first reads - so a line
+    written while the round was in its last steps ends the wait at once, and a line the round could not take (an unknown command, a taking that
+    failed) never makes the rounds run back to back. The queues are read every QUEUE_NAP_SECS; IBKR's word at the bell and every WATCH_SECS as before."""
     cal = XT.Calendar.xnys()
     end = XT.now_ns() + ROUND_SECS * XT.NS
+    since = dict(left or {})
+    watch = XT.now_ns()                                                # when IBKR's word is read next: at once, then at the bell, or every WATCH_SECS while it works an opening order
     while True:
         now = XT.now_ns()
         if now >= end:
             return
-        working = False
         for book in books_:
-            if book.mode in ("ibkr-paper", "ibkr-live") and not B.is_mirror(book):
-                try:
-                    at_, br_ = XT.stamp(XT.now()), make_broker(book, brokers, root)
-                    move_on(book, br_, ticker_data, root, at_, lambda b=book: A.others_holdings(books_, root, b), log)          # at the bell a day undecided is closed before an opening order's end - a fact of the session after it - enters
-                    working = opening_orders(book, br_, root, at_, log) or working
-                except B.Halt as h:                                          # the book's own contradiction, wherever met: the one door
-                    halt_book(root, book, h, at_, log)
-                except Exception as ex:
-                    log("[%s] the opening orders' word: %s: %s - next round" % (book.name, type(ex).__name__, str(ex)[:200]))
-        bell = XT.next_session(cal, now)
-        wake = now + WATCH_SECS * XT.NS if working else min(end, int(bell[0]) if bell else end)
-        sleep(max(min(wake, end) - now, 1) / XT.NS)
+            try:
+                n = untaken(root, book)
+            except Exception:                                          # a queue or a ledger that cannot be read: the round's taking says it (act_commands' wait), the wait does not end for it
+                continue
+            if book.name not in since:
+                since[book.name] = n
+            elif n > since[book.name]:
+                log("[%s] a command arrived (%d untaken, %d left by the round) - the round begins" % (book.name, n, since[book.name]))
+                return
+        if now >= watch:
+            working = False
+            for book in books_:
+                if book.mode in ("ibkr-paper", "ibkr-live") and not B.is_mirror(book):
+                    try:
+                        at_, br_ = XT.stamp(XT.now()), make_broker(book, brokers, root)
+                        move_on(book, br_, ticker_data, root, at_, lambda b=book: A.others_holdings(books_, root, b), log)          # at the bell a day undecided is closed before an opening order's end - a fact of the session after it - enters
+                        working = opening_orders(book, br_, root, at_, log) or working
+                    except B.Halt as h:                                          # the book's own contradiction, wherever met: the one door
+                        halt_book(root, book, h, at_, log)
+                    except Exception as ex:
+                        log("[%s] the opening orders' word: %s: %s - next round" % (book.name, type(ex).__name__, str(ex)[:200]))
+            bell = XT.next_session(cal, now)
+            watch = now + WATCH_SECS * XT.NS if working else min(end, int(bell[0]) if bell else end)
+        sleep(max(min(watch, end, now + QUEUE_NAP_SECS * XT.NS) - now, 1) / XT.NS)
 
 
 def reconcile_book(book, broker, root, t, others, log=say, traded=frozenset(), *, at):
@@ -1186,27 +1209,31 @@ def rederive(book, st, root, t, brokers, at, n, log=say, data=ticker_data):
     return "ok"
 
 
-def act_commands(books_, brokers, root, at, log=say, data=ticker_data):
+def act_commands(books_, brokers, root, at, log=say, data=ticker_data, left=None):
     """A COMMAND IS ACTED ON THE ROUND IT ARRIVES (2026-09-29), AND NEVER CLOSES A DAY (THE BOOK'S ROUND): every untaken line of a book's
     queue - pause / resume / remove / capital - enters the ledger now, labeled the day the book stands at (stands, at the round's moment
     `at`; a capital line as its cmd record and the capital record: the difference enters or leaves the cash), and the state changes at once.
     A book standing at a day that has ENDED, undecided: nothing is derived - the round's cycle decides that day next round with the state the
     command left (a resumed book is no longer halted: its cycle reads the decision). A book standing at a day not ended: its orders are
     derived again from its last closed day at the round's moment (rederive), as ever. The snapshot follows. A failure is the one wait (said,
-    the next round). An unknown command is said and left, holding the queue behind it. Returns {book: [commands acted on]}."""
+    the next round). An unknown command is said and left, holding the queue behind it. Returns {book: [commands acted on]}; `left` (given)
+    gets, for every book whose queue it read, how many of the lines it read it did not take (between_rounds: a line beyond them is new)."""
     out = {}
     for book in books_:
+        read, took = None, 0
         try:
             st = L.replay(book.name, book.capital, L.read(root, book.name))
             t, end = _stands(st, at)
             ledger = L.read(root, book.name)
             acted = []
-            for c in L.pending_commands(root, book.name, ledger):
+            read = L.pending_commands(root, book.name, ledger)
+            for c in read:
                 cmd = c.get("cmd")
                 if cmd not in L.COMMANDS:
                     log("[%s] command %r is not one of pause / resume / remove / capital - left in the queue" % (book.name, cmd))
                     break
                 L.append(root, book.name, {"t": t, "kind": "cmd", "cmd": cmd})
+                took += 1                                             # the cmd record is the queue's cursor: this line is taken
                 if cmd == "capital":
                     L.append(root, book.name, {"t": t, "kind": "capital", "capital": float(c["value"])})
                     log("[%s %s] capital set to %s" % (book.name, t, "{:,.0f}".format(float(c["value"]))))
@@ -1226,6 +1253,8 @@ def act_commands(books_, brokers, root, at, log=say, data=ticker_data):
             halt_book(root, book, h, at, log)
         except Exception as ex:
             log("[%s] commands: %s - next round" % (book.name, waits(ex)[0]))
+        if left is not None and read is not None:
+            left[book.name] = len(read) - took
     return out
 
 
@@ -1236,14 +1265,15 @@ def begin(book, make, root, at, others, log=say):
     return door(book, root, at, lambda: move_on(book, make(), ticker_data, root, at, others, log=log), log)
 
 
-def one_round(books_, brokers, root, ready=gateway_ready, log=say):
+def one_round(books_, brokers, root, ready=gateway_ready, log=say, left=None):
     """ONE ROUND OF THE LOOP (THE BOOK'S ROUND; NO MEMORY BETWEEN ROUNDS - where a book stands is the ledger's word, so a fresh process does
     exactly what a long-running one would): the marker; the gateway (its readiness is the session owner's fact, nothing here logs in; not
     ready = said, and the account round and the IBKR books wait for it - the sim books run regardless); FIRST, FOR EVERY BOOK IT CAN ASK,
     MOVE ON (move_on: each day whose next open has passed closed, its facts first - before the account's business or any book's step can
     enter a fact of a later session), whatever trouble an earlier round said of it cleared there; the account's business; EACH BOOK'S STEP
     (cycle: the day it stands at decided once it has ended, or waited on); THE COMMANDS; THE INTRADAY (the fills as they arrive, then the
-    reconcile - which brings the broker to a command's record this same round). Returns the round's day (round_close, the marker's)."""
+    reconcile - which brings the broker to a command's record this same round). Returns the round's day (round_close, the marker's); `left`
+    (given) gets what the commands' taking left untaken, per book (act_commands, for the wait after the round)."""
     _new_round()                                                   # this round's models (a book's and its mirror's are one)
     t = round_close()
     mark_round("starting", t, {})
@@ -1256,7 +1286,7 @@ def one_round(books_, brokers, root, ready=gateway_ready, log=say):
     if gw:
         account_round(books_, brokers, root, log=log)              # the account's commands and its own fills, before any book
     words = {k: w for k, w in run_once(books_, brokers, root, log=log, gw=gw).items() if w != "done already"}   # a halted book's "halted already" stays in the marker's words
-    act_commands(books_, brokers, root, XT.stamp(XT.now()), log=log)   # the pane's pause / resume / remove / capital, this round (2026-09-29)
+    act_commands(books_, brokers, root, XT.stamp(XT.now()), log=log, left=left)   # the pane's pause / resume / remove / capital, this round (2026-09-29)
     side = fills_round(books_, brokers, root, log=log, gw=gw, at=XT.stamp(XT.now()))   # the IBKR books' executions into the ledger as they arrive, then the reconcile; the mirrors' fills from the minutes
     if not gw:
         side["gateway"] = "not ready - the account round and the IBKR books wait"
@@ -1265,17 +1295,21 @@ def one_round(books_, brokers, root, ready=gateway_ready, log=say):
     return t
 
 
-def loop_round(load, books_, brokers, root, round_=None, log=say):
+def loop_round(load, books_, brokers, root, round_=None, log=say, left=None):
     """ONE ROUND OF THE LOOP, ITS OUTCOME SAID (rounds.said): THE LOOP NEVER DIES ON AN EXCEPTION (the first night) - a book's trouble is its
     own wait or its own halt, anything else ends this round, said in the log and the marker, and the next round tries again - and a failing
     round is the loop's word at once, the supervisor's alert 'trader failing' until a round passes (every round failed for days on one error,
     said only in this log). The books are read every round (2026-10-25: a book the pane creates is traded from the next round, no restart; a
-    broken file is this round's error). -> the books the round read (the ones before it when the read itself failed)."""
+    broken file is this round's error). `left` (given) is handed to one_round. -> the books the round read (the ones before it when the read
+    itself failed)."""
     import rounds
     try:
         books_ = load()
         if books_:
-            (round_ or one_round)(books_, brokers, root)
+            if round_ is None:
+                one_round(books_, brokers, root, left=left)
+            else:
+                round_(books_, brokers, root)
         else:
             mark_round("no books", None, {})
     except Exception as ex:
@@ -2838,23 +2872,84 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     # the wait between rounds: on a hand clock, asleep until the bell, then IBKR's word at once and again until its cancel
     bw_, rootW = book_l("wt"); fw = _LateBroker(); clock_w = [XT.et(day_l, "09:29", 0)]
     was_now = XT.now; XT.now = lambda: XT.moment(clock_w[0])
-    slept = []
+    slept, asked_w = [], []
 
     def sleep_w(secs):
-        slept.append(round(secs)); clock_w[0] += int(secs * XT.NS)
+        slept.append(secs); clock_w[0] += int(round(secs * XT.NS))
         fw.word = {"wt_XOM_20260928.s0_follow": word_l("Cancelled", REASON_L, True) if clock_w[0] >= XT.et(day_l, "09:30", 25) else word_l("Submitted")}
     was_mb = globals()["make_broker"]
-    globals()["make_broker"] = lambda bk, brokers, root: fw
+    globals()["make_broker"] = lambda bk, brokers, root: (asked_w.append(clock_w[0]), fw)[1]
     try:
+        start_w = clock_w[0]
         between_rounds([bw_], {}, rootW, log=quiet_l.append, sleep=sleep_w)
-        first_wait = list(slept); first_sent = list(fw.sent)
-        slept.clear()
+        first_wait, first_asked, first_sent = list(slept), [(a - start_w) / XT.NS for a in asked_w], list(fw.sent)
+        slept.clear(); asked_w.clear()
         between_rounds([bw_], {}, rootW, log=quiet_l.append, sleep=sleep_w)
     finally:
         XT.now = was_now
         globals()["make_broker"] = was_mb
-    chk("THE WAIT BETWEEN ROUNDS: asleep until the bell, then IBKR's word every few seconds while it works the order, the cancel answered within them; nothing asked once it is over",
-        first_wait[0] == 60 and all(x == WATCH_SECS for x in first_wait[1:6]) and len(fw.sent) == 1 and len(first_sent) == 1 and sum(first_wait) + sum(slept) >= ROUND_SECS, (first_wait, slept, fw.sent))
+    chk("THE WAIT BETWEEN ROUNDS: IBKR asked at the wait's start, then not until the bell, then every few seconds while it works the order, the cancel answered within them; nothing sent once it is over; the queues read every nap, the wait its whole length",
+        first_asked == [0.0, 60.0] + [60.0 + WATCH_SECS * k for k in range(1, 6)] and len(first_sent) == 1 and len(fw.sent) == 1 and len(asked_w) == 1
+        and all(x <= QUEUE_NAP_SECS for x in first_wait + slept) and abs(sum(first_wait) - ROUND_SECS) < 1e-6, (first_asked, len(first_wait), sum(first_wait), len(asked_w), fw.sent))
+    # A COMMAND IS TAKEN WHEN IT ARRIVES (2026-12-12): on a hand clock, the wait ends for a queue line the round's taking did not leave - written
+    # during the wait, at the next nap; written after the taking and before the wait, at once - and never for a line the round left (an unknown
+    # command, a taking that failed): that wait runs its whole length, so the rounds do not run back to back
+    clock_q, said_q = [XT.et(day_l, "12:00", 0)], []
+
+    def book_q(name):
+        return B.validate({"name": name, "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["XOM"]}, "slots": 1, "capital": 100000, "mode": "sim", "repick": "never"}), Path(tempfile.mkdtemp(prefix="orchard-queue-"))
+
+    def wait_q(bk_, root_, left, write_at=None, line=None):
+        start, naps, wrote = clock_q[0], [], []
+
+        def sleep_q(secs):
+            naps.append(secs); clock_q[0] += int(round(secs * XT.NS))
+            if write_at is not None and not wrote and clock_q[0] >= start + write_at * XT.NS:
+                L.queue_command(root_, bk_.name, line); wrote.append(clock_q[0])
+        between_rounds([bk_], {}, root_, left=left, log=said_q.append, sleep=sleep_q)
+        return (clock_q[0] - start) / XT.NS, naps
+
+    def take_q(bk_, root_):
+        left = {}
+        act_commands([bk_], {}, root_, _cmd_at("2026-09-29"), log=said_q.append, data=lambda: None, left=left)
+        return left
+    was_now = XT.now; XT.now = lambda: XT.moment(clock_q[0])
+    was_st = globals()["_stands"]
+    try:
+        qa, rqa = book_q("qa")
+        left_a = take_q(qa, rqa)
+        waited_a, naps_a = wait_q(qa, str(rqa), left_a, write_at=10, line={"cmd": "resume", "at": "2026-12-12 02:26:09"})
+        qb, rqb = book_q("qb")
+        left_b = take_q(qb, rqb)
+        L.queue_command(str(rqb), "qb", {"cmd": "pause", "at": "2026-12-12 02:26:09"})   # written while the round was in its last steps, after its taking
+        waited_b, naps_b = wait_q(qb, str(rqb), left_b)
+        qc, rqc = book_q("qc")
+        L.queue_command(str(rqc), "qc", {"cmd": "explode", "at": "2026-12-12 02:26:09"})
+        left_c = take_q(qc, rqc)
+        waited_c, naps_c = wait_q(qc, str(rqc), left_c)
+        waited_c2, _n = wait_q(qc, str(rqc), left_c, write_at=20, line={"cmd": "resume", "at": "2026-12-12 02:26:17"})   # a new line behind the unknown one is new: the round begins
+        left_c3 = take_q(qc, rqc)                                                       # ...and cannot take it either: the wait after that round runs its whole length
+        waited_c3, _n = wait_q(qc, str(rqc), left_c3)
+        qd, rqd = book_q("qd")
+        L.queue_command(str(rqd), "qd", {"cmd": "resume", "at": "2026-12-12 02:26:09"})
+        globals()["_stands"] = lambda st, at: (_ for _ in ()).throw(RuntimeError("the rig's taking fails"))
+        left_d = take_q(qd, rqd)
+        globals()["_stands"] = was_st
+        waited_d, naps_d = wait_q(qd, str(rqd), left_d)
+        qe, rqe = book_q("qe")
+        waited_e, naps_e = wait_q(qe, str(rqe), take_q(qe, rqe))
+    finally:
+        XT.now = was_now
+        globals()["_stands"] = was_st
+    chk("A COMMAND IS TAKEN WHEN IT ARRIVES: a line written during the wait (at 10 s) ends it at the next nap (waited %.0f s, every nap at most %d s)" % (waited_a, QUEUE_NAP_SECS),
+        left_a == {"qa": 0} and 10 <= waited_a <= 10 + QUEUE_NAP_SECS and all(x <= QUEUE_NAP_SECS for x in naps_a), (left_a, waited_a, naps_a[-3:]))
+    chk("...a line untaken when the wait begins but written after the round's taking ends it at once (no nap)", left_b == {"qb": 0} and waited_b == 0 and naps_b == [], (left_b, waited_b, naps_b))
+    chk("...a line the round left (an unknown command, said and left) does not end it: the wait runs its whole length; a new line behind it does (the round begins), and the round after, which cannot take it either, is followed by a whole wait",
+        left_c == {"qc": 1} and abs(waited_c - ROUND_SECS) < 1e-6 and 20 <= waited_c2 <= 20 + QUEUE_NAP_SECS and left_c3 == {"qc": 2} and abs(waited_c3 - ROUND_SECS) < 1e-6
+        and any("left in the queue" in m for m in said_q), (left_c, waited_c, waited_c2, left_c3, waited_c3))
+    chk("...a taking that failed (said, next round) leaves no count: its line is read as the round left it, and the wait runs its whole length",
+        left_d == {} and abs(waited_d - ROUND_SECS) < 1e-6 and any("the rig's taking fails" in m and "next round" in m for m in said_q), (left_d, waited_d))
+    chk("...nothing waiting: the wait runs its whole length, the queues read every nap", abs(waited_e - ROUND_SECS) < 1e-6 and all(x <= QUEUE_NAP_SECS for x in naps_e) and len(naps_e) >= ROUND_SECS // QUEUE_NAP_SECS, (waited_e, len(naps_e)))
     # THE ORDER WINDOW AT THE RECONCILE'S DOOR: a next-open buy from Monday's close is handed over before Tuesday's open; after it, unfilled, it is over
     rootO = Path(tempfile.mkdtemp(prefix="orchard-window-"))
     bo = B.validate({"name": "ow", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["HOOD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
@@ -3099,6 +3194,7 @@ if __name__ == "__main__":
             if born and procs.head(ROOT) not in (None, born):           # A PUSH REACHES THE TRADER: the repo moved under us (the supervisor pulled it) - exit 3 between cycles; the supervisor brings us back on the new code (a child never restarts itself, 2026-09-26)
                 say("code changed (%s -> %s) - exiting for the supervisor to respawn me" % (born[:7], procs.head(ROOT)[:7]))
                 sys.exit(3)
-            books_ = loop_round(load_books, books_, brokers, root)
-            between_rounds(books_, brokers, root)
+            left = {}                                                  # what this round's taking leaves untaken, per book: the wait ends for a line beyond it
+            books_ = loop_round(load_books, books_, brokers, root, left=left)
+            between_rounds(books_, brokers, root, left=left)
     raise SystemExit("app/trader.py: %s is in its table of modes but nothing here does it" % mode)
