@@ -7,6 +7,7 @@ supervisor names none of them.
 
   said(name, error=None)     the end of a round: its error (failing), or None (passing); written when the word changes
   failing()                  {name: the sentence} for every loop whose last round failed
+  trader_marker()            the trader's round marker with its age and whether it is silent (ROUND_SECS, its wait between rounds)
 
 The word is kept at STATE/rounds/<name>.json (the instance's own state: a rig's or a proving instance's loops say theirs apart).
 
@@ -78,6 +79,23 @@ def held(state=None):
     return {p.name: p.read_bytes() for p in sorted(home.iterdir())}
 
 
+ROUND_SECS = 120                                     # THE TRADER'S WAIT BETWEEN ROUNDS: trader.between_rounds waits it (a command ends it early); its marker is judged by it here
+SILENT_ROUNDS = 3                                    # a marker older than this many rounds' waits: the trader is silent (2026-09-29) - the supervisor's alert and the Books pane's words
+
+
+def trader_marker(state=None):
+    """THE TRADER'S ROUND MARKER, READ (2026-09-29; one reader for the supervisor and the Books pane since 2026-12-12): what the trader's loop
+    last said of itself (paths.round_file, written by trader.mark_round at a round's start, its progress and its end) with its age in
+    seconds and whether it is silent (older than SILENT_ROUNDS waits); None when there is none or it cannot be read."""
+    try:
+        d = fileio.read_json(paths.round_file(state))
+    except Exception:
+        return None
+    d["age_s"] = round(time.time() - float(d.get("epoch") or 0))
+    d["stale"] = d["age_s"] > ROUND_SECS * SILENT_ROUNDS
+    return d
+
+
 def _selftest():
     import tempfile
     ok = True
@@ -113,6 +131,15 @@ def _selftest():
     said("loopd", "OSError: x", st2)
     chk("held: a state with no rounds folder is None, a word said is its bytes, a changed word is a changed hold",
         before is None and after is not None and list(after) == ["loopd.json"] and held(st2) != after, (before, after))
+    st3 = Path(tempfile.mkdtemp(prefix="orchard-rounds-"))
+    none_ = trader_marker(st3)
+    (st3 / "state").mkdir()
+    paths.round_file(st3).write_text('{"at": "2026-12-12 02:24:10", "epoch": %f, "phase": "fills"}' % (time.time() - 30), encoding="utf-8")
+    young = trader_marker(st3)
+    paths.round_file(st3).write_text('{"at": "2026-12-12 02:00:00", "epoch": %f, "phase": "cycle"}' % (time.time() - ROUND_SECS * SILENT_ROUNDS - 5), encoding="utf-8")
+    old = trader_marker(st3)
+    chk("THE TRADER'S ROUND MARKER: none written is None; 30 s old is not silent, its moment as written; older than %d rounds' waits is silent" % SILENT_ROUNDS,
+        none_ is None and young["at"] == "2026-12-12 02:24:10" and 25 <= young["age_s"] <= 40 and not young["stale"] and old["stale"], (none_, young, old))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

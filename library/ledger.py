@@ -54,6 +54,22 @@ def takes(status):
     return [c for c, (taken, _to) in STATE_COMMANDS.items() if status in taken]
 
 
+def heading(status, pending):
+    """WHERE THE QUEUE LEADS (2026-12-12, A COMMAND IS ANSWERED WHERE IT IS PRESSED): the status a book in `status` stands at once the trader has
+    taken the untaken lines `pending` (pending_commands' lines) - folded over the one word as the replay folds a recorded command, whatever the
+    status it meets; capital moves nothing; with none waiting it is the status itself. A status the word does not name is refused, as takes
+    refuses it; a command the queue does not carry is refused, as the replay refuses it."""
+    if status not in STATUSES:
+        raise ValueError("a book's status is one of %s, not %r" % (", ".join(STATUSES), status))
+    for c in pending:
+        cmd = c.get("cmd")
+        if cmd not in COMMANDS:
+            raise ValueError("a book's queue carries %s, not %r" % (", ".join(COMMANDS), cmd))
+        if cmd in STATE_COMMANDS:
+            status = STATE_COMMANDS[cmd][1]
+    return status
+
+
 def state_dir(root, name):
     d = Path(root) / name
     d.mkdir(parents=True, exist_ok=True)
@@ -544,6 +560,23 @@ def _selftest():
         odd_cmd = True
     chk("a recorded command is applied whatever the status was, as every existing ledger was replayed: two resumes in a row run, a halt's reason stands through pause and remove until the book runs again, capital leaves the status; an unknown command raises",
         walked == [("paused", ""), ("running", ""), ("running", ""), ("halted", "r"), ("paused", "r"), ("removed", "r"), ("running", ""), ("running", "")] and odd_cmd, walked)
+    # WHERE THE QUEUE LEADS (2026-12-12): the status after the untaken lines, by the same word; what a book takes is asked of where it heads
+    q_ = lambda *cs: [{"cmd": c, "at": "2026-12-12 02:26:%02d" % i} for i, c in enumerate(cs)]
+    still = {s: heading(s, []) for s in STATUSES}
+    h1, h2, h3 = heading("halted", q_("resume")), heading("halted", q_("resume", "pause")), heading("halted", q_("resume", "pause", "remove"))
+    h_cap = (heading("halted", q_("capital")), heading("paused", q_("resume", "capital")))
+    try:
+        heading("unreplayable", []); odd_head = False
+    except ValueError:
+        odd_head = True
+    try:
+        heading("running", q_("explode")); odd_line = False
+    except ValueError:
+        odd_line = True
+    chk("WHERE THE QUEUE LEADS: with nothing waiting a book heads where it stands (all %d statuses); halted + resume waiting heads to running and takes pause and remove, not resume; "
+        "resume then pause -> paused (takes resume and remove); then remove -> removed (takes none); capital moves nothing; an unknown status and an unknown line are refused" % len(STATUSES),
+        all(still[s] == s for s in STATUSES) and h1 == "running" and takes(h1) == ["pause", "remove"] and h2 == "paused" and takes(h2) == ["resume", "remove"]
+        and h3 == "removed" and takes(h3) == [] and h_cap == ("halted", "running") and odd_head and odd_line, (still, h1, h2, h3, h_cap, odd_head, odd_line))
     # A BOOK'S EQUITY BY COMPLETED DATE (2026-10-03): the replay at each done record, marked at the last close on or before it; no price = unknown
     recE = [{"t": "2026-09-01", "kind": "fill", "ticker": "X", "side": "BUY", "price": 10.0, "qty": 100, "why": "turn", "coid": "e_X_1"}, {"t": "2026-09-01", "kind": "done"},
             {"t": "2026-09-02", "kind": "done"}, {"t": "2026-09-03", "kind": "fill", "ticker": "Y", "side": "BUY", "price": 20.0, "qty": 10, "why": "turn", "coid": "e_Y_1"},

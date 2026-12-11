@@ -6892,20 +6892,52 @@ function fetchPortfolio(force) {
     .catch(() => { _portBusy = false; _portAt = Date.now(); _portData = { error: "the portfolio feed's reply could not be read" }; });
 }
 const _usd = v => (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
-// THE BOOKS PANE (2026-09-24): draws /books - a row per book with its state; commands go to /books/cmd and the trader acts on them at its next cycle. Nothing is computed here.
-stateRaw({ _booksData: null });                    // the books as the server replays them from their ledgers (/books), when, a read in flight, and what a command said
-stateNames({ _booksAt: 0, _booksBusy: false, _booksSaid: "" });
-need("the books", () => { if (paneShows("books")) { untracked(() => fetchBooks(false)); } });   // THE PANEL'S NEED: read when it opens (when 30 s old); the 30 s poll beside it
-uiView("the books' button", () => _booksBusy, on => { const btn = $("booksRefresh"); btn.disabled = on; btn.textContent = on ? "reading…" : "refresh"; });
+// THE BOOKS PANE (2026-09-24): draws /books - a row per book with its state; commands go to /books/cmd and the trader takes them when they arrive. Nothing is computed here.
+// A COMMAND IS ANSWERED WHERE IT IS PRESSED (2026-12-12): the pressed button says it is sent and the row takes no second press until the server answers and a
+// read begun after that answer lands; while a command is on its way the row shows where the book stands and where it heads (both served), the line given and
+// how long it has waited, and the pane reads /books about every second until none is; a line seen waiting and no longer waiting is said taken; a refusal or a
+// failed send stays in the row of its book until the next command there.
+stateRaw({ _booksData: null, _booksSent: {}, _booksErr: {}, _booksTaken: {} });   // the books as the server replays them (/books); per book: the press on its way to the server ({cmd, answered}), the refusal or failed send, the lines seen taken
+stateNames({ _booksAt: 0, _booksBusy: false });
+memory({ _booksAgain: false });                    // a read asked while one is in flight: read again when it lands (the answer to a press is followed by a read begun after it)
+const _booksWaiting = d => !!d && !d.error && (d.books || []).some(b => (b.pending || []).length);   // any command on its way, as last served
+need("the books", () => { if (paneShows("books")) { untracked(() => fetchBooks(false)); } });   // THE PANEL'S NEED: read when it opens (when 30 s old); the poll beside it
+uiView("the books' button", () => ({ busy: _booksBusy, waiting: _booksWaiting(_booksData) }), V => { const btn = $("booksRefresh"); btn.disabled = V.busy && !V.waiting; btn.textContent = V.waiting ? "reading each second" : V.busy ? "reading…" : "refresh"; });
+const _without = (m, ...names) => Object.fromEntries(Object.entries(m).filter(([k]) => !names.includes(k)));
+const _bookLine = c => c.cmd + "|" + (c.at || "") + "|" + (c.value == null ? "" : c.value);
+const _cmdWords = c => c.cmd === "capital" ? "capital " + Math.round(c.value).toLocaleString() : c.cmd;
+function _booksTakenBy(was, d) {                   // per book, the lines the last read served waiting that this read does not: taken by the trader
+  const out = Object.assign({}, _booksTaken);
+  if (!was || was.error || !d || d.error) { return out; }
+  const before = Object.fromEntries((was.books || []).map(b => [b.name, b.pending || []]));
+  for (const b of d.books || []) {
+    const now = (b.pending || []).map(_bookLine), gone = [];
+    for (const c of before[b.name] || []) { const k = now.indexOf(_bookLine(c)); if (k >= 0) { now.splice(k, 1); } else { gone.push(_cmdWords(c)); } }
+    if (gone.length) { out[b.name] = gone.join(", ") + " taken"; }
+  }
+  return out;
+}
 function fetchBooks(force) {
-  if (_booksBusy || (!force && Date.now() - _booksAt < 30000)) { return; }
+  if (_booksBusy) { if (force) { _booksAgain = true; } return; }
+  if (!force && Date.now() - _booksAt < 30000) { return; }
   _booksBusy = true;
-  const done = () => { _booksBusy = false; _booksAt = Date.now(); };
-  fetch("/books").then(r => r.json()).then(d => { _booksData = d; _booksSaid = ""; done(); }).catch(e => { _booksData = { error: "the books feed's reply could not be read (" + String(e && e.message || e) + ")" }; done(); });
+  const began = Date.now();
+  const done = () => { _booksBusy = false; _booksAt = Date.now(); if (_booksAgain) { _booksAgain = false; fetchBooks(true); } };
+  fetch("/books").then(r => r.json()).then(d => {
+    _booksTaken = _booksTakenBy(_booksData, d);
+    _booksSent = Object.fromEntries(Object.entries(_booksSent).filter(([_n, s]) => s.answered == null || s.answered > began));   // a press answered before this read began is drawn by it
+    _booksData = d; done();
+  }).catch(e => { _booksData = { error: "the books feed's reply could not be read (" + String(e && e.message || e) + ")" }; done(); });
 }
 function bookCmd(name, cmd) {
   if (cmd === "remove" && !window.confirm("Remove the book " + name + "? Its resting orders are cancelled and every position is sold at the next open.")) { return; }
-  fetch("/books/cmd?name=" + encodeURIComponent(name) + "&cmd=" + cmd, { method: "POST" }).then(r => r.json()).then(d => { _booksSaid = d.error ? d.error : (d.cmd + " queued for " + d.name + " - " + d.note); fetchBooks(true); }).catch(e => { _booksSaid = cmd + " for " + name + ": " + String(e); });   // said on the panel's line until the books are read again
+  _booksSent = Object.assign({}, _booksSent, { [name]: { cmd, answered: null } });
+  _booksErr = _without(_booksErr, name); _booksTaken = _without(_booksTaken, name, name + ".mirror");
+  fetch("/books/cmd?name=" + encodeURIComponent(name) + "&cmd=" + cmd, { method: "POST" }).then(r => r.json()).then(d => {
+    if (d.error) { _booksErr = Object.assign({}, _booksErr, { [name]: d.error }); _booksSent = _without(_booksSent, name); }
+    else { _booksSent = Object.assign({}, _booksSent, { [name]: { cmd, answered: Date.now() } }); }
+    fetchBooks(true);
+  }).catch(e => { _booksErr = Object.assign({}, _booksErr, { [name]: cmd + " was not sent: " + String(e && e.message || e) }); _booksSent = _without(_booksSent, name); });
 }
 function brokerBlock(br) {
   const col = { filled: tone("up"), resting: tone("ink-3"), held: tone("up"), spent: tone("ink-5"), other: tone("amber"), missing: tone("down"), unknown: tone("down") };   // spent (2026-09-29): an exit whose pair filled, or whose name is no longer held - explained, muted
@@ -6926,13 +6958,13 @@ function brokerBlock(br) {
     ${values}${orders || '<div style="color:var(--ink-5)">no orders placed for the next bar</div>'}${pos}
     ${fills ? '<div style="color:var(--ink-6);padding-top:2px">fills today</div>' + fills : '<div style="color:var(--ink-5)">no fills today</div>'}</div>`;
 }
-uiView("the books", () => _dockOpen.books ? { d: _booksData, said: _booksSaid, theme: _themeVer } : null, V => {   // THE BOOKS PANEL, from its view-model alone
+uiView("the books", () => _dockOpen.books ? { d: _booksData, sent: _booksSent, err: _booksErr, taken: _booksTaken, theme: _themeVer } : null, V => {   // THE BOOKS PANEL, from its view-model alone
   if (!V) { return; }
   const el = $("booksBody"), d = V.d;
   if (!d) { el.innerHTML = `<div style="padding:10px;color:var(--ink-5)">reading the books…</div>`; return; }
   if (d.error) { $("booksInfo").textContent = "not reachable"; el.innerHTML = `<div style="padding:10px;color:var(--down)">${d.error}</div>`; return; }
   if (!d.books.length) { $("booksInfo").textContent = "no books"; el.innerHTML = `<div style="padding:10px;color:var(--ink-5)">no books - a book is a file under books/ (rule, list, slots, capital, mode)</div>`; return; }
-  $("booksInfo").textContent = V.said || d.books.length + " book" + (d.books.length === 1 ? "" : "s") + " · " + (d.root.startsWith("http") ? "on the trader machine " + d.root : "state under " + d.root) + (d.verify ? " · VERIFY instance (the sim stands in for IBKR)" : "") + (d.gateway ? " · IBKR gateway " + (d.gateway.up ? (d.gateway.authenticated ? "logged in" : "up, NOT logged in") : "down") : "") + (d.supervisor ? (d.supervisor.error ? " · supervisor status unreadable: " + d.supervisor.error : d.supervisor.age_s > 30 ? " · supervisor status STALE (written " + d.supervisor.now + ") - is it running?" : " · code " + String(d.supervisor.head || "?").slice(0, 7) + (d.supervisor.behind ? " (origin ahead - NOT landed)" : "") + (d.supervisor.gate === false ? " · gate RED" : "") + " · " + Object.entries(d.supervisor.children).map(([k, v]) => k + " " + v).join(" · ") + (d.supervisor.active.length ? " · " + d.supervisor.active.join(", ") : "") + " · supervisor http://" + d.supervisor.host + ":" + d.supervisor.port + "/") : " · no supervisor") + " · as of " + new Date(_booksAt).toLocaleTimeString();
+  $("booksInfo").textContent = d.books.length + " book" + (d.books.length === 1 ? "" : "s") + " · " + (d.root.startsWith("http") ? "on the trader machine " + d.root : "state under " + d.root) + (d.verify ? " · VERIFY instance (the sim stands in for IBKR)" : "") + (d.gateway ? " · IBKR gateway " + (d.gateway.up ? (d.gateway.authenticated ? "logged in" : "up, NOT logged in") : "down") : "") + (d.supervisor ? (d.supervisor.error ? " · supervisor status unreadable: " + d.supervisor.error : d.supervisor.age_s > 30 ? " · supervisor status STALE (written " + d.supervisor.now + ") - is it running?" : " · code " + String(d.supervisor.head || "?").slice(0, 7) + (d.supervisor.behind ? " (origin ahead - NOT landed)" : "") + (d.supervisor.gate === false ? " · gate RED" : "") + " · " + Object.entries(d.supervisor.children).map(([k, v]) => k + " " + v).join(" · ") + (d.supervisor.active.length ? " · " + d.supervisor.active.join(", ") : "") + " · supervisor http://" + d.supervisor.host + ":" + d.supervisor.port + "/") : " · no supervisor") + " · as of " + new Date(_booksAt).toLocaleTimeString();
   const usd = v => v == null ? "—" : "$" + Math.round(v).toLocaleString();
   const badge = (txt, col) => `<span style="display:inline-block;padding:0 5px;border-radius:3px;background:${col}22;color:${col};border:1px solid ${col}66;font-size:10px">${txt}</span>`;
   const modeCol = { sim: tone("long"), "ibkr-paper": tone("amber"), "ibkr-live": tone("down") };
@@ -6940,8 +6972,10 @@ uiView("the books", () => _dockOpen.books ? { d: _booksData, said: _booksSaid, t
   const gapLine = g => !g ? "" : `<div style="padding:2px 0;color:var(--ink-3)"><span style="color:var(--ink-6)">paper − mirror</span> equity now <b style="color:${g.equity_now == null ? tone("ink-3") : (g.equity_now >= 0 ? tone("up") : tone("down"))}">${gapMoney(g.equity_now)}</b> · at the last close ${gapMoney(g.equity)}` +
     (g.fills || []).map(f => `<div style="padding:1px 0 0 12px;color:var(--ink-5)">${f.t} ${f.ticker} ${f.side === "BUY" ? "buy" : "sell"} (${f.why}) paper ${f.paper.toFixed(2)} vs mirror ${f.mirror.toFixed(2)} → <span style="color:${f.per_share === 0 ? tone("ink-3") : ((f.side === "SELL") === (f.per_share > 0) ? tone("up") : tone("down"))}">${f.per_share >= 0 ? "+" : ""}${f.per_share.toFixed(2)}/share</span></div>`).join("") + `</div>`;
   const stCol = { running: tone("up"), paused: tone("amber"), halted: tone("down"), removed: tone("ink-5") };
-  const capCtl = b => b.mirror_of ? `<span title="THE MIRROR HAS NO CONTROLS (2026-09-29): its allocation is its book's - a command to the paper book reaches its mirror">capital ${usd(b.capital)} <span style="color:var(--ink-6)">its book's</span></span>` : `<span title="THE ALLOCATION: set it here - it acts within a round (2026-09-29): the resting entries are re-sized now, every held name is resized at the next open; the difference enters or leaves the strategy's cash; the mirror follows">capital <input class="capbox" data-book="${b.name}" type="number" min="1" step="1000" value="${Math.round(b.capital)}" style="width:82px;font-size:11px;background:var(--control);color:var(--ink);border:1px solid var(--control-line);border-radius:3px;padding:0 4px"> <button style="font-size:10px;background:var(--control);color:var(--ink);border:1px solid var(--control-line);border-radius:3px;padding:0 6px;cursor:pointer" onclick="const v = +this.previousElementSibling.value; if (v > 0 && v !== Math.round(${b.capital})) { bookCmd('${b.name}', 'capital:' + v); }">set</button></span>`;
-  const queued = b => (b.pending || []).length ? `<div style="color:var(--amber);padding:2px 0" title="THE QUEUE (2026-09-29): commands the pane wrote that the trader has not taken yet - it takes them within a round">queued: ${b.pending.map(c => c.cmd + (c.value != null ? " " + Math.round(c.value).toLocaleString() : "") + (c.at ? " (" + c.at.slice(11) + ")" : "")).join(" · ")} · the trader takes it within a round</div>` : "";
+  const trader = d.trader, traderWords = !trader ? "no trader round is known here - the command is taken when a trader runs" : trader.silent ? "the trader's last round marker is from " + trader.at.slice(11) + " (" + trader.phase + ") - it is not running; the command is taken when it is back" : "";   // THE TRADER'S LAST ROUND (served: its marker, silent by the supervisor's rule)
+  const waiting = b => (b.pending || []).map(c => `<div class="bookwait" style="color:var(--amber);padding:2px 0" title="A COMMAND IS ANSWERED WHERE IT IS PRESSED (2026-12-12): given here, taken by the trader when it arrives - within seconds while the trader runs">${_cmdWords(c)} given ${c.at ? c.at.slice(11) : "at a moment not written"} · ${traderWords ? "waiting " + (c.waited_s == null ? "?" : c.waited_s) + " s · " + traderWords : "waiting for the trader, " + (c.waited_s == null ? "?" : c.waited_s) + " s"}</div>`).join("");
+  const rowSaid = b => (V.err[b.name] ? `<div class="bookerr" style="color:var(--down);padding:2px 0">${V.err[b.name]}</div>` : "") + (V.taken[b.name] ? `<div class="booktaken" style="color:var(--up);padding:2px 0">${V.taken[b.name]}</div>` : "");
+  const capCtl = b => b.mirror_of ? `<span title="THE MIRROR HAS NO CONTROLS (2026-09-29): its allocation is its book's - a command to the paper book reaches its mirror">capital ${usd(b.capital)} <span style="color:var(--ink-6)">its book's</span></span>` : `<span title="THE ALLOCATION: set it here - it acts within a round (2026-09-29): the resting entries are re-sized now, every held name is resized at the next open; the difference enters or leaves the strategy's cash; the mirror follows">capital <input class="capbox" data-book="${b.name}" type="number" min="1" step="1000" value="${Math.round(b.capital)}" style="width:82px;font-size:11px;background:var(--control);color:var(--ink);border:1px solid var(--control-line);border-radius:3px;padding:0 4px"> <button style="font-size:10px;background:var(--control);color:var(--ink);border:1px solid var(--control-line);border-radius:3px;padding:0 6px;cursor:pointer" ${V.sent[b.name] ? "disabled " : ""}onclick="const v = +this.previousElementSibling.value; if (v > 0 && v !== Math.round(${b.capital})) { bookCmd('${b.name}', 'capital:' + v); }">${V.sent[b.name] && V.sent[b.name].cmd.startsWith("capital") ? "sent…" : "set"}</button></span>`;
   let html = "";
   for (const b of d.books) {
     const lvl = o => o.level != null ? o.level.toFixed(2) : (o.type === "MOO" ? "the open" : o.type === "MKT" ? "the market" : "from the fill");
@@ -6951,13 +6985,14 @@ uiView("the books", () => _dockOpen.books ? { d: _booksData, said: _booksSaid, t
     const pos = b.positions.map(p => `<div>${p.sleeve ? `<span style="color:var(--ink-6)">${p.sleeve}</span> · ` : ""}${p.qty} ${p.ticker} @ ${p.entry.toFixed(2)} since ${p.t}${p.mark != null ? " · mark " + p.mark.toFixed(2) + (p.mark_at != null ? " <span style=\"color:var(--ink-5)\">(" + (typeof p.mark_at === "number" ? "close of the candle from " + nyLabel(p.mark_at) : p.mark_at + " now") + ")</span>" : "") + (p.mark_pct != null ? " " + (p.mark_pct >= 0 ? "+" : "") + p.mark_pct.toFixed(2) + "%" : "") : ""} · ${p.why}</div>`)   /* A MARK SAYS ITS MOMENT (2026-10-31) */.join("") || `<div style="color:var(--ink-5)">flat</div>`;
     const sleeves = !b.sleeves ? "" : `<div style="padding:2px 0"><span style="color:var(--ink-6)">sleeves</span>${Object.entries(b.sleeves).map(([n, s]) => `<div>${n} · money ${usd(s.money)} <span style="color:var(--ink-6)">(handed ${usd(s.base)} at the last reset · cash ${usd(s.cash)}${s.cash < 0 ? ", borrowed" : ""})</span> · ${s.lots.length ? s.lots.join(", ") : "flat"}</div>`).join("") || `<div style="color:var(--ink-5)">no reset yet - the first close hands the allocations</div>`}</div>`;   // A MIX BOOK'S SLEEVES (2026-10-25): each one's money, its base and its lots
     const tail = b.tail.slice().reverse().map(r => `<div style="color:var(--ink-5)">${r.t} · ${r.kind}${r.kind === "fill" ? " " + r.side + " " + r.qty + " " + r.ticker + " @ " + r.price.toFixed(4) + " (" + r.why + ")" + (r.fee ? " · fee $" + r.fee.toFixed(2) : "") : r.kind === "fee" ? " $" + r.fee.toFixed(2) + " learned for " + r.side + " " + r.qty + " " + r.ticker + " @ " + r.price.toFixed(4) : r.kind === "orders" ? " " + r.orders.length + " resting" : r.kind === "halt" ? " " + r.reason : r.kind === "cmd" ? " " + r.cmd : r.kind === "pick" ? " " + r.names.length + " names" : r.kind === "reset" ? " equity $" + Math.round(r.equity).toLocaleString() + " handed to the sleeves" : r.kind === "interest" ? " $" + r.amount.toFixed(2) + " for the borrowing since " + r.since : ""}</div>`).join("");
-    const btn = (label, cmd, on) => `<button ${on ? "" : "disabled"} style="font-size:10px;background:var(--control);color:${on ? tone("ink") : tone("ink-6")};border:1px solid var(--control-line);border-radius:3px;padding:0 6px;cursor:${on ? "pointer" : "default"}" onclick="bookCmd('${b.name}','${cmd}')">${label}</button>`;
+    const sent = V.sent[b.name];
+    const btn = (label, cmd, takes) => { const on = takes && !sent; return `<button data-cmd="${cmd}" ${on ? "" : "disabled"} style="font-size:10px;background:var(--control);color:${on ? tone("ink") : tone("ink-6")};border:1px solid var(--control-line);border-radius:3px;padding:0 6px;cursor:${on ? "pointer" : "default"}" onclick="bookCmd('${b.name}','${cmd}')">${sent && sent.cmd === cmd ? label + " sent…" : label}</button>`; };   // a press on its way: every command of the row waits for the answer
     html += `<div class="bookrow" data-book="${b.name}" style="padding:6px 8px;border-bottom:1px solid var(--list-line)">
-      <div style="display:flex;gap:8px;align-items:center"><b style="color:var(--ink)">${b.mirror_of ? "mirror of " + b.mirror_of : b.name}</b> ${b.mirror_of ? badge("mirror", tone("long")) : badge(b.mode, modeCol[b.mode] || tone("ink-3"))} ${badge(b.status, stCol[b.status] || tone("ink-3"))}
+      <div style="display:flex;gap:8px;align-items:center"><b style="color:var(--ink)">${b.mirror_of ? "mirror of " + b.mirror_of : b.name}</b> ${b.mirror_of ? badge("mirror", tone("long")) : badge(b.mode, modeCol[b.mode] || tone("ink-3"))} <span class="bookstate">${badge(b.status, stCol[b.status] || tone("ink-3"))}${(b.pending || []).length ? ` <span style="color:var(--ink-6)" title="where the book stands → where the commands on their way lead it (the ledger's word)">→</span> ${badge(b.heading, stCol[b.heading] || tone("ink-3"))}` : ""}</span>
         <span style="color:var(--ink-3)" title="${b.rule}">${b.rule_words}</span> ${b.mix ? "" : `<span style="color:var(--ink-5)">on ${b.list.names ? b.list.names.map(n => (b.list_tickers || {})[n] || n).join(", ") : b.list.rule + " top " + b.list.top + " of " + b.list.universe + ", " + b.repick}</span>`}
         ${b.mirror_of ? `<span style="margin-left:auto;color:var(--ink-6)" title="THE MIRROR HAS NO CONTROLS (2026-09-29): pause, resume, remove and capital reach it with the paper book">with its book</span>` : `<span style="margin-left:auto" title="WHAT A BOOK TAKES IS ITS STATE'S FACT (2026-12-11): a command is offered when the server says the book takes it (the ledger's word for its status)">${btn("pause", "pause", b.takes.includes("pause"))} ${btn("resume", "resume", b.takes.includes("resume"))} ${btn("remove", "remove", b.takes.includes("remove"))}</span>`}</div>
       ${b.reason ? `<div style="color:var(--down);padding:2px 0">${b.reason}</div>` : ""}
-      ${queued(b)}
+      ${rowSaid(b)}${waiting(b)}
       ${gapLine(b.gap)}
       <div style="display:flex;gap:18px;padding:3px 0;color:var(--ink-3)">${capCtl(b)}<span>${b.equity_now != null ? `equity now <b style="color:${b.ret_now >= 0 ? tone("up") : tone("down")}">${usd(b.equity_now)}</b> (${b.ret_now >= 0 ? "+" : ""}${b.ret_now.toFixed(2)}%) <span style="color:var(--ink-6)">· ${b.equity != null ? usd(b.equity) : "unknown"} at the last close</span>` : b.equity != null ? `equity <b style="color:${b.ret >= 0 ? tone("up") : tone("down")}">${usd(b.equity)}</b> (${b.ret >= 0 ? "+" : ""}${b.ret.toFixed(2)}%) <span style="color:var(--ink-6)">at the last close</span>` : `equity <b style="color:var(--amber)">unknown</b> <span style="color:var(--ink-6)">- a held name has no close yet</span>`}</span><span>cash ${usd(b.cash)}</span>${b.mix ? `<span>${Object.keys(b.sleeves || {}).length || "the"} sleeve${Object.keys(b.sleeves || {}).length === 1 ? "" : "s"}</span>` : `<span>${b.slots} slot${b.slots === 1 ? "" : "s"}</span>`}<span>${b.fills} fills</span><span>max drawdown ${b.maxdd.toFixed(2)}%</span><span>last close ${b.last_t || "—"}</span></div>
       <div style="padding:2px 0"><span style="color:var(--ink-6)">positions</span>${pos}</div>${sleeves}
@@ -7656,7 +7691,7 @@ $("dockPort").addEventListener("click", () => { _dockOpen.portfolio = !_dockOpen
 $("dockBooks").addEventListener("click", () => { _dockOpen.books = !_dockOpen.books; if (_dockOpen.books) { _dockFocusPanel = "books"; } });
 $("booksRefresh").addEventListener("click", () => fetchBooks(true));
 $("dockReset").addEventListener("click", () => { _dockTree = null; _dockVer++; });   // the default layout again
-setInterval(() => { if (paneShows("books") && !document.hidden) { fetchBooks(true); } }, 30000);
+setInterval(() => { if (paneShows("books") && !document.hidden && !_booksBusy && (_booksWaiting(_booksData) || Date.now() - _booksAt >= 30000)) { fetchBooks(true); } }, 1000);
 $("dockFund").addEventListener("click", () => { _dockOpen.fund = !_dockOpen.fund; if (_dockOpen.fund) { _dockFocusPanel = "fund"; } });
 stateNames({ _hdrCompact: false });               // THE COMPACT HEADER: the charts get the height (see the CSS block for the why)
 $("hdrClps").addEventListener("click", () => { _hdrCompact = !_hdrCompact; });
