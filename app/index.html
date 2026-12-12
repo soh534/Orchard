@@ -3593,6 +3593,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
   let rangePane = null, betaPane = null, ratioPane = null;             // range % and wiggle SHARE one pane (one unit: the comparison is the point); every ratio shares one pane around 1 (2026-09-22)
   let cmfPane = null;                                 // conventional + fine CMF SHARE one pane (direct sign-flip comparison), fixed high-contrast colors
   const heat = new Map();                             // rspec chip id -> its heat pane (rows accumulate across the seven horizon specs)
+  const atHome = (d, ln) => { const h = homeOf(d); if (h === "vol") { volLines.push(ln); } else if (h !== "price") { toPane.push({ id: h, ln }); } else { lines.push(ln); } };   // A LINE OF ANOTHER PANE STANDS ON ITS HOME, WHATEVER ITS STATE: its name while its reply is on its way, the server's words when refused, its line when landed - the volume pane, the pane of the line it is of, or the candles
   for (const r of reqs) {
     if (r.kind === "events") {                        // earnings / macro: the server's positions on this series (fractional t = the gap before a candle)
       const ev = ((src(r).events || {})[r.spec]) || {};
@@ -3609,13 +3610,14 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     const d = r.d, name = indLabel(d), C = col(r);
     if (waiting(r)) {                                 // ITS REPLY IS ON ITS WAY: its frame and its name where it will draw while the others draw - how far it has come is the pane's bar
       if (r.kind === "pane") { panes.push({ d, opts: { lines: [{ word: name, name: name + " …", arr: [], color: d.color, w: 1 }] } }); }
+      else if (r.kind === "overlay") { atHome(d, { word: name, name, arr: [], color: d.color, quiet: false }); }
       else { lines.push({ word: name, name, arr: [], color: d.color, quiet: false }); }
       continue;
     }
     const refused = STRATEGY_KEYS.includes(d.key) ? null : ((src(r).meta || {})[r.spec] || {}).error;
     if (refused) {
       const said = { word: name, name: name + " · " + refusalWords(refused), arr: [], color: d.color, quiet: false };
-      if (r.kind === "pane") { panes.push({ d, opts: { lines: [said] } }); } else { lines.push(said); }
+      if (r.kind === "pane") { panes.push({ d, opts: { lines: [said] } }); } else if (r.kind === "overlay") { atHome(d, said); } else { lines.push(said); }
       continue;
     }
     if (r.kind === "heat") {                          // rspec: rows = horizons (server rolling residuals), x = time, color = value — green = leading
@@ -3703,10 +3705,8 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       continue;
     }
     if (r.kind === "overlay") {
-      const ln = { name, arr: C[r.spec] || [], color: d.color, w: 1.2 }, h = homeOf(d);
-      if (h === "vol") { volLines.push((d.of === "dollars") === $("volDollar").checked ? ln : { ...ln, arr: [], name: name + " - drawn while the volume pane shows " + (d.of === "dollars" ? "dollars" : "shares") }); }   // the volume pane shows one unit at a time
-      else if (h !== "price") { toPane.push({ id: h, ln }); }
-      else { lines.push(ln); }
+      const ln = { name, arr: C[r.spec] || [], color: d.color, w: 1.2 };
+      atHome(d, homeOf(d) !== "vol" || (d.of === "dollars") === $("volDollar").checked ? ln : { ...ln, arr: [], name: name + " - drawn while the volume pane shows " + (d.of === "dollars" ? "dollars" : "shares") });   // the volume pane shows one unit at a time
       continue;
     }
     if (d.key === "macd") { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec + ":line"] || [], color: d.color, w: 1.2 }, { name: "signal", arr: C[r.spec + ":sig"] || [], color: tone("ink-4"), w: 1 }], hist: C[r.spec + ":hist"] || [] } }); }
@@ -3966,6 +3966,15 @@ function rebased(lines, a, b, fmt) {               // A LINE FROM THE VIEW'S LEF
     return { ...L, arr, word: (L.word || L.name) + " " + fmt(arr[t1]) };
   });
 }
+function fitWords(el, words, room) {               // A TEXT INSIDE A FRAME IS THE LONGEST OF ITS WORDINGS THAT FITS THE ROOM AS THE BROWSER MEASURES IT: its wordings longest first, each shorter than the one before; the first whose drawn length is within the room is shown, else nothing - no width assumed for a character, no width standing for "it fits"
+  let lo = 0, hi = words.length;                    // the first wording that fits lies in lo..hi, hi = words.length meaning none does
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    el.textContent = words[mid];
+    if (el.getComputedTextLength() <= room) { hi = mid; } else { lo = mid + 1; }
+  }
+  el.textContent = lo < words.length ? words[lo] : "";
+}
 function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / refs / vol); draws axes + legend + cursor
   const yfmt = fmtOf(opts.yfmt), lines = opts.rebase ? rebased(opts.lines || [], a, b, yfmt) : (opts.lines || []), hist = opts.hist, refs = opts.refs, bars = opts.bars;   // the pane's number format, named in its plot; a rebased pane's lines from the view's left edge
   const PG = opts.page || {};                        // the page's switches the pane draws by - part of its plot, never read from the page (A PANE IS DRAWN FROM ITS PLOT ALONE, 2026-11-01)
@@ -4095,10 +4104,11 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
         g.append("path").attr("class", "stline").attr("d", line).attr("fill", "none").attr("stroke", s.result >= 0 ? tone("up") : tone("down")).attr("stroke-width", 1.4);
       }
       g.append("line").attr("x1", x0).attr("x2", x0 + w).attr("y1", y100).attr("y2", y100).attr("stroke", tone("ink-5")).attr("stroke-width", 0.8);
-      const room = Math.max(0, Math.floor((w - 6) / 5.4));
-      g.append("text").attr("class", "stheld").attr("x", x0 + 3).attr("y", top + 11).attr("fill", tone("ink-3")).attr("font-size", 9.5).text(held.length <= room ? held : room > 1 ? held.slice(0, room - 1) + "…" : "");   // cut where the frame is too narrow, whole on hover
-      g.append("text").attr("class", "stresult").attr("x", x0 + w - 3).attr("y", bot - 5).attr("text-anchor", "end").attr("fill", s.result >= 0 ? tone("up") : tone("down")).attr("font-size", 10).attr("font-weight", 600)
-        .text(w < 30 ? "" : (s.result >= 0 ? "+" : "") + s.result.toFixed(1) + "%" + (s.open ? " (open)" : ""));
+      const room = w - 6, num = (s.result >= 0 ? "+" : "") + s.result.toFixed(1) + "%";   // the frame's room for a text: its width less 3 px at either side, where its texts stand
+      const hd = g.append("text").attr("class", "stheld").attr("x", x0 + 3).attr("y", top + 11).attr("fill", tone("ink-3")).attr("font-size", 9.5);
+      fitWords(hd.node(), [held].concat(Array.from({ length: Math.max(0, held.length - 1) }, (_, k) => held.slice(0, held.length - 1 - k) + "…")), room);   // whole, else cut with an ellipsis, else nothing; whole on hover
+      const rs = g.append("text").attr("class", "stresult").attr("x", x0 + w - 3).attr("y", bot - 5).attr("text-anchor", "end").attr("fill", s.result >= 0 ? tone("up") : tone("down")).attr("font-size", 10).attr("font-weight", 600);
+      fitWords(rs.node(), s.open ? [num + " (open)", num] : [num], room);   // the number with " (open)" where it is open, else the number alone, else nothing
     });
   }
   if (opts.shades) { for (const sp of opts.shades) { const a2 = Math.max(a, sp.a), b2 = Math.min(b, sp.b); if (a2 > b2) { continue; } svg.append("rect").attr("x", x(a2) - _slot / 2).attr("width", Math.max(1, x(b2) - x(a2) + _slot)).attr("y", pt).attr("height", Math.max(0, H0 - pt - pb)).attr("fill", sp.color || tone("blue-2")).attr("opacity", sp.op || 0.08); } }   // consolidation / absorption shading (under everything)

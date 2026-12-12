@@ -7881,6 +7881,24 @@
         const fr = gs.map(g => ({ g, f: g.querySelector("rect.stframe"), ps: [...g.querySelectorAll("path.stline")], ref: g.querySelector("line"), held: g.dataset.held, res: g.querySelector("text.stresult"), hd: g.querySelector("text.stheld") }));
         const resTxt = s_ => (s_.result >= 0 ? "+" : "") + s_.result.toFixed(1) + "%" + (s_.open ? " (open)" : "");
         let paneBad = [];
+        // A TEXT INSIDE A FRAME IS THE LONGEST OF ITS WORDINGS THAT FITS ITS ROOM BY THE BROWSER'S MEASURE (the frame's width less 3 px at either side): what it holds whole, else cut with an ellipsis, else nothing; its result with " (open)" where open, else the number alone, else nothing
+        const heldWords = wd => [wd].concat(Array.from({ length: Math.max(0, wd.length - 1) }, (_, k) => wd.slice(0, wd.length - 1 - k) + "…"));
+        const resWords = g => { const v = +g.dataset.result, num = (v >= 0 ? "+" : "") + v.toFixed(1) + "%"; return g.dataset.open === "1" ? [num + " (open)", num] : [num]; };
+        const longestFit = (el, ws, room) => { const was = el.textContent; let got = ""; for (const x of ws) { el.textContent = x; if (el.getComputedTextLength() <= room) { got = x; break; } } el.textContent = was; return got; };   // one wording after another, measured on the drawn text itself, which is put back
+        const fitsOf = g => {
+          const f = g.querySelector("rect.stframe"), hd = g.querySelector("text.stheld"), rs = g.querySelector("text.stresult"), fw = +f.getAttribute("width"), rw = resWords(g);
+          return { fw, full: rw[0], hd: hd ? hd.textContent : null, hdWant: hd ? longestFit(hd, heldWords(g.dataset.held), fw - 6) : "", rs: rs ? rs.textContent : null, rsWant: rs ? longestFit(rs, rw, fw - 6) : "" };
+        };
+        const outside = (g, i) => {                 // a shown text lying on or beyond its frame or the pane
+          const f = g.querySelector("rect.stframe"), fb = f.getBoundingClientRect(), pb = g.closest("svg").getBoundingClientRect(), bad = [];
+          for (const t of [...g.querySelectorAll("text.stresult")].filter(t2 => t2.textContent !== "")) {
+            const tb = t.getBoundingClientRect();
+            if (tb.left < fb.left + 1 || tb.right > fb.right - 1 || tb.top < fb.top + 1 || tb.bottom > fb.bottom - 2 || tb.bottom > pb.bottom - 2 || tb.top < pb.top) { bad.push("stretch " + i + " result lies on or beyond its frame: " + [tb.left, tb.top, tb.right, tb.bottom].map(Math.round) + " in " + [fb.left, fb.top, fb.right, fb.bottom].map(Math.round)); }
+          }
+          const hd = g.querySelector("text.stheld");
+          if (hd && hd.textContent) { const hb = hd.getBoundingClientRect(); if (hb.left < fb.left || hb.right > fb.right + 0.5 || hb.top < fb.top) { bad.push("stretch " + i + " holds its words outside its frame"); } }
+          return bad;
+        };
         // 3a. A STRETCH'S LINE ENDS AT ITS RESULT: read from the drawing alone (the 100 line and one drawn point of a served value give the pane's straight scale); a stretch that has ended (not open, its own last candle in view) has one more point than its candles, at the frame's right edge, at 100 + its result; an open one, or one running past the view, ends at its last served value
         const endsAtResult = (vs_, ia_, ib_) => {
           const bad = [], bites = [], gs_ = [...document.querySelectorAll("g.stretch")], drawnSt = []; let ended = 0;
@@ -7919,10 +7937,10 @@
           if (xs.some(x => x < fx - 0.6 || x > fx + fw + 0.6)) { paneBad.push("stretch " + i + " draws outside its frame"); }
           if (i && fr[i - 1].f && +fr[i - 1].f.getAttribute("x") + +fr[i - 1].f.getAttribute("width") > fx + 0.01) { paneBad.push("frames " + (i - 1) + " and " + i + " touch"); }
           if (q.held !== word(s_.legs)) { paneBad.push("stretch " + i + " says '" + q.held + "' not '" + word(s_.legs) + "'"); }
-          const hdTxt = q.hd ? q.hd.textContent : "", cut = hdTxt.replace(/…$/, "");
-          const room = Math.max(0, Math.floor((fw - 6) / 5.4)), wd = word(s_.legs);   // the frame's room in characters (the page's rule for its words: whole where they fit, else cut with an ellipsis, whole on hover)
-          if (!wd.startsWith(cut) || (wd.length <= room && hdTxt !== wd) || (wd.length > room && room > 1 && hdTxt !== wd.slice(0, room - 1) + "…")) { paneBad.push("stretch " + i + " writes '" + hdTxt + "' in a frame of " + Math.round(fw) + " px (room for " + room + " of its " + wd.length + " characters)"); }
-          if (fw >= 80 && (!q.res || q.res.textContent !== resTxt(s_))) { paneBad.push("stretch " + i + " result '" + (q.res && q.res.textContent) + "' not '" + resTxt(s_) + "'"); }
+          const ft = fitsOf(q.g);
+          if (ft.full !== resTxt(s_)) { paneBad.push("stretch " + i + " says its result in full as '" + ft.full + "' not '" + resTxt(s_) + "'"); }
+          if (ft.hd !== ft.hdWant) { paneBad.push("stretch " + i + " writes '" + ft.hd + "' in a frame of " + Math.round(fw) + " px, the longest of its words that fits '" + ft.hdWant + "'"); }
+          if (ft.rs !== ft.rsWant) { paneBad.push("stretch " + i + " result '" + ft.rs + "' in a frame of " + Math.round(fw) + " px, the longest wording that fits '" + ft.rsWant + "'"); }
         });
         // 3b. THE PANE'S PLACE, HEIGHT AND WORDS (read from the drawn page): the first pane under the price pane; the height of an ordinary indicator pane of this chart; every result inside its frame and the pane, shown once
         const stPane = gs.length ? gs[0].closest("svg") : null;
@@ -7931,18 +7949,60 @@
           if (kids[0] !== pr_ || kids[1] !== stPane) { paneBad.push("the pane is not the first under the price pane: " + kids.map(e => e.getAttribute("class")).join(",")); }
           const others = [...blk.querySelectorAll("svg.subpane")].filter(e => e !== stPane && !e.classList.contains("thin")), sh = stPane.getBoundingClientRect().height;
           if (!others.length) { paneBad.push("no other indicator pane to compare the height with"); } else if (others.some(e => Math.abs(e.getBoundingClientRect().height - sh) > 1.5)) { paneBad.push("pane height " + sh.toFixed(1) + " vs indicator panes " + others.map(e => e.getBoundingClientRect().height.toFixed(1)).join(",")); }
-          const pb_ = stPane.getBoundingClientRect();
           fr.forEach((q, i) => {
             const shown = [...q.g.querySelectorAll("text.stresult")].filter(t => t.textContent !== "");
             if (shown.length > 1) { paneBad.push("stretch " + i + " shows its result " + shown.length + " times"); }
-            for (const t of shown) {
-              const tb = t.getBoundingClientRect(), fb = q.f.getBoundingClientRect();
-              if (tb.left < fb.left + 1 || tb.right > fb.right - 1 || tb.top < fb.top + 1 || tb.bottom > fb.bottom - 2 || tb.bottom > pb_.bottom - 2 || tb.top < pb_.top) { paneBad.push("stretch " + i + " result lies on or beyond its frame: " + [tb.left, tb.top, tb.right, tb.bottom].map(Math.round) + " in " + [fb.left, fb.top, fb.right, fb.bottom].map(Math.round)); }
-            }
-            if (q.hd && q.hd.textContent) { const hb = q.hd.getBoundingClientRect(), fb = q.f.getBoundingClientRect(); if (hb.left < fb.left || hb.right > fb.right + 0.5 || hb.top < fb.top) { paneBad.push("stretch " + i + " holds its words outside its frame"); } }
+            paneBad.push(...outside(q.g, i));
           });
           if (!stPane.querySelector("text.st100")) { paneBad.push("no 100 at the right axis"); }
         }
+        // 3c. A RESULT THAT DOES NOT FIT, MADE: one stretch (the open one, else the widest frame) is brought, by views to the same last day, to a frame whose room lies between the drawn lengths of two of its result's wordings - for each wording, just too narrow for it and wide enough for the next (or for nothing) - the view's trading days chosen from the frame's measured width; in every view, every frame's texts are the longest wordings that fit and lie inside it. The view is put back.
+        const fitCase = { views: [], bad: [], cases: [] };
+        {
+          const viewWas = { ...view }, k1 = dates.length - 1, start0 = W.bv.starts[W.a];
+          let k0 = Math.max(0, _calT.pre.findIndex(m => m >= start0));
+          const widthOf = g => +g.querySelector("rect.stframe").getAttribute("width");
+          const target = () => { const gs3 = [...document.querySelectorAll("g.stretch")]; return gs3.find(g => g.dataset.open === "1") || gs3.sort((p, q) => widthOf(q) - widthOf(p))[0] || null; };
+          const lens = g => { const rs = g.querySelector("text.stresult"), was = rs.textContent, L = resWords(g).map(x => { rs.textContent = x; return rs.getComputedTextLength(); }); rs.textContent = was; return L; };   // each wording's drawn length, longest first
+          const judge = () => {
+            const gs3 = [...document.querySelectorAll("g.stretch")], at = (k1 - k0 + 1) + " days";
+            fitCase.views.push(at + ": " + gs3.length + " frames");
+            gs3.forEach((g, i) => {
+              const ft = fitsOf(g);
+              if (ft.hd !== ft.hdWant || ft.rs !== ft.rsWant) { fitCase.bad.push(at + ", stretch " + i + " in " + ft.fw.toFixed(1) + " px: '" + ft.hd + "' / '" + ft.rs + "', the longest that fit '" + ft.hdWant + "' / '" + ft.rsWant + "'"); }
+              fitCase.bad.push(...outside(g, i).map(x => at + ", " + x));
+            });
+          };
+          const goTo = async k => {                 // the view from trading day k to the last, drawn with its stretches
+            k0 = Math.min(k1, Math.max(0, k));
+            setView(days(k0, k1, SIZES[0]), true); paint();
+            return until(() => { paint(); const W0 = drawn(); return !!W0 && !W0.pending && W0.bv.res === SIZES[0] && W0.bv.starts[W0.a] >= _calT.pre[k0] && (k0 === k1 || W0.bv.starts[W0.a] < _calT.pre[k0 + 1]) && document.querySelectorAll("g.stretch").length > 0; }, 90000);
+          };
+          try {
+            judge();
+            const g0 = target(), m = g0 ? resWords(g0).length : 0;
+            for (let j = 0; j < m; j++) {           // the room just too narrow for wording j, wide enough for wording j + 1 (nothing past the last)
+              let got = null, tries = 0;
+              while (!got && tries < 6) {
+                tries += 1;
+                const g = target(); if (!g) { break; }
+                const L = lens(g), hi = L[j], lo = j + 1 < L.length ? L[j + 1] : 0, fw = widthOf(g), room = fw - 6;
+                if (room >= lo && room < hi) { judge(); const rs = g.querySelector("text.stresult").textContent, want = j + 1 < L.length ? resWords(g)[j + 1] : ""; got = (k1 - k0 + 1) + " days: '" + resWords(g)[j] + "' (" + hi.toFixed(1) + " px) in a room of " + room.toFixed(1) + " px shown '" + rs + "'" + (rs === want ? "" : " NOT '" + want + "'"); if (rs !== want) { fitCase.bad.push(got); } break; }
+                const span = k1 - k0 + 1, next = Math.max(1, Math.min(k1 + 1, Math.round(span * (fw + 2) / ((lo + hi) / 2 + 6 + 2))));   // a frame's width and its 2 px of margin shrink as the view's days grow: the days that put its room midway between the two lengths
+                if (next === span) { break; }
+                if (!(await goTo(k1 - next + 1))) { fitCase.bad.push("the view of " + next + " days was not drawn with its stretches"); break; }
+              }
+              fitCase.cases.push(got || "wording " + j + " never just too narrow (" + tries + " views)");
+              if (!got) { fitCase.bad.push("no view made the frame just too narrow for wording " + j); }
+            }
+            if (!m) { fitCase.bad.push("no stretch to bring"); }
+          } finally {
+            setView(viewWas, true); paint();
+            const back = await until(() => { paint(); const W0 = drawn(); return !!W0 && !W0.pending && W0.bv.res === SIZES[0] && W0.bv.starts[W0.a] === start0 && document.querySelectorAll("g.stretch").length === fr.length; }, 90000);
+            if (!back) { fitCase.bad.push("the view was not drawn again as it was"); }
+          }
+        }
+        const fitOk = fitCase.cases.length > 0 && !fitCase.bad.length;
         const paneWord = [...document.querySelectorAll("svg text.stword")].some(x => x.textContent === "what is held together, each stretch on its own from 100");
         const oldLine = ![...document.querySelectorAll("svg text")].some(x => /the position's value · /.test(x.textContent)) && ![...document.querySelectorAll("svg path.stline")].some(p2 => (p2.getAttribute("d").match(/M/g) || []).length > 1);
         // 4. THE STRIP: the rule's row has one band for each stretch (streaks off) with its result above, its total the product, no "held by" text
@@ -7953,8 +8013,8 @@
         const bs = bands(), bandRes = bs.map(b_ => +b_.dataset.pct), t0 = tot();
         const bandsOk = bs.length === vis.length && bandRes.every((v, i) => Math.abs(v - vis[i].result) < 1e-6) && bs.every(b_ => /long|short/.test(b_.dataset.says || ""));
         const noHeldBy = ![...document.querySelectorAll("svg text")].some(x => /held by \d+ trades at once/.test(x.textContent));
-        ok = D.st.length > 0 && same && hsIn.length >= 4 && together && prodOk && positions >= 2 && fr.length === vis.length && paneBad.length === 0 && paneWord && oldLine && bandsOk && !!t0 && Math.abs(+t0.dataset.pct - wantTot) < 1e-6 && noHeldBy;
-        note = "the hand's stretches " + hsIn.length + " against the reply's " + sv.length + " (the same, to 1e-9: " + same + ") · positions whose stretches multiply to their own result " + positions + " (" + prodOk + " " + JSON.stringify(prodBad) + ") · the pane's frames " + fr.length + " of " + vis.length + " in view " + JSON.stringify(paneBad.slice(0, 3)) + ", its word " + paneWord + ", the old line gone " + oldLine
+        ok = D.st.length > 0 && same && hsIn.length >= 4 && together && prodOk && positions >= 2 && fr.length === vis.length && paneBad.length === 0 && fitOk && paneWord && oldLine && bandsOk && !!t0 && Math.abs(+t0.dataset.pct - wantTot) < 1e-6 && noHeldBy;
+        note = "the hand's stretches " + hsIn.length + " against the reply's " + sv.length + " (the same, to 1e-9: " + same + ") · positions whose stretches multiply to their own result " + positions + " (" + prodOk + " " + JSON.stringify(prodBad) + ") · the pane's frames " + fr.length + " of " + vis.length + " in view " + JSON.stringify(paneBad.slice(0, 3)) + " · a result that does not fit, made (views " + fitCase.views.join(", ") + "): " + fitCase.cases.join("; ") + ", every text the longest that fits and inside its frame " + JSON.stringify(fitCase.bad.slice(0, 3)) + " = " + fitOk + " · its word " + paneWord + ", the old line gone " + oldLine
           + " · the strip's bands " + bs.length + " of " + vis.length + " " + JSON.stringify(bandRes.map(v => +v.toFixed(2)).slice(0, 6)) + " vs " + JSON.stringify(vis.map(s_ => +s_.result.toFixed(2)).slice(0, 6)) + ", total " + (t0 ? (+t0.dataset.pct).toFixed(3) : "none") + " vs " + wantTot.toFixed(3) + " (every chart's total of this chip: " + JSON.stringify([...document.querySelectorAll("text.tstripTot")].filter(x => x.dataset.src === key).map(x => (x.closest("svg") === $("priceChart") ? "the cluster's " : "another chart's ") + x.textContent)) + "), no 'held by' text " + noHeldBy;
         // 5. THE STRETCHES LIE UNDER THEIR BOXES AT EVERY CANDLE SIZE: by hand from the served boxes of the size asked - the candles at which the set of boxes held is the same (a box is held at k when box.a <= k < box.b, to the last candle while open), never from the reply's stretches
         const wordOf = ls => ls.map(l => l.join(" ")).sort().join(",");
@@ -8839,8 +8899,8 @@
   // pane, SMA 20 of dollar volume on the volume pane - and the served values those of the source's own column, by hand
   await step("an indicator of another line: SMA 20 of ATR 14 and SMA 20 of dollar volume (the preset average dollar volume 20, wearing its words) chosen from the source list, drawn where their line lives, their values the source's own column averaged by hand", async () => {
     const NAME = "an indicator of another line: SMA 20 of ATR 14 and SMA 20 of dollar volume (the preset average dollar volume 20, wearing its words) chosen from the source list, drawn where their line lives, their values the source's own column averaged by hand";
-    const n0 = activeInds.length, typeWas = $("indType").value, dlWas = $("volDollar").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };
-    let ok = false, note = "";
+    const n0 = activeInds.length, typeWas = $("indType").value, dlWas = $("volDollar").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen }, fetch0 = window.fetch;
+    let ok = false, note = "", release = () => {};
     try {
       _dockOpen.chart = true; selectedTicker = ID.AAPL; paint(); await settled();
       await until(() => Object.keys(_machines).length > 0, 15000);
@@ -8850,24 +8910,36 @@
       pick("atr"); const atrLines = [...$("indOn").options].filter(o => /^(line|chip):/.test(o.value)).length;   // ATR reads whole candles: no line to be fed
       pick("sma"); const offers = [...$("indOn").options].map(o => o.value);
       const listOk = atrLines === 0 && offers.includes("line:volume") && offers.includes("line:dollars") && offers.includes("chip:" + atr.id);
+      const atrS = indSpec(atr, 0, 10), heldSpec = "sma:20(" + atrS + ")";
+      const gate = new Promise(res => { release = res; });   // RIGGED: SMA 20 of ATR 14's replies held while this stands - its line is on its way by construction
+      let heldAsks = 0;
+      window.fetch = (u, o) => { const su = String(u); if (su.startsWith("/indicators?") && new URLSearchParams(su.split("?")[1]).get("ind") === heldSpec) { heldAsks += 1; return gate.then(() => fetch0(u, o)); } return fetch0(u, o); };
       const sa = add("sma", 20, "chip:" + atr.id), sd = add("sma", 20, "line:dollars");
-      const specA = indSpec(sa, 0, 10), specD = indSpec(sd, 0, 10), atrS = indSpec(atr, 0, 10);
-      const labelsOk = indLabel(sa) === indLabelOwn(sa) + " of " + indLabelOwn(atr) && indLabel(sd) === _language.dollarvol.words + " 20" && specA === "sma:20(" + atrS + ")" && specD === "sma:20(dollars)";
+      const specA = indSpec(sa, 0, 10), specD = indSpec(sd, 0, 10);
+      const labelsOk = indLabel(sa) === indLabelOwn(sa) + " of " + indLabelOwn(atr) && indLabel(sd) === _language.dollarvol.words + " 20" && specA === heldSpec && specD === "sma:20(dollars)";
       paint();
-      const texts = el => [...el.querySelectorAll("text")].map(x => (x.childNodes[0] && x.childNodes[0].nodeValue) || "");
-      const onPane = await until(() => { paint(); return texts($("volChart")).some(x => x.startsWith(indLabel(sd))) && [...document.querySelectorAll("svg")].some(g => g.id !== "priceChart" && texts(g).some(x => x.startsWith(indLabel(sa)))); }, 30000);
-      const onPrice = texts($("priceChart")).filter(x => x.startsWith(indLabel(sa)) || x.startsWith(indLabel(sd))), notOnPrice = !onPrice.length;   // what of them the price pane says, if any (the note names it)
-      const whereSaid = [...$("priceChart").querySelectorAll("text")].filter(x => ((x.childNodes[0] && x.childNodes[0].nodeValue) || "").startsWith(indLabel(sa))).map(x => { const up = []; let p = x.parentNode; while (p && p !== $("priceChart")) { up.push(p.tagName + "." + (p.getAttribute("class") || "")); p = p.parentNode; } return "text." + (x.getAttribute("class") || "") + " in " + (up.join("<") || "the pane") + " at " + x.getAttribute("x") + "," + x.getAttribute("y") + " fill " + x.getAttribute("fill"); });
-      const diag = " [home " + homeOf(sa) + "/" + homeOf(atr) + ", drawn " + drawnOf(sa) + "/" + drawnOf(atr) + ", ofId " + sa.ofId + " atr " + atr.id + ", the charts " + [..._charts.keys()].map(tickerOf).join(",") + ", the lead's price svg in " + ($("priceChart").closest("[data-tk]") ? $("priceChart").closest("[data-tk]").dataset.tk : "?") + ", said " + JSON.stringify(whereSaid) + ", chips " + activeInds.map(d => indLabel(d)).join(" | ") + "]";
+      const texts = el => el ? [...el.querySelectorAll("text")].map(x => (x.childNodes[0] && x.childNodes[0].nodeValue) || "") : [];
+      const ch = () => _charts.get(ID.AAPL), atrPane = () => ch() ? ch().subs.find(s => s.dataset.wkey === "ind" + atr.id) || null : null;   // THIS chart's panes: its price pane, its volume pane, and the pane of the line the average is of
+      const says = (el, d) => texts(el).some(x => x.startsWith(indLabel(d)));
+      // ON ITS WAY, ITS NAME STANDS WHERE IT WILL DRAW: the pane of ATR 14, never the price pane
+      const waitSeen = await until(() => { paint(); return heldAsks > 0 && says(atrPane(), sa); }, 30000);
+      const waitPrice = texts(ch() && ch().price).filter(x => x.startsWith(indLabel(sa))), waitOk = waitSeen && !waitPrice.length;
+      const waitNote = "on its way (" + heldAsks + " asks held): said on ATR 14's pane " + waitSeen + ", on the price pane " + (waitPrice.length ? "'" + waitPrice.join(" / ") + "'" : "nothing") + " = " + waitOk;
+      release(); window.fetch = fetch0;
+      const onPane = await until(() => { paint(); return says(ch() && ch().vol, sd) && says(atrPane(), sa); }, 30000);
+      const onPrice = texts(ch() && ch().price).filter(x => x.startsWith(indLabel(sa)) || x.startsWith(indLabel(sd))), notOnPrice = !onPrice.length;   // what of them the price pane says, if any (the note names it)
+      const pe = ch() ? ch().price : null;
+      const whereSaid = pe ? [...pe.querySelectorAll("text")].filter(x => ((x.childNodes[0] && x.childNodes[0].nodeValue) || "").startsWith(indLabel(sa))).map(x => { const up = []; let p = x.parentNode; while (p && p !== pe) { up.push(p.tagName + "." + (p.getAttribute("class") || "")); p = p.parentNode; } return "text." + (x.getAttribute("class") || "") + " in " + (up.join("<") || "the pane") + " at " + x.getAttribute("x") + "," + x.getAttribute("y") + " fill " + x.getAttribute("fill"); }) : [];
+      const diag = " [home " + homeOf(sa) + "/" + homeOf(atr) + ", drawn " + drawnOf(sa) + "/" + drawnOf(atr) + ", ofId " + sa.ofId + " atr " + atr.id + ", the charts " + [..._charts.keys()].map(tickerOf).join(",") + ", said " + JSON.stringify(whereSaid) + ", chips " + activeInds.map(d => indLabel(d)).join(" | ") + "]";
       const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0&ind=" + [specA, atrS, specD, "dollars"].map(encodeURIComponent).join(",")).then(x => x.json());
       const mean20 = (col, i) => { const w = col.slice(i - 19, i + 1); return w.length === 20 && w.every(v => v != null) ? w.reduce((x, y) => x + y, 0) / 20 : null; };
       const N = r.cols[specA].length, i = N - 2;
       const near = (x, y) => x != null && y != null && Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(y));
       const valsOk = near(r.cols[specA][i], mean20(r.cols[atrS], i)) && near(r.cols[specD][i], mean20(r.cols["dollars"], i));
-      ok = listOk && labelsOk && onPane && notOnPrice && valsOk && $("volDollar").checked;
-      note = "the source list: ATR offers no line=" + (atrLines === 0) + ", SMA offers volume, dollar volume and ATR=" + listOk + " | labels and specs=" + labelsOk + " (" + indLabel(sa) + ", " + specA + "; " + indLabel(sd) + ", " + specD + ") | drawn where their line lives=" + onPane + ", not on price=" + notOnPrice + (notOnPrice ? "" : " (the price pane says: " + onPrice.slice(0, 3).join(" / ") + "; its every word: " + texts($("priceChart")).filter(Boolean).slice(0, 12).join(" / ") + ")" + diag) + " | values = the source's column averaged by hand=" + valsOk + " | the volume pane turned to dollars=" + $("volDollar").checked;
+      ok = listOk && labelsOk && waitOk && onPane && notOnPrice && valsOk && $("volDollar").checked;
+      note = "the source list: ATR offers no line=" + (atrLines === 0) + ", SMA offers volume, dollar volume and ATR=" + listOk + " | labels and specs=" + labelsOk + " (" + indLabel(sa) + ", " + specA + "; " + indLabel(sd) + ", " + specD + ") | " + waitNote + " | drawn where their line lives=" + onPane + ", not on price=" + notOnPrice + (notOnPrice ? "" : " (the price pane says: " + onPrice.slice(0, 3).join(" / ") + "; its every word: " + texts(pe).filter(Boolean).slice(0, 12).join(" / ") + ")" + diag) + " | values = the source's column averaged by hand=" + valsOk + " | the volume pane turned to dollars=" + $("volDollar").checked;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
-    finally { activeInds.splice(n0); flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); $("volDollar").checked = dlWas; selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
+    finally { release(); window.fetch = fetch0; activeInds.splice(n0); flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); $("volDollar").checked = dlWas; selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
     log(ok, NAME, note);
   });
 
@@ -10688,11 +10760,14 @@
     const made = { n0: activeInds.length, strategies: [], mixes: [], prefix: "step · stack" }, FRONT = "step · stack traded", PAIR = "step · stack pair", pickWas = $("strategy").value, mergeWas = _stripMerge;
     let ok = false, note = "";
     const thisRun = () => { flush(); const R = btModel.value, C = R.state === "ready" && R.E && R.E._args ? _btChartS.at(...R.E._args) : null; return C && !C.loading && !C.err ? C : null; };   // this window's own chart run: until it lands the charts show the last run of the same strategy
-    const pick = async mix => {                    // the mix picked in the Strategy pane: its stack standing on this window's own run
-      $("strategy").value = "mix:" + mix; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+    const stand = async mix => {                   // the stack standing on this window's own run
       const stood = await until(() => { const C = thisRun(), B = btLegs.value, M = chartListModel.value; return !!C && !!B && B.all === C.bt.legs && !!M && M.L.stack === "traded" && M.ordered.length > 0 && [...heldIn(C).keys()].every(tk => chartable(tk)); }, 180000);   // every name held in the window chartable: its record landed (the page asks those it holds none of)
       if (!stood) { throw new Error(mix + ": the stack did not stand on this window's own run (stack " + stackMode + ", run " + btModel.value.state + ")"); }
       return thisRun();
+    };
+    const pick = async mix => {                    // the mix picked in the Strategy pane: its stack standing on this window's own run
+      $("strategy").value = "mix:" + mix; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      return stand(mix);
     };
     const heldIn = C => {                          // the window the step laid, [a, b): each name's legs whose held span meets it, from the run's own legs
       const wa = view.a, wb = view.b === "live" ? Infinity : view.b, by = new Map();
@@ -10723,14 +10798,20 @@
     };
     const nothingAbove = order => order.every(tk => { const ch = chartObj(tk), kids = [...ch.box.children], h = kids.indexOf(ch.hdr); return h >= 0 && kids.every((e, k) => !(e.matches && e.matches("svg.subpane")) || k > h); });   // no pane of any row stands above its own header - the first row's included
     try {
-      _dockFocusPanel = "strategy"; setView(days(Math.max(0, dates.length - 126), dates.length - 1, $("stockInterval").value), true); paint();   // the last 126 trading days at the chart's own candles
+      _dockFocusPanel = "strategy";
       _stripMerge = false;                         // a band a trade: its number the trade's own
       // A MIX OF TWO SLEEVES the step makes: the window holds the names some sleeve held in it, and some name was held only before it
       await ownFront(made, FRONT); await ownPair(made, PAIR);
-      const C = await pick(FRONT), stacked = stackMode === "traded";
+      // THE WINDOW LEAVES A NAME OUT, BY CONSTRUCTION FROM THE RUN'S OWN LEGS: it begins the first trading day after the name whose last leg ended first had left, and runs to the last day - that name held only before it, every name still held after it in it
+      const C0 = await pick(FRONT), lastOut = new Map();
+      for (const L of C0.bt.legs) { const o = L.outT == null ? Infinity : L.outT; lastOut.set(L.ticker, Math.max(lastOut.has(L.ticker) ? lastOut.get(L.ticker) : -Infinity, o)); }
+      const firstGone = [...lastOut].sort((p, q) => p[1] - q[1])[0] || null, k0 = firstGone ? _calT.pre.findIndex(m => m > firstGone[1]) : -1;
+      if (k0 < 0 || ![...lastOut.values()].some(o => o >= _calT.pre[k0])) { throw new Error("the run's legs allow no window that leaves a name out and holds another: last exits " + [...lastOut].map(([tk, o]) => tickerOf(tk) + " " + (o === Infinity ? "held" : nyLabel(o))).join(", ")); }
+      setView(days(k0, dates.length - 1, $("stockInterval").value), true); paint();
+      const C = await stand(FRONT), stacked = stackMode === "traded";
       const by = heldIn(C), want = firstOrder(by), M = chartListModel.value, order = M.ordered, B = btLegs.value, mS = B.sleeves;
       const gone = [...new Set(C.bt.legs.map(L => L.ticker))].filter(tk => !by.has(tk));   // held by the run, but only outside the window
-      const rowsOk = JSON.stringify(order) === JSON.stringify(want) && gone.length > 0 && gone.every(tk => !order.includes(tk));
+      const rowsOk = JSON.stringify(order) === JSON.stringify(want) && gone.length > 0 && gone.every(tk => !order.includes(tk)) && by.size > 0;
       const W = Object.fromEntries(order.map(tk => [tk, wantReads(C, tk, by.get(tk) || [])]));
       const stripOwn = b => { const T2 = [...b.querySelectorAll("text.tstripTot")]; return b.querySelectorAll("rect.tstrip").length > 0 && T2.length > 0 && T2.every(e => !/\u2026/.test(e.textContent)); };   // the strip's own figures landed: no total on its way ('\u2026') or working - a held strip's bands are another ask's
       const landedRow = b => { const tk = b._ch && b._ch.t, D = readsDrawn(tk), Wt = W[tk] || {}; return !!tk && stripOwn(b) && Object.keys(Wt).every(id => D[id] && D[id].data.length === Wt[id].lines); };
@@ -10759,7 +10840,7 @@
       const EP = btModel.value.E, hEnd = EP.bt.held[EP.bt.b], nEnd = hEnd && typeof hEnd === "object" ? Object.keys(hEnd).length : 0, atEnd = nyLabel(EP.bt.ends[EP.bt.ends.length - 1]);
       const wantPane = nEnd ? nEnd + " names held at " + atEnd : "CASH at " + atEnd, wantStack = order.length + " names traded in this window";
       const countsOk = $("sideHead").textContent.includes(wantPane) && $("stockRange").textContent.includes(wantStack);
-      note = "stacked by the pick " + stacked + " · " + FRONT + ": rows " + order.map(tickerOf).join(", ") + " (held in the window, first entered: " + want.map(tickerOf).join(", ") + "; held only outside it: " + gone.map(tickerOf).join(", ") + ": " + rowsOk + ") · drawn " + seen + (seen ? "" : seeSaid)
+      note = "stacked by the pick " + stacked + " · the window from " + dates[k0] + " (the day after " + tickerOf(firstGone[0]) + "'s last leg ended) to the last day · " + FRONT + ": rows " + order.map(tickerOf).join(", ") + " (held in the window, first entered: " + want.map(tickerOf).join(", ") + "; held only outside it: " + gone.map(tickerOf).join(", ") + ": " + rowsOk + ") · drawn " + seen + (seen ? "" : seeSaid)
         + " · " + rows.map(r => r.tk + ": lanes " + r.lanes + " (the sleeves that held it there " + r.want + "), " + r.matched + "/" + r.boxes + " boxes' bands their gain, holds " + r.holds + ", reads " + r.ids + " (its rules' " + r.wids + ") saying " + r.said + (r.saidOk ? "" : " (want " + r.wsaid + ")")).join(" · ")
         + (bad.length ? " · WRONG " + bad.slice(0, 4).join("; ") : "") + " · nothing above a row's header " + aboveOk
         + " · the counts say '" + wantPane + "' and '" + wantStack + "' " + countsOk + (countsOk ? "" : " (the pane's head: " + $("sideHead").textContent.slice(0, 120) + " · the range line: " + $("stockRange").textContent.slice(0, 140) + ")");
@@ -11991,17 +12072,20 @@
         return !!q2 && !!ttl && ttl.textContent.length > 0 && (!chip || (q2.getAttribute("fill") === chip.color && ttl.textContent === indLabel(chip))) && +q2.getAttribute("x") + 8 <= +el.getAttribute("x") - el.getComputedTextLength() + 2; });
       const sw_ = () => document.querySelector("#priceChart text.tstripSw");
       const totsOn = [...document.querySelectorAll("#priceChart text.tstripTot")].map(el => el.getAttribute("data-src") + el.textContent).sort().join("|"), nOn = document.querySelectorAll("#priceChart rect.tstrip").length, wasOn = _stripMerge === true && !!sw_() && sw_().textContent.startsWith("\u2611");
+      const waitOn = [...document.querySelectorAll("#priceChart text.tstripTot")].filter(el => /\u2026/.test(el.textContent)).map(el => el.getAttribute("data-src") + el.textContent);   // a total on its way at the first read, if any (the note names it)
       sw_().dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
       await until(() => { const bs = [...document.querySelectorAll("#priceChart rect.tstrip")]; return bs.length > 0 && bs.every(el => +el.getAttribute("data-n") === 1) && [...document.querySelectorAll("#priceChart text.tstripTot")].every(el => !/…/.test(el.textContent)); }, 20000); paint();   // the streaks are served: the switch's own figures land a round trip later (meanwhile a strip held from an earlier ask of the same setting draws, its totals waiting)
       const offBands = [...document.querySelectorAll("#priceChart rect.tstrip")], totsOff = [...document.querySelectorAll("#priceChart text.tstripTot")].map(el => el.getAttribute("data-src") + el.textContent).sort().join("|");
       const nearSum = (() => { const tt = document.querySelector("#priceChart text.tstripTot"), ss = sw_(); return !!tt && !!ss && Math.abs(+ss.getAttribute("x") - +tt.getAttribute("x")) < 1 && +ss.getAttribute("y") < +tt.getAttribute("y") && +tt.getAttribute("y") - +ss.getAttribute("y") < 60; })();
-      const switchOk = nearSum && wasOn && _stripMerge === false && sw_().textContent.startsWith("\u2610") && offBands.every(el => +el.getAttribute("data-n") === 1) && offBands.length >= nOn && totsOff === totsOn;
+      const swParts = { nearSum, wasOn, mergeOff: _stripMerge === false, boxOff: sw_().textContent.startsWith("\u2610"), oneEach: offBands.every(el => +el.getAttribute("data-n") === 1), moreOff: offBands.length >= nOn, sameTotals: totsOff === totsOn };
+      const switchOk = Object.values(swParts).every(Boolean);
+      const switchWhy = switchOk ? "" : " [" + Object.entries(swParts).map(([k2, v2]) => k2 + "=" + v2).join(" ") + " \u00b7 totals on " + totsOn + " \u00b7 off " + totsOff + " \u00b7 bands on " + nOn + ", off " + offBands.length + " \u00b7 a total on its way at the first read: " + (waitOn.length ? waitOn.join(", ") : "none") + "]";
       sw_().dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
       await until(() => document.querySelectorAll("#priceChart rect.tstrip").length === nOn, 20000); paint();
       const backOn = _stripMerge === true && document.querySelectorAll("#priceChart rect.tstrip").length === nOn;
       const merged = [...document.querySelectorAll("#priceChart rect.tstrip")].map(el => +el.getAttribute("data-n")), mergedOk = merged.every(n2 => n2 >= 1);   // a long-only reader rarely has touching reds: the count is checked, a streak is not demanded
       ok = srcs.size === 3 && srcs.has("strategy") && ys.size === 3 && colourOk && floorOk && fullOk && numOk && pitchOk && lbls.length > 0 && totOk && noRedRun && mergedOk && switchOk && backOn && srcOk;
-      note = "every sum names its source (a square in the chip's colour, the chip's name on hover)=" + srcOk + " | the streak switch: off = one band per trade with the same totals=" + switchOk + ", back on=" + backOn + " · streaks collapsed, gains and losses alike (neighbours always differ in colour)=" + noRedRun + ", " + merged.filter(n2 => n2 > 1).length + " streak bands · totals " + tots.map(t => t.src + " " + t.txt).join(", ") + " = each row's bands multiplied through: " + totOk + " · " + strips.length + " bands, sources " + [...srcs].join(",") + " on " + ys.size + " rows · colour follows the sign=" + colourOk + " · floor 0.5=" + floorOk + " · each source's largest at full=" + fullOk + " · numbers above the bands, room permitting (" + lbls.length + " of " + strips.length + " wanted " + want.size + ")=" + numOk + numWhy + " · rows 14 px apart=" + pitchOk + runSaid;
+      note = "every sum names its source (a square in the chip's colour, the chip's name on hover)=" + srcOk + " | the streak switch: off = one band per trade with the same totals=" + switchOk + switchWhy + ", back on=" + backOn + " · streaks collapsed, gains and losses alike (neighbours always differ in colour)=" + noRedRun + ", " + merged.filter(n2 => n2 > 1).length + " streak bands · totals " + tots.map(t => t.src + " " + t.txt).join(", ") + " = each row's bands multiplied through: " + totOk + " · " + strips.length + " bands, sources " + [...srcs].join(",") + " on " + ys.size + " rows · colour follows the sign=" + colourOk + " · floor 0.5=" + floorOk + " · each source's largest at full=" + fullOk + " · numbers above the bands, room permitting (" + lbls.length + " of " + strips.length + " wanted " + want.size + ")=" + numOk + numWhy + " · rows 14 px apart=" + pitchOk + runSaid;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); signalIndId = sigWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
     log(ok, "trade strip: every trade rectangle lays a green or red band along the bottom, one row per source - each reader chip and the Signal test's trades - the intensity relative to the source's largest trade, its percentage above it where it fits", note);
