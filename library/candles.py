@@ -1964,6 +1964,7 @@ def _reach_selftest(chk):
     real = (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now_ns, XT.frozen, globals()["_held"], globals()["_live"])
     asks = []
     got, kbs, said, eng = {}, {}, {}, {}
+    past_now = ((None, None), (None, None))
     import timeline as TL
 
     class _Hand(TL.StoreSource):                                                            # the engine's source over the hand store: nothing of the world's held
@@ -2023,7 +2024,9 @@ def _reach_selftest(chk):
         arc.add(rep("1day", pf.MARKET, week[2], week[2], [rec_day("A", week[2]), rec_day("C", week[2])], et(week[3], "00:45")))   # Wednesday asked again, 00:45
         cs.refresh_market("1D")
         kbs["seen past its end"] = kb_at(et(week[3], "00:20"))
-        kbs["a day never asked behind"] = kb_at(et(week[4], "10:00"))                  # Friday 10:00: Friday nothing asked, Thursday never asked, Wednesday seen whole
+        kbs["a day never asked behind"] = kb_at(et(week[4], "10:00"))
+        XT.now_ns = lambda: et(week[3], "05:00")                                            # THE INSTANCE'S MOMENT BOUNDS EVERY READ: on a clock at Thursday 05:00, Friday 10:00 asked is Thursday 05:00
+        past_now = (known_by(et(week[4], "10:00")), known_by(et(week[3], "05:00")))                  # Friday 10:00: Friday nothing asked, Thursday never asked, Wednesday seen whole
         engine_at("seen past its end", et(week[3], "00:20"))
         engine_at("a day never asked behind", et(week[4], "10:00"))
         said = {w_: words(wed_end, kb_[0], SESSION) for w_, kb_ in kbs.items()}
@@ -2045,6 +2048,8 @@ def _reach_selftest(chk):
         and kbs.get("past its end, seen short") == (et(week[2], "23:36") - arc.FEED_DELAY, None) and said.get("seen past its end") == (False, True)
         and kbs.get("a day never asked behind") == (end_of(week[3]), None),
         ({w_: (XT.wall(kb_[0]), kb_[1]) for w_, kb_ in kbs.items()}, said))
+    chk("A MOMENT AFTER NOW IS NOW (known_by): on a clock at Thursday 05:00, what the data reaches by Friday 10:00 is what it reaches by Thursday 05:00",
+        past_now[0] == past_now[1] and past_now[0][0] is not None, [(XT.wall(r_), s_) for r_, s_ in past_now] if past_now[0][0] is not None else past_now)
     chk("THE ENGINE STEPS EXACTLY THE SERVED CANDLES THAT ARE WHOLE (2026-11-10): at each state the engine - a Door over the same records - "
         "knows Wednesday's day candle exactly when the served words call it whole, and its reach is the served one (known_by): at Thursday 00:10, Wednesday seen to "
         "23:06, both 23:06 - the engine's reach no longer the day begun since (it said Thursday 00:00)",

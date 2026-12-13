@@ -2612,7 +2612,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 import candles as _candles
                 ds = _dq._load(); mx_ = ds["matrix"]
                 use1 = (q.get("v1") or ["0"])[0] == "1"; use2 = (q.get("v2") or ["0"])[0] == "1"; last = (q.get("not") or [""])[0]
-                names = _sp_names(ds); dealt = None
+                named = (q.get("key") or [""])[0]                    # A CASE BY ITS KEY (the key a dealt case carries, `not`'s word): that case if the world as held has it, else none
+                names = [named.split("|")[0]] if named else _sp_names(ds); dealt = None
                 parts, _pool = _candles.parts_of_eth("0")
                 for tries in range(60):
                     t = names[_rnd.randrange(len(names))]
@@ -2622,7 +2623,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                         M = _world.matrix(ds, "full", _dq.FLOOR, mx_["size"], int(mx_["starts"][0]), int(mx_["ends"][-1]), parts, ids=[t])   # the name's own candles over the kept history
                         cc = _tape.wall_cases(_tape.columns(M, M.m - 1, t)); cc["starts"] = M.starts; cc["ends"] = M.ends; _WALLCASES.put(ck, cc)
                     cases = (cc["v1"] if use1 else []) + (cc["v2"] if use2 else [])
+                    if named:
+                        cases = [c_ for c_ in cases if f"{t}|{c_['t']}|{c_['ver']}" == named]
                     if not cases:
+                        if named:
+                            break
                         continue
                     cs = cases[_rnd.randrange(len(cases))]; key = f"{t}|{cs['t']}|{cs['ver']}"
                     if key == last and tries < 59:

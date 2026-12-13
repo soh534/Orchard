@@ -4,11 +4,13 @@ exists, whatever any ask names. A research agent is to work in an instance whose
 judged on the candles after it, so a read that reaches past the instance's now is the judge's answer leaking into the work.
 
 The rig stands two real proving instances (app/proving.py env: the machine's frozen data, never live, never the dev server) one after
-the other: EARLY, pinned four weeks before the world's last candle (a moment no stored candle straddles: proving.stands), and END, pinned
-at the world's last candle end (the instance every suite stands on today). It asks EVERY route the page can ask - the routes are read
-from the server's own handler (serve.py Handler._get1), so a route added later is asked or the rig fails naming it - each with no moment,
-a moment before now, now, a moment after now and the world's last end, at two candle sizes and for a security that split after EARLY's
-moment and one that did not. A route's recipe says what kind of reply it is:
+the other: EARLY, pinned whole weeks before the world's last candle - at least four, and before the newest fact of every store beside
+the candles (moments) - at a moment no stored candle straddles (proving.stands), and END, pinned at the world's last candle end (the
+instance every suite stands on today). It asks EVERY route the page can ask - the routes are read from the server's own handler
+(serve.py Handler._get1), so a route added later is asked or the rig fails naming it - each with no moment, a moment before now, now, a
+moment after now and the world's last end, at two candle sizes, for a security that split after EARLY's moment and one that did not, and
+for the companies whose filings the stores learned between the two (derived from the stores). A route's recipe says what kind of reply
+it is:
 
   data      the market's facts as known at a moment: no candle end, slot, fill, mark, membership or figure in the reply may lie after the
             instance's moment (a number that is a moment in milliseconds or nanoseconds, or a date label, later than it); a moment the ask
@@ -21,10 +23,14 @@ moment and one that did not. A route's recipe says what kind of reply it is:
 
 and the split check: what EARLY serves of the security that split after its moment, in the units of its moment (the split not yet known)
 or not - KNOWN in this file while the cube's cells carry every split the facts know (THE INSTANCE'S MOMENT BOUNDS EVERY READ in
-docs/design_log.md). --keep F writes END's replies; --against F compares END's replies with a kept file (today's code against a change:
-the same asks on the world's end unchanged).
+docs/design_log.md). AN ASK PROVES A CUT ONLY IF THE SAME ASK ON THE WORLD'S END ANSWERS SOMETHING LATER THAN EARLY'S MOMENT: a data or
+schedule route none of whose asks does fails ("this ask proves nothing"), unless the store it reads is absent on this machine (ABSENT,
+said by name). --keep F writes END's replies; --against F compares END's replies with a kept file (today's code against a change: the
+same asks on the world's end unchanged).
 
   python app/moment_rig.py [--keep F | --against F] [--only /route,/route]      ORCHARD_LOCAL=E:\\Code\\Orchard\\.local (the machine's data)
+  python app/moment_rig.py --routes      the route table against the recipes alone (pure, seconds): the gate's rig; the supervisor's
+                                         nightly runs the whole harness beside the suite (supervisor.GATE_NIGHTLY)
 """
 import ast
 import json
@@ -49,7 +55,8 @@ ASK_S = 1200                               # one ask's cap: a tree at a moment n
 WEEK_MS = 7 * 86_400_000
 
 # route -> (kind, why, [templates]). {T}: a moment (the k={T} pair dropped for "no moment"), {A}: a start well before every moment,
-# {B}: a moment before EARLY's now, {RES}: each size, {SID}: each security, {SPEC}: a saved strategy over a universe, {BENCH}: SPY's id.
+# {B}: a moment before EARLY's now, {RES}: each size, {SID}: each security, {SPEC}: a saved strategy over a universe, {BENCH}: SPY's id,
+# {FID}: each company whose filings the stores learned between EARLY and the world's end, {WKEY}: a dealt case born between them.
 RECIPES = {
     "/asks": ("state", "the process's asks and their wall-clock times", ["/asks"]),
     "/wants": ("state", "the cubes and files this process's reads asked for", ["/wants"]),
@@ -71,7 +78,7 @@ RECIPES = {
     "/indicators": ("data", "an indicator over a security's candles", ["/indicators?ticker={SID}&res={RES}&eth=0&ind=sma:20,rsi:14&t0={A}&t1={T}"]),
     "/profile": ("data", "volume at price over a window", ["/profile?ticker={SID}&res={RES}&eth=0&t0={A}&t1={T}&src=vol&i0=0&i1=40&nbins=32"]),
     "/setups": ("data", "the setup screen at a moment", ["/setups?b={T}&win=-21&res=1D"]),
-    "/wallcase": ("data", "a dealt case of the market's past", ["/wallcase"]),
+    "/wallcase": ("data", "a dealt case of the market's past", ["/wallcase?v1=1&v2=1", "/wallcase?v1=1&v2=1&key={WKEY}"]),
     "/quiz": ("data", "a round of the quiz: a cut and what followed it", ["/quiz?hzn=21", "/quiz?ticker={SID}&cut={B}&hzn=21"]),   # its `after`: CALENDAR below
     "/saved": ("state", "the saved strategies", ["/saved"]),
     "/lines": ("state", "the saved lines", ["/lines"]),
@@ -86,10 +93,10 @@ RECIPES = {
     "/drawdowns": ("data", "the market's drawdowns", ["/drawdowns"]),
     "/cancel": ("state", "a cancel", ["/cancel?job=moment-rig-none"]),
     "/progress": ("state", "the jobs' progress", ["/progress?jobs=moment-rig-none"]),
-    "/lineages": ("data", "the lineages in force at a moment", ["/lineages?set=sp500&win=63&res=1D&b={T}"]),
+    "/lineages": ("data", "the lineages in force at a moment", ["/lineages?set=sp500&win=63&res=1D&cad=1M&b={T}"]),
     "/superclusters": ("data", "the superclusters at a moment", ["/superclusters?set=sp500&as_of={T}&window=63&res=1D"]),
     "/ranking": ("data", "a universe ranked by a measure at a moment", ["/ranking?set=sp500&as_of={T}&measure=return&window=21&res=1D"]),
-    "/derive": ("data", "a measure over a stretch", ["/derive?name=return&set=sp500&b={T}&win=-21&res={RES}", "/derive?name=return&set=sp500&b={B}&win=+21&res=1D", "/derive?name=dollarvol&set=world&b={T}&win=-21&res=1D"]),
+    "/derive": ("data", "a measure over a stretch", ["/derive?name=return&set=sp500&b={T}&win=-21&res={RES}", "/derive?name=return&set=sp500&b={B}&win=%2B21&res=1D", "/derive?name=dollarvol&set=world&b={T}&win=-21&res=1D"]),
     "/gderive": ("data", "a measure over a tree's territories", ["/gderive?name=return&kind=tree&swin=63&sres=1D&sb={T}&b={T}&win=-21&set=sp500&res=1D"]),
     "/world": ("data", "the tree at a moment", ["/world?set=sp500&win=63&res=1D&b={T}"]),
     "/predict": ("data", "the net's answers over a forward window", ["/predict?set=sp500&win=63&res=1D&b={B}&h=%2B21", "/predict?meta=1"]),
@@ -99,16 +106,21 @@ RECIPES = {
     "/books": ("account", "the trader's books as their ledgers stand now - the trader machine's when this one views", []),
     "/portfolio": ("account", "the broker's account: asking it calls IBKR", []),
     "/events": ("schedule", "the market's announced events: dated ahead, as the feed was learned", ["/events"]),
-    "/fin": ("data", "a company's statements", ["/fin?ticker={SID}"]),
-    "/guidance": ("data", "a company's guidance", ["/guidance?ticker={SID}"]),
-    "/fundamentals": ("data", "a company's fundamentals", ["/fundamentals?ticker={SID}"]),
+    "/fin": ("data", "a company's statements", ["/fin?ticker={FID}"]),
+    "/guidance": ("data", "a company's guidance", ["/guidance?ticker={FID}"]),
+    "/fundamentals": ("data", "a company's fundamentals", ["/fundamentals?ticker={FID}"]),
     "/": ("state", "the page", ["/"]),
     "/subsectors.json": ("state", "the subsectors' words", ["/subsectors.json"]),
     "/index.html": ("state", "the page", ["/index.html"]),
 }
-CALENDAR = {"/quiz": {"after": "the reveal window's end: the calendar laid ten candles past the horizon's end, the page's chart window, no fact"}}
+CALENDAR = {"/quiz": {"after": "the reveal window's end: the calendar laid ten candles past the horizon's end, the page's chart window, no fact"},
+            "/derive": {"$.laid.b": "a stretch's end: a forward window (win=+n) is the calendar's n candles after b, read as far as the data reaches by now",
+                        "$.to": "the trading day of a stretch's end, the same calendar end in words"}}   # a key by name anywhere, or by its whole path
 UNSTEADY = {"/asks": "the process's own asks: ports and wall-clock times", "/datastatus": "the moment the status was checked",
-            "/proving": "the code's digest: the change itself", "/vocab": "the room left on the disk", "/quiz?hzn=21": "a round dealt at random"}
+            "/proving": "the code's digest: the change itself", "/vocab": "the room left on the disk", "/quiz?hzn=21": "a round dealt at random",
+            "/wallcase?v1=1&v2=1": "a case dealt at random"}
+ABSENT = {"/predict": "no film and no ledger on this machine (film.newest, deepnet.runs): nothing to read, so nothing read past the moment - its cut "
+                      "(a film or a ledger is known from the moment it was written) is unproven here"}
 KNOWN = {"split": "the cube's cells carry every split the facts know, a split after the instance's moment included; dq.series and a read of "
                   "the store divide it out, a candle the world holds (held_rows, world.matrix's views) does not - a different world (cells laid "
                   "as of the moment, or a per-record factor where every cell leaves the cube and in the identity a derivation is kept by)"}
@@ -128,11 +140,84 @@ def routes():
 
 
 def moments(end_ms):
-    """EARLY (four weeks before the world's last candle end, refused unless an instance stands there), a moment a week before it, a week
-    after it, the world's end, and a start well before them all (epoch ms)."""
+    """EARLY - whole weeks before the world's last candle end, at least four, and before the newest fact each store beside the candles
+    learned by the world's end (stores_newest), so every store has something after EARLY to leak and the asks can prove its cut; refused
+    unless an instance stands there - a moment a week before it, a week after it, the world's end, and a start well before them all (ms)."""
     import proving
-    early = proving.stands(end_ms - 4 * WEEK_MS)
+    newest = min(t for t in stores_newest().values() if t <= end_ms * 1_000_000)
+    k = 4
+    while (end_ms - k * WEEK_MS) * 1_000_000 >= newest:
+        k += 1
+    early = proving.stands(end_ms - k * WEEK_MS)
     return {"early": early, "before": early - WEEK_MS, "after": early + WEEK_MS, "end": end_ms, "start": early - 17 * WEEK_MS}
+
+
+def stores_newest():
+    """The moment each store beside the candles and the world learned its newest fact (ns): the guidance cache (an entry born with its
+    announcement, fundq.born) and the events feed (when it was written)."""
+    import fundq
+    import fileio
+    import paths
+    out = {}
+    g = paths.CACHE_ROOT / "guid"
+    births = []
+    for f in (sorted(g.glob("*.json")) if g.exists() else []):
+        at = {e["d"]: e["at"] for e in fundq._announced(f.stem, every=True)}
+        learned = int(fileio.stat(f).st_mtime * 1e9)
+        births += [fundq.born(at.get(k), {"_learned": learned}) for k in fileio.read_json(f)]
+    if births:
+        out["guidance"] = max(births)
+    ev = paths.CACHE_ROOT / "events.json"
+    if ev.exists():
+        out["events"] = int(fileio.stat(ev).st_mtime * 1e9)
+    return out
+
+
+def filed_between(early_ms, end_ms):
+    """The companies whose filings the stores learned between EARLY and the world's end, by id: one with a quarter announced then (the
+    QUARTERS store holding a quarter ended before that announcement), one with a guidance entry born then - read from the stores as
+    they stand, never through the writer (which may ask the filings service)."""
+    import dataset_query as dq
+    import fileio
+    import fundq
+    import paths
+    lo, hi = early_ms * 1_000_000, end_ms * 1_000_000
+    out = []
+    for f in sorted(paths.QUARTERS.glob("*.json")):
+        ann = [e for e in fundq._announced(f.stem, every=True) if lo < e["at"] <= hi]
+        if not ann:
+            continue
+        q = fileio.read_json(f).get("q") or []
+        if any((r.get("end") or "") < ann[0]["d"] for r in q) and dq.holder_of(f.stem):
+            out.append(dq.holder_of(f.stem))
+            break
+    g = paths.CACHE_ROOT / "guid"
+    for f in (sorted(g.glob("*.json")) if g.exists() else []):
+        at = {e["d"]: e["at"] for e in fundq._announced(f.stem, every=True)}
+        learned = int(fileio.stat(f).st_mtime * 1e9)
+        if any(lo < fundq.born(at.get(k), {"_learned": learned}) <= hi for k in fileio.read_json(f)) and dq.holder_of(f.stem):
+            out.append(dq.holder_of(f.stem))
+            break
+    return tuple(out)
+
+
+def case_between(early_ms, end_ms, ids):
+    """The key of a dealt case (serve's /wallcase: name|slot|version) whose candle ends between EARLY and the world's end, read from the
+    world as it stands - None when none of `ids` holds one."""
+    import candles
+    import dataset_query as dq
+    import tape
+    import world
+    ds = dq._load()
+    mx = ds["matrix"]
+    parts, _pool = candles.parts_of_eth("0")
+    for t in ids:
+        M = world.matrix(ds, "full", dq.FLOOR, mx["size"], int(mx["starts"][0]), int(mx["ends"][-1]), parts, ids=[t])
+        cc = tape.wall_cases(tape.columns(M, M.m - 1, t))
+        for c in cc["v1"] + cc["v2"]:
+            if early_ms * 1_000_000 < int(M.ends[c["t"]]) <= end_ms * 1_000_000:
+                return "%s|%s|%s" % (t, c["t"], c["ver"])
+    return None
 
 
 def split_after(early_ms, end_ms):
@@ -212,8 +297,10 @@ def later(obj, moment_ms, own, path="$", calendar=()):
             return
         if isinstance(x, dict):
             for k, v in x.items():
-                if k not in calendar:
-                    walk(v, "%s.%s" % (p, k))
+                if k in calendar or "%s.%s" % (p, k) in calendar:
+                    continue
+                walk(str(k), "%s{key}" % p)                              # a key names a fact too (a guidance entry is keyed by its filing's label)
+                walk(v, "%s.%s" % (p, k))
         elif isinstance(x, list):
             for i, v in enumerate(x):
                 walk(v, "%s[%d]" % (p, i))
@@ -235,7 +322,7 @@ def later(obj, moment_ms, own, path="$", calendar=()):
 def expand(template, ctx, at_ms):
     """The asks one template makes: each size, each security, each moment -> [(the variant's words, the path, its own moments in ms)]."""
     ress = SIZES if "{RES}" in template else (None,)
-    sids = ctx["sids"] if "{SID}" in template else (None,)
+    sids = ctx["sids"] if "{SID}" in template else (ctx["fids"] if "{FID}" in template else (None,))
     ts = ("none", "before", "now", "after", "end") if "{T}" in template else (None,)
     q = lambda v: urllib.parse.quote(v, safe="")
     gains = ";".join("ticker=%s&res=%s&eth=0" % (s, SIZES[0]) for s in ctx["sids"])
@@ -251,111 +338,173 @@ def expand(template, ctx, at_ms):
                     t = {"before": ctx["before"], "now": at_ms, "after": ctx["after"], "end": ctx["end"]}[tw]
                     p = p.replace("{T}", str(t))
                     own.append(t)
-                p = (p.replace("{RES}", res or "").replace("{SID}", q(sid or "")).replace("{A}", str(ctx["start"])).replace("{B}", str(ctx["before"]))
+                p = (p.replace("{RES}", res or "").replace("{SID}", q(sid or "")).replace("{FID}", q(sid or "")).replace("{WKEY}", q(ctx["wkey"] or "")).replace("{A}", str(ctx["start"])).replace("{B}", str(ctx["before"]))
                      .replace("{SPEC}", q(ctx["spec"])).replace("{BENCH}", q(ctx["bench"])).replace("{GAINS}", q(gains)))
                 words = " ".join(x for x in (res, sid, None if tw is None else "moment:" + tw) if x)
                 out.append((words, p, own, (template, res, sid), tw, None if tw in (None, "none") else own[-1]))
     return out
 
 
+def table(log=print):
+    """THE ROUTE TABLE AGAINST THE RECIPES (pure, seconds - the gate's rig): every route of serve.py's handler has a recipe, no recipe names
+    a route the handler no longer has, every recipe's kind is one of the words."""
+    found = routes()
+    missing = [r for r in found if r not in RECIPES]
+    gone = [r for r in RECIPES if r not in found]
+    odd = [r for r, v in RECIPES.items() if v[0] not in ("data", "calendar", "schedule", "state", "account")]
+    for r in missing:
+        log("FAIL %s: a route of the server's handler the rig does not ask - give it a recipe (app/moment_rig.py RECIPES)" % r)
+    for r in gone:
+        log("FAIL %s: a recipe for a route the server's handler no longer has" % r)
+    for r in odd:
+        log("FAIL %s: a recipe whose kind is not one of data, calendar, schedule, state, account" % r)
+    acct = [r for r in found if RECIPES.get(r, ("",))[0] == "account"]
+    log("the routes: %d read from serve.py Handler._get1, %d asked, %d the account's and never asked (%s)" % (len(found), len(found) - len(acct), len(acct), ", ".join(acct)))
+    return found, not (missing or gone or odd)
+
+
 def run(log=print, keep=None, against=None, only=None):
     import proving
     import dataset_query as dq
     import exchange_time as XT
-    ok = True
-    found = routes()
-    missing = [r for r in found if r not in RECIPES]
-    gone = [r for r in RECIPES if r not in found]
-    for r in missing:
-        log("FAIL %s: a route of the server's handler the rig does not ask - give it a recipe" % r)
-    for r in gone:
-        log("FAIL %s: a recipe for a route the server's handler no longer has" % r)
-    ok &= not missing and not gone
-    acct = [r for r in found if RECIPES.get(r, ("",))[0] == "account"]
-    log("the routes: %d read from serve.py Handler._get1, %d asked, %d the account's and never asked (%s)" % (len(found), len(found) - len(acct), len(acct), ", ".join(acct)))
+    found, ok = table(log)
     end_ms = proving.moment()
     mo = moments(end_ms)
     moved = split_after(mo["early"], end_ms)
     spy = dq.holder_of("SPY")
+    fids = filed_between(mo["early"], end_ms)
+    wkey = case_between(mo["early"], end_ms, [moved, spy] + [m["t"] for m in dq._load()["recs"] if m.get("holder")][:60])
     if moved is None or spy is None:
         log("FAIL no S&P security split between %s and %s, or no SPY" % (XT.wall(mo["early"] * 1_000_000), XT.wall(end_ms * 1_000_000)))
         return False
-    log("EARLY stands at %s, END at %s; the security that split after EARLY: %s; beside it %s" % (XT.wall(mo["early"] * 1_000_000), XT.wall(end_ms * 1_000_000), moved, spy))
-    kept_end = {}
+    log("EARLY stands at %s (before the newest fact of each store beside the candles: %s), END at %s; split after EARLY: %s; beside it %s; filings "
+        "learned between them: %s; a case dealt between them: %s" % (XT.wall(mo["early"] * 1_000_000), ", ".join("%s %s" % (k, XT.wall(v)) for k, v in stores_newest().items()),
+                                                                       XT.wall(end_ms * 1_000_000), moved, spy, ", ".join(fids) or "none", wkey or "none"))
+    replies = {"EARLY": {}, "END": {}}
+    leaks = {}
+    count = {}
     for name, at in (("EARLY", mo["early"]), ("END", end_ms)):
-        if against is None and keep is None and name == "END":
-            continue
         t0 = time.time()
         srv = Server(at, log=lambda *_: None)
         log("%s: the instance on port %d answered in %.0f s" % (name, srv.port, time.time() - t0))
         try:
             saved = json.loads(srv.ask("/saved")[1])
             spec = next((r["spec"] for r in saved["strategies"].values() if r.get("spec") and (r.get("universe") or {}).get("kind") == "sectorfunds"), "")
-            ctx = dict(mo, sids=(moved, spy), spec=spec, bench=spy)
+            ctx = dict(mo, sids=(moved, spy), fids=fids, wkey=wkey, spec=spec, bench=spy)
             for route in found:
                 kind, why, temps = RECIPES.get(route, ("", "", []))
                 if only and route not in only:
                     continue
-                leaks, n, worst = [], 0, 0.0
                 for tmpl in temps:
                     by = {}                                              # (template, size, security) -> {moment's words: (the moment, the reply)}
                     for words, path, own_ms, grp, tw, t_ in expand(tmpl, ctx, at):
-                        code, body, secs = srv.ask(path)
-                        n += 1
-                        worst = max(worst, secs)
-                        if name == "END":
-                            kept_end[path] = body.decode("utf-8", "replace")
+                        code, body, _secs = srv.ask(path)
+                        count[route] = count.get(route, 0) + (name == "EARLY")
+                        replies[name][path] = (code, body, own_ms, tw)
+                        if name != "EARLY" or kind not in ("data", "schedule"):
+                            continue
                         if kind == "schedule":
                             learned = (json.loads(body) if code == 200 else {}).get("date")
                             if learned is not None and learned > XT.wall((at - 1) * 1_000_000)[:10]:
-                                leaks.append("%s -> learned %s, after the moment" % (path, learned))
-                            continue
-                        if kind != "data":
+                                leaks.setdefault(route, []).append("%s -> learned %s, after the moment" % (path, learned))
                             continue
                         by.setdefault(grp, {})[tw] = (t_, body)
                         try:
                             obj = json.loads(body)
                         except Exception:
-                            leaks.append("%s: not JSON (%d)" % (words, code))
+                            leaks.setdefault(route, []).append("%s: not JSON (%d)" % (words, code))
                             continue
-                        own = {"ms": set(int(x) for x in own_ms), "labels": set()}
-                        for x in own_ms:
-                            own["labels"] |= {XT.wall(int(x) * 1_000_000)[:10], XT.wall((int(x) - 1) * 1_000_000)[:10]}
-                        got = later(obj, at, own, calendar=CALENDAR.get(route, {}))
+                        got = later(obj, at, owns(own_ms), calendar=CALENDAR.get(route, {}))
                         if got:
-                            leaks.append("%s -> %s" % (path[:110], "; ".join(got[:3])))
+                            leaks.setdefault(route, []).append("%s -> %s" % (path[:110], "; ".join(got[:3])))
                     for grp, d in by.items():                            # A MOMENT AFTER NOW IS NOW: nothing after the instance's now exists, so an ask naming a later moment answers what the same ask at now answers
                         for tw in ("after", "end"):
                             if "now" in d and tw in d and d[tw][0] > at:
                                 where = differs(d["now"], d[tw], at)
                                 if where:
-                                    leaks.append("%s at %s answers otherwise than at now: %s" % (grp[0][:70], tw, where))
-                if name != "EARLY":
-                    continue
-                if kind in ("data", "schedule") and leaks:
-                    ok = False
-                    log("FAIL %s (%s) reads past the instance's moment, %d of %d asks: %s" % (route, why, len(leaks), n, " | ".join(leaks[:3])))
-                elif kind in ("data", "schedule"):
-                    log("PASS %s (%s): %d asks, nothing after the moment (slowest %.1f s)" % (route, why, n, worst))
-                elif kind == "account":
-                    log("NOT ASKED %s (%s)" % (route, why))
-                else:
-                    log("PASS %s (%s, %s): %d asks answered" % (route, kind, why, n))
+                                    leaks.setdefault(route, []).append("%s at %s answers otherwise than at now: %s" % (grp[0][:70], tw, where))
             if name == "EARLY":
                 ok &= split_check(srv, moved, mo, log)
         finally:
             srv.stop()
+    for route in found:                                                  # each route's verdict, once both instances answered
+        kind, why, _temps = RECIPES.get(route, ("", "", []))
+        if only and route not in only:
+            continue
+        if kind == "account":
+            log("NOT ASKED %s (%s)" % (route, why))
+            continue
+        if kind not in ("data", "schedule"):
+            log("PASS %s (%s, %s): %d asks answered" % (route, kind, why, count.get(route, 0)))
+            continue
+        if leaks.get(route):
+            ok = False
+            log("FAIL %s (%s) reads past the instance's moment, %d of %d asks: %s" % (route, why, len(leaks[route]), count.get(route, 0), " | ".join(leaks[route][:3])))
+            continue
+        proof = proves(route, kind, replies, mo["early"])
+        if proof:
+            log("PASS %s (%s): %d asks, nothing after the moment; proven by %s" % (route, why, count.get(route, 0), proof))
+        elif route in ABSENT and absent(route):
+            log("ABSENT %s: %s" % (route, ABSENT[route]))
+        else:
+            ok = False
+            log("FAIL %s (%s): this ask proves nothing - no ask of it answers, on the world's end, anything after EARLY's moment, so EARLY's "
+                "silence is the sample's, not a cut's" % (route, why))
     if keep is not None:
-        Path(keep).write_text(json.dumps(kept_end, sort_keys=True), encoding="utf-8")
-        log("END's replies kept: %s (%d asks)" % (keep, len(kept_end)))
+        Path(keep).write_text(json.dumps({p_: v[1].decode("utf-8", "replace") for p_, v in replies["END"].items()}, sort_keys=True), encoding="utf-8")
+        log("END's replies kept: %s (%d asks)" % (keep, len(replies["END"])))
     if against is not None:
         was = json.loads(Path(against).read_text(encoding="utf-8"))
-        moved_ = [p for p in sorted(was) if p in kept_end and steady(was[p]) != steady(kept_end[p]) and p not in UNSTEADY and p.split("?")[0] not in UNSTEADY]
+        now_ = {p_: v[1].decode("utf-8", "replace") for p_, v in replies["END"].items()}
+        moved_ = [p for p in sorted(was) if p in now_ and steady(was[p]) != steady(now_[p]) and p not in UNSTEADY and p.split("?")[0] not in UNSTEADY]
         log("  not compared (each names its run, not the world): " + "; ".join("%s - %s" % kv for kv in UNSTEADY.items()))
         log(("PASS" if not moved_ else "FAIL") + " the same asks on the world's end: %d of %d replies as kept%s" % (len(was) - len(moved_), len(was), (": moved " + " | ".join(m[:100] for m in moved_[:8])) if moved_ else ""))
         ok &= not moved_
     log("RESULT: " + ("ALL PASS" if ok else "FAIL"))
     return ok
+
+
+def owns(own_ms):
+    """The ask's own moments, in ms and as labels (its words, not facts)."""
+    import exchange_time as XT
+    own = {"ms": set(int(x) for x in own_ms), "labels": set()}
+    for x in own_ms:
+        own["labels"] |= {XT.wall(int(x) * 1_000_000)[:10], XT.wall((int(x) - 1) * 1_000_000)[:10]}
+    return own
+
+
+def proves(route, kind, replies, early_ms):
+    """AN ASK PROVES A CUT ONLY IF THE SAME ASK ON THE WORLD'S END ANSWERS SOMETHING LATER THAN EARLY'S MOMENT: a moment after it, or -
+    a reply that carries values and no moments (a gain, an indicator's column, a size's bytes) - an answer other than EARLY's to the very
+    same words, so the world's end knew a fact EARLY's instance did not (and EARLY's own asks past its now answered as at now). The first
+    such ask of the route in words, or None. The asks at each instance's own now are not the same ask (each names its own now)."""
+    import exchange_time as XT
+    other = None
+    for path, (code, body, own_ms, tw) in replies["END"].items():
+        if path.split("?")[0] != route or tw == "now" or path not in replies["EARLY"]:
+            continue
+        try:
+            obj = json.loads(body)
+        except Exception:
+            continue
+        if kind == "schedule":
+            learned = obj.get("date") if isinstance(obj, dict) else None
+            if learned is not None and learned > XT.wall(early_ms * 1_000_000)[:10]:
+                return "%s (learned %s on the world's end)" % (path[:90], learned)
+            continue
+        got = later(obj, early_ms, owns(own_ms), calendar=CALENDAR.get(route, {}))
+        if got:
+            return "%s (on the world's end: %s)" % (path[:90], got[0][:80])
+        if other is None and kind == "data" and steady(body.decode("utf-8", "replace")) != steady(replies["EARLY"][path][1].decode("utf-8", "replace")):
+            other = "%s (the world's end answers it otherwise than EARLY)" % path[:90]
+    return other
+
+
+def absent(route):
+    """Whether the store a route reads is absent on this machine, read here (this process stands at the wall clock: every file is known)."""
+    import deepnet
+    import film
+    return {"/predict": lambda: film.newest() is None and not deepnet.runs()}[route]()
 
 
 VOLATILE = {"v", "asks", "at", "secs", "took", "pid", "job", "after_ms", "made_in"}
@@ -455,4 +604,6 @@ if __name__ == "__main__":
     keep = a[a.index("--keep") + 1] if "--keep" in a else None
     against = a[a.index("--against") + 1] if "--against" in a else None
     only = set(a[a.index("--only") + 1].split(",")) if "--only" in a else None
+    if "--routes" in a:
+        sys.exit(0 if table()[1] else 1)
     sys.exit(0 if run(keep=keep, against=against, only=only) else 1)

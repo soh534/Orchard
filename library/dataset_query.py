@@ -91,15 +91,18 @@ def _load():
     by then, a split after it divided out. On the machine's own clock nothing laid ended after now, and this is the whole world."""
     full = _load_full()
     if full["matrix"] is not None and full["matrix"]["cut"]:
-        return world_at(XT.now_ns())
+        return _world_as_of(full, XT.now_ns())
     return full
 
 
 def world_at(t):
     """THE WORLD AS KNOWN AT THE MOMENT t (nanoseconds): the sessions closed by t and the facts known by then (see the module head) - a
-    value, derived by whoever owns the moment and handed down; cached per moment. A moment after this instance's now is its now
-    (exchange_time.by_now): nothing known after it exists here, whatever moment is asked."""
-    return _world_as_of(_load_full(), XT.by_now(t))
+    value, derived by whoever owns the moment and handed down; cached per moment. A moment at or after this instance's now is its now,
+    and the world as known at now is the world as it stands (_load): nothing known after now exists here, whatever moment is asked, and
+    every ask past now - a forward window's end on a moving clock - is the one world, never a view made anew per ask."""
+    if int(t) >= XT.now_ns():
+        return _load()
+    return _world_as_of(_load_full(), int(t))
 
 
 def _slot_closes(full):
@@ -934,7 +937,7 @@ def _selftest():
             XT._PINNED = str(int(ends[2]) // 1_000_000)                        # pinned at week[2]'s end: its candle held, the two after it not, the split of d3 divided out
             fz = _load()
             ok_frozen = ok_frozen and fz["as_of"] == int(ends[2]) and fz["dates"][-1] == week[2] and abs(series(fz, fz["by_t"]["A"], "px")[1] - 0.45) < 1e-12
-            ok_frozen = ok_frozen and world_at(int(ends[4])) is world_at(int(ends[2]))   # a moment asked past the instance's now is its now
+            ok_frozen = ok_frozen and world_at(int(ends[4])) is world_at(int(ends[2])) is _load()   # a moment asked past the instance's now is its now: the world as it stands
             XT._PINNED = str(int(ends[4]) // 1_000_000 + 1)                     # pinned past the world's last candle: the whole world, nothing cut
             fz = _load()
             ok_frozen = ok_frozen and "as_of" not in fz and fz["matrix"]["cut"] is False and len(fz["matrix"]["ends"]) == 5

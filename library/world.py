@@ -2887,6 +2887,21 @@ def _rig_selftest():
             and f3["built"] == "2024-03-05T00:00:02" and m3["built"] == "2024-03-05T00:00:02" and gone == [facts_file("2024-03-05T00:00:01").name] and facts_file("2024-03-05T00:00:02").exists(),
             (f1["built"], f2["built"], f3["built"], v1 == v2, gone))
         del m1, m2, m3
+        matrix_json_of_rig = next((td / "1-day").glob("*.json"))              # the matrix json the rig wrote above: its size is the one the loader is asked for
+        now_was = XT.now_ns                                                    # THE INSTANCE'S MOMENT BOUNDS EVERY READ: the real loader, its clock inside the kept matrix and at its end
+        try:
+            kept_size = fileio.read_json(matrix_json_of_rig)["size"]
+            XT.now_ns = lambda: 15
+            _f4, m4 = load_world(kept_size, SET)
+            XT.now_ns = lambda: 20
+            _f5, m5 = load_world(kept_size, SET)
+        finally:
+            XT.now_ns = now_was
+        chk("THE INSTANCE'S MOMENT BOUNDS EVERY READ (load_world): the clock inside the kept matrix - the world holds the slots ended by it, each row's last slot cut "
+            "to them, the cut said; the clock at its last end - the whole matrix, nothing cut",
+            list(m4["ends"]) == [10] and list(m4["last"]) == [0] and m4["cut"] is True and list(m5["ends"]) == [10, 20] and list(m5["last"]) == [1] and m5["cut"] is False,
+            (list(m4["ends"]), list(m4["last"]), m4["cut"], list(m5["ends"]), m5["cut"]))
+        del m4, m5
         import candles as _cn                                                  # THE BUILD READS BY THE FACTS IT BUILDS (2026-10-16): a security the loaded world never knew
         seen, rows_was = [], _cn.rows
         peek6 = [lambda *a_: {"start": np.empty(0, dtype=np.int64)}]
