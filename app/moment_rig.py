@@ -23,14 +23,16 @@ it is:
 
 and the split check: what EARLY serves of the security that split after its moment, in the units of its moment (the split not yet known)
 or not - KNOWN in this file while the cube's cells carry every split the facts know (THE INSTANCE'S MOMENT BOUNDS EVERY READ in
-docs/design_log.md). AN ASK PROVES A CUT ONLY IF THE SAME ASK ON THE WORLD'S END ANSWERS SOMETHING LATER THAN EARLY'S MOMENT: a data or
-schedule route none of whose asks does fails ("this ask proves nothing"), unless the store it reads is absent on this machine (ABSENT,
-said by name). --keep F writes END's replies; --against F compares END's replies with a kept file (today's code against a change: the
+docs/design_log.md). AN ASK PROVES A CUT ONLY IF THE SAME ASK ON THE WORLD'S END ANSWERS SOMETHING EARLY COULD NOT KNOW. Whether one
+CAN is a fact of the machine's stores that night, not of the code: each data or schedule route names the store it answers from (STORE),
+and the store is read for a fact born between EARLY and the world's end (PROBES). Held, and no ask's END reply shows such a fact: FAIL,
+"this ask proves nothing" (the recipe is at fault). Held by none: NOT PROVABLE TONIGHT, said, not red. --keep F writes END's replies; --against F compares END's replies with a kept file (today's code against a change: the
 same asks on the world's end unchanged).
 
   python app/moment_rig.py [--keep F | --against F] [--only /route,/route]      ORCHARD_LOCAL=E:\\Code\\Orchard\\.local (the machine's data)
-  python app/moment_rig.py --routes      the route table against the recipes alone (pure, seconds): the gate's rig; the supervisor's
-                                         nightly runs the whole harness beside the suite (supervisor.GATE_NIGHTLY)
+  python app/moment_rig.py --routes      the route table against the recipes and the stores, and the verdict's rule on hand stores
+                                         (pure, seconds): the gate's rig; the supervisor's nightly runs the whole harness beside the
+                                         suite (supervisor.GATE_NIGHTLY)
 """
 import ast
 import json
@@ -119,8 +121,8 @@ CALENDAR = {"/quiz": {"after": "the reveal window's end: the calendar laid ten c
 UNSTEADY = {"/asks": "the process's own asks: ports and wall-clock times", "/datastatus": "the moment the status was checked",
             "/proving": "the code's digest: the change itself", "/vocab": "the room left on the disk", "/quiz?hzn=21": "a round dealt at random",
             "/wallcase?v1=1&v2=1": "a case dealt at random"}
-ABSENT = {"/predict": "no film and no ledger on this machine (film.newest, deepnet.runs): nothing to read, so nothing read past the moment - its cut "
-                      "(a film or a ledger is known from the moment it was written) is unproven here"}
+STORE = {r: "the world" for r, v in RECIPES.items() if v[0] == "data"}   # THE STORE EACH DATA OR SCHEDULE ROUTE ANSWERS FROM (the candles and the facts in the kept world, unless named)
+STORE.update({"/fin": "the quarters", "/fundamentals": "the quarters", "/guidance": "the guidance", "/events": "the events feed", "/predict": "the films and the ledgers"})
 KNOWN = {"split": "the cube's cells carry every split the facts know, a split after the instance's moment included; dq.series and a read of "
                   "the store divide it out, a candle the world holds (held_rows, world.matrix's views) does not - a different world (cells laid "
                   "as of the moment, or a per-record factor where every cell leaves the cube and in the identity a derivation is kept by)"}
@@ -173,32 +175,87 @@ def stores_newest():
     return out
 
 
-def filed_between(early_ms, end_ms):
-    """The companies whose filings the stores learned between EARLY and the world's end, by id: one with a quarter announced then (the
-    QUARTERS store holding a quarter ended before that announcement), one with a guidance entry born then - read from the stores as
-    they stand, never through the writer (which may ask the filings service)."""
+def quarter_between(early_ms, end_ms):
+    """A company with a quarter announced between EARLY and the world's end (the QUARTERS store holding a quarter ended before that
+    announcement), by id, or None - read from the store as it stands, never through the writer (which may ask the filings service)."""
     import dataset_query as dq
     import fileio
     import fundq
     import paths
     lo, hi = early_ms * 1_000_000, end_ms * 1_000_000
-    out = []
-    for f in sorted(paths.QUARTERS.glob("*.json")):
+    for f in (sorted(paths.QUARTERS.glob("*.json")) if paths.QUARTERS.exists() else []):
         ann = [e for e in fundq._announced(f.stem, every=True) if lo < e["at"] <= hi]
-        if not ann:
-            continue
-        q = fileio.read_json(f).get("q") or []
-        if any((r.get("end") or "") < ann[0]["d"] for r in q) and dq.holder_of(f.stem):
-            out.append(dq.holder_of(f.stem))
-            break
+        if ann and any((r.get("end") or "") < ann[0]["d"] for r in fileio.read_json(f).get("q") or []) and dq.holder_of(f.stem):
+            return dq.holder_of(f.stem)
+    return None
+
+
+def guidance_between(early_ms, end_ms):
+    """A company with a guidance entry born between EARLY and the world's end (fundq.born), by id, or None - read from the cache."""
+    import dataset_query as dq
+    import fileio
+    import fundq
+    import paths
+    lo, hi = early_ms * 1_000_000, end_ms * 1_000_000
     g = paths.CACHE_ROOT / "guid"
     for f in (sorted(g.glob("*.json")) if g.exists() else []):
         at = {e["d"]: e["at"] for e in fundq._announced(f.stem, every=True)}
         learned = int(fileio.stat(f).st_mtime * 1e9)
         if any(lo < fundq.born(at.get(k), {"_learned": learned}) <= hi for k in fileio.read_json(f)) and dq.holder_of(f.stem):
-            out.append(dq.holder_of(f.stem))
-            break
-    return tuple(out)
+            return dq.holder_of(f.stem)
+    return None
+
+
+def filed_between(early_ms, end_ms):
+    """The companies whose filings the stores learned between EARLY and the world's end, by id: one with a quarter announced then, one
+    with a guidance entry born then (each when its store holds one)."""
+    return tuple(x for x in (quarter_between(early_ms, end_ms), guidance_between(early_ms, end_ms)) if x is not None)
+
+
+def written_between(files, early_ms, end_ms):
+    """The first of `files` written between EARLY and the world's end (its name), or None."""
+    import fileio
+    for f in files:
+        if early_ms * 1_000_000 < int(fileio.stat(f).st_mtime * 1e9) <= end_ms * 1_000_000:
+            return f.name
+    return None
+
+
+def _world_between(early_ms, end_ms):
+    import dataset_query as dq
+    import exchange_time as XT
+    ends = [int(e) for e in dq._load()["matrix"]["ends"] if early_ms * 1_000_000 < int(e) <= end_ms * 1_000_000]
+    return ("a slot ended %s" % XT.wall(ends[-1])) if ends else None
+
+
+def _feed_between(early_ms, end_ms):
+    import paths
+    ev = paths.CACHE_ROOT / "events.json"
+    return written_between([ev] if ev.exists() else [], early_ms, end_ms)
+
+
+def _films_between(early_ms, end_ms):
+    import deepnet
+    import film
+    films = sorted(film.FILM_DIR.glob("film_*.npz")) if film.FILM_DIR.exists() else []
+    ledgers = sorted(deepnet.NET_DIR.glob("ledger_*.npz")) if deepnet.NET_DIR.exists() else []
+    return written_between(films + ledgers, early_ms, end_ms)
+
+
+PROBES = {"the world": _world_between, "the quarters": quarter_between, "the guidance": guidance_between,   # a store -> what of it was born
+          "the events feed": _feed_between, "the films and the ledgers": _films_between}                     # between EARLY and the world's end, or None
+
+
+def verdict(route, why, proof, held):
+    """ONE RULE FOR EVERY STORE: (red?, the line). Proven: PASS. Not proven while the store holds a fact born between EARLY and the
+    world's end: FAIL - the recipe asks nothing that could show it. Not proven and the store holds none: NOT PROVABLE TONIGHT - a fact
+    of the machine's stores, never an alert about the code."""
+    if proof:
+        return False, "PASS %s (%s): nothing after the moment; proven by %s" % (route, why, proof)
+    if held:
+        return True, ("FAIL %s (%s): this ask proves nothing - in %s, %s was born between EARLY and the world's end, and no ask of it "
+                      "shows it on the world's end" % (route, why, STORE[route], held))
+    return False, "NOT PROVABLE TONIGHT %s: nothing in %s was born between EARLY and the world's end" % (route, STORE[route])
 
 
 def case_between(early_ms, end_ms, ids):
@@ -352,6 +409,9 @@ def table(log=print):
     missing = [r for r in found if r not in RECIPES]
     gone = [r for r in RECIPES if r not in found]
     odd = [r for r, v in RECIPES.items() if v[0] not in ("data", "calendar", "schedule", "state", "account")]
+    unstored = [r for r, v in RECIPES.items() if v[0] in ("data", "schedule") and STORE.get(r) not in PROBES]
+    for r in unstored:
+        log("FAIL %s: a data or schedule route that names no store the rig can read (STORE, PROBES)" % r)
     for r in missing:
         log("FAIL %s: a route of the server's handler the rig does not ask - give it a recipe (app/moment_rig.py RECIPES)" % r)
     for r in gone:
@@ -360,7 +420,7 @@ def table(log=print):
         log("FAIL %s: a recipe whose kind is not one of data, calendar, schedule, state, account" % r)
     acct = [r for r in found if RECIPES.get(r, ("",))[0] == "account"]
     log("the routes: %d read from serve.py Handler._get1, %d asked, %d the account's and never asked (%s)" % (len(found), len(found) - len(acct), len(acct), ", ".join(acct)))
-    return found, not (missing or gone or odd)
+    return found, not (missing or gone or odd or unstored)
 
 
 def run(log=print, keep=None, against=None, only=None):
@@ -442,14 +502,9 @@ def run(log=print, keep=None, against=None, only=None):
             log("FAIL %s (%s) reads past the instance's moment, %d of %d asks: %s" % (route, why, len(leaks[route]), count.get(route, 0), " | ".join(leaks[route][:3])))
             continue
         proof = proves(route, kind, replies, mo["early"])
-        if proof:
-            log("PASS %s (%s): %d asks, nothing after the moment; proven by %s" % (route, why, count.get(route, 0), proof))
-        elif route in ABSENT and absent(route):
-            log("ABSENT %s: %s" % (route, ABSENT[route]))
-        else:
-            ok = False
-            log("FAIL %s (%s): this ask proves nothing - no ask of it answers, on the world's end, anything after EARLY's moment, so EARLY's "
-                "silence is the sample's, not a cut's" % (route, why))
+        red, line = verdict(route, why, proof, None if proof else PROBES[STORE[route]](mo["early"], end_ms))
+        ok &= not red
+        log(line)
     if keep is not None:
         Path(keep).write_text(json.dumps({p_: v[1].decode("utf-8", "replace") for p_, v in replies["END"].items()}, sort_keys=True), encoding="utf-8")
         log("END's replies kept: %s (%d asks)" % (keep, len(replies["END"])))
@@ -500,11 +555,50 @@ def proves(route, kind, replies, early_ms):
     return other
 
 
-def absent(route):
-    """Whether the store a route reads is absent on this machine, read here (this process stands at the wall clock: every file is known)."""
-    import deepnet
-    import film
-    return {"/predict": lambda: film.newest() is None and not deepnet.runs()}[route]()
+def rule_rig(log=print):
+    """THE VERDICT'S RULE ON HAND STORES (pure): an events feed and a guidance cache in a folder of the rig's own, a stretch (EARLY, END],
+    END's replies by hand - (a) the store holds a fact in the stretch and END shows it: PASS; (b) it holds one and END does not show it:
+    FAIL; (c) it holds none: NOT PROVABLE TONIGHT, not red. The same rule for both stores."""
+    import os
+    import fileio
+    import paths
+    import exchange_time as XT
+    early, end = 1_780_000_000_000, 1_782_000_000_000                       # ms: EARLY and the world's end
+    label = lambda ms: XT.wall(ms * 1_000_000)[:10]
+    td = Path(tempfile.mkdtemp(prefix="orchard-moment-rule-"))
+    was = (paths.CACHE_ROOT, paths.EARN)
+    fails = []
+    try:
+        paths.CACHE_ROOT, paths.EARN = td, td / "earn"
+        (td / "guid").mkdir()
+        (td / "earn").mkdir()
+        ev, gf = td / "events.json", td / "guid" / "ZZ.json"
+        fileio.write_json(ev, {"date": label(end)})
+        fileio.write_json(gf, {label(end): {"action": "raise"}})
+        holder_was = __import__("dataset_query").holder_of
+        __import__("dataset_query").holder_of = lambda tk: tk + "@2018-01-02"
+        try:
+            for name, at_ms in (("in", (early + end) // 2), ("before", early - 1_000_000)):
+                for f in (ev, gf):
+                    os.utime(f, (at_ms / 1e3, at_ms / 1e3))
+                for route, kind, shown, hidden in (("/events", "schedule", {"date": label(end)}, {"date": label(early - 86_400_000)}),
+                                                   ("/guidance", "data", {"t": "ZZ@2018-01-02", "g": {label(end): {"action": "raise"}}}, {"t": "ZZ@2018-01-02", "g": {}})):
+                    held = PROBES[STORE[route]](early, end)
+                    for case, end_reply in ((("shown", shown), ("hidden", hidden)) if name == "in" else (("silent", hidden),)):   # a store with nothing in the stretch gives END nothing later to show
+                        path = route + ("?ticker=ZZ%402018-01-02" if kind == "data" else "")
+                        replies = {"EARLY": {path: (200, json.dumps(hidden).encode(), [], None)}, "END": {path: (200, json.dumps(end_reply).encode(), [], None)}}
+                        red, line = verdict(route, "a hand store", proves(route, kind, replies, early), held)
+                        want = {("in", "shown"): ("PASS", False), ("in", "hidden"): ("FAIL", True)}.get((name, case), ("NOT PROVABLE TONIGHT", False))
+                        good = line.startswith(want[0]) and red == want[1]
+                        log(("PASS" if good else "FAIL") + "  the verdict's rule, %s: the store's fact written %s the stretch, END %s -> %s" % (route, name, {"shown": "shows it", "hidden": "does not show it", "silent": "shows nothing later"}[case], line[:150]))
+                        if not good:
+                            fails.append((route, name, case))
+        finally:
+            __import__("dataset_query").holder_of = holder_was
+    finally:
+        paths.CACHE_ROOT, paths.EARN = was
+        shutil.rmtree(td, ignore_errors=True)
+    return not fails
 
 
 VOLATILE = {"v", "asks", "at", "secs", "took", "pid", "job", "after_ms", "made_in"}
@@ -605,5 +699,8 @@ if __name__ == "__main__":
     against = a[a.index("--against") + 1] if "--against" in a else None
     only = set(a[a.index("--only") + 1].split(",")) if "--only" in a else None
     if "--routes" in a:
-        sys.exit(0 if table()[1] else 1)
+        ok_t = table()[1]
+        ok_r = rule_rig()
+        print("RESULT: " + ("ALL PASS" if ok_t and ok_r else "FAIL"))
+        sys.exit(0 if ok_t and ok_r else 1)
     sys.exit(0 if run(keep=keep, against=against, only=only) else 1)
