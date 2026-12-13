@@ -1262,7 +1262,7 @@ def reading(size, scope, t0, t1, arch=None, root=None, at=None):
 
 def _read(size, scope, t0, t1, arch, root, at, want):
     """read (want False), read_reading (True), reading (None: no row read where the table is bound)."""
-    t1 = min(int(t1), XT.now_ns())                           # no row begun after now (a frozen instance's now is its pinned moment; the wall clock holds no later row)
+    t1 = XT.by_now(t1)                                       # no row begun after now (a frozen instance's now is its pinned moment; the wall clock holds no later row): the instance's one cut
     t0 = int(t0)
     empty = {f: np.empty(0, dtype=np.int64 if f in ("start", "end") else np.float64) for f in FIELDS}
     path = path_of(size, scope, root)

@@ -1,0 +1,458 @@
+# -*- coding: utf-8 -*-
+"""THE INSTANCE'S MOMENT BOUNDS EVERY READ - THE RIG. An instance of the app stands at one moment, its now: for it nothing after its now
+exists, whatever any ask names. A research agent is to work in an instance whose clock stands before the world's last candle and be
+judged on the candles after it, so a read that reaches past the instance's now is the judge's answer leaking into the work.
+
+The rig stands two real proving instances (app/proving.py env: the machine's frozen data, never live, never the dev server) one after
+the other: EARLY, pinned four weeks before the world's last candle (a moment no stored candle straddles: proving.stands), and END, pinned
+at the world's last candle end (the instance every suite stands on today). It asks EVERY route the page can ask - the routes are read
+from the server's own handler (serve.py Handler._get1), so a route added later is asked or the rig fails naming it - each with no moment,
+a moment before now, now, a moment after now and the world's last end, at two candle sizes and for a security that split after EARLY's
+moment and one that did not. A route's recipe says what kind of reply it is:
+
+  data      the market's facts as known at a moment: no candle end, slot, fill, mark, membership or figure in the reply may lie after the
+            instance's moment (a number that is a moment in milliseconds or nanoseconds, or a date label, later than it); a moment the ask
+            itself names is its own words, not a fact
+  calendar  the exchange's calendar laid over a stretch: its sessions are known ahead, so its moments are not facts learned later
+  schedule  announced events (earnings, listings, the macro schedule): their dates lie ahead by nature; what may not lie after the
+            instance's moment is when the feed was learned (its "date")
+  state     the process's own state or a definition (saved lines, a menu, a job's progress): no moment of the market
+  account   the books and the broker's account as they stand now: never asked here (asking calls the broker or the trader machine)
+
+and the split check: what EARLY serves of the security that split after its moment, in the units of its moment (the split not yet known)
+or not - KNOWN in this file while the cube's cells carry every split the facts know (THE INSTANCE'S MOMENT BOUNDS EVERY READ in
+docs/design_log.md). --keep F writes END's replies; --against F compares END's replies with a kept file (today's code against a change:
+the same asks on the world's end unchanged).
+
+  python app/moment_rig.py [--keep F | --against F] [--only /route,/route]      ORCHARD_LOCAL=E:\\Code\\Orchard\\.local (the machine's data)
+"""
+import ast
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library
+import env  # noqa: E402,F401
+
+SIZES = ("1D", "1h")                       # two candle sizes; the moment EARLY stands at ends a candle of each
+ASK_S = 1200                               # one ask's cap: a tree at a moment no instance has stood at is made on the first ask
+WEEK_MS = 7 * 86_400_000
+
+# route -> (kind, why, [templates]). {T}: a moment (the k={T} pair dropped for "no moment"), {A}: a start well before every moment,
+# {B}: a moment before EARLY's now, {RES}: each size, {SID}: each security, {SPEC}: a saved strategy over a universe, {BENCH}: SPY's id.
+RECIPES = {
+    "/asks": ("state", "the process's asks and their wall-clock times", ["/asks"]),
+    "/wants": ("state", "the cubes and files this process's reads asked for", ["/wants"]),
+    "/ring/video": ("state", "the machine's screen recordings", ["/ring/video"]),
+    "/ring": ("state", "the page's recorded frames", ["/ring"]),
+    "/proving": ("data", "the moment the instance stands at", ["/proving"]),
+    "/edge": ("data", "the live edge: the latest moment the market traded by now", ["/edge?eth=0", "/edge?eth=1"]),
+    "/slots": ("calendar", "the one cut's slots over a stretch the ask names", ["/slots?res={RES}&a={A}&b={T}"]),
+    "/cadences": ("state", "which sizes a clustering refuses: the calendar's rule", ["/cadences?res=1D&sizes=1D,1W,1h"]),
+    "/words": ("state", "a size in words", ["/words?sizes=1D,1h"]),
+    "/calendar": ("data", "the exchange's sessions through today", ["/calendar?from=2026-01-01&sizes=1D"]),
+    "/window": ("calendar", "a window of the calendar's slots laid at a moment the ask names", ["/window?res={RES}&eth=0&n=21&end=live", "/window?res={RES}&eth=0&n=21&end={T}", "/window?res={RES}&eth=0&a={A}&b=live"]),
+    "/fit": ("data", "what a window would need at each size", ["/fit?name=return&set=sp500&b={T}&win=-21&sizes=1D,1h"]),
+    "/datastatus": ("state", "the refresh's state and the alerts", ["/datastatus"]),
+    "/members": ("data", "a set's members and their facts", ["/members?set=sp500&at={T}", "/members?names={SID}", "/members?held=SPY", "/members?find=SNDK"]),
+    "/candles": ("data", "a security's candles", ["/candles?ticker={SID}&res={RES}&eth=0&t0={A}&t1={T}", "/candles?ticker={SID}&res={RES}&eth=0&t1={T}&opens=1"]),
+    "/strip": ("state", "the streaks of trades the page names", ["/strip?merge=1&rows=x:0,4,2.5"]),
+    "/gains": ("data", "each series' gain over a window", ["/gains?series={GAINS}&t0={A}&t1={T}"]),
+    "/indicators": ("data", "an indicator over a security's candles", ["/indicators?ticker={SID}&res={RES}&eth=0&ind=sma:20,rsi:14&t0={A}&t1={T}"]),
+    "/profile": ("data", "volume at price over a window", ["/profile?ticker={SID}&res={RES}&eth=0&t0={A}&t1={T}&src=vol&i0=0&i1=40&nbins=32"]),
+    "/setups": ("data", "the setup screen at a moment", ["/setups?b={T}&win=-21&res=1D"]),
+    "/wallcase": ("data", "a dealt case of the market's past", ["/wallcase"]),
+    "/quiz": ("data", "a round of the quiz: a cut and what followed it", ["/quiz?hzn=21", "/quiz?ticker={SID}&cut={B}&hzn=21"]),   # its `after`: CALENDAR below
+    "/saved": ("state", "the saved strategies", ["/saved"]),
+    "/lines": ("state", "the saved lines", ["/lines"]),
+    "/mixes": ("state", "the saved mixes", ["/mixes"]),
+    "/machines": ("state", "what each indicator is fed", ["/machines"]),
+    "/vocab": ("state", "the rule editor's words", ["/vocab?subjects=1"]),
+    "/execution": ("state", "a rule's execution choices", ["/execution?rule={SPEC}&res=1D"]),
+    "/strategies": ("state", "the engine's strategies", ["/strategies"]),
+    "/book": ("data", "a universe strategy's book: its fills", ["/book?spec={SPEC}&res=1D"]),
+    "/backtest": ("data", "a strategy's run over a window: trades, marks, values", ["/backtest?strategy=signal&W=21&t0={A}&t1={T}&res=1D&benchmark={BENCH}&spec=sma:50&ticker={SID}",
+                                                                                     "/backtest?strategy=signal&W=21&t0={A}&t1={T}&res=1D&benchmark={BENCH}&spec=sma:50&ticker={SID}&view=chart"]),
+    "/drawdowns": ("data", "the market's drawdowns", ["/drawdowns"]),
+    "/cancel": ("state", "a cancel", ["/cancel?job=moment-rig-none"]),
+    "/progress": ("state", "the jobs' progress", ["/progress?jobs=moment-rig-none"]),
+    "/lineages": ("data", "the lineages in force at a moment", ["/lineages?set=sp500&win=63&res=1D&b={T}"]),
+    "/superclusters": ("data", "the superclusters at a moment", ["/superclusters?set=sp500&as_of={T}&window=63&res=1D"]),
+    "/ranking": ("data", "a universe ranked by a measure at a moment", ["/ranking?set=sp500&as_of={T}&measure=return&window=21&res=1D"]),
+    "/derive": ("data", "a measure over a stretch", ["/derive?name=return&set=sp500&b={T}&win=-21&res={RES}", "/derive?name=return&set=sp500&b={B}&win=+21&res=1D", "/derive?name=dollarvol&set=world&b={T}&win=-21&res=1D"]),
+    "/gderive": ("data", "a measure over a tree's territories", ["/gderive?name=return&kind=tree&swin=63&sres=1D&sb={T}&b={T}&win=-21&set=sp500&res=1D"]),
+    "/world": ("data", "the tree at a moment", ["/world?set=sp500&win=63&res=1D&b={T}"]),
+    "/predict": ("data", "the net's answers over a forward window", ["/predict?set=sp500&win=63&res=1D&b={B}&h=%2B21", "/predict?meta=1"]),
+    "/wderive": ("data", "a measure over a tree's nodes", ["/wderive?set=sp500&win=63&res=1D&b={T}&mb={T}&mwin=-21&mres=1D"]),
+    "/ego": ("data", "a name's neighbours at a moment", ["/ego?ticker={SID}&b={T}&res=1D&set=sp500"]),
+    "/watchlist": ("state", "the watchlist", ["/watchlist"]),
+    "/books": ("account", "the trader's books as their ledgers stand now - the trader machine's when this one views", []),
+    "/portfolio": ("account", "the broker's account: asking it calls IBKR", []),
+    "/events": ("schedule", "the market's announced events: dated ahead, as the feed was learned", ["/events"]),
+    "/fin": ("data", "a company's statements", ["/fin?ticker={SID}"]),
+    "/guidance": ("data", "a company's guidance", ["/guidance?ticker={SID}"]),
+    "/fundamentals": ("data", "a company's fundamentals", ["/fundamentals?ticker={SID}"]),
+    "/": ("state", "the page", ["/"]),
+    "/subsectors.json": ("state", "the subsectors' words", ["/subsectors.json"]),
+    "/index.html": ("state", "the page", ["/index.html"]),
+}
+CALENDAR = {"/quiz": {"after": "the reveal window's end: the calendar laid ten candles past the horizon's end, the page's chart window, no fact"}}
+UNSTEADY = {"/asks": "the process's own asks: ports and wall-clock times", "/datastatus": "the moment the status was checked",
+            "/proving": "the code's digest: the change itself", "/vocab": "the room left on the disk", "/quiz?hzn=21": "a round dealt at random"}
+KNOWN = {"split": "the cube's cells carry every split the facts know, a split after the instance's moment included; dq.series and a read of "
+                  "the store divide it out, a candle the world holds (held_rows, world.matrix's views) does not - a different world (cells laid "
+                  "as of the moment, or a per-record factor where every cell leaves the cube and in the identity a derivation is kept by)"}
+
+
+def routes():
+    """THE ROUTES THE PAGE CAN ASK, read from the server's own handler: each first path named by an `if` of serve.py Handler._get1."""
+    src = (HERE / "serve.py").read_text(encoding="utf-8")
+    fn = next(n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.FunctionDef) and n.name == "_get1")
+    out = []
+    for st in fn.body:
+        if isinstance(st, ast.If):
+            lits = [n.value for n in ast.walk(st.test) if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.startswith("/")]
+            if lits and lits[0] not in out:
+                out.append(lits[0])
+    return out
+
+
+def moments(end_ms):
+    """EARLY (four weeks before the world's last candle end, refused unless an instance stands there), a moment a week before it, a week
+    after it, the world's end, and a start well before them all (epoch ms)."""
+    import proving
+    early = proving.stands(end_ms - 4 * WEEK_MS)
+    return {"early": early, "before": early - WEEK_MS, "after": early + WEEK_MS, "end": end_ms, "start": early - 17 * WEEK_MS}
+
+
+def split_after(early_ms, end_ms):
+    """A security in the S&P 500 with a split after the moment and by the world's end (its id), from the world's own facts."""
+    import dataset_query as dq
+    import world
+    ds = dq._load()
+    on = world.members_of(ds, "sp500", dq.FLOOR)[:, -60:].any(axis=1)
+    for i, m in enumerate(ds["recs"]):
+        if on[i] and any(early_ms * 1_000_000 < t <= end_ms * 1_000_000 for t, _f in m["split_moments"]):
+            return m["t"]
+    return None
+
+
+class Server:
+    """A proving instance at `at` (epoch ms) on a port the system gives, its state a throwaway folder, stopped whole."""
+
+    def __init__(self, at, log):
+        import procs
+        import proving
+        import suite
+        self.state = Path(tempfile.mkdtemp(prefix="orchard-moment-"))
+        e = proving.env(at=at)
+        proving.link_shared(log)
+        e.update(proving.prepare(self.state, int(e["ORCHARD_NOW"])))
+        e["PYTHONIOENCODING"] = "utf-8"
+        self.log_path = self.state / "server.log"
+        self.slog = open(self.log_path, "ab")
+        self.p = subprocess.Popen([sys.executable, str(HERE / "serve.py"), "0", "--verify", "--no-reload"], cwd=str(HERE), env=e, stdout=self.slog,
+                                  stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+        got = suite.listener_of(procs.of(self.p.pid), None, secs=300, gone=lambda: self.p.poll() is not None)
+        if got is None or not suite.wait_up(got[0], secs=300):
+            self.stop()
+            raise RuntimeError("the instance at %d did not answer (see %s)" % (at, self.log_path))
+        self.port = got[0]
+
+    def ask(self, path):
+        """(status, the reply's bytes, seconds); a reply still computing is asked again until it is not."""
+        t0 = time.time()
+        while True:
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:%d%s" % (self.port, path), timeout=ASK_S) as r:
+                    code, body = r.status, r.read()
+            except urllib.error.HTTPError as ex:
+                code, body = ex.code, ex.read()
+            except Exception as ex:
+                return 0, ("no reply: %s" % ex).encode(), time.time() - t0
+            try:
+                still = code == 200 and json.loads(body).get("computing") is True
+            except Exception:
+                still = False
+            if not still or time.time() - t0 > ASK_S:
+                return code, body, time.time() - t0
+            time.sleep(3.0)
+
+    def stop(self):
+        import suite
+        try:
+            suite.stop_whole(self.p)
+        finally:
+            self.slog.close()
+            shutil.rmtree(self.state, ignore_errors=True)
+
+
+LABEL = re.compile(r"\b(20\d\d-\d\d-\d\d)")
+
+
+def later(obj, moment_ms, own, path="$", calendar=()):
+    """Every place in a reply holding a moment later than `moment_ms`: a number in milliseconds or nanoseconds of the epoch, a date label after the
+    label of the instance's last moment - none of them a moment the ask itself named (`own`: its moments in ms, and their labels)."""
+    import exchange_time as XT
+    newest_label = XT.wall(moment_ms * 1_000_000)[:10]                    # the instance's own moment named in words (a cut at midnight is labelled by the day it opens)
+    out = []
+
+    def walk(x, p):
+        if len(out) >= 6:
+            return
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if k not in calendar:
+                    walk(v, "%s.%s" % (p, k))
+        elif isinstance(x, list):
+            for i, v in enumerate(x):
+                walk(v, "%s[%d]" % (p, i))
+        elif isinstance(x, bool) or x is None:
+            return
+        elif isinstance(x, (int, float)):
+            ms = x if 1.0e12 <= x <= 2.2e12 else (x / 1e6 if 1.0e18 <= x <= 2.2e18 else None)
+            if ms is not None and ms > moment_ms and int(ms) not in own["ms"]:
+                out.append("%s=%s (%s)" % (p, int(x), XT.wall(int(ms) * 1_000_000)))
+        elif isinstance(x, str):
+            for lab in LABEL.findall(x):
+                if lab > newest_label and lab not in own["labels"]:
+                    out.append("%s=%r" % (p, x[:60]))
+                    break
+    walk(obj, path)
+    return out
+
+
+def expand(template, ctx, at_ms):
+    """The asks one template makes: each size, each security, each moment -> [(the variant's words, the path, its own moments in ms)]."""
+    ress = SIZES if "{RES}" in template else (None,)
+    sids = ctx["sids"] if "{SID}" in template else (None,)
+    ts = ("none", "before", "now", "after", "end") if "{T}" in template else (None,)
+    q = lambda v: urllib.parse.quote(v, safe="")
+    gains = ";".join("ticker=%s&res=%s&eth=0" % (s, SIZES[0]) for s in ctx["sids"])
+    out = []
+    for res in ress:
+        for sid in sids:
+            for tw in ts:
+                p = template
+                own = [ctx["start"], ctx["before"]]
+                if tw == "none":
+                    p = re.sub(r"[&?][a-z_0-9]+=\{T\}", "", p)
+                elif tw is not None:
+                    t = {"before": ctx["before"], "now": at_ms, "after": ctx["after"], "end": ctx["end"]}[tw]
+                    p = p.replace("{T}", str(t))
+                    own.append(t)
+                p = (p.replace("{RES}", res or "").replace("{SID}", q(sid or "")).replace("{A}", str(ctx["start"])).replace("{B}", str(ctx["before"]))
+                     .replace("{SPEC}", q(ctx["spec"])).replace("{BENCH}", q(ctx["bench"])).replace("{GAINS}", q(gains)))
+                words = " ".join(x for x in (res, sid, None if tw is None else "moment:" + tw) if x)
+                out.append((words, p, own, (template, res, sid), tw, None if tw in (None, "none") else own[-1]))
+    return out
+
+
+def run(log=print, keep=None, against=None, only=None):
+    import proving
+    import dataset_query as dq
+    import exchange_time as XT
+    ok = True
+    found = routes()
+    missing = [r for r in found if r not in RECIPES]
+    gone = [r for r in RECIPES if r not in found]
+    for r in missing:
+        log("FAIL %s: a route of the server's handler the rig does not ask - give it a recipe" % r)
+    for r in gone:
+        log("FAIL %s: a recipe for a route the server's handler no longer has" % r)
+    ok &= not missing and not gone
+    acct = [r for r in found if RECIPES.get(r, ("",))[0] == "account"]
+    log("the routes: %d read from serve.py Handler._get1, %d asked, %d the account's and never asked (%s)" % (len(found), len(found) - len(acct), len(acct), ", ".join(acct)))
+    end_ms = proving.moment()
+    mo = moments(end_ms)
+    moved = split_after(mo["early"], end_ms)
+    spy = dq.holder_of("SPY")
+    if moved is None or spy is None:
+        log("FAIL no S&P security split between %s and %s, or no SPY" % (XT.wall(mo["early"] * 1_000_000), XT.wall(end_ms * 1_000_000)))
+        return False
+    log("EARLY stands at %s, END at %s; the security that split after EARLY: %s; beside it %s" % (XT.wall(mo["early"] * 1_000_000), XT.wall(end_ms * 1_000_000), moved, spy))
+    kept_end = {}
+    for name, at in (("EARLY", mo["early"]), ("END", end_ms)):
+        if against is None and keep is None and name == "END":
+            continue
+        t0 = time.time()
+        srv = Server(at, log=lambda *_: None)
+        log("%s: the instance on port %d answered in %.0f s" % (name, srv.port, time.time() - t0))
+        try:
+            saved = json.loads(srv.ask("/saved")[1])
+            spec = next((r["spec"] for r in saved["strategies"].values() if r.get("spec") and (r.get("universe") or {}).get("kind") == "sectorfunds"), "")
+            ctx = dict(mo, sids=(moved, spy), spec=spec, bench=spy)
+            for route in found:
+                kind, why, temps = RECIPES.get(route, ("", "", []))
+                if only and route not in only:
+                    continue
+                leaks, n, worst = [], 0, 0.0
+                for tmpl in temps:
+                    by = {}                                              # (template, size, security) -> {moment's words: (the moment, the reply)}
+                    for words, path, own_ms, grp, tw, t_ in expand(tmpl, ctx, at):
+                        code, body, secs = srv.ask(path)
+                        n += 1
+                        worst = max(worst, secs)
+                        if name == "END":
+                            kept_end[path] = body.decode("utf-8", "replace")
+                        if kind == "schedule":
+                            learned = (json.loads(body) if code == 200 else {}).get("date")
+                            if learned is not None and learned > XT.wall((at - 1) * 1_000_000)[:10]:
+                                leaks.append("%s -> learned %s, after the moment" % (path, learned))
+                            continue
+                        if kind != "data":
+                            continue
+                        by.setdefault(grp, {})[tw] = (t_, body)
+                        try:
+                            obj = json.loads(body)
+                        except Exception:
+                            leaks.append("%s: not JSON (%d)" % (words, code))
+                            continue
+                        own = {"ms": set(int(x) for x in own_ms), "labels": set()}
+                        for x in own_ms:
+                            own["labels"] |= {XT.wall(int(x) * 1_000_000)[:10], XT.wall((int(x) - 1) * 1_000_000)[:10]}
+                        got = later(obj, at, own, calendar=CALENDAR.get(route, {}))
+                        if got:
+                            leaks.append("%s -> %s" % (path[:110], "; ".join(got[:3])))
+                    for grp, d in by.items():                            # A MOMENT AFTER NOW IS NOW: nothing after the instance's now exists, so an ask naming a later moment answers what the same ask at now answers
+                        for tw in ("after", "end"):
+                            if "now" in d and tw in d and d[tw][0] > at:
+                                where = differs(d["now"], d[tw], at)
+                                if where:
+                                    leaks.append("%s at %s answers otherwise than at now: %s" % (grp[0][:70], tw, where))
+                if name != "EARLY":
+                    continue
+                if kind in ("data", "schedule") and leaks:
+                    ok = False
+                    log("FAIL %s (%s) reads past the instance's moment, %d of %d asks: %s" % (route, why, len(leaks), n, " | ".join(leaks[:3])))
+                elif kind in ("data", "schedule"):
+                    log("PASS %s (%s): %d asks, nothing after the moment (slowest %.1f s)" % (route, why, n, worst))
+                elif kind == "account":
+                    log("NOT ASKED %s (%s)" % (route, why))
+                else:
+                    log("PASS %s (%s, %s): %d asks answered" % (route, kind, why, n))
+            if name == "EARLY":
+                ok &= split_check(srv, moved, mo, log)
+        finally:
+            srv.stop()
+    if keep is not None:
+        Path(keep).write_text(json.dumps(kept_end, sort_keys=True), encoding="utf-8")
+        log("END's replies kept: %s (%d asks)" % (keep, len(kept_end)))
+    if against is not None:
+        was = json.loads(Path(against).read_text(encoding="utf-8"))
+        moved_ = [p for p in sorted(was) if p in kept_end and steady(was[p]) != steady(kept_end[p]) and p not in UNSTEADY and p.split("?")[0] not in UNSTEADY]
+        log("  not compared (each names its run, not the world): " + "; ".join("%s - %s" % kv for kv in UNSTEADY.items()))
+        log(("PASS" if not moved_ else "FAIL") + " the same asks on the world's end: %d of %d replies as kept%s" % (len(was) - len(moved_), len(was), (": moved " + " | ".join(m[:100] for m in moved_[:8])) if moved_ else ""))
+        ok &= not moved_
+    log("RESULT: " + ("ALL PASS" if ok else "FAIL"))
+    return ok
+
+
+VOLATILE = {"v", "asks", "at", "secs", "took", "pid", "job", "after_ms", "made_in"}
+
+
+def steady(text):
+    """A reply as compared across two runs: its JSON without what names the run itself (the data version, the process, the clock of the ask)."""
+    try:
+        obj = json.loads(text)
+    except Exception:
+        return text
+
+    def clean(x):
+        if isinstance(x, dict):
+            return {k: clean(v) for k, v in x.items() if k not in VOLATILE}
+        if isinstance(x, list):
+            return [clean(v) for v in x]
+        return x
+    return json.dumps(clean(obj), sort_keys=True)
+
+
+def differs(now_, later_, at):
+    """Where a reply asked at a later moment differs from the same ask at now, each with the moment it named written as one token (its
+    own words): the first differing place, or None."""
+    def tree(t_body):
+        t_, body = t_body
+        text = body.decode("utf-8", "replace")
+        try:
+            obj = json.loads(steady(text))
+        except Exception:
+            return text.replace(str(t_ * 1_000_000), "{T}").replace(str(t_), "{T}")
+
+        def own(x):
+            if isinstance(x, dict):
+                return {k: own(v) for k, v in x.items()}
+            if isinstance(x, list):
+                return [own(v) for v in x]
+            if isinstance(x, (int, float)) and not isinstance(x, bool) and x in (t_, t_ * 1_000_000, at, at * 1_000_000):
+                return "{T}"                                             # the moment the ask named, or the now it was read as: one token
+            if isinstance(x, str):
+                for v in (t_ * 1_000_000, t_, at * 1_000_000, at):
+                    x = x.replace(str(v), "{T}")
+                return x
+            return x
+        return own(obj)
+    a, b = tree(now_), tree(later_)
+
+    def walk(x, y, p):
+        if type(x) is not type(y):
+            return "%s: %s vs %s" % (p, str(x)[:50], str(y)[:50])
+        if isinstance(x, dict):
+            for k in sorted(set(x) | set(y)):
+                if k not in x or k not in y:
+                    return "%s.%s present in one" % (p, k)
+                w = walk(x[k], y[k], "%s.%s" % (p, k))
+                if w:
+                    return w
+            return None
+        if isinstance(x, list):
+            if len(x) != len(y):
+                return "%s: %d items vs %d" % (p, len(x), len(y))
+            for i, (u, v) in enumerate(zip(x, y)):
+                w = walk(u, v, "%s[%d]" % (p, i))
+                if w:
+                    return w
+            return None
+        return None if x == y else "%s: %s vs %s" % (p, str(x)[:50], str(y)[:50])
+    return walk(a, b, "$")
+
+
+def split_check(srv, sid, mo, log):
+    """WHAT EARLY SERVES OF A SECURITY THAT SPLIT AFTER ITS MOMENT: its last close before the moment as the candles route serves it, against the
+    store's close as traded then (no split applied). Equal: the split not yet known is divided out; else the later split is applied."""
+    import candle_store as cs
+    import dataset_query as dq
+    import exchange_time as XT
+    res = SIZES[0]
+    code, body, _s = srv.ask("/candles?ticker=%s&res=%s&eth=0&t0=%d&t1=%d" % (urllib.parse.quote(sid, safe=""), res, mo["before"], mo["early"]))
+    rows = json.loads(body).get("candles") or []
+    if not rows:
+        log("FAIL the split check: no candle of %s before the moment (%d)" % (sid, code))
+        return False
+    last = rows[-1]
+    lab = dq.ticker_on(sid, XT.wall((last["tEnd"] - 1) * 1_000_000)[:10])
+    raw = cs.read(res, lab.replace("-", "."), last["t"] * 1_000_000, last["tEnd"] * 1_000_000)
+    traded = float(raw["c"][-1]) if len(raw["c"]) else None
+    words = "%s's close on its last candle before the moment: served %.4f, as traded %s" % (sid, float(last["c"]), "none" if traded is None else "%.4f" % traded)
+    if traded is not None and abs(float(last["c"]) - traded) <= 1e-6 * abs(traded):
+        log("PASS the split check: " + words + " - the split after the moment is not applied")
+        return True
+    log("KNOWN the split check: " + words + " - the split after the moment is applied: " + KNOWN["split"])
+    return True
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    keep = a[a.index("--keep") + 1] if "--keep" in a else None
+    against = a[a.index("--against") + 1] if "--against" in a else None
+    only = set(a[a.index("--only") + 1].split(",")) if "--only" in a else None
+    sys.exit(0 if run(keep=keep, against=against, only=only) else 1)

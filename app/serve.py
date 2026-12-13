@@ -3176,6 +3176,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             today = XT.today()                               # the exchange calendar's today (a fixed UTC-4 was an hour off half the year)
             try:
                 cached = fileio.read_json(cf) if cf.exists() else None
+                if cached is not None and int(fileio.stat(cf).st_mtime * 1e9) > XT.now_ns():   # THE INSTANCE'S MOMENT BOUNDS EVERY READ: the feed was written after this instance's now - learned after it, none of it is known here
+                    cached = None
                 if XT.frozen():                              # THE FROZEN WORLD: the feed as it stands, never fetched (no cache = no rows)
                     cached = cached or {"ipos": [], "divs": [], "earnings": []}
                 elif not cached or cached.get("date") != today or "earnings" not in cached:

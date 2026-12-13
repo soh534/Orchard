@@ -1489,7 +1489,7 @@ def known_by(t):
     2026-11-06): a moment cut here says the same reach and stamp however many replies land after it, and a read as of it reads the reply it was
     cut by."""
     import candle_store as cs
-    t = int(t)
+    t = XT.by_now(t)                                                     # A MOMENT AFTER THIS INSTANCE'S NOW IS ITS NOW: what the data reaches is known through now, never past it
     cal = _cal()
     packs = [sz for sz in cs.sizes() if cs.market(sz)]
     asked = tuple(cs.asked(sz, pf.MARKET) for sz in packs)              # each pack's moments, kept by the store per its version
@@ -2010,13 +2010,20 @@ def _reach_selftest(chk):
         got["hour_c"] = reached_through("1h", ["A", "C"])
         got["hour_s"] = reached_through("1h", ["A"], parts=SESSION)
         wed_end = end_of(week[2])                                                           # Wednesday's day candle ends Thursday 00:00; its last trade in the session, 16:00
-        kbs = {"under way": known_by(et(week[2], "14:00")), "past its last trade": known_by(et(week[2], "20:30")), "past its end, seen short": known_by(et(week[3], "00:10"))}
+        def kb_at(t):                                                                       # WHAT THE DATA REACHES AS AN INSTANCE STANDING AT t KNOWS IT: a moment after an instance's now is its now (exchange_time.by_now)
+            was_ = XT.now_ns
+            try:
+                XT.now_ns = lambda: t
+                return known_by(t)
+            finally:
+                XT.now_ns = was_
+        kbs = {"under way": kb_at(et(week[2], "14:00")), "past its last trade": kb_at(et(week[2], "20:30")), "past its end, seen short": kb_at(et(week[3], "00:10"))}
         for w_, hm in (("under way", (week[2], "14:00")), ("past its last trade", (week[2], "20:30")), ("past its end, seen short", (week[3], "00:10"))):
             engine_at(w_, et(*hm))
         arc.add(rep("1day", pf.MARKET, week[2], week[2], [rec_day("A", week[2]), rec_day("C", week[2])], et(week[3], "00:45")))   # Wednesday asked again, 00:45
         cs.refresh_market("1D")
-        kbs["seen past its end"] = known_by(et(week[3], "00:20"))
-        kbs["a day never asked behind"] = known_by(et(week[4], "10:00"))                  # Friday 10:00: Friday nothing asked, Thursday never asked, Wednesday seen whole
+        kbs["seen past its end"] = kb_at(et(week[3], "00:20"))
+        kbs["a day never asked behind"] = kb_at(et(week[4], "10:00"))                  # Friday 10:00: Friday nothing asked, Thursday never asked, Wednesday seen whole
         engine_at("seen past its end", et(week[3], "00:20"))
         engine_at("a day never asked behind", et(week[4], "10:00"))
         said = {w_: words(wed_end, kb_[0], SESSION) for w_, kb_ in kbs.items()}
