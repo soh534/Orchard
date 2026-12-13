@@ -85,20 +85,21 @@ META_KEYS = ("t", "label", "holder", "name", "sector", "sector_src", "gics", "si
 def _load():
     """THE WORLD AS IT STANDS: the whole dataset, every fact the store holds now. A reader that needs the world as known at a moment asks
     world_at(t) and hands what it is given to everything it reads (2026-10-26: a fact is derived where it is born, never handed
-    in by the room it is called from - the ambient as-of block that once switched this call is gone). In a frozen instance (its clock
-    pinned: exchange_time.frozen) the world as it stands IS the world as of its moment - world_at(now) - when the store holds later slots."""
+    in by the room it is called from - the ambient as-of block that once switched this call is gone). THE INSTANCE'S MOMENT BOUNDS EVERY
+    READ: the matrix is loaded through now (world.held_through), and when the world laid slots that ended after now - an instance whose
+    clock stands before the world's last candle - the world as it stands IS the world as of now (world_at(now)): its records' facts known
+    by then, a split after it divided out. On the machine's own clock nothing laid ended after now, and this is the whole world."""
     full = _load_full()
-    if XT.frozen():
-        now = XT.now_ns()
-        if len(full["matrix"]["starts"]) and int(_slot_closes(full)[-1]) > now:
-            return world_at(now)
+    if full["matrix"] is not None and full["matrix"]["cut"]:
+        return world_at(XT.now_ns())
     return full
 
 
 def world_at(t):
     """THE WORLD AS KNOWN AT THE MOMENT t (nanoseconds): the sessions closed by t and the facts known by then (see the module head) - a
-    value, derived by whoever owns the moment and handed down; cached per moment."""
-    return _world_as_of(_load_full(), int(t))
+    value, derived by whoever owns the moment and handed down; cached per moment. A moment after this instance's now is its now
+    (exchange_time.by_now): nothing known after it exists here, whatever moment is asked."""
+    return _world_as_of(_load_full(), XT.by_now(t))
 
 
 def _slot_closes(full):
@@ -845,7 +846,7 @@ def _selftest():
     cube[1, :, C_] = [10.0, 11.0, 12.0, 13.0, 14.0]; cube[1, :, V_] = [1e6] * 5
     for f_ in ("o", "h", "l", "vw"):
         cube[:, :, _world.FIELDS.index(f_)] = cube[:, :, C_]
-    mx = {"cube": cube, "starts": starts, "ends": ends, "row": {"A": 0, "B": 1}, "ids": ["A", "B"]}
+    mx = {"cube": cube, "starts": starts, "ends": ends, "row": {"A": 0, "B": 1}, "ids": ["A", "B"], "first": np.array([0, 0]), "last": np.array([4, 4]), "cut": False}
     recs = [{"t": "A", "row": 0, "first": 0, "last": 4, "split_moments": [[int(starts[1]), 100.0], [int(starts[3]), 1.35e10]], "stretches": [["A", int(starts[0]), int(ends[4])]], "sp": [], "earn": []},
             {"t": "B", "row": 1, "first": 0, "last": 4, "split_moments": [], "stretches": [["B", int(starts[0]), int(ends[4])]], "sp": [], "earn": []}]
     ds = {"dates": week, "ends": ends, "matrix": mx, "fields": F, "recs": recs, "by_t": {m["t"]: m for m in recs}}
@@ -924,13 +925,19 @@ def _selftest():
         ok_ctx = ok_ctx and world_at(cl2)["dates"][-1] == week[2] and world_at(cl2 - 1)["dates"][-1] == week[1]   # A SESSION IS KNOWN AT ITS CLOSE (2026-10-26): as of the close the day is in; a moment before it, the day before is the last known
         _cache(inside, "masks")["x"] = 1
         ok_ctx = ok_ctx and "x" not in _cache(full, "masks")
-        was = XT._PINNED                                                       # THE FROZEN WORLD (2026-10-31): a proving instance's world as it stands
+        was = XT._PINNED                                                       # THE INSTANCE'S MOMENT BOUNDS EVERY READ: an instance's world as it stands, loaded through its now as the reader loads it (world.load_world)
         try:
-            XT._PINNED = str(cl2 // 1_000_000)                                 # pinned at week[2]'s close: the world holds two later slots
+            _load_full = lambda: dict({k_: v_ for k_, v_ in full.items() if not k_.startswith("_")}, mtime=("held through", XT.now_ns()), matrix=_world.held_through(full["matrix"], XT.now_ns()))   # a load of its own (its version, no cache of another's): the world a process loads is held through its now
+            XT._PINNED = str(cl2 // 1_000_000)                                 # pinned at week[2]'s close: its day candle ends at midnight, after the moment - the world holds week[1] and the facts known by the close
             fz = _load()
-            ok_frozen = fz is world_at(cl2) and fz["dates"][-1] == week[2]
-            XT._PINNED = str(int(_slot_closes(full)[-1]) // 1_000_000 + 1)     # pinned past the world's last close
-            ok_frozen = ok_frozen and _load() is full
+            ok_frozen = fz["as_of"] == cl2 and fz["dates"][-1] == week[1] and len(fz["matrix"]["ends"]) == 2 and fz["by_t"]["A"]["last"] == 1 and fz["by_t"]["A"]["earn"] == [int(starts[1]) + 1]
+            XT._PINNED = str(int(ends[2]) // 1_000_000)                        # pinned at week[2]'s end: its candle held, the two after it not, the split of d3 divided out
+            fz = _load()
+            ok_frozen = ok_frozen and fz["as_of"] == int(ends[2]) and fz["dates"][-1] == week[2] and abs(series(fz, fz["by_t"]["A"], "px")[1] - 0.45) < 1e-12
+            ok_frozen = ok_frozen and world_at(int(ends[4])) is world_at(int(ends[2]))   # a moment asked past the instance's now is its now
+            XT._PINNED = str(int(ends[4]) // 1_000_000 + 1)                     # pinned past the world's last candle: the whole world, nothing cut
+            fz = _load()
+            ok_frozen = ok_frozen and "as_of" not in fz and fz["matrix"]["cut"] is False and len(fz["matrix"]["ends"]) == 5
         finally:
             XT._PINNED = was
     finally:
@@ -939,7 +946,7 @@ def _selftest():
     if not ok_ctx:
         fails.append("inside as_of every load is that world, outside it the whole dataset; each world keeps its own caches")
     if not ok_frozen:
-        fails.append("THE FROZEN WORLD: pinned inside the world the world as it stands is the world as of the moment (world_at's own view); pinned past its last close, the whole world")
+        fails.append("THE INSTANCE'S MOMENT BOUNDS EVERY READ: pinned inside the world the world as it stands is the world as of the moment, its candles those ended by it (a day's at its close not yet); a moment asked past it is it; pinned past the last candle, the whole world")
     # THE TYPED NAME (2026-10-08): an id as itself; the holder of the ticker typed exactly, else its upper case; else its last
     # carrier; else none - a ticker is exact (CpN is not CPN)
     real_load = globals()["_load"]

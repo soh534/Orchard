@@ -43,14 +43,37 @@ def moment():
     return int(dq._load()["matrix"]["ends"][-1]) // 1_000_000
 
 
-def env(base=None):
-    """A proving instance's environment: base (default this process's) pinned at the moment, its kept root the proving home's, no feed
-    key (an ask it should never make fails loudly instead of fetching)."""
+def env(base=None, at=None):
+    """A proving instance's environment: base (default this process's) pinned at `at` (epoch ms: an earlier moment the instance stands at,
+    refused unless it stands - stands) or, with none named, the moment; its kept root the proving home's, no feed key (an ask it should
+    never make fails loudly instead of fetching). THE ONE ENTRY for an instance at a moment: the suite's server, the standing server, the
+    moment rig's two, a research server."""
     out = dict(os.environ if base is None else base)
-    out["ORCHARD_NOW"] = str(moment())
+    out["ORCHARD_NOW"] = str(moment() if at is None else stands(int(at)))
     out["ORCHARD_KEPT"] = str(KEPT)
     out.pop("POLYGON_API_KEY", None)
     return out
+
+
+def stands(at):
+    """AN INSTANCE STANDS AT A MOMENT THE MACHINE'S DATA CAN BE CUT AT EXACTLY (THE INSTANCE'S MOMENT BOUNDS EVERY READ) -> at (epoch ms),
+    or ValueError in words: inside the world (after its first candle's end, never past its last's: a later moment has nothing the
+    world's end has not), and begun by no candle of a size the store holds that ends after it - the store keeps a candle as it was last
+    asked, so one straddling the moment would hand the instance what came into it after; at such a moment every store read and every cube
+    is cut whole. The world's last candle end stands by construction."""
+    import dataset_query as dq
+    import candle_store as cs
+    import exchange_time as XT
+    mx = dq._load()["matrix"]
+    first, last = int(mx["ends"][0]) // 1_000_000, int(mx["ends"][-1]) // 1_000_000
+    if not first <= int(at) <= last:
+        raise ValueError("an instance stands inside the world: %s lies outside its candles' ends %s .. %s" % (XT.wall(int(at) * 1_000_000), XT.wall(first * 1_000_000), XT.wall(last * 1_000_000)))
+    cal = XT.Calendar.xnys()
+    for size in cs.sizes():
+        sp = XT.span(cal, int(at) * 1_000_000, size)
+        if sp is not None and int(sp[0]) < int(at) * 1_000_000:
+            raise ValueError("an instance stands where no stored candle straddles its moment: the %s candle %s .. %s holds %s" % (size, XT.wall(int(sp[0])), XT.wall(int(sp[1])), XT.wall(int(at) * 1_000_000)))
+    return int(at)
 
 
 def prepare(state, at):
@@ -155,11 +178,15 @@ def warm(port, log=print, whole=False):
     the S&P beta ranking and derive at the ranked-baskets step's cursor (the close 60 kept days back). Each ask lands in the server's own memory (the facts tables) or on disk (the tree), where the steps find it;
     a failure is logged, never fatal - the step will say so itself. `whole`: the whole suite's run also makes the trees its steps read through every moment of the S&P (2026-11-05, the nightly red at its cap): a fix that moves who was in a set
     makes every moment's tree anew, the first whole suite on it paid 3,970 of them inside its clock, and a cap only says a run has hung. On trees already kept these two asks only read them."""
+    import json
     import urllib.request
     import urllib.parse
     import dataset_query as dq
+    import world
     t0 = time.time()
-    for what, path in warm_asks(dq._load()["matrix"], whole):
+    with urllib.request.urlopen("http://127.0.0.1:%d/proving" % port, timeout=60) as r:
+        at = int(json.loads(r.read())["now"])                    # THE MOMENT THE SERVER STANDS AT, its own word: the asks are its, at its moment
+    for what, path in warm_asks(world.held_through(dq._load()["matrix"], at * 1_000_000), whole):
         t1 = time.time()
         try:
             with urllib.request.urlopen("http://127.0.0.1:%d%s&job=warm-%s" % (port, path, urllib.parse.quote(what)), timeout=TREES_S if whole else 900) as r:
@@ -199,11 +226,25 @@ def _selftest():
     real_load = dq._load
     hand = {"matrix": {"ends": np.array([1_793_332_800_000_000_000, 1_793_419_200_000_000_000], dtype=np.int64)}}   # a hand world: two candles, the last ending 2026-10-31 00:00 New York
     dq._load = lambda: hand
+    import candle_store as cs_
+    real_sizes = cs_.sizes
     try:
         m = moment()
         e = env({"POLYGON_API_KEY": "x", "PATH": "p"})
+        cs_.sizes = lambda *a_, **k_: ["1D", "1m"]                  # the store's sizes: a moment stands where none of their candles straddles it
+        e_at = env({}, at=1_793_332_800_000)                         # the first candle's end: Friday 2026-10-30 00:00 New York
+        refused = []
+        for bad in (1_793_332_800_000 - 86_400_000, 1_793_419_200_000 + 86_400_000, 1_793_376_000_000):   # before the first end, past the last, Friday noon (inside its day candle and a minute's)
+            try:
+                env({}, at=bad)
+            except ValueError as ex:
+                refused.append(str(ex)[:40])
     finally:
         dq._load = real_load
+        cs_.sizes = real_sizes
+    c0 = e_at["ORCHARD_NOW"] == "1793332800000" and len(refused) == 3
+    print(("PASS " if c0 else "FAIL ") + "an instance stands at a named earlier moment inside the world where no stored candle straddles it; outside the world, or inside a stored candle, it is refused in words", refused)
+    ok &= c0
     last = 1_793_419_200_000
     c1 = m == last and e["ORCHARD_NOW"] == str(m) and e["ORCHARD_KEPT"] == str(KEPT) and "POLYGON_API_KEY" not in e and e["PATH"] == "p"
     print(("PASS " if c1 else "FAIL ") + "the moment is the world's last candle end; the environment pins it, moves the kept root, drops the feed key", m, last)

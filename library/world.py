@@ -130,9 +130,22 @@ def load_world(size, set_name=SET):
     """THE WORLD A READER LOADS: (facts, matrix) - the matrix the json names with the facts it was built from (its facts_built); with no
     matrix yet (a cold machine) the newest facts alone, the matrix None."""
     if matrix_json(size, set_name).exists():
-        mx = load_matrix(size, set_name)
+        mx = held_through(load_matrix(size, set_name), XT.by_now(None))
         return load_facts(mx["facts_built"]), mx
     return load_facts(), None
+
+
+def held_through(mx, t):
+    """THE KEPT MATRIX AS HELD THROUGH THE MOMENT t (THE INSTANCE'S MOMENT BOUNDS EVERY READ): its slots ended by t, each row's last slot
+    among them, and `cut` saying whether any laid slot ended after t - the same cells, nothing copied. A reader loads the world through
+    its now (load_world), so held_rows, laid_through, world.matrix, the digests, the records' windows and every reader above them stand
+    at the instance's moment; the universes' cube at every other size is read through now the same way (cube). The machine lays a slot
+    only once it has ended, so on the machine's own clock this is the matrix itself."""
+    ends = mx["ends"]
+    k = int(np.searchsorted(ends, int(t), side="right"))
+    if k >= len(ends):
+        return dict(mx, cut=False)
+    return dict(mx, starts=mx["starts"][:k], ends=ends[:k], last=np.minimum(mx["last"], k - 1), cut=True)
 
 
 def matrix_json(size, set_name=SET):
@@ -1408,7 +1421,7 @@ def cube(size):
         return None
     mm = np.memmap(j.parent / d["file"], dtype=np.float64, mode="r", shape=tuple(d["shape"]))
     c = {"size": d["size"], "names": d["names"], "row": {t: i for i, t in enumerate(d["names"])}, "laid": d["laid"],
-         "starts": np.array(d["starts"], dtype=np.int64), "ends": np.array(d["ends"], dtype=np.int64), "reach": min(int(d["reach"]), XT.now_ns()),
+         "starts": np.array(d["starts"], dtype=np.int64), "ends": np.array(d["ends"], dtype=np.int64), "reach": XT.by_now(int(d["reach"])),
          "brought": d.get("brought"), "cube": mm, "digests": _digest_map(j.parent / d["file"], d["shape"]), "read_from": d.get("read_from"), "laid_from": d["laid_from"], "file": d["file"], "built": d["built"], "facts_built": d["facts_built"]}
     with _CUBES_LOCK:
         _CUBES[str(size)] = (mt, c)

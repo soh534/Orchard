@@ -762,6 +762,14 @@ def now_ns():
     return inst(now())
 
 
+def by_now(t):
+    """A MOMENT AS THIS INSTANCE CAN KNOW IT (THE INSTANCE'S MOMENT BOUNDS EVERY READ): t, or now when t lies after it - None, now. An
+    instance stands at its now (the wall clock, or the moment ORCHARD_NOW pins): nothing after it exists for it, so a reach laid past it
+    and a moment an ask names past it are both now. The one definition every layer that holds or reads data through a moment cuts by."""
+    n = now_ns()
+    return n if t is None else min(int(t), n)
+
+
 def next_session(cal, t):
     """THE FIRST SESSION OPENING AFTER t: (open, close) - a market-on-open placed at t fills at that open. None past the calendar."""
     k = bisect.bisect_right(cal.opens, int(t))
@@ -912,6 +920,9 @@ def _selftest():
                           capture_output=True, text=True, timeout=300).stdout.split()
     chk("ONE CALENDAR PER PROCESS (2026-11-07): four threads asking a fresh process for it at once - one build, the same calendar for all four (a functools cache built it once per caller)",
         once == ["1", "4", "1"], once)
+    n_ = now_ns()
+    chk("A MOMENT AS THIS INSTANCE CAN KNOW IT: one before now is itself, one after now is now, none is now",
+        by_now(n_ - 10 ** 9) == n_ - 10 ** 9 and by_now(n_ + 86_400 * 10 ** 9) <= now_ns() and by_now(None) >= n_)
     cal = Calendar.xnys()
     chk("the calendar: 2018-05-09 opens 09:30 and closes 16:00 exchange time; 2025-11-28 closes early at 13:00 and its market-on-close cutoff is 12:50; 2025-12-25 is no session",
         wall(cal.open("2018-05-09")) == "2018-05-09 09:30" and wall(cal.close("2018-05-09")) == "2018-05-09 16:00" and wall(cal.close("2025-11-28")) == "2025-11-28 13:00"

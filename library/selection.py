@@ -294,7 +294,7 @@ def _selftest():
                      "sp": [[int(starts[first]), int(ends[5])]], "earn": [], "sector": "Tech" if t in "AD" else "Energy", "kind": "stock", "type": "CS"})
     for m_ in recs:
         m_.update(dq._names(m_["stretches"], m_["split_moments"]))              # a record carries its labels and splits as dates, made once - the world's own shape (dataset_query._record)
-    mx = {"cube": cube, "starts": starts, "ends": ends, "row": {m["t"]: m["row"] for m in recs}, "ids": [m["t"] for m in recs], "size": "1D"}
+    mx = {"cube": cube, "starts": starts, "ends": ends, "row": {m["t"]: m["row"] for m in recs}, "ids": [m["t"] for m in recs], "size": "1D", "cut": False}
     full = {"mtime": 1.0, "dates": dates, "ends": ends, "matrix": mx, "fields": F, "recs": recs, "by_t": {m["t"]: m for m in recs}, "coverage": {}}
     real = dq._load_full
     import derivations as dv

@@ -736,7 +736,7 @@ def ego_neighbors(kind, floor, ticker, res, b, look=None, eth="0", *, ds):
     (epoch ms)."""
     cal = _cal()
     parts, _pool = _c.parts_of_eth(eth)
-    b = int(b)
+    b = XT.by_now(b)                                                   # A MOMENT AFTER NOW IS NOW: the crowd window is laid back from what this instance can know, never from a moment past it
     a0 = _reach_crowd(cal, b, b, res, parts, (int(look), res) if look else None)
     M = _world.matrix(ds, kind, float(floor), res, a0, b, parts)
     j1 = M.slots(a0, b)[1]

@@ -935,7 +935,7 @@ def _selftest():
             out[w] = (out[w][0], c) if w in out else (o, c)
         return out
     real = (_world.matrix, dq._load, dq._load_full, sel.members)
-    fake_ds = {"matrix": {"starts": np.array(S, dtype=np.int64), "ends": np.array([e for _s, e in D], dtype=np.int64)}, "mtime": 1.0}
+    fake_ds = {"matrix": {"starts": np.array(S, dtype=np.int64), "ends": np.array([e for _s, e in D], dtype=np.int64), "cut": False}, "mtime": 1.0}
     _pre, open15, close15, _post = XT.parts_at(cal, S[2])          # 01-06's session: A trades in its 2nd and 4th quarter-hours, B in its 3rd, C never
     q15 = [s for s, _e in XT.slots(cal, open15, close15, "15m", _c.SESSION)]
     rows15 = {"A": {q15[1]: (21.0, 22.0), q15[3]: (18.0, 18.0)}, "B": {q15[2]: (48.0, 46.0)}, "C": {}}
