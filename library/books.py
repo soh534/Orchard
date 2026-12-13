@@ -673,7 +673,7 @@ def _selftest():
     was_saved = _ss.PATH
     _ss.PATH = Path(tempfile.mkdtemp(prefix="books-rig-")) / "strategies.json"   # the rig's own saved strategies: a book names one
     for nm_, r_ in rig_saved().items():
-        _ss.save(nm_, r_)
+        _ss.save(nm_, r_, machine=False)
     try:
         ok = _rigs(chk) and ok
     finally:
@@ -812,7 +812,7 @@ def _rigs(chk):
     # sessions at one price, so a week's close is its price and the next week's open the next price
     import datetime as _dt
     import saved_strategies as _ss_
-    _ss_.save("turn weekly 10 %", {"rule": rig_turn("swingscl:10~s/1W"), "spec": _rl.encode(rig_turn("swingscl:10~s/1W"))})
+    _ss_.save("turn weekly 10 %", {"rule": rig_turn("swingscl:10~s/1W"), "spec": _rl.encode(rig_turn("swingscl:10~s/1W"))}, machine=False)
     wk_px = [100.0, 100.0, 90.0, 100.0, 120.0, 105.0, 105.0, 105.0]   # the low 90 is confirmed up at week 3's close (100 >= 99), the high 120 down at week 5's (105 <= 108)
     days_h, k_ = [], cal_.index("2023-01-09")
     while True:

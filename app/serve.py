@@ -233,6 +233,19 @@ class _Pool:
 _POOL = None           # the worker's compute processes (_Pool), made in _serve(); None inside a member (it answers its family itself) and under --compute-off
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
 from memo import Memo, Replies                # A VALUE KEPT IN MEMORY; A KEPT REPLY IS AN ANSWER (Replies: a whole reply is kept only when it holds no refusal) (2026-10-31): the request threads share what is kept between requests
+def _machine(headers):
+    """WHOSE ASK THIS IS, from its headers: the machine's when its asker marked it so (landing, refresh, the sessions' pages - app/machine_page.py -
+    and this server's own children), a person's otherwise. The one reading of it: the record, the wait, and who made a saved strategy all ask here."""
+    return bool(headers.get("X-Orchard-Machine"))
+
+
+def _saved_list():
+    """WHAT /saved SERVES, and the reply to a save and a delete: {"strategies": {name: recipe} as the store holds them, in name order, "machine": [the
+    names the machine made]} - every reader of the recipes reads them as before; who made each is the store's own fact (which file holds it)."""
+    import saved_strategies as _ss
+    return _ss.listing()
+
+
 def _said_of(e):
     """AN EXCEPTION IN WORDS (2026-11-03: 'ValueError: ...' on the pane and inside a menu): a ValueError is the code refusing in its own words, and those are what is said; anything else is a failure, named by its class."""
     import dataset_query as _dq
@@ -1446,7 +1459,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._ask_code = None
         self._answered_by = None
         self.server.conns[self.connection] = True                     # an ask in flight on this connection: a server leaving the port waits for it
-        if ok and self.command == "GET" and not self.headers.get("X-Ask-Sent") and not self.headers.get("X-Orchard-Machine") and not self.path.startswith(_RECENT_NOT) and self._foreign() is None:
+        if ok and self.command == "GET" and not self.headers.get("X-Ask-Sent") and not _machine(self.headers) and not self.path.startswith(_RECENT_NOT) and self._foreign() is None:
             _RECENT.append((time.time(), re.sub(r"[?&]job=[^&]*", lambda m: "?" if m.group(0)[0] == "?" else "", self.path)))
             if self.headers.get("X-Page-Open"):
                 from urllib.parse import urlparse as _upo, parse_qs as _pqo
@@ -1480,7 +1493,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         _SPANS.append((self._ask_at, now, fwd, getattr(self, "path", "")[:200]))
         path = getattr(self, "path", "") or ""
         _ASKS_DONE.append({"path": path[:200], "wall": round(wall, 3), "stopped_ms": self._ask_stopped})
-        machine = bool(self.headers.get("X-Orchard-Machine"))
+        machine = _machine(self.headers)
         waited = wall if self._ask_cancelled_at is None else max(0.0, min(wall, wall - (time.time() - self._ask_cancelled_at)))
         waited = _counted_wait(waited, self._ask_waits)
         if not machine and not self.headers.get("X-Ask-Sent") and not path.startswith(_RECENT_NOT):
@@ -1592,7 +1605,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def _proxied(self, path, port, job, headers=None, gone=None):
         import urllib.request
         _ASKS.get(threading.get_ident(), {})["fwd"] = True   # from here it waits on the child and holds nothing of this process (_beside)
-        url = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=dict({"X-Ask-Sent": repr(time.time())}, **(headers or {}), **({"X-Orchard-Machine": "1"} if self.headers.get("X-Orchard-Machine") else {})))   # the machine's ask is the machine's in the child's line too
+        url = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=dict({"X-Ask-Sent": repr(time.time())}, **(headers or {}), **({"X-Orchard-Machine": "1"} if _machine(self.headers) else {})))   # the machine's ask is the machine's in the child's line too
         t0 = time.perf_counter()
         _DROPS.watch(self.connection, port, job)
         try:
@@ -1958,12 +1971,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             do, name = (q.get("do") or [""])[0], (q.get("name") or [""])[0]
             try:
                 if do == "save":
-                    got = _ss.save(name, json.loads(self._body.decode("utf-8") or "null"))
+                    _ss.save(name, json.loads(self._body.decode("utf-8") or "null"), machine=_machine(self.headers))   # WHO MADE A SAVED STRATEGY: whose ask this is, read here alone - never a field of the recipe
                 elif do == "delete":
-                    got = _ss.delete(name)
+                    _ss.delete(name, machine=_machine(self.headers))
                 else:
                     raise ValueError("/saved?do=save or do=delete, with a name")
-                self._reply(json.dumps({"strategies": got}).encode(), code=200)   # the store as it holds it (A SAVED STRATEGY IS SERVED AS THE STORE HOLDS IT)
+                self._reply(json.dumps(_saved_list()).encode(), code=200)   # the store as it holds it (A SAVED STRATEGY IS SERVED AS THE STORE HOLDS IT)
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
             return
@@ -2683,9 +2696,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._reply(json.dumps({"error": _said_of(e)}).encode(), code=500)
             return
         if self.path.startswith("/saved"):                # the saved strategies, in name order, as the store holds them (library/saved_strategies.py: one writer spells every saved text, nothing respells it)
-            import saved_strategies as _ss
             try:
-                self._reply(json.dumps({"strategies": _ss.every()}).encode(), code=200)
+                self._reply(json.dumps(_saved_list()).encode(), code=200)
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=500)
             return
@@ -4767,12 +4779,58 @@ def _one_saved_work_rig(chk):
             books[name] = Path(got.stdout.strip().splitlines()[-1]) if got.stdout.strip() else got.stderr[-300:]
         chk("...AND ITS BOOKS ARE ITS OWN: live reads the books' definitions, a dev server its state's (the books run on live alone)",
             books["live"] == (own / "books_2").resolve() and books["dev"] == (one / "devstate" / "books_defs").resolve(), books)
+        _who_made_seam(chk, live_port, dev_port, own, base_recipe)
     finally:
         for p_ in procs_.values():
             if p_.poll() is None:
                 procs.kill_tree(procs.of(p_.pid))
                 p_.wait(30)
         _sho.rmtree(one, ignore_errors=True)
+
+
+def _who_made_seam(chk, live_port, dev_port, own, recipe):
+    """WHO MADE A SAVED STRATEGY, through the real handlers of live and a dev server on one machine's data: whose ask a save is comes from the ask's
+    own mark (X-Orchard-Machine), the file it lands in from that, and /saved says who made each entry."""
+    import urllib.error as _ue
+    import urllib.request as _uro
+    store, its_store = own / "saved_strategies_5.json", own / "saved_strategies_5_machine.json"
+
+    def ask(port, path, body=None, machine=False):
+        req = _uro.Request("http://127.0.0.1:%d%s" % (port, path), data=None if body is None else json.dumps(body).encode("utf-8"), method="GET" if body is None else "POST",
+                           headers={"X-Orchard-Machine": "1"} if machine else {})
+        try:
+            with _uro.urlopen(req, timeout=60) as r:
+                return r.status, json.loads(r.read().decode("utf-8"))
+        except _ue.HTTPError as e:
+            return e.code, json.loads(e.read().decode("utf-8"))
+    bytes_of = lambda p_: p_.read_bytes() if p_.exists() else None
+    held = lambda p_: fileio.read_json(p_) if p_.exists() else {}
+    own_bytes = store.read_bytes()
+    c1, said1 = ask(live_port, "/saved?do=save&name=its%20own", recipe, machine=True)
+    c2, said2 = ask(dev_port, "/saved?do=save&name=its%20booked", recipe, machine=True)
+    listed = [ask(p_, "/saved")[1] for p_ in (live_port, dev_port)]
+    chk("WHO MADE A SAVED STRATEGY (the seam): a save the machine's ask made, on live and on a dev server, lands in the machine's file beside a person's and that file's bytes do not move; "
+        "the reply and /saved on each serve both files as they are held, and say the machine's names",
+        c1 == c2 == 200 and store.read_bytes() == own_bytes and sorted(held(its_store)) == ["its booked", "its own"]
+        and all(x["strategies"] == dict(fileio.read_json(store), **held(its_store)) and list(x["strategies"]) == sorted(x["strategies"], key=str.casefold)
+                and x.get("machine") == ["its booked", "its own"] for x in listed + [said2]) and said1.get("machine") == ["its own"],
+        {"codes": (c1, c2), "machine": [x.get("machine") for x in listed]})
+    its_bytes = bytes_of(its_store)
+    r_save, r_del = ask(live_port, "/saved?do=save&name=base", recipe, machine=True), ask(live_port, "/saved?do=delete&name=base", {}, machine=True)
+    r_own = ask(live_port, "/saved?do=save&name=its%20own", recipe)
+    chk("...the machine's ask saving or deleting a name a person holds is refused in words, and a person's ask saving under the machine's name is refused in words that say whose it is; neither file moves",
+        r_save[0] == r_del[0] == r_own[0] == 400 and "a person's saved strategy" in r_save[1].get("error", "") and "a person's saved strategy" in r_del[1].get("error", "")
+        and "the machine's saved strategy" in r_own[1].get("error", "") and "another name" in r_own[1].get("error", "") and store.read_bytes() == own_bytes and bytes_of(its_store) == its_bytes,
+        [r_save, r_del, r_own])
+    (own / "books_2" / "b.json").write_text(json.dumps({"name": "b", "rule": "saved:its booked"}), encoding="utf-8")
+    c_mix, _m = ask(live_port, "/mixes?do=save&name=own%20mix", {"sleeves": [{"name": "its own", "allocation": 1}], "reset": "never", "borrowing": 0})
+    r_book, r_mix = ask(live_port, "/saved?do=save&name=its%20booked", recipe, machine=True), ask(live_port, "/saved?do=save&name=its%20own", recipe, machine=True)
+    chk("...the machine's replace of its own entry that a book or a mix names is refused, by the holder's name, and its file does not move",
+        c_mix == 200 and r_book[0] == r_mix[0] == 400 and "the book 'b'" in r_book[1].get("error", "") and "the mix 'own mix'" in r_mix[1].get("error", "") and bytes_of(its_store) == its_bytes, [c_mix, r_book, r_mix])
+    ask(live_port, "/mixes?do=delete&name=own%20mix", {})
+    c_del, said_del = ask(dev_port, "/saved?do=delete&name=its%20own", {})
+    chk("...a person's ask deletes the machine's entry: gone from its file and from the reply, a person's file's bytes unchanged",
+        c_del == 200 and "its own" not in held(its_store) and "its own" not in said_del["strategies"] and said_del.get("machine") == ["its booked"] and store.read_bytes() == own_bytes, (c_del, said_del.get("machine")))
 
 
 def _cold_cancel_rig(slots_file):

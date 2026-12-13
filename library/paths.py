@@ -29,7 +29,16 @@ SUBSECTORS = DATA / "subsectors.json"     # the curated subsector groups
 MACHINE_DATA = (LOCAL.parent.parent / "OrchardData").resolve()
 DATA_HOME = Path(os.environ.get("ORCHARD_DATA") or MACHINE_DATA).resolve()
 WATCHLIST = Path(os.environ.get("ORCHARD_WATCHLIST") or (DATA_HOME / "watchlist.txt")).resolve()   # every watched name (watchlist.py): a live version's folder is its code alone, so the supervisor names the live checkout's file
+def machine_made(store):
+    """WHO MADE A SAVED STRATEGY: the machine's half of a saved list - a file of the same format beside the person's (`store`), holding what an ask marked
+    as the machine's saved. Derived from the person's file's location, never named apart: a throwaway copy of the person's list (a rig's, a proving server's) has
+    its machine's half beside it, so no environment can pair a copy of the person's with the real machine's file, or the reverse."""
+    p = Path(store)
+    return p.with_name(p.stem + "_machine" + p.suffix)
+
+
 STRATEGIES = Path(os.environ.get("ORCHARD_STRATEGIES") or (DATA_HOME / "saved_strategies_5.json")).resolve()
+STRATEGIES_MACHINE = machine_made(STRATEGIES)
 LINES = Path(os.environ.get("ORCHARD_LINES") or (DATA_HOME / "saved_lines_own.json")).resolve()
 LINES_SEED = DATA / "saved_lines_seed.json"   # the definitions the program ships, in git, read from the code's own checkout
 BOOKS = Path(os.environ.get("ORCHARD_BOOKS") or (DATA_HOME / "books_2")).resolve()

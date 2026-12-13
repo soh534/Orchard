@@ -3,12 +3,20 @@ saved strategy is a recipe that rebuilds itself on any chart: its buy and sell l
 an indicator's, or the candle's part on its security and candles - close~s/1D - and where it is read: at one moment - its offset or at entry - or the highest / lowest of its last n or since entry), each line's execution and a sell line's share, the unclear minute, costs, where it lives (on), and the indicators its
 rows read as the page defines them (each beside its spec - the one identity: adding the recipe reuses a chip on the chart that computes the
 same line). A name is one strategy: saving under a name replaces it. The file is written whole (fileio) and reaches GitHub when it is
-committed by the machine as it changes (app/backup.py). The live server reads and writes it there; a dev server and a test server (the suite's, the gate's) each work on a copy of their own (2026-11-05).
+committed by the machine as it changes (app/backup.py). The live server and the dev server read and write the same file (THE ONE SAVED WORK); a test server (the suite's, the gate's) works on a throwaway copy (proving.prepare).
 
-  every(path=None)               {name: recipe}, in name order: what the server serves (the list, and the reply to a save or a delete), as the store holds it
-  save(name, recipe, path=None)  -> all (the recipe's texts as the writer writes them, whatever the page sent)
-  delete(name, path=None)        -> all
-  unwritten(path=None)           [(name, where, the text, the writer's)] - every saved text not in the writer's form
+WHO MADE A SAVED STRATEGY: the list is held in two files of one format - the person's (paths.STRATEGIES) and the machine's beside it (paths.machine_made,
+created by the machine's first save). Who made an entry is which file holds it, and which file a save writes is whose ask it was - the server's
+own reading of the ask (serve.py: X-Orchard-Machine), handed in as `machine`; a recipe carries no maker. A name is one strategy across both: a
+machine's save under the person's name is refused, and the person's under the machine's; the machine deletes only its own, a person either; a machine's replace of its
+own entry that a book or a mix names is refused (changing what a book trades is never a machine's act). A person's file is never opened for writing
+on a machine's ask.
+
+  every(path=None)                        {name: recipe}, both files in name order: what every reader reads, as the store holds it
+  listing(path=None)                      {"strategies": every(), "machine": [name]}: what the server serves - who made each entry, from which file holds it
+  save(name, recipe, path, machine=)      -> all (the recipe's texts as the writer writes them, whatever the page sent)
+  delete(name, path, machine=)            -> all
+  unwritten(path=None)                    [(name, where, the text, the writer's)] - every saved text not in the writer's form
 
 Run: python saved_strategies.py"""
 import json
@@ -34,12 +42,38 @@ def _name(name):
     return n
 
 
-def every(path=None):
-    p = _path(path)
+def _held(p):
     got = fileio.read_json(p) if p.exists() else {}
     if not isinstance(got, dict):
         raise ValueError("%s is not a list of named strategies" % p)
+    return got
+
+
+def _halves(path):
+    """(the person's file, the machine's file) and what each holds: a name in both is no list (a name is one strategy) - said, never one chosen."""
+    own_p = _path(path)
+    its_p = paths.machine_made(own_p)
+    own, its = _held(own_p), _held(its_p)
+    both = sorted(set(own) & set(its), key=str.casefold)
+    if both:
+        raise ValueError("%s and %s both hold %s: a name is one strategy" % (own_p.name, its_p.name, ", ".join(repr(x) for x in both)))
+    return own_p, own, its_p, its
+
+
+def _ordered(got):
     return {k: got[k] for k in sorted(got, key=str.casefold)}
+
+
+def every(path=None):
+    _hp, own, _ip, its = _halves(path)
+    return _ordered(dict(own, **its))
+
+
+def listing(path=None):
+    """WHAT THE SERVER SERVES (/saved, and the reply to a save or a delete), from one reading of both files: {"strategies": every(), "machine": [the names
+    the machine's file holds, in name order]} - every reader of {"strategies": {name: recipe}} reads the recipes as the store holds them."""
+    _hp, own, _ip, its = _halves(path)
+    return {"strategies": _ordered(dict(own, **its)), "machine": list(_ordered(its))}
 
 
 def written(recipe):
@@ -80,7 +114,8 @@ def unwritten(path=None):
     return out
 
 
-def save(name, recipe, path=None):
+def save(name, recipe, path=None, *, machine):
+    """Saved into the file of whose ask it is (`machine`: the server's reading of the ask) - the person's file is never written on the machine's ask."""
     n = _name(name)
     recipe = written(recipe) if isinstance(recipe, dict) else recipe
     rule = recipe.get("rule") if isinstance(recipe, dict) else None
@@ -88,25 +123,36 @@ def save(name, recipe, path=None):
         raise ValueError("a saved strategy is a recipe with buy and sell lines: %r" % (recipe,))
     if not isinstance(recipe.get("spec"), str) or not recipe["spec"]:
         raise ValueError("%s: a saved strategy carries its spec - the rule as the page asks it, what every run, book and chart of it reads" % n)
-    with fileio.folder_lock(_path(path)):                     # ONE WRITER AT A TIME (2026-11-10): live and the dev server save to the one list
+    with fileio.folder_lock(_path(path)):                     # ONE WRITER AT A TIME (2026-11-10): live and the dev server save to the one list; both files are in its folder
         gone = lines.unknown_names(recipe)
         if gone:
             raise ValueError("%s names a saved line that does not exist: %s" % (n, ", ".join(gone)))   # the construction holds no name that resolves to nothing
-        got = every(path)
+        own_p, own, its_p, its = _halves(path)
+        if machine and n in own:
+            raise ValueError("%r is a person's saved strategy: the machine saves under a name of its own" % n)
+        if not machine and n in its:
+            raise ValueError("%r is the machine's saved strategy: save yours under another name, and that one is yours" % n)
+        if machine and n in its:
+            lines.refuse_if_named("strategy", n, "the machine's saved strategy %r" % n, how="changing what they trade is a person's act, never the machine's")
+        p, got = (its_p, its) if machine else (own_p, own)
         got[n] = recipe
-        fileio.write_json(_path(path), {k: got[k] for k in sorted(got, key=str.casefold)}, indent=1)
+        fileio.write_json(p, _ordered(got), indent=1)
     return every(path)
 
 
-def delete(name, path=None):
+def delete(name, path=None, *, machine):
+    """The machine deletes only its own; a person deletes either (it is the person's list). A strategy something kept names is not deleted, whoever asks."""
     n = _name(name)
     with fileio.folder_lock(_path(path)):
-        got = every(path)
-        if n not in got:
+        own_p, own, its_p, its = _halves(path)
+        if n not in own and n not in its:
             raise ValueError("no saved strategy named %r" % n)
+        if machine and n in own:
+            raise ValueError("%r is a person's saved strategy: the machine deletes only its own" % n)
         lines.refuse_if_named("strategy", n, "the saved strategy %r" % n)
+        p, got = (its_p, its) if n in its else (own_p, own)
         del got[n]
-        fileio.write_json(_path(path), got, indent=1)
+        fileio.write_json(p, got, indent=1)
     return every(path)
 
 
@@ -124,15 +170,15 @@ def _selftest():
          "indicators": [{"spec": "rsi:2~s/1D", "def": {"key": "rsi", "period": 2, "sres": "1D"}}],
          "spec": _RL.written("rule:" + __import__("base64").urlsafe_b64encode(b'{"buy": [{"while": [{"src": "rsi:2~s/1D", "what": "below", "obj": {"num": 5}}], "exec": "next_open"}], "sell": [{"while": [{"src": "rsi:2~s/1D", "what": "above", "obj": {"num": 70}}], "exec": "next_open"}]}').decode("ascii").rstrip("="))}
     chk("nothing saved: none", every(p) == {})
-    save("rsi2", R, p); save("Alpha", dict(R, exec={"entry": "resting"}), p); save("beta", R, p)
+    save("rsi2", R, p, machine=False); save("Alpha", dict(R, exec={"entry": "resting"}), p, machine=False); save("beta", R, p, machine=False)
     chk("saved in name order, case aside: Alpha, beta, rsi2 - each recipe as given", list(every(p)) == ["Alpha", "beta", "rsi2"] and every(p)["rsi2"] == R and every(p)["Alpha"]["exec"] == {"entry": "resting"})
-    save("rsi2", dict(R, exec={"entry": "resting"}), p)
+    save("rsi2", dict(R, exec={"entry": "resting"}), p, machine=False)
     chk("a name is one strategy: saving under it again replaces it", list(every(p)) == ["Alpha", "beta", "rsi2"] and every(p)["rsi2"]["exec"] == {"entry": "resting"})
-    delete("beta", p)
+    delete("beta", p, machine=False)
     chk("deleted: gone from the file", list(every(p)) == ["Alpha", "rsi2"])
     bad = []
     bare = {k: v for k, v in R.items() if k != "spec"}
-    for fn in (lambda: save("", R, p), lambda: save("x" * 81, R, p), lambda: save("x", {"rule": {"buy": []}}, p), lambda: save("x", bare, p), lambda: save("x", dict(R, spec=""), p), lambda: delete("nope", p)):
+    for fn in (lambda: save("", R, p, machine=False), lambda: save("x" * 81, R, p, machine=False), lambda: save("x", {"rule": {"buy": []}}, p, machine=False), lambda: save("x", bare, p, machine=False), lambda: save("x", dict(R, spec=""), p, machine=False), lambda: delete("nope", p, machine=False)):
         try:
             fn()
         except ValueError as e:
@@ -148,7 +194,7 @@ def _selftest():
     import fileio as _fio
     _fio.write_json(q, {"page": R2}, indent=1)                      # a store written before the writer: the page's texts as they came
     before = unwritten(q)
-    save("page", R2, q)
+    save("page", R2, q, machine=False)
     got = every(q)["page"]
     chk("THE WRITER WRITES EVERY FACT ONE WAY - a saved strategy's: a store holding the page's spelling is listed, every text of it (%d); saved, the recipe holds the writer's texts - its spec one string decoding to the same rule, its indicator and its rows' lines written one way - and nothing is listed" % len(before),
         len(before) == 3 and got["spec"] == _RL.written(as_page(rr)) and _RL.decode(got["spec"]) == _RL.decode(as_page(rr)) and got["indicators"][0]["spec"] == "rsi:2~s/1D"
@@ -161,16 +207,78 @@ def _selftest():
                 "rule": {"buy": [{"when": None, "while": [{"src": line, "chipSpec": line, "what": "above", "obj": {"num": 0}}], "exec": "next_open"}], "sell": []}}
     k = Path(tempfile.mkdtemp(prefix="orchard-saved-")) / "strategies.json"
     formula, name = "sma:20(dollars)~s/1D", "$dollarvol:20~s/1D"
-    save("built by hand", as_kept(formula, {"key": "sma", "period": 20, "of": "dollars", "sres": "1D"}), k)
-    save("picked by name", as_kept(name, {"key": "dollarvol", "period": 20, "sres": "1D"}), k)
+    save("built by hand", as_kept(formula, {"key": "sma", "period": 20, "of": "dollars", "sres": "1D"}), k, machine=False)
+    save("picked by name", as_kept(name, {"key": "dollarvol", "period": 20, "sres": "1D"}), k, machine=False)
     kept = every(k)
     texts = lambda r: (_json.loads(_RL.text_of(r["spec"]))["buy"][0]["while"][0]["src"], r["indicators"][0]["spec"], r["rule"]["buy"][0]["while"][0]["src"], r["rule"]["buy"][0]["while"][0]["chipSpec"])
     chk("A SAVED STRATEGY IS SERVED AS THE STORE HOLDS IT - ONE WRITER SPELLS EVERY SAVED TEXT: with the line table holding the average dollar volume as an SMA over the dollar volume, a recipe saved with that "
         "formula built by hand comes back as the formula in its spec, its indicator, its row's line and its chip's; one saved with the saved line picked by its name comes back as the name; what the store returns is its file",
         lines.table()["dollarvol"]["spec"] == "sma:{n}(dollars)" and texts(kept["built by hand"]) == (formula,) * 4 and texts(kept["picked by name"]) == (name,) * 4
         and kept == fileio.read_json(k), {n_: texts(r) for n_, r in kept.items()})
+    _who_made_rig(chk, R)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
+
+
+def _who_made_rig(chk, R):
+    """WHO MADE A SAVED STRATEGY: the person's file and the machine's beside it, on a throwaway folder whose mixes and books are its own."""
+    import json as _json
+    import tempfile
+    global PATH
+    w = Path(tempfile.mkdtemp(prefix="orchard-who-"))
+    hp, ip = w / "strategies.json", paths.machine_made(w / "strategies.json")
+    (w / "books").mkdir()
+    was = PATH, paths.MIXES, paths.BOOKS
+    PATH, paths.MIXES, paths.BOOKS = hp, w / "mixes.json", w / "books"      # who names what (lines.kept_names) reads this folder's list, mixes and books
+
+    bytes_of = lambda p: p.read_bytes() if p.exists() else None
+    held = lambda p: fileio.read_json(p) if p.exists() else {}
+
+    def refused(fn):
+        try:
+            fn()
+        except ValueError as e:
+            return str(e)
+        return None
+    try:
+        save("own", R, hp, machine=False)
+        own_bytes = bytes_of(hp)
+        all_ = save("its", dict(R, exec={"entry": "resting"}), hp, machine=True)
+        chk("WHO MADE A SAVED STRATEGY: a machine's save of a new name lands in the machine's file beside the person's, the person's file's bytes unchanged; the list is both, in name order, and the machine's names are said",
+            ip.exists() and list(held(ip)) == ["its"] and bytes_of(hp) == own_bytes and list(all_) == ["own", "its"] and all_ == every(hp)
+            and listing(hp)["machine"] == ["its"] and all_["its"]["exec"] == {"entry": "resting"}, (all_.keys(), listing(hp)["machine"]))
+        its_bytes = bytes_of(ip)
+        s_ = refused(lambda: save("own", dict(R, exec={"entry": "x"}), hp, machine=True))
+        d_ = refused(lambda: delete("own", hp, machine=True))
+        chk("...a machine's save or delete of a name a person holds is refused, in words, and neither file's bytes move",
+            s_ is not None and "a person's saved strategy" in s_ and d_ is not None and "deletes only its own" in d_ and bytes_of(hp) == own_bytes and bytes_of(ip) == its_bytes, (s_, d_))
+        m_ = refused(lambda: save("its", R, hp, machine=False))
+        chk("...a person's save under a name the machine holds is refused with words that say it is the machine's and that another name makes it the person's; neither file moves",
+            m_ is not None and "the machine's saved strategy" in m_ and "another name" in m_ and bytes_of(hp) == own_bytes and bytes_of(ip) == its_bytes, m_)
+        save("its", R, hp, machine=True)
+        save("its book", R, hp, machine=True)
+        save("its mix", R, hp, machine=True)
+        save("own book", R, hp, machine=False)
+        (w / "books" / "b.json").write_text(_json.dumps({"name": "b", "rule": "saved:its book"}), encoding="utf-8")
+        (w / "books" / "h.json").write_text(_json.dumps({"name": "h", "rule": "saved:own book"}), encoding="utf-8")
+        fileio.write_json(w / "mixes.json", {"the mix": {"sleeves": [{"name": "its mix", "allocation": 1.0}], "reset": "never", "borrowing": 0}})
+        its_bytes = bytes_of(ip)
+        b_ = refused(lambda: save("its book", dict(R, exec={"entry": "x"}), hp, machine=True))
+        x_ = refused(lambda: save("its mix", dict(R, exec={"entry": "x"}), hp, machine=True))
+        chk("...a machine's replace of its own entry that a book or a mix names is refused, each holder by its name, and its file does not move; one nothing names it replaces",
+            b_ is not None and "the book 'b'" in b_ and "a person's act" in b_ and x_ is not None and "the mix 'the mix'" in x_ and bytes_of(ip) == its_bytes
+            and every(hp)["its"]["exec"] == R["exec"], (b_, x_))
+        save("own book", dict(R, exec={"entry": "resting"}), hp, machine=False)
+        chk("...a person's replace of the person's own entry a book names behaves as before: replaced", every(hp)["own book"]["exec"] == {"entry": "resting"} and "own book" not in listing(hp)["machine"])
+        own_bytes = bytes_of(hp)
+        after = delete("its", hp, machine=False)
+        n_ = refused(lambda: delete("its book", hp, machine=False))
+        chk("...a person deletes the machine's entry - gone from its file, the person's file's bytes unchanged; what a book names stays, whoever asks",
+            "its" not in after and "its" not in held(ip) and bytes_of(hp) == own_bytes and n_ is not None and "the book 'b'" in n_, n_)
+        fileio.write_json(ip, dict(held(ip), **{"own": R}))
+        chk("...a name both files hold is no list: said, never one of them chosen", (refused(lambda: every(hp)) or "").find("a name is one strategy") > 0)
+    finally:
+        PATH, paths.MIXES, paths.BOOKS = was
 
 
 if __name__ == "__main__":

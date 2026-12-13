@@ -2701,18 +2701,25 @@ function refWords(r) {                               // A LINE IN A ROW IN WORDS
 }
 function isShortTr(tr) { return tr.side === "short" || tr.short === true; }   // a trade's side as the drawing reads it
 function lineById(id) { return activeInds.find(y => y.id === id) || null; }   // an indicator on the chart a row reads
-stateRaw({ _savedStrats: {} });
+stateRaw({ _savedStrats: {}, _savedMachine: [] });
 const _saveName = {}, _saveSay = shallowReactive({});   // the name box as typed stays the box's own (a reactive one would rebuild the editor at every keystroke); what a save said is the editor's to show                 // a strategy chip's name box as typed, and what its last save or delete said (the editor's own, not kept)
 const CHIP_REFS = ["ofId", "src", "gnd", "a", "b"];  // the chip fields that hold another chip's number (an indicator's source line, a derivative's source, swing efficiency's swings, a ratio's sides): a recipe names that chip by what it computes
-function savedLoad() { return fetch("/saved").then(r => r.json()).then(j => { if (j && j.strategies) { _savedStrats = j.strategies; fillSaved(); } }).catch(() => {}); }
+function savedLoad() { return fetch("/saved").then(r => r.json()).then(j => { if (j && j.strategies) { _savedStrats = j.strategies; _savedMachine = j.machine; fillSaved(); } }).catch(() => {}); }
+function savedSections(names, machine, label, item) {
+  const its = names.filter(n => machine.includes(n)), own = names.filter(n => !machine.includes(n));
+  return (label ? (own.length ? [{ label, items: own.map(item) }] : []) : own.map(item)).concat(its.length ? [{ label: (label || "saved strategies") + " the machine made", items: its.map(item) }] : []);
+}
+const savedItem = n => ({ key: "saved:" + n, words: n, taken: true });   // a saved rule or strategy as a pick of the add row and the Strategy box
+function groupsInto(sel, html, before) {            // the one menu's groups put into a select beside what it holds (before `before`, else last), each marked as the saved list's so the next fill replaces them
+  const t = document.createElement("select"); t.innerHTML = html;
+  for (const g of [...t.children]) { g.dataset.saved = "1"; sel.insertBefore(g, before || null); }
+}
 function fillSaved() {                               // THE DROPDOWN'S SAVED GROUPS: the saved rules and the saved strategies, each in name order - one store, each recipe's kind read from what it names (isStrategyRecipe)
   populateStrategySelect();                          // a saved strategy is a pick in the Strategy box too
   const sel = $("indType"), was = sel.value, names = Object.keys(_savedStrats), mixes = Object.keys(_savedMixes); let gm = sel.querySelector('optgroup[label="saved mixes"]');
-  for (const [label, own] of [["saved rules", false], ["saved strategies", true]]) {
-    const ns = names.filter(n => isStrategyRecipe(_savedStrats[n]) === own); let g = sel.querySelector('optgroup[label="' + label + '"]');
-    if (!ns.length) { if (g) { g.remove(); } continue; }   // there only when something of its kind is saved
-    if (!g) { g = document.createElement("optgroup"); g.label = label; sel.insertBefore(g, gm); }   // told apart from the indicators and the presets at a glance, the mixes last
-    g.innerHTML = menu(ns.map(n => ({ key: "saved:" + n, words: n, taken: true })));
+  for (const g of [...sel.querySelectorAll("optgroup[data-saved]")]) { g.remove(); }
+  for (const [label, own] of [["saved rules", false], ["saved strategies", true]]) {   // each there only when something of its kind is saved; told apart from the indicators and the presets at a glance, the mixes last
+    groupsInto(sel, menu(savedSections(names.filter(n => isStrategyRecipe(_savedStrats[n]) === own), _savedMachine, label, savedItem)), gm);
   }
   if (mixes.length && !gm) { gm = document.createElement("optgroup"); gm.label = "saved mixes"; sel.appendChild(gm); }
   if (gm) { if (mixes.length) { gm.innerHTML = menu(mixes.map(n => ({ key: "mix:" + n, words: n, taken: true }))); } else { gm.remove(); } }
@@ -2843,7 +2850,7 @@ async function savedDo(d, act) {                     // save or delete the name 
   if (W && !W.recipe) { return; }                  // the click reached a button the frame had not redrawn yet: nothing whole to save, and the redrawn button says why it waits
   const r = await fetch("/saved?do=" + (act === "save" ? "save" : "delete") + "&name=" + encodeURIComponent(nm), act === "save" ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(W.recipe) } : { method: "POST" }).then(x => x.json()).catch(e => ({ error: String(e) }));
   if (r.error) { _saveSay[d.id] = r.error; return; }   // the editor shows what the save said (it reads it)
-  _savedStrats = r.strategies || {};
+  _savedStrats = r.strategies || {}; _savedMachine = r.machine;
   if (act === "save") { d.saved = nm; _saveSay[d.id] = "saved as " + nm; }
   else { for (const x of activeInds) { if (STRATEGY_KEYS.includes(x.key) && x.saved === nm) { delete x.saved; } } _saveSay[d.id] = "deleted " + nm; }
   delete _saveName[d.id];
@@ -5927,7 +5934,7 @@ function mixEdDraw(V) {                            // THE MIX EDITOR, from its v
     h += `<div class="bktrow"><span class="bklbl">reads</span><select data-mf="pairForm">${menu(G_.pair_forms, m.pairs.form)}</select></div>`;
     h += `<div class="bktrow"><span class="bklbl">SMA</span><input type="number" step="1" min="2" data-mf="pairN" value="${m.pairs.n == null ? "" : esc(m.pairs.n)}" style="width:52px;flex:none"><span class="mixnote">candles of</span><select data-mf="pairSize" style="flex:none">${menu(sizes, m.pairs.size)}</select></div>`;
   }
-  (m.pairs ? [] : m.sleeves).forEach((x, i) => { h += `<div class="bktrow"><span class="bklbl">sleeve</span><span class="mixpair"><select data-mf="sleeve" data-i="${i}">${opt("", "a saved strategy ...", x.name) + names.map(n => opt(n, n, x.name)).join("")}</select><span class="mixnote">allocation</span><input type="number" step="any" min="0" data-mf="allocation" data-i="${i}" value="${x.allocation == null ? "" : esc(x.allocation)}" style="width:52px;flex:none" title="its allocation of the mix's equity: 1 = the whole equity; the allocations may sum past 1 (the excess is borrowed)"></span><button data-mact="del" data-i="${i}" title="remove this sleeve" style="flex:none">\u2715</button></div>`; });
+  (m.pairs ? [] : m.sleeves).forEach((x, i) => { h += `<div class="bktrow"><span class="bklbl">sleeve</span><span class="mixpair"><select data-mf="sleeve" data-i="${i}">${opt("", "a saved strategy ...", x.name) + menu(savedSections(names, V.machine, null, n => ({ key: n, words: n, taken: true })), x.name)}</select><span class="mixnote">allocation</span><input type="number" step="any" min="0" data-mf="allocation" data-i="${i}" value="${x.allocation == null ? "" : esc(x.allocation)}" style="width:52px;flex:none" title="its allocation of the mix's equity: 1 = the whole equity; the allocations may sum past 1 (the excess is borrowed)"></span><button data-mact="del" data-i="${i}" title="remove this sleeve" style="flex:none">\u2715</button></div>`; });
   if (!m.pairs) { h += `<div class="bktrow"><span class="bklbl"></span><button data-mact="add">+ sleeve</button></div>`; }
   h += `<div class="bktrow"><span class="bklbl">reset</span><select data-mf="reset">${opt("", "choose ...", m.reset) + [...$("indSres").options].filter(o => o.value).map(o => opt(o.value, "to the allocations at each " + o.textContent + " candle", m.reset)).join("") + opt("never", "never", m.reset)}</select></div>`;
   h += `<div class="bktrow"><span class="bklbl">borrowing</span><input type="number" step="any" min="0" data-mf="borrowing" value="${m.borrowing == null ? "" : esc(+(m.borrowing * 100).toFixed(6))}" style="width:52px;flex:none"><span class="mixnote">% a year, on the positions beyond the equity \u00b7 idle cash earns nothing</span></div>`;
@@ -6322,7 +6329,7 @@ function populateStrategySelect() {                // the strategy picker lists 
     $("strategy").appendChild(o);
   }
   const own = Object.keys(_savedStrats).filter(n => isStrategyRecipe(_savedStrats[n]));
-  if (own.length) { const g = document.createElement("optgroup"); g.label = "saved strategies"; g.innerHTML = menu(own.map(n => ({ key: "saved:" + n, words: n, taken: true }))); $("strategy").appendChild(g); }
+  groupsInto($("strategy"), menu(savedSections(own, _savedMachine, "saved strategies", savedItem)), null);
   $("strategy").value = stratOf(cur) && [...$("strategy").options].some(o => o.value === cur) ? cur : "none";
 }
 populateStrategySelect();
@@ -9420,7 +9427,7 @@ uiView("the mix editor", () => {                   // THE MIX EDITOR, for a mix 
   const sk = $("strategy").value;
   if (!sk.startsWith("mix:") || !_mixEd || _mixEd.for !== sk) { return null; }
   const listed = _mixEd.pairs ? (_mixEd.pairs.universe.list || []).map(id => tickerOf(id)) : [];   // the view follows the tickers as they land
-  return { m: JSON.parse(JSON.stringify(_mixEd)), listed, names: Object.keys(_savedStrats).filter(n => _savedStrats[n] && _savedStrats[n].universe), saved: _savedMixes, say: _mixSay, savedStrats: _savedStrats };
+  return { m: JSON.parse(JSON.stringify(_mixEd)), listed, names: Object.keys(_savedStrats).filter(n => _savedStrats[n] && _savedStrats[n].universe), saved: _savedMixes, say: _mixSay, savedStrats: _savedStrats, machine: _savedMachine };
 }, V => mixEdDraw(V));
 uiView("the chart's follow note", () => {          // THE FOLLOW NOTE: the chart pinned to a name the strategy does not hold - the held one a click away; nothing in a stack
   const M = btModel.value, h = M.state === "ready" ? M.E.bt.held[M.E.bt.b] : CASH;

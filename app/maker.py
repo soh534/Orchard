@@ -34,14 +34,11 @@ RELOAD_EXIT = 3                                         # the code changed: the 
 
 
 def what_saved_work_reads(saved=None):
-    """[(grouping, averaging)] the saved strategies read lifelong clusters by, each once - through strategy._lineage_universe, the function a run reads them by."""
-    import paths
+    """[(grouping, averaging)] the saved strategies on the list - a person's and the machine's (WHO MADE A SAVED STRATEGY) - read lifelong clusters by, each once - through strategy._lineage_universe, the function a run reads them by."""
+    import saved_strategies as SS
     import strategy as S
     if saved is None:
-        try:
-            saved = fileio.read_json(paths.STRATEGIES)               # the one way a file another process replaces is read (fileio): a read met mid-replace is tried again
-        except FileNotFoundError:
-            saved = {}                                            # none saved yet; a file that cannot be read is no 'none' - it fails the round, said
+        saved = SS.every()                                        # the one accessor of the list: none saved is {}; a file that cannot be read fails the round, said
     out, seen = [], set()
     for rec in saved.values():
         spec = rec["spec"]                                         # a saved strategy carries its spec (saved_strategies)
