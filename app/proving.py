@@ -12,6 +12,9 @@ writes only its own:
                content-addressed co-move files (a tree, a name registry: the file's name is the key of the content it was built from)
                are linked in - one file, two names; a proving instance never rewrites one, it writes a new key beside it
 
+  an instance  Instance(at, state=, made=): serve.py on a port the system gives, pinned at `at`, its state made by prepare (a throwaway
+               copy of the machine's lists: the moment rig's two) or bench (a research bench's, kept and empty when first made: app/research.py)
+
   the standing server   the dev checkout's code as a proving instance on PORT, kept warm by the supervisor and started again on a code
                change and when the world is rebuilt (standing_env: made at each start); suite.py --standing runs steps on it
 
@@ -20,7 +23,10 @@ writes only its own:
   python app/proving.py --selftest       the rig
 """
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -80,12 +86,12 @@ def prepare(state, at):
     """A proving server's throwaway state, written afresh: copies of the machine's saved strategies (a person's and the machine's halves), mixes, watchlist and books (a test's save or book never reaches them), its own machine ring. -> the environment that names them."""
     state = Path(state)
     state.mkdir(parents=True, exist_ok=True)
-    strat, mixes, bdefs = state / "strategies.json", state / "mixes.json", state / "books_defs"
+    e = named(state)
+    strat, mixes, bdefs, lns, wl = Path(e["ORCHARD_STRATEGIES"]), Path(e["ORCHARD_MIXES"]), Path(e["ORCHARD_BOOKS"]), Path(e["ORCHARD_LINES"]), Path(e["ORCHARD_WATCHLIST"])
     strat.write_text(paths.STRATEGIES.read_text(encoding="utf-8") if paths.STRATEGIES.exists() else "{}\n", encoding="utf-8")
     its = paths.machine_made(strat)
     its.write_text(paths.STRATEGIES_MACHINE.read_text(encoding="utf-8") if paths.STRATEGIES_MACHINE.exists() else "{}\n", encoding="utf-8")
     mixes.write_text(paths.MIXES.read_text(encoding="utf-8") if paths.MIXES.exists() else "{}\n", encoding="utf-8")
-    lns = state / "lines.json"
     if paths.LINES.exists():
         lns.write_text(paths.LINES.read_text(encoding="utf-8"), encoding="utf-8")
     elif lns.exists():
@@ -96,10 +102,98 @@ def prepare(state, at):
     for f in paths.BOOKS.glob("*.json"):
         (bdefs / f.name).write_bytes(f.read_bytes())
     halted_book(state, bdefs, at)
-    wl = state / "watchlist.txt"
     wl.write_text(paths.WATCHLIST.read_text(encoding="utf-8") if paths.WATCHLIST.exists() else "", encoding="utf-8")
-    return {"ORCHARD_STATE": str(state), "ORCHARD_STRATEGIES": str(strat), "ORCHARD_MIXES": str(mixes), "ORCHARD_LINES": str(lns), "ORCHARD_BOOKS": str(bdefs), "ORCHARD_WATCHLIST": str(wl),
-            "ORCHARD_RING": str(state / "ring_machine")}
+    return e
+
+
+def named(state):
+    """The files a proving instance's state names, in its environment: its saved lists, mixes, lines, books, watchlist and ring - one definition
+    for every kind of state (prepare's copies, bench's bench)."""
+    state = Path(state)
+    return {"ORCHARD_STATE": str(state), "ORCHARD_STRATEGIES": str(state / "strategies.json"), "ORCHARD_MIXES": str(state / "mixes.json"), "ORCHARD_LINES": str(state / "lines.json"),
+            "ORCHARD_BOOKS": str(state / "books_defs"), "ORCHARD_WATCHLIST": str(state / "watchlist.txt"), "ORCHARD_RING": str(state / "ring_machine")}
+
+
+def bench(state, at=None):
+    """A RESEARCH BENCH'S STATE, KEPT (app/research.py): nothing learned after the instance's now exists there, and every saved strategy, mix and
+    line on the machine was made after it knowing what came after - so none is copied in. Made once, empty: a person's half of the saved list and the
+    machine's beside it hold nothing until the agent saves, no mix, no saved line (the shipped ones are the code's), no watchlist, no book (a
+    halted book is the suite's fixture, not a bench's); never rewritten - what the agent saved stays between runs. -> the environment that names it."""
+    e = named(state)
+    Path(state).mkdir(parents=True, exist_ok=True)
+    Path(e["ORCHARD_BOOKS"]).mkdir(parents=True, exist_ok=True)
+    for k in ("ORCHARD_STRATEGIES", "ORCHARD_MIXES"):
+        if not Path(e[k]).exists():
+            Path(e[k]).write_text("{}\n", encoding="utf-8")
+    if not Path(e["ORCHARD_WATCHLIST"]).exists():
+        Path(e["ORCHARD_WATCHLIST"]).write_text("", encoding="utf-8")
+    return e
+
+
+def ask(port, path, body=None, headers=None, timeout=1200):
+    """One ask of an instance on this machine -> (status, the reply's bytes, seconds); a reply still computing is asked again until it is not."""
+    import json
+    import urllib.error
+    import urllib.request
+    t0 = time.time()
+    while True:
+        req = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), data=body, headers=dict(headers or {}), method="POST" if body is not None else "GET")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                code, got = r.status, r.read()
+        except urllib.error.HTTPError as ex:
+            code, got = ex.code, ex.read()
+        except Exception as ex:
+            return 0, ("no reply: %s" % ex).encode(), time.time() - t0
+        try:
+            still = code == 200 and json.loads(got).get("computing") is True
+        except Exception:
+            still = False
+        if not still or time.time() - t0 > timeout:
+            return code, got, time.time() - t0
+        time.sleep(3.0)
+
+
+class Instance:
+    """AN INSTANCE STANDING AT A MOMENT, ONE DEFINITION (the moment rig's two, a research bench, a judgment's end): serve.py on a port the
+    system gives (so never live's, dev's, the standing proving server's, the gate's or the suite's), pinned at `at` (env), its state made by
+    `made` (prepare: a throwaway copy of the machine's lists; bench: a research bench's, kept) in `state` (None: a throwaway folder, removed
+    with the instance). `detached`: it outlives the process that stood it (a research bench), stopped by its proc (stop_proc)."""
+
+    def __init__(self, at, log=print, state=None, made=None, detached=False):
+        import procs
+        import suite
+        self.throwaway = state is None
+        self.state = Path(tempfile.mkdtemp(prefix="orchard-moment-")) if self.throwaway else Path(state)
+        e = env(at=at)
+        link_shared(log)
+        e.update((made or prepare)(self.state, int(e["ORCHARD_NOW"])))
+        e["PYTHONIOENCODING"] = "utf-8"
+        self.log_path = self.state / "server.log"
+        self.slog = open(self.log_path, "ab")
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | (getattr(subprocess, "DETACHED_PROCESS", 0) if detached else 0)
+        self.p = subprocess.Popen([sys.executable, str(HERE / "serve.py"), "0", "--verify", "--no-reload"], cwd=str(HERE), env=e, stdout=self.slog,
+                                  stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=flags)
+        got = suite.listener_of(procs.of(self.p.pid), None, secs=300, gone=lambda: self.p.poll() is not None)
+        if got is None or not suite.wait_up(got[0], secs=300):
+            self.stop()
+            raise RuntimeError("the instance at %d did not answer (see %s)" % (at, self.log_path))
+        self.port = got[0]
+        self.proc = procs.said(procs.of(self.p.pid))
+        if detached:
+            self.slog.close()                                    # its log is the instance's now: this process lets go of it
+
+    def ask(self, path, body=None, headers=None):
+        return ask(self.port, path, body, headers)
+
+    def stop(self):
+        import suite
+        try:
+            suite.stop_whole(self.p)
+        finally:
+            self.slog.close()
+            if self.throwaway:
+                shutil.rmtree(self.state, ignore_errors=True)
 
 
 def halted_book(state, bdefs, at):
@@ -306,6 +400,16 @@ def _selftest():
     c4 = all_[:len(some_)] == some_ and len(all_) == len(some_) + 2 and all("/superclusters?" in p_ and ("as_of=%d&" % (mx_["ends"][-1] // 1_000_000)) in p_ for _w, p_ in all_[len(some_):]) and not any("/superclusters?" in p_ for _w, p_ in some_)
     print(("PASS " if c4 else "FAIL ") + "a whole suite's warm-up asks what a part of one does and then the trees through every moment, at the world's last candle end; a part of one asks no tree", [w_ for w_, _p in all_][len(some_):])
     ok &= c4
+    with tempfile.TemporaryDirectory() as td:
+        b_ = Path(td) / "bench"
+        eb = bench(b_)
+        first = {k: (Path(v).read_text(encoding="utf-8") if Path(v).is_file() else sorted(os.listdir(v)) if Path(v).is_dir() else None) for k, v in eb.items() if k != "ORCHARD_STATE"}
+        Path(eb["ORCHARD_STRATEGIES"]).write_text('{"the agent saved this": {}}', encoding="utf-8")
+        again = bench(b_)
+        c5 = (again == eb == named(b_) and set(eb) == set(e2) and first == {"ORCHARD_STRATEGIES": "{}\n", "ORCHARD_MIXES": "{}\n", "ORCHARD_LINES": None, "ORCHARD_BOOKS": [], "ORCHARD_WATCHLIST": "", "ORCHARD_RING": None}
+              and not paths.machine_made(eb["ORCHARD_STRATEGIES"]).exists() and json.loads(Path(eb["ORCHARD_STRATEGIES"]).read_text(encoding="utf-8")) == {"the agent saved this": {}})
+    print(("PASS " if c5 else "FAIL ") + "A RESEARCH BENCH STARTS EMPTY AND IS KEPT: the same names as a proving state (named), nothing of the machine's copied - no saved strategy of either half, no mix, no saved line, no book, no watchlist; made again, what was saved there stays", first)
+    ok &= c5
     print("RESULT:", "ALL PASS" if ok else "FAIL")
     return ok
 
