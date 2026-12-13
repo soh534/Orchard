@@ -12,6 +12,10 @@ WHAT THIS CANNOT PREVENT: a page opened any other way - a bare Playwright contex
 its asks, and its saves, for a person's. The mark is the asker's word; nothing on the wire tells a session's browser from a person's."""
 import contextlib
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "library"))
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 MARK = {"X-Orchard-Machine": "1"}
 
