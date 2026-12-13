@@ -39,6 +39,7 @@ file it loaded differs at the checkout's head from that commit; a landing that c
   python app/supervisor.py --selftest          the rigs: a constructed origin and live clone, fake children, the status server
   --run's options: --port N (status, default 8700)  --server-port N (the app server, default 8770)  --no-trader (a machine that serves but does not trade)
 """
+import contextlib
 import datetime
 import re
 import json
@@ -83,7 +84,7 @@ ENDED_BY_WINDOWS = 0x40010004
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
 GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/engine_chart.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "app/serve.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/holding.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/releases.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py", "library/keeper.py",
-             "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/fundq.py", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", "library/modes.py", "library/rounds.py", ".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest", "app/review.py --selftest", "app/machine_page.py --selftest", "app/moment_rig.py --routes")
+             "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/fundq.py", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", "library/modes.py", "library/rounds.py", ".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest", "app/review.py --selftest", "app/machine_page.py --selftest", "app/moment_rig.py --routes", "library/supervisor_doing.py")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
 PY = str(_VENV) if _VENV.exists() else sys.executable
 MODES = {                                             # THE SUPERVISOR RUNS ONLY WHEN ASKED TO RUN: every word it knows; the real run is --run, never the absence of a word
@@ -1009,12 +1010,17 @@ class Versions:
             time.sleep(0.5)
         raise RuntimeError("the new version's server did not answer on %d in %d s" % (port, limit))
 
-    def stand(self, sha):
-        """Is `sha` the version answering, after everything this can do? The one before it answers until the moment it is."""
+    def stand(self, sha, doing=contextlib.nullcontext):
+        """Is `sha` the version answering, after everything this can do? The one before it answers until the moment it is. `doing`: the
+        landing's mark while it runs (Code.doing) - entered only when a version is really stood beside the one answering."""
         if sha == self.sha:
             return True
         if sha in self.held:
             return False
+        with doing():
+            return self._stand(sha)
+
+    def _stand(self, sha):
         glog = Log("gate")
         t0 = time.time()
         glog.write("%s: a version beside the one answering (%s)" % (sha[:7], (self.sha or "none")[:7]))
@@ -1138,6 +1144,7 @@ class Code:
         self.nightly_kept = sup_dir() / "nightly.json"
         self.nightly = kept_read(self.nightly_kept, {}, log)   # THE FULL SUITE ONCE PER FROZEN MOMENT (2026-10-31): {moment, sha, ok, at, secs, tail}
         self.moment_at = 0.0                          # when the frozen moment was last read
+        self.under_way = None                         # WHAT THE CODE DUTY IS DOING NOW: None, or {what: gate | landing | nightly, sha, since} - set where each is entered, cleared where it ends (doing); served in the status (library/supervisor_doing.py reads it)
 
     def git(self, *args, timeout=60):
         r = subprocess.run(["git", *args], cwd=str(self.live), capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
@@ -1178,9 +1185,22 @@ class Code:
         self.fetch_err_since = self.fetch_err_since or time.time()
         self.log.write("fetch failed: " + self.fetch_err)
 
+    @contextlib.contextmanager
+    def doing(self, what, sha):
+        """WHAT THE SUPERVISOR IS DOING NOW: `what` (gate, landing, nightly) for `sha`, from this moment until it ends, however it ends."""
+        self.under_way = {"what": what, "sha": sha, "since": now_s()}
+        try:
+            yield
+        finally:
+            self.under_way = None
+
     def run_gate(self, sha, base=None):
         """The commit in its own worktree, the rigs run there, then the suite steps its commits since `base` declare (proves). The verdict is
         kept per commit."""
+        with self.doing("gate", sha):
+            return self._run_gate(sha, base)
+
+    def _run_gate(self, sha, base):
         wt = sup_dir() / "gate"
         t0 = time.time()
         glog = Log("gate")
@@ -1524,7 +1544,7 @@ class Code:
 
     def stand(self, sha):
         """A green commit is live only once its version answers (Versions): the checkout follows that, never the other way."""
-        return self.versions is None or self.versions.stand(sha)
+        return self.versions is None or self.versions.stand(sha, doing=lambda: self.doing("landing", sha))
 
     def tick(self):
         """One minute's duty. True when a pull landed. Its end is the moment its look is known (looked_at): the door asked of the candidate
@@ -1586,6 +1606,10 @@ class Code:
 
     def run_nightly(self, sha, mo):
         """The live code's whole suite on the frozen world at moment `mo`, in the nightly worktree; the verdict kept."""
+        with self.doing("nightly", sha):
+            return self._run_nightly(sha, mo)
+
+    def _run_nightly(self, sha, mo):
         wt = sup_dir() / "nightly"
         t0 = time.time()
         nlog = Log("gate")
@@ -1640,7 +1664,7 @@ class Code:
                 "fetch": {"at": time.strftime("%H:%M:%S", time.localtime(self.fetch_at)) if self.fetch_at else None,
                           "ok_ago_s": round(now - self.fetch_ok_at) if self.fetch_ok_at else None,
                           "error": self.fetch_err, "error_for_s": round(now - self.fetch_err_since) if self.fetch_err_since else None},
-                "gate": g, "pull": self.pull, "rigs": list(GATE_RIGS) if self.gate_cmds is None else ["(rig)"],
+                "under_way": self.under_way, "gate": g, "pull": self.pull, "rigs": list(GATE_RIGS) if self.gate_cmds is None else ["(rig)"],
                 "candidate": self.candidate, "candidate_ahead": self.candidate_ahead,
                 "candidate_gate": self.gate.get(self.candidate) if self.candidate else None, "promote": self.promote, "nightly": self.nightly,
                 "version": self.versions.status() if self.versions is not None else None}
@@ -2178,7 +2202,8 @@ class Supervisor:
         with self.lock:
             st = dict(self.status or {})
         c = st.get("code") or {}; g = c.get("gate") or {}
-        gate = ("gate %s: %s" % ((g.get("sha") or "")[:7], "ok" if g.get("ok") else "RED")) if g else ("gate running" if c.get("origin") and c.get("origin") != c.get("head") else "no gate pending")
+        u = c.get("under_way")                        # what the code duty is doing now, the fact itself (Code.under_way) - never guessed from the heads
+        gate = ("%s for %s under way since %s" % (u["what"], (u.get("sha") or "")[:7], u.get("since"))) if u else ("gate %s: %s" % ((g.get("sha") or "")[:7], "ok" if g.get("ok") else "RED")) if g else "nothing under way"
         kids = ", ".join("%s %s" % (k["name"], "up" if k.get("alive") else ("blocked" if k.get("blocked") else "down")) for k in st.get("children") or [])
         gw = st.get("gateway") or {}
         dk = st.get("disk") or {}
@@ -2338,6 +2363,7 @@ function render(d) {
     `<div><span class="k">HEAD</span> <b>${esc((c.head || "?").slice(0, 7))}</b> ${esc(c.head_subject)} <small>${esc(c.head_when)}</small></div>` +
     `<div><span class="k">origin/main</span> ${esc((c.origin || "?").slice(0, 7))} ${c.behind ? '<span class="warn">origin is ahead - not landed</span>' : '<span class="ok">in step</span>'}</div>` +
     `<div><span class="k">fetch</span> ${f.error ? '<span class="bad">failing ' + ago(f.error_for_s) + ': ' + esc(f.error) + '</span>' : (f.ok_ago_s == null ? 'not yet' : 'ok ' + ago(f.ok_ago_s) + ' ago')}</div>` +
+    `<div><span class="k">under way</span> ${c.under_way ? '<span class="warn">' + esc(c.under_way.what) + ' for ' + esc((c.under_way.sha || "?").slice(0, 7)) + ' since ' + esc(c.under_way.since) + '</span>' : 'nothing'}</div>` +
     `<div><span class="k">gate</span> ${g ? (g.ok ? '<span class="ok">ok</span>' : '<span class="bad">RED</span>') + ' ' + esc(g.sha.slice(0, 7)) + ' · ' + g.rigs + ' rigs · ' + g.secs + ' s · ' + esc(g.at) + (g.ok ? '' : '<pre>' + esc(g.tail.join("\n")) + '</pre>') : 'nothing gated yet'}</div>` +
     `<div><span class="k">last pull</span> ${p ? (p.ok ? '<span class="ok">' : '<span class="bad">') + esc(p.from) + ' → ' + esc(p.to) + ' ' + (p.ok ? 'ok' : 'NOT fast-forward: ' + esc(p.text)) + '</span> ' + esc(p.at) : 'none yet'}</div>` +
     `<div><span class="k">notify</span> ${d.notify.configured ? 'configured' : '<span class="warn">not configured (--set-notify)</span>'}${d.notify.active.length ? ' · active: ' + esc(d.notify.active.join(", ")) : ''}</div>`;
@@ -2783,6 +2809,66 @@ def _ends_rig(check, tmp, slog):
           and "1 of the" in words[26] and words[26] != words[45], (shape, [n_ for n_ in first if not words[n_]][:5], len(tellings), n_second, words[86], words[199]))
 
 
+def _under_way_rig(check, gw, told, sha_c):
+    """WHAT THE SUPERVISOR IS DOING NOW: a gate, a landing and the nightly each say so in the status while they run - read at the moment its
+    worktree is made, the landing inside its stand - and nothing is under way after it ends, green, red or raised."""
+    seen = []
+    real_git = gw.git
+
+    def spy(*args, timeout=60):
+        if args[:2] == ("worktree", "add"):
+            seen.append(gw.status()["under_way"])
+        return real_git(*args, timeout=timeout)
+    gw.git = spy
+    after = []
+    told["body"] = "a change\n\nProves: none\n"
+    g_ok = gw.run_gate(sha_c, "b" * 40)
+    after.append(gw.under_way)
+    told["body"] = "a change\n\nProves: all\n"
+    g_red = gw.run_gate(sha_c, "b" * 40)
+    after.append(gw.under_way)
+    told["suite"], told["harness"] = 'print("RESULT: 1/1 passed")', 'print("RESULT: ALL PASS")'
+    n_ok = gw.run_nightly(sha_c, 11)
+    after.append(gw.under_way)
+    told["harness"] = 'import sys; print("FAIL a harness"); sys.exit(1)'
+    n_red = gw.run_nightly(sha_c, 12)
+    after.append(gw.under_way)
+    gw.git = real_git
+
+    class Stood:
+        def stand(self, sha, doing):
+            with doing():
+                seen.append(gw.status()["under_way"])
+                if sha == "f" * 40:
+                    raise RuntimeError("the warm raised")
+            return True
+
+        def status(self):
+            return None
+    gw.versions = Stood()
+    l_ok = gw.stand("d" * 40)
+    after.append(gw.under_way)
+    try:
+        gw.stand("f" * 40)
+        raised = None
+    except RuntimeError as ex:
+        raised = str(ex)
+    after.append(gw.under_way)
+    gw.versions = None
+    said = [(u or {}).get("what") for u in seen]
+    shas = [(u or {}).get("sha") for u in seen]
+    check("WHAT THE SUPERVISOR IS DOING NOW: while a gate, the nightly and a landing run the status says which and for what commit, since when - a green and a red gate, a green and a red nightly, a landing that stands and one that raises; after each ends, nothing under way",
+          said == ["gate", "gate", "nightly", "nightly", "landing", "landing"] and shas == [sha_c] * 4 + ["d" * 40, "f" * 40] and all((u or {}).get("since") for u in seen)
+          and after == [None] * 6 and g_ok["ok"] and not g_red["ok"] and n_ok["ok"] and not n_red["ok"] and l_ok and raised == "the warm raised", (said, shas, after))
+    import types
+    ns = types.SimpleNamespace(lock=threading.Lock(), status={"code": {"origin": "a" * 40, "head": "b" * 40, "gate": None, "under_way": {"what": "nightly", "sha": "c" * 40, "since": "x"}}})
+    on = Supervisor.one_line(ns)
+    ns.status["code"]["under_way"] = None
+    off = Supervisor.one_line(ns)
+    check("...and the one line a follower sees says the fact, never a guess from the heads: the nightly under way, then nothing under way though origin and head differ",
+          "nightly for ccccccc under way since x" in on and "nothing under way" in off and "gate running" not in off, (on, off))
+
+
 def _versions_rig(check, tmp, py):
     """A LANDING A PERSON NEVER NOTICES, the supervisor's part (the real port handed between two real servers is landing.py's rig). Real processes standing for servers; a real waiter on the alert; a real server outliving the process that started it."""
     said, made = [], {}
@@ -2828,7 +2914,9 @@ def _versions_rig(check, tmp, py):
     v._list(old, "aaa", port_a)
     v.children = [old]
     try:
-        check("a commit already answering asks nothing", v.stand("aaa") and not said)
+        entered = []
+        mark = lambda: (entered.append(1), contextlib.nullcontext())[1]
+        check("a commit already answering asks nothing, and marks no landing under way", v.stand("aaa", doing=mark) and not said and not entered)
         stood = v.stand("bbb")
         names = [s[0] for s in said]
         new = v.children[0]
@@ -2872,7 +2960,7 @@ def _versions_rig(check, tmp, py):
         check("A VERSION THAT DOES NOT STAND STAYS OUT: its server stopped, the port not asked of anyone, the one answering still the child, the set holding it alone", not stood and nxt_stopped and v.children[0] is new and new.alive() and v.sha == "bbb"
               and [s[0] for s in said] == ["provision", "up", "up", "warm"] and set(fileio.read_json(v.kept)["releases"]) == {str(port_b)}, said)
         said.clear()
-        check("...and is not warmed again each minute", not v.stand("ccc") and not said and fileio.read_json(v.held_kept)["ccc"]["why"].startswith("mix 'a'"))
+        check("...and is not warmed again each minute, nor marked a landing under way", not v.stand("ccc", doing=mark) and not said and not entered and fileio.read_json(v.held_kept)["ccc"]["why"].startswith("mix 'a'"))
         waiter = subprocess.Popen([py, str(Path(__file__).resolve()), "--wait-alert"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                                   env=dict(os.environ, ORCHARD_STATE=str(LOCAL), PYTHONIOENCODING="utf-8", CLAUDE_CODE_HOST_SESSION_ID="local_the-rig-session"))
         t0 = time.time()
@@ -3005,9 +3093,9 @@ def _versions_rig(check, tmp, py):
         c_.refresh_heads = lambda: None
         c_.head, c_.origin, c_.gate = "bbb", "ddd", {"ddd": {"ok": True}}
         c_.door = lambda sha, _from=(): ("opened by the rig: this rig is the version's gate, the door's are its own", None)
-        c_.versions = type("Out", (), {"stand": lambda self, sha: False})()
+        c_.versions = type("Out", (), {"stand": lambda self, sha, doing: False})()
         check("the checkout does not move while the version stays out", c_.tick() is False and not any(a[0] == "merge" for a in merged), merged)
-        c_.versions = type("In", (), {"stand": lambda self, sha: True})()
+        c_.versions = type("In", (), {"stand": lambda self, sha, doing: True})()
         check("and moves once the version answers", c_.tick() is True and any(a[0] == "merge" for a in merged), merged)
     finally:
         landing.hand_over, landing.leave = was_hand, was_leave
@@ -3759,6 +3847,15 @@ def _selftest():
     body = json.loads(urllib.request.urlopen("http://127.0.0.1:%d/status.json" % port, timeout=5).read().decode("utf-8"))
     check("/status.json carries code, children, notify, events", body["code"]["head"] == code.head and body["children"][0]["name"] == "c3" and "notify" in body and "events" in body)
     check("status.json on disk equals what is served", json.loads((sup_dir() / "status.json").read_text(encoding="utf-8"))["now"] == body["now"])
+    import supervisor_doing as _sd
+    code.under_way = {"what": "gate", "sha": "e" * 40, "since": now_s()}
+    sup.tick()
+    read_on, disk_on = _sd.doing("http://127.0.0.1:%d/status.json" % port), json.loads((sup_dir() / "status.json").read_text(encoding="utf-8"))["code"]["under_way"]
+    code.under_way = None
+    sup.tick()
+    read_off = _sd.doing("http://127.0.0.1:%d/status.json" % port)
+    check("WHAT THE SUPERVISOR IS DOING NOW reaches its readers: the served status read by the one reader (library/supervisor_doing.py) says the gate under way, its commit and since when, and the copy on disk the same; once it ends, nothing under way",
+          read_on.word == "under way" and read_on.what == "gate" and read_on.sha == "e" * 40 and disk_on == {"what": "gate", "sha": "e" * 40, "since": read_on.since} and read_off.word == "nothing under way", (read_on, disk_on, read_off))
     sup.log.write("the last line")
     txt = urllib.request.urlopen("http://127.0.0.1:%d/log/supervisor?n=1" % port, timeout=5).read().decode("utf-8")
     check("/log/<name>?n=1 is the log's last line", txt.endswith("the last line"), txt)
@@ -3936,6 +4033,7 @@ def _selftest():
     _probe_rig(check, tmp)
     _asked_rig(check)
     check("...a run that said no RESULT is red and measured nothing: the length before it stands, so the next cap is no higher", not n_hung["ok"] and n_hung["suite_secs"] == 2076.2 and gw.nightly["suite_secs"] == 2076.2, n_hung)
+    _under_way_rig(check, gw, told, sha_c)
     print("RESULT:", "ALL PASS" if not fails else "FAIL: " + ", ".join(fails))
     return not fails
 
