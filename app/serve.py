@@ -48,6 +48,7 @@ import modes as _modes                                # noqa: E402  (library/mod
 import fileio                                         # noqa: E402  (library/fileio.py: whole-file writes, and the reads of files other processes replace)
 import exchange_time as XT                         # every exchange-time fact
 import said as _said                               # A REFUSAL INSIDE A REPLY: its one form (library/said.py)
+import supervisor_doing as _sd                     # AN INSTANCE THAT YIELDS TO THE SUPERVISOR'S RUNS (a research bench): its environment read once, here; every other instance never reads the supervisor
 import kept                                        # THE KEPT LAYER IS THE PROCESS'S FROM ITS LOAD: every reply names how many runs the process made (kept.MADE), and a module read while another thread imports it is half made - every reply in a new child's first moments answered 500
 _VERIFY = "--verify" in sys.argv
 if _VERIFY:                                         # the sim standing in for every IBKR book, no data worker - dev/staging on the laptop, the suite's target in the supervisor's gate
@@ -1556,6 +1557,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.close_connection = True
             self._why_close = "the browser went away while the 500 was written: %s" % gone
 
+    def _yielded(self):
+        """AN INSTANCE THAT YIELDS STARTS NO WORK WHILE THE SUPERVISOR RUNS A GATE, A LANDING OR THE NIGHTLY (supervisor_doing.yields: a research
+        bench, and the instance a judgment asks): a read is answered at once in the server's own way of saying not yet - its words and
+        transient, which the pane that asked shows on its line and asks again by itself (the page's one fetch layer), and proving.ask waits on,
+        said - never a silent hang. A file the page is made of is never work, and is served. A write (POST) is made: it is not work, and a write
+        is never sent again. WHAT THIS CANNOT PREVENT: work that started before the run began runs on to its end. -> whether it answered."""
+        d = _sd.yields.held()
+        if d is None or os.path.isfile(self.translate_path(self.path)):
+            return False
+        self._reply(json.dumps({"error": "waiting: %s - this research bench starts no work while one runs, and asks again by itself" % d.said, "transient": True,
+                                "waiting": {"word": d.word, "what": d.what, "sha": d.sha, "since": d.since}}).encode(), code=503)
+        return True
+
     def _no_dataset(self, e):
         """No dataset on disk yet (a cold machine mid-setup, or a failed build): answer 503 + the DERIVED status —
         the page shows the status where the map would be and boots itself when the dataset lands; never a 500 traceback."""
@@ -1817,6 +1831,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.end_headers()
                 return
             if self._door():
+                return
+            if self._yielded():
                 return
             self._get()
         except _ClientGone as gone:
@@ -4342,6 +4358,52 @@ def _selftest():
     chk("A REPLY READS NO MODULE ANOTHER THREAD IS STILL MAKING: with the kept layer half made in the table of modules, as another thread's import holds it, a reply answers "
         "and names the runs this process made",
         half == (204, str(whole_kept.MADE[0])), half)
+    # AN INSTANCE THAT YIELDS STARTS NO WORK WHILE THE SUPERVISOR RUNS: through a real server whose work is counted, the reader a stand-in
+    import itertools as _it
+
+    class _WorkCounted(Handler):
+        worked = []
+
+        def _get(self):
+            _WorkCounted.worked.append(self.path)
+            self._reply(b"{}", code=200)
+    gate_said = _sd.Doing("under way", "gate", "b" * 40, "2026-01-02 03:04:05", "the supervisor's gate for bbbbbbb runs, since 2026-01-02 03:04:05")
+    now_said = {"d": gate_said}
+    tick = _it.count()
+    yields_was = _sd.yields
+    y_srv = _Server(("127.0.0.1", 0), partial(_WorkCounted, directory=str(HERE)))
+    Thread(target=y_srv.serve_forever, daemon=True).start()
+
+    def _y_get(path):
+        c_ = http.client.HTTPConnection("127.0.0.1", y_srv.server_address[1], timeout=10)
+        try:
+            c_.request("GET", path)
+            r_ = c_.getresponse()
+            b_ = r_.read()
+            return r_.status, (json.loads(b_) if b_[:1] == b"{" else None)
+        finally:
+            c_.close()
+    try:
+        _sd.yields = _sd.Yield(True, read=lambda: now_said["d"], clock=lambda: next(tick) * _sd.KEEP_S)
+        held_r = _y_get("/strategies")
+        held_worked = list(_WorkCounted.worked)
+        file_r = _y_get("/index.html")[0]
+        now_said["d"] = _sd.Doing("does not say", None, None, None, "the supervisor at x does not say what it is doing")
+        silent_r = _y_get("/strategies")
+        now_said["d"] = _sd.Doing("nothing under way", None, None, None, "the supervisor says no gate, landing or nightly runs")
+        free_r = _y_get("/strategies")
+        now_said["d"] = gate_said
+        _sd.yields = _sd.Yield(False, read=lambda: now_said["d"])
+        other_r = _y_get("/strategies")
+    finally:
+        _sd.yields = yields_was
+        y_srv.shutdown()
+    chk("AN INSTANCE THAT YIELDS STARTS NO WORK WHILE THE SUPERVISOR RUNS A GATE, A LANDING OR THE NIGHTLY: a read is answered 503 'waiting: ...' with the run "
+        "named, transient (the pane says it and asks again), and nothing is computed; a file of the page is served; a supervisor that does not say holds it too; "
+        "nothing under way, the read is computed; an instance that does not yield computes under a gate",
+        held_r[0] == 503 and held_r[1].get("transient") is True and held_r[1]["error"].startswith("waiting: the supervisor's gate for bbbbbbb runs")
+        and held_r[1]["waiting"]["sha"] == "b" * 40 and held_worked == [] and file_r == 200 and silent_r[0] == 503
+        and free_r[0] == 200 and other_r[0] == 200 and _WorkCounted.worked == ["/index.html", "/strategies", "/strategies"], (held_r, held_worked, file_r, silent_r, free_r, other_r, _WorkCounted.worked))
     import gzip as _gz
     import landing as _landing_mod
     import paths as _pto
@@ -5127,7 +5189,9 @@ def _warm_world():
     once at the start of the process that will serve them, so the first ask pays nothing but its own work (2026-11-07: the calendar was not
     among them, and a new child's first three asks built it three times over, 5.6 s, their cancels waiting on it). And the engine's code
     identity, what every kept run is found by (kept.run_code: its modules imported and their code read - 0.56 s, which a fresh process's
-    first strategy run paid inside the ask: a pairs mix's pane 3.5 s against its own 1.5 s)."""
+    first strategy run paid inside the ask: a pairs mix's pane 3.5 s against its own 1.5 s). An instance that yields loads nothing while the
+    supervisor runs a gate, a landing or the nightly (supervisor_doing.yields), saying so in its log."""
+    _sd.yields.until_free(log=lambda line: print(line, flush=True))
     try:
         import dataset_query as dq
         import world as _world

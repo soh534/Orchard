@@ -51,6 +51,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -150,10 +151,14 @@ def stop_whole(p):
 
 
 def wait_up(port, secs=180):
+    """The server on `port` answers: any reply is an answer - a refusal in its own words (an instance that waits on the supervisor's run, a
+    dataset not there) is the server up and saying so, read by whoever asks next; no reply past `secs` -> False."""
     t0 = time.time()
     while time.time() - t0 < secs:
         try:
             urllib.request.urlopen("http://127.0.0.1:%d/datastatus" % port, timeout=5).read()
+            return True
+        except urllib.error.HTTPError:
             return True
         except Exception:
             time.sleep(1.0)

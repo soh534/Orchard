@@ -11,9 +11,21 @@ reading of it for anything on the machine. Reading the gate's log text for it is
             "does not say"        it answers otherwise - not in time, not JSON, or a supervisor whose code predates code.under_way
       said  the one line a person reads
 
+AN INSTANCE THAT YIELDS. Whether an instance yields to the supervisor's runs is a fact of the instance, like its moment: born where it is
+stood - its state's maker names YIELDS in its environment (proving.bench: a research bench, and the instance a judgment asks) - and read
+once, at import, by every process of it (serve.py's worker and its compute children inherit it). Live, dev, the standing proving server,
+the gate's and the suite's instances never name it (the gate's would wait on itself), so for them `yields.held()` is None at no cost.
+
+  yields.held()            -> the Doing it waits on ("under way", or "does not say"), or None: it may start work. Read through doing()
+                              at most once every KEEP_S, so an ask costs no status read of its own
+  yields.until_free(log)   returns once it may work, saying in one line each time what it waits on changes (a server's start)
+
 Run: python supervisor_doing.py (its rig, on hand servers)."""
 import collections
 import json
+import os
+import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -22,7 +34,10 @@ import paths
 
 STATUS = "http://127.0.0.1:%d/status.json" % paths.SUPERVISOR_PORT    # THE SUPERVISOR'S STATUS, its one address on the machine
 WORDS = ("under way", "nothing under way", "no supervisor", "does not say")
+HOLDS = ("under way", "does not say")                 # what a yielding instance waits on: a run under way, or a supervisor that does not say whether one is
 Doing = collections.namedtuple("Doing", "word what sha since said")
+YIELDS = "ORCHARD_YIELDS"                             # the environment's name for it: "1" in an instance that yields (proving.bench), absent in every other
+KEEP_S = 5.0                                          # how long one reading of the supervisor answers a yielding instance's asks
 
 
 def doing(url=STATUS, timeout=5.0):
@@ -48,6 +63,39 @@ def doing(url=STATUS, timeout=5.0):
     if u is None:
         return Doing("nothing under way", None, None, None, "the supervisor says no gate, landing or nightly runs")
     return Doing("under way", u.get("what"), u.get("sha"), u.get("since"), "the supervisor's %s for %s runs, since %s" % (u.get("what"), (u.get("sha") or "?")[:7], u.get("since")))
+
+
+class Yield:
+    """An instance's yielding to the supervisor's runs: `on` whether it yields (its environment's YIELDS), `read` the reading (doing), kept KEEP_S."""
+
+    def __init__(self, on, read=doing, clock=time.monotonic):
+        self.on, self.read, self.clock = bool(on), read, clock
+        self._kept = (None, None)
+        self._lock = threading.Lock()
+
+    def held(self):
+        if not self.on:
+            return None
+        with self._lock:
+            d, t = self._kept
+            if t is None or self.clock() - t >= KEEP_S:
+                d = self.read()
+                self._kept = (d, self.clock())
+        return d if d.word in HOLDS else None
+
+    def until_free(self, log=print, sleep=time.sleep):
+        said = None
+        while True:
+            d = self.held()
+            if d is None:
+                return
+            if d.said != said:
+                log("waiting: %s - this instance starts no work while one runs" % d.said)
+                said = d.said
+            sleep(KEEP_S)
+
+
+yields = Yield(os.environ.get(YIELDS) == "1")        # THIS PROCESS'S: read once, at import
 
 
 def _selftest():
@@ -95,6 +143,28 @@ def _selftest():
     chk("...a supervisor whose status has no code.under_way (its code is older) does not say - never read as nothing", got["old"].word == "does not say" and "older" in got["old"].said, got["old"])
     chk("...a status that is not JSON does not say", got["junk"].word == "does not say" and "not JSON" in got["junk"].said, got["junk"])
     chk("...nothing listening on the port is no supervisor", got["gone"].word == "no supervisor", got["gone"])
+    reads, clock = [], [0.0]
+    said_now = {"d": got["gate"]}
+
+    def read_():
+        reads.append(said_now["d"].word)
+        return said_now["d"]
+    y = Yield(True, read=read_, clock=lambda: clock[0])
+    h1, h2 = y.held(), y.held()
+    clock[0] += KEEP_S
+    said_now["d"] = got["none"]
+    h3 = y.held()
+    chk("AN INSTANCE THAT YIELDS waits on a run under way and on a supervisor that does not say, never on nothing under way or no supervisor; "
+        "one reading answers its asks for KEEP_S",
+        h1 is got["gate"] and h2 is got["gate"] and h3 is None and reads == ["under way", "nothing under way"]
+        and [Yield(True, read=lambda d=d: d).held() is d for d in (got["old"], got["junk"])] == [True, True]
+        and Yield(True, read=lambda: got["gone"]).held() is None, (reads, h1, h3))
+    no_read = []
+    chk("...an instance that does not yield never reads the supervisor", Yield(False, read=lambda: no_read.append(1) or got["gate"]).held() is None and no_read == [])
+    seq, lines, slept = [got["gate"], got["gate"], got["old"], got["none"]], [], []
+    y2 = Yield(True, read=lambda: seq.pop(0), clock=lambda: len(slept) * KEEP_S)
+    y2.until_free(log=lines.append, sleep=slept.append)
+    chk("...its start waits until it may work, one line each time what it waits on changes", len(slept) == 3 and len(lines) == 2 and "gate for aaaaaaa" in lines[0] and "older" in lines[1], (lines, slept))
     chk("the one address is the supervisor's port's (paths.SUPERVISOR_PORT)", STATUS == "http://127.0.0.1:%d/status.json" % paths.SUPERVISOR_PORT and all(d.word in WORDS for d in got.values()))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok

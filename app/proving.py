@@ -35,6 +35,7 @@ sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library
 import env as _env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 
 import paths
+import supervisor_doing as SD
 
 KEPT = paths.PROVING / "kept"
 STANDING = paths.PROVING / "standing"               # the standing proving server's own state
@@ -58,6 +59,7 @@ def env(base=None, at=None):
     out["ORCHARD_NOW"] = str(moment() if at is None else stands(int(at)))
     out["ORCHARD_KEPT"] = str(KEPT)
     out.pop("POLYGON_API_KEY", None)
+    out.pop(SD.YIELDS, None)                                     # an instance yields only where its state's maker names it (bench), never by what its starter's environment held
     return out
 
 
@@ -118,8 +120,10 @@ def bench(state, at=None):
     """A RESEARCH BENCH'S STATE, KEPT (app/research.py): nothing learned after the instance's now exists there, and every saved strategy, mix and
     line on the machine was made after it knowing what came after - so none is copied in. Made once, empty: a person's half of the saved list and the
     machine's beside it hold nothing until the agent saves, no mix, no saved line (the shipped ones are the code's), no watchlist, no book (a
-    halted book is the suite's fixture, not a bench's); never rewritten - what the agent saved stays between runs. -> the environment that names it."""
-    e = named(state)
+    halted book is the suite's fixture, not a bench's); never rewritten - what the agent saved stays between runs. AN INSTANCE ON A BENCH'S
+    STATE YIELDS TO THE SUPERVISOR'S RUNS (supervisor_doing.YIELDS: its server starts no work while a gate, a landing or the nightly runs, and
+    says so to whoever asks). -> the environment that names it."""
+    e = dict(named(state), **{SD.YIELDS: "1"})
     Path(state).mkdir(parents=True, exist_ok=True)
     Path(e["ORCHARD_BOOKS"]).mkdir(parents=True, exist_ok=True)
     for k in ("ORCHARD_STRATEGIES", "ORCHARD_MIXES"):
@@ -130,12 +134,14 @@ def bench(state, at=None):
     return e
 
 
-def ask(port, path, body=None, headers=None, timeout=1200):
-    """One ask of an instance on this machine -> (status, the reply's bytes, seconds); a reply still computing is asked again until it is not."""
+def ask(port, path, body=None, headers=None, timeout=1200, log=print):
+    """One ask of an instance on this machine -> (status, the reply's bytes, seconds); a reply still computing is asked again until it is not (for
+    at most `timeout`); a reply saying the instance waits on the supervisor's run (serve.py _yielded) is asked again until it does not, its
+    words said in one line each time they change (the wait is the run's, never counted against `timeout`)."""
     import json
     import urllib.error
     import urllib.request
-    t0 = time.time()
+    t0, said, waited = time.time(), None, 0.0
     while True:
         req = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), data=body, headers=dict(headers or {}), method="POST" if body is not None else "GET")
         try:
@@ -146,10 +152,18 @@ def ask(port, path, body=None, headers=None, timeout=1200):
         except Exception as ex:
             return 0, ("no reply: %s" % ex).encode(), time.time() - t0
         try:
-            still = code == 200 and json.loads(got).get("computing") is True
+            j = json.loads(got)
         except Exception:
-            still = False
-        if not still or time.time() - t0 > timeout:
+            j = None
+        if code == 503 and isinstance(j, dict) and isinstance(j.get("waiting"), dict):
+            if j.get("error") != said:
+                log(j.get("error"))
+                said = j.get("error")
+            time.sleep(SD.KEEP_S)
+            waited += SD.KEEP_S
+            continue
+        still = code == 200 and isinstance(j, dict) and j.get("computing") is True
+        if not still or time.time() - t0 - waited > timeout:
             return code, got, time.time() - t0
         time.sleep(3.0)
 
@@ -183,8 +197,8 @@ class Instance:
         if detached:
             self.slog.close()                                    # its log is the instance's now: this process lets go of it
 
-    def ask(self, path, body=None, headers=None):
-        return ask(self.port, path, body, headers)
+    def ask(self, path, body=None, headers=None, log=print):
+        return ask(self.port, path, body, headers, log=log)
 
     def stop(self):
         import suite
@@ -403,12 +417,12 @@ def _selftest():
     with tempfile.TemporaryDirectory() as td:
         b_ = Path(td) / "bench"
         eb = bench(b_)
-        first = {k: (Path(v).read_text(encoding="utf-8") if Path(v).is_file() else sorted(os.listdir(v)) if Path(v).is_dir() else None) for k, v in eb.items() if k != "ORCHARD_STATE"}
+        first = {k: (Path(v).read_text(encoding="utf-8") if Path(v).is_file() else sorted(os.listdir(v)) if Path(v).is_dir() else None) for k, v in eb.items() if k in named(b_) and k != "ORCHARD_STATE"}
         Path(eb["ORCHARD_STRATEGIES"]).write_text('{"the agent saved this": {}}', encoding="utf-8")
         again = bench(b_)
-        c5 = (again == eb == named(b_) and set(eb) == set(e2) and first == {"ORCHARD_STRATEGIES": "{}\n", "ORCHARD_MIXES": "{}\n", "ORCHARD_LINES": None, "ORCHARD_BOOKS": [], "ORCHARD_WATCHLIST": "", "ORCHARD_RING": None}
+        c5 = (again == eb == dict(named(b_), **{SD.YIELDS: "1"}) and set(eb) == set(e2) | {SD.YIELDS} and SD.YIELDS not in e2 and first == {"ORCHARD_STRATEGIES": "{}\n", "ORCHARD_MIXES": "{}\n", "ORCHARD_LINES": None, "ORCHARD_BOOKS": [], "ORCHARD_WATCHLIST": "", "ORCHARD_RING": None}
               and not paths.machine_made(eb["ORCHARD_STRATEGIES"]).exists() and json.loads(Path(eb["ORCHARD_STRATEGIES"]).read_text(encoding="utf-8")) == {"the agent saved this": {}})
-    print(("PASS " if c5 else "FAIL ") + "A RESEARCH BENCH STARTS EMPTY AND IS KEPT: the same names as a proving state (named), nothing of the machine's copied - no saved strategy of either half, no mix, no saved line, no book, no watchlist; made again, what was saved there stays", first)
+    print(("PASS " if c5 else "FAIL ") + "A RESEARCH BENCH STARTS EMPTY AND IS KEPT: the same names as a proving state (named) and that it yields to the supervisor's runs (a copied state does not), nothing of the machine's copied - no saved strategy of either half, no mix, no saved line, no book, no watchlist; made again, what was saved there stays", first)
     ok &= c5
     print("RESULT:", "ALL PASS" if ok else "FAIL")
     return ok
