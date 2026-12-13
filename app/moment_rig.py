@@ -50,6 +50,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library
 import env  # noqa: E402,F401
+from proving import Instance as Server  # noqa: E402  (an instance standing at a moment: one definition, app/proving.py)
 
 SIZES = ("1D", "1h")                       # two candle sizes; the moment EARLY stands at ends a candle of each
 ASK_S = 1200                               # one ask's cap: a tree at a moment no instance has stood at is made on the first ask
@@ -283,56 +284,6 @@ def split_after(early_ms, end_ms):
         if on[i] and any(early_ms * 1_000_000 < t <= end_ms * 1_000_000 for t, _f in m["split_moments"]):
             return m["t"]
     return None
-
-
-class Server:
-    """A proving instance at `at` (epoch ms) on a port the system gives, its state a throwaway folder, stopped whole."""
-
-    def __init__(self, at, log):
-        import procs
-        import proving
-        import suite
-        self.state = Path(tempfile.mkdtemp(prefix="orchard-moment-"))
-        e = proving.env(at=at)
-        proving.link_shared(log)
-        e.update(proving.prepare(self.state, int(e["ORCHARD_NOW"])))
-        e["PYTHONIOENCODING"] = "utf-8"
-        self.log_path = self.state / "server.log"
-        self.slog = open(self.log_path, "ab")
-        self.p = subprocess.Popen([sys.executable, str(HERE / "serve.py"), "0", "--verify", "--no-reload"], cwd=str(HERE), env=e, stdout=self.slog,
-                                  stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
-        got = suite.listener_of(procs.of(self.p.pid), None, secs=300, gone=lambda: self.p.poll() is not None)
-        if got is None or not suite.wait_up(got[0], secs=300):
-            self.stop()
-            raise RuntimeError("the instance at %d did not answer (see %s)" % (at, self.log_path))
-        self.port = got[0]
-
-    def ask(self, path):
-        """(status, the reply's bytes, seconds); a reply still computing is asked again until it is not."""
-        t0 = time.time()
-        while True:
-            try:
-                with urllib.request.urlopen("http://127.0.0.1:%d%s" % (self.port, path), timeout=ASK_S) as r:
-                    code, body = r.status, r.read()
-            except urllib.error.HTTPError as ex:
-                code, body = ex.code, ex.read()
-            except Exception as ex:
-                return 0, ("no reply: %s" % ex).encode(), time.time() - t0
-            try:
-                still = code == 200 and json.loads(body).get("computing") is True
-            except Exception:
-                still = False
-            if not still or time.time() - t0 > ASK_S:
-                return code, body, time.time() - t0
-            time.sleep(3.0)
-
-    def stop(self):
-        import suite
-        try:
-            suite.stop_whole(self.p)
-        finally:
-            self.slog.close()
-            shutil.rmtree(self.state, ignore_errors=True)
 
 
 LABEL = re.compile(r"\b(20\d\d-\d\d-\d\d)")
