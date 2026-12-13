@@ -1902,19 +1902,10 @@ class Supervisor:
         root = paths.books_dir(LOCAL)
         if root.exists():
             for d in sorted(root.iterdir()):
-                p = d / "state.json"
-                if not p.exists():
+                if not (d / "state.json").exists():
                     continue
                 try:
-                    st = fileio.read_json(p)
-                    st = st.get("state", st) if isinstance(st, dict) and "schema" in st else st   # the snapshot carries its shape (ledger.snapshot, 2026-09-28)
-                    row = {"name": d.name, "status": st.get("status"), "reason": st.get("reason", ""), "last_t": st.get("last_t"),
-                           "positions": {k: (v.get("qty") if isinstance(v, dict) else v) for k, v in (st.get("positions") or {}).items()}}
-                    tp = d / "trouble.json"                        # the trader's word on a ledger that cannot be replayed (trader.trouble, 2026-09-28): louder than the last good snapshot
-                    if tp.exists():
-                        tr = fileio.read_json(tp)
-                        row["status"] = "in trouble"; row["reason"] = "%s (since %s)" % (tr.get("reason", ""), tr.get("at", "?"))
-                    books.append(row)
+                    books.append(self.book_row(d))
                 except Exception as ex:
                     books.append({"name": d.name, "status": "unreadable", "reason": str(ex)[:80]})
         self.books = books
@@ -1922,9 +1913,31 @@ class Supervisor:
         self.keeper.tick(self.disk)
 
     @staticmethod
-    def what_next(key, text):
+    def book_row(d):
+        """A BOOK'S ROW, read from its folder `d`: its snapshot's status and reason; a trouble file beside the ledger (trader.trouble) is
+        louder than the snapshot - the row is "in trouble" with the file's reason and the KIND the trader wrote where the failure was caught
+        (trader.TROUBLE_KINDS), which chooses what the owner is told (what_next)."""
+        st = fileio.read_json(d / "state.json")
+        st = st.get("state", st) if isinstance(st, dict) and "schema" in st else st   # the snapshot carries its shape (ledger.snapshot, 2026-09-28)
+        row = {"name": d.name, "status": st.get("status"), "reason": st.get("reason", ""), "last_t": st.get("last_t"),
+               "positions": {k: (v.get("qty") if isinstance(v, dict) else v) for k, v in (st.get("positions") or {}).items()}}
+        tp = d / "trouble.json"
+        if tp.exists():
+            tr = fileio.read_json(tp)
+            row["status"] = "in trouble"; row["trouble"] = tr["kind"]; row["reason"] = "%s (since %s)" % (tr.get("reason", ""), tr.get("at", "?"))
+        return row
+
+    TROUBLE_NEXT = {                                       # what resumes a book in trouble, by the kind its trouble file says (trader.TROUBLE_KINDS; a halt's is the halt's own line)
+        "ledger": "The ledger has a record that does not replay (the line above names it): fix the record or tell Claude - the next round reads it again.",
+        "error": ("An error nobody foresaw stopped the book's step (the line above names it): Orchard's own code, or a broker answer it does not know - "
+                  "tell Claude. Nothing is halted; the next round asks again."),
+    }
+
+    @staticmethod
+    def what_next(key, text, trouble=None):
         """THE RUNBOOK LINE (2026-10-02: a halt nobody hears is a halt nobody resolves): what to do about an event, by its
-        kind - sent under the event's own words, so the email says what happened and what resumes it."""
+        kind - sent under the event's own words, so the email says what happened and what resumes it. A book in trouble by `trouble`, the
+        kind its trouble file says - never by the file merely existing."""
         t = text or ""
         if key.startswith("held "):
             return ("A Fable model reviews that exact commit and runs `python app/review.py accept <sha>` in its own session; or the owner says `land <sha>` "
@@ -1941,7 +1954,9 @@ class Supervisor:
         if key.startswith("landing held "):
             return "The version answering a person stays; this commit does not land. A new commit on candidate replaces it, or POST /retry-landing once what held it has passed."
         if key.startswith("book ") and key.endswith(" in trouble"):
-            return "The ledger has a record that does not replay (the line above names it): fix the record or tell Claude - the next round reads it again."
+            if trouble == "halt":
+                return Supervisor.what_next(key[:-len(" in trouble")] + " halted", text)
+            return Supervisor.TROUBLE_NEXT[trouble]
         if key.startswith("book "):
             if t.startswith("broker:"):
                 return ("IBKR refused an order (the Books pane shows which): fix the cause, then resume from the pane - at any hour (a next-open "
@@ -2021,9 +2036,11 @@ class Supervisor:
                 ev["%s not started" % ch.name] = Alert(ch.block_reason, SESSIONS)
         if self.probe is not None:
             ev.update(self.probe.events())
+        troubles = {}
         for b in self.books:
             if b.get("status") in ("halted", "in trouble"):
                 ev["book %s %s" % (b["name"], b.get("status"))] = Alert(b.get("reason", ""), OWNER)
+                troubles["book %s %s" % (b["name"], b.get("status"))] = b.get("trouble")
         import rounds
         for name, why in rounds.failing().items():                  # A LOOP'S ROUND IS SAID: every looping child's failing round, at once, until one passes (rounds.said)
             ev["%s failing" % name] = Alert(why, SESSIONS)
@@ -2039,7 +2056,7 @@ class Supervisor:
             why = backup.failing()
             if why:
                 ev["backup failing"] = Alert(why, SESSIONS)
-        return {k: Alert("%s\n\nWHAT RESUMES IT: %s" % (v, self.what_next(k, v)), v.to) for k, v in ev.items()}
+        return {k: Alert("%s\n\nWHAT RESUMES IT: %s" % (v, self.what_next(k, v, troubles.get(k))), v.to) for k, v in ev.items()}
 
     def tick(self):
         for ch in list(self.children):
@@ -3609,6 +3626,24 @@ def _selftest():
           "fix the cause, then resume from the pane - at any hour" in wn("book weekly_paper halted", "broker: IBKR refused the order: At the open order can not be executed.")
           and "Compare the ledger" in wn("book b halted", "positions disagree: ledger {}, broker {'A': 1}")
           and "tell Claude" in wn("book b halted", "TypeError: place() takes 3 positional arguments") and "unchanged" in wn("gate red 1c0c8d5", "FAIL x"))
+    # A BOOK IN TROUBLE IS TOLD BY ITS KIND (the 2026-12-13 alerts: a broker that timed out was told seven times as a ledger that does not replay):
+    # the row carries the kind the trader wrote where the failure was caught, and the runbook line is chosen by it
+    import ast
+    import tempfile as _tfk
+    tk_src = (ROOT / "app" / "trader.py").read_text(encoding="utf-8")
+    trader_kinds = next(ast.literal_eval(n.value) for n in ast.parse(tk_src).body if isinstance(n, ast.Assign) and any(getattr(x, "id", None) == "TROUBLE_KINDS" for x in n.targets))
+    check("the trouble kinds the trader writes are the ones the runbook tells: each has its line (a halt's is the halt's own)", set(trader_kinds) == set(Supervisor.TROUBLE_NEXT) | {"halt"}, (trader_kinds, sorted(Supervisor.TROUBLE_NEXT)))
+    kb = Path(_tfk.mkdtemp(prefix="orchard-kinds-"))
+    rows_k = {}
+    for kind_k, reason_k in (("error", "fills: TypeError: settle() takes 2 positional arguments"), ("ledger", "an error: Unreplayable: ledger b: a fill with side 'X'"), ("halt", "positions disagree two rounds running: (ledger, broker) {}")):
+        (kb / kind_k).mkdir()
+        (kb / kind_k / "state.json").write_text(json.dumps({"schema": "v3", "n": 1, "state": {"status": "halted" if kind_k == "halt" else "running", "reason": reason_k if kind_k == "halt" else ""}}), encoding="utf-8")
+        (kb / kind_k / "trouble.json").write_text(json.dumps({"at": "2026-12-13 15:00:00", "kind": kind_k, "reason": reason_k}), encoding="utf-8")
+        rows_k[kind_k] = Supervisor.book_row(kb / kind_k)
+    told = {k: wn("book %s %s" % (k, r["status"]), r["reason"], r.get("trouble")) for k, r in rows_k.items()}
+    check("A BOOK IN TROUBLE IS TOLD BY ITS KIND: the row is in trouble with the kind its file says; an error nobody foresaw is told as one (tell Claude, nothing halted) and never as the ledger; a ledger that cannot be replayed is told as the ledger; a halt is told by the halt's own line",
+          all(r["status"] == "in trouble" and r["trouble"] == k for k, r in rows_k.items())
+          and "error nobody foresaw" in told["error"] and "does not replay" not in told["error"] and "does not replay" in told["ledger"] and "Compare the ledger" in told["halt"] and "does not replay" not in told["halt"], told)
     gl = subprocess.run([PY, str(Path(__file__).resolve()), "--gate-list"], capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
     declared = json.loads(gl.stdout) if gl.returncode == 0 else {}
     check("the commit declares its gate: --gate-list says this file's rigs and suite, which the gate runs in the commit's worktree",

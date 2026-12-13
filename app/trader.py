@@ -48,7 +48,7 @@ import account as A
 import reconcile as R
 import mixbook as MB
 from brokers.sim import Sim
-from brokers.base import NotAcceptedYet
+from brokers.base import BrokerDidNotAnswer, NotAcceptedYet
 from brokers import session as SESSION
 import picks
 from rounds import ROUND_SECS                                     # the wait between rounds: one definition, beside the marker's one reader (rounds.trader_marker) that judges it
@@ -591,9 +591,9 @@ def _written_then_sent(book, broker, root, t, end, orders, at, log):
     except NotAcceptedYet as ex:                                  # NOT YET, NOT A FAILURE (2026-10-02, the 2026-09-30 halt): the orders stand in the ledger; the reconcile places them again next round
         log("[%s %s] %s - the orders stand in the ledger; the reconcile places them again next round" % (book.name, t, ex))
     except Exception as ex:
-        word, foreseen = waits(ex, t)
-        if not foreseen:
-            trouble(root, book.name, word)
+        word, kind = waits(ex, t)
+        if kind is not None:
+            trouble(root, book.name, kind, word)
         log("[%s %s] the orders were not placed (%s) - they stand in the ledger and reach the broker from it" % (book.name, t, word))
     else:
         for o in orders:
@@ -691,26 +691,34 @@ def waiting_on(word):
 
 def waits(ex, t=None):
     """THE ONE WAIT'S WORDS (THE BOOK'S ROUND: everything that is not the book's own contradiction can only delay it), for an exception met
-    in a book's step: (words, foreseen). A close not known yet (timeline.NotKnownYet), the broker session (the broker layer's own words,
-    brokers.ibkr.session_problem), an account-mate's trouble (account.Waiting) are foreseen; anything else is an error nobody foresaw, "an
-    error: <Type>: <text>" - its caller writes the trouble file, so the supervisor alerts each round until it clears."""
+    in a book's step: (words, the trouble's kind or None). A close not known yet (timeline.NotKnownYet), the broker not answering (named
+    by the broker's own client: brokers.base.BrokerDidNotAnswer), an account-mate's trouble (account.Waiting) are foreseen - kind None;
+    anything else is an error nobody foresaw, "an error: <Type>: <text>", of the kind trouble_kind names - its caller writes the trouble
+    file, so the supervisor alerts each round until it clears."""
     import timeline as TL
     if isinstance(ex, TL.NotKnownYet):
-        return "%s: %s's close: %s" % (NOT_KNOWN, t, ex.words()), True
-    if session_problem(ex):
-        return "the broker session: %s" % str(ex)[:200], True
+        return "%s: %s's close: %s" % (NOT_KNOWN, t, ex.words()), None
+    if isinstance(ex, BrokerDidNotAnswer):
+        return "the broker did not answer: %s" % str(ex)[:300], None
     if isinstance(ex, A.Waiting):
-        return "waits: %s" % ex, True
-    return "an error: %s: %s" % (type(ex).__name__, str(ex)[:400]), False
+        return "waits: %s" % ex, None
+    return "an error: %s: %s" % (type(ex).__name__, str(ex)[:400]), trouble_kind(ex)
+
+
+def trouble_kind(ex):
+    """THE KIND OF AN ERROR NOBODY FORESAW, decided where it is caught: a ledger that cannot be replayed is the ledger's own fact
+    (ledger.Unreplayable, raised where the replay meets it); every other is an error - Orchard's own code, or a broker answer it does
+    not know. One definition: the wait and the fills round ask it."""
+    return "ledger" if isinstance(ex, L.Unreplayable) else "error"
 
 
 def wait(book, t, ex, root, log=say):
     """THE ONE WAIT: the book's step met trouble from outside it (waits: its words) - nothing of the decision is written, the words are said
     when they change, an error nobody foresaw is written where the supervisor reads it (trouble), and the next round reads again. Returns
     the words."""
-    word, foreseen = waits(ex, t)
-    if not foreseen:
-        trouble(root, book.name, word)
+    word, kind = waits(ex, t)
+    if kind is not None:
+        trouble(root, book.name, kind, word)
     if _WAIT_SAID.get(book.name) != word:
         _WAIT_SAID[book.name] = word
         log("%s %s - waits, nothing written; the next round reads again" % ("[%s %s]" % (book.name, t) if t else "[%s]" % book.name, word))
@@ -760,11 +768,6 @@ def gateway_ready(books_, log=say, fact=None):
         log("session: not ready - %s" % word)
         _SESSION_SAID["word"] = word; _SESSION_SAID["at"] = now
     return False
-
-
-def session_problem(ex):
-    from brokers.ibkr import session_problem as _sp
-    return _sp(ex)
 
 
 def fills_round(books_, brokers, root, broker_of=None, log=say, gw=True, *, at):
@@ -831,12 +834,11 @@ def fills_round(books_, brokers, root, broker_of=None, log=say, gw=True, *, at):
                     out[book.name + ":sync"] = "waiting"
         except B.Halt as h:                                           # the book's own contradiction, wherever met: the one door
             halt_book(root, book, h, at, log)
+        except BrokerDidNotAnswer as ex:                              # the broker did not answer (its client names it): said, asked again next round - no trouble file
+            log("[%s] fills: the broker did not answer - %s - next round" % (book.name, str(ex)[:160]))
         except Exception as ex:
-            if session_problem(ex):                                # the owner's business, seen within a check: said, waited for - no trouble file
-                log("[%s] fills: the broker session - %s - next round" % (book.name, str(ex)[:160]))
-                continue
             log("[%s] fills: %s: %s - next round" % (book.name, type(ex).__name__, str(ex)[:200]))
-            trouble(root, book.name, "fills: %s: %s" % (type(ex).__name__, str(ex)[:400]))
+            trouble(root, book.name, trouble_kind(ex), "fills: %s: %s" % (type(ex).__name__, str(ex)[:400]))
     return out
 
 
@@ -1133,17 +1135,25 @@ def _reconcile(book, broker, root, t, others, log, traded, at):
     return "synced" if deed else "in sync"
 
 
-def trouble(root, name, reason=None):
-    """A BOOK IN TROUBLE, SAID WHERE THE SUPERVISOR READS IT (2026-09-28): a ledger that cannot be replayed has no snapshot to carry
-    its state, so the page and the notifier would show the last good one. trouble.json beside the ledger says what is wrong; a
-    replay that succeeds removes it."""
+TROUBLE_KINDS = ("halt", "ledger", "error")                         # what a trouble file says it is, born where it is caught: a halt (halt_book), a ledger that cannot be replayed, an error nobody foresaw (trouble_kind)
+
+
+def trouble(root, name, kind, reason):
+    """A BOOK IN TROUBLE, SAID WHERE THE SUPERVISOR READS IT (2026-09-28): trouble.json beside the ledger says what is wrong and its KIND
+    (TROUBLE_KINDS), decided where the failure was caught - the supervisor chooses what to tell the owner by the kind, never by the file
+    merely existing. A wait (the broker not answering, a close not known, an account-mate) is never trouble. Cleared by trouble_cleared."""
+    if kind not in TROUBLE_KINDS:
+        raise ValueError("a trouble's kind is one of %s, not %r" % (", ".join(TROUBLE_KINDS), kind))
     p = Path(root) / name / "trouble.json"
-    if reason is None:
-        if p.exists():
-            p.unlink()
-        return
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "reason": reason[:600]}), encoding="utf-8")
+    p.write_text(json.dumps({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "kind": kind, "reason": reason[:600]}), encoding="utf-8")
+
+
+def trouble_cleared(root, name):
+    """The book's trouble file gone (a round begins: the trouble still there is written again by the step that meets it)."""
+    p = Path(root) / name / "trouble.json"
+    if p.exists():
+        p.unlink()
 
 
 def make_account_broker(books_, brokers, root):
@@ -1169,10 +1179,10 @@ def account_round(books_, brokers, root, t=None, log=say):
         out = A.run_commands(lambda name: acct if name == A.BOOK else make_broker(next(b for b in books_ if b.name == name), brokers, root), root, aroot, t, log, books=[b.name for b in books_])
         A.settle(acct, aroot, t, log)
         return out
+    except BrokerDidNotAnswer as ex:
+        log("[account] the broker did not answer - %s - next round" % str(ex)[:160])
+        return []
     except Exception as ex:
-        if session_problem(ex):
-            log("[account] the broker session - %s - next round" % str(ex)[:160])
-            return []
         log("[account] %s: %s - next round" % (type(ex).__name__, str(ex)[:300]))
         return []
 
@@ -1261,7 +1271,7 @@ def act_commands(books_, brokers, root, at, log=say, data=ticker_data, left=None
 def begin(book, make, root, at, others, log=say):
     """A BOOK'S ROUND BEGINS: whatever trouble an earlier round said of it is cleared (the round asks again, and a trouble still there is
     written again by the step that meets it), then its broker is made (`make`) and it moves on (move_on) - both through the book's door."""
-    trouble(root, book.name, None)
+    trouble_cleared(root, book.name)
     return door(book, root, at, lambda: move_on(book, make(), ticker_data, root, at, others, log=log), log)
 
 
@@ -1330,7 +1340,7 @@ def halt_book(root, book, h, at, log=say):
     reason = str(h)
     t = stands(book, root, at)
     log("[%s %s] HALT: %s" % (book.name, t, reason))
-    trouble(root, book.name, reason)
+    trouble(root, book.name, "halt", reason)
     L.append(root, book.name, {"t": t, "kind": "halt", "reason": reason[:600]})
     L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
     return "halted"
@@ -1731,13 +1741,13 @@ def _rig_doors(chk, _at, _cmd_at, bk, tape, K, t, t1, short, whole, oF):
     Each book has closed t-1 and stands at t; `oF` is t's decision of a book whose data was whole all along."""
     import tempfile
     import timeline as TL
-    import brokers.ibkr as _ib
     quiet = lambda *a: None
     cal = B._calendar()
     at_t1 = XT.stamp(XT.moment(XT.et(t1, "08:30")))
     want = [(o["side"], o["type"], o["qty"], o["why"]) for o in oF["orders"]]
     of = lambda recs, d: [r for r in recs if r["kind"] == "orders" and r["from"] == d]
     rows = lambda r: [(o["side"], o["type"], o["qty"], o["why"]) for o in r["orders"]]
+    kind_of = lambda root, nm: (json.loads((Path(root) / nm / "trouble.json").read_text(encoding="utf-8")).get("kind", "no kind written") if (Path(root) / nm / "trouble.json").exists() else None)   # the trouble file's kind, None when there is none
 
     def fresh(nm, mode="sim"):
         root = str(Path(tempfile.mkdtemp(prefix="orchard-doors-%s-" % nm)) / "books")   # its account beside it (account.root_of), its own
@@ -1801,27 +1811,29 @@ def _rig_doors(chk, _at, _cmd_at, bk, tape, K, t, t1, short, whole, oF):
         def cancel(self, names): self._ask("cancel")
         def cancel_orders(self, coids): self._ask("cancel"); self.live = [o for o in self.live if o.coid not in set(coids)]
         def executions(self, days=3): self._ask("executions"); return []
-    troubles = {"the session (SessionNotReady)": _ib.SessionNotReady("the rig's session ended under the client"),
+    troubles = {"the session (BrokerDidNotAnswer)": BrokerDidNotAnswer("the brokerage session ended under the client: the gateway asked for its accounts call again"),
+                "the broker not answering (BrokerDidNotAnswer)": BrokerDidNotAnswer("GET iserver/account/trades: no reply in time :: TimeoutError: Reached max retries (3) for GET https://127.0.0.1:5000/v1/api/iserver/account/trades"),
                 "a close not known (NotKnownYet)": TL.NotKnownYet([{"name": "T", "size": "1D", "known": 0, "asked": 1}]),
                 "an account-mate (account.Waiting)": A.Waiting("the rig's account-mate cannot be read")}
     r1 = {}
     for wname, ex in troubles.items():
-        for call in (("settle", "positions", "place") if wname.startswith("the session") else ("positions",)):
+        for call in (("settle", "positions", "place") if isinstance(ex, BrokerDidNotAnswer) else ("positions",)):
             nm = "r1%s%s" % (call[:3], wname[4:7].strip())
             root, b1 = fresh(nm, mode="ibkr-paper")
             br = _Session(root, nm, {call}, ex)
             before = (Path(root) / nm / "ledger.jsonl").read_bytes()
             saidR = []
-            ws = []
-            for _ in range(2):
+            ws, trs = [], []
+            for _ in range(3):
                 ws.append(cycle(b1, br, whole, root, at_t1, log=saidR.append))
+                trs.append(kind_of(root, nm))
             recs = L.read(root, nm)
             kept = (Path(root) / nm / "ledger.jsonl").read_bytes() == before if call != "place" else (len(of(recs, t)) == 1 and not any(r["kind"] == "halt" for r in recs))
             br.down = set()
             w3 = cycle(b1, br, whole, root, at_t1, log=quiet)
-            r1[(wname, call)] = (ws, kept, sum(1 for m in saidR if "waits" in m or "not placed" in m), w3, decided_once(root, nm, "ok" if call == "place" else w3), len(br.placed))
-    chk("R1 / R2. THE SESSION ENDS UNDER THE CLIENT AT EACH BROKER CALL OF A BOOK'S STEP (settle, positions, place), AND EVERY OUTSIDE TROUBLE (a close not known, an account-mate): no halt, nothing written but what stood (at place: the decision written, the day closed), said once over two rounds; the trouble gone, t decided once",
-        all(v[1] and v[2] == 1 and v[4] and not any(w == "halted" for w in v[0]) for v in r1.values()), str(r1))
+            r1[(wname, call)] = (ws, kept, sum(1 for m in saidR if "waits" in m or "not placed" in m), w3, decided_once(root, nm, "ok" if call == "place" else w3), len(br.placed), trs)
+    chk("R1 / R2. THE SESSION ENDS UNDER THE CLIENT, OR THE BROKER DOES NOT ANSWER A QUESTION, AT EACH BROKER CALL OF A BOOK'S STEP (settle, positions, place), AND EVERY OUTSIDE TROUBLE (a close not known, an account-mate): no halt, no trouble file on any of three rounds, nothing written but what stood (at place: the decision written, the day closed), said once over the three; the trouble gone, t decided once",
+        all(v[1] and v[2] == 1 and v[4] and not any(w == "halted" for w in v[0]) and v[6] == [None, None, None] for v in r1.values()), str(r1))
     # THE PLACE DOOR, an IBKR book: the placing raises after the orders record is written - the day closed, no halt; the next round's
     # reconcile finds the record's orders missing at the broker and places them, once
     nm = "pdi"; root, bp = fresh(nm, mode="ibkr-paper")
@@ -1833,7 +1845,7 @@ def _rig_doors(chk, _at, _cmd_at, bk, tape, K, t, t1, short, whole, oF):
     sp2 = reconcile_book(bp, br, root, t, {}, log=quiet, at=XT.stamp(XT.moment(XT.et(t1, "08:34"))))
     coids = sorted(o["coid"] for r in rec_p for o in r["orders"])
     chk("THE PLACE DOOR, an IBKR book: a placing that raises after the orders record is written is no halt, the day closed; the next round's reconcile places the record's orders (missing at the broker), once - the next round in sync",
-        wp == "ok" and len(rec_p) == 1 and rows(rec_p[0]) == want and L.replay(nm, 100000, L.read(root, nm)).status == "running" and (Path(root) / nm / "trouble.json").exists()
+        wp == "ok" and len(rec_p) == 1 and rows(rec_p[0]) == want and L.replay(nm, 100000, L.read(root, nm)).status == "running" and kind_of(root, nm) == "error"
         and len(br.placed) == 1 and sorted(br.placed[0]) == coids and sp == "synced" and sp2 == "in sync", str((wp, sp, sp2, br.placed, coids)))
     # R3. AN ERROR NOBODY FORESAW (a broker call raising RuntimeError; the derivation raising): no halt, the trouble file written, the next
     # round reads again; cleared: t decided; the next open passed first: "could not be decided" with the error's words
@@ -1850,7 +1862,7 @@ def _rig_doors(chk, _at, _cmd_at, bk, tape, K, t, t1, short, whole, oF):
                 globals()["derive"] = _boom
             try:
                 w1 = cycle(b3, br, whole, root, at_t1, log=quiet)
-                tr = (Path(root) / nm / "trouble.json").exists()
+                tr = kind_of(root, nm) == "error"
                 if then == "open passed":
                     w2 = cycle(b3, br, whole, root, XT.stamp(XT.moment(XT.et(t1, "09:31"))), log=quiet)
             finally:
@@ -1863,7 +1875,7 @@ def _rig_doors(chk, _at, _cmd_at, bk, tape, K, t, t1, short, whole, oF):
             else:
                 u = [r for r in recs if r["kind"] == "undecided" and r["t"] == t]
                 r3[(where_, then)] = (w1, tr, w2, len(u) == 1 and u[0]["why"].startswith("an error: RuntimeError") and not of(recs, t) and not any(r["kind"] == "halt" for r in recs))
-    chk("R3. AN ERROR NOBODY FORESAW (a broker call raising RuntimeError; the derivation raising): no halt, the trouble file written; cleared - t decided once; the next open passed first - t 'could not be decided' with the error's words",
+    chk("R3. AN ERROR NOBODY FORESAW (a broker call raising RuntimeError; the derivation raising): no halt, the trouble file written, of kind error; cleared - t decided once; the next open passed first - t 'could not be decided' with the error's words",
         all(v[0].startswith("an error: RuntimeError") and v[1] and v[3] for v in r3.values()), str(r3))
     # R4. THE BOOK'S OWN CONTRADICTION STILL HALTS: the risk stage's refusal (books.Halt from the veto), holdings that disagree two rounds
     # running, a short in a long-only book - each through the one door, a halt record
@@ -1941,7 +1953,7 @@ def _rig_doors(chk, _at, _cmd_at, bk, tape, K, t, t1, short, whole, oF):
         closes == [(d[K], "orders"), (d[K + 1], "orders"), (d[K + 2], "orders")] and w7d == "ok"
         and of(rec7d, d[K])[0]["orders"] == [] and of(rec7d, d[K + 1])[0]["orders"] == [] and all(a <= b for a, b in zip(facts, facts[1:])), str((w7d, closes)))
     nm = "r7g"; root, b7 = fresh(nm, mode="ibkr-paper")
-    br = _Session(root, nm, {"settle"}, _ib.SessionNotReady("the rig's gateway not ready"))
+    br = _Session(root, nm, {"settle"}, BrokerDidNotAnswer("the broker session is not ready: the rig's gateway"))
     wg = []
     for day in d[K + 1:K + 3]:                                     # the broker cannot be asked across two opens: a delay, never a skip
         _WAIT_SAID.clear()
@@ -1981,13 +1993,13 @@ def _rig_doors(chk, _at, _cmd_at, bk, tape, K, t, t1, short, whole, oF):
             globals()["make_broker"] = real_make
             XT.now = was_now
         recs = L.read(str(base_), "f1a")
-        f1[kind] = (wb, words, sum(1 for r in recs if r["kind"] == "halt"), (base_ / "f1a" / "trouble.json").exists(), "trader" in _rds.failing(), len(of(L.read(str(base_), "f1b"), t)))
-    chk("F1. THE MAKING OF A BOOK'S BROKER IS INSIDE THE BOOK'S DOOR: the first book's broker cannot be made - an ordinary error: it waits with its words and its trouble file; a books.Halt: halted through the door; in both the second book decides in the same round and the loop's word is not failing",
-        f1["error"][1].get("f1a", "").startswith("an error: RuntimeError") and f1["error"][2] == 0 and f1["error"][3] and str(f1["error"][0]).startswith("an error")
-        and f1["halt"][1].get("f1a") == "halted" and f1["halt"][2] >= 1 and f1["halt"][0] == "halted"
+        f1[kind] = (wb, words, sum(1 for r in recs if r["kind"] == "halt"), kind_of(str(base_), "f1a"), "trader" in _rds.failing(), len(of(L.read(str(base_), "f1b"), t)))
+    chk("F1. THE MAKING OF A BOOK'S BROKER IS INSIDE THE BOOK'S DOOR: the first book's broker cannot be made - an ordinary error: it waits with its words and its trouble file, of kind error; a books.Halt: halted through the door, its trouble file of kind halt; in both the second book decides in the same round and the loop's word is not failing",
+        f1["error"][1].get("f1a", "").startswith("an error: RuntimeError") and f1["error"][2] == 0 and f1["error"][3] == "error" and str(f1["error"][0]).startswith("an error")
+        and f1["halt"][1].get("f1a") == "halted" and f1["halt"][2] >= 1 and f1["halt"][0] == "halted" and f1["halt"][3] == "halt"
         and all(v[1].get("f1b") == "ok" and v[5] == 1 and not v[4] for v in f1.values()), str(f1))
     chk("R7. THE BROKER NOT ASKABLE ACROSS TWO OPENS:nothing written while it cannot be asked (a delay, not a skip); back, the days closed in order one at a time",
-        not still and [c[0] for c in closes] == [d[K], d[K + 1]] and all(w.startswith("the broker session") for w in wg[:2]), str((wg, closes)))
+        not still and [c[0] for c in closes] == [d[K], d[K + 1]] and all(w.startswith("the broker did not answer") for w in wg[:2]), str((wg, closes)))
 
 
 def _rigs(chk, _cmd_at, _at, DAY, tape_of):
@@ -2216,7 +2228,8 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     sp = Path(root) / "t1" / "state.json"; s_ = json.load(open(sp, encoding="utf-8")); s_["state"]["cash"] += 5; json.dump(s_, open(sp, "w", encoding="utf-8"))
     n_sp = len(L.read(root, "t1"))
     w_sp = cycle(book, make_broker(book, brokers, root, data=bars_of), bars_of, root, _at(tape[-1]["date"]), log=quiet)
-    chk("a snapshot that disagrees with the ledger stops the step as an error nobody foresaw: its words, the trouble file, nothing written, no halt", w_sp.startswith("an error: ValueError") and "snapshot disagrees" in w_sp and (Path(root) / "t1" / "trouble.json").exists() and len(L.read(root, "t1")) == n_sp, w_sp)
+    tk_sp = json.loads((Path(root) / "t1" / "trouble.json").read_text(encoding="utf-8")).get("kind") if (Path(root) / "t1" / "trouble.json").exists() else None
+    chk("a snapshot that disagrees with the ledger stops the step as an error nobody foresaw: its words, the trouble file of kind ledger (the ledger's own fact: it cannot be replayed), nothing written, no halt", w_sp.startswith("an error: Unreplayable") and "snapshot disagrees" in w_sp and tk_sp == "ledger" and len(L.read(root, "t1")) == n_sp, (w_sp, tk_sp))
     # AN ERROR NOBODY FORESAW HALTS NO BOOK AND STOPS NO ROUND (THE BOOK'S ROUND; before it, 2026-09-28, a book's failure halted it): the
     # disagreeing book waits, the error said and its trouble file standing; the book after it runs its step in the same round; the next round the same
     book2 = B.validate({"name": "t2", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
@@ -2225,7 +2238,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     halts = [r for r in L.read(root, "t1") if r["kind"] == "halt"]
     r_iso2 = run_once([book, book2], brokers, root, data=bars_of, log=quiet, gw=True)
     chk("an error nobody foresaw halts no book: t1 waits with the snapshot's disagreement said (the field named) and in its trouble file, no halt record; t2 ran its step in the same round; the next round t1 waits the same",
-        r_iso.get("t1", "").startswith("an error: ValueError") and "cash" in r_iso["t1"] and r_iso.get("t2") not in (None, "halted") and not halts and (Path(root) / "t1" / "trouble.json").exists()
+        r_iso.get("t1", "").startswith("an error: Unreplayable") and "cash" in r_iso["t1"] and r_iso.get("t2") not in (None, "halted") and not halts and (Path(root) / "t1" / "trouble.json").exists()
         and r_iso2.get("t1") == r_iso["t1"] and len(L.read(root, "t1")) == n_sp, str(r_iso) + str(r_iso2))
     shutil.rmtree(root, ignore_errors=True); shutil.rmtree(root2, ignore_errors=True)
     class _Stub:                                                  # a broker that reports one execution once, in two pieces
@@ -2430,7 +2443,8 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     L.append(rootW, "wb", {"t": "2026-09-28", "kind": "fill", "ticker": "SPHB", "side": "X", "price": 1.0, "qty": 1, "why": "?", "coid": "wb_SPHB_x"})   # a side that is neither: a corrupt ledger
     fw = _FakeBroker(); saidW = []
     rw = fills_round([bw, bm], {}, rootW, at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fw, log=saidW.append)
-    chk("an account-mate whose ledger cannot be replayed: the book waits, said each round, no halt record; the corrupt mate itself is said in trouble", rw.get("wa:sync") == "waiting" and any("waits: wb" in m for m in saidW) and not any(r["kind"] == "halt" for r in L.read(rootW, "wa")) and (rootW / "wb" / "trouble.json").exists(), str(rw) + str(saidW[-2:]))
+    tkW = json.loads((rootW / "wb" / "trouble.json").read_text(encoding="utf-8")).get("kind") if (rootW / "wb" / "trouble.json").exists() else None
+    chk("an account-mate whose ledger cannot be replayed: the book waits, said each round, no halt record; the corrupt mate itself is said in trouble, of kind ledger", rw.get("wa:sync") == "waiting" and any("waits: wb" in m for m in saidW) and not any(r["kind"] == "halt" for r in L.read(rootW, "wa")) and tkW == "ledger" and not (rootW / "wa" / "trouble.json").exists(), str(rw) + str(saidW[-2:]) + str(tkW))
     # a fee beyond the broker's reach: recorded once as unknown, the round quiet after
     rootF = Path(tempfile.mkdtemp(prefix="orchard-fee-"))
     bf = B.validate({"name": "fe", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
@@ -2447,7 +2461,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
         def settle(self, t): raise RuntimeError("the Client Portal Gateway on port 5000 has nobody logged in")
     fills_round([bt], {}, rootT, at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: _Dead(), log=lambda m: None)
     tj = rootT / "tr" / "trouble.json"
-    chk("a round whose settle fails leaves the book in trouble, the reason in the file the supervisor reads", tj.exists() and "nobody logged in" in tj.read_text(encoding="utf-8"), tj.read_text(encoding="utf-8") if tj.exists() else "no file")
+    chk("a round whose settle fails with an error nobody foresaw leaves the book in trouble, the reason and its kind (error) in the file the supervisor reads", tj.exists() and "nobody logged in" in tj.read_text(encoding="utf-8") and json.loads(tj.read_text(encoding="utf-8")).get("kind") == "error", tj.read_text(encoding="utf-8") if tj.exists() else "no file")
     begin(bt, _FakeBroker, rootT, XT.stamp(XT.moment(XT.et("2026-09-28", "16:01"))), lambda: {}, log=lambda m: None)
     fills_round([bt], {}, rootT, at=XT.stamp(XT.moment(XT.et("2026-09-28", "16:01"))), broker_of=lambda bk: _FakeBroker(), log=lambda m: None)
     chk("the next round goes through: its start clears the trouble (begin) and nothing writes it again - the file gone", not tj.exists())
@@ -2490,15 +2504,37 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     chk("the same word again is not said again", len(said) == 1)
     chk("a lost session is not ready, said as its own word", not gateway_ready([ibk], log=said.append, fact=dict(good, authenticated=False, phase="lost", why="session ended")) and len(said) == 2 and "lost" in said[1])
     chk("ready again: quiet, and the next trouble will be said afresh", gateway_ready([ibk], log=said.append, fact=good) and _SESSION_SAID["word"] is None)
-    from brokers.ibkr import SessionNotReady
     root6 = tempfile.mkdtemp(prefix="orchard-trader-")
 
-    class _NotReady:
+    class _NotAnswering:                                               # each round the broker does not answer in another of the ways its client names
+        def __init__(self, words):
+            self.words = words
         def settle(self, t):
-            raise SessionNotReady("the broker session is not ready: lost since t")
-    said = []
-    out6 = fills_round([ibk], {}, root6, at=XT.stamp(XT.moment(XT.et("2026-09-25", "15:59"))), broker_of=lambda bk: _NotReady(), log=said.append)
-    chk("a session problem inside the round: said as the session's, no trouble file, nothing appended", out6 == {} and not (Path(root6) / ibk.name / "trouble.json").exists() and len(said) == 1 and "broker session" in said[0], said)
+            raise BrokerDidNotAnswer(self.words)
+    said, out6, tr6 = [], [], []
+    for words6 in ("the broker session is not ready: lost since t", "GET iserver/account/trades: no reply in time :: TimeoutError: Reached max retries (3) for GET https://127.0.0.1:5000/v1/api/iserver/account/trades",
+                   "GET iserver/account/trades: it answered 500 :: ExternalBrokerError: response error :: 500 :: Internal Server Error", "GET iserver/account/trades: it answered 503 :: ExternalBrokerError: response error :: 503 :: Service Unavailable"):
+        out6.append(fills_round([ibk], {}, root6, at=XT.stamp(XT.moment(XT.et("2026-09-25", "15:59"))), broker_of=lambda bk, w=words6: _NotAnswering(w), log=said.append))
+        tr6.append((Path(root6) / ibk.name / "trouble.json").exists())
+    chk("THE BROKER NOT ANSWERING INSIDE THE FILLS ROUND, round after round (the session not ready, a read timed out, answered 500, answered 503): said each round as the broker not answering, no trouble file on any round, nothing appended",
+        out6 == [{}, {}, {}, {}] and tr6 == [False, False, False, False] and len(said) == 4 and all("the broker did not answer" in m for m in said) and not (Path(root6) / ibk.name / "ledger.jsonl").exists(), (said, tr6))
+    class _OrderUnanswered(_FakeBroker):                               # the reconcile's placing (a write) unanswered: raised as ibind raised it - the broker may have taken it
+        def place(self, t, orders, at):
+            raise TimeoutError("Reached max retries (3) for POST https://127.0.0.1:5000/v1/api/iserver/account/DU1/orders")
+    rootO = Path(tempfile.mkdtemp(prefix="orchard-write-"))
+    bo = B.validate({"name": "wo", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(rootO, "wo", {"t": "2026-09-25", "kind": "orders", "from": "2026-09-25", "at": "20260925-16:00:00", "for": "2026-09-28", "orders": [B.to_dict(B.Order(ticker="SPHB", side="BUY", type="STP", level=150.0, qty=10, why="turn", coid="wo_SPHB_20260925_turn"))]})
+    L.append(rootO, "wo", {"t": "2026-09-25", "kind": "done"})
+    saidO = []
+    fills_round([bo], {}, rootO, at=XT.stamp(XT.moment(XT.et("2026-09-28", "10:00"))), broker_of=lambda bk: _OrderUnanswered(), log=saidO.append)
+    tjO = rootO / "wo" / "trouble.json"
+    chk("AN ORDER UNANSWERED STAYS LOUD: the reconcile's placing times out (a write: the broker may have taken it) - an error nobody foresaw, the trouble file of kind error, as before",
+        tjO.exists() and json.loads(tjO.read_text(encoding="utf-8")).get("kind") == "error" and "TimeoutError" in tjO.read_text(encoding="utf-8"), (saidO[-2:], tjO.read_text(encoding="utf-8") if tjO.exists() else "no file"))
+    rootAc = Path(tempfile.mkdtemp(prefix="orchard-acct-")) / "books"
+    saidAc = []
+    outAc = [account_round([ibk], {"account": _NotAnswering("GET iserver/account/trades: it answered 503 :: ExternalBrokerError: response error :: 503 :: Service Unavailable")}, str(rootAc), t="2026-09-25", log=saidAc.append) for _ in range(2)]
+    chk("THE BROKER NOT ANSWERING THE ACCOUNT ROUND: said each round as the broker not answering, nothing done, nothing written",
+        outAc == [[], []] and len(saidAc) == 2 and all(m.startswith("[account] the broker did not answer") for m in saidAc) and not (A.root_of(rootAc) / "ledger.jsonl").exists(), saidAc)
     # THE MIRROR IN THE ROUND (2026-09-29)
     rootM = tempfile.mkdtemp(prefix="orchard-trader-")
     bpm = B.validate({"name": "mp", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["T"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
