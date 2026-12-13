@@ -201,6 +201,11 @@ class Units:
             self._derive(XT.by_now(None))
         return self._F
 
+    def key(self):
+        """What the units at now add to the key of anything kept from these cells: the factors' bytes, b"" when all are 1.0."""
+        F = self.factors()
+        return b"" if F is None else F.tobytes()
+
     def of(self, rows):
         F = self.factors()
         return None if F is None else F[np.asarray(rows, dtype=np.int64)]
@@ -1309,7 +1314,7 @@ def members_of(ds, kind, floor):
     member ask slices (before, each walked all 24,772 records through umask again: 0.6-1.3 s an ask). Kept in the world's own cache: a
     rebuilt dataset or a world as of another close starts empty."""
     import dataset_query as dq
-    key = (kind, float(floor))
+    key = (kind, float(floor), b"" if ds["matrix"].get("units") is None else ds["matrix"]["units"].key())   # the cells read in the units known at now
     cache = dq._cache(ds, "membership")
     hit = cache.get(key)
     if hit is None and "_full" not in ds:
@@ -1361,10 +1366,10 @@ def _members_kept(ds, kind, floor):
         h_read = hashlib.blake2b(json.dumps([[m.get(k_) for k_ in MEMBERS_READ] for m in ds["recs"]], separators=(",", ":"), sort_keys=False).encode("utf-8"), digest_size=16)
         if mx.get("digests") is not None:
             h_read.update(np.asarray(mx["digests"][[m["row"] for m in ds["recs"] if m.get("row") is not None], len(mx["starts"]) - 1]).tobytes())
-        F = None if mx.get("units") is None else mx["units"].factors()
-        if F is not None:
-            h_read.update(F.tobytes())                                     # the cells as read in the units known at now
         read = cached["hash"] = h_read.hexdigest()
+    units_key = b"" if mx.get("units") is None else mx["units"].key()
+    if units_key:
+        read = hashlib.blake2b(read.encode("utf-8") + units_key, digest_size=16).hexdigest()   # the cells as read in the units known at now: derived at each ask, the clock moves
     code = members_code()
     h = hashlib.blake2b((file_ + "|" + read + "|" + repr((kind, float(floor))) + "|" + code).encode("utf-8"), digest_size=8).hexdigest()
     folder = paths.kept_dir("members")
@@ -2168,7 +2173,9 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
     first_open = int(s_fin[0]) if s_fin is not None and s_fin[0] < final else final   # the first candle the store can still write begins at the start of the slot holding that moment, or at it between slots
     if a < first_open < b:                                                      # the final candles kept under their own key, the rest built for the ask - read as one (Joined)
         return Joined(matrix(ds, kind, floor, size, a, first_open, parts, ids, flow), matrix(ds, kind, floor, size, first_open, b, parts, ids, flow))
-    key = (kind, float(floor), size, tuple(parts), a, b, tuple(ids) if ids is not None else None, bool(flow), ds["mtime"], holder_version(ds, size), stamp)   # the cube it views (a new lay is a new file: a view of the old one is never served for it), and the reply the candles the store can still write were read from
+    C = cube(size) if not flow else None                                       # THE UNIVERSES' CUBE AT THIS SIZE (2026-11-03)
+    key = (kind, float(floor), size, tuple(parts), a, b, tuple(ids) if ids is not None else None, bool(flow), ds["mtime"], holder_version(ds, size), stamp,
+           tuple(None if U is None else U.key() for U in (mx.get("units"), (C or {}).get("units"))))   # the cube it views (a new lay is a new file: a view of the old one is never served for it), and the reply the candles the store can still write were read from
     hit = _KEPT.get(key)
     if hit is not None:
         return hit
@@ -2183,7 +2190,6 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
         recs = [ds["by_t"][t] for t in ids if t in ds["by_t"]]
         member1 = np.ones((len(recs), k1 - k0), dtype=bool)
     names = [m["t"] for m in recs]
-    C = cube(size) if not flow else None                                       # THE UNIVERSES' CUBE AT THIS SIZE (2026-11-03)
     if C is not None and a < C["reach"] < b:                                   # a stretch reaching past the cube's reach: what it holds read from it, the rest built - read as one
         return Joined(matrix(ds, kind, floor, size, a, C["reach"], parts, ids, flow), matrix(ds, kind, floor, size, C["reach"], b, parts, ids, flow))
     if size == mx["size"] and not flow and b <= int(mx["ends"][-1]) and (s_end is None or b >= s_end[1]):   # the kept size over kept days, the end a candle boundary: a view of the kept cube, nothing copied (an end inside a candle: that candle built as it stands there, below) (a stretch reaching past them - the session under way - is built through the accessor, whose store holds the feed's tail)
@@ -3769,6 +3775,56 @@ def _rig_selftest():
         fv = fit(ds_c, "full", 0.0, hour, a0c, reach1, EVERY_PART, ids=["A", "B"])
         fb = fit(ds_c, "full", 0.0, hour, a0c, reach1, EVERY_PART, ids=["A", "B", "L"])
         chk("fit says so: a view costing nothing for the names laid, a build's bytes with L", fv[2] == 0 and fv[3] and fb[2] > 0 and not fb[3], (fv, fb))
+        # THE UNITS OF A CUBE'S CELLS AT NOW, ONE CHECK AT EVERY SIZE THE RIG LAYS: A splits 0.5 at the second day's start; the instance's clock at that moment,
+        # then one past it, in one process. A view of the cube and a matrix built beside the unlaid L (A's and B's rows copied from the cube) read A's first
+        # day in the units known at the clock, and what was read says so; the view read at the split read again past it, and the same asks past it
+        sizes_u = (hour, XT.size_named(4, "hour"))
+        keep_cube(sizes_u[1], log=lambda *_: None)
+        facts_c["securities"][0]["split_moments"] = [[day_start[1], 0.5]]
+        _PENDING.pop("rig-cube", None)
+        pinned_u, units_u = XT._PINNED, {}
+        at_ms = day_start[1] // 1_000_000
+        rows_u = lambda C_: [C_["row"]["A"], C_["row"]["B"]]
+        try:
+            for z_u in sizes_u:
+                _CUBES.clear()
+                XT._PINNED = str(at_ms)
+                C_u = cube_of(z_u)
+                V_at = None
+                for when_u, ms_u in (("at", at_ms), ("past", at_ms + 1)):
+                    XT._PINNED = str(ms_u)
+                    Vu = matrix(ds_c, "full", 0.0, z_u, a0c, day_end[0], EVERY_PART, ids=["A", "B"])
+                    Bu = matrix(ds_c, "full", 0.0, z_u, a0c, day_end[0], EVERY_PART, ids=["A", "B", "L"])
+                    V_at = Vu if V_at is None else V_at
+                    units_u[(z_u, when_u)] = {"raw": np.asarray(C_u["cube"])[rows_u(C_u)][:, Vu._cols], "own": np.asarray(C_u["digests"])[rows_u(C_u), Vu._cols[-1]],
+                                              "view": {f_: Vu.vals(f_, 0, Vu.m, masked=False) for f_ in FIELDS}, "built": {f_: Bu.vals(f_, 0, Bu.m, masked=False)[:2] for f_ in FIELDS},
+                                              "again": {f_: V_at.vals(f_, 0, V_at.m, masked=False) for f_ in FIELDS}, "ids": read_ids(Vu, Vu.m).copy(), "ids_again": read_ids(V_at, V_at.m).copy(),
+                                              "built_ids": read_ids(Bu, Bu.m)[:2].copy(), "kinds": (Vu.view, Bu.view, Vu.m)}
+        finally:
+            XT._PINNED = pinned_u
+            facts_c["securities"][0]["split_moments"] = []
+            _PENDING.pop("rig-cube", None)
+            _CUBES.clear()
+
+        def known_u(raw_, f_):                                                 # A's row (the first) as known before its split of 0.5: a price x2, a volume /2, a count as laid
+            out_ = raw_[..., FIELDS.index(f_)].copy()
+            out_[0] = out_[0] / 0.5 if f_ in ("o", "h", "l", "c", "vw") else out_[0] * 0.5 if f_ == "v" else out_[0]
+            return out_
+        for z_u in sizes_u:
+            at_u, past_u = units_u[(z_u, "at")], units_u[(z_u, "past")]
+            raw_u = at_u["raw"]
+            same_u = lambda got_, want_: all(np.array_equal(got_[f_], want_(f_)) for f_ in FIELDS)
+            chk("THE UNITS OF A CUBE'S CELLS AT NOW (%s): the clock at A's split (0.5) - a view of the cube and a matrix built beside the unlaid L read A's first day in the units "
+                "traded (a price x2, a volume /2, a count as laid), B's as laid, and the view's read is the cells' digests with A's factor added" % z_u,
+                at_u["kinds"][:2] == (True, False) and at_u["kinds"][2] > 0 and np.isfinite(raw_u).all() and same_u(at_u["view"], lambda f_: known_u(raw_u, f_))
+                and same_u(at_u["built"], lambda f_: known_u(raw_u, f_)) and np.array_equal(at_u["ids"][0], at_u["own"][0] + units_id([0.5])[0]) and np.array_equal(at_u["ids"][1], at_u["own"][1]),
+                (at_u["kinds"], at_u["view"]["c"][:, :2].tolist(), at_u["built"]["c"][:, :2].tolist(), raw_u[:, :2, FIELDS.index("c")].tolist()))
+            chk("...THE CLOCK MOVES PAST THE SPLIT, IN THE SAME PROCESS (%s): the units derived again - the view read at the split, read again, and the same asks made now read the cells "
+                "as laid, every read the cells' own digests; the built matrix is another read, A's identity moved and B's not" % z_u,
+                same_u(past_u["again"], lambda f_: raw_u[..., FIELDS.index(f_)]) and same_u(past_u["view"], lambda f_: raw_u[..., FIELDS.index(f_)])
+                and same_u(past_u["built"], lambda f_: raw_u[..., FIELDS.index(f_)]) and np.array_equal(past_u["ids"], at_u["own"]) and np.array_equal(past_u["ids_again"], at_u["own"])
+                and not np.array_equal(past_u["built_ids"][0], at_u["built_ids"][0]) and np.array_equal(past_u["built_ids"][1], at_u["built_ids"][1]),
+                (past_u["again"]["c"][:, :2].tolist(), past_u["view"]["c"][:, :2].tolist(), past_u["built"]["c"][:, :2].tolist()))
         n0 = len(asked_c)
         J = matrix(ds_c, "full", 0.0, hour, a0c, day_end[2], EVERY_PART, ids=["A", "B"])          # past the cube's reach: the stretch it holds a view, the rest built
         chk("HOW FAR THE CELLS ARE LAID, ONE ANSWER: laid_through says without building a candle what a matrix past the cube's reach holds as its settled stretch (settled_m)",
