@@ -83,7 +83,7 @@ ENDED_BY_WINDOWS = 0x40010004
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
 GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/engine_chart.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "app/serve.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/holding.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/releases.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py", "library/keeper.py",
-             "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", "library/modes.py", "library/rounds.py", ".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest", "app/review.py --selftest", "app/machine_page.py --selftest")
+             "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/fundq.py", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", "library/modes.py", "library/rounds.py", ".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest", "app/review.py --selftest", "app/machine_page.py --selftest", "app/moment_rig.py --routes")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
 PY = str(_VENV) if _VENV.exists() else sys.executable
 MODES = {                                             # THE SUPERVISOR RUNS ONLY WHEN ASKED TO RUN: every word it knows; the real run is --run, never the absence of a word
@@ -121,6 +121,8 @@ def proves(bodies):
 
 
 PROVES_ALL_REFUSED = "'Proves: all' goes to the nightly: a push names the steps it touches in a line 'Proves: <a part of a step's name> || ...', or 'Proves: none' (rigs only)"
+GATE_NIGHTLY = ("app/moment_rig.py",)                 # THE INSTANCE'S MOMENT BOUNDS EVERY READ: beside the whole suite, once per frozen moment, the harness standing two instances (minutes); its route table against its recipes runs in GATE_RIGS (--routes, seconds)
+NIGHTLY_CAP = 3600                                    # seconds a nightly harness may take before its process tree is ended (it stands two instances and asks every route)
 SUITE_GRACE = 120                                     # seconds past the suite's own cap before its process tree is ended: the suite says it ran out itself, with the steps it logged
 
 
@@ -1601,7 +1603,8 @@ class Code:
             else:
                 kid_env = landing_env(ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(wt)))
                 gl = subprocess.run([PY, "app/supervisor.py", "--gate-list"], cwd=str(wt), capture_output=True, text=True, timeout=120, env=kid_env, encoding="utf-8", errors="replace")
-                suite = json.loads(gl.stdout)["suite"]
+                declared = json.loads(gl.stdout)
+                suite = declared["suite"]
                 cap = _suite.suite_cap(length)
                 nlog.write("the suite's cap: %d s (its measured length: %s)" % (cap, length or "none yet"))
                 t1 = time.time()
@@ -1610,6 +1613,11 @@ class Code:
                 res["suite_secs"] = suite_length(text, time.time() - t1, length)
                 res["ok"] = r.returncode == 0
                 res["tail"] = [ln for ln in text.splitlines() if ln.startswith(("FAIL", "RESULT"))][-25:]
+                for cmd in declared["nightly"]:                        # the harnesses beside the suite: each its own verdict, red when any is, its failing lines in the tail
+                    h = run_rig([PY, *cmd.split()], str(wt), kid_env, NIGHTLY_CAP)
+                    htext = (h.stdout or "") + (h.stderr or "")
+                    res["ok"] = res["ok"] and h.returncode == 0
+                    res["tail"] += ["%s: %s" % (cmd, ln) for ln in htext.splitlines() if ln.startswith(("FAIL", "RESULT"))][-25:]
                 for ln in res["tail"]:
                     nlog.write("  " + ln)
         except Exception as ex:
@@ -3874,17 +3882,20 @@ def _selftest():
     gl = subprocess.run([PY, str(Path(__file__).resolve()), "--gate-list"], capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
     declared = json.loads(gl.stdout) if gl.returncode == 0 else {}
     check("the commit declares its gate: --gate-list says this file's rigs and suite, which the gate runs in the commit's worktree",
-          declared.get("rigs") == list(GATE_RIGS) and declared.get("suite") == GATE_SUITE and all((ROOT / r.split()[0]).exists() for r in GATE_RIGS), (gl.returncode, gl.stderr[-200:]))
+          declared.get("rigs") == list(GATE_RIGS) and declared.get("suite") == GATE_SUITE and declared.get("nightly") == list(GATE_NIGHTLY)
+          and all((ROOT / r.split()[0]).exists() for r in GATE_RIGS + GATE_NIGHTLY), (gl.returncode, gl.stderr[-200:]))
     # (h) the gate itself, through run_gate and run_nightly: a constructed commit's own gate list and suite, nothing of git's
     gw = Code(ROOT, Log("rig"), gate_cmds=None)
-    told = {"body": "", "suite": 'import pathlib, sys; pathlib.Path("asked.txt").write_text(" ".join(sys.argv[1:])); print("RESULT: 1/1 passed")'}
+    told = {"body": "", "suite": 'import pathlib, sys; pathlib.Path("asked.txt").write_text(" ".join(sys.argv[1:])); print("RESULT: 1/1 passed")',
+            "harness": 'import pathlib; pathlib.Path("harnessed.txt").write_text("ran"); print("RESULT: ALL PASS")'}
 
     def fake_git(*args, timeout=60):
         if args[:2] == ("worktree", "add"):
             wt_ = Path(args[3]) / "app"
             wt_.mkdir(parents=True, exist_ok=True)
-            (wt_ / "supervisor.py").write_text("""print('{"rigs": ["app/rig.py"], "suite": "app/suite.py --port 1"}')""", encoding="utf-8")
+            (wt_ / "supervisor.py").write_text("""print('{"rigs": ["app/rig.py"], "suite": "app/suite.py --port 1", "nightly": ["app/harness.py"]}')""", encoding="utf-8")
             (wt_ / "rig.py").write_text("print('PASS the rig')", encoding="utf-8")
+            (wt_ / "harness.py").write_text(told["harness"], encoding="utf-8")
             (wt_ / "suite.py").write_text(told["suite"], encoding="utf-8")
         return 0, (told["body"] + "\x00" if args[0] == "log" else ""), ""
     gw.git = fake_git
@@ -3912,6 +3923,12 @@ def _selftest():
     check("THE NIGHTLY RUNS THE WHOLE SUITE AT THE CAP AND KEEPS WHAT IT MEASURED: no steps named, the cap told; a finished run's own seconds are the next length, kept on disk",
           n_done["ok"] and a_night == "--port 1 --timeout 4152" and 0.1 < n_done["suite_secs"] < 60 and gw.nightly["suite_secs"] == n_done["suite_secs"]
           and fileio.read_json(gw.nightly_kept)["suite_secs"] == n_done["suite_secs"], (a_night, n_done))
+    harnessed = (sup_dir() / "nightly" / "harnessed.txt").exists()
+    told["harness"] = 'import sys; print("FAIL /route reads past the instance\'s moment"); print("RESULT: FAIL"); sys.exit(1)'
+    n_red = gw.run_nightly(sha_c, 9)
+    check("THE NIGHTLY RUNS THE COMMIT'S HARNESSES BESIDE THE SUITE: each declared one ran in the nightly worktree; a red harness makes the night red, its failing lines in the tail",
+          harnessed and n_done["ok"] and not n_red["ok"] and "app/harness.py: FAIL /route reads past the instance's moment" in n_red["tail"], (harnessed, n_red))
+    told["harness"] = 'print("RESULT: ALL PASS")'
     told["suite"] = 'import sys; print("FAIL the suite did not finish within 1 s (0 steps logged)"); sys.exit(1)'
     gw.nightly = {"suite_secs": 2076.2}
     n_hung = gw.run_nightly(sha_c, 8)
@@ -3926,7 +3943,7 @@ def _selftest():
 if __name__ == "__main__":
     mode, opt = modes.asked(sys.argv[1:], MODES, "app/supervisor.py")   # a word it does not know, or none: refused, named, nothing started
     if mode == "--gate-list":
-        print(json.dumps({"rigs": list(GATE_RIGS), "suite": GATE_SUITE}))
+        print(json.dumps({"rigs": list(GATE_RIGS), "suite": GATE_SUITE, "nightly": list(GATE_NIGHTLY)}))
         sys.exit(0)
     if mode == "--selftest":
         sys.exit(0 if _selftest() else 1)

@@ -1553,5 +1553,20 @@ if __name__ == "__main__":   # THE MEASURES BY HAND on a matrix built in memory 
     except RuntimeError as e_:
         stray = str(e_)
     chk("no reason for B" in dropped and "a reason beside a value for A" in stray, "broken on purpose: a reading that drops a name's reason, or gives one beside a value, is refused where it is made (%s / %s)" % (dropped, stray))
+    # THE INSTANCE'S MOMENT BOUNDS EVERY READ (ego_neighbors): a moment asked past the instance's now lays the crowd window from now - what
+    # the crowd and the matrix are asked for, on a clock at 130, for b at 10 000 and at 130
+    laid_, real_ = [], (globals()["_reach_crowd"], _w.matrix, globals()["_ego"], XT.now_ns)
+    try:
+        globals()["_reach_crowd"] = lambda cal_, a_, b_, res_, parts_, cw_: laid_.append(("crowd", int(b_))) or 100
+        _w.matrix = lambda ds_, kind_, floor_, res_, a_, b_, parts_, ids=None, flow=False: laid_.append(("matrix", int(b_))) or M
+        globals()["_ego"] = lambda *a_, **k_: None
+        XT.now_ns = lambda: 130
+        ego_neighbors("full", 0.0, "A", M.size, 10_000, ds=None)
+        past_ = list(laid_)
+        laid_.clear()
+        ego_neighbors("full", 0.0, "A", M.size, 130, ds=None)
+    finally:
+        globals()["_reach_crowd"], _w.matrix, globals()["_ego"], XT.now_ns = real_
+    chk(past_ == laid_ == [("crowd", 130), ("matrix", 130)], "a moment after now is now (ego_neighbors): asked at 10 000 on a clock at 130, the crowd window and the matrix are laid from 130, as asked at 130: %s %s" % (past_, laid_))
     print("PASS" if not fails else f"FAIL ({len(fails)})")
     sys.exit(1 if fails else 0)

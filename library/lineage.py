@@ -425,7 +425,9 @@ def progress(g):
 
 
 def born_at(g, b):
-    """The birth in force at the moment b: the end of the last cadence slot ended by b (BIRTHS in a rig: the last birth at or before b)."""
+    """The birth in force at the moment b: the end of the last cadence slot ended by b (BIRTHS in a rig: the last birth at or before b). A
+    moment after this instance's now is its now (exchange_time.by_now): a cadence close after now is not a birth yet."""
+    b = XT.by_now(b)
     if BIRTHS is not None:
         bs = [int(x) for x in BIRTHS if int(x) <= int(b)]
         return bs[-1] if bs else None
@@ -1071,6 +1073,14 @@ def _selftest():
         al = alive(g, int(en[5]))
         chk("ALIVE AT A MOMENT: inside the second period X (4 names), Y, Z - largest first, each since its birth; before the first birth none",
             [a_["name"] for a_ in al] == ["A", "D", "G"] and al[0]["n"] == 4 and al[0]["since"] == bs[0] // 1_000_000 and al[2]["since"] == bs[1] // 1_000_000 and alive(g, int(en[0])) == [], al)
+        now_was = XT.now_ns                                            # THE INSTANCE'S MOMENT BOUNDS EVERY READ: on a clock inside the second period, a moment past the third birth is now
+        try:
+            XT.now_ns = lambda: int(bs[1]) + 1
+            past_now = (born_at(g, int(bs[2]) + 10 ** 12), born_at(g, int(bs[1]) + 1))
+        finally:
+            XT.now_ns = now_was
+        chk("A MOMENT AFTER NOW IS NOW (born_at): on a clock inside the second period, the birth in force at a moment past the third birth is the second, as at now",
+            past_now == (int(bs[1]), int(bs[1])), past_now)
         rX = {"kind": "lineage", "set": "sp500", "window": "all", "res": "1D", "cadence": "1W", "id": X, "as_of": int(en[5]) // 1_000_000}
         chk("THE RECIPE: the members at its moment are the period's (A B C F inside the second period), the first birth is X's", members_at(rX) == ["A", "B", "C", "F"] and first_birth(rX) == bs[0], members_at(rX))
         # THE LAST MOMENT A LINEAGE LIVED, SEEN FROM A MOMENT (ms): Y ends at the third birth, so seen from after it Y is as of the millisecond before that birth
