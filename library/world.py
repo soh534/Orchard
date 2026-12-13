@@ -38,6 +38,7 @@ the sum of its candles', its close the last of them, so the number is the same a
 
 Run: python world.py            (the facts, then the world matrix at 1D, when stale)
      python world.py --selftest (the rigs: the facts' provenance on the built file, the matrix laid by hand, the floor over slots by hand)"""
+import bisect
 import hashlib
 import json
 import os
@@ -131,8 +132,113 @@ def load_world(size, set_name=SET):
     matrix yet (a cold machine) the newest facts alone, the matrix None."""
     if matrix_json(size, set_name).exists():
         mx = held_through(load_matrix(size, set_name), XT.by_now(None))
-        return load_facts(mx["facts_built"]), mx
+        facts = load_facts(mx["facts_built"])
+        _PENDING[mx["facts_built"]] = _pending_of(facts)
+        mx["units"] = Units(mx["ids"], mx["facts_built"])
+        return facts, mx
     return load_facts(), None
+
+
+# ---------------------------------------------------------------- THE UNITS OF A CELL -------------------------------------------------
+PRICES = ("o", "h", "l", "c", "vw")                       # the fields in dollars a share: a split not yet known divides them back out
+VOLUMES = ("v", "mfv", "lit")                             # the fields in shares: a split not yet known multiplies them back
+_PENDING = {}                                             # a facts stamp -> its splits, as [(moment, name, factor)] sorted by moment
+
+
+def units_after(split_moments, t):
+    """THE ONE DEFINITION OF A SPLIT NOT YET KNOWN (a split applies from its trading day's start): the product of the factors of the
+    splits whose moment is at or after t - 1.0 when none. A cell holds every split the facts know; at the moment t a price is its cell
+    divided by this, a volume multiplied by it."""
+    f = 1.0
+    for at, fac in split_moments:
+        if at >= t:
+            f *= fac
+    return f
+
+
+def _pending_of(facts):
+    """Every split the facts know, as (moment, name, factor), by moment."""
+    return sorted((int(at), sec["t"], float(fac)) for sec in facts["securities"] for at, fac in sec["split_moments"])
+
+
+def _pending(built):
+    """The splits of the facts of the stamp `built` (the ones a cube was laid from), read once per process."""
+    if built not in _PENDING:
+        _PENDING[built] = _pending_of(load_facts(built))
+    return _PENDING[built]
+
+
+class Units:
+    """THE UNITS OF A CUBE'S CELLS AT THIS INSTANCE'S NOW (THE INSTANCE'S MOMENT BOUNDS EVERY READ): a cell holds every split the facts
+    know, and a split whose moment lies after now is not known here - each row's factor (units_after of its splits at now) is what a
+    price of it is divided by and a volume multiplied by as the cell leaves the cube. `of(rows)`: the factors of those rows, None when
+    every row's is 1.0 - on an instance at or past every split the facts know (the machine's own clock) the cells themselves, nothing
+    computed past one comparison of the clock. Derived again when the clock passes the next split it holds pending."""
+
+    def __init__(self, names, built):
+        self._names, self._built = names, built                  # the cube's rows, and the facts it was laid from (read on the first ask)
+        self._row = None
+        self._until, self._F = None, None
+
+    def _derive(self, now):
+        if self._row is None:
+            self._row = {t: i for i, t in enumerate(self._names)}
+        pending = _pending(self._built)
+        k = bisect.bisect_left(pending, (now,))
+        later = [(at, t, f) for at, t, f in pending[k:] if t in self._row]
+        if later:
+            F = np.ones(len(self._names))
+            for _at, t, f in later:
+                F[self._row[t]] *= f
+            self._F = F
+        else:
+            self._F = None
+        self._until = later[0][0] if later else None              # the next split moment that would change the factors
+
+    def factors(self):
+        """Each row's factor (an array over the cube's rows), or None when all are 1.0."""
+        if self._row is None or (self._until is not None and XT.by_now(None) > self._until):
+            self._derive(XT.by_now(None))
+        return self._F
+
+    def of(self, rows):
+        F = self.factors()
+        return None if F is None else F[np.asarray(rows, dtype=np.int64)]
+
+
+def as_known(block, fields, f):
+    """A block of cells (rows first, the field the last axis or one field named) in the units known at now: prices divided by each
+    row's factor `f`, volumes multiplied - the one arithmetic of the units door. `fields`: the field names of the last axis, or one name."""
+    if f is None:
+        return block
+    out = np.array(block, dtype=np.float64)
+    shape = (len(f),) + (1,) * (out.ndim - 1)
+    fr = np.asarray(f, dtype=np.float64).reshape(shape)
+    if isinstance(fields, str):
+        if fields in PRICES:
+            return out / fr
+        if fields in VOLUMES:
+            return out * fr
+        return out
+    fr = fr[..., 0]
+    for k, fn in enumerate(fields):
+        if fn in PRICES:
+            out[..., k] = out[..., k] / fr
+        elif fn in VOLUMES:
+            out[..., k] = out[..., k] * fr
+    return out
+
+
+def units_id(f):
+    """What a row's factor adds to the identity of what was read of it (name x 2, uint64; zero where the factor is 1.0): cells read in
+    other units are another read, so nothing is kept under an identity that does not say which units it read; on the machine's own clock
+    every factor is 1.0 and every identity is the cells' own."""
+    f = np.asarray(f, dtype=np.float64)
+    out = np.zeros((len(f), 2), dtype=np.uint64)
+    for i in np.flatnonzero(f != 1.0):
+        d = hashlib.blake2b(np.float64(f[i]).tobytes(), digest_size=16).digest()
+        out[i, 0], out[i, 1] = int.from_bytes(d[:8], "little"), int.from_bytes(d[8:], "little")
+    return out
 
 
 def held_through(mx, t):
@@ -803,8 +909,9 @@ class Matrix:
     is built through the accessor and kept in memory. A measure reads `vals(field, j0, j1)`: name x
     slot, NaN outside the matrix and, masked, outside membership - the same read at every size."""
 
-    def __init__(self, kind, floor, size, parts, a, b, ids, starts, ends, fields, cube, rows, off, member, kept, view, cols=None, digests=None):
+    def __init__(self, kind, floor, size, parts, a, b, ids, starts, ends, fields, cube, rows, off, member, kept, view, cols=None, digests=None, units=None):
         self.kind, self.floor, self.size, self.parts, self.a, self.b = kind, floor, size, parts, a, b
+        self._units = units                                                       # a view's cube's units at now (Units): its cells leave the cube through as_known
         self._digests, self._hashed = digests, {}                                # the cube's digests when this is a view of one; what cells_id hashed itself otherwise
         self.ids, self.row = ids, {t: i for i, t in enumerate(ids)}
         self.starts, self.ends, self.fields = starts, ends, fields
@@ -846,6 +953,8 @@ class Matrix:
             else:
                 blk = self._cube[:, self._off + s:self._off + e, fi] if self._rows is None else self._cube[self._rows, self._off + s:self._off + e, fi]
             blk = np.array(blk, dtype=np.float64)
+            if self._units is not None:
+                blk = as_known(blk, field, self._units.of(np.arange(self.n) if self._rows is None else self._rows))
             if masked:
                 blk = np.where(self.member[:, s:e], blk, np.nan)
             out[:, s - j0:e - j0] = blk
@@ -859,7 +968,7 @@ class Matrix:
         idx = np.asarray(idx, dtype=np.int64)
         rows = idx if self._rows is None else self._rows[idx]
         return Matrix(self.kind, self.floor, self.size, self.parts, self.a, self.b, [self.ids[int(i)] for i in idx], self.starts, self.ends, self.fields, self._cube, rows, self._off,
-                      self.member[idx], self.kept, self.view, self._cols, self._digests)
+                      self.member[idx], self.kept, self.view, self._cols, self._digests, self._units)
 
     @property
     def nbytes(self):
@@ -889,7 +998,7 @@ class Joined(Matrix):
             mem_r[has] = right.member[self._rmap[has]]
         self.member = np.concatenate([left.member, mem_r], axis=1)
         self._cube, self._rows, self._off, self.view = None, None, 0, False
-        self._digests, self._hashed = None, {}
+        self._digests, self._hashed, self._units = None, {}, None
 
     def take(self, idx):
         """Joined's own pieces hold other rows: the names at `idx` as a matrix of their own cells."""
@@ -942,7 +1051,9 @@ def read_ids(M, k):
         lo, hi = (int(M._cols[0]), int(M._cols[k - 1])) if M._cols is not None else (M._off, M._off + k - 1)
         rows = np.arange(M.n) if M._rows is None else M._rows
         end = np.asarray(M._digests[rows, hi], dtype=np.uint64)
-        return end - np.asarray(M._digests[rows, lo - 1], dtype=np.uint64) if lo > 0 else end
+        got = end - np.asarray(M._digests[rows, lo - 1], dtype=np.uint64) if lo > 0 else end
+        f = None if M._units is None else M._units.of(rows)
+        return got if f is None else got + units_id(f)                                 # the cells read in the units known at now: their identity says so
     hit = M._hashed.get(k)
     if hit is None:
         block = np.stack([np.asarray(M.vals(f, 0, k, masked=False), dtype=np.float64) for f in M.fields], axis=2)
@@ -976,6 +1087,16 @@ def settled_m(M):
     while isinstance(M, Joined):
         M = M.left
     return M.m
+
+
+def _units_of(ds, size):
+    """The units at now of the cube that holds a size's candles (Units), or None where none holds them."""
+    mx = ds.get("matrix")
+    if mx is None or mx.get("cube") is None:
+        return None
+    if size == mx["size"]:
+        return mx.get("units")
+    return (cube(size) or {}).get("units")
 
 
 def _holder(ds, size):
@@ -1034,7 +1155,10 @@ def _digest_through(ds, name, size, through):
     j = int(np.searchsorted(ends, reach if through is None else min(through, reach), side="right")) - 1
     if j < 0:
         return None, b""
-    return int(ends[j]), np.asarray(dg[row[name], j]).tobytes()
+    d = np.asarray(dg[row[name], j], dtype=np.uint64)
+    U = _units_of(ds, size)
+    f = None if U is None else U.of([row[name]])
+    return int(ends[j]), (d if f is None else d + units_id(f)[0]).tobytes()   # the cells as read in the units known at now
 
 
 def holder_version(ds, size):
@@ -1076,6 +1200,10 @@ def held_rows(ds, name, size, t0, t1, parts):
         return None
     st, en = np.asarray(starts[i:j], dtype=np.int64), np.asarray(ends[i:j], dtype=np.int64)
     held = np.array(cells[row[name], i:j, :], dtype=np.float64)
+    U = _units_of(ds, size)
+    f = None if U is None else U.of([row[name]])
+    if f is not None:
+        held = as_known(held[None], FIELDS, f)[0]                              # THE UNITS KNOWN AT NOW: a split after it divided back out
     on = candles._keys(XT.Calendar.xnys(), st, en, size, parts, False)[2] & ~np.isnan(held[:, FIELDS.index("c")])     # the parts of the trading day asked, a slot with a candle in it
     out = {"start": st[on], "end": en[on], "seen": np.full(int(on.sum()), candles.WHOLE, dtype=np.int64), "ok": np.ones(int(on.sum()), dtype=bool)}   # the accessor's columns: what the world holds, it holds whole
     for k, f in enumerate(FIELDS):
@@ -1233,6 +1361,9 @@ def _members_kept(ds, kind, floor):
         h_read = hashlib.blake2b(json.dumps([[m.get(k_) for k_ in MEMBERS_READ] for m in ds["recs"]], separators=(",", ":"), sort_keys=False).encode("utf-8"), digest_size=16)
         if mx.get("digests") is not None:
             h_read.update(np.asarray(mx["digests"][[m["row"] for m in ds["recs"] if m.get("row") is not None], len(mx["starts"]) - 1]).tobytes())
+        F = None if mx.get("units") is None else mx["units"].factors()
+        if F is not None:
+            h_read.update(F.tobytes())                                     # the cells as read in the units known at now
         read = cached["hash"] = h_read.hexdigest()
     code = members_code()
     h = hashlib.blake2b((file_ + "|" + read + "|" + repr((kind, float(floor))) + "|" + code).encode("utf-8"), digest_size=8).hexdigest()
@@ -1423,6 +1554,7 @@ def cube(size):
     c = {"size": d["size"], "names": d["names"], "row": {t: i for i, t in enumerate(d["names"])}, "laid": d["laid"],
          "starts": np.array(d["starts"], dtype=np.int64), "ends": np.array(d["ends"], dtype=np.int64), "reach": XT.by_now(int(d["reach"])),
          "brought": d.get("brought"), "cube": mm, "digests": _digest_map(j.parent / d["file"], d["shape"]), "read_from": d.get("read_from"), "laid_from": d["laid_from"], "file": d["file"], "built": d["built"], "facts_built": d["facts_built"]}
+    c["units"] = Units(d["names"], d["facts_built"])                    # THE UNITS OF ITS CELLS AT NOW (Units)
     with _CUBES_LOCK:
         _CUBES[str(size)] = (mt, c)
     return c
@@ -2057,7 +2189,7 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
     if size == mx["size"] and not flow and b <= int(mx["ends"][-1]) and (s_end is None or b >= s_end[1]):   # the kept size over kept days, the end a candle boundary: a view of the kept cube, nothing copied (an end inside a candle: that candle built as it stands there, below) (a stretch reaching past them - the session under way - is built through the accessor, whose store holds the feed's tail)
         rows = np.array([mx["row"][m["t"]] for m in recs], dtype=np.int64)
         w0, w1 = _view_slots(mx, a, b)                                         # the view's slots: the kept cube's begun in the stretch - none for an empty stretch, none begun before it
-        M = Matrix(kind, floor, size, tuple(parts), a, b, names, mx["starts"][w0:w1], mx["ends"][w0:w1], FIELDS, mx["cube"], rows, w0, member1[:, np.clip(np.arange(w0, w1), k0, k1 - 1) - k0], np.arange(w0, w1), True, digests=mx.get("digests"))
+        M = Matrix(kind, floor, size, tuple(parts), a, b, names, mx["starts"][w0:w1], mx["ends"][w0:w1], FIELDS, mx["cube"], rows, w0, member1[:, np.clip(np.arange(w0, w1), k0, k1 - 1) - k0], np.arange(w0, w1), True, digests=mx.get("digests"), units=mx.get("units"))
     else:
         sl = XT.slots(cal, a, b, size, parts)                         # the slots begun in [a, b) (the one rule, 2026-10-14): the candle holding b among them, built as it stands there
         starts = np.array([s_ for s_, _e in sl], dtype=np.int64)
@@ -2066,7 +2198,7 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
         member = member1[:, kept - k0] if (k1 > k0 and len(starts)) else np.zeros((len(recs), len(starts)), dtype=bool)
         at = cube_serves(C, names, starts, ends, b)
         if at is not None:                                             # THE UNIVERSES' CUBE HOLDS EVERY NAME ASKED WHOLE, EVERY SLOT ASKED ONE OF ITS OWN: a view of it, nothing read
-            M = Matrix(kind, floor, size, tuple(parts), a, b, names, starts, ends, FIELDS, C["cube"], at[0], 0, member, kept, True, cols=at[1], digests=C.get("digests"))
+            M = Matrix(kind, floor, size, tuple(parts), a, b, names, starts, ends, FIELDS, C["cube"], at[0], 0, member, kept, True, cols=at[1], digests=C.get("digests"), units=C.get("units"))
         else:
             if C is None and ids is None and not flow and b <= final and len(starts):
                 want(size)                                             # no cube at this size yet, and a stretch inside what the world holds with slots asked: the data refresh lays one. A READ FOR NAMED IDS MARKS NOTHING: it needs those names' candles, not the universe
@@ -2084,7 +2216,8 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
                     break                                                  # a stretch no slot begins in: an empty matrix, nothing read
                 _dv.tick(i, len(recs))                                     # the asking job's cancellation stops the build here
                 if in_cube is not None and m["t"] in C["laid"]:
-                    cells[i] = C["cube"][C["row"][m["t"]], in_cube]
+                    f = None if C.get("units") is None else C["units"].of([C["row"][m["t"]]])
+                    cells[i] = C["cube"][C["row"][m["t"]], in_cube] if f is None else as_known(C["cube"][C["row"][m["t"]], in_cube][None], FIELDS, f)[0]
                     continue
                 got = tb.get(m["t"])
                 if got is not None and len(got["start"]) and int(got["start"][0]) == int(starts[0]):   # the stretch's first slot is the candle under way: the table's candle is the one accessor's whole answer
@@ -2867,7 +3000,7 @@ def _rig_selftest():
         g["WORLD"] = td
         (td / "1-day").mkdir()
         def put_facts(stamp):
-            f = {"built": stamp, "through": "2024-03-04", "coverage": {}, "securities": [{"t": "A", "label": "A", "life": [0, None], "labels": [], "splits": [], "member": [], "earn": []}]}
+            f = {"built": stamp, "through": "2024-03-04", "coverage": {}, "securities": [{"t": "A", "label": "A", "life": [0, None], "labels": [], "splits": [], "split_moments": [], "member": [], "earn": []}]}
             facts_path().write_text(json.dumps(f)); facts_file(stamp).write_text(json.dumps(f))
         def put_matrix(stamp, name):
             cube_p = td / "1-day" / name
@@ -2902,6 +3035,40 @@ def _rig_selftest():
             list(m4["ends"]) == [10] and list(m4["last"]) == [0] and m4["cut"] is True and list(m5["ends"]) == [10, 20] and list(m5["last"]) == [1] and m5["cut"] is False,
             (list(m4["ends"]), list(m4["last"]), m4["cut"], list(m5["ends"]), m5["cut"]))
         del m4, m5
+        # THE UNITS OF A CELL AT NOW (Units, as_known): A split 0.5 at the second of two trading days, its cells every split applied (a close of 50, a volume of 2000) -
+        # on a clock at the first's end the split is not known: a price leaves the cube as traded (100), a volume x2, a count as it is, and what was read says
+        # its units (read_ids, held_read: the cells' digest plus the factor's); on a clock past it, the cells themselves and their own digests
+        stamp_u = "2024-03-05T00:00:03"
+        (s0u, e0u), (s1u, e1u) = XT.stretches(XT.Calendar.xnys(), [("2024-03-04", "2024-03-04"), ("2024-03-05", "2024-03-05")])   # two trading days: the split at the second's start
+        fu = {"built": stamp_u, "through": "2024-03-05", "coverage": {}, "securities": [{"t": "A", "label": "A", "life": [0, None], "labels": [], "splits": [], "split_moments": [[int(s1u), 0.5]], "member": [], "earn": []}]}
+        facts_path().write_text(json.dumps(fu)); facts_file(stamp_u).write_text(json.dumps(fu))
+        cells_u = np.array([[[50.0, 50.0, 50.0, 50.0, 2000.0, 50.0, 7.0]] * 2])
+        cells_u.tofile(td / "1-day" / "w~3.bin")
+        dg_u = _digest_map(td / "1-day" / "w~3.bin", cells_u.shape, "w+")
+        dg_u[:] = _digests(cells_u, np.array([s0u, s1u]), FIELDS)
+        dg_u.flush()
+        del dg_u
+        matrix_json(kept_size, SET).write_text(json.dumps({"size": kept_size, "set": SET, "parts": [1, 1, 1], "shape": list(cells_u.shape), "ids": ["A"], "starts": [int(s0u), int(s1u)], "ends": [int(e0u), int(e1u)],
+                                                          "first": [0], "last": [1], "file": "w~3.bin", "facts_built": stamp_u, "built": stamp_u}))
+        units_read = {}
+        try:
+            for clock in (int(e0u), int(e1u) + 1):
+                XT.now_ns = lambda c_=clock: c_
+                _fu, mu = load_world(kept_size, SET)
+                Mu = Matrix("full", 0.0, kept_size, (True, True, True), 0, int(mu["ends"][-1]), ["A"], mu["starts"], mu["ends"], FIELDS, mu["cube"], np.array([0]), 0,
+                            np.ones((1, len(mu["starts"])), dtype=bool), np.arange(len(mu["starts"])), True, digests=mu["digests"], units=mu["units"])
+                units_read[clock] = ({f_: float(Mu.col(f_, 0, masked=False)[0]) for f_ in ("c", "v", "n")}, read_ids(Mu, 1)[0].copy(), _digest_through({"matrix": mu}, "A", kept_size, None)[1],
+                                     np.asarray(mu["digests"][0, 0], dtype=np.uint64).copy(), np.asarray(mu["digests"][0, len(mu["ends"]) - 1], dtype=np.uint64).copy())
+                hr = held_rows({"matrix": mu}, "A", kept_size, None, None, (True, True, True))
+                units_read[clock] = units_read[clock] + ({f_: float(hr[0][f_][-1]) for f_ in ("c", "v", "n")},)
+                del Mu, mu
+        finally:
+            XT.now_ns = now_was
+        (v11, id11, held11, own11, last11, hr11), (v25, id25, held25, own25, last25, hr25) = units_read[int(e0u)], units_read[int(e1u) + 1]
+        chk("THE UNITS OF A CELL AT NOW (world.Units, as_known): a split after the clock is not known - a price leaves the cube as traded, a volume multiplied back, a count "
+            "as it is, and what was read says its units; on a clock past the split, the cells themselves and their own digests",
+            v11 == hr11 == {"c": 100.0, "v": 1000.0, "n": 7.0} and v25 == hr25 == {"c": 50.0, "v": 2000.0, "n": 7.0} and np.array_equal(id25, own25) and not np.array_equal(id11, own11)
+            and np.array_equal(id11, own11 + units_id([0.5])[0]) and held25 == last25.tobytes() and held11 == (last11 + units_id([0.5])[0]).tobytes(), str((v11, hr11, v25, hr25)))
         import candles as _cn                                                  # THE BUILD READS BY THE FACTS IT BUILDS (2026-10-16): a security the loaded world never knew
         seen, rows_was = [], _cn.rows
         peek6 = [lambda *a_: {"start": np.empty(0, dtype=np.int64)}]

@@ -21,9 +21,8 @@ it is:
   state     the process's own state or a definition (saved lines, a menu, a job's progress): no moment of the market
   account   the books and the broker's account as they stand now: never asked here (asking calls the broker or the trader machine)
 
-and the split check: what EARLY serves of the security that split after its moment, in the units of its moment (the split not yet known)
-or not - KNOWN in this file while the cube's cells carry every split the facts know (THE INSTANCE'S MOMENT BOUNDS EVERY READ in
-docs/design_log.md). AN ASK PROVES A CUT ONLY IF THE SAME ASK ON THE WORLD'S END ANSWERS SOMETHING EARLY COULD NOT KNOW. Whether one
+and the split check: what EARLY serves of the security that split after its moment must be in the units of its moment, as traded (the
+split not yet known), through the candles route and a measure over the matrix (THE INSTANCE'S MOMENT BOUNDS EVERY READ in docs/design_log.md). AN ASK PROVES A CUT ONLY IF THE SAME ASK ON THE WORLD'S END ANSWERS SOMETHING EARLY COULD NOT KNOW. Whether one
 CAN is a fact of the machine's stores that night, not of the code: each data or schedule route names the store it answers from (STORE),
 and the store is read for a fact born between EARLY and the world's end (PROBES). Held, and no ask's END reply shows such a fact: FAIL,
 "this ask proves nothing" (the recipe is at fault). Held by none: NOT PROVABLE TONIGHT, said, not red. --keep F writes END's replies; --against F compares END's replies with a kept file (today's code against a change: the
@@ -123,9 +122,6 @@ UNSTEADY = {"/asks": "the process's own asks: ports and wall-clock times", "/dat
             "/wallcase?v1=1&v2=1": "a case dealt at random"}
 STORE = {r: "the world" for r, v in RECIPES.items() if v[0] == "data"}   # THE STORE EACH DATA OR SCHEDULE ROUTE ANSWERS FROM (the candles and the facts in the kept world, unless named)
 STORE.update({"/fin": "the quarters", "/fundamentals": "the quarters", "/guidance": "the guidance", "/events": "the events feed", "/predict": "the films and the ledgers"})
-KNOWN = {"split": "the cube's cells carry every split the facts know, a split after the instance's moment included; dq.series and a read of "
-                  "the store divide it out, a candle the world holds (held_rows, world.matrix's views) does not - a different world (cells laid "
-                  "as of the moment, or a per-record factor where every cell leaves the cube and in the identity a derivation is kept by)"}
 
 
 def routes():
@@ -670,8 +666,9 @@ def differs(now_, later_, at):
 
 
 def split_check(srv, sid, mo, log):
-    """WHAT EARLY SERVES OF A SECURITY THAT SPLIT AFTER ITS MOMENT: its last close before the moment as the candles route serves it, against the
-    store's close as traded then (no split applied). Equal: the split not yet known is divided out; else the later split is applied."""
+    """THE UNITS OF A PRICE AT EARLY: a security that split after its moment, served in the units known then - as traded - through the
+    candles route (held_rows, the store) and through a measure over the world's matrix (a view of the cube): its last close before the
+    moment against the store's close as traded then (no split applied). Either served in the split's units: FAIL."""
     import candle_store as cs
     import dataset_query as dq
     import exchange_time as XT
@@ -685,12 +682,17 @@ def split_check(srv, sid, mo, log):
     lab = dq.ticker_on(sid, XT.wall((last["tEnd"] - 1) * 1_000_000)[:10])
     raw = cs.read(res, lab.replace("-", "."), last["t"] * 1_000_000, last["tEnd"] * 1_000_000)
     traded = float(raw["c"][-1]) if len(raw["c"]) else None
-    words = "%s's close on its last candle before the moment: served %.4f, as traded %s" % (sid, float(last["c"]), "none" if traded is None else "%.4f" % traded)
-    if traded is not None and abs(float(last["c"]) - traded) <= 1e-6 * abs(traded):
-        log("PASS the split check: " + words + " - the split after the moment is not applied")
+    code_m, body_m, _s = srv.ask("/derive?name=price&set=sp500&b=%d&win=-1&res=%s" % (mo["early"], res))
+    measured = ((json.loads(body_m).get("values") or {}).get(sid)) if code_m == 200 else None
+    served = {"the candles route": float(last["c"]), "the price measure over the matrix": measured}
+    same = lambda x: traded is not None and x is not None and abs(float(x) - traded) <= 1e-6 * abs(traded)
+    words = "%s's close on its last candle before the moment, as traded %s; served: %s" % (sid, "none" if traded is None else "%.4f" % traded,
+                                                                                      ", ".join("%s %s" % (k, "none" if v is None else "%.4f" % float(v)) for k, v in served.items()))
+    if all(same(v) for v in served.values()):
+        log("PASS the split check: " + words + " - the split after the moment is not known there, in every door")
         return True
-    log("KNOWN the split check: " + words + " - the split after the moment is applied: " + KNOWN["split"])
-    return True
+    log("FAIL the split check: " + words + " - a split after the instance's moment is applied where a cell leaves the cube (world.Units, as_known)")
+    return False
 
 
 if __name__ == "__main__":

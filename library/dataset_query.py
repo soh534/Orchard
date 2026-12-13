@@ -87,12 +87,18 @@ def _load():
     world_at(t) and hands what it is given to everything it reads (2026-10-26: a fact is derived where it is born, never handed
     in by the room it is called from - the ambient as-of block that once switched this call is gone). THE INSTANCE'S MOMENT BOUNDS EVERY
     READ: the matrix is loaded through now (world.held_through), and when the world laid slots that ended after now - an instance whose
-    clock stands before the world's last candle - the world as it stands IS the world as of now (world_at(now)): its records' facts known
-    by then, a split after it divided out. On the machine's own clock nothing laid ended after now, and this is the whole world."""
+    clock stands before the world's last candle, or that knows a split after now - the world as it stands IS the world as of now
+    (world_at(now)): its records' facts known by then, a split after it divided out. On the machine's own clock nothing laid ended after now, and this is the whole world."""
     full = _load_full()
-    if full["matrix"] is not None and full["matrix"]["cut"]:
+    if full["matrix"] is not None and (full["matrix"]["cut"] or _unit_factors(full) is not None):
         return _world_as_of(full, XT.now_ns())
     return full
+
+
+def _unit_factors(full):
+    """The kept cube's units at now (world.Units): each row's factor, None when every row's is 1.0 (every split the facts know is known)."""
+    U = full["matrix"].get("units") if full["matrix"] is not None else None
+    return None if U is None else U.factors()
 
 
 def world_at(t):
@@ -132,12 +138,10 @@ class RecordAsOf(Mapping):
             m, w = self._m, self._w
             t, H = w["_t"], w["_H"]
             c = {"last": min(m["last"], H)}
-            later = 1.0                                          # the splits not yet in force at the moment (a split applies from its trading day's START)
+            later = _world.units_after(m["split_moments"], t)    # the splits not yet in force at the moment (a split applies from its trading day's START): the one definition
             kept, keptl = [], []
             for sp, lab in zip(m["split_moments"], m["splits"]):
-                if sp[0] >= t:
-                    later *= sp[1]
-                else:
+                if sp[0] < t:
                     kept.append(sp); keptl.append(list(lab))
             c["unadjust"], c["split_moments"], c["splits"] = later, kept, keptl
             if later != 1.0:
@@ -250,11 +254,24 @@ def _world_as_of(full, date):
 
 def _cells(ds, m, name):
     """A record's cells of the dataset field `name` over its window [first..last] - the matrix's column (NaN none), the one accessor's
-    numbers: real units, every known split applied."""
+    numbers: real units, every split known at this instance's now applied (world.as_known: the units door)."""
     mx = ds["matrix"]
     if mx is None or m.get("row") is None:
         raise RuntimeError("the world matrix is not built yet: no cells to read")
-    return mx["cube"][m["row"], m["first"]:m["last"] + 1, _world.FIELDS.index(FIELD[name])]
+    cells = mx["cube"][m["row"], m["first"]:m["last"] + 1, _world.FIELDS.index(FIELD[name])]
+    f = None if mx.get("units") is None else mx["units"].of([m["row"]])
+    return cells if f is None else _world.as_known(np.asarray(cells)[None], FIELD[name], f)[0]
+
+
+def _unadjust_of(ds, m):
+    """What a record's cells, as they leave the cube (in the units known at now), are still divided by in a world as of a moment before
+    now: the splits between that moment and now (the record's unadjust - the splits after its moment - over those after now)."""
+    un = m.get("unadjust", 1.0)
+    if un == 1.0:
+        return un
+    mx = ds["matrix"]
+    f = None if mx.get("units") is None else mx["units"].of([m["row"]])
+    return un if f is None else un / float(f[0])
 
 
 PRICE_FIELDS = ("px", "o", "h", "l", "vw")
@@ -429,7 +446,7 @@ def series(ds, m, field):
     out = np.array(_cells(ds, m, field), dtype=np.float64)
     if field == "vol":
         out = out / 1e6
-    un = m.get("unadjust", 1.0)
+    un = _unadjust_of(ds, m)
     if un != 1.0 and (field in PRICE_FIELDS or field == "vol"):
         out = out / un if field in PRICE_FIELDS else out * un
     return out
@@ -444,7 +461,7 @@ def value(ds, m, field, i):
         return None
     if field == "vol":
         x = x / 1e6
-    un = m.get("unadjust", 1.0)
+    un = _unadjust_of(ds, m)
     if un != 1.0 and (field in PRICE_FIELDS or field == "vol"):
         x = x / un if field in PRICE_FIELDS else x * un
     return x
@@ -930,13 +947,17 @@ def _selftest():
         ok_ctx = ok_ctx and "x" not in _cache(full, "masks")
         was = XT._PINNED                                                       # THE INSTANCE'S MOMENT BOUNDS EVERY READ: an instance's world as it stands, loaded through its now as the reader loads it (world.load_world)
         try:
-            _load_full = lambda: dict({k_: v_ for k_, v_ in full.items() if not k_.startswith("_")}, mtime=("held through", XT.now_ns()), matrix=_world.held_through(full["matrix"], XT.now_ns()))   # a load of its own (its version, no cache of another's): the world a process loads is held through its now
+            _world._PENDING["dq-rig"] = _world._pending_of({"securities": full["recs"]})   # THE UNITS OF A CELL AT NOW: the loader's units of the cube's rows (world.Units), the splits the rig's records know
+            by_row = [m_["t"] for m_ in sorted(full["recs"], key=lambda m_: m_["row"])]
+            _load_full = lambda: dict({k_: v_ for k_, v_ in full.items() if not k_.startswith("_")}, mtime=("held through", XT.now_ns()), matrix=dict(_world.held_through(full["matrix"], XT.now_ns()), units=_world.Units(by_row, "dq-rig")))   # a load of its own (its version, no cache of another's): the world a process loads is held through its now
             XT._PINNED = str(cl2 // 1_000_000)                                 # pinned at week[2]'s close: its day candle ends at midnight, after the moment - the world holds week[1] and the facts known by the close
             fz = _load()
             ok_frozen = fz["as_of"] == cl2 and fz["dates"][-1] == week[1] and len(fz["matrix"]["ends"]) == 2 and fz["by_t"]["A"]["last"] == 1 and fz["by_t"]["A"]["earn"] == [int(starts[1]) + 1]
             XT._PINNED = str(int(ends[2]) // 1_000_000)                        # pinned at week[2]'s end: its candle held, the two after it not, the split of d3 divided out
             fz = _load()
-            ok_frozen = ok_frozen and fz["as_of"] == int(ends[2]) and fz["dates"][-1] == week[2] and abs(series(fz, fz["by_t"]["A"], "px")[1] - 0.45) < 1e-12
+            ok_frozen = ok_frozen and fz["as_of"] == int(ends[2]) and fz["dates"][-1] == week[2] and abs(series(fz, fz["by_t"]["A"], "px")[1] - 0.45) < 1e-12   # the cells leave the cube in the units of now, divided by nothing more
+            w1_ = world_at(int(ends[1]))
+            ok_frozen = ok_frozen and abs(series(w1_, w1_["by_t"]["A"], "px")[1] - 0.45) < 1e-12 and abs(value(fz, fz["by_t"]["A"], "px", 1) - 0.45) < 1e-12   # a world before now: the splits between it and now alone divided out
             ok_frozen = ok_frozen and world_at(int(ends[4])) is world_at(int(ends[2])) is _load()   # a moment asked past the instance's now is its now: the world as it stands
             XT._PINNED = str(int(ends[4]) // 1_000_000 + 1)                     # pinned past the world's last candle: the whole world, nothing cut
             fz = _load()
