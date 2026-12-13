@@ -1254,9 +1254,10 @@ def _selftest():
             st_ = np.array([x for x, _e in sl], dtype=np.int64); en_ = np.array([e for _x, e in sl], dtype=np.int64)
             cube = np.full((len(names), len(st_), len(_world.FIELDS)), np.nan)
             w_of = np.searchsorted(st_, np.asarray(base_M.starts), side="right") - 1
+            closes = base_M.vals("c", 0, base_M.m, masked=False)          # the base candles' closes, through the matrix's own door
             for i_ in range(len(names)):
                 for k_, w_ in enumerate(w_of.tolist()):
-                    c_ = base_M._cube[i_, k_, _world.FIELDS.index("c")]
+                    c_ = closes[i_, k_]
                     if c_ == c_ and w_ >= 0:
                         cube[i_, w_, _world.FIELDS.index("c")] = c_
                         cube[i_, w_, _world.FIELDS.index("v")] = np.nansum([cube[i_, w_, _world.FIELDS.index("v")], 1.0])
