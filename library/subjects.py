@@ -193,14 +193,14 @@ def _parts(kind):
 
 def _cube_says(state):
     """What a click at a size does on a universe or a group, from the fact (world.cube_states), its numbers the disk's own: a lay is promised only where one would start."""
-    return CUBE_SAYS[state["cube"]] % {k: state.get(k, 0) / 1e9 for k in ("needs", "free", "reserve")}
+    return CUBE_SAYS[state["state"]] % {k: state.get(k, 0) / 1e9 for k in ("needs", "free", "reserve")}
 
 
 def _sizes(kind, states):
     """THE CANDLE SIZES THIS SUBJECT CAN BE READ AT (2026-11-04: from what the world holds, never a list), 'as the chart' first, the largest next. A name is read from its own candles; a universe and a group from the universes' cube, and a size with no cube has one meaning all the same: it is offered, and says what the click does."""
     import exchange_time as XT
     ordered = list(reversed(list(states)))
-    cost = {} if kind == "name" else {z: _cube_says(s) for z, s in states.items() if s["cube"] != "held"}
+    cost = {} if kind == "name" else {z: _cube_says(s) for z, s in states.items() if s["state"] != "held"}
     return [{"key": "", "words": "as the chart", "taken": True}] + [dict({"key": z, "words": XT.words(z), "taken": True}, **({"says": cost[z]} if z in cost else {})) for z in ordered]
 
 
@@ -356,7 +356,7 @@ def _selftest():
     import mix as MX_
     was_held, was_states, was_said, was_holder = WD.sizes_held, WD.cube_states, MX_.pairs_said, DQ.holder_of
     WD.sizes_held = lambda: {"name": ["1m", "15m", "2h", "1D", "1W"], "cube": ["1D", "1W"], "laying": ["15m"]}   # a world of known sizes: the gate runs this with none
-    WD.cube_states = lambda: dict(zip(WD.sizes_held()["name"], ({"cube": "does not fit", "needs": 708.2e9, "free": 419.9e9, "reserve": 100e9, "fits": False}, {"cube": "laying"}, {"cube": "would lay", "needs": 6.4e9, "free": 419.9e9, "reserve": 100e9, "fits": True}, {"cube": "held"}, {"cube": "held"})))
+    WD.cube_states = lambda: dict(zip(WD.sizes_held()["name"], ({"state": "does not fit", "needs": 708.2e9, "free": 419.9e9, "reserve": 100e9, "fits": False}, {"state": "laying"}, {"state": "would lay", "needs": 6.4e9, "free": 419.9e9, "reserve": 100e9, "fits": True}, {"state": "held"}, {"state": "held"})))
     DQ.holder_of = lambda t, ds=None: t + "@1"
     MX_.pairs_said = lambda u: "the cost of " + u["kind"]   # as is what a set holds
     try:
@@ -422,7 +422,7 @@ def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):
     chk("...a rank inside a group is one item per kind of group, in that kind's word", {x["key"] for x in S["name"]["read_as"] if x["key"].startswith("gin:")} == {"gin:" + g for g in GP_WORDS} and by("name", "read_as")["gin:super"]["words"] == "its rank inside its supercluster", S["name"]["read_as"])
     chk("A SIZE IS OFFERED BY WHAT THE WORLD HOLDS: every kind the same sizes, 'as the chart' first, the largest next; a size with no cube says what the click does on a universe and a group, and nothing on a name", [x["key"] for x in S["name"]["sizes"]] == ["", "1W", "1D", "2h", "15m", "1m"] and all([x["key"] for x in S[k]["sizes"]] == [x["key"] for x in S["name"]["sizes"]] for k in KINDS) and all(x["taken"] for k in KINDS for x in S[k]["sizes"]) and not any("says" in x for x in S["name"]["sizes"]), S["group"]["sizes"])
     states = WD.cube_states()
-    said = {c: [x.get("says") for x in S["group"]["sizes"] if x["key"] and states[x["key"]]["cube"] == c] for c in ("held", "laying", "would lay", "does not fit")}
+    said = {c: [x.get("says") for x in S["group"]["sizes"] if x["key"] and states[x["key"]]["state"] == c] for c in ("held", "laying", "would lay", "does not fit")}
     chk("WHAT A SIZE SAYS IS WHAT A CLICK WOULD DO, by the world's own fact: a cube held says nothing, one being laid says so, a lay that would start its bytes, and one that would not never promises it, with the disk's numbers", not any(said["held"]) and "being laid" in said["laying"][0] and "lays one of 6.4 GB" in said["would lay"][0] and "lays" not in said["does not fit"][0] and "no room" in said["does not fit"][0] and all(n in said["does not fit"][0] for n in ("708.2", "419.9", "100")), said)
     chk("...A GAP IS A GAP: a machine over a universe's breadth has a meaning a row cannot yet read: not_yet, never a refusal of its meaning", all(x.get("not_yet") == NOT_YET_UNIVERSE for x in S["universe"]["machines"] if x["taken"] and x.get("reads") != "composite"), S["universe"]["machines"][:2])
     chk("A ROW'S SUBJECT: on a name's chart the ticker's groups are taken; on a chart of no ticker each is greyed, 'this chart has no ticker'; a universe is no chart", all(by("name", "subjects")["grp:" + g]["taken"] for g in GP_WORDS) and all(not by(k, "subjects")["grp:" + g]["taken"] and by(k, "subjects")["grp:" + g]["why"] == NO_TICKER for k in GROUPS for g in GP_WORDS) and S["universe"]["subjects"] == [] and all(by(k, "subjects")[""]["taken"] for k in CHART_KINDS), S["group"]["subjects"])

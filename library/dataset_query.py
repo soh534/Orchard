@@ -254,13 +254,11 @@ def _world_as_of(full, date):
 
 def _cells(ds, m, name):
     """A record's cells of the dataset field `name` over its window [first..last] - the matrix's column (NaN none), the one accessor's
-    numbers: real units, every split known at this instance's now applied (world.as_known: the units door)."""
+    numbers: real units, every split known at this instance's now applied - asked of the world, which alone reads a cube's cells (world.record_cells)."""
     mx = ds["matrix"]
     if mx is None or m.get("row") is None:
         raise RuntimeError("the world matrix is not built yet: no cells to read")
-    cells = mx["cube"][m["row"], m["first"]:m["last"] + 1, _world.FIELDS.index(FIELD[name])]
-    f = None if mx.get("units") is None else mx["units"].of([m["row"]])
-    return cells if f is None else _world.as_known(np.asarray(cells)[None], FIELD[name], f)[0]
+    return _world.record_cells(mx, m["row"], m["first"], m["last"], FIELD[name])
 
 
 def _unadjust_of(ds, m):

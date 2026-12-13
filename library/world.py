@@ -140,6 +140,16 @@ def load_world(size, set_name=SET):
 
 
 # ---------------------------------------------------------------- THE UNITS OF A CELL -------------------------------------------------
+# THE CELLS HAVE ONE HOME: a cube's cells (the kept matrix's "cube", the universes' cube's "cube", a view's _cube) are read in this file
+# alone, and every reader elsewhere asks through a door here, so the units known at now are applied once and no reader can forget them
+# (_one_home_selftest reads the tree: a subscript of a "cube" or a _cube outside this file is red, naming the file and line). Inside it the
+# cells are touched by: the laying, which writes them (keep_cube and the lay it drives; build's kept matrix); the doors, which read them
+# for the readers - Matrix.vals and Matrix.take (every view, so every measure, the engine and the indicators), held_rows through _holder
+# (the page's candles, candles.rows where the world holds them), a built matrix's rows copied from the universes' cube (matrix), and
+# record_cells (dataset_query's series and values); the identities, which read the digests laid beside them (read_ids, _digest_through,
+# holder_version, the membership's key); and the rigs, which lay hand cubes and compare cells as laid. That list is held by each door's
+# own rig (its break red), not by the tree rig: inside this file the word "cube" also names the cube dict and a rig's hand cube, and a list
+# of the functions allowed would be a catalogue kept beside the code.
 PRICES = ("o", "h", "l", "c", "vw")                       # the fields in dollars a share: a split not yet known divides them back out
 VOLUMES = ("v", "mfv", "lit")                             # the fields in shares: a split not yet known multiplies them back
 _PENDING = {}                                             # a facts stamp -> its splits, as [(moment, name, factor)] sorted by moment
@@ -232,6 +242,14 @@ def as_known(block, fields, f):
         elif fn in VOLUMES:
             out[..., k] = out[..., k] * fr
     return out
+
+
+def record_cells(mx, row, first, last, field):
+    """A record's cells of one field over its slots [first..last] of the kept matrix `mx`, as they leave the cube: in the units known at
+    now (as_known by the row's factor) - the door dataset_query's series and values read a record's numbers through."""
+    cells = mx["cube"][row, first:last + 1, FIELDS.index(field)]
+    f = None if mx.get("units") is None else mx["units"].of([row])
+    return cells if f is None else as_known(np.asarray(cells)[None], field, f)[0]
 
 
 def units_id(f):
@@ -1957,7 +1975,7 @@ def sizes_held():
 
 
 def cube_states():
-    """WHAT A READ OF A UNIVERSE WOULD DO AT EACH SIZE THE WORLD HOLDS (2026-11-05, for the menu's words: they come from the fact and never promise a lay that will not start), by the disk's own numbers: {size: {"cube": "held" | "laying"}, or the numbers of room_for with "cube": "would lay" | "does not fit"}."""
+    """WHAT A READ OF A UNIVERSE WOULD DO AT EACH SIZE THE WORLD HOLDS (2026-11-05, for the menu's words: they come from the fact and never promise a lay that will not start), by the disk's own numbers: {size: {"state": "held" | "laying"}, or the numbers of room_for with "state": "would lay" | "does not fit"}."""
     import dataset_query as dq
     ds = dq._load()
     cal = XT.Calendar.xnys()
@@ -1968,10 +1986,10 @@ def cube_states():
     out = {}
     for z in held["name"]:
         if z in held["cube"] or z in held["laying"]:
-            out[z] = {"cube": "held" if z in held["cube"] else "laying"}
+            out[z] = {"state": "held" if z in held["cube"] else "laying"}
         else:
             room = room_for(rows, XT.count(cal, a0, end, z, EVERY_PART), WORLD)
-            out[z] = dict(room, cube="would lay" if room["fits"] else "does not fit")
+            out[z] = dict(room, state="would lay" if room["fits"] else "does not fit")
     return out
 
 
@@ -2091,9 +2109,9 @@ def _cube_order_selftest(chk):
     chk("NO READER, NO CUBE: a cube's files with no json and no one asking are swept, saying the disk given back; another set's files stay, and an asked lay's before its first json", left_files == ["@world~20260101T000000.bin"] and asked_kept and any("given back" in x for x in said), (left_files, said))
     chk("TWO SIZES THE OLD NAMES COULD NOT TELL APART ARE TWO LOCATIONS: a lay refuses no size for its name", both_laid and apart, (both_laid, apart))
     chk("WHAT THE WORLD HOLDS AT WHICH SIZE: a name the store's, the kept and those made of trading days; a cube whole; a first lay under way; each the finest first", (held["name"], held["cube"], held["laying"]) == (["1m", "5m", "1D", "1W", "1M"], ["1h", "1D"], ["2h"]), held)
-    chk("...AND WHAT A READ THERE WOULD DO, by the disk's own numbers, the same words at every size: held, or a lay that fits, or one that does not with its numbers", states_h["1D"] == {"cube": "held"} and states_h["1m"]["cube"] == "does not fit" and states_h["1M"]["cube"] == "would lay" and states_h["1m"]["needs"] > states_h["1m"]["free"], states_h)
+    chk("...AND WHAT A READ THERE WOULD DO, by the disk's own numbers, the same words at every size: held, or a lay that fits, or one that does not with its numbers", states_h["1D"] == {"state": "held"} and states_h["1m"]["state"] == "does not fit" and states_h["1M"]["state"] == "would lay" and states_h["1m"]["needs"] > states_h["1m"]["free"], states_h)
     import subjects as SJ_
-    chk("...THE REAL STATES REACH THE MENU'S WORDS (the set's rig hands them in): every state a read can be in has its words, the numbers in them", all(SJ_._cube_says(s) for s in states_h.values() if s["cube"] != "held") and all("%.1f" % (s["needs"] / 1e9) in SJ_._cube_says(s) for s in states_h.values() if "needs" in s), [SJ_._cube_says(s) for s in states_h.values() if s["cube"] != "held"])
+    chk("...THE REAL STATES REACH THE MENU'S WORDS (the set's rig hands them in): every state a read can be in has its words, the numbers in them", all(SJ_._cube_says(s) for s in states_h.values() if s["state"] != "held") and all("%.1f" % (s["needs"] / 1e9) in SJ_._cube_says(s) for s in states_h.values() if "needs" in s), [SJ_._cube_says(s) for s in states_h.values() if s["state"] != "held"])
     chk("A LAY THAT WOULD NOT LEAVE THE MACHINE ROOM DOES NOT FIT: the bytes it needs against the free space, less the reserve", not room_a["fits"] and room_a["needs"] == 3000 * 10 ** 6 * (8 * len(FIELDS) + 16) and room_b["fits"], (room_a, room_b))
     chk("A CUBE DROPPED, its json moved aside: its files go and the sweep says the disk given back", drop_gone and any("at 9h" in x and "2.0 GB given back" in x for x in dropped), (drop_gone, dropped))
     chk("EVERY UNIVERSE'S MEMBERSHIP MADE BEFORE A READER ASKS: each universe once; with no world yet, none", members_all and members_none, (members_all, members_none))
@@ -2883,6 +2901,36 @@ def _one_version_selftest(chk):
         candles.store_records, candles.cover, candles.reduce, dq._load, candles._cal = saved
 
 
+def _cube_reads(src):
+    """The places a source reads a cube's cells: a subscript of "cube" read (not written), a .get("cube"), a _cube attribute - [line]."""
+    import ast
+    out = []
+    for n in ast.walk(ast.parse(src)):
+        if isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant) and n.slice.value == "cube" and isinstance(n.ctx, ast.Load):
+            out.append(n.lineno)
+        elif isinstance(n, ast.Attribute) and n.attr == "_cube":
+            out.append(n.lineno)
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get" and n.args and isinstance(n.args[0], ast.Constant) and n.args[0].value == "cube":
+            out.append(n.lineno)
+    return sorted(out)
+
+
+def _one_home_selftest(chk):
+    """THE CELLS HAVE ONE HOME (the comment over THE UNITS OF A CELL): no file in library/ or app/ but this one reads a cube's cells."""
+    hand = 'a = mx["cube"][0]\nb = M._cube\nc = C.get("cube")\nd = {"cube": cells}\nmx["cube"] = cells\n'
+    chk("THE CELLS HAVE ONE HOME, the reader of the tree: a hand source's three reads of a cube's cells found (a subscript, an attribute, a get), its dict and its write not",
+        _cube_reads(hand) == [1, 2, 3], _cube_reads(hand))
+    here = Path(__file__).resolve()
+    found = []
+    for root in (here.parent, here.parent.parent / "app"):
+        for f in sorted(root.rglob("*.py")):
+            if f.resolve() == here or "__pycache__" in f.parts:
+                continue
+            found += ["%s:%d" % (f.relative_to(here.parent.parent).as_posix(), ln) for ln in _cube_reads(f.read_text(encoding="utf-8"))]
+    chk("THE CELLS HAVE ONE HOME: no file in library/ or app/ but world.py reads a cube's cells (a reader elsewhere asks a door here, so the units known at now cannot be forgotten)",
+        not found, ", ".join(found))
+
+
 def _newest_selftest(chk):
     """THE NEWEST CANDLE IS THE VENDOR'S, checked by construction: a hand world of three candles whose facts were built from four sessions
     (the fourth held by the store, its candle not yet in the world). The newest candles are the vendor's for one living security; carry a
@@ -3458,6 +3506,36 @@ def _rig_selftest():
         dg_moved[1, 3, 0] += np.uint64(1)
         members_of(world_m(dg_=dg_moved), "sp500", 50e6)
         chk("...A ROW LAID AGAIN IN PLACE, THE SAME FILE'S NAME: its digests moved, so what the membership read moved (the dollar-volume floor reads the cells): a new file; the same digests the same file", n_same == 6 and len(made_n) == 7, made_n)
+        # THE MEMBERSHIP IS KEYED BY THE UNITS AT NOW: B splits 0.5 at 250 (the rig's own Units over its records); the clock at 200, then 300, in one process
+        files_m = lambda: {p_.name for p_ in (member_root / "members").iterdir()}
+        _PENDING["rig-members"] = [(250, "B", 0.5)]
+        now_m = XT.now_ns
+        try:
+            name_plain = Path(members_of(world_m(), "sp500", 50e6).filename).name       # the same world with no units: the cells' own identity
+            f0_m, n0_m = files_m(), len(made_n)
+            XT.now_ns = lambda: 200
+            w_u = world_m()
+            w_u["matrix"]["units"] = Units(["A", "B"], "rig-members")
+            name_at = Path(members_of(w_u, "sp500", 50e6).filename).name
+            f_at, keys_at, n_at = files_m() - f0_m, set(_dq3._cache(w_u, "membership")), len(made_n)
+            XT.now_ns = lambda: 300
+            name_past = Path(members_of(w_u, "sp500", 50e6).filename).name
+            members_of(w_u, "sp500", 50e6)
+            f_past, keys_past, n_past = files_m() - f0_m - f_at, set(_dq3._cache(w_u, "membership")) - keys_at, len(made_n)
+            XT.now_ns = lambda: 200
+            w_u2 = world_m()
+            w_u2["matrix"]["units"] = Units(["A", "B"], "rig-members")
+            name_again = Path(members_of(w_u2, "sp500", 50e6).filename).name
+            f_again, keys_again, n_again = files_m() - f0_m - f_at - f_past, set(_dq3._cache(w_u2, "membership")), len(made_n)
+        finally:
+            XT.now_ns = now_m
+            _PENDING.pop("rig-members", None)
+        chk("THE MEMBERSHIP IS KEYED BY THE UNITS AT NOW: the clock before B's split and past it, in one process - two keys in the world's cache and two kept files: before it "
+            "a file of its own (B read in the units traded), past it the cells' own (the file of the same world with no units); asked again, nothing made; another world at "
+            "the first clock the first key and the first file, nothing made",
+            len(f_at) == 1 and name_at in f_at and name_past == name_plain != name_at and not f_past and len(keys_at) == 1 and len(keys_past) == 1 and keys_again == keys_at
+            and name_again == name_at and not f_again and (n_at, n_past, n_again) == (n0_m + 1, n0_m + 1, n0_m + 1),
+            (name_plain, name_at, name_past, name_again, sorted(f_past), len(keys_at), len(keys_past), (n0_m, n_at, n_past, n_again)))
         replace_was = fileio.replace
 
         def other_landed(tmp, dest):                                           # the other maker landed its bytes and has its file mapped: the replace is refused
@@ -4050,6 +4128,7 @@ def _rig_selftest():
     chk("WHO A CALCULATION COUNTS (counted, the one owner): in the group by its own rule AND with information at the slot - a gap, before a first candle and after leaving the group are one case, never counted as unchanged",
         counted(g_, r_).tolist() == [[True, False, True, False], [False, True, False, True]], counted(g_, r_).tolist())
     _newest_selftest(chk)
+    _one_home_selftest(chk)
     _cube_order_selftest(chk)
     _members_unread_selftest(chk)
     return not fails
