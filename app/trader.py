@@ -1521,7 +1521,7 @@ def _selftest():
     _was_saved = _ssR.PATH
     _ssR.PATH = _PathR(tempfile.mkdtemp(prefix="trader-rig-")) / "strategies.json"   # the rig's saved strategies (books.rig_saved): every hand book names one
     for _nm, _r in B.rig_saved().items():
-        _ssR.save(_nm, _r)
+        _ssR.save(_nm, _r, machine=False)
     _homes = []                                                   # every rounds folder a word was said into during the rig, as the call resolved it
     _said0 = _rounds.said
 
@@ -2082,7 +2082,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     # book buys at week 4's first open (120) and sells at week 6's (105), cycled every session; a book naming a swing spec is refused in words
     import saved_strategies as _ssH
     import rules as _rlH
-    _ssH.save("turn weekly 10 %", {"rule": B.rig_turn("swingscl:10~s/1W"), "spec": _rlH.encode(B.rig_turn("swingscl:10~s/1W"))})
+    _ssH.save("turn weekly 10 %", {"rule": B.rig_turn("swingscl:10~s/1W"), "spec": _rlH.encode(B.rig_turn("swingscl:10~s/1W"))}, machine=False)
     wk_px = [100.0, 100.0, 90.0, 100.0, 120.0, 105.0, 105.0, 105.0]
     k_h = sess.index("2023-01-09"); tapeH = []
     while (_dt.date.fromisoformat(sess[k_h]) - _dt.date(2023, 1, 9)).days // 7 < len(wk_px):

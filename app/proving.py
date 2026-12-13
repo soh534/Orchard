@@ -54,11 +54,13 @@ def env(base=None):
 
 
 def prepare(state, at):
-    """A proving server's throwaway state, written afresh: copies of the machine's saved strategies, mixes, watchlist and books (a test's save or book never reaches them), its own machine ring. -> the environment that names them."""
+    """A proving server's throwaway state, written afresh: copies of the machine's saved strategies (a person's and the machine's halves), mixes, watchlist and books (a test's save or book never reaches them), its own machine ring. -> the environment that names them."""
     state = Path(state)
     state.mkdir(parents=True, exist_ok=True)
     strat, mixes, bdefs = state / "strategies.json", state / "mixes.json", state / "books_defs"
     strat.write_text(paths.STRATEGIES.read_text(encoding="utf-8") if paths.STRATEGIES.exists() else "{}\n", encoding="utf-8")
+    its = paths.machine_made(strat)
+    its.write_text(paths.STRATEGIES_MACHINE.read_text(encoding="utf-8") if paths.STRATEGIES_MACHINE.exists() else "{}\n", encoding="utf-8")
     mixes.write_text(paths.MIXES.read_text(encoding="utf-8") if paths.MIXES.exists() else "{}\n", encoding="utf-8")
     lns = state / "lines.json"
     if paths.LINES.exists():
@@ -231,6 +233,8 @@ def _selftest():
         (root / "books").mkdir()
         (root / "books" / "b1.json").write_text("{}")
         was_books, paths.BOOKS = paths.BOOKS, root / "books"
+        was_its, paths.STRATEGIES_MACHINE = paths.STRATEGIES_MACHINE, root / "its.json"   # the machine's half of the saved list, as the machine holds it
+        paths.STRATEGIES_MACHINE.write_text('{"made by the machine": {}}', encoding="utf-8")
         f = root / "library" / "x.py"
         f.write_text("x = 1\n")
         s1, s1b = code_stamp(root), code_stamp(root)
@@ -240,7 +244,7 @@ def _selftest():
         (st / "books_defs").mkdir(parents=True)
         (st / "books_defs" / "made_by_a_test.json").write_text("{}")
         e2 = prepare(st, 1_793_376_000_000)                     # a moment by construction: Friday 2026-10-30 12:00 New York, inside its session
-        paths.BOOKS = was_books
+        paths.BOOKS, paths.STRATEGIES_MACHINE = was_books, was_its
         import json
         import ledger as _L
         halted_ = _L.replay(HALTED, 1, _L.read(str(paths.books_dir(st)), HALTED))
@@ -248,8 +252,8 @@ def _selftest():
         made_ = json.loads((st / "books_defs" / (HALTED + ".json")).read_text(encoding="utf-8"))
         c3 = (s1 != s2 and s1 == s1b and sorted(p.name for p in (st / "books_defs").glob("*.json")) == [HALTED + ".json", "b1.json"]
               and halted_.status == "halted" and "resume" in _L.takes(halted_.status) and made_ == {"name": HALTED, "mode": "sim"} and len(_L.read(str(paths.books_dir(st)), HALTED)) == 1 and halt_t == "2026-10-30"
-              and Path(e2["ORCHARD_STRATEGIES"]).exists() and Path(e2["ORCHARD_MIXES"]).exists() and Path(e2["ORCHARD_WATCHLIST"]).parent == st and e2["ORCHARD_STATE"] == str(st))
-    print(("PASS " if c3 else "FAIL ") + "the code a server runs is named by its files' times (a file touched: another name); a proving server's state is written afresh (a book a test made is gone, the checkout's books copied, the saved lists copied, a halted book of its own made from the first, its ledger one halt labelled with the day the handed moment stands at)", halt_t)
+              and Path(e2["ORCHARD_STRATEGIES"]).exists() and json.loads(paths.machine_made(e2["ORCHARD_STRATEGIES"]).read_text(encoding="utf-8")) == {"made by the machine": {}} and Path(e2["ORCHARD_MIXES"]).exists() and Path(e2["ORCHARD_WATCHLIST"]).parent == st and e2["ORCHARD_STATE"] == str(st))
+    print(("PASS " if c3 else "FAIL ") + "the code a server runs is named by its files' times (a file touched: another name); a proving server's state is written afresh (a book a test made is gone, the checkout's books copied, the saved lists copied - a person's strategies and the machine's half beside them, a halted book of its own made from the first, its ledger one halt labelled with the day the handed moment stands at)", halt_t)
     ok &= c3
     import exchange_time as XT
     cal = XT.Calendar.xnys()

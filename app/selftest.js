@@ -3907,7 +3907,7 @@
     let ok = false, note = "";
     try {
       const gs = [...$("indType").querySelectorAll("optgroup")], groups = gs.map(g => g.label + ":" + g.querySelectorAll("option").length).join(" ");
-      const savedOf = own => Object.keys(_savedStrats).some(k => isStrategyRecipe(_savedStrats[k]) === own), wantGroups = ["indicators", "presets", "strategies"].concat(savedOf(false) ? ["saved rules"] : [], savedOf(true) ? ["saved strategies"] : [], Object.keys(_savedMixes).length ? ["saved mixes"] : []);   // the picker's groups in order: the registry's three, then the saved rules and the saved strategies (each there when a saved recipe is of its kind, the kind read by the page's isStrategyRecipe), then the saved mixes when there are any (the page's own sets, _savedStrats and _savedMixes, which the server serves)
+      const savedOf = (own, its) => Object.keys(_savedStrats).some(k => isStrategyRecipe(_savedStrats[k]) === own && _savedMachine.includes(k) === its), wantGroups = ["indicators", "presets", "strategies"].concat(savedOf(false, false) ? ["saved rules"] : [], savedOf(false, true) ? ["saved rules the machine made"] : [], savedOf(true, false) ? ["saved strategies"] : [], savedOf(true, true) ? ["saved strategies the machine made"] : [], Object.keys(_savedMixes).length ? ["saved mixes"] : []);
       const grouped = gs.map(g => g.label).join("|") === wantGroups.join("|") && gs.every(g => g.querySelectorAll("option").length > 0) && !document.getElementById("stratType");   // each group non-empty, no second picker
       $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change")); flush();
       const ind = before("indType", "indInput") && before("indPeriod", "indOn") && before("indOn", "indSres") && before("indSres", "indAdd") && $("indInput").style.display !== "none" && $("indOn").style.display !== "none";
@@ -11563,7 +11563,7 @@
       type(nm0); const freshSays = btn("save").textContent === "save"; btn("save").click(); await until(() => nm0 in _savedStrats && d.saved === nm0, 15000);
       type(nm1); const takenSays = btn("save").textContent === "replace";
       const group = [...$("indType").querySelectorAll('optgroup[label="saved rules"] option')].map(o => o.textContent);   // a recipe naming no collection is a saved RULE: its group is "saved rules"
-      const ordered = group.join("|") === Object.keys(_savedStrats).filter(k => !isStrategyRecipe(_savedStrats[k])).join("|") && group.indexOf(nm0) >= 0 && group.indexOf(nm0) < group.indexOf(nm1);
+      const ordered = group.join("|") === Object.keys(_savedStrats).filter(k => !isStrategyRecipe(_savedStrats[k]) && !_savedMachine.includes(k)).join("|") && group.indexOf(nm0) >= 0 && group.indexOf(nm0) < group.indexOf(nm1);
       activeInds.splice(activeInds.indexOf(d), 1); activeInds.splice(activeInds.indexOf(s200), 1); _ruleEdId = null; flush();   // the chart keeps RSI 2; SMA 200 gone
       $("indType").value = "saved:" + nm1; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
       const d2 = activeInds[activeInds.length - 1];
@@ -11585,6 +11585,52 @@
       activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; flush();
     }
     log(ok, NAME, note);
+  });
+
+  // WHO MADE A SAVED STRATEGY: who made an entry is which of the store's two files holds it, the file a save lands in is whose ask it was (the
+  await step("who made a saved strategy: a person's own first and the machine's after them in a group of their own that says so, in the add row and the Strategy box; one of the machine's loads as a person's does; a person's save under the machine's name is refused in its words; with none of the machine's the lists are as before", async () => {
+    const NAME = "who made a saved strategy: a person's own first and the machine's after them in a group of their own that says so, in the add row and the Strategy box; one of the machine's loads as a person's does; a person's save under the machine's name is refused in its words; with none of the machine's the lists are as before";
+    const n0 = activeInds.length, typeWas = $("indType").value, tkWas = selectedTicker, nmOwn = "suite who made it, own", nmIts = "suite who made it, the machine's";
+    let ok = false, note = "";
+    const post = (u, b, machine) => fetch(u, { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, machine ? { "X-Orchard-Machine": "1" } : {}), body: JSON.stringify(b) }).then(r => r.json());   // a machine's ask is marked as landing's and the sessions' pages mark theirs
+    const groups = id => [...$(id).querySelectorAll("optgroup")].map(g => ({ label: g.label, names: [...g.querySelectorAll("option")].map(o => o.textContent) }));
+    const asBefore = () => {
+      const own = Object.keys(_savedStrats).filter(k => isStrategyRecipe(_savedStrats[k])).join("|"), of = id => groups(id).filter(g => g.label === "saved strategies").map(g => g.names.join("|")).join();
+      return _savedMachine.length === 0 && !groups("indType").concat(groups("strategy")).some(g => / the machine made$/.test(g.label)) && of("indType") === own && of("strategy") === own;
+    };
+    const before = _savedMachine.length ? "the machine's are already saved: not judged" : asBefore();
+    try {
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
+      const SPY = ID.SPY || "SPY@2018-01-02", row = what => ({ src: "close~s/1D", what, obj: { num: 100 }, res: "1D" }), lines = { buy: [{ when: null, exec: "next_open", while: [row("above")] }], sell: [{ when: null, exec: "next_open", while: [row("below")] }] };
+      const spec = "rule:" + b64url(JSON.stringify({ buy: [{ exec: "next_open", while: [{ src: "close~s/1D", what: "above", obj: { num: 100 } }] }], sell: [{ exec: "next_open", while: [{ src: "close~s/1D", what: "below", obj: { num: 100 } }] }], universe: { list: [SPY] }, slots: 1 }));
+      const recipe = { rule: lines, universe: { list: [SPY] }, slots: 1, spec, key: "rule" };
+      const sIts = await post("/saved?do=save&name=" + encodeURIComponent(nmIts), recipe, true), sOwn = await post("/saved?do=save&name=" + encodeURIComponent(nmOwn), recipe, false);
+      const refused = await post("/saved?do=save&name=" + encodeURIComponent(nmIts), recipe, false);
+      if (sIts.error || sOwn.error) { throw new Error("a save: " + (sIts.error || sOwn.error)); }
+      await savedLoad(); flush();
+      const marked = sIts.machine.includes(nmIts) && !sOwn.machine.includes(nmOwn) && _savedMachine.includes(nmIts) && !_savedMachine.includes(nmOwn);
+      const apartIn = id => {
+        const gs = groups(id), h = gs.findIndex(g => g.label === "saved strategies"), m = gs.findIndex(g => g.label === "saved strategies the machine made");
+        return h >= 0 && m === h + 1 && gs[h].names.includes(nmOwn) && !gs[h].names.includes(nmIts) && gs[m].names.includes(nmIts) && !gs[m].names.includes(nmOwn);
+      };
+      const apart = apartIn("indType") && apartIn("strategy");
+      const words = !!refused.error && refused.error.includes("the machine's saved strategy") && refused.error.includes("another name");
+      const load = nm => { $("indType").value = "saved:" + nm; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click(); flush(); return activeInds.find(x => x.key === "strategy" && x.saved === nm) || null; };
+      const dIts = load(nmIts), dOwn = load(nmOwn);
+      const loaded = !!dIts && !!dOwn && indSpec(dIts, 0, 10) === indSpec(dOwn, 0, 10) && savedEdited(dIts) === savedEdited(dOwn);
+      ok = before === true && marked && apart && words && loaded;
+      note = "before, as before " + before + " · the reply and the page say the machine's " + marked + " · a person's first and the machine's apart in the add row and the Strategy box " + apart + " (" + JSON.stringify(groups("strategy").map(g => g.label)) + ")"
+        + " · a person's save under the machine's name refused in words " + words + " (" + refused.error + ") · the machine's loads as a person's does " + loaded;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      activeInds.splice(n0); flush();
+      for (const nm of [nmIts, nmOwn]) { await post("/saved?do=delete&name=" + encodeURIComponent(nm), {}, false).catch(() => {}); }
+      await savedLoad(); flush();
+      $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); selectedTicker = tkWas; flush();
+    }
+    const after = before === true ? asBefore() : true;
+    ok = ok && after;
+    log(ok, NAME, note + " · cleaned up, the lists as before " + after);
   });
 
   // A RECIPE IS SAVED WHOLE: the earliest a person's click on save can land is the turn of the edit itself - a number box's change fires

@@ -285,11 +285,11 @@ def named_by(kind, name, path=None):
     return sorted({who for who, what in kept_names(path) if what == (kind, name)})
 
 
-def refuse_if_named(kind, name, words, path=None):
-    """A definition something kept names is not deleted: refused in words, each holder by its own name."""
+def refuse_if_named(kind, name, words, path=None, how="change those first"):
+    """A definition something kept names is not deleted (nor, for the machine, replaced: saved_strategies): refused in words, each holder by its own name, and what to do."""
     who = named_by(kind, name, path)
     if who:
-        raise ValueError("%s is named by %s: change those first" % (words, ", ".join(who)))
+        raise ValueError("%s is named by %s: %s" % (words, ", ".join(who), how))
 
 
 def unknown_names(x, path=None):
@@ -585,9 +585,9 @@ def _selftest():
         said_l = refused(lambda: delete("flowy"))
         chk("WHO NAMES WHAT: a saved line named by a saved line and a saved strategy is not deleted; the refusal names each, by its own name", said_l is not None and "the saved line 'over'" in said_l and "the saved strategy 'leader'" in said_l and holds("flowy"), said_l)
         chk("... a name packed in a rule's spec is found; a book's rule too", "the saved strategy 'packed'" in (refused(lambda: delete("tagged")) or "") and "the book 'b2'" in (refused(lambda: delete("bk")) or ""))
-        said_s = refused(lambda: SS.delete("leader"))
-        chk("ONE RULE FOR EVERY DEFINITION: a saved strategy a mix's sleeve names is refused, by the mix's name; one no mix names goes", said_s is not None and "the mix 'the mix'" in said_s and "plain" not in str(SS.delete("plain")) and "leader" in SS.every(), said_s)
-        said_b = refused(lambda: SS.delete("packed"))
+        said_s = refused(lambda: SS.delete("leader", machine=False))
+        chk("ONE RULE FOR EVERY DEFINITION: a saved strategy a mix's sleeve names is refused, by the mix's name; one no mix names goes", said_s is not None and "the mix 'the mix'" in said_s and "plain" not in str(SS.delete("plain", machine=False)) and "leader" in SS.every(), said_s)
+        said_b = refused(lambda: SS.delete("packed", machine=False))
         chk("... a saved strategy a book trades (saved:<name>) is refused at its delete, by the book's name", said_b is not None and "the book 'b3'" in said_b and "packed" in SS.every(), said_b)
         said_m = refused(lambda: MX.delete("the mix"))
         said_r = refused(lambda: MX.rename("the mix", "another", MX.every()["the mix"]))
@@ -595,7 +595,7 @@ def _selftest():
         delete("free")
         chk("a definition nothing names is deleted", not holds("free"))
         ghost = {"buy": [row_("$nosuch:3")], "sell": [row_("$nosuch:3")]}
-        said_u = refused(lambda: SS.save("ghost", {"rule": ghost, "spec": RL.encode(ghost)}))
+        said_u = refused(lambda: SS.save("ghost", {"rule": ghost, "spec": RL.encode(ghost)}, machine=False))
         chk("A SAVED STRATEGY MAY NOT NAME A LINE THAT DOES NOT EXIST: refused at its save, by the line's name", said_u is not None and "nosuch" in said_u and "ghost" not in SS.every(), said_u)
     finally:
         globals()["PATH"], SS.PATH, PT.MIXES, PT.BOOKS = keep
