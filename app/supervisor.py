@@ -735,22 +735,26 @@ class Probe:
         return {"asks": asks, "over": over, "slowest": slowest, "path": slow_path, "release": release, "routes": routes}
 
     def events(self, now=None):
-        ev = {}
-        if self.failing >= PROBE_FAILS:
-            ev["probe failing"] = Alert("%d probes running got no answer, a server's failure or could not run, through port %d, the last: %s" % (self.failing, self.front, json.dumps(self.last)), SESSIONS)
+        """Two sources, as a Standing. THE PROBE's run of silences is known once a probe has answered since this supervisor was born, or
+        PROBE_FAILS have gone unanswered running - one or two silences after its birth say nothing of the run they continue. THE SERVICE
+        LEVEL is read from slo.jsonl and its standing kept: known at every reading."""
+        ev = Standing()
+        known = (self.last is not None and self.failing == 0) or self.failing >= PROBE_FAILS
+        ev.add("the probe", ({"probe failing": Alert("%d probes running got no answer, a server's failure or could not run, through port %d, the last: %s" % (self.failing, self.front, json.dumps(self.last)), SESSIONS, "the probe")}
+                             if self.failing >= PROBE_FAILS else {}) if known else None)
         sl = self.service_level(now)
         st = self.standing
-        if sl["asks"] >= SLO_MIN_ASKS and sl["over"] > SLO_OVER * sl["asks"]:            # raised only from the answering release's own asks
+        raised = sl["asks"] >= SLO_MIN_ASKS and sl["over"] > SLO_OVER * sl["asks"]          # raised only from the answering release's own asks
+        if raised or (st and st["release"] == sl["release"] and sl["over"] > 0):          # standing for this release while its hour still holds an ask over the standard: its words as they stand
             st = {"release": sl["release"], "route": sl["path"].split("?", 1)[0][:80],
                   "text": "%d of the %d asks in the last hour of the release answering a person (%s) stood over %.0f s; the slowest %.1f s: %s" % (sl["over"], sl["asks"], sl["release"][:7], landing.ASK_STANDARD_S, sl["slowest"], sl["path"])}
         elif st and (st["release"] == sl["release"] or self._served(sl, st["route"])):
-            st = {}                                                                         # its own release calm on its own hour, or the release answering since has served its route within the standard
+            st = {}                                                                         # its own release's hour holds no ask over the standard, or the release answering since has served its route within it
         if st != self.standing:
             self.standing = st
             kept_write(self.kept, st)
-        if st:
-            ev["service level missed"] = Alert(st["text"] if st["release"] == sl["release"] else "%s - held: the release answering a person now (%s) has not served %s within %.0f s in its last hour" % (
-                st["text"], (sl["release"] or "none")[:7], st["route"], landing.ASK_STANDARD_S), SESSIONS)
+        ev.add("the service level", {"service level missed": Alert(st["text"] if st["release"] == sl["release"] else "%s - held: the release answering a person now (%s) has not served %s within %.0f s in its last hour" % (
+            st["text"], (sl["release"] or "none")[:7], st["route"], landing.ASK_STANDARD_S), SESSIONS, "the service level")} if st else {})
         return ev
 
     @staticmethod
@@ -1119,8 +1123,10 @@ class Code:
         self.landed_at = None
         self.candidate = None                         # origin/candidate - THE CANDIDATE (2026-10-05): new work is pushed there, never to main
         self.candidate_ahead = False                  # the candidate has commits main has not (main its ancestor, or the two diverged)
-        self.queue_refused = {}                       # queue branch -> (its tip, the files that would not apply on main): left until its tip moves
-        self.queue_held = {}                          # queue branch -> (its tip, why no line opens the door for it): held until one does
+        self.refused_kept = sup_dir() / "refused.json"
+        self.queue_refused = kept_read(self.refused_kept, {}, log)   # queue branch -> (its tip, the files that would not apply on main): a verdict on the tip, left until its tip moves - KEPT ACROSS THE SUPERVISOR'S RESTARTS, as a gate's verdict is
+        self.queue_held = None                        # queue branch -> (its tip, why no line opens the door for it), as the queue's last look found them; None until its first look since this supervisor was born
+        self.looked_at = None                         # when the code duty's last tick ended - its look at the door for the candidate and main, the promotion and the pull; None until its first
         self.batch_kept = sup_dir() / "batch.json"
         self.batch = kept_read(self.batch_kept, {"cand": None, "tips": [], "alone": []}, log)   # THE ONE CANDIDATE: the candidate the queue built and the [name, tip] it holds, in push order; alone: a red batch's tips, built one at a time
         self.transcripts = transcripts_of(self.live)  # the app's own folder for this project: the one place the door reads a review
@@ -1341,8 +1347,15 @@ class Code:
     def _look_at_queue(self):
         """What is held or refused in the queue is a fact of this look: a branch deleted, or moved on, takes its alert with it."""
         queued = dict(self._queued())
-        self.queue_held = {n: v for n, v in self.queue_held.items() if queued.get(n) == v[0]}
-        self.queue_refused = {n: v for n, v in self.queue_refused.items() if queued.get(n) == v[0]}
+        if self.queue_held is not None:
+            self.queue_held = {n: v for n, v in self.queue_held.items() if queued.get(n) == v[0]}
+        self._refused({n: v for n, v in self.queue_refused.items() if queued.get(n) == v[0]})
+
+    def _refused(self, refused):
+        """The queue's refusals as they now stand, kept when they change."""
+        if refused != self.queue_refused:
+            self.queue_refused = refused
+            kept_write(self.refused_kept, refused)
 
     def _read_review(self, rec, tip, since):
         """One record's line, read: (the words saying it opens the door for tip, None, its kind - "accept" or "word", as said_by read the
@@ -1418,18 +1431,18 @@ class Code:
                 continue
             self._build([(name, tip, opened)])
             return
-        ready = []
+        ready, held, was = [], {}, self.queue_held or {}   # the log says a tip held once per tip and per supervisor: before the first look nothing was said here
         for name, tip in self._queued():
             if self.queue_refused.get(name, (None,))[0] == tip:
                 continue
             opened, why = self.door(tip)
             if opened is None:
-                if self.queue_held.get(name, (None,))[0] != tip:
+                if was.get(name, (None,))[0] != tip:
                     self.log.write("queue %s (%s): held - no review (%s); a review or the owner's `land %s` opens it" % (name, tip[:7], "; ".join(why), tip[:7]))
-                self.queue_held[name] = (tip, why)
+                held[name] = (tip, why)
                 continue
-            self.queue_held.pop(name, None)
             ready.append((name, tip, opened))
+        self.queue_held = held                         # the look, whole: what a reader sees is one look's, never half of one
         if ready:
             self._build(ready)
 
@@ -1453,7 +1466,7 @@ class Code:
                 files = here("diff", "--name-only", "--diff-filter=U").stdout.split()
                 here("rebase", "--abort")
                 if cur == self.origin:
-                    self.queue_refused[name] = (tip, files)
+                    self._refused(dict(self.queue_refused, **{name: [tip, files]}))
                     self.log.write("queue %s (%s) does not apply on main %s: %s" % (name, tip[:7], self.origin[:7], ", ".join(files) or (r.stderr or r.stdout)[-200:]))
                 else:
                     self.log.write("queue %s (%s) left out of this candidate: it does not apply on %s before it (%s); it goes with the next look"
@@ -1470,8 +1483,7 @@ class Code:
         p = self.git("push", "-q", "origin", "+%s:refs/heads/candidate" % cur, *gone, timeout=120)   # the candidate is the queue's own: one that went as far as it can is replaced
         self.log.write("queue %s -> candidate %s on main %s: %s; %s" % (" + ".join("%s (%s)" % (n, t[:7]) for n, t, _o in taken), cur[:7], self.origin[:7],
                                                                       "ok" if p[0] == 0 else "REFUSED " + (p[2] or p[1])[:200], " | ".join(o for _n, _t, o in taken)))
-        for n, _t, _o in taken:
-            self.queue_refused.pop(n, None)
+        self._refused({n: v for n, v in self.queue_refused.items() if n not in {n_ for n_, _t, _o in taken}})
         self.batch = dict(self.batch, cand=cur, tips=[[n, t] for n, t, _o in taken])
         kept_write(self.batch_kept, self.batch)
         self.fetch()
@@ -1513,7 +1525,13 @@ class Code:
         return self.versions is None or self.versions.stand(sha)
 
     def tick(self):
-        """One minute's duty. True when a pull landed."""
+        """One minute's duty. True when a pull landed. Its end is the moment its look is known (looked_at): the door asked of the candidate
+        and of main, the promotion and the pull tried as far as they go."""
+        landed = self._duty()
+        self.looked_at = time.time()
+        return landed
+
+    def _duty(self):
         self.fetch()
         self._look_at_queue()
         self._promote()
@@ -1626,15 +1644,43 @@ SESSIONS = "the sessions"                             # the sessions do - everyt
 
 
 class Alert(str):
-    """AN ALERT REACHES WHO ACTS ON IT: its words, and `to` - who acts on it, OWNER or SESSIONS - a fact of its kind, stated where it is
-    born (active_events, the probe's events). The notifier says none that does not carry it."""
+    """AN ALERT REACHES WHO ACTS ON IT: its words, `to` - who acts on it, OWNER or SESSIONS - a fact of its kind, and `source` - what bore
+    it, the one reading whose fact it stands for (the queue's look, the probe, a book...) - both stated where it is born (active_events, the
+    probe's events). The notifier says none that does not carry them."""
 
-    def __new__(cls, text, to):
+    def __new__(cls, text, to, source):
         if to not in (OWNER, SESSIONS):
             raise ValueError("an alert reaches a person or the sessions, not %r" % (to,))
+        if not (isinstance(source, str) and source):
+            raise ValueError("an alert names the source that bore it, not %r" % (source,))
         a = super().__new__(cls, text)
         a.to = to
+        a.source = source
         return a
+
+
+class Standing(dict):
+    """AN ALERT ENDS WHEN ITS FACT IS KNOWN TO HAVE ENDED: the alerts true now, by key, and `unread` - the sources not read since this
+    supervisor was born (the queue before its first look, the probe before its first answer or its third silence...). Not known is not
+    not so: the notifier keeps what such a source bore, and forgets a key only when the source that bore it has been read without it."""
+
+    def __init__(self, alerts=(), unread=()):
+        super().__init__(alerts)
+        self.unread = frozenset(unread)
+
+    def add(self, source, alerts):
+        """One source's reading: its alerts, each born of it, or None - it has not been read yet."""
+        if alerts is None:
+            self.unread |= {source}
+            return
+        for k, a in alerts.items():
+            if a.source != source:
+                raise ValueError("%r was born of %r, not of the source %r that hands it" % (k, a.source, source))
+            self[k] = a
+
+    def merge(self, other):
+        self.update(other)
+        self.unread |= other.unread
 
 
 def toast(title, body):
@@ -1663,7 +1709,8 @@ def toast(title, body):
 class Notifier:
     """One alert per event while it lasts, said to who acts on it (Alert.to): every alert a line of alerts.jsonl (what the waiter wakes
     on) and of supervisor.log; an alert for a person also pops a Windows notification (toast) and, when a mail account is configured, an
-    email. A key that disappears is forgotten, so its return is said again. No mail config = no email (the status says "not
+    email. A key is forgotten when the source that bore it has been read and no longer bears it, so its return is said again; a key whose
+    source has not been read since this supervisor was born is kept (Standing.unread). No mail config = no email (the status says "not
     configured"); the pop-up needs none."""
 
     def __init__(self, log, send=None, cfg_path=None, popup=None):
@@ -1672,8 +1719,8 @@ class Notifier:
         self.popped = []
         self.send_fn = send
         self.cfg_path = cfg_path
-        self.kept = sup_dir() / "notified.json"
-        self.notified = kept_read(self.kept, {}, log)   # key -> when it was said - KEPT ACROSS THE SUPERVISOR'S RESTARTS (2026-10-03: a restart popped every active alert again)
+        self.kept = sup_dir() / "told.json"
+        self.notified = kept_read(self.kept, {}, log)   # key -> {at: when it was said, source: what bore it} - KEPT ACROSS THE SUPERVISOR'S RESTARTS, with the source that alone may end it
         self.sent = []
 
     def config(self):
@@ -1687,16 +1734,19 @@ class Notifier:
         return self.send_fn is not None or self.config() is not None
 
     def sync(self, active):
-        before = dict(self.notified)
+        if not isinstance(active, Standing):
+            raise TypeError("the notifier is handed a Standing - the alerts and the sources not read yet - not %s" % type(active).__name__)
+        before = {k: dict(v) for k, v in self.notified.items()}
         for k in list(self.notified):
-            if k not in active:
+            if k not in active and self.notified[k]["source"] not in active.unread:
                 del self.notified[k]
         for k, text in active.items():
-            if k in self.notified:
-                continue
             if not isinstance(text, Alert):
                 raise TypeError("an alert is said to who acts on it: %r was born without (Alert)" % (k,))
-            self.notified[k] = time.time()
+            if k in self.notified:
+                self.notified[k]["source"] = text.source
+                continue
+            self.notified[k] = {"at": time.time(), "source": text.source}
             self.log.write("alert for %s: %s" % ("a person" if text.to == OWNER else text.to, k))
             fileio.append_line(alerts_file(), json.dumps({"at": now_s(), "key": k, "to": text.to, "text": str(text)}))
             if text.to == OWNER:
@@ -1834,7 +1884,7 @@ class Supervisor:
         self.code_busy = False
         self.gw_last = 0.0
         self.gateway = None
-        self.books = []
+        self.books = None                             # each book's row as its folder was last read (read_books); None until the first reading
         self.disk = {}
         self.keeper = Keeper(self.log)
         self.judged = None                            # the head whose changed files were last asked of git and met against the files this process loaded
@@ -1898,6 +1948,12 @@ class Supervisor:
             self.gateway = S.summary(S.read())
         except Exception as ex:
             self.gateway = {"up": False, "authenticated": False, "error": str(ex)[:120]}
+        self.books = self.read_books()
+        self.disk = disk_line()
+        self.keeper.tick(self.disk)
+
+    def read_books(self):
+        """Every book's row, read from its folder now; a row that cannot be read says so (status "unreadable"): that book's fact is not known."""
         books = []
         root = paths.books_dir(LOCAL)
         if root.exists():
@@ -1908,9 +1964,7 @@ class Supervisor:
                     books.append(self.book_row(d))
                 except Exception as ex:
                     books.append({"name": d.name, "status": "unreadable", "reason": str(ex)[:80]})
-        self.books = books
-        self.disk = disk_line()
-        self.keeper.tick(self.disk)
+        return books
 
     @staticmethod
     def book_row(d):
@@ -1999,64 +2053,90 @@ class Supervisor:
 
     def active_events(self):
         """The conditions that are true right now, by key, each an Alert born with who acts on it - the notifier says each once while it
-        lasts, to them. A person's: a book halted or in trouble (the books resume only on a person's word); every other kind is the machine's, the sessions'."""
-        ev = {}
+        lasts, to them. A person's: a book halted or in trouble (the books resume only on a person's word); every other kind is the machine's, the sessions'.
+        AN ALERT ENDS WHEN ITS FACT IS KNOWN TO HAVE ENDED: every alert is born of one source, and a source not read since this supervisor
+        was born hands None - named in the Standing's unread, never taken for a source that bears nothing. Each source becomes known by
+        its own first reading: the heads (read at birth) for the kept verdicts, the code duty's first tick for its look at the candidate,
+        main, the promotion and the pull, the queue's first look for what it holds, a fetch that answers or one failing past its hour, a
+        child's first start or refusal to start, a probe that answers or three that do not, each book's folder read."""
+        ev = Standing()
         c = self.code
-        g = c.gate.get(c.origin) if c.origin else None
-        if g and not g["ok"] and c.behind_now():
-            ev["gate red " + c.origin[:7]] = Alert("\n".join(g["tail"]), SESSIONS)
-        cg = c.gate.get(c.candidate) if (c.candidate and c.candidate_ahead) else None
-        if cg and not cg["ok"]:
-            ev["gate red " + c.candidate[:7]] = Alert("\n".join(cg["tail"]), SESSIONS)
-        for name, (tip, why) in c.queue_held.items():
-            ev["held " + tip[:7]] = Alert("held: %s has no review; a review or the owner's `land %s` opens it (%s: %s)" % (tip[:7], tip[:7], name, "; ".join(why)), SESSIONS)
-        for where, (sha, why) in c.held.items():
-            ev["held " + sha[:7]] = Alert("held: %s has no review; a review or the owner's `land %s` opens it (origin/%s: %s)" % (sha[:7], sha[:7], where, "; ".join(why)), SESSIONS)
-        for name, (tip, files) in c.queue_refused.items():
-            ev["queue %s does not apply" % name] = Alert("%s (%s) does not apply on main %s: %s" % (name, tip[:7], (c.origin or "?")[:7], ", ".join(files) or "see supervisor.log"), SESSIONS)
-        if c.candidate_ahead and c.promote and c.promote.get("sha") == c.candidate and not c.promote["ok"]:
-            ev["promotion failing"] = Alert(c.promote["text"], SESSIONS)
-        if c.pull and not c.pull["ok"] and c.behind_now():
-            ev["pull not fast-forward"] = Alert(c.pull["text"], SESSIONS)
-        if c.versions is not None:
-            for sha, h in c.versions.held.items():
-                if sha in (c.candidate, c.origin):
-                    ev["landing held " + sha[:7]] = Alert(h["why"], SESSIONS)
-            s = c.versions.refused_once.get(c.versions.sha) if c.versions.sha else None
-            if s:
-                ev["landed refusing once " + c.versions.sha[:7]] = Alert("\n".join(s["asks"]), SESSIONS)
-        if c.nightly and not c.nightly.get("ok") and c.nightly.get("sha") == c.head:
-            ev["nightly suite red " + c.nightly["sha"][:7]] = Alert("\n".join(c.nightly.get("tail") or []), SESSIONS)
-        if c.fetch_err_since and time.time() - c.fetch_err_since > FETCH_FAILING_AFTER:
-            ev["fetch failing"] = Alert(c.fetch_err or "", SESSIONS)
+        now = time.time()
+
+        def kept_verdicts(src):                    # the gates', the versions', the nightly's and the queue's refusals: kept across restarts, judged against the heads
+            out = {}
+            g = c.gate.get(c.origin) if c.origin else None
+            if g and not g["ok"] and c.behind_now():
+                out["gate red " + c.origin[:7]] = Alert("\n".join(g["tail"]), SESSIONS, src)
+            cg = c.gate.get(c.candidate) if (c.candidate and c.candidate_ahead) else None
+            if cg and not cg["ok"]:
+                out["gate red " + c.candidate[:7]] = Alert("\n".join(cg["tail"]), SESSIONS, src)
+            for name, (tip, files) in c.queue_refused.items():
+                out["queue %s does not apply" % name] = Alert("%s (%s) does not apply on main %s: %s" % (name, tip[:7], (c.origin or "?")[:7], ", ".join(files) or "see supervisor.log"), SESSIONS, src)
+            if c.versions is not None:
+                for sha, h in list(c.versions.held.items()):
+                    if sha in (c.candidate, c.origin):
+                        out["landing held " + sha[:7]] = Alert(h["why"], SESSIONS, src)
+                s = c.versions.refused_once.get(c.versions.sha) if c.versions.sha else None
+                if s:
+                    out["landed refusing once " + c.versions.sha[:7]] = Alert("\n".join(s["asks"]), SESSIONS, src)
+            if c.nightly and not c.nightly.get("ok") and c.nightly.get("sha") == c.head:
+                out["nightly suite red " + c.nightly["sha"][:7]] = Alert("\n".join(c.nightly.get("tail") or []), SESSIONS, src)
+            return out
+
+        def code_look(src):                        # the door asked of the candidate and of main, the promotion and the pull, at the code duty's last tick
+            out = {}
+            for where, (sha, why) in list(c.held.items()):
+                out["held " + sha[:7]] = Alert("held: %s has no review; a review or the owner's `land %s` opens it (origin/%s: %s)" % (sha[:7], sha[:7], where, "; ".join(why)), SESSIONS, src)
+            if c.candidate_ahead and c.promote and c.promote.get("sha") == c.candidate and not c.promote["ok"]:
+                out["promotion failing"] = Alert(c.promote["text"], SESSIONS, src)
+            if c.pull and not c.pull["ok"] and c.behind_now():
+                out["pull not fast-forward"] = Alert(c.pull["text"], SESSIONS, src)
+            return out
+
+        def queue_look(src):                       # what the queue's last look found held
+            return {"held " + tip[:7]: Alert("held: %s has no review; a review or the owner's `land %s` opens it (%s: %s)" % (tip[:7], tip[:7], name, "; ".join(why)), SESSIONS, src)
+                    for name, (tip, why) in c.queue_held.items()}
+
+        fetch_long = bool(c.fetch_err_since and now - c.fetch_err_since > FETCH_FAILING_AFTER)
+        ev.add("the kept verdicts", kept_verdicts("the kept verdicts") if c.reads > 0 else None)
+        ev.add("the code duty's look", code_look("the code duty's look") if c.looked_at is not None else None)
+        ev.add("the queue's look", queue_look("the queue's look") if c.queue_held is not None else None)
+        ev.add("the fetch", ({"fetch failing": Alert(c.fetch_err or "", SESSIONS, "the fetch")} if fetch_long else {})
+               if fetch_long or (c.fetch_at is not None and c.fetch_err_since is None) else None)   # known once a fetch answers, or one has failed past its hour
         for ch in self.children:
-            if ch.paused_until > time.time():
-                ev["%s keeps dying" % ch.name] = Alert("last exit %s" % json.dumps(ch.last), SESSIONS)
-            if ch.block_reason and not ch.alive():
-                ev["%s not started" % ch.name] = Alert(ch.block_reason, SESSIONS)
+            src = "%s's crashes" % ch.name                                   # kept across restarts (crashes_<name>.json)
+            ev.add(src, {"%s keeps dying" % ch.name: Alert("last exit %s" % json.dumps(ch.last), SESSIONS, src)} if ch.paused_until > now else {})
+            src = "%s's start" % ch.name                                     # known once it has started or been refused a start since this supervisor was born
+            ev.add(src, ({"%s not started" % ch.name: Alert(ch.block_reason, SESSIONS, src)} if ch.block_reason and not ch.alive() else {})
+                   if ch.started is not None or ch.block_reason is not None else None)
         if self.probe is not None:
-            ev.update(self.probe.events())
+            ev.merge(self.probe.events())
         troubles = {}
+        if self.books is None:
+            self.books = self.read_books()
         for b in self.books:
-            if b.get("status") in ("halted", "in trouble"):
-                ev["book %s %s" % (b["name"], b.get("status"))] = Alert(b.get("reason", ""), OWNER)
-                troubles["book %s %s" % (b["name"], b.get("status"))] = b.get("trouble")
+            src = "the book %s" % b["name"]
+            key = "book %s %s" % (b["name"], b.get("status"))
+            if b.get("status") == "unreadable":
+                ev.add(src, None)
+            elif b.get("status") in ("halted", "in trouble"):
+                ev.add(src, {key: Alert(b.get("reason", ""), OWNER, src)})
+                troubles[key] = b.get("trouble")
+            else:
+                ev.add(src, {})
         import rounds
-        for name, why in rounds.failing().items():                  # A LOOP'S ROUND IS SAID: every looping child's failing round, at once, until one passes (rounds.said)
-            ev["%s failing" % name] = Alert(why, SESSIONS)
+        ev.add("the rounds", {"%s failing" % name: Alert(why, SESSIONS, "the rounds") for name, why in rounds.failing().items()})   # A LOOP'S ROUND IS SAID: every looping child's failing round, at once, until one passes (rounds.said)
         import refresh
         why = refresh.failing()
-        if why:
-            ev["refresh build failing"] = Alert(why, SESSIONS)
+        ev.add("the refresh", {"refresh build failing": Alert(why, SESSIONS, "the refresh")} if why else {})
         why = refresh.newest_wrong()
-        if why:
-            ev["a served candle is not the vendor's"] = Alert(why, SESSIONS)
+        ev.add("the served candles", {"a served candle is not the vendor's": Alert(why, SESSIONS, "the served candles")} if why else {})
         if any(ch.name == "backup" for ch in self.children):
             import backup
             why = backup.failing()
-            if why:
-                ev["backup failing"] = Alert(why, SESSIONS)
-        return {k: Alert("%s\n\nWHAT RESUMES IT: %s" % (v, self.what_next(k, v, troubles.get(k))), v.to) for k, v in ev.items()}
+            ev.add("the backup", {"backup failing": Alert(why, SESSIONS, "the backup")} if why else {})
+        return Standing({k: Alert("%s\n\nWHAT RESUMES IT: %s" % (v, self.what_next(k, v, troubles.get(k))), v.to, v.source) for k, v in ev.items()}, ev.unread)
 
     def tick(self):
         for ch in list(self.children):
@@ -2104,7 +2184,7 @@ class Supervisor:
                              "uptime_s": round(time.time() - self.started), "born": self.born, "loaded_files_changed": list(self.loaded_changed), "live": str(self.live)},
               "code": self.code.status(), "children": [ch.status() for ch in self.children],
               "experience": {"probe": self.probe.last, "service_level": self.probe.service_level(), "standing": self.probe.standing} if self.probe is not None else None, "gateway": self.gateway, "books": self.books, "trader": trader_round(),
-              "notify": {"configured": self.notifier.configured(), "popups": True, "active": sorted(active),
+              "notify": {"configured": self.notifier.configured(), "popups": True, "active": sorted(active), "unread": sorted(active.unread),   # the sources not read yet: what they bore is kept as said, neither told again nor forgotten
                          "own": [{"key": k, "text": str(t)} for k, t in sorted(active.items()) if t.to == OWNER]},
               "events": self.events[-50:], "logs": sorted(log_files()), "disk": self.disk}
         with self.lock:
@@ -2531,7 +2611,11 @@ def _probe_rig(check, tmp):
     check("...and more than one in a hundred over the standard is an alert, naming the slowest and the release", "/backtest?x" in said and "bbbbbbb" in said, said)
     lines[0].update(over=1, slowest=4.0, routes={"/backtest": [100, 1, 4.0]})
     slo.write_text("\n" + "\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
-    check("...one in a hundred is not (the release that raised it, calm on its own hour)", "service level missed" not in q.events(now=now))
+    check("...one in a hundred raises none, but the alert standing stays while its release's hour still holds an ask over the standard, in its words as they stand",
+          "1 of the 100 asks" in q.events(now=now).get("service level missed", ""), q.events(now=now))
+    lines[0].update(over=0, slowest=2.0, routes={"/backtest": [100, 0, 2.0]})
+    slo.write_text("\n" + "\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+    check("...and an hour of the release that raised it holding no ask over the standard ends it", "service level missed" not in q.events(now=now))
     answering[0] = None
     check("...none answering, nothing judged", q.service_level(now=now)["asks"] == 0 and "service level missed" not in q.events(now=now))
     # still 16.9 s on 360db65 at 14:31, and 0.27 s on 8eb7c3e from 14:48.
@@ -2561,6 +2645,134 @@ def _probe_rig(check, tmp):
           all(seen[t_] and "held" in seen[t_] for t_ in held) and bool(restarted) and restarted.get("route") == "/books", [(t_, (seen[t_] or "")[-90:]) for t_ in held[:3]])
     check("...CLEARED once 8eb7c3e's first minute serving /books within the standard (14:48) has ended, and calm after it - at 15:28:18 too, where the rolling hour over two releases alerted on 14:31's ask",
           not any(seen[t_] for t_ in after) and seen[jst("15:28:18")] is None and not (kept_replay.read_text(encoding="utf-8") if kept_replay.exists() else "").strip("{} \n"), [(t_, seen[t_]) for t_ in after if seen[t_]][:3])
+
+
+def _ends_rig(check, tmp, slog):
+    """AN ALERT ENDS WHEN ITS FACT IS KNOWN TO HAVE ENDED. (a) A supervisor born with alerts already said (the told file holds their keys):
+    before each source's first reading nothing of it is said and nothing forgotten; after it, what still stands is not said again, what
+    ended is forgotten and its return said - the queue's look, the code duty's look, the fetch, the probe, a child's start, a book.
+    (b) The service level over a run of minutes: one slow ask is told once while the hour's count rises through a hundred and falls back;
+    a second after the first has left the hour is told again; an hour holding no ask over the standard ends it. (c) A person's alert across a
+    restart: a halted book standing at birth is not popped again; an unreadable book's folder ends nothing; a new halt pops once."""
+    said = lambda: [json.loads(x)["key"] for x in alerts_file().read_text(encoding="utf-8").splitlines()] if alerts_file().exists() else []
+    a1, a2, m1, r1 = "a" * 40, "b" * 40, "c" * 40, "e" * 40
+    born_keys = ["held " + a1[:7], "held " + a2[:7], "held " + m1[:7], "fetch failing", "probe failing", "rigkid not started", "rigkid keeps dying", "book rig_owner halted", "queue queue/r does not apply"]
+    nb = Notifier(slog, send=lambda s_, b_: None, popup=lambda t_, b_: True)
+    nb.sync(Standing({"held " + a1[:7]: Alert("held a", SESSIONS, "the queue's look"), "held " + a2[:7]: Alert("held b", SESSIONS, "the queue's look"),
+                      "held " + m1[:7]: Alert("held main", SESSIONS, "the code duty's look"), "fetch failing": Alert("unreachable", SESSIONS, "the fetch"),
+                      "probe failing": Alert("silent", SESSIONS, "the probe"), "rigkid not started": Alert("held by a stranger", SESSIONS, "rigkid's start"), "rigkid keeps dying": Alert("last exit", SESSIONS, "rigkid's crashes"), "queue queue/r does not apply": Alert("f.txt", SESSIONS, "the kept verdicts"),
+                      "book rig_owner halted": Alert("IBKR refused the order", OWNER, "the book rig_owner")}))   # the supervisor before the restart said these
+    books = paths.books_dir(LOCAL)
+    (books / "rig_owner").mkdir(parents=True, exist_ok=True)
+    fileio.write_json(books / "rig_owner" / "state.json", {"status": "halted", "reason": "IBKR refused the order"})
+    kept_write(sup_dir() / "crashes_rigkid.json", {"exits": [], "paused_until": time.time() + 600})   # the child was paused when the supervisor ended: no start is tried at birth
+    kept_write(sup_dir() / "refused.json", {"queue/r": [r1, ["f.txt"]]})   # the queue's refusal of a tip, from before the restart
+    kid = Child("rigkid", [sys.executable, "-c", "pass"], cwd=tmp, blocked=lambda: "held by a stranger")
+    code = Code(tmp, slog, gate_cmds=[])                  # born: no look made, no fetch answered
+    code.git = lambda *a, **k: (1, "", "github cannot be reached")
+    code.batch, code.batch_kept = {"cand": None, "tips": [], "alone": []}, tmp / "batch_ends.json"      # this rig's own queue, apart from the queue rigs before it
+    queued = [("queue/a", a1), ("queue/b", a2), ("queue/r", r1)]
+    code._queued = lambda: list(queued)
+    code.door = lambda sha, _from=(): (None, ["no record points at it"])
+    popped = []
+    sup = Supervisor(live=tmp, children=[kid], code=code, notifier=Notifier(slog, send=lambda s_, b_: None, popup=lambda t_, b_: popped.append(t_) or True), port=0)   # THE RESTART: a new supervisor, the same told file
+    sup.probe = Probe(front=1, ask=lambda path: landing.Reply(secs=0.0, status=0), things=[("menu", "b", "/saved")], slo=tmp / "slo_none_ends.jsonl", kept=tmp / "slo_kept_ends.json")
+    told = lambda: set(sup.notifier.notified)
+    n0 = len(said())
+    ev0 = sup.active_events()
+    sup.notifier.sync(ev0)
+    check("AN ALERT ENDS WHEN ITS FACT IS KNOWN TO HAVE ENDED: a supervisor born with alerts said, before any source is read (the queue's look, the code duty's look, the fetch, the probe, "
+          "a paused child's start): its first sync says nothing and forgets nothing - the halted book, read at once, not popped again",
+          said()[n0:] == [] and set(born_keys) <= told() and popped == [] and {"the queue's look", "the code duty's look", "the fetch", "the probe", "rigkid's start"} <= ev0.unread
+          and "the book rig_owner" not in ev0.unread and "book rig_owner halted" in ev0, (said()[n0:], sorted(told()), sorted(ev0.unread), popped))
+    code.fetch()                                          # one fetch fails: a failure begun before this supervisor was born, of a length not known
+    sup.probe.tick(now=1000.0)                            # one silence: the run it continues is not known
+    code._from_queue()                                    # THE QUEUE'S FIRST LOOK: both tips still held
+    ev1 = sup.active_events()
+    sup.notifier.sync(ev1)
+    check("...after the queue's first look, the tips still held are not said again; one failed fetch and one silent probe since birth are still not known and end nothing; "
+          "the queue's refusal, kept across the restart, is not said again and its tip is neither tried again nor taken for held",
+          said()[n0:] == [] and set(born_keys) <= told() and "the queue's look" not in ev1.unread and {"the fetch", "the probe"} <= ev1.unread
+          and ("held " + a1[:7]) in ev1 and ("held " + a2[:7]) in ev1 and "queue queue/r does not apply" in ev1 and ("held " + r1[:7]) not in ev1, (said()[n0:], sorted(ev1.unread), sorted(ev1)))
+    queued.remove(("queue/b", a2))
+    code._from_queue()
+    sup.notifier.sync(sup.active_events())
+    gone_b = ("held " + a2[:7]) not in told()
+    queued.append(("queue/b", a2))
+    code._from_queue()
+    sup.notifier.sync(sup.active_events())
+    check("...a tip no longer held (its branch gone) is forgotten at the look that finds it gone, and its return is said once", gone_b and said()[n0:] == ["held " + a2[:7]], (gone_b, said()[n0:]))
+    code._duty = lambda: (code.held.update(main=(m1, ["no record points at it"])), False)[1]
+    code.tick()                                           # THE CODE DUTY'S FIRST LOOK: main still held
+    for k_ in (1, 2):
+        sup.probe.tick(now=1000.0 + k_ * PROBE_EVERY)     # three silences running: the run is known, and it stands
+    sup.notifier.sync(sup.active_events())
+    check("...after the code duty's first tick, main still held is not said again; three silences make the probe's run known, and standing it is not said again",
+          said()[n0:] == ["held " + a2[:7]] and {"held " + m1[:7], "probe failing"} <= told(), (said()[n0:], sorted(told())))
+    code.held.pop("main")
+    code._duty = lambda: False
+    code.tick()
+    code.git = lambda *a, **k: (0, "", "")
+    code.fetch()                                          # a fetch answers: the fetch's fact is known, and it is not failing
+    sup.probe.ask = lambda path: landing.Reply(secs=0.1, status=200, code="c1", made="0")
+    sup.probe.tick(now=1000.0 + 3 * PROBE_EVERY)          # a probe answers
+    kid.paused_until = 0.0
+    kid.tick(slog)                                        # the pause over, the start is tried: refused, held by a stranger as before
+    ev2 = sup.active_events()
+    sup.notifier.sync(ev2)
+    check("...main no longer held, a fetch answering and a probe answering end their alerts (forgotten, so a return is said); a child refused its start as before is not said again",
+          not ({"held " + m1[:7], "fetch failing", "probe failing"} & told()) and "rigkid not started" in told() and said()[n0:] == ["held " + a2[:7]]
+          and not ({"the fetch", "the probe", "rigkid's start", "the code duty's look"} & ev2.unread), (sorted(told()), said()[n0:], sorted(ev2.unread)))
+    (books / "rig_owner" / "state.json").write_text("{half a file", encoding="utf-8")
+    sup.books = sup.read_books()
+    ev3 = sup.active_events()
+    sup.notifier.sync(ev3)
+    kept_unread = "book rig_owner halted" in told() and "the book rig_owner" in ev3.unread
+    fileio.write_json(books / "rig_owner" / "state.json", {"status": "running", "reason": ""})
+    sup.books = sup.read_books()
+    sup.notifier.sync(sup.active_events())
+    ended = "book rig_owner halted" not in told()
+    fileio.write_json(books / "rig_owner" / "state.json", {"status": "halted", "reason": "positions disagree"})
+    (books / "rig_new").mkdir(parents=True, exist_ok=True)
+    fileio.write_json(books / "rig_new" / "state.json", {"status": "halted", "reason": "IBKR refused the order"})
+    sup.books = sup.read_books()
+    sup.notifier.sync(sup.active_events())
+    sup.notifier.sync(sup.active_events())
+    check("A PERSON'S ALERT ACROSS A RESTART: a book whose folder cannot be read ends nothing (not known); read again and running, its halt is forgotten; halted again it pops once, and a new halted book pops once",
+          kept_unread and ended and sorted(popped) == ["Orchard: book rig_new halted", "Orchard: book rig_owner halted"],
+          (kept_unread, ended, popped))
+    shutil.rmtree(books / "rig_owner", ignore_errors=True)
+    shutil.rmtree(books / "rig_new", ignore_errors=True)
+    sup.books = sup.read_books()
+    sup.notifier.sync(sup.active_events())
+    # (b) the service level over a run of minutes, through the real notifier: release R, the hour's asks by minute
+    T0, R = 3_000_000.0, "d" * 40
+    asks = {k: 3 for k in range(0, 20)}
+    asks.update({k: 1 for k in range(20, 30)})
+    asks.update({k: 3 for k in range(30, 50)})
+    asks.update({k: 2 for k in range(90, 110)})
+    over = {25: 1, 100: 1}                                # one slow ask at minute 25, another at minute 100
+    slo = tmp / "slo_ends.jsonl"
+    slo.write_text("\n" + "\n".join(json.dumps({"minute": T0 + 60 * k, "code": R, "asks": a, "over": over.get(k, 0), "slowest": 3.4 if over.get(k) else 0.4, "path": "/books" if over.get(k) else "/saved",
+                                                "routes": {"/books" if over.get(k) else "/saved": [a, over.get(k, 0), 3.4 if over.get(k) else 0.4]}}) for k, a in sorted(asks.items())) + "\n", encoding="utf-8")
+    q = Probe(front=1, ask=lambda path: landing.Reply(secs=0.1, status=200, code="c1", made="0"), things=[], answering=lambda: R, slo=slo, kept=tmp / "slo_kept_ends_b.json")
+    nq = Notifier(slog, send=lambda s_, b_: None, popup=lambda t_, b_: True)
+    n1, counts, words = len(said()), {}, {}
+    for n_ in range(1, 200):
+        now_ = T0 + 60 * n_
+        ev_ = q.events(now=now_)
+        nq.sync(ev_)
+        counts[n_] = q.service_level(now=now_)["asks"]
+        words[n_] = ev_.get("service level missed")
+        if n_ == 120:
+            n_second = len([k for k in said()[n1:] if k == "service level missed"])
+    tellings = [k for k in said()[n1:] if k == "service level missed"]
+    first = [n_ for n_ in range(26, 86)]
+    shape = max(counts[n_] for n_ in first) >= 100 and any(counts[n_] < 100 <= counts[m_] and m_ < n_ for n_ in first for m_ in first) and min(counts[n_] for n_ in first) >= 20
+    check("THE SERVICE LEVEL ENDS WHEN ITS HOUR HOLDS NO ASK OVER THE STANDARD: one slow ask is told once while the hour's count rises through a hundred and falls back, standing all its hour "
+          "(its words as they stand), ended once it has left the hour; a second slow ask after it is told again; the calm hour after ends it",
+          shape and all(words[n_] for n_ in first) and words[86] is None and n_second == 2 and len(tellings) == 2 and words[101] and words[199] is None
+          and "1 of the" in words[26] and words[26] != words[45], (shape, [n_ for n_ in first if not words[n_]][:5], len(tellings), n_second, words[86], words[199]))
 
 
 def _versions_rig(check, tmp, py):
@@ -2664,6 +2876,7 @@ def _versions_rig(check, tmp, py):
               fileio.read_json(sup_dir() / "alerts.wait").get("session") == "local_the-rig-session", fileio.read_json(sup_dir() / "alerts.wait"))
         code_ = Code(tmp, Log("rig"), gate_cmds=[])
         code_.versions, code_.candidate, code_.head, code_.origin = v, "ccc", "bbb", "bbb"
+        code_.reads = 1                                   # its heads handed in, as a read of them would give
         sup_ = Supervisor(live=tmp, children=[], code=code_, notifier=Notifier(Log("rig"), send=lambda s_, b_: None, popup=lambda t_, b_: None), port=0)
         ev_ = sup_.active_events()
         import refresh as _rf
@@ -3493,28 +3706,42 @@ def _selftest():
     sent = []
     popped = []
     n = Notifier(slog, send=lambda s, b: sent.append(s), popup=lambda t_, b_: popped.append((t_, b_)) or True)
-    halted = {"book x halted": Alert("boom", OWNER)}
+    halted = Standing({"book x halted": Alert("boom", OWNER, "the book x")})
     n.sync(halted); n.sync(halted)
     check("an alert for a person is sent once while it lasts - the email and the Windows pop-up, each once", sent == ["Orchard: book x halted"] and popped == [("Orchard: book x halted", "boom")], (sent, popped))
-    n.sync({}); n.sync(halted)
+    n.sync(Standing()); n.sync(halted)
     check("an alert that cleared and returned is sent again (and pops again)", len(sent) == 2 and len(popped) == 2, (sent, popped))
     lines_was = len(alerts_file().read_text(encoding="utf-8").splitlines()) if alerts_file().exists() else 0
-    n.sync(dict(halted, **{"gate red abc1234": Alert("suite -> exit 1", SESSIONS)}))
+    n.sync(Standing(dict(halted, **{"gate red abc1234": Alert("suite -> exit 1", SESSIONS, "the kept verdicts")})))
     said_ = [json.loads(x) for x in alerts_file().read_text(encoding="utf-8").splitlines()[lines_was:]]
     check("AN ALERT REACHES WHO ACTS ON IT: a gate red is the sessions' - a line of alerts.jsonl saying so and of supervisor.log, never the pop-up or the email",
           len(sent) == 2 and len(popped) == 2 and [(a["key"], a["to"]) for a in said_] == [("gate red abc1234", SESSIONS)] and any("alert for the sessions: gate red abc1234" in l_ for l_ in tail(slog.path, 20)), (sent, popped, said_))
     try:
-        n.sync({"a bare word": "no one named"})
+        n.sync(Standing({"a bare word": "no one named"}))
         bare = None
     except TypeError as ex:
         bare = str(ex)
     check("...an alert born without who acts on it is refused, and said to no one", bare is not None and "a bare word" in bare and "a bare word" not in alerts_file().read_text(encoding="utf-8"), bare)
+    born_bare = []
+    for args_ in (("w", SESSIONS, ""), ("w", SESSIONS, None)):
+        try:
+            Alert(*args_)
+        except ValueError as ex:
+            born_bare.append(str(ex))
+    try:
+        n.sync({"book x halted": Alert("boom", OWNER, "the book x")})
+        plain = None
+    except TypeError as ex:
+        plain = str(ex)
+    check("...an alert born without the source that bore it is refused at its birth, and the notifier takes only a Standing (the alerts with the sources not read yet)",
+          len(born_bare) == 2 and plain is not None and "Standing" in plain, (born_bare, plain))
     poppedB = []
     nB = Notifier(slog, send=lambda s, b: None, popup=lambda t_, b_: poppedB.append(t_) or True)   # the supervisor restarted: a fresh Notifier
     nB.sync(halted)
-    nB.sync({}); nB.sync(halted)
+    nB.sync(Standing()); nB.sync(halted)
     check("a restarted supervisor keeps what it said: an alert still active is not popped again; once it cleared and returned it is", poppedB == ["Orchard: book x halted"], poppedB)
-    check("no mail config: no email, the pop-up still goes (it needs no account)", (lambda q: (q.sync({"book y halted": Alert("r", OWNER)}), q.popped)[1])(Notifier(slog, cfg_path=tmp / "none.json", popup=lambda t_, b_: True)) == ["book y halted"])
+    check("no mail config: no email, the pop-up still goes (it needs no account)", (lambda q: (q.sync(Standing({"book y halted": Alert("r", OWNER, "the book y")})), q.popped)[1])(Notifier(slog, cfg_path=tmp / "none.json", popup=lambda t_, b_: True)) == ["book y halted"])
+    _ends_rig(check, tmp, slog)
     check("no config = not configured (recorded, not sent)", Notifier(slog, cfg_path=tmp / "none.json", popup=lambda t_, b_: False).configured() is False)
 
     # (d) the status server
