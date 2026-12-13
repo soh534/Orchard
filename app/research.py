@@ -45,8 +45,8 @@ import paths  # noqa: E402
 MODES = {"stand": {"--at": int}, "judge": {"<name>": str, "--at": int}, "ledger": {"--at": int}, "publish": {"<name>": str, "--at": int, "--to": int},
          "stop": {"--at": int}, "--selftest": {}}
 FIGURES = (("gainYr", "gain per year"), ("fall", "worst drawdown"), ("atWork", "time in the market"), ("trades", "trades"))
-KNOWN = ("KNOWN, until its fix lands: an earlier instance still shows prices in units that include splits learned later, and company facts "
-         "stamped at the world's build (share count, sector, trailing earnings) - read them as the world's end knows them")
+KNOWN = ("KNOWN: prices are in the units known at the bench's moment, but company facts are stamped at the world's build (share count, sector, "
+         "trailing earnings) - read them as the world's end knows them")
 MARK = {"X-Orchard-Machine": "1"}                     # the machine's mark (serve.py _machine; app/machine_page.py MARK)
 
 
