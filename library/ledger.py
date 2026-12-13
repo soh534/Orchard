@@ -70,6 +70,11 @@ def heading(status, pending):
     return status
 
 
+class Unreplayable(ValueError):
+    """THE LEDGER CANNOT BE REPLAYED: a line that is not a record, a record the replay cannot apply, a snapshot the records no longer replay
+    to - the ledger's own fact, named where the replay meets it, so whoever catches it knows what failed (the trader's trouble kind)."""
+
+
 def state_dir(root, name):
     d = Path(root) / name
     d.mkdir(parents=True, exist_ok=True)
@@ -101,10 +106,13 @@ def read(root, name):
     if not p.exists():
         return []
     out = []
-    for ln in fileio.read_text(p).splitlines():        # whole: the account layer's repair replaces a book's ledger
+    for i, ln in enumerate(fileio.read_text(p).splitlines()):        # whole: the account layer's repair replaces a book's ledger
         ln = ln.strip()
         if ln:
-            out.append(json.loads(ln))
+            try:
+                out.append(json.loads(ln))
+            except ValueError as ex:
+                raise Unreplayable("ledger %s: line %d is not a record (%s)" % (name, i + 1, ex)) from ex
     return out
 
 
@@ -233,7 +241,7 @@ def replay(name, capital, records):
             held = st.positions.get(key)
             if r["side"] == "BUY":
                 if held is not None and held.qty > 0 and (not coid or held.coid != coid) and r.get("why") not in ("resize", "flatten"):   # a resize buy adds to a held position under its own id (the capital command)
-                    raise ValueError("ledger %s: a buy of %s while held (%s)" % (name, tk, r["t"]))
+                    raise Unreplayable("ledger %s: a buy of %s while held (%s)" % (name, tk, r["t"]))
                 if held is None:
                     st.positions[key] = Position(tk, q, px, r["t"], r.get("why", "turn"), coid, sleeve)
                 elif held.qty > 0:
@@ -254,7 +262,7 @@ def replay(name, capital, records):
                     held.qty -= q; held.entry = px; held.t = r["t"]; held.why = r.get("why", "turn"); held.coid = coid
                 st.cash += q * px
             else:
-                raise ValueError("ledger %s: a fill with side %r" % (name, r["side"]))
+                raise Unreplayable("ledger %s: a fill with side %r" % (name, r["side"]))
             if key in st.positions and st.positions[key].qty == 0:
                 del st.positions[key]
         elif k == "pick":
@@ -267,7 +275,7 @@ def replay(name, capital, records):
             elif r["cmd"] == "capital":
                 pass                                              # acted on: the capital record that follows carries the effect
             else:
-                raise ValueError("ledger %s: command %r" % (name, r["cmd"]))
+                raise Unreplayable("ledger %s: command %r" % (name, r["cmd"]))
         elif k == "halt":
             st.status = "halted"; st.reason = r.get("reason", "")
         elif k == "capital":                                          # THE ALLOCATION MOVES (2026-09-28, the capital command): the difference enters or leaves the cash
@@ -296,7 +304,7 @@ def replay(name, capital, records):
         elif k == "sync":
             pass                                              # THE RECONCILE'S DEEDS (2026-09-29): what was cancelled or re-placed at the broker to match the intent - a fact about orders, no effect on the state
         else:
-            raise ValueError("ledger %s: record kind %r" % (name, k))
+            raise Unreplayable("ledger %s: record kind %r" % (name, k))
     return st
 
 
@@ -360,12 +368,12 @@ def load_state(root, name, capital, log=None):
         else:
             n = int(snap.get("n", len(recs)))
             if n > len(recs):
-                raise ValueError("book %s: the ledger holds %d records, the snapshot was replayed from %d - records are missing - stop and look" % (name, len(recs), n))
+                raise Unreplayable("book %s: the ledger holds %d records, the snapshot was replayed from %d - records are missing - stop and look" % (name, len(recs), n))
             seen = asdict(replay(name, capital, recs[:n]))
             a, b = {k: v for k, v in snap["state"].items() if k != "name"}, {k: v for k, v in seen.items() if k != "name"}   # THE NAME IS THE FOLDER'S, NOT THE LEDGER'S (2026-09-29): a renamed folder's snapshot names the old book; the records replay the same
             if a != b:                                             # the records the snapshot stood on no longer replay to it: the ledger was changed under it
                 diff = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
-                raise ValueError("book %s: the snapshot disagrees with the ledger's replay of its %d records on %s (snapshot %s, replay %s) - stop and look"
+                raise Unreplayable("book %s: the snapshot disagrees with the ledger's replay of its %d records on %s (snapshot %s, replay %s) - stop and look"
                                  % (name, n, diff, {k: a.get(k) for k in diff}, {k: b.get(k) for k in diff}))
             if n < len(recs):                                      # the ledger grew after the snapshot (2026-09-29: fills appended while the replay was refusing them): a cache behind, not a disagreement
                 if log:

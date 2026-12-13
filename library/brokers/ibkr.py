@@ -7,7 +7,7 @@ fills read back from the account. Two ways in, one code path (ibind either way):
   - the CLIENT PORTAL GATEWAY (IBKR's Java program on the trader's machine, logged into ONCE in a browser at https://localhost:5000
     as the paper user): `.local/ibkr/paper.json` = {"gateway": true, "port": 5000}. THE SESSION HAS ONE OWNER (2026-09-29):
     app/gateway.py --own logs in, keeps it alive and writes its fact (library/brokers/session.py); this adapter only reads the
-    fact - not ready = SessionNotReady and the round waits - and rebuilds its client when the session's generation moved.
+    fact - not ready = the broker did not answer (BrokerDidNotAnswer) and the round waits - and rebuilds its client when the session's generation moved.
 The account is the one the session sees (a paper account's number starts with DU).
 
 What goes to IBKR each evening, per name (books.Order -> ibind.OrderRequest):
@@ -39,7 +39,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import fileio
-from brokers.base import Broker, NotAcceptedYet
+from brokers.base import Broker, BrokerDidNotAnswer, NotAcceptedYet
 from brokers import session as S
 from books import Fill, Order
 import books as B
@@ -51,21 +51,31 @@ import env  # noqa: E402,F401                        # where this process stands
 IBKR_DIR = paths.IBKR                              # the instance's own state (2026-09-26): a verify instance never touches the live memory
 
 
-class SessionNotReady(RuntimeError):
-    """The broker session is not usable right now (the owner's fact says so): the round waits; nothing here logs in."""
-
-
-def session_lost(ex):
-    """An IBKR answer that says the session is gone (401) - the owner will see it within a check; the caller waits, never logs in."""
-    code = getattr(ex, "status_code", None)
-    return code == 401 or " 401 " in str(ex) or ":: 401 ::" in str(ex)
-
-
-def session_problem(ex):
-    return isinstance(ex, SessionNotReady) or session_lost(ex)
-
-
 ACCOUNTS_FIRST = "Please query /accounts first"   # the gateway's answer to an iserver read in a brokerage session that has not had its accounts call
+
+
+def _unanswered(method, ex):
+    """WHY THE BROKER DID NOT ANSWER THIS REQUEST, or None when what came back is an answer, or when a write's fate is unknown. Read from
+    what ibind raises (ibind.base.rest_client._request / _process_response, 0.1.23): no reply after its retries is a TimeoutError; no
+    connection after its retries an ExternalBrokerError whose cause is the connection's error; an HTTP answer an ExternalBrokerError
+    carrying its status_code. The session refused it - 401, or the gateway's accounts-first answer - at any method: the broker never took
+    the request. No reply, no connection or a 5xx - at a question alone (GET): a write may have been taken, and is not this."""
+    import requests
+    from ibind.support.errors import ExternalBrokerError
+    code = ex.status_code if isinstance(ex, ExternalBrokerError) else None
+    if code == 401:
+        return "the session is gone (401)"
+    if code is not None and code >= 500 and ACCOUNTS_FIRST in str(ex):
+        return "the brokerage session ended under the client: the gateway asked for its accounts call again"
+    if str(method).upper() != "GET":
+        return None
+    if isinstance(ex, TimeoutError):
+        return "no reply in time"
+    if code is None and isinstance(ex, ExternalBrokerError) and isinstance(ex.__cause__, (ConnectionError, requests.ConnectionError, requests.exceptions.ChunkedEncodingError)):
+        return "no connection"
+    if code is not None and code >= 500:
+        return "it answered %d" % code
+    return None
 
 
 def _needs_accounts(endpoint):
@@ -86,8 +96,11 @@ def client_class():
     iserver read in a session it is made, and any accounts call made is kept as the session's answer. A brokerage session ends
     under a client: IBKR ends it (13 of 13 times since 09-29 the answer came 0-29 s before the owner's next check saw the session
     'not connected'), or one is made new under an authenticated status. Either way the gateway's own answer says the call was made
-    in a session that is gone: the client forgets it and raises SessionNotReady - the round waits, as for every session problem
-    (the owner's to mend), and the next read makes the call first in the session that stands. Never a caller's duty."""
+    in a session that is gone: the client forgets it and the broker did not answer (BrokerDidNotAnswer) - the round waits, the owner's
+    to mend, and the next read makes the call first in the session that stands. Never a caller's duty.
+    THE BROKER DID NOT ANSWER IS NAMED HERE, WHERE THE ANSWER IS BORN: every request of every IBKR client passes this one class, so what
+    came back is read once (_unanswered) - a request that got no answer and changed nothing at the broker raises BrokerDidNotAnswer with
+    what was asked and the broker's own words; an answer, and a write whose answer did not come, are raised as they came."""
     if _CLIENT_CLASS:
         return _CLIENT_CLASS[0]
     from ibind import IbkrClient
@@ -103,20 +116,21 @@ def client_class():
             return self._accounts
 
         def request(self, method, endpoint, *a, **k):
-            if str(endpoint).strip("/") == "iserver/accounts":
-                r = IbkrClient.request(self, method, endpoint, *a, **k)
-                self._accounts = r.data
-                return r
-            if not _needs_accounts(endpoint):
-                return IbkrClient.request(self, method, endpoint, *a, **k)
-            self.accounts()
+            path = str(endpoint).strip("/")
+            if _needs_accounts(path):
+                self.accounts()
             try:
-                return IbkrClient.request(self, method, endpoint, *a, **k)
-            except ExternalBrokerError as ex:
-                if ACCOUNTS_FIRST not in str(ex):
+                r = IbkrClient.request(self, method, endpoint, *a, **k)
+            except (ExternalBrokerError, TimeoutError) as ex:
+                if ACCOUNTS_FIRST in str(ex):
+                    self._accounts = None                # the brokerage session the call was made in has ended
+                why = _unanswered(method, ex)
+                if why is None:
                     raise
-                self._accounts = None                    # the brokerage session the call was made in has ended
-                raise SessionNotReady("the brokerage session ended under the client: the gateway asked for its accounts call again (%s)" % str(endpoint).strip("/")) from ex
+                raise BrokerDidNotAnswer("%s %s: %s :: %s: %s" % (str(method).upper(), path, why, type(ex).__name__, str(ex)[:400])) from ex
+            if path == "iserver/accounts":
+                self._accounts = r.data
+            return r
 
     _CLIENT_CLASS.append(Brokerage)
     return Brokerage
@@ -220,7 +234,7 @@ class Ibkr(Broker):
 
     def client(self):
         """THE CLIENT FOLLOWS THE SESSION (2026-09-29): the owner (app/gateway.py --own) logs in and keeps the session; this adapter
-        reads its fact - not ready = SessionNotReady, the round waits, nothing here logs in, tickles or probes - and rebuilds its
+        reads its fact - not ready = the broker cannot be asked (BrokerDidNotAnswer), the round waits, nothing here logs in, tickles or probes - and rebuilds its
         ibind client when the session's generation moved (a new brokerage session forgets the suppressed questions and the accounts
         call). The OAuth path (the live login's self-service tokens) keeps its own keep-alive: that session is the client's."""
         if self._client is None or self._gen is not None:      # built here, not injected: it follows the session
@@ -228,7 +242,7 @@ class Ibkr(Broker):
             if cfg.get("gateway"):
                 f = (self._session or S.read)()
                 if not S.ready(f):
-                    raise SessionNotReady("the broker session is not ready: %s" % S.phrase(f))
+                    raise BrokerDidNotAnswer("the broker session is not ready: %s" % S.phrase(f))
                 if self._client is None or self._gen != f.get("generation"):
                     self._client = (self._factory or _gateway_client)(cfg)
                     self._gen = f.get("generation")
@@ -765,18 +779,16 @@ def _selftest():
     sess["ok"] = False
     try:
         bs.client(); raised = None
-    except SessionNotReady as ex:
+    except BrokerDidNotAnswer as ex:
         raised = str(ex)
-    chk("the session not ready: SessionNotReady with the owner's words, nothing built", raised and "lost" in raised and len(made) == 2, raised)
-    from ibind.support.errors import ExternalBrokerError
-    chk("a 401 from IBKR is a lost session; any other error is not", session_lost(ExternalBrokerError("x", status_code=401)) and not session_lost(RuntimeError("x")) and session_problem(SessionNotReady("y")))
+    chk("the session not ready: the broker did not answer, with the owner's words, nothing built", raised and "lost" in raised and len(made) == 2, raised)
     # THE ACCOUNTS CALL IS THE CLIENT'S (2026-11-07, the books in trouble at 15:10:12): the gateway at the wire - IBKR's own client
     # code above it, its HTTP answers as the gateway gave them - whose brokerage session is made new under the client
     import requests as _rq
 
     class _Wire:
         def __init__(self):
-            self.made, self.asked = False, []
+            self.made, self.asked, self.fail = False, [], {}   # fail: (method, path) -> what the wire does instead of answering - "timeout", "refused", or an HTTP status
 
         def restart(self):
             self.made = False                            # a new brokerage session, the status authenticated throughout: the owner's generation does not move
@@ -786,6 +798,14 @@ def _selftest():
             self.asked.append(path)
             r = _rq.models.Response()
             r.url, r.status_code, r.reason, r._content = url, 200, "OK", b"[]"
+            how = self.fail.get((method, path))
+            if how == "timeout":
+                raise _rq.exceptions.ReadTimeout("HTTPSConnectionPool(host='127.0.0.1', port=5000): Read timed out. (read timeout=10)")
+            if how == "refused":
+                raise _rq.exceptions.ConnectionError("HTTPSConnectionPool(host='127.0.0.1', port=5000): Max retries exceeded (Caused by NewConnectionError: [WinError 10061] No connection could be made because the target machine actively refused it)")
+            if how is not None:
+                r.status_code, r.reason, r._content = how, {400: "Bad Request", 401: "Unauthorized", 404: "Not Found", 500: "Internal Server Error", 503: "Service Unavailable"}[how], b'{"error":"the wire\'s answer"}'
+                return r
             if path == "iserver/accounts":
                 self.made = True
                 r._content = b'{"accounts": ["ABC000000"], "selectedAccount": "ABC000000"}'
@@ -820,8 +840,8 @@ def _selftest():
     except Exception as ex:
         said3 = ex
     n2 = len(w3.asked); got3 = bw3.settle("2026-11-06")
-    chk("the brokerage session made new under the client (the owner's generation unmoved): the read the gateway refuses is a session problem - the round waits, never trouble - and the next read makes the accounts call first in the session that stands",
-        said3 is not None and session_problem(said3) and isinstance(said3, SessionNotReady) and got3 == [] and w3.asked[n2:][:1] == ["iserver/accounts"] and len(wires) == 1, (repr(said3), w3.asked[n2:]))
+    chk("the brokerage session made new under the client (the owner's generation unmoved): the read the gateway refuses is the broker not answering - the round waits, never trouble - and the next read makes the accounts call first in the session that stands",
+        said3 is not None and isinstance(said3, BrokerDidNotAnswer) and "accounts call again" in str(said3) and got3 == [] and w3.asked[n2:][:1] == ["iserver/accounts"] and len(wires) == 1, (repr(said3), w3.asked[n2:]))
     gen["g"] = 2; bw3.settle("2026-11-06")
     chk("a new generation: a new client, its first iserver read again preceded by its accounts call", len(wires) == 2 and wires[-1].asked[0] == "iserver/accounts" and wires[-1].asked.count("iserver/accounts") == 1, wires[-1].asked)
     cv = wired({"port": 5000}); wv = wires[-1]
@@ -833,7 +853,51 @@ def _selftest():
         saidv = ex
     nv = len(wv.asked); view2 = cv.account_summary("ABC000000").data
     chk("the app server's account view needs no accounts call of its own: its orders, trades and summary answer in a fresh session, and after the session is made new the summary answers once the refused read has said so",
-        view1[2] == {"netLiquidationValue": 100000} and wv.asked[0] == "iserver/accounts" and isinstance(saidv, SessionNotReady) and view2 == {"netLiquidationValue": 100000} and wv.asked[nv:][:1] == ["iserver/accounts"], (wv.asked, repr(saidv)))
+        view1[2] == {"netLiquidationValue": 100000} and wv.asked[0] == "iserver/accounts" and isinstance(saidv, BrokerDidNotAnswer) and view2 == {"netLiquidationValue": 100000} and wv.asked[nv:][:1] == ["iserver/accounts"], (wv.asked, repr(saidv)))
+    # THE BROKER DID NOT ANSWER IS NAMED IN THE CLIENT (the 2026-12-13 alerts: a read that timed out, then answered 500 and 503, was filed with
+    # Orchard's own defects): the gateway at the wire, IBKR's own client code above it (its retries off: the shape after them is the same),
+    # each request met once with each way of not answering, and the answers that are answers
+    cs = wired({"port": 5000}); ws = wires[-1]; cs._max_retries = 0
+    cs.accounts()
+    trades, orders, order1 = "iserver/account/trades", "iserver/account/ABC000000/orders", "iserver/account/ABC000000/order/7"
+
+    def met(method, path, how):
+        ws.fail = {(method, path): how}
+        try:
+            cs.request(method, path)
+            return None
+        except Exception as ex:
+            return ex
+        finally:
+            ws.fail = {}
+    shapes = {("GET", "timeout"): met("GET", trades, "timeout"), ("GET", "refused"): met("GET", trades, "refused"), ("GET", 500): met("GET", trades, 500),
+              ("GET", 503): met("GET", trades, 503), ("GET", 401): met("GET", trades, 401), ("GET", 400): met("GET", trades, 400), ("GET", 404): met("GET", trades, 404),
+              ("POST", "timeout"): met("POST", orders, "timeout"), ("POST", "refused"): met("POST", orders, "refused"), ("POST", 500): met("POST", orders, 500),
+              ("POST", 503): met("POST", orders, 503), ("POST", 401): met("POST", orders, 401), ("DELETE", 503): met("DELETE", order1, 503), ("DELETE", "timeout"): met("DELETE", order1, "timeout")}
+    named = {k: (type(v).__name__ if v is not None else None) for k, v in shapes.items()}
+    chk("A QUESTION NOT ANSWERED IS THE BROKER NOT ANSWERING: a read that times out (ibind's TimeoutError after its retries), finds no connection, is answered 500 or 503, or finds the session gone (401) - each BrokerDidNotAnswer, saying what was asked and the broker's own words",
+        all(named[("GET", h)] == "BrokerDidNotAnswer" for h in ("timeout", "refused", 500, 503, 401))
+        and all(("GET %s" % trades) in str(shapes[("GET", h)]) for h in ("timeout", "refused", 500, 503, 401))
+        and "no reply in time" in str(shapes[("GET", "timeout")]) and "Reached max retries" in str(shapes[("GET", "timeout")]) and "no connection" in str(shapes[("GET", "refused")])
+        and ":: 500 ::" in str(shapes[("GET", 500)]) and ":: 503 ::" in str(shapes[("GET", 503)]) and "401" in str(shapes[("GET", 401)]), named)
+    chk("AN ANSWER IS AN ANSWER: a read refused with 400 or 404 is raised as IBKR's own error, never the broker not answering",
+        named[("GET", 400)] == "ExternalBrokerError" and named[("GET", 404)] == "ExternalBrokerError", named)
+    chk("A WRITE NOT ANSWERED STAYS AS LOUD AS IT WAS: an order placed or cancelled that times out, finds no connection, or is answered 500 / 503 is raised as ibind raised it (the broker may have taken it); a write the session refused (401) never reached the broker - the broker not answering, as before",
+        named[("POST", "timeout")] == "TimeoutError" and named[("POST", "refused")] == "ExternalBrokerError" and named[("POST", 500)] == "ExternalBrokerError" and named[("POST", 503)] == "ExternalBrokerError"
+        and named[("DELETE", 503)] == "ExternalBrokerError" and named[("DELETE", "timeout")] == "TimeoutError" and named[("POST", 401)] == "BrokerDidNotAnswer", named)
+    ws.restart()
+    try:
+        cs.request("POST", orders); acc_w = None
+    except Exception as ex:
+        acc_w = ex
+    ws.fail = {("GET", "iserver/accounts"): 503}
+    try:
+        cs.request("POST", orders); acc_q = None
+    except Exception as ex:
+        acc_q = ex
+    ws.fail = {}
+    chk("a write in a brokerage session made new under the client: the gateway's accounts-first refusal is the broker not answering (it never took the order); the next write first asks the accounts call, and that call unanswered (503) is the broker not answering - the write never sent",
+        isinstance(acc_w, BrokerDidNotAnswer) and "accounts call again" in str(acc_w) and isinstance(acc_q, BrokerDidNotAnswer) and "GET iserver/accounts" in str(acc_q) and ws.asked[-1] == "iserver/accounts", (repr(acc_w), repr(acc_q), ws.asked[-3:]))
     # THE CANCEL FOR A BOOK WHOSE NAME CARRIES AN UNDERSCORE (2026-09-29, the double sell's cause)
     fake4 = _FakeClient(); bu = Ibkr(config="paper.json", clock=_SAT, client=fake4, store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "u.json", book="sphb_paper"); bu.client()
     bu.place("2026-09-24", [Order(ticker="SPHB", side="BUY", type="STP", level=152.15, qty=657, why="re-entry", coid="sphb_paper_SPHB_20260924_reentry",

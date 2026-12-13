@@ -21,6 +21,13 @@ class NotAcceptedYet(Exception):
     ET, taken at 16:06-16:08). Not a failure: the orders stand in the book's ledger and the reconcile places them again next round."""
 
 
+class BrokerDidNotAnswer(Exception):
+    """THE BROKER DID NOT ANSWER, AND ASKING CHANGED NOTHING AT IT: a question (a read) that got no reply in time, no connection, or a
+    5xx; or any request the session refused before the broker took it (the session gone, or not ready to be asked). Named by the adapter's
+    one client where the answer is born, with the broker's own words and what was asked. The round waits and asks again: nothing at the
+    broker is unknown. A write whose answer did not come is never this - the broker may have taken it - and stays what it was."""
+
+
 class Broker:
     mode = "base"
 
