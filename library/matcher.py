@@ -526,9 +526,9 @@ def last_close(src, name, e, cal):
     what a security held outright stands at after it (strategy.held_outright, the benchmark)."""
     recs = src.records(name)
     for k, op, cl in XT.sessions_closed_by(cal, e):
-        lv = _Levels(recs, k).get(0)
-        if lv is not None:
-            top = _day_cols(lv, k, op, cl)
+        levels = _Levels(recs, k)
+        if levels.get(0) is not None:
+            top = levels.day(0, op, cl)
             whole = np.flatnonzero((top["start"] <= op) & (top["end"] >= cl))
             if len(whole):
                 return float(top["c"][whole[0]]), int(op), int(cl)
@@ -685,12 +685,12 @@ def open_moment(levels, k, p0, op, cl):
     fact): the start of the first traded record at or after p0 inside the session [op, cl), in the deepest record holding day k (levels:
     the name's records holding it, largest first; a stored candle with no close is no record) - p0 itself where none holds it. The
     matcher's at-open stamp and the served open (open_moments, /candles?opens=1) are this one function; None where no record holds the day."""
-    deepest, i = None, 0
+    i = 0
     while levels.get(i) is not None:
-        deepest, i = levels.get(i), i + 1
-    if deepest is None:
+        i += 1
+    if i == 0:
         return None                                           # no record holds the day: nothing opened (the matcher never asks there - its session is not opened)
-    cols = _day_cols(deepest, k, op, cl)
+    cols = levels.day(i - 1, op, cl)                          # the deepest record's day, read once for the session however often its open is asked
     starts = np.maximum(cols["start"], op)
     j = int(np.searchsorted(starts, p0, side="left"))
     return int(starts[j]) if j < len(starts) else int(p0)
@@ -717,6 +717,15 @@ class _Levels:
 
     def __init__(self, recs, k):
         self._recs, self._k, self._got, self._next = recs, k, [], 0
+        self._days = {}
+
+    def day(self, i, op, cl):
+        """THE i-TH RECORD'S CANDLES OF THE DAY inside its session [op, cl) (_day_cols), read once: every reader of the session - its largest
+        record, the walk into a finer one, the moment its open was set (asked at each coarse candle) - asks the levels, never the store
+        again. A _Levels is one trading day's: its session is one."""
+        if i not in self._days:
+            self._days[i] = _day_cols(self.get(i), self._k, op, cl)
+        return self._days[i]
 
     def get(self, i):
         while len(self._got) <= i and self._next < len(self._recs):
@@ -734,7 +743,7 @@ def _session(b, name, k, op, cl, t0, t1, recs, finest, cal, mode, unclear, stats
         if cl <= t1:
             bb.orders = [od for od in bb.orders if od.session != op]
         return bb, []
-    top = _day_cols(levels.get(0), k, op, cl)
+    top = levels.day(0, op, cl)
     whole = np.flatnonzero((top["start"] <= op) & (top["end"] >= cl))
     auction = float(top["c"][whole[0]]) if len(whole) else None   # the closing auction: the close of the candle that holds the whole session
     if cl <= t1 and auction is None and any(od.kind == "MOC" and od.session == op for od in bb.orders):
@@ -748,7 +757,7 @@ def _session(b, name, k, op, cl, t0, t1, recs, finest, cal, mode, unclear, stats
 def _level(b, name, session, k, levels, i, lo, hi, op, cl, finest, mode, unclear, stats, cols=None):
     """The candles of the i-th record holding day k (levels) inside the stretch [lo, hi) of the session, in time order (see advance)."""
     rec = levels.get(i)
-    cols = _day_cols(rec, k, op, cl) if cols is None else cols
+    cols = levels.day(i, op, cl) if cols is None else cols
     if rec.size == finest:
         if stats is not None:
             stats["finest"] = stats.get("finest", 0) + 1
@@ -1147,8 +1156,9 @@ def _selftest():
             self.size, self._c = size, c_
         def read(self, k0, k1):
             return dict(self._c)
-    class _L:                                                  # the records holding the day, largest first
+    class _L(_Levels):                                         # the records holding the day, largest first (the day's reads the levels' own: day)
         def __init__(self, *rs):
+            super().__init__(rs, 0)
             self._rs = rs
         def get(self, i):
             return self._rs[i] if i < len(self._rs) else None
@@ -1172,6 +1182,23 @@ def _selftest():
     t_w = walked.fills[0]["t"] if len(walked.fills) else None
     chk("THE MOMENT THE OPEN WAS SET: a day whose first traded minute starts a minute after the session's open - a fill at the open settled on the day's record and one walked on its minutes both take that minute's start; with no deeper record than the day's, the session's open",
         t_c == op + M == t_w == open_moment(_L(day_r, min_r), 0, op, op, cl) and open_moment(_L(day_r), 0, op, op, cl) == op, (t_c, t_w, op + M, op))
+    reads = {}
+
+    class _Rn(_R):                                             # a hand record that counts its reads of the day
+        def read(self, k0, k1):
+            reads[self.size] = reads.get(self.size, 0) + 1
+            return _R.read(self, k0, k1)
+    lv_n = _L(_Rn(DAY, day_r._c), _Rn(FINE, min_r._c))
+    bn = Book()
+    for _j in range(3):
+        bn.seq += 1
+        od_n = Order("BUY", "MOO", qty=1.0, why="entry %d" % _j)
+        od_n.id, od_n.session = bn.seq, op
+        bn.orders.append(od_n)
+    settled_n, _an = _level(bn, "T", op, 0, lv_n, 0, op, cl, op, cl, FINE, "auto", "stopped", None)
+    asked = [open_moment(lv_n, 0, op, op, cl) for _j in range(3)]
+    chk("A SESSION READS EACH RECORD'S DAY ONCE (_Levels.day): three orders filled at the open on the day's record and the open's moment asked three times more read the day's record once and its minutes once - never the store again for the same day",
+        reads == {DAY: 1, FINE: 1} and asked == [op + M] * 3 and len(settled_n.fills) == 3, (reads, asked, len(settled_n.fills)))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
