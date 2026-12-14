@@ -51,7 +51,9 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 
@@ -3566,6 +3568,22 @@ def _versions_rig(check, tmp, py):
     check("THE NEXT SUPERVISOR ASKS THE PORT A PERSON USES WHICH RELEASE HOLDS IT (2026-11-10): its own port, its commit and its process as it says them, nothing kept trusted and nothing started; the set written",
           v2.port == port_ and v2.sha == said_["commit"] and cur_.alive() and cur_.pid == said_["pid"] and fileio.read_json(v2.kept)["current"] == port_
           and fileio.read_json(v2.kept)["releases"][str(port_)]["page"] == said_["page"], (v2.port, port_, v2.sha, said_))
+    # THE ASK OF THE ANSWERING RELEASE'S LOCATIONS IS THE ASK OF ITS LANDING DOOR, ONE DEFINITION: a candidate's pass asks it through paths (its
+    # own process, the port named as the supervisor names it), the supervisor through landing - both get the real server's locations; a GET there is refused
+    asked_ = subprocess.run([py, "-c", "import json, paths; print(json.dumps(paths._answering_locations()))"], cwd=str(ROOT / "library"), capture_output=True, text=True, timeout=60,
+                            env=dict(os.environ, ORCHARD_ANSWERING_PORT=str(port_)))
+    try:
+        by_paths = json.loads(asked_.stdout.strip().splitlines()[-1])
+    except (IndexError, ValueError):
+        by_paths = ["no answer", (asked_.stderr or "")[-300:]]
+    try:
+        urllib.request.urlopen("http://127.0.0.1:%d/landing?do=page" % port_, timeout=10)
+        got_get = 200
+    except urllib.error.HTTPError as e_:
+        got_get = e_.code
+    check("THE ANSWERING RELEASE'S LOCATIONS ARE ASKED AS ITS DOOR ANSWERS, ONE ASK: a real server's /landing?do=page asked through paths (a candidate's pass, its own process) and through "
+          "landing (the supervisor) gives the same locations; the door refuses a GET (%s)" % got_get,
+          by_paths[1] is None and by_paths[0] == said_.get("locations") and bool(said_.get("locations")) and got_get == 404, (by_paths, got_get))
     found.stop()
     t0 = time.time()
     while time.time() - t0 < 15 and port_answers(port_):
@@ -3590,8 +3608,12 @@ def _world_for_rig(check, tmp, py):
     theirs = json.loads(subprocess.run([py, str(HERE.parent / "library" / "paths.py"), "--locations"], capture_output=True, text=True, timeout=60,
                                        env=dict(bare, ORCHARD_LOCAL=str(data))).stdout)              # the answering code's own word
 
-    class Page(http.server.BaseHTTPRequestHandler):
+    class Page(http.server.BaseHTTPRequestHandler):                            # THE ANSWERING RELEASE'S PAGE AS serve.py ANSWERS IT: /landing in a POST alone, a GET a 404
         def do_GET(self):
+            self.send_error(404, "File not found")
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
             body = json.dumps({"page": "p", "grant": sorted(SERVER_GRANT), "locations": {n_: v_[0] for n_, v_ in theirs.items()}}).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
@@ -3768,8 +3790,12 @@ def _fill_rig(check, tmp, py):
 
     busy = [True]                                         # the answering release's page, first not answering
 
-    class Page(http.server.BaseHTTPRequestHandler):
+    class Page(http.server.BaseHTTPRequestHandler):                            # THE ANSWERING RELEASE'S PAGE AS serve.py ANSWERS IT: /landing in a POST alone, a GET a 404
         def do_GET(self):
+            self.send_error(404, "File not found")
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
             if busy[0]:
                 self.send_error(503)
                 return
@@ -3838,8 +3864,8 @@ def _fill_rig(check, tmp, py):
         pidf.unlink()
         srv.shutdown()
     check("A CANDIDATE'S OWN PASS THAT CANNOT READ THE ANSWERING RELEASE'S LOCATIONS SAYS SO AND IT WAITS, READ BACK FROM A REAL PROCESS: not knowing what is new, it holds "
-          "nothing new and writes nothing",
-          r0[0] is False and "did not say its locations" in r0[1] and not r0[2], r0)
+          "nothing new and writes nothing - its words what the ask got (HTTP 503), so a person reading the status sees the cause",
+          r0[0] is False and "did not say its locations" in r0[1] and "HTTP 503" in r0[1] and not r0[2], r0)
     check("A CANDIDATE'S OWN PASS WAITS ON AN ARCHIVE SHORT OF A SESSION THAT HAS CLOSED, READ BACK FROM A REAL PROCESS: the session its vendor had not posted when its "
           "writer asked (awaiting, in the asker's memory) is missing to every other process - the archive's writer's, a wait in words, no facts, nothing written",
           r1[0] is False and "the archive it reads is behind its writer" in r1[1] and no_facts01 and not r1[2], r1)

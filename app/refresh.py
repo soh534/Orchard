@@ -133,7 +133,7 @@ def fill():
     was = stands()
     print("making the world this code reads (%s): %s" % (paths.WORLD, "it stands" if was["stands"] else was["why"]), flush=True)
     if paths.new_locations() is None:
-        print(_json.dumps({"stands": False, "behind": "the answering release did not say its locations (port %s): nothing is known to be this pass's to write" % _os.environ.get("ORCHARD_ANSWERING_PORT"),
+        print(_json.dumps({"stands": False, "behind": "the answering release did not say its locations (%s): nothing is known to be this pass's to write" % paths.why_unknown(),
                            "error": None, "why": was["why"], "read": was.get("read"), "world": was["world"]}), flush=True)
         return False
     _worker()
