@@ -121,21 +121,39 @@ def stands():
 
 
 def fill():
-    """THE WORLD THIS CODE READS MADE TO STAND BY ITS OWN PASS (a candidate's, before its gate: the supervisor's Versions.make_world): the one pass
+    """THE WORLD THIS CODE READS MADE TO STAND BY ITS OWN PASS (a candidate's, before its gate: the supervisor's Versions.world_for): the one pass
     of the refresh, its stages run by what this process holds - the laid locations its code names that the release answering does not, and the
-    kept root - so it writes its own world and kept derivations and reads everything shared; then its cubes' lays, until the world stands.
-    -> True when it stands; its last line is the verdict as json ({stands, why}), why in the pass's own words when it does not."""
+    kept root - so it writes its own world and kept derivations and reads everything shared; then its cubes' lays, until the world stands. Its
+    starter's leash holds it: the supervisor gone, it ends. -> True when it stands; its last line is the verdict as json {stands, waits, why, world}:
+    WAITS, in words, when what it reads is not yet where its build can stand on it - the answering release did not say its locations, a location it
+    reads is behind its writer (paths.Behind), or what the pass read moved or was incomplete (its world's why is of its facts) - asked again, never
+    held; WHY, when it does not stand otherwise (an error of its own, or its matrix not standing on its own facts)."""
+    threading.Thread(target=_leash, args=({"pass": True},), name="the supervisor's leash", daemon=True).start()
     was = stands()
     print("making the world this code reads (%s): %s" % (paths.WORLD, "it stands" if was["stands"] else was["why"]), flush=True)
+    if paths.new_locations() is None:
+        print(_json.dumps({"stands": False, "waits": "the answering release did not say its locations (port %s): nothing is known to be this pass's to write" % _os.environ.get("ORCHARD_ANSWERING_PORT"),
+                           "why": None, "world": was["world"]}), flush=True)
+        return False
     _worker()
     now = stands()
     if now["stands"]:
-        for name in ("lays", "cubes"):                             # the cubes its pass laid, to their end (the books are the next reader's)
+        for name in ("lays", "cubes"):                             # the cubes its pass laid, to their end (the books are the answering world's pass's)
             t = _w.get(name)
             if t is not None:
                 t.join()
-    err = (_w.get("error") or {}).get("msg")
-    print(_json.dumps({"stands": now["stands"], "why": None if now["stands"] else (err or now["why"]), "world": now["world"]}), flush=True)
+    err = _w.get("error") or {}
+    waits = why = None
+    if not now["stands"]:
+        if err.get("behind"):
+            waits = "the %s it reads is behind its writer: %s" % (err["behind"], err.get("msg"))
+        elif err.get("msg"):
+            why = err["msg"]
+        elif (now["why"] or "").startswith("facts: "):
+            waits = "what it read is not where a build stands on it (%s): its writer brings it up" % now["why"]
+        else:
+            why = now["why"]
+    print(_json.dumps({"stands": now["stands"], "waits": waits, "why": why, "world": now["world"]}), flush=True)
     return now["stands"]
 
 
@@ -163,20 +181,27 @@ STAGES = {"S&P list": ("cache",),                                       # WHAT E
           "sync": ("archive", "ingest", "cache", "store", "archive index"),
           "build": ("world",),                                               # the facts, the matrix; the identity ledger they read is kept current only where the cache is held (build_world)
           "store's files": ("store",),                                       # the store's files brought up after each pass's replies
-          "world's derivations": ("world", "kept root"),                     # the cubes laid, the memberships and the books kept
+          "world's derivations": ("world", "kept root"),                     # the memberships kept, the cubes laid
+          "the saved strategies' books": ("kept root",),                      # each saved strategy's book kept, after the cubes
           "candles": ("archive",)}
+SERVES = {"the saved strategies' books": "world"}
 _UNHELD = set()
 
 
 def runs(stage):
-    """WHETHER THIS PROCESS RUNS A STAGE OF THE PASS: it holds every location the stage writes (paths.holds). A stage it does not hold is the
-    other writer's: the pass reads what that one made, and says so once."""
-    if paths.holds(*STAGES[stage]):
+    """WHETHER THIS PROCESS RUNS A STAGE OF THE PASS: it holds every location the stage writes (paths.holds), and a stage made for the readers of a
+    location (SERVES) runs where that location is the one the release answering reads. A stage it does not run is another's: the pass reads what
+    that one made, and says so once."""
+    serves = SERVES.get(stage)
+    if paths.holds(*STAGES[stage]) and (serves is None or paths.answering(serves)):
         return True
     if stage not in _UNHELD:
         _UNHELD.add(stage)
-        print("the %s: not this process's to write (it writes %s; this process holds %s) - read as its writer made it"
-              % (stage, ", ".join(STAGES[stage]), ", ".join(sorted(paths.grant())) or "none"), flush=True)
+        if not paths.holds(*STAGES[stage]):
+            print("the %s: not this process's to write (it writes %s; this process holds %s) - read as its writer made it"
+                  % (stage, ", ".join(STAGES[stage]), ", ".join(sorted(paths.grant())) or "none"), flush=True)
+        else:
+            print("the %s: made for the readers of the %s that answers, which this process's is not - the pass that keeps that one makes it" % (stage, serves), flush=True)
     return False
 
 
@@ -239,7 +264,7 @@ def _worker():
         write_status()
         t0 = _time.time()
         import world
-        r = world.build(progress=lambda done, total: prog(done, total, "securities identified"), ledger_read=not paths.holds("cache"))   # a process not holding the ledger reads it as its holder keeps it
+        r = world.build(progress=lambda done, total: prog(done, total, "securities identified"), holds=paths.holds)   # what this process does not hold is read as its writer keeps it
         _w["build"] = dict(r, when=_dt.datetime.now().isoformat(timespec="seconds"), secs=round(_time.time() - t0))
         print(f"the world rebuilt in {_time.time() - t0:.0f}s ({r})", flush=True)
         check_newest()
@@ -258,7 +283,8 @@ def _worker():
         if runs("candles"):
             _candles(prog)                                         # the dataset is current again: the universe's candles, a budget a pass
     except Exception as e:
-        _w["error"] = {"where": _w.get("phase") or "refresh", "msg": f"{type(e).__name__}: {str(e)[:280]}", "when": _dt.datetime.now().isoformat(timespec="seconds")}
+        _w["error"] = {"where": _w.get("phase") or "refresh", "msg": f"{type(e).__name__}: {str(e)[:280]}", "when": _dt.datetime.now().isoformat(timespec="seconds"),
+                       "behind": getattr(e, "location", None) if isinstance(e, paths.Behind) else None}   # a location read and behind its writer: what the pass waits on
         failed = "%s: %s: %s" % (_w.get("phase") or "refresh", type(e).__name__, str(e)[:280])
         print(f"refresh {_w.get('phase')} FAILED: {e}", flush=True)
     finally:
@@ -391,7 +417,7 @@ def _cubes():
                 f.join()                                   # the files first, the cubes laid from them, the books reading those
             world.bring_up_cubes(dict(asked), log=log)
             books = _w.get("books")
-            if books is None or not books.is_alive():     # A BOOK NEVER HOLDS A CUBE (2026-11-05: from 03:01 to 03:33 no cube moved, the books running on new facts in this thread): reading what was just kept, beside the next pass
+            if runs("the saved strategies' books") and (books is None or not books.is_alive()):     # A BOOK NEVER HOLDS A CUBE (2026-11-05: from 03:01 to 03:33 no cube moved, the books running on new facts in this thread): reading what was just kept, beside the next pass
                 books = threading.Thread(target=lambda: _books(log), name="world-books", daemon=True)
                 _w["books"] = books
                 books.start()
@@ -892,7 +918,7 @@ def _selftest():
         ingest_o.sync = lambda progress=None: {}
         store_o = [{"missing": 0, "present": 1}]
         ingest_o.store_status = lambda: store_o[0]
-        world_rig.build = lambda progress=None, ledger_read=False: (order_p.append("build"), {})[1]
+        world_rig.build = lambda progress=None, holds=None: (order_p.append("build"), {})[1]
         globals()["check_newest"] = lambda: order_p.append("newest")   # the check after a build, its own proof below on a hand world
         world_rig.keep_members = lambda log=None: order_p.append("memberships")
         audit_o.run = lambda: (order_p.append("audit"), (0, 0, None))[1]

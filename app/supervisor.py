@@ -76,6 +76,7 @@ QUEUE = "queue/"                                      # THE MERGE QUEUE: origin'
 JUDGE_PORT = 8760
 DEV_PORT = 8790                                       # THE DEV SERVER (2026-10-08): the dev checkout's code, reloaded on every change - untested, beside the gated live one
 FETCH_EVERY = 60.0
+SAID_EVERY = 5.0                                    # seconds between what a person reads of a candidate's pass under way, whether it says a line or not
 CRASH_WAIT = 5.0
 STORM_N, STORM_WINDOW, STORM_PAUSE = 4, 60.0, 600.0
 FETCH_FAILING_AFTER = 3600.0
@@ -1000,7 +1001,8 @@ class Versions:
         self.set_lock = threading.Lock()
         self.warm_fn = warm if warm is not None else self._warm
         self.tail_at = None
-        self.waits_for = None                          # (sha, why): a candidate waiting on the answering code's refresh, said once
+        self.waits_for = None                          # (sha, why): a candidate whose world waits on another writer, said once
+        self.asked = None                              # the code whose world was last asked for (world_for): its folder stays
 
     def git(self, *args):
         return subprocess.run(["git", *args], cwd=str(self.live), capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
@@ -1111,12 +1113,16 @@ class Versions:
         return self.current
 
     def _sweep_folders(self):
-        """Every version folder no running release reads goes (one that has left the port reads its own while a page it served is open)."""
+        """Every version folder no running release reads and no candidate's world was last asked for (world_for: its pass, gate and warm) goes - one
+        that has left the port reads its own while a page it served is open; a candidate whose gate was red or that was held goes at the next look
+        once another is asked, or at once if it was held."""
         with self.set_lock:
             keep = {Path(self.current.cwd).parent} | set(self.folder_of.values()) | {Path(d) for _c, d, _p in self.retired}
-        for d in (sup_dir() / "versions").glob("*"):
-            if d not in keep:
-                self._remove_folder(d)
+            if self.asked is not None and self.asked not in self.held:
+                keep.add(sup_dir() / "versions" / self.asked[:12])
+            for d in (sup_dir() / "versions").glob("*"):
+                if d not in keep:
+                    self._remove_folder(d)
 
     def _tail(self):
         """The server writes its own log: its lines reach whoever follows the narration all the same."""
@@ -1192,23 +1198,29 @@ class Versions:
         """THE CANDIDATE'S OWN PASS (app/refresh.py --fill in its folder): it holds the laid locations its code names that the release answering does
         not, and the kept root (named: paths' "new" against the answering release's own word on ORCHARD_ANSWERING_PORT), its own state, no vendor
         key and no live port - so it writes its own world and kept derivations and reads every shared store. said(words): its progress as it goes.
-        -> its verdict {stands, why}."""
+        -> its verdict {stands, waits, why}. What a person reads moves every SAID_EVERY seconds, whether the pass says a line or not."""
         state = sup_dir() / "fill" / sha[:12]
         kid_env = self._fill_env(state)
         flog = Log("fill")
         t0 = time.time()
         p = subprocess.Popen([PY, str(d / "app" / "refresh.py"), "--fill"], cwd=str(d / "app"), env=kid_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        last = None
-        for line in p.stdout:
-            last = line.strip()
-            flog.write("%s: %s" % (sha[:7], last[:400]))
+        lines = []
+
+        def read():
+            for line in p.stdout:
+                lines.append(line.strip())
+                flog.write("%s: %s" % (sha[:7], lines[-1][:400]))
+        reader = threading.Thread(target=read, name="the fill's lines", daemon=True)
+        reader.start()
+        while reader.is_alive():
             said(fill_said(fileio.read_json(state / "data_status.json") if (state / "data_status.json").exists() else {}, time.time() - t0))
+            reader.join(SAID_EVERY)
         code = p.wait()
         try:
-            return json.loads(last)
-        except (TypeError, ValueError):
-            return {"stands": False, "why": "its pass ended with exit %d and no verdict: %s" % (code, (last or "")[:300])}
+            return json.loads(lines[-1])
+        except (IndexError, ValueError):
+            return {"stands": False, "why": "its pass ended with exit %d and no verdict: %s" % (code, (lines[-1] if lines else "")[:300])}
 
     def _fill_env(self, state):
         """A candidate's pass's environment: its own state, the answering release's port to read its locations from, the machine's background - and
@@ -1226,29 +1238,48 @@ class Versions:
 
     def world_for(self, sha, said=lambda words: None):
         """THE WORLD THE CODE OF sha READS STANDS, OR THE MACHINE MAKES IT STAND (before its gate, and again before its warm) -> True when it stands.
-        Not standing at a location of its own: the candidate's own pass (_fill); standing then, True; not, held in the pass's words. Not standing at
-        the location the answering code lays: that code's refresh keeps it (False, asked again next minute) - unless this code builds it
-        differently, which two builders at one location cannot do: refused in words until a world is keyed by what made it."""
+        Not standing at a location of its own: the candidate's own pass (_fill), made only while the answering code's own world stands - then the
+        ledger, the store's files and the caches it reads are current for the store as it is; standing then, True; a pass that waits on what it reads
+        waits (False, asked again next minute, held by nothing); otherwise held in the pass's words. Not standing at the location the answering code
+        lays: that code's refresh keeps it (a wait) - unless this code builds it differently, which two builders at one location cannot do: refused
+        in words until a world is keyed by what made it. The answering release not saying its world is not knowing: a wait."""
         if sha in self.held:
             return False
-        d = self.folder(sha)
+        with self.set_lock:
+            self.asked = sha                                 # the folder of the code last asked stays (_sweep_folders): its pass, its gate, its warm
+            d = self.folder(sha)
         st = self._stands(d)
         if st.get("stands"):
             return True
         theirs, their_builder = self._answering_world()
-        if st.get("world") and theirs and Path(st["world"]).resolve() == Path(theirs).resolve():
+        if theirs is None:
+            return self._waits(sha, "the answering release did not say the world it reads: whether this code's world is its own is not known")
+        if st.get("world") and Path(st["world"]).resolve() == Path(theirs).resolve():
             if st.get("builder") != their_builder:
                 return self._held_world(sha, "this code builds the world differently at the location the answering code builds (%s): it lands when a world is keyed by what made it" % theirs)
-            if self.waits_for != (sha, st.get("why")):
-                self.waits_for = (sha, st.get("why"))
-                self.log.write("%s waits: the world it reads is the answering code's (%s), its refresh brings it up: %s" % (sha[:7], theirs, st.get("why")))
-            return False
+            return self._waits(sha, "the world it reads is the answering code's (%s), its refresh brings it up: %s" % (theirs, st.get("why")))
+        ans = self._stands(self.answering_folder())
+        if not ans.get("stands"):
+            return self._waits(sha, "the answering code's own world does not stand (%s): what its pass would read is not settled until that code's refresh has built on it" % ans.get("why"))
         said("making the world this code reads: %s" % st.get("why"))
         verdict = self._fill(d, sha, said)
         if verdict.get("stands") and self._stands(d).get("stands"):
             self.log.write("%s: the world its code reads stands (%s), made by its own pass" % (sha[:7], st.get("world")))
             return True
+        if verdict.get("waits"):
+            return self._waits(sha, "its own pass waits: %s" % verdict["waits"])
         return self._held_world(sha, "the world this code reads (%s) does not stand after its own pass: %s" % (st.get("world"), verdict.get("why") or "it said nothing"))
+
+    def answering_folder(self):
+        """The folder of the code the release answering runs."""
+        return Path(self.current.cwd).parent
+
+    def _waits(self, sha, why):
+        """A candidate whose world waits on another writer: said once in the log, held by nothing, asked again at the next look."""
+        if self.waits_for != (sha, why):
+            self.waits_for = (sha, why)
+            self.log.write("%s waits: %s" % (sha[:7], why))
+        return False
 
     def _held_world(self, sha, why):
         self.held[sha] = {"at": now_s(), "why": why}
@@ -1366,6 +1397,7 @@ class Versions:
                 read = Path(d) in set(self.folder_of.values()) or Path(d) == Path(self.current.cwd).parent
             if read or self._remove_folder(d):
                 self.retired.remove(ent)
+        self._sweep_folders()
 
     def status(self):
         try:
@@ -3483,6 +3515,7 @@ def _versions_rig(check, tmp, py):
 def _world_for_rig(check, tmp, py):
     """THE WORLD A CANDIDATE'S CODE READS, MADE BY THE MACHINE BEFORE ITS GATE: the fill's environment read back from a real process in a second
     checkout naming another world (what it holds, its kept root, no vendor key), and the supervisor's decisions on what --stands says."""
+    global SAID_EVERY
     import http.server
     import shutil
     hand = tmp / "worlds"
@@ -3528,34 +3561,201 @@ def _world_for_rig(check, tmp, py):
           "to the vendor although the supervisor holds one",
           isinstance(got, list) and got[0] == ["kept", "new"] and got[1] == ["kept root", "world"] and Path(got[2]) == (data / "derived").resolve() and got[3].startswith("none: "), got)
     said_, filled = [], []
+    own, other = str(data / "derived" / "world"), str(data / "derived" / "world_c")
 
     class W(Versions):
+        theirs = (own, "the answering code's")
+
         def folder(self, sha):
             return tmp / "worlds" / sha
 
+        def answering_folder(self):
+            return tmp / "worlds" / "answering"
+
         def _answering_world(self):
-            return str(data / "derived" / "world"), "the answering code's"
+            return self.theirs
     w = W(tmp, Log("rig"), 1)
     reads = {}
-    verdicts = {"new-ok": {"stands": True}, "new-bad": {"stands": False, "why": "IdentityIncomplete: 3 ticker(s) without an identity"}}
-    w._stands = lambda d: reads[d.name].pop(0)
-    w._fill = lambda d, sha, said: (filled.append(sha), said("making the world this code reads: 812 of 24,875 securities identified, about 9 min"), verdicts[sha])[2]
-    own, other = str(data / "derived" / "world"), str(data / "derived" / "world_c")
+    verdicts = {"new-ok": {"stands": True}, "new-bad": {"stands": False, "why": "IndexError: a fault of its own build"},
+                "new-waits": {"stands": False, "waits": "the cache it reads is behind its writer: the ledger's holder has not seen its newest sessions of 1 ticker(s)"}}
+    w._stands = lambda d: reads[d.name].pop(0) if reads[d.name] else {"stands": False, "why": "read more often than the rig gave"}
+    w._fill = lambda d, sha, said: (filled.append(sha), said("making the world this code reads: 812 of 24,875 securities identified, about 9 min"), verdicts.get(sha, {"stands": False, "why": "a pass run where none may be"}))[2]
+    up = {"stands": True, "world": own}
     reads.update({"current": [{"stands": True, "world": own}], "behind": [{"stands": False, "why": "facts: the builder changed", "world": own, "builder": "the answering code's"}],
                   "builder": [{"stands": False, "why": "facts: the builder changed", "world": own, "builder": "another code's"}],
+                  "unknown": [{"stands": False, "why": "facts: no facts yet", "world": other}],
+                  "unsettled": [{"stands": False, "why": "facts: no facts yet", "world": other}],
                   "new-ok": [{"stands": False, "why": "facts: no facts yet", "world": other}, {"stands": True, "world": other}],
-                  "new-bad": [{"stands": False, "why": "facts: the store's sessions moved", "world": other}]})
-    out = {k_: w.world_for(k_, said_.append) for k_ in ("current", "behind", "builder", "new-ok", "new-bad")}
+                  "new-waits": [{"stands": False, "why": "facts: no facts yet", "world": other}],
+                  "new-bad": [{"stands": False, "why": "facts: the store's sessions moved", "world": other}],
+                  "answering": [{"stands": False, "why": "facts: the store's sessions moved", "world": own}, up, up, up]})
+    out = {}
+    for k_ in ("current", "behind", "builder", "unknown", "unsettled", "new-ok", "new-waits", "new-bad"):
+        w.theirs = (None, None) if k_ == "unknown" else (own, "the answering code's")
+        out[k_] = w.world_for(k_, said_.append)
     check("THE WORLD A CANDIDATE'S CODE READS IS MADE BY THE MACHINE BEFORE ITS GATE: a world that stands is a read and nothing more; one behind at the answering code's location, "
-          "built by the code this one builds by (its facts made by an older code), waits for that code's refresh, held by nothing; one this code builds differently at that location is refused in words until a world is keyed by what made it; one of its "
-          "own is made by its own pass, said as it goes - standing then, it goes on; not, it is held in the pass's words",
-          out == {"current": True, "behind": False, "builder": False, "new-ok": True, "new-bad": False} and filled == ["new-ok", "new-bad"]
-          and "behind" not in w.held and "keyed by what made it" in w.held.get("builder", {}).get("why", "") and "new-ok" not in w.held
-          and "IdentityIncomplete: 3 ticker(s)" in w.held.get("new-bad", {}).get("why", "") and said_.count("making the world this code reads: 812 of 24,875 securities identified, about 9 min") == 2,
-          (out, filled, w.held, said_))
+          "built by the code this one builds by, waits for that code's refresh, held by nothing; one this code builds differently at that location is refused in words until a world "
+          "is keyed by what made it; the answering release not saying its world is a wait, never taken as a world of its own; one of its own is made by its own pass only while the "
+          "answering code's own world stands (else it waits, no pass), said as it goes - standing then, it goes on; its pass waiting on what it reads, it waits; else it is held in the pass's words",
+          out == {"current": True, "behind": False, "builder": False, "unknown": False, "unsettled": False, "new-ok": True, "new-waits": False, "new-bad": False}
+          and filled == ["new-ok", "new-waits", "new-bad"] and sorted(set(w.held) & set(out)) == ["builder", "new-bad"] and "keyed by what made it" in w.held.get("builder", {}).get("why", "")
+          and "a fault of its own build" in w.held.get("new-bad", {}).get("why", "") and said_.count("making the world this code reads: 812 of 24,875 securities identified, about 9 min") == 3
+          and not reads["answering"], (out, filled, w.held, said_, reads["answering"]))
     check("...and what a person reads of a fill under way is its pass's own count, phase and the time left at its rate",
           fill_said({"progress": {"done": 812, "total": 24875, "phase": "securities identified"}}, 18.0) == "making the world this code reads: 812 of 24,875 securities identified, about 9 min"
           and fill_said({"activity": "sync"}, 4.0) == "making the world this code reads: sync, 4 s so far", fill_said({"progress": {"done": 812, "total": 24875, "phase": "securities identified"}}, 18.0))
+
+    silent = tmp / "worlds" / "silent"
+    (silent / "app").mkdir(parents=True, exist_ok=True)
+    (silent / "app" / "refresh.py").write_text("import json, time\ntime.sleep(2.0)\nprint(json.dumps({'stands': True}))\n", encoding="utf-8")
+    every_was, heard = SAID_EVERY, []
+    SAID_EVERY = 0.3
+    try:
+        v_silent = Versions._fill(w, silent, "e" * 40, heard.append)
+    finally:
+        SAID_EVERY = every_was
+    import types
+    vs = sup_dir() / "versions"
+    for n_ in ("l" * 12, "a" * 12, "b" * 12):
+        (vs / n_).mkdir(parents=True, exist_ok=True)
+    sw = Versions(tmp, Log("rig"), 1)
+    sw.current = types.SimpleNamespace(cwd=str(vs / ("l" * 12) / "app"))
+    sw.asked = "a" * 40
+    sw._sweep_folders()
+    after_red = sorted(d_.name for d_ in vs.iterdir())
+    sw.held["a" * 40] = {"at": now_s(), "why": "a rig's"}
+    sw._sweep_folders()
+    after_held = sorted(d_.name for d_ in vs.iterdir())
+    check("A CANDIDATE'S VERSION FOLDER STAYS WHILE ITS WORLD WAS THE LAST ASKED FOR, AND GOES WHEN IT IS NOT: the folder the answering release reads and the last "
+          "candidate's stay at the look, another candidate's (its gate red, another asked since) goes; the last candidate held, its folder goes too",
+          after_red == ["a" * 12, "l" * 12] and after_held == ["l" * 12], (after_red, after_held))
+    check("...and what a person reads of it moves while the pass is silent: a pass that says nothing for two seconds is read again and again, its seconds counting",
+          v_silent == {"stands": True} and len(set(heard)) >= 3 and all("so far" in h_ for h_ in heard), (v_silent, heard))
+
+_HAND_WORLD = """import sys; sys.path.insert(0, sys.argv[1]); import json, ingest, identity as idn, index_list as ixl, world, candle_store as cs
+step = sys.argv[2]
+if step == "make":                                        # a whole calendar of two names from a hand vendor; BBB's price leaps forty-fold three sessions from the end
+    cal = ingest.calendar()
+    fk = ingest._Fake(cal, tickers=("AAA", "BBB"))
+    fk.post_split = {"BBB": {"from": cal[-3], "factor": 40.0}}
+    ingest.sync(fetch=fk)
+    ixl.refresh(ixl.Hand({ixl.PAGES["members"]: (1, 1, ixl.members_page([("AAA", "AAA Corp", "Energy", "1"), ("BBB", "BBB Corp", "Energy", "2")])),
+                          ixl.PAGES["changes"]: (2, 1, ixl.changes_page([("January 3, 2020", "AAA", "AAA Corp", "", "")]))}))
+sess = ingest.sessions()
+if step == "store":                                       # the store's writer lays its files
+    cs.refresh_market("1D", *ingest.places()[:2])
+    sys.exit(0)
+if step == "unlaid":                                      # the store's own record of what it laid, gone: its files are short of the archive's replies
+    cs._mstate_path("1D", ingest.places()[1]).unlink()
+    sys.exit(0)
+pr = {t: ([sess[int(j)] for j in jx], c.tolist()) for t, (jx, c) in world._priced(sess, None, lambda *a: None).items()}
+short = {"make": {"AAA": 2, "BBB": 4}, "ledger": {"AAA": 2, "BBB": 0}}[step]   # the ledger's holder: AAA two sessions short (a quiet stretch), BBB four (across its leap), then BBB brought up
+hist = {t: [(sess[0], {"figi": "F-" + t, "cik": str(i + 1), "name": t + " Corp"})] for i, t in enumerate(sorted(pr))}
+print(json.dumps(idn.sync({t: (d[:len(d) - short[t]], c[:len(c) - short[t]]) for t, (d, c) in pr.items()}, idn._FakeIdentity(hist), sess)[1]))
+"""
+
+
+def _fill_rig(check, tmp, py):
+    """A CANDIDATE'S OWN PASS, RUN FOR REAL: app/refresh.py --fill in a second checkout naming another world, on a hand machine (a whole calendar of a hand
+    vendor's store, the S&P list's pages, an identity ledger kept by a hand holder), read back from the files: it writes only what it holds, waits on
+    what it reads while that is behind its writer, and stands when it is not."""
+    import http.server
+    import shutil
+    hand = tmp / "fill_hand"
+    cand = hand / "candidate"
+    for d_ in ("app", "library"):
+        shutil.copytree(HERE.parent / d_, cand / d_, ignore=shutil.ignore_patterns("__pycache__"))
+    pp = cand / "library" / "paths.py"
+    pp.write_text(pp.read_text(encoding="utf-8").replace('WORLD = DERIVED / "world"', 'WORLD = DERIVED / "world_c"', 1), encoding="utf-8")
+    root = hand / "machine"
+    bare = {k_: v_ for k_, v_ in os.environ.items() if not k_.startswith("ORCHARD_") and k_ != "POLYGON_API_KEY"}
+    henv = dict(bare, ORCHARD_LOCAL=str(root / "local"), ORCHARD_DATA=str(root / "data"), ORCHARD_COMPUTER=str(root / "computer"), ORCHARD_STATE=str(root / "state"))
+
+    def holder(step):                                     # the hand machine's writers: what the refresh holding every word does there
+        r_ = subprocess.run([py, "-c", _HAND_WORLD, str(HERE.parent / "library"), step], capture_output=True, text=True, timeout=900, env=henv)
+        if r_.returncode != 0:
+            raise RuntimeError("the hand machine's %s: %s" % (step, (r_.stderr or r_.stdout)[-600:]))
+    holder("make")
+    loc = lambda code: json.loads(subprocess.run([py, str(code / "library" / "paths.py"), "--locations"], capture_output=True, text=True, timeout=60, env=henv).stdout)
+    theirs, mine = loc(HERE.parent), loc(cand)
+
+    busy = [True]                                         # the answering release's page, first not answering
+
+    class Page(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if busy[0]:
+                self.send_error(503)
+                return
+            body = json.dumps({"page": "p", "locations": {n_: v_[0] for n_, v_ in theirs.items()}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a_):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    class V(Versions):
+        def machine_env(self):
+            return {k_: henv[k_] for k_ in ("ORCHARD_LOCAL", "ORCHARD_DATA", "ORCHARD_COMPUTER")} | {"POLYGON_API_KEY": "a-key-the-supervisor-holds"}
+    v = V(tmp, Log("rig"), 1)
+    v.port = srv.server_address[1]
+    owner = sorted(((Path(f_).resolve(), n_) for n_, (f_, _w, _k) in mine.items()), key=lambda x: -len(str(x[0])))
+    held = {"world", "kept root"}                          # what the fill holds (its own rig reads it back: _world_for_rig)
+
+    def tree():
+        out = {}
+        for dp, _dn, fn in os.walk(root):
+            for f_ in fn:
+                p_ = Path(dp) / f_
+                st_ = p_.stat()
+                out[p_.resolve()] = (st_.st_size, st_.st_mtime_ns)
+        return out
+
+    def outside(was, now):                                # every file changed, come or gone that is not under a location the fill holds
+        moved = [p_ for p_ in set(was) | set(now) if was.get(p_) != now.get(p_)]
+        return sorted(str(p_.relative_to(root)) for p_ in moved if next((n_ for f_, n_ in owner if p_.is_relative_to(f_)), None) not in held)
+
+    def fill(sha):
+        was = tree()
+        verdict = v._fill(cand, sha, lambda words: None)
+        return verdict, outside(was, tree())
+    pidf = sup_dir() / "supervisor.pid"
+    fileio.write_text(pidf, procs.said(procs.me()))       # this rig stands as the supervisor its pid file names
+    try:
+        facts = root / "local" / "derived" / "world_c" / "facts.json"
+        v0, o0 = fill("9" * 40)
+        no_facts0 = not facts.exists()
+        busy[0] = False
+        v1, o1 = fill("a" * 40)
+        no_facts1 = not facts.exists()
+        holder("ledger")
+        holder("unlaid")
+        v2, o2 = fill("b" * 40)
+        no_facts2 = not facts.exists()
+        holder("store")
+        v3, o3 = fill("c" * 40)
+        lines = Log("fill").path.read_text(encoding="utf-8", errors="replace") if Log("fill").path.exists() else ""
+        st3 = v._stands(cand)
+    finally:
+        pidf.unlink()
+        srv.shutdown()
+    check("A CANDIDATE'S OWN PASS THAT CANNOT READ THE ANSWERING RELEASE'S LOCATIONS SAYS SO AND WAITS, READ BACK FROM A REAL PROCESS: not knowing what is new, it holds nothing "
+          "new, writes nothing and says why - never its world's own why",
+          not v0.get("stands") and "did not say its locations" in (v0.get("waits") or "") and not v0.get("why") and no_facts0 and not o0, (v0, o0))
+    check("A CANDIDATE'S OWN PASS WAITS ON A LEDGER BEHIND THE STORE, READ BACK FROM A REAL PROCESS: a ticker whose record in the identity ledger stops before a leap "
+          "in its newest sessions is the ledger's holder's to ask - the pass waits in words, writes no facts and nothing it does not hold (never facts whose newest "
+          "candles belong to no security)",
+          not v1.get("stands") and "the cache it reads is behind its writer" in (v1.get("waits") or "") and "BBB" in (v1.get("waits") or "") and no_facts1 and not o1, (v1, o1))
+    check("...and on a store whose files are short of the archive's replies: the store's writer lays them - the pass waits in words and writes none of them",
+          not v2.get("stands") and "the store it reads is behind its writer" in (v2.get("waits") or "") and no_facts2 and not o2, (v2, o2))
+    check("...and once both are current, IT STANDS: its world's facts and matrix made, its code says it stands, a quiet stretch past the ledger's last made in memory - "
+          "and every file of the machine outside its world and the kept root (the store, the archive, the caches, the ledger, the work) is as it was; the store's "
+          "files and the saved strategies' books are left to their writers, each said once",
+          v3.get("stands") and st3.get("stands") and facts.exists() and any((root / "local" / "derived" / "world_c").rglob("@world.json")) and not o3
+          and "the saved strategies' books: made for the readers of the world that answers" in lines and "the store's files: not this process's to write" in lines, (v3, st3, o3))
 
 
 def _selftest():
@@ -4522,6 +4722,7 @@ def _selftest():
     n_hung = gw.run_nightly(sha_c, 8)
     _versions_rig(check, tmp, py)
     _world_for_rig(check, tmp, py)
+    _fill_rig(check, tmp, py)
     _probe_rig(check, tmp)
     _asked_rig(check)
     check("...a run that said no RESULT is red and measured nothing: the length before it stands, so the next cap is no higher", not n_hung["ok"] and n_hung["suite_secs"] == 2076.2 and gw.nightly["suite_secs"] == 2076.2, n_hung)
