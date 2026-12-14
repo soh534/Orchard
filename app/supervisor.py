@@ -3632,7 +3632,8 @@ def _world_for_rig(check, tmp, py):
     check("...and what a person reads of it moves while the pass is silent: a pass that says nothing for two seconds is read again and again, its seconds counting",
           v_silent == {"stands": True} and len(set(heard)) >= 3 and all("so far" in h_ for h_ in heard), (v_silent, heard))
 
-_HAND_WORLD = """import sys; sys.path.insert(0, sys.argv[1]); import json, ingest, identity as idn, index_list as ixl, world, candle_store as cs
+_HAND_WORLD = """import sys; sys.path.insert(0, sys.argv[1]); import json, ingest, identity as idn, index_list as ixl, world
+from pathlib import Path
 step = sys.argv[2]
 if step == "make":                                        # a whole calendar of two names from a hand vendor; BBB's price leaps forty-fold three sessions from the end
     cal = ingest.calendar()
@@ -3642,11 +3643,12 @@ if step == "make":                                        # a whole calendar of 
     ixl.refresh(ixl.Hand({ixl.PAGES["members"]: (1, 1, ixl.members_page([("AAA", "AAA Corp", "Energy", "1"), ("BBB", "BBB Corp", "Energy", "2")])),
                           ixl.PAGES["changes"]: (2, 1, ixl.changes_page([("January 3, 2020", "AAA", "AAA Corp", "", "")]))}))
 sess = ingest.sessions()
-if step == "store":                                       # the store's writer lays its files
-    cs.refresh_market("1D", *ingest.places()[:2])
+if step == "store":                                       # the store's writer lays its files (the build's own read, holding the store)
+    world._priced(sess, None, lambda *a: None)
     sys.exit(0)
-if step == "unlaid":                                      # the store's own record of what it laid, gone: its files are short of the archive's replies
-    cs._mstate_path("1D", ingest.places()[1]).unlink()
+if step == "unlaid":                                      # the store's own record of what it laid, at every size, gone: its files are short of the archive's replies
+    for p_ in Path(ingest.places()[1]).glob("*/@market.json"):
+        p_.unlink()
     sys.exit(0)
 pr = {t: ([sess[int(j)] for j in jx], c.tolist()) for t, (jx, c) in world._priced(sess, None, lambda *a: None).items()}
 short = {"make": {"AAA": 2, "BBB": 4}, "ledger": {"AAA": 2, "BBB": 0}}[step]   # the ledger's holder: AAA two sessions short (a quiet stretch), BBB four (across its leap), then BBB brought up

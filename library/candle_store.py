@@ -1004,9 +1004,12 @@ def _mstate_path(size, root):
     return _root(root) / size / "@market.json"
 
 
-def market_laid(size, arch=None, root=None):
-    """WHETHER EVERY SECURITY'S FILE OF `size` HOLDS WHAT THE WHOLE-MARKET PACK HOLDS (refresh_market's own test, read and nothing written): a reader
-    that does not write the store asks this where its writer would bring the files up."""
+def market_laid(size, arch=None, root=None, lays=False):
+    """WHETHER EVERY SECURITY'S FILE OF `size` HOLDS WHAT THE WHOLE-MARKET PACK HOLDS: brought up first where the caller writes the store (lays:
+    refresh_market); where it does not, refresh_market's own test, read and nothing written."""
+    if lays:
+        refresh_market(size, arch, root)
+        return True
     try:
         pb = os.path.getsize(arc.path_of(archive_size(size), pf.MARKET, arch))
     except OSError:

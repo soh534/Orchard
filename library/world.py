@@ -346,9 +346,7 @@ def _priced(sessions, root, log, holds=lambda *names: True):
     import ingest
     t0 = time.time()
     arch, store = ingest.places(root)[:2]
-    if holds("store"):
-        cstore.refresh_market("1D", arch, store)
-    elif not cstore.market_laid("1D", arch, store):
+    if not cstore.market_laid("1D", arch, store, lays=holds("store")):
         raise paths.Behind("store", "the store's files do not hold every reply the archive holds: the store's writer has not laid them yet")
     cal = XT.Calendar.xnys()
     starts = np.array([a for a, _b in XT.stretches(cal, [(d, d) for d in sessions])], dtype=np.int64)   # each session's start: where its 1-day candle begins
