@@ -1248,7 +1248,7 @@
   // failure (a 502 with its words and transient, as the server says the compute child's unreachability) - the treemap waits and draws no tiles of
   // no stocks, the failure's words in the page's one line while the page's one way to ask holds it (askServer); asked again, its names are drawn
   // (a set holding no sector fund: a later step needs a fund the page holds no record of).
-  await step("a failed set ask is said, never an empty set: the S&P 500 + macro membership answered with a server failure that passes leaves the treemap waiting, the failure said in the page's one line and never '0 stocks'; asked again, its names are drawn", async () => {
+  await step("a failed set ask is said, never an empty set: the S&P 500 + macro membership answered with a server failure that passes leaves the treemap waiting, the failure's words in the map's own wait line and in the page's one line, never '0 stocks'; asked again, its names are drawn and the words gone from both", async () => {
     const fetch0 = window.fetch, uniWas = $("mapUniverse").value, curWas = _cur.map, mapWas = _dockOpen.map, said = new Set(), words = "compute child unreachable (the rig)";
     let ok = false, note = "", failed = 0;
     try {
@@ -1262,14 +1262,42 @@
       paneSet("map", t); flush();
       const look = () => { paint(); said.add($("status").textContent.slice(0, 60)); return treemapModel.value; };
       const line = () => (document.getElementById("askHeld") || {}).textContent || "";
-      const waited = await until(() => { const M = look(); return failed > 0 && !!M && !!M.wait && !M.wait.err && pageRelease().waiting.includes(words) && line().includes(words); }, 30000);
+      const own = () => { const h = waitHost("map"), a = h && h.querySelector(".wwhat"); return !!h && h.style.display !== "none" && (h.dataset.held || "").includes(words) && !!a && a.textContent.includes(words); };
+      let ownSeen = "";
+      const waited = await until(() => { const M = look(); const h = waitHost("map"); ownSeen = h ? (h.querySelector(".wwhat") || {}).textContent || "" : ""; return failed > 0 && !!M && !!M.wait && !M.wait.err && pageRelease().waiting.includes(words) && line().includes(words) && own(); }, 30000);
       const drawn = await until(() => { const M = look(); return !!M && !M.wait && M.rows.length > 0; }, 90000);
-      const zero = [...said].some(x => /^0 stocks/.test(x)), M = treemapModel.value, lineGone = !document.getElementById("askHeld") && !pageRelease().waiting.length;
-      ok = failed === 1 && waited && drawn && !zero && lineGone;
-      note = "the membership failed once " + (failed === 1) + " · the treemap waited, the failure's words in the page's one line " + waited + " · asked again and drawn " + drawn + " (" + (M && M.rows ? M.rows.length : 0) + " tiles), the line gone " + lineGone + " · '0 stocks' never said " + !zero + " · the status said: " + [...said].filter(Boolean).slice(0, 4).join(" | ");
+      const zero = [...said].some(x => /^0 stocks/.test(x)), M = treemapModel.value, lineGone = !document.getElementById("askHeld") && !pageRelease().waiting.length, ownGone = !((waitHost("map") || { dataset: {} }).dataset.held || "");
+      ok = failed === 1 && waited && drawn && !zero && lineGone && ownGone;
+      note = "the membership failed once " + (failed === 1) + " · the treemap waited, the failure's words in the map's own wait line and the page's one line " + waited + " (the map's line: " + JSON.stringify(ownSeen.slice(0, 120)) + ") · asked again and drawn " + drawn + " (" + (M && M.rows ? M.rows.length : 0) + " tiles), the words gone from the page's line " + lineGone + " and from the map's " + ownGone + " · '0 stocks' never said " + !zero + " · the status said: " + [...said].filter(Boolean).slice(0, 4).join(" | ");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { window.fetch = fetch0; $("mapUniverse").value = uniWas; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); paneSet("map", curWas); _dockOpen.map = mapWas; flush(); }
-    log(ok, "a failed set ask is said, never an empty set: the S&P 500 + macro membership answered with a server failure that passes leaves the treemap waiting, the failure said in the page's one line and never '0 stocks'; asked again, its names are drawn", note);
+    log(ok, "a failed set ask is said, never an empty set: the S&P 500 + macro membership answered with a server failure that passes leaves the treemap waiting, the failure's words in the map's own wait line and in the page's one line, never '0 stocks'; asked again, its names are drawn and the words gone from both", note);
+  });
+  // A HELD ASK IS SAID WHERE IT WAS ASKED, a store's too: the chart's candles ask under no pane (a store's ask), so the chart's wait reads
+  // the hold on the channel it waits on - the server's words in the chart pane's own wait line while the hold lasts, gone with it.
+  await step("a store's ask held for a failure the server says passes is said in the pane that waits on it: the chart's candles' words in the chart pane's own wait line while held, gone with the hold and the candles drawn", async () => {
+    const NAME = "a store's ask held for a failure the server says passes is said in the pane that waits on it: the chart's candles' words in the chart pane's own wait line while held, gone with the hold and the candles drawn";
+    const fetch0 = window.fetch, tkWas = selectedTicker, dockWas = { ..._dockOpen }, words = "compute child unreachable (the rig, the chart's candles)", tk = ID.SBUX;
+    let ok = false, note = "", failed = 0, holding = true, ownSeen = "";
+    try {
+      for (const k of Object.keys(_candleS.map)) { const e = _candleS.map[k]; if (e && e._args && e._args[0] === tk) { delete _candleS.map[k]; } }   // the name's candles not held by the page: charting it asks them
+      _candleS.seq++;
+      window.fetch = (u, o) => {
+        const su = String(u);
+        if (holding && su.startsWith("/candles?") && new URLSearchParams(su.split("?")[1]).get("ticker") === tk) { failed += 1; return Promise.resolve(new Response(JSON.stringify({ error: words, transient: true }), { status: 503, headers: { "Content-Type": "application/json" } })); }
+        return fetch0(u, o);
+      };
+      chartAtCursor(tk); _dockFocusPanel = "chart"; flush();
+      const own = () => { paint(); const h = waitHost("chart"), a = h && h.querySelector(".wwhat"); ownSeen = a ? a.textContent : ""; return !!h && h.style.display !== "none" && (h.dataset.held || "").includes(words) && ownSeen.includes(words); };
+      const said = await until(() => failed > 0 && own(), 30000);
+      const again = await until(() => failed >= 2, 20000);   // asked again by itself while held
+      holding = false;
+      const drawn = await until(() => { paint(); const M = chartListModel.value, r = M && M.rows[tk]; return !!r && !!r.bv && !(waitHost("chart") || { dataset: {} }).dataset.held; }, 60000);
+      ok = said && again && drawn;
+      note = "the candles answered with a failure that passes " + failed + " times · the server's words in the chart pane's own wait line " + said + " (" + JSON.stringify(ownSeen.slice(0, 140)) + ") · asked again by itself " + again + " · the hold over, the candles drawn and the words gone " + drawn;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { holding = false; window.fetch = fetch0; selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
+    log(ok, NAME, note);
   });
   // A CANDLE TAKES ONLY ITS OWN SLOT, by construction: the bars laid over a slot list the rig makes, with a candle in a gap between two
   // slots and one begun past the last - each takes none, and every slot keeps the candle its moment holds.
@@ -13641,7 +13669,7 @@
   // replaced before its first script runs, so the page's door sends through the rig. While the run lasts: the server's words in the page's
   // one line, nothing uncaught, its start asked again by itself. The run ended: the page comes to life by itself - its life, edge and view
   // standing, the line gone, nothing uncaught.
-  await step("a page opened while the server waits on the supervisor's run says why in the server's words in its one line, asks again by itself, and comes to life by itself when the run ends", async () => {
+  await step("a page opened while the server waits on the supervisor's run says why in the server's words where its body will be and in its one line, asks again by itself, and comes to life by itself when the run ends", async () => {
     let ok = false, note = "", P = null, yielding = true;
     const words = "waiting: the supervisor's gate for fffffff runs, since (the suite) - this research bench starts no work while one runs, and asks again by itself";
     const asked = {}, file = /^\/(?:index\.html|core\.js|npm\/|favicon)/;
@@ -13660,18 +13688,20 @@
       const opened = await by(() => P.location.pathname === "/index.html" && P.eval("typeof pageRelease") === "function" && (asked["/members"] || 0) >= 1, 60000);
       if (!opened) { throw new Error("the window did not open on the rig's transport (asked: " + JSON.stringify(asked) + ")"); }
       const line = () => (P.document.getElementById("askHeld") || {}).textContent || "", crash = () => (P.document.getElementById("bootErr") || {}).textContent || "";
+      const body = () => { const b = P.document.getElementById("startHeld"); if (!b) { return null; } const r = b.getBoundingClientRect(); return { text: b.textContent, big: parseFloat(P.getComputedStyle(b).fontSize) >= 16 && r.width >= 300 && r.height >= 80 }; };   // THE PAGE'S BODY BEFORE ITS VIEW STANDS: the held asks' words, large
       await new Promise(r => setTimeout(r, 12000));  // the run lasts: two of the page's asks again at least
+      const B = body(), inBody = !!B && B.big && B.text.includes(words) && /opens by itself/.test(B.text);
       const said = line() === words && JSON.stringify(P.eval("pageRelease()").waiting) === JSON.stringify([words]), quiet = !crash(), notAlive = P._life == null, again = (asked["/members"] || 0) >= 4 && (asked["/edge"] || 0) >= 2;
-      const during = { line: line().slice(0, 80), crash: crash().slice(0, 200), asked: { ...asked } };
+      const during = { line: line().slice(0, 80), body: B ? B.text.slice(0, 160) + (B.big ? "" : " (not large)") : "(none)", crash: crash().slice(0, 200), asked: { ...asked } };
       yielding = false;                              // the run ended
-      const alive = await by(() => { P.flush(); return !!P._life && P._edge > 0 && P.viewStood() && !P.document.getElementById("askHeld") && !P.eval("pageRelease()").held.length; }, 90000);
+      const alive = await by(() => { P.flush(); return !!P._life && P._edge > 0 && P.viewStood() && !P.document.getElementById("askHeld") && !P.document.getElementById("startHeld") && !P.eval("pageRelease()").held.length; }, 90000);
       const clean = !crash();
-      ok = said && quiet && notAlive && again && alive && clean;
-      note = "while the run lasts: the server's words in the page's one line " + said + " (" + JSON.stringify(during.line) + ") · nothing uncaught " + quiet + (quiet ? "" : " (" + during.crash + ")") + " · not alive yet " + notAlive + " · its start asked again by itself " + again + " (" + JSON.stringify(during.asked) + ")"
-        + " · the run ended: alive by itself, the line gone " + alive + " · nothing uncaught " + clean + (clean ? "" : " (" + crash().slice(0, 200) + ")");
+      ok = inBody && said && quiet && notAlive && again && alive && clean;
+      note = "while the run lasts: the server's words where the page's body will be, large " + inBody + " (" + JSON.stringify(during.body) + ") · in the page's one line " + said + " (" + JSON.stringify(during.line) + ") · nothing uncaught " + quiet + (quiet ? "" : " (" + during.crash + ")") + " · not alive yet " + notAlive + " · its start asked again by itself " + again + " (" + JSON.stringify(during.asked) + ")"
+        + " · the run ended: alive by itself, the body's words and the line gone " + alive + " · nothing uncaught " + clean + (clean ? "" : " (" + crash().slice(0, 200) + ")");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { yielding = false; if (P) { try { P.close(); } catch (e) {} } }
-    log(ok, "a page opened while the server waits on the supervisor's run says why in the server's words in its one line, asks again by itself, and comes to life by itself when the run ends", note);
+    log(ok, "a page opened while the server waits on the supervisor's run says why in the server's words where its body will be and in its one line, asks again by itself, and comes to life by itself when the run ends", note);
   });
 
   // 17 — no uncaught errors anywhere in the run. DRAIN FIRST: late /derive · /ego · /derivelive · rankrows

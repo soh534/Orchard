@@ -1143,8 +1143,11 @@ function _localFreshness(lastOverride) {             // lastOverride: rigged cas
 }
 stateRaw({ _dsSeen: null, _alerts: [] });   // THE SERVER'S DATA STATUS (/datastatus): null = not asked yet · false = server did NOT answer · object = payload; THE SUPERVISOR'S ALERTS it carries
 function _newSession(d) { const loaded = _life ? nyDate(_life[1] - 1) : null; return (d && loaded && d.through && d.through !== "None" && String(d.through) > loaded) ? { through: d.through, loaded } : null; }   // A NEWER SESSION ON THE SERVER: its data reaches past the kept data this page loaded
+function htmlText(t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"); }   // words written into markup as words, never read as markup
 function dataStatusModel() {                         // THE DATA CHIP'S VIEW-MODEL: the dataset's end against the exchange's sessions first (no network needed), then the server's derived status - {html, title, reload, note}
   const loc = _localFreshness(), d = (_dsSeen && typeof _dsSeen === "object") ? _dsSeen : null, V = { html: "", title: "", reload: false, note: (d && d.note) || "" };
+  const held = heldWords({ of: "chip" });          // the chip's read held: why, in the server's words (askServer's entries, by its asker) - the chip says it while the hold lasts, over the status it read last
+  if (held.length) { const w = held.join(" \u00b7 ") + " \u00b7 asked again by itself"; return Object.assign(V, { html: '<span style="color:var(--amber)">●</span> ' + htmlText(w), title: w }); }
   const nw = _newSession(d);
   if (nw) {                                          // the server holds a newer session than this page loaded (the poll reloads an idle page at the edge; otherwise the chip offers it)
     return Object.assign(V, { html: '<span style="color:var(--yellow)">●</span> new session ' + nw.through + ' — click to load', title: "the server's data reaches " + nw.through + " - this page loaded through " + nw.loaded + "; click to load it", reload: true });
@@ -1244,7 +1247,7 @@ uiView("the alert bar", () => (Array.isArray(_alerts) ? _alerts : []).map(a => {
   }
 });
 function _checkDataStatus() {                        // the GEV July-22 lesson: a completed session must APPEAR without a reload ritual. The server now refreshes itself every 5 min; this poll notices the dataset moved past the page's copy and picks it up — auto-reload when parked at the live edge and idle (the saved view restores, the live edge follows the new session), a loud clickable chip otherwise (never yank the page mid-interaction).
-  askServer("/datastatus").then(r => r.json()).then(d => {
+  askServer("/datastatus", { of: "chip" }).then(r => r.json()).then(d => {   // asked as the data chip's: a hold is said on the chip
     _dsSeen = d; if (Array.isArray(d.schedule) && d.schedule.length) { _sched = d.schedule; } _alerts = Array.isArray(d.alerts) ? d.alerts : [];
     const busy = d.state === "syncing" || d.state === "building";
     if (busy && !_dsFast) { _dsFast = setInterval(_checkDataStatus, 5000); }
@@ -1390,7 +1393,7 @@ const _chanErr = shallowReactive({});               // channel -> the server's o
 // stopped: dropped, never kept.
 // flight, its queue and its poll live in its own scope - no need, derivation or view can name them; what it serves is its API below and
 // the state it writes (_chanErr, the stores' entries). The pane an ask is for is the asking need's own (app/core.js: asking, needPane).
-const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task, taskLayer, pageOpens } = (() => {
+const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task, taskLayer, heldOn, pageOpens } = (() => {
   let jobN = 0, taskN = 0, heavyN = 0, progTimer = null;   // the page life's job ids and task ids, the heavy asks in flight, the poll's timer
   const progW = new Map();                         // ONE PROGRESS POLL FOR EVERY JOB: job -> handler(p); one fetch every 300 ms asks /progress?jobs= for all of them (a poll per job spent the browser's six connections beside the heavy asks)
   const tasks = {};                                // channel -> { key, job, ctrl, promise, heavy, queued }
@@ -1445,7 +1448,7 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
     me.settle = settle;
     me.start = () => {
       if (heavy) { heavyN++; }
-      askServer(url + (url.includes("?") ? "&" : "?") + "job=" + job, me.open ? { signal: ctrl.signal, headers: { "X-Page-Open": "1" } } : { signal: ctrl.signal }).then(r => r.json())   // A FAILURE BORN OF THE MOMENT IS THE SERVER'S WORD: held and asked again by the page's one way to ask (askServer, core.js), its words in the page's one line - it never lands here; every error that lands, whatever its status, is the answer to its ask - its words stand at the pane until the ask changes, never asked again by itself
+      askServer(url + (url.includes("?") ? "&" : "?") + "job=" + job, me.open ? { signal: ctrl.signal, of: me.pane, headers: { "X-Page-Open": "1" } } : { signal: ctrl.signal, of: me.pane }).then(r => r.json())   // A FAILURE BORN OF THE MOMENT IS THE SERVER'S WORD: held and asked again by the page's one way to ask (askServer, core.js), its words in the page's one line - it never lands here; every error that lands, whatever its status, is the answer to its ask - its words stand at the pane until the ask changes, never asked again by itself
         .then(d => {
           if (tasks[channel] !== me) { settle({ aborted: true }); return; }   // A CANCELLED ASK NEVER LANDS (2026-11-10): its body may have been read before the cancel - pointless all the same (only a cancel takes a task off its channel)
           drop(channel);
@@ -1461,7 +1464,8 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
     return me;
   }
   function taskLayer() { return { heavy: heavyN, queued: queue.slice(), tasks: { ...tasks } }; }   // the layer as it stands, read: the ring's frame and the suite's notes
-  return { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task, taskLayer, pageOpens };
+  function heldOn(channel) { const t = tasks[channel]; return heldWords({ job: t ? t.job : null }); }   // WHY THE ASK ON A CHANNEL IS HELD (askServer's entry for its task's job; none while it is not held): a wait that reads an entry of a store - which asks under no pane - reads its hold here. The held reads are read even with no task, so the reader follows the hold that comes
+  return { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task, taskLayer, heldOn, pageOpens };
 })();
 onUnasked = taskCancel;                            // a channel no need asks any more: its task stopped at once
 function askAgain(channel) {
@@ -1676,9 +1680,15 @@ function leftWords(s) { const m = Math.round(s / 60); return s < 60 ? "about " +
 function waitWords(w, ms) {
   const far = w.total ? w.done + " of " + w.total : null, at = w.at ? "up to " + new Date(w.at).toISOString().slice(0, 10) : null;
   const left = w.left != null ? leftWords(w.left) : w.total ? null : Math.round(ms / 1000) + " s so far";
-  return { what: [w.what, w.said].filter(Boolean).join(" \u00b7 "), far: [far, at, left].filter(Boolean).join(" \u00b7 ") };
+  const held = w.held && w.held.length ? w.held.join(" \u00b7 ") : null;   // HELD: why the server has not begun it, in the server's words - what it waits on, as the server's said is; how far says it is asked again
+  return { what: [w.what, held || w.said].filter(Boolean).join(" \u00b7 "), far: [held ? "asked again by itself" : null, far, at, left].filter(Boolean).join(" \u00b7 ") };
 }
-const WAIT_PANES = { map: ["mappane", "mapPic"], chart: ["stockpane", "stockBody"], strategy: ["side", "sideHead"], list: ["rankpane", "rankBody"] };   // a pane: its element (its picture dims while it waits) and the picture's room, its bar laid across the top of it
+const WAIT_PANES = { map: ["mappane", "mapPic", "map"], chart: ["stockpane", "stockBody", null], strategy: ["side", "sideHead", null], list: ["rankpane", "rankBody", "rank"] };   // a pane: its element (its picture dims while it waits), the picture's room (its bar laid across the top of it), and the asker its needs ask as (asking) - null where its asks are its stores', which ask under no pane (its wait reads the hold on each channel it waits on: heldOn)
+function heldWait(pane, w) {                        // A PANE'S WAIT HOLDS WHY ITS ASKS ARE HELD (askServer's entries: heldWords by its asker, else the holds its own wait read on its channels): the server's words appear and vanish with the hold, on the line that says what it waits for - and a held ask is a wait even where the pane named none
+  const of = WAIT_PANES[pane][2], held = of ? heldWords({ of }) : (w && w.held) || [];
+  return held.length ? Object.assign({}, w || { what: "what this pane asked for" }, { held }) : w;
+}
+function heldOfParts(parts) { return [...new Set(parts.flatMap(x => x.held || []))]; }   // the holds of a wait made of parts, each once
 function waitHost(pane) { const room = $(WAIT_PANES[pane][1]), prev = room && room.previousElementSibling; return prev && prev.classList.contains("wait") ? prev : null; }   // the pane's bar: the box just before its picture's room
 function drawWait(pane, w) {                        // A PANE'S WAIT DRAWN: the bar, its line, the picture under it dimmed - or nothing of it
   const el = $(WAIT_PANES[pane][0]), room = $(WAIT_PANES[pane][1]);
@@ -1687,10 +1697,10 @@ function drawWait(pane, w) {                        // A PANE'S WAIT DRAWN: the 
   if (!host) { host = document.createElement("div"); host.className = "wait"; host.dataset.pane = pane; room.before(host); }
   if (host._tick) { clearInterval(host._tick); host._tick = null; }
   el.classList.toggle("waiting", !!w);
-  if (!w) { host._since = 0; host.style.display = "none"; host.innerHTML = ""; for (const k of ["what", "done", "total", "left", "fill"]) { delete host.dataset[k]; } return; }
+  if (!w) { host._since = 0; host.style.display = "none"; host.innerHTML = ""; for (const k of ["what", "held", "done", "total", "left", "fill"]) { delete host.dataset[k]; } return; }
   if (!host._since || host._what !== w.what) { host._since = w.since || performance.now(); host._what = w.what; }   // the wait's first moment: its ask's, else when it was first drawn
   const frac = w.total ? Math.max(0, Math.min(1, w.done / w.total)) : null;
-  Object.assign(host.dataset, { what: w.what, done: w.total ? String(w.done) : "", total: w.total ? String(w.total) : "", left: w.left != null ? String(Math.round(w.left)) : "", fill: frac != null ? "count" : "moving" });
+  Object.assign(host.dataset, { what: w.what, held: w.held ? w.held.join(" · ") : "", done: w.total ? String(w.done) : "", total: w.total ? String(w.total) : "", left: w.left != null ? String(Math.round(w.left)) : "", fill: frac != null ? "count" : "moving" });
   host.style.display = "";
   host.innerHTML = `<div class="wbar"><div class="wfill${frac == null ? " moving" : ""}"${frac != null ? ` style="width:${(frac * 100).toFixed(1)}%"` : ""}></div><div class="wline"><span class="wwhat"></span><span class="wfar"></span></div></div>`;
   const what = host.querySelector(".wwhat"), far = host.querySelector(".wfar"), paint = () => { const W = waitWords(w, performance.now() - host._since); what.textContent = W.what; far.textContent = W.far; host.title = W.what + (W.far ? " \u00b7 " + W.far : ""); };   // the what shrinks and is cut; how far stands whole at the right end
@@ -2571,7 +2581,7 @@ stateRaw({ _subjects: null });                       // WHAT EACH KIND OF SUBJEC
 function subjectsAsk() { return askServer("/vocab?subjects=1").then(r => r.json()).then(j => { _subjects = j; for (const x of j.kinds.tile.measures) { if (x.line && METRICS[x.key]) { METRICS[x.key].label = WIN_NAME[x.key] = x.words; } } metricBoxes(); }); }   // a map measure that is an indicator itself wears the indicator's words (one word for one fact)
 const groupWords = g => (_subjects && _subjects.groupings[g]) || ["...", "..."];
 function menuItem(it, cur) {
-  const esc = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+  const esc = htmlText;
   return `<option value="${esc(it.key)}"${cur != null && String(it.key) === String(cur) ? " selected" : ""}${it.taken === false ? " disabled" : ""}${it.title ? ` title="${esc(it.title)}"` : ""}>${esc(it.words + (it.taken === false && it.why ? "  (" + it.why + ")" : it.says ? "  (" + it.says + ")" : ""))}</option>`;
 }
 function menu(items, cur, choose) {
@@ -3128,7 +3138,7 @@ stateNames({ _ruleEdId: null });                   // the strategy chip whose ed
 function ruleEditorHtml() {
   const d = activeInds.find(x => x.id === _ruleEdId && (x.key === "rule" || x.key === "strategy"));
   if (!d) { return ""; }
-  const esc = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+  const esc = htmlText;
   if (d.key === "strategy") { return _subjects ? strategyEditorHtml(d, esc) : `<div class="rline"><span class="rword">the server's menus are on their way</span></div>`; }
   const head = `<div style="display:flex;justify-content:space-between"><span><b style="color:${d.color}">rule</b> <span class="rword">\u00b7 every entry and exit on the chart on view \u00b7 a line is its rows, all true together \u00b7 a moment (crosses, turns, breaks) is true on one candle, a while-word as long as it holds \u00b7 a side reads its line at one moment (an offset: 0 the candle the row is read at, -1 the one of its own before it; or at entry) or as the highest / lowest of a stretch (its last n, or since entry) \u00b7 a row can hold on each of its last n candles \u00b7 one moment per line, and a row beside it is read at the close before it \u00b7 the indicators are the ones on the chart \u00b7 a line enters (a buy buys, a sale sells short) or leaves what is held (a sale sells, a buy buys back)</span></span><button data-act="close">close</button></div>`;
   if (ruleOld(d)) { return head + `<div class="rline"><span class="rword" style="color:var(--short)">this strategy was ${esc(ruleOldWhy(d))} - remove it and add it again</span></div>`; }
@@ -5438,7 +5448,7 @@ function chartWaitOf() {                            // THE CHART PANE'S WAIT (dr
   if (_fetchWant && !_fetchErr) { parts.push({ what: "the name " + tickerOf(_fetchWant) }); }
   if (_wantGroup) {
     const m = _wantGroup.mT, lin = _lineCache[[m.set, m.b, m.win, m.res, m.cad].join("|")];
-    parts.push({ what: tickerOf(_wantGroup.name) + ": the " + recipeWords({ kind: "lineage", set: m.set, window: m.win, res: m.res, cadence: m.cad }) + (lin && lin.err ? " could not be made: " + lin.err : " (re-formings)"), ...(lin && lin.total ? facts(lin) : {}) });
+    parts.push({ what: tickerOf(_wantGroup.name) + ": the " + recipeWords({ kind: "lineage", set: m.set, window: m.win, res: m.res, cadence: m.cad }) + (lin && lin.err ? " could not be made: " + lin.err : " (re-formings)"), ...(lin && lin.total ? facts(lin) : {}), held: heldOn("lineages") });
   }
   const M = chartListModel.value;
   if (M) {
@@ -5450,7 +5460,7 @@ function chartWaitOf() {                            // THE CHART PANE'S WAIT (dr
         const e = m[k];
         if (!e || !e.loading || !e._args || e._args[0] !== tk || e._args[1] !== res) { continue; }
         const words = what === "indicator" ? chipWords(tk, e._args[6] || "") : "";
-        if (words !== null) { parts.push({ what: what === "bars" ? "candles of " + tickerOf(tk) + " at " + sizeWords(res) : what === "indicator" ? "indicator " + words + " on " + tickerOf(tk) : "the volume profile of " + tickerOf(tk), ...facts(e.prog) }); bars = bars || what === "bars"; }
+        if (words !== null) { parts.push({ what: what === "bars" ? "candles of " + tickerOf(tk) + " at " + sizeWords(res) : what === "indicator" ? "indicator " + words + " on " + tickerOf(tk) : "the volume profile of " + tickerOf(tk), ...facts(e.prog), held: heldOn("store:" + k) }); bars = bars || what === "bars"; }
       }
     }
     if (r0 && r0.wait && !r0.err && !bars && r0.seen) { parts.push({ what: "candles of " + tickerOf(tk) + " at " + sizeWords(res) }); }   // what the lead's candles wait for that is no load (the slots being laid)
@@ -5460,14 +5470,14 @@ function chartWaitOf() {                            // THE CHART PANE'S WAIT (dr
       if (!M.ranked) { parts.push({ what: "the stack: its order by the gap vs SPY" }); }
       if (L.stack === "clusters" && !L.mT) { parts.push({ what: "the stack: the treemap's all-clusters tree" }); }
       const mT = L.linOn ? mapTree() : null, lin = mT ? _lineCache[[mT.set, mT.b, mT.win, mT.res, mT.cad].join("|")] : null;
-      if (L.linOn && (!lin || lin.computing)) { parts.push({ what: "the stack: the lifelong clusters re-formed every " + sizeWords(L.mT ? L.mT.cad : ""), ...(lin && lin.total ? facts(lin) : {}) }); }
+      if (L.linOn && (!lin || lin.computing)) { parts.push({ what: "the stack: the lifelong clusters re-formed every " + sizeWords(L.mT ? L.mT.cad : ""), ...(lin && lin.total ? facts(lin) : {}), held: heldOn("lineages") }); }
     }
   }
   const F = stratFrame.value, C = F.active && F.BS && !F.empty ? _btChartS.at(...F.args) : null;
-  if (C && C.loading) { parts.push(runWaitOf(F, C.prog)); }   // THE CHART'S TRADES ON THEIR WAY (the strategy's run through the data, view=chart): said in the Strategy pane's own words, with the server's count and the time left
+  if (C && C.loading) { parts.push(Object.assign(runWaitOf(F, C.prog), { held: heldOn("store:" + _btChartS.key(...F.args)) })); }   // THE CHART'S TRADES ON THEIR WAY (the strategy's run through the data, view=chart): said in the Strategy pane's own words, with the server's count and the time left
   if (!parts.length) { return null; }
   const p = parts.find(x => x.total) || parts[0];
-  return { what: parts.map(x => x.what).join(" + "), done: p.done, total: p.total, at: p.at, said: p.said, left: p.left };
+  return { what: parts.map(x => x.what).join(" + "), done: p.done, total: p.total, at: p.at, said: p.said, left: p.left, held: heldOfParts(parts) };
 }
 function _normCmfColors() {
   const conv = activeInds.find(d => d.key === "cmf"), fine = activeInds.find(d => d.key === "cmffine");
@@ -6990,7 +7000,7 @@ function fetchBooks(force, facts) {                // facts: the command facts a
   _booksBusy = true;
   const began = wallNow();
   const done = () => { _booksBusy = false; _booksReads++; if (!facts) { _booksAt = wallNow(); } if (_booksAgain) { _booksAgain = false; fetchBooks(true); } };
-  askServer(facts ? "/books/facts" : "/books").then(r => r.json()).then(d => {
+  askServer(facts ? "/books/facts" : "/books", { of: "books" }).then(r => r.json()).then(d => {   // asked as the books panel's (its poll runs on a timer, under no need): a hold is said in the panel
     const next = facts ? _booksMerged(_booksData, d) : d;
     if (next === null) { _booksAgain = true; done(); return; }
     const taken = _booksTakenBy(_booksData, next);
@@ -7029,13 +7039,14 @@ function brokerBlock(br) {
     ${values}${orders || '<div style="color:var(--ink-5)">no orders placed for the next bar</div>'}${pos}
     ${fills ? '<div style="color:var(--ink-6);padding-top:2px">fills today</div>' + fills : '<div style="color:var(--ink-5)">no fills today</div>'}</div>`;
 }
-uiView("the books", () => _dockOpen.books ? { d: _booksData, sent: _booksSent, err: _booksErr, taken: _booksTaken, theme: _themeVer } : null, V => {   // THE BOOKS PANEL, from its view-model alone
+uiView("the books", () => _dockOpen.books ? { d: _booksData, sent: _booksSent, err: _booksErr, taken: _booksTaken, held: heldWords({ of: "books" }), theme: _themeVer } : null, V => {   // THE BOOKS PANEL, from its view-model alone (held: why its read is held, in the server's words - askServer's entries, by its asker)
   if (!V) { return; }
-  const el = $("booksBody"), d = V.d;
-  if (!d) { el.innerHTML = `<div style="padding:10px;color:var(--ink-5)">reading the books…</div>`; return; }
+  const el = $("booksBody"), d = V.d, heldLine = V.held.length ? V.held.join(" \u00b7 ") + " \u00b7 asked again by itself" : "";
+  if (!d) { el.innerHTML = `<div class="booksWait" style="padding:10px;color:var(--${heldLine ? "amber" : "ink-5"})"></div>`; el.firstChild.textContent = heldLine || "reading the books…"; return; }
   if (d.error) { $("booksInfo").textContent = "not reachable"; el.innerHTML = `<div style="padding:10px;color:var(--down)">${d.error}</div>`; return; }
   if (!d.books.length) { $("booksInfo").textContent = "no books"; el.innerHTML = `<div style="padding:10px;color:var(--ink-5)">no books - a book is a file under books/ (rule, list, slots, capital, mode)</div>`; return; }
   $("booksInfo").textContent = d.books.length + " book" + (d.books.length === 1 ? "" : "s") + " · " + (d.root.startsWith("http") ? "on the trader machine " + d.root : "state under " + d.root) + (d.verify ? " · VERIFY instance (the sim stands in for IBKR)" : "") + (d.gateway ? " · IBKR gateway " + (d.gateway.up ? (d.gateway.authenticated ? "logged in" : "up, NOT logged in") : "down") : "") + (d.supervisor ? (d.supervisor.error ? " · supervisor status unreadable: " + d.supervisor.error : d.supervisor.age_s > 30 ? " · supervisor status STALE (written " + d.supervisor.now + ") - is it running?" : " · code " + String(d.supervisor.head || "?").slice(0, 7) + (d.supervisor.behind ? " (origin ahead - NOT landed)" : "") + (d.supervisor.gate === false ? " · gate RED" : "") + " · " + Object.entries(d.supervisor.children).map(([k, v]) => k + " " + v).join(" · ") + (d.supervisor.active.length ? " · " + d.supervisor.active.join(", ") : "") + " · supervisor http://" + d.supervisor.host + ":" + d.supervisor.port + "/") : " · no supervisor") + " · as of " + new Date(_booksAt).toLocaleTimeString();
+  if (heldLine) { $("booksInfo").textContent += " \u00b7 " + heldLine; }   // a read held while the books stand: the books shown are the last read's, and why the next waits is said beside them
   const usd = v => v == null ? "—" : "$" + Math.round(v).toLocaleString();
   const badge = (txt, col) => `<span style="display:inline-block;padding:0 5px;border-radius:3px;background:${col}22;color:${col};border:1px solid ${col}66;font-size:10px">${txt}</span>`;
   const modeCol = { sim: tone("long"), "ibkr-paper": tone("amber"), "ibkr-live": tone("down") };
@@ -8332,7 +8343,7 @@ function drawWorld(V) {                            // THE CLUSTERING PANE, from 
   if (!V) { return; }
   const el = $("comovemap"), svg = d3.select(el);
   if (el.style.transform) { el.style.transform = ""; }   // a divider drag stretched the picture (a projection change); this frame is laid in the box as taken at the release
-  if (!V.gate.ready) { _cmvHoldNote(svg, V.gate.why, V.st === "err"); return; }   // not ready: the held picture stays, or the wait line stands alone; the header says WHAT it waits for and for how long
+  if (!V.gate.ready) { _cmvHoldNote(svg, [V.gate.why, ...V.held.map(h => h + " \u00b7 asked again by itself")].join(" \u00b7 "), V.st === "err"); return; }   // not ready: the held picture stays, or the wait line stands alone; the header says WHAT it waits for and for how long
   const W = V.w, H = V.h, vis = V.vis, c = V.c, frameSig = V.sig, fill = chanFill(c);
   _cmvLastV = V;
   if (performance.now() < _cmvTweenLive && _cmvShown && _cmvShown.sig === frameSig && !_cmvScrub) { return; }
@@ -9312,7 +9323,7 @@ function btModelOf() {                             // THE RUN: as landed, or wha
   if (!F.BS) { return { state: "loading", sk: F.sk, sig: F.sig, la: "?", lb: "?" }; }
   if (F.empty) { return { state: "nothing", sk: F.sk }; }
   const e = _btS.at(...F.args);
-  if (!e || e.loading) { return { state: "loading", sk: F.sk, sig: F.sig, la: F.la, lb: F.lb, prog: (e && e.prog) || null }; }
+  if (!e || e.loading) { return { state: "loading", sk: F.sk, sig: F.sig, la: F.la, lb: F.lb, prog: (e && e.prog) || null, ch: "store:" + _btS.key(...F.args) }; }   // ch: the run's channel, where its hold is read
   if (e.err) { return { state: "failed", sk: F.sk, err: e.err, ch: "store:" + _btS.key(...F.args) }; }
   return { state: "ready", sk: F.sk, sig: F.sig, E: e };
 }
@@ -9377,7 +9388,7 @@ function mixWord(sk) { return (_savedMixes[sk.slice(4)] || {}).pairs ? "pairs" :
 function stratWaitOf() {                            // THE STRATEGY PANE'S WAIT (drawn by the one wait): the run on its way - which run, over which window, and the server's count of it
   if (!panelOpen) { return null; }
   const M = btModel.value;
-  return M.state === "loading" ? runWaitOf(M, M.prog) : null;
+  return M.state === "loading" ? Object.assign(runWaitOf(M, M.prog), { held: M.ch ? heldOn(M.ch) : [] }) : null;
 }
 function runWaitOf(R, P) {                          // A STRATEGY'S RUN ON ITS WAY, IN THE STRATEGY PANE'S WORDS - the pane's own wait and the chart's trades alike (chartWaitOf): R the run asked (its pick, its window's two labels), P the server's count of it
   const sk = R.sk, st = stratOf(sk);
@@ -9446,7 +9457,19 @@ uiView("the strategy panel's line", () => {        // THE LINE: the legend and t
   if ($("benchHead")) { $("benchHead").textContent = V.empty ? "equity" : V.blank ? $("benchHead").textContent : "equity vs" + (V.signal ? " " + V.bench : ""); }   // the title agrees with the benchmark line
   $("benchPick").style.visibility = (V.empty || V.pickSignal) ? "hidden" : "visible";   // the pick's: the Signal test's benchmark is its own stock held (visibility keeps the row's space)   // the Signal test's benchmark is its own stock held: no choice to make
 });
-uiView("the waits", () => ({ map: mapWaitOf(), chart: chartWaitOf(), strategy: stratWaitOf(), list: listWaitOf() }), V => {   // THE ONE WAIT'S ONE OWNER: every pane's wait drawn by drawWait, one pane redrawn only when its own wait moved
+uiView("the page before its view stands", () => viewStood() ? null : heldWords(), words => {   // THE START IS A POINT OF THE SAME RULE: before the page's view stands there is no pane to wait in, so what its body shows is the held asks' words (askServer's entries, every asker's) - large, where the page will be, gone with the hold or when the view stands; nothing polls (the asks themselves are asked again)
+  let el = $("startHeld");
+  if (!words || !words.length) { if (el) { el.remove(); } return; }
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "startHeld";
+    el.style.cssText = "position:fixed;top:22vh;left:50%;transform:translateX(-50%);z-index:99998;width:min(760px,90vw);padding:24px 28px;background:var(--warn-bg);color:var(--boot-ink);border:1px solid var(--warn-line);font-size:17px;line-height:1.6";
+    el.innerHTML = '<b>This page is waiting for its server, and opens by itself when the server answers.</b><div class="startWhy" style="margin-top:10px;color:var(--amber)"></div><div style="margin-top:10px;color:var(--boot-ink-2);font-size:14px">Every ask is asked again by itself; nothing needs to be done here.</div>';
+    document.body.appendChild(el);
+  }
+  el.querySelector(".startWhy").textContent = words.join("  ·  ");
+});
+uiView("the waits", () => ({ map:heldWait("map", mapWaitOf()), chart: heldWait("chart", chartWaitOf()), strategy: heldWait("strategy", stratWaitOf()), list: heldWait("list", listWaitOf()) }), V => {   // THE ONE WAIT'S ONE OWNER: every pane's wait drawn by drawWait, one pane redrawn only when its own wait moved
   for (const pane of Object.keys(WAIT_PANES)) {
     const w = V[pane], key = JSON.stringify(w), host = waitHost(pane);
     if (host && host._key === key) { continue; }
@@ -9550,7 +9573,7 @@ uiView("the clustering pane's size menus", () => {   // the clustering window's 
 const paneModel = derive(() => {                  // THE PICTURE'S VIEW-MODEL: the cut, its colours, what the pointer is over, the words of its header - or what the frame waits for
   if (!_dockOpen.comove || !_life || !paneSlots("pane") || !_comoveBox.w || !_comoveBox.h) { return null; }   // closed, not booted, or parked behind another tab (no box): nothing drawn
   const gate = paneGate.value;
-  if (!gate.ready) { return { gate, st: paneTreeState.value.st }; }
+  if (!gate.ready) { return { gate, st: paneTreeState.value.st, held: heldWords({ of: "comove" }) }; }   // held: why its asks are held, in the server's words, on the header that says what it waits for (askServer's entries, by its asker)
   const vis = paneVis.value, c = _cmwColor(vis.ids), split = !!($("cmPredict") && $("cmPredict").value === "split");
   return { gate, vis, c, w: _comoveBox.w, h: _comoveBox.h, hover: _cmvHover, tree: _cmw.tree, lay: _cmw.lay, kind: _cmw.lay.kind || "nested", wlbl: _cmw.wlbl, b: _cmw.b,
            sig: _cmw.key + "|" + (c.sig || "") + "|" + $("cmColorWin").value + "|" + vis.mode + ($("cmMacro").checked ? "|macro" : "") + "|" + ($("cmPredict") ? $("cmPredict").value : "off"),   // the frame's COMPLETE identity: structure, colour channel, the visible set's mode, the marks, the net
