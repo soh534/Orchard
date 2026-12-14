@@ -95,19 +95,48 @@ def _work_key(path):
     return u.path + "?" + "&".join(sorted("%s=%s" % kv for kv in parse_qsl(u.query, keep_blank_values=True) if kv[0] not in _NOT_THE_WORK))
 
 
+SECURITY_ASKS = ("ticker", "tickers", "names", "ids", "benchmark", "of_name")   # THE ASK'S PARAMETERS A HANDLER READS AS SECURITIES, each a name or a list of them (a,b): said once, here
+ASKS_OF_ASKS = ("series",)                         # a parameter whose pieces (;) are asks of their own (a series' ticker=, res=, ...)
+
+
 def owned_ask(path):
-    """THE ASK'S DOOR: every security an ask's query names (ticker=, names=, benchmark=, a line's subject in spec= - any parameter, by the
-    id's own form) under its record's id (dataset_query.owned), before any handler reads it - so no reader below holds a name kept outside
-    the world (the page's memory, the saved lists, a typed address) that is not a record's id. An ask naming no id is itself, the world
-    not asked."""
-    from urllib.parse import urlsplit, parse_qsl, urlencode, quote
+    """THE ASK'S DOOR: every value an ask names a security by (SECURITY_ASKS, and the same in each piece of an ask of asks) under its
+    record's id (dataset_query.own_name), before any handler reads it - so no reader below holds a name kept outside the world (the page's
+    memory, the saved lists, a typed address) that is not a record's id. Every other value passes as sent: a saved thing's name, a book's,
+    a command - whatever it holds; a line (spec=, col=, s=) is the language's and is read through its own door (indicators.resolve). An
+    ask naming no id is itself, the world not asked."""
+    from urllib.parse import urlsplit
     u = urlsplit(path)
     if "@" not in u.query and "%40" not in u.query.upper():
         return path
+    q = _owned_query(u.query)
+    return path if q is None else u.path + "?" + q
+
+
+def own_reply(path):
+    """/own?kept=a,b: each name the page's kept view holds at a security's place, under its record's id (dataset_query.own_name)."""
+    from urllib.parse import urlparse, parse_qs
     import dataset_query as dq
-    pairs = parse_qsl(u.query, keep_blank_values=True)
-    owned = [(k, dq.owned(v)) for k, v in pairs]
-    return path if owned == pairs else u.path + "?" + urlencode(owned, quote_via=quote, safe=",~/:")
+    kept = [x for x in ((parse_qs(urlparse(path).query).get("kept") or [""])[0]).split(",") if x]
+    return {"owned": {x: dq.own_name(x) for x in kept}}
+
+
+def _owned_query(query):
+    """A query with its securities under their records' ids (owned_ask), or None when it names none that moves."""
+    from urllib.parse import parse_qsl, urlencode, quote
+    import dataset_query as dq
+    pairs, moved = parse_qsl(query, keep_blank_values=True), False
+    out = []
+    for k, v in pairs:
+        if k in SECURITY_ASKS:
+            w = ",".join(dq.own_name(x) for x in v.split(","))
+        elif k in ASKS_OF_ASKS:
+            w = ";".join(p if p_ is None else p_ for p in v.split(";") for p_ in (_owned_query(p),))
+        else:
+            w = v
+        moved = moved or w != v
+        out.append((k, w))
+    return urlencode(out, quote_via=quote, safe=",~/:@") if moved else None
 
 
 class _Pool:
@@ -1949,10 +1978,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/landing"):
             self._landing()
             return
-        if self.path.startswith("/own"):                      # THE PAGE'S MEMORY THROUGH THE DOOR: the view it kept, every security in it under its record's id (dataset_query.owned) before the page reads it again
-            import dataset_query
-            self._reply(dataset_query.owned(self._body.decode("utf-8")).encode("utf-8"), code=200)
-            return
         if self.path.startswith("/ring/video"):
             from urllib.parse import urlparse, parse_qs
             import ring as _ring
@@ -2088,10 +2113,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import dataset_query
             try:                                                        # A LINE IS MATCHED BY ITS SECURITY: a security a line names already is not written twice, a remove takes every line naming it; the reply names each security under its record's id (dataset_query.watched)
                 if rm:
-                    _wl.remove(rm, same=dataset_query.same_security)
+                    _wl.remove(rm, same=dataset_query.own_name)
                     body = json.dumps({"ok": True, "removed": _wl.norm(rm), "names": dataset_query.watched()}).encode()
                 else:
-                    _wl.add(tk, same=dataset_query.same_security)
+                    _wl.add(tk, same=dataset_query.own_name)
                     body = json.dumps({"ok": True, "added": _wl.norm(tk), "names": dataset_query.watched()}).encode()
                 self._reply(body, code=200)
             except ValueError:
@@ -3200,6 +3225,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         # The live saved list — watchlist.txt (every watched name). The viz syncs from it at load so a
         # just-added name shows without a rebuild.
+        if _family(self.path, "/own"):                     # THE PAGE'S MEMORY THROUGH THE DOOR - a read: the names its kept view holds at a security's place (kept=a,b), each under its record's id (dataset_query.own_name: a ticker, a name nobody carried, a machine with no world yet: as written)
+            self._reply(json.dumps(own_reply(self.path)).encode(), code=200)
+            return
         if self.path.startswith("/watchlist"):
             import dataset_query
             body = json.dumps({"names": dataset_query.watched()}).encode()   # each watched security under its record's id, once - never the lines' spellings (dataset_query.watched)
@@ -3938,29 +3966,44 @@ def _rig_two_makings(chk):
 
 
 def _owned_ask_rig(chk):
-    """THE ASK'S DOOR BY HAND (owned_ask): a world where Broadcom's record AVGO@2018-01-02 carried AVGO through every day - so AVGO@2018-04-05,
-    the id the old world gave it, is a name kept for it. Every way an ask names a security - ticker=, names=, benchmark=, a line's subject
-    inside spec= - asked by the kept name and by the record's id reaches the handlers as one ask; an id nobody carried stays as written (the
-    reader refuses it in words); an ask naming no id is itself and asks no world."""
+    """THE ASK'S DOOR BY HAND (owned_ask, own_reply): a world where Broadcom's record AVGO@2018-01-02 carried AVGO through every day - so
+    AVGO@2018-04-05, the id the old world gave it, is a name kept for it. Every parameter a handler reads as a security - ticker=, names=,
+    benchmark=, a series' piece's ticker= - asked by the kept name and by the record's id reaches the handlers as one ask; an id nobody
+    carried stays as written (the reader refuses it in words); a value at no security's place passes as sent whatever it holds (a saved
+    strategy's, a mix's, a book's name; a line, read through the language's door; the page's kept names, answered by /own); an ask naming
+    no id is itself and asks no world; /own answers the page's kept names, and with no world yet each as written."""
     from urllib.parse import parse_qs, urlsplit
     import dataset_query as dq
+    import world as _w
     recs = [{"t": "AVGO@2018-01-02", "labels": [["AVGO", "2018-01-02", "2026-12-11"]]}, {"t": "MSFT@2018-01-02", "labels": [["MSFT", "2018-01-02", "2026-12-11"]]}]
     hand = {"recs": recs, "by_t": {m["t"]: m for m in recs}}
     loads, real = [], dq._load
     dq._load = lambda: (loads.append(1), hand)[1]
     try:
         asks = ["/candles?ticker={ID}&res=1D", "/members?names={ID},MSFT@2018-01-02", "/backtest?strategy=signal&benchmark={ID}&ticker=MSFT@2018-01-02",
-                "/indicators?ticker=MSFT@2018-01-02&spec=close%7Es{ID}%2F1D%7E%2F%7Eclose%7EsMSFT%402018-01-02%2F1D"]
+                "/gains?series=" + "ticker%3D{ID}%26res%3D1D%3Bticker%3DMSFT%25402018-01-02%26res%3D1D"]
         seen = lambda a: (urlsplit(a).path, parse_qs(urlsplit(a).query, keep_blank_values=True))
         one = [seen(owned_ask(a.replace("{ID}", kept))) == seen(owned_ask(a.replace("{ID}", "AVGO@2018-01-02"))) for a in asks for kept in ("AVGO@2018-04-05", "AVGO%402018-04-05")]
-        named = seen(owned_ask(asks[0].replace("{ID}", "AVGO@2018-04-05")))[1]["ticker"]
+        named = (seen(owned_ask(asks[0].replace("{ID}", "AVGO@2018-04-05")))[1]["ticker"], [parse_qs(p) for p in seen(owned_ask(asks[3].replace("{ID}", "AVGO@2018-04-05")))[1]["series"][0].split(";")])
         gone = owned_ask("/candles?ticker=GONE@2020-01-01&res=1D")
+        as_sent = ["/saved?do=load&name=AVGO%402018-04-05%20dip", "/saved?do=load&name=AVGO@2018-04-05", "/mixes?do=load&name=AVGO@2018-04-05",
+                   "/books?book=AVGO@2018-04-05", "/own?kept=AVGO@2018-04-05,AVGO@2018-04-05%20dip", "/indicators?ticker=AVGO@2018-01-02&spec=close%7EsAVGO%402018-04-05%2F1D"]
+        sent = [owned_ask(a) == a for a in as_sent]
+        own = own_reply("/own?kept=AVGO@2018-04-05,AVGO@2018-04-05%20dip,AVGO,GONE@2020-01-01")["owned"]
         loads.clear()
         plain = (owned_ask("/candles?ticker=AVGO&res=1D"), owned_ask("/edge"), len(loads))
+        def no_world():
+            raise _w.NoWorldYet("the rig's machine has no world yet")
+        dq._load = no_world
+        bare = own_reply("/own?kept=AVGO@2018-04-05,AVGO")["owned"]
     finally:
         dq._load = real
-    chk("THE ASK'S DOOR: an ask by a name kept for a security (ticker, names, benchmark, a line's subject) is the ask by its record's id; an id nobody carried as written; an ask naming no id is itself, no world asked",
-        all(one) and named == ["AVGO@2018-01-02"] and gone == "/candles?ticker=GONE@2020-01-01&res=1D" and plain == ("/candles?ticker=AVGO&res=1D", "/edge", 0), str((one, named, gone, plain)))
+    chk("THE ASK'S DOOR: an ask by a name kept for a security (ticker, names, benchmark, a series' piece) is the ask by its record's id; an id nobody carried as written; a value at no security's place - a saved strategy's, a mix's, a book's name, the page's kept names, a line - passes as sent whatever it holds; an ask naming no id is itself, no world asked",
+        all(one) and named == (["AVGO@2018-01-02"], [{"ticker": ["AVGO@2018-01-02"], "res": ["1D"]}, {"ticker": ["MSFT@2018-01-02"], "res": ["1D"]}]) and gone == "/candles?ticker=GONE@2020-01-01&res=1D"
+        and all(sent) and plain == ("/candles?ticker=AVGO&res=1D", "/edge", 0), str((one, named, gone, sent, plain)))
+    chk("THE PAGE'S MEMORY IS A READ (/own): each kept name at a security's place under its record's id - a kept id its record's, a name holding an id's form, a ticker and an id nobody carried as written; a machine with no world yet answers each as written",
+        own == {"AVGO@2018-04-05": "AVGO@2018-01-02", "AVGO@2018-04-05 dip": "AVGO@2018-04-05 dip", "AVGO": "AVGO", "GONE@2020-01-01": "GONE@2020-01-01"}
+        and bare == {"AVGO@2018-04-05": "AVGO@2018-04-05", "AVGO": "AVGO"}, str((own, bare)))
 
 
 def _selftest():

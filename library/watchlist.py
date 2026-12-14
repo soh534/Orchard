@@ -26,9 +26,9 @@ TICKER = re.compile(r"^[A-Z][A-Za-z0-9\-]{0,9}$")     # a ticker as the dataset 
 
 
 def _a_name(tk):
-    """A watched name: a security's permanent id (identity.ID_IN_TEXT, its own form) or a ticker as the dataset spells it."""
+    """A watched name: a security's permanent id (identity.ID_FORM) or a ticker as the dataset spells it."""
     import identity
-    return bool(TICKER.match(tk) or identity.ID_IN_TEXT.fullmatch(tk))
+    return bool(TICKER.match(tk) or identity.ID_FORM.fullmatch(tk))
 
 
 def norm(tk):

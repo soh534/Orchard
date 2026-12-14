@@ -141,25 +141,40 @@ def own_id(name, ds=None):
     """A KEPT NAME'S SECURITY, UNDER ITS RECORD'S ID - THE ONE PLACE A NAME KEPT OUTSIDE THE WORLD BECOMES AN ID INSIDE IT. Outside, an id
     is a name (an ask's parameter, the watchlist, a saved list or recipe, a book's list, what the page remembers): the security that
     carried T on D, whatever the ledger made of the boundaries around it since. Inside, a security has one id, its record's, and every
-    reader keys by it. So: a record's id is itself; any other T@D is the record whose labels show T on D (_carried); None when no security
-    carried T that day. Asked of the world `ds` (a door asks today's: an id is today's name for a security)."""
+    reader keys by it. So: a record's id is itself; any other value of an id's form (identity.ID_FORM, whole) is the record whose labels
+    show T on D (_carried); None when no security carried T that day, or the value is no id. Asked of the world `ds` (a door asks today's:
+    an id is today's name for a security). Asked only where a reader reads a value as a security (the doors)."""
     ds = ds or _load()
     if name in ds["by_t"]:
         return name
+    if not isinstance(name, str) or not _idn().ID_FORM.fullmatch(name):
+        return None
     return _carried(_label_index(ds), name)
 
 
-def owned(text, ds=None):
-    """EVERY KEPT NAME IN A TEXT UNDER ITS RECORD'S ID (own_id): an ask's query or body, a saved recipe, what the page remembers - each id
-    by its own form (identity.ID_IN_TEXT: alone, or a line's subject after the language's ~s), so no field of any shape needs naming. An id
-    no security carried stays as written: the reader refuses it in words. The world is asked only when the text names an id; a machine with
-    no world yet holds no record, so nothing is respelt there (a recipe is still read, a reader of a security refuses it as it would)."""
-    found = {m.group(1) for m in _idn().ID_IN_TEXT.finditer(text)}
+def own_name(name):
+    """A VALUE AT A SECURITY'S PLACE (a door's: an ask's security parameter, a list's member, a watched line, a book's list, the page's
+    kept pick): its record's id when it is a kept id of a security (own_id), else as written - a ticker, a group's line, an id nobody
+    carried (its reader refuses it in words). A machine with no world yet holds no record: as written."""
+    if not isinstance(name, str) or not _idn().ID_FORM.fullmatch(name):
+        return name
+    try:
+        return own_id(name) or name
+    except _world.NoWorldYet:
+        return name
+
+
+def owned_line(text, ds=None):
+    """A LINE'S SUBJECTS UNDER THEIR RECORDS' IDS: every id after the language's ~s (identity.LINE_SUBJECT) in a line's text, as own_id
+    names it - the language's door (indicators.resolve, and a rule's lines in rules._loaded), so a line kept under an id its security no
+    longer stands under is the line on the record. Nothing else in the text is read. A line is asked again and again (every spec read
+    passes here), so its answer is kept with the world that gave it. No world yet: as written."""
+    found = {m.group(1) for m in _idn().LINE_SUBJECT.finditer(text)}
     if not found:
         return text
     held = ds is None
     if held:
-        hit = _ds.get("_owned", {}).get(text)                    # answered already against the world this process holds: every spec read passes here (indicators.resolve)
+        hit = _ds.get("_owned", {}).get(text)                    # answered already against the world this process holds
         if hit is not None:
             return hit
         try:
@@ -169,24 +184,18 @@ def owned(text, ds=None):
     kept = _cache(ds, "owned")
     if text not in kept:
         swap = {sid: got for sid in found for got in (own_id(sid, ds),) if got is not None and got != sid}
-        kept[text] = _idn().ID_IN_TEXT.sub(lambda m: swap.get(m.group(1), m.group(1)), text) if swap else text
-    if held and (ds is _ds or ds.get("_full") is _ds):            # the world this process holds, or its view at now: the next read of this text asks no file's version
+        kept[text] = _idn().LINE_SUBJECT.sub(lambda m: "~s" + swap.get(m.group(1), m.group(1)), text) if swap else text
+    if held and (ds is _ds or ds.get("_full") is _ds):            # the world this process holds, or its view at now: the next read of this line asks no file's version
         _cache(_ds, "owned")[text] = kept[text]
     return kept[text]
 
 
 def watched(path=None):
-    """THE WATCHLIST'S SECURITIES (watchlist.txt: names kept outside the world): each line's security under its record's id (own_id), once,
+    """THE WATCHLIST'S SECURITIES (watchlist.txt: names kept outside the world): each line's security under its record's id (own_name), once,
     in the list's order; a line no security carried, as written - its chip says so and its click is refused in words. The world's one
     reading of the list: the page's reply and the dataset's extras."""
     import watchlist as _wl
-    return list(dict.fromkeys(same_security(n) for n in _wl.names(path)))
-
-
-def same_security(name):
-    """What a kept name names, for a list matched by security (watchlist.add / remove): an id its record's id (own_id), else the name as
-    written - a ticker, or an id nobody carried. The world is asked only for an id."""
-    return (own_id(name) or name) if _idn().ID_IN_TEXT.fullmatch(name) else name
+    return list(dict.fromkeys(own_name(n) for n in _wl.names(path)))
 
 
 def _idn():
@@ -1079,11 +1088,13 @@ def _selftest():
             fails.append("A KEPT NAME BECOMES ITS RECORD'S ID AT ONE PLACE (own_id): a record's id is itself; another id is the record whose labels show its ticker on its day (a piece of Beyond's, by its own words), typed it is that record's id; nobody that day, an unknown ticker, a day past the data, no day at all: none; the world lists its records under their own ids alone: %s" % (got_,))
         loads_ = []
         globals()["_load"] = lambda: (loads_.append(1), tw)[1]
-        text_ = '{"list": ["BBBY@2025-12-01", "OSTK@2018-01-02", "ZZZ@2020-01-01"], "spec": "close~sBBBY@2025-12-01/1D~/~close~sAAPL@2018-01-02/1D"}'
-        got_t = (owned(text_), owned("ticker=AAPL&res=1D"), len(loads_))
+        line_ = "close~sBBBY@2025-12-01/1D~/~close~sAAPL@2018-01-02/1D"
+        plain_ = (owned_line("BBBY@2025-12-01 dip"), owned_line("sma:50(close)"), own_name("BBBY@2025-12-01 dip"), own_name("BBBY"), len(loads_))
+        got_t = (owned_line(line_), owned_line("close~sZZZ@2020-01-01/1D"), plain_, own_name("BBBY@2025-12-01"), own_id("BBBY@2025-12-01 dip", tw))
         globals()["_load"] = lambda: tw
-        if got_t != ('{"list": ["OSTK@2018-01-02", "OSTK@2018-01-02", "ZZZ@2020-01-01"], "spec": "close~sOSTK@2018-01-02/1D~/~close~sAAPL@2018-01-02/1D"}', "ticker=AAPL&res=1D", 1):
-            fails.append("EVERY KEPT NAME IN A TEXT UNDER ITS RECORD'S ID (owned): each id by its own form, alone or a line's subject after ~s; an id nobody carried as written; a text naming no id asks no world: %s" % (got_t,))
+        if got_t != ("close~sOSTK@2018-01-02/1D~/~close~sAAPL@2018-01-02/1D", "close~sZZZ@2020-01-01/1D", ("BBBY@2025-12-01 dip", "sma:50(close)", "BBBY@2025-12-01 dip", "BBBY", 0),
+                     "OSTK@2018-01-02", None):
+            fails.append("A LINE'S SUBJECTS AND A VALUE AT A SECURITY'S PLACE UNDER THEIR RECORD'S ID (owned_line, own_name): a line's ~s subject respelt, an id nobody carried as written, nothing else in a text read (a name holding an id's form is no line), a line naming no subject asks no world; a whole id at a security's place is its record's, any other value - a name holding an id's form, a ticker - as written: %s" % (got_t,))
         tw["matrix"] = {"starts": [], "ends": []}
         named_ = [[x_["t"] for x_ in json.loads(members_named(ask_))["members"]] for ask_ in (["OSTK@2018-01-02"], ["BBBY@2025-12-01"])]
         if named_ != [["OSTK@2018-01-02"], []]:

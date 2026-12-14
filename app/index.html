@@ -6575,12 +6575,28 @@ function keptView() {                             // WHAT THE PAGE KEPT: this ta
   else { try { v = JSON.parse(localStorage.getItem(VIEWKEY)); } catch (e) {} }
   return { tab, v };
 }
-async function keptOwned() {                       // THE PAGE'S MEMORY THROUGH THE DOOR: every security it names (the pick, the test's stock, the benchmark, a chip's line) under its record's id before the page reads it (the server's /own: dataset_query.owned) - nothing the page holds names a security by an id it no longer stands under
+function viewSecurities(x, f, key) {                // THE KEPT VIEW'S SECURITY PLACES, said once: the pick, the Signal test's stock, the benchmark, the y-lock's name, and in every chip and rule at any depth its subject (on, and a ratio's aOn / bOn) and its universe's list - each value there replaced by f(value); nothing else in the view is read as a security (a saved thing's name is kept as written)
+  if (Array.isArray(x)) { for (const v of x) { viewSecurities(v, f, key); } return x; }
+  if (!x || typeof x !== "object") { return x; }
+  for (const [k, v] of Object.entries(x)) {
+    if (typeof v === "string" && (VIEW_SECURITY_KEYS.has(k) || (k === "tk" && key === "yLock"))) { x[k] = f(v); }
+    else if (k === "list" && key === "universe" && Array.isArray(v)) { x[k] = v.map(m => typeof m === "string" ? f(m) : m); }
+    else if (v && typeof v === "object") { viewSecurities(v, f, k); }
+  }
+  return x;
+}
+const VIEW_SECURITY_KEYS = new Set(["selectedTicker", "_sigStock", "benchSid", "on", "aOn", "bOn"]);
+async function keptOwned() {                       // THE PAGE'S MEMORY THROUGH THE DOOR - a read (/own, held and asked again like every read of its start): each value at the kept view's security places under its record's id before the page reads the view
   const k = keptView();
   if (!k.v) { return k; }
-  const r = await askServer("/own", { method: "POST", body: JSON.stringify(k) });
+  const names = new Set();
+  viewSecurities(k.v, x => { names.add(x); return x; });
+  if (!names.size) { return k; }
+  const r = await askServer("/own?kept=" + encodeURIComponent([...names].join(",")));
   if (!r.ok) { throw new Error("boot: the page's kept view could not pass the door - " + r.status + " " + (await r.text()).slice(0, 200)); }
-  return JSON.parse(await r.text());
+  const owned = (await r.json()).owned || {};
+  viewSecurities(k.v, x => owned[x] || x);
+  return k;
 }
 function loadView(k) {
   const v = k.v, tab = k.tab;
