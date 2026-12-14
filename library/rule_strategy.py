@@ -590,7 +590,44 @@ def _out_side(q):
     return "sell" if q > 0 else "buy"
 
 
-FILL = object()                                                     # the entry price of the position an entry decision opens: its fill, not known yet
+FILL = object()                                                     # the position an entry decision opens: nothing held yet, its entry price its fill, not known yet
+
+
+class InFill(tuple):
+    """A LEVEL AS A LINE IN THE FILL: the value fill x scale + delta, of the fill the entry decision's order will make - not known at the
+    decision, carried as its line to the attached order the fill prices (matcher.Child: scale, delta). The entry price is the line (1, 0);
+    a line plus k x another is the line of their sum."""
+    __slots__ = ()
+
+    def __new__(cls, scale, delta):
+        return tuple.__new__(cls, (float(scale), float(delta)))
+
+    @property
+    def scale(self):
+        return self[0]
+
+    @property
+    def delta(self):
+        return self[1]
+
+
+AT_FILL = InFill(1.0, 0.0)                                         # the fill itself
+
+
+def _plus(b, k, a):
+    """b + k x a, either side a number or a line in the fill: a line in the fill when either is one."""
+    if isinstance(b, InFill) or isinstance(a, InFill):
+        bs, bd = (b.scale, b.delta) if isinstance(b, InFill) else (0.0, b)
+        as_, ad = (a.scale, a.delta) if isinstance(a, InFill) else (0.0, a)
+        return InFill(bs + k * as_, bd + k * ad)
+    return b + k * a
+
+
+def _fill_prints(src):
+    """IS THIS LINE A PRICE THE FILL IS A PRINT OF: the traded security's own candle - its open, high, low or close, at any candle size, no other
+    security - the only lines whose stretch since entry holds the fill when nothing else of it is known yet."""
+    base, tk, _res = I.split_source(src)
+    return not tk and base in ("open", "high", "low", "close")
 NO_TRADE = object()                                                 # the last trade's gain before the first trade: there is none, which is known
 NO_MEMBER = "each member's line is read by a rule for each member, on a group's chart: a name's chart has one name and no members"
 FROM_BOTTOM = ("bottom", "notbottom", "enter_bottom", "leave_bottom")                               # a place's words read from its bottom end (rules.WORDS["rank"])
@@ -940,7 +977,9 @@ class Rule(CS.CandleStrategy):
         """A line's values SINCE ENTRY (2026-10-18): its own candles from the one the buy filled in (the position's fill, matcher.position)
         to the one at `off` as the step `back` stood - None at an entry decision (nothing since yet), while flat, or when one is not known."""
         p = self._pos
-        if p is FILL or p is None:
+        if p is FILL:                                                # AT THE ENTRY DECISION THE STRETCH IS THE FILL ALONE (the design room's derivation): the fill is the only price of the position there is, and the orders for a candle come from what was known before it
+            return [AT_FILL] if (off == 0 and _fill_prints(k[0]) and k[1] is None) else None
+        if p is None:
             return None
         at = self._at_step[k]
         if len(at) <= back:
@@ -975,7 +1014,7 @@ class Rule(CS.CandleStrategy):
                 return 0.0 if p is FILL else p["sold"]
             if bk == "position:held":
                 return 0 if p is FILL else self._held(p["filled"], self._steps[-1 - back] if len(self._steps) > back else None, I.split_source(src)[2])
-            return FILL if p is FILL else p["entry"]
+            return AT_FILL if p is FILL else p["entry"]
         if d.get("at") == "entry":
             vs = self._at_entry((src, col), back)
             return None if vs is None else vs[0]
@@ -988,11 +1027,13 @@ class Rule(CS.CandleStrategy):
             vs = self._vals((src, col), back, d.get("offset", 0), d["n"])
         if not vs:
             return None
+        if isinstance(vs[0], InFill):
+            return vs[0]                                                # since entry at the entry decision: the fill alone
         return vs[0] if take is None else (max(vs) if take == "highest" else min(vs))
 
     def _object(self, o, back):
-        """An object's value at the step `back`: a number, or a line as its side reads it plus k x its added line (a FILL entry price
-        carries its addition beside it: (FILL, delta)); None when not known."""
+        """An object's value at the step `back`: a number, or a line as its side reads it plus k x its added line - at an entry decision a line
+        in the fill when either reads the fill (InFill: the entry price + -0.075 x the entry price is the fill x 0.925); None when not known."""
         if "src" not in o:
             return o.get("num")
         b = self._line(o["src"], back, o)
@@ -1002,9 +1043,9 @@ class Rule(CS.CandleStrategy):
         if add is None:
             return b
         a = self._line(add["src"], back, add)
-        if a is None or a is FILL or a is NO_TRADE:
+        if a is None or a is NO_TRADE:
             return None
-        return (FILL, add["k"] * a) if b is FILL else b + add["k"] * a
+        return _plus(b, add["k"], a)
 
     def _says(self, c, t):
         """A clause's word at the close `t` closes before the last: True, False, or None when a value it reads is not known yet - Python's
@@ -1053,7 +1094,7 @@ class Rule(CS.CandleStrategy):
                     b = self._object(o, back)
                 if a is NO_TRADE or b is NO_TRADE:
                     return False                                    # no trade closed yet - known: a row on its gain is false
-                if a is None or b is None or a is FILL or b is FILL or isinstance(b, tuple):
+                if a is None or b is None or isinstance(a, InFill) or isinstance(b, InFill):
                     return None                                     # an entry price not known yet (the fill to come) decides nothing
                 return a > b if up else a < b
         cross = w.startswith("cross_") or w in ("enter", "leave", "enter_bottom", "leave_bottom")
@@ -1142,7 +1183,7 @@ class Rule(CS.CandleStrategy):
     def _resting(self, side, act):
         """The orders a side's resting lines doing `act` rest for the next candle, as known at this close: (kind, level, why, line) per line
         whose other conditions hold - at its swing event's level, or at the level its reaching row's object stands at (the highest of it for
-        the high to reach up to, the lowest for the low to reach down to; an entry decision's: (FILL, delta) - the fill + delta)."""
+        the high to reach up to, the lowest for the low to reach down to; an entry decision's may be a line in the fill - InFill)."""
         out = []
         for j, ln in enumerate(self.rule[side]):
             if ln["exec"] != "resting" or RL.act_of(side, ln) != act:
@@ -1157,9 +1198,9 @@ class Rule(CS.CandleStrategy):
                 if not all(self._holds(c, 0, None) for c in ([ln["when"]] if ln.get("when") is not None else []) + list(ln.get("while") or []) if c is not row):
                     continue
                 b = self._object(row.get("obj") or {}, 0)
-                if b is None or b is NO_TRADE or b is FILL:
+                if b is None or b is NO_TRADE:
                     continue
-                level = b                                               # a level known now - or (FILL, delta): the fill + delta
+                level = b                                               # a level known now - or a line in the fill (InFill)
                 up, why = way == "up", "line %d" % (j + 1)
             kind = ("STP" if up else "LMT") if side == "buy" else ("LMT" if up else "STP")
             out.append((kind, level, why, j))
@@ -1265,14 +1306,15 @@ class Rule(CS.CandleStrategy):
             return out
         self._pos = FILL                                             # an entry decision: the leaving lines priced for the position it opens - nothing given back, its entry price its fill
         try:
-            kids = {s_: tuple(M.Child(_out_side(RL.SIDE_OF[s_]).upper(), kind, level=None if isinstance(lvl, tuple) else lvl, delta=lvl[1] if isinstance(lvl, tuple) else None,
+            kids = {s_: tuple(M.Child(_out_side(RL.SIDE_OF[s_]).upper(), kind, level=None if isinstance(lvl, InFill) else lvl,
+                                      scale=lvl.scale if isinstance(lvl, InFill) else None, delta=lvl.delta if isinstance(lvl, InFill) else None,
                                       part=self.rule[_out_side(RL.SIDE_OF[s_])][j].get("part"), why=why) for kind, lvl, why, j in self._resting(_out_side(RL.SIDE_OF[s_]), "leave"))
                     for s_ in ("buy", "sell")}                       # each entry's own exits: a buy's the leaving sell lines, a sale short's the leaving buy lines
             rest = [(s_,) + r_ for s_ in ("buy", "sell") for r_ in self._resting(s_, "enter")]
         finally:
             self._pos = None
         for s_, kind, lvl, why, _j in rest:
-            if isinstance(lvl, tuple):
+            if isinstance(lvl, InFill):
                 continue                                             # an entry's level is never the fill it would make
             out.append(M.Order(s_.upper(), kind, lvl, 1.0, why, oca=grp if len(rest) > 1 else None, children=kids[s_]))   # the resting entries of both sides one group: one entry, never two
         for s_, fires in (("buy", st["buy"]), ("sell", st["short"])):
@@ -3039,6 +3081,31 @@ def _selftest():
     pz = head + [{"o": 103, "h": 116, "l": 102, "c": 112}, {"o": 200, "h": 300, "l": 1, "c": 2}, {"o": 5, "h": 6, "l": 1, "c": 3}]
     fp, _r = run_x(pz)
     chk("...THE FUTURE CANNOT REACH A DECISION: every candle after bar 3 rewritten - the buy and the half sold at the target are the same", fp[:2] == fx[:2], fp)
+    # A LEVEL AS A LINE IN THE FILL, by hand: a stop a share under the entry price rests from the fill's own candle, its level the fill's own line
+    def run_f(rule, rows):
+        cs, sr = mk(rows)
+        r = run_rule("T", rule, sr, cal, end=_rig_end(cal, cs[-1]["date"]))[0]
+        return [(b, a, round(px, 4)) for b, a, px, *_w in r["fills"]]
+    up100 = [{"exec": "next_open", "when": W("close", "cross_up", {"num": 100})}]
+    stop_l = {"buy": up100, "sell": [{"exec": "resting", "while": [W("low", "below", {"src": "position:entry", "add": {"k": -0.075, "src": "position:entry"}})]}]}
+    calm = [{"o": 96, "h": 97, "l": 95, "c": 96}, {"o": 96, "h": 97, "l": 95, "c": 96}]
+    f_sl = run_f(stop_l, head[:2] + [{"o": 102, "h": 103, "l": 94, "c": 95}] + calm)
+    f_sp = run_f(stop_l, head[:2] + [{"o": 102, "h": 103, "l": 94, "c": 95}, {"o": 300, "h": 400, "l": 1, "c": 2}, {"o": 5, "h": 6, "l": 1, "c": 3}])
+    head_s = [{"o": 102, "h": 103, "l": 101, "c": 101}, {"o": 100, "h": 101, "l": 98, "c": 99}]
+    stop_s = {"sell": [{"exec": "next_open", "act": "enter", "when": W("close", "cross_down", {"num": 100})}],
+              "buy": [{"exec": "resting", "act": "leave", "while": [W("high", "above", {"src": "position:entry", "add": {"k": 0.075, "src": "position:entry"}})]}]}
+    f_ss = run_f(stop_s, head_s + [{"o": 98, "h": 106, "l": 97, "c": 104}] + [{"o": 104, "h": 105, "l": 103, "c": 104}] * 2)
+    chk("A STOP A SHARE UNDER THE ENTRY PRICE, by hand: 'the low is below the entry price + -0.075 x the entry price', resting - bought at bar 2's open (102), the stop at the fill x "
+        "0.925 = 94.35 rests from the fill's own candle, whose low of 94 reaches it; sold short at 98 the mirror 'the high above the entry price + 0.075 x the entry price' buys back at "
+        "105.35 the same candle; every candle after bar 2 rewritten changes neither",
+        f_sl == [(2, "in", 102.0), (2, "out", 94.35)] and f_ss == [(2, "in", 98.0), (2, "out", 105.35)] and f_sp[:2] == f_sl, (f_sl, f_ss, f_sp))
+    trail_f = {"buy": up100, "sell": [{"exec": "resting", "while": [W("low", "below", {"src": "high", "take": "highest", "since": "entry", "add": {"k": -0.08, "src": "high", "take": "highest", "since": "entry"}})]}]}
+    f_t1 = run_f(trail_f, head[:2] + [{"o": 102, "h": 110, "l": 95, "c": 108}, {"o": 108, "h": 109, "l": 100, "c": 101}] + calm)
+    f_t2 = run_f(trail_f, head[:2] + [{"o": 102, "h": 104, "l": 93, "c": 95}] + calm)
+    chk("A TRAIL A SHARE UNDER THE HIGHEST SINCE ENTRY, by hand: 'the low is below the highest high since entry + -0.08 x the highest high since entry' - on the fill's own candle "
+        "the stretch since entry is the fill alone (102 x 0.92 = 93.84: a low of 95 leaves it, a low of 93 reaches it there); after it, the candles from the one the buy filled "
+        "in (bar 2's high 110 x 0.92 = 101.2, reached by bar 3's low of 100)",
+        f_t1 == [(2, "in", 102.0), (3, "out", 101.2)] and f_t2 == [(2, "in", 102.0), (2, "out", 93.84)], (f_t1, f_t2))
     # stop - the close below the highest high since entry + -1 x the ATR at entry - from the candle the buy filled in, never before it
 
     def run_t(rule, rows):

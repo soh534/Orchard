@@ -2757,10 +2757,10 @@ function refWords(r) {                               // A LINE IN A ROW IN WORDS
 }
 function isShortTr(tr) { return tr.side === "short" || tr.short === true; }   // a trade's side as the drawing reads it
 function lineById(id) { return activeInds.find(y => y.id === id) || null; }   // an indicator on the chart a row reads
-stateRaw({ _savedStrats: {}, _savedMachine: [] });
+stateRaw({ _savedStrats: {}, _savedMachine: [], _savedNameMost: null });
 const _saveName = {}, _saveSay = shallowReactive({});   // the name box as typed stays the box's own (a reactive one would rebuild the editor at every keystroke); what a save said is the editor's to show                 // a strategy chip's name box as typed, and what its last save or delete said (the editor's own, not kept)
 const CHIP_REFS = ["ofId", "src", "gnd", "a", "b"];  // the chip fields that hold another chip's number (an indicator's source line, a derivative's source, swing efficiency's swings, a ratio's sides): a recipe names that chip by what it computes
-function savedLoad() { return askServer("/saved").then(r => r.json()).then(j => { if (j && j.strategies) { _savedStrats = j.strategies; _savedMachine = j.machine; fillSaved(); } }).catch(() => {}); }
+function savedLoad() { return askServer("/saved").then(r => r.json()).then(j => { if (j && j.strategies) { _savedStrats = j.strategies; _savedMachine = j.machine; _savedNameMost = j.name_most; fillSaved(); } }).catch(() => {}); }
 function savedSections(names, machine, label, item) {
   const its = names.filter(n => machine.includes(n)), own = names.filter(n => !machine.includes(n));
   return (label ? (own.length ? [{ label, items: own.map(item) }] : []) : own.map(item)).concat(its.length ? [{ label: (label || "saved strategies") + " the machine made", items: its.map(item) }] : []);
@@ -2897,7 +2897,7 @@ function recipeWhole(d) {                            // A RECIPE IS SAVED WHOLE 
 function savedHtml(d, esc) {
   const nm = _saveName[d.id] != null ? _saveName[d.id] : (d.saved || ""), taken = nm.trim() in _savedStrats && nm.trim() !== d.saved, W = recipeWhole(d);   // offered only when what it saves is whole; until then the button says why it waits
   return `<div class="rsave" style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;margin-top:6px">`
-    + `<div>${W.recipe ? "" : `<span class="rword rsavewhy">the save ${esc(W.why)}</span> `}<input data-f="savename" placeholder="name it" style="width:220px" value="${esc(nm)}"> <button data-act="save"${W.recipe ? "" : ` disabled title="the save ${esc(W.why)}"`}>${taken ? "replace" : "save"}</button></div>`
+    + `<div>${W.recipe ? "" : `<span class="rword rsavewhy">the save ${esc(W.why)}</span> `}<input data-f="savename" placeholder="name it" style="width:220px" value="${esc(nm)}"${_savedNameMost ? ` maxlength="${_savedNameMost}" title="a name of up to ${_savedNameMost} characters"` : ""}><span class="rword rsavemost">${_savedNameMost ? `up to ${_savedNameMost} characters` : ""}</span> <button data-act="save"${W.recipe ? "" : ` disabled title="the save ${esc(W.why)}"`}>${taken ? "replace" : "save"}</button></div>`
     + `<button data-act="delsaved"${nm.trim() in _savedStrats ? "" : " disabled"}>delete</button>`
     + (_saveSay[d.id] ? `<span class="rword">${esc(_saveSay[d.id])}</span>` : "") + `</div>`;
 }
@@ -2906,7 +2906,7 @@ async function savedDo(d, act) {                     // save or delete the name 
   if (W && !W.recipe) { return; }                  // the click reached a button the frame had not redrawn yet: nothing whole to save, and the redrawn button says why it waits
   const r = await askServer("/saved?do=" + (act === "save" ? "save" : "delete") + "&name=" + encodeURIComponent(nm), act === "save" ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(W.recipe) } : { method: "POST" }).then(x => x.json()).catch(e => ({ error: String(e) }));
   if (r.error) { _saveSay[d.id] = r.error; return; }   // the editor shows what the save said (it reads it)
-  _savedStrats = r.strategies || {}; _savedMachine = r.machine;
+  _savedStrats = r.strategies || {}; _savedMachine = r.machine; _savedNameMost = r.name_most;
   if (act === "save") { d.saved = nm; _saveSay[d.id] = "saved as " + nm; }
   else { for (const x of activeInds) { if (STRATEGY_KEYS.includes(x.key) && x.saved === nm) { delete x.saved; } } _saveSay[d.id] = "deleted " + nm; }
   delete _saveName[d.id];
@@ -2932,6 +2932,16 @@ function showUnitOf(d) {                             // A LINE ADDED IS DRAWN: t
 function vocabLanded(spec) {                         // the server's words on a line (and where it is drawn) once they have landed: asked now if never asked
   ruleVocab(spec);
   return _vocabAsked.get(spec + "|" + (selectedTicker || "")) || Promise.resolve();
+}
+const _addWhy = shallowReactive({});                 // "object|line|act|chart" -> may the line be added to the object: null (it may) or why not, the language's one answer (rules.add_refused via /vocab?add); absent while asked
+function addWhy(obj, add, act) {                     // + k x LINE: the server's word on one candidate of the add menu - null: taken; words: why not; undefined while asked
+  if (!obj || !add) { return undefined; }
+  const key = [obj, add, act, selectedTicker || ""].join("|");
+  if (!(key in _addWhy)) {
+    _addWhy[key] = undefined;
+    askServer("/vocab?add=" + encodeURIComponent(add) + "&s=" + encodeURIComponent(obj) + "&act=" + act + "&chart=" + encodeURIComponent(selectedTicker || "")).then(r => r.json()).catch(e => ({ error: String(e) })).then(j => { _addWhy[key] = j.error ? "the server could not say: " + j.error : j.why; });
+  }
+  return _addWhy[key];
 }
 const _groupWord = shallowReactive({});              // a line's spec -> how a group's row takes it: the server's word (rule_strategy.group_word)
 function ruleGroupWord(spec) {
@@ -3230,10 +3240,9 @@ function ruleEditorHtml() {
     return sel(p, pre + "rank", menu(items.map(it => across(it) ? (it.taken && noAcross ? { ...it, taken: false, why: noAcross } : it) : each && !r.member && !it.key ? { ...it, taken: false, why: W.each_member } : it.key && it.taken && no ? { ...it, taken: false, why: no } : it), cur));
   };
   const breadthCtl = (r, p, pre) => { const x = lineById(r.chip), n = x ? x.period : r.period; return `<span class="rword">breadth above own SMA</span><input type="number" step="1" min="${breadthLeast()}" data-p="${p}" data-f="${pre}period" value="${n == null ? "" : esc(n)}" style="width:52px">` + resCtl(r, p, pre); };   // a universe's or a group's breadth
-  const candleCtl = (r, p, pre, want) => {           // THE CANDLE'S PART, ITS SECURITY AND ITS CANDLES (2026-10-16): the part first, "this chart" and "as the chart" first - an object's part that measures something else than the row's line greyed
-    const sfx = r.on || r.res ? "~s" + (r.on || "") + (r.res ? "/" + r.res : "") : "", M = want ? JSON.stringify(want) : null;
-    const partOk = q => { if (!M) { return true; } const v = ruleVocab(q + sfx); return !(v && v.measures !== undefined && JSON.stringify(v.measures) !== M); };   // greyed once the server says it measures something else
-    return sel(p, pre + "part", menu(setOf(r).parts.map(x => !x.taken || partOk(x.key) ? x : { ...x, taken: false, why: "measures something else" }), r.part || "", "choose a part ..."))
+  const candleCtl = (r, p, pre, refuse) => {         // THE CANDLE'S PART, ITS SECURITY AND ITS CANDLES (2026-10-16): the part first, "this chart" and "as the chart" first - a part `refuse` (its spec -> why not, or nothing) says no to greyed in its words
+    const sfx = r.on || r.res ? "~s" + (r.on || "") + (r.res ? "/" + r.res : "") : "";
+    return sel(p, pre + "part", menu(setOf(r).parts.map(x => { const no = x.taken && refuse ? refuse(x.key + sfx) : null; return no ? { ...x, taken: false, why: no } : x; }), r.part || "", "choose a part ..."))
       + (pre ? whereCtl(r, p, pre) : resCtl(r, p, pre));
   };
   const bookItems = kind => _subjects.kinds.name.book.filter(x => x.key.startsWith(kind + ":")).map(x => ({ ...x, key: x.key.slice(kind.length + 1) }));   // the book's lines of the position, of the last trade (rules.BOOK)
@@ -3258,13 +3267,16 @@ function ruleEditorHtml() {
     const a = o.add;
     let h = `<label title="the object plus k times another line counted in its units - a price and a distance in that price (the ATR), a volume and a volume"><input type="checkbox" data-p="${p}" data-f="obj.addOn"${a ? " checked" : ""}> + k \u00d7</label>`;
     if (!a) { return h; }
-    const ou = (ruleVocab(refSpec(o) || "") || {}).units, U = ou ? JSON.stringify(ou) : null;
-    const lines = C.filter(r2 => !r2.why && r2.v && U != null && !!r2.v.units && JSON.stringify(r2.v.units) === U);
-    const candleOk = !!ou && _subjects.kinds.name.parts.some(q => { const v = ruleVocab(q.key); return !!(v && v.units) && v.units[0] === ou[0]; });
+    const os = refSpec(o), act = leaves ? "leave" : "enter", why = sp => addWhy(os, sp, act), asked = w => w === undefined ? "asking the server ..." : w;   // THE ADD OFFERS THE SERVER'S SET: every thing the object menu offers, each taken or greyed by the language's one answer (rules.add_refused)
+    const said = (it, w) => ({ ...it, taken: w === null, why: w === null ? undefined : asked(w) });
+    const partWs = _subjects.kinds.name.parts.filter(q => q.taken).map(q => why(q.key)), candleW = partWs.includes(null) ? null : partWs.find(w => w !== undefined) || undefined;   // the candle: taken when one of its parts is
+    const posSpec = part => refSpec(Object.assign(posValue(o), { part }));
+    const items = [said(G.objects.find(x => x.key === "candle"), candleW), said(G.objects.find(x => x.key === "position"), why(posSpec("entry"))), said(G.objects.find(x => x.key === "pvalue"), why(posSpec("value")))]
+      .concat(C.map(r2 => r2.why ? { key: r2.x.id, words: ruleLabel(r2.x), taken: false, why: r2.why } : said({ key: r2.x.id, words: ruleLabel(r2.x) }, why(r2.spec))));
     h += `<input type="number" step="any" placeholder="k" data-p="${p}" data-f="obj.addK" value="${a.k == null ? "" : esc(a.k)}" style="width:56px"><span class="rword">\u00d7</span>`
-      + sel(p, "obj.addChip", menu((candleOk || a.chip === "candle" ? [G.objects.find(x => x.key === "candle")] : []).concat(o.chip === "position" && o.part === "value" ? [G.objects.find(x => x.key === "pvalue")] : []).concat(lines.map(r2 => ({ key: r2.x.id, words: ruleLabel(r2.x), taken: true }))), a.chip === "position" ? "pvalue" : a.chip, "choose a line ..."));
-    if (a.chip === "candle") { h += candleCtl(a, p, "obj.add.", null); }
-    if (a.chip != null) { h += spanCtl(a, p, "obj.add.", leaves); }
+      + sel(p, "obj.addChip", menu(items, a.chip === "position" ? (a.part === "value" ? "pvalue" : "position") : a.chip, "choose a line ..."));
+    if (a.chip === "candle") { h += candleCtl(a, p, "obj.add.", sp => { const w = why(sp); return w === null ? null : asked(w); }); }
+    if (a.chip != null && !(a.chip === "position" && a.part === "entry")) { h += spanCtl(a, p, "obj.add.", leaves); }   // the entry price is one number, read as it stands - as the object's is
     return h;
   };
   const objHtml = (c, p, part, leaves) => {           // the object a word takes: a number, or another line it is comparable with (the row's own line read at another offset, a candle's part, an indicator measuring the same, the position's entry price) and k times a line in its units
@@ -3291,7 +3303,7 @@ function ruleEditorHtml() {
     const pick = sel(p, "obj", menu((kinds.includes("number") ? [objItem("num")] : []).concat(candleOk || cur === "candle" ? [objItem("candle")] : [], (posOk || cur === "position") && c.obj.part !== "value" ? [objItem("position")] : [], valOk ? [objItem("pvalue")] : [], lines.map(r2 => ({ key: r2.x.id, words: ruleLabel(r2.x), taken: true }))), c.obj.chip === "position" && c.obj.part === "value" ? "pvalue" : cur, kinds.includes("number") ? null : "choose a line ..."));
     if (!("chip" in c.obj)) { return pick + num; }
     if (c.obj.chip === "position" && c.obj.part === "value") { return pick + spanCtl(c.obj, p, "obj.", leaves) + addHtml(c.obj, p, leaves); }
-    return pick + (c.obj.chip === "candle" ? candleCtl(c.obj, p, "obj.", meas) : "") + (c.obj.chip === "position" ? posCtl(c.obj, p, "obj.", "entry") : "")
+    return pick + (c.obj.chip === "candle" ? candleCtl(c.obj, p, "obj.", !meas ? null : sp => { const v = ruleVocab(sp); return v && v.measures !== undefined && JSON.stringify(v.measures) !== JSON.stringify(meas) ? "measures something else" : null; }) : "") + (c.obj.chip === "position" ? posCtl(c.obj, p, "obj.", "entry") : "")
       + (c.obj.chip != null && c.obj.chip !== "position" ? spanCtl(c.obj, p, "obj.", leaves) : "") + (c.obj.chip != null ? addHtml(c.obj, p, leaves) : "");
   };
   const rowHtml = (ln, c, p, moment) => {            // ONE ROW, the same for a moment and a condition
@@ -5714,7 +5726,7 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
     }
     else if (f === "obj.addOn") { if (v) { c.obj.add = { k: null, chip: null }; } else { delete c.obj.add; } }   // + k x a line (2026-10-17)
     else if (f === "obj.addK") { c.obj.add.k = v === "" ? null : +v; }
-    else if (f === "obj.addChip") { c.obj.add = v === "pvalue" ? posValue(c.obj, c.obj.add.k) : { k: c.obj.add.k, chip: v === "" ? null : v === "candle" ? "candle" : +v }; }
+    else if (f === "obj.addChip") { c.obj.add = v === "pvalue" ? posValue(c.obj, c.obj.add.k) : v === "position" ? Object.assign(posValue(c.obj, c.obj.add.k), { part: "entry" }) : { k: c.obj.add.k, chip: v === "" ? null : v === "candle" ? "candle" : +v }; }
     else if (f === "sec") {
       const wasG = !!c.gsub;
       const wasM = !!c.member; delete c.member;

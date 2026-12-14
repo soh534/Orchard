@@ -551,7 +551,7 @@ def matcher_order(od):
     for ch in od.get("children") or []:
         why = ch.get("why", "")
         if ch.get("type") == "TRAIL" and ch.get("pct") is not None:
-            kids.append(M.Child("SELL", "STP", pct=float(ch["pct"]), floor=(float(ch["floor"]) if ch.get("floor") is not None else None), why=why))
+            kids.append(M.Child("SELL", "STP", scale=1 - float(ch["pct"]), floor=(float(ch["floor"]) if ch.get("floor") is not None else None), why=why))
         elif ch.get("type") == "STP" and ch.get("level") is not None:
             kids.append(M.Child("SELL", "STP", level=float(ch["level"]), why=why))
         elif ch.get("type") == "STP" and ch.get("pct") is not None and ch.get("floor") is not None:

@@ -35,10 +35,13 @@ def _path(path):
     return Path(path) if path is not None else PATH
 
 
+NAME_MOST = 80                                  # A SAVED STRATEGY'S NAME: at most this many characters - said at the editor's name box (served beside the store's listing)
+
+
 def _name(name):
     n = (name or "").strip()
-    if not n or len(n) > 80:
-        raise ValueError("a saved strategy is named: 1 to 80 characters (got %r)" % name)
+    if not n or len(n) > NAME_MOST:
+        raise ValueError("a saved strategy is named: 1 to %d characters (got %r)" % (NAME_MOST, name))
     return n
 
 
