@@ -2924,6 +2924,26 @@ def _cube_reads(src):
     return sorted(out)
 
 
+def _no_world_selftest(chk):
+    """NO WORLD ON THE MACHINE YET, where it is born: load_world over a folder holding no facts and no matrix raises NoWorldYet, transient, its
+    words holding the cause (the file not found) - so an ask failing on it is asked again by itself."""
+    import tempfile
+    g = globals()
+    saved = (g["facts_path"], g["matrix_json"])
+    with tempfile.TemporaryDirectory() as d_:
+        g["facts_path"] = lambda: Path(d_) / "facts.json"
+        g["matrix_json"] = lambda size, set_name=SET: Path(d_) / (set_name + ".json")
+        try:
+            load_world(None)                                        # the size names only the matrix's file, which holds nothing here
+            got = None
+        except Exception as ex:
+            got = ex
+        finally:
+            g["facts_path"], g["matrix_json"] = saved
+    chk("NO WORLD YET IS BORN WHERE THE WORLD IS LOADED: over a folder with no facts and no matrix, load_world raises NoWorldYet, transient, its words holding the file not found",
+        isinstance(got, NoWorldYet) and getattr(got, "transient", False) is True and "facts.json" in str(got), repr(got))
+
+
 def _one_home_selftest(chk):
     """THE CELLS HAVE ONE HOME (the comment over THE UNITS OF A CELL): no file in library/ or app/ but this one reads a cube's cells."""
     hand = 'a = mx["cube"][0]\nb = M._cube\nc = C.get("cube")\nd = {"cube": cells}\nmx["cube"] = cells\n'
@@ -4137,6 +4157,7 @@ def _rig_selftest():
     chk("WHO A CALCULATION COUNTS (counted, the one owner): in the group by its own rule AND with information at the slot - a gap, before a first candle and after leaving the group are one case, never counted as unchanged",
         counted(g_, r_).tolist() == [[True, False, True, False], [False, True, False, True]], counted(g_, r_).tolist())
     _newest_selftest(chk)
+    _no_world_selftest(chk)
     _one_home_selftest(chk)
     _cube_order_selftest(chk)
     _members_unread_selftest(chk)
