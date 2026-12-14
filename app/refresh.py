@@ -573,18 +573,7 @@ def _read_failed(where, e, now):
 WORK_KEYS = ("activity", "progress", "retry_s", "last_ok", "started", "facts", "edgar", "audit")   # the facts of the data work: said only by the process that does it
 
 
-_STALE = {}                                    # the build rule's verdict, by what it compares (world.read_now): derived again only when that moved
-
-
-def _stale_now():
-    """THE BUILD RULE'S OWN VERDICT AS IT STANDS (world.stale, the one refresh.stands and a candidate's pass read), kept by what it compares
-    (world.read_now: equal at two moments exactly when nothing it compares moved), so a status asked every second derives it once a move."""
-    import world
-    key = _json.dumps(world.read_now(), sort_keys=True, default=str)
-    if key not in _STALE:
-        _STALE.clear()
-        _STALE[key] = dataset_stale()
-    return _STALE[key]
+_UNASKED = object()                            # the build rule's verdict not asked: a pass is under way, and its phase is the state (status)
 
 
 def reach(now=None, store=None, world_through=_UNSET, stale=_UNSET):
@@ -592,8 +581,10 @@ def reach(now=None, store=None, world_through=_UNSET, stale=_UNSET):
     checked is that now, on the machine's own clock face; the sessions expected and held are those closed by it): the world's last ended
     candle (world_through), what the panes show (ingest.shows: the newest session the world, the store or the feed's reply holds, the edge -
     exchange_time.latest_traded, /edge's own - bounding it) and its words, how far each holder reaches, the store's held sessions and tail,
-    the exchange's schedule, and a state of those facts alone: "behind" is the build rule's own verdict (world.stale, _stale_now) - the
-    world rebuilds next pass, by construction - never a comparison of two ends. It holds no fact of the data work (WORK_KEYS): an instance
+    the exchange's schedule, and a state of those facts alone: "behind" is the build rule's own verdict (world.stale, derived at each reach,
+    never kept: a keeping by what the rule reads would have to read all of it) said as a fact, never a promise - this instance may do no
+    work; where the work runs, status() adds it - and never a comparison of two ends. `stale` _UNASKED: the verdict not asked (status, while a
+    pass is under way: its phase is the state). It holds no fact of the data work (WORK_KEYS): an instance
     that does none - a verify instance, a proving instance, a research bench - has no work to report, no failure of it and no retry; the
     work's facts are added by status(), in the process that does it. A read that fails is this derivation's failure, said here (error) and
     gone at the next derivation that reads. `store`/`world_through`/`stale` are injectable for the rig; production reads them."""
@@ -609,7 +600,7 @@ def reach(now=None, store=None, world_through=_UNSET, stale=_UNSET):
     verdict = None
     if world_through is not None and said is None:
         try:
-            verdict = _stale_now() if stale is _UNSET else stale
+            verdict = dataset_stale() if stale is _UNSET else stale
         except Exception as e:                                 # the build rule's read failing is a status too
             said = _read_failed("world", e, now)
     target = st["target"]
@@ -636,9 +627,9 @@ def reach(now=None, store=None, world_through=_UNSET, stale=_UNSET):
     elif missing:
         d["state"] = "missing"                                 # A HOLE IS A FAULT: it blocks every build until it lands (red where it is shown)
         d["note"] = f"the store is missing {missing} session(s) ({', '.join(holes)}{'…' if missing > len(holes) else ''}); the dataset cannot rebuild until they land"
-    elif verdict is not None:
-        d["state"] = "behind"                                  # the build rule says the world is stale: the next pass rebuilds it
-        d["note"] = f"the world rebuilds next pass ({verdict[0]}: {verdict[1]})"
+    elif verdict is not None and verdict is not _UNASKED:
+        d["state"] = "behind"                                  # the build rule says the world is stale - a fact; the promise is the work's (status)
+        d["note"] = f"the world is stale by its build rule ({verdict[0]}: {verdict[1]})"
     elif st["tail"]:
         d["state"] = "waiting"                                 # the sessions after the last held (ingest.store_status's tail): what follows every close, never a fault
         d["note"] = d["store"]["tail_said"]
@@ -667,8 +658,8 @@ def status(now=None, store=None, world_through=_UNSET, facts=None, edgar=None, s
     rig; production reads them."""
     import ingest
     now = now or XT.now().astimezone().replace(tzinfo=None)
-    d = reach(now, store, world_through, stale)
     phase, prog = _w["phase"], _w["prog"]
+    d = reach(now, store, world_through, stale if phase is None else _UNASKED)   # while a pass is under way its phase is the state: the verdict is not asked
     said = None
     try:
         fx = facts if facts is not None else ingest.facts_status()
@@ -707,6 +698,8 @@ def status(now=None, store=None, world_through=_UNSET, facts=None, edgar=None, s
     elif err:
         d["state"] = "failed"
         d["note"] = f"{err['where']} failed: {err['msg']} — retries every {RETRY_S // 60} min"
+    elif d["state"] == "behind" and through is not None:
+        d["note"] += " - the dataset rebuilds next pass"         # THE WORK'S OWN PROMISE, said where the work runs (reach states the verdict alone)
     elif d["state"] == "current" and fmissing:
         d["state"] = "waiting"                                     # prices complete, facts not: NOT current — the map's sizes/types/names for those names are unknown
         d["note"] = f"reference facts missing for {fmissing} of {fx.get('expected', 0)} names ({', '.join(fx.get('missing_first') or [])}{'…' if fmissing > 3 else ''}); fetched next pass"
@@ -894,20 +887,42 @@ def _selftest():
             finally:
                 XT._PINNED = pin_w
         feed_w = {"session": "2026-12-14", "state": ingest.NOT_SETTLED, "at": "2026-12-15T06:30:00", "shown": "2026-12-15T06:20:00"}
-        cases_s = (("06:26 Tokyo: the feed's reply holds 12-14", ("2026-12-14", "16:26"), dict(through="2026-12-11", target="2026-12-11", tail=[feed_w]), None,
-                    "2026-12-14 · the feed as of 12-15 06:20 · settles at 12-15 06:30"),
+        reply_w = {"session": "2026-12-14", "asked": "2026-12-15T06:20:00"}
+        cases_s = (("06:26 Tokyo: the feed's reply holds 12-14", ("2026-12-14", "16:26"), dict(through="2026-12-11", target="2026-12-11", tail=[feed_w], reply=reply_w), None,
+                    "2026-12-14 · the feed · settles at 12-15 06:30"),
+                   ("11:00 New York of a session, its reply held", ("2026-12-15", "11:00"), dict(through="2026-12-14", target="2026-12-14", tail=[],
+                    reply={"session": "2026-12-15", "asked": "2026-12-16T00:59:00"}), None, "2026-12-15 · the feed, 15 minutes behind"),
+                   ("11:00 New York of a session, no reply", ("2026-12-15", "11:00"), dict(through="2026-12-14", target="2026-12-14", tail=[]), None, "2026-12-14 · settled"),
                    ("06:50 Tokyo: the store holds 12-14 settled", ("2026-12-14", "16:50"), dict(through="2026-12-14", target="2026-12-14", tail=[]), None, "2026-12-14 · settled"),
                    ("10:00 Tokyo: the same", ("2026-12-14", "20:00"), dict(through="2026-12-14", target="2026-12-14", tail=[]), None, "2026-12-14 · settled"),
                    ("14:01 Tokyo: 12-14's slot ended, its records not yet seen through", ("2026-12-15", "00:01"), dict(through="2026-12-14", target="2026-12-14", tail=[]), None, "2026-12-14 · settled"),
                    ("06:26 Tokyo, the feed silent: the newest held", ("2026-12-14", "16:26"), dict(through="2026-12-11", target="2026-12-11",
-                    tail=[{"session": "2026-12-14", "state": ingest.AWAITING, "at": "2026-12-15T06:24:00"}]), None, "2026-12-11 · 2026-12-14 not posted by the feed"))
+                    tail=[{"session": "2026-12-14", "state": ingest.AWAITING, "at": "2026-12-15T06:24:00"}]), None, "2026-12-11 · 2026-12-14 not posted by the feed when asked at 12-15 06:24 (asked again every 120 s)"))
         for name_s, (day_s, hm_s), store_s, stale_s, face_s in cases_s:
             s = at_w(day_s, hm_s, store_s, stale_s)
-            if not s["shows_said"].startswith(face_s) or s["state"] in ("behind", "missing", "failed") or "through" in s:
+            if s["shows_said"] != face_s or s["state"] in ("behind", "missing", "failed") or "through" in s:
                 fails.append(f"WHAT THE PANES SHOW, NEVER BEHIND UNLESS THE BUILD RULE SAYS - {name_s}: {s['state']} {s['shows_said']!r} {s['note']!r}")
         s = at_w("2026-12-15", "00:01", dict(through="2026-12-14", target="2026-12-14", tail=[]), ("matrix", "its records reach moved from its last candle"))
         if s["state"] != "behind" or "rebuilds next pass" not in s["note"] or not s["reaches_said"].startswith("the world's ended candles through 2026-12-11; the store's settled sessions through 2026-12-14"):
             fails.append(f"BEHIND IS THE BUILD RULE'S VERDICT, its promise said: {s['state']} {s['note']!r} {s['reaches_said']!r}")
+        # THE VERDICT IS DERIVED AT EACH STATUS, NEVER KEPT: in one process a verdict, then the world rebuilt with no input moving, then none - the
+        # status follows the rule, not a keeping of it; and while a pass is under way it is not asked (its phase is the state)
+        was_ds, calls_ds, said_ds = dataset_stale, [], [("facts", "the store's sessions moved"), None]
+        try:
+            globals()["dataset_stale"] = lambda: (calls_ds.append(1), said_ds[min(len(calls_ds), 2) - 1])[1]
+            s1 = status(now, facts=FX, edgar=ED, store=dict(base, tail=[]), world_through=base["through"])
+            s2 = status(now, facts=FX, edgar=ED, store=dict(base, tail=[]), world_through=base["through"])
+            _w.update(phase="build")
+            s3 = status(now, facts=FX, edgar=ED, store=dict(base, tail=[]), world_through=base["through"])
+            _w.update(phase=None)
+        finally:
+            globals()["dataset_stale"] = was_ds
+        if s1["state"] != "behind" or s2["state"] != "current" or s3["state"] != "building" or len(calls_ds) != 2:
+            fails.append(f"THE VERDICT IS DERIVED AT EACH STATUS, NEVER KEPT: {s1['state']} then {s2['state']}, under a pass {s3['state']}, asked {len(calls_ds)} times")
+        # THE REACH STATES THE VERDICT AS A FACT; THE PROMISE IS THE WORK'S: an instance that does no work promises no rebuild
+        r_v = reach(now, store=dict(base, tail=[]), world_through=base["through"], stale=("matrix", "its records reach moved from its last candle"))
+        if r_v["state"] != "behind" or "next pass" in r_v["note"] or "stale by its build rule (matrix:" not in r_v["note"]:
+            fails.append(f"THE REACH STATES THE VERDICT AS A FACT, NO PROMISE: {r_v['state']} {r_v['note']!r}")
         # ...but a store with a HOLE cannot rebuild: 'missing', a fault, naming the missing sessions (never a promised rebuild)
         s = status(now, facts=FX, edgar=ED, store=dict(base, present=2166, missing=["2026-08-15"], through="2026-08-17", target="2026-08-17"), world_through="2026-08-14", stale=None)
         if s["state"] != "missing" or "2026-08-15" not in s["note"] or "rebuilds next pass" in s["note"] or s["store"]["missing_first"] != ["2026-08-15"]:
