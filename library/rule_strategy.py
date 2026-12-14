@@ -799,6 +799,7 @@ class Rule(CS.CandleStrategy):
                 self._per.setdefault((c["src"], None), {})[o["per"]] = RL.per_chain(c["src"])[1]
         self._trig = {(side, i): _trigger(ln, self._ext) for side in ("buy", "sell") for i, ln in enumerate(rule[side])}
         self._group = None                                          # what the rule holds of the group, together (Members' Worth): a rule of the member's
+        self._listed = None                                         # a list's securities under their records' ids (selection.universe_names, the one definition), read once
         self._name, self._universe = name, rule.get("universe")   # THE UNIVERSE (2026-10-20): a buy only while the name is in it at the decision; a list is static. Plain state, never a closure: the chart's machine cache pickles the machine
 
     def _ext(self, src):
@@ -1275,7 +1276,9 @@ class Rule(CS.CandleStrategy):
             return bool(_sel().member_at(u["kind"], self._name, t))
         if "lineages" in u:
             return True                                                  # a lifelong cluster trades inside its life alone: its candles are its life (lineage.Instruments), the run closes it at its end
-        return self._name in u["list"]
+        if self._listed is None:                                         # an instrument is named by its record's id, the list by whichever id it was saved with: the same security
+            self._listed = set(_sel().universe_names(u))
+        return self._name in self._listed
 
     def _decide_close(self, st, kind):
         """At a close (or before it), THE ONE SIGNED POSITION'S NEXT MOVE: flat - whether a buy line that enters fires (a buy) and whether a
@@ -2652,18 +2655,22 @@ def _selftest():
     tape_g = {"T": [{"date": d, "o": float(v), "h": float(v), "l": float(v), "c": float(v), "v": 1000, "vw": float(v)} for d, v in zip(gd, g_cl)]}
     rule_g = {"buy": [{"while": [W("close", "above", {"num": 10})]}], "sell": [{"while": [W("close", "below", {"num": 10})]}]}
     in_days = {gd[1], gd[2], gd[3]}
-    was_member = _sel.member_at
+    was_member, was_names = _sel.member_at, _sel.universe_names
     _sel.member_at = lambda kind, name, t: XT.wall(int(t) - 1)[:10] in in_days
+    _sel.universe_names = lambda u: list(dict.fromkeys({"T@old": "T"}.get(t, t) for t in u["list"]))   # the hand world: T@old an id of a piece of T's record, every other id its record's own
     try:
         fills_g = lambda u: [(gd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", dict(XR(rule_g, "next_open", "next_open"), universe=u, slots=1), tape_of(tape_g), cal, end=_rig_end(cal, gd[-1]))[0]["result"].fills]   # XR keeps the lines alone: the universe added after
         got_g = fills_g({"kind": "sp500"})
         got_l = fills_g({"list": ["T"]})
         got_n = fills_g({"list": ["U"]})
+        got_r = fills_g({"list": ["T@old"]})
     finally:
-        _sel.member_at = was_member
+        _sel.member_at, _sel.universe_names = was_member, was_names
     chk("THE UNIVERSE'S GATE: a member on days 1-3 alone - bought at day 2's open (not day 1's), sold at day 5's open after it left, never bought again on days 6-7; "
         "a list holding T buys at day 1's open; a list without T never buys",
         got_g == [(2, "BUY"), (5, "SELL")] and got_l == [(1, "BUY"), (5, "SELL"), (7, "BUY")] and got_n == [], (got_g, got_l, got_n))
+    chk("A LIST HOLDS ITS SECURITIES WHICHEVER ID IT WAS SAVED WITH: a list naming T by T@old, an id of a piece of T's record, trades T as the list naming T does (its names read through selection.universe_names)",
+        got_r == got_l, (got_r, got_l))
     import pickle as _pk
     pk_ok = True
     try:                                                                           # the chart's machine cache pickles every machine (indicators.py): a Rule with a universe must pickle - 2026-10-20 a lambda gate broke every saved strategy on the chart

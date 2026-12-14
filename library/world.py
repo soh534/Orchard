@@ -113,7 +113,7 @@ def _facts_roots():
     import identity as idn
     import sp500_universe as spu
     import index_list as ixl
-    return (build_facts, _priced, _earn_moments, _said, idn, spu, ixl)
+    return (build_facts, _priced, _across, _earn_moments, _said, idn, spu, ixl)
 
 
 def _cube_code():
@@ -341,8 +341,10 @@ def version(size, set_name=SET):
 # ---------------------------------------------------------------- the facts ---------------------------------------------------------
 def _priced(sessions, root, log, holds=lambda *names: True):
     """Every ticker's priced sessions in the candle store (the whole-market read, by scope): {ticker (dash form): (session indexes, closes
-    $)} - what the identity ledger is asked over, and the split guard's evidence. The store's files brought up to the archive's pack first where this
-    process writes the store (holds: paths.holds); where it does not, files short of the pack are its writer's to lay - paths.Behind."""
+    $)} - what the identity ledger is asked over, and the split guard's evidence - and beside it {ticker: (highs $, lows $)} on the same
+    sessions: what each session traded through, the witness of a position carried across a boundary (identity.carried_on). The store's files
+    brought up to the archive's pack first where this process writes the store (holds: paths.holds); where it does not, files short of the
+    pack are its writer's to lay - paths.Behind."""
     import candle_store as cstore
     import ingest
     t0 = time.time()
@@ -351,7 +353,7 @@ def _priced(sessions, root, log, holds=lambda *names: True):
         raise paths.Behind("store", "the store's files do not hold every reply the archive holds: the store's writer has not laid them yet")
     cal = XT.Calendar.xnys()
     starts = np.array([a for a, _b in XT.stretches(cal, [(d, d) for d in sessions])], dtype=np.int64)   # each session's start: where its 1-day candle begins
-    out = {}
+    out, ranges = {}, {}
     scopes = cstore.scopes("1D", store)
     for i, scope in enumerate(scopes):
         rows = cstore.read_ints("1D", scope, store)
@@ -359,10 +361,11 @@ def _priced(sessions, root, log, holds=lambda *names: True):
         ok = (j < len(starts)) & (starts[np.minimum(j, len(starts) - 1)] == rows[:, 0]) & (rows[:, 5] != cstore.NULL)
         if ok.any():
             out[scope.replace(".", "-")] = (j[ok], rows[ok][:, 5].astype(np.float64) / cstore.SCALES["c"])
+            ranges[scope.replace(".", "-")] = (rows[ok][:, 3].astype(np.float64) / cstore.SCALES["h"], rows[ok][:, 4].astype(np.float64) / cstore.SCALES["l"])
         if i % 5000 == 0:
             log(f"  store {i}/{len(scopes)} ({time.time() - t0:.0f}s)")
     log(f"  store read: {len(out)} priced tickers over {len(sessions)} sessions in {time.time() - t0:.0f}s")
-    return out
+    return out, ranges
 
 
 def _earn_moments(ticker, cal):
@@ -455,6 +458,28 @@ def restate(log=print):
     return changed
 
 
+def _across(closes_by, ranges_by, at, feed, fixes):
+    """WHAT THE STORE SHOWS ACROSS A BOUNDARY (identity.carried_on's evidence) -> across(ticker, a, b), a and b the ticker's last priced
+    session before it and first after: the calendar's sessions missed between them (at: each session's place in the calendar), the price
+    across in one unit (the close after over the close before re-based by the feed's or a confirmed ratio, identity.label_factor), and
+    whether the first session after traded through the close before in that unit - over the session's candles, the store's one candle of it."""
+    import identity as idn
+
+    def k_at(t, d):
+        jx = closes_by[t][0] if t in closes_by else np.empty(0, dtype=np.int64)
+        k = int(np.searchsorted(jx, at[d]))
+        return k if k < len(jx) and jx[k] == at[d] else None
+
+    def across(t, a, b):
+        ka, kb = k_at(t, a), k_at(t, b)
+        pa = None if ka is None else float(closes_by[t][1][ka])
+        pb = None if kb is None else float(closes_by[t][1][kb])
+        f = None if pb is None else idn.label_factor(feed, fixes, t, a, b, pa, pb)
+        session = [] if kb is None else [(float(ranges_by[t][0][kb]), float(ranges_by[t][1][kb]))]
+        return {"missed": at[b] - at[a] - 1, "ratio": None if f is None else pb / (pa * f), "through": None if f is None else idn.traded_through(session, pa * f)}
+    return across
+
+
 def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, progress=None, split_feed=None, holds=lambda *names: True):
     """THE FACTS BUILD: the identity ledger brought current (identity.sync), the records (identity.records), the splits assigned
     (identity.assign_splits, the price guard on the store's closes), the index's membership by the security (sp500_universe.set_over), the reference and
@@ -473,7 +498,7 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
         if holds("archive"):
             raise
         raise paths.Behind("archive", "%s: the archive's writer asks them" % e)   # a session closed and not yet asked is its writer's, never this pass's fault
-    closes_by = _priced(sessions, root, log, holds)
+    closes_by, ranges_by = _priced(sessions, root, log, holds)
     priced = {t: ([sessions[int(j)] for j in jx], cl.tolist()) for t, (jx, cl) in closes_by.items()}
     t0 = time.time()
     asks = holds("cache")                                                      # the ledger asked and kept current where this process holds it; elsewhere read as its holder keeps it
@@ -485,13 +510,9 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
         raise IdentityIncomplete(f"{len(missing_id)} ticker(s) without an identity (first: {missing_id[:5]}; source errors: {id_errors[:2]})", missing_id)
     at = {d: j for j, d in enumerate(sessions)}
 
-    def close_at(t, d):                                                        # a ticker's close on a session, None when it has none
-        jx, cl = closes_by.get(t, (np.empty(0, dtype=np.int64), np.empty(0)))
-        k = np.searchsorted(jx, at[d])
-        return float(cl[k]) if k < len(jx) and jx[k] == at[d] else None
     fixes = idn.corrections() if fixes is None else fixes
     feed = ingest.split_feed(root) if split_feed is None else split_feed       # THE STORE IS RAW: every split is applied by identity, from the feed the ingest keeps
-    records = idn.records(ledger, ratio_of=lambda t, a, b: idn.label_ratio(feed, fixes, t, a, b, close_at(t, a), close_at(t, b)), fixes=fixes)
+    records = idn.records(ledger, across=_across(closes_by, ranges_by, at, feed, fixes), fixes=fixes)
 
     idn.assign_splits(records, feed, fixes, idn.moves_across(sessions, closes_by))   # A SPLIT IS BORN WHEN IT EXECUTES: the store's closes across its day decide it, and a day the store holds no close after holds none
     rej, unpriced = idn.assign_splits.rejected, idn.assign_splits.unpriced
@@ -537,7 +558,7 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
             ref = {"name": idf.get("name"), "type": idf.get("type"), "sic": idf.get("sic"), "cik": idf.get("cik"), "weighted_shares": idf.get("wshares"), "class_shares": idf.get("shares")}
         alive = listed
         split_spans = XT.stretches(cal, [(first, first) for first, _f in R["splits"]])
-        out.append({"t": t, "holder": holder, **_said(label, holder, ref, cal),
+        out.append({"t": t, "holder": holder, "absorbed": R["absorbed"], **_said(label, holder, ref, cal),
                     "gics": str(meta.at[the_set["written"][t].sym, "GICS Sector"]) if t in the_set["written"] else None,
                     "kind": "commodity" if (holder and label in comm) else "stock",
                     "sec": (R.get("facts") or {}).get("figi"),
@@ -1167,6 +1188,13 @@ def _units_of(ds, size):
     return (cube(size) or {}).get("units")
 
 
+def _own(ds, name):
+    """THE ID A NAME'S CELLS ARE HELD UNDER: the record the world answers the id by (dataset_query.Ids - an id the ledger joined since is
+    its record's), so a security reads the same cells under any of its ids; a name no record answers (a group's line) as it is."""
+    m = ds["by_t"].get(name) if isinstance(name, str) and ds.get("by_t") is not None else None
+    return name if m is None else (m.get("t") or name)
+
+
 def _holder(ds, size):
     """THE CUBE THAT HOLDS THE CANDLES OF A SIZE in the world `ds`: the kept cube at its own size, the universes' cube at any other, or None: (cells, each name's row, the names laid, the slots' starts and ends, how far it reaches)."""
     mx = ds.get("matrix")
@@ -1214,6 +1242,7 @@ def _digest_through(ds, name, size, through):
     if H is None:
         return None
     _cells, row, laid, _starts, ends, reach = H
+    name = _own(ds, name)
     if name not in laid or name not in row:
         return None
     mx = ds["matrix"]
@@ -1259,6 +1288,7 @@ def held_rows(ds, name, size, t0, t1, parts):
     if H is None:
         return None
     cells, row, laid, starts, ends, reach = H
+    name = _own(ds, name)
     if name not in laid or name not in row:
         return None
     hi = reach if t1 is None else min(int(t1), reach)
@@ -2211,7 +2241,7 @@ def fit(ds, kind, floor, size, a, b, parts, ids=None):
     m = XT.count(XT.Calendar.xnys(), a, b, size, parts)
     C = cube(size)                                                             # the universes' cube at this size holding every name whole: a view (the slots' identity the matrix checks itself)
     if C is not None and b <= C["reach"]:
-        names = [t for t in ids if t in ds["by_t"]] if ids is not None else [ds["recs"][i]["t"] for i in np.flatnonzero(members_of(ds, kind, floor)[:, k0:k1].any(axis=1))]
+        names = [ds["by_t"][t]["t"] for t in ids if t in ds["by_t"]] if ids is not None else [ds["recs"][i]["t"] for i in np.flatnonzero(members_of(ds, kind, floor)[:, k0:k1].any(axis=1))]   # each named security under its record's id, as the matrix lays it
         if all(t in C["laid"] for t in names):
             return n, m, 0, True
     return n, m, n * m * len(FIELDS) * 8, False
@@ -3195,6 +3225,12 @@ def _rig_selftest():
     chk("THE MATRIX LAID BY HAND: three candles on Tuesday, Wednesday and Friday land on their slots, the first and last slot index 1 and 4, Monday and Thursday stay NaN, the second row untouched",
         fl == (1, 4) and cube[0, 2, FIELDS.index("c")] == 2.2 and np.isnan(cube[0, 0]).all() and np.isnan(cube[0, 3]).all() and np.isnan(cube[1]).all() and cube[0, 4, FIELDS.index("v")] == 30.0, (fl, cube[0, :, 3].tolist()))
     chk("a security with no candles lays nothing (None)", lay(ss, np.empty(0, dtype=np.int64), cols, cube[1]) is None)
+    at_ = {d: i for i, d in enumerate(["d0", "d1", "d2", "d3", "d4"])}       # A BOUNDARY'S EVIDENCE BY HAND: T closes $40 on d1; a 4-for-1 is filed on d2, where it trades $9.9 - $10.4; G skips d2
+    acr = _across({"T": (np.array([0, 1, 2]), np.array([41.0, 40.0, 10.1])), "G": (np.array([0, 1, 3]), np.array([5.0, 5.0, 5.05]))},
+                  {"T": (np.array([41.5, 40.5, 10.4]), np.array([40.5, 39.5, 9.9])), "G": (np.array([5.1, 5.1, 5.2]), np.array([4.9, 4.9, 4.95]))}, at_, {"T": [("d2", 0.25)]}, {})
+    e_t, e_g, e_x = acr("T", "d1", "d2"), acr("G", "d1", "d3"), _across({"T": (np.array([0, 1, 2]), np.array([41.0, 40.0, 10.1]))}, {"T": (np.array([41.5, 40.5, 10.4]), np.array([40.5, 39.5, 9.9]))}, at_, {}, {})("T", "d1", "d2")
+    chk("WHAT THE STORE SHOWS ACROSS A BOUNDARY: the close before in the units after it ($40 over a 4-for-1 is $10), the first session after trading through it ($9.9 - $10.4), the price across x1.01, no session missed; a session of the calendar between the two is counted; without the split the same session never traded at $40",
+        e_t["missed"] == 0 and e_t["through"] is True and abs(e_t["ratio"] - 1.01) < 1e-12 and e_g["missed"] == 1 and e_g["through"] is True and e_x["through"] is False, (e_t, e_g, e_x))
     import tempfile
     g = globals()
     world_was = g["WORLD"]
@@ -3275,6 +3311,19 @@ def _rig_selftest():
             "as it is, and what was read says its units; on a clock past the split, the cells themselves and their own digests",
             v11 == hr11 == {"c": 100.0, "v": 1000.0, "n": 7.0} and v25 == hr25 == {"c": 50.0, "v": 2000.0, "n": 7.0} and np.array_equal(id25, own25) and not np.array_equal(id11, own11)
             and np.array_equal(id11, own11 + units_id([0.5])[0]) and held25 == last25.tobytes() and held11 == (last11 + units_id([0.5])[0]).tobytes(), str((v11, hr11, v25, hr25)))
+        # A RETIRED ID READS ITS RECORD'S ROW: a cube continued in place over a join still holds the row of the id the join absorbed (A@2024-03-05, the
+        # old record's cells, 70) beside the record's own (A@2024-03-04, 80) - asked by the retired id, held_rows and the digest answer the record's row and
+        # digest (world._own through dataset_query.Ids), never the row left under the retired id
+        import dataset_query as _dqo
+        cells_o = np.array([[[80.0] * 4 + [1000.0, 80.0, 5.0]] * 2, [[70.0] * 4 + [900.0, 70.0, 4.0]] * 2])
+        dg_o = _digests(cells_o, np.array([s0u, s1u]), FIELDS)
+        mx_o = {"size": kept_size, "cube": cells_o, "row": {"A@2024-03-04": 0, "A@2024-03-05": 1}, "starts": np.array([s0u, s1u]), "ends": np.array([e0u, e1u]), "digests": dg_o}
+        ds_o = {"matrix": mx_o, "by_t": _dqo.Ids([{"t": "A@2024-03-04", "labels": [["A", "2024-03-04", "2024-03-05"]]}])}
+        hr_o = held_rows(ds_o, "A@2024-03-05", kept_size, None, None, (True, True, True))
+        dt_o = _digest_through(ds_o, "A@2024-03-05", kept_size, None)
+        chk("A RETIRED ID READS ITS RECORD'S ROW: asked by the id a join absorbed, the candles and the digest the world holds are the record's own row's (80), never the row a continued cube still holds under that id (70)",
+            hr_o is not None and list(hr_o[0]["c"]) == [80.0, 80.0] and dt_o is not None and dt_o[1] == np.asarray(dg_o[0, 1], dtype=np.uint64).tobytes(),
+            (None if hr_o is None else list(hr_o[0]["c"]), None if dt_o is None else dt_o[1]))
         import candles as _cn                                                  # THE BUILD READS BY THE FACTS IT BUILDS (2026-10-16): a security the loaded world never knew
         seen, rows_was = [], _cn.rows
         peek6 = [lambda *a_: {"start": np.empty(0, dtype=np.int64)}]

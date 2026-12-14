@@ -2420,9 +2420,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     tk = dataset_query.resolve(find)
                     if tk:
                         body = dataset_query.members_named([tk])
-                    else:                                    # a name the world does not have: in words, with its current id where the ledger joined it
-                        gone = dataset_query.NoSuchSecurity(find)
-                        body = json.dumps({"members": [], "said": str(gone), "now": gone.now}).encode("utf-8")
+                    else:                                    # a name the world does not have: in words
+                        body = json.dumps({"members": [], "said": str(dataset_query.NoSuchSecurity(find))}).encode("utf-8")
                 elif names:
                     body = dataset_query.members_named(names)
                 else:

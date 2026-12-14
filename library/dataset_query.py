@@ -119,6 +119,61 @@ def _slot_closes(full):
     return cache["v"]
 
 
+def _index_of(recs):
+    """{ticker: [(from, to, id)]} - every stretch a record carried each ticker (its labels, as the calendar's dates)."""
+    idx = {}
+    for m in recs:
+        for lab, a, b in m.get("labels") or []:
+            idx.setdefault(lab, []).append((a, b, m["t"]))
+    return idx
+
+
+def _carried(idx, sid):
+    """THE SECURITY AN ID T@D NAMES (identity.permanent_id): the one whose labels show T on D, in the index `idx`; None when no security
+    carried T that day, or `sid` is no T@D."""
+    ticker, at, date = str(sid).partition("@")
+    if not at:
+        return None
+    return next((t for a, b, t in idx.get(ticker, ()) if a <= date <= b), None)
+
+
+class Ids(dict):
+    """A WORLD'S RECORDS BY ID: each record under its own id, and every other id T@D - the security that carried T on D, whatever the
+    ledger made of the boundaries around it since - answered by the record whose labels show T on D (_carried). An id is never respelt
+    and never refused while its security is in the world: a saved list, a book's names, a kept pick ask by the id they were given. What
+    the mapping lists (its keys, its length, its items) is the records under their own ids; `via`: a world as of a moment answers an id
+    through the one world it is a view of - an id is today's name for a security, so an id whose day lies after the moment is answered
+    by its record as of the moment, and nothing of the future is read (a security not yet listed by then is no record of it)."""
+
+    def __init__(self, recs, key=None, via=None):
+        super().__init__(((key or (lambda r: r["t"]))(r), r) for r in recs)
+        self._via, self._idx = via, None
+
+    def _named(self, k):
+        if self._via is not None:
+            m = self._via.get(k)
+            return None if m is None else dict.get(self, m["t"])
+        if self._idx is None:
+            self._idx = _index_of(self.values())
+        t = _carried(self._idx, k)
+        return None if t is None else dict.get(self, t)
+
+    def __missing__(self, k):
+        m = self._named(k)
+        if m is None:
+            raise KeyError(k)
+        return m
+
+    def get(self, k, default=None):
+        if dict.__contains__(self, k):
+            return dict.__getitem__(self, k)
+        m = self._named(k)
+        return default if m is None else m
+
+    def __contains__(self, k):
+        return dict.__contains__(self, k) or self._named(k) is not None
+
+
 _CUT_KEYS = frozenset(("last", "unadjust", "split_moments", "splits", "shares", "class_shares", "eps", "stretches", "labels", "label", "earn", "sp"))
 _VIEW_KEYS = ("unadjust", "issuer_primary")                 # THE FIELDS THE MOMENT GIVES EVERY RECORD AS OF IT (2026-10-29): listed by the view's record whether or not the record carries them itself - a loaded record carries issuer_primary, a rig's hand record may not; a reader enumerating the record sees the same fields either way
 
@@ -240,7 +295,7 @@ def _view(full, t):
     w.update(mtime=(full["mtime"], "as of", int(t)), as_of=int(t), _full=full, _H=H, _t=int(t), _tlab=XT.Calendar.xnys().session_of(int(t) - 1)[0], _born=born)   # _tlab: the day an open stretch is cut at, by the calendar's one rule (as as_of's own cut below)
     recs = [RecordAsOf(full["recs"][i], w) for i in born]
     w["recs"] = recs
-    w["by_t"] = {r._m["t"]: r for r in recs}
+    w["by_t"] = Ids(recs, key=lambda r: r._m["t"], via=full["by_t"])
     return w
 
 
@@ -367,7 +422,7 @@ def _cut_as_before(full, t):
     world = {k: v for k, v in full.items() if not k.startswith("_")}   # no cache of the whole world carries over
     for k in ("dates", "ends"):                              # the slots ended by the moment, and their labels
         world[k] = full[k][:H + 1]
-    world.update(mtime=(full["mtime"], "as of", int(t)), recs=recs, by_t={m["t"]: m for m in recs}, as_of=int(t))
+    world.update(mtime=(full["mtime"], "as of", int(t)), recs=recs, by_t=Ids(recs, via=full["by_t"]), as_of=int(t))
     liq = {}
     for cik, ms in _dm.issuer_groups(recs).items():
         for m in ms:
@@ -416,7 +471,7 @@ def _loaded(mt):
     for m in recs:                                               # the display sector is DERIVED here, at load, from the two stored facts (gics, sic) — never stored in the view
         m["sector"], m["sector_src"] = _dm.display_sector(m.get("gics"), m.get("sic"), m.get("kind"), macro_family(m))
     dates = [XT.Calendar.xnys().session_of(int(e) - 1)[0] for e in mx["ends"]] if mx is not None else []   # the slots' labels for the readers still thinking in them (the day each slot's last moment falls in, the calendar's one rule); none before the matrix is built
-    fresh = dict(mtime=mt, matrix=mx, recs=recs, dates=dates, by_t={m["t"]: m for m in recs}, fields=list(FIELD), coverage=facts.get("coverage") or {},
+    fresh = dict(mtime=mt, matrix=mx, recs=recs, dates=dates, by_t=Ids(recs), fields=list(FIELD), coverage=facts.get("coverage") or {},
                  ends=(mx["ends"] if mx is not None else None), built=facts["built"])
     liq = {}                                                     # TOTAL dollar volume over a listing's life — only for the multi-listing issuers (a few thousand records, once per world)
     if mx is not None:
@@ -649,11 +704,12 @@ def ticker_now(m):
 
 
 class NoSuchSecurity(LookupError):
-    """A SECURITY THE WORLD DOES NOT HAVE (2026-11-04: an id kept by a page, a chip or a pin can outlive it): refused in words, the one refusal, carrying the id it stands under now (moved_to) where there is one."""
+    """A SECURITY THE WORLD DOES NOT HAVE (an id kept by a page, a chip or a pin can outlive it): refused in words, the one
+    refusal. An id whose security stands under another id since is no such case: the world answers it by that record (Ids)."""
 
     def __init__(self, sid, ds=None):
-        self.sid, self.now = sid, moved_to(sid, ds)              # `ds`: the world the read had
-        super().__init__("%s is now %s" % (sid, self.now) if self.now else "%s is not in the world" % sid)
+        self.sid = sid
+        super().__init__("%s is not in the world" % sid)
 
 
 def ticker_on(sid, date, ds=None):
@@ -685,21 +741,11 @@ def named_on(ticker, date, ds=None):
     return None
 
 
-def moved_to(sid, ds=None):
-    """WHERE A KEPT ID STANDS NOW (2026-11-04): an id T@D says what it is, the security ticker T named on day D (identity.permanent_id), so the records answer it and no map is kept beside
-    them: the same id while it stands, the id the ledger joined it to, None when no security carried T that day (a day past the dataset's last session too: an id is born on a day it holds)."""
-    ds = ds or _load()
-    ticker, _at, date = sid.partition("@")
-    return next((t for a, b, t in _label_index(ds).get(ticker, ()) if a <= date <= b), None)
-
-
 def _label_index(ds):
     """{ticker: [(from, to, id)]} - every stretch a security carried each ticker."""
     idx = _cache(ds, "label_index")
     if not idx:
-        for m in ds["recs"]:
-            for lab, a, b in m.get("labels") or []:
-                idx.setdefault(lab, []).append((a, b, m["t"]))
+        idx.update(_index_of(ds["recs"]))
     return idx
 
 
@@ -743,7 +789,7 @@ def resolve(text):
     if not t:
         return None
     if t in ds["by_t"]:
-        return t
+        return ds["by_t"][t]["t"]
     for find in (holder_of, carrier_of):
         for c in (t, t.upper()):
             got = find(c, ds)
@@ -756,8 +802,9 @@ def members_named(tickers):
     """Metadata records for specific securities by their permanent ids (benchmarks, watchlist names, any-name search) - the
     dataset's identity facts about each, no universe. An id the dataset lacks is simply absent."""
     ds = _load()
-    want = set(tickers)
-    return json.dumps({"members": [_meta_moments(ds, m) for m in ds["recs"] if m["t"] in want]}).encode("utf-8")
+    by_t = ds["by_t"]
+    held = {by_t[t]["t"]: by_t[t] for t in tickers if t in by_t}
+    return json.dumps({"members": [_meta_moments(ds, m) for m in held.values()]}).encode("utf-8")
 
 
 def _close_slot(ticker, date):
@@ -897,7 +944,7 @@ def _selftest():
     cC = {"t": "C", "row": 1, "first": 3, "last": 4, "split_moments": [], "stretches": [["C", int(starts[3]), int(ends[4])]], "sp": [], "earn": []}
     for m_ in recs + [cC]:
         m_.update(_names(m_["stretches"], m_["split_moments"]))              # a record carries its labels and splits as dates, made once (the world's own shape)
-    full = dict(ds, mtime=1.0, recs=recs + [cC], by_t={m["t"]: m for m in recs + [cC]})
+    full = dict(ds, mtime=1.0, recs=recs + [cC], by_t=Ids(recs + [cC]))
     same = True
     for t_ in (int(ends[0]), int(ends[1]), int(ends[2]), int(ends[2]) - 1, int(starts[3]), int(starts[3]) + 1, int(ends[3]), int(ends[4]), int(ends[4]) + 10 ** 12):
         H_ = int(np.searchsorted(_slot_closes(full), t_, side="right")) - 1
@@ -909,6 +956,15 @@ def _selftest():
             and [r["issuer_primary"] for r in v_["recs"]] == [r["issuer_primary"] for r in c_["recs"]]
     if not same:
         fails.append("THE WORLD AS OF A MOMENT IS A VIEW (2026-10-29): the view differs from the cut as a copy at some moment - records, names, calendar, membership or issuer choice")
+    # AN ID IS TODAY'S NAME FOR A SECURITY, AS OF ANY MOMENT: A carried A from d3 (OLDA before), so A@d3 names A's record; asked of the world as of d2 - before
+    # its day - it is answered by A's record as of d2 (its label OLDA, its cells through d2), the view and the copy alike, through the one world they are of;
+    # C@d3 names C, listed at d3, which is no record of the world as of d2 - nothing of the future is read
+    asked_as_of = []
+    for w_ in (_view(full, int(ends[2])), _cut_as_before(full, int(ends[2]))):
+        m_ = w_["by_t"].get("A@" + week[3])
+        asked_as_of.append((None if m_ is None else (m_["t"], m_["label"], m_["last"]), "A@" + week[3] in w_["by_t"], "C@" + week[3] in w_["by_t"], w_["by_t"].get("C@" + week[3])))
+    if asked_as_of != [(("A", "OLDA", 2), True, False, None)] * 2:
+        fails.append("AN ID IS TODAY'S NAME FOR A SECURITY, AS OF ANY MOMENT: an id whose day lies after the moment answered by its record as of the moment, the view and the copy alike; a security listed later is none: %s" % (asked_as_of,))
     # THE SET'S MEMBERSHIP IS ONE FACT (2026-11-09): /members answers the kept membership (world.members_of) - the names at no moment its rows, as of a moment its
     # column - and the rule is never worked out again for the answer (the world set's walk of every record was 9-12 s of the worker at a landing's first ask)
     made = _world.members_of(full, "full", 0)
@@ -980,7 +1036,7 @@ def _selftest():
                  {"t": "FB@2018-01-02", "label": "META", "holder": True, "labels": [["FB", "2018-01-02", "2022-06-08"], ["META", "2022-06-09", "2026-10-07"]]},
                  {"t": "BBBY@2018-01-02", "label": "BBBY", "holder": False, "labels": [["BBBY", "2018-01-02", "2023-05-02"]]},
                  {"t": "OSTK@2018-01-02", "label": "NXH", "holder": True, "labels": [["OSTK", "2018-01-02", "2023-11-03"], ["BBBY", "2025-08-29", "2026-08-14"], ["NXH", "2026-08-17", "2026-10-07"]]}]
-        tw = {"recs": trecs, "by_t": {m["t"]: m for m in trecs}}
+        tw = {"recs": trecs, "by_t": Ids(trecs)}
         globals()["_load"] = lambda: tw
         got = [resolve(x) for x in ("CpN", "cpn", "CPN", "aapl", "brk.b", " AAPL ", "AAPL@2018-01-02", "FB", "meta", "BBBY", "ZZZZ", "")]
         want = ["CpN@2018-01-02", "CPN@2018-01-02", "CPN@2018-01-02", "AAPL@2018-01-02", "BRK-B@2018-01-02", "AAPL@2018-01-02", "AAPL@2018-01-02",
@@ -993,12 +1049,25 @@ def _selftest():
         if (named_on("BBBY", "2020-06-01", tw), named_on("BBBY", "2025-12-01", tw), named_on("BBBY", "2024-01-02", tw), named_on("FB", "2021-01-04", tw),
                 named_on("NXH", "2026-10-09", tw), named_on("FB", "2026-10-09", tw)) != ("BBBY@2018-01-02", "OSTK@2018-01-02", None, "FB@2018-01-02", "OSTK@2018-01-02", None):
             fails.append("named_on: the security whose history shows the ticker on the date (Bed Bath's BBBY in 2020, Beyond's in 2025, nobody's in 2024); after the data, the holder")
-        if (moved_to("BBBY@2018-01-02", tw), moved_to("OSTK@2018-01-02", tw), moved_to("BBBY@2025-12-01", tw), moved_to("BBBY@2024-01-02", tw), moved_to("ZZZ@2020-01-01", tw),
-                moved_to("NXH@2026-10-09", tw), moved_to("BBBY", tw)) != ("BBBY@2018-01-02", "OSTK@2018-01-02", "OSTK@2018-01-02", None, None, None, None):
-            fails.append("moved_to: an id that stands is itself; an old id is whoever its ticker named on its day (a piece of Beyond's, by its own words); nobody that day, an unknown ticker, a day past the data, no day at all: none")
-        joined, gone = NoSuchSecurity("BBBY@2025-12-01"), NoSuchSecurity("ZZZ@2020-01-01")
-        if not (str(joined) == "BBBY@2025-12-01 is now OSTK@2018-01-02" and joined.now == "OSTK@2018-01-02" and str(gone) == "ZZZ@2020-01-01 is not in the world" and gone.now is None and isinstance(gone, LookupError)):
-            fails.append("a security the world does not have: said in words, the id it stands under now where its ticker named one on its day, none where nobody did: %s / %s" % (joined, gone))
+        by_ = tw["by_t"]
+        asked_ = ("BBBY@2018-01-02", "OSTK@2018-01-02", "BBBY@2025-12-01", "BBBY@2024-01-02", "ZZZ@2020-01-01", "NXH@2026-10-09", "BBBY")
+        got_ = tuple((by_.get(x) or {}).get("t") for x in asked_)
+        if got_ != ("BBBY@2018-01-02", "OSTK@2018-01-02", "OSTK@2018-01-02", None, None, None, None) or ["BBBY@2025-12-01" in by_, "ZZZ@2020-01-01" in by_] != [True, False] \
+                or by_["BBBY@2025-12-01"] is not by_["OSTK@2018-01-02"] or sorted(by_) != sorted(m["t"] for m in trecs) or len(by_) != len(trecs) \
+                or resolve("BBBY@2025-12-01") != "OSTK@2018-01-02" or tickers_of(["BBBY@2025-12-01"], tw) != {"BBBY@2025-12-01": "NXH"}:
+            fails.append("AN ID NAMES THE SECURITY THAT CARRIED ITS TICKER ON ITS DAY, WHATEVER THE LEDGER MADE OF IT SINCE: an id that stands is its record; another is the record whose labels show its ticker on its day (a piece of Beyond's, by its own words), the same record, typed it is that record's id; nobody that day, an unknown ticker, a day past the data, no day at all: none; the world lists its records under their own ids alone: %s" % (got_,))
+        tw["matrix"] = {"starts": [], "ends": []}
+        named_ = [[x_["t"] for x_ in json.loads(members_named(ask_))["members"]] for ask_ in (["BBBY@2025-12-01"], ["BBBY@2025-12-01", "OSTK@2018-01-02", "ZZZ@2020-01-01"])]
+        if named_ != [["OSTK@2018-01-02"], ["OSTK@2018-01-02"]]:
+            fails.append("members_named: a security named by any of its ids is its record, once - an id of a piece of it alone, or beside the id that stands, is that record; an id nobody carried is absent: %s" % (named_,))
+        try:
+            by_["ZZZ@2020-01-01"]
+            fails.append("an id no security carried on its day is no record")
+        except KeyError:
+            pass
+        gone = NoSuchSecurity("ZZZ@2020-01-01")
+        if not (str(gone) == "ZZZ@2020-01-01 is not in the world" and isinstance(gone, LookupError)):
+            fails.append("a security the world does not have: said in words: %s" % (gone,))
         if (ticker_on("OSTK@2018-01-02", "2020-06-01", tw), ticker_on("OSTK@2018-01-02", "2026-01-05", tw), ticker_on("OSTK@2018-01-02", "2026-10-09", tw),
                 ticker_on("BBBY@2018-01-02", "2026-10-09", tw), ticker_on("FB@2018-01-02", "2021-01-04", tw)) != ("OSTK", "BBBY", "NXH", None, "FB"):
             fails.append("ticker_on: the ticker the security carried on the date; after the data, the one it holds (none once another took it)")

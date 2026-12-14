@@ -278,13 +278,15 @@ def permanent_id(pieces):
 
 
 def unique_ids(recs):
-    """Every record's permanent id is its own - two securities under one id would mix their data, so a duplicate stops the build
-    naming it (it can only come from a ledger that broke its own rule: one ticker, one security, on any day)."""
+    """Every id names one security - a record's permanent id and every id it absorbed (a boundary it holds that would have named
+    another): two securities under one id would mix their data, so a duplicate stops the build naming it (it can only come from a
+    ledger that broke its own rule: one ticker, one security, on any day)."""
     seen = {}
     for r in recs:
-        if r["id"] in seen:
-            raise ValueError("two securities share the permanent id %s: %s and %s" % (r["id"], [pc["ticker"] for pc in seen[r["id"]]["pieces"]], [pc["ticker"] for pc in r["pieces"]]))
-        seen[r["id"]] = r
+        for i in [r["id"]] + list(r.get("absorbed") or ()):
+            if i in seen and seen[i] is not r:
+                raise ValueError("two securities share the permanent id %s: %s and %s" % (i, [pc["ticker"] for pc in seen[i]["pieces"]], [pc["ticker"] for pc in r["pieces"]]))
+            seen[i] = r
 
 
 CONTINUOUS = 1.5
@@ -307,28 +309,91 @@ def corrections(path=None):
     return out
 
 
-def pieces(ticker, days, bounds, ratio_of, fixes):
-    """One ticker's priced sessions -> its PIECES [{"ticker", "from", "to"}]: cut where another company took the label, or where one company's new security does not continue the
-    price; whole across an undecided boundary, a reorganisation, and a confirmed join (its factor re-bases everything before it)."""
-    out = []; start = days[0]
+def traded_through(candles, price):
+    """THE FIRST SESSION AFTER A BOUNDARY TRADED THROUGH THE LAST PRICE BEFORE IT: some trade of the session was at or below `price`
+    and some at or above it - the session's lowest low and highest high over whatever candles it is cut into, (high, low) each, so the
+    answer is the same at every candle size (a session's extremes are its own, however it is cut). No candle: it traded nothing."""
+    hs = [h for h, _l in candles]
+    ls = [l for _h, l in candles]
+    if not hs:
+        return False
+    return min(ls) <= price <= max(hs)
+
+
+def _identity(x):
+    """THE IDENTITY A LINE IS KNOWN BY, in same()'s order: ("figi", its instrument id) where it has one, else ("cik", its company
+    number), else None. An instrument id names the line; a company number names the REGISTRANT, every line it has (a fund trust's
+    funds, an issuer's common beside its preferred) - the vendor's number as of the line's own day (ingest.Polygon.identity asks the
+    reference as of that date; seen on STE and BG, where each side carries its own registrant's number - not proven for every line)."""
+    x = x or {}
+    return ("figi", x["figi"]) if x.get("figi") else (("cik", x["cik"]) if x.get("cik") else None)
+
+
+def _alone(lines, fixes):
+    """-> alone(ticker, boundary): is each line of the boundary SHOWN to be under no other ticker on the far side, by the identity it
+    is known by (_identity): the old line not found under another ticker at or after the first session after, the new one not found
+    under another before it (`lines`: {an id: [(ticker, from, to)]} - every segment under its instrument id and under its registrant's number -
+    the ledger's own segments, a when-issued line never counting),
+    and no confirmed fact saying the old line continues under another ticker from that session. By an instrument id, a line found
+    under another ticker is that line living elsewhere. By a company number alone, another line of the registrant on the far side
+    means the line cannot be told from its registrant's other lines - not witnessed either way. A side known by no id of any kind is
+    not witnessed. Judged on the lines as the ledger holds them, before any join is made."""
+    continued = {(fx["of"], fx["first"]) for fx in fixes.values() if fx["action"] == "continues"}
+
+    def alone(ticker, b):
+        old, new = _identity(b.get("before")), _identity(b.get("after"))
+        if old is None or new is None or (ticker, b["first"]) in continued:
+            return False
+        if any(t != ticker and to >= b["first"] for t, _f, to in lines.get(old, ())):
+            return False
+        return not any(t != ticker and fr <= b["last"] for t, fr, _to in lines.get(new, ()))
+    return alone
+
+
+def carried_on(ticker, b, across, fx, alone):
+    """A CUT IS A POSITION THAT DID NOT CARRY ON: is the holder's position the same on both sides of one boundary of a ticker's
+    sessions? A confirmed fact outranks everything (a join is joined, a cut or a continues is cut). Else by what the ledger knows:
+    a boundary no id decides (undecided) joins - a guess is not a fact; an absence the reference did not list through (unlisted) is
+    cut; one company's new instrument (same_company) joins when the price across it, after the feed's or a confirmed ratio, stays within
+    x CONTINUOUS - the company number witnesses it, the price need only not contradict it; ANOTHER INSTRUMENT (different) joins only
+    when the position is witnessed to carry on: no session missed across it, each line shown to be under no other ticker on the far side (_alone), and the first
+    session after it traded through the last close before it, taken through the feed's or a confirmed ratio - an exchange at a ratio, a
+    spin-off or another company's shares do not trade through the old close; what the candles do not show stays cut.
+    across(ticker, last, first) -> {"missed": sessions of the calendar between, "ratio": the price across after the ratios, "through": traded_through}."""
+    if fx is not None:
+        return fx["action"] == "join"
+    if b["kind"] == "undecided":
+        return True
+    if b["kind"] == "unlisted":
+        return False
+    ev = across(ticker, b["last"], b["first"])
+    if b["kind"] == "same_company":
+        x = ev["ratio"]
+        return x is not None and 1 / CONTINUOUS <= x <= CONTINUOUS
+    return ev["missed"] == 0 and ev["through"] is True and alone(ticker, b)
+
+
+def _no_evidence(ticker, a, b):
+    return {"missed": None, "ratio": None, "through": None}
+
+
+def pieces(ticker, days, bounds, across, fixes, alone):
+    """One ticker's priced sessions -> its PIECES [{"ticker", "from", "to", "absorbed"}]: cut at every boundary whose position did not
+    carry on (carried_on), whole across the rest; "absorbed": the ids T@D the ticker's boundaries of another instrument inside the piece
+    would have named had they been cut - the security that carried T on D, which the piece is."""
+    out = []; start = days[0]; absorbed = []
     byfirst = {b["first"]: b for b in bounds}
     for i, d in enumerate(days):
         b = byfirst.get(d)
         if b is None:
             continue
         fx = fixes.get((ticker, d))
-        if fx is not None:                                        # a confirmed fact outranks the source; a join's factor is applied by assign_splits with the feed's
-            cut = fx["action"] != "join"
-        elif b["kind"] in ("different", "unlisted"):
-            cut = True
-        elif b["kind"] == "same_company":
-            x = ratio_of(ticker, b["last"], d)
-            cut = x is None or not (1 / CONTINUOUS <= x <= CONTINUOUS)
-        else:
-            cut = False                                           # undecided: never a cut
-        if cut:
-            out.append({"ticker": ticker, "from": start, "to": days[i - 1]}); start = d
-    out.append({"ticker": ticker, "from": start, "to": days[-1]})
+        if carried_on(ticker, b, across, fx, alone):
+            if fx is None and b["kind"] == "different":
+                absorbed.append("%s@%s" % (ticker, max(d, ID_EPOCH)))
+            continue
+        out.append({"ticker": ticker, "from": start, "to": days[i - 1], "absorbed": absorbed}); start = d; absorbed = []
+    out.append({"ticker": ticker, "from": start, "to": days[-1], "absorbed": absorbed})
     return out
 
 
@@ -354,13 +419,13 @@ def _around_renames(allp, tickers):
                     cuts.add(i)
         start = pc["from"]
         for i in sorted(cuts):
-            out.append(dict(pc, **{"from": start, "to": priced[i - 1]}))
+            out.append(dict(pc, **{"from": start, "to": priced[i - 1], "absorbed": [x for x in pc["absorbed"] if start <= x.partition("@")[2] <= priced[i - 1]]}))
             start = priced[i]
-        out.append(dict(pc, **{"from": start}))
+        out.append(dict(pc, **{"from": start, "absorbed": [x for x in pc["absorbed"] if x.partition("@")[2] >= start]}))
     return out
 
 
-def records(tickers, ratio_of=None, fixes=None):
+def records(tickers, across=None, fixes=None):
     """{ticker: (days, segments, boundaries)} -> the RECORDS [{"id": its permanent id - the record's one name, "holder": it carries its
     last ticker today, "pieces": [...], "facts": the ledger's answer}], one per security: pieces cut by `pieces`, then JOINED ACROSS TICKERS where they are the same
     security id and do not overlap in time (AAXN's history is Axon's; FB's is Meta's) - A RENAME CONTINUES THE LINE THAT TRADED UNTIL
@@ -371,12 +436,22 @@ def records(tickers, ratio_of=None, fixes=None):
     whose last ticker another security took later is not (Bed Bath & Beyond's BBBY, Beyond's until it became NXH). THE NAME: the
     permanent id (permanent_id, unique_ids) - nothing else names a record."""
     fixes = fixes if fixes is not None else {}
-    ratio_of = ratio_of or (lambda t, a, b: None)
+    across = across or _no_evidence
+    lines = {}                                                    # every segment under each id it carries - its instrument id, and its registrant's number (a line with an instrument id is still one of its registrant's lines) - a when-issued line apart
+    for t, (_held, segs, _b) in tickers.items():
+        for sg in segs:
+            i = sg.get("id") or {}
+            if when_issued(t, i):
+                continue
+            for k in (("figi", i.get("figi")), ("cik", i.get("cik"))):
+                if k[1]:
+                    lines.setdefault(k, []).append((t, sg["from"], sg["to"]))
+    alone = _alone(lines, fixes)
     allp = []
     for t, (days, segs, bounds) in tickers.items():
         if not days:
             continue
-        ps = pieces(t, days, bounds, ratio_of, fixes)
+        ps = pieces(t, days, bounds, across, fixes, alone)
         for pc in ps:                                             # a piece's ids: every segment id the ledger saw inside its span
             ids = [sg["id"] for sg in segs if sg["from"] <= pc["to"] and sg["to"] >= pc["from"] and sg.get("id")]
             pc["figis"] = [x["figi"] for x in ids if x.get("figi")]
@@ -416,6 +491,7 @@ def records(tickers, ratio_of=None, fixes=None):
     for r in recs:
         r["holder"] = last_of[r["pieces"][-1]["ticker"]][1] is r
         r["id"] = permanent_id(r["pieces"])
+        r["absorbed"] = [x for pc in r["pieces"] for x in pc["absorbed"] if x != r["id"]]
     unique_ids(recs)
     return recs
 
@@ -550,11 +626,11 @@ def assign_splits(recs, feed, fixes, move):
     return recs
 
 
-def label_ratio(feed, fixes, label, a, b, px_a, px_b):
-    """The price across a boundary INSIDE one label, split-adjusted: px_b over px_a re-based by every split filed under the
-    label with a < day <= b (from the feed, or a confirmed correction). The continuity test for a same-company cut reads this -
-    on a raw store a reverse split looks like a x13 jump until its factor is applied. One split for each date, as assign_splits: a
-    confirmed correction outranks the feed's records of its date, and of a date's several factors the one the move shows is taken."""
+def label_factor(feed, fixes, label, a, b, px_a, px_b):
+    """THE UNITS ACROSS A BOUNDARY INSIDE ONE LABEL: the number a price before it is multiplied by to be read in the units after it -
+    every split filed under the label with a < day <= b (from the feed, or a confirmed correction). One split for each date, as
+    assign_splits: a confirmed correction outranks the feed's records of its date, and of a date's several factors the one the move
+    shows is taken (px_b over px_a). None when there is no price before it."""
     if not px_a:
         return None
     filed = {}
@@ -568,7 +644,7 @@ def label_ratio(feed, fixes, label, a, b, px_a, px_b):
     for fs in filed.values():
         fs = sorted(fs)
         f *= fs[0] if len(fs) == 1 else _nearest(fs, px_b / px_a)
-    return px_b / (px_a * f)
+    return f
 
 
 # ---------------------------------------------------------------- the report ---
@@ -724,7 +800,8 @@ def _selftest():
         led[t_] = (dd, sg, bd)
     ratio = {"BK": 1.02, "WL": 34.0, "TR": 13.0}
     fixes = {("TR", days[500]): {"ticker": "TR", "first": days[500], "action": "join", "factor": 13, "source": "rig"}}
-    rs = records(led, ratio_of=lambda t, a, b: ratio.get(t), fixes=fixes)
+    by_ratio = lambda t, a, b: {"missed": 0, "ratio": ratio.get(t), "through": None}
+    rs = records(led, across=by_ratio, fixes=fixes)
     shape = {r["id"]: [(pc["ticker"], pc["from"], pc["to"]) for pc in r["pieces"]] for r in rs}
     holds = {r["id"]: r["holder"] for r in rs}
     chk("ledger -> records: a reused label is two securities under two ids - the new Gulf holds GP, the old one does not",
@@ -776,8 +853,90 @@ def _selftest():
     chk("the holder of a ticker is the record that carried it last, by any piece it holds: Quest carried XX until day 400 (then renamed YY), so Quill, which carried XX before, does not hold it",
         shape2.get("XX@" + days[100]) == ["XX", "YY"] and holds2["XX@" + days[100]] and shape2.get("XX@" + days[0]) == ["XX"] and not holds2["XX@" + days[0]], (shape2, holds2))
     chk("every priced session of every label lands in exactly one record, and the ids are unique",
-        sorted((pc["ticker"], pc["from"], pc["to"]) for r in rs for pc in r["pieces"]) == sorted(x for t_ in td for x in [(pc["ticker"], pc["from"], pc["to"]) for pc in pieces(t_, td[t_], led[t_][2], lambda t, a, b: ratio.get(t), fixes)])
+        sorted((pc["ticker"], pc["from"], pc["to"]) for r in rs for pc in r["pieces"]) == sorted(x for t_ in td for x in [(pc["ticker"], pc["from"], pc["to"]) for pc in pieces(t_, td[t_], led[t_][2], by_ratio, fixes, lambda t, b: True)])
         and len({r["id"] for r in rs}) == len(rs), [r["id"] for r in rs])
+    # A CUT IS A POSITION THAT DID NOT CARRY ON, by construction - each ticker another instrument from day 500, the store's evidence across it by hand:
+    #   HC: a holding company's new shares (another id, another company number), no session missed, the first session after traded through the last close -> one record
+    #   SP: a fund's sponsor changed (another id, another number), the same evidence                                                                 -> one record
+    #   BM: the old company renamed BN from day 500 (its id trades on there), the new manager took BM, the price traded through by chance             -> two records
+    #   NW: the new instrument traded before as NWX (its id under another ticker before the boundary), the price traded through                       -> two records
+    #   EX: an exchange into the new shares at a ratio: the first session never traded at the old close                                              -> two records
+    #   HR: the first session's range missed the old close by a hair (its high a hundredth of a percent below)                                        -> two records
+    #   GP: a session of the calendar missed across it, the price traded through                                                                    -> two records
+    #   SC: one company's new instrument (the same number) with the price x1.2 across it, the first session not trading through                      -> one record, as before
+    #   FX: the evidence would join, a confirmed fact says it continues another ticker's line (FXO's)                                                -> FX's two pieces apart, the later FXO's
+    #   NF / NO: the evidence would join, the new line (NF) or the old one (NO) known by no id of any kind (a name alone) - not witnessed           -> two records each
+    #   RF: a re-formed registrant, the old line known by its company number alone, the new by its instrument id, the ticker trading through       -> one record
+    #   RP: the old line known by its company number alone, and the registrant has another line (RPS, a preferred with an instrument id of its own) trading on after it -> two records
+    #   CH: the ticker handed to another company: the new line known by its number alone, which traded before as CHX                             -> two records
+    #   WI: the new instrument traded before the boundary only as its when-issued line WIw, the price traded through                                 -> one record
+    def other(k):
+        return {"figi": "F-" + k, "cik": "c" + k, "name": "Company " + k}
+    hist3 = {t_: [(days[0], other(t_ + "1")), (days[500], other(t_ + "2"))] for t_ in ("HC", "SP", "EX", "HR", "GP", "FX")}
+    hist3["BM"] = [(days[0], other("BM1")), (days[500], other("BM2"))]
+    hist3["BN"] = [(days[0], other("BM1"))]
+    hist3["NW"] = [(days[0], other("NW1")), (days[500], other("NW2"))]
+    hist3["NWX"] = [(days[0], other("NW2"))]
+    hist3["SC"] = [(days[0], other("SC1")), (days[500], dict(other("SC2"), cik="cSC1"))]
+    hist3["FXO"] = [(days[0], other("FXO"))]
+    hist3["NF"] = [(days[0], other("NF1")), (days[500], {"name": "Company NF2"})]
+    hist3["NO"] = [(days[0], {"name": "Company NO1"}), (days[500], other("NO2"))]
+    hist3["RF"] = [(days[0], {"cik": "cRF1", "name": "Company RF1"}), (days[500], other("RF2"))]
+    hist3["RP"] = [(days[0], {"cik": "cRP1", "name": "Company RP1"}), (days[500], other("RP2"))]
+    hist3["RPS"] = [(days[0], {"figi": "F-RPS", "cik": "cRP1", "name": "Company RP1 Preferred"})]
+    hist3["CH"] = [(days[0], other("CH1")), (days[500], {"cik": "cCH2", "name": "Company CH2"})]
+    hist3["CHX"] = [(days[0], {"cik": "cCH2", "name": "Company CH2"})]
+    hist3["WI"] = [(days[0], other("WI1")), (days[500], other("WI2"))]
+    hist3["WIw"] = [(days[0], dict(other("WI2"), name="Company WI2 When Issued"))]
+    td3 = {t_: days[:600] for t_ in ("HC", "SP", "BM", "NW", "EX", "HR", "SC", "FX", "NF", "NO", "WI", "RF", "RP", "CH")}
+    td3["GP"] = days[:499] + days[500:600]                         # GP's day 499 not priced: the calendar's session between its last before and first after
+    td3.update({"BN": days[500:600], "NWX": days[300:500], "FXO": days[:500], "WIw": days[450:500], "RPS": days[300:600], "CHX": days[300:480]})
+    f3 = _FakeIdentity(hist3); led3 = {}
+    for t_, dd in td3.items():
+        memo = {}
+        sg, bd = segments(dd, lambda d, t_=t_, memo=memo: memo.setdefault(d, answer(f3.identity(t_, d))))
+        led3[t_] = (dd, sg, bd)
+    cal3 = {d: i for i, d in enumerate(days)}
+    before3, ranges3 = 10.0, {"HC": [(10.4, 9.8)], "SP": [(10.0, 9.9)], "BM": [(10.2, 9.7)], "NW": [(10.3, 9.9)], "EX": [(4.2, 3.9)], "HR": [(10.0 * (1 - 1e-4), 9.6)], "GP": [(10.5, 9.5)], "SC": [(12.4, 11.8)], "FX": [(10.5, 9.5)], "NF": [(10.4, 9.8)], "NO": [(10.4, 9.8)], "WI": [(10.4, 9.8)], "RF": [(10.4, 9.8)], "RP": [(10.4, 9.8)], "CH": [(10.4, 9.8)]}
+
+    def across3(t, a, b):
+        sess = ranges3[t]
+        return {"missed": cal3[b] - cal3[a] - 1, "ratio": (sess[0][0] + sess[0][1]) / 2 / before3, "through": traded_through(sess, before3)}
+    fixes3 = {("FX", days[500]): {"ticker": "FX", "first": days[500], "action": "continues", "of": "FXO", "source": "the rig"}}
+    rs3 = records(led3, across=across3, fixes=fixes3)
+    shape3 = {r["id"]: [(pc["ticker"], pc["from"], pc["to"]) for pc in r["pieces"]] for r in rs3}
+    of3 = {pc["ticker"] + "@" + pc["from"]: r["id"] for r in rs3 for pc in r["pieces"]}
+    whole = lambda t_: shape3.get(t_ + "@" + days[0]) == [(t_, days[0], days[599])]
+    apart = lambda t_: shape3.get(t_ + "@" + days[0]) == [(t_, days[0], days[499] if t_ != "GP" else days[498])] and (t_ + "@" + days[500]) in shape3
+    chk("A FALSE CUT IS JOINED: a holding company's new shares and a fund's new sponsor - another id, another company number - with no session missed and the first session after trading through the last close: one security, its record showing the id the cut would have named",
+        whole("HC") and whole("SP") and [r["absorbed"] for r in rs3 if r["id"] == "HC@" + days[0]] == [["HC@" + days[500]]], {k: v for k, v in shape3.items() if k[:2] in ("HC", "SP")})
+    chk("A REUSE IS KEPT CUT BY THE INSTRUMENT LIVING ELSEWHERE, however the price fell: the old company trading on under its new name (BM's id as BN), the new one having traded before under another ticker (NW's as NWX)",
+        shape3.get("BM@" + days[0]) == [("BM", days[0], days[499]), ("BN", days[500], days[599])] and shape3.get("BM@" + days[500]) == [("BM", days[500], days[599])] and shape3.get("NW@" + days[0]) == [("NW", days[0], days[499])] and of3["BN@" + days[500]] == "BM@" + days[0] and of3["NW@" + days[500]] == of3["NWX@" + days[300]], {k: v for k, v in shape3.items() if k[:2] in ("BM", "BN", "NW")})
+    chk("AN EXCHANGE AT A RATIO IS KEPT CUT: the first session after never traded at the last close before", apart("EX"), shape3)
+    chk("A HAIR FROM THE CLOSE IS NOT THROUGH IT: the first session's high a hundredth of a percent below the last close - its closes' ratio within any band - stays cut", apart("HR") and not traded_through(ranges3["HR"], before3), shape3)
+    chk("A SESSION MISSED ACROSS IT IS NO WITNESS: GP absent on a session of the calendar between, the price through - cut", apart("GP"), shape3)
+    chk("ONE COMPANY'S NEW INSTRUMENT IS JOINED AS BEFORE: the same company number, the price x1.2 across it - whole though its first session never traded at the old close", whole("SC") and not traded_through(ranges3["SC"], before3), shape3)
+    chk("A CONFIRMED FACT OUTRANKS THE WITNESS: FX's evidence would join, its fact says it continues FXO's line - FX's later piece is FXO's",
+        apart("FX") is False and shape3.get("FX@" + days[0]) == [("FX", days[0], days[499])] and of3["FX@" + days[500]] == "FXO@" + days[0], shape3)
+    chk("A SIDE KNOWN BY NO ID OF ANY KIND IS NOT WITNESSED: the session traded through, none missed, but the new line (NF) or the old one (NO) has neither an instrument id nor a company number - cut",
+        apart("NF") and apart("NO"), {k: v for k, v in shape3.items() if k[:2] in ("NF", "NO")})
+    chk("A RE-FORMED REGISTRANT JOINS BY ITS NUMBER: the old line known by its company number alone, the new by its instrument id, no other line of either on the far side, the ticker trading through - one record",
+        whole("RF"), {k: v for k, v in shape3.items() if k[:2] == "RF"})
+    chk("A LINE KNOWN BY ITS NUMBER ALONE CANNOT BE TOLD FROM ITS REGISTRANT'S OTHER LINES: the registrant's preferred RPS trades on after the boundary, so RP's old line is not shown to be RP's - cut, RPS its own",
+        apart("RP") and shape3.get("RPS@" + days[300]) == [("RPS", days[300], days[599])], {k: v for k, v in shape3.items() if k[:2] == "RP"})
+    chk("A TICKER HANDED TO ANOTHER COMPANY IS KEPT CUT: CH's new line, known by its number alone, traded before as CHX - cut",
+        apart("CH"), {k: v for k, v in shape3.items() if k[:2] == "CH"})
+    chk("A WHEN-ISSUED LINE IS NOT THE INSTRUMENT LIVING ELSEWHERE: WI's new instrument traded before only as WIw, contracts for shares not yet issued - one record, WIw its own",
+        whole("WI") and shape3.get("WIw@" + days[450]) == [("WIw", days[450], days[499])], {k: v for k, v in shape3.items() if k[:2] == "WI"})
+    hour = [(10.1, 10.02), (10.04, 9.97), (9.99, 9.95), (10.0, 9.96)]     # one session as four candles; its one daily candle (10.1, 9.95)
+    day = [(max(h for h, _l in hour), min(l for _h, l in hour))]
+    chk("ONE RULE FOR EVERY CANDLE: a session judged from its daily candle or its hourly candles gives the same answer at every price - inside, at its high, at its low, a hair outside either end",
+        all(traded_through(day, x) == traded_through(hour, x) for x in (10.0, 10.1, 9.95, 10.1 * (1 + 1e-6), 9.95 * (1 - 1e-6), 10.06)) and traded_through(hour, 10.06) and not traded_through(hour, 10.11) and not traded_through([], 10.0))
+    try:
+        unique_ids([{"id": "X@2020-01-01", "absorbed": [], "pieces": [{"ticker": "AQ"}]}, {"id": "Y@2020-01-01", "absorbed": ["X@2020-01-01"], "pieces": [{"ticker": "BQ"}]}])
+        chk("an id a record absorbed names no other record", False)
+    except ValueError as e:
+        chk("an id a record absorbed names no other record: two records under one id stop the build, naming both", "AQ" in str(e) and "BQ" in str(e), e)
     # SPLITS BY IDENTITY on a RAW store, by construction: five records, the feed keyed by label; `shows` = the move the store's closes make across a split's date (moves_across), keyed by the record's first label - the factor itself where the prices agree, None where no prices lie across it
     jr = [{"pieces": [{"ticker": "NX", "from": "2021-01-04", "to": "2022-03-01"}, {"ticker": "LG", "from": "2022-03-02", "to": "2025-05-30"}]},        # 0: renamed NX -> LG, delisted 2025-05, a 1-for-750 after it left
           {"pieces": [{"ticker": "ETH", "from": "2018-01-02", "to": "2021-08-13"}, {"ticker": "ETD", "from": "2021-08-16", "to": "2026-01-02"}]},      # 1: Ethan Allen, ETH then ETD
@@ -850,11 +1009,11 @@ def _selftest():
     chk("moves_across by hand: across a gap the last close before over the first on or after, whatever lies between ($2 / $4: a zero close is no price); a date with no session reads as the next session (2026-11-07, a Saturday: $40 on 2026-11-09 over $10 on 2026-11-06); a renamed record reads across its labels ($9 / $4), each label's closes inside its own piece only (A's after 2026-11-03 unread); none after the last close",
         mv(one, "2026-11-11") == 0.5 and mv(one, "2026-11-12") == 1.5 and mv([{"ticker": "C", "from": "2026-11-05", "to": "2026-11-12"}], "2026-11-07") == 4.0 and mv([{"ticker": "C", "from": "2026-11-05", "to": "2026-11-12"}], "2026-11-06") == 2.0 and mv(two, "2026-11-04") == 9.0 / 4.0 and mv(two, "2026-11-06") is None and mv(one, "2026-11-13") is None,
         (mv(one, "2026-11-11"), mv(one, "2026-11-12"), mv([{"ticker": "C", "from": "2026-11-05", "to": "2026-11-12"}], "2026-11-07"), mv(two, "2026-11-04"), mv(two, "2026-11-06"), mv(one, "2026-11-13")))
-    chk("the continuity test reads split-adjusted prices: TR's raw close 0.165 before its 1-for-13 and 2.25 after read as x1.05, not x13.6; a confirmed correction outranks the feed's record of its date (not x169)",
-        abs(label_ratio({"TR": [("2019-12-12", 13.0)]}, {}, "TR", "2019-12-11", "2019-12-12", 0.165, 2.25) - 2.25 / (0.165 * 13)) < 1e-12 and abs(label_ratio({}, fixes, "TR", "2019-12-11", "2019-12-12", 0.165, 2.25) - 2.25 / (0.165 * 13)) < 1e-12
-        and abs(label_ratio({"TR": [("2019-12-12", 13.0)]}, fixes, "TR", "2019-12-11", "2019-12-12", 0.165, 2.25) - 2.25 / (0.165 * 13)) < 1e-12)
-    chk("the continuity test takes one split for each date: of a 1-for-8 and a 1-for-9 the one the move shows ($880 -> $110: x1.0, not x0.0139)",
-        abs(label_ratio(sfeed, {}, "SN", "2026-11-11", "2026-11-12", 880.0, 110.0) - 1.0) < 1e-12, label_ratio(sfeed, {}, "SN", "2026-11-11", "2026-11-12", 880.0, 110.0))
+    chk("the units across a boundary read the splits: TR's raw close 0.165 before its 1-for-13 is $2.145 in the units after it, so 2.25 after reads as x1.05, not x13.6; a confirmed correction outranks the feed's record of its date (not x169)",
+        label_factor({"TR": [("2019-12-12", 13.0)]}, {}, "TR", "2019-12-11", "2019-12-12", 0.165, 2.25) == 13.0 and label_factor({}, fixes, "TR", "2019-12-11", "2019-12-12", 0.165, 2.25) == 13.0
+        and label_factor({"TR": [("2019-12-12", 13.0)]}, fixes, "TR", "2019-12-11", "2019-12-12", 0.165, 2.25) == 13.0)
+    chk("the units take one split for each date: of a 1-for-8 and a 1-for-9 the one the move shows ($880 -> $110: x1.0, not x0.0139)",
+        abs(label_factor(sfeed, {}, "SN", "2026-11-11", "2026-11-12", 880.0, 110.0) - 0.125) < 1e-12, label_factor(sfeed, {}, "SN", "2026-11-11", "2026-11-12", 880.0, 110.0))
     bad = 0
     import json as _j
     with tempfile.TemporaryDirectory() as td2:

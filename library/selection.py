@@ -205,7 +205,7 @@ def universe_names(u):
     import world as _world
     ds = dq._load()
     if "list" in u:
-        return [t for t in dict.fromkeys(u["list"]) if t in ds["by_t"]]
+        return list(dict.fromkeys(ds["by_t"][t]["t"] for t in u["list"] if t in ds["by_t"]))   # each named security under its record's id (dataset_query.Ids): one security, one instrument, whichever of its ids the list says
     if "lineages" in u:                                               # the lifelong clusters: every lineage that ever lived, each an instrument (lineage.Instruments)
         import lineage as _ln
         return [_ln.KEY + lid for lid in _ln.table(_ln.check(u["lineages"]))["born"]]
@@ -392,6 +392,18 @@ def _selftest():
         dq._load_full = real
         dv.compute = real_compute
         dq._WORLDS.clear()
+    # A LIST'S NAMES ARE ITS SECURITIES UNDER THEIR RECORDS' IDS: a hand world where Beyond's record OSTK@2018-01-02 carried BBBY from 2025-08-29 - a list saved with
+    # BBBY@2025-12-01 (an id of a piece of it), the record's own id and an id nobody carried is one name, the record's
+    real_load = dq._load
+    try:
+        hand_w = {"by_t": dq.Ids([{"t": "OSTK@2018-01-02", "labels": [["OSTK", "2018-01-02", "2023-11-03"], ["BBBY", "2025-08-29", "2026-08-14"]]},
+                                  {"t": "BBBY@2018-01-02", "labels": [["BBBY", "2018-01-02", "2023-05-02"]]}])}
+        dq._load = lambda: hand_w
+        got_l = (universe_names({"list": ["BBBY@2025-12-01", "OSTK@2018-01-02", "ZZZ@2020-01-01"]}), universe_names({"list": ["BBBY@2025-12-01", "BBBY@2018-01-02"]}))
+    finally:
+        dq._load = real_load
+    chk("A LIST'S NAMES ARE ITS SECURITIES UNDER THEIR RECORDS' IDS: an id of a piece of a security and the record's own id are one name, the record's; an id nobody carried is none; Bed Bath's BBBY stays its own",
+        got_l == (["OSTK@2018-01-02"], ["OSTK@2018-01-02", "BBBY@2018-01-02"]), got_l)
     # THE UNIVERSE'S MEMBERSHIP AT A MOMENT ON THE WORLD ITSELF (2026-10-21, after a NameError the hand table in the engine's rig had hidden):
     # when a world is loaded, a name it holds in the S&P 500 is a member now, a name it does not know is in no universe, the universe's names
     # over the run are many; with no world (a bare checkout) the check is skipped and says so

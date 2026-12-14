@@ -7619,7 +7619,7 @@ memory({ _dockShownKey: "" });   // the dock's own memory: the open set it drew 
 uiView("the dock", () => {                         // THE DOCK, drawn when the layout, the open set or the chart's content changed: the open panes placed, the closed ones hidden in their places
   if (!_life) { return null; }
   const open = dockPresent.value;
-  return { open, tree: _dockTree, ver: _dockVer, content: !!(open.chart && panelHasContent("chart")), fw: _fetchWant, fe: _fetchErr, fn: _fetchNow };
+  return { open, tree: _dockTree, ver: _dockVer, content: !!(open.chart && panelHasContent("chart")), fw: _fetchWant, fe: _fetchErr };
 }, V => {
   if (!V) { return; }
   const shown = Object.keys(V.open).filter(k => V.open[k]).join(",");
@@ -7739,11 +7739,6 @@ function dockStack(node) {
     const ph = document.createElement("div"); ph.className = "dplace";
     ph.textContent = pid === "chart" && _fetchErr ? "⚠ " + _fetchErr
                    : pid ? DOCK_PANELS[pid].empty : node.empty;
-    if (pid === "chart" && _fetchErr && _fetchNow) {   // the ledger joined it: the current id offered, never swapped in unasked
-      const go = document.createElement("button"); go.className = "dplaceGo"; go.textContent = "chart " + _fetchNow; const now = _fetchNow;
-      go.addEventListener("click", () => { _fetchErr = null; _fetchNow = null; fetchTicker(now); });
-      ph.appendChild(document.createTextNode(" ")); ph.appendChild(go);
-    }
     body.appendChild(ph);
   }
   stack.appendChild(body);
@@ -9871,7 +9866,6 @@ function wallCaseJump() {
 $("wallCase").addEventListener("click", e => { e.currentTarget.blur(); wallCaseJump(); });
 
 // --- ticker search: flash the box on the map, pin any loaded name, or load any dataset name on demand ---
-stateNames({ _fetchNow: null });   // the current id the server offered for a name the world no longer has (the ledger joined it)
 need("a kept name the world has not", () => {     // A NAME THE PAGE REMEMBERS AND THE WORLD DOES NOT HAVE (2026-11-04): a restored pick is asked of the dataset once, and its refusal stands where the pick is
   if (_life && selectedTicker && !chartable(selectedTicker) && _fetchWant !== selectedTicker && !_fetchErr) { const q = selectedTicker; _fetchWant = q; queueMicrotask(() => fetchTicker(q)); }
 });
@@ -9931,7 +9925,7 @@ function chartGroupAvg(name, recipe) {
   say("⌀ " + name + " — its members chosen on the server from what was known then");
 }
 function fetchTicker(q) {                          // any-name search: the name's METADATA record comes from THE dataset via /members?names= (the same endpoint the boot and the watchlist extras use; its candles come from /candles like every chart); chart-only extra for this session. NEVER resets the visible window/period — a search keeps you on the same dates, just a different stock. A name the dataset lacks is said so, honestly (the dataset is the complete US market; OTC/foreign extras enter via watchlist.txt -> the next refresh)
-  _fetchWant = q; _fetchErr = null; _fetchNow = null;
+  _fetchWant = q; _fetchErr = null;
   const chartIt = chartMayOpen();                   // THE PICK LAW (pickName): while the treemap / clustering pane is showing and the Chart dock is closed, a fetched name is loaded and pointed at, never charted
   if (chartIt) { exitStack(); selectedTicker = q; }   // immediately: chart pane shows the fetching placeholder (no more silent nothing)
   say(q + ": loading from the dataset…");
@@ -9940,7 +9934,7 @@ function fetchTicker(q) {                          // any-name search: the name'
     .then(d => {
       if (d && d.error) { throw new Error(d.error); }
       const rec = (d.members || [])[0];
-      if (!rec) { _fetchErr = d.said || q + ": not in the world"; _fetchNow = d.now || null; say(_fetchErr); return; }
+      if (!rec) { _fetchErr = d.said || q + ": not in the world"; say(_fetchErr); return; }
       rec.extra = true;
       if (!INSTR[rec.t]) { INSTR[rec.t] = rec; }
       if (_fetchWant === q && rec.t !== q) { _fetchWant = rec.t; if (selectedTicker === q) { selectedTicker = rec.t; } q = rec.t; }   // the name handed over was a ticker: from here on the security is its id
