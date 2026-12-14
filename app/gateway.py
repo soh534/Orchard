@@ -10,16 +10,18 @@ days, 2,210 unauthorised runs in one day - and every restart touched the session
 Now ONE process owns it: `python app/gateway.py --own`, the supervisor's gateway child. Its duties, nothing else:
 
   the Java      IBKR's Client Portal Gateway (bin\\run.bat root\\conf.yaml, Java on the path; both provisioned here, once) is started
-                with its console in a FILE (.local/ibkr/gateway-java.log), so it outlives this process. The owner that comes next
-                finds it on its port and ADOPTS it when the fact names its pid - a supervisor restart costs no login. A gateway that
-                answers nothing for DOWN_MISSES checks in a row is replaced (the port's owner ended: the one kill in the system);
-                a gateway nobody recorded is replaced once, so its console is ours to keep.
+                with its console in a FILE (.local/ibkr/gateway-java.log), so it outlives this process. THE GATEWAY IS THE PROCESS
+                LISTENING ON ITS PORT, derived at every check and never recorded for a decision: the owner that comes next adopts
+                whatever answers there - a supervisor restart costs no login - and a listener born after the recorded session
+                became authenticated cannot hold that session, so the generation moves. A gateway that answers nothing for
+                DOWN_MISSES checks in a row is replaced (the port's listener and the last launch ended, each as itself: the one
+                kill in the system).
   the session   every CHECK_S: iserver/auth/status. Authenticated: one tickle every TICKLE_S, nothing else. Lost while connected:
                 ONE ssodh/init (the brokerage session re-initialised) and REINIT_WAIT_S to land. Ended: the login page, headless,
                 at most once per LOGIN_GAP_S and, after a failure, after BACKOFF_S[n] - never while the status says authenticated.
   the fact      library/brokers/session.py: .local/state/session.json, written every check and every transition - the phase, the
                 generation (+1 each time the session becomes authenticated after it was not), since when, the login record, the
-                Java's pid, the last drops. The trader, the app server and the supervisor's page READ it and nothing else.
+                owner, the gateway and the last launch as procs.said (pid@moment), the last drops. The trader, the app server and the supervisor's page READ it and nothing else.
   its own code  `git rev-parse HEAD` every minute; moved = exit 3 (the supervisor respawns it; the Java and the session stay).
 
   python app/gateway.py --own          run the owner (the supervisor's child)
@@ -28,7 +30,8 @@ Now ONE process owns it: `python app/gateway.py --own`, the supervisor's gateway
                                        never in chat); writes the adapter's paper config (.local/ibkr/paper.json) if absent
   python app/gateway.py --selftest     the rigs: the owner's decisions on a constructed gateway (a steady session, a drop while
                                        connected, a session that ended, a login that keeps failing, a flapping status, a dead
-                                       gateway, adoption, a gateway nobody recorded), and port_owner
+                                       gateway, adoption, a gateway nobody started, the first start over a record of bare pids,
+                                       a launch whose pid another process holds now), the stop, and port_owner
 """
 import ctypes
 import glob
@@ -134,8 +137,8 @@ def ensure_gateway(log=print):
 
 def start_java(log=say):
     """The Java, started with its console in a file and in its own process group: it outlives this owner (a terminate of the owner
-    leaves it running), and the next owner adopts it by its pid. Returns the launcher's pid; the port's owner is recorded once
-    the gateway answers."""
+    leaves it running), and the next owner adopts it from the port. Returns the launch (cmd /c bin\\run.bat) as a Proc, read while
+    the Popen holds its handle; the Java is its child."""
     ensure_java(log); ensure_gateway(log)
     env = dict(os.environ)
     env["PATH"] = str(Path(java_exe()).parent) + os.pathsep + env.get("PATH", "")
@@ -146,22 +149,22 @@ def start_java(log=say):
         pass
     flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     with open(JAVA_LOG, "ab") as out:
-        out.write(("\n---- started %s by the owner pid %d ----\n" % (stamp(time.time()), os.getpid())).encode("utf-8"))
+        out.write(("\n---- started %s by the owner %s ----\n" % (stamp(time.time()), procs.said(procs.me()))).encode("utf-8"))
         p = subprocess.Popen(["cmd", "/c", "bin\\run.bat", "root\\conf.yaml"], cwd=str(GW_DIR), env=env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=flags)
-    log("gateway: started (launcher pid %d, console: %s)" % (p.pid, JAVA_LOG))
-    return p.pid
+    launch = procs.of(p.pid)                             # the Popen holds the handle: the pid is this launch's
+    log("gateway: started (the launch %s, console: %s)" % (procs.said(launch), JAVA_LOG))
+    return launch
 
 
-def stop_java(pid, log=say):
-    """The one kill in the system: the process holding the gateway's port (and its tree), by pid; the port waited free."""
-    if not pid:
-        return
-    log("gateway: ending the gateway process (pid %s)" % pid)
-    for p_ in procs.port_owners(port()):                 # the process holding the port now, as itself - never a pid as the fact recorded it
-        if p_.pid == pid:
-            procs.kill_tree(p_)
+def stop_java(ends, port_, log=say):
+    """THE ONE KILL IN THE SYSTEM: each of `ends` [Proc] - the port's listener as the table named it, the last launch as the fact said
+    it - ended with its tree, each only while it is the process read (procs.kill_tree); a pid another process holds now is nobody's
+    to end. The port is then waited free."""
+    for p_ in ends:
+        log("gateway: ending %s (born %s)" % (procs.said(p_), stamp(procs.born_at(p_))))
+        procs.kill_tree(p_)
     for _ in range(40):
-        if (procs.port_owners(port()) or [None])[0] is None:
+        if not procs.port_owners(port_):
             return
         time.sleep(0.5)
 
@@ -300,8 +303,8 @@ def decide(st, f, now):
         started = f.get("java_started_epoch") or 0
         if started and now - started < START_GRACE_S:
             return "wait", "the gateway was started %ds ago - giving it %ds to answer" % (now - started, START_GRACE_S)
-        if not f.get("java_pid") or not f.get("java_alive"):
-            return "start", "nothing answers on the port and no gateway process of ours is alive"
+        if not f.get("gateway_alive"):
+            return "start", "nothing answers on the port, nothing listens there and no launch of ours is alive"
         if f.get("misses", 0) + 1 >= DOWN_MISSES:
             return "restart", "nothing answered %d checks in a row (%.0f s) - the gateway process is replaced" % (DOWN_MISSES, DOWN_MISSES * CHECK_S)
         return "wait", "no answer (%d of %d)" % (f.get("misses", 0) + 1, DOWN_MISSES)
@@ -325,20 +328,22 @@ def decide(st, f, now):
 
 
 class Owner:
-    """The owner's state and effects. Every effect is injected so the rig runs it on a constructed gateway; --own wires the real ones."""
+    """The owner's state and effects. Every effect is injected so the rig runs it on a constructed gateway; --own wires the real ones.
+    Every process crosses as a Proc: listener_fn() the port's listener (or None), running_fn(p) whether p runs as itself, born_fn(p)
+    its birth on the wall clock (epoch seconds - the clock `now` and since_epoch are read from), start_fn() the launch, stop_fn([Proc])."""
 
-    def __init__(self, status_fn, port_owner_fn, alive_fn, start_fn, stop_fn, login_fn, reinit_fn, tickle_fn, log=say, fact=None, write_fn=None):
-        self.status_fn, self.port_owner_fn, self.alive_fn = status_fn, port_owner_fn, alive_fn
+    def __init__(self, status_fn, listener_fn, running_fn, born_fn, start_fn, stop_fn, login_fn, reinit_fn, tickle_fn, log=say, fact=None, write_fn=None):
+        self.status_fn, self.listener_fn, self.running_fn, self.born_fn = status_fn, listener_fn, running_fn, born_fn
         self.start_fn, self.stop_fn, self.login_fn, self.reinit_fn, self.tickle_fn = start_fn, stop_fn, login_fn, reinit_fn, tickle_fn
         self.log = log
         self.write_fn = write_fn or S.write
-        self.f = {k: v for k, v in dict(fact or {}).items() if k != "age_s"}
+        self.f = {k: v for k, v in dict(fact or {}).items() if k in S.FIELDS and k not in ("epoch", "at")}   # the fact's own fields: anything else a record holds is no part of it
         self.f.setdefault("generation", 0)
         self.f.setdefault("logins", 0)
         self.f.setdefault("fails", 0)
         self.f.setdefault("misses", 0)
         self.f.setdefault("drops", [])
-        self.f["pid"] = os.getpid()
+        self.f["owner"] = procs.said(procs.me())
 
     # -- the fact
     def write(self):
@@ -355,38 +360,37 @@ class Owner:
         self.f["up"] = bool(st.get("up")); self.f["authenticated"] = bool(st.get("authenticated"))
         self.f["connected"] = bool(st.get("connected")); self.f["competing"] = bool(st.get("competing"))
         self.f["checked"] = stamp(now)
-        if st.get("up"):
-            pid = self.port_owner_fn()
-            if pid and pid != self.f.get("java_pid"):
-                self.f["java_pid"] = pid
-        self.f["java_alive"] = (bool(self.f.get("java_pid")) and bool(self.alive_fn(self.f["java_pid"]))) or (bool(self.f.get("launcher_pid")) and bool(self.alive_fn(self.f["launcher_pid"])))   # ours, alive: the Java on the port or the launcher still bringing it up - never a second launch beside it
+        held = self.listener_fn()                         # THE GATEWAY IS THE PROCESS LISTENING ON ITS PORT, read now (a hung one still listens)
+        self.f["gateway"] = procs.said(held) if held is not None else None
+        launch = procs.heard(self.f.get("launcher"))
+        self.f["gateway_alive"] = held is not None or (launch is not None and bool(self.running_fn(launch)))   # on the port, or our launch still bringing it up - never a second launch beside it
+        return held
 
-    # -- the start: adopt, replace, or start
+    # -- the start: adopt what answers on the port, or the one decision
     def begin(self, now):
         st = self.status_fn()
-        recorded = self.f.get("java_pid")
-        owner_pid = self.port_owner_fn() if st.get("up") else None
-        if st.get("up") and recorded and owner_pid == recorded:
-            self.f["java_ours"] = True
-            self._observe(st, now)
+        held = self._observe(st, now)
+        if st.get("up"):
+            born = self.born_fn(held) if held is not None else None
+            who = ("%s, born %s" % (self.f["gateway"], stamp(born))) if born is not None else "its process not readable"
+            self.log("owner: adopted the gateway answering on the port (%s) - its console is %s only if that file says a start at that birth" % (who, JAVA_LOG))
             if st.get("authenticated") and self.f.get("phase") == "authenticated":
-                self.f["generation"] = max(1, int(self.f.get("generation") or 1))
-                self.log("owner: adopted the running gateway (pid %s) and its session - %s" % (recorded, S.phrase(dict(self.f, age_s=0))))
+                if born is None or born > float(self.f.get("since_epoch") or 0):     # born after the recorded session became authenticated: it cannot hold that session
+                    self._apply("lost", "the gateway on the port was born after the recorded session began - a new session", st, now)
+                    self._apply("landed", "", st, now)
+                else:
+                    self.f["generation"] = max(1, int(self.f.get("generation") or 1))
+                    self.log("owner: its session is the recorded one - %s" % S.phrase(dict(self.f, age_s=0)))
             elif st.get("authenticated"):
-                self.log("owner: adopted the running gateway (pid %s); its session is new to the record" % recorded)
+                self.log("owner: its session is new to the record")
                 self._apply("landed", "", st, now)
             else:
-                self.log("owner: adopted the running gateway (pid %s); its session is not authenticated - the ladder from here" % recorded)
+                self.log("owner: its session is not authenticated - the ladder from here")
                 self._phase("lost", now, "not authenticated at the owner's start"); self.f["lost_epoch"] = now; self.f["next_login_epoch"] = 0
-        elif st.get("up"):
-            self.log("owner: a gateway nobody recorded holds the port (pid %s) - replaced once, so its console is ours to keep" % owner_pid)
-            self._observe(st, now)
-            self._phase("replacing", now, "a gateway nobody recorded")
-            self._apply("restart", "a gateway nobody recorded", st, now)
         else:
-            self.log("owner: no gateway answers - starting one")
-            self._observe(st, now)
-            self._apply("start", "nothing answers", st, now)
+            action, why = decide(st, self.f, now)
+            self.log("owner: no gateway answers - %s" % (why or action))
+            self._apply(action, why, st, now)
         self.write()
 
     # -- one check
@@ -462,32 +466,25 @@ class Owner:
                     f["lost_epoch"] = now
                     f["drops"] = (f.get("drops") or [])[-19:] + [{"lost": stamp(now), "why": "the gateway stopped answering", "back": None}]
                     self.log("owner: the gateway stopped answering (it was authenticated since %s)" % (f.get("since") or "?"))
-                if f.get("phase") not in ("starting", "replacing"):
+                if f.get("phase") != "starting":
                     self._phase("down", now, why)
                 else:
                     f["why"] = why
             return                                         # up and waiting (a backoff, a re-initialisation landing): the phase's own words stand
         if action in ("start", "restart"):
             if action == "restart":
-                self.stop_fn(f.get("java_pid") or self.port_owner_fn() or f.get("launcher_pid"))
+                self.stop_fn([p_ for p_ in (self.listener_fn(), procs.heard(f.get("launcher"))) if p_ is not None])
                 if f.get("drops") and f["drops"][-1].get("back") is None:
                     f["drops"][-1]["why"] = f["drops"][-1]["why"] + "; " + why
                 else:
                     f["drops"] = (f.get("drops") or [])[-19:] + [{"lost": stamp(now), "why": "the gateway was replaced: " + why, "back": None}]
                     f["lost_epoch"] = now
             self.log("owner: " + why)
-            f["java_pid"] = None; f["java_alive"] = False; f["java_ours"] = True
+            f["gateway"] = None; f["gateway_alive"] = True
             f["java_started_epoch"] = now; f["misses"] = 0
-            f["launcher_pid"] = self.start_fn()
+            f["launcher"] = procs.said(self.start_fn())
             self._phase("starting", now, why)
             return
-
-
-def _gw_alive(pid):
-    """OWED - A PROCESS IS ITS PID AND ITS MOMENT: the session fact records the owner's and the Java's pids bare, and the next owner adopts the
-    running gateway by them. Recording them as procs.said changes what the fact holds, so the first owner of that code finds no record it can
-    match and replaces the gateway once - a login. Until that is chosen, a recorded pid is judged by whoever holds it now."""
-    return procs.running(procs.of(pid))
 
 
 def check(o, now, log=None):
@@ -508,12 +505,14 @@ def check(o, now, log=None):
 
 def own():
     f = S.read()
-    if f and f.get("pid") and f["pid"] != os.getpid() and procs.running(procs.of(f["pid"])):   # OWED: the session fact records bare pids (its owner's, the Java's) - see _gw_alive
-        say("another owner is alive (pid %d) - one per machine" % f["pid"]); sys.exit(2)
-    o = Owner(live_status, lambda: next((p_.pid for p_ in procs.port_owners(port())), None), _gw_alive, lambda: start_java(say), lambda pid: stop_java(pid, say), lambda: do_login(say), lambda: reinit(say), lambda: tickle(say), say, fact=f)
+    other = S.other_owner(f)                             # the supervisor does not start us while one runs (its `blocked`); this is the race between its look and our start
+    if other is not None:
+        say("not started: " + S.owner_words(other)); sys.exit(2)
+    o = Owner(live_status, lambda: (procs.port_owners(port()) or [None])[0], procs.running, procs.born_at, lambda: start_java(say), lambda ends: stop_java(ends, port(), say),
+              lambda: do_login(say), lambda: reinit(say), lambda: tickle(say), say, fact=f)
     born = procs.head(ROOT)
     o.begin(time.time())
-    say("owner up (pid %d, code %s): %s" % (os.getpid(), (born or "?")[:7], S.phrase(dict(o.f, age_s=0))))
+    say("owner up (%s, code %s): %s" % (o.f["owner"], (born or "?")[:7], S.phrase(dict(o.f, age_s=0))))
     last_head = time.time()
     while True:
         time.sleep(CHECK_S)
@@ -528,11 +527,14 @@ def own():
 
 # ---- rigs -----------------------------------------------------------------------------------------------------------------------------
 class _World:
-    """A constructed gateway: what it answers, and a count of everything done to it."""
+    """A constructed gateway: what it answers, its processes as Procs (births on the wall clock, epoch seconds), and a count of everything
+    done to it. The port's listener stays while it hangs (up False): only a stop or its death takes it."""
 
-    def __init__(self, up=True, auth=True, conn=True, pid=111):
-        self.up, self.auth, self.conn, self.pid = up, auth, conn, pid
-        self.alive_pids = {pid} if pid else set()
+    def __init__(self, up=True, auth=True, conn=True, pid=111, born=1_800_000_000.0 - 7200):
+        self.up, self.auth, self.conn = up, auth, conn
+        self.listener = procs.Proc(pid, born) if pid else None
+        self.running = {self.listener} if pid else set()
+        self.ended = []
         self.logins = self.reinits = self.starts = self.stops = self.tickles = 0
         self.login_ok = True; self.reinit_works = True; self.flap = False; self.calls = 0
 
@@ -542,18 +544,28 @@ class _World:
         return {"up": self.up, "authenticated": auth and self.up, "connected": self.conn and self.up, "competing": False}
 
     def port_owner(self):
-        return self.pid if self.up else None
+        return self.listener
 
-    def alive(self, pid):
-        return pid in self.alive_pids
+    def alive(self, p):
+        return p in self.running
+
+    def born(self, p):
+        return p.born
 
     def start(self):
-        self.starts += 1; self.pid = (self.pid or 100) + 1; self.alive_pids.add(self.pid)
+        self.starts += 1
+        launch = procs.Proc(9000 + self.starts, 1_900_000_000.0 + self.starts)
+        self.listener = procs.Proc((self.listener.pid if self.listener else 100) + 1, 1_900_000_000.0 + self.starts)
+        self.running |= {launch, self.listener}
         self.up = True; self.auth = False; self.conn = False
-        return 9000 + self.starts
+        return launch
 
-    def stop(self, pid):
-        self.stops += 1; self.alive_pids.discard(pid); self.up = False
+    def stop(self, ends):
+        self.stops += 1; self.ended += list(ends)
+        for p_ in ends:
+            self.running.discard(p_)
+            if p_ == self.listener:
+                self.listener = None; self.up = False
 
     def login(self):
         self.logins += 1
@@ -573,6 +585,8 @@ class _World:
 
 def _selftest():
     import socket
+    import subprocess
+    import tempfile
     import rounds
     started_on = paths.STATE
     left = rounds.held(started_on)                       # the state this rig was started on: its rounds as they lie, compared at the end
@@ -583,10 +597,16 @@ def _selftest():
         ok = ok and bool(cond)
         print(("PASS " if cond else "FAIL "), nm, note)
     quiet = lambda m: None
-    keep = lambda f: dict(f)                              # the rig's fact stays in memory
+    written = []
 
-    def owner(w, fact=None):
-        return Owner(w.status, w.port_owner, w.alive, w.start, w.stop, w.login, w.reinit, w.tickle, quiet, fact=fact, write_fn=keep)
+    def keep(f):                                          # the rig's fact stays in memory; a field the fact does not hold is refused as the real write refuses it
+        stray = sorted(set(f) - S.FIELDS)
+        if stray:
+            raise ValueError("the session fact holds no field %s" % stray)
+        written.append(dict(f))
+
+    def owner(w, fact=None, running_fn=None):
+        return Owner(w.status, w.port_owner, running_fn or w.alive, w.born, w.start, w.stop, w.login, w.reinit, w.tickle, quiet, fact=fact, write_fn=keep)
 
     def run(o, w, t0, seconds):
         t = t0
@@ -595,16 +615,25 @@ def _selftest():
             o.step(t)
         return t
     T0 = 1_800_000_000.0
-    # 1. a first start with a gateway nobody recorded: replaced once, one login, generation 1; then steady - one tickle a minute, no login
+    me = procs.me()
+
+    def rec(**kw):                                        # a record of an authenticated session that began an hour before T0; the worlds' listeners were born two hours before
+        return dict({"phase": "authenticated", "since": "x", "since_epoch": T0 - 3600}, **kw)
+    # 1. a gateway nobody started answers, authenticated, and the record is empty: adopted - no stop, no start, no login; generation 1; then steady
     w = _World(); o = owner(w); o.begin(T0)
-    chk("a gateway nobody recorded is replaced once at the owner's start", w.stops == 1 and w.starts == 1 and o.f["phase"] == "starting", str((w.stops, w.starts, o.f["phase"])))
-    t = run(o, w, T0, 600)
-    chk("after the replacement: one login, the session authenticated, generation 1", w.logins == 1 and o.f["phase"] == "authenticated" and o.f["generation"] == 1, str((w.logins, o.f["phase"], o.f["generation"])))
-    tk0 = w.tickles; t = run(o, w, t, 600)
-    chk("steady for ten minutes: about ten tickles, no login, no start", 9 <= w.tickles - tk0 <= 11 and w.logins == 1 and w.starts == 1, str((w.tickles - tk0, w.logins, w.starts)))
-    # 2. adoption: the fact names the running gateway's pid and says authenticated -> no login, no start, the generation kept
-    w = _World(pid=222); o = owner(w, fact={"java_pid": 222, "phase": "authenticated", "generation": 7, "logins": 3, "since": "x"}); o.begin(T0)
-    chk("adoption: a recorded, authenticated gateway is kept - generation 7 stays, nothing started, nothing logged in", w.starts == 0 and w.stops == 0 and w.logins == 0 and o.f["generation"] == 7 and o.f["phase"] == "authenticated")
+    chk("a gateway nobody started is adopted from the port: nothing ended, nothing started, no login, generation 1, the gateway said as pid@moment",
+        w.stops == 0 and w.starts == 0 and w.logins == 0 and o.f["generation"] == 1 and o.f["phase"] == "authenticated" and o.f["gateway"] == procs.said(w.listener), str((w.stops, w.starts, w.logins, o.f.get("gateway"))))
+    tk0 = w.tickles; t = run(o, w, T0, 600)
+    chk("steady for ten minutes: about ten tickles, no login, no start", 9 <= w.tickles - tk0 <= 11 and w.logins == 0 and w.starts == 0, str((w.tickles - tk0, w.logins, w.starts)))
+    w = _World(auth=False, conn=False); o = owner(w); o.begin(T0); run(o, w, T0, CHECK_S)
+    chk("...one that answers not authenticated is adopted too, and the ladder logs in - nothing ended, nothing started", w.stops == 0 and w.starts == 0 and w.logins == 1, str((w.stops, w.starts, w.logins)))
+    # 2. adoption: the record's session authenticated, the listener born before it began -> no login, no start, the generation kept
+    w = _World(pid=222); o = owner(w, fact=rec(generation=7, logins=3)); o.begin(T0)
+    chk("adoption: an authenticated gateway born before the recorded session began holds that session - generation 7 stays, nothing started, nothing logged in",
+        w.starts == 0 and w.stops == 0 and w.logins == 0 and o.f["generation"] == 7 and o.f["phase"] == "authenticated")
+    w2 = _World(pid=223, born=T0 - 60); o2 = owner(w2, fact=rec(generation=7, logins=3)); o2.begin(T0)
+    chk("...one born after the recorded session began cannot hold it: a new session, generation 8, the drop said - still nothing started, ended or logged in",
+        o2.f["generation"] == 8 and o2.f["phase"] == "authenticated" and "born after" in o2.f["drops"][-1]["why"] and w2.starts == 0 and w2.stops == 0 and w2.logins == 0, str((o2.f["generation"], o2.f["drops"][-1:])))
     # 3. a drop while connected: one re-initialisation, no login, generation +1
     w.auth = False; t = run(o, w, T0, CHECK_S)
     chk("lost while connected: re-initialised once in the same check", w.reinits == 1 and w.logins == 0 and o.f["phase"] == "reinit", str((w.reinits, w.logins, o.f["phase"])))
@@ -624,35 +653,65 @@ def _selftest():
     chk("when the login works again the session lands and the failures reset", o.f["phase"] == "authenticated" and o.f["fails"] == 0 and o.f["generation"] == 10, str((o.f["phase"], o.f["fails"], o.f["generation"])))
     # 6. a flapping status (authenticated every other answer, never connected): at most one login a minute
     w = _World(pid=333, auth=False, conn=False); w.flap = True
-    o = owner(w, fact={"java_pid": 333, "phase": "authenticated", "generation": 1}); o.begin(T0)
+    o = owner(w, fact=rec(generation=1)); o.begin(T0)
     run(o, w, T0, 600)
     chk("a flapping status for ten minutes: no more than one login a minute (%d)" % w.logins, 1 <= w.logins <= 11, str(w.logins))
-    # 7. a dead gateway (alive, answering nothing): replaced after DOWN_MISSES checks, then the login
-    w = _World(pid=444); o = owner(w, fact={"java_pid": 444, "phase": "authenticated", "generation": 2}); o.begin(T0)
+    # 7. a hung gateway (listening, answering nothing): replaced after DOWN_MISSES checks, then the login
+    w = _World(pid=444); o = owner(w, fact=rec(generation=2)); o.begin(T0)
+    hung = w.listener
     w.up = False; t = run(o, w, T0, CHECK_S * (DOWN_MISSES - 1))
     chk("a gateway answering nothing is not replaced before DOWN_MISSES checks", w.stops == 0 and o.f["phase"] == "down" and o.f["misses"] == DOWN_MISSES - 1, str((w.stops, o.f["phase"], o.f["misses"])))
     t = run(o, w, t, CHECK_S)
-    chk("at DOWN_MISSES it is replaced: the port's owner ended, a new one started, the phase 'starting'", w.stops == 1 and w.starts == 1 and o.f["phase"] == "starting" and o.f["java_pid"] is None, str((w.stops, w.starts, o.f["phase"], o.f["java_pid"])))
+    chk("at DOWN_MISSES it is replaced: the port's listener ended as the Proc the table gave, a new launch started and said, the phase 'starting'",
+        w.stops == 1 and w.ended == [hung] and w.starts == 1 and o.f["phase"] == "starting" and procs.heard(o.f["launcher"]) == procs.Proc(9001, 1_900_000_001.0), str((w.ended, w.starts, o.f["phase"], o.f.get("launcher"))))
     t = run(o, w, t, START_GRACE_S + CHECK_S * 2)
     chk("the new gateway answers, the login lands, generation 3, the replacement recorded as a drop", o.f["phase"] == "authenticated" and o.f["generation"] == 3 and w.logins == 1 and "replaced" in o.f["drops"][-1]["why"], str((o.f["phase"], o.f["generation"], w.logins, o.f["drops"][-1:])))
-    # 8. the gateway process gone (nothing alive): started at once, no waiting for misses
+    # 8. no gateway at all: started at once; a gateway that died with its launch: started again at once, no waiting for misses
     w = _World(up=False, pid=None); o = owner(w); o.begin(T0)
     chk("no gateway at all at the start: started at once", w.starts == 1 and o.f["phase"] == "starting", str((w.starts, o.f["phase"])))
-    w.alive_pids = set(); w.up = False; o.f["java_started_epoch"] = T0 - START_GRACE_S - 1
+    w.running = set(); w.listener = None; w.up = False; o.f["java_started_epoch"] = T0 - START_GRACE_S - 1
     run(o, w, T0, CHECK_S)
     chk("a gateway of ours that died is started again at once, without the miss count", w.starts == 2, str(w.starts))
+    # 8b. the last launch said in the record, its pid held now by another, younger process (this rig): not ours - started at once, never waited on
+    stale = procs.Proc(me.pid, me.born - 10_000_000)
+    w = _World(up=False, pid=None); o = owner(w, fact={"phase": "down", "launcher": procs.said(stale), "java_started_epoch": T0 - 3600}, running_fn=procs.running); o.begin(T0)
+    chk("a launch whose pid another, younger process holds now is not alive: a gateway is started at once and nothing is ended", w.starts == 1 and w.stops == 0 and o.f["phase"] == "starting", str((w.starts, w.stops, o.f["phase"])))
+    chk("...the code before judged that pid by whoever holds it now and waited DOWN_MISSES checks on a stranger (red)", procs.running(procs.of(me.pid)))
     # 9. no login while authenticated, ever
-    w = _World(pid=555); o = owner(w, fact={"java_pid": 555, "phase": "authenticated", "generation": 1}); o.begin(T0); run(o, w, T0, 3600)
+    w = _World(pid=555); o = owner(w, fact=rec(generation=1)); o.begin(T0); run(o, w, T0, 3600)
     chk("an hour authenticated: no login, no re-initialisation, no restart", w.logins == 0 and w.reinits == 0 and w.starts == 0)
-    # port_owner (the real netstat)
+    # 10. THE FIRST START OF THIS CODE ON THE MACHINE (2026-12-15's shape): a record of bare pids, its owner's pid held by a younger stranger,
+    #     a listener that answers authenticated, born before the recorded session began
+    old = {"pid": me.pid, "java_pid": 26232, "launcher_pid": 4242, "java_alive": True, "java_ours": True, "phase": "authenticated", "generation": 5, "logins": 3,
+           "since": "2026-12-15 03:21:39", "since_epoch": T0 - 3600, "epoch": T0 - 10, "at": "x", "age_s": 10}
+    chk("the first start: the record's bare 'pid' names no owner (the owner starts)", S.other_owner(old) is None)
+    chk("...the code before refused on it: 'another owner is alive' of whoever holds that pid now (red)", procs.running(procs.of(old["pid"])))
+    w = _World(pid=26232, born=T0 - 7200); del written[:]
+    o = owner(w, fact=old); o.begin(T0); run(o, w, T0, CHECK_S * 3)
+    bare = {"pid", "java_pid", "launcher_pid", "java_alive", "java_ours"}
+    chk("...it adopts the gateway on the port: zero logins, zero stops, zero starts, the generation kept",
+        w.logins == 0 and w.stops == 0 and w.starts == 0 and o.f["generation"] == 5 and o.f["phase"] == "authenticated", str((w.logins, w.stops, w.starts, o.f["generation"])))
+    chk("...and every record it writes holds no bare field: the owner and the gateway as pid@moment",
+        written and all(not (bare & set(r)) for r in written) and written[-1]["owner"] == procs.said(me) and written[-1]["gateway"] == procs.said(w.listener), str(written[-1:]))
+    # THE STOP: only the process read, as itself - a pid another process holds now is nobody's to end
+    free = socket.socket(); free.bind(("127.0.0.1", 0)); free_port = free.getsockname()[1]; free.close()
+    kid = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        kp = procs.of(kid.pid)                            # the Popen holds its handle: the pid is this child's
+        stop_java([procs.Proc(kp.pid, kp.born - 10_000_000), procs.Proc(me.pid, me.born - 10_000_000)], free_port, quiet)
+        chk("the stop handed a pid at another moment ends nothing: the process holding it now (a child, this rig) runs on", procs.running(kp) and procs.running(me))
+        stop_java([kp], free_port, quiet)
+        chk("...handed the process as read, it ends it", not procs.running(kp) and kid.wait(timeout=10) is not None)
+    finally:
+        if kid.poll() is None:
+            kid.kill(); kid.wait()
+    # port_owner (the OS's own table of listeners)
     srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1)
     p_ = srv.getsockname()[1]
     got = procs.port_owners(p_)
     srv.close()
     chk("port_owner: a listening socket of this process names this process (its pid and its moment), and none once closed", got == [procs.me()] and procs.port_owners(p_) == [], str((got, procs.me())))
-    # 10. a check that raises is the loop's word at once (rounds), cleared by the next check that passes
-    import rounds
-    import tempfile
+    # 11. a check that raises is the loop's word at once (rounds), cleared by the next check that passes
     was_state, said_ = paths.STATE, []
     try:
         paths.STATE = Path(tempfile.mkdtemp(prefix="orchard-gateway-rounds-"))
@@ -660,7 +719,7 @@ def _selftest():
         passed = check(bent, T0, log=said_.append)
         chk("a check that raises is said, the loop goes on, and the gateway's round word is failing, in its words",
             passed is False and any("next check" in m for m in said_) and "Access is denied" in rounds.failing().get("gateway", ""), (said_, rounds.failing()))
-        w = _World(pid=555); o = owner(w, fact={"java_pid": 555, "phase": "authenticated", "generation": 1}); o.begin(T0)
+        w = _World(pid=555); o = owner(w, fact=rec(generation=1)); o.begin(T0)
         chk("...and the next check that passes clears it", check(o, T0 + CHECK_S, log=said_.append) and "gateway" not in rounds.failing(), rounds.failing())
     finally:
         paths.STATE = was_state

@@ -578,15 +578,26 @@ def session_fresh(live):
     return S.fresh(S.read())
 
 
+def foreign_owner(live, fact=None):
+    """ANOTHER GATEWAY OWNER, running as itself (the session fact's owner, said with its moment - session.other_owner, the one
+    definition): ours waits, said, until it ends - a second owner would log in and tickle beside it. None when there is none. `fact`:
+    the rig's record; the machine's fact otherwise."""
+    sys.path.insert(0, str(Path(live) / "library"))
+    from brokers import session as S
+    other = S.other_owner(S.read() if fact is None else fact)
+    return S.owner_words(other) if other is not None else None
+
+
 def gateway_child(live):
     """THE GATEWAY CHILD IS THE SESSION OWNER (2026-09-29): app/gateway.py --own runs IBKR's Client Portal Gateway and owns its
     session - the login, the keep-alive, the fact every reader reads (library/brokers/session.py). The Java is the owner's child
-    with its console in a file, so it outlives the owner, and the owner that comes next adopts it by the recorded pid: a supervisor
-    restart costs no login. The probe is the fact's age; nothing here touches the port. None where IBKR is not configured."""
+    with its console in a file, so it outlives the owner, and the owner that comes next adopts what answers on the port: a supervisor
+    restart costs no login. Not started while another owner runs (foreign_owner) - waiting, said, never a crash. The probe is the
+    fact's age; nothing here touches the port. None where IBKR is not configured."""
     if not (LOCAL / "ibkr" / "paper.json").exists():
         return None
     app = Path(live) / "app"
-    return Child("gateway", [PY, app / "gateway.py", "--own"], cwd=live, probe=lambda: session_fresh(live), probe_every=60.0, probe_misses=5, grant=(paths.BOOKS_KIND,))
+    return Child("gateway", [PY, app / "gateway.py", "--own"], cwd=live, blocked=lambda: foreign_owner(live), probe=lambda: session_fresh(live), probe_every=60.0, probe_misses=5, grant=(paths.BOOKS_KIND,))
 
 
 def dev_child(live, sup_pid):
@@ -4593,6 +4604,21 @@ def _selftest():
     check("a marker older than three rounds: stale, the probe misses, the phrase says SILENT", not trader_fresh() and trader_round()["stale"] and trader_phrase(trader_round()).startswith("TRADER SILENT: round starting"), trader_phrase(trader_round()))
     rj.unlink()
     check("the gateway child is the session owner, probed by its fact; without a paper config there is none", gateway_child(A) is None)
+    rig_me = procs.me()
+    check("a recorded owner whose pid another, younger process holds now (this rig) does not hold ours back, nor does a bare pid",
+          foreign_owner(A, {"owner": procs.said(procs.Proc(rig_me.pid, rig_me.born - 10_000_000))}) is None and foreign_owner(A, {"pid": rig_me.pid}) is None)
+    fake_owner = subprocess.Popen([py, "-c", "import time; time.sleep(20)", "gateway.py", "--own"])
+    try:
+        fo = procs.of(fake_owner.pid)                         # the Popen holds its handle
+        why = foreign_owner(A, {"owner": procs.said(fo)})
+        check("an owner that runs as itself holds ours back, said: what it is (pid@moment, its start, its command line) and what resumes ours",
+              why is not None and procs.said(fo) in why and "gateway.py --own" in why and "ours starts when it ends" in why, why)
+        held_gw = Child("gw_rig", [py, "-c", "import time; time.sleep(5)"], cwd=tmp, blocked=lambda: foreign_owner(A, {"owner": procs.said(fo)}))
+        held_gw.tick(slog)
+        check("...the child waits and says why - not started, no exit, no crash counted", (not held_gw.alive()) and held_gw.block_reason == why and held_gw.exits == [] and held_gw.paused_until == 0.0, held_gw.status())
+    finally:
+        fake_owner.kill(); fake_owner.wait()
+    check("...and once it ended, nothing holds ours back", foreign_owner(A, {"owner": procs.said(fo)}) is None)
     if os.name == "nt":
         check("no trader loop running: nothing blocks ours", foreign_trader(A, lambda: []) is None)   # the list handed in: this rig runs in the gate, beside the machine's real trader
         fake = subprocess.Popen([py, "-c", "import time; time.sleep(20)", "trader.py", "--loop"])       # a process whose command line says trader.py --loop
