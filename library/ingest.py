@@ -830,6 +830,17 @@ def _selftest():
         st = store_status(root, tgt)
         if st["missing"] or st["present"] != 12 or st["expected"] != 12:
             fails.append(f"store_status after cold sync: {st}")
+        # THE INSTANCE'S MOMENT BOUNDS WHAT THE STORE HOLDS: an instance pinned at 14 January 18:00 New York (the clock pinned as the rigs pin it,
+        # exchange_time._PINNED) expects the 14th, the last session closed by then, and holds the sessions closed by then - the day files of the
+        # 15th to the 17th on disk are what its now has not reached
+        pin_was = XT._PINNED
+        try:
+            XT._PINNED = str(XT.et("2020-01-14", "18:00") // 1_000_000)
+            exp_at, st_at = latest_expected_session(), store_status(root)
+        finally:
+            XT._PINNED = pin_was
+        if exp_at != dt.date(2020, 1, 14) or st_at["through"] != "2020-01-14" or st_at["present"] != 9 or st_at["target"] != "2020-01-14" or st_at["missing"]:
+            fails.append(f"THE INSTANCE'S MOMENT BOUNDS WHAT THE STORE HOLDS: pinned at 2020-01-14 18:00 it expects {exp_at} (not 2020-01-14), holds through {st_at['through']} ({st_at['present']} sessions, not 9), target {st_at['target']}, missing {st_at['missing']}")
         held_a = arc.held("1day", pf.MARKET, arch)
         fr_a = arc.frames("1day", pf.MARKET, arch)
         if sorted(held_a) != S or len(fr_a) != 12 or any(arc.read("1day", pf.MARKET, d, d, arch) != [fk.bar(t, d) for t in fk.tickers] for d in S):

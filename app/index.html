@@ -1092,16 +1092,25 @@ stateShallow({ INSTR: {} });                         // THE INSTRUMENTS THE PAGE
 stateNames({ _life: null });                       // THE KEPT DATA'S LIFE [a, b) in ms (/members life): the first kept trading day's start, the last one's end
 stateNames({ _edge: null });
 stateRaw({ _clock: null });                        // THE INSTANCE'S CLOCK, AS THE SERVER LAST SAID IT (/edge, asked with the edge): {now - its now then (epoch ms), frozen - whether that now stands still (an instance set to a moment: exchange_time.frozen), seen - the page's elapsed time when it said so (performance.now)}
-function instanceNow() {                           // THE MOMENT IT IS, IN THE WORLD THIS PAGE SHOWS: the instance's now - the wall clock on live, the moment an instance stands at - read from the server and run forward by the time elapsed since, unless it stands still; null before the server has said. Every reader of what moment it is in the market (which session has closed, a live window's end, what today is) reads this; the browser's own clock (wallNow, app/core.js) is the person's, never the market's
+function instanceNow() {                           // THE MOMENT IT IS, IN THE WORLD THIS PAGE SHOWS: the instance's now - the wall clock on live, the moment an instance stands at - read from the server and run forward by the time elapsed since, unless it stands still; read before the server has said it, it refuses (clockUnsaid). Every reader of what moment it is in the market (which session has closed, a live window's end, what today is) reads this; the browser's own clock (wallNow, app/core.js) is the person's, never the market's
   const C = _clock;
-  return C ? (C.frozen ? C.now : C.now + (performance.now() - C.seen)) : null;
+  if (!C) { clockUnsaid(); }
+  return C.frozen ? C.now : C.now + (performance.now() - C.seen);
 }
 stateNames({ _now: null });                        // THE INSTANCE'S NOW AS STATE (written as the server says it and at every tick): a view of the calendar ahead reads it, so the schedule's days move when the day does, not when something else redraws
+function nowState() {                              // the instance's now as state, for a view that follows the clock: refused, as instanceNow is, before the server has said it
+  const n = _now;
+  if (n == null) { clockUnsaid(); }
+  return n;
+}
+function clockUnsaid() {                           // THE PAGE'S WORLD IS BORN AFTER ITS CLOCK: boot says the clock (/edge) before it lays the life, the slots, the panels and the view, and every need runs after the view stands - so nothing reads what moment it is before it is said; a reader that ever did would be shown, never answered with no moment (a window from 1970, an Events list of nothing)
+  throw new Error("the instance's now was read before the server said it (/edge at boot): what reads it runs only after the page's start has said the clock");
+}
 function clockSaid(d) {                            // the instance's clock as a reply of /edge says it: kept with the page's moment it arrived, the state written at once
   _clock = markRaw({ now: d.now, frozen: !!d.frozen, seen: performance.now() });
   _now = instanceNow();
 }
-setInterval(() => { _now = instanceNow(); }, 15000);   // the views follow the clock (a clock that stands still writes the same moment: nothing is told)
+setInterval(() => { if (_clock) { _now = instanceNow(); } }, 15000);   // the views follow the clock (a clock that stands still writes the same moment: nothing is told)
 function lifeEnd() { return _edge; }               // THE NEWEST MOMENT A CURSOR CAN STAND AT: the live edge, known before the page's life (boot) - every reader reads it after the life, so none reads a stand-in (2026-11-11: the kept data's end stood in until /edge landed, and a following pane's first pass was laid at the last ended candle)
 // Data-freshness indicator: refresh.py stamps .data_status.json on every page load; show it so
 // "did the data update?" is a visible fact, not a guess. Green = current, amber = latest session
@@ -1116,8 +1125,8 @@ function lifeEnd() { return _edge; }               // THE NEWEST MOMENT A CURSOR
 // rule the announcement bus applies to every per-ticker store, finally applied to the chip itself.)
 stateRaw({ _sched: null });   // THE EXCHANGE'S SESSIONS, as the server's calendar gives them (/datastatus "schedule": date, pre, open, close, post in ms) - the page keeps no calendar of its own (2026-10-02)
 function _expectedSession() {                        // the last session whose close has passed by the instance's now - holidays and early closes by the exchange's calendar; null before the server has said
-  const now = _now; let exp = null;                     // the instance's now (state): a view of it follows the clock
-  if (!_sched || now == null) { return null; }
+  if (!_sched) { return null; }                         // the schedule lands after the clock is said (the boot asks /datastatus after /edge)
+  const now = nowState(); let exp = null;              // the instance's now (state): a view of it follows the clock
   for (const s of _sched) { if (s.close <= now) { exp = s.date; } }
   return exp;
 }
@@ -6874,10 +6883,10 @@ function drawFund(V) {                             // THE FUNDAMENTALS PANEL, fr
 function eventsModelOf() {                         // THE SCHEDULE AHEAD: the rows the panel lists - each with its day, badge, colour (the scheme's: the model reads its version), name and words
   if (!_dockOpen.events) { return null; }
   const E = evFeed();
-  const today = _nyLabel.format(_now);                                                  // the exchange-time calendar day at the instance's now (the platform's zone rules)
-  const past10 = new Date(_now - 10 * 86400e3).toISOString().slice(0, 10);     // overdue estimates still shown (they sort to the top)
-  const end = new Date(_now + 45 * 86400e3).toISOString().slice(0, 10);
-  const past7 = new Date(_now - 7 * 86400e3).toISOString().slice(0, 10);      // macro events linger a week after happening (dimmed) — "the minutes were YESTERDAY" must not silently vanish at midnight
+  const now = nowState(), today = _nyLabel.format(now);                                                  // the exchange-time calendar day at the instance's now (the platform's zone rules)
+  const past10 = new Date(now - 10 * 86400e3).toISOString().slice(0, 10);     // overdue estimates still shown (they sort to the top)
+  const end = new Date(now + 45 * 86400e3).toISOString().slice(0, 10);
+  const past7 = new Date(now - 7 * 86400e3).toISOString().slice(0, 10);      // macro events linger a week after happening (dimmed) — "the minutes were YESTERDAY" must not silently vanish at midnight
   const ev = ((E && E.macro) || []).map(e => ({ ...e, date: nyDate(e.at), color: tone("event-" + e.kind) }));   // the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx) is the server's (library/events.py macro_schedule), each row a MOMENT; the panel groups it under the New York date of that moment
   const cal = {};                                   // CONFIRMED upcoming earnings (Nasdaq calendar, server day-cached) keyed by ticker; earliest date wins
   for (const r of ((E && E.earnings) || [])) { const k = r.id || r.t; if (k && r.date && (!cal[k] || r.date < cal[k].date)) { cal[k] = r; } }   // THE EVENTS FEED IS RESOLVED AT THE EDGE (2026-10-29): a row carries the id of the security holding its symbol today (the server's); keyed by it, by the symbol when no security holds it

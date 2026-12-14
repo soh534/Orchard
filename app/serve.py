@@ -3971,7 +3971,31 @@ def _selftest():
     c.request("GET", "/ping")
     r = c.getresponse(); r.read(); after = r.status
     chk("a missing file's error reply closes its connection; the next request is answered on a new one", miss == 404 and after == 204 and srv.accepted == 2, str((miss, after, srv.accepted)))
-    c.close(); srv.shutdown(); srv.server_close()
+    c.close()
+    # THE INSTANCE'S NOW IS SAID WITH THE EDGE (/edge: the page's one source of what moment it is): pinned (exchange_time._PINNED, as the rigs
+    # pin it) at 2025-12-13 00:00 New York, /edge says that moment and that it stands still, its edge the last moment traded by then; unpinned,
+    # the wall clock's now, running
+    import exchange_time as _XTe
+    import time as _tme
+    def _edge():
+        ce = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=30)
+        try:
+            ce.request("GET", "/edge?eth=0")
+            return json.loads(ce.getresponse().read())
+        finally:
+            ce.close()
+    pin_was, at_e = _XTe._PINNED, _XTe.et("2025-12-13", "00:00") // 1_000_000
+    try:
+        _XTe._PINNED = str(at_e)
+        still = _edge()
+        _XTe._PINNED = None
+        running = _edge()
+    finally:
+        _XTe._PINNED = pin_was
+    chk("THE INSTANCE'S NOW IS SAID WITH THE EDGE: pinned at 2025-12-13 00:00 New York, /edge says that moment and that it stands still, its edge Friday's close; unpinned, the wall clock's now, running",
+        still.get("now") == at_e and still.get("frozen") is True and _XTe.wall(still["t"] * 1_000_000) == "2025-12-12 16:00"
+        and running.get("frozen") is False and abs(running.get("now", 0) - _tme.time() * 1000) < 60_000, str((still, running)))
+    srv.shutdown(); srv.server_close()
     # A FAILURE OF THE SERVER'S OWN WORK IS NEVER SILENT: an endpoint whose outbound call drops (a ConnectionError that is not the
     # browser leaving) is answered 500 naming it, its traceback in the log, and the kept connection still serves the next request
     import io

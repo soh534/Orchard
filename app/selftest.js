@@ -13291,6 +13291,26 @@
         "gap across Thanksgiving=" + gap.n + " · on the holiday=" + hol.n + " · expected=" + exp + " · the instance standing on Thanksgiving expects " + between + " (the browser's date " + wallSays + ") · beyond the schedule: " + rigged.behind + (rigged.more ? "+" : "") + " · real schedule sessions only=" + realOk + " · server-down chip: \"" + down.trim().slice(0, 52) + "\"");
   });
 
+  // THE PAGE'S WORLD IS BORN AFTER ITS CLOCK: before the server has said the instance's now, every reader of it is refused out loud - the
+  // moment itself (instanceNow), the clock as state (nowState), the freshness chip's expected session, the Events pane's schedule (open) -
+  // never answered with no moment (a window from 1970, an Events list of nothing). The clock is taken away and put back inside the step.
+  await step("the instance's now read before the server says it is refused, by every reader of it", async () => {
+    let ok = false, note = "";
+    const realClock = _clock, realNow = _now, realDock = _dockOpen;
+    const refused = f => { try { const v = f(); return "ANSWERED " + JSON.stringify(v).slice(0, 80); } catch (e) { return /read before the server said it/.test(e && e.message || "") ? "refused" : "THREW " + (e && e.message || e); } };
+    let got = {};
+    try {
+      await until(() => _clock != null && Array.isArray(_sched), 60000);
+      _clock = null; _now = null; _dockOpen = Object.assign({}, realDock, { events: true });
+      got = { instanceNow: refused(() => instanceNow()), nowState: refused(() => nowState()), expectedSession: refused(() => _expectedSession()), events: refused(() => eventsModelOf()) };
+    } finally {
+      _clock = realClock; _now = realNow; _dockOpen = realDock;
+    }
+    ok = Object.values(got).length === 4 && Object.values(got).every(v => v === "refused") && _clock === realClock;
+    note = Object.entries(got).map(([k, v]) => k + ": " + v).join(" · ");
+    log(ok, "the instance's now read before the server says it is refused, by every reader of it", note);
+  });
+
   // THE HEADER AT THE INSTANCE'S MOMENT: the suite's server stands at the world's end, its clock still - the header says where it stands,
   // and no moment it names lies after it (a date label after the instance's New York date, a date of the browser's own after its local
   // date); with the instance's clock rigged to run, the header says nothing of where it stands. (A page on an instance at an earlier

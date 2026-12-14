@@ -593,6 +593,17 @@ def _selftest():
         s = status(now, facts=FX, edgar=ED, store=dict(base, present=1500, missing=["x"] * 667, through="2023-01-01"), through=None)
         if s["state"] != "syncing" or s["note"] != "1500 of 2167 sessions (first-time setup)" or s["store"]["missing"] != 667:
             fails.append(f"syncing k/N: {s['note']} {s['store']}")
+        # THE MOMENT CHECKED IS THE INSTANCE'S NOW: pinned (exchange_time._PINNED, as the rigs pin it) at 2025-12-13 00:00 New York, a status asked
+        # without a now is stamped with that moment on the machine's clock face - never the wall clock's
+        pin_was = XT._PINNED
+        try:
+            XT._PINNED = str(XT.et("2025-12-13", "00:00") // 1_000_000)
+            s = status(facts=FX, edgar=ED, store=base, through="2026-08-17")
+            want = XT.now().astimezone().replace(tzinfo=None).isoformat(timespec="seconds")
+        finally:
+            XT._PINNED = pin_was
+        if not str(s.get("checked", "")).startswith(want) or not want.startswith("2025-12-1"):
+            fails.append(f"THE MOMENT CHECKED IS THE INSTANCE'S NOW: pinned at 2025-12-13 00:00 New York the status says checked {s.get('checked')}, not {want}")
         # one session behind, syncing 0/1: NOT first-time
         _w.update(prog=(0, 1))
         s = status(now, facts=FX, edgar=ED, store=dict(base, missing=["2026-08-18"], target="2026-08-18"), through="2026-08-17")
