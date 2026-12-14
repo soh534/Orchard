@@ -133,8 +133,39 @@ def facts_file(built):
     return WORLD / ("facts~" + built.replace("-", "").replace(":", "") + ".json")
 
 
+def named_facts():
+    """EVERY FACTS STAMP A STANDING VIEW NAMES, read from the disk at this moment: the facts_built of every json under the world's size
+    folders (the matrix of every size and set, the universes' cube at every size) -> the stamped files' names. None when one of them cannot
+    be read: what it names is then unknown, and nothing may be swept on a guess."""
+    out = set()
+    for j in WORLD.glob("*/*.json"):
+        try:
+            fb = fileio.read_json(j).get("facts_built")
+        except (OSError, ValueError):
+            return None
+        if fb:
+            out.add(facts_file(fb).name)
+    return out
+
+
+def _hold_facts(built, hold):
+    """THE FACTS A WRITER STANDS ON, HELD OPEN until it has written the json naming them (`hold`: its contextlib.ExitStack): a file a process
+    holds open cannot be removed on this machine (Windows refuses the unlink: PermissionError, which sweep_facts leaves for its next sweep - the
+    rule the sweep leans on, proved by its rig), so a facts build and a sweep landing during a lay never leave its json naming a removed file.
+    -> the facts, read through the handle's own file."""
+    hold.enter_context(open(facts_file(built), "rb"))
+    return load_facts(built)
+
+
+def sweep_unnamed(newest):
+    """THE SWEEP KEEPS WHAT THE STANDING VIEWS NAME (2026-12-15): the stamped facts no json under the world names (named_facts, read now) and
+    the newest (`newest`, a stamp) is not, removed - one a writer holds open stays (_hold_facts); a json that cannot be read sweeps nothing."""
+    named = named_facts()
+    return [] if named is None else sweep_facts(named | {facts_file(newest).name})
+
+
 def sweep_facts(keep):
-    """The stamped facts files other than `keep` (names), removed."""
+    """The stamped facts files other than `keep` (names), removed; one a process holds open is refused by Windows and left for the next sweep."""
     gone = []
     for p in WORLD.glob("facts~*.json"):
         if p.name not in keep:
@@ -200,7 +231,9 @@ def _pending_of(facts):
 
 
 def _pending(built):
-    """The splits of the facts of the stamp `built` (the ones a cube was laid from), read once per process."""
+    """The splits of the facts of the stamp `built` (the ones a cube was laid from), read once per process - AT THE VIEW'S LOAD (load_world,
+    the universes' cube), never later: a Units asks only the memory (_PENDING), so a long-lived reader never reads a facts file a later
+    sweep has removed."""
     if built not in _PENDING:
         _PENDING[built] = _pending_of(load_facts(built))
     return _PENDING[built]
@@ -221,7 +254,7 @@ class Units:
     def _derive(self, now):
         if self._row is None:
             self._row = {t: i for i, t in enumerate(self._names)}
-        pending = _pending(self._built)
+        pending = _PENDING[self._built]                          # read at the view's load (_pending), never here
         k = bisect.bisect_left(pending, (now,))
         later = [(at, t, f) for at, t, f in pending[k:] if t in self._row]
         if later:
@@ -1659,6 +1692,7 @@ def cube(size):
     c = {"size": d["size"], "names": d["names"], "row": {t: i for i, t in enumerate(d["names"])}, "laid": d["laid"],
          "starts": np.array(d["starts"], dtype=np.int64), "ends": np.array(d["ends"], dtype=np.int64), "reach": XT.by_now(int(d["reach"])),
          "brought": d.get("brought"), "cube": mm, "digests": _digest_map(j.parent / d["file"], d["shape"]), "read_from": d.get("read_from"), "laid_from": d["laid_from"], "file": d["file"], "built": d["built"], "facts_built": d["facts_built"]}
+    _pending(d["facts_built"])                                          # its facts' splits read now, at its load, while the json names them (never later, by a Units)
     c["units"] = Units(d["names"], d["facts_built"])                    # THE UNITS OF ITS CELLS AT NOW (Units)
     with _CUBES_LOCK:
         _CUBES[str(size)] = (mt, c)
@@ -1789,6 +1823,13 @@ def _why_anew(C, size, names, final, code, cal):
 
 
 def keep_cube(size, log=print):
+    """The universes' cube at `size` kept current (_keep_cube), the facts it lays from held open until its json names them (_hold_facts)."""
+    import contextlib
+    with contextlib.ExitStack() as hold:
+        return _keep_cube(size, log, hold)
+
+
+def _keep_cube(size, log, hold):
     """THE UNIVERSES' CUBE AT A SIZE, KEPT CURRENT (2026-11-03: the market-wide table at every candle size - a lifelong cluster's line at
     a size other than the kept matrix's read its members file by file, minutes a stack). Laid once over the slots of the one cut from the
     facts' start through the calendar's end (every part of the trading day; an ask's parts are among them), one row per name the universes
@@ -1817,7 +1858,7 @@ def keep_cube(size, log=print):
     if mx is None:
         raise RuntimeError("the world matrix is not built yet")
     cal = XT.Calendar.xnys()
-    facts = load_facts(ds["built"])
+    facts = _hold_facts(ds["built"], hold)
     inputs = _inputs_of(facts)
     names = universe_names(ds)
     code = _cube_code()
@@ -2459,9 +2500,7 @@ def build(log=print, progress=None, fetch=None, root=None, holds=lambda *names: 
         if s is not None and s[0] == "matrix":
             log(f"matrix: {s[1]} - building")
             out["matrix"] = build_matrix(CUT[0], SET, parts=CUT[1], log=log, progress=progress)
-        j = _world_matrix()
-        keep = {facts_file(f["built"]).name} | ({facts_file(fileio.read_json(j)["facts_built"]).name} if j.exists() else set())
-        gone = sweep_facts(keep)                                                # the stamped facts no cube names and the newest does not carry
+        gone = sweep_unnamed(f["built"])
         if gone:
             log("swept " + ", ".join(gone))
     return out
@@ -2615,6 +2654,7 @@ def _relaid_selftest(chk):
                      "got_at": asked_at // XT.NS, "pages": [_json.dumps({"results": [b for d in week for b in bars(nm, d)]}).encode()]})
         before, split = facts_of([]), facts_of([[int(XT.parts_ns(cal, split_day)[0]), factor]])
         G["load_facts"] = lambda built=None: state["facts"]
+        hold_was = G["_hold_facts"]; G["_hold_facts"] = lambda built, hold: G["load_facts"](built)        # the facts stood in memory: the hold is its read (the hold has its own rig)
         G["universe_names"] = lambda ds_: ["A", "S"]
         dq._load = lambda: state["ds"]
         candles.read_reading = counted_rows
@@ -2676,6 +2716,7 @@ def _relaid_selftest(chk):
         out["error"] = "%s: %s %s" % (type(ex).__name__, ex, traceback.format_exc()[-600:])
     finally:
         (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen, candles._held, ingest.live_tail, candles.read_reading, G["load_facts"], G["universe_names"], G["WORLD"]) = real
+        G["_hold_facts"] = hold_was
         _CUBES.clear()
     for z in sizes:
         o = out.get(z)
@@ -2810,6 +2851,7 @@ def _rig_reading(chk, market):
         XT.frozen = lambda: False
         XT.now = lambda: XT.moment(when["t"])
         G["load_facts"] = lambda built=None: facts
+        hold_was = G["_hold_facts"]; G["_hold_facts"] = lambda built, hold: G["load_facts"](built)        # the facts stood in memory: the hold is its read (the hold has its own rig)
         G["universe_names"] = lambda ds_: list(names)
         dq._load = lambda: {"matrix": {"size": "1D", "starts": np.array([life0]), "ends": np.array([end_]), "cube": None, "row": {}}, "by_t": by_t, "recs": list(by_t.values()), "built": "rig-reading", "mtime": "rig-reading"}
         for d in days[:3]:
@@ -2874,6 +2916,7 @@ def _rig_reading(chk, market):
     finally:
         (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen, candles._held, ingest.live_tail, cs.log_fix, cs._rows_in, G["load_facts"], G["universe_names"], G["WORLD"],
          G["_cube_code"], G["_cells_of"], G["JSON_EVERY"]) = real
+        G["_hold_facts"] = hold_was
         cs._MARKET.clear()
         _CUBES.clear()
     if "error" in out:
@@ -3018,6 +3061,7 @@ def _one_version_selftest(chk):
         cells_o = np.memmap(other_size / "1-month" / "c.bin", dtype=np.float64, mode="w+", shape=(1, 1, len(FIELDS)))
         del cells_o
         (other_size / "1-month" / (UNIVERSES_SET + ".json")).write_text(json.dumps({"size": "1M", "names": ["A"], "laid": {"A": "x"}, "starts": [0], "ends": [1], "reach": 1, "file": "c.bin", "shape": [1, 1, len(FIELDS)], "read_from": 0, "laid_from": {}, "built": "b", "facts_built": "f"}))
+        (other_size / "facts~f.json").write_text(json.dumps({"built": "f", "securities": []}))   # the facts it names: a cube's units are read at its load
         world_was = globals()["WORLD"]
         globals()["WORLD"] = other_size
         _CUBES.clear()
@@ -3269,6 +3313,58 @@ def _rig_selftest():
             and f3["built"] == "2024-03-05T00:00:02" and m3["built"] == "2024-03-05T00:00:02" and gone == [facts_file("2024-03-05T00:00:01").name] and facts_file("2024-03-05T00:00:02").exists(),
             (f1["built"], f2["built"], f3["built"], v1 == v2, gone))
         del m1, m2, m3
+        # THE SWEEP KEEPS WHAT THE STANDING VIEWS NAME (2026-12-15): every facts stamp a json under the world names (a universes' cube at another
+        # size than the matrix's included), the newest, and a file a writer holds open (_hold_facts) - the last by the rule that an open file
+        # cannot be removed on this machine, proved here first; a json that cannot be read sweeps nothing; a long-lived reader of a cube whose
+        # facts a later sweep removed asks its units of the memory alone (read at its load), never the file
+        import contextlib
+        import gc
+        newest_s, U_s, X_s, H_s = "2024-03-05T00:00:02", "2024-03-05T00:00:03", "2024-03-05T00:00:05", "2024-03-05T00:00:06"
+        def put_stamp(stamp, at=None):
+            facts_file(stamp).write_text(json.dumps({"built": stamp, "securities": [{"t": "A", "split_moments": [[at, 2.0]] if at else []}]}))
+        size_s = XT.size_named(1, "hour")                                     # a universes' cube at a size other than the matrix's
+        hour_s = size_folder(size_s)
+        hour_s.mkdir()
+        np.zeros((1, 1, len(FIELDS))).tofile(hour_s / "u~1.bin")
+        cube_json(size_s).write_text(json.dumps({"size": size_s, "names": ["A"], "laid": {"A": "x"}, "starts": [0], "ends": [10], "reach": 10, "shape": [1, 1, len(FIELDS)],
+                                               "file": "u~1.bin", "built": U_s, "facts_built": U_s, "laid_from": {"code": "x"}}))
+        put_stamp(U_s, 4 * 10 ** 18); put_stamp(X_s); put_stamp(H_s)
+        with open(facts_file(X_s), "rb"):
+            try:
+                facts_file(X_s).unlink()
+                rule_s = False
+            except PermissionError:
+                rule_s = facts_file(X_s).exists()
+        with contextlib.ExitStack() as hold_s:
+            held_s = _hold_facts(H_s, hold_s)["built"]
+            gone_held = sweep_unnamed(newest_s)
+            h_stood = facts_file(H_s).exists()
+        gone_after = sweep_unnamed(newest_s)
+        put_stamp(X_s)
+        (hour_s / "torn.json").write_text("{")
+        gone_torn = sweep_unnamed(newest_s)
+        (hour_s / "torn.json").unlink()
+        u_stood = facts_file(U_s).exists()                                    # named by the universes' cube at another size than the matrix's
+        if not u_stood:
+            put_stamp(U_s, 4 * 10 ** 18)
+        _PENDING.pop(U_s, None)
+        c_s = globals()["cube"](size_s)
+        facts_file(U_s).unlink()                                              # two facts builds and a sweep later: its facts are gone from the disk
+        try:
+            key_s = c_s["units"].key() == np.array([2.0]).tobytes()
+        except FileNotFoundError as e:
+            key_s = "read the removed file: %s" % e
+        chk("THE SWEEP KEEPS WHAT THE STANDING VIEWS NAME: an open file cannot be removed on this machine (the rule it leans on); the facts every json "
+            "under the world names (a universes' cube at another size included), the newest and those a writer holds are kept, the rest removed; one no "
+            "longer held goes at the next sweep; a json unread sweeps nothing; a long-lived cube's units are asked of the memory, never the removed file",
+            rule_s and u_stood and held_s == H_s and gone_held == [facts_file(X_s).name] and h_stood and gone_after == [facts_file(H_s).name] and gone_torn == []
+            and facts_file(X_s).exists() and facts_file(newest_s).exists() and key_s is True,
+            (rule_s, u_stood, gone_held, h_stood, gone_after, gone_torn, key_s))
+        del c_s
+        cube_json(size_s).unlink()
+        globals()["cube"](size_s)                                               # the json gone: the process lets go of its map
+        gc.collect()
+        facts_file(X_s).unlink(missing_ok=True)
         matrix_json_of_rig = next((td / "1-day").glob("*.json"))              # the matrix json the rig wrote above: its size is the one the loader is asked for
         now_was = XT.now_ns                                                    # THE INSTANCE'S MOMENT BOUNDS EVERY READ: the real loader, its clock inside the kept matrix and at its end
         try:
@@ -4032,6 +4128,7 @@ def _rig_selftest():
     _cn.known_by = lambda t: (int(t), None)
     _cn.read_reading, _cn.reading = _rig_hand_reading([hand_c])
     _dq2._load, G["load_facts"], G["universe_names"] = (lambda: ds_c), (lambda built=None: facts_c), (lambda ds: list(names_c))
+    hold_was = G["_hold_facts"]; G["_hold_facts"] = lambda built, hold: G["load_facts"](built)        # the facts stood in memory: the hold is its read (the hold has its own rig)
     tdc = Path(tempfile.mkdtemp(prefix="orchard-world-cube-"))
     G["WORLD"] = tdc
     _CUBES.clear(); WANTS.clear(); _KEPT.clear()
@@ -4317,6 +4414,7 @@ def _rig_selftest():
             W6.view and W6.m == 0 and W6.member.shape == (1, 0) and W7.view and W7.m == 0 and W7.member.shape == (1, 0), (W6.m, W6.view, W6.member.shape, W7.m, W7.view))
     finally:
         _cn.rows, _cn.read_reading, _cn.reading, _cn.reached_through, _cn.live_ahead, _cn.known_by, _dq2._load, G["load_facts"], G["universe_names"], G["WORLD"] = saved
+        G["_hold_facts"] = hold_was
         _CUBES.clear(); WANTS.clear(); _KEPT.clear()
     # THE CUBE READS A SECURITY'S LABELS AS THE WORLD DOES (2026-11-10: a life that ended ends its labels, and the build's own world - the cube's inputs
     # alone - did not carry the life: every refresh build failed 'life' from 10:04 to the fix, the matrix kept on older facts): a living holder and one
