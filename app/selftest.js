@@ -467,39 +467,42 @@
   });
 
   await step("a watched name kept under an id its security no longer stands under: one chip charting its security, the filled star on its chart, remove removes it, listed once in the watch universe, the S&P member's own record untouched", async () => {
-    let ok = false, note = "";
+    let ok = false, note = "", P = null;
     const KEPT = "AVGO@2018-04-05";
-    const was = { tk: selectedTicker, dock: { ..._dockOpen }, stack: stackMode };
     try {
       const NOW = ((await (await fetch("/members?held=AVGO")).json()).held || {}).AVGO;
       const cleared = NOW && (await (await fetch("/watchlist?remove=" + encodeURIComponent(NOW), { method: "POST" })).json()).ok;
       const wrote = cleared && (await (await fetch("/watchlist?add=" + encodeURIComponent(KEPT), { method: "POST" })).json()).ok;   // ... then one line, the kept id
-      await loadWatched();                                                  // the page's own read of its watched names, as its boot reads them
       const found = await (await fetch("/members?find=" + encodeURIComponent(KEPT))).json();
       const wl = await (await fetch("/watchlist")).json();
       const kept = !!NOW && NOW !== KEPT && (found.members || []).length === 1 && found.members[0].t === NOW;   // the kept name is the record's security
       const said = (wl.names || []).filter(t => t === NOW).length === 1 && !(wl.names || []).includes(KEPT);   // the server says the list by security
-      const rec = INSTR[NOW], own = !!rec && !rec.extra && stocks.some(s => s === rec) && !extras.some(s => s.t === NOW || s.t === KEPT) && !INSTR[KEPT];   // the S&P member's own record, no extra beside it
-      paint();
-      const chips = [...document.querySelectorAll("#watchlist .wchip")].filter(c => c.dataset.tk === NOW || c.dataset.tk === KEPT);
+      P = window.open("/index.html?v=" + Date.now(), "orchard_watch_rig");   // A PAGE OPENED ON THAT LIST: its own start reads its watched names (loadWatched, the boot's alone)
+      const E = x => P.eval(x);
+      const by = async (f, ms) => { for (const t0 = performance.now(); performance.now() - t0 < ms; await new Promise(r => setTimeout(r, 100))) { try { if (f()) { return true; } } catch (e) {} } return false; };
+      const opened = await by(() => P.location.pathname === "/index.html" && E("typeof viewStood") === "function" && E("viewStood()") && E("_permWatch.size") > 0 && !!P._life, 90000);
+      if (!opened) { throw new Error("the page did not open"); }
+      const own = E("(() => { const rec = INSTR[" + JSON.stringify(NOW) + "]; return !!rec && !rec.extra && stocks.some(s => s === rec) && !extras.some(s => s.t === " + JSON.stringify(NOW) + " || s.t === " + JSON.stringify(KEPT) + ") && !INSTR[" + JSON.stringify(KEPT) + "]; })()");   // the S&P member's own record, no extra beside it
+      P.flush();
+      const chips = [...P.document.querySelectorAll("#watchlist .wchip")].filter(c => c.dataset.tk === NOW || c.dataset.tk === KEPT);
       const chip = chips.length === 1 && chips[0].dataset.tk === NOW && !chips[0].title.includes("data loads on click");
-      const listed = [..._permWatch].filter(t => t === NOW).length === 1 && !_permWatch.has(KEPT);   // the watch universe's names are _permWatch's
-      stackMode = false; _dockOpen.chart = true; selectedTicker = NOW; paint();
-      const star = await until(() => { paint(); const b = $("watchAdd"); return b.dataset.tk === NOW && b.dataset.mode === "remove"; }, 30000);
-      $("watchAdd").click();
-      const off = await until(() => !_permWatch.has(NOW), 30000);
+      const listed = E("[..._permWatch].filter(t => t === " + JSON.stringify(NOW) + ").length === 1 && !_permWatch.has(" + JSON.stringify(KEPT) + ")");   // the watch universe's names are _permWatch's
+      E("stackMode = false; _dockOpen.chart = true; selectedTicker = " + JSON.stringify(NOW) + "; flush()");
+      const btn = () => P.document.getElementById("watchAdd");
+      const star = await by(() => { P.flush(); return btn().dataset.tk === NOW && btn().dataset.mode === "remove"; }, 30000);
+      btn().click();
+      const off = await by(() => !E("_permWatch.has(" + JSON.stringify(NOW) + ")"), 30000);
       const wl2 = await (await fetch("/watchlist")).json();
       const removed = off && !(wl2.names || []).includes(NOW);
-      paint();
-      const offered = await until(() => { paint(); return $("watchAdd").dataset.mode === "add"; }, 30000);
-      $("watchAdd").click();
-      const on = await until(() => _permWatch.has(NOW), 30000);
+      const offered = await by(() => { P.flush(); return btn().dataset.mode === "add"; }, 30000);
+      btn().click();
+      const on = await by(() => E("_permWatch.has(" + JSON.stringify(NOW) + ")"), 30000);
       const wl3 = await (await fetch("/watchlist")).json();
       const back = on && (wl3.names || []).filter(t => t === NOW).length === 1;
       ok = wrote && kept && said && own && chip && listed && star && removed && offered && back;
       note = "the list holds the kept id " + wrote + " · kept name is " + NOW + " " + kept + " · the list says it once " + said + " · its own record " + own + " · one chip " + chip + " (" + chips.length + ") · listed once " + listed + " · the star filled " + star + " · remove removes it " + removed + " · added back once " + back;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
-    finally { selectedTicker = was.tk; stackMode = was.stack; Object.assign(_dockOpen, was.dock); paint(); }
+    finally { if (P) { try { P.close(); } catch (e) {} } }
     log(ok, "a watched name kept under an id its security no longer stands under: one chip charting its security, the filled star on its chart, remove removes it, listed once in the watch universe, the S&P member's own record untouched", note);
   });
 
