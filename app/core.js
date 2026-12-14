@@ -300,7 +300,7 @@ const PAGE = (() => {
   if (!m || !m.content) { throw new Error("the page carries no version (its orchard-page meta): it was not served by serve.py"); }
   return m.content;
 })();
-const { pageRelease, askServer, heldWords, heldSay, HELD_AGAIN, waiters, bootEnded, startOver, AGAIN_MS } = (() => {   // pageRelease() -> the page's release as it stands: {page, current, out, leaving, life, opened, unanswered (the moment the server stopped answering, or null), held (the addresses of the reads waiting), waiting (the server's words for the reads it said were of the moment)} (the ring's frame, the rigs); askServer: the page's one way to ask its server (below); heldWords / heldSay(of): why the held reads a waiter waits on are held (below); waiters(names), pageStarted(): the waiters the page has and the end of its start (below)
+const { pageRelease, askServer, heldWords, heldSay, HELD_AGAIN, waiters, startAsk, bootEnded, startOver, AGAIN_MS } = (() => {   // pageRelease() -> the page's release as it stands: {page, current, out, leaving, life, opened, unanswered (the moment the server stopped answering, or null), held (the addresses of the reads waiting), waiting (the server's words for the reads it said were of the moment)} (the ring's frame, the rigs); askServer: the page's one way to ask its server (below); heldWords / heldSay(of): why the held reads a waiter waits on are held (below); waiters(names), pageStarted(): the waiters the page has and the end of its start (below)
   const net = window.fetch.bind(window), beacon = navigator.sendBeacon.bind(navigator);
   let out = 0, current = null, leaving = null, gone = false, life = null, opened = 0;   // asks sent and not answered; the version the last reply named current; why the page reloads at its first rest; the life now; lives opened
   const ours = u => { try { return new URL(u, location.href).origin === location.origin; } catch (e) { return false; } };
@@ -326,7 +326,9 @@ const { pageRelease, askServer, heldWords, heldSay, HELD_AGAIN, waiters, bootEnd
   function bootEnded() { start.booted = true; }     // boot's own reads are answered: the start ends once no read of the page is out
   function startOver() { return start.booted && startOut.size === 0; }   // the page's start is over: "page" waits no more
   const waiterOf = init => (init && init.of != null) ? init.of : needPane();
-  const isWaiter = w => Array.isArray(w) ? w.length > 0 && w.every(isWaiter) : WAITERS.has(w) && !(w === "page" && startOver());
+  const START = Symbol("the page's start");      // the mark only startAsk puts on an ask: THE PAGE IS THE WAITER ONLY OF THE READS ITS START AWAITS
+  const isWaiter = (w, init) => Array.isArray(w) ? w.length > 0 && w.every(x => isWaiter(x, init)) : WAITERS.has(w) && !(w === "page" && (startOver() || !(init && init[START])));   // the page: only through startAsk, only during the start
+  function startAsk(url) { return askServer(url, { of: "page", [START]: true }).then(r => r.json()); }   // THE PAGE'S START ASKS THROUGH THIS ALONE: the page is the waiter of its reads, so boot awaits every one before its end (bootEnded) - each call awaited, alone or in an awaited Promise.all (the tripwire's start-read); a read boot does not await names its readers
   const waitsOn = (h, of) => Array.isArray(h.of) ? h.of.includes(of) : h.of === of;
   const heldSaid = h => h.why !== null ? h.why : "the server is not answering since " + new Date(h.since).toLocaleTimeString([], { hour12: false }) + " - asked again when it answers";
   function heldWords(of) { return [...new Set([...held].filter(h => of === undefined || waitsOn(h, of)).map(heldSaid))]; }
@@ -432,7 +434,7 @@ const { pageRelease, askServer, heldWords, heldSay, HELD_AGAIN, waiters, bootEnd
     const method = String((init && init.method) || (input instanceof Request ? input.method : "GET")).toUpperCase();
     const reads = method === "GET" || method === "HEAD", signal = (init && init.signal) || (input instanceof Request ? input.signal : null);
     const of = waiterOf(init);
-    if (reads && !isWaiter(of)) { waiterless.push({ url, of: of === undefined ? null : of }); return Promise.reject(new NoWaiter(url, of)); }   // A READ WITH NO WAITER IS NEVER SENT
+    if (reads && !isWaiter(of, init)) { waiterless.push({ url, of: of === undefined ? null : of }); return Promise.reject(new NoWaiter(url, of)); }   // A READ WITH NO WAITER IS NEVER SENT
     const slot = init && init.slot;                // a connection slot the caller holds for it (the task layer's heavy asks): a held read does no work, so it gives its slot back while held and takes one again before it is asked again
     const ofStart = reads && (Array.isArray(of) ? of.includes("page") : of === "page"), mark = {};   // a read of the page's start: out until answered, and the start lasts while it is
     if (ofStart) { startOut.add(mark); }
@@ -466,5 +468,5 @@ const { pageRelease, askServer, heldWords, heldSay, HELD_AGAIN, waiters, bootEnd
   }
   lifeOpen();
   document.addEventListener("visibilitychange", moveIfHidden);
-  return { pageRelease: () => ({ page: PAGE, current, out, leaving, life: life ? life.readyState : null, opened, unanswered: since, held: [...held].map(h => h.url), waiting: waitingWords(), waiterless: waiterless.slice() }), askServer, heldWords, heldSay, HELD_AGAIN, waiters, bootEnded, startOver, AGAIN_MS };
+  return { pageRelease: () => ({ page: PAGE, current, out, leaving, life: life ? life.readyState : null, opened, unanswered: since, held: [...held].map(h => h.url), waiting: waitingWords(), waiterless: waiterless.slice() }), askServer, heldWords, heldSay, HELD_AGAIN, waiters, startAsk, bootEnded, startOver, AGAIN_MS };
 })();

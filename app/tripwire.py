@@ -125,6 +125,8 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
      r"(?<![\w$])fetch\s*\(", False),   # the page's own code alone (PAGE_OWN), the one call of the transport its own
     ("ask-waiter", "a read the page asks that names no waiter: every read names the pane, panel or chip that waits on it (askServer's of, app/core.js) - one that names none is refused at run time, and a hold of it would be said nowhere a person looks",
      None, False),   # the page's own code alone (PAGE_OWN): each call of askServer whose arguments name neither `of` nor a method (a write is never held) - waiter_marks
+    ("start-read", "a read of the page's start the start does not wait for: the page is the waiter only of the reads boot awaits before its end (startAsk, app/core.js, the one ask that names it; each of its calls awaited, alone or in an awaited Promise.all) - a read named the page and not awaited, held past boot, keeps the start and its block over a page that is laid and working",
+     None, False),   # the page's own code alone (PAGE_OWN): a waiter "page" named anywhere but startAsk's definition, and a call of startAsk not awaited - start_marks
 )
 PAGE_OWN = ("app/core.js", "app/index.html")   # the page's own code, what a person reads; the suite and the study time their own waits by the clock they like, and rig the server's replies under the page's one way to ask
 CLOCK_DEFINITION = ("app/core.js", re.compile(r"^function wallAt\(t\) \{ return performance\.timeOrigin \+ t; \}"))   # the person's clock, defined once
@@ -399,6 +401,7 @@ def marks(name, text):
                 found.append(("memo-subscript", ln, src[ln - 1].strip() if ln <= len(src) else ""))
     if name in PAGE_OWN:
         found.extend(waiter_marks(bare, src))
+        found.extend(start_marks(code, bare, src))
     return found
 
 
@@ -420,6 +423,38 @@ def waiter_marks(bare, src):
         if not _NAMES_WAITER.search(bare[m.end():j]):
             ln = bare.count("\n", 0, m.start()) + 1
             out.append(("ask-waiter", ln, src[ln - 1].strip() if ln <= len(src) else ""))
+    return out
+
+
+_PAGE_NAMED = re.compile(r"\bof\s*:\s*([\"'])page\1")
+_START_ASK = re.compile(r"(?<![\w$.])startAsk\s*\(")
+_START_DEF = re.compile(r"\bfunction\s+startAsk\s*\(")
+_AWAIT_ALL = re.compile(r"\bawait\s+Promise\.all\s*\(\s*\[")
+
+
+def start_marks(code, bare, src):
+    """THE PAGE WAITS ONLY ON THE READS ITS START AWAITS: [("start-read", line, the line)] at a waiter "page" named anywhere but startAsk's
+    definition (core.js; code: strings kept - askServer refuses it there at run time too), and at a call of startAsk (bare: strings blanked) that is neither awaited itself nor an element of
+    an awaited Promise.all([...])."""
+    out, line_of = [], (lambda i: bare.count("\n", 0, i) + 1)
+    for m in _PAGE_NAMED.finditer(code):
+        ln = line_of(m.start())
+        if ln > len(src) or not _START_DEF.search(src[ln - 1]):
+            out.append(("start-read", ln, src[ln - 1].strip() if ln <= len(src) else ""))
+    spans = []
+    for m in _AWAIT_ALL.finditer(bare):
+        depth, j = 1, m.end()
+        while j < len(bare) and depth:
+            depth += {"[": 1, "]": -1}.get(bare[j], 0)
+            j += 1
+        spans.append((m.end(), j))
+    for m in _START_ASK.finditer(bare):
+        ln = line_of(m.start())
+        if re.search(r"\bfunction\s+$", bare[max(0, m.start() - 20):m.start()]):
+            continue                                         # its definition
+        awaited = re.search(r"\bawait\s*$", bare[max(0, m.start() - 12):m.start()]) is not None
+        if not awaited and not any(a <= m.start() < b for a, b in spans):
+            out.append(("start-read", ln, src[ln - 1].strip() if ln <= len(src) else ""))
     return out
 
 
@@ -653,6 +688,19 @@ askServer("/f" + g("(", 1),
     check("EVERY READ NAMES ITS WAITER: an ask of the server that names no waiter and no method is a mark, at its line, its arguments read to the call's closing parenthesis across lines; "
           "one naming of, a write, a string, a comment and askServer's own definition are not",
           got_w == [("ask-waiter", 2), ("ask-waiter", 5)], got_w)
+    starts = '''<script>
+async function boot() {
+  startAsk("/a").then(f);
+  const [x, z] = await Promise.all([startAsk("/b"), startAsk("/c").catch(g)]);
+  const y = await startAsk("/d"); const s = "startAsk(/e)";
+  askServer("/f", { of: "page" }); askServer("/g", { of: "map" });
+}
+</script>
+'''
+    got_s = sorted((r, ln) for r, ln, _ in marks(PAGE, starts) if r == "start-read")
+    check("THE PAGE WAITS ONLY ON THE READS ITS START AWAITS: a call of startAsk not awaited, and a waiter named the page past startAsk, are marks; a call awaited alone or "
+          "in an awaited Promise.all, a string and another waiter are not",
+          got_s == [("start-read", 3), ("start-read", 6)], got_s)
     named_ = sorted(set(PAGE_OWN) | {PAGE, CLOCK_DEFINITION[0], ASK_DEFINITION[0]} | set(DAY_EXEMPT) | set(SAID_EXEMPT) | set(KEPT_EXEMPT) | {DEFINITION[0]})
     check("THE FILES IT READS ARE ONE DEFINITION (reads, asked by the scan and the editor's hook alike): every file a rule names is read - the page's clock rule's "
           "core.js and page among them; an exempt file, a file outside library/ and app/ and one that is not code are not",

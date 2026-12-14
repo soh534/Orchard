@@ -13948,33 +13948,33 @@
   // A READ THE START DOES NOT WAIT FOR IS ITS READERS', NOT THE PAGE'S: a second window whose transport holds the size words and the machines
   // (two reads boot does not await) for a failure the server says passes while every other read is answered - the page comes to life,
   // and their words stand in the wait line of the panes that read them, until they are answered; never said only in the top line.
-  await step("a read the start does not wait for is said where its readers wait: a page opened with its size words and its machines held for a failure the server says passes comes to life, their words in its panes' wait lines until they are answered, then gone", async () => {
+  await step("a read the start does not wait for is said where its readers wait: a page opened with its size words, its machines and the net's ledgers held for a failure the server says passes comes to life, each one's words in its readers' wait lines until they are answered, then gone", async () => {
     let ok = false, note = "", P = null, holding = true;
-    const words = "a file held past its two seconds (the rig, the size words and the machines)", asked = {};
+    const words = "a file held past its two seconds (the rig, the size words and the machines)", wordsP = "a lock another process held past its wait (the rig, the net's ledgers)", asked = {};
     const by = async (f, ms) => { for (const t0 = performance.now(); performance.now() - t0 < ms; await new Promise(r => setTimeout(r, 100))) { try { if (f()) { return true; } } catch (e) {} } return false; };
     try {
       P = window.open("/index.html?v=" + Date.now(), "orchard_unawaited_rig");
       const real = P.fetch.bind(P);
       P.fetch = (u, o) => {
         const url = new URL(typeof u === "string" ? u : u.url, location.href);
-        if (holding && url.origin === location.origin && (url.pathname === "/words" || url.pathname === "/machines")) {
+        if (holding && url.origin === location.origin && (url.pathname === "/words" || url.pathname === "/machines" || (url.pathname === "/predict" && url.searchParams.get("meta") === "1"))) {
           asked[url.pathname] = (asked[url.pathname] || 0) + 1;
-          return Promise.resolve(new Response(JSON.stringify({ error: words, transient: true }), { status: 503, headers: { "Content-Type": "application/json" } }));
+          return Promise.resolve(new Response(JSON.stringify({ error: url.pathname === "/predict" ? wordsP : words, transient: true }), { status: 503, headers: { "Content-Type": "application/json" } }));
         }
         return real(u, o);
       };
-      const started = await by(() => P.viewStood() && P.eval("startOver()") && (asked["/words"] || 0) >= 1 && (asked["/machines"] || 0) >= 1, 120000);
-      if (!started) { throw new Error("the window did not come to life with the two reads held (asked: " + JSON.stringify(asked) + ")"); }
+      const started = await by(() => P.viewStood() && P.eval("startOver()") && (asked["/words"] || 0) >= 1 && (asked["/machines"] || 0) >= 1 && (asked["/predict"] || 0) >= 1, 120000);
+      if (!started) { throw new Error("the window did not come to life with the three reads held (asked: " + JSON.stringify(asked) + ")"); }
       const waits = () => { P.flush(); return [...P.document.querySelectorAll(".wait")].filter(w => w.style.display !== "none").map(w => w.textContent); };
-      const said = await by(() => waits().some(t => t.includes(words) && t.includes(P.eval("HELD_AGAIN"))), 20000);
-      const seen = waits().filter(t => t.includes(words)).map(t => t.slice(0, 120)), noBody = !P.document.getElementById("startHeld");
+      const said = await by(() => [words, wordsP].every(w => waits().some(t => t.includes(w) && t.includes(P.eval("HELD_AGAIN")))), 20000);
+      const seen = waits().filter(t => t.includes(words) || t.includes(wordsP)).map(t => t.slice(0, 160)), noBody = !P.document.getElementById("startHeld");
       holding = false;
-      const gone = await by(() => !waits().some(t => t.includes(words)) && !P.eval("pageRelease()").held.length, 30000);
+      const gone = await by(() => !waits().some(t => t.includes(words) || t.includes(wordsP)) && !P.eval("pageRelease()").held.length, 30000);
       ok = said && noBody && gone;
-      note = "the window came to life with both held " + started + " (" + JSON.stringify(asked) + ") · their words in its panes' wait lines " + said + " (" + JSON.stringify(seen) + ") · the start over, no body block " + noBody + " · answered: the words gone " + gone;
+      note = "the window came to life with the three held " + started + " (" + JSON.stringify(asked) + ") · each one's words in its readers' wait lines " + said + " (" + JSON.stringify(seen) + ") · the start over, no body block " + noBody + " · answered: the words gone " + gone;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { holding = false; if (P) { try { P.close(); } catch (e) {} } }
-    log(ok, "a read the start does not wait for is said where its readers wait: a page opened with its size words and its machines held for a failure the server says passes comes to life, their words in its panes' wait lines until they are answered, then gone", note);
+    log(ok, "a read the start does not wait for is said where its readers wait: a page opened with its size words, its machines and the net's ledgers held for a failure the server says passes comes to life, each one's words in its readers' wait lines until they are answered, then gone", note);
   });
 
   // 17 — no uncaught errors anywhere in the run. DRAIN FIRST: late /derive · /ego · /derivelive · rankrows
