@@ -573,21 +573,16 @@ def _read_failed(where, e, now):
 WORK_KEYS = ("activity", "progress", "retry_s", "last_ok", "started", "facts", "edgar", "audit")   # the facts of the data work: said only by the process that does it
 
 
-_UNASKED = object()                            # the build rule's verdict not asked: a pass is under way, and its phase is the state (status)
-
-
-def reach(now=None, store=None, world_through=_UNSET, stale=_UNSET):
+def reach(now=None, store=None, world_through=_UNSET):
     """WHERE THE INSTANCE'S DATA REACHES BY ITS NOW - the status every instance serves of itself (exchange_time.now: the moment it was
     checked is that now, on the machine's own clock face; the sessions expected and held are those closed by it): the world's last ended
     candle (world_through), what the panes show (ingest.shows: the newest session the world, the store or the feed's reply holds, the edge -
     exchange_time.latest_traded, /edge's own - bounding it) and its words, how far each holder reaches, the store's held sessions and tail,
-    the exchange's schedule, and a state of those facts alone: "behind" is the build rule's own verdict (world.stale, derived at each reach,
-    never kept: a keeping by what the rule reads would have to read all of it) said as a fact, never a promise - this instance may do no
-    work; where the work runs, status() adds it - and never a comparison of two ends. `stale` _UNASKED: the verdict not asked (status, while a
-    pass is under way: its phase is the state). It holds no fact of the data work (WORK_KEYS): an instance
+    the exchange's schedule, and a state of those facts alone - "behind" only when there is no dataset. What must be rebuilt (the build
+    rule's verdict, world.stale) is a fact of the data work: only a process with a pass can act on it, so status() says it, never reach. It holds no fact of the data work (WORK_KEYS): an instance
     that does none - a verify instance, a proving instance, a research bench - has no work to report, no failure of it and no retry; the
     work's facts are added by status(), in the process that does it. A read that fails is this derivation's failure, said here (error) and
-    gone at the next derivation that reads. `store`/`world_through`/`stale` are injectable for the rig; production reads them."""
+    gone at the next derivation that reads. `store`/`world_through` are injectable for the rig; production reads them."""
     import ingest
     now = now or XT.now().astimezone().replace(tzinfo=None)
     said = None
@@ -597,12 +592,6 @@ def reach(now=None, store=None, world_through=_UNSET, stale=_UNSET):
         st = {"expected": 0, "present": 0, "missing": [], "tail": [], "through": None, "target": str(ingest.latest_expected_session())}
         said = _read_failed("store", e, now)
     world_through = dataset_through() if world_through is _UNSET else world_through
-    verdict = None
-    if world_through is not None and said is None:
-        try:
-            verdict = dataset_stale() if stale is _UNSET else stale
-        except Exception as e:                                 # the build rule's read failing is a status too
-            said = _read_failed("world", e, now)
     target = st["target"]
     missing = len(st["missing"]) if isinstance(st["missing"], list) else int(st["missing"])
     holes = list(st["missing"])[:3] if isinstance(st["missing"], list) else []      # NAME the sessions the store lacks (a hole blocks every build until it lands)
@@ -627,9 +616,6 @@ def reach(now=None, store=None, world_through=_UNSET, stale=_UNSET):
     elif missing:
         d["state"] = "missing"                                 # A HOLE IS A FAULT: it blocks every build until it lands (red where it is shown)
         d["note"] = f"the store is missing {missing} session(s) ({', '.join(holes)}{'…' if missing > len(holes) else ''}); the dataset cannot rebuild until they land"
-    elif verdict is not None and verdict is not _UNASKED:
-        d["state"] = "behind"                                  # the build rule says the world is stale - a fact; the promise is the work's (status)
-        d["note"] = f"the world is stale by its build rule ({verdict[0]}: {verdict[1]})"
     elif st["tail"]:
         d["state"] = "waiting"                                 # the sessions after the last held (ingest.store_status's tail): what follows every close, never a fault
         d["note"] = d["store"]["tail_said"]
@@ -659,7 +645,16 @@ def status(now=None, store=None, world_through=_UNSET, facts=None, edgar=None, s
     import ingest
     now = now or XT.now().astimezone().replace(tzinfo=None)
     phase, prog = _w["phase"], _w["prog"]
-    d = reach(now, store, world_through, stale if phase is None else _UNASKED)   # while a pass is under way its phase is the state: the verdict is not asked
+    d = reach(now, store, world_through)
+    if phase is None and d["state"] in ("current", "waiting") and d["world_through"] is not None:   # WHAT MUST BE REBUILT, said where the work runs and only when no pass is under way (its phase is then the state); derived at each status, never kept
+        try:
+            verdict = dataset_stale() if stale is _UNSET else stale
+        except Exception as e:                                 # the build rule's read failing is a status too
+            verdict, d["error"] = None, _read_failed("world", e, now)
+            d["state"], d["note"] = "failed", "world failed: " + d["error"]["msg"]
+        if verdict is not None:
+            d["state"] = "behind"                              # the build rule's verdict and the work's promise, together
+            d["note"] = f"the world is stale by its build rule ({verdict[0]}: {verdict[1]}) - the dataset rebuilds next pass"
     said = None
     try:
         fx = facts if facts is not None else ingest.facts_status()
@@ -698,8 +693,6 @@ def status(now=None, store=None, world_through=_UNSET, facts=None, edgar=None, s
     elif err:
         d["state"] = "failed"
         d["note"] = f"{err['where']} failed: {err['msg']} — retries every {RETRY_S // 60} min"
-    elif d["state"] == "behind" and through is not None:
-        d["note"] += " - the dataset rebuilds next pass"         # THE WORK'S OWN PROMISE, said where the work runs (reach states the verdict alone)
     elif d["state"] == "current" and fmissing:
         d["state"] = "waiting"                                     # prices complete, facts not: NOT current — the map's sizes/types/names for those names are unknown
         d["note"] = f"reference facts missing for {fmissing} of {fx.get('expected', 0)} names ({', '.join(fx.get('missing_first') or [])}{'…' if fmissing > 3 else ''}); fetched next pass"
@@ -815,11 +808,11 @@ def _selftest():
         try:
             XT._PINNED = str(XT.et("2025-12-13", "00:00") // 1_000_000)
             ingest_r.edgar_status = ingest_r.facts_status = list_r.read = raises
-            r_at = reach(store=dict(base, through="2025-12-12", target="2025-12-12"), world_through="2025-12-12", stale=None)
+            r_at = reach(store=dict(base, through="2025-12-12", target="2025-12-12"), world_through="2025-12-12")
             ingest_r.store_status = raises
-            r_bad = reach(world_through="2025-12-12", stale=None)
+            r_bad = reach(world_through="2025-12-12")
             ingest_r.store_status = was_r[2]
-            r_next = reach(store=dict(base, through="2025-12-12", target="2025-12-12"), world_through="2025-12-12", stale=None)
+            r_next = reach(store=dict(base, through="2025-12-12", target="2025-12-12"), world_through="2025-12-12")
         finally:
             XT._PINNED = pin_was
             ingest_r.edgar_status, ingest_r.facts_status, ingest_r.store_status, list_r.read = was_r
@@ -920,9 +913,17 @@ def _selftest():
         if s1["state"] != "behind" or s2["state"] != "current" or s3["state"] != "building" or len(calls_ds) != 2:
             fails.append(f"THE VERDICT IS DERIVED AT EACH STATUS, NEVER KEPT: {s1['state']} then {s2['state']}, under a pass {s3['state']}, asked {len(calls_ds)} times")
         # THE REACH STATES THE VERDICT AS A FACT; THE PROMISE IS THE WORK'S: an instance that does no work promises no rebuild
-        r_v = reach(now, store=dict(base, tail=[]), world_through=base["through"], stale=("matrix", "its records reach moved from its last candle"))
-        if r_v["state"] != "behind" or "next pass" in r_v["note"] or "stale by its build rule (matrix:" not in r_v["note"]:
-            fails.append(f"THE REACH STATES THE VERDICT AS A FACT, NO PROMISE: {r_v['state']} {r_v['note']!r}")
+        # WHAT MUST BE REBUILT IS THE WORK'S FACT: reach never asks the build rule - across every reach case (each state it derives), zero asks
+        was_r, asks_r = dataset_stale, []
+        try:
+            globals()["dataset_stale"] = lambda: (asks_r.append(1), ("matrix", "rigged"))[1]
+            states_r = [reach(now, store=st_r, world_through=w_r)["state"] for st_r, w_r in (
+                (dict(base, tail=[]), base["through"]), (dict(base, tail=tail_of(ingest.NOT_SETTLED, iso(now))), base["through"]),
+                (dict(base, present=2166, missing=["2026-08-15"]), "2026-08-14"), (dict(base, tail=[]), None))]
+        finally:
+            globals()["dataset_stale"] = was_r
+        if asks_r or states_r != ["current", "waiting", "missing", "behind"]:
+            fails.append(f"REACH NEVER ASKS THE BUILD RULE: {len(asks_r)} asks, states {states_r}")
         # ...but a store with a HOLE cannot rebuild: 'missing', a fault, naming the missing sessions (never a promised rebuild)
         s = status(now, facts=FX, edgar=ED, store=dict(base, present=2166, missing=["2026-08-15"], through="2026-08-17", target="2026-08-17"), world_through="2026-08-14", stale=None)
         if s["state"] != "missing" or "2026-08-15" not in s["note"] or "rebuilds next pass" in s["note"] or s["store"]["missing_first"] != ["2026-08-15"]:
@@ -1025,12 +1026,12 @@ def _selftest():
         globals()["_cubes"] = lambda: order_p.append("cubes")
         globals()["_candles"] = lambda prog: order_p.append("archive")
         globals()["_feed"] = globals()["write_status"] = lambda: None
-        stale_o = [True]
+        stale_o = [("facts", "rigged")]
         globals()["dataset_stale"], globals()["dataset_through"] = (lambda: stale_o[0]), (lambda: "a moment")
         _worker()
         built_o = list(order_p)
         order_p.clear()
-        stale_o[0] = False
+        stale_o[0] = None
         _worker()
         current_o = list(order_p)
         order_p.clear()
@@ -1093,7 +1094,7 @@ def _selftest():
         # held is paths.Behind("archive")
         real = (ingest.store_status, globals()["dataset_stale"], globals()["_world_stands"], globals()["dataset_through"], paths._GRANT)
         paths._GRANT = frozenset({paths.KEPT_WORD})
-        globals()["dataset_stale"], globals()["_world_stands"], globals()["dataset_through"] = (lambda: True), (lambda: None), (lambda: "2026-08-17")
+        globals()["dataset_stale"], globals()["_world_stands"], globals()["dataset_through"] = (lambda: ("facts", "rigged")), (lambda: None), (lambda: "2026-08-17")
         behind_w = []
         try:
             for case_w, st_w in (("tail", dict(base, tail=tail_of(ingest.NOT_ASKED, "2026-08-18T05:30:00"), target="2026-08-18")),
@@ -1113,7 +1114,7 @@ def _selftest():
         globals()["_world_stands"] = lambda: None          # a hand world: no derivations to make
         ingest.sync = lambda progress=None: {"errors": [], "changed": False}
         ingest.store_status = lambda root=None, target=None: dict(base, missing=[])
-        globals()["dataset_stale"] = lambda: False
+        globals()["dataset_stale"] = lambda: None
         globals()["candle_stretches"] = lambda: [("AAA", "2026-08-03", "2026-08-17")]
         ingest.sync_candles = lambda size, stretches, progress=None: asked_c.append((size, stretches)) or {"size": size, "work": 1, "asked": 1, "kept": 1, "left": 0, "errors": [], "aborted": False, "budget_spent": False}
         try:
