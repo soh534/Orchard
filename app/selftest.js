@@ -9522,7 +9522,7 @@
       const failed = await until(() => { paint(); return btModel.value.state === "failed"; }, 30000);
       await new Promise(r => setTimeout(r, 12000)); paint();
       const head = $("sideHead").querySelector(".btErr"), slot = head ? head.closest(".hslot") : null, whole = document.querySelector("#tradesList .btErrWhole");
-      const headSays = !!head && head.textContent === words && !!slot && slot.title.includes(words), wholeSays = !!whole && whole.textContent === words;
+      const headSays = !!head && head.textContent === words && !!slot && slot.title.includes(words), wholeSays = !!whole && !!whole.firstChild && whole.firstChild.textContent === words;
       const perAddress = {}; asked.forEach(a => { perAddress[a] = (perAddress[a] || 0) + 1; });
       const once = asked.length > 0 && Object.values(perAddress).every(n => n === 1);
       ok = failed && headSays && wholeSays && once && btModel.value.state === "failed";
@@ -9530,10 +9530,48 @@
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
     finally {
       window.fetch = fetch0;
-      for (const S_ of [_btS, _btChartS]) { for (const k of Object.keys(S_.map)) { if (S_.map[k] && S_.map[k].err === words) { delete S_.map[k]; delete _chanErr["store:" + k]; S_.seq++; } } }   // the rig's answer is no answer of the server's: the next ask of that run is made
+      for (const S_ of [_btS, _btChartS]) { for (const k of Object.keys(S_.map)) { if (S_.map[k] && S_.map[k].err === words) { delete S_.map[k]; delete _chanErr["store:" + k]; delete _chanForget["store:" + k]; S_.seq++; } } }   // the rig's answer is no answer of the server's: the next ask of that run is made
       $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); back();
     }
     log(ok, "a run the server refused is said at the Strategy pane in its words and asked once: its words untouched in the head's line and whole below it, never asked again by itself", note);
+  });
+  // they stand (the pane's error line and, in the Strategy pane, the run's words below its head). Pressed, that address's answer is dropped and
+  // asked exactly once more, through task; the run lands in its place.
+  await step("the ask again: a run refused by an unmarked 500 stands, asked once; its words carry ask again where they stand; pressed, it is asked exactly once more and the run lands in its place", async () => {
+    const back = await stage({ chart: ID.SPY, panels: ["strategy"] }), fetch0 = window.fetch, pickWas = $("strategy").value, asked = {};
+    const words = "RuntimeError: the rig's failure, which the server did not say passes";
+    let ok = false, note = "";
+    const paneAddr = a => !/[?&]view=chart/.test(a);
+    try {
+      _dockFocusPanel = "strategy"; paint();
+      window.fetch = (u, o) => {
+        const su = String(u);
+        if (su.startsWith("/backtest?")) {
+          const a = su.replace(/[?&]job=[^&]*/, ""); asked[a] = (asked[a] || 0) + 1;
+          if (asked[a] === 1) { return Promise.resolve(new Response(JSON.stringify({ error: words }), { status: 500, headers: { "Content-Type": "application/json" } })); }
+        }
+        return fetch0(u, o);
+      };
+      for (const S_ of [_btS, _btChartS]) { for (const k of Object.keys(S_.map)) { if (k.includes("strategy=netflow")) { delete S_.map[k]; S_.seq++; } } }
+      $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      const failed = await until(() => { paint(); return btModel.value.state === "failed"; }, 30000);
+      await new Promise(r => setTimeout(r, 6000)); paint();
+      const paneAsks = () => Object.entries(asked).filter(([a]) => paneAddr(a)).map(([, n]) => n);
+      const stood = btModel.value.state === "failed" && paneAsks().length === 1 && paneAsks()[0] === 1;
+      const btn = document.querySelector("#tradesList .btErrWhole .askAgain"), lineBtn = !!document.querySelector("#side > .paneErr .askAgain") || !!btn;
+      if (btn) { btn.click(); }
+      const landed = await until(() => { paint(); return btModel.value.state === "ready"; }, 180000);
+      await new Promise(r => setTimeout(r, 2000));
+      const onceMore = paneAsks().length === 1 && paneAsks()[0] === 2;
+      ok = failed && stood && !!btn && lineBtn && landed && onceMore;
+      note = "refused " + failed + " · stood, asked once in 6 s " + stood + " · ask again beside the words " + !!btn + " · pressed: the run landed in its place " + landed + " · asked exactly once more " + onceMore + " (" + paneAsks().join(", ") + ")";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+    finally {
+      window.fetch = fetch0;
+      for (const S_ of [_btS, _btChartS]) { for (const k of Object.keys(S_.map)) { if (S_.map[k] && S_.map[k].err === words) { delete S_.map[k]; delete _chanErr["store:" + k]; delete _chanForget["store:" + k]; S_.seq++; } } }
+      $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); back();
+    }
+    log(ok, "the ask again: a run refused by an unmarked 500 stands, asked once; its words carry ask again where they stand; pressed, it is asked exactly once more and the run lands in its place", note);
   });
   // ONE WISH IS ONE ASK (AN ASK IS STOPPED BY ITS ASKER ALONE): a need asks A on a store's slot and keeps asking it; an asker outside every
   // need asks B on the same slot four times a second, as the suite's own reads do; the server answers neither, its progress poll says each

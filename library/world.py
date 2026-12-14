@@ -136,7 +136,16 @@ def load_world(size, set_name=SET):
         _PENDING[mx["facts_built"]] = _pending_of(facts)
         mx["units"] = Units(mx["ids"], mx["facts_built"])
         return facts, mx
-    return load_facts(), None
+    try:
+        return load_facts(), None
+    except FileNotFoundError as e:
+        raise NoWorldYet("no world on this machine yet: %s" % e) from e
+
+
+class NoWorldYet(FileNotFoundError):
+    """NO WORLD ON THE MACHINE YET (a cold machine before its first build): born of the moment, not of what was asked - an ask that failed on it is
+    asked again (transient) until the world is there."""
+    transient = True
 
 
 # ---------------------------------------------------------------- THE UNITS OF A CELL -------------------------------------------------

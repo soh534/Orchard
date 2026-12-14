@@ -577,6 +577,7 @@
           background: var(--bar); padding: 8px 10px; font-size: 12px; }
   #side.on { display: flex; }
   #sideTop { flex: 0 0 auto; }
+  .askAgain { margin-left: 8px; font-size: 11px; padding: 0 6px; cursor: pointer; }   /* ask again, beside the words of an error that stands */
   .btErrWhole { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--down); padding: 6px 8px; user-select: text; }   /* a refused run's words whole, wrapped, selectable */
   #sideHead > .hslot { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* THE HEAD IS SIX ONE-LINE SLOTS (2026-11-10): the strategy's line, its gain, gross, what it is valued at, the self-audit, the notes - each one line, cut with an ellipsis and whole in its title, there or empty (an empty slot stands as tall as a full one: its font is its id's). So the head's height is what it holds, the same for every strategy, every state and every width, and switching strategies moves nothing below it (THE PANEL'S SKELETON IS FIXED, 2026-08-20) - by construction, where a measured reserve went stale three times (110, 132, and at the 18 % pane a Signal test's line wrapped and the head stood 142) */
   #sideGross, #sideValued, #stratCheck, #sideNotes { font-size: 11px; }
@@ -1352,6 +1353,7 @@ document.getElementById("colorMetric").value = "return";
 // reason to compute in the client.
 const _pageId = Math.random().toString(36).slice(2, 8);
 const _paneAsks = shallowReactive({});              // pane -> its asks on their channels, queued or in flight: written by the transport where a task is put on or taken off its channel, read by what waits on a pane's pass (paneBusy) - the transport's own record is its memory, which no need can follow (2026-11-11: a pane following the edge held at an old pass after its last ask ended, until the next minute's edge)
+const _chanForget = shallowReactive({});
 const _chanErr = shallowReactive({});               // channel -> the server's own words for an ask it could not honour (the layer that owns the rule raised them; nothing in between rewrote them), cleared when a value lands on the channel
 // immediately, and the calculation for the new input should begin immediately" - one task system on both sides, never a cancel per
 // feature). A CHANNEL is the control state an ask serves (the tiling derive, the colour derive, the List's query, the chart's window,
@@ -1388,7 +1390,7 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
   }
   function taskTouch(channel, ok, answered) {        // the need running now asks this channel (or finds it answered): the ask is its own while it keeps asking it; ok = the answer at hand is a value, so no error of this channel stands
     needAsk(channel);
-    if (ok && channel in _chanErr) { delete _chanErr[channel]; }
+    if (ok && channel in _chanErr) { delete _chanErr[channel]; delete _chanForget[channel]; }
     const t = answered === undefined ? null : tasks[channel];
     if (t && t.key !== answered) { taskCancel(channel); }
   }
@@ -1408,7 +1410,7 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
     taskTouch(channel);
     if (old && old.key === key) { return old; }     // the same ask already in flight on the channel
     if (old) { taskCancel(channel); }
-    if (channel in _chanErr && errOf[channel] !== key) { delete _chanErr[channel]; }
+    if (channel in _chanErr && errOf[channel] !== key) { delete _chanErr[channel]; delete _chanForget[channel]; }
     const job = o.job || ("t" + _pageId + "-" + (++taskN)), ctrl = new AbortController(), heavy = o.heavy !== false;
     const me = { key, job, ctrl, heavy, queued: false, pane: needPane(), url, since: Date.now(), open: opening };   /* url + since: the ring's frame names the asks in flight and their age */
     let settle, fail;
@@ -1420,7 +1422,7 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
         .then(d => {
           if (tasks[channel] !== me) { settle({ aborted: true }); return; }   // A CANCELLED ASK NEVER LANDS (2026-11-10): its body may have been read before the cancel - pointless all the same (only a cancel takes a task off its channel)
           drop(channel);
-          if (d && d.error && !d.aborted) { _chanErr[channel] = String(d.error); errOf[channel] = key; } else if (!(d && d.aborted) && channel in _chanErr) { delete _chanErr[channel]; }   // the channel's error: the server's words, or cleared by a value
+          if (d && d.error && !d.aborted) { _chanErr[channel] = String(d.error); errOf[channel] = key; if (!d.transient && o.forget) { _chanForget[channel] = o.forget; } else { delete _chanForget[channel]; } } else if (!(d && d.aborted) && channel in _chanErr) { delete _chanErr[channel]; delete _chanForget[channel]; }
           settle((d && d.aborted) ? { aborted: true } : d);
         })
         .catch(e => { if (tasks[channel] === me) { drop(channel); } if (ctrl.signal.aborted) { settle({ aborted: true }); } else { fail(e); } })
@@ -1435,14 +1437,30 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
   return { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task, taskLayer, pageOpens };
 })();
 onUnasked = taskCancel;                            // a channel no need asks any more: its task stopped at once
+function askAgain(channel) {
+  const f = _chanForget[channel];
+  if (!f) { return false; }
+  delete _chanForget[channel]; delete _chanErr[channel];
+  f();
+  return true;
+}
+function askAgainButton(channel) {                 // the one control for it, beside the words wherever they stand
+  const b = document.createElement("button");
+  b.className = "askAgain"; b.textContent = "ask again"; b.title = "ask the server again for this";
+  b.addEventListener("click", ev => { ev.stopPropagation(); askAgain(channel); });
+  return b;
+}
 uiView("the panes' error lines", () => {          // EACH PANE'S ERROR LINE: the server's words for the asks its needs make now (AN ERROR TRAVELS UP UNTOUCHED AND IS SHOWN AT THE PANE THAT ASKED); the same words once
   const out = {};
-  for (const ch of Object.keys(_chanErr)) { const who = ASKED[ch]; if (!who) { continue; } for (const p of who.split(",")) { if (p && !(out[p] || (out[p] = [])).includes(_chanErr[ch])) { out[p].push(_chanErr[ch]); } } }
+  for (const ch of Object.keys(_chanErr)) { const who = ASKED[ch]; if (!who) { continue; } for (const p of who.split(",")) { const L = p ? (out[p] || (out[p] = [])) : null; if (L && !L.some(x => x.msg === _chanErr[ch])) { L.push({ msg: _chanErr[ch], ch, again: !!_chanForget[ch] }); } } }
   return out;
 }, V => {
   for (const pane in DOCK_EL) {
     const msgs = V[pane] || [], host = DOCK_EL[pane](), el = msgs.length ? paneErrLine(pane) : (host && host.querySelector(":scope > .paneErr"));
-    if (el) { el.textContent = msgs.join("  \u00b7  "); el.style.display = msgs.length ? "" : "none"; }
+    if (!el) { continue; }
+    el.textContent = "";
+    msgs.forEach((m, j) => { if (j) { el.appendChild(document.createTextNode("  \u00b7  ")); } el.appendChild(document.createTextNode(m.msg)); if (m.again) { el.appendChild(askAgainButton(m.ch)); } });
+    el.style.display = msgs.length ? "" : "none";
   }
 });
 function paneErrLine(pane) {                       // the pane's one error line, under its panel's top (made once)
@@ -1474,12 +1492,12 @@ function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // ASK AND READ: -
   const k = deriveKey(name, set, i, w, cw, res, cwres), ch = "derive:" + (chan || name + "|" + set), thr = k == null ? null : readThrough(i, w, res);
   if (k == null) { return null; }                 // its stretch not known yet: asked once the size's slots land
   if (k in _deriveCache) { taskTouch(ch, true, k); return _deriveCache[k]; }
-  if (k in _deriveRefused) { taskTouch(ch, false, k); if (_chanErr[ch] !== _deriveRefused[k]) { _chanErr[ch] = _deriveRefused[k]; } return null; }
+  if (k in _deriveRefused) { taskTouch(ch, false, k); if (_chanErr[ch] !== _deriveRefused[k]) { _chanErr[ch] = _deriveRefused[k]; } if (!_chanForget[ch]) { _chanForget[ch] = () => { delete _deriveRefused[k]; }; } return null; }
   taskTouch(ch);   // answered: its words stand on the pane's line while this address is the one asked
   if (_deriveBusy[k] || _deriveErr[k]) { return null; }   // in flight; or a failure standing at this address - asked again when it expires (deriveFailed)
   _deriveBusy[k] = true;
   const jb = paneJob("map", askWords(chan, measureWords(name), String(w)) + (cw ? " · crowd " + cw : ""), k);
-  task(ch, k, `/derive?name=${encodeURIComponent(name)}&set=${set}&b=${i}${thr === "" ? "" : "&through=" + thr}&${String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job }).promise   /* THE STRETCH: as of the cursor's moment; the window a signed size the server lays by the one cut, or since a moment */
+  task(ch, k, `/derive?name=${encodeURIComponent(name)}&set=${set}&b=${i}${thr === "" ? "" : "&through=" + thr}&${String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job, forget: () => { delete _deriveRefused[k]; } }).promise   /* THE STRETCH: as of the cursor's moment; the window a signed size the server lays by the one cut, or since a moment */
     .then(d => {
       delete _deriveBusy[k]; jb.stop();
       if (d && d.aborted) { return; }              // superseded (our abort, or the server's word): discard, never cache - the newer ask owns the frame
@@ -1507,7 +1525,7 @@ function lineagesGet(set, b, win, res, cad) {
   if (hit && !(hit.retryAt && performance.now() > hit.retryAt)) { taskTouch(ch, !hit.err, hit.retryAt ? undefined : k); return hit; }
   taskTouch(ch);
   if (taskFlying(ch, k)) { return hit || null; }
-  task(ch, k, `/lineages?set=${set}&b=${b}&win=${encodeURIComponent(win)}&res=${encodeURIComponent(res)}&cad=${encodeURIComponent(cad)}`).promise
+  task(ch, k, `/lineages?set=${set}&b=${b}&win=${encodeURIComponent(win)}&res=${encodeURIComponent(res)}&cad=${encodeURIComponent(cad)}`, { forget: () => { delete _lineCache[k]; } }).promise
     .then(d => {
       if (d && d.aborted) { return; }
       _lineCache[k] = d.error ? { err: d.error, lineages: [], ...(d.transient ? { retryAt: performance.now() + 4000 } : {}) } : d.computing ? { computing: true, done: d.done, total: d.total, left: d.left == null ? null : d.left, lineages: [], retryAt: performance.now() + 5000 } : { lineages: d.lineages || [], b: d.b };
@@ -1530,7 +1548,7 @@ function superGet(set, i, win, res) {
   taskTouch(ch);                                   // one ask at a time: a moved cursor supersedes the one in flight at once
   if (taskFlying(ch, k)) { return null; }
   const jb = paneJob("map", "the grouping: superclusters over " + ctlWords("cmWindow"), k);
-  task(ch, k, `/superclusters?set=${set}&as_of=${i}&window=${encodeURIComponent(win)}&res=${encodeURIComponent(res)}`, { job: jb.job }).promise
+  task(ch, k, `/superclusters?set=${set}&as_of=${i}&window=${encodeURIComponent(win)}&res=${encodeURIComponent(res)}`, { job: jb.job, forget: () => { delete _superCache[k]; } }).promise
     .then(d => { jb.stop(); if (d && d.aborted) { return; } if (d.error && d.transient) { cacheFailed(_superCache, k, { err: d.error, sets: [] }); return; } _superCache[k] = markRaw(d.error ? { err: d.error, sets: [] } : { sets: d.sets }); })   // superseded: not a failure, nothing kept
     .catch(e => { jb.stop(); cacheFailed(_superCache, k, { err: "the superclusters' reply could not be read (" + String(e && e.message || e) + ")", sets: [] }); });
   return null;
@@ -1543,7 +1561,7 @@ function rankingGet(set, i, measure, w, cw, res, cwres) {   // THE RANKING A RAN
   taskTouch(ch);                                   // one ranking ask at a time: a moved cursor supersedes the one in flight at once
   if (taskFlying(ch, k)) { return null; }
   const jb = paneJob("map", "the grouping: ranked baskets by " + measureWords(measure), k);
-  task(ch, k, `/ranking?set=${set}&as_of=${i}&measure=${encodeURIComponent(measure)}&window=${encodeURIComponent(String(w).replace(/^[-+]/, ""))}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job }).promise
+  task(ch, k, `/ranking?set=${set}&as_of=${i}&measure=${encodeURIComponent(measure)}&window=${encodeURIComponent(String(w).replace(/^[-+]/, ""))}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job, forget: () => { delete _basketRankCache[k]; } }).promise
     .then(d => { jb.stop(); if (d && d.aborted) { return; } if (d.error && d.transient) { cacheFailed(_basketRankCache, k, { err: d.error, names: [], vals: {} }); return; } _basketRankCache[k] = markRaw(d.error ? { err: d.error, names: [], vals: {} } : { names: d.names, vals: Object.fromEntries(d.names.map((t, j) => [t, d.values[j]])), why: d.why }); })
     .catch(e => { jb.stop(); cacheFailed(_basketRankCache, k, { err: "the ranking's reply could not be read (" + String(e && e.message || e) + ")", names: [], vals: {} }); });
   return null;
@@ -2366,7 +2384,7 @@ function lazyStore(urlOf, land, onLand, opts) {
         }
       });
     }
-    const tk = task(channel, key, url, { job: entry._job });   // the ask as a task on its channel: the fetch and the server's job
+    const tk = task(channel, key, url, { job: entry._job, forget: () => { const e = st.map[key]; if (e && e.err) { delete st.map[key]; st.seq++; } } });   // the ask as a task on its channel: the fetch and the server's job
     entry._ctrl = tk.ctrl;
     tk.promise
       .then(d => { if (st.map[key] !== entry) { return; } if (d && d.aborted) { delete st.map[key]; st.seq++; return; } settle(key, (d && d.error) ? (d.transient ? { err: String(d.error), transient: true, at: performance.now() } : { err: String(d.error) }) : land(d), args); })   // {aborted}: superseded (our abort, or the server's word) - forget it, a later ask refetches
@@ -6676,7 +6694,7 @@ function listGet(q) {                              // ASK AND READ a List query:
   if (_rankSrvBusy[q.key]) { return null; }
   _rankSrvBusy[q.key] = true;
   const jb = paneJob("rank", q.label, q.key);
-  task("rank", q.key, q.url, { job: jb.job }).promise
+  task("rank", q.key, q.url, { job: jb.job, forget: () => { delete _rankSrv[q.key]; } }).promise
     .then(d => { delete _rankSrvBusy[q.key]; jb.stop(); if (d && d.aborted) { return; } if (d.error && d.transient) { cacheFailed(_rankSrv, q.key, { error: d.error }); return; } _rankSrv[q.key] = markRaw(q.rows ? (d.error ? { error: d.error } : (d.rows || [])) : d); })   // superseded: the newer ask owns the List
     .catch(e => { delete _rankSrvBusy[q.key]; jb.stop(); cacheFailed(_rankSrv, q.key, { error: "the reply could not be read (" + (e && e.message || e) + ")" }); });   // said, and asked again after 4 s
   return null;
@@ -9269,7 +9287,7 @@ function btModelOf() {                             // THE RUN: as landed, or wha
   if (F.empty) { return { state: "nothing", sk: F.sk }; }
   const e = _btS.at(...F.args);
   if (!e || e.loading) { return { state: "loading", sk: F.sk, sig: F.sig, la: F.la, lb: F.lb, prog: (e && e.prog) || null }; }
-  if (e.err) { return { state: "failed", sk: F.sk, err: e.err }; }
+  if (e.err) { return { state: "failed", sk: F.sk, err: e.err, ch: "store:" + _btS.key(...F.args) }; }
   return { state: "ready", sk: F.sk, sig: F.sig, E: e };
 }
 const btModel = derive(btModelOf);
@@ -9345,7 +9363,7 @@ const stratPanel = derive(() => {                  // THE PANEL'S MODEL: the run
   if (M.state === "ready" || (M.state === "loading" && K)) {
     return { R: K, runBench: sigHoldsStock(K.sk, K.sig) ? "buy & hold" : benchWord(_benchPick) };   // the legend and the title name the SHOWN run's benchmark until the next run lands
   }
-  if (M.state === "failed") { return { blank: '<span style="color:var(--down)">backtest failed: <span class="btErr"></span></span>', err: M.err, empty: false }; }   // the server's words, as text (the view writes them): never read as markup
+  if (M.state === "failed") { return { blank: '<span style="color:var(--down)">backtest failed: <span class="btErr"></span></span>', err: M.err, ch: M.ch, empty: false }; }   // the server's words, as text (the view writes them): never read as markup
   const blank = M.state === "nothing" ? (sk.startsWith("mix:") ? '<span class="muted">a new mix: give it its sleeves and save it</span>' : '<span class="muted">Signal test — an indicator trades one stock: pin a stock and pick its signal, or pick a strategy with its own universe</span>')
     : M.state === "empty" ? '<span class="muted">no strategy — pick one above to backtest it</span>'
     : "&nbsp;";                                  // a first run on its way: an empty slot under the pane's bar
@@ -9367,7 +9385,7 @@ uiView("the strategy panel's head", () => {        // THE HEAD: the run's self-l
 uiView("the strategy panel's list", () => {        // THE LIST: a basket's holdings at the window's end or its ledger; a single name's trades
   const P = stratPanel.value;
   if (!P) { return null; }
-  if (P.blank) { return { blank: true, err: P.err }; }
+  if (P.blank) { return { blank: true, err: P.err, ch: P.ch, again: !!(P.ch && _chanForget[P.ch]) }; }
   const E = P.R.E, bt = E.bt, kind = bt.basket ? (_panelList === "ledger" ? "ledger" : "holdings") : "trades";
   const show = kind === "ledger" ? Math.min(_ledShow, E.ledger.ev.length) : 0;
   const tks = kind === "trades" ? bt.legs.map(L => L.ticker) : kind === "holdings" ? Object.keys((typeof bt.held[bt.b] === "object" && bt.held[bt.b]) || {}) : E.ledger.ev.slice(0, show).map(e => e.tk);
@@ -9376,7 +9394,7 @@ uiView("the strategy panel's list", () => {        // THE LIST: a basket's holdi
   if (!V) { return; }
   if (V.blank) {                                   // A RUN THE SERVER REFUSED: its words whole where the run would be listed (the head's one line cuts them), as text
     $("tradesHdr").textContent = ""; $("tradesList").innerHTML = "";
-    if (V.err != null) { const w = document.createElement("div"); w.className = "btErrWhole"; w.textContent = V.err; $("tradesList").appendChild(w); }
+    if (V.err != null) { const w = document.createElement("div"); w.className = "btErrWhole"; w.textContent = V.err; if (V.again) { w.appendChild(askAgainButton(V.ch)); } $("tradesList").appendChild(w); }
     return;
   }
   if (V.kind === "ledger") { renderLedger(V); } else if (V.kind === "holdings") { renderHoldings(V); } else { renderTradeList(V); }
