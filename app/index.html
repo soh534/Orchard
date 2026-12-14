@@ -4959,10 +4959,11 @@ function tradesLayer(bv, legs, adds, mixS = []) {                // the strategy
   const tc = activeInds.find(d => d.key === "trades" && d.auto);
   if (!tc || tc.hide || !panelOpen || !bv || !bv.n || (!(legs && legs.length) && !(adds && adds.length))) { return null; }
   const at = ms => { const k = barHolding(bv, ms), g = _slotBegunBy(bv, ms); return k >= 0 || g < 0 || g + 1 >= bv.n ? k : g + 1; }, markers = [], vlines = [], trades = [];   // A MOMENT BETWEEN CANDLES LIES ON THE CANDLE AFTER IT (trades.candle_of's law; 2026-11-05, the board's rows short by each first trade: a carried leg's moment is its candle's on the book's own grid, which a chart of finer candles has between two of its own)
+  const endedAt = ms => { let lo = 0, hi = bv.n - 1, k = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (bv.ends[m] <= ms) { k = m; lo = m + 1; } else { hi = m - 1; } } return k; };   // the last bar ended by a moment (-1 before the first): where a value known at that moment was made
   const ownS = !!(bv.src && bv.src.own);             // an OWN-MOVES chart: the fills are REAL dollars but the axis is the residual path — a mark sits ON the drawn series at its bar (WHEN the trade happened); the outcome % stays the real one (L.ret), never re-read from the synthetic levels
   const lv = (bar, real) => (ownS ? bv.c[bar] : real);
   for (const L of (legs || [])) {
-    const ai = at(L.inT), bi = at(L.outT);
+    const ai = at(L.inT), bi = L.why === "open" ? endedAt(L.outT) : at(L.outT);
     const carried = ai < 0 && _slotBegunBy(bv, L.inT) < 0;   // A LEG ENTERED BEFORE THE CHART'S FIRST CANDLE IS ON THE CHART (2026-11-05, the board's rows short by each first trade): its box from the left edge, its entry its own, as a chip's; no mark where its fill is off the chart
     if (ai < 0 && !carried) { continue; }
     if (ai >= 0) { markers.push({ t: ai, v: lv(ai, L.inPrice), dir: L.short ? "down" : "up", color: L.short ? tone("short") : tone("long") }); }
