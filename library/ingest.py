@@ -11,13 +11,16 @@ traded, never patched; the build applies every split by security identity, libra
 SAME code path, no cold-start branch; progress is real counts, and the report says what happened.
 
 THE CALENDAR (2026-10-02): the exchange's own (exchange_time - XNYS: holidays and early closes), from START through the last
-session closed. THE STATES OF A SESSION THE ARCHIVE DOES NOT HOLD (2026-12-15), each derived from the calendar, the instance's
-now, the archive and the feed's answer on record (FEED_ANSWERS) - never from what one process remembers: a session closed and not yet
-settled (candles_archive.settled_at, the one definition) is NOT SETTLED - not expected, nothing asks it; after the last session held, a
-settled one with no answer on record is NOT ASKED YET (due since its settling), one the feed answered "not posted" at T is AWAITING THE FEED
-(asked again UNPOSTED_COOLDOWN after T) - neither blocks a build, which goes through the last session held, and a tail of several is the
-same; a session lacking with a held session after it is MISSING and blocks every build. (It was SPY's daily bars, kept as calendar.json -
-which said "which sessions exist" and "what the feed posted" in one file; the two agreed with XNYS on all 2,199 sessions.) The browser's
+session closed. Whether Polygon has POSTED a session is the feed's own answer, asked when the store fetches it: a session at the end
+the feed has not posted yet is AWAITING THE FEED - it neither blocks a build nor counts as missing, and is asked again after
+UNPOSTED_COOLDOWN; a session the feed has posted but the store lacks, or any hole, is MISSING. THE STATES OF A SESSION THE ARCHIVE DOES
+NOT HOLD are derived from that call (2026-12-15), each from the calendar, the instance's now, the archive and the feed's answer on
+record (FEED_ANSWERS) - never from what one process remembers: a session closed and not yet settled (candles_archive.settled_at, the one
+definition) is NOT SETTLED - not expected, nothing asks it; after the last session held, a settled one with no answer on record is NOT
+ASKED YET (due since its settling), one the feed answered "not posted" at T is AWAITING THE FEED - neither blocks a build, which goes
+through the last session held, and a tail of several is the same; a session lacking with a held session after it is MISSING and blocks
+every build. (It was SPY's daily bars, kept as calendar.json - which said "which sessions exist" and "what the feed posted" in one file;
+the two agreed with XNYS on all 2,199 sessions.) The browser's
 date axis is the DATASET's calendar = the store's sessions at build time.
 
 Civility: at most PARALLEL grouped calls in flight; the calendar / an unposted session / the splits feed

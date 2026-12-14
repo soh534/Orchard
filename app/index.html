@@ -1183,18 +1183,14 @@ function dataStatusModel() {                         // THE DATA CHIP'S VIEW-MOD
   const checkedTxt = checkedAt ? checkedAt.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }) : "";   // the moment it was checked, with its date
   const srv = _dsSeen === false ? " · no server" : checkedAt ? " · checked " + checkedTxt : "";
   if (!d && loc && loc.behind > 0) {                 // NO SERVER ANSWERS (opened from disk, /datastatus unread): the page's own clock verdict, RED and loud. Where a server answers, it computes what is expected (refresh.reach) and the chip renders that
-    const spr = d && d.progress;                     // ...but an honestly WORKING server shows its progress: the red fact + the live activity (a frozen status still renders bare BEHIND)
-    const fixing = !d ? "" : d.state === "building" ? " · building the dataset now"
-      : d.state === "syncing" ? " · syncing now — " + (spr && spr.total ? spr.done + " of " + spr.total + " " + (spr.phase || "sessions") : "checking the calendar")
-      : "";
     V.html = '<span style="color:var(--down)">●</span> data → ' + loc.last + " · " + (loc.more ? "over " : "") + loc.behind
-      + " session" + (loc.behind > 1 || loc.more ? "s" : "") + " BEHIND · latest " + loc.exp + fixing + srv;
+      + " session" + (loc.behind > 1 || loc.more ? "s" : "") + " BEHIND · latest " + loc.exp + srv;
     V.title = "the dataset ends " + loc.last + " but " + loc.exp + " has closed — " + loc.behind
       + " completed session(s) missing." + (_dsSeen === false
         ? (location.protocol === "file:"
            ? " index.html was opened directly from disk (file://), so no server is involved and nothing can refresh — launch it with launch.bat."
            : " Its /datastatus reply could not be read.")
-        : (d && d.retry_s ? " The server refreshes every " + Math.round(d.retry_s / 60) + " min;" : "") + " click to reload.");
+        : " click to reload.");
     V.reload = true;
     return V;
   }
