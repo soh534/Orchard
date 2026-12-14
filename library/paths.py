@@ -109,12 +109,15 @@ def kinds(state=None):
 
 
 def _granted():
-    """THIS PROCESS'S GRANT, read once at its birth -> a frozenset of GRANT_WORDS (empty: none). The words are the ones the supervisor named for the duty
-    it started (ORCHARD_GRANT, handed down unchanged to what that duty starts); they count only while the supervisor its pid file names
-    (ORCHARD_GRANT_SUP, the supervisor's pid file: a release kept across the supervisor's restart reads the one that stands there now) runs and the
-    process that started this one (ORCHARD_SUP_PID) runs, and never in a frozen process (exchange_time.frozen: a
-    proving instance reads the machine's data as it stood, it writes none). A rig, a gate's rig, the gate's suite, the nightly, the standing proving
-    server, a bench and a session's process are named none."""
+    """THIS PROCESS'S GRANT, read once at its birth -> a frozenset of GRANT_WORDS (empty: none). The words are a duty's: the supervisor names them
+    where it names the duty (ORCHARD_GRANT), and they are handed down unchanged to what the duty starts. WHO VOUCHES FOR THEM is the process that
+    holds them and started this one's tree: for the process the supervisor itself names, the supervisor its pid file names (ORCHARD_GRANT_SUP),
+    running, with this process's own starter (ORCHARD_SUP_PID) running; for anything further down, the process that held them when it started
+    this one - it says so in its own environment as it reads its grant (ORCHARD_GRANT_BY: itself), so a release kept across the supervisor's
+    restart vouches for the children it starts while no supervisor runs. Either way this process must be a descendant of who vouches (procs.tree:
+    the system's own table), so a copied environment outside that tree holds none; and a frozen process holds none (exchange_time.frozen: a
+    proving instance reads the machine's data as it stood, it writes none). A rig, a gate's rig, the gate's suite, the nightly, the standing
+    proving server, a bench and a session's process are named none."""
     words = frozenset(w for w in (os.environ.get("ORCHARD_GRANT") or "").split(",") if w)
     if not words:
         return frozenset()
@@ -124,12 +127,18 @@ def _granted():
     import procs
     if XT.frozen():
         return frozenset()
-    try:
-        sup = procs.heard(Path(os.environ["ORCHARD_GRANT_SUP"]).read_text(encoding="utf-8")) if os.environ.get("ORCHARD_GRANT_SUP") else None
-    except OSError:
-        sup = None
-    if not procs.running(sup) or not procs.running(procs.starter(os.environ.get("ORCHARD_SUP_PID"))):
+    if os.environ.get("ORCHARD_GRANT_BY"):
+        who = procs.heard(os.environ["ORCHARD_GRANT_BY"])          # the holder that started this tree, as it said itself
+    else:
+        try:
+            who = procs.heard(Path(os.environ["ORCHARD_GRANT_SUP"]).read_text(encoding="utf-8")) if os.environ.get("ORCHARD_GRANT_SUP") else None
+        except OSError:
+            who = None
+        if not procs.running(procs.starter(os.environ.get("ORCHARD_SUP_PID"))):
+            return frozenset()
+    if not procs.running(who) or procs.me() not in procs.tree(who):
         return frozenset()
+    os.environ["ORCHARD_GRANT_BY"] = procs.said(procs.me())       # what this process starts holds what it holds, while it runs and is their ancestor
     return words
 
 

@@ -736,6 +736,14 @@ def gate_rigs(wt):
     return res
 
 
+def switch_said(sha, was, said):
+    """WHAT A RELEASE SWITCH IS, derived from its two commits: None for a landing (another commit answers); for the same commit answering again, the
+    release replaced to hold its grant, in words - the words the one it replaced said it held and the words named."""
+    if sha != was:
+        return None
+    return "the release on %s replaced to hold its grant: it said %s, the supervisor names %s - no commit came" % (sha[:7], "none" if not said else ", ".join(said), ", ".join(sorted(SERVER_GRANT)))
+
+
 def suite_state():
     """THE STATE THIS SUPERVISOR GIVES ITS SUITES (the gate's and the nightly's): its own folder, so their run logs stand across gates (suite.py)."""
     return sup_dir() / "suite"
@@ -744,7 +752,7 @@ def suite_state():
 def named(kid_env, grant):
     """A CHILD'S ENVIRONMENT WITH ITS DUTY'S GRANT AND NO OTHER (paths.grant reads it at the child's birth): the words named for it, the pid file of
     the supervisor they count under and its starter - or, named none, no grant at all, whatever the environment it was built from held."""
-    out = {k: v for k, v in kid_env.items() if k not in ("ORCHARD_GRANT", "ORCHARD_GRANT_SUP")}
+    out = {k: v for k, v in kid_env.items() if k not in ("ORCHARD_GRANT", "ORCHARD_GRANT_SUP", "ORCHARD_GRANT_BY")}
     if grant:
         out["ORCHARD_GRANT"] = ",".join(sorted(grant))
         out["ORCHARD_GRANT_SUP"] = str(sup_dir() / "supervisor.pid")
@@ -1217,6 +1225,7 @@ class Versions:
                 self.retired.append((nxt, d, port))
             return False
         old, old_port, old_sha = self.current, self.port, self.sha
+        was_said = (self.listed.get(old_port) or {}).get("grant")      # the words the release it replaces said it held
         nxt.argv += ["--front", str(self.front)]       # from now on a crash of this one binds the port itself, in the foreground
         nxt.env["ORCHARD_PRIORITY"] = env.FOREGROUND
         nxt.blocked = old.blocked
@@ -1227,17 +1236,21 @@ class Versions:
         self.retired.append((old, Path(old.cwd).parent, old_port))
         self.refused_once = {sha: {"at": now_s(), "asks": verdict["refused_once"]}} if verdict.get("refused_once") else {}   # what a person reads of a landing that held nothing: its refusals that stopped when asked again
         kept_write(self.once_kept, self.refused_once)
-        self._release_notes(sha, old_sha, time.time() - t0, verdict)
-        glog.write("%s answers now, %.0f s after the gate: %s" % (sha[:7], time.time() - t0, json.dumps({k: verdict[k] for k in landing.SAID if k in verdict})[:900]))
-        self.log.write("landing %s: answers now" % sha[:7])
+        what = switch_said(sha, old_sha, was_said)
+        self._release_notes(sha, old_sha, time.time() - t0, verdict, what)
+        glog.write("%s answers now, %.0f s after the gate: %s" % (sha[:7], time.time() - t0, json.dumps({k: verdict[k] for k in landing.SAID if k in verdict})[:900]) if what is None
+                   else "%s answers now, %.0f s after it was stood: %s" % (sha[:7], time.time() - t0, what))
+        self.log.write("landing %s: answers now" % sha[:7] if what is None else "release %s: answers now - %s" % (sha[:7], what))
         return True
 
-    def _release_notes(self, sha, was, secs, verdict):
+    def _release_notes(self, sha, was, secs, verdict, what=None):
         """THE RELEASE NOTES AND THE LANDING'S REPORT, WRITTEN BY THE PIPELINE (2026-11-06): what landed (each commit's first line since the version before), when, what its warm measured. A line of releases.jsonl, read by the status."""
         r = self.git("log", "--format=%h %s", "%s..%s" % (was, sha)) if was else None
         commits = [ln[:200] for ln in (r.stdout.splitlines() if r is not None and r.returncode == 0 else [])]
         note = {"at": now_s(), "sha": sha, "from": was, "after_gate_s": round(secs), "commits": commits,
                 "warm": {k: verdict.get(k) for k in landing.SAID}}
+        if what is not None:                            # a switch that is no landing says what it is: no commit came, the release was replaced
+            note["replaced"] = what
         try:
             fileio.append_line(sup_dir() / "releases.jsonl", json.dumps(note))
         except OSError as ex:
@@ -3114,10 +3127,17 @@ def _versions_rig(check, tmp, py):
         said.clear()
         replaced = w.stand("bbb")
         names_w = [s_[0] for s_ in said]
+        notes_w = [json.loads(x) for x in (sup_dir() / "releases.jsonl").read_text(encoding="utf-8").splitlines()]
         check("A RELEASE THAT HOLDS ANOTHER GRANT IS REPLACED BY THE SAME SWITCH: the release answering on the commit at the head, saying it holds none where this supervisor names "
               "it world, own, books and kept, has its own commit stood beside it - warmed, the port handed, the old one told to leave - and the one answering holds the named words",
               replaced and names_w == ["provision", "up", "up", "warm", "hand", "leave"] and said[-1] == ("leave", port_w) and w.sha == "bbb" and w.port != port_w
               and w.children[0] is not cur_w and w.holds_named(), said)
+        check("A SWITCH THAT IS NOT A LANDING SAYS WHAT IT IS: its note (and the status that reads it) and its log line says the release on the same commit was replaced to hold its grant - the words it said "
+              "and the words named - where a landing's note says none of that",
+              notes_w[-1]["sha"] == notes_w[-1]["from"] == "bbb" and notes_w[-1].get("replaced") == switch_said("bbb", "bbb", [])
+              and "it said none, the supervisor names books, kept, own, world" in (notes_w[-1].get("replaced") or "") and w.status()["releases"][-1].get("replaced") == notes_w[-1]["replaced"]
+              and "replaced" not in notes[-1] and switch_said("bbb", "aaa", []) is None
+              and "release bbb: answers now - the release on bbb replaced to hold its grant" in w.log.path.read_text(encoding="utf-8"), notes_w[-1])
         said.clear()
         check("...and one that holds them is asked nothing again", w.stand("bbb") and not said, said)
         saying["*"] = None                               # every release this supervisor starts says it holds nothing (the grant's fault, by hand)
@@ -3534,6 +3554,33 @@ def _selftest():
           "computer's home its hand state's), the gate's suite and the nightly, a duty's environment frozen, with a stale starter, under a supervisor that no longer runs, and a session that copies "
           "a duty's words without its supervisor's pid file",
           none_ == {k_: "-|" + (str((rig_state(wt_) / "local" / "proving" / "kept").resolve()) if k_ == "a gate's rig" else proving_k) for k_ in none_}, none_)
+    # WHAT A HOLDER STARTS HOLDS WHAT IT HOLDS, WHILE IT RUNS AND IS ITS ANCESTOR: a real granted process (a duty, as the release is) whose supervisor
+    # then goes; the child it starts after that (a compute child born in the seconds between two supervisors) holds its words and keeps where it keeps
+    holder = ("import json, os, subprocess, sys; sys.path.insert(0, %r); import paths; print(json.dumps([sorted(paths.grant()), str(paths.KEPT), os.environ.get('ORCHARD_GRANT_BY')]), flush=True); "
+              "sys.stdin.readline(); q = %r; r = subprocess.run([sys.executable, '-c', q], capture_output=True, text=True, timeout=60); print(r.stdout.strip() or r.stderr.strip()[-200:], flush=True); "
+              "sys.stdin.readline()") % (str(ROOT / "library"), "import sys; sys.path.insert(0, %r); import paths; print(','.join(sorted(paths.grant())) or '-', paths.KEPT, sep='|')" % str(ROOT / "library"))
+
+    def held_after_gone(kid_env):
+        fileio.write_text(pidf_, procs.said(procs.me()))                 # its supervisor runs at its birth
+        h_ = subprocess.Popen([py, "-c", holder], cwd=str(ROOT), env=kid_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+        own = json.loads(h_.stdout.readline())
+        fileio.write_text(pidf_, "%d@%d" % (me_.pid, me_.born - 1))      # ...and is gone: the pid file names a supervisor no longer running
+        h_.stdin.write("\n")
+        h_.stdin.flush()
+        kid = h_.stdout.readline().strip()
+        copied = _granted(py, dict(kid_env, ORCHARD_GRANT_BY=own[2])) if own[2] else None   # its environment, copied by a process outside its tree while it runs
+        h_.stdin.write("\n")
+        h_.stdin.flush()
+        h_.wait(timeout=60)
+        return own[0], kid, copied
+    words_h, kid_h, copied_h = held_after_gone(dict(refresh_.environ(), ORCHARD_LOCAL=str(LOCAL)))
+    fileio.write_text(pidf_, "%d@%d" % (me_.pid, me_.born - 1))
+    words_n, kid_n, _c = held_after_gone(dict(landing_env(ORCHARD_LOCAL=str(LOCAL)), ORCHARD_GRANT="world,kept"))   # a starter that holds none, its words copied in
+    pidf_.unlink()
+    check("WHAT A HOLDER STARTS HOLDS WHAT IT HOLDS, READ BACK FROM REAL PROCESSES: a child started by a granted duty after that duty's supervisor has gone holds the duty's words "
+          "and keeps in the machine's kept root; the same child under a starter that holds none holds none; the holder's environment copied by a process outside its tree holds none",
+          words_h == ["kept", "world"] and kid_h == "kept,world|" + machine_k and copied_h == "-|" + proving_k and words_n == [] and kid_n == "-|" + proving_k,
+          (words_h, kid_h, copied_h, words_n, kid_n))
     stood_ = {"the nightly suite": _stood(py, landing_env()), "a gate's suite": _stood(py, dict(landing_env(), ORCHARD_LOCAL=str(LOCAL)))}
     check("THE LANDING'S SUITES STAND IN THE BACKGROUND, READ BACK FROM A REAL PROCESS (landing_env, the environment of the gate, its suite, the nightly and the warm)",
           stood_ == {"the nightly suite": env.BACKGROUND, "a gate's suite": env.BACKGROUND}, stood_)
