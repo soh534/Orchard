@@ -3584,7 +3584,7 @@ def _world_for_rig(check, tmp, py):
     for d_ in ("app", "library"):
         shutil.copytree(HERE.parent / d_, cand / d_, ignore=shutil.ignore_patterns("__pycache__"))
     pp = cand / "library" / "paths.py"
-    pp.write_text(pp.read_text(encoding="utf-8").replace('WORLD = DERIVED / "world"', 'WORLD = DERIVED / "world_c"', 1), encoding="utf-8")
+    _names_world_c(pp)
     data = hand / "local"
     bare = {k_: v_ for k_, v_ in os.environ.items() if not k_.startswith("ORCHARD_") and k_ != "POLYGON_API_KEY"}
     theirs = json.loads(subprocess.run([py, str(HERE.parent / "library" / "paths.py"), "--locations"], capture_output=True, text=True, timeout=60,
@@ -3622,7 +3622,7 @@ def _world_for_rig(check, tmp, py):
           "to the vendor although the supervisor holds one",
           isinstance(got, list) and got[0] == ["kept", "new"] and got[1] == ["kept root", "world"] and Path(got[2]) == (data / "derived").resolve() and got[3].startswith("none: "), got)
     said_, filled = [], []
-    own, other = str(data / "derived" / "world"), str(data / "derived" / "world_c")
+    own, other = str(data / paths.WORLD.relative_to(paths.LOCAL)), str(data / "derived" / "world_c")   # the answering code's world where its paths name it
 
     class W(Versions):
         theirs = (own, "the answering code's")
@@ -3708,6 +3708,15 @@ def _world_for_rig(check, tmp, py):
     check("...and what a person reads of it moves while the pass is silent: a pass that says nothing for two seconds is read again and again, its seconds counting",
           v_silent == {"stands": True} and len(set(heard)) >= 3 and all("so far" in h_ for h_ in heard), (v_silent, heard))
 
+def _names_world_c(pp):
+    """A HAND CANDIDATE'S PATHS NAMES ANOTHER WORLD: its copy of paths.py with WORLD at derived/world_c, found where this code's paths names its world (paths.WORLD, one definition) - never a folder spelled here."""
+    here = 'WORLD = DERIVED / "%s"' % paths.WORLD.name
+    src = pp.read_text(encoding="utf-8")
+    if src.count(here) != 1:
+        raise AssertionError("the rig cannot find this code's world in paths.py as %r" % here)
+    pp.write_text(src.replace(here, 'WORLD = DERIVED / "world_c"', 1), encoding="utf-8")
+
+
 _HAND_WORLD = """import sys; sys.path.insert(0, sys.argv[1]); import json, ingest, identity as idn, index_list as ixl, world
 from pathlib import Path
 step, hand = sys.argv[2], Path(sys.argv[3])
@@ -3744,7 +3753,7 @@ def _fill_rig(check, tmp, py):
     for d_ in ("app", "library"):
         shutil.copytree(HERE.parent / d_, cand / d_, ignore=shutil.ignore_patterns("__pycache__"))
     pp = cand / "library" / "paths.py"
-    pp.write_text(pp.read_text(encoding="utf-8").replace('WORLD = DERIVED / "world"', 'WORLD = DERIVED / "world_c"', 1), encoding="utf-8")
+    _names_world_c(pp)
     root = hand / "machine"
     bare = {k_: v_ for k_, v_ in os.environ.items() if not k_.startswith("ORCHARD_") and k_ != "POLYGON_API_KEY"}
     henv = dict(bare, ORCHARD_LOCAL=str(root / "local"), ORCHARD_DATA=str(root / "data"), ORCHARD_COMPUTER=str(root / "computer"), ORCHARD_STATE=str(root / "state"))

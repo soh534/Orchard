@@ -1211,7 +1211,10 @@ def _selftest():
     (other / "library").mkdir(parents=True)
     src_p = (ROOT / "library" / "paths.py").read_text(encoding="utf-8")
     (other / "library" / "env.py").write_text((ROOT / "library" / "env.py").read_text(encoding="utf-8"), encoding="utf-8")
-    (other / "library" / "paths.py").write_text(src_p.replace('WORLD = DERIVED / "world"', 'WORLD = DERIVED / "world_other"', 1), encoding="utf-8")
+    named_here = 'WORLD = DERIVED / "%s"' % paths.WORLD.name             # the world's folder as this code's paths names it (one definition: paths.WORLD)
+    if src_p.count(named_here) != 1:
+        raise AssertionError("the rig cannot find this code's world in paths.py as %r" % named_here)
+    (other / "library" / "paths.py").write_text(src_p.replace(named_here, 'WORLD = DERIVED / "world_other"', 1), encoding="utf-8")
     on = dict(bare, ORCHARD_LOCAL=str(hand / "local"), ORCHARD_STATE=str(hand / "state"), ORCHARD_DATA=str(hand / "data"))
     named = [_json.loads(subprocess.run([sys.executable, str(c_ / "library" / "paths.py"), "--locations"], capture_output=True, text=True, timeout=60, env=on).stdout or "{}") for c_ in (ROOT, other)]
     r_st = subprocess.run([sys.executable, str(HERE / "refresh.py"), "--stands"], cwd=str(HERE), capture_output=True, text=True, timeout=300, env=on)
@@ -1240,7 +1243,7 @@ def _selftest():
     fresh = hand / "fresh"
     for d_ in ("app", "library"):
         _sh.copytree(ROOT / d_, fresh / d_, ignore=_sh.ignore_patterns("__pycache__"))
-    wf = hand / "local" / "derived" / "world" / "facts.json"
+    wf = hand / "local" / paths.WORLD.relative_to(paths.LOCAL) / "facts.json"   # this code's world on the hand root, where its paths name it
     wf.parent.mkdir(parents=True, exist_ok=True)
     wf.write_text(_json.dumps({"built": "2026-01-02T00:00:00", "code": _wo._facts_code(), "securities": [], "span": [0, 1]}), encoding="utf-8")
     _os.utime(wf, (1000.0, 1000.0))
