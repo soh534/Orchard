@@ -460,6 +460,7 @@ class _Series:
         self.src, self.name, self.size, self.cal = src, name, size, cal
         C = _c()
         self.cols = dict(C._empty_rows(ok=True), seen=np.empty(0, dtype=np.int64))   # each candle's seen beside it (candles.candle_seen)
+        self._ends = []                                       # cols["end"] as a list, appended as the columns are (known: a bisect per ask, no array)
         pre = XT.day_parts(cal)[0]
         if since is None:
             k = src.first(name, size)
@@ -501,6 +502,7 @@ class _Series:
             sn = C.seen_of(self.src.records(self.name), self.size, self.cal, ka, int(got.de[-1]))   # HOW FAR THE DATA REACHES IS THE RECORDS' WORD, read now
             cseen = C.candle_seen_of(C.Cover(None, sn, ka), self.cal, got.cols["start"], got.cols["end"])
         self.cols = dict(got.cols, seen=cseen, ok=cseen >= got.cols["end"])
+        self._ends = got.cols["end"].tolist()
         self._ds, self._de = got.ds, got.de
         self.missing = set(got.missing)
         self.to = got.to
@@ -605,6 +607,7 @@ class _Series:
         """Candles built, in time order after the ones before."""
         if len(got["start"]):
             self.cols = {f: np.concatenate([self.cols[f], got[f]]) for f in self.cols}
+            self._ends.extend(got["end"].tolist())
             self._ds = XT.days_of(self.cal, self.cols["start"])
             self._de = XT.days_of(self.cal, self.cols["end"] - 1)
 
@@ -614,7 +617,7 @@ class _Series:
 
     def known(self, now):
         """How many candles are known at `now`: those that have ended by now and that the data reaches, up to the first that it does not."""
-        n = int(np.searchsorted(self.cols["end"], now, side="right"))
+        n = bisect.bisect_right(self._ends, now)                  # the candles' ends as the build's own list: a fact of the series, the same for every clock that asks it
         if self._reach is None or self._reach[0] != len(self.cols["ok"]):          # the first candle the data does not reach, once per build
             short = np.flatnonzero(~self.cols["ok"])
             self._reach = (len(self.cols["ok"]), int(short[0]) if len(short) else len(self.cols["ok"]))
@@ -751,6 +754,7 @@ class Door:
         self._clock, self._src, self._cal = clock, WithLines(source), cal   # A UNIVERSE'S LINE is the world's, whatever source a run reads its securities from (2026-10-20)
         self._source = source
         self._series = {}
+        self._lived = set()                                  # the names whose birth this door's clock has passed (_born)
 
     def now(self):
         return self._clock.now
@@ -760,10 +764,16 @@ class Door:
         return self._cal
 
     def _born(self, name):
+        """A name read before it exists is a read of the future. Once this door's clock has passed its birth it is never asked again: the
+        clock is this door's alone and only moves forward (Clock), so what it has passed stays passed - the memory is the door's, never a
+        series' or a source's, which another run's clock may read."""
+        if name in self._lived:
+            return
         now = self._clock.now
         b = self._src.born(name)
         if b is not None and now < b:
             raise LookAhead("%s does not exist yet at %s: it exists from %s (the close its members were chosen at)" % (name, XT.wall(now), XT.wall(b)))
+        self._lived.add(name)
 
     def ended(self, name):
         """The moment a name's life ended, once it has by now (Source.ended); None while it lives: a life's end is no fact before it."""
@@ -1201,6 +1211,25 @@ def _selftest():
             series_of(tape_, "U", DAY, cal).extend(end_all)
     chk("A SERIES READ AGAIN CARRIES WHAT IT WAS BUILT FROM: one series for both pieces of a making; the second built nothing and holds the answers the first was given; a piece reading another name holds that name's alone",
         sa_ is sb_ and ("T", DAY) in ra_.line and rb_.line == ra_.line and set(rc_.line) == {("U", DAY)}, (sa_ is sb_, ra_.line, rb_.line, rc_.line))
+    # TWO CLOCKS OVER ONE SERIES: a series is shared by every piece of a making (series_of), so two runs - the second from an earlier start -
+    # read one build. What each knows is its own clock's: the later run's reads leave nothing on the series or the source that the earlier
+    # one's view reads as known; and a name the later clock has seen born is still unborn to the earlier one
+    born_at = XT.stretch(cal, dates[3], dates[3])[0]                             # T exists from the start of the fourth trading day
+    tape2_ = TapeSource({"T": [(DAY, days)]}, born={"T": born_at})
+    with KP_.holding():
+        late_ = Door(Clock(midnight(dates[6])), tape2_, cal)
+        early_ = Door(Clock(midnight(dates[3])), tape2_, cal)
+        unborn_ = Door(Clock(midnight(dates[1])), tape2_, cal)
+        v_late = late_.candles("T", DAY)
+        v_early = early_.candles("T", DAY)
+        shared = late_.series("T", DAY) is early_.series("T", DAY)
+        n_late, n_early = len(v_late), len(v_early)
+        past_early = raises(lambda: v_early[n_early]) and raises(lambda: v_early.at(dates[4])) and raises(lambda: v_early[0:n_early + 1])
+        late_.candles("T", DAY)                                                  # the later clock read again: nothing it read moves the earlier view's bound
+        again_early = len(early_.candles("T", DAY)) == n_early and [r["date"] for r in v_early][-1] == dates[3]
+        unborn = raises(lambda: unborn_.candles("T", DAY))
+    chk("TWO CLOCKS OVER ONE SERIES: a run at the seventh day's end and one at the fourth's read one shared build - each view bounded by its own moment (7 candles and 4), a read past the earlier one's bound LookAhead by index, by date and by a slice, read again after the later clock still 4; the name the later clock has seen born is unborn to a door at the second day (LookAhead)",
+        shared and n_late == 7 and n_early == 4 and past_early and again_early and unborn, (shared, n_late, n_early, past_early, again_early, unborn))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
