@@ -2344,12 +2344,21 @@ def _moved(root=None):
             CACHE_MOVED: max(_newest_mtime(paths.INGEST, lambda n: n == "splits_feed.json"), _newest_mtime(paths.EARN, is_fact), _newest_mtime(paths.QUARTERS, is_fact), _newest_mtime(paths.REF, is_fact))}
 
 
+def _world_matrix():
+    """The world matrix's json: the one cube stale() judges."""
+    return matrix_json("1D", SET)
+
+
 def read_now(root=None):
-    """WHAT THE WORLD'S BUILD READS, AS IT STANDS NOW -> a value equal at two moments exactly when nothing it reads moved between them: each shared
-    thing's last move (_moved) and the newest session the archive holds (a reply laid into no file yet moves nothing else). A process that made a
-    world from what it read compares this before and after."""
+    """WHAT stale() COMPARES, AS IT STANDS NOW -> a value equal at two moments exactly when nothing it compares moved between them: each shared
+    thing's last move (_moved), the newest session the archive holds (a reply laid into no file yet moves nothing else), and the clock as the
+    matrix reads it - the end of the last candle ended by now at the matrix's own cut (candles.last_ended: what its records reach moves when that
+    passes, with no file moved). A process that made a world from what it read compares this before and after."""
+    import candles
     import ingest
-    return dict(_moved(root), archive=ingest.store_status(root)["through"])
+    j = _world_matrix()
+    cut = fileio.read_json(j) if j.exists() else None
+    return dict(_moved(root), archive=ingest.store_status(root)["through"], clock=candles.last_ended(cut["size"], tuple(cut["parts"])) if cut else None)
 
 
 def stale(root=None):
@@ -2366,7 +2375,7 @@ def stale(root=None):
     for why, at in _moved(root).items():
         if at > fm:
             return ("facts", why)
-    j = matrix_json("1D", SET)
+    j = _world_matrix()
     if not j.exists():
         return ("matrix", "no world matrix yet")
     cur, facts = fileio.read_json(j), load_facts()
