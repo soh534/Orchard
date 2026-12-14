@@ -1086,9 +1086,9 @@ def _leg(G, t_, a):
     """A trade as the pane lists it: its candles and their moments (a trade entered before the grid its fill's), its entry, its closing
     price (its mark at the window's end while held), its gain (each part for its share), why it ended, whether it was entered by the
     window's start (carried), its parts when sold in parts."""
-    held = t_["why"] == "open"                                     # A FILL KEEPS ITS OWN MOMENT (2026-11-07, two readers of one book - the pane's run at its own candles, a chart's at the chart's): a leg's moments are its fills', on any grid; an open leg ends where it is marked, the window's last candle
+    held = t_["why"] == "open"                                     # A FILL KEEPS ITS OWN MOMENT (2026-11-07, two readers of one book - the pane's run at its own candles, a chart's at the chart's): a leg's moments are its fills', on any grid; an open leg ends where it is marked, the window's last candle - AT THE MOMENT ITS MARK IS KNOWN: the close of that candle, known at the candle's end (never its start: a mark shown before the entry it marks)
     leg = {"ticker": t_["key"], "inIdx": t_["a"], "inT": t_["t0"] // 1_000_000, "inPrice": t_["p0"], "outIdx": t_["end"],
-           "outT": _ms(G, t_["end"]) if held else t_["parts"][-1]["t"] // 1_000_000, "outPrice": t_["p1"],
+           "outT": int(G["ends"][t_["end"]]) // 1_000_000 if held else t_["parts"][-1]["t"] // 1_000_000, "outPrice": t_["p1"],
            "ret": None if t_["gain"] is None else t_["gain"] * t_["side"], "why": t_["why"], "short": t_["side"] < 0}
     if t_["a"] <= a:
         leg["carried"] = True
@@ -1714,7 +1714,8 @@ def _selftest():
             and sorted((e["kind"], e["idx"]) for e in ldW["ev"]) == [("buy", -1), ("sell", 0)],
             (btW["eq"], [(L_["inIdx"], L_["outIdx"]) for L_ in btW["legs"]], (btW["a"], btW["b"]), [(e["kind"], e["idx"]) for e in ldW["ev"]]))
         btG, _ = run_([F(2, "BUY", 100.0, "turn")], b=6)
-        chk("an open leg ends at the window's end (candle 6), marked at its close; its moments its candles' starts", L(btG) == [(2, 6, 100, 104, "open")] and btG["legs"][0]["inT"] == 2000 and btG["legs"][0]["outT"] == 6000, L(btG))
+        chk("an open leg ends at the window's end (candle 6), marked at its close: its entry at its fill's moment, its mark at the moment the close is known - candle 6's end, never its start (a mark shown before what it marks)",
+            L(btG) == [(2, 6, 100, 104, "open")] and btG["legs"][0]["inT"] == 2000 and btG["legs"][0]["outT"] == 7000, (L(btG), btG["legs"][0]["outT"]))
         btJ, ldJ = run_([F(2, "BUY", 96.0, "turn"), F(5, "SELL", 99.0, "turn-exit")])
         chk("a trade fill to fill: in at 96, out at 99, why signal; the book worth 100/96 at candle 2's close (marked there), 99/96 once sold; the ledger reconstructs it",
             L(btJ) == [(2, 5, 96, 99, "signal")] and near(btJ["eq"][2], 100 / 96) and near(btJ["eq"][5], 99 / 96) and near(btJ["eq"][11], 99 / 96) and abs(ldJ["resid"]) < 1e-12, (L(btJ), btJ["eq"][:6]))

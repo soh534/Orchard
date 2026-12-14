@@ -12221,7 +12221,7 @@
         const legs = [
           { ticker: "X", inT: d0 + 2000, outT: d0 + 5000, inPrice: 100, outPrice: 93, ret: -0.07, why: "stop" },
           { ticker: "X", inT: d0 + 8000, outT: d0 + 12000, inPrice: 100, outPrice: 104, ret: 0.04, why: "signal" },
-          { ticker: "X", inT: d0 + 20000, outT: d0 + 25000, inPrice: 100, outPrice: 101, ret: 0.01, why: "open" },   // the window ended at the 25th candle, inside the bars: the box ends there
+          { ticker: "X", inT: d0 + 20000, outT: d0 + 26000, inPrice: 100, outPrice: 101, ret: 0.01, why: "open" },   // the window ended at the 25th candle, inside the bars: marked at its close, known at its end (d0 + 26000) - the box ends there
         ];
         const T = tradesLayer(bv, legs, []);
         const tr = T.trades, downs = T.markers.filter(m => m.dir === "down").map(m => m.t);
