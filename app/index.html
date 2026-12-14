@@ -1140,8 +1140,8 @@ function clockSaid(d) {                            // the instance's clock as a 
 setInterval(() => { if (_clock) { _now = instanceNow(); } }, 15000);   // the views follow the clock (a clock that stands still writes the same moment: nothing is told)
 function lifeEnd() { return _edge; }               // THE NEWEST MOMENT A CURSOR CAN STAND AT: the live edge, known before the page's life (boot) - every reader reads it after the life, so none reads a stand-in (2026-11-11: the kept data's end stood in until /edge landed, and a following pane's first pass was laid at the last ended candle)
 // Data-freshness indicator: refresh.py stamps .data_status.json on every page load; show it so
-// "did the data update?" is a visible fact, not a guess. Green = current, amber = latest session
-// not posted by Polygon yet (a refresh keeps retrying), red = the last Polygon check errored.
+// "did the data update?" is a visible fact, not a guess. Green = current, amber = a session after the last held
+// (not settled, not asked yet, awaiting the feed - the server's words), red = the last Polygon check errored or an ask is overdue.
 // Freshness judged by THE INSTANCE'S NOW (instanceNow: the server's clock, the wall clock on live, the moment an instance stands at),
 // which outranks any status file the server keeps. 2026-08-01: the app
 // sat on 5-session-stale data (through 07-24) saying NOTHING — index.html had been opened from disk,
@@ -1230,7 +1230,7 @@ function dataStatusModel() {                         // THE DATA CHIP'S VIEW-MOD
     if (d.state === "waiting" && fx.missing) { msg += " · reference facts missing for " + fx.missing + " of " + fx.expected + " names" + (fx.missing_first && fx.missing_first.length ? " (" + fx.missing_first.join(", ") + (fx.missing > fx.missing_first.length ? "…" : "") + ")" : ""); }   // prices current, facts not: sizes/types/names unknown for those — NOT "current"
     else if (d.state === "waiting" && d.edgar && (d.edgar.earn_missing || d.edgar.quarters_missing)) { msg += " · EDGAR facts missing: " + d.edgar.earn_missing + " earnings-date, " + d.edgar.quarters_missing + " quarterly-filing records of " + d.edgar.expected + " names"; }
     else if (d.state === "waiting" && st.missing && st.missing_first && st.missing_first.length) { msg += " · store missing " + st.missing + " session" + (st.missing > 1 ? "s" : "") + " (" + st.missing_first.join(", ") + (st.missing > st.missing_first.length ? "…" : "") + ")"; }   // a HOLE blocks every rebuild: name it, don't just count it
-    else if (d.state === "waiting" && d.target && d.target !== d.through) { msg += " · awaiting " + d.target; }
+    else if (d.state === "waiting" && st.tail_said) { msg += " · " + st.tail_said; }   // the sessions after the last held, in the server's one table of words (ingest.tail_said): not settled, not asked yet, awaiting the feed
     if (d.state === "behind") { msg += " · store through " + (st.through || "?") + " — rebuild pending"; }
     msg += " · checked " + checkedTxt;                   // the moment with its date, never a bare HH:MM — "22:43" read identically six days later
   } else if (d.state === "behind") {

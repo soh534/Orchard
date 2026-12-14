@@ -11,11 +11,14 @@ traded, never patched; the build applies every split by security identity, libra
 SAME code path, no cold-start branch; progress is real counts, and the report says what happened.
 
 THE CALENDAR (2026-10-02): the exchange's own (exchange_time - XNYS: holidays and early closes), from START through the last
-session closed. Whether Polygon has POSTED a session is the feed's own answer, asked when the store fetches it: a session at the end
-the feed has not posted yet is AWAITING THE FEED - it neither blocks a build nor counts as missing, and is asked again after
-UNPOSTED_COOLDOWN; a session the feed has posted but the store lacks, or any hole, is MISSING. (It was SPY's daily bars, kept as
-calendar.json - which said "which sessions exist" and "what the feed posted" in one file; the two agreed with XNYS on all 2,199
-sessions.) The browser's date axis is the DATASET's calendar = the store's sessions at build time.
+session closed. THE STATES OF A SESSION THE ARCHIVE DOES NOT HOLD (2026-12-15), each derived from the calendar, the instance's
+now, the archive and the feed's answer on record (FEED_ANSWERS) - never from what one process remembers: a session closed and not yet
+settled (candles_archive.settled_at, the one definition) is NOT SETTLED - not expected, nothing asks it; after the last session held, a
+settled one with no answer on record is NOT ASKED YET (due since its settling), one the feed answered "not posted" at T is AWAITING THE FEED
+(asked again UNPOSTED_COOLDOWN after T) - neither blocks a build, which goes through the last session held, and a tail of several is the
+same; a session lacking with a held session after it is MISSING and blocks every build. (It was SPY's daily bars, kept as calendar.json -
+which said "which sessions exist" and "what the feed posted" in one file; the two agreed with XNYS on all 2,199 sessions.) The browser's
+date axis is the DATASET's calendar = the store's sessions at build time.
 
 Civility: at most PARALLEL grouped calls in flight; the calendar / an unposted session / the splits feed
 are not re-asked more often than their cooldowns (a page load calls sync too). Nothing here raises for
@@ -68,7 +71,8 @@ ABORT_AFTER = 5                                 # consecutive fetch failures tha
 FACTS_REFRESH_DAYS = 30                         # a name's reference record is re-fetched after this long (share counts move on buybacks/offerings; Polygon updates from filings)
 
 _lock = threading.Lock()                        # one sync at a time per process
-_unposted = {}                                  # (root, date) -> last attempt: a session Polygon had no bars for yet
+FEED_ANSWERS = "feed_answers.json"              # THE FEED'S ANSWER ON RECORD, under the ingest's root: {"not_posted": {session: when the feed said so}}
+NOT_SETTLED, NOT_ASKED, AWAITING = "not settled", "not asked yet", "awaiting the feed"   # THE STATES OF A SESSION AFTER THE LAST ONE HELD, named once (store_status's tail)
 
 
 # ---------------------------------------------------------------- the fetcher --------------------------------
@@ -171,37 +175,71 @@ def places(root=None):
     return root.parent / "candles_archive", root.parent / "derived" / "store", root.parent / "cache" / Path(REF).name, root.parent / "cache" / Path(INDEX_LIST).name
 
 
+def feed_answers(root=None):
+    """THE FEED'S ANSWER ON RECORD -> {session: when the feed answered "not posted"}: one of the ingest's own records (FEED_ANSWERS under its root),
+    written only by the sync that asks, read by every process; a session the archive comes to hold leaves it (the archive holding it is the
+    feed's later answer, never a second record). A machine without the record has no answer on record."""
+    return dict(_read_json(Path(root or INGEST) / FEED_ANSWERS, {}).get("not_posted") or {})
+
+
+def _face(t):
+    """A moment (nanoseconds) on the machine's own clock face, as the store's records stamp theirs (naive local)."""
+    return XT.moment(t).astimezone().replace(tzinfo=None).isoformat(timespec="seconds")
+
+
+def tail_said(tail, most=3):
+    """THE TAIL IN WORDS A PERSON READS, one table (the status, the chip, the audit say these): each session after the last held with its state
+    and its moment - when it settles, since when its ask is due, when the feed said it had not posted it."""
+    words = {NOT_SETTLED: "{s} settles at {at} (not asked before)", NOT_ASKED: "{s} not asked yet (due since {at})",
+             AWAITING: "{s} not posted by the feed when asked at {at} (asked again every %d s)" % UNPOSTED_COOLDOWN}
+    out = [words[e["state"]].format(s=e["session"], at=e["at"].replace("T", " ")[5:16]) for e in tail[:most]]
+    return "; ".join(out + ([f"and {len(tail) - most} more"] if len(tail) > most else []))
+
+
 def store_status(root=None, target=None):
-    """What IS (derived, never asserted): the calendar's sessions vs the ones the candle archive holds for the whole market, the AWAITING
-    ones (at the end, the feed said "not posted yet" when last asked), the MISSING ones (every other absent
-    session), the store's through-date. A session is held as the instance can know it: closed by its now (a file of a later session is
-    what the instance's now has not reached - THE INSTANCE'S MOMENT BOUNDS EVERY READ)."""
+    """What IS (derived, never asserted): the calendar's sessions closed by the instance's now against the ones the candle archive holds for
+    the whole market. EXPECTED: the ones settled by now (candles_archive.settled_at). MISSING: every one absent with a session held after it
+    (a hole: it blocks every build). TAIL: every one absent after the last held, with its state (NOT_SETTLED, NOT_ASKED - due since its
+    settling, AWAITING - the feed's "not posted" on record, feed_answers) and that state's moment; it blocks nothing, a build goes through the
+    last held (sessions). A session is held as the instance can know it: closed by its now (a file of a later session is what the instance's
+    now has not reached - THE INSTANCE'S MOMENT BOUNDS EVERY READ)."""
     root = Path(root or INGEST)
+    cal = XT.Calendar.xnys()
+    now_t = XT.inst(XT.now())
     sess = calendar(target)
     known = str(latest_expected_session())
     present = sorted(d for d in arc.held("1day", pf.MARKET, places(root)[0]) if d <= known)
     pset = set(present)
     last = present[-1] if present else None
+    answers = feed_answers(root)
     absent = [d for d in sess if d not in pset]
-    awaiting = [d for d in absent if (last is None or d > last) and (str(root), d) in _unposted]
-    missing = [d for d in absent if d not in awaiting]
+    missing = [d for d in absent if last is not None and d < last]
+    tail = []
+    for d in absent:
+        if last is not None and d < last:
+            continue
+        due = arc.settled_at(d, cal)
+        if due > now_t:
+            tail.append({"session": d, "state": NOT_SETTLED, "at": _face(due)})
+        elif d in answers:
+            tail.append({"session": d, "state": AWAITING, "at": answers[d]})
+        else:
+            tail.append({"session": d, "state": NOT_ASKED, "at": _face(due)})
     stray = sorted(pset - set(sess))                    # day files the calendar does not name: still real sessions
-    posted = [d for d in sess if d not in awaiting]
-    return {"expected": len(posted), "present": len(present), "missing": missing, "awaiting": awaiting, "stray": len(stray),
-            "splits_read": sum(len(v) for v in (_read_json(root / "splits_feed.json", {}).get("rows") or {}).values()),
-            "through": present[-1] if present else None,
-            "calendar_through": posted[-1] if posted else None,
-            "target": str(target or latest_expected_session())}
+    return {"expected": sum(1 for d in sess if arc.settled_at(d, cal) <= now_t), "present": len(present), "missing": missing, "tail": tail,
+            "stray": len(stray), "splits_read": sum(len(v) for v in (_read_json(root / "splits_feed.json", {}).get("rows") or {}).values()),
+            "through": last, "target": str(target or latest_expected_session())}
 
 
 def sessions(root=None, target=None):
-    """The complete, ordered session list a build may rely on (the awaiting ones excluded) - raises StoreIncomplete when it may not."""
+    """The complete, ordered session list a build may rely on: the calendar's through the last session held (the tail after it waits for
+    nothing to be built) - raises StoreIncomplete when the archive holds no session or lacks one before its last."""
     st = store_status(root, target)
-    if st["expected"] == 0:
-        raise StoreIncomplete("the calendar is empty", [])
+    if not st["present"]:
+        raise StoreIncomplete(f"the candle archive holds no whole-market session ({len(st['tail'])} closed: {tail_said(st['tail'], 1)})", [e["session"] for e in st["tail"]])
     if st["missing"]:
         raise StoreIncomplete(f"the candle archive is missing {len(st['missing'])} of {st['expected']} whole-market sessions ({st['missing'][0]}..{st['missing'][-1]})", st["missing"])
-    return [d for d in calendar(target) if d not in st["awaiting"]]
+    return [d for d in calendar(target) if d <= st["through"]]
 
 
 class StoreIncomplete(Exception):
@@ -387,7 +425,8 @@ def _sync(progress, root, fetch, now, target, ref_root, arch):
     # 2. THE DIFF: the sessions the candle archive holds no reply for, asked once each has held (its regular trading over plus the feed's
     #    delay), a few in flight, each reply kept as sent.
     held = arc.held("1day", pf.MARKET, arch, cal)
-    todo = [d for d in expected if d not in held and arc.settled_at(d, cal) <= now_t and _due(_unposted.get((str(root), d)), now, UNPOSTED_COOLDOWN)]
+    answers = feed_answers(root)                                       # the feed's "not posted" on record: asked again once its cooldown has passed
+    todo = [d for d in expected if d not in held and arc.settled_at(d, cal) <= now_t and _due(answers.get(d), now, UNPOSTED_COOLDOWN)]
     total = len(todo)
     done = 0
     if progress is not None:
@@ -405,7 +444,7 @@ def _sync(progress, root, fetch, now, target, ref_root, arch):
                         fresh.add(d)
                     else:
                         rep["unposted"].append(d)                # the feed has not posted it yet: awaiting the feed (at the end) or missing (a hole); asked again after the cooldown
-                        _unposted[(str(root), d)] = now.isoformat(timespec="seconds")
+                        answers[d] = now.isoformat(timespec="seconds")
                     consecutive = 0
                 except Exception as e:
                     rep["errors"].append(f"{d}: {str(e)[:120]}")
@@ -423,6 +462,9 @@ def _sync(progress, root, fetch, now, target, ref_root, arch):
     #    close; a reply that says the same is a confirmation, a changed one a frame the store takes in.
     settle = _read_json(root / "settle.json", {})
     held = arc.held("1day", pf.MARKET, arch, cal)
+    kept = {d: at for d, at in sorted(answers.items()) if d not in held}   # THE FEED'S ANSWER ON RECORD: a session held is the feed's later answer, its "not posted" leaves the record
+    if kept != feed_answers(root):
+        fileio.write_json(root / FEED_ANSWERS, {"not_posted": kept})
     recent = [d for d in expected[-RESETTLE_WINDOW:] if d in held and d not in fresh]
     if recent and not rep["aborted"] and _due(settle.get("last"), now, RESETTLE_COOLDOWN):
         errs = 0
@@ -913,7 +955,7 @@ def _selftest():
             refused = None
         except StoreIncomplete as e:
             refused = e.missing
-        if st_b["missing"] != [S[2], S[6]] or refused != [S[2], S[6]] or st_b["awaiting"]:
+        if st_b["missing"] != [S[2], S[6]] or refused != [S[2], S[6]] or st_b["tail"] or sorted(feed_answers(root)) != [S[2], S[6]]:
             fails.append(f"holes: missing {st_b['missing']} refused {refused}")
         fk.unposted = set(); fk.calls.clear()
         rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=UNPOSTED_COOLDOWN + 1), target=tgt)
@@ -938,21 +980,47 @@ def _selftest():
         got = sorted(c[1] for c in fk.calls if c[0] == "grouped")
         if [d for d in got if d not in have] != [d for d in S if d not in have] or rep["missing"] != 0:
             fails.append(f"resume requested {got} instead of the {12 - len(have)} remaining")
-        # build may proceed through the session before), re-asked only after the cooldown
+        #     closed and not settled - not expected, not asked, the build through the session before; settled and not asked - due since its
+        #     settling, blocking nothing; asked and not posted - the feed's answer on record, read by a SECOND process as awaiting, not re-asked
+        #     inside its cooldown; posted later - held, and its "not posted" leaves the record
         root = fresh("d")
-        fk = _Fake(S); fk.unposted = {S[-1]}
-        rep = sync(root=root, fetch=fk, now=now, target=tgt)
-        st_d = store_status(root, tgt)
-        if rep["unposted"] != [S[-1]] or rep["missing"] != 0 or st_d["awaiting"] != [S[-1]] or S[-1] in arc.held("1day", pf.MARKET, places(root)[0]) or rep["through"] != S[-2] or sessions(root, tgt) != S[:-1]:
-            fails.append(f"an unposted last session is not awaiting the feed: {rep} {st_d}")
-        fk.calls.clear()
-        sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=10), target=tgt)
-        if any(c == ("grouped", S[-1]) for c in fk.calls):
-            fails.append("an unposted session was re-asked inside its cooldown")
-        fk.unposted = set(); fk.calls.clear()
-        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=UNPOSTED_COOLDOWN + 1), target=tgt)
-        if rep["fetched"] != 1 or rep["missing"] != 0:
-            fails.append(f"unposted session did not land after the cooldown: {rep}")
+        fk = _Fake(S)
+        cal_d = XT.Calendar.xnys()
+        due = arc.settled_at(S[-1], cal_d)
+        pin_was = XT._PINNED
+        try:
+            XT._PINNED = str(cal_d.close(S[-1]) // 1_000_000 + 1)          # a millisecond after its close
+            rep = sync(root=root, fetch=fk, now=now, target=tgt)
+            st_d = store_status(root, tgt)
+            if (("grouped", S[-1]) in fk.calls or st_d["missing"] or st_d["tail"] != [{"session": S[-1], "state": NOT_SETTLED, "at": _face(due)}]
+                    or st_d["expected"] != len(S) - 1 or sessions(root, tgt) != S[:-1] or "settles at" not in tail_said(st_d["tail"])):
+                fails.append(f"A SESSION CLOSED AND NOT SETTLED IS NOT EXPECTED: asked {('grouped', S[-1]) in fk.calls}, {st_d}")
+            XT._PINNED = str(-(-due // 1_000_000))                          # its settling
+            st_d = store_status(root, tgt)
+            if st_d["missing"] or st_d["tail"] != [{"session": S[-1], "state": NOT_ASKED, "at": _face(due)}] or st_d["expected"] != len(S) or sessions(root, tgt) != S[:-1]:
+                fails.append(f"A SESSION SETTLED AND NOT ASKED IS NOT ASKED YET, DUE SINCE ITS SETTLING, AND BLOCKS NOTHING: {st_d}")
+            fk.unposted = {S[-1]}; fk.calls.clear()
+            rep = sync(root=root, fetch=fk, now=now, target=tgt)
+            import subprocess
+            second = subprocess.run([sys.executable, "-c", "import sys, json; sys.path.insert(0, sys.argv[1]); import exchange_time as XT, ingest, datetime as dt; "
+                                     "XT._PINNED = sys.argv[3]; ingest.START = sys.argv[4]; st = ingest.store_status(sys.argv[2], dt.date.fromisoformat(sys.argv[5])); "
+                                     "print(json.dumps([st['tail'], st['missing'], ingest.sessions(sys.argv[2], dt.date.fromisoformat(sys.argv[5]))]))",
+                                     str(Path(__file__).resolve().parent), str(root), XT._PINNED, S[0], str(tgt)], capture_output=True, text=True, timeout=300)
+            seen = json.loads(second.stdout.strip().splitlines()[-1]) if second.returncode == 0 and second.stdout.strip() else second.stderr[-400:]
+            if (rep["unposted"] != [S[-1]] or rep["missing"] != 0 or rep["through"] != S[-2] or S[-1] in arc.held("1day", pf.MARKET, places(root)[0])
+                    or seen != [[{"session": S[-1], "state": AWAITING, "at": now.isoformat(timespec="seconds")}], [], S[:-1]]):
+                fails.append(f"A SESSION THE FEED ANSWERED NOT POSTED IS AWAITING THE FEED TO EVERY PROCESS (a second one read {seen}): {rep}")
+            fk.calls.clear()
+            sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=10), target=tgt)
+            if ("grouped", S[-1]) in fk.calls:
+                fails.append("an unposted session was re-asked inside its cooldown")
+            fk.unposted = set(); fk.calls.clear()
+            rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=UNPOSTED_COOLDOWN + 1), target=tgt)
+            st_d = store_status(root, tgt)
+            if rep["fetched"] != 1 or rep["missing"] != 0 or st_d["tail"] or feed_answers(root) or sessions(root, tgt) != S:
+                fails.append(f"an unposted session did not land after the cooldown, or its answer stayed on record: {rep} {feed_answers(root)}")
+        finally:
+            XT._PINNED = pin_was
         # (t) the target flips to 'today' at 16:00 EASTERN in both DST and standard time
         if latest_expected_session(dt.datetime(2026, 1, 14, 20, 30, tzinfo=dt.timezone.utc)) != dt.date(2026, 1, 13):     # 15:30 EST: still yesterday
             fails.append("target flipped before the close in EST")

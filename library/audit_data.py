@@ -97,8 +97,8 @@ def run():
     rec("FAIL" if frac < 0.75 else "OK", "collapse", f"{len(stocks)}/{uni} universe names in the dataset's S&P slice ({frac:.0%})")
 
     # -- freshness: the newest bar is the latest expected completed session
-    target = str(ingest.latest_expected_session())
-    rec("OK" if dates[-1] >= target else "WARN", "freshness", f"data through {dates[-1]} (expected {target})")
+    rec("OK" if st["through"] and dates[-1] >= st["through"] else "WARN", "freshness", f"data through {dates[-1]}, the archive through {st['through']}"
+        + (f"; after it: {ingest.tail_said(st['tail'])}" if st["tail"] else ""))   # the sessions after the last held wait for nothing to be built (ingest.store_status): said, never a fault
 
     # -- ohlc coherence: l <= o,c <= h within rounding tolerance (0.5%)
     viol = names = 0
