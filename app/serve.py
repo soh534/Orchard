@@ -4379,11 +4379,15 @@ def _selftest():
             c_d.request("GET", "/datastatus")
             seen_d[verify_d] = _json.loads(c_d.getresponse().read())
             c_d.close()
+            said_d = []
+            Handler._no_dataset(type("an asker", (), {"_error": lambda self_, e, code=500, **more: said_d.append(more.get("status"))})(), FileNotFoundError("no world on disk (rigged)"))
+            seen_d["no dataset", verify_d] = said_d[0]
     finally:
         globals()["_VERIFY"], _rf_d.reach, _rf_d.served, _rf_d.status, globals()["_alerts"] = was_d
         srv_d.shutdown(); srv_d.server_close()
-    chk("AN INSTANCE THAT DOES NO DATA WORK SAYS WHERE ITS DATA REACHES: a verify instance's /datastatus is the reach, with no retry; the live server's the refresh's file",
-        seen_d[True].get("from") == "the reach" and "retry_s" not in seen_d[True] and seen_d[False].get("from") == "the refresh's file", str(seen_d))
+    chk("AN INSTANCE THAT DOES NO DATA WORK SAYS WHERE ITS DATA REACHES: a verify instance's /datastatus and its no-dataset reply are the reach, with no retry; the live server's the refresh's file",
+        seen_d[True].get("from") == "the reach" and "retry_s" not in seen_d[True] and seen_d[False].get("from") == "the refresh's file"
+        and seen_d["no dataset", True].get("from") == "the reach" and seen_d["no dataset", False].get("from") == "the refresh's file", str(seen_d))
     # THE LISTEN QUEUE (2026-10-03): a burst of 40 new connections while three threads keep the interpreter busy - none refused
     import threading as _th, socket as _so
     srv4 = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
