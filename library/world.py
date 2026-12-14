@@ -85,9 +85,27 @@ class IdentityIncomplete(Exception):
 
 
 def _facts_code():
-    """The code a facts file is built by (its `code`): its own, the identity ledger's, which decides who each record is, and the index's, which decides who is in it."""
+    """The code a facts file is built by (its `code`): its own, the identity ledger's, which decides who each record is, and the index's, which decides who is in it -
+    and the curated facts in git they read (_curated): what is in git is the code, so its content is in the key, never its file's time (a checkout's own fact)."""
     import kept
-    return kept.code_id(*_facts_roots())
+    return kept.code_id(*_facts_roots()) + "+" + _curated()
+
+
+def builder():
+    """THE CODE THAT BUILDS THIS WORLD: the facts' builder and the cube's, as one id - two codes laying one location must say the same one."""
+    return _facts_code() + "/" + _cube_code()
+
+
+_CURATED = []
+
+
+def _curated():
+    """THE CURATED FACTS IN GIT THE FACTS' BUILD READS, by their content: the confirmed corrections (identity) and the index's successions
+    (sp500_universe) - read once per process, as its code is one version for its whole life."""
+    if not _CURATED:
+        import sp500_universe as spu
+        _CURATED.append(hashlib.sha256(b"|".join((p.read_bytes() if p.exists() else b"-") for p in (paths.CORRECTIONS, spu.SUCCESSIONS))).hexdigest()[:16])
+    return _CURATED[0]
 
 
 def _facts_roots():
@@ -434,7 +452,7 @@ def restate(log=print):
     return changed
 
 
-def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, progress=None, split_feed=None):
+def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, progress=None, split_feed=None, ledger_read=False):
     """THE FACTS BUILD: the identity ledger brought current (identity.sync), the records (identity.records), the splits assigned
     (identity.assign_splits, the price guard on the store's closes), the index's membership by the security (sp500_universe.set_over), the reference and
     filing facts - each security's facts by moment, written to facts.json atomically. Raises ingest.StoreIncomplete when the store lacks
@@ -448,7 +466,7 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
     closes_by = _priced(sessions, root, log)
     priced = {t: ([sessions[int(j)] for j in jx], cl.tolist()) for t, (jx, cl) in closes_by.items()}
     t0 = time.time()
-    ledger, id_errors = idn.sync(priced, fetch or ingest.Polygon(), sessions, root=ident_root, progress=progress)
+    ledger, id_errors = idn.sync(priced, None if ledger_read else (fetch or ingest.Polygon()), sessions, root=ident_root, progress=progress, read_only=ledger_read)   # ledger_read: the ledger as its holder keeps it, nothing asked
     missing_id = sorted(set(priced) - set(ledger))
     if missing_id:
         raise IdentityIncomplete(f"{len(missing_id)} ticker(s) without an identity (first: {missing_id[:5]}; source errors: {id_errors[:2]})", missing_id)
@@ -2304,7 +2322,7 @@ CACHE_MOVED = "a fact cache moved"
 
 
 def stale(root=None):
-    """What must be rebuilt: ('facts', why) when the facts are missing, the code that builds them changed, a confirmed correction, the index's list as the store mirrors it, the store's
+    """What must be rebuilt: ('facts', why) when the facts are missing, the code that builds them changed (with the curated facts in git it reads: a confirmed correction, a succession), the index's list as the store mirrors it, the store's
     sessions (candle_store.market_state's changed_at), the split feed or a fact cache (earnings, EPS, reference) moved past them;
     ('matrix', why) when the world matrix is missing, belongs to other facts, or its last candle is no longer where its records reach (_laid_end:
     a candle seen through since, or a reach stepped back); None when current."""
@@ -2316,10 +2334,7 @@ def stale(root=None):
     fm = fileio.stat(f).st_mtime
     if load_facts().get("code") != _facts_code():
         return ("facts", "the builder changed")
-    if paths.CORRECTIONS.exists() and paths.CORRECTIONS.stat().st_mtime > fm:
-        return ("facts", "a confirmed correction")
-    import sp500_universe as spu
-    if max(_newest_mtime(paths.INDEX_LIST, lambda n: n.endswith(".json")), spu.SUCCESSIONS.stat().st_mtime if spu.SUCCESSIONS.exists() else 0.0) > fm:
+    if _newest_mtime(paths.INDEX_LIST, lambda n: n.endswith(".json")) > fm:
         return ("facts", "the index's list moved")
     changed = candle_store.market_state("1D", ingest.places(root)[1]).get("changed_at") or 0.0
     if changed > fm:
@@ -2339,8 +2354,9 @@ def stale(root=None):
     return None
 
 
-def build(log=print, progress=None, fetch=None, root=None):
-    """The facts when stale, then the world matrix at 1D when stale. Returns what stands: names (the securities), through, coverage (the
+def build(log=print, progress=None, fetch=None, root=None, ledger_read=False):
+    """The facts when stale, then the world matrix at 1D when stale (ledger_read: the identity ledger read as its holder keeps it - a process that
+    does not hold the cache asks nothing and writes none of it). Returns what stands: names (the securities), through, coverage (the
     facts' - the ones built now or the ones on disk), and the matrix built when it was."""
     out = {}
     WORLD.mkdir(parents=True, exist_ok=True)
@@ -2352,7 +2368,7 @@ def build(log=print, progress=None, fetch=None, root=None):
             s = stale(root) if r is not None else s
         if s is not None and s[0] == "facts":
             log(f"facts: {s[1]} - building")
-            f = build_facts(root=root, log=log, fetch=fetch, progress=progress)
+            f = build_facts(root=root, log=log, fetch=fetch, progress=progress, ledger_read=ledger_read)
             out["built_facts"] = True
             s = stale(root)
         f = load_facts()
@@ -3633,7 +3649,7 @@ def _rig_selftest():
     facts_code_index = walked()
     spu_.set_over = asof_was
     chk("THE LEDGER DECIDES WHO A RECORD IS AND THE INDEX'S RULE WHO IS IN IT: a change of either's code moves the facts' code, so the next pass builds the facts and only the rows they moved are laid again",
-        facts_code_moved != facts_code_ and facts_code_index != facts_code_ and _facts_code() == facts_code_ == walked())
+        facts_code_moved != facts_code_ and facts_code_index != facts_code_ and _facts_code() == facts_code_ == walked() + "+" + _curated())
     here_ = (_cube_code(), _facts_code())
     chk("A BUILD'S KEY IS THE CODE THAT DECIDES WHAT IT WRITES: a comment and a docstring inside the laying, a new function, a rig's edit anywhere else in this file move neither the cube's code nor the facts' - no cube laid again",
         copy_with(lambda s: s.replace("def lay(slot_starts, starts, cols, cube_row, fields=FIELDS):\n", "def lay(slot_starts, starts, cols, cube_row, fields=FIELDS):\n    # a comment\n", 1).replace("Place a security's candles", "Place a security's own candles", 1).replace("def facts_path():", "def a_new_thing():\n    return 1\n\n\ndef facts_path():", 1)) == here_)

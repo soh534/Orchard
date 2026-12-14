@@ -95,8 +95,8 @@ MACHINE_KEPT = DERIVED   # THE MACHINE'S KEPT ROOT: where the supervisor's dutie
 RESEARCH = LOCAL / "research"   # THE RESEARCH HOME (app/research.py): each research bench's kept state and its record, by the moment it stands at, and the ledger of every judgment - beside the proving home; a bench's kept derivations are the proving home's (keyed by what they read)
 KEPT_ROOTS = (MACHINE_KEPT, PROVING_KEPT)   # THE MACHINE'S KEPT ROOTS: the duties' and every other process's - every folder the machine's keeper (keeper.py) walks
 
-WORLD_SAID, OWN, BOOKS_KIND, KEPT_WORD = "world", "own", "books", "kept"
-GRANT_WORDS = (WORLD_SAID, OWN, BOOKS_KIND, KEPT_WORD)   # WHAT A DUTY MAY WRITE BEYOND ITS OWN RECORD, word by word (the supervisor names a duty's words where it names the duty)
+WORLD_SAID, OWN, BOOKS_KIND, KEPT_WORD, NEW = "world", "own", "books", "kept", "new"
+GRANT_WORDS = (WORLD_SAID, OWN, BOOKS_KIND, KEPT_WORD, NEW)   # WHAT A DUTY MAY WRITE BEYOND ITS OWN RECORD, word by word (the supervisor names a duty's words where it names the duty)
 
 
 SAID, LAID = "said", "laid"   # THE TWO KINDS OF THE WORLD'S LOCATIONS: what an outside source said, kept as sent; what is laid from it by this code
@@ -125,10 +125,45 @@ def kinds(state=None):
 
 
 def holds(*names):
-    """WHETHER THIS PROCESS MAY WRITE EACH LOCATION NAMED (locations()): it holds the word that writes it (grant). A stage of a duty that writes a
-    location runs only where its process holds it; elsewhere it is the other writer's, and the process reads what that writer made."""
+    """WHETHER THIS PROCESS MAY WRITE EACH LOCATION NAMED (locations()): it holds the word that writes it (grant), or - holding "new" - the location
+    is one this code lays that the release answering does not name (new_locations). A stage of a duty that writes a location runs only where its
+    process holds it; elsewhere it is the other writer's, and the process reads what that writer made."""
     at = locations()
-    return all(at[n][1] in _GRANT for n in names)
+    return all(at[n][1] in _GRANT or (NEW in _GRANT and n in new_locations()) for n in names)
+
+
+_NEW = []
+
+
+def new_locations():
+    """THE LAID LOCATIONS THIS CODE NAMES THAT THE RELEASE ANSWERING DOES NOT, read once: this process's own locations against the answering
+    release's own word (its /landing?do=page: its locations as its code names them, on ORCHARD_ANSWERING_PORT). A location of what an outside
+    source said is never new (it is filled by asking the source, which only the duty holding every word does); an answering release that does not
+    say its locations names nothing new here. -> {name: folder}."""
+    if not _NEW:
+        _NEW.append(_new_against(_answering_locations()))
+    return _NEW[0]
+
+
+def _answering_locations():
+    port = os.environ.get("ORCHARD_ANSWERING_PORT")
+    if not port:
+        return None
+    import json
+    import urllib.request
+    try:
+        q = urllib.request.Request("http://127.0.0.1:%s/landing?do=page" % port, headers={"X-Orchard-Machine": "1"})
+        with urllib.request.urlopen(q, timeout=30) as r:
+            return json.loads(r.read()).get("locations")
+    except (OSError, ValueError):
+        return None
+
+
+def _new_against(theirs):
+    if theirs is None:
+        return {}
+    named = {Path(f).resolve() for f in theirs.values()}
+    return {n: f for n, (f, _w, k) in locations().items() if k == LAID and Path(f).resolve() not in named}
 
 
 def _granted():

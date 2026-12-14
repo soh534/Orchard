@@ -193,14 +193,17 @@ def _quiet(days, closes, k, ci):
     return True
 
 
-def sync(tickers, fetch, calendar, root=None, progress=None, now=None):
+def sync(tickers, fetch, calendar, root=None, progress=None, now=None, read_only=False):
     """{ticker: (priced dates, their closes)} -> ({ticker: (days, segments, boundaries)}, errors). THE UPKEEP RULE: a ticker
     whose ledger reaches its newest session is read; one whose new sessions continue QUIETLY from the ledger's last is extended
     without a question (12,000 living tickers are not asked every day); an absence, a jump, a first sight, or SWEEP_DAYS since
-    it was last looked at - asked. A transient failure leaves that ticker for the next pass (the fact-store contract)."""
+    it was last looked at - asked. A transient failure leaves that ticker for the next pass (the fact-store contract). READ ONLY (a process that does
+    not hold the ledger's location: a candidate's own pass making the world its code reads): nothing is asked and nothing written - a quiet
+    continuation is made in memory, a ticker the rule would ask is taken as the ledger holds it (its holder asks it), one it holds nothing of
+    is an error (the ledger's holder has not seen it yet)."""
     folder = root or IDENT
     ci = {d: i for i, d in enumerate(calendar)}
-    out = {}; todo = []
+    out = {}; todo = []; out_errors = []
     for t, (days, closes) in tickers.items():
         if not days:
             continue
@@ -213,10 +216,17 @@ def sync(tickers, fetch, calendar, root=None, progress=None, now=None):
                 out[t] = (days, rec["segments"], rec["boundaries"]); continue
             if not stale and rec.get("last") in days and rec["last"] < days[-1] and _quiet(days, closes, days.index(rec["last"]), ci):
                 segs = [dict(x) for x in rec["segments"]]; segs[-1]["to"] = days[-1]
-                fs.write(folder, t, dict({k: v for k, v in rec.items() if k != "fetched"}, segments=segs, last=days[-1]), now)
+                if not read_only:
+                    fs.write(folder, t, dict({k: v for k, v in rec.items() if k != "fetched"}, segments=segs, last=days[-1]), now)
                 out[t] = (days, segs, rec["boundaries"]); continue
+        if read_only:
+            if rec and rec.get("segments"):
+                out[t] = (days, rec["segments"], rec["boundaries"])
+            else:
+                out_errors.append((t, "the ledger holds nothing of it, and this process asks nothing"))
+            continue
         todo.append(t)
-    done = 0; errors = []; lock = threading.Lock()
+    done = 0; errors = out_errors; lock = threading.Lock()
     with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
         futs = {ex.submit(resolve, t, tickers[t][0], fetch, calendar, folder, now): t for t in todo}
         for f in as_completed(futs):
@@ -229,7 +239,8 @@ def sync(tickers, fetch, calendar, root=None, progress=None, now=None):
                 done += 1
                 if progress and (done % 50 == 0 or done == len(todo)):
                     progress(done, len(todo))
-    fs.flush_checked(folder)
+    if not read_only:
+        fs.flush_checked(folder)
     return out, errors
 
 
@@ -672,6 +683,15 @@ def _selftest():
         r5, e5 = sync({"U": (gapd, flat(gapd))}, f, days, root=root); c5 = f.calls
         chk("a jump among the new sessions is asked about; so is a reappearance after an absence - and each costs only the new stretch (the settled past is not searched again)",
             0 < c4 - c3 <= 2 and 0 < c5 - c4 <= 2 and len(r5["U"][1]) == 1, (c3, c4, c5))
+        held_ = sorted((p_.name, p_.stat().st_mtime_ns, p_.stat().st_size) for p_ in root.iterdir())
+        cr = f.calls
+        jump_ro = flat(days[:700]); jump_ro[650] = 40.0
+        r_ro, e_ro = sync({"T": (days, flat(days)), "U": (days[:700], jump_ro), "V": (days[:50], flat(days[:50]))}, None, days, root=root, read_only=True)
+        chk("READ ONLY, THE LEDGER AS ITS HOLDER KEEPS IT: a process that does not hold the cache asks nothing and writes nothing - a ticker the rule would ask is taken as "
+            "the ledger holds it, one it holds nothing of is an error in words, and every file of the ledger is as it was",
+            f.calls == cr and r_ro.get("T", (0, 0))[1] == r2["T"][1] and r_ro.get("U", (0, 0))[1] == fs.read(root, "U")["segments"] and "V" not in r_ro
+            and [t_ for t_, _w in e_ro] == ["V"] and "asks nothing" in (e_ro[0][1] if e_ro else "")
+            and sorted((p_.name, p_.stat().st_mtime_ns, p_.stat().st_size) for p_ in root.iterdir()) == held_, (f.calls, cr, e_ro))
         later = dt.datetime(2030, 1, 1)
         r6, e6 = sync({"U": (gapd + days[600:650], flat(gapd + days[600:650]))}, f, days, root=root, now=later); c6 = f.calls
         chk("a ticker not looked at for longer than the sweep is asked about its newest session even when everything was quiet", c6 > c5, (c5, c6))

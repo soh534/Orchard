@@ -744,6 +744,16 @@ def switch_said(sha, was, said):
     return "the release on %s replaced to hold its grant: it said %s, the supervisor names %s - no commit came" % (sha[:7], "none" if not said else ", ".join(said), ", ".join(sorted(SERVER_GRANT)))
 
 
+def fill_said(st, secs):
+    """WHAT A PERSON READS OF A FILL UNDER WAY, from its pass's own status: its count and phase, and the time left at the rate so far."""
+    pr = st.get("progress") or {}
+    if not pr.get("total"):
+        return "making the world this code reads: %s, %.0f s so far" % (st.get("activity") or "starting", secs)
+    left = secs / pr["done"] * (pr["total"] - pr["done"]) if pr.get("done") else None
+    return "making the world this code reads: %s of %s %s, %s" % (format(pr["done"], ","), format(pr["total"], ","), pr.get("phase") or "",
+                                                                   "about %.0f min" % (left / 60) if left is not None else "%.0f s so far" % secs)
+
+
 def suite_state():
     """THE STATE THIS SUPERVISOR GIVES ITS SUITES (the gate's and the nightly's): its own folder, so their run logs stand across gates (suite.py)."""
     return sup_dir() / "suite"
@@ -990,6 +1000,7 @@ class Versions:
         self.set_lock = threading.Lock()
         self.warm_fn = warm if warm is not None else self._warm
         self.tail_at = None
+        self.waits_for = None                          # (sha, why): a candidate waiting on the answering code's refresh, said once
 
     def git(self, *args):
         return subprocess.run(["git", *args], cwd=str(self.live), capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
@@ -1160,6 +1171,91 @@ class Versions:
             time.sleep(0.5)
         raise RuntimeError("the new version's server did not answer on %d in %d s" % (port, limit))
 
+    def _stands(self, d):
+        """WHETHER THE WORLD THE CODE IN FOLDER d READS STANDS CURRENT, as that code says it (app/refresh.py --stands, on the machine's data: a read)."""
+        r = subprocess.run([PY, str(d / "app" / "refresh.py"), "--stands"], cwd=str(d / "app"), env=self._world_env(), capture_output=True, text=True, timeout=600,
+                           encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            return json.loads((r.stdout or "").strip().splitlines()[-1])
+        except (IndexError, ValueError):
+            return {"stands": False, "why": "its code could not say whether its world stands (exit %d): %s" % (r.returncode, ((r.stderr or "") + (r.stdout or ""))[-300:]), "world": None}
+
+    def _world_env(self, **given):
+        """THE ENVIRONMENT OF A CANDIDATE'S WORLD, read or made: the machine's data, no vendor key in it at all (an ungated code asks the vendor of
+        nothing - what its code would newly ask is asked after the switch by the refresh that holds every word), no live port, a grant only as named."""
+        out = dict(landing_env(**self.machine_env()), **given)
+        out.pop("POLYGON_API_KEY", None)
+        out.pop("ORCHARD_SERVER_PORT", None)
+        return out
+
+    def _fill(self, d, sha, said):
+        """THE CANDIDATE'S OWN PASS (app/refresh.py --fill in its folder): it holds the laid locations its code names that the release answering does
+        not, and the kept root (named: paths' "new" against the answering release's own word on ORCHARD_ANSWERING_PORT), its own state, no vendor
+        key and no live port - so it writes its own world and kept derivations and reads every shared store. said(words): its progress as it goes.
+        -> its verdict {stands, why}."""
+        state = sup_dir() / "fill" / sha[:12]
+        kid_env = self._fill_env(state)
+        flog = Log("fill")
+        t0 = time.time()
+        p = subprocess.Popen([PY, str(d / "app" / "refresh.py"), "--fill"], cwd=str(d / "app"), env=kid_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        last = None
+        for line in p.stdout:
+            last = line.strip()
+            flog.write("%s: %s" % (sha[:7], last[:400]))
+            said(fill_said(fileio.read_json(state / "data_status.json") if (state / "data_status.json").exists() else {}, time.time() - t0))
+        code = p.wait()
+        try:
+            return json.loads(last)
+        except (TypeError, ValueError):
+            return {"stands": False, "why": "its pass ended with exit %d and no verdict: %s" % (code, (last or "")[:300])}
+
+    def _fill_env(self, state):
+        """A candidate's pass's environment: its own state, the answering release's port to read its locations from, the machine's background - and
+        the grant this supervisor names it: the laid locations its code names that the answering release does not, and the kept root."""
+        state.mkdir(parents=True, exist_ok=True)
+        return named(self._world_env(ORCHARD_STATE=str(state), ORCHARD_ANSWERING_PORT=str(self.port), ORCHARD_PRIORITY=env.BACKGROUND), (paths.NEW, paths.KEPT_WORD))
+
+    def _answering_world(self):
+        """The world the release answering reads and the code that builds it, as it says them (its page's locations and codes) - (None, None) when it does not say."""
+        try:
+            pg = landing._landing(self.port, "do=page") if self.port else {}
+        except (OSError, ValueError):
+            pg = {}
+        return (pg.get("locations") or {}).get("world"), (pg.get("codes") or {}).get("world")
+
+    def world_for(self, sha, said=lambda words: None):
+        """THE WORLD THE CODE OF sha READS STANDS, OR THE MACHINE MAKES IT STAND (before its gate, and again before its warm) -> True when it stands.
+        Not standing at a location of its own: the candidate's own pass (_fill); standing then, True; not, held in the pass's words. Not standing at
+        the location the answering code lays: that code's refresh keeps it (False, asked again next minute) - unless this code builds it
+        differently, which two builders at one location cannot do: refused in words until a world is keyed by what made it."""
+        if sha in self.held:
+            return False
+        d = self.folder(sha)
+        st = self._stands(d)
+        if st.get("stands"):
+            return True
+        theirs, their_builder = self._answering_world()
+        if st.get("world") and theirs and Path(st["world"]).resolve() == Path(theirs).resolve():
+            if st.get("builder") != their_builder:
+                return self._held_world(sha, "this code builds the world differently at the location the answering code builds (%s): it lands when a world is keyed by what made it" % theirs)
+            if self.waits_for != (sha, st.get("why")):
+                self.waits_for = (sha, st.get("why"))
+                self.log.write("%s waits: the world it reads is the answering code's (%s), its refresh brings it up: %s" % (sha[:7], theirs, st.get("why")))
+            return False
+        said("making the world this code reads: %s" % st.get("why"))
+        verdict = self._fill(d, sha, said)
+        if verdict.get("stands") and self._stands(d).get("stands"):
+            self.log.write("%s: the world its code reads stands (%s), made by its own pass" % (sha[:7], st.get("world")))
+            return True
+        return self._held_world(sha, "the world this code reads (%s) does not stand after its own pass: %s" % (st.get("world"), verdict.get("why") or "it said nothing"))
+
+    def _held_world(self, sha, why):
+        self.held[sha] = {"at": now_s(), "why": why}
+        kept_write(self.held_kept, self.held)
+        self.log.write("landing held %s: %s" % (sha[:7], why))
+        return False
+
     def holds_named(self):
         """WHETHER THE RELEASE ANSWERING HOLDS THE GRANT THIS SUPERVISOR NAMES IT (SERVER_GRANT), derived from what the release itself said it holds when
         it was listed (serve.py's /landing?do=page, its grant as read at its birth) - never from who started it. A release kept across a restart holds
@@ -1189,6 +1285,8 @@ class Versions:
         return stood
 
     def _stand(self, sha):
+        if not self.world_for(sha):                    # THE WORLD ITS CODE READS STANDS AT THE SWITCH: read again before the warm, brought forward by the machine
+            return False
         glog = Log("gate")
         t0 = time.time()
         glog.write("%s: a version beside the one answering (%s)" % (sha[:7], (self.sha or "none")[:7]))
@@ -1687,6 +1785,8 @@ class Code:
             self._hold("candidate", cand, why)
             return
         self.held.pop("candidate", None)
+        if cand not in self.gate and not self.world_for(cand):
+            return
         g = self.gate.get(cand) or self.run_gate(cand, main)
         if not g["ok"] or not self.stand(cand):
             return
@@ -1695,6 +1795,22 @@ class Code:
         self.log.write("promote %s -> main: %s; %s" % (cand[:7], "ok" if c == 0 else "REFUSED - " + (err or out)[:200], opened))
         if c == 0:
             self.fetch()                              # origin/main now names the candidate: the landing below takes it on its kept verdict
+
+    def world_for(self, sha):
+        """THE WORLD THE CODE OF sha READS STANDS BEFORE ITS GATE, MADE BY THE MACHINE WHERE IT DOES NOT (Versions.world_for): its making under way is
+        what the code duty is doing, said as it goes ('making the world this code reads: n of N, about T')."""
+        if self.versions is None:
+            return True
+
+        def said(words):
+            if (self.under_way or {}).get("what") != "making the world":
+                self.under_way = {"what": "making the world", "sha": sha, "since": now_s()}
+            self.under_way["said"] = words
+        try:
+            return self.versions.world_for(sha, said)
+        finally:
+            if (self.under_way or {}).get("what") == "making the world":
+                self.under_way = None
 
     def stand(self, sha):
         """A green commit is live only once its version answers (Versions): the checkout follows that, never the other way."""
@@ -1721,6 +1837,8 @@ class Code:
             self._hold("main", self.origin, why)
             return False
         self.held.pop("main", None)
+        if self.origin not in self.gate and not self.world_for(self.origin):
+            return False
         g = self.gate.get(self.origin) or self.run_gate(self.origin, self.head)
         if not g["ok"] or not self.stand(self.origin):
             return False
@@ -2357,7 +2475,7 @@ class Supervisor:
             st = dict(self.status or {})
         c = st.get("code") or {}; g = c.get("gate") or {}
         u = c.get("under_way")                        # what the code duty is doing now, the fact itself (Code.under_way) - never guessed from the heads
-        gate = ("%s for %s under way since %s" % (u["what"], (u.get("sha") or "")[:7], u.get("since"))) if u else ("gate %s: %s" % ((g.get("sha") or "")[:7], "ok" if g.get("ok") else "RED")) if g else "nothing under way"
+        gate = ("%s for %s under way since %s%s" % (u["what"], (u.get("sha") or "")[:7], u.get("since"), (" - " + u["said"]) if u.get("said") else "")) if u else ("gate %s: %s" % ((g.get("sha") or "")[:7], "ok" if g.get("ok") else "RED")) if g else "nothing under way"
         kids = ", ".join("%s %s" % (k["name"], "up" if k.get("alive") else ("blocked" if k.get("blocked") else "down")) for k in st.get("children") or [])
         gw = st.get("gateway") or {}
         dk = st.get("disk") or {}
@@ -2517,7 +2635,7 @@ function render(d) {
     `<div><span class="k">HEAD</span> <b>${esc((c.head || "?").slice(0, 7))}</b> ${esc(c.head_subject)} <small>${esc(c.head_when)}</small></div>` +
     `<div><span class="k">origin/main</span> ${esc((c.origin || "?").slice(0, 7))} ${c.behind ? '<span class="warn">origin is ahead - not landed</span>' : '<span class="ok">in step</span>'}</div>` +
     `<div><span class="k">fetch</span> ${f.error ? '<span class="bad">failing ' + ago(f.error_for_s) + ': ' + esc(f.error) + '</span>' : (f.ok_ago_s == null ? 'not yet' : 'ok ' + ago(f.ok_ago_s) + ' ago')}</div>` +
-    `<div><span class="k">under way</span> ${c.under_way ? '<span class="warn">' + esc(c.under_way.what) + ' for ' + esc((c.under_way.sha || "?").slice(0, 7)) + ' since ' + esc(c.under_way.since) + '</span>' : 'nothing'}</div>` +
+    `<div><span class="k">under way</span> ${c.under_way ? '<span class="warn">' + esc(c.under_way.what) + ' for ' + esc((c.under_way.sha || "?").slice(0, 7)) + ' since ' + esc(c.under_way.since) + (c.under_way.said ? ' - ' + esc(c.under_way.said) : '') + '</span>' : 'nothing'}</div>` +
     `<div><span class="k">gate</span> ${g ? (g.ok ? '<span class="ok">ok</span>' : '<span class="bad">RED</span>') + ' ' + esc(g.sha.slice(0, 7)) + ' · ' + g.rigs + ' rigs · ' + g.secs + ' s · ' + esc(g.at) + (g.ok ? '' : '<pre>' + esc(g.tail.join("\n")) + '</pre>') : 'nothing gated yet'}</div>` +
     `<div><span class="k">last pull</span> ${p ? (p.ok ? '<span class="ok">' : '<span class="bad">') + esc(p.from) + ' → ' + esc(p.to) + ' ' + (p.ok ? 'ok' : 'NOT fast-forward: ' + esc(p.text)) + '</span> ' + esc(p.at) : 'none yet'}</div>` +
     `<div><span class="k">notify</span> ${d.notify.configured ? 'configured' : '<span class="warn">not configured (--set-notify)</span>'}${d.notify.active.length ? ' · active: ' + esc(d.notify.active.join(", ")) : ''}</div>`;
@@ -3049,6 +3167,9 @@ def _versions_rig(check, tmp, py):
         def _provision(self, d):
             said.append(("provision", Path(d).name))
 
+        def _stands(self, d):                        # the world a hand version reads stands (the world's own rig: _world_for_rig)
+            return {"stands": True, "why": None, "world": None}
+
         def _wait_up(self, port, limit=180):
             said.append(("up", port))
 
@@ -3357,6 +3478,84 @@ def _versions_rig(check, tmp, py):
     while time.time() - t0 < 15 and port_answers(port_):
         time.sleep(0.2)
     check("...and can end it: its pid gone, nothing left on the port", not found.alive() and not port_answers(port_))
+
+
+def _world_for_rig(check, tmp, py):
+    """THE WORLD A CANDIDATE'S CODE READS, MADE BY THE MACHINE BEFORE ITS GATE: the fill's environment read back from a real process in a second
+    checkout naming another world (what it holds, its kept root, no vendor key), and the supervisor's decisions on what --stands says."""
+    import http.server
+    import shutil
+    hand = tmp / "worlds"
+    cand = hand / "candidate"
+    for d_ in ("app", "library"):
+        shutil.copytree(HERE.parent / d_, cand / d_, ignore=shutil.ignore_patterns("__pycache__"))
+    pp = cand / "library" / "paths.py"
+    pp.write_text(pp.read_text(encoding="utf-8").replace('WORLD = DERIVED / "world"', 'WORLD = DERIVED / "world_c"', 1), encoding="utf-8")
+    data = hand / "local"
+    bare = {k_: v_ for k_, v_ in os.environ.items() if not k_.startswith("ORCHARD_") and k_ != "POLYGON_API_KEY"}
+    theirs = json.loads(subprocess.run([py, str(HERE.parent / "library" / "paths.py"), "--locations"], capture_output=True, text=True, timeout=60,
+                                       env=dict(bare, ORCHARD_LOCAL=str(data))).stdout)              # the answering code's own word
+
+    class Page(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps({"page": "p", "grant": sorted(SERVER_GRANT), "locations": {n_: v_[0] for n_, v_ in theirs.items()}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a_):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    class V(Versions):
+        def machine_env(self):
+            return {"ORCHARD_LOCAL": str(data), "POLYGON_API_KEY": "a-key-the-supervisor-holds"}
+    v = V(tmp, Log("rig"), 1)
+    v.port = srv.server_address[1]
+    pidf = sup_dir() / "supervisor.pid"
+    fileio.write_text(pidf, procs.said(procs.me()))                          # this rig stands as the supervisor its pid file names
+    ask = ("import json, sys; sys.path.insert(0, %r); import paths, polygon_fetch as pf\n"
+           "try:\n    k = pf.key()\nexcept RuntimeError as e:\n    k = 'none: ' + str(e)[:40]\n"
+           "print(json.dumps([sorted(paths.grant()), sorted(n for n in paths.locations() if paths.holds(n)), str(paths.KEPT), k]))") % str(cand / "library")
+    r = subprocess.run([py, "-c", ask], cwd=str(cand / "app"), env=v._fill_env(hand / "fill_state"), capture_output=True, text=True, timeout=120)
+    pidf.unlink()
+    srv.shutdown()
+    got = json.loads((r.stdout or "[]").strip().splitlines()[-1]) if (r.stdout or "").strip() else (r.stderr or "")[-300:]
+    check("A CANDIDATE'S PASS HOLDS ITS OWN WORLD AND NOTHING SHARED, AND NO VENDOR KEY, READ BACK FROM A REAL PROCESS: in a checkout naming another world than the answering "
+          "release says it reads, the fill's environment holds the new world and the kept root - not the store, the archive, the caches, the ledgers or the work - and holds no key "
+          "to the vendor although the supervisor holds one",
+          isinstance(got, list) and got[0] == ["kept", "new"] and got[1] == ["kept root", "world"] and Path(got[2]) == (data / "derived").resolve() and got[3].startswith("none: "), got)
+    said_, filled = [], []
+
+    class W(Versions):
+        def folder(self, sha):
+            return tmp / "worlds" / sha
+
+        def _answering_world(self):
+            return str(data / "derived" / "world"), "the answering code's"
+    w = W(tmp, Log("rig"), 1)
+    reads = {}
+    verdicts = {"new-ok": {"stands": True}, "new-bad": {"stands": False, "why": "IdentityIncomplete: 3 ticker(s) without an identity"}}
+    w._stands = lambda d: reads[d.name].pop(0)
+    w._fill = lambda d, sha, said: (filled.append(sha), said("making the world this code reads: 812 of 24,875 securities identified, about 9 min"), verdicts[sha])[2]
+    own, other = str(data / "derived" / "world"), str(data / "derived" / "world_c")
+    reads.update({"current": [{"stands": True, "world": own}], "behind": [{"stands": False, "why": "facts: the builder changed", "world": own, "builder": "the answering code's"}],
+                  "builder": [{"stands": False, "why": "facts: the builder changed", "world": own, "builder": "another code's"}],
+                  "new-ok": [{"stands": False, "why": "facts: no facts yet", "world": other}, {"stands": True, "world": other}],
+                  "new-bad": [{"stands": False, "why": "facts: the store's sessions moved", "world": other}]})
+    out = {k_: w.world_for(k_, said_.append) for k_ in ("current", "behind", "builder", "new-ok", "new-bad")}
+    check("THE WORLD A CANDIDATE'S CODE READS IS MADE BY THE MACHINE BEFORE ITS GATE: a world that stands is a read and nothing more; one behind at the answering code's location, "
+          "built by the code this one builds by (its facts made by an older code), waits for that code's refresh, held by nothing; one this code builds differently at that location is refused in words until a world is keyed by what made it; one of its "
+          "own is made by its own pass, said as it goes - standing then, it goes on; not, it is held in the pass's words",
+          out == {"current": True, "behind": False, "builder": False, "new-ok": True, "new-bad": False} and filled == ["new-ok", "new-bad"]
+          and "behind" not in w.held and "keyed by what made it" in w.held.get("builder", {}).get("why", "") and "new-ok" not in w.held
+          and "IdentityIncomplete: 3 ticker(s)" in w.held.get("new-bad", {}).get("why", "") and said_.count("making the world this code reads: 812 of 24,875 securities identified, about 9 min") == 2,
+          (out, filled, w.held, said_))
+    check("...and what a person reads of a fill under way is its pass's own count, phase and the time left at its rate",
+          fill_said({"progress": {"done": 812, "total": 24875, "phase": "securities identified"}}, 18.0) == "making the world this code reads: 812 of 24,875 securities identified, about 9 min"
+          and fill_said({"activity": "sync"}, 4.0) == "making the world this code reads: sync, 4 s so far", fill_said({"progress": {"done": 812, "total": 24875, "phase": "securities identified"}}, 18.0))
 
 
 def _selftest():
@@ -4322,6 +4521,7 @@ def _selftest():
     gw.nightly = {"suite_secs": 2076.2}
     n_hung = gw.run_nightly(sha_c, 8)
     _versions_rig(check, tmp, py)
+    _world_for_rig(check, tmp, py)
     _probe_rig(check, tmp)
     _asked_rig(check)
     check("...a run that said no RESULT is red and measured nothing: the length before it stands, so the next cap is no higher", not n_hung["ok"] and n_hung["suite_secs"] == 2076.2 and gw.nightly["suite_secs"] == 2076.2, n_hung)
