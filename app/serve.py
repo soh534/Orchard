@@ -95,7 +95,7 @@ def _work_key(path):
     return u.path + "?" + "&".join(sorted("%s=%s" % kv for kv in parse_qsl(u.query, keep_blank_values=True) if kv[0] not in _NOT_THE_WORK))
 
 
-SECURITY_ASKS = ("ticker", "tickers", "names", "ids", "benchmark", "of_name")   # THE ASK'S PARAMETERS A HANDLER READS AS SECURITIES, each a name or a list of them (a,b): said once, here
+SECURITY_ASKS = ("ticker", "tickers", "names", "ids", "benchmark", "of_name", "chart")   # THE ASK'S PARAMETERS A HANDLER READS AS SECURITIES, each a name or a list of them (a,b): said once, here
 ASKS_OF_ASKS = ("series",)                         # a parameter whose pieces (;) are asks of their own (a series' ticker=, res=, ...)
 
 
@@ -3981,13 +3981,14 @@ def _owned_ask_rig(chk):
     dq._load = lambda: (loads.append(1), hand)[1]
     try:
         asks = ["/candles?ticker={ID}&res=1D", "/members?names={ID},MSFT@2018-01-02", "/backtest?strategy=signal&benchmark={ID}&ticker=MSFT@2018-01-02",
-                "/gains?series=" + "ticker%3D{ID}%26res%3D1D%3Bticker%3DMSFT%25402018-01-02%26res%3D1D"]
+                "/gains?series=" + "ticker%3D{ID}%26res%3D1D%3Bticker%3DMSFT%25402018-01-02%26res%3D1D", "/vocab?s=close&add=atr%3A14&chart={ID}"]
         seen = lambda a: (urlsplit(a).path, parse_qs(urlsplit(a).query, keep_blank_values=True))
         one = [seen(owned_ask(a.replace("{ID}", kept))) == seen(owned_ask(a.replace("{ID}", "AVGO@2018-01-02"))) for a in asks for kept in ("AVGO@2018-04-05", "AVGO%402018-04-05")]
         named = (seen(owned_ask(asks[0].replace("{ID}", "AVGO@2018-04-05")))[1]["ticker"], [parse_qs(p) for p in seen(owned_ask(asks[3].replace("{ID}", "AVGO@2018-04-05")))[1]["series"][0].split(";")])
         gone = owned_ask("/candles?ticker=GONE@2020-01-01&res=1D")
         as_sent = ["/saved?do=load&name=AVGO%402018-04-05%20dip", "/saved?do=load&name=AVGO@2018-04-05", "/mixes?do=load&name=AVGO@2018-04-05",
-                   "/books?book=AVGO@2018-04-05", "/own?kept=AVGO@2018-04-05,AVGO@2018-04-05%20dip", "/indicators?ticker=AVGO@2018-01-02&spec=close%7EsAVGO%402018-04-05%2F1D"]
+                   "/books?book=AVGO@2018-04-05", "/own?kept=AVGO@2018-04-05,AVGO@2018-04-05%20dip", "/indicators?ticker=AVGO@2018-01-02&spec=close%7EsAVGO%402018-04-05%2F1D",
+                   "/vocab?s=close%7EsAVGO%402018-04-05%2F1D&add=atr%3A14%7EsAVGO%402018-04-05%2F1D&chart=AVGO@2018-01-02"]
         sent = [owned_ask(a) == a for a in as_sent]
         own = own_reply("/own?kept=AVGO@2018-04-05,AVGO@2018-04-05%20dip,AVGO,GONE@2020-01-01")["owned"]
         loads.clear()
@@ -3998,7 +3999,7 @@ def _owned_ask_rig(chk):
         bare = own_reply("/own?kept=AVGO@2018-04-05,AVGO")["owned"]
     finally:
         dq._load = real
-    chk("THE ASK'S DOOR: an ask by a name kept for a security (ticker, names, benchmark, a series' piece) is the ask by its record's id; an id nobody carried as written; a value at no security's place - a saved strategy's, a mix's, a book's name, the page's kept names, a line - passes as sent whatever it holds; an ask naming no id is itself, no world asked",
+    chk("THE ASK'S DOOR: an ask by a name kept for a security (ticker, names, benchmark, the chart's, a series' piece) is the ask by its record's id; an id nobody carried as written; a value at no security's place - a saved strategy's, a mix's, a book's name, the page's kept names, a line - passes as sent whatever it holds; an ask naming no id is itself, no world asked",
         all(one) and named == (["AVGO@2018-01-02"], [{"ticker": ["AVGO@2018-01-02"], "res": ["1D"]}, {"ticker": ["MSFT@2018-01-02"], "res": ["1D"]}]) and gone == "/candles?ticker=GONE@2020-01-01&res=1D"
         and all(sent) and plain == ("/candles?ticker=AVGO&res=1D", "/edge", 0), str((one, named, gone, sent, plain)))
     chk("THE PAGE'S MEMORY IS A READ (/own): each kept name at a security's place under its record's id - a kept id its record's, a name holding an id's form, a ticker and an id nobody carried as written; a machine with no world yet answers each as written",
