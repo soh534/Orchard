@@ -28,6 +28,12 @@ answers each request on its own thread, so what a module keeps between requests 
 memory (library/memo.py, the only file exempt). An OrderedDict or an eviction of the oldest by hand (next(iter(...)), .popitem())
 anywhere else is a mark, and the list holds none.
 
+THE PAGE'S NOW IS THE INSTANCE'S: an instance can stand at a moment (a proving instance, a research bench), and a page that read the
+browser's date as the market's showed it sessions behind and a session after its moment. What moment it is in the world a page shows is
+the instance's, said by the server (instanceNow in the page, /edge); the person's own clock - when the page did or showed something - has
+one definition (wallAt in app/core.js); elapsed time is performance.now(). Any other read of the browser's clock in the page's own code
+(app/index.html, app/core.js) is a mark, and the list holds none.
+
   python app/tripwire.py            its rigs, then the scan against the list (the gate's command)
   python app/tripwire.py --report   every mark, file by file, line by line
   python app/tripwire.py --shrink   lower the list to today's counts - refused when any count rose or a new mark appeared
@@ -108,7 +114,11 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
      r"(?i)\b(?:daily|intra-?day)\b", "said"),   # read in the said view: the words kept, every comment and docstring cut
     ("twice-named", "a top-level function or var of the page's one scope declared a second time - the page's scripts, app/core.js and the sidecars it loads share one global scope, so the later declaration silently replaces the earlier for every caller, across files too",
      None, False),   # the whole scope at once (twice_marks): each declaration after a name's first, in the scope's load order
+    ("page-clock", "the browser's clock read by the page's own code: what moment it is in the market is the instance's (instanceNow - the server's now, the moment an instance stands at), elapsed time is performance.now(), and the person's own clock is wallAt / wallNow (app/core.js), its one definition - so a page set to a moment can never read the browser's date as the world's",
+     r"\bDate\.now\s*\(|\bnew\s+Date\b(?!\s*\(\s*[^\s)])|(?<![\w.$])Date\s*\(\s*\)|\bperformance\.timeOrigin\b", False),   # the page's own code alone (CLOCK_PAGE)
 )
+CLOCK_PAGE = ("app/core.js", "app/index.html")   # the page's own code, what a person reads; the suite and the study time their own waits by the clock they like
+CLOCK_DEFINITION = ("app/core.js", re.compile(r"^function wallAt\(t\) \{ return performance\.timeOrigin \+ t; \}"))   # the person's clock, defined once
 SAID_EXEMPT = {"app/selftest.js": "the UI suite: a step's name and note are the suite's own words, not the page's"}
 PAGE = "app/index.html"
 _RX = [(name, re.compile(rx), keep) for name, _what, rx, keep in RULES if rx is not None]
@@ -301,9 +311,9 @@ def _scripts_only(text):
 
 def files():
     """The code git holds (committed or staged) - the gate's worktree holds exactly these, so a local run counts what the gate counts:
-    every Python file under library/ and app/, the page and the suite; never a scratch file lying beside them."""
+    every Python file under library/ and app/, the page, its core and the suite; never a scratch file lying beside them."""
     git = subprocess.run(["git", "ls-files", "--cached", "library", "app"], cwd=str(ROOT), capture_output=True, text=True, check=True)
-    names = [n for n in git.stdout.splitlines() if n.endswith(".py") or n in ("app/index.html", "app/selftest.js")]
+    names = [n for n in git.stdout.splitlines() if n.endswith(".py") or n in ("app/index.html", "app/selftest.js", "app/core.js")]
     return [ROOT / n for n in sorted(names) if n not in EXEMPT and (ROOT / n).exists()]
 
 
@@ -342,6 +352,8 @@ def marks(name, text):
                 continue                                     # THE PAGE'S MEMORY IS DECLARED (2026-11-02): the page's top-level names; a rig's locals are its own
             if rule == "size-said" and (name in SAID_EXEMPT or ln in rigs):
                 continue                                     # the suite's words and a file's own rigs (their descriptions) are not the words on the screen
+            if rule == "page-clock" and (name not in CLOCK_PAGE or (name == CLOCK_DEFINITION[0] and CLOCK_DEFINITION[1].match(src[ln - 1]))):
+                continue                                     # THE PAGE'S NOW IS THE INSTANCE'S: read in the page's own code alone, the person's clock's one definition its own
             line = views[keep][ln - 1] if ln <= len(views[keep]) else ""
             for m in rx.finditer(line):
                 if any(m.start() < b and a < m.end() for a, b in taken):
@@ -548,6 +560,25 @@ function recipeOf(inst) { return inst.recipe; }
     got_ = sorted((f_, ln) for f_, r, ln, _ in twice_marks({"app/core.js": core_, PAGE: page_, "app/selftest.js": side_}))
     check("...AND ACROSS THE PAGE'S ONE SCOPE, A VAR TOO: a page function of a name core.js declares, a sidecar's var and function re-declaring core.js's and the page's are marks, each at the later file; a name declared once is not",
           got_ == [(PAGE, 3), ("app/selftest.js", 1), ("app/selftest.js", 2)], got_)
+    clock = '''<script>
+const t1 = view.b === "live" ? Date.now() : view.b;
+const d = new Date(), e = new Date, f = Date();
+const at = new Date(c.t).toISOString(), g = new Date( ms );
+const s = "Date.now()"; // Date.now() in a comment
+const fresh = wallNow() - t0, w = instanceNow(), p = performance.now();
+const o = performance.timeOrigin + p;
+</script>
+'''
+    core = '''function wallAt(t) { return performance.timeOrigin + t; }   // the definition
+const x = Date.now();
+'''
+    got_c = sorted((r, ln) for r, ln, _ in marks(PAGE, clock) if r == "page-clock")
+    check("THE PAGE'S NOW IS THE INSTANCE'S: the browser's clock read by the page's own code is a mark - Date.now, a Date made of nothing (with or without its "
+          "parentheses), Date() called bare, the timeline's origin; a Date made of a moment, a string, a comment, the two clocks' readers and elapsed time are not",
+          got_c == [("page-clock", 2), ("page-clock", 3), ("page-clock", 3), ("page-clock", 3), ("page-clock", 7)], got_c)
+    got_k = sorted((r, ln) for r, ln, _ in marks("app/core.js", core) if r == "page-clock")
+    check("...the person's clock's one definition in core.js is no mark there, a read beside it is; the suite and any other script are not read for it",
+          got_k == [("page-clock", 2)] and not any(r == "page-clock" for r, _ln, _ in marks("app/selftest.js", core + clock)), (got_k, marks("app/selftest.js", core + clock)))
     unit = '''    "m": Unit("minute", "minute", length=60 * NS, within="part"),
 step = 60 * NS
 '''

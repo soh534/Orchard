@@ -29,6 +29,8 @@ and the store is read for a fact born between EARLY and the world's end (PROBES)
 same asks on the world's end unchanged).
 
   python app/moment_rig.py [--keep F | --against F] [--only /route,/route]      ORCHARD_LOCAL=E:\\Code\\Orchard\\.local (the machine's data)
+  python app/moment_rig.py --page        the page alone: one instance at EARLY, a headless page on it, its header holding no moment after
+                                         EARLY and saying where it stands (the whole harness reads it too, on its EARLY)
   python app/moment_rig.py --routes      the route table against the recipes and the stores, and the verdict's rule on hand stores
                                          (pure, seconds): the gate's rig; the supervisor's nightly runs the whole harness beside the
                                          suite (supervisor.GATE_NIGHTLY)
@@ -431,6 +433,7 @@ def run(log=print, keep=None, against=None, only=None):
                                     leaks.setdefault(route, []).append("%s at %s answers otherwise than at now: %s" % (grp[0][:70], tw, where))
             if name == "EARLY":
                 ok &= split_check(srv, moved, mo, log)
+                ok &= page_check(srv, at, log)
         finally:
             srv.stop()
     for route in found:                                                  # each route's verdict, once both instances answered
@@ -462,6 +465,36 @@ def run(log=print, keep=None, against=None, only=None):
         log(("PASS" if not moved_ else "FAIL") + " the same asks on the world's end: %d of %d replies as kept%s" % (len(was) - len(moved_), len(was), (": moved " + " | ".join(m[:100] for m in moved_[:8])) if moved_ else ""))
         ok &= not moved_
     log("RESULT: " + ("ALL PASS" if ok else "FAIL"))
+    return ok
+
+
+def page_check(srv, at, log):
+    """THE PAGE AT THE INSTANCE'S MOMENT: a headless page opened as the machine (app/machine_page.py) on the instance standing at `at`, read
+    once its header has said the server's status: the header says where the instance stands, nothing in it is behind, and no moment it
+    names lies after `at` - a date label after the moment's New York date, or a date the browser wrote in its own zone after the moment's
+    date there. -> passed. A page that read the browser's date as the market's said 'sessions BEHIND', its latest a session after `at`."""
+    import exchange_time as XT
+    import machine_page
+    ny = XT.wall(at * 1_000_000)[:10]
+    try:
+        with machine_page.opened(srv.port, viewport={"width": 1600, "height": 1000}) as pg:
+            pg.wait_for_function("() => window._dsSeen && typeof _dsSeen === 'object' && window._clock && document.getElementById('dataStatus').textContent.includes('data')", timeout=ASK_S * 1000)
+            pg.wait_for_timeout(1500)                                    # a frame after the status landed: every view drawn from it
+            got = pg.evaluate("""() => { const at = new Date(%d); return { text: document.getElementById('bar').innerText + ' ' + document.getElementById('dataStatus').title + ' ' + document.getElementById('standsAt').title,
+                                     stands: document.getElementById('standsAt').hidden ? '' : document.getElementById('standsAt').textContent, chip: document.getElementById('dataStatus').textContent,
+                                     local: at.getFullYear() * 10000 + (at.getMonth() + 1) * 100 + at.getDate() }; }""" % at)
+    except Exception as ex:
+        log("FAIL the page at %s: it did not show its header (%s: %s)" % (XT.wall(at * 1_000_000), type(ex).__name__, str(ex)[:200]))
+        return False
+    labels = re.findall(r"\b(\d{4}-\d{2}-\d{2})\b", got["text"])
+    after = [x for x in labels if x > ny]
+    shown = [(m.group(0), (int(m.group(3)) + (2000 if int(m.group(3)) < 100 else 0)) * 10000 + int(m.group(1)) * 100 + int(m.group(2))) for m in re.finditer(r"\b(\d{1,2})/(\d{1,2})/(\d{2,4})\b", got["text"])]
+    after_l = [s for s, k in shown if k > got["local"]]
+    stands = got["stands"] == "stands at " + XT.wall(at * 1_000_000)
+    ok = stands and not after and not after_l and "BEHIND" not in got["chip"]
+    log(("PASS" if ok else "FAIL") + " the page at %s: the header says \"%s\"%s; the data chip \"%s\"%s; its labels %s%s%s" % (
+        XT.wall(at * 1_000_000), got["stands"], "" if stands else " - NOT where the instance stands", got["chip"].strip()[:120], " - BEHIND, by a clock that is not the instance's" if "BEHIND" in got["chip"] else "",
+        ", ".join(labels) or "none", (" - AFTER THE MOMENT: " + ", ".join(after)) if after else "", (" · dates of the browser's after it: " + ", ".join(after_l)) if after_l else ""))
     return ok
 
 
@@ -650,6 +683,16 @@ if __name__ == "__main__":
     keep = a[a.index("--keep") + 1] if "--keep" in a else None
     against = a[a.index("--against") + 1] if "--against" in a else None
     only = set(a[a.index("--only") + 1].split(",")) if "--only" in a else None
+    if "--page" in a:                                                  # the page alone: one instance at EARLY, its header read
+        import proving
+        at_ = moments(proving.moment())["early"]
+        srv_ = Server(at_, log=lambda *_: None)
+        try:
+            ok_p = page_check(srv_, at_, print)
+        finally:
+            srv_.stop()
+        print("RESULT: " + ("ALL PASS" if ok_p else "FAIL"))
+        sys.exit(0 if ok_p else 1)
     if "--routes" in a:
         ok_t = table()[1]
         ok_r = rule_rig()

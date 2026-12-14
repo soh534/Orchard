@@ -50,12 +50,12 @@
   document.body.appendChild(box);                  // THE SUITE'S BOX TAKES NO HIT (2026-11-10, the dock step red 2 in 3 in a crowded run, green alone): it grows a line a step down over the page it tests, and a drop or a hit-test at a point under it found the box, not the app - harness scaffolding no real user has; read, never touched
   const lines = ["<b>selftest</b>"];
   const show = () => { box.innerHTML = lines.join(""); };
-  const wallNow = () => Math.round(performance.timeOrigin + performance.now());   // the machine's clock, the one the server names the page's frames by (the page's own Date runs from the frozen moment)
+  const stampNow = () => Math.round(wallNow());   // the person's clock (app/core.js) to the whole millisecond: the one the server names the page's frames by
   const log = (ok, name, note) => {
     const stale = staleViews();                    // A VIEW-MODEL IS NEVER STALE (app/core.js): at every verdict, every live view's view-model equals one computed afresh - else a view reads something that is not state
     if (stale.length) { ok = false; note = String(note || "") + " · STALE VIEW-MODELS (a view reads something that is not state): " + stale.join(", "); }
     if (MEMORY_READS.length) { ok = false; note = String(note || "") + " · THE PAGE'S MEMORY READ WHERE STATE IS (a derivation or a need would not follow it): " + MEMORY_READS.join(", "); MEMORY_READS.length = 0; }   // THE PAGE'S MEMORY IS DECLARED (app/core.js): at every verdict, no view-model, derivation or need read it since the last
-    const rec = { ok, name, note: String(note || ""), at: wallNow() };
+    const rec = { ok, name, note: String(note || ""), at: stampNow() };
     if (!ok) {                                     // A RED STEP KEEPS WHAT IT SAW: the page records itself at the verdict, settled or not, and the record names the ring it is in - the suite keeps the step's frames beside the run's logs
       try { ringPost(); } catch (e) { rec.note += " · (the frame at the verdict could not be made: " + (e && e.message || e) + ")"; }
       rec.browser = _ringId;
@@ -264,7 +264,7 @@
   const to = new URLSearchParams(location.search).get("to");   // &to=<text>: stop after the first step whose name contains it (with from=, a window of steps)
   let reached = !from, past = false;
   const onlyAny = only ? only.split("||").map(x => x.trim()).filter(Boolean) : null;   // several steps at once: their names' parts joined by || (2026-10-31: a push proves the steps it touches, in one run)
-  const step = async (name, fn) => { if (from && !reached && name.includes(from)) { reached = true; } if (past || !reached || (onlyAny && !onlyAny.some(x => name.includes(x)))) { return; } if (to && name.includes(to)) { past = true; } const n0 = (window.__selftestLog || []).length, t0s = Date.now(), began = wallNow(); try { await fn(); } catch (e) { log(false, name, e.message || e); } const secs = Math.round((Date.now() - t0s) / 100) / 10; for (const r of (window.__selftestLog || []).slice(n0)) { r.secs = secs; r.began = began; } };   // every step's seconds ride on its records: a run that outlives its budget says where the time went
+  const step = async (name, fn) => { if (from && !reached && name.includes(from)) { reached = true; } if (past || !reached || (onlyAny && !onlyAny.some(x => name.includes(x)))) { return; } if (to && name.includes(to)) { past = true; } const n0 = (window.__selftestLog || []).length, t0s = Date.now(), began = stampNow(); try { await fn(); } catch (e) { log(false, name, e.message || e); } const secs = Math.round((Date.now() - t0s) / 100) / 10; for (const r of (window.__selftestLog || []).slice(n0)) { r.secs = secs; r.began = began; } };   // every step's seconds ride on its records: a run that outlives its budget says where the time went
 
   // Probe the save-list POST reply NOW, while the connection pool is still empty, and report it at
   // its narrative position (12b) later. Browsers cap ~6 connections per origin; run mid-suite it
@@ -902,7 +902,7 @@
     let note = "";
     try {
       await until(() => { const S0 = paneSlots("map"); return _edge != null && !!S0 && S0.n > 2; }, 30000);   // the edge known and the unit's slots laid
-      const S = paneSlots("map"), res = paneRes("map"), ended = S.ends[slotEndedBy(res, Date.now())], newest = Math.max(_edge, ended);   // the latest traded moment, or the end of the last candle of the size the clock has ended when that is later
+      const S = paneSlots("map"), res = paneRes("map"), ended = S.ends[slotEndedBy(res, instanceNow())], newest = Math.max(_edge, ended);   // the latest traded moment, or the end of the last candle of the size the clock has ended when that is later
       const R = cursorRange("map");
       $("slider").value = R.hi; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
       note = "after the hand: cur=" + _cur.map + " paneT=" + nyLabel(paneT("map")) + " R.hiT=" + nyLabel(R.hiT) + " slider=" + $("slider").value + "/" + $("slider").max + " S.n=" + S.n + " lastEnd=" + nyLabel(S.ends[S.n - 1]) + " edge=" + nyLabel(_edge) + " · ";
@@ -1429,7 +1429,7 @@
       _dockOpen.chart = true; selectedTicker = ID.AAPL;
       if (stackMode) { click($(stackMode === "clusters" ? "clustersBtn" : "sectorsBtn")); }
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change")); flush();
-      askWindow({ a: Date.now() - 400 * 864e5, b: "live" }, { auto: false });   // a window of about four hundred days at the chart's size: room for a swing turn's trades
+      askWindow({ a: instanceNow() - 400 * 864e5, b: "live" }, { auto: false });   // a window of about four hundred days at the chart's size: room for a swing turn's trades
       const s20 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 20 });
       const sw = chipOf({ key: "swings", input: "cl", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig", win: 20 });
       const st = chipOf(swRule(sw, "turn"));
@@ -2591,7 +2591,7 @@
       purge();
       window.fetch = function (u) {
         if (typeof u === "string" && slot && u.indexOf("/edge") === 0) {                // while the step stands the page's edge, the edge loop hears it back
-          return Promise.resolve({ ok: true, json: async () => ({ t: _edge, again: _edgeAgain }) });
+          return Promise.resolve({ ok: true, json: async () => ({ t: _edge, again: _edgeAgain, now: instanceNow(), frozen: _clock.frozen }) });
         }
         if (typeof u === "string" && u.indexOf("/candles?") === 0 && u.indexOf("ticker=" + encodeURIComponent(fresh)) > 0) {
           urls.push(u);
@@ -3054,7 +3054,7 @@
       $("cmFreeze").checked = true; $("cmFreeze").dispatchEvent(new Event("input")); flush();
       $("cmColorWin").value = "freeze"; $("cmColorWin").dispatchEvent(new Event("input")); flush();
       const fr = cursorRange("pane");
-      const S_p = paneSlots("pane"), res_p = paneRes("pane"), edgeK = slotHolding(res_p, Math.max(_edge, S_p.ends[slotEndedBy(res_p, Date.now())]));   // the newest notch: the slot the newest moment anything is known stands in - the live edge, or the last candle of the pane's size ended by the clock when later (THE PANES FOLLOW THE MARKET, 2026-11-01)
+      const S_p = paneSlots("pane"), res_p = paneRes("pane"), edgeK = slotHolding(res_p, Math.max(_edge, S_p.ends[slotEndedBy(res_p, instanceNow())]));   // the newest notch: the slot the newest moment anything is known stands in - the live edge, or the last candle of the pane's size ended by the clock when later (THE PANES FOLLOW THE MARKET, 2026-11-01)
       okF = fr.lo === c0 + 1 && fr.hi === edgeK && +cs.min === c0 + 1 && +cs.max === edgeK && +cs.value === c0 + 1;
       notes.push("frozen at " + dates[c0] + " with since-freeze: range " + cs.min + ".." + cs.max + " (want " + (c0 + 1) + ".." + edgeK + "), cursor " + cs.value);
       $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input")); flush();
@@ -12025,7 +12025,7 @@
       row.dispatchEvent(new MouseEvent("click", { bubbles: true })); paint();
       await until(() => JSON.stringify(view) !== vBefore, 15000); await settled();
       const dm = (+row.dataset.t0 + +row.dataset.t1) / 2, span1 = slots(), M = drawnMidMs();   // the trade's middle moment (its legs' candles carry their moments)
-      const centred = view.a <= dm && dm <= (view.b === "live" ? Date.now() : view.b) && Math.abs(M - dm) <= 4 * 86400e3;   // the trade's middle moment at the window's middle, within a few days
+      const centred = view.a <= dm && dm <= (view.b === "live" ? instanceNow() : view.b) && Math.abs(M - dm) <= 4 * 86400e3;   // the trade's middle moment at the window's middle, within a few days
       const untouched = $("bktStart").value === a0 && $("bktEnd").value === b0 && $("slider").value === s0 && $("stockInterval").value === res0 && span1 === span0;
       const noBtn = !document.getElementById("zoomBack"), scrollKept = sc.scrollTop === sc0, navGrew = _navBack.length > 0 && JSON.stringify(_navBack[_navBack.length - 1].v) === vBefore;   // the back button holds the view before the click (an entry equal to the top is not pushed twice: the stack's top may be it already)
       ok = centred && untouched && noBtn && scrollKept && navGrew && selectedTicker === row.dataset.tk;
@@ -12127,7 +12127,7 @@
         setView({ ...kept, boot: false }, true); paint(); await settled();   // restored as a saved view restores it: set, nothing asked
         outs.push(await clickOne((locked ? "locked" : "free") + ", 6M restored:"));
       }
-      const both = await fetch("/window?res=1D&eth=0&ticker=" + encodeURIComponent(ID.AAPL) + "&around=" + (Date.now() - 400 * 86400e3) + "&n=5&a=" + (Date.now() - 900 * 86400e3) + "&b=live").then(x => x.json());   // a count and a view: one of them
+      const both = await fetch("/window?res=1D&eth=0&ticker=" + encodeURIComponent(ID.AAPL) + "&around=" + (instanceNow() - 400 * 86400e3) + "&n=5&a=" + (instanceNow() - 900 * 86400e3) + "&b=live").then(x => x.json());   // a count and a view: one of them
       ok = outs.length === 7 && outs.every(Boolean) && !!both.error;
       note = seen.join(" · ") + " · a count and a view named at once: " + (both.error ? "refused" : "laid");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + seen.join(" · "); }
@@ -12735,7 +12735,7 @@
         const d = evFeed();
         if (!d) { throw new Error("the page's schedule never landed"); }
         if (d.err) { throw new Error(d.err); }
-        const today = _nyLabel.format(Date.now()), end = new Date(Date.now() + 45 * 86400e3).toISOString().slice(0, 10);
+        const today = _nyLabel.format(instanceNow()), end = new Date(instanceNow() + 45 * 86400e3).toISOString().slice(0, 10);
         const ids = new Set(stocks.map(s => s.t)), rows = (d.earnings || []).filter(r => r.id && ids.has(r.id) && r.date >= today && r.date <= end);
         const stamped = (d.earnings || []).filter(r => r.id).length, total = (d.earnings || []).length;
         if (!rows.length) { ok = stamped > 0; note = total + " confirmed rows, " + stamped + " of them a security's; none of the S&P's in the window - nothing to list (the quiet weeks)"; }
@@ -13252,33 +13252,69 @@
     } finally { back(); }
   });
 
-  // 16b — freshness is judged by the PAGE'S OWN clock, and an unknown says so out loud.
+  // 16b — freshness is judged by THE INSTANCE'S clock (instanceNow: the server's now, never the browser's date), and an unknown says so out loud.
   // 2026-08-01: the app sat on 5 stale sessions (data through 07-24, 07-31 long closed) and said
   // NOTHING — opened from disk, so /datastatus never answered, an empty .catch ate that, and the
   // frozen status file still read "current" from six days earlier. Rigged cases below: the gap
   // arithmetic is known BY CONSTRUCTION (07-24 -> 07-31 is Mon..Fri = 5), so this check can't rot
-  // with the calendar, and the server-down branch is forced rather than waited for.
-  await step("freshness: the page judges staleness by its own clock", async () => {
+  // with the calendar, and the server-down branch is forced rather than waited for. THE INSTANCE'S CLOCK: an instance set to a moment
+  // (a research bench) read the browser's date and said it was sessions behind, its latest a session after its moment - here the
+  // instance's clock is rigged to stand between two closes of the rigged schedule, and the expected session is the one it has passed,
+  // whatever the browser's date says.
+  await step("freshness: the page judges staleness by the instance's clock", async () => {
     // THE EXCHANGE'S SESSIONS, NOT WEEKDAYS (2026-10-02): the page counts from the server's schedule - rigged here by construction
     // (Thanksgiving 2025 is not a session), then the real schedule must be sessions only
-    await until(() => Array.isArray(_sched) && _sched.length > 0, 30000);   // its own stage: the exchange's sessions landed (the first /datastatus reply)
-    const realSched = _sched;
-    _sched = ["2025-11-24", "2025-11-25", "2025-11-26", "2025-11-28", "2025-12-01"].map(d => ({ date: d, pre: 0, open: 0, close: Date.parse(d + "T21:00:00Z"), post: 0 }));
-    const gap = _sessionsBetween("2025-11-24", "2025-12-01");   // the 25th, 26th, 28th, 1st = 4 (Thanksgiving skipped)
-    const same = _sessionsBetween("2025-12-01", "2025-12-01");  // no gap = 0
-    const hol = _sessionsBetween("2025-11-26", "2025-11-27");   // Thanksgiving is not a session = 0
-    const exp = _expectedSession();                             // every close is past: the last session
-    const rigged = _localFreshness("1990-01-01");               // ancient data MUST read as behind, beyond the schedule's reach
-    _sched = realSched;
+    await until(() => Array.isArray(_sched) && _sched.length > 0 && _clock != null, 30000);   // its own stage: the exchange's sessions landed (the first /datastatus reply), the instance's clock said (/edge)
+    const realSched = _sched, realClock = _clock;
+    let exp = null, gap = null, same = null, hol = null, rigged = null, between = null, wallSays = null;
+    try {
+      _sched = ["2025-11-24", "2025-11-25", "2025-11-26", "2025-11-28", "2025-12-01"].map(d => ({ date: d, pre: 0, open: 0, close: Date.parse(d + "T21:00:00Z"), post: 0 }));
+      gap = _sessionsBetween("2025-11-24", "2025-12-01");   // the 25th, 26th, 28th, 1st = 4 (Thanksgiving skipped)
+      same = _sessionsBetween("2025-12-01", "2025-12-01");  // no gap = 0
+      hol = _sessionsBetween("2025-11-26", "2025-11-27");   // Thanksgiving is not a session = 0
+      exp = _expectedSession();                             // every close is past by the world's end: the last session
+      rigged = _localFreshness("1990-01-01");               // ancient data MUST read as behind, beyond the schedule's reach
+      clockSaid({ now: Date.parse("2025-11-27T15:00:00Z"), frozen: true });   // the instance standing on Thanksgiving: the 26th has closed, the 28th has not
+      between = _expectedSession();
+      wallSays = new Date(wallNow()).toISOString().slice(0, 10);   // the browser's own date, for the note: far past every rigged close
+    } finally {
+      _sched = realSched; _clock = realClock; _now = instanceNow();
+    }
     const realOk = Array.isArray(_sched) && _sched.length > 20 && _sched.every((s, i) => { const wd = new Date(s.date + "T12:00:00Z").getUTCDay(); return wd >= 1 && wd <= 5 && s.open < s.close && (i === 0 || _sched[i - 1].close < s.open); });
-    const okMath = gap.n === 4 && same.n === 0 && hol.n === 0 && exp === "2025-12-01" && rigged.behind > 0 && rigged.more && realOk;
+    const okMath = gap.n === 4 && same.n === 0 && hol.n === 0 && exp === "2025-12-01" && rigged.behind > 0 && rigged.more && realOk && between === "2025-11-26";
     const saved = _dsSeen;                                      // force the server-down branch: it must be VISIBLE
     _dsSeen = false; paint();
     const down = $("dataStatus").textContent;
     _dsSeen = saved; paint();                        // put the real chip back
     const okLoud = /no server|BEHIND|unverified/.test(down) && !/^\s*$/.test(down);
-    log(okMath && okLoud, "freshness: the page judges staleness by its own clock",
-        "gap across Thanksgiving=" + gap.n + " · on the holiday=" + hol.n + " · expected=" + exp + " · beyond the schedule: " + rigged.behind + (rigged.more ? "+" : "") + " · real schedule sessions only=" + realOk + " · server-down chip: \"" + down.trim().slice(0, 52) + "\"");
+    log(okMath && okLoud, "freshness: the page judges staleness by the instance's clock",
+        "gap across Thanksgiving=" + gap.n + " · on the holiday=" + hol.n + " · expected=" + exp + " · the instance standing on Thanksgiving expects " + between + " (the browser's date " + wallSays + ") · beyond the schedule: " + rigged.behind + (rigged.more ? "+" : "") + " · real schedule sessions only=" + realOk + " · server-down chip: \"" + down.trim().slice(0, 52) + "\"");
+  });
+
+  // THE HEADER AT THE INSTANCE'S MOMENT: the suite's server stands at the world's end, its clock still - the header says where it stands,
+  // and no moment it names lies after it (a date label after the instance's New York date, a date of the browser's own after its local
+  // date); with the instance's clock rigged to run, the header says nothing of where it stands. (A page on an instance at an earlier
+  // moment is looked at by app/moment_rig.py, which stands one.)
+  await step("the header at the instance's moment: it says where a still clock stands, and names no moment after it", async () => {
+    let ok = false, note = "";
+    const realClock = _clock;
+    try {
+      await until(() => _clock != null && _dsSeen && typeof _dsSeen === "object" && /data/.test($("dataStatus").textContent), 60000);   // the clock said, the server's status landed
+      paint();
+      const now = instanceNow(), ny = nyDate(now), local = new Date(now), localDay = local.getFullYear() * 10000 + (local.getMonth() + 1) * 100 + local.getDate();
+      const text = $("bar").innerText + " " + $("dataStatus").title + " " + $("standsAt").title;
+      const labels = [...text.matchAll(/\b(\d{4}-\d{2}-\d{2})\b/g)].map(m => m[1]), after = labels.filter(l => l > ny);
+      const shown = [...text.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(\d{2,4})\b/g)].map(m => ({ s: m[0], k: (+m[3] < 100 ? 2000 + +m[3] : +m[3]) * 10000 + +m[1] * 100 + +m[2] })), afterL = shown.filter(x => x.k > localDay).map(x => x.s);
+      const stands = !$("standsAt").hidden && $("standsAt").textContent === "stands at " + nyLabel(now);
+      clockSaid({ now: now, frozen: false }); paint();
+      const quiet = $("standsAt").hidden;
+      ok = _clock !== null && realClock.frozen && stands && quiet && !after.length && !afterL.length && !/BEHIND/.test($("dataStatus").textContent);
+      note = "the instance's now " + nyLabel(now) + (realClock.frozen ? " (still)" : " (RUNNING: the suite's server is not set to a moment)") + " · the header says \"" + $("standsAt").textContent + "\"" + (stands ? "" : " - NOT where it stands")
+        + " · its labels " + (labels.join(", ") || "none") + (after.length ? " - AFTER THE MOMENT: " + after.join(", ") : "") + (afterL.length ? " · its browser-dated moments after it: " + afterL.join(", ") : "")
+        + " · with the clock running it says nothing of standing: " + quiet + " · the data chip: \"" + $("dataStatus").textContent.trim().slice(0, 80) + "\"";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { _clock = realClock; _now = instanceNow(); paint(); }
+    log(ok, "the header at the instance's moment: it says where a still clock stands, and names no moment after it", note);
   });
 
   // report: the header ate a third of the screen). Asserts in the unit the user sees — dock pixels
@@ -13485,7 +13521,7 @@
   await step("the video ring: a machine's segment posts, lists with its clock skew, reads back whole, and a bad name is refused", async () => {
     let ok = false, note = "";
     try {
-      const start = Math.round(performance.timeOrigin + performance.now()) - 10000, name = start + "-10000.mp4";   // the machine's own clock - the wall clock (a proving run's page date stands at the frozen moment; a machine's recorder never does)
+      const start = stampNow() - 10000, name = start + "-10000.mp4";   // the machine's own clock - the person's (a machine's recorder names its segments by it)
       const body = new Uint8Array(200); body.set([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);   // an MP4 head (ftyp) and nothing else: the store checks the head, never plays
       const posted = await fetch("/ring/video?machine=suite-rig&name=" + name, { method: "POST", body, headers: { "Content-Type": "video/mp4" } }).then(r => r.json());
       const listed = await fetch("/ring/video?machine=suite-rig").then(r => r.json());
