@@ -223,8 +223,9 @@ def sync(tickers, fetch, calendar, root=None, progress=None, now=None, read_only
                     fs.write(folder, t, dict({k: v for k, v in rec.items() if k != "fetched"}, segments=segs, last=days[-1]), now)
                 out[t] = (days, segs, rec["boundaries"]); continue
         if read_only:                                         # what the holder would ask: taken only where the ledger already reaches the ticker's newest session
-            if rec and rec.get("segments") and rec.get("first") == days[0] and rec.get("last") == days[-1]:
-                out[t] = (days, rec["segments"], rec["boundaries"])
+            seen = tickers[t][0]
+            if rec and rec.get("segments") and rec.get("first") == seen[0] and rec.get("last") == seen[-1]:
+                out[t] = (seen, rec["segments"], rec["boundaries"])
             else:
                 out_errors.append((t, BEHIND))
             continue
@@ -688,14 +689,15 @@ def _selftest():
             0 < c4 - c3 <= 2 and 0 < c5 - c4 <= 2 and len(r5["U"][1]) == 1, (c3, c4, c5))
         held_ = sorted((p_.name, p_.stat().st_mtime_ns, p_.stat().st_size) for p_ in root.iterdir())
         cr = f.calls
-        quiet_ro = gapd + days[600:620]
-        jump_ro = gapd + days[600:700]; jump_px = flat(jump_ro); jump_px[-20] = 40.0
-        r_ro, e_ro = sync({"T": (days, flat(days)), "U": (quiet_ro, flat(quiet_ro)), "V": (days[:50], flat(days[:50]))}, None, days, root=root, read_only=True)
-        r_rb, e_rb = sync({"U": (jump_ro, jump_px)}, None, days, root=root, read_only=True)
+        cal_ = days
+        quiet_ro = gapd + cal_[600:620]
+        jump_ro = gapd + cal_[600:700]; jump_px = flat(jump_ro); jump_px[-20] = 40.0
+        r_ro, e_ro = sync({"T": (cal_, flat(cal_)), "U": (quiet_ro, flat(quiet_ro)), "V": (cal_[:50], flat(cal_[:50]))}, None, cal_, root=root, read_only=True)
+        r_rb, e_rb = sync({"U": (jump_ro, jump_px)}, None, cal_, root=root, read_only=True)
         chk("READ ONLY, THE LEDGER AS ITS HOLDER KEEPS IT: a process that does not hold the cache asks nothing and writes nothing - a record that reaches the "
             "newest session is read, a quiet continuation is made in memory, and a ticker the ledger does not reach (a jump after its last, or nothing of it) "
             "is BEHIND in words, never taken as held with its newest sessions belonging to no security; every file of the ledger is as it was",
-            f.calls == cr and r_ro.get("T", (0, 0))[1] == r2["T"][1] and (r_ro.get("U", (0, 0))[1] or [{}])[-1].get("to") == days[619] and "V" not in r_ro
+            f.calls == cr and r_ro.get("T", (0, 0))[1] == r2["T"][1] and (r_ro.get("U", (0, 0))[1] or [{}])[-1].get("to") == cal_[619] and "V" not in r_ro
             and [t_ for t_, _w in e_ro] == ["V"] and "U" not in r_rb and e_rb == [("U", BEHIND)] and e_ro[0][1] == BEHIND
             and sorted((p_.name, p_.stat().st_mtime_ns, p_.stat().st_size) for p_ in root.iterdir()) == held_, (f.calls, cr, e_ro, e_rb, r_ro.get("U")))
         later = dt.datetime(2030, 1, 1)
