@@ -1342,9 +1342,11 @@ class Reads:
         self.others = sorted({t for s_ in lines for t in I.securities(s_) if t is not None and not self._over_set(s_)})
         self.sets, self.opaque = set(), False
         for s_ in lines:
-            kind = self._set_of(s_)
-            if kind is not None:
-                self.sets.add((kind, word_res(s_, res)))
+            for kind in self._sets_read(s_):
+                if kind is None:                                    # a line over a set this cannot name: the world's version
+                    self.opaque = True
+                else:
+                    self.sets.add((kind, word_res(s_, res)))
         u = rule.get("universe") or {}
         if "lineages" in u:
             self.sets.add((u["lineages"]["set"], u["lineages"]["res"]))
@@ -1359,26 +1361,35 @@ class Reads:
     def _over_set(s_):
         return I.universe_line(s_) is not None
 
+    def _sets_read(self, s_):
+        """EVERY SET A SPEC READS: the set of each line over a set in it (_set_of; None where this cannot name it) - a ratio's every side, at any
+        depth (indicators.split_ratio), each side read where it lives: a universe's or a group's fact through the door, under its own series."""
+        rt = I.split_ratio(s_)
+        if rt is not None:
+            return [k for p_ in rt[1:] for k in self._sets_read(I._OPERAND.match(p_).group(1))]
+        return [self._set_of(s_)] if self._over_set(s_) else []
+
     def _set_of(self, s_):
-        """The set a line reads, or None for a line of its own security's candles. A line over a set this cannot name: the world."""
-        if not self._over_set(s_):
+        """THE SET A LINE READS - of the line over a set the spec reads (indicators.universe_line: its machines over it stepped on its values, its
+        security's tag the one it is read for) - or None: a line of its own security's candles, or a line over a set this cannot name."""
+        ul = I.universe_line(s_)
+        if ul is None:
             return None
         import breadth as _br
         import group_facts as _gf
         import rank as _rk
-        base = I.split_source(s_)[0]
-        got = _rk.split(base) if _rk.is_spec(base) else None
+        line = ul[1]
+        got = _rk.split(line) if _rk.is_spec(line) else None
         if got is not None:
             return got[0]
-        if _br.is_spec(base):
-            return _br.split(base)[1]
-        g = _gf.split(base) if "~g" in base else None
+        if _br.is_spec(line):
+            return _br.split(line)[1]
+        g = _gf.split(line) if "~g" in line else None
         if g is not None and isinstance(g[1], dict) and g[1].get("set"):
             return g[1]["set"]
         u = self.rule.get("universe") or {}
-        if I.LINEAGE_RANK in base and "lineages" in u:
+        if line.startswith(I.LINEAGE_RANK) and "lineages" in u:
             return u["lineages"]["set"]
-        self.opaque = True
         return None
 
     def _kept_by(self, at):
@@ -1499,13 +1510,15 @@ class Reads:
     def covers(self, name, n, z):
         """THE LINES THE PIECE OF `name` IS KEYED BY, AS A DECLARED COVER (kept.piece): candles kept in memory answered as `name` or a
         security a row reads, at a size the rule reads - in of()'s digests; a line over a set the identity holds (a rank, a breadth, a
-        group's fact over it; a lifelong cluster of its clustering's set) - the set's identity is in of(). Any other line is no read this
-        identity sees move: the stage is refused (kept.Unkept). (The world's answers key a stage by the world's own digest: kept.piece.)"""
+        group's fact over it; a lifelong cluster of its clustering's set) - the set's identity is in of(). `n` is the series as the door
+        serves it: a place read from either end is one chip's (group_facts.series_end), its table the set's at both. Any other line is no
+        read this identity sees move: the stage is refused (kept.Unkept). (The world's answers key a stage by the world's own digest: kept.piece.)"""
+        import group_facts as _gf
         if n in [name] + self.others and z in self.sizes:
             return True
         if self.lineages and str(n).startswith(_sel().GROUP_SIGN):
             return any(True for _k, _z in self.sets)
-        s_ = self._set_of(n)
+        s_ = self._set_of(_gf.series_end(n)[0])
         return s_ is not None and any(k_ == s_ for k_, _z in self.sets)
 
     def _cells_of(self, name, at):
@@ -1688,6 +1701,35 @@ def _rig_reads(chk):
             p_next == p_fresh and p_next["A"] != p_was["A"], (p_next, p_fresh, p_was))
     finally:
         W.matrix, W.members_of, dq._load, _c.known_by, W.laid_through, W.holder_version, Reads._seen_read = saved
+
+
+def _rig_covers(chk, sizes):
+    """EVERY LINE A ROW READS OVER A COLLECTION IS COVERED BY ITS PIECE'S IDENTITY, at every size: the series each of the rule's readers reads
+    through the door (the one name it is recorded under: answered.recording) is a line the identity holds (Reads.covers) - a rank from either
+    end, a crossing into or out of either end, a machine over a rank or a breadth, a rank among a group's, a ratio with a group's fact for a
+    side; the set it reads is in the identity and nothing of it is the world's version. A line over a set the rule does not read is refused."""
+    sec = "~geyJnIjoic2VjdG9yIiwic2V0Ijoic3A1MDAifQ"                # the S&P 500's sectors (groups.tag)
+    W_ = lambda s_, w_, n_: {"src": s_, "what": w_, "obj": {"num": n_}}
+    forms = [("rank~usp500(ret:5)", w_, True) for w_ in ("top", "nottop", "bottom", "notbottom")] + [("rank~usp500(ret:5)", w_, False) for w_ in ("enter", "leave", "enter_bottom", "leave_bottom")]
+    forms += [("rank" + sec + "(ret:5)", "bottom", True), ("rank" + sec + "(ret:5)", "enter_bottom", False), ("sma:3(rank~usp500(ret:5))", "below", True),
+              ("sma:3(rank" + sec + "(ret:5))", "below", True), ("sma:3(breadth:50~usp500)", "above", True), ("close~/~othersgeo" + sec, "above", True)]
+    sell = [{"while": [W_("rsi:14", "above", 70)], "exec": "next_open"}]
+    bare, refused = [], []
+    for size in sizes:
+        for src, what, held in forms:
+            row = {"while": [W_(src, what, 3)], "exec": "next_open"} if held else {"when": W_(src, what, 3), "exec": "next_open"}
+            rule = {"buy": [row], "sell": sell, "universe": {"list": ["A@1", "B@1"]}, "slots": 2}
+            r_ = Rule("A@1", rule, size)
+            r_.initial_state()
+            series = [x.line for x in r_._xw.values() if x.line] + [p_.line for x in r_._xw.values() for p_ in (x.pair or []) if p_.line]
+            R = Reads(rule, ["A@1", "B@1"], size)
+            if not series or not R.sets or R.opaque or not all(R.covers("A@1", n_, size) for n_ in series):
+                bare.append((str(size), src, what, series, sorted(R.sets), R.opaque))
+        other = Reads({"buy": [{"while": [W_("rank~usp500(ret:5)", "bottom", 3)], "exec": "next_open"}], "sell": sell, "universe": {"list": ["A@1"]}, "slots": 1}, ["A@1"], size)
+        refused += [other.covers("A@1", n_, size) for n_ in ("rank~uworld(ret:5)~sA@1", "bottom|rank~uworld(ret:5)~sA@1")]
+    chk("EVERY LINE A ROW READS OVER A COLLECTION IS COVERED BY ITS PIECE'S IDENTITY: the series each reader reads through the door - a rank from either end and a crossing into or out of either, a machine over a rank or a breadth, a rank among a group's, a ratio with a group's fact - is held by the set the identity reads, never the world's version (%d forms at %d sizes)" % (len(forms), len(sizes)),
+        not bare, bare)
+    chk("...a line over a set the rule does not read is no read its identity sees move: refused, from either end", refused and not any(refused), refused)
 
 
 def _rig_worth(chk, cal, DAY, tape_of):
@@ -2140,6 +2182,7 @@ def _selftest():
         return c
     cal = XT.Calendar.xnys()
     DAY, FINE = XT.size_named(1, "day"), XT.size_named(1, "minute")            # the rigs' stored sizes: a trading day's record and Polygon's finest
+    _rig_covers(chk, (DAY, FINE))
     M_ = XT.size_of(FINE)[1].length                                           # the rig lays out its finest candles one after another
     at_open = lambda rows_: [{"t": cal.open(r["date"]), "o": r["o"], "h": r["h"], "l": r["l"], "c": r["c"], "v": 1000, "vw": r["c"]} for r in rows_]   # each day one finest candle at its open
     tape_of = lambda by: TL.TapeSource({n: [(DAY, rs_), (FINE, at_open(rs_))] for n, rs_ in by.items()})
