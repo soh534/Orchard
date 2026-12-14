@@ -110,30 +110,31 @@ def dataset_stale():
 def stands():
     """WHETHER THE WORLD THIS CODE READS STANDS CURRENT, derived from the location itself by this code's own build rule (world.stale: the facts' builder,
     the store's sessions, the caches, the corrections, the index's list, the matrix reaching its records' last candle) - a read, never a builder's word
-    that it was filled -> {stands, why, world, builder: the code that builds it (world.builder)}. A read that fails is a world that does not stand, in its words."""
+    that it was filled -> {stands, why, world, builder: the code that builds it (world.builder), read: what its build reads as it stands now (world.read_now)}. A read that fails is a world that does not stand, in its words."""
     import world
     builder = world.builder()
     try:
         s = dataset_stale()
+        read = world.read_now()
     except Exception as e:
-        return {"stands": False, "why": "the world could not be read: %s: %s" % (type(e).__name__, str(e)[:280]), "world": str(paths.WORLD), "builder": builder}
-    return {"stands": s is None, "why": None if s is None else "%s: %s" % s, "world": str(paths.WORLD), "builder": builder}
+        return {"stands": False, "why": "the world could not be read: %s: %s" % (type(e).__name__, str(e)[:280]), "world": str(paths.WORLD), "builder": builder, "read": None}
+    return {"stands": s is None, "why": None if s is None else "%s: %s" % s, "world": str(paths.WORLD), "builder": builder, "read": read}
 
 
 def fill():
     """THE WORLD THIS CODE READS MADE TO STAND BY ITS OWN PASS (a candidate's, before its gate: the supervisor's Versions.world_for): the one pass
     of the refresh, its stages run by what this process holds - the laid locations its code names that the release answering does not, and the
     kept root - so it writes its own world and kept derivations and reads everything shared; then its cubes' lays, until the world stands. Its
-    starter's leash holds it: the supervisor gone, it ends. -> True when it stands; its last line is the verdict as json {stands, waits, why, world}:
-    WAITS, in words, when what it reads is not yet where its build can stand on it - the answering release did not say its locations, a location it
-    reads is behind its writer (paths.Behind), or what the pass read moved or was incomplete (its world's why is of its facts) - asked again, never
-    held; WHY, when it does not stand otherwise (an error of its own, or its matrix not standing on its own facts)."""
+    starter's leash holds it: the supervisor gone, it ends. -> True when it stands; its last line is what the pass saw, as json - {stands; behind: a
+    location it reads behind its writer (paths.Behind, or the answering release not saying its locations), in words; error: what it raised otherwise;
+    why: its world's own why now; read: what it read as it began (world.read_now)} - facts, not a verdict: whether it waits or is held is its starter's
+    one rule, on its own read after the pass (supervisor.fill_judged)."""
     threading.Thread(target=_leash, args=({"pass": True},), name="the supervisor's leash", daemon=True).start()
     was = stands()
     print("making the world this code reads (%s): %s" % (paths.WORLD, "it stands" if was["stands"] else was["why"]), flush=True)
     if paths.new_locations() is None:
-        print(_json.dumps({"stands": False, "waits": "the answering release did not say its locations (port %s): nothing is known to be this pass's to write" % _os.environ.get("ORCHARD_ANSWERING_PORT"),
-                           "why": None, "world": was["world"]}), flush=True)
+        print(_json.dumps({"stands": False, "behind": "the answering release did not say its locations (port %s): nothing is known to be this pass's to write" % _os.environ.get("ORCHARD_ANSWERING_PORT"),
+                           "error": None, "why": was["why"], "read": was.get("read"), "world": was["world"]}), flush=True)
         return False
     _worker()
     now = stands()
@@ -143,17 +144,8 @@ def fill():
             if t is not None:
                 t.join()
     err = _w.get("error") or {}
-    waits = why = None
-    if not now["stands"]:
-        if err.get("behind"):
-            waits = "the %s it reads is behind its writer: %s" % (err["behind"], err.get("msg"))
-        elif err.get("msg"):
-            why = err["msg"]
-        elif (now["why"] or "").startswith("facts: "):
-            waits = "what it read is not where a build stands on it (%s): its writer brings it up" % now["why"]
-        else:
-            why = now["why"]
-    print(_json.dumps({"stands": now["stands"], "waits": waits, "why": why, "world": now["world"]}), flush=True)
+    print(_json.dumps({"stands": now["stands"], "behind": ("the %s it reads is behind its writer: %s" % (err["behind"], err.get("msg"))) if err.get("behind") else None,
+                       "error": None if err.get("behind") else err.get("msg"), "why": now["why"], "read": was.get("read"), "world": now["world"]}), flush=True)
     return now["stands"]
 
 
@@ -245,6 +237,9 @@ def _worker():
         elif (_w["error"] or {}).get("where") == "sync":
             _w["error"] = None                                     # THIS pass's sync is the truth about sync: a clean one retires the last one's error (a build error waits for the next build)
         st = ingest.store_status()
+        if (st["missing"] or not st["present"]) and not paths.holds("archive"):
+            raise paths.Behind("archive", "the archive lacks %d of the %d sessions its calendar names (first: %s): its writer asks them"
+                               % (len(st["missing"]) or st["expected"], st["expected"], (st["missing"] or ["all"])[0]))
         if st["missing"] or not st["present"]:
             if dataset_through() is not None and runs("world's derivations"):
                 _world_stands()                                # THE WORLD THAT STANDS GETS ITS DERIVATIONS (2026-11-03): the next version waits for its pack; this one's books and cubes do not
