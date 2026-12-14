@@ -250,6 +250,7 @@ def sync(tickers, fetch, calendar, root=None, progress=None, now=None, read_only
 
 # ---------------------------------------------------------------- from the ledger to RECORDS ---
 ID_EPOCH = "2018-01-02"                            # THE PERMANENT ID'S ANCHOR (2026-10-08): fixed forever - the first session of the data when the ids were defined; a history fetched further back never moves it
+ID_IN_TEXT = re.compile(r"(?:(?<=~s)|(?<![A-Za-z0-9\-]))([A-Z0-9][A-Za-z0-9\-]*@\d{4}-\d{2}-\d{2})(?![0-9])")   # A PERMANENT ID IN ANY TEXT, BY ITS OWN FORM (permanent_id: the dataset's ticker @ a session): standing alone, or a line's subject after the language's ~s
 
 
 _WHEN = re.compile(r"\bwhen[\s\-]+(issued|distributed|i)\b", re.I)
@@ -928,10 +929,10 @@ def _selftest():
         apart("CH"), {k: v for k, v in shape3.items() if k[:2] == "CH"})
     chk("A WHEN-ISSUED LINE IS NOT THE INSTRUMENT LIVING ELSEWHERE: WI's new instrument traded before only as WIw, contracts for shares not yet issued - one record, WIw its own",
         whole("WI") and shape3.get("WIw@" + days[450]) == [("WIw", days[450], days[499])], {k: v for k, v in shape3.items() if k[:2] == "WI"})
-    hour = [(10.1, 10.02), (10.04, 9.97), (9.99, 9.95), (10.0, 9.96)]     # one session as four candles; its one daily candle (10.1, 9.95)
-    day = [(max(h for h, _l in hour), min(l for _h, l in hour))]
-    chk("ONE RULE FOR EVERY CANDLE: a session judged from its daily candle or its hourly candles gives the same answer at every price - inside, at its high, at its low, a hair outside either end",
-        all(traded_through(day, x) == traded_through(hour, x) for x in (10.0, 10.1, 9.95, 10.1 * (1 + 1e-6), 9.95 * (1 - 1e-6), 10.06)) and traded_through(hour, 10.06) and not traded_through(hour, 10.11) and not traded_through([], 10.0))
+    cut = [(10.1, 10.02), (10.04, 9.97), (9.99, 9.95), (10.0, 9.96)]      # one session cut into four candles; the session's one candle (10.1, 9.95)
+    one = [(max(h for h, _l in cut), min(l for _h, l in cut))]
+    chk("ONE RULE FOR EVERY CANDLE: a session judged from the session's one candle or from the candles it is cut into gives the same answer at every price - inside, at its high, at its low, a hair outside either end",
+        all(traded_through(one, x) == traded_through(cut, x) for x in (10.0, 10.1, 9.95, 10.1 * (1 + 1e-6), 9.95 * (1 - 1e-6), 10.06)) and traded_through(cut, 10.06) and not traded_through(cut, 10.11) and not traded_through([], 10.0))
     try:
         unique_ids([{"id": "X@2020-01-01", "absorbed": [], "pieces": [{"ticker": "AQ"}]}, {"id": "Y@2020-01-01", "absorbed": ["X@2020-01-01"], "pieces": [{"ticker": "BQ"}]}])
         chk("an id a record absorbed names no other record", False)

@@ -1370,9 +1370,11 @@ def resolve(spec, t=None, _through=()):
     can read it: after it, or on each side of a ratio or a distance. What is kept is kept by this expansion - the facts', the ranks' and the
     group tables' keys, a rule's runs: a changed definition can never serve a stale value. A rule's spec comes back with every line its rows
     name expanded (rules.resolved). `t`: a store's table in place of the store's (a save validating what it would write). Every string
-    primitive below reads through it first."""
+    primitive below reads through it first. A SPEC IS KEPT TEXT: every security it names is its record's id from here on (dataset_query.owned,
+    the one door) - a line kept under an id its security no longer stands under is the same line as under the record's."""
     if not isinstance(spec, str):
         return spec
+    spec = dq.owned(spec)
     if spec.startswith("rule:"):
         import rules as RL
         return RL.resolved(spec)
@@ -3935,6 +3937,15 @@ def _selftest():
     keyed_ = {k: t for k, t in ((k, spoken(k + (":" + n if n else ""))) for k, n in usual_.items()) if any(w.lower() in REGISTRY and w not in WORDS.get(w.lower(), "").split() for w in re.findall(r"[A-Z][A-Z0-9]+", t))}
     chk2("EVERY MACHINE HAS WORDS, AND NO KEY IN CAPITALS IS SAID FOR THEM: each machine of the registry is in WORDS; each said at its usual numbers holds no machine's key in capitals outside that machine's own words (LAG 21, RET 1)",
          not (set(REGISTRY) - set(WORDS)) and not keyed_ and made_of("$mom121:231,21") == "return 231 of the value 21 candles back" and spoken("lag:21") == "the value 21 candles back", {"no words": sorted(set(REGISTRY) - set(WORDS)), "keyed": keyed_, "12-1": made_of("$mom121:231,21")})
+    recs_ = [{"t": "OLD@2018-01-02", "label": "NEW", "holder": True, "labels": [["OLD", "2018-01-02", "2020-06-30"], ["NEW", "2020-07-01", "2026-10-07"]]}]
+    was_ = dq._load
+    dq._load = lambda: {"mtime": ("rig", 9.0), "recs": recs_, "by_t": {m["t"]: m for m in recs_}}
+    try:
+        kept_ = [resolve(x) for x in ("sma:50~sOLD@2019-09-03/1D", "sma:50~sOLD@2018-01-02/1D", "sma:50~sOLD@2021-01-04/1D")]
+    finally:
+        dq._load = was_
+    chk2("A SPEC IS KEPT TEXT, READ THROUGH THE LANGUAGE'S DOOR: a line on an id its security no longer stands under is the line on its record's id; an id nobody carried as written",
+         kept_ == ["sma:50~sOLD@2018-01-02/1D", "sma:50~sOLD@2018-01-02/1D", "sma:50~sOLD@2021-01-04/1D"], kept_)
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 

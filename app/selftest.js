@@ -466,6 +466,43 @@
     log(ok, "a kept id is said in words where no security carried its ticker on its day: the chart's pick, the Signal test's stock, a candle ask; an id whose security stands under another id charts that security", note);
   });
 
+  await step("a watched name kept under an id its security no longer stands under: one chip charting its security, the filled star on its chart, remove removes it, listed once in the watch universe, the S&P member's own record untouched", async () => {
+    let ok = false, note = "";
+    const KEPT = "AVGO@2018-04-05";
+    const was = { tk: selectedTicker, dock: { ..._dockOpen }, stack: stackMode };
+    try {
+      const NOW = ((await (await fetch("/members?held=AVGO")).json()).held || {}).AVGO;
+      const cleared = NOW && (await (await fetch("/watchlist?remove=" + encodeURIComponent(NOW), { method: "POST" })).json()).ok;
+      const wrote = cleared && (await (await fetch("/watchlist?add=" + encodeURIComponent(KEPT), { method: "POST" })).json()).ok;   // ... then one line, the kept id
+      await loadWatched();                                                  // the page's own read of its watched names, as its boot reads them
+      const found = await (await fetch("/members?find=" + encodeURIComponent(KEPT))).json();
+      const wl = await (await fetch("/watchlist")).json();
+      const kept = !!NOW && NOW !== KEPT && (found.members || []).length === 1 && found.members[0].t === NOW;   // the kept name is the record's security
+      const said = (wl.names || []).filter(t => t === NOW).length === 1 && !(wl.names || []).includes(KEPT);   // the server says the list by security
+      const rec = INSTR[NOW], own = !!rec && !rec.extra && stocks.some(s => s === rec) && !extras.some(s => s.t === NOW || s.t === KEPT) && !INSTR[KEPT];   // the S&P member's own record, no extra beside it
+      paint();
+      const chips = [...document.querySelectorAll("#watchlist .wchip")].filter(c => c.dataset.tk === NOW || c.dataset.tk === KEPT);
+      const chip = chips.length === 1 && chips[0].dataset.tk === NOW && !chips[0].title.includes("data loads on click");
+      const listed = [..._permWatch].filter(t => t === NOW).length === 1 && !_permWatch.has(KEPT);   // the watch universe's names are _permWatch's
+      stackMode = false; _dockOpen.chart = true; selectedTicker = NOW; paint();
+      const star = await until(() => { paint(); const b = $("watchAdd"); return b.dataset.tk === NOW && b.dataset.mode === "remove"; }, 30000);
+      $("watchAdd").click();
+      const off = await until(() => !_permWatch.has(NOW), 30000);
+      const wl2 = await (await fetch("/watchlist")).json();
+      const removed = off && !(wl2.names || []).includes(NOW);
+      paint();
+      const offered = await until(() => { paint(); return $("watchAdd").dataset.mode === "add"; }, 30000);
+      $("watchAdd").click();
+      const on = await until(() => _permWatch.has(NOW), 30000);
+      const wl3 = await (await fetch("/watchlist")).json();
+      const back = on && (wl3.names || []).filter(t => t === NOW).length === 1;
+      ok = wrote && kept && said && own && chip && listed && star && removed && offered && back;
+      note = "the list holds the kept id " + wrote + " · kept name is " + NOW + " " + kept + " · the list says it once " + said + " · its own record " + own + " · one chip " + chip + " (" + chips.length + ") · listed once " + listed + " · the star filled " + star + " · remove removes it " + removed + " · added back once " + back;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { selectedTicker = was.tk; stackMode = was.stack; Object.assign(_dockOpen, was.dock); paint(); }
+    log(ok, "a watched name kept under an id its security no longer stands under: one chip charting its security, the filled star on its chart, remove removes it, listed once in the watch universe, the S&P member's own record untouched", note);
+  });
+
   await step("a wait spends the server's own time: a wait with no ask in flight runs on the wall and ends; an ask in flight spends nothing until its reply says what it cost, and never faster than the wall; every reply, forwarded or not, says its work and its end", async () => {
     let ok = false, note = "";
     try {
@@ -4161,7 +4198,7 @@
       $("indType").value = "atr"; $("indType").dispatchEvent(new Event("change")); flush();   // what a fresh page shows before the layout lands: the first option, its boxes
       $("indPeriod").value = "20";
       const blank = $("indType").value === "atr";
-      loadView();
+      loadView(keptView());
       const got = { type: $("indType").value, unit: $("indUnit").value, k: $("indPeriod").value };
       const conjured = $("indPeriodLbl").textContent === "k" && $("indUnit").compareDocumentPosition($("indPeriod")) === Node.DOCUMENT_POSITION_FOLLOWING;
       ok = blank && got.type === "swings" && got.unit === "wig" && got.k === "1.5" && conjured;
@@ -11473,7 +11510,7 @@
       const oldBoard = { key: "rule", id: _indSeq++, color: pickIndColor(), universe: { kind: "sectorfunds" }, board: JSON.parse(JSON.stringify(_subjects.grammar.money.find(x => x.key === "board").usual)), rule: { buy: [], sell: [] } };
       v.activeInds = [sma, oldRule, oldBoard]; v.signalIndId = oldRule.id;
       localStorage.setItem(VIEWKEY, JSON.stringify(v));
-      loadView(); flush();
+      loadView(keptView()); flush();
       const R = activeInds.find(x => x.key === "rule"), Ss = activeInds.filter(x => x.key === "strategy"), S1 = Ss.find(x => x.ruleId === (R && R.id)), S2 = Ss.find(x => x.ruleId === "none");
       const shape = !!R && R.id === oldRule.id && !R.universe && !R.slots && !R.board && !R.holding && activeInds.filter(x => x.key === "rule").length === 1 && Ss.length === 2 && !!S1 && !!S2;
       await until(() => { paint(); return !!S1 && !!indSpec(S1, 0, 10); }, 15000);
@@ -11486,7 +11523,7 @@
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       setStrategy("none");
-      if (raw0 != null) { localStorage.setItem(VIEWKEY, raw0); loadView(); flush(); }
+      if (raw0 != null) { localStorage.setItem(VIEWKEY, raw0); loadView(keptView()); flush(); }
     }
     log(ok, NAME, note);
   });

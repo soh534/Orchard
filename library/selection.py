@@ -205,7 +205,7 @@ def universe_names(u):
     import world as _world
     ds = dq._load()
     if "list" in u:
-        return list(dict.fromkeys(ds["by_t"][t]["t"] for t in u["list"] if t in ds["by_t"]))   # each named security under its record's id (dataset_query.Ids): one security, one instrument, whichever of its ids the list says
+        return [t for t in dict.fromkeys(dq.own_id(x, ds) for x in u["list"]) if t is not None]   # A KEPT LIST'S DOOR: each named security under its record's id (dataset_query.own_id), once - one security, one instrument, whichever id the list was saved with
     if "lineages" in u:                                               # the lifelong clusters: every lineage that ever lived, each an instrument (lineage.Instruments)
         import lineage as _ln
         return [_ln.KEY + lid for lid in _ln.table(_ln.check(u["lineages"]))["born"]]
@@ -396,8 +396,9 @@ def _selftest():
     # BBBY@2025-12-01 (an id of a piece of it), the record's own id and an id nobody carried is one name, the record's
     real_load = dq._load
     try:
-        hand_w = {"by_t": dq.Ids([{"t": "OSTK@2018-01-02", "labels": [["OSTK", "2018-01-02", "2023-11-03"], ["BBBY", "2025-08-29", "2026-08-14"]]},
-                                  {"t": "BBBY@2018-01-02", "labels": [["BBBY", "2018-01-02", "2023-05-02"]]}])}
+        recs_w = [{"t": "OSTK@2018-01-02", "labels": [["OSTK", "2018-01-02", "2023-11-03"], ["BBBY", "2025-08-29", "2026-08-14"]]},
+                  {"t": "BBBY@2018-01-02", "labels": [["BBBY", "2018-01-02", "2023-05-02"]]}]
+        hand_w = {"recs": recs_w, "by_t": {m_["t"]: m_ for m_ in recs_w}}
         dq._load = lambda: hand_w
         got_l = (universe_names({"list": ["BBBY@2025-12-01", "OSTK@2018-01-02", "ZZZ@2020-01-01"]}), universe_names({"list": ["BBBY@2025-12-01", "BBBY@2018-01-02"]}))
     finally:

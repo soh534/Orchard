@@ -1189,10 +1189,17 @@ def _units_of(ds, size):
 
 
 def _own(ds, name):
-    """THE ID A NAME'S CELLS ARE HELD UNDER: the record the world answers the id by (dataset_query.Ids - an id the ledger joined since is
-    its record's), so a security reads the same cells under any of its ids; a name no record answers (a group's line) as it is."""
-    m = ds["by_t"].get(name) if isinstance(name, str) and ds.get("by_t") is not None else None
-    return name if m is None else (m.get("t") or name)
+    """THE NAME A CUBE'S ROW IS READ UNDER: a record's id, or a name no security carried (a group's line) as it is. A cube continued in
+    place over a join still holds a row under the id the join absorbed, its old cells: that id is no record's, so its row is never read -
+    the name is refused in words with the id its security stands under (dataset_query.NoSuchSecurity), its record's id given at the door
+    (dataset_query.own_id)."""
+    by_t = ds.get("by_t")
+    if by_t is None or not isinstance(name, str) or name in by_t:
+        return name
+    import dataset_query as dq
+    if dq.own_id(name, ds) is not None:
+        raise dq.NoSuchSecurity(name, ds)
+    return name
 
 
 def _holder(ds, size):
@@ -2241,7 +2248,7 @@ def fit(ds, kind, floor, size, a, b, parts, ids=None):
     m = XT.count(XT.Calendar.xnys(), a, b, size, parts)
     C = cube(size)                                                             # the universes' cube at this size holding every name whole: a view (the slots' identity the matrix checks itself)
     if C is not None and b <= C["reach"]:
-        names = [ds["by_t"][t]["t"] for t in ids if t in ds["by_t"]] if ids is not None else [ds["recs"][i]["t"] for i in np.flatnonzero(members_of(ds, kind, floor)[:, k0:k1].any(axis=1))]   # each named security under its record's id, as the matrix lays it
+        names = [t for t in ids if t in ds["by_t"]] if ids is not None else [ds["recs"][i]["t"] for i in np.flatnonzero(members_of(ds, kind, floor)[:, k0:k1].any(axis=1))]
         if all(t in C["laid"] for t in names):
             return n, m, 0, True
     return n, m, n * m * len(FIELDS) * 8, False
@@ -3311,19 +3318,26 @@ def _rig_selftest():
             "as it is, and what was read says its units; on a clock past the split, the cells themselves and their own digests",
             v11 == hr11 == {"c": 100.0, "v": 1000.0, "n": 7.0} and v25 == hr25 == {"c": 50.0, "v": 2000.0, "n": 7.0} and np.array_equal(id25, own25) and not np.array_equal(id11, own11)
             and np.array_equal(id11, own11 + units_id([0.5])[0]) and held25 == last25.tobytes() and held11 == (last11 + units_id([0.5])[0]).tobytes(), str((v11, hr11, v25, hr25)))
-        # A RETIRED ID READS ITS RECORD'S ROW: a cube continued in place over a join still holds the row of the id the join absorbed (A@2024-03-05, the
-        # old record's cells, 70) beside the record's own (A@2024-03-04, 80) - asked by the retired id, held_rows and the digest answer the record's row and
-        # digest (world._own through dataset_query.Ids), never the row left under the retired id
+        # A ROW IS READ UNDER A RECORD'S ID ALONE: a cube continued in place over a join still holds the row of the id the join absorbed (A@2024-03-05,
+        # the old record's cells, 70) beside the record's own (A@2024-03-04, 80) - asked by the record's id, held_rows and the digest answer its row; asked by
+        # the absorbed id, nothing is read: it is refused in words naming the record (world._own), never answered from the row a cube still holds under it
         import dataset_query as _dqo
         cells_o = np.array([[[80.0] * 4 + [1000.0, 80.0, 5.0]] * 2, [[70.0] * 4 + [900.0, 70.0, 4.0]] * 2])
         dg_o = _digests(cells_o, np.array([s0u, s1u]), FIELDS)
         mx_o = {"size": kept_size, "cube": cells_o, "row": {"A@2024-03-04": 0, "A@2024-03-05": 1}, "starts": np.array([s0u, s1u]), "ends": np.array([e0u, e1u]), "digests": dg_o}
-        ds_o = {"matrix": mx_o, "by_t": _dqo.Ids([{"t": "A@2024-03-04", "labels": [["A", "2024-03-04", "2024-03-05"]]}])}
-        hr_o = held_rows(ds_o, "A@2024-03-05", kept_size, None, None, (True, True, True))
-        dt_o = _digest_through(ds_o, "A@2024-03-05", kept_size, None)
-        chk("A RETIRED ID READS ITS RECORD'S ROW: asked by the id a join absorbed, the candles and the digest the world holds are the record's own row's (80), never the row a continued cube still holds under that id (70)",
-            hr_o is not None and list(hr_o[0]["c"]) == [80.0, 80.0] and dt_o is not None and dt_o[1] == np.asarray(dg_o[0, 1], dtype=np.uint64).tobytes(),
-            (None if hr_o is None else list(hr_o[0]["c"]), None if dt_o is None else dt_o[1]))
+        rec_o = {"t": "A@2024-03-04", "labels": [["A", "2024-03-04", "2024-03-05"]]}
+        ds_o = {"matrix": mx_o, "recs": [rec_o], "by_t": {rec_o["t"]: rec_o}}
+        hr_o = held_rows(ds_o, "A@2024-03-04", kept_size, None, None, (True, True, True))
+        dt_o = _digest_through(ds_o, "A@2024-03-04", kept_size, None)
+        said_o = []
+        for read_o in (lambda: held_rows(ds_o, "A@2024-03-05", kept_size, None, None, (True, True, True)), lambda: _digest_through(ds_o, "A@2024-03-05", kept_size, None)):
+            try:
+                said_o.append(("read", read_o()))
+            except _dqo.NoSuchSecurity as ex_o:
+                said_o.append(str(ex_o))
+        chk("A ROW IS READ UNDER A RECORD'S ID ALONE: the record's id reads its own row (80); the id a join absorbed reads nothing - never the row a continued cube still holds under it (70) - and is refused in words naming its record",
+            hr_o is not None and list(hr_o[0]["c"]) == [80.0, 80.0] and dt_o is not None and dt_o[1] == np.asarray(dg_o[0, 1], dtype=np.uint64).tobytes()
+            and said_o == ["A@2024-03-05 is now A@2024-03-04"] * 2, (None if hr_o is None else list(hr_o[0]["c"]), said_o))
         import candles as _cn                                                  # THE BUILD READS BY THE FACTS IT BUILDS (2026-10-16): a security the loaded world never knew
         seen, rows_was = [], _cn.rows
         peek6 = [lambda *a_: {"start": np.empty(0, dtype=np.int64)}]

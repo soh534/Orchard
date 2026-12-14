@@ -34,8 +34,7 @@ def load(kind="sp500", floor=dq.FLOOR):
     u = engine.universe(kind, floor)
     stocks = u["stocks"]
     have = {r["t"] for r in stocks}
-    import watchlist as _wl
-    watch = _wl.names()
+    watch = dq.watched()                                         # each watched security under its record's id, once (dataset_query.watched)
     extras = []
     for t in watch:
         if t in have:

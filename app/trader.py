@@ -98,10 +98,12 @@ def say(msg):
 def _broker_names(ids, t):
     """THE BOOK'S LIST IN THE BROKER'S WORDS (2026-10-08): a book names securities by their permanent ids (books/*.json, a rule list's
     picks); its ledger and its broker speak tickers - each id becomes the ticker the security carried on exchange date t
-    (dataset_query.ticker_on). One that carried none then cannot be traded: refused, naming it."""
+    (dataset_query.ticker_on). A BOOK'S LIST IS KEPT OUTSIDE THE WORLD: each id is its security's record's at this door
+    (dataset_query.own_id), each security once, whichever id the list was saved with. One that carried none then cannot be traded:
+    refused, naming it."""
     import dataset_query as dq
     out = []
-    for sid in ids:
+    for sid in dict.fromkeys(dq.own_id(x) or x for x in ids):
         tk = dq.ticker_on(sid, t)
         if tk is None:
             raise ValueError("%s carried no ticker on %s - it cannot be traded" % (sid, t))

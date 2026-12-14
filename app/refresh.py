@@ -2,7 +2,7 @@
 
 The pipeline (each stage owns its own truth):
   ingest.sync()          the day store is complete START..newest session (researchv2/ingest.py)
-  world.build()  the securities' facts and the world matrix (.local/derived/world) from the store, when the store or a fact cache moved past them
+  world.build()  the securities' facts and the world matrix (paths.WORLD) from the store, when the store or a fact cache moved past them
   audit_data.run()       the data audit's verdict (audit_data.out())
 The supervisor runs this as a process of its own (--process): a pass (sync -> build -> audit) at its start,
 every RETRY_S and when a page load asks (main(), which never blocks). A cold machine and a machine one
