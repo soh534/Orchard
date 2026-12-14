@@ -123,6 +123,8 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
      r"\bDate\.now\s*\(|\bnew\s+Date\b(?!\s*\(\s*[^\s)])|(?<![\w.$])Date\s*\(\s*\)|\bperformance\.timeOrigin\b", False),   # the page's own code alone (PAGE_OWN)
     ("page-ask", "an ask of the server made by the page's own code past its one way to ask (askServer, app/core.js): a bare fetch meets no rule for a failure the server says passes, so the server's 'not yet' - a research bench waiting on the supervisor's run, no dataset yet - would reach a reader that takes it for an answer and the page would stand dead",
      r"(?<![\w$])fetch\s*\(", False),   # the page's own code alone (PAGE_OWN), the one call of the transport its own
+    ("ask-waiter", "a read the page asks that names no waiter: every read names the pane, panel or chip that waits on it (askServer's of, app/core.js) - one that names none is refused at run time, and a hold of it would be said nowhere a person looks",
+     None, False),   # the page's own code alone (PAGE_OWN): each call of askServer whose arguments name neither `of` nor a method (a write is never held) - waiter_marks
 )
 PAGE_OWN = ("app/core.js", "app/index.html")   # the page's own code, what a person reads; the suite and the study time their own waits by the clock they like, and rig the server's replies under the page's one way to ask
 CLOCK_DEFINITION = ("app/core.js", re.compile(r"^function wallAt\(t\) \{ return performance\.timeOrigin \+ t; \}"))   # the person's clock, defined once
@@ -395,7 +397,30 @@ def marks(name, text):
         for ln, line in enumerate(views[False], 1):
             for _m in rx_m.finditer(line):
                 found.append(("memo-subscript", ln, src[ln - 1].strip() if ln <= len(src) else ""))
+    if name in PAGE_OWN:
+        found.extend(waiter_marks(bare, src))
     return found
+
+
+_ASK_CALL = re.compile(r"(?<![\w$.])askServer\s*\(")
+_NAMES_WAITER = re.compile(r"\bof\b\s*[:,}]|\bmethod\s*:")
+
+
+def waiter_marks(bare, src):
+    """EVERY READ NAMES ITS WAITER: [("ask-waiter", line, the line)] at each call of askServer in the page's own code (its strings and comments
+    blanked: bare) whose arguments, read to the call's closing parenthesis, name no `of` (its waiter) and no method (a write, never held)."""
+    out = []
+    for m in _ASK_CALL.finditer(bare):
+        if re.search(r"\bfunction\s+$", bare[max(0, m.start() - 20):m.start()]):
+            continue                                         # its definition
+        depth, j = 1, m.end()
+        while j < len(bare) and depth:
+            depth += {"(": 1, ")": -1}.get(bare[j], 0)
+            j += 1
+        if not _NAMES_WAITER.search(bare[m.end():j]):
+            ln = bare.count("\n", 0, m.start()) + 1
+            out.append(("ask-waiter", ln, src[ln - 1].strip() if ln <= len(src) else ""))
+    return out
 
 
 def twice_marks(texts):
@@ -616,6 +641,18 @@ prefetch(x); fetchTicker(t); o.refetch(1);
     got_ak = sorted((r, ln) for r, ln, _ in marks("app/core.js", core_a) if r == "page-ask")
     check("...askServer's one call of the transport in core.js is no mark there, a fetch beside it is; the suite, which rigs the server's replies under it, is not read for it",
           got_ak == [("page-ask", 2)] and not any(r == "page-ask" for r, _ln, _ in marks("app/selftest.js", core_a + asks)), (got_ak, marks("app/selftest.js", core_a + asks)))
+    waits = '''<script>
+askServer("/a", { of: "map" }); askServer("/b").then(r => r.json());
+askServer("/c?x=" + f(y), { method: "POST" }); askServer(u, { of });
+const s = "askServer(/d)"; // askServer("/e") in a comment
+askServer("/f" + g("(", 1),
+  { signal }); function askServer(input, init) { }
+</script>
+'''
+    got_w = sorted((r, ln) for r, ln, _ in marks(PAGE, waits) if r == "ask-waiter")
+    check("EVERY READ NAMES ITS WAITER: an ask of the server that names no waiter and no method is a mark, at its line, its arguments read to the call's closing parenthesis across lines; "
+          "one naming of, a write, a string, a comment and askServer's own definition are not",
+          got_w == [("ask-waiter", 2), ("ask-waiter", 5)], got_w)
     named_ = sorted(set(PAGE_OWN) | {PAGE, CLOCK_DEFINITION[0], ASK_DEFINITION[0]} | set(DAY_EXEMPT) | set(SAID_EXEMPT) | set(KEPT_EXEMPT) | {DEFINITION[0]})
     check("THE FILES IT READS ARE ONE DEFINITION (reads, asked by the scan and the editor's hook alike): every file a rule names is read - the page's clock rule's "
           "core.js and page among them; an exempt file, a file outside library/ and app/ and one that is not code are not",

@@ -300,7 +300,7 @@ const PAGE = (() => {
   if (!m || !m.content) { throw new Error("the page carries no version (its orchard-page meta): it was not served by serve.py"); }
   return m.content;
 })();
-const { pageRelease, askServer, heldWords } = (() => {   // pageRelease() -> the page's release as it stands: {page, current, out, leaving, life, opened, unanswered (the moment the server stopped answering, or null), held (the addresses of the reads waiting), waiting (the server's words for the reads it said were of the moment)} (the ring's frame, the rigs); askServer: the page's one way to ask its server (below); heldWords(who): why the held reads of an asker, or of an ask, wait (below)
+const { pageRelease, askServer, heldWords, heldSay, HELD_AGAIN, waiters, pageStarted, startOver, AGAIN_MS } = (() => {   // pageRelease() -> the page's release as it stands: {page, current, out, leaving, life, opened, unanswered (the moment the server stopped answering, or null), held (the addresses of the reads waiting), waiting (the server's words for the reads it said were of the moment)} (the ring's frame, the rigs); askServer: the page's one way to ask its server (below); heldWords / heldSay(of): why the held reads a waiter waits on are held (below); waiters(names), pageStarted(): the waiters the page has and the end of its start (below)
   const net = window.fetch.bind(window), beacon = navigator.sendBeacon.bind(navigator);
   let out = 0, current = null, leaving = null, gone = false, life = null, opened = 0;   // asks sent and not answered; the version the last reply named current; why the page reloads at its first rest; the life now; lives opened
   const ours = u => { try { return new URL(u, location.href).origin === location.origin; } catch (e) { return false; } };
@@ -313,18 +313,26 @@ const { pageRelease, askServer, heldWords } = (() => {   // pageRelease() -> the
   // answers again. No caller writes a retry of its own: the page's start waits here the same way (askServer below holds what the server said passes).
   const PROBE_MS = 1000;                           // between two looks at whether the server answers
   let since = null, back = null;                   // the moment the server stopped answering (null while it answers); the one wait every held ask shares
-  const held = shallowReactive(new Set());         // THE READS HELD, as state, one entry each {url, why, of, job, since}: why null - the server did not answer (the door); why its words - the server said the failure passes (askServer); of - who asked (a pane, a poll's owner, or null); job - the ask's job, when its address carries one. An entry is never changed: a new reason is a new entry. What waits is named, never only counted
-  // WHY A HELD READ WAITS IS FOR WHOEVER WAITS ON IT: the pane (or the poll's owner) that waits reads it here, at its own wait line, while
-  // the hold lasts - heldWords({ of }) the words of every read its asker holds now, heldWords({ job }) those of the one ask a store entry
-  // made (a store asks under no pane: its entry knows its job), each once; heldWords() every asker's (the page before its view stands: no
-  // pane is there yet, so its body says them). The page's one line (lineSay) and pageRelease().waiting read the same entries.
-  const askerOf = init => (init && "of" in init) ? init.of : needPane();   // AN ASK'S ASKER: the one its caller names (the task layer names the need that put the task on), else the pane the need running now asks for
-  const jobOf = url => { try { return new URL(url, location.href).searchParams.get("job"); } catch (e) { return null; } };
+  const held = shallowReactive(new Set());         // THE READS HELD, as state, one entry each {url, why, of, since}: why null - the server did not answer (the door); why its words - the server said the failure passes (askServer); of - its waiter (or waiters). An entry is never changed: a new reason is a new entry. What waits is named, never only counted
+  // EVERY READ HAS A WAITER, BY CONSTRUCTION: the one its caller names (of), else the pane the need running now asks for (the task layer
+  // names its need's pane, or its store's own waiter). A waiter is one the page registered (waiters: each with its one place where a held
+  // read's words are said - a pane's wait, a panel's line, the data chip, the page's body while its start runs - every waiter's then,
+  // for no pane is laid yet); "page" waits only during the start (pageStarted ends it). A read that names none is REFUSED, never sent: no read can be held with nobody to say why (its
+  // refusal travels up to its caller, and pageRelease().waiterless lists it). WHY A HELD READ WAITS IS ITS WAITER'S: read here while the
+  // hold lasts - heldWords(of) the distinct words of every read that waiter waits on, heldSay(of) the one line every place draws from
+  // them; heldWords() every waiter's. The page's one line (lineSay) and pageRelease().waiting read the same entries.
+  const WAITERS = new Set(), waiterless = [], start = shallowReactive({ over: false });   // start: the page's start (its boot) is over - state, read by the page's body
+  function waiters(names) { for (const n of names) { WAITERS.add(n); } }   // the page's waiters, each with its place (index.html: HELD_PLACES)
+  function pageStarted() { start.over = true; }    // the page's start is over: "page" waits no more
+  function startOver() { return start.over; }
+  const waiterOf = init => (init && init.of != null) ? init.of : needPane();
+  const isWaiter = w => Array.isArray(w) ? w.length > 0 && w.every(isWaiter) : WAITERS.has(w) && !(w === "page" && start.over);
+  const waitsOn = (h, of) => Array.isArray(h.of) ? h.of.includes(of) : h.of === of;
   const heldSaid = h => h.why !== null ? h.why : "the server is not answering since " + new Date(h.since).toLocaleTimeString([], { hour12: false }) + " - asked again when it answers";
-  function heldWords(who) {
-    const fits = h => !who || ("of" in who ? h.of === who.of : h.job !== null && h.job === who.job);
-    return [...new Set([...held].filter(fits).map(heldSaid))];
-  }
+  function heldWords(of) { return [...new Set([...held].filter(h => of === undefined || waitsOn(h, of)).map(heldSaid))]; }
+  function heldSay(of) { const w = heldWords(of); return w.length ? w.join("  \u00b7  ") + "  \u00b7  " + HELD_AGAIN : ""; }   // THE ONE LINE OF A WAITER'S HELD READS: why, in the server's words, and that it is asked again - every place draws this
+  const HELD_AGAIN = "asked again by itself";
+  class NoWaiter extends Error { constructor(url, of) { super("an ask with no waiter: " + url.split("?")[0] + " named " + JSON.stringify(of === undefined ? null : of) + " - every read names the pane, panel or chip that waits on it (askServer's of, or the need's pane)"); this.name = "no waiter"; } }
   class Unanswered extends Error { constructor() { super("whether it landed is not known"); this.name = "the server did not answer"; } }
   function waitingWords() { return [...new Set([...held].filter(h => h.why !== null).map(h => h.why))]; }   // the server's own words for every read it said passes, each once
   function lineSay() {                              // THE PAGE'S ONE LINE WHILE A READ IS HELD: the server not answering since when, else the server's own words for what passes; gone when nothing is held
@@ -387,7 +395,7 @@ const { pageRelease, askServer, heldWords } = (() => {   // pageRelease() -> the
       if ((signal && signal.aborted) || (e && e.name === "AbortError")) { answered(); throw e; }   // the page's own cancel: no unanswered ask
       notAnswering();                                 // no answer: the page's line, and the probe that learns when the server answers
       if (!reads) { answered(); throw new Unanswered(); }   // A WRITE IS NEVER SENT AGAIN: said at the control that sent it
-      const entry = { url, why: null, of: askerOf(init), job: jobOf(url), since };
+      const entry = { url, why: null, of: waiterOf(init), since };
       held.add(entry);
       const release = () => { held.delete(entry); };
       return answering(signal).then(() => { release(); return send(); }, ex => { release(); answered(); throw ex; });   // A READ WAITS, and is asked again once the server answers
@@ -423,17 +431,20 @@ const { pageRelease, askServer, heldWords } = (() => {   // pageRelease() -> the
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const method = String((init && init.method) || (input instanceof Request ? input.method : "GET")).toUpperCase();
     const reads = method === "GET" || method === "HEAD", signal = (init && init.signal) || (input instanceof Request ? input.signal : null);
-    const of = askerOf(init);
-    init = Object.assign({}, init, { of });        // its asker, named once on the ask: the door holds it for the same asker
+    const of = waiterOf(init);
+    if (reads && !isWaiter(of)) { waiterless.push({ url, of: of === undefined ? null : of }); return Promise.reject(new NoWaiter(url, of)); }   // A READ WITH NO WAITER IS NEVER SENT
+    const slot = init && init.slot;                // a connection slot the caller holds for it (the task layer's heavy asks): a held read does no work, so it gives its slot back while held and takes one again before it is asked again
+    init = Object.assign({}, init, { of });        // its waiter, named once on the ask: the door holds it for the same waiter
     let entry = null;
     const release = () => { if (entry) { held.delete(entry); entry = null; lineSay(); } };
     const once = async () => {
       const r = await window.fetch(input, init);   // THE ONE CALL OF THE TRANSPORT: the door above, or what a rig puts in its place
       const why = reads ? await passing(r) : null;
       if (why === null) { release(); return r; }
-      if (!entry || entry.why !== why) { if (entry) { held.delete(entry); } entry = { url, why, of, job: jobOf(url), since: wallNow() }; held.add(entry); }   // held for the server's reason, by its asker; a new reason is a new entry
+      if (!entry || entry.why !== why) { if (entry) { held.delete(entry); } entry = { url, why, of, since: wallNow() }; held.add(entry); }   // held for the server's reason, for its waiter; a new reason is a new entry
       lineSay();
-      await pause(AGAIN_MS, signal);
+      if (slot) { slot.free(); }
+      try { await pause(AGAIN_MS, signal); } finally { if (slot) { await slot.take(); } }
       return once();
     };
     return once().finally(release);
@@ -453,5 +464,5 @@ const { pageRelease, askServer, heldWords } = (() => {   // pageRelease() -> the
   }
   lifeOpen();
   document.addEventListener("visibilitychange", moveIfHidden);
-  return { pageRelease: () => ({ page: PAGE, current, out, leaving, life: life ? life.readyState : null, opened, unanswered: since, held: [...held].map(h => h.url), waiting: waitingWords() }), askServer, heldWords };
+  return { pageRelease: () => ({ page: PAGE, current, out, leaving, life: life ? life.readyState : null, opened, unanswered: since, held: [...held].map(h => h.url), waiting: waitingWords(), waiterless: waiterless.slice() }), askServer, heldWords, heldSay, HELD_AGAIN, waiters, pageStarted, startOver, AGAIN_MS };
 })();

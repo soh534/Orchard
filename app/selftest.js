@@ -133,7 +133,7 @@
     activeInds.splice(made.n0); _ruleEdId = null; flush();
   };
   const ownFront = async (made, mixName) => {   // two sleeves: a short-lived dip rule over the eleven sector funds (a name it held long ago and not lately), and SPY while its RSI 14 stands above / below 50
-    const funds = ["XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI", "XLB", "XLU", "XLRE", "XLC"], h = await holders(funds.concat(["SPY"]));
+    const funds = ["XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI", "XLB", "XLU", "XLRE", "XLC"], h = await holders(funds.concat(["SPY"]), "strategy");
     if (funds.concat(["SPY"]).some(t => !h[t])) { throw new Error("a fund is not in this world: " + funds.concat(["SPY"]).filter(t => !h[t]).join(",")); }
     const r2 = chipOf({ key: "rsi", id: _indSeq++, color: pickIndColor(), period: 2, sres: "1D" }), r14 = chipOf({ key: "rsi", id: _indSeq++, color: pickIndColor(), period: 14, sres: "1D" });
     const dip = RX(chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: null, while: [{ chip: r2.id, what: "below", obj: { num: 5 }, not: false }] }], sell: [{ when: null, while: [{ chip: r2.id, what: "above", obj: { num: 70 }, not: false }] }] } }), "next_open", "next_open");
@@ -159,7 +159,7 @@
     made.mixes.push(mixName);
   };
   const ownLeader = async (made, mixName) => {   // the SPDN / SPY leader: SPY is held while the ratio of the two names lies below its SMA 50, SPDN while above - two sleeves of one name each, reading one comparison
-    const h = await holders(["SPY", "SPDN"]);
+    const h = await holders(["SPY", "SPDN"], "strategy");
     if (!h.SPY || !h.SPDN) { throw new Error("SPY or SPDN is not in this world"); }
     const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); };
     const add = async () => { const n = activeInds.length; $("indAdd").click(); if (!(await until(() => activeInds.length > n, 15000))) { throw new Error("the add row added nothing: " + $("indDecides").textContent); } return activeInds[activeInds.length - 1]; };
@@ -1298,6 +1298,140 @@
       note = "the candles answered with a failure that passes " + failed + " times · the server's words in the chart pane's own wait line " + said + " (" + JSON.stringify(ownSeen.slice(0, 140)) + ") · asked again by itself " + again + " · the hold over, the candles drawn and the words gone " + drawn;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { holding = false; window.fetch = fetch0; selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
+    log(ok, NAME, note);
+  });
+  // EVERY READ HAS A WAITER, AND EVERY WAITER ITS PLACE: a panel with no wait bar says a held read on its held line, beside what it shows;
+  // the data chip on itself. Each read here is the panel's or the chip's own, its server rigged to say its failure passes.
+  const heldRig = (match, words) => {               // the transport under the page's one way to ask: a read the match names answers a failure that passes while `on`
+    const fetch0 = window.fetch, R = { on: true, n: 0, undo() { window.fetch = fetch0; } };
+    window.fetch = (u, o) => { if (R.on && match(String(u))) { R.n += 1; return Promise.resolve(new Response(JSON.stringify({ error: words, transient: true }), { status: 503, headers: { "Content-Type": "application/json" } })); } return fetch0(u, o); };
+    return R;
+  };
+  await step("a panel waits in its own held line: the events panel's read held for a failure the server says passes says the server's words on the panel's held line while held, gone with the hold and the schedule drawn", async () => {
+    const NAME = "a panel waits in its own held line: the events panel's read held for a failure the server says passes says the server's words on the panel's held line while held, gone with the hold and the schedule drawn";
+    const words = "compute child unreachable (the rig, the events panel)", dockWas = { ..._dockOpen };
+    let ok = false, note = "", R = null, seen = "";
+    try {
+      for (const k of Object.keys(_evS.map)) { delete _evS.map[k]; }
+      _evS.seq++;
+      R = heldRig(u => u.startsWith("/events"), words);
+      _dockOpen.events = true; _dockFocusPanel = "events"; flush();
+      const line = () => { paint(); const el = $("eventspane").querySelector(":scope > .paneHeld"); seen = el && el.style.display !== "none" ? el.textContent : ""; return seen; };
+      const said = await until(() => R.n > 0 && line().includes(words) && line().includes("asked again by itself"), 30000);
+      const again = await until(() => R.n >= 2, 20000);
+      R.on = false;
+      const gone = await until(() => { const e = _evS.at(); return !!e && !e.loading && !line(); }, 30000);
+      ok = said && again && gone;
+      note = "the schedule answered a failure that passes " + R.n + " times · the words on the events panel's held line " + said + " (" + JSON.stringify(seen.slice(0, 140)) + ") · asked again by itself " + again + " · the hold over, the schedule landed and the line gone " + gone;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { if (R) { R.on = false; R.undo(); } Object.assign(_dockOpen, dockWas); paint(); }
+    log(ok, NAME, note);
+  });
+  await step("the clustering pane waits on its header: its tree's read held for a failure the server says passes says the server's words on the header that says what its frame waits for, gone with the hold and the tree drawn", async () => {
+    const NAME = "the clustering pane waits on its header: its tree's read held for a failure the server says passes says the server's words on the header that says what its frame waits for, gone with the hold and the tree drawn";
+    const words = "no world yet (the rig, the clustering pane)", dockWas = { ..._dockOpen }, curWas = _cur.pane;
+    let ok = false, note = "", R = null, seen = "";
+    try {
+      _dockOpen.comove = true; _dockFocusPanel = "comove"; flush();
+      await until(() => { paint(); return !!paneSlots("pane") && paneGate.value.ready; }, 90000);
+      const S2 = paneSlots("pane"), t = S2.ends[S2.n - 77];
+      R = heldRig(u => u.startsWith("/world?"), words);
+      paneSet("pane", t); flush();
+      const head = () => { paint(); const h = $("comovemap").querySelector("text.cmvhdr"); seen = h ? h.textContent : ""; return seen; };
+      const said = await until(() => R.n > 0 && head().includes(words) && head().includes("asked again by itself"), 30000);
+      R.on = false;
+      const gone = await until(() => paneGate.value.ready && !head().includes(words), 90000);
+      ok = said && gone;
+      note = "the tree answered a failure that passes " + R.n + " times · the words on the pane's header " + said + " (" + JSON.stringify(seen.slice(0, 160)) + ") · the hold over, the tree drawn and the words gone " + gone;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { if (R) { R.on = false; R.undo(); } paneSet("pane", curWas); Object.assign(_dockOpen, dockWas); paint(); }
+    log(ok, NAME, note);
+  });
+  await step("the data chip waits on itself: its status read held for a failure the server says passes says the server's words on the chip while held, gone with the hold", async () => {
+    const NAME = "the data chip waits on itself: its status read held for a failure the server says passes says the server's words on the chip while held, gone with the hold";
+    const words = "a file held past its two seconds (the rig, the data chip)";
+    let ok = false, note = "", R = null, seen = "";
+    try {
+      R = heldRig(u => u.startsWith("/datastatus"), words);
+      _checkDataStatus();
+      const chip = () => { paint(); seen = $("dataStatus").textContent; return seen; };
+      const said = await until(() => R.n > 0 && chip().includes(words) && chip().includes("asked again by itself"), 20000);
+      R.on = false;
+      const gone = await until(() => !chip().includes(words), 20000);
+      ok = said && gone;
+      note = "the status answered a failure that passes " + R.n + " times · the words on the chip " + said + " (" + JSON.stringify(seen.slice(0, 140)) + ") · gone with the hold " + gone + " (now: " + JSON.stringify(chip().slice(0, 80)) + ")";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { if (R) { R.on = false; R.undo(); } paint(); }
+    log(ok, NAME, note);
+  });
+  await step("the rule editor's add menu waits on the chart: a candidate's read held for a failure the server says passes says the server's words in the chart pane's own wait line while its entry stays asking, gone with the hold and the server's word landed", async () => {
+    const NAME = "the rule editor's add menu waits on the chart: a candidate's read held for a failure the server says passes says the server's words in the chart pane's own wait line while its entry stays asking, gone with the hold and the server's word landed";
+    const words = "compute child unreachable (the rig, the add menu)", dockWas = { ..._dockOpen }, tkWas = selectedTicker, obj = "close~s/1D", add = "atr:" + (20 + Math.floor(Math.random() * 60));
+    let ok = false, note = "", R = null, seen = "";
+    try {
+      chartAtCursor(ID.SPY); _dockFocusPanel = "chart"; flush();
+      R = heldRig(u => u.startsWith("/vocab?add="), words);
+      const asked = addWhy(obj, add, "enter");
+      const bar = () => { paint(); const h = waitHost("chart"), a = h && h.querySelector(".wwhat"), f = h && h.querySelector(".wfar"); seen = a ? a.textContent + " | " + (f ? f.textContent : "") : ""; return !!h && h.style.display !== "none" && seen.includes(words) && seen.includes(HELD_AGAIN); };
+      const said = await until(() => R.n > 0 && bar(), 30000);
+      const entryAsking = addWhy(obj, add, "enter") === undefined;
+      R.on = false;
+      const gone = await until(() => { paint(); const h = waitHost("chart"); return addWhy(obj, add, "enter") !== undefined && !(h && (h.dataset.held || "").includes(words)); }, 30000);
+      ok = asked === undefined && said && entryAsking && gone;
+      note = "the candidate's read answered a failure that passes " + R.n + " times · the words in the chart pane's wait line " + said + " (" + JSON.stringify(seen.slice(0, 160)) + ") · its entry still asking " + entryAsking + " · the hold over, the server's word landed and the words gone " + gone + " (" + JSON.stringify(addWhy(obj, add, "enter")) + ")";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { if (R) { R.on = false; R.undo(); } selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
+    log(ok, NAME, note);
+  });
+  await step("a read with no waiter is never sent: after the start an ask naming none, or naming the page, is refused at the page's one way to ask with the address, listed as waiterless, and nothing goes out; every pane of the dock is a waiter with its place; a store with no waiter does not load; a standing error of the menus' sets is said in the server's words", async () => {
+    const NAME = "a read with no waiter is never sent: after the start an ask naming none, or naming the page, is refused at the page's one way to ask with the address, listed as waiterless, and nothing goes out; every pane of the dock is a waiter with its place; a store with no waiter does not load; a standing error of the menus' sets is said in the server's words";
+    const fetch0 = window.fetch, sent = [];
+    let ok = false, note = "";
+    try {
+      window.fetch = (u, o) => { const su = String(u); if (su.startsWith("/rig-waiter")) { sent.push(su); return Promise.resolve(new Response("{}", { headers: { "Content-Type": "application/json" } })); } return fetch0(u, o); };
+      const was = pageRelease().waiterless.length, why = async p => { try { await p; return null; } catch (e) { return String(e && e.message || e); } };
+      const none = await why(askServer("/rig-waiter?none=1")), page = await why(askServer("/rig-waiter?page=1", { of: "page" })), made = await why(askServer("/rig-waiter?chart=1", { of: "chart" })), write = await why(askServer("/rig-waiter?write=1", { method: "POST" }));
+      const listed = pageRelease().waiterless.slice(was).map(w => w.url);
+      const refused = !!none && /no waiter/.test(none) && none.includes("/rig-waiter") && !!page && /no waiter/.test(page) && made === null && write === null;
+      const notSent = sent.length === 2 && sent.every(u => /chart=1|write=1/.test(u)) && listed.length === 2;
+      const dock = Object.keys(DOCK_EL).filter(k => !(k in HELD_PLACES));
+      let store = null; try { lazyStore(() => "/rig-waiter?store=1", d => d, null); } catch (e) { store = String(e && e.message || e); }
+      window.fetch = (u, o) => String(u).startsWith("/vocab?subjects=1") ? Promise.resolve(new Response(JSON.stringify({ error: "the rig's menus are refused" }), { status: 500, headers: { "Content-Type": "application/json" } })) : fetch0(u, o);
+      const standing = await why(subjectsAsk());
+      window.fetch = fetch0; await subjectsAsk();   // the menus' sets as they were
+      ok = refused && notSent && !dock.length && !!store && /no waiter/.test(store) && !!standing && standing.includes("the rig's menus are refused");
+      note = "named none: " + JSON.stringify(none) + " · named the page after the start: " + JSON.stringify(page) + " · named the chart and a write: sent " + (made === null && write === null) + " · sent " + JSON.stringify(sent) + " · waiterless " + JSON.stringify(listed)
+        + " · panes of the dock with no place: " + JSON.stringify(dock) + " · a store with no waiter: " + JSON.stringify(store) + " · the menus' standing error: " + JSON.stringify(standing);
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { window.fetch = fetch0; }
+    log(ok, NAME, note);
+  });
+  await step("a held ask holds no connection: while four heavy asks are held for a failure the server says passes, a fifth heavy ask goes out at once, and the four take their slots again as they are asked again", async () => {
+    const NAME = "a held ask holds no connection: while four heavy asks are held for a failure the server says passes, a fifth heavy ask goes out at once, and the four take their slots again as they are asked again";
+    const fetch0 = window.fetch, words = "a lock another process held past its wait (the rig, the heavy slots)";
+    let ok = false, note = "", holding = true, heldN = 0, fifthSent = 0;
+    const chans = [1, 2, 3, 4].map(k => "rig-slot-" + k);
+    try {
+      await until(() => taskLayer().heavy === 0 && !taskLayer().queued.length, 60000);   // the page's own heavy asks landed: the four alone hold the slots
+      window.fetch = (u, o) => {
+        const su = String(u);
+        if (su.startsWith("/rig-slot?k=5")) { fifthSent += 1; return Promise.resolve(new Response("{}", { headers: { "Content-Type": "application/json" } })); }
+        if (su.startsWith("/rig-slot?") && holding) { heldN += 1; return Promise.resolve(new Response(JSON.stringify({ error: words, transient: true }), { status: 503, headers: { "Content-Type": "application/json" } })); }
+        if (su.startsWith("/rig-slot?")) { return Promise.resolve(new Response("{}", { headers: { "Content-Type": "application/json" } })); }
+        return fetch0(u, o);
+      };
+      const four = chans.map((c, k) => task(c, "k" + k, "/rig-slot?k=" + (k + 1), { of: "chart" }));
+      const allHeld = await until(() => heldN >= 4 && taskLayer().heavy === 0, 10000);   // every one held: none holds its slot
+      const fifth = task("rig-slot-5", "k5", "/rig-slot?k=5", { of: "chart" });
+      const wentOut = await until(() => fifthSent === 1, 3000);
+      const queuedNot = !taskLayer().queued.includes(fifth);
+      holding = false;
+      const landed = await Promise.race([Promise.all(four.map(t => t.promise)).then(() => true), new Promise(r => setTimeout(() => r(false), 20000))]);
+      const back = taskLayer().heavy === 0;
+      ok = allHeld && wentOut && queuedNot && landed && back;
+      note = "the four held, their slots given back " + allHeld + " (heavy in flight " + taskLayer().heavy + ") · the fifth sent at once " + wentOut + ", never queued " + queuedNot + " · the four landed when asked again " + landed + " · no slot kept after " + back;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { holding = false; window.fetch = fetch0; for (const c of chans.concat(["rig-slot-5"])) { taskCancel(c); } }
     log(ok, NAME, note);
   });
   // A CANDLE TAKES ONLY ITS OWN SLOT, by construction: the bars laid over a slot list the rig makes, with a candle in a gap between two
@@ -2592,7 +2726,7 @@
       let bodyGo = () => {};
       const body = new Promise(r => { bodyGo = r; });
       window.fetch = () => Promise.resolve({ status: 200, json: () => body });                                   // RIGGED: an ask whose body is read before its cancel
-      const T = task("suite: a cancelled ask", "k", "/suite-cancelled", { heavy: false });   // quick: started at once, never queued behind heavy asks (a queued one never reads a body)
+      const T = task("suite: a cancelled ask", "k", "/suite-cancelled", { heavy: false, of: "chart" });   // quick: started at once, never queued behind heavy asks (a queued one never reads a body)
       window.fetch = fetch0;
       bodyGo({ landed: true }); taskCancel("suite: a cancelled ask");
       const got = await T.promise, neverLands = !!got && got.aborted === true;
@@ -9526,10 +9660,10 @@
         if (su.startsWith("/rig-five")) { asks.five++; return Promise.resolve(new Response(JSON.stringify({ error: words }), { status: 500 })); }
         return fetch0(u, o);
       };
-      const S = lazyStore((p) => "/rig-" + p, d => d, null);
+      const S = lazyStore((p) => "/rig-" + p, d => d, null, { of: "chart" });
       S.ensure("failure");
       let bare = null;
-      askServer("/rig-bare").then(r => r.json()).then(j => { bare = j; });
+      askServer("/rig-bare", { of: "chart" }).then(r => r.json()).then(j => { bare = j; });
       const wrote = await askServer("/rig-write", { method: "POST", body: "{}" }).then(r => r.json());
       const heldSaid = await until(() => asks.fail === 1 && asks.bare === 1 && pageRelease().waiting.length === 1 && pageRelease().waiting[0] === words && line() === words, 3000);
       const stillOnWay = !!S.at("failure") && S.at("failure").loading === true && bare === null;
@@ -9639,7 +9773,7 @@
         }
         return fetch0(u, o);
       };
-      S = lazyStore(p => "/rig-wish-" + p, d => d, null, { progress: true, slot: () => "the rig's one slot" });
+      S = lazyStore(p => "/rig-wish-" + p, d => d, null, { progress: true, slot: () => "the rig's one slot", of: "chart" });
       rig = need("the suite's rig: one wish", () => { if (wish.on) { S.ensure("A"); } });
       flush(); S.ensure("B");
       if (!await by(() => asks.A >= 1 && asks.B >= 1, 15000)) { throw new Error("the two asks did not go out: " + JSON.stringify(asks)); }
@@ -10552,7 +10686,7 @@
       const pickWas = $("strategy").value, panelWas = panelOpen, MIX = "suite · every pair", MIX2 = "suite · a list read back", tkWas = selectedTicker;
       let ok = false, note = "";
       try {
-        const h = await holders(["XLE", "QQQ", "XLK"]), ids = ["XLE", "QQQ", "XLK"].map(t => h[t]);
+        const h = await holders(["XLE", "QQQ", "XLK"], "strategy"), ids = ["XLE", "QQQ", "XLK"].map(t => h[t]);
         await until(() => !!_subjects, 10000);
         $("strategy").value = "mix:"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
         await until(() => $("mixEd").style.display !== "none" && !!$("mixEd").querySelector('[data-mf="name"]'), 5000);
@@ -10664,7 +10798,7 @@
       const pickWas = $("strategy").value, panelWas = panelOpen, MIX = "suite · two sleeves", made = { n0: activeInds.length, strategies: [], mixes: [], prefix: "step · mix" };
       let ok = false, note = "";
       try {
-        const h = await holders(["SPY", "QQQ"]);   // THE STEP MAKES ITS TWO SLEEVES (a step never names an item of the saved store): SPY and QQQ each while its RSI 14 stands above 50, sold below
+        const h = await holders(["SPY", "QQQ"], "strategy");   // THE STEP MAKES ITS TWO SLEEVES (a step never names an item of the saved store): SPY and QQQ each while its RSI 14 stands above 50, sold below
         if (!h.SPY || !h.QQQ) { throw new Error("SPY or QQQ is not in this world"); }
         const r14 = chipOf({ key: "rsi", id: _indSeq++, color: pickIndColor(), period: 14, sres: "1D" });
         const mid = what => [{ chip: r14.id, what, obj: { num: 50 }, not: false }];
@@ -13797,6 +13931,8 @@
   await new Promise(r => setTimeout(r, 900));       // > the 700ms chart backstop and the saved view's half-second wait
   paint();
   await new Promise(r => setTimeout(r, 250));
+  const noWaiter = pageRelease().waiterless.filter(w => !/^\/rig-waiter/.test(w.url));   // EVERY READ OF THE RUN HAD A WAITER: one refused for naming none is a fault of the page, not of the step that met it
+  for (const w of noWaiter) { errs.push("a read with no waiter was refused: " + w.url.slice(0, 120) + " (named " + JSON.stringify(w.of) + ")"); }
   log(!errs.length, "no uncaught JS errors", errs.join(" · "));
 
   window.__noSlide = false;                       // restore the interactive rAF path exactly as a real user has it
