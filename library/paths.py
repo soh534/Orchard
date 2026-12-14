@@ -157,24 +157,42 @@ def new_locations():
     """THE LAID LOCATIONS THIS CODE NAMES THAT THE RELEASE ANSWERING DOES NOT, read once: this process's own locations against the answering
     release's own word (its /landing?do=page: its locations as its code names them, on ORCHARD_ANSWERING_PORT). A location of what an outside
     source said is never new (it is filled by asking the source, which only the duty holding every word does). -> {name: folder}, or None when the
-    answering release did not say its locations: nothing is known to be new, so nothing is held as new."""
+    answering release did not say its locations: nothing is known to be new, so nothing is held as new (why_unknown says what the ask got)."""
     if not _NEW:
-        _NEW.append(_new_against(_answering_locations()))
-    return _NEW[0]
+        theirs, why = _answering_locations()
+        _NEW.append((_new_against(theirs), why))
+    return _NEW[0][0]
+
+
+def why_unknown():
+    """What the ask of the answering release's locations got when it did not say them, in words a person reads where the pass waits; None when it said them."""
+    new_locations()
+    return _NEW[0][1]
+
+
+def ask_landing(port, what, body=b""):
+    """THE ONE ASK OF A SERVER'S LANDING DOOR (/landing?<what> on the machine's own address): a POST, as serve.py answers it (its do_POST
+    alone - a GET there is a 404). landing._landing is this same ask from the layer above, and asks through it. -> its json."""
+    import json
+    import urllib.request
+    q = urllib.request.Request("http://127.0.0.1:%d/landing?%s" % (int(port), what), method="POST", data=body)
+    with urllib.request.urlopen(q, timeout=30) as r:
+        return json.loads(r.read().decode("utf-8"))
 
 
 def _answering_locations():
+    """The answering release's locations as its page says them -> (locations, None), or (None, what the ask got: no port named, the HTTP status, the error's own words)."""
+    import urllib.error
     port = os.environ.get("ORCHARD_ANSWERING_PORT")
     if not port:
-        return None
-    import json
-    import urllib.request
+        return None, "no answering release named (ORCHARD_ANSWERING_PORT)"
     try:
-        q = urllib.request.Request("http://127.0.0.1:%s/landing?do=page" % port, headers={"X-Orchard-Machine": "1"})
-        with urllib.request.urlopen(q, timeout=30) as r:
-            return json.loads(r.read()).get("locations")
-    except (OSError, ValueError):
-        return None
+        theirs = ask_landing(port, "do=page").get("locations")
+    except urllib.error.HTTPError as e:
+        return None, "port %s: HTTP %d" % (port, e.code)
+    except (OSError, ValueError) as e:
+        return None, "port %s: %s: %s" % (port, type(e).__name__, str(e)[:200])
+    return (theirs, None) if theirs else (None, "port %s: its page names no locations" % port)
 
 
 def _new_against(theirs):

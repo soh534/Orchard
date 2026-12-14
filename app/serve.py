@@ -1946,11 +1946,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             hour = time.time() - 3600
             self._reply(json.dumps({"recent": list(dict.fromkeys(p for t, p in list(_RECENT) if t > hour))}).encode(), code=200)
         elif do == "foreground":
-            import urllib.request
+            import paths as _pf
             env.stand_as(env.FOREGROUND)                                  # and a child started from now on stands with it
             for _f, _cport in (_POOL.ports() if _POOL is not None else []):
                 try:
-                    urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d/landing?do=foreground" % _cport, method="POST", data=b""), timeout=10).read()
+                    _pf.ask_landing(_cport, "do=foreground")
                 except OSError:
                     pass                                                 # a child gone: its restart reads the standing above
             self._reply(json.dumps({"priority": env.priority_class()}).encode(), code=200)

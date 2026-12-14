@@ -32,6 +32,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
+import paths  # noqa: E402                            # the one ask of a landing door (paths.ask_landing)
 
 ASK_STANDARD_S = 3.0
 WORKERS = os.cpu_count() or 1                      # HOW MANY AT ONCE, ONE WORD: the pass's asks, as many as a release's compute processes (serve.py's _Pool, capped at the machine's logical cores)
@@ -176,9 +177,8 @@ def warm(port, old_port, log=print):
 
 # ---- the hand-over: the supervisor's, on the two servers' own ports --------------------------------------------------------------
 def _landing(port, what, body=b""):
-    req = urllib.request.Request("http://127.0.0.1:%d/landing?%s" % (port, what), method="POST", data=body)
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.loads(r.read().decode("utf-8"))
+    """The ask of a server's landing door: paths.ask_landing, the one definition (a POST, as serve.py answers it)."""
+    return paths.ask_landing(port, what, body)
 
 
 def hand_over(old_port, new_port, front):
