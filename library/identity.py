@@ -250,7 +250,8 @@ def sync(tickers, fetch, calendar, root=None, progress=None, now=None, read_only
 
 # ---------------------------------------------------------------- from the ledger to RECORDS ---
 ID_EPOCH = "2018-01-02"                            # THE PERMANENT ID'S ANCHOR (2026-10-08): fixed forever - the first session of the data when the ids were defined; a history fetched further back never moves it
-ID_IN_TEXT = re.compile(r"(?:(?<=~s)|(?<![A-Za-z0-9\-]))([A-Z0-9][A-Za-z0-9\-]*@\d{4}-\d{2}-\d{2})(?![0-9])")   # A PERMANENT ID IN ANY TEXT, BY ITS OWN FORM (permanent_id: the dataset's ticker @ a session): standing alone, or a line's subject after the language's ~s
+ID_FORM = re.compile(r"[A-Z0-9][A-Za-z0-9\-]*@\d{4}-\d{2}-\d{2}")   # A PERMANENT ID'S FORM (permanent_id: the dataset's ticker @ a session), a whole value
+LINE_SUBJECT = re.compile(r"~s(" + ID_FORM.pattern + r")(?![0-9])")   # A LINE'S SUBJECT IN THE LANGUAGE: the id after ~s
 
 
 _WHEN = re.compile(r"\bwhen[\s\-]+(issued|distributed|i)\b", re.I)

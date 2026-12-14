@@ -106,6 +106,7 @@ RECIPES = {
     "/wderive": ("data", "a measure over a tree's nodes", ["/wderive?set=sp500&win=63&res=1D&b={T}&mb={T}&mwin=-21&mres=1D"]),
     "/ego": ("data", "a name's neighbours at a moment", ["/ego?ticker={SID}&b={T}&res=1D&set=sp500"]),
     "/watchlist": ("state", "the watchlist", ["/watchlist"]),
+    "/own": ("data", "the page's kept names under their records' ids", ["/own?kept={SID}"]),
     "/books": ("account", "the trader's books as their ledgers stand now - the trader machine's when this one views", []),
     "/portfolio": ("account", "the broker's account: asking it calls IBKR", []),
     "/events": ("schedule", "the market's announced events: dated ahead, as the feed was learned", ["/events"]),

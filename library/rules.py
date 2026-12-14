@@ -920,15 +920,26 @@ def decode(spec):
 
 
 def _loaded(spec):
-    """A rule's JSON as it was written, parsed - every security it names (a row's line, its subject, its universe's list) under its
-    record's id (dataset_query.owned, the one door: a rule is kept text)."""
+    """A rule's JSON as it was written, parsed - A RULE IS KEPT TEXT, read through the language's door by its own places: every line its
+    rows read (src, at any depth) with its subjects under their records' ids (dataset_query.owned_line), and its universe's list, each
+    member a security (dataset_query.own_name). Nothing else in it is read as a security - a name it holds is kept as written."""
     import json
-    import dataset_query as dq
-    text = dq.owned(text_of(spec))
     try:
-        return json.loads(text)
+        rule = json.loads(text_of(spec))
     except Exception as e:
         raise ValueError(f"unreadable rule spec ({type(e).__name__})")
+    return _owned(rule)
+
+
+def _owned(x, key=None):
+    import dataset_query as dq
+    if isinstance(x, dict):
+        return {k: ([dq.own_name(m) for m in v] if (key == "universe" and k == "list" and isinstance(v, list)) else _owned(v, k)) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_owned(v, key) for v in x]
+    if key == "src" and isinstance(x, str):
+        return dq.owned_line(x)
+    return x
 
 
 def _read(x, expand):
@@ -1517,12 +1528,13 @@ def _selftest():
     was_ = dq_._load
     dq_._load = lambda: {"mtime": ("rig", 7.0), "recs": recs_, "by_t": {m["t"]: m for m in recs_}}
     try:
-        kept_ = {"buy": [{"when": {"src": "close~sOLD@2019-09-03/1D", "what": "above", "obj": {"num": 1}}, "exec": "next_open"}], "universe": {"list": ["OLD@2019-09-03", "OLD@2018-01-02"]}}
+        kept_ = {"buy": [{"when": {"src": "close~sOLD@2019-09-03/1D", "what": "above", "obj": {"num": 1}}, "exec": "next_open"}], "universe": {"list": ["OLD@2019-09-03", "OLD@2018-01-02"]}, "name": "OLD@2019-09-03", "note": "close~sOLD@2019-09-03/1D dip"}
         read_ = _loaded(encode(kept_))
     finally:
         dq_._load = was_
-    chk("A RULE IS KEPT TEXT, READ THROUGH THE LANGUAGE'S DOOR: an id its security no longer stands under, a line's subject (~s) and a list's member, is read under its record's id",
-        read_["buy"][0]["when"]["src"] == "close~sOLD@2018-01-02/1D" and read_["universe"]["list"] == ["OLD@2018-01-02"] * 2, read_)
+    chk("A RULE IS KEPT TEXT, READ THROUGH THE LANGUAGE'S DOOR BY ITS OWN PLACES: an id its security no longer stands under, a line's subject (~s) and a list's member, is read under its record's id; a value at no security's place - a name of an id's form, a note holding a line - as written",
+        read_["buy"][0]["when"]["src"] == "close~sOLD@2018-01-02/1D" and read_["universe"]["list"] == ["OLD@2018-01-02"] * 2
+        and read_["name"] == "OLD@2019-09-03" and read_["note"] == "close~sOLD@2019-09-03/1D dip", read_)
     print("RESULT: " +("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
     return not fails
 

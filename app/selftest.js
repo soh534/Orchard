@@ -13946,17 +13946,20 @@
   // replaced before its first script runs, so the page's door sends through the rig. While the run lasts: the server's words in the page's
   // one line, nothing uncaught, its start asked again by itself. The run ended: the page comes to life by itself - its life, edge and view
   // standing, the line gone, nothing uncaught.
-  await step("a page opened while the server waits on the supervisor's run says why in the server's words where its body will be and in its one line, asks again by itself, and comes to life by itself when the run ends", async () => {
-    let ok = false, note = "", P = null, yielding = true;
+  await step("a page opened while the server waits on the supervisor's run says why in the server's words where its body will be and in its one line, asks again by itself - its kept view's door too - and comes to life by itself when the run ends, its kept pick under its record's id", async () => {
+    let ok = false, note = "", P = null, yielding = true, ownYield = true;
     const words = "waiting: the supervisor's gate for fffffff runs, since (the suite) - this research bench starts no work while one runs, and asks again by itself";
     const asked = {}, file = /^\/(?:index\.html|core\.js|npm\/|favicon)/;
     const by = async (f, ms) => { for (const t0 = performance.now(); performance.now() - t0 < ms; await new Promise(r => setTimeout(r, 100))) { try { if (f()) { return true; } } catch (e) {} } return false; };
+    const KEPT = "AVGO@2018-04-05", NOW = ((await (await fetch("/members?held=AVGO")).json()).held || {}).AVGO;
     try {
+      sessionStorage.setItem(TABKEY, JSON.stringify({ view: Object.assign(viewOf(), { selectedTicker: KEPT }) }));   // the view the new tab keeps names Broadcom as the old world did (a tab's own, copied to the window it opens): its start asks its door (/own)
       P = window.open("/index.html?v=" + Date.now(), "orchard_yield_rig");
+      sessionStorage.removeItem(TABKEY);
       const real = P.fetch.bind(P);
       P.fetch = (u, o) => {                          // THE RIG'S TRANSPORT, set on the window before its document's first script: what a bench's server answers while a gate runs
         const url = new URL(typeof u === "string" ? u : u.url, location.href), method = String((o && o.method) || "GET").toUpperCase();
-        if (yielding && url.origin === location.origin && (method === "GET" || method === "HEAD") && url.pathname !== "/ping" && !file.test(url.pathname)) {
+        if ((yielding || (ownYield && url.pathname === "/own")) && url.origin === location.origin && (method === "GET" || method === "HEAD") && url.pathname !== "/ping" && !file.test(url.pathname)) {
           asked[url.pathname] = (asked[url.pathname] || 0) + 1;
           return Promise.resolve(new Response(JSON.stringify({ error: words, transient: true, waiting: { word: "under way", what: "gate", sha: "f".repeat(40), since: "(the suite)" } }), { status: 503, headers: { "Content-Type": "application/json" } }));
         }
@@ -13970,15 +13973,18 @@
       const B = body(), inBody = !!B && B.big && B.text.includes(words) && /opens by itself/.test(B.text);
       const said = line() === words && JSON.stringify(P.eval("pageRelease()").waiting) === JSON.stringify([words]), quiet = !crash(), notAlive = P._life == null, again = (asked["/members"] || 0) >= 4 && (asked["/edge"] || 0) >= 2;
       const during = { line: line().slice(0, 80), body: B ? B.text.slice(0, 160) + (B.big ? "" : " (not large)") : "(none)", crash: crash().slice(0, 200), asked: { ...asked } };
-      yielding = false;                              // the run ended
+      yielding = false;                              // the run ended - for every ask but the kept view's door, which goes on waiting: the page's start holds it as every read of its start
+      const ownHeld = await by(() => (asked["/own"] || 0) >= 2, 45000) && !P.viewStood() && !crash() && line() === words;
+      const ownAsked = asked["/own"] || 0;
+      ownYield = false;
       const alive = await by(() => { P.flush(); return !!P._life && P._edge > 0 && P.viewStood() && !P.document.getElementById("askHeld") && !P.document.getElementById("startHeld") && !P.eval("pageRelease()").held.length; }, 90000);
-      const clean = !crash();
-      ok = inBody && said && quiet && notAlive && again && alive && clean;
+      const clean = !crash(), pick = P.eval("selectedTicker");
+      ok = inBody && said && quiet && notAlive && again && ownHeld && alive && clean && !!NOW && pick === NOW;
       note = "while the run lasts: the server's words where the page's body will be, large " + inBody + " (" + JSON.stringify(during.body) + ") · in the page's one line " + said + " (" + JSON.stringify(during.line) + ") · nothing uncaught " + quiet + (quiet ? "" : " (" + during.crash + ")") + " · not alive yet " + notAlive + " · its start asked again by itself " + again + " (" + JSON.stringify(during.asked) + ")"
-        + " · the run ended: alive by itself, the body's words and the line gone " + alive + " · nothing uncaught " + clean + (clean ? "" : " (" + crash().slice(0, 200) + ")");
+        + " · the kept view's door held and asked again, the page not alive meanwhile " + ownHeld + " (" + ownAsked + " asks)" + " · the run ended: alive by itself, the body's words and the line gone " + alive + " · nothing uncaught " + clean + (clean ? "" : " (" + crash().slice(0, 200) + ")") + " · the kept pick " + KEPT + " is " + pick + " (" + NOW + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
-    finally { yielding = false; if (P) { try { P.close(); } catch (e) {} } }
-    log(ok, "a page opened while the server waits on the supervisor's run says why in the server's words where its body will be and in its one line, asks again by itself, and comes to life by itself when the run ends", note);
+    finally { yielding = false; ownYield = false; if (P) { try { P.close(); } catch (e) {} } sessionStorage.removeItem(TABKEY); }
+    log(ok, "a page opened while the server waits on the supervisor's run says why in the server's words where its body will be and in its one line, asks again by itself - its kept view's door too - and comes to life by itself when the run ends, its kept pick under its record's id", note);
   });
   // A READ THE START DOES NOT WAIT FOR IS ITS READERS', NOT THE PAGE'S: a second window whose transport holds the size words and the machines
   // (two reads boot does not await) for a failure the server says passes while every other read is answered - the page comes to life,

@@ -1338,13 +1338,13 @@ def _selftest():
             dead = True
         chk("the retired lenses (÷cluster on the old grid, ÷all) are refused by name - no old code", dead and OWN_KINDS == ("rspy", "rpair"))
         # A KEPT NAME READS ITS SECURITY THROUGH THE DOOR: X carried its ticker over the rig's days, so X@<a later day> is a name kept for X -
-        # the ask's door (dataset_query.owned) makes it X's own id and own_series answers X's path; asked below the door, it is refused in
+        # the ask's door (dataset_query.own_id, a security's parameter) makes it X's own id and own_series answers X's path; asked below the door, it is refused in
         # words naming X, never answered as a name with no prices
         w7 = dq._load()
         w7["by_t"]["X"]["labels"] = [["X", rig_days[0], rig_days[-1]]]
         w7["recs"] = list(w7["by_t"].values())
         kept7 = "X@" + rig_days[5]
-        door7 = dq.owned("/candles?ticker=" + kept7 + "&res=1D", w7)
+        door7 = "/candles?ticker=" + dq.own_id(kept7, w7) + "&res=1D"
         try:
             below7 = own_series(kept7, "rspy", day_sz)
         except dq.NoSuchSecurity as ex7:

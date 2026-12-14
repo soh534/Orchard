@@ -1511,6 +1511,23 @@ def _selftest():
     _at = lambda d: XT.stamp(XT.moment(XT.et((_dt.date.fromisoformat(d) + _dt.timedelta(days=1)).isoformat(), "00:30")))   # a rig's cycle runs half an hour after its trading day ended (its midnight)
     DAY = XT.size_named(1, "day")
     tape_of = lambda by: (lambda: TL.TapeSource({tk: [(DAY, rows)] for tk, rows in by.items()}))   # the data as it stands: hand-made trading-day candles - a rig's tapes have no finer ones (a day that needs them stops the run: matcher.Halt)
+    # THE BOOK'S LIST'S DOOR BY HAND, before the stand-in below: a hand world where OLD@2018-01-02 carried OLD until mid-2020 and NEW after,
+    # B@2018-01-02 carried B - so OLD@2019-09-03 is a name kept for the first record
+    import dataset_query as _dqB
+    _recsB = [{"t": "OLD@2018-01-02", "labels": [["OLD", "2018-01-02", "2020-06-30"], ["NEW", "2020-07-01", "2026-10-07"]]}, {"t": "B@2018-01-02", "labels": [["B", "2018-01-02", "2026-10-07"]]}]
+    _wasB = _dqB._load
+    _dqB._load = lambda: {"mtime": ("trader rig", 1.0), "recs": _recsB, "by_t": {m["t"]: m for m in _recsB}, "dates": ["2018-01-02", "2026-10-07"]}
+    try:
+        try:
+            _doorB = (_broker_names(["OLD@2019-09-03", "OLD@2018-01-02", "B@2018-01-02"], "2021-01-04"), _broker_names(["B@2018-01-02", "OLD@2019-09-03"], "2019-09-03"))
+        except LookupError as e:
+            _doorB = str(e)
+        try:
+            _goneB = _broker_names(["B@2018-01-02", "GONE@2020-01-01"], "2021-01-04")
+        except LookupError as e:
+            _goneB = str(e)
+    finally:
+        _dqB._load = _wasB
     globals()["_broker_names"] = lambda ids, t: list(ids)          # the rig's books name its tapes, already in the broker's words (the dataset's ids are not the rig's subject; this process ends with the rig)
     import math, random, tempfile, shutil
     ok = True
@@ -1518,6 +1535,8 @@ def _selftest():
         nonlocal ok
         ok = ok and bool(cond)
         print(("PASS " if cond else "FAIL "), nm, note)
+    chk("A BOOK'S LIST IS KEPT OUTSIDE THE WORLD, READ AT ITS DOOR (_broker_names): a list holding a kept id, the record's own id and another name gives each security's ticker on the day, once - NEW after the rename, OLD before it; an id nobody carried is refused naming it",
+        _doorB == (["NEW", "B"], ["B", "OLD"]) and "GONE@2020-01-01" in str(_goneB) and not isinstance(_goneB, list), str((_doorB, _goneB)))
     import saved_strategies as _ssR
     from pathlib import Path as _PathR
     _was_saved = _ssR.PATH

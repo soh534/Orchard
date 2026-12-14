@@ -1370,11 +1370,11 @@ def resolve(spec, t=None, _through=()):
     can read it: after it, or on each side of a ratio or a distance. What is kept is kept by this expansion - the facts', the ranks' and the
     group tables' keys, a rule's runs: a changed definition can never serve a stale value. A rule's spec comes back with every line its rows
     name expanded (rules.resolved). `t`: a store's table in place of the store's (a save validating what it would write). Every string
-    primitive below reads through it first. A SPEC IS KEPT TEXT: every security it names is its record's id from here on (dataset_query.owned,
-    the one door) - a line kept under an id its security no longer stands under is the same line as under the record's."""
+    primitive below reads through it first. A SPEC IS KEPT TEXT: every line's subject (~s) is its record's id from here on (dataset_query.owned_line,
+    the language's door) - a line kept under an id its security no longer stands under is the same line as under the record's."""
     if not isinstance(spec, str):
         return spec
-    spec = dq.owned(spec)
+    spec = dq.owned_line(spec)
     if spec.startswith("rule:"):
         import rules as RL
         return RL.resolved(spec)
