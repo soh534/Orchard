@@ -1517,6 +1517,22 @@ def words(end, kb, parts=EVERY_PART, cal=None):
     return kb < end and kb < XT.latest_traded(cal, end - 1, parts), kb >= end
 
 
+def last_ended(size, parts=EVERY_PART):
+    """THE END OF THE LAST CANDLE OF `size` ENDED BY NOW, by the calendar at the one cut over `parts` (epoch ns): the clock's own fact that
+    reached_through reads - no candle after it can be reached, and its passing moves what the records reach with no file moved."""
+    cal = _cal()
+    now = XT.now_ns()
+    n, t_was = 4, None
+    while True:
+        t0 = XT.back(cal, now, n, size, parts)
+        ends = [e_ for _s, e_ in XT.slots(cal, t0, now, size, parts) if e_ <= now]
+        if ends:
+            return int(ends[-1])
+        if t0 == t_was:
+            return int(t0)
+        t_was, n = t0, n * 4
+
+
 def reached_through(size, sids, ds=None, parts=EVERY_PART, records=None):
     """THE END OF THE LAST CANDLE OF `size` THE RECORDS REACH (2026-11-07: a candle ends, and is readable, at its calendar end - a
     1-day candle at the next 00:00 - and is a fact once its data has been seen through that end): of the candles of `size` ended by now (the

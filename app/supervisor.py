@@ -749,8 +749,9 @@ def fill_judged(saw, after):
     """THE ONE RULE OF A CANDIDATE'S PASS: WAIT OR HOLD, derived from what the pass saw (refresh.fill's last line) and the supervisor's own read of its
     world after it (--stands) -> (True, None) its world stands; (False, words) a wait; (None, words) a hold. A HOLD NEEDS EVIDENCE OF THE
     CANDIDATE'S OWN FAULT: its pass's own process ended without saying what it saw, or - nothing it read having moved from its start to the read
-    after it (world.read_now, equal) - it raised, or its world does not stand. A location it read behind its writer, or anything it read moving
-    while it ran, is a wait: the same pass on settled inputs is the next look's."""
+    after it (world.read_now, equal) - it raised, or its own read at its end did not stand. A location it read behind its writer, anything it read
+    moving while it ran, or a world that stood at its own read and not at the read after (same code, same world, two moments: what it reads or the
+    clock moved) is a wait: the same pass on settled inputs is the next look's."""
     if after.get("stands"):
         return True, None
     if saw.get("ended"):
@@ -759,7 +760,9 @@ def fill_judged(saw, after):
         return False, "its own pass waits: %s" % saw["behind"]
     if saw.get("read") is None or saw.get("read") != after.get("read"):
         return False, "what its pass read moved while it ran, so its world does not stand yet (%s): it is made again" % after.get("why")
-    return None, "it does not stand after its own pass on what did not move: %s" % (saw.get("error") or after.get("why") or "it said nothing")
+    if saw.get("stands"):
+        return False, "its world stood at its pass's own read and not at the read after (%s): what it reads or the clock moved between - it is made again" % after.get("why")
+    return None, "it does not stand after its own pass on what did not move: %s" % (saw.get("error") or saw.get("why") or after.get("why") or "it said nothing")
 
 
 def fill_said(st, secs):
@@ -3635,7 +3638,8 @@ def _world_for_rig(check, tmp, py):
     w = W(tmp, Log("rig"), 1)
     reads = {}
     R, R2 = {"the store's sessions moved": 1.0, "archive": "2026-12-11"}, {"the store's sessions moved": 2.0, "archive": "2026-12-11"}
-    verdicts = {"new-ok": {"stands": True, "read": R}, "new-moved": {"stands": True, "read": R},
+    verdicts = {"new-ok": {"stands": True, "read": R}, "new-moved": {"stands": True, "read": R}, "new-clock": {"stands": True, "read": R},
+                "new-own": {"stands": False, "why": "matrix: its records reach moved from its last candle", "read": R},
                 "new-waits": {"stands": False, "behind": "the cache it reads is behind its writer: the ledger's holder has not seen its newest sessions of 1 ticker(s)", "read": R},
                 "new-bad": {"stands": False, "error": "IndexError: a fault of its own build", "why": "facts: no facts yet", "read": R},
                 "new-ended": {"stands": False, "ended": "its pass ended with exit 1 and said nothing of what it saw: Traceback"}}
@@ -3648,10 +3652,11 @@ def _world_for_rig(check, tmp, py):
                   "unknown": [no()], "unsettled": [no()],
                   "new-ok": [no(), {"stands": True, "world": other, "read": R}],
                   "new-moved": [no(), no("facts: the store's sessions moved", R2)],
+                  "new-clock": [no(), no("matrix: its records reach moved from its last candle", R)], "new-own": [no(), no("matrix: its records reach moved from its last candle", R)],
                   "new-waits": [no(), no()], "new-bad": [no(), no()], "new-ended": [no(), no()],
-                  "answering": [{"stands": False, "why": "facts: the store's sessions moved", "world": own}] + [up] * 5})
+                  "answering": [{"stands": False, "why": "facts: the store's sessions moved", "world": own}] + [up] * 7})
     out, waits = {}, {}
-    cases = ("current", "behind", "builder", "unknown", "unsettled", "new-ok", "new-moved", "new-waits", "new-bad", "new-ended")
+    cases = ("current", "behind", "builder", "unknown", "unsettled", "new-ok", "new-moved", "new-clock", "new-own", "new-waits", "new-bad", "new-ended")
     for k_ in cases:
         w.theirs = (None, None) if k_ == "unknown" else (own, "the answering code's")
         out[k_] = w.world_for(k_, said_.append)
@@ -3660,17 +3665,18 @@ def _world_for_rig(check, tmp, py):
           "and nothing more; one behind at the answering code's location, built by the code this one builds by, waits for that code's refresh; one this code builds "
           "differently there is refused in words until a world is keyed by what made it; the answering release not saying its world is a wait; one of its own is made by "
           "its own pass only while the answering code's own world stands (else a wait, no pass), said as it goes, and judged on the supervisor's own read after it - "
-          "standing, it goes on; its pass saying it stood while what it read moved before the read after (the store's sessions at a close), a wait; its pass waiting on "
+          "standing, it goes on; its pass saying it stood while what it read moved before the read after (the store's sessions at a close), a wait; its pass saying it stood "
+          "and the read after not, on equal reads (a candle's end passing, by the clock), a wait; its own read not standing on equal reads, held; its pass waiting on "
           "what it reads, a wait; its pass raising on what did not move, or its process ending without a word, held in its words; every wait said where a person looks "
           "and gone when it ends",
-          out == {"current": True, "behind": False, "builder": False, "unknown": False, "unsettled": False, "new-ok": True, "new-moved": False, "new-waits": False, "new-bad": False, "new-ended": False}
-          and filled == ["new-ok", "new-moved", "new-waits", "new-bad", "new-ended"] and sorted(set(w.held) & set(out)) == ["builder", "new-bad", "new-ended"]
+          out == {"current": True, "behind": False, "builder": False, "unknown": False, "unsettled": False, "new-ok": True, "new-moved": False, "new-clock": False, "new-own": False, "new-waits": False, "new-bad": False, "new-ended": False}
+          and filled == ["new-ok", "new-moved", "new-clock", "new-own", "new-waits", "new-bad", "new-ended"] and sorted(set(w.held) & set(out)) == ["builder", "new-bad", "new-ended", "new-own"]
           and "keyed by what made it" in w.held.get("builder", {}).get("why", "") and "a fault of its own build" in w.held.get("new-bad", {}).get("why", "")
           and "said nothing of what it saw" in w.held.get("new-ended", {}).get("why", "")
           and "its refresh brings it up" in (waits["behind"] or "") and "did not say the world it reads" in (waits["unknown"] or "") and "own world does not stand" in (waits["unsettled"] or "")
-          and "moved while it ran" in (waits["new-moved"] or "") and "the cache it reads is behind" in (waits["new-waits"] or "")
+          and "moved while it ran" in (waits["new-moved"] or "") and "or the clock moved" in (waits["new-clock"] or "") and "its records reach moved" in w.held.get("new-own", {}).get("why", "") and "the cache it reads is behind" in (waits["new-waits"] or "")
           and waits["current"] is None and waits["new-ok"] is None and waits["new-bad"] is None and w.waiting is None
-          and said_.count("making the world this code reads: 812 of 24,875 securities identified, about 9 min") == 5 and not reads["answering"], (out, filled, w.held, waits, reads["answering"]))
+          and said_.count("making the world this code reads: 812 of 24,875 securities identified, about 9 min") == 7 and not reads["answering"], (out, filled, w.held, waits, reads["answering"]))
     check("...and what a person reads of a fill under way is its pass's own count, phase and the time left at its rate",
           fill_said({"progress": {"done": 812, "total": 24875, "phase": "securities identified"}}, 18.0) == "making the world this code reads: 812 of 24,875 securities identified, about 9 min"
           and fill_said({"activity": "sync"}, 4.0) == "making the world this code reads: sync, 4 s so far", fill_said({"progress": {"done": 812, "total": 24875, "phase": "securities identified"}}, 18.0))
