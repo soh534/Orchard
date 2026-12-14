@@ -506,6 +506,29 @@
     log(ok, "a watched name kept under an id its security no longer stands under: one chip charting its security, the filled star on its chart, remove removes it, listed once in the watch universe, the S&P member's own record untouched", note);
   });
 
+  // A PAGE WHOSE OWN SCRIPT CANNOT BE READ SAYS SO: the page as served, its main script made unreadable (one stray mark in boot, as a
+  // merge's conflict leaves one) - the page's start never runs, so nothing else of it can speak; the page's first script says it across the top.
+  await step("a page whose own script cannot be read says so across its top: the page as served with a stray mark in its main script shows the crash banner naming the syntax error", async () => {
+    let ok = false, note = "", F = null;
+    try {
+      const html = await (await fetch("/index.html?v=" + Date.now())).text();
+      const at = "async function boot() {";
+      if (html.split(at).length !== 2) { throw new Error("the page's boot is not where the step breaks it"); }
+      F = document.createElement("iframe");
+      F.style.cssText = "position:fixed;left:-4000px;top:0;width:800px;height:600px";
+      F.srcdoc = html.replace(at, at + "\n<<<<<<< a stray mark\n");
+      document.body.appendChild(F);
+      const by = async (f, ms) => { for (const t0 = performance.now(); performance.now() - t0 < ms; await new Promise(r => setTimeout(r, 100))) { try { if (f()) { return true; } } catch (e) {} } return false; };
+      const said = () => ((F.contentDocument && F.contentDocument.getElementById("bootErr")) || {}).textContent || "";
+      const shown = await by(() => /SyntaxError|Unexpected/i.test(said()), 30000);
+      const ran = F.contentWindow.eval("typeof stateNames") === "function";   // its first scripts ran (core.js): only the broken one did not
+      ok = shown && ran;
+      note = "the core ran " + ran + " · the banner says " + JSON.stringify(said().slice(0, 160));
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { if (F) { F.remove(); } }
+    log(ok, "a page whose own script cannot be read says so across its top: the page as served with a stray mark in its main script shows the crash banner naming the syntax error", note);
+  });
+
   await step("a wait spends the server's own time: a wait with no ask in flight runs on the wall and ends; an ask in flight spends nothing until its reply says what it cost, and never faster than the wall; every reply, forwarded or not, says its work and its end", async () => {
     let ok = false, note = "";
     try {

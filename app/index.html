@@ -1,6 +1,32 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>Orchard</title>
+<script>
+// boot/render kills the frame mid-draw and the page just sits there dark — a black box wearing a
+// blank face. Every uncaught error paints itself across the top instead: message, source line, the
+// first stack hop. Presentation only — nothing is swallowed (the error still reaches the console). It runs before every other script,
+// so a script that cannot even be read (a syntax error, a library that never came) is said as loudly as one that throws: a page
+// whose own script never ran has no handler of its own to say it.
+window.addEventListener("error", e => {
+  try {
+    let b = document.getElementById("bootErr");
+    if (!b) {
+      b = document.createElement("div");
+      b.id = "bootErr";
+      b.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:100000;background:var(--crash-bg);color:var(--crash-ink);font:12px/1.5 Consolas,monospace;padding:8px 14px;border-bottom:2px solid var(--down);white-space:pre-wrap";
+      (document.body || document.documentElement).appendChild(b);
+    }
+    const at = (e.filename || "").split("/").pop().split("?")[0] + ":" + e.lineno + ":" + e.colno;
+    const nl = String.fromCharCode(10);
+    b.textContent = "the app hit an uncaught error and part of the page never drew — " + (e.message || e.error) + "  @ " + at
+      + ((e.error && e.error.stack) ? nl + String(e.error.stack).split(nl).slice(1, 3).join(nl) : "")
+      + nl + "(refresh to retry · this banner exists so a broken frame can never pose as an empty one)";
+  } catch (e2) {}
+});
+window.addEventListener("unhandledrejection", e => {
+  window.dispatchEvent(new ErrorEvent("error", { message: "unhandled promise rejection: " + String((e.reason && e.reason.message) || e.reason).slice(0, 200), error: e.reason }));   // carry the reason as the error so the banner prints ITS stack — ":0:0" named the crime but not the scene
+});
+</script>
 <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@vue/reactivity@3.5.13/dist/reactivity.global.prod.js"></script>
 <script src="core.js"></script><!-- THE PAGE'S CORE (2026-11-01, THE PAGE IS STATE, VIEW-MODELS AND VIEWS): state, view-models, views - app/core.js; the libraries pinned to their versions -->
@@ -1668,28 +1694,6 @@ function edgeTick() {                              // THE EDGE FOLLOWED: asked o
 (function edgeLoop() { edgeTick(); setTimeout(edgeLoop, _edgeAgain); })();
 // --- UI STATE ---
 const $ = id => document.getElementById(id);
-// boot/render kills the frame mid-draw and the page just sits there dark — a black box wearing a
-// blank face. Every uncaught error paints itself across the top instead: message, source line, the
-// first stack hop. Presentation only — nothing is swallowed (the error still reaches the console).
-window.addEventListener("error", e => {
-  try {
-    let b = document.getElementById("bootErr");
-    if (!b) {
-      b = document.createElement("div");
-      b.id = "bootErr";
-      b.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:100000;background:var(--crash-bg);color:var(--crash-ink);font:12px/1.5 Consolas,monospace;padding:8px 14px;border-bottom:2px solid var(--down);white-space:pre-wrap";
-      (document.body || document.documentElement).appendChild(b);
-    }
-    const at = (e.filename || "").split("/").pop().split("?")[0] + ":" + e.lineno + ":" + e.colno;
-    const nl = String.fromCharCode(10);
-    b.textContent = "the app hit an uncaught error and part of the page never drew — " + (e.message || e.error) + "  @ " + at
-      + ((e.error && e.error.stack) ? nl + String(e.error.stack).split(nl).slice(1, 3).join(nl) : "")
-      + nl + "(refresh to retry · this banner exists so a broken frame can never pose as an empty one)";
-  } catch (e2) {}
-});
-window.addEventListener("unhandledrejection", e => {
-  window.dispatchEvent(new ErrorEvent("error", { message: "unhandled promise rejection: " + String((e.reason && e.reason.message) || e.reason).slice(0, 200), error: e.reason }));   // carry the reason as the error so the banner prints ITS stack — ":0:0" named the crime but not the scene
-});
 // ($("slider") range is set in boot() once `dates` has loaded)
 
 // ONE WAIT, SHOWN THE SAME IN EVERY PANE (one component, one owner): a pane that waits for the server shows a bar across the top of its
