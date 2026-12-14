@@ -44,7 +44,8 @@ import paths  # noqa: E402
 
 MODES = {"stand": {"--at": int}, "judge": {"<name>": str, "--at": int}, "ledger": {"--at": int}, "publish": {"<name>": str, "--at": int, "--to": int},
          "stop": {"--at": int}, "--selftest": {}}
-FIGURES = (("gainYr", "gain per year"), ("fall", "worst drawdown"), ("atWork", "time in the market"), ("trades", "trades"))
+FIGURES = ("gainYr", "fall", "medianMonth", "worstMonth", "upShare", "trades", "heldMax", "atWork", "years")
+GROSS = "gross: before costs and slippage - the judgment pays no cost model yet"
 KNOWN = ("KNOWN: prices are in the units known at the bench's moment, but company facts are stamped at the world's build (share count, sector, "
          "trailing earnings) - read them as the world's end knows them")
 MARK = {"X-Orchard-Machine": "1"}                     # the machine's mark (serve.py _machine; app/machine_page.py MARK)
@@ -201,13 +202,17 @@ def ask_of(spec, t0=None, t1=None):
 
 
 def figures(reply):
-    """The figures a strategy is judged by, as the reply names them (bt.months: strategy.year_months) - or the reply's refusal."""
+    """The figures a strategy is judged by, as the reply names them (bt.months: strategy.year_months) - or the reply's refusal. A figure the
+    reply does not hold is refused by name: a judgment never prints a figure it was not given."""
     if not isinstance(reply, dict) or reply.get("error"):
         raise Refused("the server refused it: %s" % ((reply or {}).get("error") if isinstance(reply, dict) else reply))
     m = (reply.get("bt") or {}).get("months")
     if not m:
         raise Refused("the server's reply holds no figures for that window (no value of the book in it)")
-    return {k: m.get(k) for k, _w in FIGURES}
+    lacks = [k for k in FIGURES if k not in m]
+    if lacks:
+        raise Refused("the server's reply holds no %s for that window" % ", ".join(lacks))
+    return {k: m[k] for k in FIGURES}
 
 
 def judge(at, name, log=print, end=None, ender=None, code=None):
@@ -244,13 +249,26 @@ def pct(v, signed=True):
     return ("%+.1f %%" if signed else "%.1f %%") % (100.0 * v)
 
 
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def said_window(f):
+    """ONE WINDOW IN THE FORMAT (report_format_years_months): the line - gain a year, deepest fall, median month, worst month, months up,
+    trades, names held at once, at work, in the Strategy pane's own words - and under it the grid, one row per year, one column per month,
+    the year's total at the right; a month with no value is blank."""
+    up = "none" if f["upShare"] is None else "%d %%" % round(100 * f["upShare"])
+    out = ["  %s a year · deepest fall %s · median month %s · worst month %s · months up %s · %s trades · up to %s names at once · at work %s"
+           % (pct(f["gainYr"]), pct(f["fall"]), pct(f["medianMonth"]), pct(f["worstMonth"]), up, f["trades"], f["heldMax"], pct(f["atWork"], signed=False)),
+           "  %-6s" % "" + "".join("%8s" % m for m in MONTHS) + "%9s" % "year"]
+    for y in f["years"]:
+        out.append("  %-6d" % y["year"] + "".join("%8s" % ("" if v is None else "%+.1f" % (100.0 * v)) for v in y["months"]) + "%9s" % ("%+.1f" % (100.0 * y["total"])))
+    return out
+
+
 def said_judgment(j):
-    rows = [("gainYr", lambda v: pct(v)), ("fall", lambda v: pct(v)), ("atWork", lambda v: pct(v, signed=False)), ("trades", lambda v: "none" if v is None else "%d" % v)]
     out = ["%s %r (recipe %s) - the %s recipe judged against the candles after %s%s" % ("kept judgment of" if j["kept"] else "judged", j["name"], j["digest"][:12], ordinal(j["n"]), words(j["at"]),
                                                                                    " (asked before: no new line)" if j["kept"] else ""),
-           "  %-34s %16s %16s" % ("", "BEFORE (.. M)", "AFTER (M ..)")]
-    for (k, w), (_k, f) in zip(FIGURES, rows):
-        out.append("  %-34s %16s %16s" % ("%s (%s)" % (w, k), f(j["before"].get(k)), f(j["after"].get(k))))
+           "  " + GROSS, "AFTER (M ..)"] + said_window(j["after"]) + ["BEFORE (.. M)"] + said_window(j["before"])
     out.append("  the two windows meet at M: the close at %s is the last value of BEFORE and the first of AFTER (the pane's own window)" % words(j["at"]))
     out.append("  the code: %s%s; the world's end %s" % ((j["code"]["sha"] or "?")[:12], (" with app or library changed from it (%s)" % j["code"]["changed"]) if j["code"]["changed"] else "", words(j["end"])))
     return "\n".join(out)
@@ -308,10 +326,10 @@ def said_code(c):
 
 def said_published(j, line):
     a, b = j["after"], j["before"]
-    return ("published %r into the machine's saved strategies on :%d - after %s: gain per year %s, worst drawdown %s, in the market %s, %s trades; "
-            "before: gain per year %s, worst drawdown %s, in the market %s, %s trades; the %s recipe judged against the candles after %s"
-            % (line["name"], line["to"], words(j["at"]), pct(a["gainYr"]), pct(a["fall"]), pct(a["atWork"], False), a["trades"], pct(b["gainYr"]), pct(b["fall"]), pct(b["atWork"], False), b["trades"],
-               ordinal(j["n"]), words(j["at"])))
+    return ("published %r into the machine's saved strategies on :%d - after %s: gain per year %s, worst drawdown %s, worst month %s, in the market %s, %s trades; "
+            "before: gain per year %s, worst drawdown %s, worst month %s, in the market %s, %s trades; %s; the %s recipe judged against the candles after %s"
+            % (line["name"], line["to"], words(j["at"]), pct(a["gainYr"]), pct(a["fall"]), pct(a["worstMonth"]), pct(a["atWork"], False), a["trades"],
+               pct(b["gainYr"]), pct(b["fall"]), pct(b["worstMonth"]), pct(b["atWork"], False), b["trades"], GROSS, ordinal(j["n"]), words(j["at"])))
 
 
 def stop(at, log=print):
@@ -415,7 +433,8 @@ def _selftest():
             empty and set(ss.listing(bench_store(at))["machine"]) == {"mine"}, ss.listing(bench_store(at)))
         chk("AN INSTANCE ON A BENCH YIELDS TO THE SUPERVISOR'S RUNS - its state's maker names it; a proving instance's environment never carries it from its starter's, "
             "and a copied state (prepare: the moment rig's, the suite's) does not name it", yields_ == (True, False, False), yields_)
-        months = lambda g: {"bt": {"months": {"gainYr": g, "fall": -0.2, "atWork": 0.5, "trades": 7, "years": []}}}
+        grid = [{"year": 2025, "months": [None] * 10 + [0.031, -0.0425], "total": 1.031 * 0.9575 - 1}, {"year": 2026, "months": [0.012] + [None] * 11, "total": 0.012}]
+        months = lambda g: {"bt": {"months": {"gainYr": g, "fall": -0.2, "medianMonth": 0.012, "worstMonth": -0.0425, "upShare": 2 / 3, "trades": 7, "heldMax": 3, "atWork": 0.5, "years": grid}}}
         replies["/backtest"] = (200, lambda p: months(0.1 if "t0=" in p else 0.3))
         held = ss.every(bench_store(at))["mine"]                             # the recipe as the bench's store holds it (its writer's texts)
         j1 = judge(at, "mine", log=said.append, end=at + 10 ** 10, ender=Ender, code=CODE)
@@ -427,8 +446,26 @@ def _selftest():
             len(bt) == 2 and q == {"strategy": ["signal"], "t0": [str(at)], "res": [SIZE], "spec": [held["spec"]], "col": [held["spec"]], "exec": ["close"]} and "t1=%d" % at in bt[1][1] and "t0=" not in bt[1][1]
             and Ender.stopped == [proving.bench], (bt, Ender.stopped))
         chk("...ITS LEDGER LINE IS WRITTEN BEFORE ANYTHING IS PRINTED: M, the name, the whole recipe and its digest, AFTER and BEFORE as the reply names them, the code, n = 1",
-            n_lines == 1 and read_ledger()[0]["digest"] == digest(held) and read_ledger()[0]["recipe"] == held and j1["after"] == {"gainYr": 0.1, "fall": -0.2, "atWork": 0.5, "trades": 7}
+            n_lines == 1 and read_ledger()[0]["digest"] == digest(held) and read_ledger()[0]["recipe"] == held and j1["after"] == months(0.1)["bt"]["months"]
             and j1["before"]["gainYr"] == 0.3 and j1["n"] == 1 and "sha" in j1["code"] and not j1["kept"], read_ledger())
+        txt = said_judgment(j1)
+        head = "+10.0 % a year · deepest fall -20.0 % · median month +1.2 % · worst month -4.2 % · months up 67 % · 7 trades · up to 3 names at once · at work 50.0 %"
+        rows_ = [ln.split() for ln in txt.splitlines() if ln.strip()[:4] in ("2025", "2026")]
+        chk("...PRINTED IN THE FORMAT, AFTER THEN BEFORE: each window's line - gain a year, deepest fall, median month, worst month, months up, trades, names at once, at work - "
+            "and its grid, a row per year, a column per month (a month with no value blank), the year's total at the right; said gross",
+            txt.count(head) == 1 and txt.count("+30.0 % a year") == 1 and txt.index("AFTER (M ..)") < txt.index(head) < txt.index("BEFORE (.. M)") < txt.index("+30.0 % a year")
+            and rows_ == [["2025", "+3.1", "-4.2", "-1.3"], ["2026", "+1.2", "+1.2"]] * 2 and txt.count("Jan     Feb") == 2 and GROSS in txt, txt)
+        dropped = {}
+        for k_ in FIGURES:
+            m_ = dict(months(0.1)["bt"]["months"])
+            del m_[k_]
+            try:
+                figures({"bt": {"months": m_}})
+                dropped[k_] = None
+            except Refused as ex:
+                dropped[k_] = str(ex)
+        chk("...A FIGURE THE REPLY DOES NOT HOLD IS REFUSED BY NAME - never printed as none: each of the nine dropped in turn",
+            all(dropped[k_] and k_ in dropped[k_] for k_ in FIGURES) and len(dropped) == 9, dropped)
         asks.clear()
         j2 = judge(at, "mine", log=said.append, end=at + 10 ** 10, ender=Ender, code=CODE)
         chk("...the same recipe judged again prints the kept judgment: no instance stood, no ask, no line", j2["kept"] and not asks and len(read_ledger()) == 1 and "kept judgment" in said_judgment(j2), asks)
