@@ -1369,7 +1369,7 @@ def label_stretches(sid, start, end, ds=None):
     if m is None:
         raise dq.NoSuchSecurity(sid, ds)
     out = []
-    labels = m["labels"]; holds = bool(m.get("holder")) and m["life"][1] is None   # the holder's last label is open to the right while it lives
+    labels = m["labels"]; holds = open_to_the_right(m)
     for k, (lab, a, b) in enumerate(labels):
         hi = None if (holds and k == len(labels) - 1) else b     # the holder's last label is open to the right
         s_ = start if (start is not None and start > a) else a
@@ -1378,6 +1378,12 @@ def label_stretches(sid, start, end, ds=None):
             continue
         out.append((lab, s_, e_))
     return out
+
+
+def open_to_the_right(m):
+    """WHETHER A SECURITY'S LAST LABEL IS OPEN TO THE RIGHT, the one rule (label_stretches reads by it; a cube's row inputs, world._inputs_of, leave
+    the end of an open label out by it): the holder's last label, while it lives. `m`: its record (holder, life)."""
+    return bool(m.get("holder")) and m["life"][1] is None
 
 
 def life_end(name, ds=None):
@@ -1520,16 +1526,22 @@ def words(end, kb, parts=EVERY_PART, cal=None):
 def last_ended(size, parts=EVERY_PART):
     """THE END OF THE LAST CANDLE OF `size` ENDED BY NOW, by the calendar at the one cut over `parts` (epoch ns): the clock's own fact that
     reached_through reads - no candle after it can be reached, and its passing moves what the records reach with no file moved."""
-    cal = _cal()
-    now = XT.now_ns()
+    for t0, sl, first in _ended_windows(_cal(), XT.now_ns(), size, parts):
+        if sl:
+            return int(sl[-1][1])
+        if first:
+            return int(t0)
+
+
+def _ended_windows(cal, now, size, parts):
+    """THE CANDLES OF `size` ENDED BY `now`, LOOKED AT FROM NOW BACK, ONE WALK FOR EVERY READER OF THEM (last_ended, reached_through): 4 candles back,
+    then four times as many, ... -> each window's (t0, its candles [(start, end)] ended by now, whether t0 is the calendar's first slot - the last window)."""
     n, t_was = 4, None
     while True:
         t0 = XT.back(cal, now, n, size, parts)
-        ends = [e_ for _s, e_ in XT.slots(cal, t0, now, size, parts) if e_ <= now]
-        if ends:
-            return int(ends[-1])
+        yield t0, [(s_, e_) for s_, e_ in XT.slots(cal, t0, now, size, parts) if e_ <= now], t0 == t_was
         if t0 == t_was:
-            return int(t0)
+            return
         t_was, n = t0, n * 4
 
 
@@ -1549,10 +1561,7 @@ def reached_through(size, sids, ds=None, parts=EVERY_PART, records=None):
     records = records or (lambda sid, ds_, cal_: store_records(sid, ds_, cal_, size=size))
     now = XT.now_ns()
     recs = {}                                                              # a name's records, read once its tickers cover a window looked at
-    n, t_was = 4, None
-    while True:
-        t0 = XT.back(cal, now, n, size, parts)                             # the candles looked at: n back from now, more when none of them is reached
-        sl = [(s_, e_) for s_, e_ in XT.slots(cal, t0, now, size, parts) if e_ <= now]
+    for t0, sl, first in _ended_windows(cal, now, size, parts):            # the candles looked at: from now back, more when none of them is reached
         if not sl:
             return int(t0)
         k0, k1 = days_for(cal, size, t0, now)                              # the trading days those candles are read from
@@ -1569,9 +1578,8 @@ def reached_through(size, sids, ds=None, parts=EVERY_PART, records=None):
         hit = np.flatnonzero(_reaches(Cover(None, seen, k0), cal, S, E))
         if len(hit):
             return int(E[hit[-1]])
-        if t0 == t_was:
+        if first:
             return int(S[0])                                               # back to the calendar's first slot: no candle reached
-        t_was, n = t0, n * 4
 
 
 def live_ahead(sids, size, workers=16):
