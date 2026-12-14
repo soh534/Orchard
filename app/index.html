@@ -577,6 +577,7 @@
           background: var(--bar); padding: 8px 10px; font-size: 12px; }
   #side.on { display: flex; }
   #sideTop { flex: 0 0 auto; }
+  .btErrWhole { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--down); padding: 6px 8px; user-select: text; }   /* a refused run's words whole, wrapped, selectable */
   #sideHead > .hslot { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* THE HEAD IS SIX ONE-LINE SLOTS (2026-11-10): the strategy's line, its gain, gross, what it is valued at, the self-audit, the notes - each one line, cut with an ellipsis and whole in its title, there or empty (an empty slot stands as tall as a full one: its font is its id's). So the head's height is what it holds, the same for every strategy, every state and every width, and switching strategies moves nothing below it (THE PANEL'S SKELETON IS FIXED, 2026-08-20) - by construction, where a measured reserve went stale three times (110, 132, and at the 18 % pane a Signal test's line wrapped and the head stood 142) */
   #sideGross, #sideValued, #stratCheck, #sideNotes { font-size: 11px; }
   #stratCheck { margin-top: 2px; }
@@ -1415,7 +1416,7 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
     me.settle = settle;
     me.start = () => {
       if (heavy) { heavyN++; }
-      fetch(url + (url.includes("?") ? "&" : "?") + "job=" + job, me.open ? { signal: ctrl.signal, headers: { "X-Page-Open": "1" } } : { signal: ctrl.signal }).then(r => r.json().then(d => { if (r.status >= 500 && d && d.error) { d.transient = true; } return d; }))
+      fetch(url + (url.includes("?") ? "&" : "?") + "job=" + job, me.open ? { signal: ctrl.signal, headers: { "X-Page-Open": "1" } } : { signal: ctrl.signal }).then(r => r.json())   // A FAILURE BORN OF THE MOMENT IS THE SERVER'S WORD (transient: a lock held past its wait, the compute child unreachable, a bench waiting on the supervisor, no world yet): said, and asked again; every other error, whatever its status, is the answer to its ask - its words stand at the pane until the ask changes, never asked again by itself
         .then(d => {
           if (tasks[channel] !== me) { settle({ aborted: true }); return; }   // A CANCELLED ASK NEVER LANDS (2026-11-10): its body may have been read before the cancel - pointless all the same (only a cancel takes a task off its channel)
           drop(channel);
@@ -9344,8 +9345,8 @@ const stratPanel = derive(() => {                  // THE PANEL'S MODEL: the run
   if (M.state === "ready" || (M.state === "loading" && K)) {
     return { R: K, runBench: sigHoldsStock(K.sk, K.sig) ? "buy & hold" : benchWord(_benchPick) };   // the legend and the title name the SHOWN run's benchmark until the next run lands
   }
-  const blank = M.state === "failed" ? `<span style="color:var(--down)">backtest failed: ${M.err}</span>`
-    : M.state === "nothing" ? (sk.startsWith("mix:") ? '<span class="muted">a new mix: give it its sleeves and save it</span>' : '<span class="muted">Signal test — an indicator trades one stock: pin a stock and pick its signal, or pick a strategy with its own universe</span>')
+  if (M.state === "failed") { return { blank: '<span style="color:var(--down)">backtest failed: <span class="btErr"></span></span>', err: M.err, empty: false }; }   // the server's words, as text (the view writes them): never read as markup
+  const blank = M.state === "nothing" ? (sk.startsWith("mix:") ? '<span class="muted">a new mix: give it its sleeves and save it</span>' : '<span class="muted">Signal test — an indicator trades one stock: pin a stock and pick its signal, or pick a strategy with its own universe</span>')
     : M.state === "empty" ? '<span class="muted">no strategy — pick one above to backtest it</span>'
     : "&nbsp;";                                  // a first run on its way: an empty slot under the pane's bar
   return { blank, empty: M.state === "empty" };
@@ -9354,26 +9355,30 @@ function stratLabels(tks, names) { const o = {}; for (const t of tks) { if (t !=
 uiView("the strategy panel's head", () => {        // THE HEAD: the run's self-label, its gain, the server's self-audit and its notes; the drawdowns - or the panel's line
   const P = stratPanel.value;
   if (!P) { return null; }
-  if (P.blank) { return { blank: P.blank }; }
+  if (P.blank) { return { blank: P.blank, err: P.err }; }
   const E = P.R.E, bt = E.bt, i = bt.b, h = bt.held[i], sk = P.R.sk, sd = sk === "signal" ? activeInds.find(d => d.id === signalIndId) : null;
   return { E, i, sk, st: stratOf(sk), momVol: !!($("momVol") && $("momVol").checked), sigLabel: sd ? indLabel(sd) : null, sigOver: sigOverUniverse(sd), sigName: sd ? sd.saved || null : null, sigReader: sigIsReader(sd), exec: signalExec, side: signalSide,
            sigStock: sigSubject(sd), held: (typeof h === "string" && h !== CASH) ? tickerOf(h) : null, bench: _benchLabel, theme: _themeVer };
 }, V => {
   if (!V) { return; }
-  if (V.blank) { $("sideHead").innerHTML = `<div class="hslot">${V.blank}</div>` + ["sidePnl", "sideGross", "sideValued", "stratCheck", "sideNotes"].map(id => `<div id="${id}" class="hslot">&nbsp;</div>`).join(""); headTitles(); $("ddHdr").textContent = ""; $("ddBody").innerHTML = ""; $("monthGrid").innerHTML = ""; return; }   // the head's blank clears everything the head draws: a run's figures stay under no other run's name
+  if (V.blank) { $("sideHead").innerHTML = `<div class="hslot">${V.blank}</div>` + ["sidePnl", "sideGross", "sideValued", "stratCheck", "sideNotes"].map(id => `<div id="${id}" class="hslot">&nbsp;</div>`).join(""); if (V.err != null) { $("sideHead").querySelector(".btErr").textContent = V.err; } headTitles(); $("ddHdr").textContent = ""; $("ddBody").innerHTML = ""; $("monthGrid").innerHTML = ""; return; }   // the head's blank clears everything the head draws: a run's figures stay under no other run's name
   drawHud(V);
 });
 uiView("the strategy panel's list", () => {        // THE LIST: a basket's holdings at the window's end or its ledger; a single name's trades
   const P = stratPanel.value;
   if (!P) { return null; }
-  if (P.blank) { return { blank: true }; }
+  if (P.blank) { return { blank: true, err: P.err }; }
   const E = P.R.E, bt = E.bt, kind = bt.basket ? (_panelList === "ledger" ? "ledger" : "holdings") : "trades";
   const show = kind === "ledger" ? Math.min(_ledShow, E.ledger.ev.length) : 0;
   const tks = kind === "trades" ? bt.legs.map(L => L.ticker) : kind === "holdings" ? Object.keys((typeof bt.held[bt.b] === "object" && bt.held[bt.b]) || {}) : E.ledger.ev.slice(0, show).map(e => e.tk);
   return { kind, E, show, cap: _ledCap, byName: _tradesByName, labels: stratLabels(tks, E.names), word: mixWord(P.R.sk), theme: _themeVer };
 }, V => {
   if (!V) { return; }
-  if (V.blank) { $("tradesHdr").textContent = ""; $("tradesList").innerHTML = ""; return; }
+  if (V.blank) {                                   // A RUN THE SERVER REFUSED: its words whole where the run would be listed (the head's one line cuts them), as text
+    $("tradesHdr").textContent = ""; $("tradesList").innerHTML = "";
+    if (V.err != null) { const w = document.createElement("div"); w.className = "btErrWhole"; w.textContent = V.err; $("tradesList").appendChild(w); }
+    return;
+  }
   if (V.kind === "ledger") { renderLedger(V); } else if (V.kind === "holdings") { renderHoldings(V); } else { renderTradeList(V); }
 });
 const _equityBox = boxOf($("chart"));              // the equity chart's box as state: its picture is laid out in it
