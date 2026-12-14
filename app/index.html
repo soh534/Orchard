@@ -6592,9 +6592,9 @@ async function keptOwned() {                       // THE PAGE'S MEMORY THROUGH 
   const names = new Set();
   viewSecurities(k.v, x => { names.add(x); return x; });
   if (!names.size) { return k; }
-  const r = await askServer("/own?kept=" + encodeURIComponent([...names].join(",")));
-  if (!r.ok) { throw new Error("boot: the page's kept view could not pass the door - " + r.status + " " + (await r.text()).slice(0, 200)); }
-  const owned = (await r.json()).owned || {};
+  const got = await startAsk("/own?kept=" + encodeURIComponent([...names].join(",")));   // the page's start waits on it (held and asked again while the server says it passes)
+  if (!got || typeof got.owned !== "object" || got.owned === null) { throw new Error("boot: the page's kept view could not pass the door - " + ((got && got.error) || JSON.stringify(got)).slice(0, 200)); }   // a refusal is said, never a view read as kept
+  const owned = got.owned;
   viewSecurities(k.v, x => owned[x] || x);
   return k;
 }
@@ -10145,7 +10145,7 @@ async function boot() {
 // each frame by its own clock and this page life (_pageId).
 // THE WATCHED NAMES as the server says them (/watchlist: each line under its security's own id, once) + their chart-only EXTRAS: the
 // names that are not S&P members (RKLB/GLD/NBIS/...) are asked of the one source (/members?names=) and folded into INSTR - the whole
-// watchlist charts at once (its candles come from /candles like every name), never treemap boxes. The boot awaits it.
+// watchlist charts at once (its candles come from /candles like every name), never treemap boxes. The boot's alone: the page's start waits on it (startAsk); nothing reads the watched names again after the start.
 async function loadWatched() {
   try {
     const wl = await startAsk("/watchlist").catch(() => ({}));
