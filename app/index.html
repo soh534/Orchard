@@ -1657,7 +1657,7 @@ const _rankSrv = shallowReactive({}), _rankSrvBusy = {};   // the List's landed 
 memory({ _edgeAgain: 60000 });   // how long before the feed may hold a newer candle (the server's reply): the edge is asked at the feed's own cadence, never faster
 function edgeTick() {                              // THE EDGE FOLLOWED: asked of the server; when it moves, a size whose last laid slot it has left is laid again (the new slot among them) and a cursor standing at the edge renders there
   if (!_life) { return; }
-  askServer("/edge?eth=0", { of: clockWaiter() }).then(r => r.json()).then(d => {
+  askServer("/edge?eth=0", { of: "chip" }).then(r => r.json()).then(d => {
     if (d.again > 0) { _edgeAgain = d.again; }
     if (!(d.t > 0)) { return; }
     clockSaid(d);                                  // the instance's now, said with the edge it is the edge of
@@ -2158,12 +2158,11 @@ function _slotsOf(all, res, eth, from) {           // THE KEPT DATA'S SLOTS ARE 
   return { starts: allStarts.subarray(life0), ends: allEnds.subarray(life0), n: nAll - life0, res, eth: eth || "0", from: f, ext: { starts: allStarts, ends: allEnds, n: nAll, res, eth: eth || "0", from: f } };
 }
 function chartSlots(res, eth) { const L = slotsOf(res, eth); return L ? L.ext : null; }   // the chart's slots: the whole laid span of the size's list (or null while it lands)
-function clockWaiter() { return startOver() ? "chip" : "page"; }   // THE WAITER OF THE PAGE'S CLOCK AND CALENDAR (the edge, the slots - read by every pane): the page during its start, the data chip after it (the chip says where the data and its calendar stand)
 function slotsLoad(res, eth, from) {               // the slots of a size over the parts shown: a promise of them (asked once per size and parts; the land repaints); `from`: lay them from a moment before the kept data (a list already reaching it is kept)
   const sk = slotKey(res, eth), S0 = _slots[sk];
   if (S0 && (from == null || from >= S0.from)) { return Promise.resolve(S0); }   // laid from at or before the moment asked: the list reaches it (a weekend before its first slot included)
   if (!_slotsBusy[sk]) {
-    _slotsBusy[sk] = askServer(_slotsUrl(res, eth, from), { of: clockWaiter() }).then(r => { if (!r.ok) { throw new Error("slots " + r.status); } return r.arrayBuffer(); }).then(buf => {
+    _slotsBusy[sk] = askServer(_slotsUrl(res, eth, from), { of: "chip" }).then(r => { if (!r.ok) { throw new Error("slots " + r.status); } return r.arrayBuffer(); }).then(buf => {
       const all = new Float64Array(buf), n = all.length / 2;
       _slots[sk] = _slotsOf(all, res, eth, from);
       delete _slotsBusy[sk];
@@ -2178,7 +2177,7 @@ function slotsRelay(res, eth) {                    // the slots of a size laid a
   const sk = slotKey(res, eth);
   if (_slotsBusy[sk]) { return; }
   const S0 = _slots[sk];
-  _slotsBusy[sk] = askServer(_slotsUrl(res, eth, S0 ? S0.from : null), { of: clockWaiter() }).then(r => { if (!r.ok) { throw new Error("slots " + r.status); } return r.arrayBuffer(); }).then(buf => {
+  _slotsBusy[sk] = askServer(_slotsUrl(res, eth, S0 ? S0.from : null), { of: "chip" }).then(r => { if (!r.ok) { throw new Error("slots " + r.status); } return r.arrayBuffer(); }).then(buf => {
     const all = new Float64Array(buf);
     _slots[sk] = _slotsOf(all, res, eth, S0 ? S0.from : null);
     delete _slotsBusy[sk];
@@ -6645,7 +6644,7 @@ function loadView() {
   if (tab && tab.place) { _placeWant = tab.place; }
 }
 window.addEventListener("beforeunload", saveView);
-setInterval(() => { askServer("/ping", { of: clockWaiter() }).catch(() => {}); }, 10000);   // heartbeat: serve.py auto-exits once the browser is gone (launch.bat mode)
+setInterval(() => { askServer("/ping", { of: "chip" }).catch(() => {}); }, 10000);   // heartbeat: serve.py auto-exits once the browser is gone (launch.bat mode)
 window.addEventListener("pagehide", () => { try { navigator.sendBeacon("/bye"); } catch (e) {} });   // tab closing -> fast server exit (a reload or another tab cancels it)
 
 // ===== Dock: VS-style panels (Phase 1: registry, tree, tabs, splitters, close, persistence) =====
@@ -10054,21 +10053,20 @@ tl.addEventListener("click", e => {
 // No price arrays arrive: every price fact on screen is a served number (/candles for the chart, /derive
 // for the map / List, /backtest for the panel, /portfolio, /quiz, ...). =====
 async function boot() {
-  const _bf = url => askServer(url, { of: "page" }).then(r => r.json());   // THE PAGE'S START ASKS AS EVERY ASK DOES (askServer, core.js): an ask the server did not answer, or answered with a failure it says passes (a research bench waiting on the supervisor's run, no dataset yet on a cold machine), is held and asked again, the page saying why in its one line, and the start goes on by itself once it is answered
-  _bf("/predict?meta=1").then(m => { _predMeta = m; try { _predShow(); } catch (e) {} });   // the net's ledgers on this machine (none -> the prediction controls stay unconjured)
+  askServer("/predict?meta=1", { of: ["comove", "map"] }).then(r => r.json()).then(m => { _predMeta = m; try { _predShow(); } catch (e) {} });   // the net's ledgers on this machine (none -> the prediction controls stay unconjured)
   const [uni, held0, dd, subs, stratMeta, , edge0] = await Promise.all([
-    _bf("/members?set=sp500"),                                     // S&P universe (PIT: everyone in on at least one day) + the date axis — metadata only
-    _bf("/members?held=" + ["SPY", "QQQ", "RSP"].join(",")),   // the tickers THIS PAGE names (its benchmarks) -> the ids of the securities holding them today
-    askServer("/drawdowns", { of: "page" }).then(r => r.json()).catch(() => ({ drawdowns: [] })),   // SPY drawdown bands (server-computed)
-    askServer("subsectors.json?v=" + wallNow(), { of: "page" }).then(r => r.json()).catch(() => ({ groups: {} })),
-    askServer("/strategies", { of: "page" }).then(r => r.json()).catch(() => ({})),   // the strategy registry's labels / flags / warm-ups (viz/engine.py metadata) — the browser defines none
+    startAsk("/members?set=sp500"),                                     // S&P universe (PIT: everyone in on at least one day) + the date axis — metadata only
+    startAsk("/members?held=" + ["SPY", "QQQ", "RSP"].join(",")),   // the tickers THIS PAGE names (its benchmarks) -> the ids of the securities holding them today
+    startAsk("/drawdowns").catch(() => ({ drawdowns: [] })),   // SPY drawdown bands (server-computed)
+    startAsk("subsectors.json?v=" + wallNow()).catch(() => ({ groups: {} })),
+    startAsk("/strategies").catch(() => ({})),   // the strategy registry's labels / flags / warm-ups (viz/engine.py metadata) — the browser defines none
     subjectsAsk(),                                          // every menu's set: the add row's picks are restored into it
-    _bf("/edge?eth=0"),                                           // THE LIVE EDGE, asked with the life: the page knows it before anything reads the newest moment
+    startAsk("/edge?eth=0"),                                           // THE LIVE EDGE, asked with the life: the page knows it before anything reads the newest moment
   ]);
   HELD = (held0 && held0.held) || {};
   for (const f of _subjects.sector_funds) { HELD[f.shown] = f.key; }
   for (const o of $("indOn").options) { if (o.value && !o.value.includes(":")) { o.value = held(o.textContent) || ""; } }   // "on QQQ / SPY": the security holding the ticker; the prefixed forms (tk: a typed ticker, line:, chip:) are not tickers - 2026-10-20: this loop had wiped 'another ticker ...' at boot
-  const bench = await askServer("/members?names=" + ["SPY", "RSP", "QQQ"].map(held).filter(Boolean).map(encodeURIComponent).join(","), { of: "page" }).then(r => r.json()).catch(() => ({ members: [] }));   // benchmarks: chartable / searchable records (their candles come from /candles like any name); never treemap boxes
+  const bench = await startAsk("/members?names=" + ["SPY", "RSP", "QQQ"].map(held).filter(Boolean).map(encodeURIComponent).join(",")).catch(() => ({ members: [] }));   // benchmarks: chartable / searchable records (their candles come from /candles like any name); never treemap boxes
   { const groups = subs.groups || {}, of = {}; for (const g in groups) { for (const t of groups[g]) { of[t] = g; } } SUBSEC_OF = of; }
   STRATEGIES = Object.assign({ none: { label: "(none)" } }, (stratMeta && !stratMeta.error) ? stratMeta : {});   // one registry, the server's
   await mixesLoad();                                                   // the saved mixes before the select is filled (2026-10-24)
@@ -10113,11 +10111,11 @@ async function boot() {
   // whole watchlist charts instantly (its candles come from /candles like every name), never treemap boxes.
   // Awaited BEFORE the sidecars so selftest.js sees a fully-loaded watchlist.
   try {
-    const wl = await askServer("/watchlist", { of: "page" }).then(r => r.json()).catch(() => ({}));
+    const wl = await startAsk("/watchlist").catch(() => ({}));
     if (wl.names) { _permWatch.clear(); for (const t of wl.names) { _permWatch.add(t); } }   // server file is AUTHORITATIVE — replace, don't union
     const want = [..._permWatch].filter(t => !INSTR[t]);
     if (want.length) {
-      const got = await askServer("/members?names=" + want.map(encodeURIComponent).join(","), { of: "page" }).then(r => r.json());
+      const got = await startAsk("/members?names=" + want.map(encodeURIComponent).join(","));
       const add = got.members || [];
       for (const rec of add) { rec.extra = true; INSTR[rec.t] = rec; }
       extras = extras.concat(add);   // chart-only: into INSTR + extras, never stocks/treemap (a saved name the dataset lacks stays a "data loads on click" chip)
