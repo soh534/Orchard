@@ -1169,6 +1169,27 @@ def _selftest():
     print(("PASS  " if ok else "FAIL  ") + "THE REFRESH IS ITS OWN PROCESS: a real process makes its first pass where its starter stands (the supervisor names it the machine's, below normal), read back from the system, ends when the supervisor is gone, and exits 'code changed' for the supervisor to start it again", (first, gone, code2) if not ok else "")
     if not ok:
         fails.append("the process")
+    # A CANDIDATE'S PASS IS ON ITS STARTER'S LEASH: a real fill() whose pass never ends (its worker held), its supervisor a process the rig kills - it ends
+    fill_s = ("import time, refresh, paths\n"
+              "refresh._worker = lambda: time.sleep(10 ** 6)\n"
+              "refresh.stands = lambda: {'stands': False, 'why': 'the rig', 'world': 'the rig', 'read': None}\n"
+              "paths.new_locations = lambda: {}\n"
+              "refresh.fill()\n")
+    sup_f = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    pf_ = subprocess.Popen([sys.executable, "-c", fill_s], stdout=subprocess.PIPE, cwd=str(HERE), text=True, env=dict(_os.environ, ORCHARD_STATE=str(td), ORCHARD_SUP_PID=procs_.said(procs_.of(sup_f.pid))))
+    began = pf_.stdout.readline().strip()
+    sup_f.kill()
+    try:
+        gone_f = pf_.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        pf_.kill()
+        gone_f = None
+    said_f = (pf_.stdout.read() or "").strip()
+    ok = began.startswith("making the world this code reads") and gone_f == 0 and "supervisor gone" in said_f
+    print(("PASS  " if ok else "FAIL  ") + "A CANDIDATE'S PASS IS ON ITS STARTER'S LEASH, READ BACK FROM A REAL PROCESS: a fill() whose pass never ends, its supervisor killed - it ends, saying so",
+          (began, gone_f, said_f[-300:]) if not ok else "")
+    if not ok:
+        fails.append("the pass's leash")
     # A STAGE RUNS WHERE ITS PROCESS HOLDS WHAT IT WRITES: a real pass in a process the supervisor named no grant, on a hand data root - it writes
     # none of the world's locations there (the market's reply, the sync, the build are not its to write) and says so once; its status is its own state's
     hand = Path(tempfile.mkdtemp(prefix="orchard-refresh-none-"))
