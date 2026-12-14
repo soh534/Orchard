@@ -1587,7 +1587,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         """No dataset on disk yet (a cold machine mid-setup, or a failed build): answer 503 + the DERIVED status —
         the page shows the status where the map would be and boots itself when the dataset lands; never a 500 traceback."""
         try:
-            st = refresh.status() if _VERIFY else refresh.served()
+            st = refresh.reach() if _VERIFY else refresh.served()
         except Exception:
             st = {"state": "unknown"}
         self._error(Passing(f"no dataset yet: {e}"), code=503, status=st)   # born of the moment: asked again until the world is there
@@ -2384,7 +2384,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/datastatus"):
             try:
                 import candles_archive as _arc
-                body = json.dumps(dict(refresh.status() if _VERIFY else refresh.served(), alerts=_alerts(), feed_behind=XT.words(_arc.FEED_BEHIND), feed_delay_ms=_arc.FEED_DELAY // 1_000_000, settle_ms=_arc.SETTLED_AFTER // 1_000_000)).encode()   # the alert bar, how far the feed trails the market (the one fact: in words for the reader, in milliseconds for the page's clock) and how long past a part's end its candles keep arriving ride the status poll; the refresh's process derives and writes the status (a verify instance has none: it derives it here)
+                body = json.dumps(dict(refresh.reach() if _VERIFY else refresh.served(), alerts=_alerts(), feed_behind=XT.words(_arc.FEED_BEHIND), feed_delay_ms=_arc.FEED_DELAY // 1_000_000, settle_ms=_arc.SETTLED_AFTER // 1_000_000)).encode()   # the alert bar, how far the feed trails the market (the one fact: in words for the reader, in milliseconds for the page's clock) and how long past a part's end its candles keep arriving ride the status poll; the refresh's process derives and writes the status with its work; a verify instance does no data work, so it serves where its data reaches (refresh.reach), derived here
             except Exception as e:
                 body = json.dumps({"state": "unknown", **_said.refused({"where": "status", "msg": _said_of(e)})}).encode()
             self._reply(body, code=200)
@@ -4361,6 +4361,29 @@ def _selftest():
     chk("the alert bar's lines: the alerts the status names a person's, in their words as they stand (the sessions' alert beside it and an event's older words not shown); none without a supervisor; an unreadable status is a line",
         a_on == [{"key": "book weekly_paper halted", "text": "IBKR refused. WHAT RESUMES IT: resume from the pane."}] and a_none == []
         and len(a_bad) == 1 and a_bad[0]["key"] == "the supervisor's status cannot be read", str((a_on, a_none, a_bad)))
+    # AN INSTANCE THAT DOES NO DATA WORK SAYS WHERE ITS DATA REACHES: a verify instance's /datastatus is refresh.reach (no fact of the work,
+    # no failure of it, no retry), the live server's the status its refresh process wrote
+    import refresh as _rf_d
+    was_d = (globals()["_VERIFY"], _rf_d.reach, _rf_d.served, _rf_d.status, globals()["_alerts"])
+    _rf_d.reach = lambda: {"state": "current", "from": "the reach"}
+    _rf_d.served = lambda: {"state": "current", "from": "the refresh's file", "retry_s": 300}
+    _rf_d.status = lambda *a, **k: {"state": "failed", "from": "the work's status", "retry_s": 300}
+    globals()["_alerts"] = lambda: []
+    srv_d = _Counted(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
+    Thread(target=srv_d.serve_forever, daemon=True).start()
+    seen_d = {}
+    try:
+        for verify_d in (True, False):
+            globals()["_VERIFY"] = verify_d
+            c_d = http.client.HTTPConnection("127.0.0.1", srv_d.server_address[1], timeout=10)
+            c_d.request("GET", "/datastatus")
+            seen_d[verify_d] = _json.loads(c_d.getresponse().read())
+            c_d.close()
+    finally:
+        globals()["_VERIFY"], _rf_d.reach, _rf_d.served, _rf_d.status, globals()["_alerts"] = was_d
+        srv_d.shutdown(); srv_d.server_close()
+    chk("AN INSTANCE THAT DOES NO DATA WORK SAYS WHERE ITS DATA REACHES: a verify instance's /datastatus is the reach, with no retry; the live server's the refresh's file",
+        seen_d[True].get("from") == "the reach" and "retry_s" not in seen_d[True] and seen_d[False].get("from") == "the refresh's file", str(seen_d))
     # THE LISTEN QUEUE (2026-10-03): a burst of 40 new connections while three threads keep the interpreter busy - none refused
     import threading as _th, socket as _so
     srv4 = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))

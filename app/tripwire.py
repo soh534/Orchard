@@ -309,12 +309,23 @@ def _scripts_only(text):
     return "".join(out)
 
 
+PAGE_READ = ("app/index.html", "app/core.js", "app/selftest.js")   # the page's files this reads: the page, its core, the suite
+
+
+def reads(rel):
+    """THE FILES THE TRIPWIRE READS, ONE DEFINITION (a path relative to the checkout, with forward slashes): every Python file under
+    library/ and app/ and the page's files (PAGE_READ), none exempt. The gate's scan reads it through files(); the editor's hook
+    (.claude/hooks/size_edit.py) asks it of the file an edit would change, so an edit is refused at the editor wherever the gate would."""
+    if rel in EXEMPT:
+        return False
+    return rel in PAGE_READ or (rel.endswith(".py") and rel.startswith(("library/", "app/")))
+
+
 def files():
     """The code git holds (committed or staged) - the gate's worktree holds exactly these, so a local run counts what the gate counts:
-    every Python file under library/ and app/, the page, its core and the suite; never a scratch file lying beside them."""
+    every file the tripwire reads (reads); never a scratch file lying beside them."""
     git = subprocess.run(["git", "ls-files", "--cached", "library", "app"], cwd=str(ROOT), capture_output=True, text=True, check=True)
-    names = [n for n in git.stdout.splitlines() if n.endswith(".py") or n in ("app/index.html", "app/selftest.js", "app/core.js")]
-    return [ROOT / n for n in sorted(names) if n not in EXEMPT and (ROOT / n).exists()]
+    return [ROOT / n for n in sorted(git.stdout.splitlines()) if reads(n) and (ROOT / n).exists()]
 
 
 def _rig_lines(text):
@@ -579,6 +590,11 @@ const x = Date.now();
     got_k = sorted((r, ln) for r, ln, _ in marks("app/core.js", core) if r == "page-clock")
     check("...the person's clock's one definition in core.js is no mark there, a read beside it is; the suite and any other script are not read for it",
           got_k == [("page-clock", 2)] and not any(r == "page-clock" for r, _ln, _ in marks("app/selftest.js", core + clock)), (got_k, marks("app/selftest.js", core + clock)))
+    named_ = sorted(set(CLOCK_PAGE) | {PAGE, CLOCK_DEFINITION[0]} | set(DAY_EXEMPT) | set(SAID_EXEMPT) | set(KEPT_EXEMPT) | {DEFINITION[0]})
+    check("THE FILES IT READS ARE ONE DEFINITION (reads, asked by the scan and the editor's hook alike): every file a rule names is read - the page's clock rule's "
+          "core.js and page among them; an exempt file, a file outside library/ and app/ and one that is not code are not",
+          all(reads(f) for f in named_) and not any(reads(f) for f in list(EXEMPT) + ["docs/design_log.md", "app/tripwire_known.txt", "tools/x.py"]),
+          [f for f in named_ if not reads(f)])
     unit = '''    "m": Unit("minute", "minute", length=60 * NS, within="part"),
 step = 60 * NS
 '''
