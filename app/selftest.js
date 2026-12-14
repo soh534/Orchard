@@ -1383,6 +1383,28 @@
     finally { if (R) { R.on = false; R.undo(); } selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
     log(ok, NAME, note);
   });
+  await step("a name's facts answered with an error that stands are said on the chart's error line with its ask again: never asked again by itself, pressed they are asked once more and land, the line gone", async () => {
+    const NAME = "a name's facts answered with an error that stands are said on the chart's error line with its ask again: never asked again by itself, pressed they are asked once more and land, the line gone";
+    const fetch0 = window.fetch, id = ID.MU, words = "the rig's name facts refused (an error that stands)", dockWas = { ..._dockOpen };
+    let ok = false, note = "", failing = true, n = 0, seen = "";
+    try {
+      delete _nameFacts[id];
+      window.fetch = (u, o) => { const su = String(u); if (su.startsWith("/vocab?of_name=" + encodeURIComponent(id))) { n += 1; if (failing) { return Promise.resolve(new Response(JSON.stringify({ error: words }), { status: 500, headers: { "Content-Type": "application/json" } })); } } return fetch0(u, o); };
+      _dockOpen.chart = true; flush();
+      nameFacts(id);
+      const line = () => { paint(); const el = DOCK_EL.chart().querySelector(":scope > .paneErr"); seen = el && el.style.display !== "none" ? el.textContent : ""; return el; };
+      const said = await until(() => { const el = line(); return !!el && seen.includes(words) && !!el.querySelector(".askAgain"); }, 15000);
+      await new Promise(r => setTimeout(r, 6000));
+      const stood = n === 1 && nameFacts(id) && nameFacts(id).error === words;
+      failing = false;
+      const b = line() && line().querySelector(".askAgain"); if (b) { b.click(); }
+      const landed = await until(() => { const f = nameFacts(id); return !!f && !f.error && !!f.groups && !line().textContent.includes(words); }, 15000);
+      ok = said && stood && landed && n === 2;
+      note = "the words and its ask again on the chart's error line " + said + " (" + JSON.stringify(seen.slice(0, 140)) + ") · never asked again by itself in 6 s " + stood + " · pressed: asked once more, landed, the line gone " + landed + " (" + n + " asks)";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { window.fetch = fetch0; failing = false; delete _nameFacts[id]; Object.assign(_dockOpen, dockWas); paint(); }
+    log(ok, NAME, note);
+  });
   await step("a read with no waiter is never sent: after the start an ask naming none, or naming the page, is refused at the page's one way to ask with the address, listed as waiterless, and nothing goes out; every pane of the dock is a waiter with its place; a store with no waiter does not load; a standing error of the menus' sets is said in the server's words", async () => {
     const NAME = "a read with no waiter is never sent: after the start an ask naming none, or naming the page, is refused at the page's one way to ask with the address, listed as waiterless, and nothing goes out; every pane of the dock is a waiter with its place; a store with no waiter does not load; a standing error of the menus' sets is said in the server's words";
     const fetch0 = window.fetch, sent = [];
@@ -13922,6 +13944,37 @@
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { yielding = false; if (P) { try { P.close(); } catch (e) {} } }
     log(ok, "a page opened while the server waits on the supervisor's run says why in the server's words where its body will be and in its one line, asks again by itself, and comes to life by itself when the run ends", note);
+  });
+  // A READ THE START DOES NOT WAIT FOR IS ITS READERS', NOT THE PAGE'S: a second window whose transport holds the size words and the machines
+  // (two reads boot does not await) for a failure the server says passes while every other read is answered - the page comes to life,
+  // and their words stand in the wait line of the panes that read them, until they are answered; never said only in the top line.
+  await step("a read the start does not wait for is said where its readers wait: a page opened with its size words and its machines held for a failure the server says passes comes to life, their words in its panes' wait lines until they are answered, then gone", async () => {
+    let ok = false, note = "", P = null, holding = true;
+    const words = "a file held past its two seconds (the rig, the size words and the machines)", asked = {};
+    const by = async (f, ms) => { for (const t0 = performance.now(); performance.now() - t0 < ms; await new Promise(r => setTimeout(r, 100))) { try { if (f()) { return true; } } catch (e) {} } return false; };
+    try {
+      P = window.open("/index.html?v=" + Date.now(), "orchard_unawaited_rig");
+      const real = P.fetch.bind(P);
+      P.fetch = (u, o) => {
+        const url = new URL(typeof u === "string" ? u : u.url, location.href);
+        if (holding && url.origin === location.origin && (url.pathname === "/words" || url.pathname === "/machines")) {
+          asked[url.pathname] = (asked[url.pathname] || 0) + 1;
+          return Promise.resolve(new Response(JSON.stringify({ error: words, transient: true }), { status: 503, headers: { "Content-Type": "application/json" } }));
+        }
+        return real(u, o);
+      };
+      const started = await by(() => P.viewStood() && P.eval("startOver()") && (asked["/words"] || 0) >= 1 && (asked["/machines"] || 0) >= 1, 120000);
+      if (!started) { throw new Error("the window did not come to life with the two reads held (asked: " + JSON.stringify(asked) + ")"); }
+      const waits = () => { P.flush(); return [...P.document.querySelectorAll(".wait")].filter(w => w.style.display !== "none").map(w => w.textContent); };
+      const said = await by(() => waits().some(t => t.includes(words) && t.includes(P.eval("HELD_AGAIN"))), 20000);
+      const seen = waits().filter(t => t.includes(words)).map(t => t.slice(0, 120)), noBody = !P.document.getElementById("startHeld");
+      holding = false;
+      const gone = await by(() => !waits().some(t => t.includes(words)) && !P.eval("pageRelease()").held.length, 30000);
+      ok = said && noBody && gone;
+      note = "the window came to life with both held " + started + " (" + JSON.stringify(asked) + ") · their words in its panes' wait lines " + said + " (" + JSON.stringify(seen) + ") · the start over, no body block " + noBody + " · answered: the words gone " + gone;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { holding = false; if (P) { try { P.close(); } catch (e) {} } }
+    log(ok, "a read the start does not wait for is said where its readers wait: a page opened with its size words and its machines held for a failure the server says passes comes to life, their words in its panes' wait lines until they are answered, then gone", note);
   });
 
   // 17 — no uncaught errors anywhere in the run. DRAIN FIRST: late /derive · /ego · /derivelive · rankrows

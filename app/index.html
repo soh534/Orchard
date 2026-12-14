@@ -1391,6 +1391,8 @@ document.getElementById("colorMetric").value = "return";
 const _pageId = Math.random().toString(36).slice(2, 8);
 const _paneAsks = shallowReactive({});              // pane -> its asks on their channels, queued or in flight: written by the transport where a task is put on or taken off its channel, read by what waits on a pane's pass (paneBusy) - the transport's own record is its memory, which no need can follow (2026-11-11: a pane following the edge held at an old pass after its last ask ended, until the next minute's edge)
 const _chanForget = shallowReactive({});
+const _chanAt = shallowReactive({});
+function standsAt(ch, of, words, forget) { _chanErr[ch] = words; _chanForget[ch] = forget; _chanAt[ch] = of; }   // a direct ask's error that stands, at its waiter (the task layer's land on the asking pane's line by themselves)
 const _chanErr = shallowReactive({});               // channel -> the server's own words for an ask it could not honour (the layer that owns the rule raised them; nothing in between rewrote them), cleared when a value lands on the channel
 // immediately, and the calculation for the new input should begin immediately" - one task system on both sides, never a cancel per
 // feature). A CHANNEL is the control state an ask serves (the tiling derive, the colour derive, the List's query, the chart's window,
@@ -1479,7 +1481,7 @@ onUnasked = taskCancel;                            // a channel no need asks any
 function askAgain(channel) {
   const f = _chanForget[channel];
   if (!f) { return false; }
-  delete _chanForget[channel]; delete _chanErr[channel];
+  delete _chanForget[channel]; delete _chanErr[channel]; delete _chanAt[channel];
   f();
   return true;
 }
@@ -1491,7 +1493,7 @@ function askAgainButton(channel) {                 // the one control for it, be
 }
 uiView("the panes' error lines", () => {          // EACH PANE'S ERROR LINE: the server's words for the asks its needs make now (AN ERROR TRAVELS UP UNTOUCHED AND IS SHOWN AT THE PANE THAT ASKED); the same words once
   const out = {};
-  for (const ch of Object.keys(_chanErr)) { const who = ASKED[ch]; if (!who) { continue; } for (const p of who.split(",")) { const L = p ? (out[p] || (out[p] = [])) : null; if (L && !L.some(x => x.msg === _chanErr[ch])) { L.push({ msg: _chanErr[ch], ch, again: !!_chanForget[ch] }); } } }
+  for (const ch of Object.keys(_chanErr)) { const who = ASKED[ch] || (_chanAt[ch] ? [].concat(_chanAt[ch]).join(",") : null); if (!who) { continue; } for (const p of who.split(",")) { const L = p ? (out[p] || (out[p] = [])) : null; if (L && !L.some(x => x.msg === _chanErr[ch])) { L.push({ msg: _chanErr[ch], ch, again: !!_chanForget[ch] }); } } }
   return out;
 }, V => {
   for (const pane in DOCK_EL) {
@@ -2620,6 +2622,7 @@ function nameFacts(id) {
     _nameFacts[id] = undefined;
     askServer("/vocab?of_name=" + encodeURIComponent(id), { of: "chart" }).then(r => r.json()).then(j => {
       _nameFacts[id] = j;                          // an error is the answer: said where it was asked, never asked again by itself (a failure that passes never lands: askServer holds it)
+      if (j.error) { standsAt("facts:" + id, "chart", j.error, () => { delete _nameFacts[id]; }); }
     }).catch(() => { unreadExpires(() => { delete _nameFacts[id]; }); });   // a reply the page could not read: asked again at the one rhythm
   }
   return _nameFacts[id];
@@ -2734,7 +2737,7 @@ function spanWords(r) {                              // where a side reads its l
 const execLine = k => ((_subjects ? _subjects.grammar.execs.find(x => x.key === k) : null) || { words: k }).words;   // a line's execution, as its header says it
 const breadthLeast = () => (_machines.breadth ? _machines.breadth.params[0][2] : Infinity);   // breadth's least is its machine's (library/breadth.PARAMS via /machines); until the registry lands a row is unfinished
 stateRaw({ _machines: {} });                                                        // what each indicator is fed - the server's registry (/machines): {name: {reads: "c" | "bar", lines, source}}
-askServer("/machines", { of: "page" }).then(r => r.json()).then(m => { m = m || {}; _language = m._language || {}; delete m._language; _universeWords = m._universes || {}; delete m._universes; _machines = m; languageLanded(); srcCtl();
+askServer("/machines", { of: ["map", "chart"] }).then(r => r.json()).then(m => { m = m || {}; _language = m._language || {}; delete m._language; _universeWords = m._universes || {}; delete m._universes; _machines = m; languageLanded(); srcCtl();
 }).catch(() => {});
 savedLoad();                                   // the saved strategies, into the dropdown's "saved" group
 function indSizeOf(d) {
@@ -10081,7 +10084,7 @@ async function boot() {
   _permWatch = new Set();
   INSTR = {}; for (const s of stocks) { INSTR[s.t] = s; }
   for (const b of (bench.members || [])) { if (!INSTR[b.t]) { INSTR[b.t] = b; } }   // SPY / RSP: chartable + searchable identity records
-  askServer("/words?sizes=" + [...$("stockInterval").options].map(o2 => o2.value).join(","), { of: "page" }).then(r => r.json()).then(j => {   // every size as a person says it (the server's words): the chart's sizes (a window is a count of candles: its words are the page's own)
+  askServer("/words?sizes=" + [...$("stockInterval").options].map(o2 => o2.value).join(","), { of: ["map", "comove", "rank", "chart"] }).then(r => r.json()).then(j => {   // every size as a person says it (the server's words): the chart's sizes (a window is a count of candles: its words are the page's own)
     Object.assign(_sizeWords, j.words || {});
     fillWindows();                                              // the window menus relabelled in the server's words (values kept)
     for (const o2 of $("indSres").options) { if (o2.value) { o2.textContent = sizeWords(o2.value); } }   // the source size menu says each size as the labels do
@@ -10120,7 +10123,7 @@ async function boot() {
       extras = extras.concat(add);   // chart-only: into INSTR + extras, never stocks/treemap (a saved name the dataset lacks stays a "data loads on click" chip)
     }
   } catch (e) { /* watchlist offline -> S&P still fully usable */ }
-  pageStarted();                                                  // THE PAGE'S START IS OVER: from here every read is a pane's, a panel's or the chip's - one that names the page is refused
+  bootEnded();                                                    // BOOT'S OWN READS ARE ANSWERED: the start is over once no read of the page is out (core.js startOver, derived) - from then every read is a pane's, a panel's or the chip's, one that names the page refused
   if (new URLSearchParams(location.search).has("selftest")) {   // /?selftest=1 -> smoke suite (globals + watchlist extras loaded now)
     const st = document.createElement("script"); st.src = "selftest.js?v=" + wallNow(); document.body.appendChild(st);
   }

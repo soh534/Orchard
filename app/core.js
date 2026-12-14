@@ -300,7 +300,7 @@ const PAGE = (() => {
   if (!m || !m.content) { throw new Error("the page carries no version (its orchard-page meta): it was not served by serve.py"); }
   return m.content;
 })();
-const { pageRelease, askServer, heldWords, heldSay, HELD_AGAIN, waiters, pageStarted, startOver, AGAIN_MS } = (() => {   // pageRelease() -> the page's release as it stands: {page, current, out, leaving, life, opened, unanswered (the moment the server stopped answering, or null), held (the addresses of the reads waiting), waiting (the server's words for the reads it said were of the moment)} (the ring's frame, the rigs); askServer: the page's one way to ask its server (below); heldWords / heldSay(of): why the held reads a waiter waits on are held (below); waiters(names), pageStarted(): the waiters the page has and the end of its start (below)
+const { pageRelease, askServer, heldWords, heldSay, HELD_AGAIN, waiters, bootEnded, startOver, AGAIN_MS } = (() => {   // pageRelease() -> the page's release as it stands: {page, current, out, leaving, life, opened, unanswered (the moment the server stopped answering, or null), held (the addresses of the reads waiting), waiting (the server's words for the reads it said were of the moment)} (the ring's frame, the rigs); askServer: the page's one way to ask its server (below); heldWords / heldSay(of): why the held reads a waiter waits on are held (below); waiters(names), pageStarted(): the waiters the page has and the end of its start (below)
   const net = window.fetch.bind(window), beacon = navigator.sendBeacon.bind(navigator);
   let out = 0, current = null, leaving = null, gone = false, life = null, opened = 0;   // asks sent and not answered; the version the last reply named current; why the page reloads at its first rest; the life now; lives opened
   const ours = u => { try { return new URL(u, location.href).origin === location.origin; } catch (e) { return false; } };
@@ -317,16 +317,16 @@ const { pageRelease, askServer, heldWords, heldSay, HELD_AGAIN, waiters, pageSta
   // EVERY READ HAS A WAITER, BY CONSTRUCTION: the one its caller names (of), else the pane the need running now asks for (the task layer
   // names its need's pane, or its store's own waiter). A waiter is one the page registered (waiters: each with its one place where a held
   // read's words are said - a pane's wait, a panel's line, the data chip, the page's body while its start runs - every waiter's then,
-  // for no pane is laid yet); "page" waits only during the start (pageStarted ends it). A read that names none is REFUSED, never sent: no read can be held with nobody to say why (its
+  // for no pane is laid yet); "page" waits only during the start. THE START'S END IS DERIVED, never stamped: boot's own reads answered (bootEnded) and no read of the page's still out (asked, not answered) - so a read of the page held past boot keeps the start, and its words the body, until it is answered: no read of the page is ever out after the start. A read that names none is REFUSED, never sent: no read can be held with nobody to say why (its
   // refusal travels up to its caller, and pageRelease().waiterless lists it). WHY A HELD READ WAITS IS ITS WAITER'S: read here while the
   // hold lasts - heldWords(of) the distinct words of every read that waiter waits on, heldSay(of) the one line every place draws from
   // them; heldWords() every waiter's. The page's one line (lineSay) and pageRelease().waiting read the same entries.
-  const WAITERS = new Set(), waiterless = [], start = shallowReactive({ over: false });   // start: the page's start (its boot) is over - state, read by the page's body
+  const WAITERS = new Set(), waiterless = [], start = shallowReactive({ booted: false }), startOut = shallowReactive(new Set());   // start: boot's own reads answered; startOut: the page's reads out now - state, read by the page's body
   function waiters(names) { for (const n of names) { WAITERS.add(n); } }   // the page's waiters, each with its place (index.html: HELD_PLACES)
-  function pageStarted() { start.over = true; }    // the page's start is over: "page" waits no more
-  function startOver() { return start.over; }
+  function bootEnded() { start.booted = true; }     // boot's own reads are answered: the start ends once no read of the page is out
+  function startOver() { return start.booted && startOut.size === 0; }   // the page's start is over: "page" waits no more
   const waiterOf = init => (init && init.of != null) ? init.of : needPane();
-  const isWaiter = w => Array.isArray(w) ? w.length > 0 && w.every(isWaiter) : WAITERS.has(w) && !(w === "page" && start.over);
+  const isWaiter = w => Array.isArray(w) ? w.length > 0 && w.every(isWaiter) : WAITERS.has(w) && !(w === "page" && startOver());
   const waitsOn = (h, of) => Array.isArray(h.of) ? h.of.includes(of) : h.of === of;
   const heldSaid = h => h.why !== null ? h.why : "the server is not answering since " + new Date(h.since).toLocaleTimeString([], { hour12: false }) + " - asked again when it answers";
   function heldWords(of) { return [...new Set([...held].filter(h => of === undefined || waitsOn(h, of)).map(heldSaid))]; }
@@ -434,6 +434,8 @@ const { pageRelease, askServer, heldWords, heldSay, HELD_AGAIN, waiters, pageSta
     const of = waiterOf(init);
     if (reads && !isWaiter(of)) { waiterless.push({ url, of: of === undefined ? null : of }); return Promise.reject(new NoWaiter(url, of)); }   // A READ WITH NO WAITER IS NEVER SENT
     const slot = init && init.slot;                // a connection slot the caller holds for it (the task layer's heavy asks): a held read does no work, so it gives its slot back while held and takes one again before it is asked again
+    const ofStart = reads && (Array.isArray(of) ? of.includes("page") : of === "page"), mark = {};   // a read of the page's start: out until answered, and the start lasts while it is
+    if (ofStart) { startOut.add(mark); }
     init = Object.assign({}, init, { of });        // its waiter, named once on the ask: the door holds it for the same waiter
     let entry = null;
     const release = () => { if (entry) { held.delete(entry); entry = null; lineSay(); } };
@@ -447,7 +449,7 @@ const { pageRelease, askServer, heldWords, heldSay, HELD_AGAIN, waiters, pageSta
       try { await pause(AGAIN_MS, signal); } finally { if (slot) { await slot.take(); } }
       return once();
     };
-    return once().finally(release);
+    return once().finally(() => { release(); if (ofStart) { startOut.delete(mark); } });
   }
   navigator.sendBeacon = (u, data) => beacon(ours(u) ? named(u) : u, data);
   function lifeOpen() {
@@ -464,5 +466,5 @@ const { pageRelease, askServer, heldWords, heldSay, HELD_AGAIN, waiters, pageSta
   }
   lifeOpen();
   document.addEventListener("visibilitychange", moveIfHidden);
-  return { pageRelease: () => ({ page: PAGE, current, out, leaving, life: life ? life.readyState : null, opened, unanswered: since, held: [...held].map(h => h.url), waiting: waitingWords(), waiterless: waiterless.slice() }), askServer, heldWords, heldSay, HELD_AGAIN, waiters, pageStarted, startOver, AGAIN_MS };
+  return { pageRelease: () => ({ page: PAGE, current, out, leaving, life: life ? life.readyState : null, opened, unanswered: since, held: [...held].map(h => h.url), waiting: waitingWords(), waiterless: waiterless.slice() }), askServer, heldWords, heldSay, HELD_AGAIN, waiters, bootEnded, startOver, AGAIN_MS };
 })();
