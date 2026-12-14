@@ -209,35 +209,45 @@ def tail_said(tail, most=3):
 
 
 def shows(world_through, st, edge_session):
-    """WHAT THE PANES SHOW: THE NEWEST SESSION SOMETHING HOLDS, the edge bounding it (the session of exchange_time.latest_traded, `edge_session`) and the
-    holdings deciding it - the world's ended candles (world_through), then the store's settled sessions after them (store_status's through), then
-    the market's reply (a tail entry's "shown") -> {session, from: "world" | "store" | "feed", at: the reply's ask (the feed's), entry: its tail
-    entry}, or None when nothing is held. A session none of them holds is never shown, whatever the clock says."""
-    feed = [e for e in st["tail"] if e.get("shown") and e["session"] <= edge_session]
-    if feed:
-        return {"session": feed[-1]["session"], "from": "feed", "at": feed[-1]["shown"], "entry": feed[-1]}
-    if st["through"] and st["through"] <= edge_session and (world_through is None or st["through"] > world_through):
-        return {"session": st["through"], "from": "store"}
-    if world_through:
-        return {"session": world_through, "from": "world"}
-    return None
+    """WHAT THE PANES SHOW: THE NEWEST SESSION SOMETHING HOLDS, the edge bounding it (the session of exchange_time.latest_traded, `edge_session`) and
+    the holdings deciding it - the world's ended candles (world_through), the store's settled sessions (store_status's through), the market's
+    newest reply (store_status's reply: its session, whether or not the calendar has closed it) - the settled holder first where two hold the
+    same session -> {session, from: "world" | "store" | "feed", at: the reply's ask, entry: the session's tail entry (None while it is under
+    way)}, or None when nothing is held. A session none of them holds is never shown, whatever the clock says."""
+    rp = st.get("reply")
+    held = [(world_through, 0, "world"), (st["through"], 1, "store"), (rp and rp["session"], 2, "feed")]
+    held = [(d, -k, w) for d, k, w in held if d and d <= edge_session]
+    if not held:
+        return None
+    d, _, w = max(held)
+    if w != "feed":
+        return {"session": d, "from": w}
+    return {"session": d, "from": "feed", "at": rp["asked"], "entry": next((e for e in st["tail"] if e["session"] == d), None)}
 
 
 def shows_said(sh, tail):
     """THE CHIP'S FACE, in the table's words: the session the panes show and where it comes from - the world's (the session alone), the store's
-    ("settled"), the feed's (as of its reply's ask, then that session's state); the rest of the tail after it."""
+    ("settled"), the feed's: a closed session with its state; a session under way "the feed, <its delay> behind" (candles_archive.FEED_BEHIND,
+    the delay's one owner) - never a stamp of the reply's ask, which the panes may have passed since this status was written (it is in the
+    hover, reaches_said); the rest of the tail after it."""
     if sh is None:
         return "nothing held yet"
-    words = sh["session"] + {"world": "", "store": " · settled", "feed": " · the feed as of %s · %s" % (
-        _clock_face(sh.get("at") or ""), _TAIL_WORDS[sh["entry"]["state"]].format(at=_clock_face(sh["entry"]["at"])) if sh.get("entry") else "")}[sh["from"]]
-    rest = [e for e in tail if e is not sh.get("entry") and e["session"] != sh["session"]]
+    if sh["from"] == "feed":
+        e = sh.get("entry")
+        words = sh["session"] + (" · the feed · " + _TAIL_WORDS[e["state"]].format(at=_clock_face(e["at"])) if e
+                                 else " · the feed, %s behind" % XT.words(arc.FEED_BEHIND))
+    else:
+        words = sh["session"] + ("" if sh["from"] == "world" else " · settled")
+    rest = [e for e in tail if e["session"] != sh["session"]]
     return words + (" · " + tail_said(rest) if rest else "")
 
 
 def reaches_said(world_through, st):
     """HOW FAR EACH HOLDER REACHES, the chip's hover in the table's words: the world's ended candles, the store's settled sessions, the tail."""
-    return "the world's ended candles through %s; the store's settled sessions through %s%s" % (world_through or "none", st["through"] or "none",
-                                                                                                 ("; " + tail_said(st["tail"])) if st["tail"] else "")
+    rp = st.get("reply")
+    return "the world's ended candles through %s; the store's settled sessions through %s%s%s" % (
+        world_through or "none", st["through"] or "none", ("; the feed's reply of %s asked at %s" % (rp["session"], _clock_face(rp["asked"]))) if rp else "",
+        ("; " + tail_said(st["tail"])) if st["tail"] else "")
 
 
 def store_status(root=None, target=None):
@@ -270,14 +280,16 @@ def store_status(root=None, target=None):
         else:
             tail.append({"session": d, "state": NOT_ASKED, "at": _face(due)})
     replies = [cstore.market_tail(z, places(root)[1]) for z in cstore.sizes(places(root)[0]) if cstore.market(z, places(root)[0])]   # THE MARKET'S REPLY: what the panes show of a session the store does not hold yet (none on a frozen instance, none once the pack holds it)
+    replies = [r for r in replies if r is not None]
+    reply = max(replies) if replies else None             # THE NEWEST REPLY (its session, then its ask): a holder of its session whether or not the calendar has closed it (shows)
     for e in tail:
-        asked = [r[1] for r in replies if r is not None and r[0] == e["session"]]
-        if asked:
-            e["shown"] = _face(max(asked))
+        if reply is not None and reply[0] == e["session"]:
+            e["shown"] = _face(reply[1])
     stray = sorted(pset - set(sess))                    # day files the calendar does not name: still real sessions
     return {"expected": sum(1 for d in sess if arc.settled_at(d, cal) <= now_t), "present": len(present), "missing": missing, "tail": tail,
             "stray": len(stray), "splits_read": sum(len(v) for v in (_read_json(root / "splits_feed.json", {}).get("rows") or {}).values()),
-            "through": last, "target": str(target or latest_expected_session())}
+            "through": last, "target": str(target or latest_expected_session()),
+            "reply": None if reply is None else {"session": reply[0], "asked": _face(reply[1])}}
 
 
 def sessions(root=None, target=None):
@@ -1075,12 +1087,16 @@ def _selftest():
         root = fresh("d2")
         fk = _Fake(S); fk.unposted = {S[-1]}
         sync(root=root, fetch=fk, now=now, target=tgt)
-        bare = store_status(root, tgt)["tail"]
+        st_b = store_status(root, tgt)
+        bare = st_b["tail"]
         z = [z for z in cstore.sizes(places(root)[0]) if cstore.market(z, places(root)[0])][0]
         asked_r = XT.now_ns()
         cstore.put_reply(z, S[-1], XT.Calendar.xnys().open(S[-1]), asked_r, list(fk.tickers),
                          cstore.encode([fk.bar(t, S[-1]) for t in fk.tickers], z, "the rig's reply", XT.Calendar.xnys()), places(root)[1])
-        shown = store_status(root, tgt)["tail"]
+        st_r = store_status(root, tgt)
+        shown = st_r["tail"]
+        if st_r["reply"] != {"session": S[-1], "asked": _face(asked_r)} or st_b["reply"] is not None:
+            fails.append(f"THE NEWEST REPLY IS THE STATUS'S OWN HOLDER (store_status's reply, the tail's shown read from it): {st_r['reply']}")
         if (len(bare) != 1 or "shown" in bare[0] or len(shown) != 1 or shown[0].get("shown") != _face(asked_r)
                 or "%s shown from the feed as of %s · not posted by the feed" % (S[-1], _face(asked_r).replace("T", " ")[5:16]) not in tail_said(shown)):
             fails.append(f"THE MARKET'S REPLY HOLDING THE SESSION AFTER THE LAST HELD IS SAID IN THE TAIL: without {bare}, with {shown} - {tail_said(shown)}")

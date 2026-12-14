@@ -13847,18 +13847,21 @@
     const red = () => el.innerHTML.includes(tone("down")) || el.innerHTML.includes("var(--down)");
     for (const words of ["settles at 12-31 16:30", "not asked yet (due since 12-31 16:30)", "not posted by the feed when asked at 12-31 16:35 (asked again every 120 s)"]) {
       for (const shown of [false, true]) {                         // the feed's reply holds the session (the panes show it from the feed) or holds nothing (the world's last, the tail after it)
-        const said = shown ? "2099-12-31 · the feed as of 12-31 16:20 · " + words : last + " · 2099-12-31 " + words;
+        const said = shown ? "2099-12-31 · the feed · " + words : last + " · 2099-12-31 " + words;
         t = render(Object.assign({}, base, { state: "waiting", world_through: last, target: "2099-12-31", shows: shown ? { session: "2099-12-31", from: "feed", at: "2099-12-31T16:20:00" } : { session: last, from: "world" }, shows_said: said,
                                              reaches_said: "the world's ended candles through " + last + "; the store's settled sessions through " + last, store: { expected: 2168, present: 2167, missing: 0, through: last, tail_n: 1 } }));
         if (!t.startsWith("● data → " + said) || /BEHIND|behind/.test(t) || red() || !el.title.startsWith("the world's ended candles through " + last)) { bad.push("the face is what the panes show, in the server's words, amber; the reaches in the hover: " + t + " | " + el.title); }
       }
     }
+    // A SESSION UNDER WAY, ITS REPLY HELD: the face names it from the feed with the feed's delay, never a stamp the panes may have passed
+    t = render(Object.assign({}, base, { state: "current", world_through: last, target: last, shows: { session: "2099-12-31", from: "feed", at: "2099-12-31T11:00:00" }, shows_said: "2099-12-31 · the feed, 15 minutes behind", store: { expected: 2168, present: 2168, missing: 0, through: last, tail_n: 0 } }));
+    if (!t.startsWith("● data → 2099-12-31 · the feed, 15 minutes behind") || red()) { bad.push("a session under way from the feed: " + t); }
     // THE STORE'S SETTLED SESSION THE WORLD HAS NOT LAID (its candle not yet reached): the face names it, "settled", never red or "behind"
     t = render(Object.assign({}, base, { state: "waiting", world_through: last, target: "2099-12-31", shows: { session: "2099-12-31", from: "store" }, shows_said: "2099-12-31 · settled", store: { expected: 2168, present: 2168, missing: 0, through: "2099-12-31", tail_n: 0 } }));
     if (t !== "● data → 2099-12-31 · settled" || red()) { bad.push("a settled session the world has not laid: " + t); }
     // "BEHIND" IS THE BUILD RULE'S OWN VERDICT (world.stale): amber, with the promise the next pass keeps
-    t = render(Object.assign({}, base, { state: "behind", world_through: last, shows: { session: last, from: "world" }, shows_said: last, note: "the world rebuilds next pass (matrix: its records reach moved from its last candle)", store: { expected: 2168, present: 2168, missing: 0, through: last } }));
-    if (!t.includes("the world rebuilds next pass (matrix:") || red()) { bad.push("behind is the build rule's verdict, amber: " + t); }
+    t = render(Object.assign({}, base, { state: "behind", world_through: last, shows: { session: last, from: "world" }, shows_said: last, note: "the world is stale by its build rule (matrix: its records reach moved from its last candle) - the dataset rebuilds next pass", store: { expected: 2168, present: 2168, missing: 0, through: last } }));
+    if (!t.includes("the world is stale by its build rule (matrix: its records reach moved from its last candle) - the dataset rebuilds next pass") || red()) { bad.push("behind is the build rule's verdict, amber: " + t); }
     t = render(Object.assign({}, base, { state: "missing", world_through: last, shows: { session: last, from: "world" }, shows_said: last, store: { expected: 2168, present: 2167, missing: 1, missing_first: ["2099-01-02"], through: last } }));
     if (!/store missing 1 session \(2099-01-02\)/.test(t) || !red()) { bad.push("a hole is a fault, red: " + t); }
     t = render(false);                                               // NO SERVER ANSWERS: the page's own clock verdict, as it always was
