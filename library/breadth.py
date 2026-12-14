@@ -8,8 +8,9 @@ treemap's own (dataset_query.umask: sp500, sp500macro, expanded, world) and thei
   source does ('breadth:50~usp500~s/1D'). It is a line a rule reads (its own kind of number, 0..1), drawn in its own pane, and any
   one-series indicator can be of it (sma:20(breadth:50~usp500)).
   THE VALUE at a candle: over the members of the universe on the candle's trading day that have SMA n (n of their own candles of the
-  size, the newest the candle itself), the share whose close is above it; NaN where fewer than two have one. A member's missing candle
-  (it did not trade that candle) breaks its average for n candles - it is not counted meanwhile.
+  size, the newest the candle itself), the share whose close is above it; NaN where fewer than two have one. THE FULL COUNT: a slot
+  where a member did not trade is not a candle - it has no value there and is in neither the count nor the total; its SMA n is the
+  mean of its last n candles that traded (facts.table, the one stepping, owns and proves that).
 
   columns(spec, size, t0, t1, parts) -> {start, end, c (the share alone)}      records(spec) -> the engine's records (candles.LineRecord)
   split(spec) -> (n, kind) or None (not a breadth spec)      KINDS - the universes a breadth may be of
@@ -110,9 +111,10 @@ def records(spec):
 
 
 def _selftest():
-    """The share by hand on a matrix built in memory: three members at 1-day candles over seven slots, SMA 2; one member joins the set on
-    the fourth day and one leaves on the sixth; one member misses a candle (its average breaks for two); fewer than two with an average = NaN;
-    the spec grammar and its refusals."""
+    """The share over hand tables of its own (each member's close and average at each slot, NaN where it has none) and the membership:
+    a member is counted at a slot only where it is in the set with a close and its average (THE FULL COUNT: no value, not counted, in
+    neither the count nor the total); fewer than two counted = none; columns() reads the close and the SMA n from facts.table (the one
+    stepping owns the average and its own rig proves it); the spec grammar and its refusals."""
     fails = []
 
     def chk(name, cond, note=""):
@@ -127,27 +129,43 @@ def _selftest():
     except ValueError as ex:
         bad = str(ex)
     chk("a universe the treemap does not have is refused by name", bad is not None and "universe" in bad, bad)
-    import facts as _f
-    C = np.array([[10, 11, 12, 13, 14, 15, 16],      # A: rising: above its SMA 2 from slot 1 on
-                  [20, 19, 18, 17, 16, 15, 14],      # B: falling: below from slot 1 on
-                  [30, 30, np.nan, 31, 32, 33, 34]], dtype=float)   # C: no trade at slot 2 (no close there: not counted); SMA 2 at slot 3 = 31 alone (not above); above from slot 4
-    member = np.array([[1, 1, 1, 1, 1, 1, 1],
-                       [0, 0, 0, 1, 1, 0, 0],        # B joins at slot 3, leaves after slot 4
-                       [1, 1, 1, 1, 1, 1, 1]], dtype=bool)
-    S_ = 86_400 * 10 ** 9
-    st_, en_ = np.arange(7, dtype=np.int64) * S_, np.arange(7, dtype=np.int64) * S_ + S_
-
-    import world as _W
-    M_ = _W.hand(["A", "B", "C"], st_, en_, {"c": C}, member)(None, "sp500", None, "1D", 0, int(en_[-1]), None)   # the world's own matrix over the hand candles
-    close, avg = _f._values(M_, "close"), _f._values(M_, "sma:2")
+    nan = np.nan
+    close = np.array([[10, 11, 12, 13, 14, 15],
+                      [20, 19, 18, 17, 16, nan],
+                      [30, nan, 31, 32, 33, nan],
+                      [5, 6, 7, 8, 9, 10]], dtype=float)
+    avg = np.array([[nan, 10, 11, 12, 13, 14],            # A: above from slot 1
+                    [nan, 20, 19, nan, 17, nan],          # B: below; no value at slot 3
+                    [nan, nan, 30, 31, 34, nan],          # C: no trade at slot 1; above at 2 and 3, below at 4
+                    [nan, 5, 6, 7, 8, 9]], dtype=float)   # D: above; out of the set from slot 3
+    member = np.ones((4, 6), dtype=bool)
+    member[3, 3:] = False
     got = share(close, avg, member)
-    # slot 0: no averages (NaN); slot 1: A above, C flat (30 vs 30: not above) -> 2 counted, 1 above = 0.5; slot 2: C has no close -> A alone ->
-    # fewer than two -> NaN; slot 3: A above, B (member) below, C's average is 31 alone (31 > 31: not above) -> 1 of 3; slot 4: A above, B below,
-    # C above (32 > 31.5) -> 2 of 3; slot 5: B out -> A, C -> 1.0; slot 6: 1.0
-    want = [np.nan, 0.5, np.nan, 1 / 3, 2 / 3, 1.0, 1.0]
+    # slot 0: none has a value -> none; 1: A, B, D (C no candle) -> 2 of 3; 2: all four -> 3 of 4; 3: A, C (B no value, D out) -> 2 of 2;
+    # 4: A, B, C -> 1 of 3; 5: A alone -> fewer than two -> none
+    want = [nan, 2 / 3, 3 / 4, 1.0, 1 / 3, nan]
     same = all((np.isnan(g) and np.isnan(w)) or (not np.isnan(g) and not np.isnan(w) and abs(g - w) < 1e-12) for g, w in zip(got, want))
-    chk("THE SHARE BY HAND over the language's own tables: SMA 2 of three members - a member counts only on days it is in the set and traded the slot, only once it has its average (over the slots it traded among the last n), fewer than two with one = none",
+    chk("THE SHARE BY HAND: a member counts at a slot only in the set with a close and its average there - no value, in neither the count nor the total (THE FULL COUNT); out of the set, not counted; fewer than two counted = none",
         same, got.tolist())
+    import facts as _f
+    S_ = 86_400 * 10 ** 9
+    st_ = np.arange(6, dtype=np.int64) * S_
+    asked = []
+    hand = {"close": close, "sma:2": avg}
+
+    def table(spec, kind, size, parts=_c.SESSION, matrix=None, upto=None, ids=None):
+        asked.append((spec, kind, size))
+        return {"ids": ["A", "B", "C", "D"], "row": {"A": 0, "B": 1, "C": 2, "D": 3}, "starts": st_, "ends": st_ + S_, "vals": hand[spec], "member": member, "key": ("rig", spec)}
+    was = _f.table
+    _f.table = table
+    try:
+        col = columns("breadth:2~usp500", "1D")
+    finally:
+        _f.table = was
+    shown = [k for k in range(6) if not np.isnan(want[k])]
+    chk("THE LINE READS THE ONE TABLE: columns() asks facts.table for the close and the SMA n of the universe at the size and draws their share, the candles with none left out",
+        asked == [("close", "sp500", "1D"), ("sma:2", "sp500", "1D")] and col["start"].tolist() == st_[shown].tolist() and np.allclose(col["c"], [want[k] for k in shown]),
+        (asked, col["start"].tolist(), col["c"].tolist()))
     print("RESULT:", "ALL PASS" if not fails else "FAIL")
     return not fails
 

@@ -9,7 +9,9 @@ machine), and a name's rank is its place: 1 = the largest. The one rule at every
   reads the member's own candles and nothing else (no source tag of its own, no line that draws several).
   THE VALUE at a candle: 1 + the count of members whose value is larger (equals share the better place: 1, 2, 2, 4); counted over the
   members of the universe on the candle's trading day whose line has a value at that candle. NaN where the name is not a member that
-  day or its line has none there. Each member's line is the one table's (facts.py: its machine stepped once per slot of the cut).
+  day or its line has none there. THE FULL COUNT: a slot where a member did not trade is not a candle - its line has no value there, so
+  it has no place and is not counted in the others'; nothing is carried. Each member's line is the one table's (facts.table, the one
+  stepping, owns and proves it).
 
   table(spec, size, parts) -> {ids, row, starts, ends, rank (name x slot)}, the whole history once per (spec, size, parts, world)
   columns(spec, size, name, t0, t1, parts) -> {start, end, c (the rank alone)}      records(spec, name) -> the engine's records
@@ -142,9 +144,10 @@ def records(spec, name, end="top"):
 
 
 def _selftest():
-    """The ranks by hand on a matrix built in memory: three members at 1-day candles over six slots, by SMA 2 of the close; a tie shares
-    the better place; a member outside the set on a day is not ranked and not counted; a member without its average yet is not counted; a
-    member's missed candle leaves its value standing (as of); the grammar and its refusals."""
+    """The places by hand over a table of values of its own: three members over six slots; a tie shares
+    the better place; a member outside the set on a day is not ranked and not counted; a member with no value at a slot (no average yet, or
+    no trade there: THE FULL COUNT) has no place and is not counted; columns() reads the line from facts.table (the one stepping owns it
+    and its own rig proves it); the grammar and its refusals."""
     fails = []
 
     def chk(name, cond, note=""):
@@ -162,26 +165,36 @@ def _selftest():
             refused[bad] = str(ex)
     chk("refused by name: a universe the treemap does not have; a line with a source of its own; a line that draws several",
         all(refused[b] for b in refused) and "universe" in refused["rank~uabc(sma:2)"] and "source" in refused["rank~usp500(sma:2~sQQQ@2018-01-02/1D)"] and "several" in refused["rank~usp500(macd:12,26,9)"], refused)
-    C = np.array([[10, 12, 14, 16, 18, 20],         # A: SMA 2 from slot 1: 11, 13, 15, 17, 19
-                  [30, 28, np.nan, 26, 24, 22],     # B: 29 at slot 1, no trade at slot 2 (its average there: 28 alone), 26 alone at slot 3, then 25, 23
-                  [11, 13, 16, 16, 30, 30]], dtype=float)   # C: 12, 14.5, 16, 23, 30 - ties A at slot 2? A 13 vs C 14.5 no; slot 3: A 15, C 16; slot 1: A 11 vs C 12
+    nan = np.nan
+    vals = np.array([[nan, 11, 13, 15, 17, 19],          # A
+                     [nan, 29, nan, 27, 25, 23],         # B: no value at slot 2 (it did not trade); out of the set at slot 4
+                     [nan, 12, 14.5, 16, 23, 30]])       # C
     member = np.array([[1, 1, 1, 1, 1, 1],
-                       [1, 1, 1, 1, 0, 1],          # B out of the set on slot 4
+                       [1, 1, 1, 1, 0, 1],
                        [1, 1, 1, 1, 1, 1]], dtype=bool)
+    got, low = _ranks(vals, member), _ranks(vals, member, "bottom")
+    # slot 0: no values; 1: B C A; 2: B has no value -> C 1, A 2 (from the bottom A 1, C 2); 3: B C A; 4: B out -> C A; 5: C B A
+    want = [[nan, 3, 2, 3, 2, 3], [nan, 1, nan, 1, nan, 2], [nan, 2, 1, 2, 1, 1]]
+    want_low = [[nan, 1, 1, 1, 1, 1], [nan, 3, nan, 3, nan, 2], [nan, 2, 2, 2, 2, 3]]
+    eq = lambda g, w: all((np.isnan(a) and np.isnan(b)) or (not np.isnan(a) and a == b) for ra, rb in zip(g, w) for a, b in zip(ra, rb))
+    chk("THE PLACES BY HAND, FROM BOTH ENDS: 1 = the largest; a member with no value at a slot has no place and is not counted in the others' (THE FULL COUNT: never last); a member outside the set on a day is neither placed nor counted",
+        eq(got, want) and eq(low, want_low), (got.tolist(), low.tolist()))
+    import facts as _f
     S = 86_400 * 10 ** 9
     st_ = np.arange(6, dtype=np.int64) * S
-    en_ = st_ + S
+    asked = []
 
-    import world as _W
-    M_ = _W.hand(["A", "B", "C"], st_, en_, {"c": C}, member)(None, "sp500", None, "1D", 0, int(en_[-1]), None)   # the world's own matrix over the hand candles
-    import facts as _f
-    vals = _f._values(M_, "sma:2")                                     # the one table's values (facts.py owns the reading; its own rig proves it)
-    got = _ranks(vals, member)
-    # slot 0: no values; slot 1: B 29 > C 12 > A 11 -> B1 C2 A3; slot 2: B 28, C 14.5, A 13 -> B1 C2 A3; slot 3: B 26, C 16, A 15 -> B1 C2 A3
-    # slot 4: B out of the set -> C 23 > A 17 -> C1 A2, B NaN; slot 5: C 30 > B 23 > A 19 -> C1 B2 A3
-    want = [[np.nan, 3, 3, 3, 2, 3], [np.nan, 1, 1, 1, np.nan, 2], [np.nan, 2, 2, 2, 1, 1]]
-    same = all((np.isnan(a) and np.isnan(b)) or (not np.isnan(a) and a == b) for ra, rb in zip(got, want) for a, b in zip(ra, rb))
-    chk("THE RANKS BY HAND: 1 = the largest; a member outside the set on a day is neither ranked nor counted; a member without its average yet is not counted", same, got.tolist())
+    def table(spec, kind, size, parts=_c.SESSION, matrix=None, upto=None, ids=None):
+        asked.append((spec, kind, size))
+        return {"ids": ["A", "B", "C"], "row": {"A": 0, "B": 1, "C": 2}, "starts": st_, "ends": st_ + S, "vals": vals, "member": member, "key": ("rank's rig", spec)}
+    was = _f.table
+    _f.table = table
+    try:
+        col = columns("rank~usp500(sma:2(dollars))", "1D", "B")
+    finally:
+        _f.table = was
+    chk("THE PLACE READS THE ONE TABLE: columns() asks facts.table for the line inside, of the universe at the size, and draws the name's place, the candles where it has none left out",
+        asked == [("sma:2(dollars)", "sp500", "1D")] and col["start"].tolist() == st_[[1, 3, 5]].tolist() and col["c"].tolist() == [1, 1, 2], (asked, col["start"].tolist(), col["c"].tolist()))
     tie = _ranks(np.array([[5.0, 1.0], [5.0, 2.0], [3.0, 2.0], [np.nan, 4.0]]), np.ones((4, 2), dtype=bool))
     chk("A TIE SHARES THE BETTER PLACE: 5, 5, 3 -> 1, 1, 3; one without a value is not counted", tie[:, 0].tolist()[:3] == [1, 1, 3] and np.isnan(tie[3, 0]) and tie[:, 1].tolist() == [4, 2, 2, 1], tie.tolist())
     tb = _ranks(np.array([[5.0, 1.0], [5.0, 2.0], [3.0, 2.0], [np.nan, 4.0]]), np.ones((4, 2), dtype=bool), "bottom")

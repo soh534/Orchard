@@ -84,7 +84,8 @@ ENDED_BY_WINDOWS = 0x40010004
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
 GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/engine_chart.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "app/serve.py --selftest", "app/refresh.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/holding.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/releases.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py", "library/keeper.py",
-             "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/fundq.py", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", "library/modes.py", "library/rounds.py", ".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest", "app/review.py --selftest", "app/machine_page.py --selftest", "app/moment_rig.py --routes", "library/supervisor_doing.py", "app/research.py --selftest")
+             "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/fundq.py", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", "library/modes.py", "library/rounds.py", ".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest", "app/review.py --selftest", "app/machine_page.py --selftest", "app/moment_rig.py --routes", "library/supervisor_doing.py", "app/research.py --selftest",
+             "library/breadth.py", "library/rank.py", "library/answered.py", "library/costs.py", "library/picks.py", "library/tape.py")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
 PY = str(_VENV) if _VENV.exists() else sys.executable
 MODES = {                                             # THE SUPERVISOR RUNS ONLY WHEN ASKED TO RUN: every word it knows; the real run is --run, never the absence of a word
@@ -122,8 +123,47 @@ def proves(bodies):
 
 
 PROVES_ALL_REFUSED = "'Proves: all' goes to the nightly: a push names the steps it touches in a line 'Proves: <a part of a step's name> || ...', or 'Proves: none' (rigs only)"
-GATE_NIGHTLY = ("app/moment_rig.py",)                 # THE INSTANCE'S MOMENT BOUNDS EVERY READ: beside the whole suite, once per frozen moment, the harness standing two instances (minutes); its route table against its recipes runs in GATE_RIGS (--routes, seconds)
+GATE_NIGHTLY = ("app/moment_rig.py", "library/deepnet.py --selftest")                 # THE INSTANCE'S MOMENT BOUNDS EVERY READ: beside the whole suite, once per frozen moment, the harness standing two instances (minutes); its route table against its recipes runs in GATE_RIGS (--routes, seconds)
 NIGHTLY_CAP = 3600                                    # seconds a nightly harness may take before its process tree is ended (it stands two instances and asks every route)
+GATE_BY_HAND = {                                      # A RIG NO LIST RUNS UNATTENDED, AND WHY: run by a person who has read the reason
+    "app/ring_capture.py --selftest": "records the screen: every check it holds grabs the Orchard window (the primary screen when none is open) with ffmpeg",
+    "app/cold_rig.py": "asks the vendor, against its own words: world.build makes the vendor's client for the identity step when no fetcher is handed (owed: the rig hands its fake there)",
+    "library/dataset_reader.py": "reads the machine's dataset: a smoke of the research reader on the real dataset, never on a hand root",
+}
+RIG_FOLDERS = ("app", "library", ".claude/hooks")     # the product's code: what the gate checks out and the machine runs (lab/ and prototyping/ are studies nothing here imports)
+_HOLDS_RIG = re.compile(r"""^def _?selftest\(|['"]--(?:selftest|test)['"]""", re.M)
+_SAYS_FAIL = re.compile(r"""['"]\s*FAIL\b""")
+
+
+def rigs_held(root):
+    """THE RIGS THE CODE HOLDS, read from the files themselves: every .py under RIG_FOLDERS named *_rig.py, defining a selftest, taking a
+    --selftest / --test word, or whose __main__ block says FAIL - as paths from the root."""
+    out = set()
+    for d in RIG_FOLDERS:
+        for p in sorted((Path(root) / d).rglob("*.py")):
+            s = p.read_text(encoding="utf-8", errors="replace")
+            main = s.split('if __name__ == "__main__":', 1)
+            if p.name.endswith("_rig.py") or _HOLDS_RIG.search(s) or (len(main) == 2 and _SAYS_FAIL.search(main[1])):
+                out.add(p.relative_to(root).as_posix())
+    return out
+
+
+def rigs_unplaced(root, lists):
+    """EVERY RIG IS ON ONE LIST: {file or command: what is wrong} - a file that holds a rig and no list names, a command two lists (or one
+    twice) name, and a file named that holds no rig; empty when each rig is named exactly once (a file of two words, moment_rig's, is two
+    rigs)."""
+    asked = {}
+    for ls in lists:
+        for cmd in ls:
+            asked[" ".join(cmd.split())] = asked.get(" ".join(cmd.split()), 0) + 1
+    named = {c.split()[0] for c in asked}
+    held = rigs_held(root)
+    out = {f: "holds a rig no list names" for f in held if f not in named}
+    out.update({c: "named %d times" % n for c, n in asked.items() if n > 1})
+    out.update({f: "named, holds no rig" for f in named if f not in held})
+    return out
+
+
 SUITE_GRACE = 120                                     # seconds past the suite's own cap before its process tree is ended: the suite says it ran out itself, with the steps it logged
 
 
@@ -3983,6 +4023,20 @@ def _selftest():
     check("the commit declares its gate: --gate-list says this file's rigs and suite, which the gate runs in the commit's worktree",
           declared.get("rigs") == list(GATE_RIGS) and declared.get("suite") == GATE_SUITE and declared.get("nightly") == list(GATE_NIGHTLY)
           and all((ROOT / r.split()[0]).exists() for r in GATE_RIGS + GATE_NIGHTLY), (gl.returncode, gl.stderr[-200:]))
+    tr = Path(tempfile.mkdtemp(prefix="orchard-rigs-"))
+    try:
+        for f_, body_ in (("app/x_rig.py", "pass\n"), ("library/a.py", "def _selftest():\n    pass\n"), ("library/b.py", "def f():\n    return 'FAIL'\n"),
+                          ("library/c.py", 'if __name__ == "__main__":\n    print("FAIL")\n'), (".claude/hooks/h.py", "import sys\nif '--selftest' in sys.argv:\n    pass\n")):
+            (tr / f_).parent.mkdir(parents=True, exist_ok=True)
+            (tr / f_).write_text(body_, encoding="utf-8")
+        hand_ = rigs_unplaced(tr, (("app/x_rig.py", "library/a.py"), ("library/a.py", "library/a.py --selftest"), ("library/b.py",)))
+    finally:
+        shutil.rmtree(tr, ignore_errors=True)
+    check("A RIG IS FOUND FROM THE FILE ITSELF: a *_rig.py, a selftest, a --selftest word, a __main__ that says FAIL - and a file named on no list, on two, or holding no rig is said by name",
+          hand_ == {"library/c.py": "holds a rig no list names", ".claude/hooks/h.py": "holds a rig no list names", "library/a.py": "named 2 times", "library/b.py": "named, holds no rig"}, hand_)
+    unplaced = rigs_unplaced(ROOT, (GATE_RIGS, GATE_NIGHTLY, tuple(GATE_BY_HAND)))
+    check("EVERY RIG IS ON ONE LIST: each file of the product's code that holds a rig is named exactly once - the gate's, the nightly's, or by hand with its reason",
+          not unplaced and all(GATE_BY_HAND.values()), unplaced)
     # (h) the gate itself, through run_gate and run_nightly: a constructed commit's own gate list and suite, nothing of git's
     gw = Code(ROOT, Log("rig"), gate_cmds=None)
     told = {"body": "", "suite": 'import pathlib, sys; pathlib.Path("asked.txt").write_text(" ".join(sys.argv[1:])); print("RESULT: 1/1 passed")',
