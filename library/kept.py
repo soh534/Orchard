@@ -2106,7 +2106,7 @@ if mode == "torn":                                            # stopped inside t
     with _tmp_dir() as td_x:
         for mode_ in ("return", "exit", "torn"):
             root_x = str(Path(td_x) / mode_)
-            env_x = {k_: v_ for k_, v_ in os.environ.items() if k_ not in ("ORCHARD_LOCAL", "ORCHARD_STATE")}
+            env_x = dict(os.environ, ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.STATE))   # the rig's own root handed down: a child never falls back to the checkout's .local
             r_ = _sp.run([sys.executable, "-c", child.format(lib=str(HERE), root=root_x, mode=mode_)], env=env_x, capture_output=True, text=True, timeout=120)
             files_ = sorted(q.name.split(".", 2)[-1] if q.name.endswith(".tmp") else q.suffix for q in Path(root_x).iterdir())
             got_ = _from_disk(("stop", "file"), root_x)

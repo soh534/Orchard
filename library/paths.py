@@ -43,8 +43,25 @@ LINES = Path(os.environ.get("ORCHARD_LINES") or (DATA_HOME / "saved_lines_own.js
 LINES_SEED = DATA / "saved_lines_seed.json"   # the definitions the program ships, in git, read from the code's own checkout
 BOOKS = Path(os.environ.get("ORCHARD_BOOKS") or (DATA_HOME / "books_2")).resolve()
 RING = Path(os.environ.get("ORCHARD_RING") or (LOCAL / "ring")).resolve()   # THE MACHINE'S RING (2026-10-28, ring.py): the video segments of its Orchard windows (video/<machine>) - the machine's, whichever server received them (the dev server shares LOCAL); a test server is given its own (ORCHARD_RING, set by the suite). A server's own frame ring (the pages' frames) is under its STATE
-MAKING = LOCAL / "making.json"   # THE MACHINE'S MAKING RECORD: the largest peak private memory a process making a strategy's run has held (strategy.py, the makings' one count) - once on the machine, read by every instance
-MAKINGS = LOCAL / "makings"      # THE MAKINGS' ONE COUNT: a turn file per strategy's run being made on the machine, held by the process making it (strategy.py) - every engine child of every release reads and takes them
+COMPUTER = Path(os.environ.get("ORCHARD_COMPUTER") or (Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "Orchard" / "computer")).resolve()   # THE COMPUTER'S OWN HOME: facts of this computer - its memory - shared by every process on it whatever data root it reads (the live and dev servers, every proving instance, a gate's suite); never a folder of a data root. A rig that exercises them stands on a hand home of its own (ORCHARD_COMPUTER), so a hand making never reaches the computer's record
+MAKING = COMPUTER / "making.json"   # THE COMPUTER'S MAKING RECORD: the largest peak private memory a process making a strategy's run has held (strategy.py, the makings' one count) - once on the computer, read by every instance
+MAKINGS = COMPUTER / "makings"      # THE MAKINGS' ONE COUNT: a turn file per strategy's run being made on the computer, held by the process making it (strategy.py) - every engine child of every instance reads and takes them, so instances yield to each other's makings
+
+
+def stand_rig(prefix):
+    """A RIG'S HAND THINGS: a fresh folder of its own -> its path; from here this process, and every process it starts, reads its own state
+    (STATE, IBKR) and the computer's facts (COMPUTER, MAKING, MAKINGS) from it - so a rig that exercises the makings or its own record never
+    reaches the computer's record of its peak, a peer rig's turns or the state of the root it was handed. What a module took from paths at its
+    import (refresh's status file) keeps the root it was handed: a rig that writes those stands before it imports them."""
+    global STATE, IBKR, COMPUTER, MAKING, MAKINGS
+    import tempfile
+    home = Path(tempfile.mkdtemp(prefix=prefix)).resolve()
+    os.environ["ORCHARD_STATE"], os.environ["ORCHARD_COMPUTER"] = str(home / "state"), str(home / "computer")
+    STATE, COMPUTER = home / "state", home / "computer"
+    IBKR, MAKING, MAKINGS = STATE / "ibkr", COMPUTER / "making.json", COMPUTER / "makings"
+    return home
+
+
 MIXES = Path(os.environ.get("ORCHARD_MIXES") or (DATA_HOME / "saved_mixes.json")).resolve()
 
 
@@ -72,11 +89,59 @@ WORLD = DERIVED / "world"      # THE WORLD (2026-10-12, the world program's step
 INDEX_LIST = CACHE_ROOT / "index_list"   # THE S&P LIST AS THE PUBLIC TABLES SAID IT, each reply as sent under its revision (index_list.py)
 ARCHIVE = LOCAL / "candles_archive"   # THE CANDLE ARCHIVE (2026-10-08): every candle reply Polygon sent, any size, kept as sent (candles_archive.py) - what every derived form is rebuilt from
 INGEST = LOCAL / "ingest"      # THE INGEST'S OWN RECORDS (2026-10-08): the split feed and its check, the re-settle marker - what the ingest keeps beside the candle archive (the per-session day files that lived in .local/days_exact are retired: the candle store holds every security's days, built from the archive)
-KEPT = Path(os.environ.get("ORCHARD_KEPT") or DERIVED).resolve()   # THE INSTANCE'S KEPT DERIVATIONS (2026-10-31, the frozen world): what this instance computes from the data and keeps - the co-move trees, the group and lineage tables, the engine's kept runs, the kept sizes' candle files. The machine's derived data (the store's published files, the world) stays in DERIVED; ORCHARD_KEPT moves this alone, so a proving instance reads the machine's data and writes only its own
 PROVING = LOCAL / "proving"   # THE PROVING HOME (2026-10-31): what a proving instance (the suite's server, the gate's, the standing proving server) keeps of its own while it reads the machine's data as of one moment - its kept derivations (app/proving.py)
-PROVING_KEPT = PROVING / "kept"   # every proving instance's kept derivations (app/proving.py sets ORCHARD_KEPT to it)
+PROVING_KEPT = PROVING / "kept"   # the kept derivations of every process the supervisor named no "kept" for: every proving instance, a bench, a rig, a session's own process (keyed by what they read, so they share it)
+MACHINE_KEPT = DERIVED   # THE MACHINE'S KEPT ROOT: where the supervisor's duties that hold "kept" keep what they compute (live, the dev server, the refresh, the trader, the maker)
 RESEARCH = LOCAL / "research"   # THE RESEARCH HOME (app/research.py): each research bench's kept state and its record, by the moment it stands at, and the ledger of every judgment - beside the proving home; a bench's kept derivations are the proving home's (keyed by what they read)
-KEPT_ROOTS = (DERIVED, PROVING_KEPT)   # THE MACHINE'S KEPT ROOTS: the default KEPT (live and the dev server) and the proving instances' - every folder the machine's keeper (keeper.py) walks
+KEPT_ROOTS = (MACHINE_KEPT, PROVING_KEPT)   # THE MACHINE'S KEPT ROOTS: the duties' and every other process's - every folder the machine's keeper (keeper.py) walks
+
+WORLD_SAID, OWN, BOOKS_KIND, KEPT_WORD = "world", "own", "books", "kept"
+GRANT_WORDS = (WORLD_SAID, OWN, BOOKS_KIND, KEPT_WORD)   # WHAT A DUTY MAY WRITE BEYOND ITS OWN RECORD, word by word (the supervisor names a duty's words where it names the duty)
+
+
+def kinds(state=None):
+    """THE FOLDERS EACH WORD OF A GRANT NAMES, ONE DEFINITION -> {word: (folders)}: "world" what the outside sources said and what is laid from it
+    (the candle archive, the ingest's records, the cache's statements, the laid store, archive index and world); "own" the saved work (OrchardData);
+    "books" the books' ledgers and the broker's files of an instance's state (default: this instance's); "kept" the machine's kept root. Disjoint as
+    sets of paths: an actor's own record is the rest of its state."""
+    return {WORLD_SAID: (ARCHIVE, INGEST, CACHE_ROOT, DERIVED / "store", DERIVED / "archive", WORLD), OWN: (DATA_HOME,),
+            BOOKS_KIND: (books_dir(state), Path(state or STATE) / "ibkr"), KEPT_WORD: (MACHINE_KEPT,)}
+
+
+def _granted():
+    """THIS PROCESS'S GRANT, read once at its birth -> a frozenset of GRANT_WORDS (empty: none). The words are the ones the supervisor named for the duty
+    it started (ORCHARD_GRANT, handed down unchanged to what that duty starts); they count only while the supervisor its pid file names
+    (ORCHARD_GRANT_SUP, the supervisor's pid file: a release kept across the supervisor's restart reads the one that stands there now) runs and the
+    process that started this one (ORCHARD_SUP_PID) runs, and never in a frozen process (exchange_time.frozen: a
+    proving instance reads the machine's data as it stood, it writes none). A rig, a gate's rig, the gate's suite, the nightly, the standing proving
+    server, a bench and a session's process are named none."""
+    words = frozenset(w for w in (os.environ.get("ORCHARD_GRANT") or "").split(",") if w)
+    if not words:
+        return frozenset()
+    if not words <= set(GRANT_WORDS):
+        raise ValueError("a grant is words of %s: %r" % (", ".join(GRANT_WORDS), sorted(words)))
+    import exchange_time as XT
+    import procs
+    if XT.frozen():
+        return frozenset()
+    try:
+        sup = procs.heard(Path(os.environ["ORCHARD_GRANT_SUP"]).read_text(encoding="utf-8")) if os.environ.get("ORCHARD_GRANT_SUP") else None
+    except OSError:
+        sup = None
+    if not procs.running(sup) or not procs.running(procs.starter(os.environ.get("ORCHARD_SUP_PID"))):
+        return frozenset()
+    return words
+
+
+_GRANT = _granted()
+
+
+def grant():
+    """THE ONE READ OF THIS PROCESS'S GRANT: the words of GRANT_WORDS it holds (_granted, read once at its birth)."""
+    return _GRANT
+
+
+KEPT = Path(os.environ.get("ORCHARD_KEPT") or (MACHINE_KEPT if KEPT_WORD in _GRANT else PROVING_KEPT)).resolve()   # THE INSTANCE'S KEPT DERIVATIONS (2026-10-31, the frozen world): what this instance computes from the data and keeps - the co-move trees, the group and lineage tables, the engine's kept runs, the kept sizes' candle files. The machine's kept root for a duty named "kept", the proving home's for every other process (a rig keeps nothing in the machine's); ORCHARD_KEPT names it outright (a proving instance's)
 KEPT_KINDS = ("comove_by_id", "groups", "lineage", "members", "runs", "tables", "universe_books")   # THE KEPT DERIVATIONS' FOLDERS under a kept root: each a pure function's answers, keyed by what it read - removing one changes nothing but the time of its next making
 KEPT_MEMORY = "chains_"            # a kept file named so is MEMORY, not a derivation (the co-move chains: what the continuity learnt in the order the windows were asked; made again it would be another) - never the keeper's
 
@@ -86,10 +151,6 @@ def kept_dir(kind):
     if kind not in KEPT_KINDS:
         raise ValueError("%r is no kept kind: a kept folder is one of paths.KEPT_KINDS, so the machine's keeper walks it" % (kind,))
     return KEPT / kind
-
-
-for _d in (REF, EARN, QUARTERS, INGEST, DERIVED, INDEX_LIST, WORLD, KEPT):
-    _d.mkdir(parents=True, exist_ok=True)
 
 
 def fact_file(folder, ticker):
