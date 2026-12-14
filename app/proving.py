@@ -37,7 +37,7 @@ import env as _env                                               # before any na
 import paths
 import supervisor_doing as SD
 
-KEPT = paths.PROVING / "kept"
+KEPT = paths.PROVING_KEPT
 STANDING = paths.PROVING / "standing"               # the standing proving server's own state
 PORT = 8780                                         # the standing proving server (its compute children N+1 .. N+3)
 HALTED = "a_halted_book"                            # the halted book a proving instance stands on (prepare): the Books pane's step offers it resume, never pause
@@ -255,12 +255,13 @@ def standing_env(root, log=print):
 
 
 def link_shared(log=print):
-    """Link the machine's content-addressed co-move files into the proving kept root - those not there yet. Returns the count linked."""
+    """Link the machine's content-addressed co-move files (the machine's kept root, named: paths.MACHINE_KEPT) into the proving kept root - those
+    not there yet. Returns the count linked. Any process may run it: it reads the machine's kept root and writes the proving one alone."""
     import comove
-    if paths.KEPT == KEPT:
-        raise RuntimeError("link_shared runs beside a proving instance, not inside one")
-    src = comove.CACHE_DIR                              # this process is not a proving instance: its kept root is the machine's
-    dst = KEPT / src.name
+    src = paths.MACHINE_KEPT / comove.CACHE_DIR.name
+    dst = KEPT / comove.CACHE_DIR.name
+    if src.resolve() == dst.resolve():
+        raise RuntimeError("the machine's kept root is the proving one (%s): nothing to link" % src)
     dst.mkdir(parents=True, exist_ok=True)
     have = set(os.listdir(dst))
     n = 0
@@ -357,22 +358,22 @@ def _selftest():
     c1 = m == last and e["ORCHARD_NOW"] == str(m) and e["ORCHARD_KEPT"] == str(KEPT) and "POLYGON_API_KEY" not in e and e["PATH"] == "p"
     print(("PASS " if c1 else "FAIL ") + "the moment is the world's last candle end; the environment pins it, moves the kept root, drops the feed key", m, last)
     ok &= c1
-    was_k, was_c = KEPT, comove.CACHE_DIR
+    was_k, was_m = KEPT, paths.MACHINE_KEPT
     with tempfile.TemporaryDirectory() as td:
-        src = Path(td) / "machine" / "comove_by_id"
+        src = Path(td) / "machine" / comove.CACHE_DIR.name
         src.mkdir(parents=True)
         for nm in ("wtree_aaaa.json", "names_bbbb.json", "chains_cccc.json"):
             (src / nm).write_text("{}")
         KEPT = Path(td) / "proving"
-        comove.CACHE_DIR = src
+        paths.MACHINE_KEPT = src.parent
         try:
             n1 = link_shared(log=lambda *_: None)
             n2 = link_shared(log=lambda *_: None)
-            d = KEPT / "comove_by_id"
+            d = KEPT / comove.CACHE_DIR.name
             same = os.path.samefile(src / "wtree_aaaa.json", d / "wtree_aaaa.json") and os.path.samefile(src / "names_bbbb.json", d / "names_bbbb.json")
             c2 = n1 == 2 and n2 == 0 and same and not (d / "chains_cccc.json").exists()
         finally:
-            KEPT, comove.CACHE_DIR = was_k, was_c
+            KEPT, paths.MACHINE_KEPT = was_k, was_m
     print(("PASS " if c2 else "FAIL ") + "the trees and registries linked once (one file, two names), the chains (mutable memory) never; a second pass links nothing")
     ok &= c2
     with tempfile.TemporaryDirectory() as td:

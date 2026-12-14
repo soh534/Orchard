@@ -3925,6 +3925,8 @@ def _selftest():
         ok = ok and bool(cond)
         print(("PASS " if cond else "FAIL "), name, note)
 
+    import paths as _pt_c
+    _pt_c.stand_rig("orchard-serve-rig-")   # A RIG IS A PROOF ON HAND-MADE THINGS: its asks' record, its makings and the engine children it starts stand on hand things of its own
     _rig_stretch(chk)
     _asked_rig(chk)
     _one_door_selftest(chk)
@@ -4342,7 +4344,7 @@ def _selftest():
     probe = "import sys; sys.argv = ['serve.py', '8999', '--verify']; sys.path.insert(0, r'%s'); import serve; print(bool(serve._oauth_ready()), serve._ibkr_dir())" % str(HERE)
 
     def sees(env_extra):
-        env = {k: v for k, v in os.environ.items() if k not in ("ORCHARD_LOCAL", "ORCHARD_STATE")}
+        env = {k: v for k, v in os.environ.items() if k != "ORCHARD_STATE"}
         env.update(env_extra)
         r = _sp.run([sys.executable, "-c", probe], cwd=str(HERE), env=env, capture_output=True, text=True, timeout=120)
         return (r.stdout.strip().splitlines() or ["?"])[-1]
@@ -4360,8 +4362,8 @@ def _selftest():
     probe_a = "import sys, json; sys.argv = ['serve.py', '8999', '--verify']; sys.path.insert(0, r'%s'); import serve; print(json.dumps(serve._alerts()))" % str(HERE)
 
     def alerts_in(state):
-        env = {k: v for k, v in os.environ.items() if k not in ("ORCHARD_LOCAL", "ORCHARD_STATE")}
-        env["ORCHARD_STATE"] = str(state)
+        import paths as _pt_a
+        env = dict(os.environ, ORCHARD_LOCAL=str(_pt_a.LOCAL), ORCHARD_STATE=str(state))   # the rig's own root handed down: a child never falls back to the checkout's .local
         r = _sp.run([sys.executable, "-c", probe_a], cwd=str(HERE), env=env, capture_output=True, text=True, timeout=120)
         return _json.loads((r.stdout.strip().splitlines() or ["null"])[-1])
     a_on, a_none, a_bad = alerts_in(st_on), alerts_in(st_none), alerts_in(st_bad)

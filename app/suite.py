@@ -8,8 +8,8 @@ own record is read back: one line per step, the exit code the verdict.
                                            named by its process, removed with its server or by a later run once that process
                                            has ended: own_state), the machine's price data
   python app/suite.py --port 8805          the gate's run on the trader machine, on the gate's own port (the supervisor sets ORCHARD_LOCAL
-                                           to the live data and ORCHARD_STATE to the worktree's own; the minute store locks its writes across
-                                           processes)
+                                           to the live data and ORCHARD_STATE to its suites' own, where their logs are kept across gates; the
+                                           minute store locks its writes across processes)
 THE SUITE TESTS ONLY THE SERVER IT STARTS (2026-10-02, after a red gate): a server already there would answer the readiness check in its
 place and then be killed by the new one's start (serve._free_port), the page landing in the gap; worse, a page served by it would test
 other code. A SUITE TALKS ONLY TO THE SERVER IT STARTED (two suites at once both reached for one port): with no --port its
@@ -30,7 +30,7 @@ beside its state for the whole run and names itself beside it; a second waits, s
   options: --port N (default: a port the system gives; the gate's own, 8805)  --keep (leave the server and its state up afterwards)  --standing
            --only "<a>||<b>" (the steps whose name holds any of the parts)
            --timeout S (the suite's budget, default its cap: suite_cap)
-EVERY RUN KEEPS ITS LOGS (2026-11-04: language met two once-reds and could hand over nothing but the step's note, the suite logging only wire failures and the next run taking the server's log with it; a once-red without its log never gets a mechanism): each run's result, every line it said, and its server's whole log with the wire lines among them, under one name in the machine's logs/suite: <moment>-<code>.result.txt and .server.log, the gate's and the nightly's as any other. The last RUNS_KEPT runs stay. A run on the standing server takes its slice of that server's log.
+EVERY RUN KEEPS ITS LOGS (2026-11-04: language met two once-reds and could hand over nothing but the step's note, the suite logging only wire failures and the next run taking the server's log with it; a once-red without its log never gets a mechanism): each run's result, every line it said, and its server's whole log with the wire lines among them, under one name in the suite's own state's logs/suite (paths.STATE: the supervisor gives the gate's and the nightly's one folder of its own, suite_state): <moment>-<code>.result.txt and .server.log, the gate's and the nightly's as any other. The last RUNS_KEPT runs stay. A run on the standing server takes its slice of that server's log.
 THE SUITE'S CAP IS ITS MEASURED LENGTH AND AS LONG AGAIN (2026-11-04, the gate judged by its own clock): the budget was a number typed by hand, 2400 s
 against a whole suite measured at 1253 s on a quiet night and 2076 s on a busy one, and the gate's own limit sat above it where it could never fire. A
 cap only says a run has hung: it is what the last whole suite this machine finished took (the supervisor's nightly run keeps that length) and as long
@@ -323,7 +323,7 @@ def run(port=None, keep=False, timeout=None, log=print, only=None, standing=Fals
     import proving
     if timeout is None:
         timeout = suite_cap(measured())
-    result, server = run_logs(paths.LOCAL / "logs" / "suite", procs.head(ROOT))
+    result, server = run_logs(paths.STATE / "logs" / "suite", procs.head(ROOT))   # THE SUITE'S OWN RECORD: under its state (the gate's and the nightly's: the supervisor's suite_state), never a data root's
     was_standing = paths.LOCAL / "logs" / "proving.log"
     with open(result, "a", encoding="utf-8") as out:
         def said(line):
@@ -354,7 +354,7 @@ def _run(port, keep, timeout, log, only, standing, server_log, left):
     import paths
     import procs
     made = []                                                    # the state made for this run (own_state), removed with its server
-    swept = paths.LOCAL / "logs" / "suite.sweep.lock"            # the lock its folder's sweep and its users are written under
+    swept = paths.STATE / "logs" / "suite.sweep.lock"            # the lock its folder's sweep and its users are written under: the suite's own record, beside its logs
     restarted = None                                             # a server started under the open page, its listener not yet read
     if standing:                                                 # THE STANDING PROVING SERVER: its state written afresh, then the steps on it once it runs this code at this moment
         port = proving.PORT
@@ -372,9 +372,8 @@ def _run(port, keep, timeout, log, only, standing, server_log, left):
         env = proving.env()                                      # THE FROZEN WORLD: the server a proving instance - nothing to hold, nothing to warm from the feed
         proving.link_shared(log)
         now_ms = int(env["ORCHARD_NOW"])
-        if not env.get("ORCHARD_STATE"):                         # ITS STATE ITS OWN: a suite beside another in the same checkout writes nothing the other's server reads
-            made.append(own_state(paths.verify_state(ROOT), swept))
-        env.update(proving.prepare(Path(env.get("ORCHARD_STATE") or made[0]), now_ms))   # its throwaway state (proving.prepare): a test's save or book never reaches the machine's
+        made.append(own_state(paths.verify_state(ROOT), swept))  # ITS SERVER'S STATE ITS OWN, beside the checkout it runs: a suite beside another in the same checkout writes nothing the other's server reads, and the suite's own state (its logs) is never its server's
+        env.update(proving.prepare(made[0], now_ms))             # its throwaway state (proving.prepare): a test's save or book never reaches the machine's
         env["PYTHONIOENCODING"] = "utf-8"
         state = Path(env["ORCHARD_STATE"])                       # its ring: the frames the page posts are kept there
         slog = open(server_log, "ab")
@@ -501,7 +500,9 @@ def _selftest():
     """A port held by another listener: the suite refuses before starting anything (no warm-up, no server), naming the holder. A SUITE TALKS
     ONLY TO THE SERVER IT STARTED: its server's port read from the system, and the listener on a port judged by the tree it started."""
     import socket
+    import paths
     import procs
+    paths.stand_rig("orchard-suite-rig-")   # A RIG IS A PROOF ON HAND-MADE THINGS: the run's logs it makes go to a state of its own, never the root it was handed
     held = socket.socket()
     held.bind(("127.0.0.1", 0))
     held.listen(16)

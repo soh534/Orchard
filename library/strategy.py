@@ -1594,6 +1594,7 @@ def _selftest():
     def chk(name, cond, detail=""):
         if not cond:
             fails.append(name + (": " + str(detail) if detail else ""))
+    paths.stand_rig("orchard-strategy-rig-")   # A RIG IS A PROOF ON HAND-MADE THINGS: its makings stand on hand things of its own, never the computer's record
     _rig_year_months(chk)
     _rig_by_instrument(chk)
     _rig_held_outright(chk)
@@ -2180,7 +2181,6 @@ def _rig_makings(chk):
     G = 2 ** 30
     td = Path(_tf.mkdtemp(prefix="orchard-makings-"))
     free_was = procs.free_memory
-    fileio.write_json(paths.MAKING, {"peak": 10 * G, "born": "measure"})
 
     def ask_two(free):
         procs.free_memory = lambda: free
@@ -2224,6 +2224,15 @@ def _rig_makings(chk):
         procs.free_memory = free_was
         return both, sorted(began), sorted(got), said, waits
     try:
+        paths.stand_rig("orchard-makings-cold-")                         # the computer as a cold machine starts it: no record of a making's peak yet
+        cold_was = _record()
+        both0, after0, got0, said0, _w0 = ask_two(1000 * G)
+        cold_rec = _record()
+        chk("A COLD COMPUTER MAKES ALONE, THEN MEASURES: with no record of a making's peak (a new home, a cold machine) and memory for a thousand, two different runs asked - the first is "
+            "made alone, the other's ask says it waits for it; once the first ends its peak is the computer's record, measured, and the second is made",
+            cold_was is None and both0 == ["one"] and after0 == ["one", "two"] and got0 == ["one", "two"] and said0["while one"] == "waiting for 1 strategy being made before it"
+            and cold_rec is not None and cold_rec["born"] == "measure" and cold_rec["peak"] > 0, (cold_was, both0, after0, said0, cold_rec))
+        fileio.write_json(paths.MAKING, {"peak": 10 * G, "born": "measure"})
         both1, after1, got1, said1, waits1 = ask_two(15 * G)
         chk("THE MAKINGS' ONE COUNT: with the machine's record (10 GB a making) and its free memory (15 GB) holding one making, two different runs asked - one is made, the other's "
             "ask says 'waiting for 1 strategy being made before it' and its line names the wait; the first told to end, the second is made",

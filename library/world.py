@@ -394,6 +394,8 @@ def _cache_moved(fm):
     """The tickers whose filings, releases or reference statement moved after the moment fm."""
     moved = set()
     for folder in (paths.EARN, paths.QUARTERS, paths.REF):
+        if not folder.is_dir():                    # a cache no source has written yet holds nothing that moved (paths makes no folder: its writer does)
+            continue
         with os.scandir(folder) as it:
             for e in it:
                 if e.name.endswith(".json") and not e.name.startswith("_") and e.stat().st_mtime > fm:

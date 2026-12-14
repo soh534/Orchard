@@ -354,7 +354,10 @@ class Child:
     """One supervised process: its spec, its log, its restart discipline. `blocked` (optional) answers why the child must NOT
     start right now - a foreign process holding its place - and the child waits, saying so, until that clears."""
 
-    def __init__(self, name, argv, cwd, env=None, blocked=None, probe=None, probe_every=60.0, probe_misses=5, env_fn=None, own_log=False, on_start=None):
+    def __init__(self, name, argv, cwd, env=None, blocked=None, probe=None, probe_every=60.0, probe_misses=5, env_fn=None, own_log=False, on_start=None, grant=()):
+        self.grant = tuple(sorted(grant))             # WHAT THIS DUTY MAY WRITE BEYOND ITS OWN RECORD (paths.GRANT_WORDS), named here where the duty is named: handed in its environment alone (named)
+        if not set(self.grant) <= set(paths.GRANT_WORDS):
+            raise ValueError("a duty's grant is words of %s: %r" % (", ".join(paths.GRANT_WORDS), self.grant))
         self.own_log = own_log                        # it writes its own log (ORCHARD_LOG): nothing of this supervisor stands between it and the file, so it outlives this supervisor's restart
         self.on_start = on_start
         self.name = name
@@ -391,7 +394,7 @@ class Child:
         kid_env.update(self.env)
         kid_env.update(extra or {})
         kid_env.setdefault("PYTHONIOENCODING", "utf-8")
-        return kid_env
+        return named(kid_env, self.grant)
 
     def start(self, extra=None):
         kid_env = self.environ(extra)
@@ -579,7 +582,7 @@ def gateway_child(live):
     if not (LOCAL / "ibkr" / "paper.json").exists():
         return None
     app = Path(live) / "app"
-    return Child("gateway", [PY, app / "gateway.py", "--own"], cwd=live, probe=lambda: session_fresh(live), probe_every=60.0, probe_misses=5)
+    return Child("gateway", [PY, app / "gateway.py", "--own"], cwd=live, probe=lambda: session_fresh(live), probe_every=60.0, probe_misses=5, grant=(paths.BOOKS_KIND,))
 
 
 def dev_child(live, sup_pid):
@@ -597,7 +600,7 @@ def dev_child(live, sup_pid):
     k_ = _pf.key_in(Path(live) / ".env")
     if k_:
         kid_env["POLYGON_API_KEY"] = k_
-    return Child("dev", [PY, dev / "app" / "serve.py", str(port), "--worker", "--verify"], cwd=dev / "app", env=kid_env,
+    return Child("dev", [PY, dev / "app" / "serve.py", str(port), "--worker", "--verify"], cwd=dev / "app", env=kid_env, grant=(paths.WORLD_SAID, paths.OWN, paths.KEPT_WORD),
                  blocked=lambda: ("the dev checkout %s is not there (--set-dev)" % dev) if not (dev / "app" / "serve.py").exists()
                  else ("port %d is answered by a server the supervisor did not start - close it" % port) if port_answers(port) else None)
 
@@ -648,9 +651,50 @@ class _Ran:
         self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
 
 
-def landing_env(**named):
-    """THE LANDING'S OWN WORK STANDS IN THE BACKGROUND (env.stand_as): the environment of a gate's rigs and suite, the nightly suite and a warm."""
-    return dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", ORCHARD_PRIORITY=env.BACKGROUND, **named)
+def landing_env(**given):
+    """THE LANDING'S OWN WORK STANDS IN THE BACKGROUND (env.stand_as): the environment of a gate's rigs and suite, the nightly suite and a warm - named no
+    grant (named): this process's own environment never holds one, and what it starts holds only the one its duty is named."""
+    return named(dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", ORCHARD_PRIORITY=env.BACKGROUND, **given), ())
+
+
+def rig_state(wt):
+    """THE GATE'S ONE HAND STATE: the folder every rig of a gate stands on, in its order - its data root, the saved work and the computer's home all
+    inside it, apart from the worktree's own .local (a child that falls back to the checkout's is seen there)."""
+    return Path(wt) / ".rigs"
+
+
+def rig_env(wt):
+    """A GATE'S RIG'S ENVIRONMENT: the landing's, named no grant and nothing of this supervisor's own places (no ORCHARD_ word but its standing), its
+    data root, the saved work and the computer's home made of the gate's hand state (rig_state)."""
+    st = rig_state(wt)
+    base = {k: v for k, v in landing_env().items() if not k.startswith("ORCHARD_") or k == "ORCHARD_PRIORITY"}
+    return dict(base, ORCHARD_LOCAL=str(st / "local"), ORCHARD_DATA=str(st / "data"), ORCHARD_COMPUTER=str(st / "computer"))
+
+
+def rigs_left(wt):
+    """What the gate's rigs left -> [the files under its hand state and the worktree's own .local, relative, sorted]: none, when each rig kept its
+    hand-made things in its own folder."""
+    out = []
+    for root in (rig_state(wt), Path(wt) / ".local"):
+        if root.exists():
+            out += sorted("%s/%s" % (root.name, p.relative_to(root).as_posix()) for p in root.rglob("*") if p.is_file())
+    return out
+
+
+def suite_state():
+    """THE STATE THIS SUPERVISOR GIVES ITS SUITES (the gate's and the nightly's): its own folder, so their run logs stand across gates (suite.py)."""
+    return sup_dir() / "suite"
+
+
+def named(kid_env, grant):
+    """A CHILD'S ENVIRONMENT WITH ITS DUTY'S GRANT AND NO OTHER (paths.grant reads it at the child's birth): the words named for it, the pid file of
+    the supervisor they count under and its starter - or, named none, no grant at all, whatever the environment it was built from held."""
+    out = {k: v for k, v in kid_env.items() if k not in ("ORCHARD_GRANT", "ORCHARD_GRANT_SUP")}
+    if grant:
+        out["ORCHARD_GRANT"] = ",".join(sorted(grant))
+        out["ORCHARD_GRANT_SUP"] = str(sup_dir() / "supervisor.pid")
+        out.setdefault("ORCHARD_SUP_PID", procs.said(procs.me()))       # its starter, as the grant asks it: this supervisor, unless the duty is named another
+    return out
 
 
 def run_rig(cmd, cwd, env, timeout):
@@ -673,13 +717,13 @@ def run_rig(cmd, cwd, env, timeout):
 def default_children(live, sup_pid, server, server_port=SERVER_PORT, trader=True):
     app = Path(live) / "app"
     kids = [server,
-            Child("refresh", [PY, app / "refresh.py", "--process"], cwd=app, env={"ORCHARD_SUP_PID": str(sup_pid), "ORCHARD_SERVER_PORT": str(server_port)})]   # THE REFRESH IS ITS OWN PROCESS (2026-11-04): the worker only routes; a crash here is this table's record and storm handling
+            Child("refresh", [PY, app / "refresh.py", "--process"], cwd=app, env={"ORCHARD_SUP_PID": str(sup_pid), "ORCHARD_SERVER_PORT": str(server_port)}, grant=(paths.WORLD_SAID, paths.KEPT_WORD))]   # THE REFRESH IS ITS OWN PROCESS (2026-11-04): the worker only routes; a crash here is this table's record and storm handling
     if trader:
-        kids.append(Child("trader", [PY, app / "trader.py", "--loop"], cwd=live, blocked=lambda: foreign_trader(live),
+        kids.append(Child("trader", [PY, app / "trader.py", "--loop"], cwd=live, blocked=lambda: foreign_trader(live), grant=(paths.BOOKS_KIND, paths.KEPT_WORD),
                           probe=trader_fresh, probe_every=60.0, probe_misses=5))   # THE ROUND MARKER AS THE PROBE (2026-09-29): stale three rounds, missed five minutes running = restarted, said
     if trader:
-        kids.append(Child("backup", [PY, app / "backup.py", "--loop"], cwd=live, env={"ORCHARD_SUP_PID": str(sup_pid)}))
-        kids.append(Child("maker", [PY, app / "maker.py", "--loop"], cwd=app, env={"ORCHARD_SUP_PID": str(sup_pid)}))
+        kids.append(Child("backup", [PY, app / "backup.py", "--loop"], cwd=live, env={"ORCHARD_SUP_PID": str(sup_pid)}, grant=(paths.OWN, paths.KEPT_WORD)))
+        kids.append(Child("maker", [PY, app / "maker.py", "--loop"], cwd=app, env={"ORCHARD_SUP_PID": str(sup_pid)}, grant=(paths.KEPT_WORD,)))
     gw = gateway_child(live)
     if gw is not None:
         kids.append(gw)
@@ -913,7 +957,7 @@ class Versions:
         d = self.folder(sha)
         kid_env = dict(self.machine_env(), ORCHARD_SUP_PID=str(self.sup_pid), ORCHARD_SUP_FILE=str(sup_dir() / "supervisor.pid"), ORCHARD_LOG=str(logs_dir() / "server.log"),
                    ORCHARD_PRIORITY=env.FOREGROUND if front else env.BACKGROUND)   # a release beside the one answering waits in the background until it takes the port
-        return Child("server", [PY, d / "app" / "serve.py", str(port), "--worker"] + (["--front", str(self.front)] if front else []), cwd=d / "app", env=kid_env, own_log=True, on_start=self._started,
+        return Child("server", [PY, d / "app" / "serve.py", str(port), "--worker"] + (["--front", str(self.front)] if front else []), cwd=d / "app", env=kid_env, own_log=True, on_start=self._started, grant=(paths.WORLD_SAID, paths.OWN, paths.BOOKS_KIND, paths.KEPT_WORD),
                      blocked=(lambda: ("port %d is answered by a server the supervisor did not start - close it" % self.front) if port_answers(self.front) else None) if front else None)
 
     def _started(self, child):
@@ -1255,8 +1299,7 @@ class Code:
             if c != 0:
                 res = {"ok": False, "tail": ["worktree add failed: " + (err or out)[:300]], "rigs": 0}
             else:
-                kid_env = landing_env()   # the gate is the landing's: its rigs, its suite and their servers and browser stand there, above every session's work
-                kid_env.pop("ORCHARD_LOCAL", None)        # the worktree's own (empty) .local: the gate's rigs are pure, and the live state is never theirs
+                kid_env = rig_env(wt)      # the gate is the landing's: its rigs stand there, above every session's work, each on the one hand state of this gate (rig_state)
                 if self.gate_cmds is None:                 # THE COMMIT DECLARES ITS GATE (2026-10-03): its own rigs and suite, asked of its own code - a commit that removes a rigged file is gated by its own list, never by the one this process started with
                     gl = subprocess.run([PY, "app/supervisor.py", "--gate-list"], cwd=str(wt), capture_output=True, text=True, timeout=120, env=kid_env, encoding="utf-8", errors="replace")
                     declared = json.loads(gl.stdout) if gl.returncode == 0 else None
@@ -1265,17 +1308,28 @@ class Code:
                     cmds = [[PY, *rig.split()] for rig in declared["rigs"]]
                 else:
                     cmds = list(self.gate_cmds)
-                if self.gate_cmds is None:                 # the real gate ends with the UI suite: the steps the commits declare, on the frozen world, the worktree's own state
+                suite = []
+                if self.gate_cmds is None:                 # the real gate ends with the UI suite: the steps the commits declare, on the frozen world, the suite's own state
                     _c, bodies, _e = self.git("log", "--format=%B%x00", *(["%s..%s" % (base, sha)] if base else ["-1", sha]), timeout=60)
                     said = proves(bodies.split("\x00"))
                     asked = gate_suite(said, self.nightly.get("suite_secs"))
                     glog.write("the steps it proves: %s" % (said or "none (rigs only)"))
-                    senv = dict(kid_env, ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(wt)))   # the machine's data, read by the suite as of the frozen world's moment (nothing asked of a feed, so no key); the worktree's own state
+                    senv = landing_env(ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(suite_state()))   # the machine's data, read by the suite as of the frozen world's moment (nothing asked of a feed, so no key); the suite's own state, its logs kept there across gates
                     if asked:
                         glog.write("the suite's cap: %d s (its measured length: %s)" % (asked[1], self.nightly.get("suite_secs") or "none yet"))
-                        cmds = cmds + [("suite", [PY, *declared["suite"].split()] + asked[0], senv, asked[1] + SUITE_GRACE)]
-                for k_, cmd in enumerate(cmds):
-                    glog.write("%s: rig %d/%d %s" % (sha[:7], k_ + 1, len(cmds), (cmd[0] if isinstance(cmd, tuple) else " ".join(str(a) for a in cmd[1:]))))   # said as it starts: whoever follows the stream sees the wait move
+                        suite = [("suite", [PY, *declared["suite"].split()] + asked[0], senv, asked[1] + SUITE_GRACE)]
+                total = len(cmds) + len(suite)
+                for k_, cmd in enumerate(cmds + [None] + suite):
+                    if cmd is None:                        # A RIG IS A PROOF ON HAND-MADE THINGS: every rig has run on the gate's one hand state - what any of them left there, or in the worktree's own .local (a child that fell back to the checkout's), is red here
+                        left = rigs_left(wt)
+                        if left:
+                            res["ok"] = False
+                            res["tail"] = ["the rigs left %d file(s) in the state they stood on - a rig keeps its hand-made things in its own folder and leaves nothing: %s" % (len(left), "; ".join(left[:20]))]
+                            for ln in res["tail"]:
+                                glog.write("  " + ln)
+                            break
+                        continue
+                    glog.write("%s: rig %d/%d %s" % (sha[:7], (k_ + 1 if k_ < len(cmds) else k_), total, (cmd[0] if isinstance(cmd, tuple) else " ".join(str(a) for a in cmd[1:]))))   # said as it starts: whoever follows the stream sees the wait move
                     if isinstance(cmd, tuple):
                         label, cmd, cenv, tmo = cmd
                     else:
@@ -1665,7 +1719,7 @@ class Code:
             if c != 0:
                 res["tail"] = ["worktree add failed: " + (err or out)[:300]]
             else:
-                kid_env = landing_env(ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(wt)))
+                kid_env = landing_env(ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(suite_state()))
                 gl = subprocess.run([PY, "app/supervisor.py", "--gate-list"], cwd=str(wt), capture_output=True, text=True, timeout=120, env=kid_env, encoding="utf-8", errors="replace")
                 declared = json.loads(gl.stdout)
                 suite = declared["suite"]
@@ -2627,6 +2681,16 @@ def _stood(py, kid_env):
     return r.stdout.strip()
 
 
+def _granted(py, kid_env):
+    """A stand-in started with an environment: it loads paths, which reads the process's grant at its birth (paths.grant), and says the words it
+    holds and its kept root, read back from the real process -> "words|kept root" ("-" for no words)."""
+    r = subprocess.run([py, "-c", "import sys; sys.path.insert(0, %r); import paths; print(','.join(sorted(paths.grant())) or '-', paths.KEPT, sep='|')" % str(ROOT / "library")],
+                       cwd=str(ROOT), env=kid_env, capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        return "refused: " + (r.stderr or r.stdout or "").strip()[-200:]
+    return r.stdout.strip()
+
+
 def _probe_rig(check, tmp):
     """The probe in turn over what a person can load, the alert after three silences, and the service level read from the server's minutes."""
     R = landing.Reply                                  # every hand-made answer is the ask's own kind: no rig hands a shape the real ask does not have
@@ -2969,6 +3033,14 @@ def _versions_rig(check, tmp, py):
         check("A RELEASE STANDS WHERE ITS PLACE SAYS, READ BACK FROM A REAL PROCESS: started with the environment the supervisor's own code builds, the release on its port and the one that "
               "has taken it stand in the foreground, a release beside it and the warm in the background (env.standing_of)",
               stood_ == {"the release on its port": env.FOREGROUND, "a release beside it": env.BACKGROUND, "the release once it has taken the port": env.FOREGROUND, "the warm": env.BACKGROUND}, stood_)
+        pid_v = sup_dir() / "supervisor.pid"
+        fileio.write_text(pid_v, procs.said(procs.me()))
+        held_ = {"the release on its port": _granted(py, dict(Versions.child(v, "fff", a_port(), True).environ(), ORCHARD_SUP_PID=procs.said(procs.me()))),
+                 "the warm": _granted(py, Versions._warm_env(v))}
+        pid_v.unlink()
+        check("A RELEASE HOLDS ITS GRANT, THE WARM NONE, READ BACK FROM A REAL PROCESS: the server writes the world's data, the saved work and the books as today and keeps in the machine's kept "
+              "root; the warm only asks it (paths.grant)",
+              held_ == {"the release on its port": "books,kept,own,world|" + str(paths.MACHINE_KEPT), "the warm": "-|" + str(paths.PROVING_KEPT)}, held_)
         rel_ = fileio.read_json(v.kept)
         rb_ = rel_["releases"].get(str(port_b)) or {}
         check("THE RELEASES ARE A SET, KEPT ON DISK so the next supervisor finds them (2026-11-10): the new one answering, listed with what it said it is "
@@ -3104,8 +3176,7 @@ def _versions_rig(check, tmp, py):
             sup_r.notifier.sync(ev_r)
             sup_r.build_status(ev_r)
             out_w, _e = w_.communicate(timeout=30)
-            env_s = {k: v for k, v in os.environ.items() if k not in ("ORCHARD_LOCAL", "ORCHARD_STATE")}
-            r_ = subprocess.run([py, "-c", server_a], cwd=str(Path(__file__).resolve().parent), env=dict(env_s, ORCHARD_STATE=str(LOCAL)), capture_output=True, text=True, timeout=120)
+            r_ = subprocess.run([py, "-c", server_a], cwd=str(Path(__file__).resolve().parent), env=dict(os.environ, ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(LOCAL)), capture_output=True, text=True, timeout=120)   # the rig's own root handed down
             return out_w, list(popped_r), json.loads((r_.stdout.strip().splitlines() or ["null"])[-1])
         ev_slow = sup_r.active_events()
         w_slow, pop_slow, bar_slow = reached(ev_slow)
@@ -3318,6 +3389,17 @@ def _selftest():
     stands = "import sys; sys.path.insert(0, %r); import env; s = env.standing_read(); print('standing', *s); sys.exit(0 if env.standing_of(*s) == %r else 1)"
     code.gate_cmds = [[py, "-c", stands % (str(ROOT / "library"), env.BACKGROUND)]]
     r_st = code.run_gate(sha_two)
+    leaves = "import os, pathlib; p = pathlib.Path(os.environ[%r]) / 'makings' / 'taking.lock'; p.parent.mkdir(parents=True); p.write_text('x')"
+    code.gate_cmds = [[py, "-c", "import sys; sys.exit(0)"], [py, "-c", leaves % "ORCHARD_COMPUTER"]]
+    r_left = code.run_gate(sha_two)
+    code.gate_cmds = [[py, "-c", leaves % "ORCHARD_LOCAL"]]
+    r_left2 = code.run_gate(sha_two)
+    code.gate_cmds = [[py, "-c", "import os, sys; sys.exit(0 if os.environ['ORCHARD_LOCAL'] != %r and os.environ['ORCHARD_COMPUTER'] != %r and 'ORCHARD_GRANT' not in os.environ else 1)" % (str(paths.LOCAL), str(paths.COMPUTER))]]
+    r_own = code.run_gate(sha_two)
+    check("A RIG IS A PROOF ON HAND-MADE THINGS, PROVEN WHERE THE GATE RUNS: after its whole rig list, run in order on one hand state, a file any rig left there - in the computer's home or "
+          "the data root the gate handed it - is red, named; a gate's rigs stand on a hand state that is never this machine's (no data root, computer or grant of its own)",
+          (not r_left["ok"]) and "the rigs left 1 file(s)" in r_left["tail"][0] and "computer/makings/taking.lock" in r_left["tail"][0] and r_left["rigs"] == 2
+          and (not r_left2["ok"]) and "local/makings/taking.lock" in r_left2["tail"][0] and r_own["ok"], (r_left.get("tail"), r_left2.get("tail"), r_own.get("tail")))
     code.gate_cmds = green
     kid = Child("standing", [py, "-c", stands % (str(ROOT / "library"), env.BACKGROUND)], cwd=ROOT)
     kid.start()
@@ -3345,6 +3427,31 @@ def _selftest():
           "started as a stand-in that loads env: the dev server in the foreground, the standing proving server as a session's own, the refresh, trader, backup, maker, gateway and capture in the background",
           stood_ == {"refresh": env.BACKGROUND, "trader": env.BACKGROUND, "backup": env.BACKGROUND, "maker": env.BACKGROUND, "gateway": env.BACKGROUND, "dev": env.FOREGROUND,
                      "proving": env.SESSION, "capture": env.BACKGROUND}, stood_)
+    # A RIG IS A PROOF ON HAND-MADE THINGS; THE MACHINE'S DATA IS THE OWNER'S: each duty's grant as the supervisor names it, read back from a real process
+    # (paths.grant) - and none for every process the supervisor names none, for a frozen one, for a stale starter or a supervisor no longer running
+    pidf_ = sup_dir() / "supervisor.pid"
+    fileio.write_text(pidf_, procs.said(procs.me()))                     # this rig stands as the running supervisor its pid file names
+    machine_k, proving_k = str((LOCAL / "derived").resolve()), str((LOCAL / "proving" / "kept").resolve())
+    by_duty = {k_.name: _granted(py, dict(k_.environ(), ORCHARD_LOCAL=str(LOCAL))) for k_ in kids_}
+    check("EACH DUTY HOLDS THE GRANT THE SUPERVISOR NAMES WHERE IT NAMES THE DUTY, READ BACK FROM A REAL PROCESS: the refresh the world's data, the trader the books, the backup the saved work, "
+          "the maker none of these, the gateway the books, the dev server the world's data and the saved work (more than one writer of the world's data, to be narrowed); every duty that keeps "
+          "what it computes keeps it in the machine's kept root; the standing proving server and the capture hold none and keep in the proving home",
+          by_duty == {"refresh": "kept,world|" + machine_k, "trader": "books,kept|" + machine_k, "backup": "kept,own|" + machine_k, "maker": "kept|" + machine_k, "gateway": "books|" + proving_k,
+                      "dev": "kept,own,world|" + machine_k, "proving": "-|" + proving_k, "capture": "-|" + proving_k}, by_duty)
+    refresh_ = next(k_ for k_ in kids_ if k_.name == "refresh")
+    me_ = procs.me()
+    wt_ = tmp / "gate_wt"
+    none_ = {"a gate's rig": _granted(py, rig_env(wt_)), "the gate's suite and the nightly": _granted(py, landing_env(ORCHARD_LOCAL=str(LOCAL), ORCHARD_STATE=str(suite_state()))),
+             "a duty frozen": _granted(py, dict(refresh_.environ(), ORCHARD_LOCAL=str(LOCAL), ORCHARD_NOW=str(int(time.time() * 1000) - 86400000))),
+             "a stale starter": _granted(py, dict(refresh_.environ(), ORCHARD_LOCAL=str(LOCAL), ORCHARD_SUP_PID="%d@%d" % (me_.pid, me_.born - 1))),
+             "a session's copy of a duty's words": _granted(py, dict(landing_env(ORCHARD_LOCAL=str(LOCAL)), ORCHARD_GRANT="world,own,books,kept"))}
+    fileio.write_text(pidf_, "%d@%d" % (me_.pid, me_.born - 1))       # the supervisor the pid file names no longer runs
+    none_["a duty whose supervisor is gone"] = _granted(py, dict(refresh_.environ(), ORCHARD_LOCAL=str(LOCAL)))
+    pidf_.unlink()
+    check("A PROCESS THE SUPERVISOR NAMES NO GRANT HOLDS NONE AND KEEPS NOTHING IN THE MACHINE'S KEPT ROOT, READ BACK FROM A REAL PROCESS: a gate's rig (its data root, the saved work and the "
+          "computer's home its hand state's), the gate's suite and the nightly, a duty's environment frozen, with a stale starter, under a supervisor that no longer runs, and a session that copies "
+          "a duty's words without its supervisor's pid file",
+          none_ == {k_: "-|" + (str((rig_state(wt_) / "local" / "proving" / "kept").resolve()) if k_ == "a gate's rig" else proving_k) for k_ in none_}, none_)
     stood_ = {"the nightly suite": _stood(py, landing_env()), "a gate's suite": _stood(py, dict(landing_env(), ORCHARD_LOCAL=str(LOCAL)))}
     check("THE LANDING'S SUITES STAND IN THE BACKGROUND, READ BACK FROM A REAL PROCESS (landing_env, the environment of the gate, its suite, the nightly and the warm)",
           stood_ == {"the nightly suite": env.BACKGROUND, "a gate's suite": env.BACKGROUND}, stood_)
