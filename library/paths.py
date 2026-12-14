@@ -129,7 +129,25 @@ def holds(*names):
     is one this code lays that the release answering does not name (new_locations). A stage of a duty that writes a location runs only where its
     process holds it; elsewhere it is the other writer's, and the process reads what that writer made."""
     at = locations()
-    return all(at[n][1] in _GRANT or (NEW in _GRANT and n in new_locations()) for n in names)
+    return all(at[n][1] in _GRANT or (NEW in _GRANT and n in (new_locations() or {})) for n in names)
+
+
+def answering(name):
+    """WHETHER THE LOCATION THIS CODE NAMES `name` IS THE ONE THE RELEASE ANSWERING READS: always, for a process holding nothing new; for one holding
+    "new", only when the answering release said its locations (new_locations) and this one is among them - what is not known is not answering."""
+    if NEW not in _GRANT:
+        return True
+    new = new_locations()
+    return new is not None and name not in new
+
+
+class Behind(Exception):
+    """A LOCATION THIS PROCESS READS AND DOES NOT WRITE IS BEHIND WHAT IT MUST HOLD: its writer has not brought it current. The pass that reads it
+    waits on that writer (it is asked again), it never takes the location as it is: `location` names it (locations())."""
+
+    def __init__(self, location, words):
+        super().__init__(words)
+        self.location = location
 
 
 _NEW = []
@@ -138,8 +156,8 @@ _NEW = []
 def new_locations():
     """THE LAID LOCATIONS THIS CODE NAMES THAT THE RELEASE ANSWERING DOES NOT, read once: this process's own locations against the answering
     release's own word (its /landing?do=page: its locations as its code names them, on ORCHARD_ANSWERING_PORT). A location of what an outside
-    source said is never new (it is filled by asking the source, which only the duty holding every word does); an answering release that does not
-    say its locations names nothing new here. -> {name: folder}."""
+    source said is never new (it is filled by asking the source, which only the duty holding every word does). -> {name: folder}, or None when the
+    answering release did not say its locations: nothing is known to be new, so nothing is held as new."""
     if not _NEW:
         _NEW.append(_new_against(_answering_locations()))
     return _NEW[0]
@@ -161,7 +179,7 @@ def _answering_locations():
 
 def _new_against(theirs):
     if theirs is None:
-        return {}
+        return None
     named = {Path(f).resolve() for f in theirs.values()}
     return {n: f for n, (f, _w, k) in locations().items() if k == LAID and Path(f).resolve() not in named}
 

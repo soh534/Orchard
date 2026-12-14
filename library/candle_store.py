@@ -1004,6 +1004,16 @@ def _mstate_path(size, root):
     return _root(root) / size / "@market.json"
 
 
+def market_laid(size, arch=None, root=None):
+    """WHETHER EVERY SECURITY'S FILE OF `size` HOLDS WHAT THE WHOLE-MARKET PACK HOLDS (refresh_market's own test, read and nothing written): a reader
+    that does not write the store asks this where its writer would bring the files up."""
+    try:
+        pb = os.path.getsize(arc.path_of(archive_size(size), pf.MARKET, arch))
+    except OSError:
+        return True
+    return _read_state(_mstate_path(size, root))["pack_bytes"] == pb
+
+
 def refresh_market(size, arch=None, root=None, progress=None):
     """EVERY SECURITY'S FILE OF `size` BROUGHT UP TO THE WHOLE-MARKET PACK (see the module's doc): the sessions whose holding frame moved
     since the state (newly held, or corrected) are written into the files of the securities that traded in them - and of those that did

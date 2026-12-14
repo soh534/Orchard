@@ -338,14 +338,18 @@ def version(size, set_name=SET):
 
 
 # ---------------------------------------------------------------- the facts ---------------------------------------------------------
-def _priced(sessions, root, log):
+def _priced(sessions, root, log, holds=lambda *names: True):
     """Every ticker's priced sessions in the candle store (the whole-market read, by scope): {ticker (dash form): (session indexes, closes
-    $)} - what the identity ledger is asked over, and the split guard's evidence."""
+    $)} - what the identity ledger is asked over, and the split guard's evidence. The store's files brought up to the archive's pack first where this
+    process writes the store (holds: paths.holds); where it does not, files short of the pack are its writer's to lay - paths.Behind."""
     import candle_store as cstore
     import ingest
     t0 = time.time()
     arch, store = ingest.places(root)[:2]
-    cstore.refresh_market("1D", arch, store)
+    if holds("store"):
+        cstore.refresh_market("1D", arch, store)
+    elif not cstore.market_laid("1D", arch, store):
+        raise paths.Behind("store", "the store's files do not hold every reply the archive holds: the store's writer has not laid them yet")
     cal = XT.Calendar.xnys()
     starts = np.array([a for a, _b in XT.stretches(cal, [(d, d) for d in sessions])], dtype=np.int64)   # each session's start: where its 1-day candle begins
     out = {}
@@ -452,22 +456,27 @@ def restate(log=print):
     return changed
 
 
-def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, progress=None, split_feed=None, ledger_read=False):
+def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, progress=None, split_feed=None, holds=lambda *names: True):
     """THE FACTS BUILD: the identity ledger brought current (identity.sync), the records (identity.records), the splits assigned
     (identity.assign_splits, the price guard on the store's closes), the index's membership by the security (sp500_universe.set_over), the reference and
     filing facts - each security's facts by moment, written to facts.json atomically. Raises ingest.StoreIncomplete when the store lacks
-    sessions its calendar names, IdentityIncomplete when the ledger could not be completed (the next pass asks again)."""
+    sessions its calendar names, IdentityIncomplete when the ledger could not be completed (the next pass asks again). holds (paths.holds):
+    what this process writes - where it does not hold the cache, the identity ledger is read as its holder keeps it and nothing is asked, and a ticker
+    it does not reach is paths.Behind; where it does not hold the store, the store's files are read as laid (_priced)."""
     import identity as idn
     import ingest
     import sp500_universe as spu
     cal = XT.Calendar.xnys()
     asked_at = time.time()
     sessions = ingest.sessions(root)                                           # complete by construction, or StoreIncomplete
-    closes_by = _priced(sessions, root, log)
+    closes_by = _priced(sessions, root, log, holds)
     priced = {t: ([sessions[int(j)] for j in jx], cl.tolist()) for t, (jx, cl) in closes_by.items()}
     t0 = time.time()
-    ledger, id_errors = idn.sync(priced, None if ledger_read else (fetch or ingest.Polygon()), sessions, root=ident_root, progress=progress, read_only=ledger_read)   # ledger_read: the ledger as its holder keeps it, nothing asked
+    asks = holds("cache")                                                      # the ledger asked and kept current where this process holds it; elsewhere read as its holder keeps it
+    ledger, id_errors = idn.sync(priced, (fetch or ingest.Polygon()) if asks else None, sessions, root=ident_root, progress=progress, read_only=not asks)
     missing_id = sorted(set(priced) - set(ledger))
+    if missing_id and not asks:
+        raise paths.Behind("cache", "%s of %d ticker(s) (first: %s): this pass waits on the ledger's holder" % (idn.BEHIND, len(missing_id), ", ".join(missing_id[:5])))
     if missing_id:
         raise IdentityIncomplete(f"{len(missing_id)} ticker(s) without an identity (first: {missing_id[:5]}; source errors: {id_errors[:2]})", missing_id)
     at = {d: j for j, d in enumerate(sessions)}
@@ -2354,9 +2363,9 @@ def stale(root=None):
     return None
 
 
-def build(log=print, progress=None, fetch=None, root=None, ledger_read=False):
-    """The facts when stale, then the world matrix at 1D when stale (ledger_read: the identity ledger read as its holder keeps it - a process that
-    does not hold the cache asks nothing and writes none of it). Returns what stands: names (the securities), through, coverage (the
+def build(log=print, progress=None, fetch=None, root=None, holds=lambda *names: True):
+    """The facts when stale, then the world matrix at 1D when stale (holds, paths.holds: what this process writes - one that does not hold the cache
+    asks nothing and writes none of it, one that does not hold the store lays none of its files: build_facts). Returns what stands: names (the securities), through, coverage (the
     facts' - the ones built now or the ones on disk), and the matrix built when it was."""
     out = {}
     WORLD.mkdir(parents=True, exist_ok=True)
@@ -2368,7 +2377,7 @@ def build(log=print, progress=None, fetch=None, root=None, ledger_read=False):
             s = stale(root) if r is not None else s
         if s is not None and s[0] == "facts":
             log(f"facts: {s[1]} - building")
-            f = build_facts(root=root, log=log, fetch=fetch, progress=progress, ledger_read=ledger_read)
+            f = build_facts(root=root, log=log, fetch=fetch, progress=progress, holds=holds)
             out["built_facts"] = True
             s = stale(root)
         f = load_facts()

@@ -177,6 +177,7 @@ def resolve(ticker, days, fetch, calendar, root=None, now=None):
     return segs, bounds
 
 
+BEHIND = "the ledger's holder has not seen its newest sessions"   # what a reader of the ledger that asks nothing says of a ticker the ledger does not reach (sync, read_only)
 SWEEP_DAYS = 30                                    # a ticker whose newest sessions were taken on trust is asked again at least this often
 
 
@@ -199,8 +200,10 @@ def sync(tickers, fetch, calendar, root=None, progress=None, now=None, read_only
     without a question (12,000 living tickers are not asked every day); an absence, a jump, a first sight, or SWEEP_DAYS since
     it was last looked at - asked. A transient failure leaves that ticker for the next pass (the fact-store contract). READ ONLY (a process that does
     not hold the ledger's location: a candidate's own pass making the world its code reads): nothing is asked and nothing written - a quiet
-    continuation is made in memory, a ticker the rule would ask is taken as the ledger holds it (its holder asks it), one it holds nothing of
-    is an error (the ledger's holder has not seen it yet)."""
+    continuation is made in memory, a ticker the rule would ask is taken as the ledger holds it only where its record reaches the ticker's newest
+    session (the holder asks it at every pass, or swept it there); any other - a record that stops short of the newest sessions, begins elsewhere, or
+    is not there - is an error, BEHIND: the ledger's holder has not seen its newest sessions, and its sessions after the record would belong to no
+    security (records() maps a piece to the candles between its from and to)."""
     folder = root or IDENT
     ci = {d: i for i, d in enumerate(calendar)}
     out = {}; todo = []; out_errors = []
@@ -219,11 +222,11 @@ def sync(tickers, fetch, calendar, root=None, progress=None, now=None, read_only
                 if not read_only:
                     fs.write(folder, t, dict({k: v for k, v in rec.items() if k != "fetched"}, segments=segs, last=days[-1]), now)
                 out[t] = (days, segs, rec["boundaries"]); continue
-        if read_only:
-            if rec and rec.get("segments"):
-                out[t] = (tickers[t][0], rec["segments"], rec["boundaries"])
+        if read_only:                                         # what the holder would ask: taken only where the ledger already reaches the ticker's newest session
+            if rec and rec.get("segments") and rec.get("first") == days[0] and rec.get("last") == days[-1]:
+                out[t] = (days, rec["segments"], rec["boundaries"])
             else:
-                out_errors.append((t, "the ledger holds nothing of it, and this process asks nothing"))
+                out_errors.append((t, BEHIND))
             continue
         todo.append(t)
     done = 0; errors = out_errors; lock = threading.Lock()
@@ -685,13 +688,16 @@ def _selftest():
             0 < c4 - c3 <= 2 and 0 < c5 - c4 <= 2 and len(r5["U"][1]) == 1, (c3, c4, c5))
         held_ = sorted((p_.name, p_.stat().st_mtime_ns, p_.stat().st_size) for p_ in root.iterdir())
         cr = f.calls
-        jump_ro = flat(days[:700]); jump_ro[650] = 40.0
-        r_ro, e_ro = sync({"T": (days, flat(days)), "U": (days[:700], jump_ro), "V": (days[:50], flat(days[:50]))}, None, days, root=root, read_only=True)
-        chk("READ ONLY, THE LEDGER AS ITS HOLDER KEEPS IT: a process that does not hold the cache asks nothing and writes nothing - a ticker the rule would ask is taken as "
-            "the ledger holds it, one it holds nothing of is an error in words, and every file of the ledger is as it was",
-            f.calls == cr and r_ro.get("T", (0, 0))[1] == r2["T"][1] and r_ro.get("U", (0, 0))[1] == fs.read(root, "U")["segments"] and "V" not in r_ro
-            and [t_ for t_, _w in e_ro] == ["V"] and "asks nothing" in (e_ro[0][1] if e_ro else "")
-            and sorted((p_.name, p_.stat().st_mtime_ns, p_.stat().st_size) for p_ in root.iterdir()) == held_, (f.calls, cr, e_ro))
+        quiet_ro = gapd + days[600:620]
+        jump_ro = gapd + days[600:700]; jump_px = flat(jump_ro); jump_px[-20] = 40.0
+        r_ro, e_ro = sync({"T": (days, flat(days)), "U": (quiet_ro, flat(quiet_ro)), "V": (days[:50], flat(days[:50]))}, None, days, root=root, read_only=True)
+        r_rb, e_rb = sync({"U": (jump_ro, jump_px)}, None, days, root=root, read_only=True)
+        chk("READ ONLY, THE LEDGER AS ITS HOLDER KEEPS IT: a process that does not hold the cache asks nothing and writes nothing - a record that reaches the "
+            "newest session is read, a quiet continuation is made in memory, and a ticker the ledger does not reach (a jump after its last, or nothing of it) "
+            "is BEHIND in words, never taken as held with its newest sessions belonging to no security; every file of the ledger is as it was",
+            f.calls == cr and r_ro.get("T", (0, 0))[1] == r2["T"][1] and (r_ro.get("U", (0, 0))[1] or [{}])[-1].get("to") == days[619] and "V" not in r_ro
+            and [t_ for t_, _w in e_ro] == ["V"] and "U" not in r_rb and e_rb == [("U", BEHIND)] and e_ro[0][1] == BEHIND
+            and sorted((p_.name, p_.stat().st_mtime_ns, p_.stat().st_size) for p_ in root.iterdir()) == held_, (f.calls, cr, e_ro, e_rb, r_ro.get("U")))
         later = dt.datetime(2030, 1, 1)
         r6, e6 = sync({"U": (gapd + days[600:650], flat(gapd + days[600:650]))}, f, days, root=root, now=later); c6 = f.calls
         chk("a ticker not looked at for longer than the sweep is asked about its newest session even when everything was quiet", c6 > c5, (c5, c6))
