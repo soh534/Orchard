@@ -13842,14 +13842,22 @@
     if (!/reference facts missing for 3 of 24000 names \(SPCX, XYZ, ZZT\)/.test(t)) { bad.push("facts missing: " + t); }
     t = render(Object.assign({}, base, { state: "waiting", through: last, store: { expected: 2168, present: 2167, missing: 0, through: last, tail_n: 1, tail_said: "2099-01-02 not asked yet (due since 01-02 16:30)" } }));
     if (!t.includes(" · 2099-01-02 not asked yet (due since 01-02 16:30)") || /awaiting/.test(t)) { bad.push("a session after the last held, in the server's words: " + t); }   // the chip says the server's one table (ingest.tail_said), never its own word
-    _expectedSession = () => "2099-12-31";                          // the BEHIND branch, rigged: a session the dataset cannot have - red, the count, the latest, the server's activity
-    t = render(Object.assign({}, base, { state: "building", through: last, store: { expected: 2167, present: 2167, missing: 0, through: last } }));
-    if (!/BEHIND · latest 2099-12-31 · building the dataset now/.test(t)) { bad.push("behind: " + t); }
-    if (!/The server refreshes every 5 min/.test(el.title)) { bad.push("behind, its cadence unsaid: " + el.title); }
-    const behindReached = Object.assign({}, base, { state: "current", through: last, store: { expected: 2167, present: 2167, missing: 0, through: last } });
-    delete behindReached.retry_s;                                    // behind on an instance that does no data work: nothing of its own refreshes, so no cadence is said
-    render(behindReached);
-    if (/refreshes every/.test(el.title)) { bad.push("behind with no work: " + el.title); }
+    // WHERE A SERVER ANSWERS IT COMPUTES WHAT IS EXPECTED, THE CHIP RENDERS IT (2026-12-15): a session closed by the page's clock and not in the dataset is the
+    // server's tail - each state in the server's words (ingest.tail_said), with and without the market's reply holding it, amber, never red, never "behind";
+    // a hole (state "missing") is a fault and red. The page's own clock verdict is the no-server case's alone.
+    _expectedSession = () => "2099-12-31";                          // a session the page's clock says has closed, the dataset cannot have
+    const red = () => el.innerHTML.includes(tone("down")) || el.innerHTML.includes("var(--down)");
+    for (const words of ["2099-12-31 settles at 12-31 16:30", "2099-12-31 not asked yet (due since 12-31 16:30)", "2099-12-31 not posted by the feed when asked at 12-31 16:35 (asked again every 120 s)"]) {
+      for (const shown of ["", "2099-12-31 shown from the feed as of 12-31 16:20 · "]) {
+        const said = shown ? words.replace("2099-12-31 ", shown) : words;
+        t = render(Object.assign({}, base, { state: "waiting", through: last, target: "2099-12-31", store: { expected: 2168, present: 2167, missing: 0, through: last, tail_n: 1, tail_said: said } }));
+        if (!t.includes("data → " + last + " · " + said) || /BEHIND|behind/.test(t) || red()) { bad.push("a tail state is the server's words, amber: " + t); }
+      }
+    }
+    t = render(Object.assign({}, base, { state: "missing", through: last, store: { expected: 2168, present: 2167, missing: 1, missing_first: ["2099-01-02"], through: last } }));
+    if (!/store missing 1 session \(2099-01-02\)/.test(t) || !red()) { bad.push("a hole is a fault, red: " + t); }
+    t = render(false);                                               // NO SERVER ANSWERS: the page's own clock verdict, as it always was
+    if (!/BEHIND · latest 2099-12-31/.test(t) || !red()) { bad.push("no server: the page's own verdict: " + t); }
     } finally { _expectedSession = _es; }
     const live = await fetch("/datastatus").then(r => r.json()).catch(() => null);
     const workSaid = live ? ["activity", "progress", "retry_s", "last_ok", "started", "facts", "edgar", "audit"].filter(k => k in live) : [];   // refresh.WORK_KEYS: the suite's server does no data work

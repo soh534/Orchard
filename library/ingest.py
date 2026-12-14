@@ -189,10 +189,13 @@ def _face(t):
 
 def tail_said(tail, most=3):
     """THE TAIL IN WORDS A PERSON READS, one table (the status, the chip, the audit say these): each session after the last held with its state
-    and its moment - when it settles, since when its ask is due, when the feed said it had not posted it."""
-    words = {NOT_SETTLED: "{s} settles at {at} (not asked before)", NOT_ASKED: "{s} not asked yet (due since {at})",
-             AWAITING: "{s} not posted by the feed when asked at {at} (asked again every %d s)" % UNPOSTED_COOLDOWN}
-    out = [words[e["state"]].format(s=e["session"], at=e["at"].replace("T", " ")[5:16]) for e in tail[:most]]
+    and its moment - when it settles, since when its ask is due, when the feed said it had not posted it - and, where the market's reply holds
+    it (store_status's "shown"), that the panes show it from the feed as of that reply's ask."""
+    words = {NOT_SETTLED: "settles at {at}", NOT_ASKED: "not asked yet (due since {at})",
+             AWAITING: "not posted by the feed when asked at {at} (asked again every %d s)" % UNPOSTED_COOLDOWN}
+    face = lambda t: t.replace("T", " ")[5:16]
+    out = [e["session"] + (" shown from the feed as of %s ·" % face(e["shown"]) if e.get("shown") else "") + " " + words[e["state"]].format(at=face(e["at"]))
+           for e in tail[:most]]
     return "; ".join(out + ([f"and {len(tail) - most} more"] if len(tail) > most else []))
 
 
@@ -225,6 +228,11 @@ def store_status(root=None, target=None):
             tail.append({"session": d, "state": AWAITING, "at": answers[d]})
         else:
             tail.append({"session": d, "state": NOT_ASKED, "at": _face(due)})
+    replies = [cstore.market_tail(z, places(root)[1]) for z in cstore.sizes(places(root)[0]) if cstore.market(z, places(root)[0])]   # THE MARKET'S REPLY: what the panes show of a session the store does not hold yet (none on a frozen instance, none once the pack holds it)
+    for e in tail:
+        asked = [r[1] for r in replies if r is not None and r[0] == e["session"]]
+        if asked:
+            e["shown"] = _face(max(asked))
     stray = sorted(pset - set(sess))                    # day files the calendar does not name: still real sessions
     return {"expected": sum(1 for d in sess if arc.settled_at(d, cal) <= now_t), "present": len(present), "missing": missing, "tail": tail,
             "stray": len(stray), "splits_read": sum(len(v) for v in (_read_json(root / "splits_feed.json", {}).get("rows") or {}).values()),
@@ -1021,6 +1029,20 @@ def _selftest():
                 fails.append(f"an unposted session did not land after the cooldown, or its answer stayed on record: {rep} {feed_answers(root)}")
         finally:
             XT._PINNED = pin_was
+        # (d2) WHAT THE PANES SHOW IS THE SERVER'S TO SAY: the market's reply holding the session after the last held (candle_store.market_tail) is
+        #      the tail entry's "shown" - the moment that reply was asked - and its words say so; no reply, nothing shown
+        root = fresh("d2")
+        fk = _Fake(S); fk.unposted = {S[-1]}
+        sync(root=root, fetch=fk, now=now, target=tgt)
+        bare = store_status(root, tgt)["tail"]
+        z = [z for z in cstore.sizes(places(root)[0]) if cstore.market(z, places(root)[0])][0]
+        asked_r = XT.now_ns()
+        cstore.put_reply(z, S[-1], XT.Calendar.xnys().open(S[-1]), asked_r, list(fk.tickers),
+                         cstore.encode([fk.bar(t, S[-1]) for t in fk.tickers], z, "the rig's reply", XT.Calendar.xnys()), places(root)[1])
+        shown = store_status(root, tgt)["tail"]
+        if (len(bare) != 1 or "shown" in bare[0] or len(shown) != 1 or shown[0].get("shown") != _face(asked_r)
+                or "%s shown from the feed as of %s · not posted by the feed" % (S[-1], _face(asked_r).replace("T", " ")[5:16]) not in tail_said(shown)):
+            fails.append(f"THE MARKET'S REPLY HOLDING THE SESSION AFTER THE LAST HELD IS SAID IN THE TAIL: without {bare}, with {shown} - {tail_said(shown)}")
         # (t) the target flips to 'today' at 16:00 EASTERN in both DST and standard time
         if latest_expected_session(dt.datetime(2026, 1, 14, 20, 30, tzinfo=dt.timezone.utc)) != dt.date(2026, 1, 13):     # 15:30 EST: still yesterday
             fails.append("target flipped before the close in EST")

@@ -1182,7 +1182,7 @@ function dataStatusModel() {                         // THE DATA CHIP'S VIEW-MOD
   const checkedAt = (d && d.checked) ? new Date(d.checked) : null;
   const checkedTxt = checkedAt ? checkedAt.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }) : "";   // the moment it was checked, with its date
   const srv = _dsSeen === false ? " · no server" : checkedAt ? " · checked " + checkedTxt : "";
-  if (loc && loc.behind > 0) {                       // RED and loud — beats any "current" a stale status file claims
+  if (!d && loc && loc.behind > 0) {                 // NO SERVER ANSWERS (opened from disk, /datastatus unread): the page's own clock verdict, RED and loud. Where a server answers, it computes what is expected (refresh.reach) and the chip renders that
     const spr = d && d.progress;                     // ...but an honestly WORKING server shows its progress: the red fact + the live activity (a frozen status still renders bare BEHIND)
     const fixing = !d ? "" : d.state === "building" ? " · building the dataset now"
       : d.state === "syncing" ? " · syncing now — " + (spr && spr.total ? spr.done + " of " + spr.total + " " + (spr.phase || "sessions") : "checking the calendar")
@@ -1212,7 +1212,7 @@ function dataStatusModel() {                         // THE DATA CHIP'S VIEW-MOD
   // The status is DERIVED by refresh.py from real state (the store's completeness, the dataset's actual
   // through-date, the worker's phase + progress, the last error) — the chip renders it as-is: never
   // "rebuilding" after a failure, never "current" for sessions the chart can't show.
-  const dot = ({ current: tone("up"), waiting: tone("amber-2"), building: tone("amber-2"), syncing: tone("amber-2"), behind: tone("amber-2"), failed: tone("down") })[d.state] || tone("ink-5");
+  const dot = ({ current: tone("up"), waiting: tone("amber-2"), building: tone("amber-2"), syncing: tone("amber-2"), behind: tone("amber-2"), missing: tone("down"), failed: tone("down") })[d.state] || tone("ink-5");   // red is a fault and only a fault: a hole, a failure (an overdue ask is one)
   const st = d.store || {}, pr = d.progress;
   let msg = "data —";
   const fx = d.facts || {};
@@ -1229,7 +1229,7 @@ function dataStatusModel() {                         // THE DATA CHIP'S VIEW-MOD
     msg = "data → " + d.through;                   // the DATASET's last session — what this page can actually read
     if (d.state === "waiting" && fx.missing) { msg += " · reference facts missing for " + fx.missing + " of " + fx.expected + " names" + (fx.missing_first && fx.missing_first.length ? " (" + fx.missing_first.join(", ") + (fx.missing > fx.missing_first.length ? "…" : "") + ")" : ""); }   // prices current, facts not: sizes/types/names unknown for those — NOT "current"
     else if (d.state === "waiting" && d.edgar && (d.edgar.earn_missing || d.edgar.quarters_missing)) { msg += " · EDGAR facts missing: " + d.edgar.earn_missing + " earnings-date, " + d.edgar.quarters_missing + " quarterly-filing records of " + d.edgar.expected + " names"; }
-    else if (d.state === "waiting" && st.missing && st.missing_first && st.missing_first.length) { msg += " · store missing " + st.missing + " session" + (st.missing > 1 ? "s" : "") + " (" + st.missing_first.join(", ") + (st.missing > st.missing_first.length ? "…" : "") + ")"; }   // a HOLE blocks every rebuild: name it, don't just count it
+    else if (d.state === "missing" && st.missing && st.missing_first && st.missing_first.length) { msg += " · store missing " + st.missing + " session" + (st.missing > 1 ? "s" : "") + " (" + st.missing_first.join(", ") + (st.missing > st.missing_first.length ? "…" : "") + ")"; }   // a HOLE blocks every rebuild: name it, don't just count it
     else if (d.state === "waiting" && st.tail_said) { msg += " · " + st.tail_said; }   // the sessions after the last held, in the server's one table of words (ingest.tail_said): not settled, not asked yet, awaiting the feed
     if (d.state === "behind") { msg += " · store through " + (st.through || "?") + " — rebuild pending"; }
     msg += " · checked " + checkedTxt;                   // the moment with its date, never a bare HH:MM — "22:43" read identically six days later
