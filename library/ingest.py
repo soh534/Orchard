@@ -1087,7 +1087,7 @@ def _selftest():
             fact_file(ref2, t).unlink()
         fk.calls.clear(); fk.fail_after = 1
         rep = sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=3 * UNPOSTED_COOLDOWN), target=tgt)
-        landed = sorted(f.stem for f in ref2.glob("*.json") if not f.name.startswith("_"))   # the folder's index is bookkeeping, not a record
+        landed = sorted(fact_ticker(f.name) for f in ref2.glob("*.json") if not f.name.startswith("_"))   # the folder's index is bookkeeping, not a record
         if len(landed) != 3 or any(f.suffix == ".tmp" for f in ref2.iterdir()):
             fails.append(f"an interrupted facts pass left {landed} + temps {[f.name for f in ref2.glob('*.tmp')]}")
         fk.fail_after = None; fk.calls.clear()
