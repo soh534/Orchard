@@ -110,12 +110,33 @@ def dataset_stale():
 def stands():
     """WHETHER THE WORLD THIS CODE READS STANDS CURRENT, derived from the location itself by this code's own build rule (world.stale: the facts' builder,
     the store's sessions, the caches, the corrections, the index's list, the matrix reaching its records' last candle) - a read, never a builder's word
-    that it was filled -> {stands, why, world}. A read that fails is a world that does not stand, in its words."""
+    that it was filled -> {stands, why, world, builder: the code that builds it (world.builder)}. A read that fails is a world that does not stand, in its words."""
+    import world
+    builder = world.builder()
     try:
         s = dataset_stale()
     except Exception as e:
-        return {"stands": False, "why": "the world could not be read: %s: %s" % (type(e).__name__, str(e)[:280]), "world": str(paths.WORLD)}
-    return {"stands": s is None, "why": None if s is None else "%s: %s" % s, "world": str(paths.WORLD)}
+        return {"stands": False, "why": "the world could not be read: %s: %s" % (type(e).__name__, str(e)[:280]), "world": str(paths.WORLD), "builder": builder}
+    return {"stands": s is None, "why": None if s is None else "%s: %s" % s, "world": str(paths.WORLD), "builder": builder}
+
+
+def fill():
+    """THE WORLD THIS CODE READS MADE TO STAND BY ITS OWN PASS (a candidate's, before its gate: the supervisor's Versions.make_world): the one pass
+    of the refresh, its stages run by what this process holds - the laid locations its code names that the release answering does not, and the
+    kept root - so it writes its own world and kept derivations and reads everything shared; then its cubes' lays, until the world stands.
+    -> True when it stands; its last line is the verdict as json ({stands, why}), why in the pass's own words when it does not."""
+    was = stands()
+    print("making the world this code reads (%s): %s" % (paths.WORLD, "it stands" if was["stands"] else was["why"]), flush=True)
+    _worker()
+    now = stands()
+    if now["stands"]:
+        for name in ("lays", "cubes"):                             # the cubes its pass laid, to their end (the books are the next reader's)
+            t = _w.get(name)
+            if t is not None:
+                t.join()
+    err = (_w.get("error") or {}).get("msg")
+    print(_json.dumps({"stands": now["stands"], "why": None if now["stands"] else (err or now["why"]), "world": now["world"]}), flush=True)
+    return now["stands"]
 
 
 CANDLE_SET = "world"
@@ -140,8 +161,9 @@ def candle_stretches():
 STAGES = {"S&P list": ("cache",),                                       # WHAT EACH STAGE OF THE PASS WRITES, by the locations paths names (paths.locations)
           "market's reply": ("archive", "store"),
           "sync": ("archive", "ingest", "cache", "store", "archive index"),
-          "build": ("world", "cache"),                                       # the facts, the matrix - and the identity ledger the facts' build keeps current
-          "world's derivations": ("world", "store", "kept root"),        # the cubes and the store's files laid, the memberships and the books kept
+          "build": ("world",),                                               # the facts, the matrix; the identity ledger they read is kept current only where the cache is held (build_world)
+          "store's files": ("store",),                                       # the store's files brought up after each pass's replies
+          "world's derivations": ("world", "kept root"),                     # the cubes laid, the memberships and the books kept
           "candles": ("archive",)}
 _UNHELD = set()
 
@@ -217,7 +239,7 @@ def _worker():
         write_status()
         t0 = _time.time()
         import world
-        r = world.build(progress=lambda done, total: prog(done, total, "securities identified"))
+        r = world.build(progress=lambda done, total: prog(done, total, "securities identified"), ledger_read=not paths.holds("cache"))   # a process not holding the ledger reads it as its holder keeps it
         _w["build"] = dict(r, when=_dt.datetime.now().isoformat(timespec="seconds"), secs=round(_time.time() - t0))
         print(f"the world rebuilt in {_time.time() - t0:.0f}s ({r})", flush=True)
         check_newest()
@@ -346,7 +368,7 @@ def _cubes():
         log = lambda line: print(line, flush=True)
         asked, asked_files = _asked_cubes(log)
         f = _w.get("files")
-        if f is None or not f.is_alive():                  # A READER NEVER WRITES A NAME'S FILE (2026-11-04): after every pass's replies, never held by the books
+        if runs("store's files") and (f is None or not f.is_alive()):   # A READER NEVER WRITES A NAME'S FILE (2026-11-04): after every pass's replies, never held by the books
 
             def files():
                 rep = cs.bring_up(log, asked=sorted(asked_files))
@@ -365,7 +387,8 @@ def _cubes():
             return
 
         def run():
-            f.join()                                       # the files first, the cubes laid from them, the books reading those
+            if f is not None:
+                f.join()                                   # the files first, the cubes laid from them, the books reading those
             world.bring_up_cubes(dict(asked), log=log)
             books = _w.get("books")
             if books is None or not books.is_alive():     # A BOOK NEVER HOLDS A CUBE (2026-11-05: from 03:01 to 03:33 no cube moved, the books running on new facts in this thread): reading what was just kept, beside the next pass
@@ -869,7 +892,7 @@ def _selftest():
         ingest_o.sync = lambda progress=None: {}
         store_o = [{"missing": 0, "present": 1}]
         ingest_o.store_status = lambda: store_o[0]
-        world_rig.build = lambda progress=None: (order_p.append("build"), {})[1]
+        world_rig.build = lambda progress=None, ledger_read=False: (order_p.append("build"), {})[1]
         globals()["check_newest"] = lambda: order_p.append("newest")   # the check after a build, its own proof below on a hand world
         world_rig.keep_members = lambda log=None: order_p.append("memberships")
         audit_o.run = lambda: (order_p.append("audit"), (0, 0, None))[1]
@@ -1168,6 +1191,30 @@ def _selftest():
           "" if ok else (differ, named[1].get("world"), st_, (r_st.stderr or "")[-300:], cur_, bad_))
     if not ok:
         fails.append("each code says its locations")
+    # WHAT IS IN GIT IS THE CODE: a fresh checkout of this code (its files dated now) on a hand world whose facts this code built says its facts stand
+    # (it reaches the matrix); the same checkout with other confirmed corrections says the builder changed - never a file's time of the checkout
+    import shutil as _sh
+    import world as _wo
+    fresh = hand / "fresh"
+    for d_ in ("app", "library"):
+        _sh.copytree(ROOT / d_, fresh / d_, ignore=_sh.ignore_patterns("__pycache__"))
+    wf = hand / "local" / "derived" / "world" / "facts.json"
+    wf.parent.mkdir(parents=True, exist_ok=True)
+    wf.write_text(_json.dumps({"built": "2026-01-02T00:00:00", "code": _wo._facts_code(), "securities": [], "span": [0, 1]}), encoding="utf-8")
+    _os.utime(wf, (1000.0, 1000.0))
+
+    def fresh_stands():
+        r_ = subprocess.run([sys.executable, str(fresh / "app" / "refresh.py"), "--stands"], cwd=str(fresh / "app"), capture_output=True, text=True, timeout=300, env=on)
+        return _json.loads((r_.stdout or "").strip().splitlines()[-1]) if (r_.stdout or "").strip() else {"why": (r_.stderr or "")[-300:]}
+    same_ = fresh_stands()
+    cf = fresh / "library" / "data" / "corrections.json"
+    cf.write_text(cf.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    other_ = fresh_stands()
+    ok = (same_.get("why") or "").startswith("matrix:") and other_.get("why") == "facts: the builder changed"
+    print(("PASS  " if ok else "FAIL  ") + "WHAT IS IN GIT IS THE CODE, READ BACK FROM REAL PROCESSES: a fresh checkout of this code, its files dated now, on a hand world whose facts this code built, "
+          "says its facts stand; the same checkout with other confirmed corrections says the builder changed", "" if ok else (same_, other_))
+    if not ok:
+        fails.append("what is in git is the code")
     list_now = list_held()
     print(("PASS  " if list_now == list_was else "FAIL  ") + "THE RIG LEFT THE MACHINE'S S&P LIST UNTOUCHED: the default folder of the public tables' replies (paths.INDEX_LIST) holds after the rig what it held before it",
           "" if list_now == list_was else ("came: %s, went: %s" % (sorted(set(list_now) - set(list_was)), sorted(set(list_was) - set(list_now)))))
@@ -1186,6 +1233,8 @@ def _selftest():
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
         sys.exit(0 if _selftest() else 1)
+    if "--fill" in sys.argv:                                    # the world this code reads made to stand by its own pass (fill)
+        sys.exit(0 if fill() else 1)
     if "--stands" in sys.argv:                                  # whether the world this code reads stands current: a read (stands)
         print(_json.dumps(stands()))
         sys.exit(0)
