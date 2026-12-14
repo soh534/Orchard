@@ -1541,12 +1541,7 @@ def _rig_held_outright(chk):
             return "no such security"
         except ValueError:
             return "named none"
-    was_m = dq.moved_to
-    dq.moved_to = lambda sid, ds_=None: None
-    try:
-        got = (said({"benchmark": "S@1"}), said({"benchmark": "S"}), said({}), said({"bench": "S@1"}))
-    finally:
-        dq.moved_to = was_m
+    got = (said({"benchmark": "S@1"}), said({"benchmark": "S"}), said({}), said({"bench": "S@1"}))
     chk("THE BENCHMARK IS A SECURITY BY ITS ID, IN A FIELD OF ITS OWN: an id stands; a ticker is refused (it names whoever holds it today); an ask naming none has no line, and the old field (bench) is read by nothing",
         got == ("S@1", "no such security", None, None), got)
 

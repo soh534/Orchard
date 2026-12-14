@@ -442,30 +442,28 @@
     log(ok, "a pane behind a tab asks nothing: the List behind another pane's tab asks no rows as the moment moves, its last rows stand, and its tab's click asks for the moment it shows", note);
   });
 
-  await step("a kept id the world no longer has is said in words where it is asked: the chart's pick, the Signal test's stock, a candle ask; the current id offered where the ledger joined it, charted only by a click", async () => {
+  await step("a kept id is said in words where no security carried its ticker on its day: the chart's pick, the Signal test's stock, a candle ask; an id whose security stands under another id charts that security", async () => {
     let ok = false, note = "";
-    const was = { tk: selectedTicker, dock: { ..._dockOpen }, stack: stackMode, fetch: window.fetch }, GONE = "GONE@2020-01-01", JOINED = "OLD@2020-01-01", NOW = ID.AAPL;
+    const was = { tk: selectedTicker, dock: { ..._dockOpen }, stack: stackMode }, GONE = "GONE@2020-01-01", NOW = ID.AAPL, LATER = NOW.split("@")[0] + "@2020-06-01";   // LATER: Apple's ticker on a later day of Apple's own stretch - an id the world lists under no record, naming Apple
     const place = () => { const e = document.querySelector(".dplace"); return e ? e.textContent : ""; };
     try {
       const r0 = await (await fetch("/members?find=" + encodeURIComponent(GONE))).json();
       const c0 = await (await fetch("/candles?ticker=" + encodeURIComponent(GONE) + "&res=1D&eth=0")).json();
       const b0 = await (await fetch("/backtest?strategy=signal&W=21&t0=1514869200000&t1=" + _life[1] + "&res=1D&benchmark=" + encodeURIComponent(held("SPY")) + "&spec=sma:50&ticker=" + encodeURIComponent(GONE))).json();
-      const words = GONE + " is not in the world", served = r0.said === words && r0.now == null && c0.error === words && b0.error === words;
+      const words = GONE + " is not in the world", served = r0.said === words && c0.error === words && b0.error === words;
       stackMode = false; _dockOpen.chart = true; selectedTicker = GONE; paint();
       const saidGone = await until(() => { paint(); return place().includes(words); }, 30000);
-      const noneOffered = !document.querySelector(".dplaceGo");
-      window.fetch = (u, o) => String(u).startsWith("/members?find=" + encodeURIComponent(JOINED)) ? Promise.resolve(new Response(JSON.stringify({ members: [], said: JOINED + " is now " + NOW, now: NOW }))) : was.fetch(u, o);   // the server's reply for an id the ledger joined (its own rig: dataset_query)
-      _fetchErr = null; selectedTicker = JOINED; paint();
-      const saidJoined = await until(() => { paint(); return place().includes(JOINED + " is now " + NOW); }, 30000);
-      const stood = selectedTicker === JOINED;                                   // offered, never swapped in unasked
-      const go = document.querySelector(".dplaceGo"), offered = !!go && go.textContent.includes(NOW);
-      if (go) { go.click(); paint(); }
+      const r1 = await (await fetch("/members?find=" + encodeURIComponent(LATER))).json();
+      const c1 = await (await fetch("/candles?ticker=" + encodeURIComponent(LATER) + "&res=1D&eth=0")).json();
+      const c2 = await (await fetch("/candles?ticker=" + encodeURIComponent(NOW) + "&res=1D&eth=0")).json();
+      const answered = (r1.members || []).length === 1 && r1.members[0].t === NOW && !c1.error && JSON.stringify(c1.candles) === JSON.stringify(c2.candles) && (c2.candles || []).length > 0;
+      _fetchErr = null; selectedTicker = LATER; paint();
       const charted = await until(() => { paint(); return selectedTicker === NOW && chartable(NOW); }, 30000);
-      ok = served && saidGone && noneOffered && saidJoined && stood && offered && charted;
-      note = "the server's words the same at three asks " + served + " (" + JSON.stringify([r0.said, c0.error, b0.error]).slice(0, 120) + ") · gone: said at the pick " + saidGone + ", nothing offered " + noneOffered + " · joined: said " + saidJoined + ", the pick stood " + stood + ", offered " + offered + ", charted on the click " + charted + " · '" + place().slice(0, 80) + "'";
+      ok = served && saidGone && answered && charted;
+      note = "the server's words the same at three asks " + served + " (" + JSON.stringify([r0.said, c0.error, b0.error]).slice(0, 120) + ") · gone: said at the pick " + saidGone + " · " + LATER + ": the server answers " + NOW + " and its candles " + answered + ", the pick charts it " + charted + " · '" + place().slice(0, 80) + "'";
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
-    finally { window.fetch = was.fetch; _fetchErr = null; _fetchNow = null; _fetchWant = null; selectedTicker = was.tk; stackMode = was.stack; Object.assign(_dockOpen, was.dock); paint(); }
-    log(ok, "a kept id the world no longer has is said in words where it is asked: the chart's pick, the Signal test's stock, a candle ask; the current id offered where the ledger joined it, charted only by a click", note);
+    finally { _fetchErr = null; _fetchWant = null; selectedTicker = was.tk; stackMode = was.stack; Object.assign(_dockOpen, was.dock); paint(); }
+    log(ok, "a kept id is said in words where no security carried its ticker on its day: the chart's pick, the Signal test's stock, a candle ask; an id whose security stands under another id charts that security", note);
   });
 
   await step("a wait spends the server's own time: a wait with no ask in flight runs on the wall and ends; an ask in flight spends nothing until its reply says what it cost, and never faster than the wall; every reply, forwarded or not, says its work and its end", async () => {
