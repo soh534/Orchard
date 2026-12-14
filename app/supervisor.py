@@ -3735,7 +3735,7 @@ sess = ingest.sessions()
 if step == "unlaid":                                      # the store's own record of what it laid, at every size, gone: its files are short of the archive's replies
     for p_ in Path(ingest.places()[1]).glob("*/@market.json"):
         p_.unlink()
-pr = {t: ([sess[int(j)] for j in jx], c.tolist()) for t, (jx, c) in world._priced(sess, None, lambda *a: None).items()} if step != "unlaid" else {}
+pr = {t: ([sess[int(j)] for j in jx], c.tolist()) for t, (jx, c) in world._priced(sess, None, lambda *a: None)[0].items()} if step != "unlaid" else {}
 short = {"make": {"AAA": 2, "BBB": 4}, "ledger": {"BBB": 0}}.get(step, {})   # the ledger's holder: AAA two sessions short (a quiet stretch), BBB four (across its leap), then BBB brought up
 hist = {t: [(sess[0], {"figi": "F-" + t, "cik": str(i + 1), "name": t + " Corp"})] for i, t in enumerate(sorted(pr))}
 idn.sync({t: (pr[t][0][:len(pr[t][0]) - n], pr[t][1][:len(pr[t][1]) - n]) for t, n in short.items()}, idn._FakeIdentity(hist), sess) if short else None
