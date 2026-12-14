@@ -221,7 +221,7 @@ def sync(tickers, fetch, calendar, root=None, progress=None, now=None, read_only
                 out[t] = (days, segs, rec["boundaries"]); continue
         if read_only:
             if rec and rec.get("segments"):
-                out[t] = (days, rec["segments"], rec["boundaries"])
+                out[t] = (tickers[t][0], rec["segments"], rec["boundaries"])
             else:
                 out_errors.append((t, "the ledger holds nothing of it, and this process asks nothing"))
             continue
