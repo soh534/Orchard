@@ -724,9 +724,53 @@ def span_many(cal, t, size):
 
 
 def span(cal, t, size):
-    """The candle of `size` holding the moment t (nanoseconds): (start, end), or None in no trading day - span_many for one moment."""
-    s, e = span_many(cal, [t], size)
-    return None if int(s[0]) < 0 else (int(s[0]), int(e[0]))
+    """The candle of `size` holding the moment t (nanoseconds): (start, end), or None in no trading day - span_many's arithmetic for one
+    moment, on the calendar's own day lists (_day_lists): a reader asking at each step of a run asks no array of one (the rig holds the two
+    forms equal at sampled moments of every unit)."""
+    n, unit = size_of(size)
+    pre, op, cl, post = _day_lists(cal)
+    t = int(t)
+    k = bisect.bisect_right(pre, t) - 1
+    if k < 0 or t >= post[k]:
+        return None
+    if unit.length is not None:
+        if t < op[k]:
+            a, b = pre[k], op[k]
+        elif t >= cl[k]:
+            a, b = cl[k], post[k]
+        else:
+            a, b = op[k], cl[k]
+        w = n * unit.length
+        s = a + ((t - a) // w) * w
+        return s, min(s + w, b)
+    number, first, last = _group_lists(cal, unit, n)
+    g = number[k]
+    return pre[first[g]], post[last[g]]
+
+
+def _day_lists(cal):
+    """_day_arrays as Python lists of ints, kept on the calendar: the one-moment forms (span, day_of, price_end) read them without numpy."""
+    if getattr(cal, "_ns_lists", None) is None:
+        cal._ns_lists = tuple([int(x) for x in a] for a in _day_arrays(cal))
+        cal._ns_group_lists = {}
+    return cal._ns_lists
+
+
+def _group_lists(cal, unit, n):
+    """_groups as Python lists, kept on the calendar beside them."""
+    _day_lists(cal)
+    key = (unit.name, n)
+    if key not in cal._ns_group_lists:
+        cal._ns_group_lists[key] = tuple([int(x) for x in a] for a in _groups(cal, unit, n))
+    return cal._ns_group_lists[key]
+
+
+def day_of(cal, t):
+    """days_of for one moment: the calendar index of the trading day holding t, -1 for none."""
+    pre, _op, _cl, post = _day_lists(cal)
+    t = int(t)
+    k = bisect.bisect_right(pre, t) - 1
+    return k if (k >= 0 and t < post[k]) else -1
 
 
 def spans(cal, t0, t1, size, parts=(True, True, True)):
@@ -836,9 +880,17 @@ def price_ends(cal, ends):
     return np.where(cl >= 0, np.minimum(ends, cl), ends)
 
 
+def last_close(cal, end):
+    """last_closes for one candle (day_of on the calendar's day lists)."""
+    k = day_of(cal, int(end) - 1)
+    return _day_lists(cal)[2][k] if k >= 0 else -1
+
+
 def price_end(cal, end):
-    """price_ends for one candle."""
-    return int(price_ends(cal, [int(end)])[0])
+    """price_ends for one candle (last_close)."""
+    end = int(end)
+    cl = last_close(cal, end)
+    return min(end, cl) if cl >= 0 else end
 
 
 def session_on_or_before(date, cal=None):
@@ -1122,6 +1174,21 @@ def _selftest():
     reg = sorted({(int(a), int(b)) for a, b in zip(s_, e_) if a >= 0 and a >= cal.open(wall(int(a))[:10]) and b <= cal.close(wall(int(a))[:10])})
     lay &= spans(cal, a0, a1, "15m", parts=(False, True, False)) == reg
     chk("the candles laid out over three weeks (spans) are exactly the ones holding each minute in them, at 15 minutes, an hour, a trading day, a week and a month; the session alone keeps the candles inside it", lay)
+    one, off = True, []
+    probe = np.concatenate([every, every + 1, every - 1])
+    for sz in ("1m", "15m", "1h", "4h", "1D", "2D", "1W", "1M"):
+        s_, e_ = span_many(cal, probe, sz)
+        for t_, a_, b_ in zip(probe.tolist(), s_.tolist(), e_.tolist()):
+            if span(cal, t_, sz) != (None if a_ < 0 else (a_, b_)):
+                one = False
+                off.append((sz, t_))
+    k_, lc_, pe_ = days_of(cal, probe), last_closes(cal, probe), price_ends(cal, probe)
+    for t_, k1, l1, p1 in zip(probe.tolist(), k_.tolist(), lc_.tolist(), pe_.tolist()):
+        if (day_of(cal, t_), last_close(cal, t_), price_end(cal, t_)) != (k1, l1, p1):
+            one = False
+            off.append(("day", t_))
+    chk("THE ONE-MOMENT FORMS ARE THE MANY-MOMENT FORMS (span = span_many, day_of = days_of, last_close = last_closes, price_end = price_ends): at every minute of three weeks, a nanosecond either side, at sizes of minutes, hours, trading days, weeks and months - a run asks one moment at a time, never a different answer",
+        one, off[:5])
     refused = 0
     for bad in ("15x", "0m", "m", "1d", "", "1.5h"):
         try:

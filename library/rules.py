@@ -160,11 +160,27 @@ def entering(rule):
     return {(side, i) for side in ("buy", "sell") for i, ln in enumerate(rule.get(side) or []) if act_of(side, ln) == "enter"}
 
 
-def book_line(spec):
-    """The book's line a spec names ('position:held~s/1D' -> 'position:held'), or None."""
-    import indicators as _ind
+_OF_TEXT = {}                                                   # (the reading, a spec's text) -> its answer: a fact of the text, read once per process (a rule asks it at every step)
+
+
+def _of_text(read, spec):
+    """`read` of a spec's text, once per text: what a text says never changes, so a run's every step asks the dictionary, not the parser.
+    Anything but a text says nothing (None)."""
     if not isinstance(spec, str):
         return None
+    key = (read.__name__, spec)
+    if key not in _OF_TEXT:
+        _OF_TEXT[key] = read(spec)
+    return _OF_TEXT[key]
+
+
+def book_line(spec):
+    """The book's line a spec names ('position:held~s/1D' -> 'position:held'), or None."""
+    return _of_text(_book_line, spec)
+
+
+def _book_line(spec):
+    import indicators as _ind
     base = _ind.split_source(spec)[0]
     return base if base in BOOK else None
 
@@ -172,9 +188,11 @@ def book_line(spec):
 def family(spec):
     """The family whose words a line speaks, read off its spec's name (indicators.spec_name: a spec may have no parameters - wiggle)
     - None for one that speaks none."""
+    return _of_text(_family, spec)
+
+
+def _family(spec):
     import indicators as _ind
-    if not isinstance(spec, str):
-        return None
     if _ind.is_each(spec):                                     # A MEMBER'S LINE (each): the words of the line each member reads - a rule reads it for the member, on a group's chart
         return family(_ind.split_of(_ind.split_source(spec)[0])[1])
     if _ind.ratio_sep(spec) or book_line(spec):
