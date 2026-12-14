@@ -144,6 +144,11 @@ WIRE = None                                       # what wraps a wait on another
 WAITED = None                                     # who hears a lock's wait: (name, seconds) (derivations.waited sets itself here: an ask's log line names what it waited for)
 
 
+class Held(RuntimeError):
+    """A LOCK ANOTHER PROCESS HELD PAST THE WAIT: born of the moment, not of what was asked - an ask that failed on it is asked again (transient)."""
+    transient = True
+
+
 class FileLock:
     """ONE WRITER ACROSS PROCESSES (2026-09-28 in the minute store; 2026-10-08 the one lock, the candle archive's too): a lock file beside
     what it guards, held for a block - the live server, a verify instance (the gate's suite) and a fill share the price data. Windows:
@@ -174,7 +179,7 @@ class FileLock:
                     if self.check is not None:
                         self.check()
                     if self.wait is not None and time.time() - t0 > self.wait:
-                        raise RuntimeError("the lock %s was not released in %d s" % (self.path, self.wait))
+                        raise Held("the lock %s was not released in %d s" % (self.path, self.wait))
                 except BaseException:
                     self.fh.close()
                     raise
@@ -431,8 +436,8 @@ def _selftest():
         try:
             with FileLock(sl, wait=0.5):
                 second = "held it too"
-        except RuntimeError:
-            second = "waited"
+        except Held as ex:
+            second = "waited" if getattr(ex, "transient", False) is True else "waited, its failure not said to be of the moment"
         except OSError as ex:
             second = "was refused: %s" % ex
     if not held_in:
@@ -440,7 +445,7 @@ def _selftest():
     if (said_long, said_short) != ("3 of 9 made", "4 of 9"):
         fails.append("SAY / SAID: the holder's words are read by anyone, each say replacing the last (said %r then %r)" % (said_long, said_short))
     if second != "waited":
-        fails.append("THE FIRST BYTE: another locker opening the file at its end, past the holder's words, waits on the first byte (it %s)" % second)
+        fails.append("THE FIRST BYTE: another locker opening the file at its end, past the holder's words, waits on the first byte, and past its wait fails as born of the moment (Held, transient) (it %s)" % second)
     if said(sl) is not None or held(sl):
         fails.append("the lock's end clears its words and lets it go (said %r, held %r)" % (said(sl), held(sl)))
     if held(d / "never.lock") or said(d / "never.lock") is not None:

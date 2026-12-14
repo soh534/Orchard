@@ -1245,7 +1245,7 @@
     log(ok, "the equity chart reads the result against its comparison: the strategy's line and the comparison's opaque, every sleeve's at the context opacity, no width changed", note);
   });
   // A FAILED SET ASK IS SAID, NEVER AN EMPTY SET: rigged, the S&P 500 + macro membership at a fresh cursor answered once with a server's
-  // failure (a 502 with its words, as the compute child's unreachability came back live) - the treemap waits with the failure said and
+  // failure (a 502 with its words and transient, as the server says the compute child's unreachability) - the treemap waits with the failure said and
   // draws no tiles of no stocks; the failure, a transient one, is asked again and its names are drawn (a set holding no sector fund: a later step needs a fund the page holds no record of).
   await step("a failed set ask is said, never an empty set: the S&P 500 + macro membership answered with a server failure leaves the treemap waiting, the failure said and never '0 stocks'; asked again, its names are drawn", async () => {
     const fetch0 = window.fetch, uniWas = $("mapUniverse").value, curWas = _cur.map, mapWas = _dockOpen.map, said = new Set();
@@ -1254,7 +1254,7 @@
       _dockOpen.map = true; flush();
       const S2 = paneSlots("map"), t = S2.ends[S2.n - 333];
       window.fetch = (u, o) => {
-        if (!failed && /\/members\?set=sp500macro&at=/.test(String(u))) { failed += 1; return Promise.resolve(new Response(JSON.stringify({ error: "compute child unreachable (the rig)" }), { status: 502, headers: { "Content-Type": "application/json" } })); }
+        if (!failed && /\/members\?set=sp500macro&at=/.test(String(u))) { failed += 1; return Promise.resolve(new Response(JSON.stringify({ error: "compute child unreachable (the rig)", transient: true }), { status: 502, headers: { "Content-Type": "application/json" } })); }
         return fetch0(u, o);
       };
       $("mapUniverse").value = "sp500macro"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true }));
@@ -9425,7 +9425,7 @@
       window.fetch = (u, o) => {
         const su = String(u);
         if (su.startsWith("/derive?name=")) { asked.push({ u: su, at: performance.now() }); }
-        if (su.startsWith("/derive?name=" + encodeURIComponent(BROKE) + "&")) { return Promise.resolve(new Response(JSON.stringify({ error: "rigged: the server failed" }), { status: 500 })); }
+        if (su.startsWith("/derive?name=" + encodeURIComponent(BROKE) + "&")) { return Promise.resolve(new Response(JSON.stringify({ error: "rigged: the server failed", transient: true }), { status: 500 })); }
         return was.fetch(u, o);
       };
       await until(() => { const M = model(); return !!M && !M.wait; }, 120000);
@@ -9450,7 +9450,7 @@
       // the other stores: a server's failure is asked again, a refusal stands
       const rigStore = async (group, url) => {
         const hits = [], f0 = window.fetch;
-        window.fetch = (u, o) => { if (String(u).startsWith(url)) { hits.push(1); return Promise.resolve(new Response(JSON.stringify({ error: "rigged: the server failed" }), { status: 500 })); } return f0(u, o); };
+        window.fetch = (u, o) => { if (String(u).startsWith(url)) { hits.push(1); return Promise.resolve(new Response(JSON.stringify({ error: "rigged: the server failed", transient: true }), { status: 500 })); } return f0(u, o); };
         try {
           pick(was.size); $("mapGroup").value = group; $("mapGroup").dispatchEvent(new Event("input")); paint();
           const first = await until(() => { paint(); return hits.length >= 1; }, 15000);
@@ -9474,14 +9474,18 @@
     }
     log(ok, "a refusal is an answer, a failure holds only its own ask: a measure the server refuses is said at the pane in its words and on the status line with what the tiles still show, asked once, the next input's ask goes at once, back on it nothing is asked; a server's failure says it failed, is asked again and holds no other ask back", note);
   });
-  await step("a server's failure is not remembered like an answer: said, and asked again by whoever reads its address, the run landing in its place; a refusal stands until the ask changes, its words whole", async () => {
+  // A FAILURE BORN OF THE MOMENT IS THE SERVER'S WORD: a reply the server marks transient is said whole and asked again by whoever reads its
+  // address, the run landing in its place; an error it does not mark - a 500 holding a refusal of the ask, a 4xx - is the answer to its ask:
+  // its words whole at the address, never asked again by itself (the old door marked every 5xx transient and asked it again every 5 s).
+  await step("a failure the server says is of the moment is said and asked again by whoever reads its address, the run landing in its place; an error it does not mark, a 500 or a 4xx, is the answer to its ask: its words whole, never asked again by itself", async () => {
     const fetch0 = window.fetch, words = "RuntimeError: the words of a failure, longer than any line was ever cut at, whole on the pane that asked for them";
-    let ok = false, note = "", asks = { fail: 0, refuse: 0 };
+    let ok = false, note = "", asks = { fail: 0, refuse: 0, five: 0 };
     try {
       window.fetch = (u, o) => {
         const su = String(u);
-        if (su.startsWith("/rig-failure")) { asks.fail++; return Promise.resolve(asks.fail === 1 ? new Response(JSON.stringify({ error: words }), { status: 500 }) : new Response(JSON.stringify({ made: true }), { status: 200 })); }
+        if (su.startsWith("/rig-failure")) { asks.fail++; return Promise.resolve(asks.fail === 1 ? new Response(JSON.stringify({ error: words, transient: true }), { status: 500 }) : new Response(JSON.stringify({ made: true }), { status: 200 })); }
         if (su.startsWith("/rig-refusal")) { asks.refuse++; return Promise.resolve(new Response(JSON.stringify({ error: words }), { status: 400 })); }
+        if (su.startsWith("/rig-five")) { asks.five++; return Promise.resolve(new Response(JSON.stringify({ error: words }), { status: 500 })); }
         return fetch0(u, o);
       };
       const S = lazyStore((p) => "/rig-" + p, d => d, null);
@@ -9490,16 +9494,46 @@
       const said = S.at("failure"), failedWhole = !!said.err && said.err === words && said.transient === true;
       await until(() => { const e = S.ensure("failure"); return !!e && !e.loading && !e.err; }, 15000);
       const landed = S.at("failure").made === true && asks.fail === 2;
-      S.ensure("refusal");
-      await until(() => { const e = S.at("refusal"); return !!e && !e.loading; }, 5000);
+      S.ensure("refusal"); S.ensure("five");
+      await until(() => { const e = S.at("refusal"), f = S.at("five"); return !!e && !e.loading && !!f && !f.loading; }, 5000);
       await new Promise(r => setTimeout(r, 6000));
-      S.ensure("refusal");
+      S.ensure("refusal"); S.ensure("five");
       const stood = S.at("refusal").err === words && !S.at("refusal").transient && asks.refuse === 1;
-      ok = failedWhole && landed && stood;
-      note = "the failure said whole " + failedWhole + ", asked again and landed " + landed + " (" + asks.fail + " asks) · the refusal stands " + stood + " (" + asks.refuse + " ask)";
+      const fiveStood = S.at("five").err === words && !S.at("five").transient && asks.five === 1;
+      ok = failedWhole && landed && stood && fiveStood;
+      note = "the transient failure said whole " + failedWhole + ", asked again and landed " + landed + " (" + asks.fail + " asks) · the 4xx refusal stands " + stood + " (" + asks.refuse + " ask) · the 500 the server did not mark transient stands, its words whole " + fiveStood + " (" + asks.five + " ask)";
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
     finally { window.fetch = fetch0; }
-    log(ok, "a server's failure is not remembered like an answer: said, and asked again by whoever reads its address, the run landing in its place; a refusal stands until the ask changes, its words whole", note);
+    log(ok, "a failure the server says is of the moment is said and asked again by whoever reads its address, the run landing in its place; an error it does not mark, a 500 or a 4xx, is the answer to its ask: its words whole, never asked again by itself", note);
+  });
+  // A RUN THE SERVER REFUSED IS SAID AT THE STRATEGY PANE IN ITS WORDS, AND ASKED ONCE: the pane's run answered with a 500 holding a refusal
+  // and no transient (as a run reading what no identity covers was answered) - its words untouched in the head's line (a < among them read
+  // as text) and whole where the run would be listed, and the run asked once in 12 s; the old door marked it transient and asked it again every
+  // few seconds, the head read the words as markup and nothing showed them whole.
+  await step("a run the server refused is said at the Strategy pane in its words and asked once: its words untouched in the head's line and whole below it, never asked again by itself", async () => {
+    const back = await stage({ chart: ID.SPY, panels: ["strategy"] }), fetch0 = window.fetch, pickWas = $("strategy").value, asked = [];
+    const words = "Unkept: ('rule-piece', '{the rule}', 'A@1', '1D') read what no identity of its stage covers: [('line', 'bottom|rank~usp500(ret:5)~sA@1', '1D')] <the rig's words, untouched>";
+    let ok = false, note = "";
+    try {
+      _dockFocusPanel = "strategy"; paint();
+      window.fetch = (u, o) => { const su = String(u); if (su.startsWith("/backtest?")) { asked.push(su.replace(/[?&]job=[^&]*/, "")); return Promise.resolve(new Response(JSON.stringify({ error: words }), { status: 500, headers: { "Content-Type": "application/json" } })); } return fetch0(u, o); };
+      for (const S_ of [_btS, _btChartS]) { for (const k of Object.keys(S_.map)) { if (k.includes("strategy=netflow")) { delete S_.map[k]; S_.seq++; } } }   // a run of it held from an earlier step is asked again, of the rig
+      $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      const failed = await until(() => { paint(); return btModel.value.state === "failed"; }, 30000);
+      await new Promise(r => setTimeout(r, 12000)); paint();
+      const head = $("sideHead").querySelector(".btErr"), slot = head ? head.closest(".hslot") : null, whole = document.querySelector("#tradesList .btErrWhole");
+      const headSays = !!head && head.textContent === words && !!slot && slot.title.includes(words), wholeSays = !!whole && whole.textContent === words;
+      const perAddress = {}; asked.forEach(a => { perAddress[a] = (perAddress[a] || 0) + 1; });
+      const once = asked.length > 0 && Object.values(perAddress).every(n => n === 1);
+      ok = failed && headSays && wholeSays && once && btModel.value.state === "failed";
+      note = "the run failed " + failed + " · the head's line says the words untouched " + headSays + " · whole below it " + wholeSays + " · each address asked once in 12 s " + once + " (" + Object.values(perAddress).join(", ") + ") · the pane still says it " + (btModel.value.state === "failed");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+    finally {
+      window.fetch = fetch0;
+      for (const S_ of [_btS, _btChartS]) { for (const k of Object.keys(S_.map)) { if (S_.map[k] && S_.map[k].err === words) { delete S_.map[k]; delete _chanErr["store:" + k]; S_.seq++; } } }   // the rig's answer is no answer of the server's: the next ask of that run is made
+      $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); back();
+    }
+    log(ok, "a run the server refused is said at the Strategy pane in its words and asked once: its words untouched in the head's line and whole below it, never asked again by itself", note);
   });
   // ONE WISH IS ONE ASK (AN ASK IS STOPPED BY ITS ASKER ALONE): a need asks A on a store's slot and keeps asking it; an asker outside every
   // need asks B on the same slot four times a second, as the suite's own reads do; the server answers neither, its progress poll says each
