@@ -1101,6 +1101,13 @@ def _selftest():
         "buys back at 107.5; 0.5 x 100 + 45 = 95; a target at 1.1 sells at 110; a share from the fill on a stop or a limit, and a level beside a line in the fill, are refused",
         all(lin_lv) and px(sl) == [("BUY", 100, ""), ("SELL", 92.5, "stop")] and px(ss) == [("SELL", 100, ""), ("BUY", 107.5, "stop")] and px(sb) == [("BUY", 100, ""), ("SELL", 95, "stop")]
         and px(sk) == [("BUY", 100, ""), ("SELL", 110, "take")] and len(refused_) == 4, (px(sl), px(ss), px(sb), px(sk), refused_))
+
+    def kb(scale_):
+        bk = Book(); bk.seq = 1
+        od = Order("BUY", "STP", 100, children=(Child("SELL", "STP", scale=scale_, why="stop"),)); od.id = 1; bk.orders.append(od)
+        return bk.key()
+    chk("...THE LINE IS WHAT DECIDES THE FUTURE: two books equal but for an attached stop's scale (0.925, 0.92) have different keys; equal ones the same key",
+        kb(0.925) != kb(0.92) and kb(0.925) == kb(0.925), (kb(0.925), kb(0.92)))
     # SELLING IN PARTS (2026-10-17): a target at the fill + 10 selling half, a stop at the fill - 5 selling what remains
     pb = Order("BUY", "MOO", why="entry", children=(Child("SELL", "LMT", delta=10.0, part=0.5, why="tp1"), Child("SELL", "STP", delta=-5.0, why="stop")))
     o1 = one(pb, C(100, 111, 99, 105), cx=ctxm)

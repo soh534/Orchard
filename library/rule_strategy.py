@@ -3106,6 +3106,19 @@ def _selftest():
         "the stretch since entry is the fill alone (102 x 0.92 = 93.84: a low of 95 leaves it, a low of 93 reaches it there); after it, the candles from the one the buy filled "
         "in (bar 2's high 110 x 0.92 = 101.2, reached by bar 3's low of 100)",
         f_t1 == [(2, "in", 102.0), (3, "out", 101.2)] and f_t2 == [(2, "in", 102.0), (2, "out", 93.84)], (f_t1, f_t2))
+    # ...ONLY THE TRADED SECURITY'S OWN PRICE IS THE FILL, at any candle size: an indicator read since entry is not known at the entry decision
+    def run_o(line, rows):
+        cs, sr = mk(rows)
+        rule = {"buy": up100, "sell": [{"exec": "resting", "while": [W("low", "below", {"src": line, "take": "highest", "since": "entry", "add": {"k": -0.08, "src": line, "take": "highest", "since": "entry"}})]}]}
+        r = run_rule("T", rule, sr, cal, end=_rig_end(cal, cs[-1]["date"]))[0]
+        return [(b, a, round(px, 4)) for b, a, px, *_w in r["fills"]]
+    rows_o = head[:2] + [{"o": 102, "h": 104, "l": 93, "c": 95}, {"o": 96, "h": 97, "l": 90, "c": 96}] + calm
+    f_oI = run_o("sma:2", rows_o)
+    f_oW = run_o("high~s/1W", rows_o)
+    chk("...AN INDICATOR SINCE ENTRY IS NOT THE FILL, by hand: 'the low is below the highest SMA 2 since entry + -0.08 x it', bought at bar 2's open (102) - on the fill's own candle "
+        "nothing rests (its low of 93 would reach the fill x 0.92 = 93.84); from the next candle it prices as before: the SMA 2 of 98 on bar 2 x 0.92 = 90.16, reached by bar 3's "
+        "low of 90; the traded security's own high at weekly candles is its price at another size - the fill alone on the fill's own candle, sold there at 93.84",
+        f_oI == [(2, "in", 102.0), (3, "out", 90.16)] and f_oW == [(2, "in", 102.0), (2, "out", 93.84)], (f_oI, f_oW))
     # stop - the close below the highest high since entry + -1 x the ATR at entry - from the candle the buy filled in, never before it
 
     def run_t(rule, rows):
