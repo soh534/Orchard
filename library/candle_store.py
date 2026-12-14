@@ -1004,17 +1004,27 @@ def _mstate_path(size, root):
     return _root(root) / size / "@market.json"
 
 
+def _market_pack(size, arch):
+    """The size of the whole-market pack of `size` in the archive as it stands: what its files are laid from (None when there is none)."""
+    try:
+        return os.path.getsize(arc.path_of(archive_size(size), pf.MARKET, arch))
+    except OSError:
+        return None
+
+
+def _laid(st, pb):
+    """WHETHER A MARKET STATE HOLDS THE PACK: every reply the pack held when the files were last brought up - the one test (refresh_market, market_laid)."""
+    return st["pack_bytes"] == pb
+
+
 def market_laid(size, arch=None, root=None, lays=False):
     """WHETHER EVERY SECURITY'S FILE OF `size` HOLDS WHAT THE WHOLE-MARKET PACK HOLDS: brought up first where the caller writes the store (lays:
-    refresh_market); where it does not, refresh_market's own test, read and nothing written."""
+    refresh_market); where it does not, the one test (_laid), read and nothing written."""
     if lays:
         refresh_market(size, arch, root)
         return True
-    try:
-        pb = os.path.getsize(arc.path_of(archive_size(size), pf.MARKET, arch))
-    except OSError:
-        return True
-    return _read_state(_mstate_path(size, root))["pack_bytes"] == pb
+    pb = _market_pack(size, arch)
+    return pb is None or _laid(_read_state(_mstate_path(size, root)), pb)
 
 
 def refresh_market(size, arch=None, root=None, progress=None):
@@ -1024,19 +1034,17 @@ def refresh_market(size, arch=None, root=None, progress=None):
     if XT.frozen():                                          # THE FROZEN WORLD: the market's state as it is, nothing rewritten
         return _read_state(_mstate_path(size, root))
     mk, asz = pf.MARKET, archive_size(size)
-    pack = arc.path_of(asz, mk, arch)
-    try:
-        pb = os.path.getsize(pack)
-    except OSError:
+    pb = _market_pack(size, arch)
+    if pb is None:
         return None
     sp = _mstate_path(size, root)
     st = _read_state(sp)
-    if st["pack_bytes"] == pb:
+    if _laid(st, pb):
         return st
     cal = XT.Calendar.xnys()
     with _writes(), fileio.FileLock(sp.with_suffix(".lock")):
         st = _read_state(sp)
-        if st["pack_bytes"] == pb:
+        if _laid(st, pb):
             return st
         held = arc.held(asz, mk, arch)
         fr = arc.frames(asz, mk, arch)

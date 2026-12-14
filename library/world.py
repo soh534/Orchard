@@ -466,7 +466,12 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
     import sp500_universe as spu
     cal = XT.Calendar.xnys()
     asked_at = time.time()
-    sessions = ingest.sessions(root)                                           # complete by construction, or StoreIncomplete
+    try:
+        sessions = ingest.sessions(root)                                       # complete by construction, or StoreIncomplete
+    except ingest.StoreIncomplete as e:
+        if holds("archive"):
+            raise
+        raise paths.Behind("archive", "%s: the archive's writer asks them" % e)   # a session closed and not yet asked is its writer's, never this pass's fault
     closes_by = _priced(sessions, root, log, holds)
     priced = {t: ([sessions[int(j)] for j in jx], cl.tolist()) for t, (jx, cl) in closes_by.items()}
     t0 = time.time()
@@ -2328,27 +2333,39 @@ def _newest_mtime(folder, keep):
 CACHE_MOVED = "a fact cache moved"
 
 
+def _moved(root=None):
+    """WHEN EACH SHARED THING THE FACTS' BUILD READS LAST MOVED, by the words stale() says when one moved past the facts -> {why: seconds}: the
+    index's list as the store mirrors it, the store's sessions (candle_store.market_state's changed_at), the split feed and the fact caches."""
+    import candle_store
+    import ingest
+    is_fact = lambda name: name.endswith(".json") and not name.startswith("_")
+    return {"the index's list moved": _newest_mtime(paths.INDEX_LIST, lambda n: n.endswith(".json")),
+            "the store's sessions moved": candle_store.market_state("1D", ingest.places(root)[1]).get("changed_at") or 0.0,
+            CACHE_MOVED: max(_newest_mtime(paths.INGEST, lambda n: n == "splits_feed.json"), _newest_mtime(paths.EARN, is_fact), _newest_mtime(paths.QUARTERS, is_fact), _newest_mtime(paths.REF, is_fact))}
+
+
+def read_now(root=None):
+    """WHAT THE WORLD'S BUILD READS, AS IT STANDS NOW -> a value equal at two moments exactly when nothing it reads moved between them: each shared
+    thing's last move (_moved) and the newest session the archive holds (a reply laid into no file yet moves nothing else). A process that made a
+    world from what it read compares this before and after."""
+    import ingest
+    return dict(_moved(root), archive=ingest.store_status(root)["through"])
+
+
 def stale(root=None):
     """What must be rebuilt: ('facts', why) when the facts are missing, the code that builds them changed (with the curated facts in git it reads: a confirmed correction, a succession), the index's list as the store mirrors it, the store's
     sessions (candle_store.market_state's changed_at), the split feed or a fact cache (earnings, EPS, reference) moved past them;
     ('matrix', why) when the world matrix is missing, belongs to other facts, or its last candle is no longer where its records reach (_laid_end:
     a candle seen through since, or a reach stepped back); None when current."""
-    import candle_store
-    import ingest
     f = facts_path()
     if not f.exists():
         return ("facts", "no facts yet")
     fm = fileio.stat(f).st_mtime
     if load_facts().get("code") != _facts_code():
         return ("facts", "the builder changed")
-    if _newest_mtime(paths.INDEX_LIST, lambda n: n.endswith(".json")) > fm:
-        return ("facts", "the index's list moved")
-    changed = candle_store.market_state("1D", ingest.places(root)[1]).get("changed_at") or 0.0
-    if changed > fm:
-        return ("facts", "the store's sessions moved")
-    is_fact = lambda name: name.endswith(".json") and not name.startswith("_")
-    if max(_newest_mtime(paths.INGEST, lambda n: n == "splits_feed.json"), _newest_mtime(paths.EARN, is_fact), _newest_mtime(paths.QUARTERS, is_fact), _newest_mtime(paths.REF, is_fact)) > fm:
-        return ("facts", CACHE_MOVED)
+    for why, at in _moved(root).items():
+        if at > fm:
+            return ("facts", why)
     j = matrix_json("1D", SET)
     if not j.exists():
         return ("matrix", "no world matrix yet")
