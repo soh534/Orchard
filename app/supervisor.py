@@ -92,6 +92,7 @@ MODES = {                                             # THE SUPERVISOR RUNS ONLY
     "--run": {"--port": int, "--server-port": int, "--no-trader": None},
     "--selftest": {},
     "--gate-list": {},                                # what this commit's gate runs (the running supervisor asks it of the commit under test)
+    "--gate-rigs": {"<worktree>": str},
     "--wait-alert": {"--from": int},
     "--set-notify": {},
     "--set-dev": {"<path>": str},
@@ -681,6 +682,60 @@ def rigs_left(wt):
     return out
 
 
+def gate_runs(wt, cmds, suite, kid_env, write, name):
+    """THE GATE'S RUN OF ITS LIST, ONE DEFINITION (the gate's, and a builder's before its push: --gate-rigs): each rig in its order on the one hand
+    state kid_env names (rig_env), stopped at the first red; then what any of them left there (rigs_left) is red, named; then the suite steps.
+    -> {ok, tail, rigs}."""
+    res = {"ok": True, "tail": [], "rigs": 0}
+    total = len(cmds) + len(suite)
+    for k_, cmd in enumerate(cmds + [None] + suite):
+        if cmd is None:                        # A RIG IS A PROOF ON HAND-MADE THINGS: every rig has run on the gate's one hand state - what any of them left there, or in the worktree's own .local (a child that fell back to the checkout's), is red here
+            left = rigs_left(wt)
+            if left:
+                res["ok"] = False
+                res["tail"] = ["the rigs left %d file(s) in the state they stood on - a rig keeps its hand-made things in its own folder and leaves nothing: %s" % (len(left), "; ".join(left[:20]))]
+                for ln in res["tail"]:
+                    write("  " + ln)
+                break
+            continue
+        write("%s: rig %d/%d %s" % (name, (k_ + 1 if k_ < len(cmds) else k_), total, (cmd[0] if isinstance(cmd, tuple) else " ".join(str(a) for a in cmd[1:]))))   # said as it starts: whoever follows the stream sees the wait move
+        if isinstance(cmd, tuple):
+            label, cmd, cenv, tmo = cmd
+        else:
+            label, cenv, tmo = " ".join(Path(str(a)).name if i == 0 else str(a) for i, a in enumerate(cmd))[:120], kid_env, 900
+        t1 = time.time()
+        r = run_rig([str(a) for a in cmd], str(wt), cenv, tmo)   # a rig past its timeout is ended with its whole process tree (the suite's servers included) and counted red
+        text = (r.stdout or "") + (r.stderr or "")
+        write("%s -> exit %d (%.0fs)" % (label, r.returncode, time.time() - t1))
+        if label == "suite":
+            for ln in text.splitlines()[-3:]:
+                write("  " + ln)
+        res["rigs"] += 1
+        if r.returncode != 0:
+            res["ok"] = False
+            res["tail"] = ["%s -> exit %d" % (label, r.returncode)] + [ln for ln in text.splitlines() if not ln.startswith("PASS ")][-25:]
+            for ln in res["tail"]:
+                write("  " + ln)
+            break
+    return res
+
+
+def gate_rigs(wt):
+    """A BUILDER PROVES "NOTHING LEFT" AS THE GATE DOES (supervisor.py --gate-rigs <worktree>): the worktree's own gate list, read and run exactly as
+    the gate runs it (gate_runs on rig_env, the suite aside - a builder runs its steps itself), on a fresh hand state inside it. -> the verdict."""
+    wt = Path(wt).resolve()
+    shutil.rmtree(rig_state(wt), ignore_errors=True)
+    kid_env = rig_env(wt)
+    gl = subprocess.run([PY, "app/supervisor.py", "--gate-list"], cwd=str(wt), capture_output=True, text=True, timeout=120, env=kid_env, encoding="utf-8", errors="replace")
+    declared = json.loads(gl.stdout) if gl.returncode == 0 else None
+    if not declared or not declared.get("rigs"):
+        return {"ok": False, "tail": ["the worktree's gate list could not be read: %s" % ((gl.stderr or gl.stdout or "").strip()[-300:] or "exit %d" % gl.returncode)], "rigs": 0}
+    t0 = time.time()
+    res = gate_runs(wt, [[PY, *rig.split()] for rig in declared["rigs"]], [], kid_env, lambda ln: print(ln, flush=True), Path(wt).name)
+    res["secs"] = round(time.time() - t0, 1)
+    return res
+
+
 def suite_state():
     """THE STATE THIS SUPERVISOR GIVES ITS SUITES (the gate's and the nightly's): its own folder, so their run logs stand across gates (suite.py)."""
     return sup_dir() / "suite"
@@ -900,6 +955,9 @@ class Keeper:
             self.busy = False
 
 
+SERVER_GRANT = (paths.WORLD_SAID, paths.OWN, paths.BOOKS_KIND, paths.KEPT_WORD)   # THE RELEASE'S GRANT, named once: what Versions.child names and what an adopted release must say it holds
+
+
 class Versions:
     """THE VERSION THAT ANSWERS A PERSON (2026-11-05, a landing a person never notices; app/landing.py says what it is). A version is a commit in a folder of its own that no pull ever moves, its server on its own ports,
     reading the machine's data and kept files. A green commit gets one beside the version answering; it is warmed; when it stands it takes the port a person uses and the one before it leaves. One that does not stand stays
@@ -957,7 +1015,7 @@ class Versions:
         d = self.folder(sha)
         kid_env = dict(self.machine_env(), ORCHARD_SUP_PID=str(self.sup_pid), ORCHARD_SUP_FILE=str(sup_dir() / "supervisor.pid"), ORCHARD_LOG=str(logs_dir() / "server.log"),
                    ORCHARD_PRIORITY=env.FOREGROUND if front else env.BACKGROUND)   # a release beside the one answering waits in the background until it takes the port
-        return Child("server", [PY, d / "app" / "serve.py", str(port), "--worker"] + (["--front", str(self.front)] if front else []), cwd=d / "app", env=kid_env, own_log=True, on_start=self._started, grant=(paths.WORLD_SAID, paths.OWN, paths.BOOKS_KIND, paths.KEPT_WORD),
+        return Child("server", [PY, d / "app" / "serve.py", str(port), "--worker"] + (["--front", str(self.front)] if front else []), cwd=d / "app", env=kid_env, own_log=True, on_start=self._started, grant=SERVER_GRANT,
                      blocked=(lambda: ("port %d is answered by a server the supervisor did not start - close it" % self.front) if port_answers(self.front) else None) if front else None)
 
     def _started(self, child):
@@ -975,7 +1033,7 @@ class Versions:
     def _list(self, child, sha, port, said=None):
         said = self._said(port) if said is None else said
         with self.set_lock:
-            self.listed[port] = {"sha": sha, "page": said["page"], "pid": said["pid"], "proc": said["proc"], "codes": said["codes"], "at": now_s()}   # the process as it says it is (a virtual environment's python.exe is a launcher)
+            self.listed[port] = {"sha": sha, "page": said["page"], "pid": said["pid"], "proc": said["proc"], "codes": said["codes"], "grant": said.get("grant"), "at": now_s()}   # the process as it says it is (a virtual environment's python.exe is a launcher)
             self.folder_of[port] = Path(child.cwd).parent
         self._write()
 
@@ -1094,15 +1152,33 @@ class Versions:
             time.sleep(0.5)
         raise RuntimeError("the new version's server did not answer on %d in %d s" % (port, limit))
 
+    def holds_named(self):
+        """WHETHER THE RELEASE ANSWERING HOLDS THE GRANT THIS SUPERVISOR NAMES IT (SERVER_GRANT), derived from what the release itself said it holds when
+        it was listed (serve.py's /landing?do=page, its grant as read at its birth) - never from who started it. A release kept across a restart holds
+        the words of the supervisor that started it: one started by a supervisor of other code (a landing that changed the words, or the code before
+        the grant was born) says other words. Not yet listed: this supervisor started it moments ago, on its own words."""
+        with self.set_lock:
+            said = self.listed.get(self.port)
+        return said is None or said.get("grant") == sorted(SERVER_GRANT)
+
     def stand(self, sha, doing=contextlib.nullcontext):
         """Is `sha` the version answering, after everything this can do? The one before it answers until the moment it is. `doing`: the
-        landing's mark while it runs (Code.doing) - entered only when a version is really stood beside the one answering."""
-        if sha == self.sha:
+        landing's mark while it runs (Code.doing) - entered only when a version is really stood beside the one answering. A RELEASE THAT HOLDS
+        ANOTHER GRANT IS REPLACED BY THE SAME SWITCH: the version answering, on its commit, saying other words than this supervisor names it, has
+        its own commit stood beside it as any landing - it answers a person until the replacement takes the port, which then holds this supervisor's words."""
+        if sha == self.sha and self.holds_named():
             return True
         if sha in self.held:
             return False
+        if sha == self.sha:
+            self.log.write("the release answering (%s) says it holds %s, this supervisor names it %s: its own commit is stood beside it" % (sha[:7], (self.listed.get(self.port) or {}).get("grant"), sorted(SERVER_GRANT)))
         with doing():
-            return self._stand(sha)
+            stood = self._stand(sha)
+        if stood and not self.holds_named():               # started by this supervisor on its own words and still saying others: a fault of the grant, said once, never stood again in a loop
+            self.held[sha] = {"at": now_s(), "why": "the release this supervisor started says it holds %s, named %s" % ((self.listed.get(self.port) or {}).get("grant"), sorted(SERVER_GRANT))}
+            kept_write(self.held_kept, self.held)
+            self.log.write("landing held %s: %s" % (sha[:7], self.held[sha]["why"]))
+        return stood
 
     def _stand(self, sha):
         glog = Log("gate")
@@ -1318,36 +1394,7 @@ class Code:
                     if asked:
                         glog.write("the suite's cap: %d s (its measured length: %s)" % (asked[1], self.nightly.get("suite_secs") or "none yet"))
                         suite = [("suite", [PY, *declared["suite"].split()] + asked[0], senv, asked[1] + SUITE_GRACE)]
-                total = len(cmds) + len(suite)
-                for k_, cmd in enumerate(cmds + [None] + suite):
-                    if cmd is None:                        # A RIG IS A PROOF ON HAND-MADE THINGS: every rig has run on the gate's one hand state - what any of them left there, or in the worktree's own .local (a child that fell back to the checkout's), is red here
-                        left = rigs_left(wt)
-                        if left:
-                            res["ok"] = False
-                            res["tail"] = ["the rigs left %d file(s) in the state they stood on - a rig keeps its hand-made things in its own folder and leaves nothing: %s" % (len(left), "; ".join(left[:20]))]
-                            for ln in res["tail"]:
-                                glog.write("  " + ln)
-                            break
-                        continue
-                    glog.write("%s: rig %d/%d %s" % (sha[:7], (k_ + 1 if k_ < len(cmds) else k_), total, (cmd[0] if isinstance(cmd, tuple) else " ".join(str(a) for a in cmd[1:]))))   # said as it starts: whoever follows the stream sees the wait move
-                    if isinstance(cmd, tuple):
-                        label, cmd, cenv, tmo = cmd
-                    else:
-                        label, cenv, tmo = " ".join(Path(str(a)).name if i == 0 else str(a) for i, a in enumerate(cmd))[:120], kid_env, 900
-                    t1 = time.time()
-                    r = run_rig([str(a) for a in cmd], str(wt), cenv, tmo)   # a rig past its timeout is ended with its whole process tree (the suite's servers included) and counted red
-                    text = (r.stdout or "") + (r.stderr or "")
-                    glog.write("%s -> exit %d (%.0fs)" % (label, r.returncode, time.time() - t1))
-                    if label == "suite":
-                        for ln in text.splitlines()[-3:]:
-                            glog.write("  " + ln)
-                    res["rigs"] += 1
-                    if r.returncode != 0:
-                        res["ok"] = False
-                        res["tail"] = ["%s -> exit %d" % (label, r.returncode)] + [ln for ln in text.splitlines() if not ln.startswith("PASS ")][-25:]
-                        for ln in res["tail"]:
-                            glog.write("  " + ln)
-                        break
+                res = gate_runs(wt, cmds, suite, kid_env, glog.write, sha[:7])
         except Exception as ex:
             res = {"ok": False, "tail": ["gate error: %s" % ex], "rigs": res.get("rigs", 0)}
         res.update(at=now_s(), secs=round(time.time() - t0, 1), sha=sha, worktree=str(wt))
@@ -2975,7 +3022,7 @@ def _under_way_rig(check, gw, told, sha_c):
 
 def _versions_rig(check, tmp, py):
     """A LANDING A PERSON NEVER NOTICES, the supervisor's part (the real port handed between two real servers is landing.py's rig). Real processes standing for servers; a real waiter on the alert; a real server outliving the process that started it."""
-    said, made = [], {}
+    said, made, saying = [], {}, {}                   # saying: port -> the grant a hand release says it holds (default: the one this supervisor names)
     was_hand, was_leave = landing.hand_over, landing.leave
     landing.hand_over = lambda old, new, front: said.append(("hand", old, new, front))
     landing.leave = lambda old: said.append(("leave", old))
@@ -3002,7 +3049,7 @@ def _versions_rig(check, tmp, py):
             return ch
 
         def _said(self, port):
-            return {"page": "page-%d" % port, "codes": {"members": "code-%d" % port}, "pid": made[port].pid, "proc": procs.said(procs.of(made[port].pid))}
+            return {"page": "page-%d" % port, "codes": {"members": "code-%d" % port}, "pid": made[port].pid, "proc": procs.said(procs.of(made[port].pid)), "grant": saying.get(port, saying["*"] if "*" in saying else sorted(SERVER_GRANT))}
 
     def warm(d, port, old_port, glog):
         said.append(("warm", Path(d).name, port, old_port))
@@ -3055,6 +3102,38 @@ def _versions_rig(check, tmp, py):
         old.stop()
         v.tick()
         check("and both go once it has exited", ("removed", "aaa") in said and not v.retired and str(port_a) not in fileio.read_json(v.kept)["releases"])
+        # A RELEASE THAT HOLDS ANOTHER GRANT IS REPLACED BY THE SAME SWITCH: a release of the commit answering, kept across a restart, started by a
+        # supervisor that named it none (the code before the grant, or a landing that changed the words) - judged by what it says it holds
+        w = Hand(tmp, Log("rig"), 1, warm=warm)
+        port_w = a_port()
+        cur_w = w.child("bbb", port_w, True)
+        cur_w.start()
+        w.current, w.sha, w.port, w.children = cur_w, "bbb", port_w, [cur_w]
+        saying[port_w] = []
+        w._list(cur_w, "bbb", port_w)
+        said.clear()
+        replaced = w.stand("bbb")
+        names_w = [s_[0] for s_ in said]
+        check("A RELEASE THAT HOLDS ANOTHER GRANT IS REPLACED BY THE SAME SWITCH: the release answering on the commit at the head, saying it holds none where this supervisor names "
+              "it world, own, books and kept, has its own commit stood beside it - warmed, the port handed, the old one told to leave - and the one answering holds the named words",
+              replaced and names_w == ["provision", "up", "up", "warm", "hand", "leave"] and said[-1] == ("leave", port_w) and w.sha == "bbb" and w.port != port_w
+              and w.children[0] is not cur_w and w.holds_named(), said)
+        said.clear()
+        check("...and one that holds them is asked nothing again", w.stand("bbb") and not said, said)
+        saying["*"] = None                               # every release this supervisor starts says it holds nothing (the grant's fault, by hand)
+        with w.set_lock:
+            w.listed[w.port]["grant"] = None
+        said.clear()
+        churned = w.stand("bbb")
+        said_once = [s_[0] for s_ in said]
+        said.clear()
+        check("...A REPLACEMENT THAT STILL SAYS OTHER WORDS IS A FAULT SAID ONCE, never stood again in a loop: held, in words, and not warmed again",
+              churned and said_once == ["provision", "up", "up", "warm", "hand", "leave"] and "says it holds None" in w.held.get("bbb", {}).get("why", "") and not w.stand("bbb") and not said,
+              (said_once, w.held.get("bbb")))
+        saying.pop("*")
+        for ch_ in [w.current] + [e_[0] for e_ in w.retired] + [cur_w]:
+            if ch_ is not None:
+                ch_.stop()
         vers_ = sup_dir() / "versions"
         for n_ in ("x", "y", "z"):
             (vers_ / n_).mkdir(parents=True, exist_ok=True)
@@ -3247,6 +3326,9 @@ def _versions_rig(check, tmp, py):
     v2 = Found(tmp, Log("rig"), 1, front=front_)
     cur_ = v2.first("not-the-one-answering")
     said_ = landing._landing(port_, "do=page")
+    check("A RELEASE KEPT ACROSS A RESTART SAYS THE GRANT IT WAS BORN WITH, AND THE SUPERVISOR THAT ADOPTS IT READS IT: a real server started by a process that named it none (as the "
+          "supervisor of the code before this one starts the release of a landing) says it holds none; adopted, it is listed with those words and does not hold what this supervisor names",
+          said_.get("grant") == [] and fileio.read_json(v2.kept)["releases"][str(port_)]["grant"] == [] and not v2.holds_named(), said_)
     check("THE NEXT SUPERVISOR ASKS THE PORT A PERSON USES WHICH RELEASE HOLDS IT (2026-11-10): its own port, its commit and its process as it says them, nothing kept trusted and nothing started; the set written",
           v2.port == port_ and v2.sha == said_["commit"] and cur_.alive() and cur_.pid == said_["pid"] and fileio.read_json(v2.kept)["current"] == port_
           and fileio.read_json(v2.kept)["releases"][str(port_)]["page"] == said_["page"], (v2.port, port_, v2.sha, said_))
@@ -4206,6 +4288,10 @@ if __name__ == "__main__":
     if mode == "--gate-list":
         print(json.dumps({"rigs": list(GATE_RIGS), "suite": GATE_SUITE, "nightly": list(GATE_NIGHTLY)}))
         sys.exit(0)
+    if mode == "--gate-rigs":
+        got = gate_rigs(opt["worktree"])
+        print("GATE RIGS: %s - %d rigs in %ss%s" % ("ALL PASS, nothing left" if got["ok"] else "RED", got["rigs"], got.get("secs", 0), "" if got["ok"] else ": " + " | ".join(got["tail"][:3])), flush=True)
+        sys.exit(0 if got["ok"] else 1)
     if mode == "--selftest":
         sys.exit(0 if _selftest() else 1)
     if mode == "--wait-alert":
