@@ -13822,46 +13822,51 @@
     const _es = _expectedSession; _expectedSession = () => last;   // THE CLOCK HELD STILL (2026-09-29): the constructed statuses are judged as of the dataset's last date, whatever session the wall clock says has closed
     let t;
     try {
-    t = render(Object.assign({}, base, { state: "syncing", through: null, progress: { done: 1234, total: 2167 }, store: { expected: 2167, present: 1234, missing: 933, through: "2022-11-01" } }));
+    t = render(Object.assign({}, base, { state: "syncing", world_through: null, shows: null, shows_said: "nothing held yet", progress: { done: 1234, total: 2167 }, store: { expected: 2167, present: 1234, missing: 933, through: "2022-11-01" } }));
     if (!/first-time setup — 1234 of 2167 sessions/.test(t)) { bad.push("setup: " + t); }
-    t = render(Object.assign({}, base, { state: "syncing", through: last, progress: { done: 0, total: 1 }, store: { expected: 2168, present: 2167, missing: 1, through: last } }));
+    t = render(Object.assign({}, base, { state: "syncing", world_through: last, shows: { session: last, from: "world" }, shows_said: last, progress: { done: 0, total: 1 }, store: { expected: 2168, present: 2167, missing: 1, through: last } }));
     if (!/data → .* · syncing 0 of 1 session/.test(t) || /first-time/.test(t)) { bad.push("syncing 1: " + t); }
-    t = render(Object.assign({}, base, { state: "building", through: last, store: { expected: 2168, present: 2168, missing: 0, through: "2099-01-01" } }));
+    t = render(Object.assign({}, base, { state: "building", world_through: last, shows: { session: last, from: "world" }, shows_said: last, store: { expected: 2168, present: 2168, missing: 0, through: "2099-01-01" } }));
     if (!/building the dataset \(through 2099-01-01\)/.test(t)) { bad.push("building: " + t); }
-    t = render(Object.assign({}, base, { state: "current", through: last, store: { expected: 2167, present: 2167, missing: 0, through: last } }));
+    t = render(Object.assign({}, base, { state: "current", world_through: last, shows: { session: last, from: "world" }, shows_said: last, store: { expected: 2167, present: 2167, missing: 0, through: last } }));
     if (!t.startsWith("● data → " + last) || /rebuild|FAILED|setup/.test(t)) { bad.push("current: " + t); }
-    t = render(Object.assign({}, base, { state: "failed", through: last, error: { where: "build", msg: "StoreIncomplete: missing 3 sessions", when: now }, store: { expected: 2170, present: 2167, missing: 3, through: last } }));
+    t = render(Object.assign({}, base, { state: "failed", world_through: last, shows: { session: last, from: "world" }, shows_said: last, error: { where: "build", msg: "StoreIncomplete: missing 3 sessions", when: now }, store: { expected: 2170, present: 2167, missing: 3, through: last } }));
     if (!/FAILED: StoreIncomplete: missing 3 sessions · retries every 5 min/.test(t) || /rebuilding/.test(t)) { bad.push("failed: " + t); }
-    const reached = Object.assign({}, base, { state: "failed", through: last, error: { where: "store", msg: "OSError: the store could not be read", when: now }, store: { expected: 0, present: 0, missing: 0, through: null } });
+    const reached = Object.assign({}, base, { state: "failed", world_through: last, shows: { session: last, from: "world" }, shows_said: last, error: { where: "store", msg: "OSError: the store could not be read", when: now }, store: { expected: 0, present: 0, missing: 0, through: null } });
     delete reached.retry_s;                                          // AN INSTANCE THAT DOES NO DATA WORK PROMISES NO RETRY: its status (refresh.reach) names no cadence, so the chip names none
     t = render(reached);
     if (!/FAILED: OSError: the store could not be read/.test(t) || /retries/.test(t)) { bad.push("failed with no work: " + t); }
-    t = render(Object.assign({}, base, { state: "syncing", through: last, progress: { done: 500, total: 24000, phase: "facts" }, store: { expected: 2168, present: 2168, missing: 0, through: last }, facts: { expected: 24000, present: 0, missing: 24000, missing_first: ["A", "AA", "AAA"] } }));
+    t = render(Object.assign({}, base, { state: "syncing", world_through: last, shows: { session: last, from: "world" }, shows_said: last, progress: { done: 500, total: 24000, phase: "facts" }, store: { expected: 2168, present: 2168, missing: 0, through: last }, facts: { expected: 24000, present: 0, missing: 24000, missing_first: ["A", "AA", "AAA"] } }));
     if (!/first-time setup — 500 of 24000 reference facts/.test(t)) { bad.push("facts setup: " + t); }
-    t = render(Object.assign({}, base, { state: "waiting", through: last, store: { expected: 2168, present: 2168, missing: 0, through: last }, facts: { expected: 24000, present: 23997, missing: 3, missing_first: ["SPCX", "XYZ", "ZZT"] } }));
+    t = render(Object.assign({}, base, { state: "waiting", world_through: last, shows: { session: last, from: "world" }, shows_said: last, store: { expected: 2168, present: 2168, missing: 0, through: last }, facts: { expected: 24000, present: 23997, missing: 3, missing_first: ["SPCX", "XYZ", "ZZT"] } }));
     if (!/reference facts missing for 3 of 24000 names \(SPCX, XYZ, ZZT\)/.test(t)) { bad.push("facts missing: " + t); }
-    t = render(Object.assign({}, base, { state: "waiting", through: last, store: { expected: 2168, present: 2167, missing: 0, through: last, tail_n: 1, tail_said: "2099-01-02 not asked yet (due since 01-02 16:30)" } }));
-    if (!t.includes(" · 2099-01-02 not asked yet (due since 01-02 16:30)") || /awaiting/.test(t)) { bad.push("a session after the last held, in the server's words: " + t); }   // the chip says the server's one table (ingest.tail_said), never its own word
     // WHERE A SERVER ANSWERS IT COMPUTES WHAT IS EXPECTED, THE CHIP RENDERS IT (2026-12-15): a session closed by the page's clock and not in the dataset is the
     // server's tail - each state in the server's words (ingest.tail_said), with and without the market's reply holding it, amber, never red, never "behind";
     // a hole (state "missing") is a fault and red. The page's own clock verdict is the no-server case's alone.
     _expectedSession = () => "2099-12-31";                          // a session the page's clock says has closed, the dataset cannot have
     const red = () => el.innerHTML.includes(tone("down")) || el.innerHTML.includes("var(--down)");
-    for (const words of ["2099-12-31 settles at 12-31 16:30", "2099-12-31 not asked yet (due since 12-31 16:30)", "2099-12-31 not posted by the feed when asked at 12-31 16:35 (asked again every 120 s)"]) {
-      for (const shown of ["", "2099-12-31 shown from the feed as of 12-31 16:20 · "]) {
-        const said = shown ? words.replace("2099-12-31 ", shown) : words;
-        t = render(Object.assign({}, base, { state: "waiting", through: last, target: "2099-12-31", store: { expected: 2168, present: 2167, missing: 0, through: last, tail_n: 1, tail_said: said } }));
-        if (!t.includes("data → " + last + " · " + said) || /BEHIND|behind/.test(t) || red()) { bad.push("a tail state is the server's words, amber: " + t); }
+    for (const words of ["settles at 12-31 16:30", "not asked yet (due since 12-31 16:30)", "not posted by the feed when asked at 12-31 16:35 (asked again every 120 s)"]) {
+      for (const shown of [false, true]) {                         // the feed's reply holds the session (the panes show it from the feed) or holds nothing (the world's last, the tail after it)
+        const said = shown ? "2099-12-31 · the feed as of 12-31 16:20 · " + words : last + " · 2099-12-31 " + words;
+        t = render(Object.assign({}, base, { state: "waiting", world_through: last, target: "2099-12-31", shows: shown ? { session: "2099-12-31", from: "feed", at: "2099-12-31T16:20:00" } : { session: last, from: "world" }, shows_said: said,
+                                             reaches_said: "the world's ended candles through " + last + "; the store's settled sessions through " + last, store: { expected: 2168, present: 2167, missing: 0, through: last, tail_n: 1 } }));
+        if (!t.startsWith("● data → " + said) || /BEHIND|behind/.test(t) || red() || !el.title.startsWith("the world's ended candles through " + last)) { bad.push("the face is what the panes show, in the server's words, amber; the reaches in the hover: " + t + " | " + el.title); }
       }
     }
-    t = render(Object.assign({}, base, { state: "missing", through: last, store: { expected: 2168, present: 2167, missing: 1, missing_first: ["2099-01-02"], through: last } }));
+    // THE STORE'S SETTLED SESSION THE WORLD HAS NOT LAID (its candle not yet reached): the face names it, "settled", never red or "behind"
+    t = render(Object.assign({}, base, { state: "waiting", world_through: last, target: "2099-12-31", shows: { session: "2099-12-31", from: "store" }, shows_said: "2099-12-31 · settled", store: { expected: 2168, present: 2168, missing: 0, through: "2099-12-31", tail_n: 0 } }));
+    if (t !== "● data → 2099-12-31 · settled" || red()) { bad.push("a settled session the world has not laid: " + t); }
+    // "BEHIND" IS THE BUILD RULE'S OWN VERDICT (world.stale): amber, with the promise the next pass keeps
+    t = render(Object.assign({}, base, { state: "behind", world_through: last, shows: { session: last, from: "world" }, shows_said: last, note: "the world rebuilds next pass (matrix: its records reach moved from its last candle)", store: { expected: 2168, present: 2168, missing: 0, through: last } }));
+    if (!t.includes("the world rebuilds next pass (matrix:") || red()) { bad.push("behind is the build rule's verdict, amber: " + t); }
+    t = render(Object.assign({}, base, { state: "missing", world_through: last, shows: { session: last, from: "world" }, shows_said: last, store: { expected: 2168, present: 2167, missing: 1, missing_first: ["2099-01-02"], through: last } }));
     if (!/store missing 1 session \(2099-01-02\)/.test(t) || !red()) { bad.push("a hole is a fault, red: " + t); }
     t = render(false);                                               // NO SERVER ANSWERS: the page's own clock verdict, as it always was
     if (!/BEHIND · latest 2099-12-31/.test(t) || !red()) { bad.push("no server: the page's own verdict: " + t); }
     } finally { _expectedSession = _es; }
     const live = await fetch("/datastatus").then(r => r.json()).catch(() => null);
     const workSaid = live ? ["activity", "progress", "retry_s", "last_ok", "started", "facts", "edgar", "audit"].filter(k => k in live) : [];   // refresh.WORK_KEYS: the suite's server does no data work
-    const okLive = live && ["current", "waiting", "behind", "failed"].includes(live.state) && live.store && typeof live.store.expected === "number" && !workSaid.length;
+    const okLive = live && ["current", "waiting", "behind", "missing", "failed"].includes(live.state) && "shows_said" in live && !("through" in live) && live.store && typeof live.store.expected === "number" && !workSaid.length;
     if (!okLive) { bad.push("the suite's /datastatus is not where its data reaches (refresh.reach)" + (workSaid.length ? ", it says the work's " + workSaid.join(", ") : "") + ": " + JSON.stringify(live).slice(0, 80)); }
     _dsSeen = live || saved; paint();
     log(!bad.length, "data chip: setup / building / current / failed states render from the status shape", bad.length ? bad.join(" | ") : "live=" + (live && live.state) + " store " + (live && live.store && live.store.present) + "/" + (live && live.store && live.store.expected));

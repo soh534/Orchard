@@ -190,16 +190,54 @@ def _face(t):
     return XT.moment(t).astimezone().replace(tzinfo=None).isoformat(timespec="seconds")
 
 
+_TAIL_WORDS = {NOT_SETTLED: "settles at {at}", NOT_ASKED: "not asked yet (due since {at})",
+               AWAITING: "not posted by the feed when asked at {at} (asked again every %d s)" % UNPOSTED_COOLDOWN}
+
+
+def _clock_face(t):
+    """A stamp of the machine's clock face as a person reads it in a line: month-day hour:minute."""
+    return t.replace("T", " ")[5:16]
+
+
 def tail_said(tail, most=3):
     """THE TAIL IN WORDS A PERSON READS, one table (the status, the chip, the audit say these): each session after the last held with its state
     and its moment - when it settles, since when its ask is due, when the feed said it had not posted it - and, where the market's reply holds
     it (store_status's "shown"), that the panes show it from the feed as of that reply's ask."""
-    words = {NOT_SETTLED: "settles at {at}", NOT_ASKED: "not asked yet (due since {at})",
-             AWAITING: "not posted by the feed when asked at {at} (asked again every %d s)" % UNPOSTED_COOLDOWN}
-    face = lambda t: t.replace("T", " ")[5:16]
-    out = [e["session"] + (" shown from the feed as of %s ·" % face(e["shown"]) if e.get("shown") else "") + " " + words[e["state"]].format(at=face(e["at"]))
+    out = [e["session"] + (" shown from the feed as of %s ·" % _clock_face(e["shown"]) if e.get("shown") else "") + " " + _TAIL_WORDS[e["state"]].format(at=_clock_face(e["at"]))
            for e in tail[:most]]
     return "; ".join(out + ([f"and {len(tail) - most} more"] if len(tail) > most else []))
+
+
+def shows(world_through, st, edge_session):
+    """WHAT THE PANES SHOW: THE NEWEST SESSION SOMETHING HOLDS, the edge bounding it (the session of exchange_time.latest_traded, `edge_session`) and the
+    holdings deciding it - the world's ended candles (world_through), then the store's settled sessions after them (store_status's through), then
+    the market's reply (a tail entry's "shown") -> {session, from: "world" | "store" | "feed", at: the reply's ask (the feed's), entry: its tail
+    entry}, or None when nothing is held. A session none of them holds is never shown, whatever the clock says."""
+    feed = [e for e in st["tail"] if e.get("shown") and e["session"] <= edge_session]
+    if feed:
+        return {"session": feed[-1]["session"], "from": "feed", "at": feed[-1]["shown"], "entry": feed[-1]}
+    if st["through"] and st["through"] <= edge_session and (world_through is None or st["through"] > world_through):
+        return {"session": st["through"], "from": "store"}
+    if world_through:
+        return {"session": world_through, "from": "world"}
+    return None
+
+
+def shows_said(sh, tail):
+    """THE CHIP'S FACE, in the table's words: the session the panes show and where it comes from - the world's (the session alone), the store's
+    ("settled"), the feed's (as of its reply's ask, then that session's state); the rest of the tail after it."""
+    if sh is None:
+        return "nothing held yet"
+    words = sh["session"] + {"world": "", "store": " · settled", "feed": " · the feed as of %s · %s" % (
+        _clock_face(sh.get("at") or ""), _TAIL_WORDS[sh["entry"]["state"]].format(at=_clock_face(sh["entry"]["at"])) if sh.get("entry") else "")}[sh["from"]]
+    rest = [e for e in tail if e is not sh.get("entry") and e["session"] != sh["session"]]
+    return words + (" · " + tail_said(rest) if rest else "")
+
+
+def reaches_said(world_through, st):
+    """HOW FAR EACH HOLDER REACHES, the chip's hover in the table's words: the world's ended candles, the store's settled sessions, the tail."""
+    return "the world's ended candles through %s; the store's settled sessions through %s%s" % (world_through or "none", st["through"] or "none",
+                                                                                                 ("; " + tail_said(st["tail"])) if st["tail"] else "")
 
 
 def store_status(root=None, target=None):
