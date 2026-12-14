@@ -139,9 +139,10 @@ def _ms_day(ms):
 
 
 def latest_expected_session(now_utc=None):
-    """The last session whose close has passed (exchange_time's calendar: holidays and early closes by the exchange's own schedule;
-    2026-10-02 - it was the last weekday past 16:00, holiday-blind)."""
-    now = now_utc or dt.datetime.now(dt.timezone.utc)
+    """The last session whose close has passed by the instance's now (exchange_time.now: the wall clock, or the moment an instance is pinned
+    at - a session closing after it has not closed there); holidays and early closes by the exchange's own schedule (2026-10-02 - it was the
+    last weekday past 16:00, holiday-blind)."""
+    now = now_utc or XT.now()
     cal = XT.Calendar.xnys()
     k = cal.last_closed(XT.inst(now))
     return dt.date.fromisoformat(cal.dates[k])
@@ -173,10 +174,12 @@ def places(root=None):
 def store_status(root=None, target=None):
     """What IS (derived, never asserted): the calendar's sessions vs the ones the candle archive holds for the whole market, the AWAITING
     ones (at the end, the feed said "not posted yet" when last asked), the MISSING ones (every other absent
-    session), the store's through-date."""
+    session), the store's through-date. A session is held as the instance can know it: closed by its now (a file of a later session is
+    what the instance's now has not reached - THE INSTANCE'S MOMENT BOUNDS EVERY READ)."""
     root = Path(root or INGEST)
     sess = calendar(target)
-    present = sorted(arc.held("1day", pf.MARKET, places(root)[0]))
+    known = str(latest_expected_session())
+    present = sorted(d for d in arc.held("1day", pf.MARKET, places(root)[0]) if d <= known)
     pset = set(present)
     last = present[-1] if present else None
     absent = [d for d in sess if d not in pset]

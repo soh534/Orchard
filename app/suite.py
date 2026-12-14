@@ -20,7 +20,7 @@ process of the tree it started (owned, from procs.port_owners and procs.tree), s
 and so again once a step has had the server stopped and started. Run: python app/suite.py --selftest
 THE SUITE STANDS ON THE FROZEN WORLD (2026-10-31): its server is a proving instance (app/proving.py) - the machine's data as of the
 end of the world's last candle, every read cut there, nothing asked of the archive or a feed, its kept derivations in the proving home -
-and the page's clock is installed at that moment, running from there. Nothing it reads changes under it and nothing of the live
+and the page reads its now from it (instanceNow: the instance's now, standing at that moment). Nothing it reads changes under it and nothing of the live
 server's is held: it waits for nothing, warms nothing from the feed, and runs beside a live session.
 THE STANDING PROVING SERVER (2026-10-31): --standing runs the steps on the server the supervisor keeps warm (app/proving.py PORT: the dev
 checkout's code on the frozen world) - its throwaway state written afresh, and only once it runs the checkout's code as it stands at the
@@ -415,7 +415,6 @@ def _run(port, keep, timeout, log, only, standing, server_log, left):
         with sync_playwright() as pw:
             b = pw.chromium.launch(headless=True)
             ctx = b.new_context(viewport={"width": 1600, "height": 1000}, color_scheme="dark")
-            ctx.add_init_script("(() => { const off = %d - Date.now(), RD = Date; class FrozenDate extends RD { constructor(...a) { if (a.length) { super(...a); } else { super(RD.now() + off); } } static now() { return RD.now() + off; } } globalThis.Date = FrozenDate; })();" % now_ms)   # THE PAGE'S CLOCK AT THE FROZEN MOMENT, running from there (the server's stands still: no slot ends within a run's minutes after a candle's end) - the date alone moves: the timers and the browser's performance timings stay real (Playwright's clock fakes them too: zero-delay polls batched, resource timings gone)
             pg = ctx.new_page()   # THE SUITE TESTS THE DARK SCENE (2026-10-25): the page follows the system's colour scheme and Playwright's default is light; the steps read the scene the app was built in, and the colour-scheme step puts the light one on by itself
             from urllib.parse import quote
             pg.goto("http://127.0.0.1:%d/index.html?selftest=1&v=%d%s" % (port, int(time.time()), "&only=" + quote(only) if only else ""), wait_until="domcontentloaded", timeout=120000)   # --only <text>: the steps whose name holds it

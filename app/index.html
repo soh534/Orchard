@@ -756,6 +756,7 @@
     <input id="search" type="text" placeholder="any ticker" autocomplete="off" title="find a name: its tile flashes on the treemap, the cluster it names flashes too, the clustering pane zooms to it. It is CHARTED only where the chart costs the view nothing - the Chart dock already open, or neither the treemap nor the clustering pane showing (opening a dock moves the tiles). Any other US symbol (SIVE, AAOI, …) is fetched from the dataset as a session extra under the same rule">
     <span id="watchlist" title="watchlist — names outside the S&amp;P 500; click to chart"></span>
     <button id="quizBtn" title="chart-reading quiz — a random stock at a random moment in history, name hidden and the future fenced off. Read the chart with every tool, call higher or lower, then see what actually happened.">🎲 quiz</button>
+    <span id="standsAt" hidden style="font-size:11px;color:var(--amber);font-weight:600;white-space:nowrap"></span>
     <span id="dataStatus" title="market-data freshness — the last session in the file, and when the server last checked Polygon. Green = current; amber = the latest session hasn't posted yet (a refresh keeps retrying); red = the last Polygon check errored. Refreshing the page re-checks." style="font-size:11px;color:var(--ink-5);cursor:default;white-space:nowrap"></span>
   </div>
   <div class="grp muted" id="status"></div>
@@ -1090,11 +1091,23 @@ stateNames({ _permWatch: new Set() });               // THE WATCHLIST (state: th
 stateShallow({ INSTR: {} });                         // THE INSTRUMENTS THE PAGE KNOWS (a registry: an entry added or replaced is a tracked write, its record read as it is)
 stateNames({ _life: null });                       // THE KEPT DATA'S LIFE [a, b) in ms (/members life): the first kept trading day's start, the last one's end
 stateNames({ _edge: null });
+stateRaw({ _clock: null });                        // THE INSTANCE'S CLOCK, AS THE SERVER LAST SAID IT (/edge, asked with the edge): {now - its now then (epoch ms), frozen - whether that now stands still (an instance set to a moment: exchange_time.frozen), seen - the page's elapsed time when it said so (performance.now)}
+function instanceNow() {                           // THE MOMENT IT IS, IN THE WORLD THIS PAGE SHOWS: the instance's now - the wall clock on live, the moment an instance stands at - read from the server and run forward by the time elapsed since, unless it stands still; null before the server has said. Every reader of what moment it is in the market (which session has closed, a live window's end, what today is) reads this; the browser's own clock (wallNow, app/core.js) is the person's, never the market's
+  const C = _clock;
+  return C ? (C.frozen ? C.now : C.now + (performance.now() - C.seen)) : null;
+}
+stateNames({ _now: null });                        // THE INSTANCE'S NOW AS STATE (written as the server says it and at every tick): a view of the calendar ahead reads it, so the schedule's days move when the day does, not when something else redraws
+function clockSaid(d) {                            // the instance's clock as a reply of /edge says it: kept with the page's moment it arrived, the state written at once
+  _clock = markRaw({ now: d.now, frozen: !!d.frozen, seen: performance.now() });
+  _now = instanceNow();
+}
+setInterval(() => { _now = instanceNow(); }, 15000);   // the views follow the clock (a clock that stands still writes the same moment: nothing is told)
 function lifeEnd() { return _edge; }               // THE NEWEST MOMENT A CURSOR CAN STAND AT: the live edge, known before the page's life (boot) - every reader reads it after the life, so none reads a stand-in (2026-11-11: the kept data's end stood in until /edge landed, and a following pane's first pass was laid at the last ended candle)
 // Data-freshness indicator: refresh.py stamps .data_status.json on every page load; show it so
 // "did the data update?" is a visible fact, not a guess. Green = current, amber = latest session
 // not posted by Polygon yet (a refresh keeps retrying), red = the last Polygon check errored.
-// Freshness judged by the PAGE'S OWN CLOCK, which outranks any server claim. 2026-08-01: the app
+// Freshness judged by THE INSTANCE'S NOW (instanceNow: the server's clock, the wall clock on live, the moment an instance stands at),
+// which outranks any status file the server keeps. 2026-08-01: the app
 // sat on 5-session-stale data (through 07-24) saying NOTHING — index.html had been opened from disk,
 // so /datastatus never answered, the empty .catch swallowed that, and the frozen .data_status.json
 // still read "current" from six days earlier. Freshness was purely a file the server writes, so no
@@ -1102,9 +1115,9 @@ function lifeEnd() { return _edge; }               // THE NEWEST MOMENT A CURSOR
 // day it is: that comparison needs no network and now runs FIRST. ("Exists" != "current" — the same
 // rule the announcement bus applies to every per-ticker store, finally applied to the chip itself.)
 stateRaw({ _sched: null });   // THE EXCHANGE'S SESSIONS, as the server's calendar gives them (/datastatus "schedule": date, pre, open, close, post in ms) - the page keeps no calendar of its own (2026-10-02)
-function _expectedSession() {                        // the last session whose close has passed - holidays and early closes by the exchange's calendar; null before the server has said
-  if (!_sched) { return null; }
-  const now = _clockMin; let exp = null;                // the wall clock's minute (state): a view of it follows the clock
+function _expectedSession() {                        // the last session whose close has passed by the instance's now - holidays and early closes by the exchange's calendar; null before the server has said
+  const now = _now; let exp = null;                     // the instance's now (state): a view of it follows the clock
+  if (!_sched || now == null) { return null; }
   for (const s of _sched) { if (s.close <= now) { exp = s.date; } }
   return exp;
 }
@@ -1199,8 +1212,15 @@ uiView("the data chip", dataStatusModel, V => {     // THE DATA CHIP (and the bo
   const w = $("bootWaitStatus");
   if (w) { w.innerHTML = V.html + (V.note ? " — " + V.note : ""); }
 });
-memory({ _lastInputTs: Date.now() });   // for the auto-pickup below: reload out from under the user only when idle
-for (const _ev of ["pointerdown", "keydown", "wheel"]) { document.addEventListener(_ev, () => { _lastInputTs = Date.now(); }, { passive: true, capture: true }); }
+uiView("where the instance stands", () => (_clock && _clock.frozen ? nyLabel(_clock.now) : null), at => {
+  const el = $("standsAt");
+  if (!el) { return; }
+  el.hidden = at == null;
+  el.textContent = at == null ? "" : "stands at " + at;
+  el.title = at == null ? "" : "this app stands at " + at + " New York time: its clock is set to that moment and stands still there - every candle, fill and figure it shows is what was known by then, and nothing after it exists here";
+});
+memory({ _lastInputTs: wallNow() });
+for (const _ev of ["pointerdown", "keydown", "wheel"]) { document.addEventListener(_ev, () => { _lastInputTs = wallNow(); }, { passive: true, capture: true }); }
 memory({ _dsFast: null });   // a quick poll while the server is syncing / building, so the chip's counts move (the 3-min poll resumes when idle)
 uiView("the alert bar", () => (Array.isArray(_alerts) ? _alerts : []).map(a => { const parts = String(a.text || "").split("WHAT RESUMES IT:"); return { key: String(a.key || ""), what: parts[0].trim().slice(0, 240), why: parts[1] ? parts[1].trim() : "" }; }), list => {
   const el = $("alertBar");
@@ -1223,7 +1243,7 @@ function _checkDataStatus() {                        // the GEV July-22 lesson: 
     if (busy && !_dsFast) { _dsFast = setInterval(_checkDataStatus, 5000); }
     if (!busy && _dsFast) { clearInterval(_dsFast); _dsFast = null; }
     if (_newSession(d)) {
-      const atEdge = _cur.map == null, idle = Date.now() - _lastInputTs > 90e3;
+      const atEdge = _cur.map == null, idle = wallNow() - _lastInputTs > 90e3;
       if (atEdge && idle) { location.reload(); return; }   // otherwise the chip offers the new session (its view-model)
     }
   }).catch(() => { _dsSeen = false; });   // a reply that could not be read must be VISIBLE (the server not answering is the door's line, core.js) — the empty catch here is exactly why 5 stale sessions showed no signal at all
@@ -1412,7 +1432,7 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
     if (old) { taskCancel(channel); }
     if (channel in _chanErr && errOf[channel] !== key) { delete _chanErr[channel]; delete _chanForget[channel]; }
     const job = o.job || ("t" + _pageId + "-" + (++taskN)), ctrl = new AbortController(), heavy = o.heavy !== false;
-    const me = { key, job, ctrl, heavy, queued: false, pane: needPane(), url, since: Date.now(), open: opening };   /* url + since: the ring's frame names the asks in flight and their age */
+    const me = { key, job, ctrl, heavy, queued: false, pane: needPane(), url, since: wallNow(), open: opening };   /* url + since: the ring's frame names the asks in flight and their age */
     let settle, fail;
     me.promise = new Promise((res, rej) => { settle = res; fail = rej; });
     me.settle = settle;
@@ -1606,6 +1626,7 @@ function edgeTick() {                              // THE EDGE FOLLOWED: asked o
   fetch("/edge?eth=0").then(r => r.json()).then(d => {
     if (d.again > 0) { _edgeAgain = d.again; }
     if (!(d.t > 0)) { return; }
+    clockSaid(d);                                  // the instance's now, said with the edge it is the edge of
     _edge = d.t;
     for (const sk of Object.keys(_slots)) { const S = _slots[sk]; if (S.ends[S.n - 1] < _edge) { slotsRelay(S.res, S.eth); } }   // a size whose last laid slot the edge has passed (a slot begins at the edge only once the edge is past it - at a slot's very end nothing new has begun) (laid before the edge was known, or the edge moved on): laid again to the edge, swapped in whole when they land (a reader never meets a gap)
   }).catch(() => {});
@@ -2184,7 +2205,7 @@ function paneStep(kind, dir) {                     // the moment to the end of t
 }
 function paneLabel(kind, t) { return nyLabel(t == null ? paneT(kind) : t); }   // a cursor's moment as a person reads it
 function dayLabel(k) { const S = _slots[slotKey("1D")]; return S ? nyDate(S.starts[Math.max(0, Math.min(S.n - 1, k))]) : ""; }   // a kept trading day by its index, as a person reads it - the Strategy pane's and the backtest's day grid until step 4c
-function dayMid(k) { const S = _slots[slotKey("1D")]; return S ? (S.starts[Math.max(0, Math.min(S.n - 1, k))] + S.ends[Math.max(0, Math.min(S.n - 1, k))]) / 2 : Date.now(); }   // the middle of a kept trading day (a trade or event row lands there)
+function dayMid(k) { const S = _slots[slotKey("1D")]; return S ? (S.starts[Math.max(0, Math.min(S.n - 1, k))] + S.ends[Math.max(0, Math.min(S.n - 1, k))]) / 2 : instanceNow(); }   // the middle of a kept trading day (a trade or event row lands there)
 function dayOf(ms) { if (ms == null || !_life || ms >= _life[1] || !_slots[slotKey("1D")]) { return null; } const k = slotBegunBy("1D", ms); return k < 0 ? null : k; }   // the kept trading day holding a moment; null past the kept days (a forming candle belongs to no settled day) or before the first
 const _sizeWords = shallowReactive({});           // each of the chart's sizes as a person says it (/calendar words) - reactive: a label made before the words landed follows them
 const WINDOWS = [1, 5, 21, 63, 126, 252, 504];
@@ -2227,8 +2248,8 @@ function _slotBegunBy(bv, ms) {                   // the last slot begun at or b
   while (lo <= hi) { const m = (lo + hi) >> 1; if (bv.starts[m] <= ms) { k = m; lo = m + 1; } else { hi = m - 1; } }
   return k;
 }
-function winMs() {                                 // THE WINDOW [a, b) in moments for what the page works out itself: b "live" reads as now
-  return [view.a, view.b === "live" ? Date.now() : view.b];
+function winMs() {                                 // THE WINDOW [a, b) in moments for what the page works out itself: b "live" reads as the instance's now
+  return [view.a, view.b === "live" ? instanceNow() : view.b];
 }
 function _applyView() {                            // the size the window draws at, shown; the window's signature
   if ($("stockInterval").value !== view.res) { $("stockInterval").value = view.res; }
@@ -4790,8 +4811,8 @@ function ethOn() { return $("ethMode").value !== "off"; }   // extended-hours ca
 // clock says new bars can be forming. One refresh rule for the chart and its SPY header companion. ---
 function _liveHours() {                            // can new candles exist right now? today's session (or its extended hours when eth is on) by the exchange's calendar, from a part's start plus the feed's delay to its end plus the time its candles keep arriving - both the server's facts (the data status), none known before it answers
   const lag = _dsSeen && _dsSeen.feed_delay_ms, tail = _dsSeen && _dsSeen.settle_ms;
-  if (!_sched || lag == null || tail == null) { return false; }
-  const now = Date.now();
+  const now = instanceNow();
+  if (!_sched || lag == null || tail == null || now == null) { return false; }
   let s = null;
   for (const x of _sched) { if (x.pre <= now) { s = x; } }   // the last trading day begun by now - on a weekend or a holiday long over, so nothing new can trade
   if (!s) { return false; }
@@ -4843,7 +4864,7 @@ function _stretchMs(sk) {
   if (view.a == null) { return [null, fence]; }
   const [a, bMs] = winMs(), L = Math.pow(2, Math.ceil(Math.log2(Math.max(bMs - a, 1))));   // the grid: the power of two at or above the window's length - stable as now moves (a live window's end), so a small move or a tick asks nothing new
   const S0 = Math.floor((a - L) / L) * L, S1 = Math.ceil((bMs + L) / L) * L;
-  const t1 = view.b === "live" || S1 >= Date.now() ? null : S1;   // a stretch reaching now is open-ended: the newest candle lands with it (and a drag to it makes the window live)
+  const t1 = view.b === "live" || S1 >= instanceNow() ? null : S1;   // a stretch reaching now is open-ended: the newest candle lands with it (and a drag to it makes the window live)
   const pd = sk && _pad[sk], S0p = pd && pd.l ? S0 - pd.l : S0, t1p = pd && pd.r && t1 != null ? t1 + pd.r : t1;
   return [S0p, fence == null ? t1p : t1p == null ? fence : Math.min(t1p, fence)];
 }
@@ -5349,7 +5370,7 @@ function chartHeadModel(L, R0) {                   // THE PAGE HEADER: the singl
   const html = masked ? `<span style="color:var(--yellow)" title="quiz — name hidden until you answer">???</span>`
     : tickerOf(t) + (!inst.synth && inst.name ? "  " + inst.name : "") + (inst.synth ? ` <span class="wbadge" title="a group's line — base 100 at its first candle; its members held as the averaging beside the name says (${AVG_WORDS().map(x => x[1]).join(" / ")}). Closes only: no volume, no real OHLC. Its members are chosen at the close named beside it, computed on the server as of that close - nothing after it can reach them; the line before that close is history, and a strategy trades it only from the next session. Its names are on the line under the title.">group line</span>` : inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
       + ownBadgeHtml(t, own, ownE);
-  const title = masked ? "" : tickerOf(t) + (inst.synth && sg ? " — " + groupTitle({ members: sg.members, chosen: sg.chosen, src: inst.src, avg: sg.avg, recipe: groupRecipeOf(inst), held: groupHeld(R0) }, false) : inst.name ? " — " + inst.name : "") + (inst.synth ? "\n" + (sg ? sg.members.length + " names chosen from the candles to " + nyLabel(sg.chosen) + (sg.bought != null && sg.bought <= Date.now() ? ", bought at the open of the candle beginning " + nyLabel(sg.bought) : " - the candle it is bought at has not begun: nothing bought yet") + ":\n" + sg.members.map(tickerOf).join(" ") : "its members: computing on the server…") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
+  const title = masked ? "" : tickerOf(t) + (inst.synth && sg ? " — " + groupTitle({ members: sg.members, chosen: sg.chosen, src: inst.src, avg: sg.avg, recipe: groupRecipeOf(inst), held: groupHeld(R0) }, false) : inst.name ? " — " + inst.name : "") + (inst.synth ? "\n" + (sg ? sg.members.length + " names chosen from the candles to " + nyLabel(sg.chosen) + (sg.bought != null && sg.bought <= instanceNow() ? ", bought at the open of the candle beginning " + nyLabel(sg.bought) : " - the candle it is bought at has not begun: nothing bought yet") + ":\n" + sg.members.map(tickerOf).join(" ") : "its members: computing on the server…") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
   const canWatch = !masked && !inst.synth, persisted = _permWatch.has(t);   // the button TOGGLES: ☆ add when off the list, ★ remove when on it. Synthetics never reach watchlist.txt — "⌀…" is not a ticker any server can resolve
   const sub = masked || !inst.synth ? "" : sg ? groupTitle({ members: sg.members, chosen: sg.chosen, src: inst.src, avg: sg.avg, recipe: groupRecipeOf(inst), held: groupHeld(R0) }, true) : (inst.name || "");   // a group's names and how its line holds them: on the range line, the slot would cut them (A NAME IN ITS SLOT, 2026-11-03)
   return { html, sub, title, watch: canWatch ? { tk: t, persisted } : null };
@@ -6445,7 +6466,7 @@ function writeView(json) {                         // the saved view written (it
     if (cur && cur._at && cur._at > _viewStamp && document.hidden) { return; }
   } catch (e) {}
   const v = JSON.parse(json);
-  v._at = Date.now(); _viewStamp = v._at;
+  v._at = wallNow(); _viewStamp = v._at;
   try { localStorage.setItem(VIEWKEY, JSON.stringify(v)); } catch (e) {}
 }
 function saveView() { if (viewStood()) { writeView(JSON.stringify(viewOf())); } }
@@ -6756,8 +6777,6 @@ $("rankBody").addEventListener("click", e => {
 // ===== Events panel: upcoming schedule — macro (server, viz/events.py) + CONFIRMED earnings (Nasdaq calendar — real announced dates, NO estimates) + IPOs & dividends (Polygon, day-cached server-side) =====
 const _evS = lazyStore(() => "/events", d => d, null);   // THE SCHEDULE AS SERVED (/events): macro, confirmed earnings, IPOs, dividends - one entry, asked while the panel is open, kept once landed
 function evFeed() { const e = _evS.at(); return e && !e.loading ? e : null; }   // the landed schedule (or the words of its failure, .err), else null - a read
-stateNames({ _clockMin: Math.floor(Date.now() / 60000) * 60000 });   // THE WALL CLOCK'S MINUTE (a moment): what a view of the calendar ahead reads for "now" - so the schedule's days move when the day does, not when something else redraws
-setInterval(() => { const m = Math.floor(Date.now() / 60000) * 60000; if (m !== _clockMin) { _clockMin = m; } }, 15000);
 need("the events", () => {                         // THE PANEL'S NEED: the schedule while the panel is open (a reply on its way when it closes is stopped; a landed one is kept)
   if (!_dockOpen.events) { return; }
   asking("events"); _evS.ensure(); asking(null);
@@ -6854,10 +6873,10 @@ function drawFund(V) {                             // THE FUNDAMENTALS PANEL, fr
 function eventsModelOf() {                         // THE SCHEDULE AHEAD: the rows the panel lists - each with its day, badge, colour (the scheme's: the model reads its version), name and words
   if (!_dockOpen.events) { return null; }
   const E = evFeed();
-  const today = _nyLabel.format(_clockMin);                                             // the exchange-time calendar day (the platform's zone rules)
-  const past10 = new Date(_clockMin - 10 * 86400e3).toISOString().slice(0, 10);     // overdue estimates still shown (they sort to the top)
-  const end = new Date(_clockMin + 45 * 86400e3).toISOString().slice(0, 10);
-  const past7 = new Date(_clockMin - 7 * 86400e3).toISOString().slice(0, 10);      // macro events linger a week after happening (dimmed) — "the minutes were YESTERDAY" must not silently vanish at midnight
+  const today = _nyLabel.format(_now);                                                  // the exchange-time calendar day at the instance's now (the platform's zone rules)
+  const past10 = new Date(_now - 10 * 86400e3).toISOString().slice(0, 10);     // overdue estimates still shown (they sort to the top)
+  const end = new Date(_now + 45 * 86400e3).toISOString().slice(0, 10);
+  const past7 = new Date(_now - 7 * 86400e3).toISOString().slice(0, 10);      // macro events linger a week after happening (dimmed) — "the minutes were YESTERDAY" must not silently vanish at midnight
   const ev = ((E && E.macro) || []).map(e => ({ ...e, date: nyDate(e.at), color: tone("event-" + e.kind) }));   // the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx) is the server's (library/events.py macro_schedule), each row a MOMENT; the panel groups it under the New York date of that moment
   const cal = {};                                   // CONFIRMED upcoming earnings (Nasdaq calendar, server day-cached) keyed by ticker; earliest date wins
   for (const r of ((E && E.earnings) || [])) { const k = r.id || r.t; if (k && r.date && (!cal[k] || r.date < cal[k].date)) { cal[k] = r; } }   // THE EVENTS FEED IS RESOLVED AT THE EDGE (2026-10-29): a row carries the id of the security holding its symbol today (the server's); keyed by it, by the symbol when no security holds it
@@ -6921,11 +6940,11 @@ uiView("the portfolio's button", () => _portBusy, on => {   // the OAuth round-t
   b.disabled = on; b.style.opacity = on ? ".5" : ""; b.textContent = on ? "refreshing…" : "refresh";
 });
 function fetchPortfolio(force) {
-  if (_portBusy || (!force && Date.now() - _portAt < 30000)) { return; }   // clicked while a poll is already in flight: show that it IS refreshing instead of swallowing the click
+  if (_portBusy || (!force && wallNow() - _portAt < 30000)) { return; }   // clicked while a poll is already in flight: show that it IS refreshing instead of swallowing the click
   _portBusy = true;
   fetch("/portfolio").then(r => r.json())
-    .then(d => { _portBusy = false; _portAt = Date.now(); _portData = d; })
-    .catch(() => { _portBusy = false; _portAt = Date.now(); _portData = { error: "the portfolio feed's reply could not be read" }; });
+    .then(d => { _portBusy = false; _portAt = wallNow(); _portData = d; })
+    .catch(() => { _portBusy = false; _portAt = wallNow(); _portData = { error: "the portfolio feed's reply could not be read" }; });
 }
 const _usd = v => (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
 // THE BOOKS PANE (2026-09-24): draws /books - a row per book with its state; commands go to /books/cmd and the trader takes them when they arrive. Nothing is computed here.
@@ -6960,10 +6979,10 @@ function _booksMerged(was, f) {                   // THE COMMAND FACTS (/books/f
 }
 function fetchBooks(force, facts) {                // facts: the command facts alone (the each-second read while a command waits - this machine's own files, nothing asked of IBKR); else the whole books
   if (_booksBusy) { if (force) { _booksAgain = true; } return; }
-  if (!force && Date.now() - _booksAt < 30000) { return; }
+  if (!force && wallNow() - _booksAt < 30000) { return; }
   _booksBusy = true;
-  const began = Date.now();
-  const done = () => { _booksBusy = false; _booksReads++; if (!facts) { _booksAt = Date.now(); } if (_booksAgain) { _booksAgain = false; fetchBooks(true); } };
+  const began = wallNow();
+  const done = () => { _booksBusy = false; _booksReads++; if (!facts) { _booksAt = wallNow(); } if (_booksAgain) { _booksAgain = false; fetchBooks(true); } };
   fetch(facts ? "/books/facts" : "/books").then(r => r.json()).then(d => {
     const next = facts ? _booksMerged(_booksData, d) : d;
     if (next === null) { _booksAgain = true; done(); return; }
@@ -6980,7 +6999,7 @@ function bookCmd(name, cmd) {
   _booksErr = _without(_booksErr, name); _booksTaken = _without(_booksTaken, name, name + ".mirror");
   fetch("/books/cmd?name=" + encodeURIComponent(name) + "&cmd=" + cmd, { method: "POST" }).then(r => r.json()).then(d => {
     if (d.error) { _booksErr = Object.assign({}, _booksErr, { [name]: d.error }); _booksSent = _without(_booksSent, name); }
-    else { _booksSent = Object.assign({}, _booksSent, { [name]: { cmd, answered: Date.now() } }); }
+    else { _booksSent = Object.assign({}, _booksSent, { [name]: { cmd, answered: wallNow() } }); }
     fetchBooks(true);
   }).catch(e => { _booksErr = Object.assign({}, _booksErr, { [name]: cmd + " was not sent: " + String(e && e.message || e) }); _booksSent = _without(_booksSent, name); });
 }
@@ -7529,7 +7548,7 @@ function dockValid(node, seen) {                  // a saved layout read back: k
          && node.sizes.every(x => typeof x === "number" && x > 0) && node.kids.every(k => dockValid(k, seen));
 }
 const _dockLog = [];                               // THE DOCK'S FLIGHT RECORDER: every change of the layout - what happened and the layout after it (the last 300)
-function dockNote(what, open) { _dockLog.push(new Date().toISOString().slice(11, 19) + " " + what + " -> " + dockShape(open ? dockVisible(_dockTree, open) : _dockShown)); if (_dockLog.length > 300) { _dockLog.shift(); } }
+function dockNote(what, open) { _dockLog.push(new Date(wallNow()).toISOString().slice(11, 19) + " " + what + " -> " + dockShape(open ? dockVisible(_dockTree, open) : _dockShown)); if (_dockLog.length > 300) { _dockLog.shift(); } }
 const dockPresent = derive(() => ({ map: _dockOpen.map, comove: _dockOpen.comove, chart: _dockOpen.chart, strategy: panelOpen, rank: _dockOpen.rank, events: _dockOpen.events, portfolio: _dockOpen.portfolio, books: _dockOpen.books, fund: _dockOpen.fund }));   // the panes present
 need("the dock's places", () => {                  // A PANE OPENING FOR THE FIRST TIME IS PLACED (the default layout when there is none); a pane asked to the front is fronted, and the ask cleared
   if (!_life) { return; }
@@ -7736,7 +7755,7 @@ $("dockPort").addEventListener("click", () => { _dockOpen.portfolio = !_dockOpen
 $("dockBooks").addEventListener("click", () => { _dockOpen.books = !_dockOpen.books; if (_dockOpen.books) { _dockFocusPanel = "books"; } });
 $("booksRefresh").addEventListener("click", () => fetchBooks(true));
 $("dockReset").addEventListener("click", () => { _dockTree = null; _dockVer++; });   // the default layout again
-setInterval(() => { if (paneShows("books") && !document.hidden && !_booksBusy) { if (Date.now() - _booksAt >= 30000) { fetchBooks(true); } else if (_booksWaiting(_booksData)) { fetchBooks(true, true); } } }, 1000);
+setInterval(() => { if (paneShows("books") && !document.hidden && !_booksBusy) { if (wallNow() - _booksAt >= 30000) { fetchBooks(true); } else if (_booksWaiting(_booksData)) { fetchBooks(true, true); } } }, 1000);
 $("dockFund").addEventListener("click", () => { _dockOpen.fund = !_dockOpen.fund; if (_dockOpen.fund) { _dockFocusPanel = "fund"; } });
 stateNames({ _hdrCompact: false });               // THE COMPACT HEADER: the charts get the height (see the CSS block for the why)
 $("hdrClps").addEventListener("click", () => { _hdrCompact = !_hdrCompact; });
@@ -7779,7 +7798,7 @@ function cursorMoment() {                          // the moment the chart's cur
 }
 function chartMomentOf() {                         // the moment the chart's window stands for: the start of its middle slot, or the newest candle's end when it ends there
   const W = _drawnWin;
-  if (!W || !W.bv.n) { return Date.now(); }
+  if (!W || !W.bv.n) { return instanceNow(); }
   return view.b === "live" ? slotMs(W.bv, W.bv.n - 1)[1] : slotMs(W.bv, W.a + Math.floor((W.b - W.a) / 2))[0];   // the middle slot: the one the server puts a moment in (window around)
 }
 function chartMoved() {
@@ -7844,7 +7863,7 @@ function cursorRange(kind) {
     if (fz && cw === "freeze") { back.push([sinceEnd(fz.b), "since freeze"]); }
     else { fit(cw || "-21", "the return window", $("cmColorRes").value || "1D", "edge"); }
   }
-  const newest = Math.max(lifeEnd(), S.ends[slotEndedBy(res, Date.now())]);
+  const newest = Math.max(lifeEnd(), S.ends[slotEndedBy(res, instanceNow())]);
   const nb = back.reduce((m2, b2) => Math.max(m2, b2[0]), _life[0]), nf = fwd.reduce((m2, f2) => Math.min(m2, f2[0]), newest);
   let loT = Math.min(nb, nf), hiT = nf;             // the range in moments (nothing legal: it collapses to the latest moment rather than locking the control)
   if (loT > hiT) { loT = hiT; }
@@ -9974,7 +9993,7 @@ async function boot() {
     _bf("/members?set=sp500"),                                     // S&P universe (PIT: everyone in on at least one day) + the date axis — metadata only
     _bf("/members?held=" + ["SPY", "QQQ", "RSP"].join(",")),   // the tickers THIS PAGE names (its benchmarks) -> the ids of the securities holding them today
     fetch("/drawdowns").then(r => r.json()).catch(() => ({ drawdowns: [] })),   // SPY drawdown bands (server-computed)
-    fetch("subsectors.json?v=" + Date.now()).then(r => r.json()).catch(() => ({ groups: {} })),
+    fetch("subsectors.json?v=" + wallNow()).then(r => r.json()).catch(() => ({ groups: {} })),
     fetch("/strategies").then(r => r.json()).catch(() => ({})),   // the strategy registry's labels / flags / warm-ups (viz/engine.py metadata) — the browser defines none
     subjectsAsk(),                                                // every menu's set: the add row's picks are restored into it
     _bf("/edge?eth=0"),                                           // THE LIVE EDGE, asked with the life: the page knows it before anything reads the newest moment
@@ -9998,9 +10017,10 @@ async function boot() {
     tick(); setInterval(tick, 5000);
     throw new Error("boot: /members?set=sp500 failed — " + why);   // still loud in the console: the page cannot exist without its calendar + universe
   }
-  if (!edge0 || !(edge0.t > 0)) { throw new Error("boot: /edge did not answer - the page stands no pane at the live edge without it"); }
+  if (!edge0 || !(edge0.t > 0) || !(edge0.now > 0)) { throw new Error("boot: /edge did not answer with the edge and the instance's now - the page stands no pane at the live edge, and knows no moment, without them"); }
   if (edge0.again > 0) { _edgeAgain = edge0.again; }
-  _edge = edge0.t;                                                // THE PAGE KNOWS ITS EDGE BEFORE ITS LIFE (2026-11-11): what reads the newest moment reads it after the life (the loop follows the edge at the feed's cadence)
+  clockSaid(edge0);                                               // THE INSTANCE'S NOW, known with the edge before anything reads what moment it is
+  _edge = edge0.t;                                               // THE PAGE KNOWS ITS EDGE BEFORE ITS LIFE (2026-11-11): what reads the newest moment reads it after the life (the loop follows the edge at the feed's cadence)
   _life = uni.life;                                               // THE KEPT DATA'S LIFE [a, b) in ms
   stocks = uni.members;
   extras = [];                                                    // chart-only names load on demand (fetchTicker), not pre-baked
@@ -10047,10 +10067,10 @@ async function boot() {
     }
   } catch (e) { /* watchlist offline -> S&P still fully usable */ }
   if (new URLSearchParams(location.search).has("selftest")) {   // /?selftest=1 -> smoke suite (globals + watchlist extras loaded now)
-    const st = document.createElement("script"); st.src = "selftest.js?v=" + Date.now(); document.body.appendChild(st);
+    const st = document.createElement("script"); st.src = "selftest.js?v=" + wallNow(); document.body.appendChild(st);
   }
   if (new URLSearchParams(location.search).has("study")) {      // /?study=1 -> the continuity study of the co-move pane (study.js: __study.run)
-    const sy = document.createElement("script"); sy.src = "study.js?v=" + Date.now(); document.body.appendChild(sy);
+    const sy = document.createElement("script"); sy.src = "study.js?v=" + wallNow(); document.body.appendChild(sy);
   }
 }
 // 2026-10-28 call: no mark key - "ring 02:10" is read by time, as the video is). A FRAME is what the page shows at one moment: each
@@ -10060,7 +10080,7 @@ async function boot() {
 // the same picture twice. The browser's own id is made once and kept in its storage, so two machines' rings never mix; the server names
 // each frame by its own clock and this page life (_pageId).
 const _ringErrs = [];
-function _ringErr(m) { _ringErrs.push({ t: Date.now(), m: String(m).slice(0, 300) }); if (_ringErrs.length > 30) { _ringErrs.shift(); } }
+function _ringErr(m) { _ringErrs.push({ t: wallNow(), m: String(m).slice(0, 300) }); if (_ringErrs.length > 30) { _ringErrs.shift(); } }
 window.addEventListener("error", e => _ringErr(e.message || e.error));
 { const ce = console.error.bind(console); console.error = (...a) => { _ringErr(a.map(x => (x && x.message) || x).join(" ")); ce(...a); }; }
 const _ringId = (() => { let id = null; try { id = localStorage.getItem("orchard.ring.browser"); } catch (e) {} if (!id) { id = Math.random().toString(36).slice(2, 10); try { localStorage.setItem("orchard.ring.browser", id); } catch (e) {} } return id; })();
@@ -10077,7 +10097,7 @@ function ringFrame() {
   for (const pid of Object.keys(DOCK_EL)) { const el = DOCK_EL[pid](); if (el && paneShows(pid)) { text.panes[pid] = el.textContent.replace(/\s+/g, " "); } }
   text.chips = [...document.querySelectorAll("#indChips .chip")].map(e => (e.classList.contains("off") ? "(hidden) " : "") + e.textContent);
   let cursor = null; try { cursor = { map: paneT("map"), pane: paneT("pane") }; } catch (e) {}
-  const asks = Object.entries(taskLayer().tasks).map(([ch, t]) => ({ channel: ch, key: String(t.key).slice(0, 200), job: t.job, url: t.url, queued: !!t.queued, pane: t.pane || null, ms: Date.now() - t.since }));
+  const asks = Object.entries(taskLayer().tasks).map(([ch, t]) => ({ channel: ch, key: String(t.key).slice(0, 200), job: t.job, url: t.url, queued: !!t.queued, pane: t.pane || null, ms: wallNow() - t.since }));
   const candles = Object.keys(_candleS.map).filter(k => _candleS.map[k] && _candleS.map[k].loading).map(k => k.slice(0, 80));
   const scroll = [];                                 // WHERE THE PAGE STANDS IN WHAT SCROLLS: each element whose content is taller than it, how far it is scrolled and its box - the panes alone never said which part of a stack was in view
   for (const el of document.querySelectorAll("body *")) {
@@ -10089,7 +10109,7 @@ function ringFrame() {
   const hp = performance.memory || null;             /* THE PAGE'S MEMORY (a recording only: no ask waits on it, no frame is posted for it - the hash leaves it out): its heap as the browser says it (null where it says none), and the counts that grow with it */
   const mem = { heap: hp ? hp.usedJSHeapSize : null, total: hp ? hp.totalJSHeapSize : null, limit: hp ? hp.jsHeapSizeLimit : null, nodes: document.getElementsByTagName("*").length,
                 charts: blocks.length, rows: document.querySelectorAll("#tradesList .trow").length, svgs: document.getElementsByTagName("svg").length };
-  return { v: 1, t: Date.now(), browser: _ringId, scroll, blocks, mem, page: _pageId, release: pageRelease(), href: location.href, theme: document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"), w: innerWidth, h: innerHeight,
+  return { v: 1, t: wallNow(), browser: _ringId, scroll, blocks, mem, page: _pageId, release: pageRelease(), href: location.href, theme: document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"), w: innerWidth, h: innerHeight,
     selected: selectedTicker, view: { ...view }, dock: { ..._dockOpen }, cursor, controls, text, asks, candles, errors: _ringErrs.slice(), sizes, panes, perf: { frames: PERF.frames.splice(0), long: PERF.long.splice(0), ring: PERF.ring.splice(0) } };   // what the page cost since the frame before (core.js PERF)
 }
 function _ringHash(f) { const s = JSON.stringify([f.panes, f.controls, f.text.stockTk, f.text.stockRange, f.text.paneErr, f.text.chips, f.text.panes, f.selected, f.view, f.dock, f.cursor, f.scroll, f.blocks]); let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16) + ":" + s.length; }
@@ -10097,7 +10117,7 @@ const _ringQ = []; let _ringLast = "", _ringBusy = false, _ringTimer = null, _ri
 function ringPost() {                              // a frame now, posted unless it is the picture posted last -> the frame, or null
   const t0 = performance.now();
   const f = ringFrame(), hsh = _ringHash(f);
-  f.perf.ring.push({ t: Date.now(), ms: Math.round(performance.now() - t0), kb: Math.round(Object.values(f.panes).reduce((s, x) => s + x.length, 0) / 1000) });
+  f.perf.ring.push({ t: wallNow(), ms: Math.round(performance.now() - t0), kb: Math.round(Object.values(f.panes).reduce((s, x) => s + x.length, 0) / 1000) });
   if (hsh === _ringLast) { PERF.frames.unshift(...f.perf.frames); PERF.long.unshift(...f.perf.long); PERF.ring.unshift(...f.perf.ring); return null; }   // no frame goes: what it would have carried waits for the next
   _ringLast = hsh;
   if (!_ringOpened) { _ringOpened = true; f.open = pageOpen(); }   // THE PAGE'S OPEN rides its first frame (core.js pageOpen)

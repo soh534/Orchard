@@ -2189,8 +2189,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import candles_archive as _arc
             q = parse_qs(urlparse(self.path).query)
             parts, _pool = _candles.parts_of_eth((q.get("eth") or ["0"])[0])
-            t = _XT.latest_traded(_XT.Calendar.xnys(), _XT.now_ns(), parts)
-            self._reply(json.dumps({"t": t // 1_000_000, "again": _arc.FEED_LEN // 1_000_000}).encode(), code=200)
+            now = _XT.now_ns()
+            t = _XT.latest_traded(_XT.Calendar.xnys(), now, parts)
+            self._reply(json.dumps({"t": t // 1_000_000, "again": _arc.FEED_LEN // 1_000_000, "now": now // 1_000_000, "frozen": _XT.frozen()}).encode(), code=200)
             return
         if self.path.startswith("/slots"):                  # THE SLOTS OF A SIZE OVER A STRETCH (the world program's step 4, 2026-10-13): every candle the one cut lays over [a, b) - a pane's slider walks them, its cursor one of them; binary: n starts then n ends, float64 epoch ms (exchange_time.slots is the bottom layer; the page lays nothing)
             from urllib.parse import urlparse, parse_qs

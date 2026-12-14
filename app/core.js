@@ -4,7 +4,9 @@
 // readers of that address alone. VIEW-MODELS: pure derivations, memoized by what they read and compared structurally - an input
 // change that leaves a view-model the same yields the same object. VIEWS: draw(vm) writes the DOM from the view-model alone (tracking
 // paused), at most once a frame. flush() runs the pending views now.
-const FIRST_SCRIPT = performance.timeOrigin + performance.now();   // THE PAGE'S OPEN: the moment its own first script ran, on the machine's clock (pageOpen)
+function wallAt(t) { return performance.timeOrigin + t; }   // THE PERSON'S CLOCK, ONE DEFINITION: a moment of the page's own timeline (performance.now, an entry's start) on the browser's clock - when the page did or showed something (a frame's stamp, 'as of' a read, a view written between tabs). Never a moment of the market: what moment it is in the world the page shows is the instance's (instanceNow, app/index.html)
+function wallNow() { return wallAt(performance.now()); }   // the person's clock now
+const FIRST_SCRIPT = wallNow();   // THE PAGE'S OPEN: the moment its own first script ran, on the machine's clock (pageOpen)
 const { reactive, shallowReactive, computed, ReactiveEffect, markRaw, toRaw, pauseTracking, resetTracking } = VueReactivity;
 
 const S = reactive({});                              // THE PAGE'S STATE: every fact the reader chose or the page decided
@@ -121,11 +123,11 @@ const PERF_KEEP = 60, PERF_SLOW_MS = 50;
 function pageOpen() {                                // THE PAGE'S OPEN, on the machine's clock (ms), from the browser's own record of it: when it began, its request, its reply's end, the page before's unload (its start and end; none when no page of this origin stood before it), its first script - so a slow open says which side of the page before's leaving it waited on (it rides the page's first frame: ringPost)
   const n = performance.getEntriesByType("navigation")[0];
   if (!n) { return null; }
-  const at = x => Math.round(performance.timeOrigin + x);
+  const at = x => Math.round(wallAt(x));
   return { how: n.type, began: at(0), request: at(n.requestStart), replied: at(n.responseEnd), unload: n.unloadEventEnd > 0 ? [at(n.unloadEventStart), at(n.unloadEventEnd)] : null, script: Math.round(FIRST_SCRIPT) };
 }
 let _flushCost = null;                               // the frame being measured: {fam: {family: {n, vm, draw, drawn}}, top: [[vm, draw, view]]}
-try { new PerformanceObserver(l => { for (const e of l.getEntries()) { PERF.long.push({ t: Math.round(performance.timeOrigin + e.startTime), ms: Math.round(e.duration) }); } if (PERF.long.length > PERF_KEEP) { PERF.long.splice(0, PERF.long.length - PERF_KEEP); } }).observe({ entryTypes: ["longtask"] }); } catch (e) {}   // a browser without it has only the frames
+try { new PerformanceObserver(l => { for (const e of l.getEntries()) { PERF.long.push({ t: Math.round(wallAt(e.startTime)), ms: Math.round(e.duration) }); } if (PERF.long.length > PERF_KEEP) { PERF.long.splice(0, PERF.long.length - PERF_KEEP); } }).observe({ entryTypes: ["longtask"] }); } catch (e) {}   // a browser without it has only the frames
 const VIEWS = new Set();                             // every live view, for the suite and the ring
 function _schedule() {                               // the next frame - or, where frames are frozen (a hidden or headless tab), a timer's turn: whichever comes first draws
   if (_frame || _frameTo) { return; }
@@ -264,7 +266,7 @@ function flush(budget) {                             // THE FRAME: the page's bo
   const ms = performance.now() - t0, C = _flushCost; _flushCost = null;
   if (ms >= PERF_SLOW_MS) {
     const fam = {}; for (const [k, f] of Object.entries(C.fam)) { fam[k] = { n: f.n, drawn: f.drawn, vm: Math.round(f.vm), draw: Math.round(f.draw) }; }
-    PERF.frames.push({ t: Date.now(), ms: Math.round(ms), needs: Math.round(tNeeds), parts: Object.fromEntries(Object.entries(C.parts).map(([k, v]) => [k, Math.round(v)])), fam, top: C.top.sort((p, q) => (q[0] + q[1]) - (p[0] + p[1])).slice(0, 5) });
+    PERF.frames.push({ t: wallNow(), ms: Math.round(ms), needs: Math.round(tNeeds), parts: Object.fromEntries(Object.entries(C.parts).map(([k, v]) => [k, Math.round(v)])), fam, top: C.top.sort((p, q) => (q[0] + q[1]) - (p[0] + p[1])).slice(0, 5) });
     if (PERF.frames.length > PERF_KEEP) { PERF.frames.shift(); }
   }
   for (const f of FRAME_ENDS) { go(f); }
@@ -326,7 +328,7 @@ const pageRelease = (() => {                         // -> the page's release as
   }
   function notAnswering() {                         // -> the wait for the server to answer again: one probe, whatever number of asks hold
     if (back) { return back; }
-    since = Date.now();
+    since = wallNow();
     lineSay();
     back = new Promise(res => {
       const probe = () => net("/ping", { cache: "no-store", headers: { "X-Orchard-Page": PAGE } }).then(() => { since = null; back = null; lineSay(); res(); }, () => setTimeout(probe, PROBE_MS));

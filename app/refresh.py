@@ -473,9 +473,11 @@ SCHEDULE_BACK, SCHEDULE_AHEAD = 60, 10                # the sessions the page is
 
 
 def status(now=None, store=None, through=_UNSET, facts=None, edgar=None):
-    """DERIVE the status from real state. `store`/`through`/`facts`/`edgar` are injectable for the rig; production reads them."""
+    """DERIVE the status from real state, as of the instance's now (exchange_time.now: the moment it was checked is that now, on the
+    machine's own clock face as the status has always been stamped; the sessions expected and held are those closed by it).
+    `store`/`through`/`facts`/`edgar` are injectable for the rig; production reads them."""
     import ingest
-    now = now or _dt.datetime.now()
+    now = now or XT.now().astimezone().replace(tzinfo=None)
     try:
         st = store if store is not None else ingest.store_status()
     except Exception as e:                                     # even the store's own read failing is a status
