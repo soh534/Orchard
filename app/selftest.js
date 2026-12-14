@@ -1245,29 +1245,31 @@
     log(ok, "the equity chart reads the result against its comparison: the strategy's line and the comparison's opaque, every sleeve's at the context opacity, no width changed", note);
   });
   // A FAILED SET ASK IS SAID, NEVER AN EMPTY SET: rigged, the S&P 500 + macro membership at a fresh cursor answered once with a server's
-  // failure (a 502 with its words and transient, as the server says the compute child's unreachability) - the treemap waits with the failure said and
-  // draws no tiles of no stocks; the failure, a transient one, is asked again and its names are drawn (a set holding no sector fund: a later step needs a fund the page holds no record of).
-  await step("a failed set ask is said, never an empty set: the S&P 500 + macro membership answered with a server failure leaves the treemap waiting, the failure said and never '0 stocks'; asked again, its names are drawn", async () => {
-    const fetch0 = window.fetch, uniWas = $("mapUniverse").value, curWas = _cur.map, mapWas = _dockOpen.map, said = new Set();
+  // failure (a 502 with its words and transient, as the server says the compute child's unreachability) - the treemap waits and draws no tiles of
+  // no stocks, the failure's words in the page's one line while the page's one way to ask holds it (askServer); asked again, its names are drawn
+  // (a set holding no sector fund: a later step needs a fund the page holds no record of).
+  await step("a failed set ask is said, never an empty set: the S&P 500 + macro membership answered with a server failure that passes leaves the treemap waiting, the failure said in the page's one line and never '0 stocks'; asked again, its names are drawn", async () => {
+    const fetch0 = window.fetch, uniWas = $("mapUniverse").value, curWas = _cur.map, mapWas = _dockOpen.map, said = new Set(), words = "compute child unreachable (the rig)";
     let ok = false, note = "", failed = 0;
     try {
       _dockOpen.map = true; flush();
       const S2 = paneSlots("map"), t = S2.ends[S2.n - 333];
       window.fetch = (u, o) => {
-        if (!failed && /\/members\?set=sp500macro&at=/.test(String(u))) { failed += 1; return Promise.resolve(new Response(JSON.stringify({ error: "compute child unreachable (the rig)", transient: true }), { status: 502, headers: { "Content-Type": "application/json" } })); }
+        if (!failed && /\/members\?set=sp500macro&at=/.test(String(u))) { failed += 1; return Promise.resolve(new Response(JSON.stringify({ error: words, transient: true }), { status: 502, headers: { "Content-Type": "application/json" } })); }
         return fetch0(u, o);
       };
       $("mapUniverse").value = "sp500macro"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true }));
       paneSet("map", t); flush();
       const look = () => { paint(); said.add($("status").textContent.slice(0, 60)); return treemapModel.value; };
-      const waited = await until(() => { const M = look(); return failed > 0 && !!M && !!M.wait && M.wait.err === "failed"; }, 30000);
+      const line = () => (document.getElementById("askHeld") || {}).textContent || "";
+      const waited = await until(() => { const M = look(); return failed > 0 && !!M && !!M.wait && !M.wait.err && pageRelease().waiting.includes(words) && line().includes(words); }, 30000);
       const drawn = await until(() => { const M = look(); return !!M && !M.wait && M.rows.length > 0; }, 90000);
-      const zero = [...said].some(x => /^0 stocks/.test(x)), M = treemapModel.value;
-      ok = failed === 1 && waited && drawn && !zero;
-      note = "the membership failed once " + (failed === 1) + " · the treemap waited with the failure said " + waited + " · asked again and drawn " + drawn + " (" + (M && M.rows ? M.rows.length : 0) + " tiles) · '0 stocks' never said " + !zero + " · the status said: " + [...said].filter(Boolean).slice(0, 4).join(" | ");
+      const zero = [...said].some(x => /^0 stocks/.test(x)), M = treemapModel.value, lineGone = !document.getElementById("askHeld") && !pageRelease().waiting.length;
+      ok = failed === 1 && waited && drawn && !zero && lineGone;
+      note = "the membership failed once " + (failed === 1) + " · the treemap waited, the failure's words in the page's one line " + waited + " · asked again and drawn " + drawn + " (" + (M && M.rows ? M.rows.length : 0) + " tiles), the line gone " + lineGone + " · '0 stocks' never said " + !zero + " · the status said: " + [...said].filter(Boolean).slice(0, 4).join(" | ");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { window.fetch = fetch0; $("mapUniverse").value = uniWas; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); paneSet("map", curWas); _dockOpen.map = mapWas; flush(); }
-    log(ok, "a failed set ask is said, never an empty set: the S&P 500 + macro membership answered with a server failure leaves the treemap waiting, the failure said and never '0 stocks'; asked again, its names are drawn", note);
+    log(ok, "a failed set ask is said, never an empty set: the S&P 500 + macro membership answered with a server failure that passes leaves the treemap waiting, the failure said in the page's one line and never '0 stocks'; asked again, its names are drawn", note);
   });
   // A CANDLE TAKES ONLY ITS OWN SLOT, by construction: the bars laid over a slot list the rig makes, with a candle in a gap between two
   // slots and one begun past the last - each takes none, and every slot keeps the candle its moment holds.
@@ -9407,7 +9409,7 @@
     const units = ["rsdown", "rsup", "ownvol"].map(k => fmt(k, 0.01)).filter(w => /\bday\b/.test(w));
     log(named.length === 0 && units.length === 0, "a measure's word says what its number is at every size: no menu of the List or the map names a day", "named a day: " + JSON.stringify(named) + " · units: " + JSON.stringify(units));
   });
-  await step("a refusal is an answer, a failure holds only its own ask: a measure the server refuses is said at the pane in its words and on the status line with what the tiles still show, asked once, the next input's ask goes at once, back on it nothing is asked; a server's failure says it failed, is asked again and holds no other ask back", async () => {
+  await step("a refusal is an answer, a failure holds only its own ask: a measure the server refuses is said at the pane in its words and on the status line with what the tiles still show, asked once, the next input's ask goes at once, back on it nothing is asked; a server's failure that passes waits with its words in the page's one line, is asked again and holds no other ask back", async () => {
     let ok = false, note = "";
     const KEY = "no such measure", BROKE = "a failure at this", TILES = [KEY, BROKE];   // an ask the server did not answer is the door's (core.js): its own step, the server stopped under the open page
     const was = { fetch: window.fetch, size: $("sizeMetric").value, group: $("mapGroup").value, dock: { ..._dockOpen } }, asked = [];
@@ -9443,7 +9445,8 @@
       languageLanded(); paint();
       const askedAfterTable = await until(() => { paint(); return countOf(KEY) === 2; }, 5000);
       pick(BROKE);
-      const failedSaid = await until(() => { const M = model(); return !!M && !!M.wait && M.wait.err === "failed"; }, 5000) && await until(() => { paint(); return /failed|the size|the colour|the measure/.test(waitText("map")); }, 5000) && /rigged: the server failed/.test(line());
+      const heldLine = () => (document.getElementById("askHeld") || {}).textContent || "";
+      const failedSaid = await until(() => { const M = model(); return !!M && !!M.wait && !M.wait.refused && pageRelease().waiting.includes("rigged: the server failed") && /rigged: the server failed/.test(heldLine()); }, 5000) && await until(() => { paint(); return /the size|the colour|the measure/.test(waitText("map")); }, 5000) && !/rigged: the server failed/.test(line());   // the pane waits, saying what for; the server's words in the page's one line, never on the pane's line of answers
       const n1 = countOf(BROKE), againBroke = await until(() => { paint(); return countOf(BROKE) > n1; }, 6000), t2 = performance.now();
       pick(next3);
       const notHeld2 = goesAtOnce(next3, t2);
@@ -9462,7 +9465,7 @@
       const superAgain = await rigStore("super", "/superclusters?");
       ok = refused && once && saidThere && statusOk && notBusy && !!next && !!next3 && nextAsked && lineDown && backQuiet && askedAfterTable && failedSaid && againBroke && notHeld2 && superAgain;
       note = "refused " + refused + " · asked once in 9 s " + once + " (" + countOf(KEY) + ") · its words at the pane " + saidThere + " · the status line (" + status + ") " + statusOk + " · nothing waits, the last frame stands " + notBusy + " · the next input's ask at once " + nextAsked + " · the line came down " + lineDown + " · back on it nothing asked, its words again " + backQuiet + " · the table moved, asked again " + askedAfterTable
-        + " · a server's failure: said " + failedSaid + ", asked again " + againBroke + ", holds nothing back " + notHeld2 + " · the sets' store asks a failure again " + superAgain;
+        + " · a server's failure that passes: said in the page's one line " + failedSaid + ", asked again " + againBroke + ", holds nothing back " + notHeld2 + " · the sets' store asks a failure again " + superAgain;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       window.fetch = was.fetch;
@@ -9472,39 +9475,50 @@
       $("mapGroup").value = was.group; $("mapGroup").dispatchEvent(new Event("input"));
       pick(was.size); Object.assign(_dockOpen, was.dock); paint();
     }
-    log(ok, "a refusal is an answer, a failure holds only its own ask: a measure the server refuses is said at the pane in its words and on the status line with what the tiles still show, asked once, the next input's ask goes at once, back on it nothing is asked; a server's failure says it failed, is asked again and holds no other ask back", note);
+    log(ok, "a refusal is an answer, a failure holds only its own ask: a measure the server refuses is said at the pane in its words and on the status line with what the tiles still show, asked once, the next input's ask goes at once, back on it nothing is asked; a server's failure that passes waits with its words in the page's one line, is asked again and holds no other ask back", note);
   });
-  // A FAILURE BORN OF THE MOMENT IS THE SERVER'S WORD: a reply the server marks transient is said whole and asked again by whoever reads its
-  // address, the run landing in its place; an error it does not mark - a 500 holding a refusal of the ask, a 4xx - is the answer to its ask:
-  // its words whole at the address, never asked again by itself (the old door marked every 5xx transient and asked it again every 5 s).
-  await step("a failure the server says is of the moment is said and asked again by whoever reads its address, the run landing in its place; an error it does not mark, a 500 or a 4xx, is the answer to its ask: its words whole, never asked again by itself", async () => {
-    const fetch0 = window.fetch, words = "RuntimeError: the words of a failure, longer than any line was ever cut at, whole on the pane that asked for them";
-    let ok = false, note = "", asks = { fail: 0, refuse: 0, five: 0 };
+  // A FAILURE BORN OF THE MOMENT IS THE SERVER'S WORD, MET BY THE PAGE'S ONE WAY TO ASK: a read the server answers with a failure it marks
+  // transient never reaches its asker - a store's entry stays on its way, an ask outside every store (as the page's start makes) stays
+  // unanswered - while its words stand whole in the page's one line; asked again (askServer's one rhythm), the answer lands in its place and
+  // the line goes. A write so answered is handed up as replied, sent once. An error the server does not mark - a 500 holding a refusal of
+  // the ask, a 4xx - is the answer to its ask: its words whole at the address, never asked again by itself.
+  await step("a failure the server says is of the moment is held by the page's one way to ask, its words whole in the page's one line, and asked again until the answer lands in its place - a store's ask and a bare ask alike, a write never sent again; an error it does not mark, a 500 or a 4xx, is the answer to its ask: its words whole, never asked again by itself", async () => {
+    const fetch0 = window.fetch, words = "RuntimeError: the words of a failure, longer than any line was ever cut at, whole in the page's one line";
+    let ok = false, note = "", asks = { fail: 0, bare: 0, write: 0, refuse: 0, five: 0 };
+    const passes = () => new Response(JSON.stringify({ error: words, transient: true }), { status: 500 });
+    const line = () => (document.getElementById("askHeld") || {}).textContent || "";
     try {
       window.fetch = (u, o) => {
         const su = String(u);
-        if (su.startsWith("/rig-failure")) { asks.fail++; return Promise.resolve(asks.fail === 1 ? new Response(JSON.stringify({ error: words, transient: true }), { status: 500 }) : new Response(JSON.stringify({ made: true }), { status: 200 })); }
+        if (su.startsWith("/rig-failure")) { asks.fail++; return Promise.resolve(asks.fail === 1 ? passes() : new Response(JSON.stringify({ made: true }), { status: 200 })); }
+        if (su.startsWith("/rig-bare")) { asks.bare++; return Promise.resolve(asks.bare === 1 ? passes() : new Response(JSON.stringify({ bare: true }), { status: 200 })); }
+        if (su.startsWith("/rig-write")) { asks.write++; return Promise.resolve(passes()); }
         if (su.startsWith("/rig-refusal")) { asks.refuse++; return Promise.resolve(new Response(JSON.stringify({ error: words }), { status: 400 })); }
         if (su.startsWith("/rig-five")) { asks.five++; return Promise.resolve(new Response(JSON.stringify({ error: words }), { status: 500 })); }
         return fetch0(u, o);
       };
       const S = lazyStore((p) => "/rig-" + p, d => d, null);
       S.ensure("failure");
-      await until(() => { const e = S.at("failure"); return !!e && !e.loading; }, 5000);
-      const said = S.at("failure"), failedWhole = !!said.err && said.err === words && said.transient === true;
-      await until(() => { const e = S.ensure("failure"); return !!e && !e.loading && !e.err; }, 15000);
-      const landed = S.at("failure").made === true && asks.fail === 2;
+      let bare = null;
+      askServer("/rig-bare").then(r => r.json()).then(j => { bare = j; });
+      const wrote = await askServer("/rig-write", { method: "POST", body: "{}" }).then(r => r.json());
+      const heldSaid = await until(() => asks.fail === 1 && asks.bare === 1 && pageRelease().waiting.length === 1 && pageRelease().waiting[0] === words && line() === words, 3000);
+      const stillOnWay = !!S.at("failure") && S.at("failure").loading === true && bare === null;
+      const writeUp = wrote.error === words && wrote.transient === true && asks.write === 1;
+      const landed = await until(() => { const e = S.ensure("failure"); return !!e && !e.loading && e.made === true && !!bare && bare.bare === true; }, 15000) && asks.fail === 2 && asks.bare === 2;
+      const lineGone = await until(() => !document.getElementById("askHeld") && !pageRelease().waiting.length, 3000);
       S.ensure("refusal"); S.ensure("five");
       await until(() => { const e = S.at("refusal"), f = S.at("five"); return !!e && !e.loading && !!f && !f.loading; }, 5000);
       await new Promise(r => setTimeout(r, 6000));
       S.ensure("refusal"); S.ensure("five");
-      const stood = S.at("refusal").err === words && !S.at("refusal").transient && asks.refuse === 1;
-      const fiveStood = S.at("five").err === words && !S.at("five").transient && asks.five === 1;
-      ok = failedWhole && landed && stood && fiveStood;
-      note = "the transient failure said whole " + failedWhole + ", asked again and landed " + landed + " (" + asks.fail + " asks) · the 4xx refusal stands " + stood + " (" + asks.refuse + " ask) · the 500 the server did not mark transient stands, its words whole " + fiveStood + " (" + asks.five + " ask)";
-    } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
+      const stood = S.at("refusal").err === words && asks.refuse === 1;
+      const fiveStood = S.at("five").err === words && asks.five === 1;
+      ok = heldSaid && stillOnWay && writeUp && landed && lineGone && stood && fiveStood && asks.write === 1;
+      note = "held, its words whole in the page's one line " + heldSaid + " (" + JSON.stringify(pageRelease().waiting) + ") · the store's entry still on its way and the bare ask unanswered meanwhile " + stillOnWay + " · the write handed up as replied, sent once " + writeUp + " (" + asks.write + ") · asked again and landed, store and bare " + landed + " (" + asks.fail + ", " + asks.bare + " asks) · the line gone " + lineGone
+        + " · the 4xx refusal stands " + stood + " (" + asks.refuse + " ask) · the 500 the server did not mark transient stands, its words whole " + fiveStood + " (" + asks.five + " ask)";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { window.fetch = fetch0; }
-    log(ok, "a failure the server says is of the moment is said and asked again by whoever reads its address, the run landing in its place; an error it does not mark, a 500 or a 4xx, is the answer to its ask: its words whole, never asked again by itself", note);
+    log(ok, "a failure the server says is of the moment is held by the page's one way to ask, its words whole in the page's one line, and asked again until the answer lands in its place - a store's ask and a bare ask alike, a write never sent again; an error it does not mark, a 500 or a 4xx, is the answer to its ask: its words whole, never asked again by itself", note);
   });
   // A RUN THE SERVER REFUSED IS SAID AT THE STRATEGY PANE IN ITS WORDS, AND ASKED ONCE: the pane's run answered with a 500 holding a refusal
   // and no transient (as a run reading what no identity covers was answered) - its words untouched in the head's line (a < among them read
@@ -13580,7 +13594,7 @@
       const got = await until(() => !!window.__suiteSaid && window.__suiteSaid.n === n, 30000);
       return got ? window.__suiteSaid.said : "the suite's runner did not answer";
     };
-    const line = () => document.getElementById("unanswered"), chartOf = t => { const W = drawn(); return !!W && W.bv.t === t && W.bv.n > 0; };
+    const line = () => document.getElementById("askHeld"), chartOf = t => { const W = drawn(); return !!W && W.bv.t === t && W.bv.n > 0; };
     let gone = false;
     try {
       selectedTicker = ID.AAPL; _dockOpen.chart = true; flush();
@@ -13619,6 +13633,45 @@
       activeInds.length = n0; selectedTicker = tkWas; _dockOpen.chart = chartWas; _ruleEdId = edWas; flush();
     }
     log(ok, "an ask the server did not answer waits at the door: the server stopped under the open page, a read into the gap is held with the page's one line saying since when, a write into it says at its control that whether it landed is not known; the server started again, the chart draws by itself, nothing uncaught", note);
+  });
+  // A PAGE OPENED WHILE THE MACHINE IS BUSY COMES TO LIFE BY ITSELF (a research bench's finding: a page opened on a bench while the supervisor
+  // ran a gate stood dead after the gate ended - its first asks met the server's 'waiting: ...' outside the one rule that asks such a reply
+  // again, and only its heartbeat asked anything more). A second window of the page whose transport answers every read as a bench's server
+  // does while a gate runs (serve.py _yielded: 503, its words, transient; a file of the page and the heartbeat served) - the window's own fetch
+  // replaced before its first script runs, so the page's door sends through the rig. While the run lasts: the server's words in the page's
+  // one line, nothing uncaught, its start asked again by itself. The run ended: the page comes to life by itself - its life, edge and view
+  // standing, the line gone, nothing uncaught.
+  await step("a page opened while the server waits on the supervisor's run says why in the server's words in its one line, asks again by itself, and comes to life by itself when the run ends", async () => {
+    let ok = false, note = "", P = null, yielding = true;
+    const words = "waiting: the supervisor's gate for fffffff runs, since (the suite) - this research bench starts no work while one runs, and asks again by itself";
+    const asked = {}, file = /^\/(?:index\.html|core\.js|npm\/|favicon)/;
+    const by = async (f, ms) => { for (const t0 = performance.now(); performance.now() - t0 < ms; await new Promise(r => setTimeout(r, 100))) { try { if (f()) { return true; } } catch (e) {} } return false; };
+    try {
+      P = window.open("/index.html?v=" + Date.now(), "orchard_yield_rig");
+      const real = P.fetch.bind(P);
+      P.fetch = (u, o) => {                          // THE RIG'S TRANSPORT, set on the window before its document's first script: what a bench's server answers while a gate runs
+        const url = new URL(typeof u === "string" ? u : u.url, location.href), method = String((o && o.method) || "GET").toUpperCase();
+        if (yielding && url.origin === location.origin && (method === "GET" || method === "HEAD") && url.pathname !== "/ping" && !file.test(url.pathname)) {
+          asked[url.pathname] = (asked[url.pathname] || 0) + 1;
+          return Promise.resolve(new Response(JSON.stringify({ error: words, transient: true, waiting: { word: "under way", what: "gate", sha: "f".repeat(40), since: "(the suite)" } }), { status: 503, headers: { "Content-Type": "application/json" } }));
+        }
+        return real(u, o);
+      };
+      const opened = await by(() => P.location.pathname === "/index.html" && P.eval("typeof pageRelease") === "function" && (asked["/members"] || 0) >= 1, 60000);
+      if (!opened) { throw new Error("the window did not open on the rig's transport (asked: " + JSON.stringify(asked) + ")"); }
+      const line = () => (P.document.getElementById("askHeld") || {}).textContent || "", crash = () => (P.document.getElementById("bootErr") || {}).textContent || "";
+      await new Promise(r => setTimeout(r, 12000));  // the run lasts: two of the page's asks again at least
+      const said = line() === words && JSON.stringify(P.eval("pageRelease()").waiting) === JSON.stringify([words]), quiet = !crash(), notAlive = P._life == null, again = (asked["/members"] || 0) >= 4 && (asked["/edge"] || 0) >= 2;
+      const during = { line: line().slice(0, 80), crash: crash().slice(0, 200), asked: { ...asked } };
+      yielding = false;                              // the run ended
+      const alive = await by(() => { P.flush(); return !!P._life && P._edge > 0 && P.viewStood() && !P.document.getElementById("askHeld") && !P.eval("pageRelease()").held.length; }, 90000);
+      const clean = !crash();
+      ok = said && quiet && notAlive && again && alive && clean;
+      note = "while the run lasts: the server's words in the page's one line " + said + " (" + JSON.stringify(during.line) + ") · nothing uncaught " + quiet + (quiet ? "" : " (" + during.crash + ")") + " · not alive yet " + notAlive + " · its start asked again by itself " + again + " (" + JSON.stringify(during.asked) + ")"
+        + " · the run ended: alive by itself, the line gone " + alive + " · nothing uncaught " + clean + (clean ? "" : " (" + crash().slice(0, 200) + ")");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { yielding = false; if (P) { try { P.close(); } catch (e) {} } }
+    log(ok, "a page opened while the server waits on the supervisor's run says why in the server's words in its one line, asks again by itself, and comes to life by itself when the run ends", note);
   });
 
   // 17 — no uncaught errors anywhere in the run. DRAIN FIRST: late /derive · /ego · /derivelive · rankrows

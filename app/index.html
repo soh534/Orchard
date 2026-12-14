@@ -1215,11 +1215,9 @@ function dataStatusModel() {                         // THE DATA CHIP'S VIEW-MOD
     + (d.audit ? " — data audit: " + d.audit.fails + " FAIL / " + d.audit.warns + " WARN" : "") + ". Refresh the page to re-check.";
   return V;
 }
-uiView("the data chip", dataStatusModel, V => {     // THE DATA CHIP (and the boot wait's status line), from its view-model alone
+uiView("the data chip", dataStatusModel, V => {     // THE DATA CHIP, from its view-model alone
   const el = $("dataStatus");
   if (el) { el.innerHTML = V.html; el.title = V.title; el.style.cursor = V.reload ? "pointer" : ""; el.onclick = V.reload ? () => location.reload() : null; }
-  const w = $("bootWaitStatus");
-  if (w) { w.innerHTML = V.html + (V.note ? " — " + V.note : ""); }
 });
 uiView("where the instance stands", () => (_clock && _clock.frozen ? nyLabel(_clock.now) : null), at => {
   const el = $("standsAt");
@@ -1246,7 +1244,7 @@ uiView("the alert bar", () => (Array.isArray(_alerts) ? _alerts : []).map(a => {
   }
 });
 function _checkDataStatus() {                        // the GEV July-22 lesson: a completed session must APPEAR without a reload ritual. The server now refreshes itself every 5 min; this poll notices the dataset moved past the page's copy and picks it up — auto-reload when parked at the live edge and idle (the saved view restores, the live edge follows the new session), a loud clickable chip otherwise (never yank the page mid-interaction).
-  fetch("/datastatus").then(r => r.json()).then(d => {
+  askServer("/datastatus").then(r => r.json()).then(d => {
     _dsSeen = d; if (Array.isArray(d.schedule) && d.schedule.length) { _sched = d.schedule; } _alerts = Array.isArray(d.alerts) ? d.alerts : [];
     const busy = d.state === "syncing" || d.state === "building";
     if (busy && !_dsFast) { _dsFast = setInterval(_checkDataStatus, 5000); }
@@ -1275,9 +1273,9 @@ const _setDayS = lazyStore(                           // A UNIVERSE'S MEMBERSHIP
   (set, at) => "/members?set=" + encodeURIComponent(set) + "&at=" + at,
   d => ({ names: markRaw(d.names) }),
   null);
-function setMembersAt(set, at) {                   // the set's members AS OF a moment, as metadata records - a read: {members} once both entries landed, {err, transient} while either failed (the server's words on the treemap's line; a failure is asked again), null on their way - an unknown is never an empty set
+function setMembersAt(set, at) {                   // the set's members AS OF a moment, as metadata records - a read: {members} once both entries landed, {err, unread} while either failed (the server's answer on the treemap's line, or a reply the page could not read, asked again), null on their way - an unknown is never an empty set
   const m = _setMetaS.at(set), d = _setDayS.at(set, at);
-  for (const e of [m, d]) { if (e && e.err) { return { err: e.err, transient: !!e.transient }; } }
+  for (const e of [m, d]) { if (e && e.err) { return { err: e.err, unread: !!e.unread }; } }
   if (!m || m.loading || !d || d.loading) { return null; }
   return { members: d.names.map(t => INSTR[t]).filter(Boolean) };   // (a name in the day list but not yet in INSTR can only be a dataset rebuild landing between the two asks - the freshness chip's reload picks it up)
 }
@@ -1412,7 +1410,7 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
     progTimer = null;
     if (!progW.size) { return; }
     const jobs = [...progW.keys()];
-    fetch("/progress?jobs=" + encodeURIComponent(jobs.join(","))).then(r => r.json()).then(d => {
+    askServer("/progress?jobs=" + encodeURIComponent(jobs.join(","))).then(r => r.json()).then(d => {
       const all = (d && d.jobs) || {};
       for (const j of jobs) { const fn = progW.get(j); if (fn) { fn(all[j] || null); } }
     }).catch(() => {}).finally(() => { if (progW.size && !progTimer) { progTimer = setTimeout(progPoll, 300); } });
@@ -1431,7 +1429,7 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
     drop(channel);
     if (t.queued) { t.queued = false; t.settle({ aborted: true }); return; }
     try { t.ctrl.abort(); } catch (x) {}
-    fetch("/cancel?job=" + t.job).catch(() => {});
+    askServer("/cancel?job=" + t.job).catch(() => {});
   }
   function taskFlying(channel, key) { const t = tasks[channel]; return !!t && t.key === key; }   // this ask already in flight on its channel (its landing is attached once)
   function task(channel, key, url, opts) {           // -> { key, job, ctrl, promise }: the promise lands the reply, or { aborted: true } when superseded (never a throw for our own abort)
@@ -1447,11 +1445,11 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
     me.settle = settle;
     me.start = () => {
       if (heavy) { heavyN++; }
-      fetch(url + (url.includes("?") ? "&" : "?") + "job=" + job, me.open ? { signal: ctrl.signal, headers: { "X-Page-Open": "1" } } : { signal: ctrl.signal }).then(r => r.json())   // A FAILURE BORN OF THE MOMENT IS THE SERVER'S WORD (transient: a lock held past its wait, the compute child unreachable, a bench waiting on the supervisor, no world yet): said, and asked again; every other error, whatever its status, is the answer to its ask - its words stand at the pane until the ask changes, never asked again by itself
+      askServer(url + (url.includes("?") ? "&" : "?") + "job=" + job, me.open ? { signal: ctrl.signal, headers: { "X-Page-Open": "1" } } : { signal: ctrl.signal }).then(r => r.json())   // A FAILURE BORN OF THE MOMENT IS THE SERVER'S WORD: held and asked again by the page's one way to ask (askServer, core.js), its words in the page's one line - it never lands here; every error that lands, whatever its status, is the answer to its ask - its words stand at the pane until the ask changes, never asked again by itself
         .then(d => {
           if (tasks[channel] !== me) { settle({ aborted: true }); return; }   // A CANCELLED ASK NEVER LANDS (2026-11-10): its body may have been read before the cancel - pointless all the same (only a cancel takes a task off its channel)
           drop(channel);
-          if (d && d.error && !d.aborted) { _chanErr[channel] = String(d.error); errOf[channel] = key; if (!d.transient && o.forget) { _chanForget[channel] = o.forget; } else { delete _chanForget[channel]; } } else if (!(d && d.aborted) && channel in _chanErr) { delete _chanErr[channel]; delete _chanForget[channel]; }
+          if (d && d.error && !d.aborted) { _chanErr[channel] = String(d.error); errOf[channel] = key; if (o.forget) { _chanForget[channel] = o.forget; } else { delete _chanForget[channel]; } } else if (!(d && d.aborted) && channel in _chanErr) { delete _chanErr[channel]; delete _chanForget[channel]; }
           settle((d && d.aborted) ? { aborted: true } : d);
         })
         .catch(e => { if (tasks[channel] === me) { drop(channel); } if (ctrl.signal.aborted) { settle({ aborted: true }); } else { fail(e); } })
@@ -1530,7 +1528,6 @@ function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // ASK AND READ: -
     .then(d => {
       delete _deriveBusy[k]; jb.stop();
       if (d && d.aborted) { return; }              // superseded (our abort, or the server's word): discard, never cache - the newer ask owns the frame
-      if (d && d.error && d.transient) { deriveFailed(k, String(d.error)); return; }   // the server failed: no answer, said on the pane's line (the layer recorded it), asked again after the backoff
       if (d && d.error) { _deriveRefused[k] = String(d.error); return; }   // the server's answer: no value, said on the pane's line, kept at its address
       delete _deriveErr[k];
       _deriveSpy[k] = d.spy == null ? null : d.spy; _deriveLaid[k] = d.laid ? markRaw({ ...d.laid, from: d.from, to: d.to }) : null;
@@ -1545,7 +1542,7 @@ function deriveFailed(k, msg) {              // an address's failure stands 4 s 
   _deriveErr[k] = e;
   setTimeout(() => { if (_deriveErr[k] === e) { delete _deriveErr[k]; } }, 4000);
 }
-function cacheFailed(cache, k, v) { cache[k] = markRaw(v); setTimeout(() => { if (cache[k] === v) { delete cache[k]; } }, 4000); }   // a failure (the server's, or a reply the page could not read) is said, and asked again after 4 s: the entry expires and whoever needs it asks
+function cacheFailed(cache, k, v) { cache[k] = markRaw(v); setTimeout(() => { if (cache[k] === v) { delete cache[k]; } }, 4000); }   // a reply the page could not read is said, and asked again after 4 s: the entry expires and whoever needs it asks (a failure the server says passes never lands: askServer holds it, core.js)
 const _basketRankCache = shallowReactive({});
 const _superCache = shallowReactive({});
 const _lineCache = shallowReactive({});               // a reactive cache: a reply landing, or due again, re-arms its readers (the chart list's need)   // THE LINEAGES IN FORCE AT A MOMENT (2026-10-30, library/lineage.py): /lineages per (set, birth, window, size, cadence) - {lineages, b} once landed; {computing, done, total} while the table builds on the server (asked again after 5 s)
@@ -1557,7 +1554,7 @@ function lineagesGet(set, b, win, res, cad) {
   task(ch, k, `/lineages?set=${set}&b=${b}&win=${encodeURIComponent(win)}&res=${encodeURIComponent(res)}&cad=${encodeURIComponent(cad)}`, { forget: () => { delete _lineCache[k]; } }).promise
     .then(d => {
       if (d && d.aborted) { return; }
-      _lineCache[k] = d.error ? { err: d.error, lineages: [], ...(d.transient ? { retryAt: performance.now() + 4000 } : {}) } : d.computing ? { computing: true, done: d.done, total: d.total, left: d.left == null ? null : d.left, lineages: [], retryAt: performance.now() + 5000 } : { lineages: d.lineages || [], b: d.b };
+      _lineCache[k] = d.error ? { err: d.error, lineages: [] } : d.computing ? { computing: true, done: d.done, total: d.total, left: d.left == null ? null : d.left, lineages: [], retryAt: performance.now() + 5000 } : { lineages: d.lineages || [], b: d.b };
       lineagesDue(k);
       
     })
@@ -1578,7 +1575,7 @@ function superGet(set, i, win, res) {
   if (taskFlying(ch, k)) { return null; }
   const jb = paneJob("map", "the grouping: superclusters over " + ctlWords("cmWindow"), k);
   task(ch, k, `/superclusters?set=${set}&as_of=${i}&window=${encodeURIComponent(win)}&res=${encodeURIComponent(res)}`, { job: jb.job, forget: () => { delete _superCache[k]; } }).promise
-    .then(d => { jb.stop(); if (d && d.aborted) { return; } if (d.error && d.transient) { cacheFailed(_superCache, k, { err: d.error, sets: [] }); return; } _superCache[k] = markRaw(d.error ? { err: d.error, sets: [] } : { sets: d.sets }); })   // superseded: not a failure, nothing kept
+    .then(d => { jb.stop(); if (d && d.aborted) { return; } _superCache[k] = markRaw(d.error ? { err: d.error, sets: [] } : { sets: d.sets }); })   // superseded: not a failure, nothing kept
     .catch(e => { jb.stop(); cacheFailed(_superCache, k, { err: "the superclusters' reply could not be read (" + String(e && e.message || e) + ")", sets: [] }); });
   return null;
 }
@@ -1591,7 +1588,7 @@ function rankingGet(set, i, measure, w, cw, res, cwres) {   // THE RANKING A RAN
   if (taskFlying(ch, k)) { return null; }
   const jb = paneJob("map", "the grouping: ranked baskets by " + measureWords(measure), k);
   task(ch, k, `/ranking?set=${set}&as_of=${i}&measure=${encodeURIComponent(measure)}&window=${encodeURIComponent(String(w).replace(/^[-+]/, ""))}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job, forget: () => { delete _basketRankCache[k]; } }).promise
-    .then(d => { jb.stop(); if (d && d.aborted) { return; } if (d.error && d.transient) { cacheFailed(_basketRankCache, k, { err: d.error, names: [], vals: {} }); return; } _basketRankCache[k] = markRaw(d.error ? { err: d.error, names: [], vals: {} } : { names: d.names, vals: Object.fromEntries(d.names.map((t, j) => [t, d.values[j]])), why: d.why }); })
+    .then(d => { jb.stop(); if (d && d.aborted) { return; } _basketRankCache[k] = markRaw(d.error ? { err: d.error, names: [], vals: {} } : { names: d.names, vals: Object.fromEntries(d.names.map((t, j) => [t, d.values[j]])), why: d.why }); })
     .catch(e => { jb.stop(); cacheFailed(_basketRankCache, k, { err: "the ranking's reply could not be read (" + String(e && e.message || e) + ")", names: [], vals: {} }); });
   return null;
 }
@@ -1605,7 +1602,7 @@ function fitAsk(selId, name, set, b, win, cw) {    // what the server says a (me
   const key = fitKey(selId, name, set, b, win, cw);
   if (key in _fit) { return; }
   _fit[key] = null;
-  fetch("/fit?name=" + encodeURIComponent(name) + "&set=" + set + "&b=" + b + "&" + (String(win)[0] === "@" ? "a=" + String(win).slice(1) : "win=" + encodeURIComponent(win)) + (cw ? "&cw=" + encodeURIComponent(cw) : "") + "&sizes=" + [...$(selId).options].map(o => o.value).join(","))
+  askServer("/fit?name=" + encodeURIComponent(name) + "&set=" + set + "&b=" + b + "&" + (String(win)[0] === "@" ? "a=" + String(win).slice(1) : "win=" + encodeURIComponent(win)) + (cw ? "&cw=" + encodeURIComponent(cw) : "") + "&sizes=" + [...$(selId).options].map(o => o.value).join(","))
     .then(r => r.json()).then(d => { _fit[key] = markRaw(d.error ? {} : d); }).catch(() => { delete _fit[key]; });   // landed: the treemap's controls follow; the panes not yet views grey their menus at their render
 }
 function fitAt(selId, name, set, b, win, cw) { return (!$(selId) || !win || !(b > 0)) ? null : (_fit[fitKey(selId, name, set, b, win, cw)] || null); }   // the landed answer, else null - a read
@@ -1621,7 +1618,7 @@ function egoGet(ticker, set, i, look, res) {   // server-computed ego neighbourh
   if (k in _egoSrvCache) { return _egoSrvCache[k]; }
   if (!_egoSrvBusy[k]) {
     _egoSrvBusy[k] = true;
-    fetch(`/ego?ticker=${encodeURIComponent(ticker)}&set=${set}&b=${i}${look ? "&look=" + encodeURIComponent(look) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}`)
+    askServer(`/ego?ticker=${encodeURIComponent(ticker)}&set=${set}&b=${i}${look ? "&look=" + encodeURIComponent(look) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}`)
       .then(r => r.json()).then(d => { _egoSrvCache[k] = markRaw(d); delete _egoSrvBusy[k]; })
       .catch(() => { setTimeout(() => { delete _egoSrvBusy[k]; }, 4000); });   // a reply the page could not read: asked again after 4 s
   }
@@ -1632,7 +1629,7 @@ const _rankSrv = shallowReactive({}), _rankSrvBusy = {};   // the List's landed 
 memory({ _edgeAgain: 60000 });   // how long before the feed may hold a newer candle (the server's reply): the edge is asked at the feed's own cadence, never faster
 function edgeTick() {                              // THE EDGE FOLLOWED: asked of the server; when it moves, a size whose last laid slot it has left is laid again (the new slot among them) and a cursor standing at the edge renders there
   if (!_life) { return; }
-  fetch("/edge?eth=0").then(r => r.json()).then(d => {
+  askServer("/edge?eth=0").then(r => r.json()).then(d => {
     if (d.again > 0) { _edgeAgain = d.again; }
     if (!(d.t > 0)) { return; }
     clockSaid(d);                                  // the instance's now, said with the edge it is the edge of
@@ -1767,7 +1764,7 @@ stateRaw({ STRATEGIES: { none: { label: "(none)" } } });   // the server's strat
 function stratOf(sk) { return STRATEGIES[sk] || (typeof sk === "string" && sk.startsWith("mix:") ? STRATEGIES.mix : undefined); }   // the registry's entry for a pick: a saved mix's key is 'mix:<name>' (2026-10-24), its entry the registry's one 'mix'
 stateRaw({ _savedMixes: {} });
 stateNames({ _mixEd: null, _mixSay: "" });      // the mix editor's draft (for the pick it was opened on) and what its last save or delete said
-function mixesLoad() { return fetch("/mixes").then(r => r.json()).then(j => { if (j && j.mixes) { _savedMixes = j.mixes; populateStrategySelect(); fillSaved(); } }).catch(() => {}); }
+function mixesLoad() { return askServer("/mixes").then(r => r.json()).then(j => { if (j && j.mixes) { _savedMixes = j.mixes; populateStrategySelect(); fillSaved(); } }).catch(() => {}); }
 function mixVersion(name) { const M = _savedMixes[name]; if (!M) { return "0"; } let h = 0; for (const ch of canon(M)) { h = (h * 31 + ch.charCodeAt(0)) >>> 0; } return h.toString(36); }   // the saved mix's content in the request: a replaced mix is a new run
 const _btS = lazyStore(                             // THE backtest source: one server run per config (cached there per config + dataset); the panel, the treemap borders and the chart's trades chip draw the same object. THE WINDOW IS TWO MOMENTS AT THE CHART'S CANDLE SIZE (step 4c): the record comes back per candle of that window
   (sk, W, t0, t1, res, tk, spec, col, ex, own, side, bench) => "/backtest?strategy=" + (sk.startsWith("mix:") ? "mix&name=" + encodeURIComponent(sk.slice(4)) + "&mixv=" + mixVersion(sk.slice(4)) : sk) + "&W=" + W + "&t0=" + t0 + "&t1=" + t1 + "&res=" + res + (bench ? "&benchmark=" + encodeURIComponent(bench) : "")
@@ -2092,7 +2089,7 @@ function tickerOf(sid) { const r = sid != null ? INSTR[sid] : null; return (r &&
 function held(t) { return HELD[t] || null; }
 async function holders(tickers) {                    // THE SECURITY HOLDING EACH TICKER TODAY (2026-10-20): HELD is the cache; the server (/members?held=) answers for a ticker it does not hold yet, null for one no security holds
   const ask = [...new Set(tickers.map(t => String(t).trim().toUpperCase()).filter(Boolean))].filter(t => !(t in HELD));
-  if (ask.length) { const r = await fetch("/members?held=" + ask.map(encodeURIComponent).join(",")).then(x => x.json()); for (const t of ask) { HELD[t] = (r.held || {})[t] || null; } }
+  if (ask.length) { const r = await askServer("/members?held=" + ask.map(encodeURIComponent).join(",")).then(x => x.json()); for (const t of ask) { HELD[t] = (r.held || {})[t] || null; } }
   const out = {}; for (const t of tickers) { const u = String(t).trim().toUpperCase(); if (u) { out[u] = HELD[u] || null; } } return out;
 }
 stateNames({ selectedTicker: null });               // the charted name (state)   // _shownBv: the bars the LEAD chart draws (the single chart's; a stack's SPY) - the page's bar space; null while loading. The panes' scales live on each chart object (THE CHART IS AN OBJECT, 2026-10-31)
@@ -2131,7 +2128,7 @@ function slotsLoad(res, eth, from) {               // the slots of a size over t
   const sk = slotKey(res, eth), S0 = _slots[sk];
   if (S0 && (from == null || from >= S0.from)) { return Promise.resolve(S0); }   // laid from at or before the moment asked: the list reaches it (a weekend before its first slot included)
   if (!_slotsBusy[sk]) {
-    _slotsBusy[sk] = fetch(_slotsUrl(res, eth, from)).then(r => { if (!r.ok) { throw new Error("slots " + r.status); } return r.arrayBuffer(); }).then(buf => {
+    _slotsBusy[sk] = askServer(_slotsUrl(res, eth, from)).then(r => { if (!r.ok) { throw new Error("slots " + r.status); } return r.arrayBuffer(); }).then(buf => {
       const all = new Float64Array(buf), n = all.length / 2;
       _slots[sk] = _slotsOf(all, res, eth, from);
       delete _slotsBusy[sk];
@@ -2146,7 +2143,7 @@ function slotsRelay(res, eth) {                    // the slots of a size laid a
   const sk = slotKey(res, eth);
   if (_slotsBusy[sk]) { return; }
   const S0 = _slots[sk];
-  _slotsBusy[sk] = fetch(_slotsUrl(res, eth, S0 ? S0.from : null)).then(r => { if (!r.ok) { throw new Error("slots " + r.status); } return r.arrayBuffer(); }).then(buf => {
+  _slotsBusy[sk] = askServer(_slotsUrl(res, eth, S0 ? S0.from : null)).then(r => { if (!r.ok) { throw new Error("slots " + r.status); } return r.arrayBuffer(); }).then(buf => {
     const all = new Float64Array(buf);
     _slots[sk] = _slotsOf(all, res, eth, S0 ? S0.from : null);
     delete _slotsBusy[sk];
@@ -2389,7 +2386,7 @@ function lazyStore(urlOf, land, onLand, opts) {
     if (old && old._job) { progUnwatch(old._job); }                        // this key's progress watched no more
     if (val && typeof val === "object") { val._args = args; markRaw(val); }  // the entry knows what it was asked for — a dependent request (indicators for THESE candles) mirrors it exactly
     st.map[key] = val; st.seq++;
-    if (val && val.transient) { setTimeout(() => { if (st.map[key] === val) { delete st.map[key]; st.seq++; } }, 5000); }   // a FAILURE is mortal (the server's 5xx, or an answer the page could not read): it expires after 5 s and whoever reads the address asks again - an ask the server did not answer never settles here: it waits at the door (core.js)
+    if (val && val.unread) { setTimeout(() => { if (st.map[key] === val) { delete st.map[key]; st.seq++; } }, 5000); }   // A REPLY THE PAGE COULD NOT READ is mortal: it expires after 5 s and whoever reads the address asks again - a failure the server says passes never settles here (askServer holds it and asks it again), nor an ask the server did not answer (it waits at the door): core.js
     if (opts && opts.lastKey && val && !val.err) { st.last[opts.lastKey(...args)] = val; }   // the newest landed reply of its series
     if (onLand) { onLand(...args); }
   };
@@ -2417,8 +2414,8 @@ function lazyStore(urlOf, land, onLand, opts) {
     const tk = task(channel, key, url, { job: entry._job, forget: () => { const e = st.map[key]; if (e && e.err) { delete st.map[key]; st.seq++; } } });   // the ask as a task on its channel: the fetch and the server's job
     entry._ctrl = tk.ctrl;
     tk.promise
-      .then(d => { if (st.map[key] !== entry) { return; } if (d && d.aborted) { delete st.map[key]; st.seq++; return; } settle(key, (d && d.error) ? (d.transient ? { err: String(d.error), transient: true, at: performance.now() } : { err: String(d.error) }) : land(d), args); })   // {aborted}: superseded (our abort, or the server's word) - forget it, a later ask refetches
-      .catch(e => { if (st.map[key] !== entry) { return; } settle(key, { err: String(e).slice(0, 80), transient: true, at: performance.now() }, args); });   // an answer the page could not read: a failure, said, and MORTAL (5 s, settle) - an ask the server did not answer never lands here: it waits at the door (core.js)
+      .then(d => { if (st.map[key] !== entry) { return; } if (d && d.aborted) { delete st.map[key]; st.seq++; return; } settle(key, (d && d.error) ? { err: String(d.error) } : land(d), args); })   // {aborted}: superseded (our abort, or the server's word) - forget it, a later ask refetches; an error that lands is the answer to its ask, and stands
+      .catch(e => { if (st.map[key] !== entry) { return; } settle(key, { err: String(e).slice(0, 80), unread: true, at: performance.now() }, args); });   // an answer the page could not read: said, and MORTAL (5 s, settle)
     return entry;
   };
   st.want = (sl, key) => {
@@ -2443,7 +2440,7 @@ function lazyStore(urlOf, land, onLand, opts) {
     const key = st.key(...args), old = st.map[key];
     if (!old || old.loading || old.err || old._refreshing) { return; }
     old._refreshing = true;
-    const ask = tail => fetch(urlOf(...(tail ? tail.args : args))).then(r => r.json())
+    const ask = tail => askServer(urlOf(...(tail ? tail.args : args))).then(r => r.json())
       .then(d => {
         if (st.map[key] !== old) { return; }
         if (!d || d.error) { old._refreshing = false; return; }
@@ -2571,7 +2568,7 @@ const memberLeafOf = q => { for (const m of Object.values(_machines || {})) { if
 const bookWords = k => ((_subjects ? _subjects.kinds.name.book.find(x => x.key === k) : null) || { words: k }).words;
 const partRe = () => new RegExp("^(" + _subjects.kinds.name.parts.map(x => x.key).join("|") + ")(?:~s([^/~]*)(?:/([^~]+))?)?$");   // a candle part's spec: its part, its security and its candles
 stateRaw({ _subjects: null });                       // WHAT EACH KIND OF SUBJECT TAKES (library/subjects.py, /vocab?subjects=1): every menu's set, each thing taken or not with the reason, and the rule row's own words. Nothing on the page lists them
-function subjectsAsk() { return fetch("/vocab?subjects=1").then(r => r.json()).then(j => { _subjects = j; for (const x of j.kinds.tile.measures) { if (x.line && METRICS[x.key]) { METRICS[x.key].label = WIN_NAME[x.key] = x.words; } } metricBoxes(); }); }   // a map measure that is an indicator itself wears the indicator's words (one word for one fact)
+function subjectsAsk() { return askServer("/vocab?subjects=1").then(r => r.json()).then(j => { _subjects = j; for (const x of j.kinds.tile.measures) { if (x.line && METRICS[x.key]) { METRICS[x.key].label = WIN_NAME[x.key] = x.words; } } metricBoxes(); }); }   // a map measure that is an indicator itself wears the indicator's words (one word for one fact)
 const groupWords = g => (_subjects && _subjects.groupings[g]) || ["...", "..."];
 function menuItem(it, cur) {
   const esc = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
@@ -2587,7 +2584,7 @@ const _nameFacts = shallowReactive({});              // a name -> which sets hol
 function nameFacts(id) {
   if (!(id in _nameFacts)) {
     _nameFacts[id] = undefined;
-    fetch("/vocab?of_name=" + encodeURIComponent(id)).then(r => r.json()).then(j => {
+    askServer("/vocab?of_name=" + encodeURIComponent(id)).then(r => r.json()).then(j => {
       _nameFacts[id] = j;
       if (j.error) { setTimeout(() => { delete _nameFacts[id]; }, 5000); }   // said where it was asked, and asked again: a server's failure is not remembered like an answer
     });
@@ -2704,7 +2701,7 @@ function spanWords(r) {                              // where a side reads its l
 const execLine = k => ((_subjects ? _subjects.grammar.execs.find(x => x.key === k) : null) || { words: k }).words;   // a line's execution, as its header says it
 const breadthLeast = () => (_machines.breadth ? _machines.breadth.params[0][2] : Infinity);   // breadth's least is its machine's (library/breadth.PARAMS via /machines); until the registry lands a row is unfinished
 stateRaw({ _machines: {} });                                                        // what each indicator is fed - the server's registry (/machines): {name: {reads: "c" | "bar", lines, source}}
-fetch("/machines").then(r => r.json()).then(m => { m = m || {}; _language = m._language || {}; delete m._language; _universeWords = m._universes || {}; delete m._universes; _machines = m; languageLanded(); srcCtl();
+askServer("/machines").then(r => r.json()).then(m => { m = m || {}; _language = m._language || {}; delete m._language; _universeWords = m._universes || {}; delete m._universes; _machines = m; languageLanded(); srcCtl();
 }).catch(() => {});
 savedLoad();                                         // the saved strategies, into the dropdown's "saved" group
 function indSizeOf(d) {
@@ -2753,7 +2750,7 @@ function lineById(id) { return activeInds.find(y => y.id === id) || null; }   //
 stateRaw({ _savedStrats: {}, _savedMachine: [] });
 const _saveName = {}, _saveSay = shallowReactive({});   // the name box as typed stays the box's own (a reactive one would rebuild the editor at every keystroke); what a save said is the editor's to show                 // a strategy chip's name box as typed, and what its last save or delete said (the editor's own, not kept)
 const CHIP_REFS = ["ofId", "src", "gnd", "a", "b"];  // the chip fields that hold another chip's number (an indicator's source line, a derivative's source, swing efficiency's swings, a ratio's sides): a recipe names that chip by what it computes
-function savedLoad() { return fetch("/saved").then(r => r.json()).then(j => { if (j && j.strategies) { _savedStrats = j.strategies; _savedMachine = j.machine; fillSaved(); } }).catch(() => {}); }
+function savedLoad() { return askServer("/saved").then(r => r.json()).then(j => { if (j && j.strategies) { _savedStrats = j.strategies; _savedMachine = j.machine; fillSaved(); } }).catch(() => {}); }
 function savedSections(names, machine, label, item) {
   const its = names.filter(n => machine.includes(n)), own = names.filter(n => !machine.includes(n));
   return (label ? (own.length ? [{ label, items: own.map(item) }] : []) : own.map(item)).concat(its.length ? [{ label: (label || "saved strategies") + " the machine made", items: its.map(item) }] : []);
@@ -2897,7 +2894,7 @@ function savedHtml(d, esc) {
 async function savedDo(d, act) {                     // save or delete the name in the box: the server's answer is the whole list
   const nm = (_saveName[d.id] != null ? _saveName[d.id] : (d.saved || "")).trim(), W = act === "save" ? recipeWhole(d) : null;
   if (W && !W.recipe) { return; }                  // the click reached a button the frame had not redrawn yet: nothing whole to save, and the redrawn button says why it waits
-  const r = await fetch("/saved?do=" + (act === "save" ? "save" : "delete") + "&name=" + encodeURIComponent(nm), act === "save" ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(W.recipe) } : { method: "POST" }).then(x => x.json()).catch(e => ({ error: String(e) }));
+  const r = await askServer("/saved?do=" + (act === "save" ? "save" : "delete") + "&name=" + encodeURIComponent(nm), act === "save" ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(W.recipe) } : { method: "POST" }).then(x => x.json()).catch(e => ({ error: String(e) }));
   if (r.error) { _saveSay[d.id] = r.error; return; }   // the editor shows what the save said (it reads it)
   _savedStrats = r.strategies || {}; _savedMachine = r.machine;
   if (act === "save") { d.saved = nm; _saveSay[d.id] = "saved as " + nm; }
@@ -2912,7 +2909,7 @@ function ruleVocab(spec) {                           // asked with the chart's s
   if (!spec) { return null; }
   const key = spec + "|" + (selectedTicker || "");
   if (!(key in _vocab) && !_vocabAsked.has(key)) {
-    _vocabAsked.set(key, fetch("/vocab?s=" + encodeURIComponent(spec) + "&chart=" + encodeURIComponent(selectedTicker || "")).then(r => r.json()).catch(e => ({ error: String(e) })).then(j => { _vocab[key] = j.error ? { error: j.error } : j.words; if (j.drawn) { _drawn[spec] = j.drawn; } if ("unwritten" in j) { _unwritten[spec] = j.unwritten; } }));   // the words landed: whoever read them follows (the chips row, the editor, the charts)
+    _vocabAsked.set(key, askServer("/vocab?s=" + encodeURIComponent(spec) + "&chart=" + encodeURIComponent(selectedTicker || "")).then(r => r.json()).catch(e => ({ error: String(e) })).then(j => { _vocab[key] = j.error ? { error: j.error } : j.words; if (j.drawn) { _drawn[spec] = j.drawn; } if ("unwritten" in j) { _unwritten[spec] = j.unwritten; } }));   // the words landed: whoever read them follows (the chips row, the editor, the charts)
   }
   return _vocab[key];
 }
@@ -2931,7 +2928,7 @@ function ruleGroupWord(spec) {
   if (!spec) { return { refused: "it has no line yet" }; }
   if (!(spec in _groupWord)) {
     _groupWord[spec] = undefined;
-    fetch("/vocab?group=1&s=" + encodeURIComponent(spec)).then(r => r.json()).catch(e => ({ error: String(e) })).then(j => { _groupWord[spec] = j.group || { refused: j.error || "the server did not say" }; });
+    askServer("/vocab?group=1&s=" + encodeURIComponent(spec)).then(r => r.json()).catch(e => ({ error: String(e) })).then(j => { _groupWord[spec] = j.group || { refused: j.error || "the server did not say" }; });
   }
   return _groupWord[spec];
 }
@@ -2953,7 +2950,7 @@ async function rulePanelAsk(d) {                     // EACH LINE ITS OWN (2026-
   const key = rulePanelKey(d); if (!key || (_rulePanels[d.id] && _rulePanels[d.id].key === key)) { return; }
   _rulePanels[d.id] = { key, p: null };
   const sr = ruleServer(d, 0, 10, true);
-  const p = await fetch("/execution?rule=" + encodeURIComponent("rule:" + b64url(JSON.stringify(sr))) + "&res=" + view.res + "&chart=" + encodeURIComponent(selectedTicker || "")).then(r => r.json()).catch(e => ({ error: String(e) }));
+  const p = await askServer("/execution?rule=" + encodeURIComponent("rule:" + b64url(JSON.stringify(sr))) + "&res=" + view.res + "&chart=" + encodeURIComponent(selectedTicker || "")).then(r => r.json()).catch(e => ({ error: String(e) }));
   if (rulePanelKey(d) !== key) { return; }          // a newer choice is being asked: its answer applies
   _rulePanels[d.id] = { key, p };
   if (!p.error) {
@@ -6025,7 +6022,7 @@ $("mixEd").addEventListener("click", async e => {
   if (act === "del") { m.sleeves.splice(+e.target.dataset.i, 1); return; }
   if (act === "trade") {                                                                    // A PAPER BOOK FROM THE PANE (2026-10-25): the server writes books/<slug>.json; the Books pane opens on it
     try {
-      const j = await fetch("/books/new?mix=" + encodeURIComponent(m.name.trim()) + "&capital=" + encodeURIComponent(m.bookCapital == null ? 100000 : m.bookCapital) + "&mode=" + encodeURIComponent(m.bookMode || "ibkr-paper"), { method: "POST" }).then(r => r.json());
+      const j = await askServer("/books/new?mix=" + encodeURIComponent(m.name.trim()) + "&capital=" + encodeURIComponent(m.bookCapital == null ? 100000 : m.bookCapital) + "&mode=" + encodeURIComponent(m.bookMode || "ibkr-paper"), { method: "POST" }).then(r => r.json());
       if (j.error) { _mixSay = j.error; return; }
       _mixSay = "paper book " + j.name + " - " + j.note;
       _dockOpen.books = true; _dockFocusPanel = "books"; fetchBooks(true);
@@ -6036,7 +6033,7 @@ $("mixEd").addEventListener("click", async e => {
     const name = m.name.trim(), opened = m.for.slice(4), body = mixBody(m);
     const target = act === "delete" ? opened : name;                                           // delete removes the mix the editor was opened on, whatever the name box says now
     try {
-      const j = await fetch("/mixes?do=" + act + "&name=" + encodeURIComponent(target) + (act === "rename" ? "&from=" + encodeURIComponent(opened) : ""), { method: "POST", body: act === "delete" ? "" : JSON.stringify(body) }).then(r => r.json());
+      const j = await askServer("/mixes?do=" + act + "&name=" + encodeURIComponent(target) + (act === "rename" ? "&from=" + encodeURIComponent(opened) : ""), { method: "POST", body: act === "delete" ? "" : JSON.stringify(body) }).then(r => r.json());
       if (j.error) { _mixSay = j.error; return; }
       _savedMixes = j.mixes || {}; _mixSay = act === "save" ? "saved" : act === "rename" ? "renamed" : "deleted"; _mixEd = null;
       fillSaved(); $("strategy").value = act === "delete" ? "none" : "mix:" + name; setStrategy($("strategy").value);
@@ -6600,7 +6597,7 @@ function loadView() {
   if (tab && tab.place) { _placeWant = tab.place; }
 }
 window.addEventListener("beforeunload", saveView);
-setInterval(() => { fetch("/ping").catch(() => {}); }, 10000);   // heartbeat: serve.py auto-exits once the browser is gone (launch.bat mode)
+setInterval(() => { askServer("/ping").catch(() => {}); }, 10000);   // heartbeat: serve.py auto-exits once the browser is gone (launch.bat mode)
 window.addEventListener("pagehide", () => { try { navigator.sendBeacon("/bye"); } catch (e) {} });   // tab closing -> fast server exit (a reload or another tab cancels it)
 
 // ===== Dock: VS-style panels (Phase 1: registry, tree, tabs, splitters, close, persistence) =====
@@ -6726,7 +6723,7 @@ function listGet(q) {                              // ASK AND READ a List query:
   _rankSrvBusy[q.key] = true;
   const jb = paneJob("rank", q.label, q.key);
   task("rank", q.key, q.url, { job: jb.job, forget: () => { delete _rankSrv[q.key]; } }).promise
-    .then(d => { delete _rankSrvBusy[q.key]; jb.stop(); if (d && d.aborted) { return; } if (d.error && d.transient) { cacheFailed(_rankSrv, q.key, { error: d.error }); return; } _rankSrv[q.key] = markRaw(q.rows ? (d.error ? { error: d.error } : (d.rows || [])) : d); })   // superseded: the newer ask owns the List
+    .then(d => { delete _rankSrvBusy[q.key]; jb.stop(); if (d && d.aborted) { return; } _rankSrv[q.key] = markRaw(q.rows ? (d.error ? { error: d.error } : (d.rows || [])) : d); })   // superseded: the newer ask owns the List
     .catch(e => { delete _rankSrvBusy[q.key]; jb.stop(); cacheFailed(_rankSrv, q.key, { error: "the reply could not be read (" + (e && e.message || e) + ")" }); });   // said, and asked again after 4 s
   return null;
 }
@@ -6952,7 +6949,7 @@ uiView("the portfolio's button", () => _portBusy, on => {   // the OAuth round-t
 function fetchPortfolio(force) {
   if (_portBusy || (!force && wallNow() - _portAt < 30000)) { return; }   // clicked while a poll is already in flight: show that it IS refreshing instead of swallowing the click
   _portBusy = true;
-  fetch("/portfolio").then(r => r.json())
+  askServer("/portfolio").then(r => r.json())
     .then(d => { _portBusy = false; _portAt = wallNow(); _portData = d; })
     .catch(() => { _portBusy = false; _portAt = wallNow(); _portData = { error: "the portfolio feed's reply could not be read" }; });
 }
@@ -6993,7 +6990,7 @@ function fetchBooks(force, facts) {                // facts: the command facts a
   _booksBusy = true;
   const began = wallNow();
   const done = () => { _booksBusy = false; _booksReads++; if (!facts) { _booksAt = wallNow(); } if (_booksAgain) { _booksAgain = false; fetchBooks(true); } };
-  fetch(facts ? "/books/facts" : "/books").then(r => r.json()).then(d => {
+  askServer(facts ? "/books/facts" : "/books").then(r => r.json()).then(d => {
     const next = facts ? _booksMerged(_booksData, d) : d;
     if (next === null) { _booksAgain = true; done(); return; }
     const taken = _booksTakenBy(_booksData, next);
@@ -7007,7 +7004,7 @@ function bookCmd(name, cmd) {
   if (cmd === "remove" && !window.confirm("Remove the book " + name + "? Its resting orders are cancelled and every position is sold at the next open.")) { return; }
   _booksSent = Object.assign({}, _booksSent, { [name]: { cmd, answered: null } });
   _booksErr = _without(_booksErr, name); _booksTaken = _without(_booksTaken, name, name + ".mirror");
-  fetch("/books/cmd?name=" + encodeURIComponent(name) + "&cmd=" + cmd, { method: "POST" }).then(r => r.json()).then(d => {
+  askServer("/books/cmd?name=" + encodeURIComponent(name) + "&cmd=" + cmd, { method: "POST" }).then(r => r.json()).then(d => {
     if (d.error) { _booksErr = Object.assign({}, _booksErr, { [name]: d.error }); _booksSent = _without(_booksSent, name); }
     else { _booksSent = Object.assign({}, _booksSent, { [name]: { cmd, answered: wallNow() } }); }
     fetchBooks(true);
@@ -8602,7 +8599,7 @@ function cadRefused() {
   const res = $("cmWinRes").value;
   if (!(res in _cadRefused)) {
     _cadRefused[res] = null;
-    fetch("/cadences?res=" + encodeURIComponent(res) + "&sizes=" + [...$("cmCad").options].map(o => o.value).filter(Boolean).join(",")).then(r => r.json()).then(j => { _cadRefused[res] = j.refused || {}; }).catch(() => { delete _cadRefused[res]; });
+    askServer("/cadences?res=" + encodeURIComponent(res) + "&sizes=" + [...$("cmCad").options].map(o => o.value).filter(Boolean).join(",")).then(r => r.json()).then(j => { _cadRefused[res] = j.refused || {}; }).catch(() => { delete _cadRefused[res]; });
   }
   return _cadRefused[res];
 }
@@ -8622,8 +8619,8 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
   const { i, sizeM, colorM, sizeKey, colorKey, set, gmode, evenSize } = F;
   const at = paneLabel("map", i) || "?", whys = [];
   const em = setMembersAt(set, i), what = "the " + set + " universe's membership @ " + at;   // THE NAMES ON THE MAP: the universe's members at the moment, every universe alike
-  if (em && em.err && !em.transient) { return { wait: { whys: [what], err: false, refused: [what] } }; }   // refused: the server's words on the line above the map
-  if (!em || em.err) { return { wait: { whys: [what], err: em ? "failed" : false } }; }   // on its way, or failed and asked again - never drawn as no stocks
+  if (em && em.err && !em.unread) { return { wait: { whys: [what], err: false, refused: [what] } }; }   // refused: the server's words on the line above the map
+  if (!em || em.err) { return { wait: { whys: [what], err: em ? "failed" : false } }; }   // on its way (held at the page's one way to ask while the server says it passes), or a reply the page could not read, asked again - never drawn as no stocks
   const uni = em.members;
   const rankR = F.rankMode ? rankingAt(set, F.si, sizeKey, F.sizeW, F.tileCw, F.tileRes, F.tileCwRes) : null;
   const superR = gmode === "super" ? superAt(set, F.superB, F.superWin, F.superRes) : null;
@@ -9702,7 +9699,7 @@ $("watchlist").addEventListener("click", e => {
 $("watchAdd").addEventListener("click", e => {
   const tk = e.currentTarget.dataset.tk, mode = e.currentTarget.dataset.mode; if (!tk || !INSTR[tk]) { return; }
   if (mode === "remove") {
-    fetch("/watchlist?remove=" + encodeURIComponent(tk), { method: "POST" })
+    askServer("/watchlist?remove=" + encodeURIComponent(tk), { method: "POST" })
       .then(r => r.json())
       .then(d => {
         if (d.ok) { _permWatch.delete(tk); say(tk + " removed from the watchlist"); }   // re-render flips the button back to ☆ (and a session-fetched name reverts to a dashed chip)
@@ -9712,7 +9709,7 @@ $("watchAdd").addEventListener("click", e => {
     return;
   }
   say(tk + ": adding to watchlist…");
-  fetch("/watchlist?add=" + encodeURIComponent(tk), { method: "POST" })   // ONE path for every name (S&P or not): the server file, or a loud failure — never a silent local-only save
+  askServer("/watchlist?add=" + encodeURIComponent(tk), { method: "POST" })   // ONE path for every name (S&P or not): the server file, or a loud failure — never a silent local-only save
     .then(r => r.json())
     .then(d => {
       if (d.ok) { _permWatch.add(tk); say(tk + " saved to the watchlist (watchlist.txt — permanent, syncs across machines)"); }   // re-render flips the button to ★ remove
@@ -9731,7 +9728,7 @@ function startQuiz() {
   const hzn = _quiz ? _quiz.hzn : "21";
   if (_quizBusy) { return; }
   _quizBusy = true; say("quiz: drawing…");
-  fetch("/quiz?hzn=" + hzn).then(r => r.json()).then(d => {
+  askServer("/quiz?hzn=" + hzn).then(r => r.json()).then(d => {
     _quizBusy = false;
     const qz = d && d.quiz;
     if (!qz) { say("quiz: " + (d && d.error ? d.error : "couldn't draw a usable stock/date (300 tries)")); return; }
@@ -9751,7 +9748,7 @@ function startQuiz() {
 function quizGuess(dir) {                           // dir "up"/"down" = a scored guess; null = "show answer" (reveal, no score)
   const q = _quiz; if (!q || q.revealed || _quizBusy) { return; }
   _quizBusy = true;
-  fetch("/quiz?ticker=" + encodeURIComponent(q.t) + "&cut=" + q.cut + "&hzn=" + q.hzn).then(r => r.json()).then(d => {   // the SERVER scores the round: last close inside the horizon (the last trade if it delisted) vs the cut
+  askServer("/quiz?ticker=" + encodeURIComponent(q.t) + "&cut=" + q.cut + "&hzn=" + q.hzn).then(r => r.json()).then(d => {   // the SERVER scores the round: last close inside the horizon (the last trade if it delisted) vs the cut
     _quizBusy = false;
     if (_quiz !== q || d == null || d.error || d.ret == null) { say("quiz: " + (d && d.error ? d.error : "score failed")); return; }
     const ret = d.ret;
@@ -9799,7 +9796,7 @@ function wallCaseJump() {
   const use1 = $("showWallSig").checked, use2 = $("showWallSig2").checked;   // the die deals ONLY from the versions you have switched on — it never touches your toggles
   if (!use1 && !use2) { say("wall case: turn on wall sig and/or wall sig2 first — the die deals from what you have on"); return; }
   say("dealing a wall case…");
-  fetch("/wallcase?v1=" + (use1 ? 1 : 0) + "&v2=" + (use2 ? 1 : 0) + "&not=" + encodeURIComponent(_wallLast)).then(r => r.json()).then(d => {   // the deck is the server's (viz/tape.wall_cases over the universe matrix)
+  askServer("/wallcase?v1=" + (use1 ? 1 : 0) + "&v2=" + (use2 ? 1 : 0) + "&not=" + encodeURIComponent(_wallLast)).then(r => r.json()).then(d => {   // the deck is the server's (viz/tape.wall_cases over the universe matrix)
     const cs = d && d.case;
     if (!cs) { say(d && d.error ? "wall case: " + d.error : "no wall-signal firing found in 60 draws — press again"); return; }
     _wallLast = cs.key;
@@ -9879,7 +9876,7 @@ function fetchTicker(q) {                          // any-name search: the name'
   const chartIt = chartMayOpen();                   // THE PICK LAW (pickName): while the treemap / clustering pane is showing and the Chart dock is closed, a fetched name is loaded and pointed at, never charted
   if (chartIt) { exitStack(); selectedTicker = q; }   // immediately: chart pane shows the fetching placeholder (no more silent nothing)
   say(q + ": loading from the dataset…");
-  fetch("/members?find=" + encodeURIComponent(q))   // THE ONE READING OF A NAME (2026-10-08, dataset_query.resolve): an id as itself; a ticker - a broker's symbol, an events row's - the security holding it (exactly, else its upper case), else its last carrier
+  askServer("/members?find=" + encodeURIComponent(q))   // THE ONE READING OF A NAME (2026-10-08, dataset_query.resolve): an id as itself; a ticker - a broker's symbol, an events row's - the security holding it (exactly, else its upper case), else its last carrier
     .then(r => r.json())
     .then(d => {
       if (d && d.error) { throw new Error(d.error); }
@@ -9919,7 +9916,7 @@ function highlight() {                             // THE TYPED NAME (2026-10-08
   const typed = $("search").value.trim();           // record exactly is that record; any other text is the server's to read (/members?find=: exactly, else its upper case; a dot as the dataset's dash)
   if (!typed) { return; }
   if (INSTR[typed] || !mapTileOf(typed).sel.empty()) { _highlight(typed); return; }
-  fetch("/members?find=" + encodeURIComponent(typed)).then(r => r.json()).then(d => {
+  askServer("/members?find=" + encodeURIComponent(typed)).then(r => r.json()).then(d => {
     const rec = (d.members || [])[0];
     if (!rec) { say(typed + ": not in the dataset"); return; }
     _highlight(rec.t);
@@ -9997,36 +9994,26 @@ tl.addEventListener("click", e => {
 // No price arrays arrive: every price fact on screen is a served number (/candles for the chart, /derive
 // for the map / List, /backtest for the panel, /portfolio, /quiz, ...). =====
 async function boot() {
-  const _bf = url => fetch(url).then(r => r.json());   // THE PAGE'S START WAITS AT THE DOOR (core.js): an ask the server did not answer is asked again once it answers, the page saying so in its one line meanwhile
+  const _bf = url => askServer(url).then(r => r.json());   // THE PAGE'S START ASKS AS EVERY ASK DOES (askServer, core.js): an ask the server did not answer, or answered with a failure it says passes (a research bench waiting on the supervisor's run, no dataset yet on a cold machine), is held and asked again, the page saying why in its one line, and the start goes on by itself once it is answered
   _bf("/predict?meta=1").then(m => { _predMeta = m; try { _predShow(); } catch (e) {} });   // the net's ledgers on this machine (none -> the prediction controls stay unconjured)
   const [uni, held0, dd, subs, stratMeta, , edge0] = await Promise.all([
     _bf("/members?set=sp500"),                                     // S&P universe (PIT: everyone in on at least one day) + the date axis — metadata only
     _bf("/members?held=" + ["SPY", "QQQ", "RSP"].join(",")),   // the tickers THIS PAGE names (its benchmarks) -> the ids of the securities holding them today
-    fetch("/drawdowns").then(r => r.json()).catch(() => ({ drawdowns: [] })),   // SPY drawdown bands (server-computed)
-    fetch("subsectors.json?v=" + wallNow()).then(r => r.json()).catch(() => ({ groups: {} })),
-    fetch("/strategies").then(r => r.json()).catch(() => ({})),   // the strategy registry's labels / flags / warm-ups (viz/engine.py metadata) — the browser defines none
+    askServer("/drawdowns").then(r => r.json()).catch(() => ({ drawdowns: [] })),   // SPY drawdown bands (server-computed)
+    askServer("subsectors.json?v=" + wallNow()).then(r => r.json()).catch(() => ({ groups: {} })),
+    askServer("/strategies").then(r => r.json()).catch(() => ({})),   // the strategy registry's labels / flags / warm-ups (viz/engine.py metadata) — the browser defines none
     subjectsAsk(),                                                // every menu's set: the add row's picks are restored into it
     _bf("/edge?eth=0"),                                           // THE LIVE EDGE, asked with the life: the page knows it before anything reads the newest moment
   ]);
   HELD = (held0 && held0.held) || {};
   for (const f of _subjects.sector_funds) { HELD[f.shown] = f.key; }
   for (const o of $("indOn").options) { if (o.value && !o.value.includes(":")) { o.value = held(o.textContent) || ""; } }   // "on QQQ / SPY": the security holding the ticker; the prefixed forms (tk: a typed ticker, line:, chip:) are not tickers - 2026-10-20: this loop had wiped 'another ticker ...' at boot
-  const bench = await fetch("/members?names=" + ["SPY", "RSP", "QQQ"].map(held).filter(Boolean).map(encodeURIComponent).join(",")).then(r => r.json()).catch(() => ({ members: [] }));   // benchmarks: chartable / searchable records (their candles come from /candles like any name); never treemap boxes
+  const bench = await askServer("/members?names=" + ["SPY", "RSP", "QQQ"].map(held).filter(Boolean).map(encodeURIComponent).join(",")).then(r => r.json()).catch(() => ({ members: [] }));   // benchmarks: chartable / searchable records (their candles come from /candles like any name); never treemap boxes
   { const groups = subs.groups || {}, of = {}; for (const g in groups) { for (const t of groups[g]) { of[t] = g; } } SUBSEC_OF = of; }
   STRATEGIES = Object.assign({ none: { label: "(none)" } }, (stratMeta && !stratMeta.error) ? stratMeta : {});   // one registry, the server's
   await mixesLoad();                                                   // the saved mixes before the select is filled (2026-10-24)
   populateStrategySelect();
-  if (uni.error || !uni.life) {                         // no dataset yet (a cold machine mid-setup, or a failed build): show the DERIVED status where the map would be, poll it, and boot when the dataset lands — loud, never blank
-    const why = uni.error || "no life";
-    const map = $("map");
-    if (map) { map.innerHTML = '<div id="bootWait" style="padding:40px 24px;color:var(--boot-ink);font-size:14px;--lh:1.7"><b>No dataset yet.</b> ' + why.slice(0, 160) + '<br><span id="bootWaitStatus" style="color:var(--boot-ink-2)">asking the server what it is doing…</span></div>'; }
-    const tick = () => fetch("/datastatus").then(r => r.json()).then(d => {
-      _dsSeen = d;                                              // the chip's view fills the wait's status line
-      if (d.through && d.through !== "None") { location.reload(); }   // the dataset exists now: boot for real
-    }).catch(() => { _dsSeen = false; });
-    tick(); setInterval(tick, 5000);
-    throw new Error("boot: /members?set=sp500 failed — " + why);   // still loud in the console: the page cannot exist without its calendar + universe
-  }
+  if (uni.error || !uni.life) { throw new Error("boot: /members?set=sp500 answered " + (uni.error ? "with an error that stands - " + uni.error : "no life") + ": the page cannot exist without its calendar and universe"); }   // an answer, never a failure that passes (that waited above, said in the page's one line): said whole on the crash line
   if (!edge0 || !(edge0.t > 0) || !(edge0.now > 0)) { throw new Error("boot: /edge did not answer with the edge and the instance's now - the page stands no pane at the live edge, and knows no moment, without them"); }
   if (edge0.again > 0) { _edgeAgain = edge0.again; }
   clockSaid(edge0);                                               // THE INSTANCE'S NOW, known with the edge before anything reads what moment it is
@@ -10037,7 +10024,7 @@ async function boot() {
   _permWatch = new Set();
   INSTR = {}; for (const s of stocks) { INSTR[s.t] = s; }
   for (const b of (bench.members || [])) { if (!INSTR[b.t]) { INSTR[b.t] = b; } }   // SPY / RSP: chartable + searchable identity records
-  fetch("/words?sizes=" + [...$("stockInterval").options].map(o2 => o2.value).join(",")).then(r => r.json()).then(j => {   // every size as a person says it (the server's words): the chart's sizes (a window is a count of candles: its words are the page's own)
+  askServer("/words?sizes=" + [...$("stockInterval").options].map(o2 => o2.value).join(",")).then(r => r.json()).then(j => {   // every size as a person says it (the server's words): the chart's sizes (a window is a count of candles: its words are the page's own)
     Object.assign(_sizeWords, j.words || {});
     fillWindows();                                              // the window menus relabelled in the server's words (values kept)
     for (const o2 of $("indSres").options) { if (o2.value) { o2.textContent = sizeWords(o2.value); } }   // the source size menu says each size as the labels do
@@ -10066,11 +10053,11 @@ async function boot() {
   // whole watchlist charts instantly (its candles come from /candles like every name), never treemap boxes.
   // Awaited BEFORE the sidecars so selftest.js sees a fully-loaded watchlist.
   try {
-    const wl = await fetch("/watchlist").then(r => r.json()).catch(() => ({}));
+    const wl = await askServer("/watchlist").then(r => r.json()).catch(() => ({}));
     if (wl.names) { _permWatch.clear(); for (const t of wl.names) { _permWatch.add(t); } }   // server file is AUTHORITATIVE — replace, don't union
     const want = [..._permWatch].filter(t => !INSTR[t]);
     if (want.length) {
-      const got = await fetch("/members?names=" + want.map(encodeURIComponent).join(",")).then(r => r.json());
+      const got = await askServer("/members?names=" + want.map(encodeURIComponent).join(",")).then(r => r.json());
       const add = got.members || [];
       for (const rec of add) { rec.extra = true; INSTR[rec.t] = rec; }
       extras = extras.concat(add);   // chart-only: into INSTR + extras, never stocks/treemap (a saved name the dataset lacks stays a "data loads on click" chip)
@@ -10142,7 +10129,7 @@ async function _ringDrain() {
     const f = _ringQ.shift();
     try {
       const gz = await new Response(new Blob([JSON.stringify(f)]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
-      await fetch("/ring?browser=" + _ringId + "&page=" + _pageId, { method: "POST", body: gz, headers: { "Content-Type": "application/gzip" } });
+      await askServer("/ring?browser=" + _ringId + "&page=" + _pageId, { method: "POST", body: gz, headers: { "Content-Type": "application/gzip" } });
       _ringPosted++;
     } catch (e) { _ringErr("ring: " + ((e && e.message) || e)); }
   }
