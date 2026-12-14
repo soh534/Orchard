@@ -99,6 +99,7 @@
   const rigRecipe = (atIdx, lo, hi) => ({ kind: "rank", set: "sp500", as_of: _calT.post[atIdx], measure: "marketcap", window: 21, res: "1D", lo, hi });   // as of the END of trading day atIdx - a moment (2026-10-11): chosen from that day's candles
   const RX = (d, entry, exit) => { for (const ln of d.rule.buy) { ln.exec = entry; } for (const ln of d.rule.sell) { ln.exec = exit; } return d; };   // a strategy chip whose buy lines act `entry` and sell lines `exit` (each line states its execution, 2026-10-17)
   const specExec = sp => { const m = /^rule:([A-Za-z0-9_-]+)$/.exec(sp || ""); if (!m) { return null; } const j = JSON.parse(atob(m[1].replace(/-/g, "+").replace(/_/g, "/"))); return [...new Set(j.buy.map(l => l.exec))].join(",") + "/" + [...new Set(j.sell.map(l => l.exec))].join(","); };   // a strategy chip's spec -> its buy lines' executions / its sell lines'
+  const addSaid = (el, p2, w) => until(() => { flush(); const s_ = el(p2, "obj.addChip"); return !!s_ && [...s_.options].some(o => o.textContent.replace(/\s+/g, " ").trim() === w && !/asking the server/.test(o.title || o.textContent)); }, 15000);   // the add menu's entries are the server's word (rules.add_refused): an entry is picked once it has been said
   const execUI = (set, d, entry, exit) => { d.rule.buy.forEach((_ln, i) => set("buy." + i, "exec", entry)); d.rule.sell.forEach((_ln, i) => set("sell." + i, "exec", exit)); };   // the same through each line's own select in the editor
   // A STEP MAKES WHAT IT STANDS ON: a step that needs a saved strategy or mix makes it in the proving server's own state through the page's controls (the
   // to change, a step never names an item of it. A SLEEVE is a saved strategy: the rule's rows over one list of names, saved by name from its editor.
@@ -7754,7 +7755,7 @@
         await until(() => { flush(); return !!optBy(rp, "what", "is below"); }, 20000);
         pickBy(rp, "what", "is below"); pickBy(rp, "obj", "the position's value");
         set(rp, "obj.read", "highest"); set(rp, "obj.over", "since");
-        set(rp, "obj.addOn", true); set(rp, "obj.addK", "-0.1"); pickBy(rp, "obj.addChip", "the position's value"); set(rp, "obj.add.read", "highest"); set(rp, "obj.add.over", "since");
+        set(rp, "obj.addOn", true); set(rp, "obj.addK", "-0.1"); await addSaid(el, rp, "the position's value"); pickBy(rp, "obj.addChip", "the position's value"); set(rp, "obj.add.read", "highest"); set(rp, "obj.add.over", "since");
       }
       execUI(set, r, "next_open", "next_open");
       const said = ruleText(r), rs = ruleServer(r, 0, 10);
@@ -8257,7 +8258,7 @@
         await until(() => { flush(); return !!optBy(rp, "what", "is below"); }, 20000);
         pickBy(rp, "what", "is below"); pickBy(rp, "obj", "the position's value");
         set(rp, "obj.read", "highest"); set(rp, "obj.over", "since");
-        set(rp, "obj.addOn", true); set(rp, "obj.addK", "-0.1"); pickBy(rp, "obj.addChip", "the position's value"); set(rp, "obj.add.read", "highest"); set(rp, "obj.add.over", "since");
+        set(rp, "obj.addOn", true); set(rp, "obj.addK", "-0.1"); await addSaid(el, rp, "the position's value"); pickBy(rp, "obj.addChip", "the position's value"); set(rp, "obj.add.read", "highest"); set(rp, "obj.add.over", "since");
       }
       execUI(set, r, "next_open", "next_open");
       const said = ruleText(r), rs = ruleServer(r, 0, 10);
@@ -8435,7 +8436,7 @@
       await until(() => { flush(); return !!el(sp, "what") && [...el(sp, "what").options].some(o => words(o) === "is below"); }, 15000);
       pickBy(sp, "what", "is below"); pickBy(sp, "obj", "the position's value");
       set(sp, "obj.read", "highest"); set(sp, "obj.over", "since");
-      set(sp, "obj.addOn", true); set(sp, "obj.addK", "-0.1"); pickBy(sp, "obj.addChip", "the position's value"); set(sp, "obj.add.read", "highest"); set(sp, "obj.add.over", "since");
+      set(sp, "obj.addOn", true); set(sp, "obj.addK", "-0.1"); await addSaid(el, sp, "the position's value"); pickBy(sp, "obj.addChip", "the position's value"); set(sp, "obj.add.read", "highest"); set(sp, "obj.add.over", "since");
       execUI(set, d, "next_open", "next_open");
       const said = ruleText(d), spec = indSpec(d, 0, 10);
       if (!spec) { throw new Error("unfinished: " + said); }
@@ -11653,6 +11654,91 @@
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; flush(); }
     log(ok, NAME, note);
+  });
+
+  // A LEVEL IS A LINE IN THE FILL, built in the editor: the add offers the position's entry price (the server's set), and a resting stop a share
+  // under it - or under the highest high since entry - rests from the fill's own candle; by hand from the served candles: every fill where they say,
+  // at the price they say. One maker for the stop and the trail: the row's object and its added line differ, nothing else.
+  const fillLine = async (NAME, obj, hand) => {
+    let ok = false, note = "";
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;
+    let back = null;
+    const RES = "2h";                                  // a chart whose candles are their minutes' sum: a resting level is reached where the session's prints reach it (a day's record can hold a low its session's minutes never print - MU's 2021-09-13: 72.60 against its minutes' 73.52)
+    try {
+      back = await stage({ chart: ID.MU });
+      const s20 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 20 });
+      activeInds.push(s20); flush();
+      const words = o => o.textContent.replace(/\s+/g, " ").trim();
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click(); flush();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd"); _ruleEdId = d.id; flush();
+      await until(() => ruleVocab(indSpec(s20, 0, 10)) !== undefined && _subjects.kinds.name.parts.every(q => ruleVocab(q.key) !== undefined), 15000); flush();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const btn = (act, p2) => { [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click(); flush(); };
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (!e2) { throw new Error("the editor has no " + p2 + " " + f); } if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+      const listed = (p2, f) => [...(el(p2, f) || { options: [] }).options].map(o2 => words(o2) + (o2.disabled ? " (greyed: " + o2.title + ")" : "")).join(" | ");
+      const pickBy = async (p2, f, w) => {                // an entry the server has not said yet is "asking": wait for its word, then it is taken or the step says what the menu holds
+        await until(() => { flush(); const o = [...(el(p2, f) || { options: [] }).options].find(o2 => words(o2) === w); return !!o && !/asking the server/.test(o.title || ""); }, 15000).catch(() => {});
+        const o = [...(el(p2, f) || { options: [] }).options].find(o2 => words(o2) === w);
+        if (!o || o.disabled) { throw new Error("no takeable entry '" + w + "' in " + p2 + " " + f + ": " + listed(p2, f)); }
+        set(p2, f, o.value);
+      };
+      while (d.rule.buy.length) { btn("dell", "buy.0"); }
+      while (d.rule.sell.length) { btn("dell", "sell.0"); }
+      btn("addl", "buy"); btn("addl", "sell");
+      set("buy.0.while.0", "chip", "candle"); set("buy.0.while.0", "part", "close");
+      await until(() => rowVocab(d.rule.buy[0].while[0]) !== undefined, 15000); flush();
+      await pickBy("buy.0.while.0", "what", "crosses above"); set("buy.0.when", "obj", String(s20.id));
+      const sp = "sell.0.while.0";
+      set(sp, "chip", "candle"); set(sp, "part", "low");
+      await until(() => rowVocab(d.rule.sell[0].while[0]) !== undefined, 15000); flush();
+      await pickBy(sp, "what", "is below");
+      await obj(sp, set, pickBy);
+      execUI(set, d, "next_open", "resting");
+      const said = ruleText(d), spec = indSpec(d, 0, 10);
+      if (!spec) { throw new Error("unfinished: " + said); }
+      const [e, cj] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.MU) + "&res=" + RES + "&ind=" + [spec, indSpec(s20, 0, 10)].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.MU) + "&res=" + RES).then(x => x.json())]);
+      if (!e || e.error || !e.cols) { throw new Error("the server's reply: " + (e && e.error)); }
+      const err = ((e.meta || {})[spec] || {}).error; if (err) { throw new Error(err); }
+      const cs = cj.candles, C = cs.map(x => x.c), O = cs.map(x => x.o), H = cs.map(x => x.h), L = cs.map(x => x.l), S = e.cols[indSpec(s20, 0, 10)], settledK = cs.findLastIndex(x => !x.forming);
+      const up = i => i > 0 && [C[i - 1], S[i - 1], C[i], S[i]].every(x => x != null) && !(C[i - 1] > S[i - 1]) && C[i] > S[i];
+      // THE HAND: bought at the open after a cross above while flat; the stop's level on each candle from the fill's own (hand(O, H, a, j)); a candle opening
+      // through it sells at its open, one reaching it at the level; flat again from that candle's close
+      const want = [];
+      for (let i = 1; i + 1 <= settledK; i++) {
+        if (!up(i)) { continue; }
+        const a = i + 1;
+        let out = null;
+        for (let j = a; j <= settledK; j++) {
+          const lv = hand(O, H, a, j);
+          if (j > a && O[j] <= lv) { out = [a, j, O[a], O[j]]; break; }
+          if (L[j] <= lv) { out = [a, j, O[a], lv]; break; }
+        }
+        if (out == null) { break; }
+        want.push(out); i = out[1] - 1;
+      }
+      const R = ((e.rects || {})[spec] || []).filter(x => x.why !== "open");
+      const near = (x, y) => Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(y));
+      const same = R.length >= 3 && R.length === want.length && R.every((x, k) => x.a === want[k][0] && x.b === want[k][1] && near(x.p0, want[k][2]) && near(x.p1, want[k][3]));
+      const onFill = want.filter(w => w[0] === w[1]).length;
+      ok = same && onFill >= 1;
+      note = "the rule: " + said + " · " + R.length + " closed trades against the hand's " + want.length + ", every fill at the hand's candle and price=" + same + " · sold on the fill's own candle: " + onFill
+        + (same ? "" : " · where they part: " + JSON.stringify(R.map((x, k) => [k, x, want[k]]).filter(([_k, x, w]) => !w || x.a !== w[0] || x.b !== w[1] || !near(x.p0, w[2]) || !near(x.p1, w[3])).slice(0, 3).map(([k, x, w]) => ({ k, engine: [x.a, x.b, x.p0, x.p1], hand: w, candles: w ? cs.slice(w[0], w[1] + 1).map(c => [c.o, c.h, c.l, c.c]) : null }))));
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); if (back) { await back(); } }
+    log(ok, NAME, note);
+  };
+  await step("a stop a share under the entry price built in the editor: MU bought on 2-hour candles at the open after its close crosses above SMA 20 is sold, resting, where the low reaches the entry price + -0.01 x the entry price - the add offers the entry price, and every fill is where the served candles say, by hand", async () => {
+    await fillLine("a stop a share under the entry price built in the editor: MU bought on 2-hour candles at the open after its close crosses above SMA 20 is sold, resting, where the low reaches the entry price + -0.01 x the entry price - the add offers the entry price, and every fill is where the served candles say, by hand",
+      async (sp, set, pickBy) => { await pickBy(sp, "obj", "the position's entry price"); set(sp, "obj.addOn", true); set(sp, "obj.addK", "-0.01"); await pickBy(sp, "obj.addChip", "the position's entry price"); },
+      (O, H, a, j) => j === a ? O[a] * (1 + -0.01) : O[a] + -0.01 * O[a]);   // on the fill's own candle the fill x (1 - 0.01); after it the entry price known
+  });
+  await step("a trail a share under the highest high since entry built in the editor: MU bought on 2-hour candles at the open after its close crosses above SMA 20 is sold, resting, where the low reaches the highest high since entry + -0.03 x it - on the fill's own candle the stretch is the fill alone, and every fill is where the served candles say, by hand", async () => {
+    await fillLine("a trail a share under the highest high since entry built in the editor: MU bought on 2-hour candles at the open after its close crosses above SMA 20 is sold, resting, where the low reaches the highest high since entry + -0.03 x it - on the fill's own candle the stretch is the fill alone, and every fill is where the served candles say, by hand",
+      async (sp, set, pickBy) => {
+        set(sp, "obj", "candle"); set(sp, "obj.part", "high"); set(sp, "obj.read", "highest"); set(sp, "obj.over", "since");
+        set(sp, "obj.addOn", true); set(sp, "obj.addK", "-0.03"); await pickBy(sp, "obj.addChip", "candle"); set(sp, "obj.add.part", "high"); set(sp, "obj.add.read", "highest"); set(sp, "obj.add.over", "since");
+      },
+      (O, H, a, j) => { if (j === a) { return O[a] * (1 + -0.03); } const hh = Math.max(...H.slice(a, j)); return hh + -0.03 * hh; });   // the fill alone on its own candle; after it the highest high from the fill's candle through the one before
   });
 
   // chart it brings the indicators its rows read - reusing one the chart already has - and its lines rebuild exactly; the badge says its

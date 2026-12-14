@@ -537,7 +537,7 @@ class _Breakout(Strategy):
         hi = max(r["h"] for r in v[-self.look:])
         lo = min(r["l"] for r in v[-self.look:])
         if book.pos == 0:
-            return Decision(place=(M.Order("BUY", "STP", hi, why="break", children=(M.Child("SELL", "STP", pct=self.stop, why="stop"), M.Child("SELL", "STP", level=lo, why="floor"))),),
+            return Decision(place=(M.Order("BUY", "STP", hi, why="break", children=(M.Child("SELL", "STP", scale=1 - self.stop, why="stop"), M.Child("SELL", "STP", level=lo, why="floor"))),),
                             cancel=True, state=0)
         held = state + 1
         if held >= self.hold:
@@ -696,7 +696,7 @@ def _selftest():
         def decide(self, door, book, state):
             k = state + 1
             if k == 1:
-                return Decision(place=(M.Order("BUY", "STP", 100.0, why="entry", children=(M.Child("SELL", "STP", pct=0.0, why="floor"),)),), cancel=True, state=k)
+                return Decision(place=(M.Order("BUY", "STP", 100.0, why="entry", children=(M.Child("SELL", "STP", scale=1.0, why="floor"),)),), cancel=True, state=k)
             if k == 2 and book.pos > 0:
                 return Decision(place=(M.Order("SELL", "MOC", qty=book.pos, why="out"),), cancel=True, state=k)
             if k == 4:

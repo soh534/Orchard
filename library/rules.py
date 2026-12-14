@@ -514,6 +514,20 @@ def same_units(a, b, chart=None):
     return len(ua) == 1 or ua[1] is None or ub[1] is None or ua[1] == ub[1]
 
 
+def add_refused(obj, add, chart=None, act=None):
+    """MAY LINE `add` BE ADDED TO THE OBJECT `obj` (+ k x line) in a line whose act is `act`: None, or why not in words - the one answer the
+    rule's check and the editor's menu both ask (the vocabulary serves it), so the menu offers exactly what the check takes."""
+    import indicators as _ind
+    if family(add) != "line":
+        return "%s is not a line that can be added" % _ind.spoken(add)
+    bad = _side_bad({"src": add}, act)
+    if bad:
+        return bad
+    if not same_units(obj, add, chart):
+        return "%s is not counted in %s's units - a line adds only what is counted as it is (a price and a distance in that price, the ATR; a volume and a volume)" % (_ind.spoken(add), _ind.spoken(obj))
+    return None
+
+
 def per_chain(spec, chart=None):
     """IS A LINE'S VALUE AN AMOUNT OVER ITS CANDLE'S TRADING TIME (2026-10-18), and how the share of a candle's worth is built for it:
     (timed, chain) - timed when it measures an amount (TIMED); chain the averages between its value and the candle's own amount, innermost
@@ -717,13 +731,9 @@ def _clause_ok(c, part, negatable, chart=None, act="enter"):
         if add is not None:
             if not isinstance(add, dict) or set(add) - {"k", "src", "last"} - set(READING) or not _num(add.get("k")) or not isinstance(add.get("src"), str):
                 return "+ k x line is a number k and a line: %r" % (add,)
-            if family(add["src"]) != "line":
-                return "%s is not a line that can be added" % _ind.spoken(add["src"])
-            bad = _side_bad(add, act)
+            bad = add_refused(obj["src"], add["src"], chart, act) or _side_bad(add, act)
             if bad:
                 return bad
-            if not same_units(obj["src"], add["src"], chart):
-                return "%s is not counted in %s's units - a line adds only what is counted as it is (a price and a distance in that price, the ATR; a volume and a volume)" % (_ind.spoken(add["src"]), _ind.spoken(obj["src"]))
         if obj["src"] == c["src"] and add is None and _reading(obj) == _reading(c):
             return "%s against itself read the same way says nothing - read one side at another offset, or over a stretch" % _ind.spoken(c["src"])
     return None
@@ -1098,6 +1108,13 @@ def _selftest():
     ugot = [same_units(a, b, ch) for a, b, ch, _ in upairs]
     chk("UNITS (+ k x line, 2026-10-17): a price adds a distance in that price - the ATR, on the same security - and a change of a price; a volume adds a volume, an RSI an RSI; never a price and a volume, an RSI and the ATR, the share sold and a price, a ratio",
         ugot == [x[3] for x in upairs], [(a, b, g) for (a, b, _c, w), g in zip(upairs, ugot) if g != w])
+    apairs = [("low", "position:entry", "leave", None), ("low", "position:entry", "enter", "an entry is decided while nothing is held"), ("position:entry", "position:entry", "leave", None),
+              ("close", "volume", "leave", "is not counted in"), ("high", "macd:12,26,9", "leave", "is not a line that can be added"), ("position:value", "position:value", "leave", None), ("close", "position:value", "leave", "is not counted in")]
+    aw = [add_refused(o_, a_, A, act_) for o_, a_, act_, _w in apairs]
+    ac = [_clause_ok({"src": "close" if act_ == "enter" or o_ != "position:value" else "position:value", "what": "below", "obj": {"src": o_, "add": {"k": -0.075, "src": a_}}}, "while", True, A, act_) for o_, a_, act_, _w in apairs]
+    chk("THE ADD HAS ONE ANSWER (rules.add_refused, the editor's menu and the check both ask it): the entry price adds to a price in a leaving line - the low below the entry price "
+        "+ -0.075 x the entry price - and never in an entering one; a price never adds a volume, and MACD is no line to add; the position's value adds its value, a price never; the check refuses in the same words",
+        all((w is None and g is None) or (w is not None and g is not None and w in g) for (_o, _a, _c, w), g in zip(apairs, aw)) and all(g == c_ or (g is None and c_ is None) for g, c_ in zip(aw, ac)), list(zip(aw, ac)))
     two = X({"buy": [{"when": {"src": "ema:50", "what": "cross_up", "obj": {"src": "sma:200"}}, "while": [{"src": "rsi:14", "what": "above", "obj": {"src": "rsi:28"}}]}],
              "sell": [{"when": {"src": "ema:50", "what": "cross_down", "obj": {"src": "sma:200"}}}]})
     chk("a rule comparing lines is accepted: EMA 50 crossing above SMA 200 while RSI 14 is above RSI 28", check(two, A) is two)

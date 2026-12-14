@@ -242,9 +242,10 @@ def _machine(headers):
 
 def _saved_list():
     """WHAT /saved SERVES, and the reply to a save and a delete: {"strategies": {name: recipe} as the store holds them, in name order, "machine": [the
-    names the machine made]} - every reader of the recipes reads them as before; who made each is the store's own fact (which file holds it)."""
+    names the machine made], "name_most": the most characters a name holds} - every reader of the recipes reads them as before; who made each is the
+    store's own fact (which file holds it), and so is how long a name may be (saved_strategies.NAME_MOST), said at the name box."""
     import saved_strategies as _ss
-    return _ss.listing()
+    return dict(_ss.listing(), name_most=_ss.NAME_MOST)
 
 
 def _said_of(e):
@@ -2790,6 +2791,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return
                 if (q.get("group") or [""])[0]:
                     self._reply(json.dumps({"group": _rs.group_word((q.get("s") or [""])[0])}).encode(), code=200)
+                    return
+                if "add" in q:                                  # + k x LINE: may this line be added to the object, in the language's one answer (rules.add_refused) - the editor's add menu offers what it takes, greyed in its words
+                    import rules as _rl_a
+                    self._reply(json.dumps({"why": _rl_a.add_refused((q.get("s") or [""])[0], q["add"][0], (q.get("chart") or [None])[0] or None, (q.get("act") or [None])[0])}).encode(), code=200)
                     return
                 s_ = (q.get("s") or [""])[0]
                 import rules as _rl_d

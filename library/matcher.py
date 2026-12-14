@@ -57,11 +57,11 @@ class Halt(Exception):
 
 @dataclass
 class Child:
-    """An order attached to a parent, live from the parent's fill: an absolute level, a fraction from the fill (`pct`: a SELL below it, a
-    BUY above it) or a signed price distance from it (`delta`: the level is the fill + delta - 2026-10-17, a target at the entry + 2.25 x
-    the ATR at entry), never past `floor` (a SELL never below it, a BUY never above it). kind TRAIL: a trailing stop `pct` from the best
-    price since the fill (the fill itself first). `part`: the share of the parent's quantity it sells (None: all of it) - in the parent's
-    group with the others, so what one sells the others no longer do."""
+    """An order attached to a parent, live from the parent's fill: an absolute level, or A LEVEL AS A LINE IN THE FILL - the fill x `scale`
+    + `delta` (either said alone: scale 1, delta 0) - a stop a share under the fill (scale 0.925), a target at the entry + 2.25 x the ATR at
+    entry (delta); never past `floor` (a SELL never below it, a BUY never above it). kind TRAIL: a trailing stop `pct` from the best price
+    since the fill (the fill itself first) - `pct` is the trail's alone. `part`: the share of the parent's quantity it sells (None: all of
+    it) - in the parent's group with the others, so what one sells the others no longer do."""
     side: str
     kind: str
     level: float = None
@@ -70,8 +70,15 @@ class Child:
     why: str = ""
     oca: str = None
     tif: str = "GTC"
+    scale: float = None
     delta: float = None
     part: float = None
+
+    def __post_init__(self):
+        if self.pct is not None and self.kind != "TRAIL":
+            raise ValueError("an attached %s's level is its own or a line in the fill (scale, delta): a distance from the peak (pct) is a trailing stop's" % self.kind)
+        if self.level is not None and (self.scale is not None or self.delta is not None):
+            raise ValueError("an attached order's level is its own or a line in the fill, never both: %r" % (self,))
 
 
 @dataclass
@@ -111,15 +118,13 @@ def _ctrig(ch):
 
 
 def _child_level(ch, px):
-    """An attached order's level when its parent fills at `px`: its own level, a price distance from the fill, a percentage of it - held
-    within its floor. A trailing stop's is its line from the fill."""
+    """An attached order's level when its parent fills at `px`: its own level, or its line in the fill (px x scale + delta) - held within
+    its floor. A trailing stop's is its line from the fill."""
     if ch.kind == "TRAIL":
         return line(ch.side, ch.pct, ch.floor, px)                     # born with the fill as its peak
     lvl = ch.level
-    if lvl is None and ch.delta is not None:
-        lvl = px + ch.delta                                            # a price distance from the fill (2026-10-17)
-    if lvl is None and ch.pct is not None:
-        lvl = px * (1 - ch.pct) if ch.side == "SELL" else px * (1 + ch.pct)
+    if lvl is None and (ch.scale is not None or ch.delta is not None):
+        lvl = px * (1.0 if ch.scale is None else ch.scale) + (0.0 if ch.delta is None else ch.delta)   # A LEVEL AS A LINE IN THE FILL
     if lvl is not None and ch.floor is not None:
         lvl = max(lvl, ch.floor) if ch.side == "SELL" else min(lvl, ch.floor)
     return lvl
@@ -231,7 +236,7 @@ class Book:
         """What decides the future: the position and the live orders (not their ids, not the history)."""
         r = lambda v: None if v is None else round(v, 9)
         return (r(self.pos), r(self.avg), tuple((o.side, o.kind, r(o.level), r(o.qty), o.why, o.tif, o.oca, o.session,
-                                                 tuple((c.side, c.kind, r(c.level), r(c.pct), r(c.floor), c.why, c.oca, c.tif, r(c.delta), r(c.part)) for c in o.children),
+                                                 tuple((c.side, c.kind, r(c.level), r(c.pct), r(c.floor), c.why, c.oca, c.tif, r(c.scale), r(c.delta), r(c.part)) for c in o.children),
                                                  r(o.pct), r(o.peak), r(o.floor), r(o.value)) for o in self.orders))
 
 
@@ -828,7 +833,7 @@ def _selftest():
     chk("limits: a buy at 95 fills at 95 when reached, at the open 94 when the day opens below it; a sell at 105 fills at 105, at the open 106 above it",
         px(one(Order("BUY", "LMT", 95), C(96, 97, 94, 96))) == [("BUY", 95, "")] and px(one(Order("BUY", "LMT", 95), C(94, 96, 93, 95))) == [("BUY", 94, "")]
         and px(one(Order("SELL", "LMT", 105), C(104, 106, 103, 105), 1, 100)) == [("SELL", 105, "")] and px(one(Order("SELL", "LMT", 105), C(106, 107, 104, 106), 1, 100)) == [("SELL", 106, "")])
-    vo = one(Order("BUY", "MOO", value=0.25, children=(Child("SELL", "STP", pct=0.05, why="stop"),)), C(40, 41, 39.5, 40.5), cx=ctx)
+    vo = one(Order("BUY", "MOO", value=0.25, children=(Child("SELL", "STP", scale=1 - 0.05, why="stop"),)), C(40, 41, 39.5, 40.5), cx=ctx)
     vb = vo[1] if vo[0] == "ok" else None
     chk("a value order: a quarter of a unit bought at the open 40 is 0.00625 shares - the fill, the position and its attached stop (at 38) all carry that quantity",
         vb is not None and abs(vo[2][0]["qty"] - 0.25 / 40) < 1e-15 and abs(vb.pos - 0.25 / 40) < 1e-15 and vo[2][0]["price"] == 40
@@ -841,7 +846,7 @@ def _selftest():
     close_auction(b, op, C(99, 103, 96, 101), cl)
     chk("a market-on-close sale fills at the closing auction, the daily close", [(f["side"], f["price"], f["res"]) for f in b.fills] == [("SELL", 101, "close")] and b.pos == 0)
     # THE THREE PATHS: a buy stop at 100 with a 3 % stop attached (97)
-    bracket = lambda: Order("BUY", "STP", 100, children=(Child("SELL", "STP", pct=0.03, why="stop"),))
+    bracket = lambda: Order("BUY", "STP", 100, children=(Child("SELL", "STP", scale=1 - 0.03, why="stop"),))
     a_day, c_day = C(99, 103, 96, 101), C(99, 101, 94, 95)
     oa, oc = one(bracket(), a_day), one(bracket(), c_day)
     chk("paths A and B share a candle (open 99, high 103, low 96, close 101): it cannot say whether the dip came before or after the buy - unclear, with two outcomes",
@@ -851,9 +856,9 @@ def _selftest():
     dd = lambda od, cnd, pos=0.0, avg=None: one(od, cnd, pos, avg, cx=ctx)
     day_ok = (px(dd(Order("BUY", "MOO"), a_day)) == [("BUY", 99, "")] and px(dd(Order("BUY", "STP", 98), a_day)) == [("BUY", 99, "")]
               and px(dd(Order("SELL", "STP", 100), a_day, 1, 100)) == [("SELL", 99, "")] and px(dd(Order("BUY", "STP", 104), a_day)) == []
-              and px(dd(Order("BUY", "MOO", children=(Child("SELL", "STP", pct=0.02, floor=101.0, why="floor"),)), a_day)) == [("BUY", 99, ""), ("SELL", 99, "floor")])
+              and px(dd(Order("BUY", "MOO", children=(Child("SELL", "STP", scale=1 - 0.02, floor=101.0, why="floor"),)), a_day)) == [("BUY", 99, ""), ("SELL", 99, "floor")])
     day_opened = all(dd(od, cnd)[0] == "unclear" and dd(od, cnd)[1] is None for od, cnd in ((Order("BUY", "STP", 100), a_day), (Order("BUY", "LMT", 97), a_day), (bracket(), c_day),
-                                                                                        (Order("BUY", "MOO", children=(Child("SELL", "STP", pct=0.02, why="stop"),)), a_day)))
+                                                                                        (Order("BUY", "MOO", children=(Child("SELL", "STP", scale=1 - 0.02, why="stop"),)), a_day)))
     chk("WHAT THE DAY PROVES: its opening print - a market-on-open, a stop or a limit the open is through, a floor above the open - and a day no order reaches, all settled by the daily candle",
         day_ok)
     chk("a stop or a limit reached inside the day, and an exit attached at the open that the day reaches: never settled by the daily candle (the minutes may show a jump past the level) - the day is opened",
@@ -868,16 +873,16 @@ def _selftest():
     chk("path A read from its minutes: the dip came before the buy - bought 100, held, nothing assumed", [(f["side"], f["price"]) for f in ra[0].fills] == [("BUY", 100)] and ra[0].pos == 1 and ra[1] == [])
     chk("path B read from its minutes: the dip came after the buy - bought 100, stopped 97 in the minute that crossed it",
         [(f["side"], f["price"], XT.wall(f["t"])[-5:]) for f in rb[0].fills] == [("BUY", 100, "09:30"), ("SELL", 97, "09:32")] and rb[0].pos == 0 and rb[1] == [])
-    flo = one(Order("BUY", "MOO", children=(Child("SELL", "STP", pct=0.02, floor=101.0, why="floor"),)), C(99, 103, 98, 102))
+    flo = one(Order("BUY", "MOO", children=(Child("SELL", "STP", scale=1 - 0.02, floor=101.0, why="floor"),)), C(99, 103, 98, 102))
     chk("THE FLOOR ABOVE THE OPEN (AAL 2018-05-09's shape): bought at the open 99 with a stop floored at 101 - beyond the price at once: sold at the open, a zero trade, never at 101",
         px(flo) == [("BUY", 99, ""), ("SELL", 99, "floor")])
-    at_fill = one(Order("BUY", "STP", 100, children=(Child("SELL", "STP", pct=0.0, why="floor"),)), C(99.8, 100.5, 99.7, 100.2))
+    at_fill = one(Order("BUY", "STP", 100, children=(Child("SELL", "STP", scale=1.0, why="floor"),)), C(99.8, 100.5, 99.7, 100.2))
     chk("a stop at its own buy price inside one minute whose low is below it and close above it: the minute cannot say - unclear, two outcomes (stopped at 100, or held)",
         at_fill[0] == "unclear" and at_fill[1] is not None and sorted([(len(ev), bb.pos) for bb, ev in at_fill[1]]) == [(1, 1.0), (2, 0.0)])
     fm1 = [{"t": op, "o": 99.8, "h": 100.5, "l": 99.7, "c": 100.2}]
     def floor_walk(unclear):
         bb = Book(); bb.seq = 1
-        od = Order("BUY", "STP", 100, why="entry", children=(Child("SELL", "STP", pct=0.0, why="floor"),)); od.id = 1; bb.orders.append(od)
+        od = Order("BUY", "STP", 100, why="entry", children=(Child("SELL", "STP", scale=1.0, why="floor"),)); od.id = 1; bb.orders.append(od)
         return walk(bb, fm1, "finest", unclear)
     st, hd = floor_walk("stopped"), floor_walk("held")
     try:
@@ -900,7 +905,7 @@ def _selftest():
     b4 = Book(1, 100); b4.seq = 2; b4.orders = [Order("SELL", "STP", 97, id=1), Order("SELL", "STP", 98, id=2)]
     r4 = resolve(b4, C(100, 101, 96, 99), ctxm)
     chk("two stops below on one side: the higher is reached first on any path - 98", px(r4)[:1] == [("SELL", 98, "")])
-    two = one(Order("BUY", "STP", 100, children=(Child("SELL", "STP", pct=0.03, why="stop"), Child("SELL", "LMT", level=104, why="take"))), C(99, 105, 96, 101))
+    two = one(Order("BUY", "STP", 100, children=(Child("SELL", "STP", scale=1 - 0.03, why="stop"), Child("SELL", "LMT", level=104, why="take"))), C(99, 105, 96, 101))
     chk("an entry with exits on both sides of it (a stop below, a take-profit above) and both reachable: no bound on the paths - unclear with no outcomes listed",
         two[0] == "unclear" and two[1] is None)
     # COARSE TO FINE == EVERY MINUTE, and every fill inside its candle
@@ -911,7 +916,7 @@ def _selftest():
         lvl = day["o"] * (1 + rng.uniform(-0.004, 0.012))
         def fresh():
             bb = Book(); bb.seq = 1
-            od = Order("BUY", "STP", lvl, children=(Child("SELL", "STP", pct=rng2.uniform(0.001, 0.01), why="stop"), Child("SELL", "STP", level=lvl * (1 - rng2.uniform(0.0, 0.004)), why="exit")))
+            od = Order("BUY", "STP", lvl, children=(Child("SELL", "STP", scale=1 - rng2.uniform(0.001, 0.01), why="stop"), Child("SELL", "STP", level=lvl * (1 - rng2.uniform(0.0, 0.004)), why="exit")))
             od.id = 1; bb.orders.append(od)
             return bb
         rng2 = random.Random(trial); f1 = walk(fresh(), mins, "finest", "stopped")
@@ -1078,6 +1083,24 @@ def _selftest():
     chk("five days of a buy stop with a trailing sale, %d runs over finest candles that jump between each other: the day settled by its candle where it can equals the day walked at its finest prices, fill for fill and peak for peak, assumptions included (%d of %d; %d stretches settled by a coarser candle, %d walked; %d runs sold by the trail)" % (N, agree_d, N, st.get("coarse", 0), st.get("finest", 0), trailed),
         agree_d == N and st.get("coarse", 0) > 50 and trailed > 20)
     chk("the walk with trailing stops clearing stretches equals the walk of every candle (%d of %d); every fill inside its candle" % (agree_m, N), agree_m == N and inside_t)
+    # A LEVEL AS A LINE IN THE FILL: the fill x scale + delta - the share under the fill a stop was (pct) is the point scale = 1 - pct, the same number
+    lin_lv = [_child_level(Child("SELL", "STP", scale=1 - p_), px_) == px_ * (1 - p_) and _child_level(Child("BUY", "STP", scale=1 + p_), px_) == px_ * (1 + p_)
+              and _child_level(Child("SELL", "STP", delta=d_), px_) == px_ + d_ for p_ in (0.0, 0.01, 0.075, 0.3) for px_ in (99.37, 506.32, 12.5) for d_ in (-5.0, 2.25)]
+    sl = one(Order("BUY", "MOO", children=(Child("SELL", "STP", scale=0.925, why="stop"),)), C(100, 101, 92, 95))
+    ss = one(Order("SELL", "MOO", children=(Child("BUY", "STP", scale=1.075, why="stop"),)), C(100, 108, 99, 106))
+    sb = one(Order("BUY", "MOO", children=(Child("SELL", "STP", scale=0.5, delta=45.0, why="stop"),)), C(100, 101, 94, 96))
+    sk = one(Order("BUY", "MOO", children=(Child("SELL", "LMT", scale=1.1, why="take"),)), C(100, 111, 99, 105))
+    refused_ = []
+    for kw_ in ({"kind": "STP", "pct": 0.05}, {"kind": "LMT", "pct": 0.05}, {"kind": "STP", "level": 90.0, "scale": 0.9}, {"kind": "STP", "level": 90.0, "delta": -1.0}):
+        try:
+            Child("SELL", **kw_)
+        except ValueError as ex:
+            refused_.append(str(ex))
+    chk("A LEVEL AS A LINE IN THE FILL, by hand: the fill x scale is the fill x (1 - pct) a stop's share under the fill was, for a sale and a buy back, at every share and fill (the same "
+        "number, not a near one), and the fill + delta as before; bought at the open 100 a stop at scale 0.925 sells at 92.5 on the fill's own candle; sold short at 100 one at 1.075 "
+        "buys back at 107.5; 0.5 x 100 + 45 = 95; a target at 1.1 sells at 110; a share from the fill on a stop or a limit, and a level beside a line in the fill, are refused",
+        all(lin_lv) and px(sl) == [("BUY", 100, ""), ("SELL", 92.5, "stop")] and px(ss) == [("SELL", 100, ""), ("BUY", 107.5, "stop")] and px(sb) == [("BUY", 100, ""), ("SELL", 95, "stop")]
+        and px(sk) == [("BUY", 100, ""), ("SELL", 110, "take")] and len(refused_) == 4, (px(sl), px(ss), px(sb), px(sk), refused_))
     # SELLING IN PARTS (2026-10-17): a target at the fill + 10 selling half, a stop at the fill - 5 selling what remains
     pb = Order("BUY", "MOO", why="entry", children=(Child("SELL", "LMT", delta=10.0, part=0.5, why="tp1"), Child("SELL", "STP", delta=-5.0, why="stop")))
     o1 = one(pb, C(100, 111, 99, 105), cx=ctxm)
