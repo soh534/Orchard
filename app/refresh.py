@@ -912,7 +912,6 @@ def _selftest():
             globals()["dataset_stale"] = was_ds
         if s1["state"] != "behind" or s2["state"] != "current" or s3["state"] != "building" or len(calls_ds) != 2:
             fails.append(f"THE VERDICT IS DERIVED AT EACH STATUS, NEVER KEPT: {s1['state']} then {s2['state']}, under a pass {s3['state']}, asked {len(calls_ds)} times")
-        # THE REACH STATES THE VERDICT AS A FACT; THE PROMISE IS THE WORK'S: an instance that does no work promises no rebuild
         # WHAT MUST BE REBUILT IS THE WORK'S FACT: reach never asks the build rule - across every reach case (each state it derives), zero asks
         was_r, asks_r = dataset_stale, []
         try:
