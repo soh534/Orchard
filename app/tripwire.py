@@ -34,6 +34,11 @@ the instance's, said by the server (instanceNow in the page, /edge); the person'
 one definition (wallAt in app/core.js); elapsed time is performance.now(). Any other read of the browser's clock in the page's own code
 (app/index.html, app/core.js) is a mark, and the list holds none.
 
+THE PAGE HAS ONE WAY TO ASK ITS SERVER: a page opened while a research bench waited on the supervisor's run never came to life - its first
+asks were bare fetches, and the server's 'not yet' (a failure it says passes) reached readers that took it for an answer. Every ask of the
+page goes through askServer (app/core.js), which holds such a read and asks it again; a fetch called anywhere else in the page's own code
+(app/index.html, app/core.js - the one call of the transport inside askServer excepted) is a mark, and the list holds none.
+
   python app/tripwire.py            its rigs, then the scan against the list (the gate's command)
   python app/tripwire.py --report   every mark, file by file, line by line
   python app/tripwire.py --shrink   lower the list to today's counts - refused when any count rose or a new mark appeared
@@ -115,10 +120,13 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
     ("twice-named", "a top-level function or var of the page's one scope declared a second time - the page's scripts, app/core.js and the sidecars it loads share one global scope, so the later declaration silently replaces the earlier for every caller, across files too",
      None, False),   # the whole scope at once (twice_marks): each declaration after a name's first, in the scope's load order
     ("page-clock", "the browser's clock read by the page's own code: what moment it is in the market is the instance's (instanceNow - the server's now, the moment an instance stands at), elapsed time is performance.now(), and the person's own clock is wallAt / wallNow (app/core.js), its one definition - so a page set to a moment can never read the browser's date as the world's",
-     r"\bDate\.now\s*\(|\bnew\s+Date\b(?!\s*\(\s*[^\s)])|(?<![\w.$])Date\s*\(\s*\)|\bperformance\.timeOrigin\b", False),   # the page's own code alone (CLOCK_PAGE)
+     r"\bDate\.now\s*\(|\bnew\s+Date\b(?!\s*\(\s*[^\s)])|(?<![\w.$])Date\s*\(\s*\)|\bperformance\.timeOrigin\b", False),   # the page's own code alone (PAGE_OWN)
+    ("page-ask", "an ask of the server made by the page's own code past its one way to ask (askServer, app/core.js): a bare fetch meets no rule for a failure the server says passes, so the server's 'not yet' - a research bench waiting on the supervisor's run, no dataset yet - would reach a reader that takes it for an answer and the page would stand dead",
+     r"(?<![\w$])fetch\s*\(", False),   # the page's own code alone (PAGE_OWN), the one call of the transport its own
 )
-CLOCK_PAGE = ("app/core.js", "app/index.html")   # the page's own code, what a person reads; the suite and the study time their own waits by the clock they like
+PAGE_OWN = ("app/core.js", "app/index.html")   # the page's own code, what a person reads; the suite and the study time their own waits by the clock they like, and rig the server's replies under the page's one way to ask
 CLOCK_DEFINITION = ("app/core.js", re.compile(r"^function wallAt\(t\) \{ return performance\.timeOrigin \+ t; \}"))   # the person's clock, defined once
+ASK_DEFINITION = ("app/core.js", re.compile(r"^\s*const r = await window\.fetch\(input, init\);"))   # the page's one way to ask its server: its one call of the transport
 SAID_EXEMPT = {"app/selftest.js": "the UI suite: a step's name and note are the suite's own words, not the page's"}
 PAGE = "app/index.html"
 _RX = [(name, re.compile(rx), keep) for name, _what, rx, keep in RULES if rx is not None]
@@ -363,8 +371,10 @@ def marks(name, text):
                 continue                                     # THE PAGE'S MEMORY IS DECLARED (2026-11-02): the page's top-level names; a rig's locals are its own
             if rule == "size-said" and (name in SAID_EXEMPT or ln in rigs):
                 continue                                     # the suite's words and a file's own rigs (their descriptions) are not the words on the screen
-            if rule == "page-clock" and (name not in CLOCK_PAGE or (name == CLOCK_DEFINITION[0] and CLOCK_DEFINITION[1].match(src[ln - 1]))):
+            if rule == "page-clock" and (name not in PAGE_OWN or (name == CLOCK_DEFINITION[0] and CLOCK_DEFINITION[1].match(src[ln - 1]))):
                 continue                                     # THE PAGE'S NOW IS THE INSTANCE'S: read in the page's own code alone, the person's clock's one definition its own
+            if rule == "page-ask" and (name not in PAGE_OWN or (name == ASK_DEFINITION[0] and ASK_DEFINITION[1].match(src[ln - 1]))):
+                continue                                     # THE PAGE HAS ONE WAY TO ASK ITS SERVER: read in the page's own code alone, its one call of the transport its own
             line = views[keep][ln - 1] if ln <= len(views[keep]) else ""
             for m in rx.finditer(line):
                 if any(m.start() < b and a < m.end() for a, b in taken):
@@ -590,7 +600,23 @@ const x = Date.now();
     got_k = sorted((r, ln) for r, ln, _ in marks("app/core.js", core) if r == "page-clock")
     check("...the person's clock's one definition in core.js is no mark there, a read beside it is; the suite and any other script are not read for it",
           got_k == [("page-clock", 2)] and not any(r == "page-clock" for r, _ln, _ in marks("app/selftest.js", core + clock)), (got_k, marks("app/selftest.js", core + clock)))
-    named_ = sorted(set(CLOCK_PAGE) | {PAGE, CLOCK_DEFINITION[0]} | set(DAY_EXEMPT) | set(SAID_EXEMPT) | set(KEPT_EXEMPT) | {DEFINITION[0]})
+    asks = '''<script>
+askServer("/edge").then(r => r.json());
+fetch("/members?set=sp500").then(r => r.json()); window.fetch("/x");
+const s = "fetch(/saved)"; // fetch("/a") in a comment
+prefetch(x); fetchTicker(t); o.refetch(1);
+</script>
+'''
+    core_a = '''    const r = await window.fetch(input, init);   // the one call
+  const q = await fetch(url);
+'''
+    got_a = sorted((r, ln) for r, ln, _ in marks(PAGE, asks) if r == "page-ask")
+    check("THE PAGE HAS ONE WAY TO ASK ITS SERVER: a fetch called by the page's own code, bare or through window, is a mark; askServer, a string, a comment and a name that only holds the word are not",
+          got_a == [("page-ask", 3), ("page-ask", 3)], got_a)
+    got_ak = sorted((r, ln) for r, ln, _ in marks("app/core.js", core_a) if r == "page-ask")
+    check("...askServer's one call of the transport in core.js is no mark there, a fetch beside it is; the suite, which rigs the server's replies under it, is not read for it",
+          got_ak == [("page-ask", 2)] and not any(r == "page-ask" for r, _ln, _ in marks("app/selftest.js", core_a + asks)), (got_ak, marks("app/selftest.js", core_a + asks)))
+    named_ = sorted(set(PAGE_OWN) | {PAGE, CLOCK_DEFINITION[0], ASK_DEFINITION[0]} | set(DAY_EXEMPT) | set(SAID_EXEMPT) | set(KEPT_EXEMPT) | {DEFINITION[0]})
     check("THE FILES IT READS ARE ONE DEFINITION (reads, asked by the scan and the editor's hook alike): every file a rule names is read - the page's clock rule's "
           "core.js and page among them; an exempt file, a file outside library/ and app/ and one that is not code are not",
           all(reads(f) for f in named_) and not any(reads(f) for f in list(EXEMPT) + ["docs/design_log.md", "app/tripwire_known.txt", "tools/x.py"]),

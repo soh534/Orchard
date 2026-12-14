@@ -300,7 +300,7 @@ const PAGE = (() => {
   if (!m || !m.content) { throw new Error("the page carries no version (its orchard-page meta): it was not served by serve.py"); }
   return m.content;
 })();
-const pageRelease = (() => {                         // -> the page's release as it stands: {page, current, out, leaving, life, opened, unanswered (the moment the server stopped answering, or null), held (the addresses of the reads waiting)} (the ring's frame, the rigs)
+const { pageRelease, askServer } = (() => {          // pageRelease() -> the page's release as it stands: {page, current, out, leaving, life, opened, unanswered (the moment the server stopped answering, or null), held (the addresses of the reads waiting), waiting (the server's words for the reads it said were of the moment)} (the ring's frame, the rigs); askServer: the page's one way to ask its server (below)
   const net = window.fetch.bind(window), beacon = navigator.sendBeacon.bind(navigator);
   let out = 0, current = null, leaving = null, gone = false, life = null, opened = 0;   // asks sent and not answered; the version the last reply named current; why the page reloads at its first rest; the life now; lives opened
   const ours = u => { try { return new URL(u, location.href).origin === location.origin; } catch (e) { return false; } };
@@ -310,21 +310,24 @@ const pageRelease = (() => {                         // -> the page's release as
   // untouched. A READ (GET, HEAD) is held and asked again once the server answers; a WRITE (the server's writes are POSTs) is never sent
   // again - whether it landed is not known, and its caller says so at the control that sent it (an Unanswered). While the server does not
   // answer the page says so in one line, since the moment the first ask met no answer, and one probe for every held ask learns when it
-  // answers again. No caller writes a retry of its own: the page's start waits here the same way.
+  // answers again. No caller writes a retry of its own: the page's start waits here the same way (askServer below holds what the server said passes).
   const PROBE_MS = 1000;                           // between two looks at whether the server answers
   let since = null, back = null;                   // the moment the server stopped answering (null while it answers); the one wait every held ask shares
-  const held = [];                                 // the reads held, by their addresses (one entry each): what waits is named, never only counted
+  const held = [];                                 // THE READS HELD, one entry each {url, why}: why null - the server did not answer (the door); why its words - the server said the failure passes (askServer). What waits is named, never only counted
   class Unanswered extends Error { constructor() { super("whether it landed is not known"); this.name = "the server did not answer"; } }
-  function lineSay() {                              // the page's one line while the server does not answer, gone when it does
-    let el = document.getElementById("unanswered");
-    if (since === null) { if (el) { el.remove(); } return; }
+  function waitingWords() { return [...new Set(held.filter(h => h.why !== null).map(h => h.why))]; }   // the server's own words for every read it said passes, each once
+  function lineSay() {                              // THE PAGE'S ONE LINE WHILE A READ IS HELD: the server not answering since when, else the server's own words for what passes; gone when nothing is held
+    let el = document.getElementById("askHeld");
+    const words = waitingWords();
+    if (since === null && !words.length) { if (el) { el.remove(); } return; }
     if (!el) {
       el = document.createElement("div");
-      el.id = "unanswered";
-      el.style.cssText = "position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:99999;background:var(--warn-bg);color:var(--amber);border:1px solid var(--warn-line);border-top:none;font:12px/1.6 Consolas,monospace;padding:2px 12px";
+      el.id = "askHeld";
+      el.style.cssText = "position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:99999;max-width:90vw;background:var(--warn-bg);color:var(--amber);border:1px solid var(--warn-line);border-top:none;font:12px/1.6 Consolas,monospace;padding:2px 12px";
       (document.body || document.documentElement).appendChild(el);
     }
-    el.textContent = "the server is not answering since " + new Date(since).toLocaleTimeString([], { hour12: false }) + " \u00b7 the page asks again and draws when it answers";
+    const text = since !== null ? "the server is not answering since " + new Date(since).toLocaleTimeString([], { hour12: false }) + " \u00b7 the page asks again and draws when it answers" : words.join("  \u00b7  ");
+    if (el.textContent !== text) { el.textContent = text; }
   }
   function notAnswering() {                         // -> the wait for the server to answer again: one probe, whatever number of asks hold
     if (back) { return back; }
@@ -373,12 +376,55 @@ const pageRelease = (() => {                         // -> the page's release as
       if ((signal && signal.aborted) || (e && e.name === "AbortError")) { answered(); throw e; }   // the page's own cancel: no unanswered ask
       notAnswering();                                 // no answer: the page's line, and the probe that learns when the server answers
       if (!reads) { answered(); throw new Unanswered(); }   // A WRITE IS NEVER SENT AGAIN: said at the control that sent it
-      held.push(url);
-      const release = () => { held.splice(held.indexOf(url), 1); };
+      const entry = { url, why: null };
+      held.push(entry);
+      const release = () => { held.splice(held.indexOf(entry), 1); };
       return answering(signal).then(() => { release(); return send(); }, ex => { release(); answered(); throw ex; });   // A READ WAITS, and is asked again once the server answers
     });
     return send();
   };
+  // THE PAGE'S ONE WAY TO ASK ITS SERVER (askServer: fetch's own arguments, its Response back): every ask the page makes - at its start, on
+  // a timer, on an input, through the task layer - goes through it, over the door above (the page's version on it, a 409's move, an ask
+  // the server did not answer). A FAILURE BORN OF THE MOMENT IS THE SERVER'S WORD (transient: a research bench waiting on the supervisor's
+  // run, no dataset yet, a lock another process held past its wait, the compute child unreachable): a READ so answered is never handed to
+  // its asker - it is held here, the server's own words in the page's one line, and asked again AGAIN_MS later, until the server answers
+  // (a value, or an error that stands: the answer to its ask, which travels up untouched and is shown at the pane that asked) or its asker
+  // cancels it (the task system: an ask made pointless stops at once, held or not). Wherever an ask was made it meets this one rule: the
+  // page's first asks, a pane's, a poll's. A WRITE is never sent again: its reply, whatever it says, is its sender's.
+  const AGAIN_MS = 5000;                           // between two asks of a read the server said passes: the one rhythm the page asked such a read again at (a store's failure expired in 5 s), and the period a bench reads the supervisor at (supervisor_doing.KEEP_S) - a sooner ask meets the same reading
+  async function passing(r) {                      // -> the server's words when its reply says the failure passes (transient), else null: the reply as written, whatever its status
+    if (r.ok) { return null; }
+    let said = null;
+    try { said = await r.clone().json(); } catch (e) { return null; }
+    return said && said.transient === true ? String(said.error) : null;
+  }
+  function pause(ms, signal) {                     // the wait between two asks of a held read: ended early by its asker's cancel
+    if (!signal) { return new Promise(res => setTimeout(res, ms)); }
+    const cancelled = () => signal.reason || new DOMException("the ask was cancelled", "AbortError");
+    if (signal.aborted) { return Promise.reject(cancelled()); }
+    return new Promise((res, rej) => {
+      const t = setTimeout(() => { signal.removeEventListener("abort", stop); res(); }, ms);
+      const stop = () => { clearTimeout(t); rej(cancelled()); };
+      signal.addEventListener("abort", stop, { once: true });
+    });
+  }
+  function askServer(input, init) {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const method = String((init && init.method) || (input instanceof Request ? input.method : "GET")).toUpperCase();
+    const reads = method === "GET" || method === "HEAD", signal = (init && init.signal) || (input instanceof Request ? input.signal : null);
+    const entry = { url, why: null };
+    const once = async () => {
+      const r = await window.fetch(input, init);   // THE ONE CALL OF THE TRANSPORT: the door above, or what a rig puts in its place
+      const why = reads ? await passing(r) : null;
+      if (why === null) { return r; }
+      entry.why = why;
+      if (!held.includes(entry)) { held.push(entry); }
+      lineSay();
+      await pause(AGAIN_MS, signal);
+      return once();
+    };
+    return once().finally(() => { const k = held.indexOf(entry); if (k >= 0) { held.splice(k, 1); lineSay(); } });
+  }
   navigator.sendBeacon = (u, data) => beacon(ours(u) ? named(u) : u, data);
   function lifeOpen() {
     const es = new EventSource(named("/life"));
@@ -394,5 +440,5 @@ const pageRelease = (() => {                         // -> the page's release as
   }
   lifeOpen();
   document.addEventListener("visibilitychange", moveIfHidden);
-  return () => ({ page: PAGE, current, out, leaving, life: life ? life.readyState : null, opened, unanswered: since, held: held.slice() });
+  return { pageRelease: () => ({ page: PAGE, current, out, leaving, life: life ? life.readyState : null, opened, unanswered: since, held: held.map(h => h.url), waiting: waitingWords() }), askServer };
 })();

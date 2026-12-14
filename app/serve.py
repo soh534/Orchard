@@ -1573,8 +1573,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def _yielded(self):
         """AN INSTANCE THAT YIELDS STARTS NO WORK WHILE THE SUPERVISOR RUNS A GATE, A LANDING OR THE NIGHTLY (supervisor_doing.yields: a research
         bench, and the instance a judgment asks): a read is answered at once in the server's own way of saying not yet - its words and
-        transient, which the pane that asked shows on its line and asks again by itself (the page's one fetch layer), and proving.ask waits on,
-        said - never a silent hang. A file the page is made of is never work, and is served. A write (POST) is made: it is not work, and a write
+        transient, which the page's one way to ask (askServer, app/core.js) holds wherever the ask was made, its start's included, says in
+        the page's one line and asks again by itself, and proving.ask waits on, said - never a silent hang. A file the page is made of is never work, and is served. A write (POST) is made: it is not work, and a write
         is never sent again. WHAT THIS CANNOT PREVENT: work that started before the run began runs on to its end. -> whether it answered."""
         d = _sd.yields.held()
         if d is None or os.path.isfile(self.translate_path(self.path)):
@@ -1584,13 +1584,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return True
 
     def _no_dataset(self, e):
-        """No dataset on disk yet (a cold machine mid-setup, or a failed build): answer 503 + the DERIVED status —
-        the page shows the status where the map would be and boots itself when the dataset lands; never a 500 traceback."""
+        """No dataset on disk yet (a cold machine mid-setup, or a failed build): answer 503 + the DERIVED status, its note - how far the data work
+        has come, in the status's own words - said in the reply's words, born of the moment: the page's one way to ask holds its asks, says
+        these words in its one line each time it asks again, and its start goes on by itself once the dataset lands; never a 500 traceback."""
         try:
             st = refresh.reach() if _VERIFY else refresh.served()
         except Exception:
             st = {"state": "unknown"}
-        self._error(Passing(f"no dataset yet: {e}"), code=503, status=st)   # born of the moment: asked again until the world is there
+        note = st.get("note") if isinstance(st, dict) else None
+        self._error(Passing(f"no dataset yet: {e}" + (f" - {note}" if note else "")), code=503, status=st)   # born of the moment: asked again until the world is there
 
     def _error(self, e, code=500, **more):
         """THE ONE DOOR AN ERROR LEAVES THE SERVER BY: the exception `e` as the page reads it (_failure: its words whole, and transient when its
@@ -4366,7 +4368,7 @@ def _selftest():
     import refresh as _rf_d
     was_d = (globals()["_VERIFY"], _rf_d.reach, _rf_d.served, _rf_d.status, globals()["_alerts"])
     _rf_d.reach = lambda: {"state": "current", "from": "the reach"}
-    _rf_d.served = lambda: {"state": "current", "from": "the refresh's file", "retry_s": 300}
+    _rf_d.served = lambda: {"state": "syncing", "from": "the refresh's file", "retry_s": 300, "note": "1500 of 2167 sessions (first-time setup)"}
     _rf_d.status = lambda *a, **k: {"state": "failed", "from": "the work's status", "retry_s": 300}
     globals()["_alerts"] = lambda: []
     srv_d = _Counted(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
@@ -4380,14 +4382,19 @@ def _selftest():
             seen_d[verify_d] = _json.loads(c_d.getresponse().read())
             c_d.close()
             said_d = []
-            Handler._no_dataset(type("an asker", (), {"_error": lambda self_, e, code=500, **more: said_d.append(more.get("status"))})(), FileNotFoundError("no world on disk (rigged)"))
-            seen_d["no dataset", verify_d] = said_d[0]
+            Handler._no_dataset(type("an asker", (), {"_error": lambda self_, e, code=500, **more: said_d.append((_failure(e), code, more.get("status")))})(), FileNotFoundError("no world on disk (rigged)"))
+            seen_d["no dataset", verify_d] = said_d[0][2]
+            seen_d["no dataset said", verify_d] = said_d[0][:2]
     finally:
         globals()["_VERIFY"], _rf_d.reach, _rf_d.served, _rf_d.status, globals()["_alerts"] = was_d
         srv_d.shutdown(); srv_d.server_close()
     chk("AN INSTANCE THAT DOES NO DATA WORK SAYS WHERE ITS DATA REACHES: a verify instance's /datastatus and its no-dataset reply are the reach, with no retry; the live server's the refresh's file",
         seen_d[True].get("from") == "the reach" and "retry_s" not in seen_d[True] and seen_d[False].get("from") == "the refresh's file"
         and seen_d["no dataset", True].get("from") == "the reach" and seen_d["no dataset", False].get("from") == "the refresh's file", str(seen_d))
+    chk("NO DATASET YET SAYS HOW FAR THE DATA WORK HAS COME, IN ITS WORDS: the reply is born of the moment (503, transient - the page holds its start and asks again, saying "
+        "the words in its one line) and its words carry the status's own note where it has one, and none where it has none",
+        seen_d["no dataset said", False] == ({"error": "no dataset yet: no world on disk (rigged) - 1500 of 2167 sessions (first-time setup)", "transient": True}, 503)
+        and seen_d["no dataset said", True] == ({"error": "no dataset yet: no world on disk (rigged)", "transient": True}, 503), str({k: v for k, v in seen_d.items() if "said" in str(k)}))
     # THE LISTEN QUEUE (2026-10-03): a burst of 40 new connections while three threads keep the interpreter busy - none refused
     import threading as _th, socket as _so
     srv4 = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
