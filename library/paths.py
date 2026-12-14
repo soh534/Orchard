@@ -99,13 +99,36 @@ WORLD_SAID, OWN, BOOKS_KIND, KEPT_WORD = "world", "own", "books", "kept"
 GRANT_WORDS = (WORLD_SAID, OWN, BOOKS_KIND, KEPT_WORD)   # WHAT A DUTY MAY WRITE BEYOND ITS OWN RECORD, word by word (the supervisor names a duty's words where it names the duty)
 
 
+SAID, LAID = "said", "laid"   # THE TWO KINDS OF THE WORLD'S LOCATIONS: what an outside source said, kept as sent; what is laid from it by this code
+
+
+def locations(state=None):
+    """EVERY LOCATION A GRANT NAMES, ONE DEFINITION -> {name: (folder, the grant word that writes it, its kind)}. The world's (word "world"): what
+    the outside sources said, kept as sent - the candle archive, the ingest's records, the cache's statements (reference, filings, the index's
+    list, the identity ledger) - and what this code lays from it - the store, the archive's index, the world (facts, matrix, cubes). The saved
+    work (OrchardData); the books' ledgers and the broker's files of an instance's state (default: this instance's); the machine's kept root.
+    Each code says its own (python paths.py --locations): two codes name the same location or differ, and a location is one format."""
+    st = Path(state or STATE)
+    return {"archive": (ARCHIVE, WORLD_SAID, SAID), "ingest": (INGEST, WORLD_SAID, SAID), "cache": (CACHE_ROOT, WORLD_SAID, SAID),
+            "store": (DERIVED / "store", WORLD_SAID, LAID), "archive index": (DERIVED / "archive", WORLD_SAID, LAID), "world": (WORLD, WORLD_SAID, LAID),
+            "saved work": (DATA_HOME, OWN, OWN), "ledgers": (books_dir(state), BOOKS_KIND, BOOKS_KIND), "broker": (st / "ibkr", BOOKS_KIND, BOOKS_KIND),
+            "kept root": (MACHINE_KEPT, KEPT_WORD, KEPT_WORD)}
+
+
 def kinds(state=None):
-    """THE FOLDERS EACH WORD OF A GRANT NAMES, ONE DEFINITION -> {word: (folders)}: "world" what the outside sources said and what is laid from it
-    (the candle archive, the ingest's records, the cache's statements, the laid store, archive index and world); "own" the saved work (OrchardData);
-    "books" the books' ledgers and the broker's files of an instance's state (default: this instance's); "kept" the machine's kept root. Disjoint as
-    sets of paths: an actor's own record is the rest of its state."""
-    return {WORLD_SAID: (ARCHIVE, INGEST, CACHE_ROOT, DERIVED / "store", DERIVED / "archive", WORLD), OWN: (DATA_HOME,),
-            BOOKS_KIND: (books_dir(state), Path(state or STATE) / "ibkr"), KEPT_WORD: (MACHINE_KEPT,)}
+    """THE FOLDERS EACH WORD OF A GRANT NAMES -> {word: (folders)}, derived from locations()."""
+    out = {}
+    for folder, word, _kind in locations(state).values():
+        out.setdefault(word, ())
+        out[word] += (folder,)
+    return out
+
+
+def holds(*names):
+    """WHETHER THIS PROCESS MAY WRITE EACH LOCATION NAMED (locations()): it holds the word that writes it (grant). A stage of a duty that writes a
+    location runs only where its process holds it; elsewhere it is the other writer's, and the process reads what that writer made."""
+    at = locations()
+    return all(at[n][1] in _GRANT for n in names)
 
 
 def _granted():
@@ -175,3 +198,10 @@ def fact_ticker(filename):
     """Inverse of fact_file: 'ADS_w.json' -> 'ADSw'."""
     stem = filename[:-5] if filename.endswith(".json") else filename
     return re.sub(r"_([a-z])", lambda m: m.group(1), stem)
+
+
+if __name__ == "__main__":
+    import json
+    import sys
+    if "--locations" in sys.argv:                  # WHAT THIS CODE NAMES: every location a grant names, as this checkout's paths names it
+        print(json.dumps({n: [str(f), w, k] for n, (f, w, k) in locations().items()}))
