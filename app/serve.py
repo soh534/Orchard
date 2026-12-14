@@ -1914,7 +1914,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import world as _wd
             with _LIVES_LOCK:
                 lives = _LIVES_HERE[0]
-            self._reply(json.dumps({"page": page_id(), "pid": os.getpid(), "proc": procs.said(procs.me()), "port": PORT, "commit": _CODE_COMMIT, "codes": {"members": _wd.members_code()}, "lives": lives}).encode(), code=200)
+            import paths as _pg
+            self._reply(json.dumps({"page": page_id(), "pid": os.getpid(), "proc": procs.said(procs.me()), "port": PORT, "commit": _CODE_COMMIT, "codes": {"members": _wd.members_code()}, "lives": lives,
+                                    "grant": sorted(_pg.grant())}).encode(), code=200)   # the grant it holds, as it read it at its birth: the supervisor that adopts it judges by this
         elif do == "share":
             self._reply(json.dumps({"socket": _FRONT["server"].socket.share(int(q["pid"][0])).hex()}).encode(), code=200)
         elif do == "take":
