@@ -96,9 +96,12 @@ def run():
     frac = len(stocks) / max(1, uni)
     rec("FAIL" if frac < 0.75 else "OK", "collapse", f"{len(stocks)}/{uni} universe names in the dataset's S&P slice ({frac:.0%})")
 
-    # -- freshness: the newest bar is the latest expected completed session
-    rec("OK" if st["through"] and dates[-1] >= st["through"] else "WARN", "freshness", f"data through {dates[-1]}, the archive through {st['through']}"
-        + (f"; after it: {ingest.tail_said(st['tail'])}" if st["tail"] else ""))   # the sessions after the last held wait for nothing to be built (ingest.store_status): said, never a fault
+    # -- freshness: THE BUILD RULE'S OWN VERDICT (world.stale, the one the refresh's status and its pass read): stale is a WARN, since the next pass
+    # rebuilds it; a session held by the store or shown from the feed whose candle the records have not yet reached is no gap (ingest.reaches_said)
+    import world
+    v = world.stale()
+    rec("WARN" if v else "OK", "freshness", (f"the world is stale - {v[0]}: {v[1]}; " if v else "")
+        + ingest.reaches_said(dates[-1], st))
 
     # -- ohlc coherence: l <= o,c <= h within rounding tolerance (0.5%)
     viol = names = 0

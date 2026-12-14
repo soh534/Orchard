@@ -573,14 +573,30 @@ def _read_failed(where, e, now):
 WORK_KEYS = ("activity", "progress", "retry_s", "last_ok", "started", "facts", "edgar", "audit")   # the facts of the data work: said only by the process that does it
 
 
-def reach(now=None, store=None, through=_UNSET):
+_STALE = {}                                    # the build rule's verdict, by what it compares (world.read_now): derived again only when that moved
+
+
+def _stale_now():
+    """THE BUILD RULE'S OWN VERDICT AS IT STANDS (world.stale, the one refresh.stands and a candidate's pass read), kept by what it compares
+    (world.read_now: equal at two moments exactly when nothing it compares moved), so a status asked every second derives it once a move."""
+    import world
+    key = _json.dumps(world.read_now(), sort_keys=True, default=str)
+    if key not in _STALE:
+        _STALE.clear()
+        _STALE[key] = dataset_stale()
+    return _STALE[key]
+
+
+def reach(now=None, store=None, world_through=_UNSET, stale=_UNSET):
     """WHERE THE INSTANCE'S DATA REACHES BY ITS NOW - the status every instance serves of itself (exchange_time.now: the moment it was
-    checked is that now, on the machine's own clock face; the sessions expected and held are those closed by it): the world's last
-    session, the session expected, the store's held sessions, the exchange's schedule, and a state of those facts alone. It holds no fact
-    of the data work (WORK_KEYS): an instance that does none - a verify instance, a proving instance, a research bench - has no work to
-    report, no failure of it and no retry; the work's facts are added by status(), in the process that does it. A read of the store that
-    fails is this derivation's failure, said here (error) and gone at the next derivation that reads. `store`/`through` are injectable
-    for the rig; production reads them."""
+    checked is that now, on the machine's own clock face; the sessions expected and held are those closed by it): the world's last ended
+    candle (world_through), what the panes show (ingest.shows: the newest session the world, the store or the feed's reply holds, the edge -
+    exchange_time.latest_traded, /edge's own - bounding it) and its words, how far each holder reaches, the store's held sessions and tail,
+    the exchange's schedule, and a state of those facts alone: "behind" is the build rule's own verdict (world.stale, _stale_now) - the
+    world rebuilds next pass, by construction - never a comparison of two ends. It holds no fact of the data work (WORK_KEYS): an instance
+    that does none - a verify instance, a proving instance, a research bench - has no work to report, no failure of it and no retry; the
+    work's facts are added by status(), in the process that does it. A read that fails is this derivation's failure, said here (error) and
+    gone at the next derivation that reads. `store`/`world_through`/`stale` are injectable for the rig; production reads them."""
     import ingest
     now = now or XT.now().astimezone().replace(tzinfo=None)
     said = None
@@ -589,13 +605,23 @@ def reach(now=None, store=None, through=_UNSET):
     except Exception as e:                                     # even the store's own read failing is a status
         st = {"expected": 0, "present": 0, "missing": [], "tail": [], "through": None, "target": str(ingest.latest_expected_session())}
         said = _read_failed("store", e, now)
-    through = dataset_through() if through is _UNSET else through
+    world_through = dataset_through() if world_through is _UNSET else world_through
+    verdict = None
+    if world_through is not None and said is None:
+        try:
+            verdict = _stale_now() if stale is _UNSET else stale
+        except Exception as e:                                 # the build rule's read failing is a status too
+            said = _read_failed("world", e, now)
     target = st["target"]
     missing = len(st["missing"]) if isinstance(st["missing"], list) else int(st["missing"])
     holes = list(st["missing"])[:3] if isinstance(st["missing"], list) else []      # NAME the sessions the store lacks (a hole blocks every build until it lands)
     cal = XT.Calendar.xnys()
-    k_now = cal.last_closed(XT.inst(XT.now()))
-    d = {"through": through, "target": target, "checked": now.isoformat(timespec="seconds"),
+    now_ns = XT.now_ns()
+    k_now = cal.last_closed(now_ns)
+    sh = ingest.shows(world_through, st, XT.wall(XT.latest_traded(cal, now_ns))[:10])
+    d = {"world_through": world_through, "target": target, "checked": now.isoformat(timespec="seconds"),
+         "shows": None if sh is None else {k: v for k, v in sh.items() if k != "entry"}, "shows_said": ingest.shows_said(sh, st["tail"]),
+         "reaches_said": ingest.reaches_said(world_through, st),
          "schedule": cal.schedule(k_now - SCHEDULE_BACK + 1, k_now + SCHEDULE_AHEAD + 1),   # THE PAGE'S SESSIONS (2026-10-02): the exchange's own, early closes and holidays - the browser keeps no calendar
          "store": {"expected": st["expected"], "present": st["present"], "missing": missing, "missing_first": holes,
                    "through": st["through"], "tail": st["tail"][:3], "tail_n": len(st["tail"]), "tail_said": ingest.tail_said(st["tail"]),
@@ -604,21 +630,21 @@ def reach(now=None, store=None, through=_UNSET):
     if said:
         d["state"] = "failed"
         d["note"] = f"{said['where']} failed: {said['msg']}"
-    elif through is None:
+    elif world_through is None:
         d["state"] = "behind"
         d["note"] = "no dataset yet" + (f" — the store holds {st['present']} of {st['expected']} sessions" if st["expected"] else " — the store is empty")
-    elif str(through) >= str(target):
-        d["state"] = "current"
-        d["note"] = ""
-    elif st["through"] and str(st["through"]) > str(through) and not missing:
-        d["state"] = "behind"
-        d["note"] = f"the store is through {st['through']}, the world through {through}"
     elif missing:
         d["state"] = "missing"                                 # A HOLE IS A FAULT: it blocks every build until it lands (red where it is shown)
         d["note"] = f"the store is missing {missing} session(s) ({', '.join(holes)}{'…' if missing > len(holes) else ''}); the dataset cannot rebuild until they land"
-    else:
+    elif verdict is not None:
+        d["state"] = "behind"                                  # the build rule says the world is stale: the next pass rebuilds it
+        d["note"] = f"the world rebuilds next pass ({verdict[0]}: {verdict[1]})"
+    elif st["tail"]:
         d["state"] = "waiting"                                 # the sessions after the last held (ingest.store_status's tail): what follows every close, never a fault
         d["note"] = d["store"]["tail_said"]
+    else:
+        d["state"] = "current"
+        d["note"] = ""
     return d
 
 
@@ -634,14 +660,14 @@ def _overdue(due, phase, started, ended, now):
     return (now - max(_dt.datetime.fromisoformat(ended), _dt.datetime.fromisoformat(due))).total_seconds() > RETRY_S
 
 
-def status(now=None, store=None, through=_UNSET, facts=None, edgar=None):
+def status(now=None, store=None, world_through=_UNSET, facts=None, edgar=None, stale=_UNSET):
     """THE STATUS WHERE THE DATA WORK RUNS (the refresh's process writes it): the instance's reach and, over it, the work - its phase and
     progress, its last error and its cadence, the reference and EDGAR records it still has to fetch, the audit's verdict. A read that
-    fails here is said in this status and never kept as the work's last error. `store`/`through`/`facts`/`edgar` are injectable for the
+    fails here is said in this status and never kept as the work's last error. `store`/`world_through`/`facts`/`edgar`/`stale` are injectable for the
     rig; production reads them."""
     import ingest
     now = now or XT.now().astimezone().replace(tzinfo=None)
-    d = reach(now, store, through)
+    d = reach(now, store, world_through, stale)
     phase, prog = _w["phase"], _w["prog"]
     said = None
     try:
@@ -657,7 +683,7 @@ def status(now=None, store=None, through=_UNSET, facts=None, edgar=None):
         said = said or _read_failed("edgar", e, now)
     emissing = int(ed.get("earn_missing") or 0) + int(ed.get("quarters_missing") or 0)
     err = _w["error"] or d["error"] or said
-    through, st = d["through"], d["store"]
+    through, st = d["world_through"], d["store"]
     late = [e for e in st["tail"] if e["state"] == ingest.NOT_ASKED and _overdue(e["at"], phase, _w["started"], _w["ended"], now)]
     if late and not err:                                       # AN ASK OVERDUE IS THE REFRESH'S FAULT, said where its faults are said (never kept as the work's last error: derived again at every status)
         err = {"where": "sync", "msg": "the ask of %s is overdue: due since %s, and the refresh did not ask it (%s)" % (late[0]["session"], late[0]["at"].replace("T", " "),
@@ -687,8 +713,6 @@ def status(now=None, store=None, through=_UNSET, facts=None, edgar=None):
     elif d["state"] == "current" and emissing:
         d["state"] = "waiting"                                     # prices + reference complete, the EDGAR stores not: NOT current — EPS bars / P/E for those names are unknown
         d["note"] = f"EDGAR facts missing: {ed.get('earn_missing', 0)} earnings-date and {ed.get('quarters_missing', 0)} quarterly-filing records of {ed.get('expected', 0)} names; fetched next pass"
-    elif d["state"] == "behind" and through is not None:
-        d["note"] = f"the store is through {st['through']}; the dataset rebuilds next pass"   # the work's own promise, said where the work runs
     try:
         import audit_data
         a = fileio.read_json(audit_data.out())
@@ -747,11 +771,11 @@ def _selftest():
         _w.update(phase=None, prog=None, error=None, last_ok=None, started=None)
         # no store, no dataset, worker syncing from zero -> syncing 0/2167, first-time setup
         _w.update(phase="sync", prog=(0, 2167))
-        s = status(now, facts=FX, edgar=ED, store=dict(base, present=0, missing=["x"] * 2167, through=None), through=None)
-        if s["state"] != "syncing" or s["progress"] != {"done": 0, "total": 2167, "phase": "sessions"} or "first-time setup" not in s["note"] or s["through"] is not None:
+        s = status(now, facts=FX, edgar=ED, store=dict(base, present=0, missing=["x"] * 2167, through=None), world_through=None, stale=None)
+        if s["state"] != "syncing" or s["progress"] != {"done": 0, "total": 2167, "phase": "sessions"} or "first-time setup" not in s["note"] or s["world_through"] is not None:
             fails.append(f"syncing-from-zero: {s['state']} {s['progress']} {s['note']}")
         _w.update(prog=(1500, 2167))
-        s = status(now, facts=FX, edgar=ED, store=dict(base, present=1500, missing=["x"] * 667, through="2023-01-01"), through=None)
+        s = status(now, facts=FX, edgar=ED, store=dict(base, present=1500, missing=["x"] * 667, through="2023-01-01"), world_through=None, stale=None)
         if s["state"] != "syncing" or s["note"] != "1500 of 2167 sessions (first-time setup)" or s["store"]["missing"] != 667:
             fails.append(f"syncing k/N: {s['note']} {s['store']}")
         # THE MOMENT CHECKED IS THE INSTANCE'S NOW: pinned (exchange_time._PINNED, as the rigs pin it) at 2025-12-13 00:00 New York, a status asked
@@ -759,7 +783,7 @@ def _selftest():
         pin_was = XT._PINNED
         try:
             XT._PINNED = str(XT.et("2025-12-13", "00:00") // 1_000_000)
-            s = status(facts=FX, edgar=ED, store=base, through="2026-08-17")
+            s = status(facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
             want = XT.now().astimezone().replace(tzinfo=None).isoformat(timespec="seconds")
         finally:
             XT._PINNED = pin_was
@@ -777,12 +801,12 @@ def _selftest():
         try:
             _w.update(phase=None, prog=None, error=None)
             ingest_r.edgar_status = raises
-            s_bad = status(now, facts=FX, store=base, through="2026-08-17")
+            s_bad = status(now, facts=FX, store=base, world_through="2026-08-17", stale=None)
             work_err = _w["error"]
             ingest_r.edgar_status = was_r[0]
-            s_good = status(now, facts=FX, edgar=ED, store=base, through="2026-08-17")
+            s_good = status(now, facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
             ingest_r.store_status = raises                          # the reach's own read failing: said in the work's status too, with the work's cadence
-            s_store = status(now, facts=FX, edgar=ED, through="2026-08-17")
+            s_store = status(now, facts=FX, edgar=ED, world_through="2026-08-17", stale=None)
             store_err = _w["error"]
         finally:
             ingest_r.edgar_status, ingest_r.store_status = was_r[0], was_r[2]
@@ -798,11 +822,11 @@ def _selftest():
         try:
             XT._PINNED = str(XT.et("2025-12-13", "00:00") // 1_000_000)
             ingest_r.edgar_status = ingest_r.facts_status = list_r.read = raises
-            r_at = reach(store=dict(base, through="2025-12-12", target="2025-12-12"), through="2025-12-12")
+            r_at = reach(store=dict(base, through="2025-12-12", target="2025-12-12"), world_through="2025-12-12", stale=None)
             ingest_r.store_status = raises
-            r_bad = reach(through="2025-12-12")
+            r_bad = reach(world_through="2025-12-12", stale=None)
             ingest_r.store_status = was_r[2]
-            r_next = reach(store=dict(base, through="2025-12-12", target="2025-12-12"), through="2025-12-12")
+            r_next = reach(store=dict(base, through="2025-12-12", target="2025-12-12"), world_through="2025-12-12", stale=None)
         finally:
             XT._PINNED = pin_was
             ingest_r.edgar_status, ingest_r.facts_status, ingest_r.store_status, list_r.read = was_r
@@ -814,20 +838,20 @@ def _selftest():
             fails.append(f"THE REACH IS THE DATA'S ALONE: {r_at['state']} {r_at['error']} work facts {work_in} | a failed store read {r_bad['state']} {r_bad['note']} | next {r_next['state']}")
         # one session behind, syncing 0/1: NOT first-time
         _w.update(prog=(0, 1))
-        s = status(now, facts=FX, edgar=ED, store=dict(base, missing=["2026-08-18"], target="2026-08-18"), through="2026-08-17")
+        s = status(now, facts=FX, edgar=ED, store=dict(base, missing=["2026-08-18"], target="2026-08-18"), world_through="2026-08-17", stale=None)
         if s["state"] != "syncing" or "first-time" in s["note"]:
             fails.append(f"syncing 1: {s['note']}")
         # building
         _w.update(phase="build", prog=None)
-        s = status(now, facts=FX, edgar=ED, store=dict(base, through="2026-08-18", target="2026-08-18"), through="2026-08-17")
-        if s["state"] != "building" or "through 2026-08-18" not in s["note"] or s["through"] != "2026-08-17":
+        s = status(now, facts=FX, edgar=ED, store=dict(base, through="2026-08-18", target="2026-08-18"), world_through="2026-08-17", stale=None)
+        if s["state"] != "building" or "through 2026-08-18" not in s["note"] or s["world_through"] != "2026-08-17":
             fails.append(f"building: {s}")
-        s = status(now, facts=FX, edgar=ED, store=base, through=None)
+        s = status(now, facts=FX, edgar=ED, store=base, world_through=None, stale=None)
         if s["state"] != "building" or "first build" not in s["note"]:
             fails.append(f"first build: {s['note']}")
         # current
         _w.update(phase=None)
-        s = status(now, facts=FX, edgar=ED, store=base, through="2026-08-17")
+        s = status(now, facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
         if s["state"] != "current" or s["note"] != "" or s["error"] is not None:
             fails.append(f"current: {s}")
         # fault - until the refresh could have asked and did not (_overdue), its own fault, said where its faults are
@@ -837,7 +861,7 @@ def _selftest():
                                       (ingest.NOT_ASKED, (now - _dt.timedelta(seconds=60)).isoformat(timespec="seconds"), "not asked yet (due since 08-18 17:59)"),
                                       (ingest.AWAITING, "2026-08-18T17:58:00", "not posted by the feed when asked at 08-18 17:58")):
             for shown_w, lead_w in ((None, "2026-08-18 "), ("2026-08-18T17:40:00", "2026-08-18 shown from the feed as of 08-18 17:40 · ")):
-                s = status(now, facts=FX, edgar=ED, store=dict(base, target="2026-08-18", tail=tail_of(state_w, at_w, shown_w)), through="2026-08-17")
+                s = status(now, facts=FX, edgar=ED, store=dict(base, target="2026-08-18", tail=tail_of(state_w, at_w, shown_w)), world_through="2026-08-17", stale=None)
                 if s["state"] != "waiting" or lead_w + want_w not in s["note"] or s["error"] is not None or s["store"]["tail_said"] != ingest.tail_said(tail_of(state_w, at_w, shown_w)):
                     fails.append(f"waiting, {state_w}, shown {shown_w}: {s['state']} {s['note']} {s['error']}")
         # AN ASK IS OVERDUE ONLY WHEN THE REFRESH COULD HAVE ASKED AND DID NOT (_overdue): a pass under way spanning the due moment, however long, is no
@@ -853,29 +877,49 @@ def _selftest():
         try:
             for name_w, ph_w, st_w, en_w, want_w in cases_w:
                 _w.update(phase=ph_w, started=st_w, ended=en_w)
-                s = status(now, facts=FX, edgar=ED, store=dict(base, target="2026-08-18", tail=tail_of(ingest.NOT_ASKED, due_w)), through="2026-08-17")
+                s = status(now, facts=FX, edgar=ED, store=dict(base, target="2026-08-18", tail=tail_of(ingest.NOT_ASKED, due_w)), world_through="2026-08-17", stale=None)
                 said_w = "the ask of 2026-08-18 is overdue" in (s["error"] or {}).get("msg", "")
                 got_w.append((name_w, said_w))
                 if said_w != want_w or (want_w and s["state"] != "failed") or "overdue" in ((_w["error"] or {}).get("msg") or ""):
                     fails.append(f"AN ASK IS OVERDUE ONLY WHEN THE REFRESH COULD HAVE ASKED AND DID NOT - {name_w}: said {said_w}, {s['state']} {s['note']}")
         finally:
             _w.update(phase=was_w[0], started=was_w[1], ended=was_w[2])
-        # behind: store ahead of the dataset, idle
-        s = status(now, facts=FX, edgar=ED, store=dict(base, through="2026-08-18", target="2026-08-18"), through="2026-08-17")
-        if s["state"] != "behind":
-            fails.append(f"behind: {s['state']} {s['note']}")
+        # WHAT THE PANES SHOW IS THE NEWEST SESSION SOMETHING HOLDS, THE EDGE BOUNDING IT; "BEHIND" IS THE BUILD RULE'S VERDICT (world.stale) ALONE
+        # (2026-12-15, the mornings after a session): the clock pinned (exchange_time._PINNED) at each moment, the holdings as they stand then
+        def at_w(day, hm, store_w, stale_w=None, world_w="2026-12-11"):
+            pin_w = XT._PINNED
+            try:
+                XT._PINNED = str(XT.et(day, hm) // 1_000_000)
+                return status(now, facts=FX, edgar=ED, store=dict(base, missing=[], **store_w), world_through=world_w, stale=stale_w)
+            finally:
+                XT._PINNED = pin_w
+        feed_w = {"session": "2026-12-14", "state": ingest.NOT_SETTLED, "at": "2026-12-15T06:30:00", "shown": "2026-12-15T06:20:00"}
+        cases_s = (("06:26 Tokyo: the feed's reply holds 12-14", ("2026-12-14", "16:26"), dict(through="2026-12-11", target="2026-12-11", tail=[feed_w]), None,
+                    "2026-12-14 · the feed as of 12-15 06:20 · settles at 12-15 06:30"),
+                   ("06:50 Tokyo: the store holds 12-14 settled", ("2026-12-14", "16:50"), dict(through="2026-12-14", target="2026-12-14", tail=[]), None, "2026-12-14 · settled"),
+                   ("10:00 Tokyo: the same", ("2026-12-14", "20:00"), dict(through="2026-12-14", target="2026-12-14", tail=[]), None, "2026-12-14 · settled"),
+                   ("14:01 Tokyo: 12-14's slot ended, its records not yet seen through", ("2026-12-15", "00:01"), dict(through="2026-12-14", target="2026-12-14", tail=[]), None, "2026-12-14 · settled"),
+                   ("06:26 Tokyo, the feed silent: the newest held", ("2026-12-14", "16:26"), dict(through="2026-12-11", target="2026-12-11",
+                    tail=[{"session": "2026-12-14", "state": ingest.AWAITING, "at": "2026-12-15T06:24:00"}]), None, "2026-12-11 · 2026-12-14 not posted by the feed"))
+        for name_s, (day_s, hm_s), store_s, stale_s, face_s in cases_s:
+            s = at_w(day_s, hm_s, store_s, stale_s)
+            if not s["shows_said"].startswith(face_s) or s["state"] in ("behind", "missing", "failed") or "through" in s:
+                fails.append(f"WHAT THE PANES SHOW, NEVER BEHIND UNLESS THE BUILD RULE SAYS - {name_s}: {s['state']} {s['shows_said']!r} {s['note']!r}")
+        s = at_w("2026-12-15", "00:01", dict(through="2026-12-14", target="2026-12-14", tail=[]), ("matrix", "its records reach moved from its last candle"))
+        if s["state"] != "behind" or "rebuilds next pass" not in s["note"] or not s["reaches_said"].startswith("the world's ended candles through 2026-12-11; the store's settled sessions through 2026-12-14"):
+            fails.append(f"BEHIND IS THE BUILD RULE'S VERDICT, its promise said: {s['state']} {s['note']!r} {s['reaches_said']!r}")
         # ...but a store with a HOLE cannot rebuild: 'missing', a fault, naming the missing sessions (never a promised rebuild)
-        s = status(now, facts=FX, edgar=ED, store=dict(base, present=2166, missing=["2026-08-15"], through="2026-08-17", target="2026-08-17"), through="2026-08-14")
+        s = status(now, facts=FX, edgar=ED, store=dict(base, present=2166, missing=["2026-08-15"], through="2026-08-17", target="2026-08-17"), world_through="2026-08-14", stale=None)
         if s["state"] != "missing" or "2026-08-15" not in s["note"] or "rebuilds next pass" in s["note"] or s["store"]["missing_first"] != ["2026-08-15"]:
             fails.append(f"hole: {s['state']} {s['note']} {s['store']}")
         # failed: an error recorded, idle -> failed with the message + cadence
         _w["error"] = {"where": "build", "msg": "StoreIncomplete: missing 3 sessions", "when": now.isoformat()}
-        s = status(now, facts=FX, edgar=ED, store=base, through="2026-08-17")
+        s = status(now, facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
         if s["state"] != "failed" or "StoreIncomplete: missing 3 sessions" not in s["note"] or "5 min" not in s["note"]:
             fails.append(f"failed: {s['state']} {s['note']}")
         # ...but while a new pass is syncing, the chip shows the activity (the error stays attached)
         _w.update(phase="sync", prog=(0, 3))
-        s = status(now, facts=FX, edgar=ED, store=base, through="2026-08-17")
+        s = status(now, facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
         if s["state"] != "syncing" or s["error"] is None:
             fails.append(f"syncing-with-error: {s['state']} {s['error']}")
         _w.update(phase=None, error=None)
@@ -1005,7 +1049,7 @@ def _selftest():
             _worker()
         finally:
             ingest.sync = real_sync
-        s = status(now, facts=FX, edgar=ED, store=base, through="2026-08-17")
+        s = status(now, facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
         if s["state"] != "failed" or "RuntimeError: Polygon 503 (rigged)" not in s["note"] or s["error"]["where"] != "sync":
             fails.append(f"raised failure: {s['state']} {s['note']} {s['error']}")
         said_raised = _rnd.failing().get("refresh", "")
@@ -1024,7 +1068,7 @@ def _selftest():
         finally:
             ingest.sync, ingest.store_status = real_sync, real_store
             globals()["_world_stands"], globals()["dataset_through"] = real_stands, real_through
-        s = status(now, facts=FX, edgar=ED, store=dict(base, present=2166, missing=["2026-08-15"], target="2026-08-17"), through="2026-08-14")
+        s = status(now, facts=FX, edgar=ED, store=dict(base, present=2166, missing=["2026-08-15"], target="2026-08-17"), world_through="2026-08-14", stale=None)
         if s["state"] != "missing" or s["error"] is not None:
             fails.append(f"stale sync error survived a clean sync: {s['state']} {s['error']}")
         if "refresh" in _rnd.failing():
@@ -1067,39 +1111,39 @@ def _selftest():
         # note_error from a caller
         _w["error"] = None
         note_error("page-load", ValueError("boom"))
-        s = status(now, facts=FX, edgar=ED, store=base, through="2026-08-17")
+        s = status(now, facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
         if s["state"] != "failed" or "ValueError: boom" not in s["note"]:
             fails.append(f"note_error: {s['note']}")
         # the status file itself: JSON, atomic write, has the derived keys
         _w["error"] = None
         write_status()
         j = fileio.read_json(state_file("status"))
-        for k in ("state", "through", "target", "checked", "store", "activity", "progress", "error", "retry_s", "note"):
+        for k in ("state", "world_through", "shows", "shows_said", "reaches_said", "target", "checked", "store", "activity", "progress", "error", "retry_s", "note"):
             if k not in j:
                 fails.append(f"status file lacks {k}")
         # ---- THE FACTS in the status
         # prices complete, the worker fetching reference facts from zero -> syncing, facts counts, first-time setup
         _w.update(phase="sync", prog=(100, 24000, "facts"), error=None)
-        s = status(now, edgar=ED, store=base, through="2026-08-17", facts={"expected": 24000, "present": 0, "missing": 24000, "missing_first": ["A", "AA", "AAA"]})
+        s = status(now, edgar=ED, store=base, world_through="2026-08-17", stale=None, facts={"expected": 24000, "present": 0, "missing": 24000, "missing_first": ["A", "AA", "AAA"]})
         if s["state"] != "syncing" or s["progress"] != {"done": 100, "total": 24000, "phase": "facts"} or "100 of 24000 reference facts" not in s["note"] or "first-time setup" not in s["note"]:
             fails.append(f"facts-syncing: {s['state']} {s['progress']} {s['note']}")
         # idle, prices current, 3 reference records missing -> NOT current: waiting, naming them
         _w.update(phase=None, prog=None)
-        s = status(now, edgar=ED, store=base, through="2026-08-17", facts={"expected": 24000, "present": 23997, "missing": 3, "missing_first": ["SPCX", "XYZ", "ZZT"]})
+        s = status(now, edgar=ED, store=base, world_through="2026-08-17", stale=None, facts={"expected": 24000, "present": 23997, "missing": 3, "missing_first": ["SPCX", "XYZ", "ZZT"]})
         if s["state"] != "waiting" or "reference facts missing for 3 of 24000" not in s["note"] or "SPCX" not in s["note"] or s["facts"]["missing"] != 3:
             fails.append(f"facts-missing: {s['state']} {s['note']} {s['facts']}")
         # facts complete -> current
-        s = status(now, edgar=ED, store=base, through="2026-08-17", facts=FX)
+        s = status(now, edgar=ED, store=base, world_through="2026-08-17", stale=None, facts=FX)
         if s["state"] != "current" or s["facts"] != {"expected": 24000, "present": 24000, "missing": 0, "missing_first": []}:
             fails.append(f"facts-complete: {s['state']} {s['facts']}")
         # ---- THE EDGAR STORES in the status: prices + reference complete, 157 earnings-date records missing -> waiting, named
         _w.update(phase=None, prog=None, error=None)
-        s = status(now, store=base, through="2026-08-17", facts=FX, edgar={"expected": 692, "earn_present": 535, "earn_missing": 157, "quarters_present": 692, "quarters_missing": 0})
+        s = status(now, store=base, world_through="2026-08-17", stale=None, facts=FX, edgar={"expected": 692, "earn_present": 535, "earn_missing": 157, "quarters_present": 692, "quarters_missing": 0})
         if s["state"] != "waiting" or "157 earnings-date" not in s["note"] or s["edgar"]["earn_missing"] != 157:
             fails.append(f"edgar-missing: {s['state']} {s['note']} {s['edgar']}")
         # the worker on the quarterly-filings phase -> syncing with that phase's own label
         _w.update(phase="sync", prog=(40, 692, "quarterly filings"))
-        s = status(now, store=base, through="2026-08-17", facts=FX, edgar=ED)
+        s = status(now, store=base, world_through="2026-08-17", stale=None, facts=FX, edgar=ED)
         if s["state"] != "syncing" or "40 of 692 quarterly filings" not in s["note"] or s["progress"]["phase"] != "quarterly filings":
             fails.append(f"edgar-syncing: {s['state']} {s['note']} {s['progress']}")
         _w.update(phase=None, prog=None)

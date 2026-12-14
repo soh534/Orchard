@@ -28,7 +28,7 @@ app/trader.py                            size-arg           1
 library/account.py                       day-key            1
 library/audit_data.py                    day-api            1
 library/audit_data.py                    day-key            1
-library/audit_data.py                    day-list           9
+library/audit_data.py                    day-list           8
 library/audit_data.py                    day-word           5
 library/basket_strategy.py               day-api            4
 library/basket_strategy.py               day-key            1
