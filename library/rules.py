@@ -203,10 +203,11 @@ def measures(spec, chart=None):
     any security, a return, a log), the position's share sold; a machine whose output has its input's unit measures its input; a total over
     n candles its input's unit per n candles; a change per candle (~d) the change of what its line measures; None - a line nothing else
     compares with (swings, MACD, a spread). Each machine's unit is its declaration (indicators.REGISTRY), read by unit_of alone. `chart` =
-    the chart's security; None when not known (a line with no source then measures the chart's, whichever that is)."""
+    the chart's security; None when not known (a line with no source then measures the chart's, whichever that is). A unit's security is
+    a security read (_security): two spellings of one security are one unit."""
     bk = book_line(spec)
     if bk:
-        return ("price", chart) if BOOK[bk][0] == "price" else (BOOK[bk][0],)
+        return ("price", _security(chart)) if BOOK[bk][0] == "price" else (BOOK[bk][0],)
     if family(spec) != "line":
         return None
     return unit_of(spec, chart)
@@ -220,7 +221,7 @@ def unit_of(spec, chart=None):
     import indicators as _ind
     bk = book_line(spec)
     if bk:
-        return ("price", chart) if BOOK[bk][0] == "price" else (BOOK[bk][0],)
+        return ("price", _security(chart)) if BOOK[bk][0] == "price" else (BOOK[bk][0],)
     if _ind.is_each(spec):                                     # a member's line: the unit of the line each member reads
         return unit_of(_ind.split_of(_ind.split_source(spec)[0])[1], chart)
     ext = _ind.extreme_of(spec)
@@ -261,8 +262,19 @@ def _carried(own, m, sec, under=True):
     return (d,)
 
 
+def _security(sec):
+    """THE SECURITY A UNIT NAMES, at the place a unit takes it in - a line's subject or the chart's: a kept id its record's id
+    (dataset_query.own_name), any other value as written - so every comparison of units (same_units, the rule's check, a fill's print)
+    compares securities, whatever path the line came by."""
+    if not isinstance(sec, str):
+        return sec
+    import dataset_query as dq
+    return dq.own_name(sec)
+
+
 def _unit_of_core(core, sec):
     import indicators as _ind
+    sec = _security(sec)                                        # where every unit takes in its security
     name = _ind.spec_name(core)
     own, inner = _ind.split_of(core)
     if name in ("group", "gvalue", "othersgeo", "groupgeo"):    # a group's line measures its own grouping (2026-10-23): comparable with its own averages alone
@@ -445,7 +457,7 @@ def units(spec, chart=None):
     import indicators as _ind
     bk = book_line(spec)
     if bk:
-        return ("price", chart) if BOOK[bk][0] == "price" else (BOOK[bk][0],)
+        return ("price", _security(chart)) if BOOK[bk][0] == "price" else (BOOK[bk][0],)
     if family(spec) != "line" or _ind.ratio_sep(spec):
         return None
     base, tk, _res = _ind.split_source(spec)
@@ -1530,8 +1542,13 @@ def _selftest():
     try:
         kept_ = {"buy": [{"when": {"src": "close~sOLD@2019-09-03/1D", "what": "above", "obj": {"num": 1}}, "exec": "next_open"}], "universe": {"list": ["OLD@2019-09-03", "OLD@2018-01-02"]}, "name": "OLD@2019-09-03", "note": "close~sOLD@2019-09-03/1D dip"}
         read_ = _loaded(encode(kept_))
+        units_ = (measures("high~sOLD@2019-09-03/1D", "OLD@2018-01-02"), measures("high", "OLD@2019-09-03"), same_units("close~sOLD@2019-09-03/1D", "atr:14~sOLD@2018-01-02/1D"),
+                  add_refused("close", "atr:14~sOLD@2019-09-03/1D", "OLD@2018-01-02"), add_refused("close~sOLD@2018-01-02/1D", "atr:14", "OLD@2019-09-03"),
+                  same_units("close~sOLD@2018-01-02/1D", "atr:14~sZZZ@2020-01-01/1D"))
     finally:
         dq_._load = was_
+    chk("A UNIT NAMES A SECURITY, NOT A SPELLING (rules._security): a line on an id its security no longer stands under and the chart under the record's id - or the reverse - are one security's price, and its ATR is added to it (the vocabulary's add, the rule's check); the ATR of an id nobody carried is another security's",
+        units_[:2] == (("price", "OLD@2018-01-02"),) * 2 and units_[2] is True and units_[3] is None and units_[4] is None and units_[5] is False, units_)
     chk("A RULE IS KEPT TEXT, READ THROUGH THE LANGUAGE'S DOOR BY ITS OWN PLACES: an id its security no longer stands under, a line's subject (~s) and a list's member, is read under its record's id; a value at no security's place - a name of an id's form, a note holding a line - as written",
         read_["buy"][0]["when"]["src"] == "close~sOLD@2018-01-02/1D" and read_["universe"]["list"] == ["OLD@2018-01-02"] * 2
         and read_["name"] == "OLD@2019-09-03" and read_["note"] == "close~sOLD@2019-09-03/1D dip", read_)

@@ -627,7 +627,8 @@ def _fill_prints(src, name):
     """IS THIS LINE A PRICE THE FILL IS A PRINT OF: a candle's own price (rules.CANDLE_PARTS - its open, high, low or close, at any candle size)
     that measures the traded security's price (rules.measures - however its source is spelled: none, or the security's own id) - the only
     lines whose stretch since entry holds the fill when nothing else of it is known yet."""
-    return RL.CANDLE_PARTS.get(I.split_source(src)[0]) == "price" and RL.measures(src, name) == ("price", name)
+    part = I.split_source(src)[0]
+    return RL.CANDLE_PARTS.get(part) == "price" and RL.measures(src, name) == RL.measures(part, name)   # the row's line measures what the same part measures on the traded security: one unit, one security (rules._security)
 NO_TRADE = object()                                                 # the last trade's gain before the first trade: there is none, which is known
 NO_MEMBER = "each member's line is read by a rule for each member, on a group's chart: a name's chart has one name and no members"
 FROM_BOTTOM = ("bottom", "notbottom", "enter_bottom", "leave_bottom")                               # a place's words read from its bottom end (rules.WORDS["rank"])
@@ -3263,6 +3264,17 @@ def _selftest():
         and col_s[sma_s][first_s + 3] is None and col_s[sma_s][first_s + 4] is not None and col_s[bare_r][first_s] is not None,
         ({s_: col_s[s_][first_s - 1:first_s + 6] for s_ in col_s}, {s_: [eng_s[s_].get(rows_x[k]["t_end"]) for k in range(first_s - 1, first_s + 6)] for s_ in col_s}, chart_s.get("meta")))
     _rig_worth(chk, cal, DAY, tape_of)
+    import dataset_query as _dqF
+    _recsF = [{"t": "OLD@2018-01-02", "labels": [["OLD", "2018-01-02", "2020-06-30"], ["NEW", "2020-07-01", "2026-10-07"]]}, {"t": "B@2018-01-02", "labels": [["B", "2018-01-02", "2026-10-07"]]}]
+    _wasF = _dqF._load
+    _dqF._load = lambda: {"mtime": ("rule_strategy rig", 1.0), "recs": _recsF, "by_t": {m["t"]: m for m in _recsF}}
+    try:
+        prints_ = (_fill_prints("high~sOLD@2019-09-03/1D", "OLD@2018-01-02"), _fill_prints("high~sOLD@2018-01-02/1D", "OLD@2019-09-03"), _fill_prints("high", "OLD@2019-09-03"),
+                   _fill_prints("high~sB@2018-01-02/1D", "OLD@2018-01-02"), _fill_prints("sma:5~sOLD@2018-01-02/1D", "OLD@2018-01-02"))
+    finally:
+        _dqF._load = _wasF
+    chk("A FILL IS A PRINT OF THE TRADED SECURITY HOWEVER IT IS SPELLED (_fill_prints, rules._security): a row's high on the id the security no longer stands under, the rule run under the record's id - and the reverse, and the bare high - each the traded security's; another security's high is not, nor an average",
+        prints_ == (True, True, True, False, False), prints_)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
