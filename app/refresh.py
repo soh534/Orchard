@@ -107,6 +107,17 @@ def dataset_stale():
     return world.stale()
 
 
+def stands():
+    """WHETHER THE WORLD THIS CODE READS STANDS CURRENT, derived from the location itself by this code's own build rule (world.stale: the facts' builder,
+    the store's sessions, the caches, the corrections, the index's list, the matrix reaching its records' last candle) - a read, never a builder's word
+    that it was filled -> {stands, why, world}. A read that fails is a world that does not stand, in its words."""
+    try:
+        s = dataset_stale()
+    except Exception as e:
+        return {"stands": False, "why": "the world could not be read: %s: %s" % (type(e).__name__, str(e)[:280]), "world": str(paths.WORLD)}
+    return {"stands": s is None, "why": None if s is None else "%s: %s" % s, "world": str(paths.WORLD)}
+
+
 CANDLE_SET = "world"
 
 
@@ -124,6 +135,27 @@ def candle_stretches():
         for lab, a, b in candles.label_stretches(m["t"], None, None, ds):
             out.append((lab.replace("-", "."), a, b))
     return out
+
+
+STAGES = {"S&P list": ("cache",),                                       # WHAT EACH STAGE OF THE PASS WRITES, by the locations paths names (paths.locations)
+          "market's reply": ("archive", "store"),
+          "sync": ("archive", "ingest", "cache", "store", "archive index"),
+          "build": ("world", "cache"),                                       # the facts, the matrix - and the identity ledger the facts' build keeps current
+          "world's derivations": ("world", "store", "kept root"),        # the cubes and the store's files laid, the memberships and the books kept
+          "candles": ("archive",)}
+_UNHELD = set()
+
+
+def runs(stage):
+    """WHETHER THIS PROCESS RUNS A STAGE OF THE PASS: it holds every location the stage writes (paths.holds). A stage it does not hold is the
+    other writer's: the pass reads what that one made, and says so once."""
+    if paths.holds(*STAGES[stage]):
+        return True
+    if stage not in _UNHELD:
+        _UNHELD.add(stage)
+        print("the %s: not this process's to write (it writes %s; this process holds %s) - read as its writer made it"
+              % (stage, ", ".join(STAGES[stage]), ", ".join(sorted(paths.grant())) or "none"), flush=True)
+    return False
 
 
 def _candles(prog):
@@ -144,7 +176,8 @@ def _worker():
     transition writes the status; any exception becomes the status' error and ends this pass."""
     import ingest
     import rounds
-    _feed()
+    if runs("market's reply"):
+        _feed()
     failed = None
     try:
         _w.update(phase="sync", prog=None, started=_dt.datetime.now().isoformat(timespec="seconds"))
@@ -154,25 +187,31 @@ def _worker():
             _w["prog"] = (done, total, phase)                    # sessions | facts: the chip says which counts these are
             if _time.time() - _w["status_written"] >= 1.0:      # live counts for the chip, at most once a second
                 write_status()
-        rep = ingest.sync(progress=prog)
+        synced = runs("sync")
+        rep = ingest.sync(progress=prog) if synced else {}
         if rep.get("busy"):
             return
-        _w["sync"] = rep
+        if synced:
+            _w["sync"] = rep
         if rep.get("errors"):
             _w["error"] = {"where": "sync", "msg": "; ".join(rep["errors"][:3])[:300], "when": _dt.datetime.now().isoformat(timespec="seconds")}
         elif (_w["error"] or {}).get("where") == "sync":
             _w["error"] = None                                     # THIS pass's sync is the truth about sync: a clean one retires the last one's error (a build error waits for the next build)
         st = ingest.store_status()
         if st["missing"] or not st["present"]:
-            if dataset_through() is not None:
+            if dataset_through() is not None and runs("world's derivations"):
                 _world_stands()                                # THE WORLD THAT STANDS GETS ITS DERIVATIONS (2026-11-03): the next version waits for its pack; this one's books and cubes do not
             return                                             # not buildable yet: the status says how far along the store is
         if not dataset_stale():
             if not rep.get("errors"):
                 _w["error"] = None
                 _w["last_ok"] = _dt.datetime.now().isoformat(timespec="seconds")
-            _world_stands()
-            _candles(prog)                                         # the dataset is current: the universe's candles, a budget a pass
+            if runs("world's derivations"):
+                _world_stands()
+            if runs("candles"):
+                _candles(prog)                                     # the dataset is current: the universe's candles, a budget a pass
+            return
+        if not runs("build"):
             return
         _w.update(phase="build", prog=None)
         write_status()
@@ -182,7 +221,8 @@ def _worker():
         _w["build"] = dict(r, when=_dt.datetime.now().isoformat(timespec="seconds"), secs=round(_time.time() - t0))
         print(f"the world rebuilt in {_time.time() - t0:.0f}s ({r})", flush=True)
         check_newest()
-        _world_stands()
+        if runs("world's derivations"):
+            _world_stands()
         _w["error"] = None if not rep.get("errors") else _w["error"]
         _w["last_ok"] = _dt.datetime.now().isoformat(timespec="seconds")
         _w.update(phase="audit")
@@ -193,7 +233,8 @@ def _worker():
             print(f"data audit: {fails} FAIL, {warns} WARN", flush=True)
         except Exception as e:
             print(f"data audit skipped ({str(e)[:120]})", flush=True)
-        _candles(prog)                                             # the dataset is current again: the universe's candles, a budget a pass
+        if runs("candles"):
+            _candles(prog)                                         # the dataset is current again: the universe's candles, a budget a pass
     except Exception as e:
         _w["error"] = {"where": _w.get("phase") or "refresh", "msg": f"{type(e).__name__}: {str(e)[:280]}", "when": _dt.datetime.now().isoformat(timespec="seconds")}
         failed = "%s: %s: %s" % (_w.get("phase") or "refresh", type(e).__name__, str(e)[:280])
@@ -431,7 +472,8 @@ def _passes(state, clock=_time.time, pause=1.0, stop=None):
             try:
                 try:
                     import index_list
-                    index_list.refresh()               # THE S&P LIST'S PUBLIC TABLES (2026-11-04): asks the revision ids, fetches a page that moved, kept as sent; a reply that does not parse leaves the last good one. BEFORE anything derives a status from them (on a cold machine the first status threw: every later line of the pass said so)
+                    if runs("S&P list"):
+                        index_list.refresh()               # THE S&P LIST'S PUBLIC TABLES (2026-11-04): asks the revision ids, fetches a page that moved, kept as sent; a reply that does not parse leaves the last good one. BEFORE anything derives a status from them (on a cold machine the first status threw: every later line of the pass said so)
                 except Exception as e:
                     note_error("the S&P list", e)
                 _worker()
@@ -631,6 +673,7 @@ def _selftest():
     list_was = list_held()                                          # the machine's S&P list as the rig found it
     paths.STATE = Path(_tf.mkdtemp(prefix="orchard-refresh-rig-"))   # A RIG SAYS ITS ROUNDS UNDER A STATE OF ITS OWN, from its first line to its exit: never restored - this process ends with the rig, and the feed thread the rig starts never ends (it says its rounds here until the process exits)
     fails = []
+    paths._GRANT = frozenset({paths.WORLD_SAID, paths.KEPT_WORD})   # the passes below stand as the refresh's duty does, holding what it writes, on the rig's own state
     now = _dt.datetime(2026, 8, 18, 18, 0, 0)
     base = {"expected": 2167, "present": 2167, "missing": [], "through": "2026-08-17", "calendar_through": "2026-08-17", "target": "2026-08-17"}
     saved = dict(_w)
@@ -1058,7 +1101,7 @@ def _selftest():
              "n = [0]\n"
              "def one():\n    import numpy, world, candle_store, ctypes; k = ctypes.WinDLL('kernel32'); k.GetCurrentProcess.restype = ctypes.c_void_p; k.GetPriorityClass.argtypes = [ctypes.c_void_p]; n[0] += 1; print('pass', n[0], hex(k.GetPriorityClass(k.GetCurrentProcess())), flush=True)\n"   # the libraries' first import inside the pass, its threads already running, as in the real process (2026-11-04: a pipe's reader thread had stalled live's first import of numpy; a rig that imported first could not see it)
              "refresh._worker = one\n"
-             "import index_list; index_list.refresh = lambda: None\n"   # the pass's first step asks the public tables: never from a rig
+             "import index_list; index_list.refresh = lambda: None; refresh.runs = lambda stage: True\n"   # the pass's first step asks the public tables: never from a rig
              "real = refresh._leash\n"
              "refresh._leash = lambda st: real(st, every=0.05, head_every=0.1)\n"
              "refresh._process()\n")
@@ -1082,6 +1125,48 @@ def _selftest():
     print(("PASS  " if ok else "FAIL  ") + "THE REFRESH IS ITS OWN PROCESS: a real process makes its first pass where its starter stands (the supervisor names it the machine's, below normal), read back from the system, ends when the supervisor is gone, and exits 'code changed' for the supervisor to start it again", (first, gone, code2) if not ok else "")
     if not ok:
         fails.append("the process")
+    # A STAGE RUNS WHERE ITS PROCESS HOLDS WHAT IT WRITES: a real pass in a process the supervisor named no grant, on a hand data root - it writes
+    # none of the world's locations there (the market's reply, the sync, the build are not its to write) and says so once; its status is its own state's
+    hand = Path(tempfile.mkdtemp(prefix="orchard-refresh-none-"))
+    bare = {k_: v_ for k_, v_ in _os.environ.items() if not k_.startswith("ORCHARD_") and k_ != "POLYGON_API_KEY"}
+    r_none = subprocess.run([sys.executable, str(HERE / "refresh.py")], cwd=str(HERE), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
+                            env=dict(bare, ORCHARD_LOCAL=str(hand / "local"), ORCHARD_STATE=str(hand / "state"), ORCHARD_COMPUTER=str(hand / "computer"), ORCHARD_DATA=str(hand / "data")))
+    wrote = sorted(str(p_.relative_to(hand)) for p_ in hand.rglob("*") if not str(p_.relative_to(hand)).startswith(("state", "computer")))
+    said_ = [ln for ln in (r_none.stdout or "").splitlines() if "not this process's to write" in ln]
+    ok = r_none.returncode == 0 and not wrote and len(said_) >= 2 and any("the sync" in ln for ln in said_) and any("the market's reply" in ln for ln in said_) \
+        and (hand / "state" / "data_status.json").exists()
+    print(("PASS  " if ok else "FAIL  ") + "A STAGE RUNS WHERE ITS PROCESS HOLDS WHAT IT WRITES, READ BACK FROM A REAL PROCESS: a pass in a process that holds no grant, on a hand data root, "
+          "writes none of the world's locations (the market's reply and the sync are the other writer's, said once each), and its status is its own state's",
+          "" if ok else (r_none.returncode, wrote[:8], said_, (r_none.stdout or "")[-400:], (r_none.stderr or "")[-400:]))
+    if not ok:
+        fails.append("a stage by what the process holds")
+    # EACH CODE SAYS ITS LOCATIONS AND WHETHER ITS WORLD STANDS: two checkouts (this one and a hand copy whose paths names another world) on one data
+    # root name the same locations but the world; this code's world, on a root where nothing stands, does not stand, in the build rule's words
+    other = hand / "other"
+    (other / "library").mkdir(parents=True)
+    src_p = (ROOT / "library" / "paths.py").read_text(encoding="utf-8")
+    (other / "library" / "paths.py").write_text(src_p.replace('WORLD = DERIVED / "world"', 'WORLD = DERIVED / "world_other"', 1), encoding="utf-8")
+    on = dict(bare, ORCHARD_LOCAL=str(hand / "local"), ORCHARD_STATE=str(hand / "state"), ORCHARD_DATA=str(hand / "data"))
+    named = [_json.loads(subprocess.run([sys.executable, str(c_ / "library" / "paths.py"), "--locations"], capture_output=True, text=True, timeout=60, env=on).stdout or "{}") for c_ in (ROOT, other)]
+    r_st = subprocess.run([sys.executable, str(HERE / "refresh.py"), "--stands"], cwd=str(HERE), capture_output=True, text=True, timeout=300, env=on)
+    st_ = _json.loads((r_st.stdout or "").strip().splitlines()[-1]) if (r_st.stdout or "").strip() else {}
+    differ = sorted(k_ for k_ in set(named[0]) | set(named[1]) if named[0].get(k_) != named[1].get(k_))
+    ok = differ == ["world"] and named[1]["world"][0].endswith("world_other") and named[0]["world"][1:] == ["world", "laid"] and named[0]["cache"][1:] == ["world", "said"] \
+        and st_.get("stands") is False and st_.get("why") == "facts: no facts yet" and Path(st_.get("world", "")) == Path(named[0]["world"][0])
+    was_stale = globals()["dataset_stale"]
+    try:
+        globals()["dataset_stale"] = lambda: None
+        cur_ = stands()
+        globals()["dataset_stale"] = lambda: (_ for _ in ()).throw(OSError("the facts file is locked (rigged)"))
+        bad_ = stands()
+    finally:
+        globals()["dataset_stale"] = was_stale
+    ok = ok and cur_["stands"] is True and cur_["why"] is None and bad_["stands"] is False and "could not be read: OSError: the facts file is locked" in bad_["why"]
+    print(("PASS  " if ok else "FAIL  ") + "EACH CODE SAYS ITS LOCATIONS AND WHETHER ITS WORLD STANDS, READ BACK FROM REAL PROCESSES: two checkouts on one data root name every location the same but "
+          "the world each lays; where nothing stands this code's world does not stand, in the build rule's words; a current one stands; one that cannot be read does not, in its error",
+          "" if ok else (differ, named[1].get("world"), st_, (r_st.stderr or "")[-300:], cur_, bad_))
+    if not ok:
+        fails.append("each code says its locations")
     list_now = list_held()
     print(("PASS  " if list_now == list_was else "FAIL  ") + "THE RIG LEFT THE MACHINE'S S&P LIST UNTOUCHED: the default folder of the public tables' replies (paths.INDEX_LIST) holds after the rig what it held before it",
           "" if list_now == list_was else ("came: %s, went: %s" % (sorted(set(list_now) - set(list_was)), sorted(set(list_was) - set(list_now)))))
@@ -1100,6 +1185,9 @@ def _selftest():
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
         sys.exit(0 if _selftest() else 1)
+    if "--stands" in sys.argv:                                  # whether the world this code reads stands current: a read (stands)
+        print(_json.dumps(stands()))
+        sys.exit(0)
     if "--status" in sys.argv:
         print(_json.dumps(status(), indent=1))
         sys.exit(0)
