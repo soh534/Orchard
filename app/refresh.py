@@ -1145,6 +1145,7 @@ def _selftest():
     other = hand / "other"
     (other / "library").mkdir(parents=True)
     src_p = (ROOT / "library" / "paths.py").read_text(encoding="utf-8")
+    (other / "library" / "env.py").write_text((ROOT / "library" / "env.py").read_text(encoding="utf-8"), encoding="utf-8")
     (other / "library" / "paths.py").write_text(src_p.replace('WORLD = DERIVED / "world"', 'WORLD = DERIVED / "world_other"', 1), encoding="utf-8")
     on = dict(bare, ORCHARD_LOCAL=str(hand / "local"), ORCHARD_STATE=str(hand / "state"), ORCHARD_DATA=str(hand / "data"))
     named = [_json.loads(subprocess.run([sys.executable, str(c_ / "library" / "paths.py"), "--locations"], capture_output=True, text=True, timeout=60, env=on).stdout or "{}") for c_ in (ROOT, other)]

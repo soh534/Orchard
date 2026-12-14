@@ -201,6 +201,7 @@ def fact_ticker(filename):
 
 
 if __name__ == "__main__":
+    import env  # noqa: F401                         # where this process stands: where its starter named it (env.stand_as)
     import json
     import sys
     if "--locations" in sys.argv:                  # WHAT THIS CODE NAMES: every location a grant names, as this checkout's paths names it
