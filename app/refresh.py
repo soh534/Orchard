@@ -472,45 +472,89 @@ def note_error(where, e):
 SCHEDULE_BACK, SCHEDULE_AHEAD = 60, 10                # the sessions the page is given: the last 60 closed (how far behind it can say exactly) and the next 10
 
 
-def status(now=None, store=None, through=_UNSET, facts=None, edgar=None):
-    """DERIVE the status from real state, as of the instance's now (exchange_time.now: the moment it was checked is that now, on the
-    machine's own clock face as the status has always been stamped; the sessions expected and held are those closed by it).
-    `store`/`through`/`facts`/`edgar` are injectable for the rig; production reads them."""
+def _read_failed(where, e, now):
+    """A read that failed while a status was derived: said in that status, never kept as the work's last error."""
+    return {"where": where, "msg": f"{type(e).__name__}: {str(e)[:200]}", "when": now.isoformat(timespec="seconds")}
+
+
+WORK_KEYS = ("activity", "progress", "retry_s", "last_ok", "started", "facts", "edgar", "audit")   # the facts of the data work: said only by the process that does it
+
+
+def reach(now=None, store=None, through=_UNSET):
+    """WHERE THE INSTANCE'S DATA REACHES BY ITS NOW - the status every instance serves of itself (exchange_time.now: the moment it was
+    checked is that now, on the machine's own clock face; the sessions expected and held are those closed by it): the world's last
+    session, the session expected, the store's held sessions, the exchange's schedule, and a state of those facts alone. It holds no fact
+    of the data work (WORK_KEYS): an instance that does none - a verify instance, a proving instance, a research bench - has no work to
+    report, no failure of it and no retry; the work's facts are added by status(), in the process that does it. A read of the store that
+    fails is this derivation's failure, said here (error) and gone at the next derivation that reads. `store`/`through` are injectable
+    for the rig; production reads them."""
     import ingest
     now = now or XT.now().astimezone().replace(tzinfo=None)
+    said = None
     try:
         st = store if store is not None else ingest.store_status()
     except Exception as e:                                     # even the store's own read failing is a status
         st = {"expected": 0, "present": 0, "missing": [], "through": None, "calendar_through": None, "target": str(ingest.latest_expected_session())}
-        _w["error"] = {"where": "store", "msg": f"{type(e).__name__}: {str(e)[:200]}", "when": now.isoformat(timespec="seconds")}
+        said = _read_failed("store", e, now)
     through = dataset_through() if through is _UNSET else through
     target = st["target"]
-    phase, prog, err = _w["phase"], _w["prog"], _w["error"]
     missing = len(st["missing"]) if isinstance(st["missing"], list) else int(st["missing"])
     holes = list(st["missing"])[:3] if isinstance(st["missing"], list) else []      # NAME the sessions the store lacks (a hole blocks every build until it lands)
-    try:
-        fx = facts if facts is not None else ingest.facts_status()
-    except Exception as e:                                     # the facts store's read failing is a status too
-        fx = {"expected": 0, "present": 0, "missing": 0, "missing_first": []}
-        _w["error"] = {"where": "facts", "msg": f"{type(e).__name__}: {str(e)[:200]}", "when": now.isoformat(timespec="seconds")}
-    fmissing = int(fx.get("missing") or 0)
-    try:
-        ed = edgar if edgar is not None else ingest.edgar_status()
-    except Exception as e:
-        ed = {"expected": 0, "earn_present": 0, "earn_missing": 0, "quarters_present": 0, "quarters_missing": 0}
-        _w["error"] = {"where": "edgar", "msg": f"{type(e).__name__}: {str(e)[:200]}", "when": now.isoformat(timespec="seconds")}
-    emissing = int(ed.get("earn_missing") or 0) + int(ed.get("quarters_missing") or 0)
     cal = XT.Calendar.xnys()
     k_now = cal.last_closed(XT.inst(XT.now()))
     d = {"through": through, "target": target, "checked": now.isoformat(timespec="seconds"),
          "schedule": cal.schedule(k_now - SCHEDULE_BACK + 1, k_now + SCHEDULE_AHEAD + 1),   # THE PAGE'S SESSIONS (2026-10-02): the exchange's own, early closes and holidays - the browser keeps no calendar
          "store": {"expected": st["expected"], "present": st["present"], "missing": missing, "missing_first": holes,
                    "through": st["through"], "calendar_through": st.get("calendar_through"), "splits_read": int(st.get("splits_read") or 0)},
-         "facts": {"expected": fx.get("expected", 0), "present": fx.get("present", 0), "missing": fmissing, "missing_first": list(fx.get("missing_first") or [])[:3]},
-         "edgar": {"expected": ed.get("expected", 0), "earn_missing": int(ed.get("earn_missing") or 0), "quarters_missing": int(ed.get("quarters_missing") or 0)},
-         "activity": phase or "idle",
-         "progress": {"done": prog[0], "total": prog[1], "phase": (prog[2] if len(prog) > 2 else "sessions")} if prog else None,
-         "error": err, "retry_s": RETRY_S, "last_ok": _w["last_ok"], "started": _w["started"]}
+         "error": said}
+    if said:
+        d["state"] = "failed"
+        d["note"] = f"{said['where']} failed: {said['msg']}"
+    elif through is None:
+        d["state"] = "behind"
+        d["note"] = "no dataset yet" + (f" — the store holds {st['present']} of {st['expected']} sessions" if st["expected"] else " — the store is empty")
+    elif str(through) >= str(target):
+        d["state"] = "current"
+        d["note"] = ""
+    elif st["through"] and str(st["through"]) > str(through) and not missing:
+        d["state"] = "behind"
+        d["note"] = f"the store is through {st['through']}, the world through {through}"
+    else:
+        d["state"] = "waiting"
+        d["note"] = (f"the store is missing {missing} session(s) ({', '.join(holes)}{'…' if missing > len(holes) else ''}); the dataset cannot rebuild until they land"
+                     if missing else f"{target} not posted by Polygon yet")
+    return d
+
+
+def status(now=None, store=None, through=_UNSET, facts=None, edgar=None):
+    """THE STATUS WHERE THE DATA WORK RUNS (the refresh's process writes it): the instance's reach and, over it, the work - its phase and
+    progress, its last error and its cadence, the reference and EDGAR records it still has to fetch, the audit's verdict. A read that
+    fails here is said in this status and never kept as the work's last error. `store`/`through`/`facts`/`edgar` are injectable for the
+    rig; production reads them."""
+    import ingest
+    now = now or XT.now().astimezone().replace(tzinfo=None)
+    d = reach(now, store, through)
+    phase, prog = _w["phase"], _w["prog"]
+    said = None
+    try:
+        fx = facts if facts is not None else ingest.facts_status()
+    except Exception as e:                                     # the facts store's read failing is a status too
+        fx = {"expected": 0, "present": 0, "missing": 0, "missing_first": []}
+        said = _read_failed("facts", e, now)
+    fmissing = int(fx.get("missing") or 0)
+    try:
+        ed = edgar if edgar is not None else ingest.edgar_status()
+    except Exception as e:
+        ed = {"expected": 0, "earn_present": 0, "earn_missing": 0, "quarters_present": 0, "quarters_missing": 0}
+        said = said or _read_failed("edgar", e, now)
+    emissing = int(ed.get("earn_missing") or 0) + int(ed.get("quarters_missing") or 0)
+    err = _w["error"] or d["error"] or said
+    through, st = d["through"], d["store"]
+    d.update({"facts": {"expected": fx.get("expected", 0), "present": fx.get("present", 0), "missing": fmissing, "missing_first": list(fx.get("missing_first") or [])[:3]},
+              "edgar": {"expected": ed.get("expected", 0), "earn_missing": int(ed.get("earn_missing") or 0), "quarters_missing": int(ed.get("quarters_missing") or 0)},
+              "activity": phase or "idle",
+              "progress": {"done": prog[0], "total": prog[1], "phase": (prog[2] if len(prog) > 2 else "sessions")} if prog else None,
+              "error": err, "retry_s": RETRY_S, "last_ok": _w["last_ok"], "started": _w["started"]})
     if phase == "sync":
         d["state"] = "syncing"
         k, n = (prog or (0, 0))[:2]
@@ -524,25 +568,14 @@ def status(now=None, store=None, through=_UNSET, facts=None, edgar=None):
     elif err:
         d["state"] = "failed"
         d["note"] = f"{err['where']} failed: {err['msg']} — retries every {RETRY_S // 60} min"
-    elif through is None:
-        d["state"] = "behind"
-        d["note"] = "no dataset yet" + (f" — the store holds {st['present']} of {st['expected']} sessions" if st["expected"] else " — the store is empty")
-    elif str(through) >= str(target) and fmissing:
+    elif d["state"] == "current" and fmissing:
         d["state"] = "waiting"                                     # prices complete, facts not: NOT current — the map's sizes/types/names for those names are unknown
         d["note"] = f"reference facts missing for {fmissing} of {fx.get('expected', 0)} names ({', '.join(fx.get('missing_first') or [])}{'…' if fmissing > 3 else ''}); fetched next pass"
-    elif str(through) >= str(target) and emissing:
+    elif d["state"] == "current" and emissing:
         d["state"] = "waiting"                                     # prices + reference complete, the EDGAR stores not: NOT current — EPS bars / P/E for those names are unknown
         d["note"] = f"EDGAR facts missing: {ed.get('earn_missing', 0)} earnings-date and {ed.get('quarters_missing', 0)} quarterly-filing records of {ed.get('expected', 0)} names; fetched next pass"
-    elif str(through) >= str(target):
-        d["state"] = "current"
-        d["note"] = ""
-    elif st["through"] and str(st["through"]) > str(through) and not missing:
-        d["state"] = "behind"
-        d["note"] = f"the store is through {st['through']}; the dataset rebuilds next pass"
-    else:
-        d["state"] = "waiting"
-        d["note"] = (f"the store is missing {missing} session(s) ({', '.join(holes)}{'…' if missing > len(holes) else ''}); the dataset cannot rebuild until they land"
-                     if missing else f"{target} not posted by Polygon yet")
+    elif d["state"] == "behind" and through is not None:
+        d["note"] = f"the store is through {st['through']}; the dataset rebuilds next pass"   # the work's own promise, said where the work runs
     try:
         a = fileio.read_json(AUDIT)
         d["audit"] = {"fails": a.get("fails"), "warns": a.get("warns")}
@@ -604,6 +637,48 @@ def _selftest():
             XT._PINNED = pin_was
         if not str(s.get("checked", "")).startswith(want) or not want.startswith("2025-12-1"):
             fails.append(f"THE MOMENT CHECKED IS THE INSTANCE'S NOW: pinned at 2025-12-13 00:00 New York the status says checked {s.get('checked')}, not {want}")
+        # A READ IS THE DERIVATION'S, NEVER THE WORK'S LAST ERROR: a status whose EDGAR read raises says it in that status, the work's error
+        # stays as the work left it, and the next status that reads well says none
+        import ingest as ingest_r
+        import index_list as list_r
+
+        def raises(*_a, **_k):
+            raise RuntimeError("a read that fails (rigged)")
+        was_r = (ingest_r.edgar_status, ingest_r.facts_status, ingest_r.store_status, list_r.read)
+        work_was = {k: _w[k] for k in ("phase", "prog", "error")}
+        try:
+            _w.update(phase=None, prog=None, error=None)
+            ingest_r.edgar_status = raises
+            s_bad = status(now, facts=FX, store=base, through="2026-08-17")
+            work_err = _w["error"]
+            ingest_r.edgar_status = was_r[0]
+            s_good = status(now, facts=FX, edgar=ED, store=base, through="2026-08-17")
+        finally:
+            ingest_r.edgar_status = was_r[0]
+        if not (s_bad["state"] == "failed" and (s_bad["error"] or {}).get("where") == "edgar" and "rigged" in s_bad["note"] and work_err is None
+                and s_good["state"] == "current" and s_good["error"] is None):
+            fails.append(f"A READ IS THE DERIVATION'S, NEVER THE WORK'S LAST ERROR: {s_bad['state']} {s_bad['error']} | the work's error {work_err} | next {s_good['state']} {s_good['error']}")
+        # THE REACH IS THE DATA'S ALONE: at a moment before every revision of the S&P list the machine holds, the reach answers where the
+        # data reaches with no fact of the work (WORK_KEYS) and reads neither the list nor the work's stores; a store read that fails is
+        # said with no retry promised, and the next reach that reads well says none
+        pin_was = XT._PINNED
+        try:
+            XT._PINNED = str(XT.et("2025-12-13", "00:00") // 1_000_000)
+            ingest_r.edgar_status = ingest_r.facts_status = list_r.read = raises
+            r_at = reach(store=dict(base, through="2025-12-12", calendar_through="2025-12-12", target="2025-12-12"), through="2025-12-12")
+            ingest_r.store_status = raises
+            r_bad = reach(through="2025-12-12")
+            ingest_r.store_status = was_r[2]
+            r_next = reach(store=dict(base, through="2025-12-12", calendar_through="2025-12-12", target="2025-12-12"), through="2025-12-12")
+        finally:
+            XT._PINNED = pin_was
+            ingest_r.edgar_status, ingest_r.facts_status, ingest_r.store_status, list_r.read = was_r
+            _w.update(work_was)
+        work_in = sorted(set(WORK_KEYS) & (set(r_at) | set(r_bad)))
+        if not (r_at["state"] == "current" and r_at["error"] is None and not work_in
+                and r_bad["state"] == "failed" and (r_bad["error"] or {}).get("where") == "store" and "retries" not in r_bad["note"]
+                and r_next["state"] == "current" and r_next["error"] is None):
+            fails.append(f"THE REACH IS THE DATA'S ALONE: {r_at['state']} {r_at['error']} work facts {work_in} | a failed store read {r_bad['state']} {r_bad['note']} | next {r_next['state']}")
         # one session behind, syncing 0/1: NOT first-time
         _w.update(prog=(0, 1))
         s = status(now, facts=FX, edgar=ED, store=dict(base, missing=["2026-08-18"], target="2026-08-18"), through="2026-08-17")
@@ -742,6 +817,7 @@ def _selftest():
         if "a size" not in said_q or said_q2 is not said_q or sum("asked for, " in x for x in said_c) != 1 or not any("did not answer" in x for x in said_c):
             fails.append(f"the queue of cubes asked for: {said_q} {said_c}")
         import index_list as _il
+        _il.INDEX_LIST = Path(_tf.mkdtemp(prefix="orchard-refresh-rig-list-"))   # the rig's own list: a hand revision written at moment 1 in the machine's store would be the list every earlier instance reads
         _il.refresh(_il.Hand({_il.PAGES["members"]: (1, 1, _il.members_page([("AAA", "A Co", "Energy", "1")])), _il.PAGES["changes"]: (2, 1, _il.changes_page([("January 3, 2020", "AAA", "A Co", "", "")]))}))   # the list a pass has read before its worker
         # a raised failure inside the worker lands as failed with the message
         import rounds as _rnd
@@ -760,13 +836,15 @@ def _selftest():
         # a stale sync error must not outlive a CLEAN sync: previous pass failed (HTTP 502), this pass's sync is clean but the
         # target is merely unposted (store incomplete -> the worker returns before build) -> the state is 'waiting', not 'failed'
         _w["error"] = {"where": "sync", "msg": "2026-08-18: HTTP 502", "when": now.isoformat()}
-        real_sync, real_store = ingest.sync, ingest.store_status
+        real_sync, real_store, real_stands = ingest.sync, ingest.store_status, globals()["_world_stands"]
         ingest.sync = lambda progress=None: {"errors": [], "changed": False}
         ingest.store_status = lambda root=None, target=None: dict(base, missing=["2026-08-18"], target="2026-08-18")
+        globals()["_world_stands"] = lambda: None          # a hand world: the machine's memberships, cubes and files are the refresh's own work, never a rig's
         try:
             _worker()
         finally:
             ingest.sync, ingest.store_status = real_sync, real_store
+            globals()["_world_stands"] = real_stands
         s = status(now, facts=FX, edgar=ED, store=dict(base, missing=["2026-08-18"], target="2026-08-18"), through="2026-08-17")
         if s["state"] != "waiting" or s["error"] is not None:
             fails.append(f"stale sync error survived a clean sync: {s['state']} {s['error']}")
@@ -828,6 +906,8 @@ def _selftest():
             fails.append(f"edgar-syncing: {s['state']} {s['note']} {s['progress']}")
         _w.update(phase=None, prog=None)
     finally:
+        import index_list as _il_back
+        _il_back.INDEX_LIST = paths.INDEX_LIST
         _w.clear(); _w.update(saved)
         try:
             STATUS.unlink()
@@ -933,6 +1013,7 @@ def _selftest():
              "n = [0]\n"
              "def one():\n    import numpy, world, candle_store, ctypes; k = ctypes.WinDLL('kernel32'); k.GetCurrentProcess.restype = ctypes.c_void_p; k.GetPriorityClass.argtypes = [ctypes.c_void_p]; n[0] += 1; print('pass', n[0], hex(k.GetPriorityClass(k.GetCurrentProcess())), flush=True)\n"   # the libraries' first import inside the pass, its threads already running, as in the real process (2026-11-04: a pipe's reader thread had stalled live's first import of numpy; a rig that imported first could not see it)
              "refresh._worker = one\n"
+             "import index_list; index_list.refresh = lambda: None\n"   # the pass's first step asks the public tables: never from a rig
              "real = refresh._leash\n"
              "refresh._leash = lambda st: real(st, every=0.05, head_every=0.1)\n"
              "refresh.STATUS = refresh.Path(%r) / 'st.json'; refresh.ASKED = refresh.Path(%r) / 'asked'\n"

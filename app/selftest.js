@@ -13487,6 +13487,10 @@
     if (!t.startsWith("● data → " + last) || /rebuild|FAILED|setup/.test(t)) { bad.push("current: " + t); }
     t = render(Object.assign({}, base, { state: "failed", through: last, error: { where: "build", msg: "StoreIncomplete: missing 3 sessions", when: now }, store: { expected: 2170, present: 2167, missing: 3, through: last } }));
     if (!/FAILED: StoreIncomplete: missing 3 sessions · retries every 5 min/.test(t) || /rebuilding/.test(t)) { bad.push("failed: " + t); }
+    const reached = Object.assign({}, base, { state: "failed", through: last, error: { where: "store", msg: "OSError: the store could not be read", when: now }, store: { expected: 0, present: 0, missing: 0, through: null } });
+    delete reached.retry_s;                                          // AN INSTANCE THAT DOES NO DATA WORK PROMISES NO RETRY: its status (refresh.reach) names no cadence, so the chip names none
+    t = render(reached);
+    if (!/FAILED: OSError: the store could not be read/.test(t) || /retries/.test(t)) { bad.push("failed with no work: " + t); }
     t = render(Object.assign({}, base, { state: "syncing", through: last, progress: { done: 500, total: 24000, phase: "facts" }, store: { expected: 2168, present: 2168, missing: 0, through: last }, facts: { expected: 24000, present: 0, missing: 24000, missing_first: ["A", "AA", "AAA"] } }));
     if (!/first-time setup — 500 of 24000 reference facts/.test(t)) { bad.push("facts setup: " + t); }
     t = render(Object.assign({}, base, { state: "waiting", through: last, store: { expected: 2168, present: 2168, missing: 0, through: last }, facts: { expected: 24000, present: 23997, missing: 3, missing_first: ["SPCX", "XYZ", "ZZT"] } }));
@@ -13494,10 +13498,16 @@
     _expectedSession = () => "2099-12-31";                          // the BEHIND branch, rigged: a session the dataset cannot have - red, the count, the latest, the server's activity
     t = render(Object.assign({}, base, { state: "building", through: last, store: { expected: 2167, present: 2167, missing: 0, through: last } }));
     if (!/BEHIND · latest 2099-12-31 · building the dataset now/.test(t)) { bad.push("behind: " + t); }
+    if (!/The server refreshes every 5 min/.test(el.title)) { bad.push("behind, its cadence unsaid: " + el.title); }
+    const behindReached = Object.assign({}, base, { state: "current", through: last, store: { expected: 2167, present: 2167, missing: 0, through: last } });
+    delete behindReached.retry_s;                                    // behind on an instance that does no data work: nothing of its own refreshes, so no cadence is said
+    render(behindReached);
+    if (/refreshes every/.test(el.title)) { bad.push("behind with no work: " + el.title); }
     } finally { _expectedSession = _es; }
     const live = await fetch("/datastatus").then(r => r.json()).catch(() => null);
-    const okLive = live && ["current", "waiting", "syncing", "building", "behind", "failed"].includes(live.state) && live.store && typeof live.store.expected === "number" && live.facts && typeof live.facts.expected === "number";
-    if (!okLive) { bad.push("live /datastatus not a derived status: " + JSON.stringify(live).slice(0, 80)); }
+    const workSaid = live ? ["activity", "progress", "retry_s", "last_ok", "started", "facts", "edgar", "audit"].filter(k => k in live) : [];   // refresh.WORK_KEYS: the suite's server does no data work
+    const okLive = live && ["current", "waiting", "behind", "failed"].includes(live.state) && live.store && typeof live.store.expected === "number" && !workSaid.length;
+    if (!okLive) { bad.push("the suite's /datastatus is not where its data reaches (refresh.reach)" + (workSaid.length ? ", it says the work's " + workSaid.join(", ") : "") + ": " + JSON.stringify(live).slice(0, 80)); }
     _dsSeen = live || saved; paint();
     log(!bad.length, "data chip: setup / building / current / failed states render from the status shape", bad.length ? bad.join(" | ") : "live=" + (live && live.state) + " store " + (live && live.store && live.store.present) + "/" + (live && live.store && live.store.expected));
   });

@@ -73,7 +73,7 @@ RECIPES = {
     "/calendar": ("data", "the exchange's sessions through today", ["/calendar?from=2026-01-01&sizes=1D"]),
     "/window": ("calendar", "a window of the calendar's slots laid at a moment the ask names", ["/window?res={RES}&eth=0&n=21&end=live", "/window?res={RES}&eth=0&n=21&end={T}", "/window?res={RES}&eth=0&a={A}&b=live"]),
     "/fit": ("data", "what a window would need at each size", ["/fit?name=return&set=sp500&b={T}&win=-21&sizes=1D,1h"]),
-    "/datastatus": ("state", "the refresh's state and the alerts", ["/datastatus"]),
+    "/datastatus": ("state", "where the instance's data reaches and the alerts", ["/datastatus"]),
     "/members": ("data", "a set's members and their facts", ["/members?set=sp500&at={T}", "/members?names={SID}", "/members?held=SPY", "/members?find=SNDK"]),
     "/candles": ("data", "a security's candles", ["/candles?ticker={SID}&res={RES}&eth=0&t0={A}&t1={T}", "/candles?ticker={SID}&res={RES}&eth=0&t1={T}&opens=1"]),
     "/strip": ("state", "the streaks of trades the page names", ["/strip?merge=1&rows=x:0,4,2.5"]),
@@ -481,7 +481,7 @@ def page_check(srv, at, log):
             pg.wait_for_function("() => window._dsSeen && typeof _dsSeen === 'object' && window._clock && document.getElementById('dataStatus').textContent.includes('data')", timeout=ASK_S * 1000)
             pg.wait_for_timeout(1500)                                    # a frame after the status landed: every view drawn from it
             got = pg.evaluate("""() => { const at = new Date(%d); return { text: document.getElementById('bar').innerText + ' ' + document.getElementById('dataStatus').title + ' ' + document.getElementById('standsAt').title,
-                                     stands: document.getElementById('standsAt').hidden ? '' : document.getElementById('standsAt').textContent, chip: document.getElementById('dataStatus').textContent,
+                                     stands: document.getElementById('standsAt').hidden ? '' : document.getElementById('standsAt').textContent, chip: document.getElementById('dataStatus').textContent, alerts: document.getElementById('alertBar').textContent,
                                      local: at.getFullYear() * 10000 + (at.getMonth() + 1) * 100 + at.getDate() }; }""" % at)
     except Exception as ex:
         log("FAIL the page at %s: it did not show its header (%s: %s)" % (XT.wall(at * 1_000_000), type(ex).__name__, str(ex)[:200]))
@@ -491,10 +491,12 @@ def page_check(srv, at, log):
     shown = [(m.group(0), (int(m.group(3)) + (2000 if int(m.group(3)) < 100 else 0)) * 10000 + int(m.group(1)) * 100 + int(m.group(2))) for m in re.finditer(r"\b(\d{1,2})/(\d{1,2})/(\d{2,4})\b", got["text"])]
     after_l = [s for s, k in shown if k > got["local"]]
     stands = got["stands"] == "stands at " + XT.wall(at * 1_000_000)
-    ok = stands and not after and not after_l and "BEHIND" not in got["chip"]
-    log(("PASS" if ok else "FAIL") + " the page at %s: the header says \"%s\"%s; the data chip \"%s\"%s; its labels %s%s%s" % (
-        XT.wall(at * 1_000_000), got["stands"], "" if stands else " - NOT where the instance stands", got["chip"].strip()[:120], " - BEHIND, by a clock that is not the instance's" if "BEHIND" in got["chip"] else "",
-        ", ".join(labels) or "none", (" - AFTER THE MOMENT: " + ", ".join(after)) if after else "", (" · dates of the browser's after it: " + ", ".join(after_l)) if after_l else ""))
+    work = [w for w in ("FAILED", "retries", "syncing", "building") if w in got["chip"]]   # the instance does no data work: its chip says where its data reaches, never the work's state
+    ok = stands and not after and not after_l and "BEHIND" not in got["chip"] and not work
+    log(("PASS" if ok else "FAIL") + " the page at %s: the header says \"%s\"%s; the data chip \"%s\"%s%s; its labels %s%s%s; the alert bar \"%s\"" % (
+        XT.wall(at * 1_000_000), got["stands"], "" if stands else " - NOT where the instance stands", got["chip"].strip()[:160], " - BEHIND, by a clock that is not the instance's" if "BEHIND" in got["chip"] else "",
+        (" - THE STATE OF DATA WORK THIS INSTANCE NEVER DOES: " + ", ".join(work)) if work else "",
+        ", ".join(labels) or "none", (" - AFTER THE MOMENT: " + ", ".join(after)) if after else "", (" · dates of the browser's after it: " + ", ".join(after_l)) if after_l else "", got["alerts"].strip()[:160]))
     return ok
 
 

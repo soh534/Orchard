@@ -1164,7 +1164,7 @@ function dataStatusModel() {                         // THE DATA CHIP'S VIEW-MOD
         ? (location.protocol === "file:"
            ? " index.html was opened directly from disk (file://), so no server is involved and nothing can refresh — launch it with launch.bat."
            : " Its /datastatus reply could not be read.")
-        : " The server refreshes every 5 min; click to reload.");
+        : (d && d.retry_s ? " The server refreshes every " + Math.round(d.retry_s / 60) + " min;" : "") + " click to reload.");
     V.reload = true;
     return V;
   }
@@ -1194,7 +1194,7 @@ function dataStatusModel() {                         // THE DATA CHIP'S VIEW-MOD
   } else if (d.state === "building") {
     msg = "building the dataset (through " + (st.through || d.target || "?") + ")" + ((d.through && d.through !== "None") ? " · data → " + d.through : "") + ((pr && pr.total) ? " · " + pr.done + " of " + pr.total + " " + pr.phase : "");   // the identity ledger's count while it is brought current (2026-09-22)
   } else if (d.state === "failed") {
-    msg = "FAILED: " + ((d.error && d.error.msg) ? d.error.msg.slice(0, 90) : "unknown") + " · retries every " + Math.round((d.retry_s || 300) / 60) + " min" + ((d.through && d.through !== "None") ? " · data → " + d.through : "");
+    msg = "FAILED: " + ((d.error && d.error.msg) ? d.error.msg.slice(0, 90) : "unknown") + (d.retry_s ? " · retries every " + Math.round(d.retry_s / 60) + " min" : "") + ((d.through && d.through !== "None") ? " · data → " + d.through : "");
   } else if (d.through && d.through !== "None") {
     msg = "data → " + d.through;                   // the DATASET's last session — what this page can actually read
     if (d.state === "waiting" && fx.missing) { msg += " · reference facts missing for " + fx.missing + " of " + fx.expected + " names" + (fx.missing_first && fx.missing_first.length ? " (" + fx.missing_first.join(", ") + (fx.missing > fx.missing_first.length ? "…" : "") + ")" : ""); }   // prices current, facts not: sizes/types/names unknown for those — NOT "current"
