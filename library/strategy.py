@@ -1533,7 +1533,7 @@ def _rig_held_outright(chk):
     chk("THE BENCHMARK HELD OUTRIGHT: A from its first price (candle 1), each close over it, not known at candle 3 inside its life, and from candle 6 - its life ended - at its last close 65 / 50; B over its own first close, its whole priced line never asking whether its life ended; C never priced: no line; a window ending before A's life ended reads no last close",
         aA == 1 and A == [None, 1.0, 55.0 / 50.0, None, 60.0 / 50.0, 66.0 / 50.0, 65.0 / 50.0, 65.0 / 50.0] and aB == 0 and B[-1] == 27.0 / 20.0 and aC is None and C == [None] * 8
         and asked == [("A", int(st[6]))] and "B" not in lived and a5 == 1 and A5[:6] == A[:6] and A5[6] is None, (A, B, aC, asked, lived, A5))
-    ds = {"by_t": {"S@1": {}}}
+    ds = {"by_t": {"S@1": {"t": "S@1"}}, "recs": [{"t": "S@1"}]}
     def said(cfg):
         try:
             return bench_of(cfg, ds)
@@ -2081,7 +2081,7 @@ def _rig_run_reach(chk):
         book_fills(sp, day)
         return n1 > n0, len(made) > n1, len(asked) > b0
     try:
-        dq._load = lambda: {"mtime": ("rig", 4.0), "matrix": {"starts": np.asarray([0], dtype=np.int64)}, "by_t": {}}
+        dq._load = lambda: {"mtime": ("rig", 4.0), "matrix": {"starts": np.asarray([0], dtype=np.int64)}, "by_t": {}, "recs": []}
         RUN_READ = lambda rule_, res_, cut_: repr(sorted((s_, v_) for s_, v_ in world.items() if s_ < int(cut_)))   # what it read: the cells of the slots begun before its moment
         BOOK_FROM = lambda spec_, res_: (asked.append(spec_), {"instruments": ["A@2018-01-02"], "fills": {}, "notTaken": {}, "own": day})[1]
         globals()["_signal_runs"] = lambda cfg_, src_, cal_, end_: (made.append(int(end_)), cuts.append(src_.latest()), ([("A@2018-01-02", [])], None, day))[2]
@@ -2118,7 +2118,7 @@ def _rig_run_reach(chk):
             _c.known_by = lambda t: (int(thu[1]), None)
             q_ = {"strategy": "signal", "W": 21, "t0": None, "t1": None, "ticker": "", "spec": sp, "col": sp, "signalExec": "open", "side": "", "res": day, "own": None, "name": "", "benchmark": None, "view": "pane"}
             k1 = served(dict(q_))[0]
-            dq._load = lambda: {"mtime": ("rig", 5.0), "matrix": {"starts": np.asarray([0], dtype=np.int64)}, "by_t": {}}   # the world file rewritten, nothing it read moved
+            dq._load = lambda: {"mtime": ("rig", 5.0), "matrix": {"starts": np.asarray([0], dtype=np.int64)}, "by_t": {}, "recs": []}   # the world file rewritten, nothing it read moved
             k2 = served(dict(q_))[0]
             rk[0] = "run B"                                           # what the run read moved
             k3 = served(dict(q_))[0]

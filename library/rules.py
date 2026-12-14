@@ -920,10 +920,13 @@ def decode(spec):
 
 
 def _loaded(spec):
-    """A rule's JSON as it was written, parsed."""
+    """A rule's JSON as it was written, parsed - every security it names (a row's line, its subject, its universe's list) under its
+    record's id (dataset_query.owned, the one door: a rule is kept text)."""
     import json
+    import dataset_query as dq
+    text = dq.owned(text_of(spec))
     try:
-        return json.loads(text_of(spec))
+        return json.loads(text)
     except Exception as e:
         raise ValueError(f"unreadable rule spec ({type(e).__name__})")
 
@@ -1509,6 +1512,17 @@ def _selftest():
             over.append(str(e))
     chk("A RULE OF THE MEMBER OVER A COLLECTION is refused in words at the rule's check (the S&P 500, a list), the same rule with no collection taken",
         over == [MEMBER_OVER_COLLECTION] * 2 and said_v([mem]) is None, (over, said_v([mem])))
+    import dataset_query as dq_
+    recs_ = [{"t": "OLD@2018-01-02", "label": "NEW", "holder": True, "labels": [["OLD", "2018-01-02", "2020-06-30"], ["NEW", "2020-07-01", "2026-10-07"]]}]
+    was_ = dq_._load
+    dq_._load = lambda: {"mtime": ("rig", 7.0), "recs": recs_, "by_t": {m["t"]: m for m in recs_}}
+    try:
+        kept_ = {"buy": [{"when": {"src": "close~sOLD@2019-09-03/1D", "what": "above", "obj": {"num": 1}}, "exec": "next_open"}], "universe": {"list": ["OLD@2019-09-03", "OLD@2018-01-02"]}}
+        read_ = _loaded(encode(kept_))
+    finally:
+        dq_._load = was_
+    chk("A RULE IS KEPT TEXT, READ THROUGH THE LANGUAGE'S DOOR: an id its security no longer stands under, a line's subject (~s) and a list's member, is read under its record's id",
+        read_["buy"][0]["when"]["src"] == "close~sOLD@2018-01-02/1D" and read_["universe"]["list"] == ["OLD@2018-01-02"] * 2, read_)
     print("RESULT: " +("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
     return not fails
 

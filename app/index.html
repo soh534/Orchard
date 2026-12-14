@@ -6568,11 +6568,22 @@ function viewNow(v) {                              // A SAVED VIEW IN TODAY'S SE
   delete v.cmCadOn;
   return v;
 }
-function loadView() {
+function keptView() {                             // WHAT THE PAGE KEPT: this tab's own as it left (read once), else the saved view
   let v = null, tab = null;
   try { tab = JSON.parse(sessionStorage.getItem(TABKEY)); sessionStorage.removeItem(TABKEY); } catch (e) {}
   if (tab && tab.view) { v = tab.view; }             // this tab's own, as it left
   else { try { v = JSON.parse(localStorage.getItem(VIEWKEY)); } catch (e) {} }
+  return { tab, v };
+}
+async function keptOwned() {                       // THE PAGE'S MEMORY THROUGH THE DOOR: every security it names (the pick, the test's stock, the benchmark, a chip's line) under its record's id before the page reads it (the server's /own: dataset_query.owned) - nothing the page holds names a security by an id it no longer stands under
+  const k = keptView();
+  if (!k.v) { return k; }
+  const r = await askServer("/own", { method: "POST", body: JSON.stringify(k) });
+  if (!r.ok) { throw new Error("boot: the page's kept view could not pass the door - " + r.status + " " + (await r.text()).slice(0, 200)); }
+  return JSON.parse(await r.text());
+}
+function loadView(k) {
+  const v = k.v, tab = k.tab;
   if (!v) { return; }
   if (typeof v._at === "number") { _viewStamp = v._at; }   // this tab now KNOWS the state it booted from — it may overwrite it, never a newer one while hidden
 
@@ -10095,26 +10106,13 @@ async function boot() {
   });
   _checkDataStatus(); setInterval(_checkDataStatus, 180000);
   flush();                                                        // the menus drawn from the set, for the view's picks to land in (no need runs yet: the page's view does not stand)
-  loadView();
+  loadView(await keptOwned());
   pageOpens();                                                    // its opening begins: every ask that shows the view, until the page first rests (X-Page-Open)
   if (view.boot) { delete view.boot; window.__bootWindow = pressPeriod(DEFAULT_PERIOD); }   // the default window, when the view kept none: its period pressed, as its button presses it (the suite waits for it)
   viewStands();                                                   // the page's view stands: the needs ask what it requires
                                                       // treemap + chart up NOW — they don't need the watchlist extras
-  // Watchlist + its chart-only EXTRAS: the non-S&P names the user saved (RKLB/GLD/NBIS/...) aren't in
-  // the S&P set, so QUERY their records from the one source (/members?names=) and fold into INSTR — the
-  // whole watchlist charts instantly (its candles come from /candles like every name), never treemap boxes.
   // Awaited BEFORE the sidecars so selftest.js sees a fully-loaded watchlist.
-  try {
-    const wl = await startAsk("/watchlist").catch(() => ({}));
-    if (wl.names) { _permWatch.clear(); for (const t of wl.names) { _permWatch.add(t); } }   // server file is AUTHORITATIVE — replace, don't union
-    const want = [..._permWatch].filter(t => !INSTR[t]);
-    if (want.length) {
-      const got = await startAsk("/members?names=" + want.map(encodeURIComponent).join(","));
-      const add = got.members || [];
-      for (const rec of add) { rec.extra = true; INSTR[rec.t] = rec; }
-      extras = extras.concat(add);   // chart-only: into INSTR + extras, never stocks/treemap (a saved name the dataset lacks stays a "data loads on click" chip)
-    }
-  } catch (e) { /* watchlist offline -> S&P still fully usable */ }
+  await loadWatched();
   bootEnded();                                                    // BOOT'S OWN READS ARE ANSWERED: the start is over once no read of the page is out (core.js startOver, derived) - from then every read is a pane's, a panel's or the chip's, one that names the page refused
   if (new URLSearchParams(location.search).has("selftest")) {   // /?selftest=1 -> smoke suite (globals + watchlist extras loaded now)
     const st = document.createElement("script"); st.src = "selftest.js?v=" + wallNow(); document.body.appendChild(st);
@@ -10129,6 +10127,22 @@ async function boot() {
 // page came from once the page has changed and settled (400 ms with no change outside the status line and the crash banner) and never
 // the same picture twice. The browser's own id is made once and kept in its storage, so two machines' rings never mix; the server names
 // each frame by its own clock and this page life (_pageId).
+// THE WATCHED NAMES as the server says them (/watchlist: each line under its security's own id, once) + their chart-only EXTRAS: the
+// names that are not S&P members (RKLB/GLD/NBIS/...) are asked of the one source (/members?names=) and folded into INSTR - the whole
+// watchlist charts at once (its candles come from /candles like every name), never treemap boxes. The boot awaits it.
+async function loadWatched() {
+  try {
+    const wl = await startAsk("/watchlist").catch(() => ({}));
+    if (wl.names) { _permWatch.clear(); for (const t of wl.names) { _permWatch.add(t); } }   // server file is AUTHORITATIVE — replace, don't union
+    const want = [..._permWatch].filter(t => !INSTR[t]);
+    if (want.length) {
+      const got = await startAsk("/members?names=" + want.map(encodeURIComponent).join(","));
+      const add = got.members || [];
+      for (const rec of add) { rec.extra = true; INSTR[rec.t] = rec; }
+      extras = extras.concat(add);   // chart-only: into INSTR + extras, never stocks/treemap (a saved name the dataset lacks stays a "data loads on click" chip)
+    }
+  } catch (e) { /* watchlist offline -> S&P still fully usable */ }
+}
 const _ringErrs = [];
 function _ringErr(m) { _ringErrs.push({ t: wallNow(), m: String(m).slice(0, 300) }); if (_ringErrs.length > 30) { _ringErrs.shift(); } }
 window.addEventListener("error", e => _ringErr(e.message || e.error));

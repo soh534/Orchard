@@ -715,7 +715,7 @@ def own_series(tk, kind, res, progress=None):
         raise ValueError(f"unknown own-moves lens {kind!r} (rspy|rpair)")
     ds = dq._load(); mx = ds["matrix"]
     if tk not in ds["by_t"]:
-        raise ValueError(f"{tk}: not in the dataset")
+        raise dq.NoSuchSecurity(tk, ds)                          # a name kept outside the world is its record's at the door (dataset_query.own_id); below it, said in words
     cal = XT.Calendar.xnys()
     reach = XT.reach(cal, XT.now_ns(), res)   # the end of the slot under way at the clock (exchange_time.reach, 2026-10-31)
     key = (ds["mtime"], tk, kind, res, reach, _c.known_by(reach))   # .. and the reply the candles past the final moment were read from (2026-11-01)
@@ -1337,6 +1337,20 @@ def _selftest():
         except ValueError:
             dead = True
         chk("the retired lenses (÷cluster on the old grid, ÷all) are refused by name - no old code", dead and OWN_KINDS == ("rspy", "rpair"))
+        # A KEPT NAME READS ITS SECURITY THROUGH THE DOOR: X carried its ticker over the rig's days, so X@<a later day> is a name kept for X -
+        # the ask's door (dataset_query.owned) makes it X's own id and own_series answers X's path; asked below the door, it is refused in
+        # words naming X, never answered as a name with no prices
+        w7 = dq._load()
+        w7["by_t"]["X"]["labels"] = [["X", rig_days[0], rig_days[-1]]]
+        w7["recs"] = list(w7["by_t"].values())
+        kept7 = "X@" + rig_days[5]
+        door7 = dq.owned("/candles?ticker=" + kept7 + "&res=1D", w7)
+        try:
+            below7 = own_series(kept7, "rspy", day_sz)
+        except dq.NoSuchSecurity as ex7:
+            below7 = str(ex7)
+        chk("A KEPT NAME READS ITS SECURITY THROUGH THE DOOR: the ask by X@<a day X carried X> is the ask by X, its path X's own; below the door the kept name is refused in words naming X",
+            door7 == "/candles?ticker=X&res=1D" and own_series(door7.split("=")[1].split("&")[0], "rspy", day_sz)["px"] == r7["px"] and below7 == kept7 + " is now X", str((door7, below7)))
     # (7) the subsector map: a ticker in two groups is refused (the JS's SUBSEC_OF kept the LAST group silently)
     m = I.subsector_map({"a": ["X", "Y"], "b": ["Z"]})
     chk("subsector_map: unique tickers resolve to their group", m["X"][0] == "a" and m["Z"][0] == "b" and m["X"][1] == ["X", "Y"])

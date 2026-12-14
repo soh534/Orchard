@@ -3,10 +3,14 @@ normalizations before, one of them looking in the wrong folder, so its sweep nev
 case, a dot as a dash (BRK.B -> BRK-B). A line's # starts a comment; the writer keeps comments and blank lines; a removed name's line
 goes whole.
 
-  names(path=None)        the names, sorted, each once
-  add(tk, path=None)      -> names; the file rewritten whole (library/fileio.py) only when the name is new
-  remove(tk, path=None)   -> names; likewise only when it was there
+  names(path=None)        the names as written, sorted, each once
+  add(tk, path=None, same=None)      -> names; the file rewritten whole (library/fileio.py) only when the name is new
+  remove(tk, path=None, same=None)   -> names; likewise only when it was there
   norm(tk)                the dataset's form of a name
+
+A line is a NAME KEPT OUTSIDE THE WORLD - a security's permanent id, or a ticker - and is never respelt here. `same`: what a name names
+(the server's is dataset_query.own_id: the security under its record's id), so a name added while a line already names its security writes
+nothing, and a remove takes every line naming the security, whichever id it was written with.
 
 Run: python watchlist.py"""
 import re
@@ -19,6 +23,12 @@ import env  # noqa: E402,F401                        # where this process stands
 
 PATH = paths.WATCHLIST
 TICKER = re.compile(r"^[A-Z][A-Za-z0-9\-]{0,9}$")     # a ticker as the dataset spells it, case kept (CpN is not CPN)
+
+
+def _a_name(tk):
+    """A watched name: a security's permanent id (identity.ID_IN_TEXT, its own form) or a ticker as the dataset spells it."""
+    import identity
+    return bool(TICKER.match(tk) or identity.ID_IN_TEXT.fullmatch(tk))
 
 
 def norm(tk):
@@ -34,22 +44,26 @@ def names(path=None):
     return sorted({norm(ln) for ln in _lines(path) if norm(ln)})
 
 
-def add(tk, path=None):
-    tk = norm(tk)
-    if not TICKER.match(tk):
-        raise ValueError("not a ticker: %r" % tk)
+def _same(same):
+    return same or (lambda x: x)
+
+
+def add(tk, path=None, same=None):
+    tk, same = norm(tk), _same(same)
+    if not _a_name(tk):
+        raise ValueError("not a name: %r" % tk)
     with fileio.folder_lock(Path(path or PATH)):              # ONE WRITER AT A TIME (2026-11-10): live and the dev server change the one list
         lines = _lines(path)
-        if tk not in {norm(ln) for ln in lines}:
+        if same(tk) not in {same(norm(ln)) for ln in lines if norm(ln)}:
             fileio.write_text(Path(path or PATH), "\n".join(lines + [tk]) + "\n")
     return names(path)
 
 
-def remove(tk, path=None):
-    tk = norm(tk)
+def remove(tk, path=None, same=None):
+    tk, same = norm(tk), _same(same)
     with fileio.folder_lock(Path(path or PATH)):
         lines = _lines(path)
-        kept = [ln for ln in lines if norm(ln) != tk]
+        kept = [ln for ln in lines if not norm(ln) or same(norm(ln)) != same(tk)]
         if len(kept) != len(lines):
             fileio.write_text(Path(path or PATH), "\n".join(kept) + ("\n" if kept else ""))
     return names(path)
@@ -78,6 +92,16 @@ def _selftest():
         fails.append("a bad ticker refused")
     except ValueError:
         pass
+    # A LINE IS A NAME KEPT OUTSIDE THE WORLD, MATCHED BY ITS SECURITY: OLD@2020-01-01 and NEW@2018-01-02 name one security (`same`, as the
+    # server's dataset_query.own_id answers) - adding the record's id beside the kept line writes nothing, removing it takes the kept line, and
+    # the lines are never respelt; an id is a name the list takes
+    q = Path(tempfile.mkdtemp(prefix="orchard-watch-")) / "watchlist.txt"
+    q.write_text("# kept\nOLD@2020-01-01\nMSFT@2018-01-02\n", encoding="utf-8")
+    same = lambda x: {"OLD@2020-01-01": "NEW@2018-01-02"}.get(x, x)
+    before = q.read_text(encoding="utf-8")
+    got = (add("NEW@2018-01-02", q, same=same), q.read_text(encoding="utf-8") == before, remove("NEW@2018-01-02", q, same=same), q.read_text(encoding="utf-8"), add("NEW@2018-01-02", q))
+    if got != (["MSFT@2018-01-02", "OLD@2020-01-01"], True, ["MSFT@2018-01-02"], "# kept\nMSFT@2018-01-02\n", ["MSFT@2018-01-02", "NEW@2018-01-02"]):
+        fails.append("A LINE IS A NAME KEPT OUTSIDE THE WORLD, MATCHED BY ITS SECURITY: an add of a security a line already names writes nothing, a remove takes every line naming it, nothing is respelt, an id is a name: %r" % (got,))
     print("RESULT:", "ALL PASS" if not fails else "FAILURES: %s" % fails)
     return not fails
 
