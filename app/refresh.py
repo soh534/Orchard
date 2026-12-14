@@ -3,7 +3,7 @@
 The pipeline (each stage owns its own truth):
   ingest.sync()          the day store is complete START..newest session (researchv2/ingest.py)
   world.build()  the securities' facts and the world matrix (.local/derived/world) from the store, when the store or a fact cache moved past them
-  audit_data.run()       the data audit's verdict (paths.STATE / data_audit.json)
+  audit_data.run()       the data audit's verdict (audit_data.out())
 The supervisor runs this as a process of its own (--process): a pass (sync -> build -> audit) at its start,
 every RETRY_S and when a page load asks (main(), which never blocks). A cold machine and a machine one
 session behind take the same path — the pass just has more to do, and the status shows real counts while it does.
@@ -39,10 +39,17 @@ sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library
 import env  # noqa: E402,F401                  # before any native library, and it stands this process where its starter named it (env.stand_as)
 import fileio  # noqa: E402
 import paths  # noqa: E402
-STATUS = paths.STATE / "data_status.json"      # the derived status, surfaced to the browser (/datastatus): the instance's, whichever folder its code runs from
-AUDIT = paths.STATE / "data_audit.json"        # the data audit's verdict (audit_data.run)
-NEWEST = paths.STATE / "newest_check.json"     # the newest candles against the vendor's (world.newest_differs), as last checked after a build: the supervisor's alert reads it
-ASKED = paths.STATE / "refresh_asked"          # a page load's ask for a pass: this file's moment moving (main)
+STATE_FILES = {"status": "data_status.json",      # the derived status, surfaced to the browser (/datastatus): the instance's, whichever folder its code runs from
+               "newest": "newest_check.json",     # the newest candles against the vendor's (world.newest_differs), as last checked after a build: the supervisor's alert reads it
+               "asked": "refresh_asked"}          # a page load's ask for a pass: this file's moment moving (main)
+
+
+def state_file(kind):
+    """A FILE OF THE REFRESH IN THE INSTANCE'S STATE, asked of paths.STATE when it is used - never bound at import: whoever stands the
+    process on another state (a rig on its own folder) moves every one of them at once."""
+    return paths.STATE / STATE_FILES[kind]
+
+
 import exchange_time as XT                         # noqa: E402
 
 _UNSET = object()                              # status(): "read the real value" (None is a real value: no dataset)
@@ -333,9 +340,9 @@ def main():
     """A PAGE LOAD ASKS FOR A PASS (the server's page route and its start): the moment of a file the refresh's process reads. Never blocks, never
     raises. The status file stands before any page asks (served)."""
     try:
-        if not STATUS.exists():
+        if not state_file("status").exists():
             write_status()
-        fileio.write_text(ASKED, str(_time.time()))
+        fileio.write_text(state_file("asked"), str(_time.time()))
     except Exception as e:
         note_error("asking the refresh for a pass", e)
 
@@ -345,7 +352,7 @@ def failing(path=None):
     error of the world's last build while it stands, None while the world builds or has not failed. A build's error stands until a build ends
     well (a clean sync retires only a sync's). ABSENT AND UNREADABLE ARE TWO FACTS: no status yet says nothing; one that cannot be read says so."""
     try:
-        d = fileio.read_json(STATUS if path is None else path)
+        d = fileio.read_json(state_file("status") if path is None else path)
     except FileNotFoundError:
         return None
     except Exception as ex:
@@ -369,7 +376,7 @@ def check_newest(path=None):
     except Exception as e:
         out = {"error": f"{type(e).__name__}: {str(e)[:280]}"}
     out.update(at=_dt.datetime.now().isoformat(timespec="seconds"), secs=round(_time.time() - t0, 1))
-    fileio.write_json(NEWEST if path is None else path, out)
+    fileio.write_json(state_file("newest") if path is None else path, out)
     print("the newest candles against the vendor's: " + (f"could not be checked: {out['error']}" if "error" in out else f"{len(out['differs'])} differ") + f" ({out['secs']} s)", flush=True)
     return out
 
@@ -379,7 +386,7 @@ def newest_wrong(path=None):
     with the factor between the two, the furthest first - or could not be made; None while every newest candle was the vendor's, or before
     a first check. ABSENT AND UNREADABLE ARE TWO FACTS: no check yet says nothing; one that cannot be read says so."""
     try:
-        d = fileio.read_json(NEWEST if path is None else path)
+        d = fileio.read_json(state_file("newest") if path is None else path)
     except FileNotFoundError:
         return None
     except Exception as ex:
@@ -398,17 +405,17 @@ def newest_wrong(path=None):
         return "%s (%s) x%.6g: $%.6g served, the vendor's $%.6g" % (x["t"], x["ticker"], x["factor"], x["served"], x["vendor"])
     named = diff[:10]
     return ("%d living securit%s serve a newest candle that is not the vendor's (checked %s): " % (len(diff), "y" if len(diff) == 1 else "ies", d.get("at"))
-            + "; ".join(one(x) for x in named) + ("; and %d more in %s" % (len(diff) - len(named), NEWEST.name) if len(diff) > len(named) else ""))
+            + "; ".join(one(x) for x in named) + ("; and %d more in %s" % (len(diff) - len(named), state_file("newest").name) if len(diff) > len(named) else ""))
 
 
 def served():
     """What /datastatus answers where the refresh runs: the status its process last derived and wrote."""
-    return fileio.read_json(STATUS)
+    return fileio.read_json(state_file("status"))
 
 
 def _asked_at():
     try:
-        return fileio.stat(ASKED).st_mtime_ns
+        return fileio.stat(state_file("asked")).st_mtime_ns
     except OSError:
         return None
 
@@ -577,7 +584,8 @@ def status(now=None, store=None, through=_UNSET, facts=None, edgar=None):
     elif d["state"] == "behind" and through is not None:
         d["note"] = f"the store is through {st['through']}; the dataset rebuilds next pass"   # the work's own promise, said where the work runs
     try:
-        a = fileio.read_json(AUDIT)
+        import audit_data
+        a = fileio.read_json(audit_data.out())
         d["audit"] = {"fails": a.get("fails"), "warns": a.get("warns")}
     except (OSError, ValueError):
         d["audit"] = None
@@ -592,7 +600,7 @@ def write_status():
     try:
         body = _json.dumps(status())
         with _status_lock:
-            fileio.write_text(STATUS, body)
+            fileio.write_text(state_file("status"), body)
             _w["status_written"] = _time.time()
     except Exception as e:
         print(f"status write failed: {e}", flush=True)
@@ -601,11 +609,22 @@ def write_status():
 def _selftest():
     """Status derivation rig: each state renders the right JSON from injected real-shaped state; a raised
     failure lands as failed with its message; a store read failure is itself a status."""
-    global STATUS, ASKED
-    import rounds
     import tempfile as _tf
     started_on = paths.STATE
-    left = rounds.held(started_on)
+
+    def held_whole(folder):
+        """Every file under a folder: (its path inside it, its size, its moment written)."""
+        out = []
+        for root, _dirs, names in _os.walk(folder):
+            for n in names:
+                f = Path(root) / n
+                try:
+                    st_ = f.stat()
+                except OSError:
+                    continue
+                out.append((f.relative_to(folder).as_posix(), st_.st_size, st_.st_mtime_ns))
+        return sorted(out)
+    left = held_whole(started_on)                                   # the state the rig was started on, every file of it
 
     def list_held():
         return sorted((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in paths.INDEX_LIST.glob("*")) if paths.INDEX_LIST.exists() else []
@@ -617,8 +636,6 @@ def _selftest():
     saved = dict(_w)
     FX = {"expected": 24000, "present": 24000, "missing": 0, "missing_first": []}   # facts complete unless a case says otherwise
     ED = {"expected": 692, "earn_present": 692, "earn_missing": 0, "quarters_present": 692, "quarters_missing": 0}   # EDGAR stores complete unless a case says otherwise
-    real_status = STATUS
-    STATUS = HERE / ".data_status.selftest.json"                  # the rig must never overwrite the live status file
     try:
         _w.update(phase=None, prog=None, error=None, last_ok=None, started=None)
         # no store, no dataset, worker syncing from zero -> syncing 0/2167, first-time setup
@@ -753,7 +770,7 @@ def _selftest():
         ingest.live_feed = real_lf
         globals().update(note_error=real_ne, FEED_LOOK=real_look)
         # THE MACHINE'S WORK IS NEVER A RIG'S: from here every pass runs over hand layers; the machine's own writers - the memberships, the
-        # cubes, the store's files, the world's build, the archive's candles, the sync - are guarded, and a call that reaches one is a failure
+        # cubes, the store's files, the world's build, the newest candles' check against the vendor, the archive's candles, the sync - are guarded, and a call that reaches one is a failure
         import world as world_rig
         import candle_store as cs_rig
         guard_calls = []
@@ -761,7 +778,7 @@ def _selftest():
         def guard(name):
             return lambda *a, **k: guard_calls.append(name)
         me = sys.modules[__name__]
-        guarded = [(me, "_books"), (world_rig, "keep_members"),(world_rig, "bring_up_cubes"), (world_rig, "lay_cubes"), (world_rig, "build"), (cs_rig, "bring_up"), (ingest, "sync_candles"), (ingest, "sync")]
+        guarded = [(me, "_books"), (me, "check_newest"), (world_rig, "keep_members"),(world_rig, "bring_up_cubes"), (world_rig, "lay_cubes"), (world_rig, "build"), (cs_rig, "bring_up"), (ingest, "sync_candles"), (ingest, "sync")]
         guards_was = [(m, n, getattr(m, n)) for m, n in guarded]
         for m, n in guarded:
             setattr(m, n, guard("%s.%s" % (m.__name__, n)))
@@ -810,6 +827,7 @@ def _selftest():
         store_o = [{"missing": 0, "present": 1}]
         ingest_o.store_status = lambda: store_o[0]
         world_rig.build = lambda progress=None: (order_p.append("build"), {})[1]
+        globals()["check_newest"] = lambda: order_p.append("newest")   # the check after a build, its own proof below on a hand world
         world_rig.keep_members = lambda log=None: order_p.append("memberships")
         audit_o.run = lambda: (order_p.append("audit"), (0, 0, None))[1]
         globals()["_cubes"] = lambda: order_p.append("cubes")
@@ -828,9 +846,10 @@ def _selftest():
         _worker()
         missing_o = list(order_p)
         ingest_o.sync, ingest_o.store_status, world_rig.build, world_rig.keep_members, audit_o.run, globals()["_cubes"], globals()["_candles"], globals()["_feed"], globals()["dataset_stale"], globals()["dataset_through"], globals()["write_status"] = was_o[:11]
+        globals()["check_newest"] = guard("refresh.check_newest")
         _w.clear()
         _w.update(was_o[11])
-        if built_o != ["build", "memberships", "cubes", "audit", "archive"] or current_o != ["memberships", "cubes", "archive"] or missing_o != ["memberships", "cubes"]:
+        if built_o != ["build", "newest", "memberships", "cubes", "audit", "archive"] or current_o != ["memberships", "cubes", "archive"] or missing_o != ["memberships", "cubes"]:
             fails.append(f"a world that stands gets its derivations first: {built_o} {current_o} {missing_o}")
         if order_c[:3] != ["files", "cubes", "books"]:
             fails.append(f"the cubes before the books: {order_c}")
@@ -902,7 +921,7 @@ def _selftest():
         # the status file itself: JSON, atomic write, has the derived keys
         _w["error"] = None
         write_status()
-        j = fileio.read_json(STATUS)
+        j = fileio.read_json(state_file("status"))
         for k in ("state", "through", "target", "checked", "store", "activity", "progress", "error", "retry_s", "note"):
             if k not in j:
                 fails.append(f"status file lacks {k}")
@@ -940,11 +959,6 @@ def _selftest():
         if locals().get("guard_calls"):
             fails.append(f"THE MACHINE'S WORK IS NEVER A RIG'S: a pass reached {sorted(set(guard_calls))}")
         _w.clear(); _w.update(saved)
-        try:
-            STATUS.unlink()
-        except OSError:
-            pass
-        STATUS = real_status
     # THE NEWEST CANDLES AGAINST THE VENDOR'S: the check writes what differed and the world it read; a check that cannot run says why, and the alert's sentence reads it
     import dataset_query as _dqn
     import world as _wn
@@ -1004,9 +1018,9 @@ def _selftest():
         fails.append("books")
     import tempfile
     td = Path(tempfile.mkdtemp(prefix="orchard-refresh-"))
-    was_status, was_asked = STATUS, ASKED
+    rig_state = paths.STATE
     try:
-        STATUS, ASKED = td / "status.json", td / "asked"
+        paths.STATE = td                               # a state with no status yet: the passes' own
         made, t = [], [1000.0]
         import index_list as _in
         was_mirror, was_worker = _in.refresh, globals()["_worker"]
@@ -1039,7 +1053,7 @@ def _selftest():
         if not ok:
             fails.append("the passes")
     finally:
-        STATUS, ASKED = was_status, was_asked
+        paths.STATE = rig_state
     leash = ("import sys, time; import refresh, procs; refresh.RETRY_S = 10 ** 9; heads = iter(['a'] + ['a'] * %d + ['b'] * 1000); procs.head = lambda root: next(heads)\n"
              "n = [0]\n"
              "def one():\n    import numpy, world, candle_store, ctypes; k = ctypes.WinDLL('kernel32'); k.GetCurrentProcess.restype = ctypes.c_void_p; k.GetPriorityClass.argtypes = [ctypes.c_void_p]; n[0] += 1; print('pass', n[0], hex(k.GetPriorityClass(k.GetCurrentProcess())), flush=True)\n"   # the libraries' first import inside the pass, its threads already running, as in the real process (2026-11-04: a pipe's reader thread had stalled live's first import of numpy; a rig that imported first could not see it)
@@ -1047,11 +1061,10 @@ def _selftest():
              "import index_list; index_list.refresh = lambda: None\n"   # the pass's first step asks the public tables: never from a rig
              "real = refresh._leash\n"
              "refresh._leash = lambda st: real(st, every=0.05, head_every=0.1)\n"
-             "refresh.STATUS = refresh.Path(%r) / 'st.json'; refresh.ASKED = refresh.Path(%r) / 'asked'\n"
              "refresh._process()\n")
     import procs as procs_
     sup = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-    pr = subprocess.Popen([sys.executable, "-c", leash % (10 ** 6, str(td), str(td))], stdout=subprocess.PIPE, cwd=str(HERE), text=True, env=dict(_os.environ, ORCHARD_SUP_PID=procs_.said(procs_.of(sup.pid))))
+    pr = subprocess.Popen([sys.executable, "-c", leash % (10 ** 6,)], stdout=subprocess.PIPE, cwd=str(HERE), text=True, env=dict(_os.environ, ORCHARD_STATE=str(td), ORCHARD_SUP_PID=procs_.said(procs_.of(sup.pid))))   # its state the rig's
     first = pr.stdout.readline().strip()
     sup.kill()
     try:
@@ -1059,7 +1072,7 @@ def _selftest():
     except subprocess.TimeoutExpired:
         pr.kill()
         gone = None
-    pr2 = subprocess.Popen([sys.executable, "-c", leash % (2, str(td), str(td))], stdout=subprocess.PIPE, cwd=str(HERE), text=True)
+    pr2 = subprocess.Popen([sys.executable, "-c", leash % (2,)], stdout=subprocess.PIPE, cwd=str(HERE), text=True, env=dict(_os.environ, ORCHARD_STATE=str(td)))
     try:
         code2 = pr2.wait(timeout=30)
     except subprocess.TimeoutExpired:
@@ -1074,9 +1087,10 @@ def _selftest():
           "" if list_now == list_was else ("came: %s, went: %s" % (sorted(set(list_now) - set(list_was)), sorted(set(list_was) - set(list_now)))))
     if list_now != list_was:
         fails.append("the machine's S&P list")
-    untouched = rounds.held(started_on) == left
-    print(("PASS  " if untouched else "FAIL  ") + "THE RIG LEFT THE STATE IT WAS STARTED ON UNTOUCHED: its rounds folder (each word's bytes, or its absence) is as it was at the rig's first line",
-          "" if untouched else (left, rounds.held(started_on)))
+    now_held = held_whole(started_on)
+    untouched = now_held == left
+    print(("PASS  " if untouched else "FAIL  ") + "THE RIG LEFT THE STATE IT WAS STARTED ON UNTOUCHED: every file of that folder (its path, size and moment written) is as it was at the rig's first line - the gate's rigs share one state, and a file left there is read by the next",
+          "" if untouched else "came or changed: %s; went: %s" % (sorted(set(now_held) - set(left))[:10], sorted(set(left) - set(now_held))[:10]))
     if not untouched:
         fails.append("the state it was started on")
     print("refresh status selftest:", "PASS" if not fails else "FAIL: " + " | ".join(fails))

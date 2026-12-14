@@ -33,7 +33,12 @@ import env  # noqa: E402,F401                        # where this process stands
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-OUT = paths.STATE / "data_audit.json"
+
+
+def out():
+    """THE AUDIT'S VERDICT in the instance's state, asked of paths.STATE when it is used (never bound at import): its one definition,
+    written here and read by the refresh's status."""
+    return paths.STATE / "data_audit.json"
 
 
 # Adjudicated continuity events: every splice-signature jump the audit flags must be judged ONCE —
@@ -183,7 +188,7 @@ def run():
 
     fp = dr.fingerprint()
     try:
-        OUT.write_text(json.dumps({"fails": fails, "warns": warns, "dataset": {"fingerprint": fp[0], "built": fp[1], "through": dates[-1]},
+        out().write_text(json.dumps({"fails": fails, "warns": warns, "dataset": {"fingerprint": fp[0], "built": fp[1], "through": dates[-1]},
                                    "checks": [{"level": lv, "name": nm, "msg": m} for lv, nm, m in lines]}))
     except OSError:
         pass
