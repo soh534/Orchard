@@ -3125,6 +3125,12 @@ def _selftest():
     chk("...THE TRADED SECURITY NAMED BY ITS OWN ID IS THE TRADED SECURITY: 'the highest high of T since entry' on T's own rule rests exactly as the bare high does - the fill "
         "alone on the fill's own candle (sold there at 93.84), the candles since the fill after it (110 x 0.92 = 101.2); at weekly candles the same as the unnamed form",
         f_i1 == f_t1 == [(2, "in", 102.0), (3, "out", 101.2)] and f_i2 == f_t2 and f_iW == f_oW, (f_i1, f_i2, f_iW))
+    trail_b = {"buy": up100, "sell": [{"exec": "resting", "while": [W("low", "below", {"src": "high", "take": "highest", "since": "entry", "offset": -1, "add": {"k": -0.08, "src": "high", "take": "highest", "since": "entry", "offset": -1}})]}]}
+    f_b = run_f(trail_b, head[:2] + [{"o": 102, "h": 110, "l": 93, "c": 108}, {"o": 108, "h": 109, "l": 100, "c": 101}, {"o": 104, "h": 105, "l": 100, "c": 101}, {"o": 96, "h": 97, "l": 95, "c": 96}])
+    chk("...SINCE ENTRY AS IT STOOD A CANDLE BACK IS NOT THE FILL: 'the low is below the highest high since entry one candle back + -0.08 x it', bought at bar 2's open (102) - "
+        "on the fill's own candle there is no such stretch and nothing rests (its low of 93 would reach the fill x 0.92 = 93.84); on bar 3 the stretch ending a candle back still "
+        "ends before the fill (bar 3's low of 100 would reach 101.2); on bar 4 it is bar 2 alone (110 x 0.92 = 101.2), reached by bar 4's low of 100",
+        f_b == [(2, "in", 102.0), (4, "out", 101.2)], f_b)
     # stop - the close below the highest high since entry + -1 x the ATR at entry - from the candle the buy filled in, never before it
 
     def run_t(rule, rows):
