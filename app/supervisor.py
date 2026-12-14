@@ -2976,21 +2976,22 @@ def _versions_rig(check, tmp, py):
         sup_ = Supervisor(live=tmp, children=[], code=code_, notifier=Notifier(Log("rig"), send=lambda s_, b_: None, popup=lambda t_, b_: None), port=0)
         ev_ = sup_.active_events()
         import refresh as _rf
-        st_was = _rf.STATUS
+        st_was = paths.STATE
         try:
-            _rf.STATUS = Path(tmp) / "refresh_status_rig.json"
-            fileio.write_json(_rf.STATUS, {"error": {"where": "build", "msg": "KeyError: 'life'", "when": "2026-11-10T10:04:08"}})
+            paths.STATE = Path(tmp) / "refresh_rig"           # the refresh's files in a state of the rig's own: every one of them moves with it (refresh.state_file)
+            st_f = _rf.state_file("status")
+            fileio.write_json(st_f, {"error": {"where": "build", "msg": "KeyError: 'life'", "when": "2026-11-10T10:04:08"}})
             ev_build = sup_.active_events()
-            fileio.write_json(_rf.STATUS, {"error": {"where": "sync", "msg": "a network blip", "when": "2026-11-10T10:05:00"}})
+            fileio.write_json(st_f, {"error": {"where": "sync", "msg": "a network blip", "when": "2026-11-10T10:05:00"}})
             ev_sync = sup_.active_events()
-            fileio.write_json(_rf.STATUS, {"error": None, "last_ok": "2026-11-10T12:45:05"})
+            fileio.write_json(st_f, {"error": None, "last_ok": "2026-11-10T12:45:05"})
             ev_ok = sup_.active_events()
-            _rf.STATUS.unlink()
+            st_f.unlink()
             ev_none = sup_.active_events()
-            _rf.STATUS.write_text("{not json", encoding="utf-8")
+            st_f.write_text("{not json", encoding="utf-8")
             ev_bent = sup_.active_events()
         finally:
-            _rf.STATUS = st_was
+            paths.STATE = st_was
         check("A FAILED REFRESH BUILD IS AN ALERT (2026-11-10: 28 builds failed over two hours and nothing said so): while the refresh's status holds the world build's "
               "error, in its words, saying what resumes it; a sync's error, a clean status and no status yet are none; a status that cannot be read is one, saying so",
               "refresh build failing" in ev_build and "life" in ev_build["refresh build failing"] and "WHAT RESUMES IT" in ev_build["refresh build failing"]
@@ -3011,24 +3012,25 @@ def _versions_rig(check, tmp, py):
               "in its words, saying what resumes it; a loop whose round passed is none, and the first round that passes clears it",
               "seen" in ev_fail.get("trader failing", "") and "WHAT RESUMES IT: Every round of that loop fails" in ev_fail["trader failing"] and "maker failing" not in ev_fail
               and "trader failing" not in ev_pass, (ev_fail.get("trader failing"), sorted(ev_pass)))
-        nw_was = _rf.NEWEST
+        nw_was = paths.STATE
         try:
-            _rf.NEWEST = Path(tmp) / "newest_rig.json"
+            paths.STATE = Path(tmp) / "newest_rig"
+            nw_f = _rf.state_file("newest")
             sndk_ = {"t": "SNDK@2025-02-24", "ticker": "SNDK", "start": 1794200400000, "served": 886.51 / 72, "vendor": 886.51, "factor": 1 / 72}
-            fileio.write_json(_rf.NEWEST, {"differs": [sndk_], "at": "2026-11-11T02:30:00"})
+            fileio.write_json(nw_f, {"differs": [sndk_], "at": "2026-11-11T02:30:00"})
             ev_red = sup_.active_events()
-            fileio.write_json(_rf.NEWEST, {"differs": [], "at": "2026-11-11T03:30:00"})
+            fileio.write_json(nw_f, {"differs": [], "at": "2026-11-11T03:30:00"})
             ev_green = sup_.active_events()
-            fileio.write_json(_rf.NEWEST, {"error": "RuntimeError: the world matrix is not built yet", "at": "2026-11-11T03:31:00"})
+            fileio.write_json(nw_f, {"error": "RuntimeError: the world matrix is not built yet", "at": "2026-11-11T03:31:00"})
             ev_err = sup_.active_events()
-            _rf.NEWEST.unlink()
+            nw_f.unlink()
             ev_never = sup_.active_events()
-            _rf.NEWEST.write_text("{not json", encoding="utf-8")
+            nw_f.write_text("{not json", encoding="utf-8")
             ev_bent_n = sup_.active_events()
-            fileio.write_json(_rf.NEWEST, {"differs": [dict(sndk_, t="N%02d" % i_) for i_ in range(12)], "at": "2026-11-11T03:32:00"})
+            fileio.write_json(nw_f, {"differs": [dict(sndk_, t="N%02d" % i_) for i_ in range(12)], "at": "2026-11-11T03:32:00"})
             ev_many = sup_.active_events()
         finally:
-            _rf.NEWEST = nw_was
+            paths.STATE = nw_was
         k_n = "a served candle is not the vendor's"
         check("A SERVED CANDLE THAT IS NOT THE VENDOR'S IS AN ALERT: the last check's differences, each security named with the factor between the two, saying what resumes it; "
               "none when every newest candle was the vendor's or before a first check; a check that could not be made, or whose word cannot be read, is one; ten named, the rest counted",
