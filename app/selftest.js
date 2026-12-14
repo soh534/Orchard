@@ -11663,7 +11663,7 @@
     let ok = false, note = "";
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;
     let back = null;
-    const RES = "2h";                                  // a chart whose candles are their minutes' sum: a resting level is reached where the session's prints reach it (a day's record can hold a low its session's minutes never print - MU's 2021-09-13: 72.60 against its minutes' 73.52)
+    const RES = "2h";                                  // the hand reads candles built from the records the engine fills from: a session's own record is the market's official one, not reconciled with its parts (a decided fact) - its low can be one its parts never print (MU's 2021-09-13: 72.60 against its parts' 73.52)
     try {
       back = await stage({ chart: ID.MU });
       const s20 = chipOf({ key: "sma", id: _indSeq++, color: pickIndColor(), period: 20 });
@@ -11721,7 +11721,7 @@
       const same = R.length >= 3 && R.length === want.length && R.every((x, k) => x.a === want[k][0] && x.b === want[k][1] && near(x.p0, want[k][2]) && near(x.p1, want[k][3]));
       const onFill = want.filter(w => w[0] === w[1]).length;
       ok = same && onFill >= 1;
-      note = "the rule: " + said + " · " + R.length + " closed trades against the hand's " + want.length + ", every fill at the hand's candle and price=" + same + " · sold on the fill's own candle: " + onFill
+      note = "the rule: " + said + " · " + R.length + " closed trades against the hand's " + want.length + " on 2-hour candles, built from the records the engine fills from (a session's own record is the market's, not reconciled with its parts)" + ", every fill at the hand's candle and price=" + same + " · sold on the fill's own candle: " + onFill
         + (same ? "" : " · where they part: " + JSON.stringify(R.map((x, k) => [k, x, want[k]]).filter(([_k, x, w]) => !w || x.a !== w[0] || x.b !== w[1] || !near(x.p0, w[2]) || !near(x.p1, w[3])).slice(0, 3).map(([k, x, w]) => ({ k, engine: [x.a, x.b, x.p0, x.p1], hand: w, candles: w ? cs.slice(w[0], w[1] + 1).map(c => [c.o, c.h, c.l, c.c]) : null }))));
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); if (back) { await back(); } }
