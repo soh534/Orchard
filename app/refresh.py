@@ -606,6 +606,10 @@ def _selftest():
     import tempfile as _tf
     started_on = paths.STATE
     left = rounds.held(started_on)
+
+    def list_held():
+        return sorted((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in paths.INDEX_LIST.glob("*")) if paths.INDEX_LIST.exists() else []
+    list_was = list_held()                                          # the machine's S&P list as the rig found it
     paths.STATE = Path(_tf.mkdtemp(prefix="orchard-refresh-rig-"))   # A RIG SAYS ITS ROUNDS UNDER A STATE OF ITS OWN, from its first line to its exit: never restored - this process ends with the rig, and the feed thread the rig starts never ends (it says its rounds here until the process exits)
     fails = []
     now = _dt.datetime(2026, 8, 18, 18, 0, 0)
@@ -653,8 +657,13 @@ def _selftest():
             work_err = _w["error"]
             ingest_r.edgar_status = was_r[0]
             s_good = status(now, facts=FX, edgar=ED, store=base, through="2026-08-17")
+            ingest_r.store_status = raises                          # the reach's own read failing: said in the work's status too, with the work's cadence
+            s_store = status(now, facts=FX, edgar=ED, through="2026-08-17")
+            store_err = _w["error"]
         finally:
-            ingest_r.edgar_status = was_r[0]
+            ingest_r.edgar_status, ingest_r.store_status = was_r[0], was_r[2]
+        if not (s_store["state"] == "failed" and (s_store["error"] or {}).get("where") == "store" and "retries every" in s_store["note"] and store_err is None):
+            fails.append(f"A STORE READ THAT FAILS IS SAID IN THE WORK'S STATUS: {s_store['state']} {s_store['error']} {s_store['note']} | the work's error {store_err}")
         if not (s_bad["state"] == "failed" and (s_bad["error"] or {}).get("where") == "edgar" and "rigged" in s_bad["note"] and work_err is None
                 and s_good["state"] == "current" and s_good["error"] is None):
             fails.append(f"A READ IS THE DERIVATION'S, NEVER THE WORK'S LAST ERROR: {s_bad['state']} {s_bad['error']} | the work's error {work_err} | next {s_good['state']} {s_good['error']}")
@@ -743,9 +752,20 @@ def _selftest():
             fails.append(f"the feed: {len(steps)} steps, said {said_f}")
         ingest.live_feed = real_lf
         globals().update(note_error=real_ne, FEED_LOOK=real_look)
-        # THE CUBES BEFORE THE BOOKS: a book reads the cubes
+        # THE MACHINE'S WORK IS NEVER A RIG'S: from here every pass runs over hand layers; the machine's own writers - the memberships, the
+        # cubes, the store's files, the world's build, the archive's candles, the sync - are guarded, and a call that reaches one is a failure
         import world as world_rig
         import candle_store as cs_rig
+        guard_calls = []
+
+        def guard(name):
+            return lambda *a, **k: guard_calls.append(name)
+        me = sys.modules[__name__]
+        guarded = [(me, "_books"), (world_rig, "keep_members"),(world_rig, "bring_up_cubes"), (world_rig, "lay_cubes"), (world_rig, "build"), (cs_rig, "bring_up"), (ingest, "sync_candles"), (ingest, "sync")]
+        guards_was = [(m, n, getattr(m, n)) for m, n in guarded]
+        for m, n in guarded:
+            setattr(m, n, guard("%s.%s" % (m.__name__, n)))
+        # THE CUBES BEFORE THE BOOKS: a book reads the cubes
         order_c, bring_was, books_was, cubes_was, up_was, lay_was, lays_was, fetch_was, wants_was = [], world_rig.bring_up_cubes, globals()["_books"], _w.get("cubes"), cs_rig.bring_up, world_rig.lay_cubes, _w.get("lays"), globals()["_fetch_wants"], _w.get("wants")
         books_ran, stood_c, said_c = threading.Event(), [], []
         world_rig.lay_cubes = lambda asked, log=None: stood_c.append((books_ran.wait(10.0), dict(asked)))     # a lay that does not end until the books have run: in the loop, this would wait the whole time
@@ -774,8 +794,14 @@ def _selftest():
         _w["books"].join(10)
         world_rig.bring_up_cubes, _w["cubes"], cs_rig.bring_up, world_rig.lay_cubes, _w["lays"] = bring_was, cubes_was, up_was, lay_was, lays_was
         globals()["_fetch_wants"] = fetch_was
-        _w["wants"], _w["file_wants"] = wants_was, files_was
+        for k_, v_ in (("wants", wants_was), ("file_wants", files_was)):   # the queue as the rig found it: absent stays absent, never None
+            if v_ is None:
+                _w.pop(k_, None)
+            else:
+                _w[k_] = v_
         globals()["_books"] = books_was
+        guards_was.append((me, "_cubes", globals()["_cubes"]))         # the cubes' own pass, proven above on hand layers: from here a guard too
+        globals()["_cubes"] = guard("refresh._cubes")
         # A WORLD THAT STANDS GETS ITS DERIVATIONS FIRST: the real pass over hand layers, each way through it
         import ingest as ingest_o
         import audit_data as audit_o
@@ -836,15 +862,16 @@ def _selftest():
         # a stale sync error must not outlive a CLEAN sync: previous pass failed (HTTP 502), this pass's sync is clean but the
         # target is merely unposted (store incomplete -> the worker returns before build) -> the state is 'waiting', not 'failed'
         _w["error"] = {"where": "sync", "msg": "2026-08-18: HTTP 502", "when": now.isoformat()}
-        real_sync, real_store, real_stands = ingest.sync, ingest.store_status, globals()["_world_stands"]
+        real_sync, real_store, real_stands, real_through = ingest.sync, ingest.store_status, globals()["_world_stands"], globals()["dataset_through"]
         ingest.sync = lambda progress=None: {"errors": [], "changed": False}
         ingest.store_status = lambda root=None, target=None: dict(base, missing=["2026-08-18"], target="2026-08-18")
-        globals()["_world_stands"] = lambda: None          # a hand world: the machine's memberships, cubes and files are the refresh's own work, never a rig's
+        globals()["dataset_through"] = lambda: "2026-08-17"   # a hand world stands, whatever the machine holds
+        globals()["_world_stands"] = lambda: None          # ...and its derivations are a hand's: the machine's memberships, cubes and files are the refresh's own work, never a rig's
         try:
             _worker()
         finally:
             ingest.sync, ingest.store_status = real_sync, real_store
-            globals()["_world_stands"] = real_stands
+            globals()["_world_stands"], globals()["dataset_through"] = real_stands, real_through
         s = status(now, facts=FX, edgar=ED, store=dict(base, missing=["2026-08-18"], target="2026-08-18"), through="2026-08-17")
         if s["state"] != "waiting" or s["error"] is not None:
             fails.append(f"stale sync error survived a clean sync: {s['state']} {s['error']}")
@@ -908,6 +935,10 @@ def _selftest():
     finally:
         import index_list as _il_back
         _il_back.INDEX_LIST = paths.INDEX_LIST
+        for m, n, f in locals().get("guards_was") or []:
+            setattr(m, n, f)
+        if locals().get("guard_calls"):
+            fails.append(f"THE MACHINE'S WORK IS NEVER A RIG'S: a pass reached {sorted(set(guard_calls))}")
         _w.clear(); _w.update(saved)
         try:
             STATUS.unlink()
@@ -1038,6 +1069,11 @@ def _selftest():
     print(("PASS  " if ok else "FAIL  ") + "THE REFRESH IS ITS OWN PROCESS: a real process makes its first pass where its starter stands (the supervisor names it the machine's, below normal), read back from the system, ends when the supervisor is gone, and exits 'code changed' for the supervisor to start it again", (first, gone, code2) if not ok else "")
     if not ok:
         fails.append("the process")
+    list_now = list_held()
+    print(("PASS  " if list_now == list_was else "FAIL  ") + "THE RIG LEFT THE MACHINE'S S&P LIST UNTOUCHED: the default folder of the public tables' replies (paths.INDEX_LIST) holds after the rig what it held before it",
+          "" if list_now == list_was else ("came: %s, went: %s" % (sorted(set(list_now) - set(list_was)), sorted(set(list_was) - set(list_now)))))
+    if list_now != list_was:
+        fails.append("the machine's S&P list")
     untouched = rounds.held(started_on) == left
     print(("PASS  " if untouched else "FAIL  ") + "THE RIG LEFT THE STATE IT WAS STARTED ON UNTOUCHED: its rounds folder (each word's bytes, or its absence) is as it was at the rig's first line",
           "" if untouched else (left, rounds.held(started_on)))
