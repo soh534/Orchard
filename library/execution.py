@@ -319,8 +319,12 @@ def decision_times(cal, ends, before_close):
 
 
 def decision_time(cal, end, before_close):
-    """decision_times for one candle."""
-    return int(decision_times(cal, [int(end)], before_close)[0])
+    """decision_times for one candle, on the calendar's one-moment forms (exchange_time.price_end, last_close)."""
+    end = int(end)
+    if not before_close:
+        return end
+    pe = XT.price_end(cal, end)
+    return pe - XT.MOC_CUTOFF - MARGIN if pe == XT.last_close(cal, end) else pe - MARGIN
 
 
 def act(kind, side, qty, why, *, level=None, reached=False, ends_session=True, children=(), oca=None):
@@ -443,6 +447,9 @@ def _selftest():
         decision_time(cal, end, False) == end and XT.wall(decision_time(cal, end, True))[-5:] == "15:49" and XT.wall(decision_time(cal, end_w, True)) == "2024-03-08 15:49"
         and XT.wall(decision_time(cal, end_e, True))[-5:] == "12:49" and XT.wall(decision_time(cal, hour, True))[-5:] == "14:29"
         and XT.wall(decision_time(cal, XT.span(cal, XT.et("2024-03-04", "15:45"), "1h")[1], True))[-5:] == "15:49")
+    every = np.arange(XT.et("2025-11-24", "00:00"), XT.et("2025-12-02", "00:00"), MARGIN, dtype=np.int64)   # a week with an early close and a weekend, at every step of the decision's margin
+    one = all(decision_time(cal, t_, bc) == w_ for bc in (False, True) for t_, w_ in zip(every.tolist(), decision_times(cal, every, bc).tolist()))
+    chk("THE ONE-CANDLE DECISION TIME IS THE MANY-CANDLE ONE (decision_time = decision_times): at every step of a week holding an early close and a weekend, at each end and before the close", one)
     chk("the words the chart says: only the choices stated", X("next_open", "resting", "replaced").words() == ["buy at the next open", "exits resting at their levels", "stop replaced at each decision"]
         and X("resting", "resting", None, "hit").words() == ["resting buy at the level", "exits resting at their levels", "unclear minute: stop assumed hit"])
     # EACH LINE ITS OWN (2026-10-17): the article's exits - the stop and the rest at the next open, the target resting - beside a buy at the next open

@@ -2196,6 +2196,58 @@ def _held_at(fills, t):
     return 0 if abs(q) <= TRD.FLAT else q
 
 
+def _rig_asks(chk, cal, DAY, tape_of, XR, W):
+    """THE CALENDAR AND THE SPEC'S TEXT ARE ASKED PER RUN, NEVER PER CANDLE: a run over n candles and one over twice as many ask the
+    calendar's many-moment forms (span_many, days_of, last_closes, price_ends, decision_times) and parse a spec's family (rules._family) the
+    same number of times - the one-moment forms answer each step from the calendar's day lists, a text's family is read once. A count, not a
+    time: it cannot flake on a busy machine, and it fails the day a per-candle ask comes back. The candle so far a decision before a close
+    reads (timeline.Door.so_far) is the door's own reduction of that candle's finest rows, each ask over all its rows at once: not counted."""
+    import execution as E
+    import timeline as TL
+    names = ("span_many", "days_of", "last_closes", "price_ends")
+    inside = [0]
+    was_sf = TL.Door.so_far
+
+    def so_far(self, *a, **kw):
+        inside[0] += 1
+        try:
+            return was_sf(self, *a, **kw)
+        finally:
+            inside[0] -= 1
+    rule = {"buy": [{"while": [W("close~s/" + DAY, "above", {"src": "sma:3~s/" + DAY})]}], "sell": [{"while": [W("close~s/" + DAY, "below", {"src": "sma:3~s/" + DAY})]}]}
+    counts = {}
+    for ex in ("next_open", "at_close"):
+        for n in (30, 60):
+            days = [d for d in cal.dates if d >= "2025-01-02"][:n]
+            px = [100.0 + (7 * k % 11) - (3 * k % 5) for k in range(n)]
+            tape = {"T": [{"date": d, "o": p, "h": p + 1, "l": p - 1, "c": p, "v": 1000, "vw": p} for d, p in zip(days, px)]}
+            got = dict.fromkeys(names + ("decision_times", "_family"), 0)
+            was = {k: getattr(XT, k) for k in names}
+            was_e, was_f = E.decision_times, RL._family
+
+            def counted(k, f):
+                def g(*a, **kw):
+                    if not inside[0]:
+                        got[k] += 1
+                    return f(*a, **kw)
+                g.__name__ = f.__name__
+                return g
+            for k in names:
+                setattr(XT, k, counted(k, was[k]))
+            E.decision_times, RL._family, TL.Door.so_far = counted("decision_times", was_e), counted("_family", was_f), so_far
+            RL._OF_TEXT.clear()
+            try:
+                r = run_rule("T", XR(rule, ex, ex), tape_of(tape), cal, end=_rig_end(cal, days[-1]))[0]
+            finally:
+                for k in names:
+                    setattr(XT, k, was[k])
+                E.decision_times, RL._family, TL.Door.so_far = was_e, was_f, was_sf
+            counts[(ex, n)] = (got, len(r["fills"]))
+    same = all(counts[(ex, 30)][0] == counts[(ex, 60)][0] and counts[(ex, 60)][1] > counts[(ex, 30)][1] > 0 for ex in ("next_open", "at_close"))
+    chk("THE CALENDAR AND THE SPEC'S TEXT ARE ASKED PER RUN, NEVER PER CANDLE: a rule at the next open and one at the close, over 30 and over 60 candles (more fills over more candles), ask span_many, days_of, last_closes, price_ends, decision_times and a spec's family the same number of times",
+        same, counts)
+
+
 def _rig_end(cal, d):
     """A rig's last day as the moment a run ends at: the end of that trading day."""
     return XT.stretch(cal, None, d)[1]
@@ -3263,6 +3315,7 @@ def _selftest():
         and all(same_s(col_s[s_][k], eng_s[s_].get(rows_x[k]["t_end"])) for s_ in col_s for k in range(first_s, len(rows_x)))
         and col_s[sma_s][first_s + 3] is None and col_s[sma_s][first_s + 4] is not None and col_s[bare_r][first_s] is not None,
         ({s_: col_s[s_][first_s - 1:first_s + 6] for s_ in col_s}, {s_: [eng_s[s_].get(rows_x[k]["t_end"]) for k in range(first_s - 1, first_s + 6)] for s_ in col_s}, chart_s.get("meta")))
+    _rig_asks(chk, cal, DAY, tape_of, XR, W)
     _rig_worth(chk, cal, DAY, tape_of)
     import dataset_query as _dqF
     _recsF = [{"t": "OLD@2018-01-02", "labels": [["OLD", "2018-01-02", "2020-06-30"], ["NEW", "2020-07-01", "2026-10-07"]]}, {"t": "B@2018-01-02", "labels": [["B", "2018-01-02", "2026-10-07"]]}]
