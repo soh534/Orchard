@@ -250,7 +250,13 @@ def _saved_list():
 def _said_of(e):
     """AN EXCEPTION IN WORDS (2026-11-03: 'ValueError: ...' on the pane and inside a menu): a ValueError is the code refusing in its own words, and those are what is said; anything else is a failure, named by its class."""
     import dataset_query as _dq
-    return str(e) if isinstance(e, (ValueError, _dq.NoSuchSecurity)) else f"{type(e).__name__}: {e}"
+    return str(e) if isinstance(e, (ValueError, _dq.NoSuchSecurity, Passing)) else f"{type(e).__name__}: {e}"
+
+
+class Passing(Exception):
+    """A REPLY OF THE MOMENT THE SERVER ITSELF SAYS (a bench waiting on the supervisor's run, no world on disk yet, the compute child unreachable): its
+    words are the server's own sentence, and it passes - asked again (transient)."""
+    transient = True
 
 
 def _failure(e):
@@ -1559,7 +1565,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._why_close = "a failure after the reply began: %s" % type(ex).__name__
             return
         try:
-            self._reply(json.dumps({"error": "%s: %s" % (type(ex).__name__, str(ex)[:300])}).encode(), code=500)
+            self._error(ex)
         except _ClientGone as gone:
             self.close_connection = True
             self._why_close = "the browser went away while the 500 was written: %s" % gone
@@ -1573,8 +1579,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         d = _sd.yields.held()
         if d is None or os.path.isfile(self.translate_path(self.path)):
             return False
-        self._reply(json.dumps({"error": "waiting: %s - this research bench starts no work while one runs, and asks again by itself" % d.said, "transient": True,
-                                "waiting": {"word": d.word, "what": d.what, "sha": d.sha, "since": d.since}}).encode(), code=503)
+        self._error(Passing("waiting: %s - this research bench starts no work while one runs, and asks again by itself" % d.said), code=503,
+                    waiting={"word": d.word, "what": d.what, "sha": d.sha, "since": d.since})
         return True
 
     def _no_dataset(self, e):
@@ -1584,7 +1590,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             st = refresh.status() if _VERIFY else refresh.served()
         except Exception:
             st = {"state": "unknown"}
-        self._reply(json.dumps({"error": f"no dataset yet: {e}", "status": st, "transient": True}).encode(), code=503)   # born of the moment: asked again until the world is there
+        self._error(Passing(f"no dataset yet: {e}"), code=503, status=st)   # born of the moment: asked again until the world is there
+
+    def _error(self, e, code=500, **more):
+        """THE ONE DOOR AN ERROR LEAVES THE SERVER BY: the exception `e` as the page reads it (_failure: its words whole, and transient when its
+        class says it was born of the moment), with what the reply says beside it (`more`), at `code`. No other line of this file writes a reply of
+        a server's failure (the rig reads the tree: _one_door_selftest)."""
+        self._reply(json.dumps(dict(_failure(e), **more)).encode(), code=code)
 
     def _reply(self, body, code=200):
         """THE json reply path. Every endpoint used to hand-roll send_response / Content-Type /
@@ -1679,7 +1691,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             gone()                                         # the release that served the page has gone: the page reloads at its first rest
             return
         _Drops._cancel(port, job)
-        self._reply(json.dumps({"error": f"compute child unreachable: {last}", "transient": True}).encode(), code=502)
+        self._error(Passing(f"compute child unreachable: {last}"), code=502)
 
     def _asked_page(self):
         """The version of the page that asked: its header, or the query where no header can ride; None for an ask no page made."""
@@ -2199,7 +2211,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
                 return
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
                 return
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
@@ -2328,7 +2340,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except (ValueError, KeyError) as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             return
         # /fit?name=<measure>&set&floor&b=<ms>&win=<signed size>|&a&b&sizes=1m,5m,..&eth[&cw=<size>] -> {size: {slots, names, bytes, ok, why}}
         if self.path.startswith("/fit"):
@@ -2366,7 +2378,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except (ValueError, KeyError) as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             return
         if self.path.startswith("/datastatus"):
             try:
@@ -2419,7 +2431,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._no_dataset(e)
                 return
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
                 return
             self._reply(body, code=200)
             return
@@ -2472,7 +2484,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens, an unknown lens, a name not in the dataset) — the caller's error, said plainly
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             finally:
                 derivations._progdone(job)
             return
@@ -2516,7 +2528,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 rows = _ind.window_gains_of(items, t0, t1)
                 self._reply(json.dumps({"rows": rows, "order": _ind.ranked(rows)}).encode(), code=200)
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             return
         if self.path.startswith("/indicators"):
             from urllib.parse import urlparse, parse_qs
@@ -2549,7 +2561,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens) — said plainly
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             finally:
                 derivations._progdone(job)
             return
@@ -2585,7 +2597,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as e:                        # a request that cannot mean anything (a profile over an own-moves series) — said plainly
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             finally:
                 derivations._progdone(job)
             return
@@ -2621,7 +2633,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             return
         # The wall-case DIE: a random S&P name's wall-signal firings (v1 and/or v2) over its whole history in the kept matrix - the deck
         # is the server's (tape.wall_cases over the name's row); the browser only jumps to the dealt candle. /wallcase?v1=1&v2=1&not=<lastKey>
@@ -2659,7 +2671,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                              "dir": cs["dir"], "ver": cs["ver"], "hollow": cs.get("hollow", False), "key": key}; break
                 self._reply(json.dumps({"case": dealt}).encode(), code=200)
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             return
         # The chart QUIZ die (on the matrix, step 4c): /quiz?hzn=<size> deals a random S&P member at a random candle's end with a year of
         # history behind it and the horizon's candles after it, all while a member (the set's matrix, masked); /quiz?ticker=&cut=&hzn=
@@ -2721,13 +2733,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             return
         if self.path.startswith("/saved"):                # the saved strategies, in name order, as the store holds them (library/saved_strategies.py: one writer spells every saved text, nothing respells it)
             try:
                 self._reply(json.dumps(_saved_list()).encode(), code=200)
             except ValueError as ex:
-                self._reply(json.dumps({"error": str(ex)}).encode(), code=500)
+                self._error(ex)
             return
         if self.path.split("?", 1)[0] == "/lines":        # the saved lines, as /machines serves them, and the shipped ones removed (library/lines.py, 2026-11-04)
             import lines as _lines
@@ -2738,7 +2750,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 self._reply(json.dumps({"mixes": _mix.every()}).encode(), code=200)
             except ValueError as ex:
-                self._reply(json.dumps({"error": str(ex)}).encode(), code=500)
+                self._error(ex)
             return
         if self.path.startswith("/machines"):              # WHAT EACH INDICATOR IS FED (2026-10-15, the registry's own answer - the page keeps no copy): {name: {reads: "c" (one series) | "bar" (whole candles), lines: its columns or null, line: whether it is a line (one value at each candle: a ratio's side can be it), source: whether it can also be another indicator's source line}}
             import indicators as _ind
@@ -2796,7 +2808,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     unwritten_ = str(e_)                          # A LINE THE LANGUAGE DOES NOT WRITE (indicators.written, its one writer): the add of it would be refused, in these words
                 self._reply(json.dumps({"words": _rs.vocabulary(s_, (q.get("chart") or [None])[0]), "drawn": drawn_, "unwritten": unwritten_, "said": _ind_w.spoken(s_)}).encode(), code=200)   # chart = the chart's security: what a line measures there
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             return
         if self.path.startswith("/execution"):              # A RULE'S EXECUTION CHOICES (2026-10-01): the editor asks the one rule (library/execution.panel_lines) which options a select offers, which are fixed, whether the unclear minute exists - the browser keeps no copy
             from urllib.parse import urlparse, parse_qs
@@ -2815,7 +2827,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as e:                        # a rule the language refuses: said, the editor shows it
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             return
         # The strategy registry's static facts (labels / flags / warm-ups) for the panel — the browser holds no strategy definitions
         if self.path.startswith("/strategies"):
@@ -2823,7 +2835,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 self._reply(json.dumps(_eng.metadata()).encode(), code=200)
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             return
         # THE STRATEGY PANE'S RESULT (L3): the strategy run by the engine through the window end, its record accounted
         # (library/strategy.py; the panel and the chart draw the returned bt/ledger). Cached per config + dataset mtime.
@@ -2838,7 +2850,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             return
         if self.path.startswith("/backtest"):
             from urllib.parse import urlparse, parse_qs
@@ -2866,7 +2878,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     derivations._progdone(job)
                 self._reply(out, code=200)
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             return
         # SPY drawdown episodes for the timeline bands — a server DERIVATION (SPY close -> peak/trough
         # periods), replacing the baked D.drawdowns (the browser only renders the bands). /drawdowns
@@ -2876,7 +2888,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 out = derivations.drawdowns(ds=_dq._load())
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
                 return
             self._reply(json.dumps({"drawdowns": out}).encode(), code=200)
             return
@@ -2949,7 +2961,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             return
         if self.path.startswith("/superclusters"):
             from urllib.parse import urlparse, parse_qs
@@ -2963,7 +2975,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             return
         if self.path.startswith("/ranking"):               # THE RANKING A RANKED BASKET IS CUT FROM (2026-10-08): the universe's names on a close, by a measure, highest first - computed as of that close (library/selection.py); the treemap's ranked boxes are this list
             from urllib.parse import urlparse, parse_qs
@@ -2977,7 +2989,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             return
         if self.path.startswith("/derive"):
             from urllib.parse import urlparse, parse_qs
@@ -3021,7 +3033,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._no_dataset(e)
                 return
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
                 return
             self._reply(json.dumps({"name": name, "set": kind, "values": out["values"], "why": out["why"], **extra, **_laid(res, a, b, eth)}).encode(), code=200)   # the reasons beside the values (facts.reading)
             return
@@ -3045,7 +3057,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
                 return
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
                 return
             self._reply(json.dumps({"name": g1("name") or "", "kind": g1("kind") or "", "how": out.get("_how"),   # how the territories took the measure (comove.group_scores): the legend's word (2026-11-03)
                                     "undef": bool(out.get("_undef")), "values": ({} if out.get("_undef") else {k: v for k, v in out.items() if k != "_how"}), **_laid(res, a_, b_, eth)}).encode(), code=200)
@@ -3074,7 +3086,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except (ValueError, KeyError) as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             return
         # THE NET'S ANSWERS (2026-09-09): /predict?set=&res=&win=&b=<epoch ms>&h=<+size>[&run=] -> {"values": {nodeId: {"p": the answer at h,
         # "y": the realised target}}, ...} - the ledger's clusters matched to this frame's nodes by their member sets; /predict?meta=1 ->
@@ -3110,7 +3122,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except (ValueError, KeyError) as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             return
         # WORLD NODE VALUES: the colour channel at node grain - each frontier node's composite return over the measure window the server
         # lays (mb + a signed size, or ma / mb) at the measure's own size, the same composite law as /gderive.
@@ -3131,7 +3143,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except (ValueError, KeyError) as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
             return
         # EGO neighbourhood: one focal name's crowd (corr-weighted peers) as of a cursor — the crowd
         # engine, single-source with rscrowd. /ego?ticker=NVDA&set=sp500&i=<sessionIdx>
@@ -3149,7 +3161,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 out = derivations.ego_neighbors(kind, floor, tk, res, b, look, (q.get("eth") or ["0"])[0], ds=_dq._load())
             except Exception as e:
-                self._reply(json.dumps(_failure(e)).encode(), code=500)
+                self._error(e)
                 return
             self._reply(json.dumps(out).encode(), code=200)
             return
@@ -3271,8 +3283,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 body = json.dumps({**cached, "earnings": with_id(cached.get("earnings") or []), "divs": with_id(cached.get("divs") or []), "macro": _ev.macro_schedule(XT.now_ns())}).encode()
                 self._reply(body, code=200)
             except Exception as e:
-                body = json.dumps({"error": str(e)}).encode()
-                self._reply(body, code=500)
+                self._error(e)
             return
         # Quarterly fundamentals rows (the earnings bars' diluted EPS + the anatomy): the QUARTERS store,
         # EDGAR XBRL, one source, announcement-driven freshness (viz/fundq.py).
@@ -3288,8 +3299,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 body = json.dumps({"t": sid, **(fundq.quarters(tk) if tk else {"q": []})}).encode()   # ONE store logic (viz/fundq.py) shared with the events layer's EPS bars
                 self._reply(body, code=200)
             except Exception as e:
-                body = json.dumps({"error": str(e)}).encode()
-                self._reply(body, code=500)
+                self._error(e)
             return
         # Company guidance per earnings release (action + guided ranges), extracted by the local
         # LLM and source-verified — READ-ONLY cache view. Populating is a deliberate offline step
@@ -3327,7 +3337,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                    **rec}).encode()
                 self._reply(body)
             except Exception as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=500)
+                self._error(e)
             return
         # Redirect the bare entry URL to a uniquely-versioned one so the browser can
         # NEVER serve a cached index.html (earlier preview-server loads cached it
@@ -3606,6 +3616,48 @@ def _adopt_running(opt):
     return True
 
 
+def _one_door_selftest(chk):
+    """AN ERROR LEAVES THE SERVER BY ONE DOOR, read from this file's tree: a reply that can be of status 500 or more is written by Handler._error
+    alone (its code a parameter there), a status is sent unread from a number only where a child's own reply is relayed (_forwarded,
+    _relay_life) and in the reply path itself - so no route, catch or wait writes a failure's words its own way, cut or unmarked."""
+    import ast
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    up = {c: n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
+
+    def home(n):
+        while n in up:
+            n = up[n]
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                return n.name
+        return None
+
+    def codes(c):
+        if c is None:
+            return {200}
+        if isinstance(c, ast.Constant) and isinstance(c.value, int):
+            return {c.value}
+        if isinstance(c, ast.IfExp):
+            return codes(c.body) | codes(c.orelse)
+        return None                                                     # a number read at run time
+    stray = []
+    for n in ast.walk(tree):
+        if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)):
+            continue
+        if n.func.attr == "_reply":
+            kw = [k.value for k in n.keywords if k.arg == "code"]
+            got = codes(kw[0] if kw else (n.args[1] if len(n.args) > 1 else None))
+            if (got is None or max(got) >= 500) and home(n) != "_error":
+                stray.append((n.lineno, home(n), "_reply"))
+        elif n.func.attr in ("send_response", "send_error") and n.args:
+            got = codes(n.args[0])
+            if got is None and home(n) not in ("send_response", "_reply", "_forwarded", "_relay_life"):
+                stray.append((n.lineno, home(n), n.func.attr))
+            elif got is not None and max(got) >= 500:
+                stray.append((n.lineno, home(n), n.func.attr))
+    chk("AN ERROR LEAVES THE SERVER BY ONE DOOR (Handler._error): no other line of serve.py writes a reply of status 500 or more - a route's catch, the handler's own catch, a wait's 503 - so every failure's words are whole and say transient where their class does",
+        not stray, stray)
+
+
 def _rig_stretch(chk):
     """A forward window read through a moment, by hand, at the size the dataset is served at (the rule is one at every size: each
     expectation is read off that size's own candles): '+1' from a candle's start is that candle; read through a moment inside it (the data
@@ -3867,12 +3919,16 @@ def _selftest():
 
     _rig_stretch(chk)
     _asked_rig(chk)
+    _one_door_selftest(chk)
     import fileio as _fio_f
     import kept as _kp_f
+    import world as _w_f
     lk_f = _failure(_fio_f.Held("the lock x was not released in 60 s"))
-    chk("AN ASK'S ERROR SAYS WHETHER IT WAS BORN OF THE MOMENT: a lock held past its wait is said whole and transient (the page asks it again); a refusal in the code's words, a read no identity covers and a failure of the code are said whole with no transient - the answer to their ask, which the page never asks again by itself",
+    moment_f = [_failure(e_).get("transient") for e_ in (_fio_f.Refused("replacing x: another process held it past two seconds"), _w_f.NoWorldYet("no world on this machine yet"), Passing("compute child unreachable: x"))]
+    chk("AN ASK'S ERROR SAYS WHETHER IT WAS BORN OF THE MOMENT: a lock held past its wait, a file another process held past its wait, no world yet and the server's own passing replies are said whole and transient (the page asks them again); a refusal in the code's words, a read no identity covers and a failure of the code are said whole with no transient - the answer to their ask, which the page never asks again by itself",
         lk_f == {"error": "Held: the lock x was not released in 60 s", "transient": True} and _failure(ValueError("no such rule")) == {"error": "no such rule"}
-        and _failure(_kp_f.Unkept("k read what no identity of its stage covers: [...]")) == {"error": "Unkept: k read what no identity of its stage covers: [...]"} and _failure(KeyError("x")) == {"error": "KeyError: 'x'"}, lk_f)
+        and _failure(_kp_f.Unkept("k read what no identity of its stage covers: [...]")) == {"error": "Unkept: k read what no identity of its stage covers: [...]"} and _failure(KeyError("x")) == {"error": "KeyError: 'x'"}
+        and moment_f == [True, True, True] and _failure(Passing("compute child unreachable: x"))["error"] == "compute child unreachable: x" and _failure(PermissionError("x")) == {"error": "PermissionError: x"}, (lk_f, moment_f))
 
     class _Counted(_Server):
         accepted = 0

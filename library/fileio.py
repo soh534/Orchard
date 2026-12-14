@@ -24,41 +24,38 @@ import time
 from pathlib import Path
 
 
-def remove(path):
-    """A file removed whole, as a replace is: on Windows a reader holding it open refuses the removal for a moment - tried again for up to two
-    seconds, then a real failure that raises (never swallowed)."""
+class Refused(PermissionError):
+    """A FILE ANOTHER PROCESS HELD PAST THE WAIT (a replace, a removal or a read refused for two seconds): born of the moment, not of what was
+    asked - an ask that failed on it is asked again (transient)."""
+    transient = True
+
+
+def _held_past(fn, what):
+    """fn() tried again while another process holds the file (PermissionError) for up to two seconds; past that, Refused, saying `what`."""
     for attempt in range(20):
         try:
-            os.unlink(path)
-            return
-        except PermissionError:
+            return fn()
+        except PermissionError as e:
             if attempt == 19:
-                raise
+                raise Refused("%s: another process held it past two seconds (%s)" % (what, e)) from e
             time.sleep(0.1)
+
+
+def remove(path):
+    """A file removed whole, as a replace is: on Windows a reader holding it open refuses the removal for a moment - tried again for up to two
+    seconds, then a failure of the moment that raises (Refused, never swallowed)."""
+    _held_past(lambda: os.unlink(path), "removing %s" % path)
 
 
 def replace(tmp, dest):
-    for attempt in range(20):
-        try:
-            os.replace(tmp, dest)
-            return
-        except PermissionError:
-            if attempt == 19:
-                raise
-            time.sleep(0.1)
+    _held_past(lambda: os.replace(tmp, dest), "replacing %s" % dest)
 
 
 def _again(fn):
     """A READ OF A FILE ANOTHER PROCESS REPLACES WHOLE (2026-10-07: a reader of the minute store's manifest met the live server's replace -
     reproduced, 32 PermissionErrors in 6 s of reads beside a writer): on Windows the reader meets the replace for milliseconds - tried again
-    for up to two seconds, as the replace itself is; after that it is a real failure and raises."""
-    for attempt in range(20):
-        try:
-            return fn()
-        except PermissionError:
-            if attempt == 19:
-                raise
-            time.sleep(0.1)
+    for up to two seconds, as the replace itself is; after that it is a failure of the moment and raises (Refused)."""
+    return _held_past(fn, "reading a file")
 
 
 def open_read(path, buffering=-1):
@@ -359,9 +356,11 @@ def _selftest():
     try:
         _again(_refused(99))
         fails.append("a read refused past two seconds raises")
-    except PermissionError:
+    except PermissionError as ex:
         if len(tries) != 20:
             fails.append("a read refused for good is tried 20 times, then raises")
+        if not (isinstance(ex, Refused) and getattr(ex, "transient", False) is True):
+            fails.append("a read refused past two seconds fails as born of the moment (Refused, transient): it raised %s" % type(ex).__name__)
     # ...and against a real writer: another process replacing the file whole for two seconds while it is read here - the plain reads
     # meet the replace (counted, to show the race was real), the read side never does
     import subprocess
