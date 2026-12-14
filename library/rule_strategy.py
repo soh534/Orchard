@@ -623,11 +623,11 @@ def _plus(b, k, a):
     return b + k * a
 
 
-def _fill_prints(src):
-    """IS THIS LINE A PRICE THE FILL IS A PRINT OF: the traded security's own candle - its open, high, low or close, at any candle size, no other
-    security - the only lines whose stretch since entry holds the fill when nothing else of it is known yet."""
-    base, tk, _res = I.split_source(src)
-    return not tk and base in ("open", "high", "low", "close")
+def _fill_prints(src, name):
+    """IS THIS LINE A PRICE THE FILL IS A PRINT OF: a candle's own price (rules.CANDLE_PARTS - its open, high, low or close, at any candle size)
+    that measures the traded security's price (rules.measures - however its source is spelled: none, or the security's own id) - the only
+    lines whose stretch since entry holds the fill when nothing else of it is known yet."""
+    return RL.CANDLE_PARTS.get(I.split_source(src)[0]) == "price" and RL.measures(src, name) == ("price", name)
 NO_TRADE = object()                                                 # the last trade's gain before the first trade: there is none, which is known
 NO_MEMBER = "each member's line is read by a rule for each member, on a group's chart: a name's chart has one name and no members"
 FROM_BOTTOM = ("bottom", "notbottom", "enter_bottom", "leave_bottom")                               # a place's words read from its bottom end (rules.WORDS["rank"])
@@ -978,7 +978,7 @@ class Rule(CS.CandleStrategy):
         to the one at `off` as the step `back` stood - None at an entry decision (nothing since yet), while flat, or when one is not known."""
         p = self._pos
         if p is FILL:                                                # AT THE ENTRY DECISION THE STRETCH IS THE FILL ALONE (the design room's derivation): the fill is the only price of the position there is, and the orders for a candle come from what was known before it
-            return [AT_FILL] if (off == 0 and _fill_prints(k[0]) and k[1] is None) else None
+            return [AT_FILL] if (off == 0 and _fill_prints(k[0], self._name)) else None
         if p is None:
             return None
         at = self._at_step[k]
@@ -3119,6 +3119,12 @@ def _selftest():
         "nothing rests (its low of 93 would reach the fill x 0.92 = 93.84); from the next candle it prices as before: the SMA 2 of 98 on bar 2 x 0.92 = 90.16, reached by bar 3's "
         "low of 90; the traded security's own high at weekly candles is its price at another size - the fill alone on the fill's own candle, sold there at 93.84",
         f_oI == [(2, "in", 102.0), (3, "out", 90.16)] and f_oW == [(2, "in", 102.0), (2, "out", 93.84)], (f_oI, f_oW))
+    rows_t1 = head[:2] + [{"o": 102, "h": 110, "l": 95, "c": 108}, {"o": 108, "h": 109, "l": 100, "c": 101}] + calm
+    rows_t2 = head[:2] + [{"o": 102, "h": 104, "l": 93, "c": 95}] + calm
+    f_i1, f_i2, f_iW = run_o("high~sT", rows_t1), run_o("high~sT", rows_t2), run_o("high~sT/1W", rows_o)
+    chk("...THE TRADED SECURITY NAMED BY ITS OWN ID IS THE TRADED SECURITY: 'the highest high of T since entry' on T's own rule rests exactly as the bare high does - the fill "
+        "alone on the fill's own candle (sold there at 93.84), the candles since the fill after it (110 x 0.92 = 101.2); at weekly candles the same as the unnamed form",
+        f_i1 == f_t1 == [(2, "in", 102.0), (3, "out", 101.2)] and f_i2 == f_t2 and f_iW == f_oW, (f_i1, f_i2, f_iW))
     # stop - the close below the highest high since entry + -1 x the ATR at entry - from the candle the buy filled in, never before it
 
     def run_t(rule, rows):
