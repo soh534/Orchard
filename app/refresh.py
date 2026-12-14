@@ -34,7 +34,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 RETRY_S = 300                                  # the refresher's cadence = how soon a failed pass is retried
-OVERDUE_S = 2 * RETRY_S                        # a session's ask due longer than this is overdue: past the pass under way and the next one
 RELOAD_EXIT = 3                                # 'code changed - start me again' (the supervisor's RELOAD_EXIT, the server's, the trader's)
 sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library
 import env  # noqa: E402,F401                  # before any native library, and it stands this process where its starter named it (env.stand_as)
@@ -55,7 +54,7 @@ import exchange_time as XT                         # noqa: E402
 
 _UNSET = object()                              # status(): "read the real value" (None is a real value: no dataset)
 
-_w = {"lock": threading.Lock(), "phase": None, "prog": None, "started": None,
+_w = {"lock": threading.Lock(), "phase": None, "prog": None, "started": None, "ended": None,
       "sync": None, "build": None, "candles": None, "error": None, "last_ok": None, "status_written": 0.0}
 
 
@@ -284,7 +283,7 @@ def _worker():
         failed = "%s: %s: %s" % (_w.get("phase") or "refresh", type(e).__name__, str(e)[:280])
         print(f"refresh {_w.get('phase')} FAILED: {e}", flush=True)
     finally:
-        _w.update(phase=None, prog=None)
+        _w.update(phase=None, prog=None, ended=_dt.datetime.now().isoformat(timespec="seconds"))
         write_status()
         rounds.said("refresh", failed)                             # A LOOP'S ROUND IS SAID: a pass that raised is the supervisor's alert 'refresh failing' at once, until a pass ends without raising
 
@@ -623,6 +622,18 @@ def reach(now=None, store=None, through=_UNSET):
     return d
 
 
+def _overdue(due, phase, started, ended, now):
+    """WHETHER THE REFRESH COULD HAVE ASKED A SESSION AND DID NOT, derived from what it did (its pass's start and end, the session's due moment - every
+    one the machine's own clock face, naive local): never while a pass is under way, however long it runs (its activity says what it does); after
+    one, when that pass began after the session was due (its sync asked and the session is still not asked), or when no pass has begun for the
+    refresh's cadence since the last one ended and since the session was due."""
+    if phase is not None or ended is None:
+        return False
+    if started is not None and started >= due:
+        return True
+    return (now - max(_dt.datetime.fromisoformat(ended), _dt.datetime.fromisoformat(due))).total_seconds() > RETRY_S
+
+
 def status(now=None, store=None, through=_UNSET, facts=None, edgar=None):
     """THE STATUS WHERE THE DATA WORK RUNS (the refresh's process writes it): the instance's reach and, over it, the work - its phase and
     progress, its last error and its cadence, the reference and EDGAR records it still has to fetch, the audit's verdict. A read that
@@ -647,9 +658,10 @@ def status(now=None, store=None, through=_UNSET, facts=None, edgar=None):
     emissing = int(ed.get("earn_missing") or 0) + int(ed.get("quarters_missing") or 0)
     err = _w["error"] or d["error"] or said
     through, st = d["through"], d["store"]
-    late = [e for e in st["tail"] if e["state"] == ingest.NOT_ASKED and (now - _dt.datetime.fromisoformat(e["at"])).total_seconds() > OVERDUE_S]
+    late = [e for e in st["tail"] if e["state"] == ingest.NOT_ASKED and _overdue(e["at"], phase, _w["started"], _w["ended"], now)]
     if late and not err:                                       # AN ASK OVERDUE IS THE REFRESH'S FAULT, said where its faults are said (never kept as the work's last error: derived again at every status)
-        err = {"where": "sync", "msg": "the ask of %s is overdue: due since %s, the refresh asks every %d min" % (late[0]["session"], late[0]["at"].replace("T", " "), RETRY_S // 60),
+        err = {"where": "sync", "msg": "the ask of %s is overdue: due since %s, and the refresh did not ask it (%s)" % (late[0]["session"], late[0]["at"].replace("T", " "),
+               "its last pass began after it was due" if _w["started"] and _w["started"] >= late[0]["at"] else "no pass for %d min" % ((now - _dt.datetime.fromisoformat(_w["ended"])).total_seconds() // 60)),
                "when": now.isoformat(timespec="seconds")}
     d.update({"facts": {"expected": fx.get("expected", 0), "present": fx.get("present", 0), "missing": fmissing, "missing_first": list(fx.get("missing_first") or [])[:3]},
               "edgar": {"expected": ed.get("expected", 0), "earn_missing": int(ed.get("earn_missing") or 0), "quarters_missing": int(ed.get("quarters_missing") or 0)},
@@ -818,7 +830,7 @@ def _selftest():
         s = status(now, facts=FX, edgar=ED, store=base, through="2026-08-17")
         if s["state"] != "current" or s["note"] != "" or s["error"] is not None:
             fails.append(f"current: {s}")
-        # fault - until an ask is due longer than the refresh's cadence allows (OVERDUE_S), the refresh's own fault, said where its faults are
+        # fault - until the refresh could have asked and did not (_overdue), its own fault, said where its faults are
         import ingest
         tail_of = lambda state, at, shown=None: [dict({"session": "2026-08-18", "state": state, "at": at}, **({"shown": shown} if shown else {}))]
         for state_w, at_w, want_w in ((ingest.NOT_SETTLED, "2026-08-18T05:30:00", "settles at 08-18 05:30"),
@@ -828,9 +840,26 @@ def _selftest():
                 s = status(now, facts=FX, edgar=ED, store=dict(base, target="2026-08-18", tail=tail_of(state_w, at_w, shown_w)), through="2026-08-17")
                 if s["state"] != "waiting" or lead_w + want_w not in s["note"] or s["error"] is not None or s["store"]["tail_said"] != ingest.tail_said(tail_of(state_w, at_w, shown_w)):
                     fails.append(f"waiting, {state_w}, shown {shown_w}: {s['state']} {s['note']} {s['error']}")
-        s = status(now, facts=FX, edgar=ED, store=dict(base, target="2026-08-18", tail=tail_of(ingest.NOT_ASKED, (now - _dt.timedelta(seconds=OVERDUE_S + 60)).isoformat(timespec="seconds"))), through="2026-08-17")
-        if s["state"] != "failed" or "the ask of 2026-08-18 is overdue" not in s["note"] or (_w["error"] or {}).get("msg", "").find("overdue") >= 0:
-            fails.append(f"AN ASK OVERDUE IS THE REFRESH'S FAULT, said where its faults are and never kept: {s['state']} {s['note']} {_w['error']}")
+        # AN ASK IS OVERDUE ONLY WHEN THE REFRESH COULD HAVE ASKED AND DID NOT (_overdue): a pass under way spanning the due moment, however long, is no
+        # fault; one that began after the due moment and ended with the session not asked is; an idle refresh past its cadence since the due moment is
+        iso = lambda t: t.isoformat(timespec="seconds")
+        due_w = iso(now - _dt.timedelta(seconds=3 * RETRY_S))
+        cases_w = (("a long pass under way", "sync", iso(now - _dt.timedelta(seconds=4 * RETRY_S)), iso(now - _dt.timedelta(seconds=5 * RETRY_S)), False),
+                   ("a pass begun after the due moment, ended", None, iso(now - _dt.timedelta(seconds=2 * RETRY_S)), iso(now - _dt.timedelta(seconds=60)), True),
+                   ("a pass begun before it, ended a moment ago", None, iso(now - _dt.timedelta(seconds=4 * RETRY_S)), iso(now - _dt.timedelta(seconds=60)), False),
+                   ("idle past its cadence", None, iso(now - _dt.timedelta(seconds=9 * RETRY_S)), iso(now - _dt.timedelta(seconds=8 * RETRY_S)), True))
+        was_w = (_w["phase"], _w["started"], _w["ended"])
+        got_w = []
+        try:
+            for name_w, ph_w, st_w, en_w, want_w in cases_w:
+                _w.update(phase=ph_w, started=st_w, ended=en_w)
+                s = status(now, facts=FX, edgar=ED, store=dict(base, target="2026-08-18", tail=tail_of(ingest.NOT_ASKED, due_w)), through="2026-08-17")
+                said_w = "the ask of 2026-08-18 is overdue" in (s["error"] or {}).get("msg", "")
+                got_w.append((name_w, said_w))
+                if said_w != want_w or (want_w and s["state"] != "failed") or "overdue" in ((_w["error"] or {}).get("msg") or ""):
+                    fails.append(f"AN ASK IS OVERDUE ONLY WHEN THE REFRESH COULD HAVE ASKED AND DID NOT - {name_w}: said {said_w}, {s['state']} {s['note']}")
+        finally:
+            _w.update(phase=was_w[0], started=was_w[1], ended=was_w[2])
         # behind: store ahead of the dataset, idle
         s = status(now, facts=FX, edgar=ED, store=dict(base, through="2026-08-18", target="2026-08-18"), through="2026-08-17")
         if s["state"] != "behind":
