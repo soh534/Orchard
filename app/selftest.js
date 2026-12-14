@@ -13840,6 +13840,8 @@
     if (!/first-time setup — 500 of 24000 reference facts/.test(t)) { bad.push("facts setup: " + t); }
     t = render(Object.assign({}, base, { state: "waiting", through: last, store: { expected: 2168, present: 2168, missing: 0, through: last }, facts: { expected: 24000, present: 23997, missing: 3, missing_first: ["SPCX", "XYZ", "ZZT"] } }));
     if (!/reference facts missing for 3 of 24000 names \(SPCX, XYZ, ZZT\)/.test(t)) { bad.push("facts missing: " + t); }
+    t = render(Object.assign({}, base, { state: "waiting", through: last, store: { expected: 2168, present: 2167, missing: 0, through: last, tail_n: 1, tail_said: "2099-01-02 not asked yet (due since 01-02 16:30)" } }));
+    if (!t.includes(" · 2099-01-02 not asked yet (due since 01-02 16:30)") || /awaiting/.test(t)) { bad.push("a session after the last held, in the server's words: " + t); }   // the chip says the server's one table (ingest.tail_said), never its own word
     _expectedSession = () => "2099-12-31";                          // the BEHIND branch, rigged: a session the dataset cannot have - red, the count, the latest, the server's activity
     t = render(Object.assign({}, base, { state: "building", through: last, store: { expected: 2167, present: 2167, missing: 0, through: last } }));
     if (!/BEHIND · latest 2099-12-31 · building the dataset now/.test(t)) { bad.push("behind: " + t); }

@@ -3741,6 +3741,7 @@ def _names_world_c(pp):
 
 _HAND_WORLD = """import sys; sys.path.insert(0, sys.argv[1]); import json, ingest, identity as idn, index_list as ixl, world
 from pathlib import Path
+import datetime as dt
 step, hand = sys.argv[2], Path(sys.argv[3])
 cal = ingest.calendar()
 if step == "make":                                        # BBB's price leaps forty-fold three sessions from the end; the newest session not posted yet
@@ -3749,7 +3750,9 @@ fk = ingest._Fake(cal, tickers=("AAA", "BBB"))
 fk.post_split = {"BBB": {"from": json.loads(hand.read_text())["leap"], "factor": 40.0}}
 if step == "make":
     fk.unposted = {cal[-1]}
-ingest.sync(fetch=fk)                                     # every step brings the archive to the hand vendor's now: a session that closed since is asked
+ingest.sync(fetch=fk, now=dt.datetime.now() + dt.timedelta(seconds=0 if step == "make" else ingest.UNPOSTED_COOLDOWN + 1))   # every step brings the archive to the hand vendor's now: a session settled since, or answered not posted, is asked
+if step == "make":
+    hand.write_text(json.dumps(dict(json.loads(hand.read_text()), tail=ingest.store_status()["tail"])))   # what every other process reads of the newest session: the feed's answer on record, or not settled yet
 if step == "make":
     ixl.refresh(ixl.Hand({ixl.PAGES["members"]: (1, 1, ixl.members_page([("AAA", "AAA Corp", "Energy", "1"), ("BBB", "BBB Corp", "Energy", "2")])),
                           ixl.PAGES["changes"]: (2, 1, ixl.changes_page([("January 3, 2020", "AAA", "AAA Corp", "", "")]))}))
@@ -3837,20 +3840,18 @@ def _fill_rig(check, tmp, py):
         went, words = fill_judged(saw, v._stands(cand))
         return went, words or "", outside(was, tree())
 
-    def phase(step, sha):                                 # THE RIG TRUE AT ANY MOMENT: a session that closes between the holder's step and the pass leaves the
-        holder(step)                                      # archive one short in the pass's process - a wait on the archive, and the step is done again (one close a day)
-        got = fill(sha)
-        if "the archive it reads is behind" in got[1]:
-            holder(step)
-            got = fill(sha[:-1] + "x")
-        return got
+    def phase(step, sha):                                 # the hand machine's writers' step, then a real pass
+        holder(step)
+        return fill(sha)
     pidf = sup_dir() / "supervisor.pid"
     fileio.write_text(pidf, procs.said(procs.me()))       # this rig stands as the supervisor its pid file names
     try:
         facts = root / "local" / "derived" / "world_c" / "facts.json"
         r0 = fill("9" * 40)
         busy[0] = False
-        r1 = fill("8" * 40)                               # the hand machine made with its newest session not posted: the archive one short
+        r1 = fill("8" * 40)                               # the hand machine made with its newest session not posted (or not settled yet): the archive one short of the calendar, the ledger behind
+        tail1 = json.loads((hand / "hand.json").read_text())["tail"]
+        import ingest                                     # the states' names, named once (ingest)
         no_facts01 = not facts.exists()
         r2 = phase("sync", "a" * 40)                      # the archive whole; the ledger behind
         no_facts2 = not facts.exists()
@@ -3866,9 +3867,11 @@ def _fill_rig(check, tmp, py):
     check("A CANDIDATE'S OWN PASS THAT CANNOT READ THE ANSWERING RELEASE'S LOCATIONS SAYS SO AND IT WAITS, READ BACK FROM A REAL PROCESS: not knowing what is new, it holds "
           "nothing new and writes nothing - its words what the ask got (HTTP 503), so a person reading the status sees the cause",
           r0[0] is False and "did not say its locations" in r0[1] and "HTTP 503" in r0[1] and not r0[2], r0)
-    check("A CANDIDATE'S OWN PASS WAITS ON AN ARCHIVE SHORT OF A SESSION THAT HAS CLOSED, READ BACK FROM A REAL PROCESS: the session its vendor had not posted when its "
-          "writer asked (awaiting, in the asker's memory) is missing to every other process - the archive's writer's, a wait in words, no facts, nothing written",
-          r1[0] is False and "the archive it reads is behind its writer" in r1[1] and no_facts01 and not r1[2], r1)
+    check("A CANDIDATE'S OWN PASS READS THE NEWEST SESSION AS ITS WRITER LEFT IT, READ BACK FROM A REAL PROCESS: the session its vendor had not posted when its "
+          "writer asked is awaiting the feed to every process (the ingest's record of the feed's answer), one closed and not settled is not expected - neither is a "
+          "wait on the archive: the pass goes through the last session held and waits on what is behind its writer (the ledger), no facts, nothing written",
+          r1[0] is False and "the archive it reads is behind" not in r1[1] and "the cache it reads is behind its writer" in r1[1] and no_facts01 and not r1[2]
+          and [e_["state"] for e_ in tail1] in ([ingest.AWAITING], [ingest.NOT_SETTLED]), (r1, tail1))
     check("A CANDIDATE'S OWN PASS WAITS ON A LEDGER BEHIND THE STORE, READ BACK FROM A REAL PROCESS: a ticker whose record in the identity ledger stops before a leap "
           "in its newest sessions is the ledger's holder's to ask - the pass waits in words, writes no facts and nothing it does not hold (never facts whose newest "
           "candles belong to no security)",

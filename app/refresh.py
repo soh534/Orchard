@@ -34,6 +34,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 RETRY_S = 300                                  # the refresher's cadence = how soon a failed pass is retried
+OVERDUE_S = 2 * RETRY_S                        # a session's ask due longer than this is overdue: past the pass under way and the next one
 RELOAD_EXIT = 3                                # 'code changed - start me again' (the supervisor's RELOAD_EXIT, the server's, the trader's)
 sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library
 import env  # noqa: E402,F401                  # before any native library, and it stands this process where its starter named it (env.stand_as)
@@ -587,7 +588,7 @@ def reach(now=None, store=None, through=_UNSET):
     try:
         st = store if store is not None else ingest.store_status()
     except Exception as e:                                     # even the store's own read failing is a status
-        st = {"expected": 0, "present": 0, "missing": [], "through": None, "calendar_through": None, "target": str(ingest.latest_expected_session())}
+        st = {"expected": 0, "present": 0, "missing": [], "tail": [], "through": None, "target": str(ingest.latest_expected_session())}
         said = _read_failed("store", e, now)
     through = dataset_through() if through is _UNSET else through
     target = st["target"]
@@ -598,7 +599,8 @@ def reach(now=None, store=None, through=_UNSET):
     d = {"through": through, "target": target, "checked": now.isoformat(timespec="seconds"),
          "schedule": cal.schedule(k_now - SCHEDULE_BACK + 1, k_now + SCHEDULE_AHEAD + 1),   # THE PAGE'S SESSIONS (2026-10-02): the exchange's own, early closes and holidays - the browser keeps no calendar
          "store": {"expected": st["expected"], "present": st["present"], "missing": missing, "missing_first": holes,
-                   "through": st["through"], "calendar_through": st.get("calendar_through"), "splits_read": int(st.get("splits_read") or 0)},
+                   "through": st["through"], "tail": st["tail"][:3], "tail_n": len(st["tail"]), "tail_said": ingest.tail_said(st["tail"]),
+                   "splits_read": int(st.get("splits_read") or 0)},   # THE SESSIONS AFTER THE LAST HELD, each with its state and moment (ingest.store_status), and their words in the one table (ingest.tail_said)
          "error": said}
     if said:
         d["state"] = "failed"
@@ -615,7 +617,7 @@ def reach(now=None, store=None, through=_UNSET):
     else:
         d["state"] = "waiting"
         d["note"] = (f"the store is missing {missing} session(s) ({', '.join(holes)}{'…' if missing > len(holes) else ''}); the dataset cannot rebuild until they land"
-                     if missing else f"{target} not posted by Polygon yet")
+                     if missing else d["store"]["tail_said"])
     return d
 
 
@@ -643,6 +645,10 @@ def status(now=None, store=None, through=_UNSET, facts=None, edgar=None):
     emissing = int(ed.get("earn_missing") or 0) + int(ed.get("quarters_missing") or 0)
     err = _w["error"] or d["error"] or said
     through, st = d["through"], d["store"]
+    late = [e for e in st["tail"] if e["state"] == ingest.NOT_ASKED and (now - _dt.datetime.fromisoformat(e["at"])).total_seconds() > OVERDUE_S]
+    if late and not err:                                       # AN ASK OVERDUE IS THE REFRESH'S FAULT, said where its faults are said (never kept as the work's last error: derived again at every status)
+        err = {"where": "sync", "msg": "the ask of %s is overdue: due since %s, the refresh asks every %d min" % (late[0]["session"], late[0]["at"].replace("T", " "), RETRY_S // 60),
+               "when": now.isoformat(timespec="seconds")}
     d.update({"facts": {"expected": fx.get("expected", 0), "present": fx.get("present", 0), "missing": fmissing, "missing_first": list(fx.get("missing_first") or [])[:3]},
               "edgar": {"expected": ed.get("expected", 0), "earn_missing": int(ed.get("earn_missing") or 0), "quarters_missing": int(ed.get("quarters_missing") or 0)},
               "activity": phase or "idle",
@@ -719,7 +725,7 @@ def _selftest():
     fails = []
     paths._GRANT = frozenset({paths.WORLD_SAID, paths.KEPT_WORD})   # the passes below stand as the refresh's duty does, holding what it writes, on the rig's own state
     now = _dt.datetime(2026, 8, 18, 18, 0, 0)
-    base = {"expected": 2167, "present": 2167, "missing": [], "through": "2026-08-17", "calendar_through": "2026-08-17", "target": "2026-08-17"}
+    base = {"expected": 2167, "present": 2167, "missing": [], "tail": [], "through": "2026-08-17", "target": "2026-08-17"}
     saved = dict(_w)
     FX = {"expected": 24000, "present": 24000, "missing": 0, "missing_first": []}   # facts complete unless a case says otherwise
     ED = {"expected": 692, "earn_present": 692, "earn_missing": 0, "quarters_present": 692, "quarters_missing": 0}   # EDGAR stores complete unless a case says otherwise
@@ -778,11 +784,11 @@ def _selftest():
         try:
             XT._PINNED = str(XT.et("2025-12-13", "00:00") // 1_000_000)
             ingest_r.edgar_status = ingest_r.facts_status = list_r.read = raises
-            r_at = reach(store=dict(base, through="2025-12-12", calendar_through="2025-12-12", target="2025-12-12"), through="2025-12-12")
+            r_at = reach(store=dict(base, through="2025-12-12", target="2025-12-12"), through="2025-12-12")
             ingest_r.store_status = raises
             r_bad = reach(through="2025-12-12")
             ingest_r.store_status = was_r[2]
-            r_next = reach(store=dict(base, through="2025-12-12", calendar_through="2025-12-12", target="2025-12-12"), through="2025-12-12")
+            r_next = reach(store=dict(base, through="2025-12-12", target="2025-12-12"), through="2025-12-12")
         finally:
             XT._PINNED = pin_was
             ingest_r.edgar_status, ingest_r.facts_status, ingest_r.store_status, list_r.read = was_r
@@ -810,10 +816,18 @@ def _selftest():
         s = status(now, facts=FX, edgar=ED, store=base, through="2026-08-17")
         if s["state"] != "current" or s["note"] != "" or s["error"] is not None:
             fails.append(f"current: {s}")
-        # waiting: target closed, calendar has no bar yet
-        s = status(now, facts=FX, edgar=ED, store=dict(base, target="2026-08-18"), through="2026-08-17")
-        if s["state"] != "waiting" or "2026-08-18 not posted" not in s["note"]:
-            fails.append(f"waiting: {s['state']} {s['note']}")
+        # fault - until an ask is due longer than the refresh's cadence allows (OVERDUE_S), the refresh's own fault, said where its faults are
+        import ingest
+        tail_of = lambda state, at: [{"session": "2026-08-18", "state": state, "at": at}]
+        for state_w, at_w, want_w in ((ingest.NOT_SETTLED, "2026-08-18T05:30:00", "2026-08-18 settles at 08-18 05:30"),
+                                      (ingest.NOT_ASKED, (now - _dt.timedelta(seconds=60)).isoformat(timespec="seconds"), "2026-08-18 not asked yet (due since 08-18 17:59)"),
+                                      (ingest.AWAITING, "2026-08-18T17:58:00", "2026-08-18 not posted by the feed when asked at 08-18 17:58")):
+            s = status(now, facts=FX, edgar=ED, store=dict(base, target="2026-08-18", tail=tail_of(state_w, at_w)), through="2026-08-17")
+            if s["state"] != "waiting" or want_w not in s["note"] or s["error"] is not None or s["store"]["tail_said"] != ingest.tail_said(tail_of(state_w, at_w)):
+                fails.append(f"waiting, {state_w}: {s['state']} {s['note']} {s['error']}")
+        s = status(now, facts=FX, edgar=ED, store=dict(base, target="2026-08-18", tail=tail_of(ingest.NOT_ASKED, (now - _dt.timedelta(seconds=OVERDUE_S + 60)).isoformat(timespec="seconds"))), through="2026-08-17")
+        if s["state"] != "failed" or "the ask of 2026-08-18 is overdue" not in s["note"] or (_w["error"] or {}).get("msg", "").find("overdue") >= 0:
+            fails.append(f"AN ASK OVERDUE IS THE REFRESH'S FAULT, said where its faults are and never kept: {s['state']} {s['note']} {_w['error']}")
         # behind: store ahead of the dataset, idle
         s = status(now, facts=FX, edgar=ED, store=dict(base, through="2026-08-18", target="2026-08-18"), through="2026-08-17")
         if s["state"] != "behind":
@@ -966,11 +980,11 @@ def _selftest():
         if "Polygon 503 (rigged)" not in said_raised:
             fails.append(f"A PASS THAT RAISES IS SAID AT ONCE: the refresh's round word is not failing: {_rnd.failing()}")
         # a stale sync error must not outlive a CLEAN sync: previous pass failed (HTTP 502), this pass's sync is clean but the
-        # target is merely unposted (store incomplete -> the worker returns before build) -> the state is 'waiting', not 'failed'
+        # store has a hole it waits on (the worker returns before build) -> the state is 'waiting', not 'failed'
         _w["error"] = {"where": "sync", "msg": "2026-08-18: HTTP 502", "when": now.isoformat()}
         real_sync, real_store, real_stands, real_through = ingest.sync, ingest.store_status, globals()["_world_stands"], globals()["dataset_through"]
         ingest.sync = lambda progress=None: {"errors": [], "changed": False}
-        ingest.store_status = lambda root=None, target=None: dict(base, missing=["2026-08-18"], target="2026-08-18")
+        ingest.store_status = lambda root=None, target=None: dict(base, present=2166, missing=["2026-08-15"], target="2026-08-17")
         globals()["dataset_through"] = lambda: "2026-08-17"   # a hand world stands, whatever the machine holds
         globals()["_world_stands"] = lambda: None          # ...and its derivations are a hand's: the machine's memberships, cubes and files are the refresh's own work, never a rig's
         try:
@@ -978,11 +992,30 @@ def _selftest():
         finally:
             ingest.sync, ingest.store_status = real_sync, real_store
             globals()["_world_stands"], globals()["dataset_through"] = real_stands, real_through
-        s = status(now, facts=FX, edgar=ED, store=dict(base, missing=["2026-08-18"], target="2026-08-18"), through="2026-08-17")
+        s = status(now, facts=FX, edgar=ED, store=dict(base, present=2166, missing=["2026-08-15"], target="2026-08-17"), through="2026-08-14")
         if s["state"] != "waiting" or s["error"] is not None:
             fails.append(f"stale sync error survived a clean sync: {s['state']} {s['error']}")
         if "refresh" in _rnd.failing():
             fails.append(f"...and the next pass that ends without raising clears it: {_rnd.failing()}")
+        # A PASS THAT DOES NOT HOLD THE ARCHIVE WAITS ON IT FOR A HOLE ALONE: a session after the last held (not asked yet, awaiting the feed)
+        # is its writer's to ask and blocks nothing - the pass goes on, its world through the last held; a session lacking before the last
+        # held is paths.Behind("archive")
+        real = (ingest.store_status, globals()["dataset_stale"], globals()["_world_stands"], globals()["dataset_through"], paths._GRANT)
+        paths._GRANT = frozenset({paths.KEPT_WORD})
+        globals()["dataset_stale"], globals()["_world_stands"], globals()["dataset_through"] = (lambda: True), (lambda: None), (lambda: "2026-08-17")
+        behind_w = []
+        try:
+            for case_w, st_w in (("tail", dict(base, tail=tail_of(ingest.NOT_ASKED, "2026-08-18T05:30:00"), target="2026-08-18")),
+                                 ("hole", dict(base, present=2166, missing=["2026-08-15"], target="2026-08-17"))):
+                ingest.store_status = lambda root=None, target=None, st_w=st_w: st_w
+                _w["error"] = None
+                _worker()
+                behind_w.append((case_w, (_w["error"] or {}).get("behind")))
+            _w["error"] = None
+        finally:
+            ingest.store_status, globals()["dataset_stale"], globals()["_world_stands"], globals()["dataset_through"], paths._GRANT = real
+        if behind_w != [("tail", None), ("hole", "archive")]:
+            fails.append(f"A PASS THAT DOES NOT HOLD THE ARCHIVE WAITS ON IT FOR A HOLE ALONE: {behind_w}")
         # THE CANDLES THAT MUST EXIST (2026-10-08): a clean sync with a current dataset asks the universe's 1-minute candles, once a pass
         asked_c = []
         real = (ingest.sync, ingest.store_status, ingest.sync_candles, globals()["dataset_stale"], globals()["candle_stretches"], globals()["_world_stands"])
