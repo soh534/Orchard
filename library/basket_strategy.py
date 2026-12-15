@@ -458,7 +458,7 @@ def _selftest():
     MB = Membership([(dend(days[0]), ["A", "B", "C"])])               # a group chosen at day 0's end: bought and held from there (prices flat to day 4: its weights equal at the first entry)
     out = run_basket(rule_basket(L, MB, XN(rule), follow="hold"), src, cal, end=XT.stretch(cal, None, days[-1])[1])
     tr = out["trades"]
-    lab = lambda m: None if m is None else XT.wall(m)[:10]                   # a session's open as the rig's day
+    lab = lambda m: None if m is None else XT.label_at(cal, m)               # a session's open as the rig's day: the calendar's label
     got = [(lab(t["entry"]), lab(t["exit"]), round(t["value"] - 1, 10), t["stopped"]) for t in tr]
     wA, wC = 1.15 / (1.15 + 1.18), 1.18 / (1.15 + 1.18)                 # the second entry by the line's weights since the birth: A 11.5 / 10, C 59 / 50 (B did not trade that day)
     want = [(days[4], days[6], round((1.1 + 0.95 + 1.1) / 3 - 1, 10), []), (days[8], days[11], round(wA * 1.05 + wC * 66 / 60 - 1, 10), ["C"])]

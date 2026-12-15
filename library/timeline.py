@@ -902,7 +902,7 @@ def _selftest():
         days.append(dy)
         fine += mm
         px = dy["c"]
-    per = {d: len([m for m in fine if XT.wall(m["t"])[:10] == d]) for d in dates}
+    per = {d: len([m for m in fine if XT.label_at(cal, m["t"]) == d]) for d in dates}
     src = TapeSource({"T": [(DAY, days), (FINE, fine)]})
     midnight = lambda d: XT.stretch(cal, d, d)[1]                                 # the end of trading day d: the next midnight
     clock = Clock(XT.et("2024-01-04", "11:00"))
@@ -921,7 +921,7 @@ def _selftest():
     chk("5-minute candles counted from the open: 18 of today's have ended by 11:00, the last 10:55-11:00",
         len(v5) == 18 and XT.wall(v5[-1]["t"]) == "2024-01-04 10:55" and XT.wall(v5[-1]["t_end"]) == "2024-01-04 11:00")
     sf = door.so_far("T", DAY)
-    tm = [m for m in fine if XT.wall(m["t"])[:10] == "2024-01-04" and m["t"] < XT.et("2024-01-04", "11:00")]
+    tm = [m for m in fine if XT.label_at(cal, m["t"]) == "2024-01-04" and m["t"] < XT.et("2024-01-04", "11:00")]
     chk("the trading day's candle so far at 11:00: built from today's finest candles ended by now (its own record is not there before its end) - the first open, the highest high, the last close",
         sf is not None and abs(sf["o"] - tm[0]["o"]) < 1e-12 and abs(sf["h"] - max(m["h"] for m in tm)) < 1e-12 and abs(sf["c"] - tm[-1]["c"]) < 1e-12
         and sf["t_end"] == clock.now and sf["t_close"] == cal.close("2024-01-04"), str(sf and (sf["o"], sf["c"])))

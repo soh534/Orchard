@@ -147,13 +147,15 @@ def _sic_sector(sic):
 
 
 def _reaction_anchor(ev):
-    """(ET date, after_close?) for one earnings 8-K: the release time in exchange time and whether it was after that session's close (the calendar's: an early close at 13:00)."""
+    """(trading day, after_close?) for one earnings 8-K: the trading day the release was begun in (the calendar's: the day holding it, or
+    between two days the one before) and whether it came after that day's session closed (an early close at 13:00) - a release in no
+    trading day trades on the next."""
     acc = ev.get("acc")
     if acc:
-        et = datetime.fromisoformat(acc.replace("Z", "+00:00")).astimezone(XT.ET)
-        d = et.strftime("%Y-%m-%d")
+        t = XT.inst(datetime.fromisoformat(acc.replace("Z", "+00:00")))
         cal = XT.Calendar.xnys()
-        return d, (not cal.has(d)) or XT.inst(et) >= cal.close(d)        # after the session's own close (an early close at 13:00); a day with no session trades on the next
+        pa = XT.parts_at(cal, t)
+        return cal.session_of(t)[0], pa is None or t >= pa[2]
     return ev.get("d"), True                         # no timestamp -> assume after-close on the filing date
 
 

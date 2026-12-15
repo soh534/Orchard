@@ -296,7 +296,7 @@ def alpha(book, ticker, source, end, cal=None):
     rows = []
     for od in res.book.orders:
         if od.kind != "MOO" or od.children or od.session != nxt:
-            raise RuntimeError("book %s: %s: the model rests a %s %s for %s at %s's close - the trader places market-on-open orders for the next session only, so far" % (book.name, ticker, od.side, od.kind, XT.wall(od.session)[:10], XT.wall(end)))
+            raise RuntimeError("book %s: %s: the model rests a %s %s for %s at %s's close - the trader places market-on-open orders for the next session only, so far" % (book.name, ticker, od.side, od.kind, XT.label_at(cal, od.session), XT.wall(end)))
         rows.append({"side": od.side, "type": "MOO", "level": None, "pct": None, "floor": None, "why": od.why, "children": []})
     return rows, res.book.pos > 1e-12
 
@@ -455,7 +455,7 @@ def window(decided, at, cal=None):
     o = XT.next_session(cal, decided)[0]
     if o != XT.next_session(cal, XT.stamped(at))[0]:
         raise Late("decided at %s for the open of %s, which passed at %s; going out at %s - nothing is sent, the book decides again at the next close"
-                   % (XT.wall(decided), XT.wall(o)[:10], XT.wall(o)[11:], at))
+                   % (XT.wall(decided), XT.label_at(cal, o), XT.wall(o)[11:], at))
 
 
 def risk(book, state, orders, marks, filled=()):

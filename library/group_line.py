@@ -1019,7 +1019,7 @@ def _selftest():
                         agree += int(b_ is not None and a_ == b_)
                         differ += int(not (b_ is not None and a_ == b_))
                     elif b_ is not None and a_ == a_ and a_ != b_:
-                        said.append("%s at %s: its chart read %s (%d), the group's A B C (%d)" % (t, XT.wall(int(ends_g[c_]))[:10], " ".join(own_group), a_, b_))
+                        said.append("%s at the candle ending %s: its chart read %s (%d), the group's A B C (%d)" % (t, XT.wall(int(ends_g[c_])), " ".join(own_group), a_, b_))
             chk("THE SEAM OF A PLACE: where the charted group (A B C) is the name's own group at a candle, its place on its own chart equals its line in the group's each (%d candles, none apart); where not, they differ and say which group each read (%s)" % (agree, "; ".join(said[:3])),
                 agree >= 8 and differ == 0 and len(said) >= 3, (agree, differ, said))
         finally:

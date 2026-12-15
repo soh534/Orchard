@@ -130,7 +130,7 @@ def earn_events(ticker, cands):
         except Exception:
             q = []
         g = fundq.guidance(dq.ticker_now(m))
-        close_of = {c["label"][:10]: c["c"] for c in _c.candles(ticker, dq.SIZE)}   # the reaction day's RAW close, whatever the shown size or lens — a P/E is a real-price fact (on an own-moves chart the drawn closes are residual dollars; a P/E off them would be a fake multiple)
+        close_of = {XT.label_at(XT.Calendar.xnys(), c["t"] * 1_000_000): c["c"] for c in _c.candles(ticker, dq.SIZE)}   # the reaction day's RAW close, whatever the shown size or lens — a P/E is a real-price fact (on an own-moves chart the drawn closes are residual dollars; a P/E off them would be a fake multiple)
         claimed = set(); MAXLAG = 140
         for d in sorted(tpos):
             best = None

@@ -526,7 +526,7 @@ def last_close(src, name, e, cal):
     what a security held outright stands at after it (strategy.held_outright, the benchmark)."""
     recs = src.records(name)
     for k, op, cl in XT.sessions_closed_by(cal, e):
-        levels = _Levels(recs, k, op, cl)
+        levels = _Levels(recs, k, XT.label_at(cal, op), op, cl)
         if levels.get(0) is not None:
             top = levels.day(0)
             whole = np.flatnonzero((top["start"] <= op) & (top["end"] >= cl))
@@ -619,14 +619,14 @@ def place(book, od, T, cal):
         if od.session is None:
             od.session = XT.next_session(cal, T)[0]
         elif od.session <= T:
-            raise TL.IllegalOrder("a market-on-open for %s placed at %s, after that open" % (XT.wall(od.session)[:10], XT.wall(T, True)))
+            raise TL.IllegalOrder("a market-on-open for %s placed at %s, after that open" % (XT.label_at(cal, od.session), XT.wall(T, True)))
     elif od.kind == "MOC":
         if od.session is None:
             od.session = XT.session_for_close(cal, T)[0]
         else:
             cutoff = XT.session_at(cal, od.session)[1] - XT.MOC_CUTOFF
             if cutoff < T:
-                raise TL.IllegalOrder("a market-on-close for %s placed at %s, after its cutoff %s" % (XT.wall(od.session)[:10], XT.wall(T, True), XT.wall(cutoff)))
+                raise TL.IllegalOrder("a market-on-close for %s placed at %s, after its cutoff %s" % (XT.label_at(cal, od.session), XT.wall(T, True), XT.wall(cutoff)))
     elif od.tif == "DAY" and od.session is None:
         od.session = (XT.session_at(cal, T) or XT.next_session(cal, T))[0]
     book.seq += 1
@@ -707,18 +707,18 @@ def open_moments(name, spans, src, cal):
             out.append(None)
             continue
         k, op, cl = first
-        out.append(open_moment(_Levels(recs, k, op, cl), max(int(t), int(op))))
+        out.append(open_moment(_Levels(recs, k, XT.label_at(cal, op), op, cl), max(int(t), int(op))))
     return out
 
 
 class _Levels:
-    """THE RECORDS HOLDING ONE SESSION, largest first: trading day k and its session [op, cl), the levels' own - every reader of the session
-    (its largest record, the walk into a finer one, the moment its open was set) reads k, op and cl here, so what a day was read for and
-    what it is kept as cannot disagree. Each record is asked only when a candle is opened into it (asking a finer record about a day a
+    """THE RECORDS HOLDING ONE SESSION, largest first: trading day k, its label and its session [op, cl), the levels' own - every reader of
+    the session (its largest record, the walk into a finer one, the moment its open was set, a halt's words) reads k, the label, op and cl
+    here, so what a day was read for and what it is kept as cannot disagree. Each record is asked only when a candle is opened into it (asking a finer record about a day a
     larger candle settles costs a lookup of what it holds)."""
 
-    def __init__(self, recs, k, op, cl):
-        self.k, self.op, self.cl = k, op, cl
+    def __init__(self, recs, k, label, op, cl):
+        self.k, self.label, self.op, self.cl = k, label, op, cl
         self._recs, self._got, self._next = recs, [], 0
         self._days = {}
 
@@ -739,7 +739,7 @@ class _Levels:
 
 
 def _session(b, name, k, op, cl, t0, t1, recs, finest, cal, mode, unclear, stats=None):
-    levels = _Levels(recs, k, op, cl)                         # the records holding the session, largest first
+    levels = _Levels(recs, k, XT.label_at(cal, op), op, cl)    # the records holding the session, largest first
     bb = b.clone()
     if levels.get(0) is None:                                 # the name did not trade this session: nothing fills; its session orders go at the close
         if cl <= t1:
@@ -749,7 +749,7 @@ def _session(b, name, k, op, cl, t0, t1, recs, finest, cal, mode, unclear, stats
     whole = np.flatnonzero((top["start"] <= op) & (top["end"] >= cl))
     auction = float(top["c"][whole[0]]) if len(whole) else None   # the closing auction: the close of the candle that holds the whole session
     if cl <= t1 and auction is None and any(od.kind == "MOC" and od.session == op for od in bb.orders):
-        raise Halt("%s %s: no closing price for a market-on-close (no stored candle holds the whole session)" % (name, XT.wall(op)[:10]))
+        raise Halt("%s %s: no closing price for a market-on-close (no stored candle holds the whole session)" % (name, levels.label))
     bb, assumed = _level(bb, name, levels, 0, max(op, t0), min(cl, t1), finest, mode, unclear, stats, cols=top)
     if cl <= t1:
         close_auction(bb, op, {"c": auction}, cl)
@@ -793,9 +793,9 @@ def _level(b, name, levels, i, lo, hi, finest, mode, unclear, stats, cols=None):
             continue
         if not any(_reachable(od, cnd["o"], cnd["h"], cnd["l"], ctx) for od in b.orders):
             if any(od.kind == "TRAIL" and ((od.side == "SELL" and cnd["h"] > od.peak) or (od.side == "BUY" and cnd["l"] < od.peak)) for od in b.orders):
-                raise Halt("%s %s: no finer candles - a trailing stop's peak moves inside this candle and only its finer candles say where to" % (name, XT.wall(session)[:10]))
+                raise Halt("%s %s: no finer candles - a trailing stop's peak moves inside this candle and only its finer candles say where to" % (name, levels.label))
             continue
-        raise Halt("%s %s: no finer candles - an order is reached inside this candle and only its finer candles can say where it filled" % (name, XT.wall(session)[:10]))
+        raise Halt("%s %s: no finer candles - an order is reached inside this candle and only its finer candles can say where it filled" % (name, levels.label))
     return b, assumed
 
 
@@ -1090,7 +1090,7 @@ def _selftest():
         trailed += any(f["kind"] == "TRAIL" for f in outs["auto"][0].fills)
         for f in outs["auto"][0].fills:
             if f["coarse"]:
-                inside_t = inside_t and days[XT.wall(f["session"])[:10]]["l"] - 1e-9 <= f["price"] <= days[XT.wall(f["session"])[:10]]["h"] + 1e-9
+                inside_t = inside_t and days[XT.label_at(cal, f["session"])]["l"] - 1e-9 <= f["price"] <= days[XT.label_at(cal, f["session"])]["h"] + 1e-9
             else:
                 m_ = next(x for x in fine if x["t"] == f["t"])
                 inside_t = inside_t and m_["l"] - 1e-9 <= f["price"] <= m_["h"] + 1e-9
@@ -1163,7 +1163,7 @@ def _selftest():
             return dict(self._c)
     class _L(_Levels):                                         # the records holding the day, largest first (the day's reads the levels' own: day)
         def __init__(self, *rs):
-            super().__init__(rs, 0, op, cl)                    # the session the levels' own: day 0, its open and close
+            super().__init__(rs, 0, XT.label_at(cal, op), op, cl)   # the session the levels' own: day 0, its label, its open and close
             self._rs = rs
         def get(self, i):
             return self._rs[i] if i < len(self._rs) else None

@@ -2660,7 +2660,7 @@ def _selftest():
     RX = "close~sX/1D~/~close~sY/1D"
     rule_r = {"buy": [{"while": [W(RX, "above", {"src": "sma:2(" + RX + ")"})]}], "sell": [{"while": [W(RX, "below", {"src": "sma:2(" + RX + ")"})]}]}
     rr_ = run_rule("T", XR(rule_r, "next_open", "next_open"), src_r, cal, end=_rig_end(cal, rd[-1]))[0]
-    got_r = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in rr_["result"].fills]
+    got_r = [(rd.index(XT.label_at(cal, f["t"])), f["side"]) for f in rr_["result"].fills]
     ratio_days = [k for k in range(len(rd)) if k != 4]                                 # the days both sides have
     rat = [x_cl[k] / y_cl[k] for k in ratio_days]
     sma2 = [None] + [(rat[j] + rat[j - 1]) / 2 for j in range(1, len(rat))]
@@ -2680,7 +2680,7 @@ def _selftest():
     RN = "sma:1(" + RX + ")~/~sma:2(" + RX + ")"
     rule_n = {"buy": [{"while": [W(RN, "above", {"num": 1})]}], "sell": [{"while": [W(RN, "below", {"num": 1})]}]}
     rn_ = run_rule("T", XR(rule_n, "next_open", "next_open"), src_r, cal, end=_rig_end(cal, rd[-1]))[0]
-    got_n = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in rn_["result"].fills]
+    got_n = [(rd.index(XT.label_at(cal, f["t"])), f["side"]) for f in rn_["result"].fills]
     chk("A RATIO WHOSE SIDES ARE MACHINES OVER A RATIO OF TWO SOURCES: the engine reads each source where it lives at every depth, so the fills are the same as the plain ratio against its SMA 2 by hand (it would be none at all if the sources were lost: X / X is 1)",
         got_n == want_r and I.securities(RN) == {"X", "Y"} and I.split_source(RN)[1] is None, (got_n, want_r))
     v_n = vocabulary(RN, "T")
@@ -2690,7 +2690,7 @@ def _selftest():
     pois_r = {"T": tape_r["T"], "X": [dict(r_, c=r_["c"] * 0.3, o=r_["o"] * 0.3, h=r_["h"] * 0.3, l=r_["l"] * 0.3, vw=r_["vw"] * 0.3) if i_ > KP else r_ for i_, r_ in enumerate(tape_r["X"])],
               "Y": [dict(r_, c=r_["c"] * 2, o=r_["o"] * 2, h=r_["h"] * 2, l=r_["l"] * 2, vw=r_["vw"] * 2) if rd.index(r_["date"]) > KP else r_ for r_ in tape_r["Y"]]}
     rp_ = run_rule("T", XR(rule_r, "next_open", "next_open"), tape_of(pois_r), cal, end=_rig_end(cal, rd[-1]))[0]
-    got_p = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in rp_["result"].fills]
+    got_p = [(rd.index(XT.label_at(cal, f["t"])), f["side"]) for f in rp_["result"].fills]
     chk("THE FUTURE CANNOT REACH A RATIO'S DECISION: both sides rewritten after day 6 (X cut to a third, Y doubled: the ratio collapses) - the fills through day 6 and the side decided at day 6's close are the same",
         [f_ for f_ in got_r if f_[0] <= KP + 1] == [f_ for f_ in got_p if f_[0] <= KP + 1] and got_r != got_p, (got_r, got_p))
     bad_r = None
@@ -2709,10 +2709,10 @@ def _selftest():
     rule_g = {"buy": [{"while": [W("close", "above", {"num": 10})]}], "sell": [{"while": [W("close", "below", {"num": 10})]}]}
     in_days = {gd[1], gd[2], gd[3]}
     was_member, was_names = _sel.member_at, _sel.universe_names
-    _sel.member_at = lambda kind, name, t: XT.wall(int(t) - 1)[:10] in in_days
+    _sel.member_at = lambda kind, name, t: XT.label_at(cal, int(t) - 1) in in_days
     _sel.universe_names = lambda u: list(dict.fromkeys({"T@old": "T"}.get(t, t) for t in u["list"]))   # the hand world: T@old an id of a piece of T's record, every other id its record's own
     try:
-        fills_g = lambda u: [(gd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", dict(XR(rule_g, "next_open", "next_open"), universe=u, slots=1), tape_of(tape_g), cal, end=_rig_end(cal, gd[-1]))[0]["result"].fills]   # XR keeps the lines alone: the universe added after
+        fills_g = lambda u: [(gd.index(XT.label_at(cal, f["t"])), f["side"]) for f in run_rule("T", dict(XR(rule_g, "next_open", "next_open"), universe=u, slots=1), tape_of(tape_g), cal, end=_rig_end(cal, gd[-1]))[0]["result"].fills]   # XR keeps the lines alone: the universe added after
         got_g = fills_g({"kind": "sp500"})
         got_l = fills_g({"list": ["T"]})
         got_n = fills_g({"list": ["U"]})
@@ -2759,16 +2759,16 @@ def _selftest():
     try:
         tape_r = {"T": [{"date": d, "o": float(v), "h": float(v), "l": float(v), "c": float(v), "v": 1000, "vw": float(v)} for d, v in zip(rd, r_cl["T"])]}
         rule_r = {"buy": [{"while": [W("rank~usp500(sma:2(dollars))", "top", {"num": 1})]}], "sell": [{"while": [W("rank~usp500(sma:2(dollars))", "nottop", {"num": 1})]}]}
-        got_r = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_r, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
+        got_r = [(rd.index(XT.label_at(cal, f["t"])), f["side"]) for f in run_rule("T", XR(rule_r, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
         rule_e = {"buy": [{"when": W("rank~usp500(sma:2(dollars))", "enter", {"num": 1})}], "sell": [{"when": W("rank~usp500(sma:2(dollars))", "leave", {"num": 1})}]}
-        got_e = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_e, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
+        got_e = [(rd.index(XT.label_at(cal, f["t"])), f["side"]) for f in run_rule("T", XR(rule_e, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
         # FROM THE BOTTOM, the same chip: T's place counted from the smallest - 1, 2, 3, 3, 3, 1 (10 ties A: both last, both 1st from the
         # bottom), 1 at slots 1..7 -> within the bottom 1 at slot 1 (bought at 2's open), outside at 2 (sold at 3's), within at 6 (bought at 7's)
         rule_b = {"buy": [{"while": [W("rank~usp500(sma:2(dollars))", "bottom", {"num": 1})]}], "sell": [{"while": [W("rank~usp500(sma:2(dollars))", "notbottom", {"num": 1})]}]}
-        bottom_run = lambda: [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_b, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
+        bottom_run = lambda: [(rd.index(XT.label_at(cal, f["t"])), f["side"]) for f in run_rule("T", XR(rule_b, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
         got_b = bottom_run()
         rule_be = {"buy": [{"when": W("rank~usp500(sma:2(dollars))", "enter_bottom", {"num": 1})}], "sell": [{"when": W("rank~usp500(sma:2(dollars))", "leave_bottom", {"num": 1})}]}
-        bottom_moments = lambda: [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_be, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
+        bottom_moments = lambda: [(rd.index(XT.label_at(cal, f["t"])), f["side"]) for f in run_rule("T", XR(rule_be, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
         got_be = bottom_moments()
         g_ = globals()
         ends_was = g_["FROM_BOTTOM"]
@@ -2805,9 +2805,9 @@ def _selftest():
     GT = _grp.tag({"g": "cluster", "set": "sp500", "window": 3, "res": "1D"})
     try:
         rule_gi = {"buy": [{"while": [W("rank" + GT + "(sma:2(dollars))", "top", {"num": 1})]}], "sell": [{"while": [W("rank" + GT + "(sma:2(dollars))", "nottop", {"num": 1})]}]}
-        got_gi = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_gi, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
+        got_gi = [(rd.index(XT.label_at(cal, f["t"])), f["side"]) for f in run_rule("T", XR(rule_gi, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
         rule_ga = {"buy": [{"while": [W("grank" + GT + "(sma:2(dollars))", "top", {"num": 1})]}], "sell": [{"while": [W("grank" + GT + "(sma:2(dollars))", "nottop", {"num": 1})]}]}
-        got_ga = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_ga, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
+        got_ga = [(rd.index(XT.label_at(cal, f["t"])), f["side"]) for f in run_rule("T", XR(rule_ga, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
         AG = "close~/~othersgeo" + GT                                              # each member's close over the others of its group: a price over a line that starts at 100, still a price level
         rule_go = {"buy": [{"while": [W("rank" + GT + "(" + AG + ")", "top", {"num": 1})]}], "sell": [{"while": [W("rank" + GT + "(" + AG + ")", "nottop", {"num": 1})]}]}
         try:
@@ -2817,7 +2817,7 @@ def _selftest():
             said_go = str(ex_go)
         RG = "ret:1(" + AG + ")"                                                   # its return over 1 candle: no scale, a place among its peers
         rule_rg = {"buy": [{"while": [W("rank" + GT + "(" + RG + ")", "top", {"num": 1})]}], "sell": [{"while": [W("rank" + GT + "(" + RG + ")", "nottop", {"num": 1})]}]}
-        got_go = [(rd.index(XT.wall(f["t"])[:10]), f["side"]) for f in run_rule("T", XR(rule_rg, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
+        got_go = [(rd.index(XT.label_at(cal, f["t"])), f["side"]) for f in run_rule("T", XR(rule_rg, "next_open", "next_open"), tape_of(tape_r), cal, end=_rig_end(cal, rd[-1]))[0]["result"].fills]
         vg = vocabulary("gvalue" + GT + "(sma:2)~s/1D", "T")
         vocab_ok = vg is not None and "refused" not in vg and vg["family"] == "line" and vg["measures"] == ("group", GT) and vocabulary("rank" + GT + "(sma:2(dollars))~s/1D", "T")["family"] == "rank"
     finally:
@@ -2855,10 +2855,10 @@ def _selftest():
         tape_b = {"T": [{"date": d, "o": 50.0, "h": 50.0, "l": 50.0, "c": 50.0, "v": 1000, "vw": 50.0} for d in bd]}
         rule_b = {"buy": [{"while": [W("breadth:2~usp500", "above", {"num": 0.5})]}], "sell": [{"while": [W("breadth:2~usp500", "below", {"num": 0.5})]}]}
         rb_ = run_rule("T", XR(rule_b, "next_open", "next_open"), tape_of(tape_b), cal, end=_rig_end(cal, bd[-1]))[0]
-        got_b = [(bd.index(XT.wall(f["t"])[:10]), f["side"]) for f in rb_["result"].fills]
+        got_b = [(bd.index(XT.label_at(cal, f["t"])), f["side"]) for f in rb_["result"].fills]
         rule_b2 = {"buy": [{"while": [W("sma:2(breadth:2~usp500)", "above", {"num": 0.6})]}], "sell": [{"while": [W("sma:2(breadth:2~usp500)", "below", {"num": 0.6})]}]}
         rb2_ = run_rule("T", XR(rule_b2, "next_open", "next_open"), tape_of(tape_b), cal, end=_rig_end(cal, bd[-1]))[0]
-        got_b2 = [(bd.index(XT.wall(f["t"])[:10]), f["side"]) for f in rb2_["result"].fills]
+        got_b2 = [(bd.index(XT.label_at(cal, f["t"])), f["side"]) for f in rb2_["result"].fills]
     finally:
         _facts._TABLES.clear()
         _br.MATRIX = None
@@ -2989,7 +2989,7 @@ def _selftest():
     chk("THE SESSION UNDER WAY IS A SESSION: bought at day A's 09:40 open (101 above its 2-candle average at 09:40); day B's 10:00 - 10:05 candle closes at 150, below its average 177.5 - sold at 10:05, inside the session under way; no candle is read past its data (the last stepped ends at 10:45); with day A's data alone the trade stays open",
         gb == [(ub[0] + " 09:40", "BUY"), (ub[1] + " 10:05", "SELL")] and [f[2] for f in runs_b[0]["fills"]] == [102.0, 150.0] and gs == [(ub[0] + " 09:40", "BUY")]
         and last_end == XT.et(ub[1], "10:45"), (gb, gs, XT.wall(last_end)))
-    full_b = [m for m in mins_b if XT.wall(m["t"])[:10] == ub[0]] + [mrow(ub[1], k, j, (blk[ub[1]] + [150.0] * 78)[k]) for k in range(78) for j in range(5)]   # day B's every finest candle, through 15:59 - its trading-day candle not stored
+    full_b = [m for m in mins_b if XT.label_at(cal, m["t"]) == ub[0]] + [mrow(ub[1], k, j, (blk[ub[1]] + [150.0] * 78)[k]) for k in range(78) for j in range(5)]   # day B's every finest candle, through 15:59 - its trading-day candle not stored
     srcF = TL.TapeSource({"T": [(DAY, [day_a]), (FINE, full_b)]})
     r5c = run_rule("T", XR(rb, "next_open", "next_open"), srcF, cal, res="5m", end=_rig_end(cal, ub[1]))[0]
     r1d = run_rule("T", XR(rb, "next_open", "next_open"), srcF, cal, res="1D", end=_rig_end(cal, ub[1]))[0]
@@ -3226,7 +3226,7 @@ def _selftest():
             per_min = busy.get((di, XT.wall(a_)[11:16]), 1000)
             for t_ in range(a_, b_, 60 * 10 ** 9):
                 mins_.append({"t": t_, "o": 100.0, "h": 100.5, "l": 99.5, "c": 100.0, "v": per_min, "vw": 100.0})
-    days3 = [{"date": d, "o": 100.0, "h": 100.5, "l": 99.5, "c": 100.0, "v": sum(m_["v"] for m_ in mins_ if XT.wall(m_["t"])[:10] == d), "vw": 100.0} for d in d3]
+    days3 = [{"date": d, "o": 100.0, "h": 100.5, "l": 99.5, "c": 100.0, "v": sum(m_["v"] for m_ in mins_ if XT.label_at(cal, m_["t"]) == d), "vw": 100.0} for d in d3]
     tape_h = TL.TapeSource({"T": [(DAY, days3), (FINE, mins_)]})
     H1 = XT.size_named(1, "hour")
     per_rule = {"buy": [{"exec": "next_open", "while": [W("volume", "above", {"num": 0.39, "per": DAY})]}],

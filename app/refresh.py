@@ -764,7 +764,7 @@ def reach(now=None, store=None, world_through=_UNSET):
     cal = XT.Calendar.xnys()
     now_ns = XT.now_ns()
     k_now = cal.last_closed(now_ns)
-    sh = ingest.shows(world_through, st, XT.wall(XT.latest_traded(cal, now_ns))[:10])
+    sh = ingest.shows(world_through, st, XT.latest_traded_label(cal, now_ns))   # the trading day the market last traded in (the calendar's)
     d = {"world_through": world_through, "target": target, "checked": now.isoformat(timespec="seconds"),
          "shows": None if sh is None else {k: v for k, v in sh.items() if k != "entry"}, "shows_said": ingest.shows_said(sh, st["tail"]),
          "reaches_said": ingest.reaches_said(world_through, st),

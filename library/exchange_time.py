@@ -37,9 +37,6 @@ ET = ZoneInfo("America/New_York")
 EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 NS = 1_000_000_000      # nanoseconds in a second: every moment is a whole nanosecond since the epoch (UTC)
 MOC_CUTOFF = 600 * NS   # ten minutes before the close: NYSE's market-on-close cutoff (15:50, 12:50 on an early close); Nasdaq's is 15:55, so 15:50 is legal on both
-PRE_START = "00:00"
-                        # the pre-market from midnight to the open, the after-hours from the close to the next midnight - every trade Polygon
-                        # reports on a date belongs to it (prints at 03:59 and 20:00-20:12 exist: 39 of 9.9 million minutes)
 
 
 def inst(t):
@@ -66,15 +63,17 @@ _XNYS, _XNYS_LOCK = [], threading.Lock()          # the process's one New York c
 
 
 class Calendar:
-    """The exchange's sessions: dates (ISO), open and close moments (nanoseconds), in order."""
+    """The exchange's trading days, in order: each its label (an ISO date) and its four moments (nanoseconds) - its start, its open, its
+    close, its end (THE CALENDAR OWNS THE DAY, 2026-12-15: a day's moments are the calendar's, per day, handed in by whoever knows the
+    exchange's hours - xnys(), or a rig's hand calendar; nothing here or outside derives a day's start or end from a clock)."""
 
     def __init__(self, rows):
         rows = sorted(rows)
         self.dates = [r[0] for r in rows]
-        self.opens = [r[1] for r in rows]
-        self.closes = [r[2] for r in rows]
+        self.opens = [r[2] for r in rows]
+        self.closes = [r[3] for r in rows]
+        self._parts = {r[0]: tuple(r[1:5]) for r in rows}
         self._ix = {d: k for k, d in enumerate(self.dates)}
-        self._parts = {}
         self._part_arrays = None
 
     @staticmethod
@@ -88,7 +87,12 @@ class Calendar:
             if not _XNYS:
                 import exchange_calendars as xc
                 sch = xc.get_calendar("XNYS", start="2000-01-01").schedule
-                _XNYS.append(Calendar([(s.strftime("%Y-%m-%d"), inst(r["open"]), inst(r["close"])) for s, r in sch.iterrows()]))
+                rows = []
+                for s, r in sch.iterrows():
+                    date = s.strftime("%Y-%m-%d")
+                    nxt = (dt.date.fromisoformat(date) + dt.timedelta(days=1)).isoformat()
+                    rows.append((date, et(date, "00:00"), inst(r["open"]), inst(r["close"]), et(nxt, "00:00")))
+                _XNYS.append(Calendar(rows))
             return _XNYS[0]
 
     def has(self, date):
@@ -116,10 +120,8 @@ class Calendar:
         return out
 
     def parts(self, date):
-        """A session day's parts as moments: (the pre-market's start, the open, the close, the after-hours' end) - early closes included."""
-        if date not in self._parts:
-            nxt = (dt.date.fromisoformat(date) + dt.timedelta(days=1)).isoformat()
-            self._parts[date] = (et(date, PRE_START), self.open(date), self.close(date), et(nxt, PRE_START))
+        """A trading day's four moments: (its start - the pre-market's -, the open, the close, its end - the after-hours' -), early closes included."""
+        self.index(date)
         return self._parts[date]
 
     def part_arrays(self):
@@ -628,6 +630,17 @@ def latest_traded(cal, now, parts=EVERY_PART):
     """THE LATEST MOMENT THE MARKET WAS TRADING, in the parts of the day shown, at or before `now`: now itself when it lies inside a shown
     part of a trading day, else the end of the last shown part before it (a Saturday: Friday's close with the session alone, Friday's
     midnight with every part; Monday 00:45 with the session alone: Friday's close - the week begun at midnight holds no trade yet)."""
+    return _latest_traded(cal, now, parts)[0]
+
+
+def latest_traded_label(cal, now, parts=EVERY_PART):
+    """THE TRADING DAY THE MARKET LAST TRADED IN, in the parts shown, at or before `now` (2026-12-15, the calendar owns the day): the label
+    of the day latest_traded's moment belongs to - the day traded in at now, or the day whose shown part ended there (a Saturday: Friday)."""
+    return cal.dates[_latest_traded(cal, now, parts)[1]]
+
+
+def _latest_traded(cal, now, parts):
+    """latest_traded's walk: (the moment, the calendar index of the trading day it belongs to)."""
     import numpy as np
     pre, op, cl, post = _day_arrays(cal)
     now = int(now)
@@ -637,11 +650,11 @@ def latest_traded(cal, now, parts=EVERY_PART):
             if not on:
                 continue
             if int(a) <= now < int(b):
-                return now
+                return now, k
             if int(b) <= now:
-                return int(b)
+                return int(b), k
         k -= 1
-    return int(pre[0])
+    return int(pre[0]), 0
 
 
 def newest_window(cal, clock, n, size, parts=EVERY_PART, pool=False, whole=False):
@@ -771,6 +784,20 @@ def day_of(cal, t):
     t = int(t)
     k = bisect.bisect_right(pre, t) - 1
     return k if (k >= 0 and t < post[k]) else -1
+
+
+def label_at(cal, t):
+    """THE LABEL OF THE TRADING DAY HOLDING THE MOMENT t (2026-12-15, the calendar owns the day): the date a person and the archive name
+    it by - day_of, the one rule - or None where t lies in no trading day. A reader naming the day of a moment asks this, never a clock's
+    date of the moment (the day's start need not lie on its own date)."""
+    k = day_of(cal, t)
+    return cal.dates[k] if k >= 0 else None
+
+
+def begun_by(cal, t):
+    """THE LAST TRADING DAY BEGUN BY THE MOMENT t (2026-12-15): its calendar index (_begun for one moment, on the day lists) - the day
+    under way at t, or between two days the one before - -1 before the first. "Today" is this at now: begun_by(cal, now_ns())."""
+    return bisect.bisect_right(_day_lists(cal)[0], int(t)) - 1
 
 
 def spans(cal, t0, t1, size, parts=(True, True, True)):
@@ -1171,7 +1198,7 @@ def _selftest():
         want = sorted({(int(a), int(b)) for a, b in zip(s_, e_) if a >= 0})
         lay &= spans(cal, a0, a1, sz) == want
     s_, e_ = span_many(cal, every, "15m")
-    reg = sorted({(int(a), int(b)) for a, b in zip(s_, e_) if a >= 0 and a >= cal.open(wall(int(a))[:10]) and b <= cal.close(wall(int(a))[:10])})
+    reg = sorted({(int(a), int(b)) for a, b in zip(s_, e_) if a >= 0 and a >= cal.open(label_at(cal, int(a))) and b <= cal.close(label_at(cal, int(a)))})
     lay &= spans(cal, a0, a1, "15m", parts=(False, True, False)) == reg
     chk("the candles laid out over three weeks (spans) are exactly the ones holding each minute in them, at 15 minutes, an hour, a trading day, a week and a month; the session alone keeps the candles inside it", lay)
     one, off = True, []
@@ -1219,6 +1246,23 @@ def _selftest():
     chk("THE TRADING DAY A MOMENT LIES IN (session_of): inside Friday's session and on the Saturday after it, Friday - its label, its start, Monday's start; before the first day's start, none",
         cal_o.session_of(in_fri) == cal_o.session_of(sat) == (fri, cal_o.parts(fri)[0], cal_o.parts(mon)[0]) and cal_o.session_of(cal_o.parts(cal_o.dates[0])[0] - 1) is None,
         (cal_o.session_of(in_fri), cal_o.session_of(sat)))
+    # THE CALENDAR OWNS THE DAY (2026-12-15): a day's four moments are the ones handed in, and every answer of a moment's day reads them -
+    # a hand calendar shaped as the exchanges' days since 2026-12-06 (21:00 the evening before to 20:00), its Monday begun on the Sunday
+    hand = Calendar([(d, et(e, "21:00"), et(d, "09:30"), et(d, "16:00"), et(d, "20:00")) for e, d in (("2026-12-10", "2026-12-11"), ("2026-12-13", "2026-12-14"), ("2026-12-14", "2026-12-15"))])
+    sun, pause, sat_h = et("2026-12-13", "22:00"), et("2026-12-14", "20:30"), et("2026-12-12", "12:00")
+    chk("THE CALENDAR OWNS THE DAY: a hand calendar's day is its four moments handed in (Monday from Sunday 21:00 to 20:00); Sunday 22:00 lies in Monday (label_at, begun_by, parts_at), "
+        "the pause 20:00-21:00 and a Saturday in none, each begun by the day before; the market last traded on Saturday in Friday, on Sunday 22:00 in Monday",
+        hand.parts("2026-12-14") == (et("2026-12-13", "21:00"), et("2026-12-14", "09:30"), et("2026-12-14", "16:00"), et("2026-12-14", "20:00"))
+        and label_at(hand, sun) == "2026-12-14" and hand.dates[begun_by(hand, sun)] == "2026-12-14" and parts_at(hand, sun) == hand.parts("2026-12-14")
+        and label_at(hand, pause) is None and hand.dates[begun_by(hand, pause)] == "2026-12-14" and label_at(hand, sat_h) is None and hand.dates[begun_by(hand, sat_h)] == "2026-12-11"
+        and label_at(hand, et("2026-12-10", "20:59")) is None and begun_by(hand, et("2026-12-10", "20:59")) == -1
+        and latest_traded_label(hand, sat_h) == "2026-12-11" and latest_traded_label(hand, sun) == "2026-12-14" and latest_traded_label(hand, pause) == "2026-12-14",
+        (label_at(hand, sun), label_at(hand, pause), latest_traded_label(hand, sat_h)))
+    chk("THE CALENDAR'S DAY IS THE NEW YORK DATE TODAY (step 1 changes no value): label_at is the clock's date of every minute of three weeks that lies in a day, and None on the others; "
+        "begun_by is the last date at or before the clock's",
+        all((label_at(cal_o, x) == (wall(x)[:10] if cal_o.has(wall(x)[:10]) else None))
+            and cal_o.dates[begun_by(cal_o, x)] == cal_o.dates[bisect.bisect_right(cal_o.dates, wall(x)[:10]) - 1]
+            for x in range(et("2025-11-20", "00:00"), et("2025-12-11", "00:00"), M)))
     # A CLUSTERING CANNOT BE RE-FORMED MORE OFTEN THAN ITS CANDLES ARRIVE (cadence_refused): its own size and any size whose slots are not cut
     # from its candles re-form it; a size whose candles lie inside the clustering's is refused, in words naming both; a cadence that is no size raises
     hr, dy, wk, mo, h4 = (size_named(n, u) for n, u in ((1, "hour"), (1, "day"), (1, "week"), (1, "month"), (4, "hour")))

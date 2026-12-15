@@ -130,8 +130,7 @@ def _selftest():
     mem[dd[4]] = ["A", "B"]                                     # C is not a member on day 4: its outflow that day does not count
 
     def members(t):                                             # the rig's membership: by the session holding the moment
-        got = XT.parts_at(cal, int(t))
-        return mem.get(XT.wall(got[0])[:10], []) if got else []
+        return mem.get(XT.label_at(cal, int(t)), [])
     members.names = ["A", "B", "C"]
     chk("a candle's flow: all inflow at the high, all outflow at the low, none in the middle or without a range",
         I.flow_of(C(11, 100, 0)) == 1100 and I.flow_of(C(9, 100, 0)) == -900 and I.flow_of(C(10, 100, 0)) == 0 and I.flow_of({"h": 10, "l": 10, "c": 10, "v": 5, "vw": 10}) == 0)

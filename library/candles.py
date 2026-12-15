@@ -119,7 +119,7 @@ class Record:
 
     def first(self):
         """The calendar index of the first trading day it holds (None: none)."""
-        ks = self.held(0, bisect.bisect_right(_cal().dates, XT.today()) - 1)
+        ks = self.held(0, XT.begun_by(_cal(), XT.now_ns()))
         return min(ks) if ks else None
 
     def reads(self, upto):
@@ -405,7 +405,7 @@ class StoreRecord(Record):
         if w is None or not (w[0] <= k0 and k1 <= w[1]):
             a, b = k0, k1
             if k1 - k0 < self.AHEAD:
-                b = min(k0 + self.AHEAD - 1, bisect.bisect_right(self.cal.dates, XT.today()) - 1)
+                b = min(k0 + self.AHEAD - 1, XT.begun_by(self.cal, XT.now_ns()))
                 b = max(b, k1)
             import derivations as _dv
             _dv.check()
@@ -858,7 +858,7 @@ def days_for(cal, size, t0=None, t1=None):
     a = XT.span(cal, max(t0, int(pre[k0])), size)            # the candle holding the stretch's start, read whole from its start
     if a is not None:
         k0 = min(k0, int(XT.days_of(cal, [a[0]])[0]))
-    return k0, min(k1, bisect.bisect_right(cal.dates, XT.today()) - 1)
+    return k0, min(k1, XT.begun_by(cal, XT.now_ns()))
 
 
 def rows(sid, size, t0=None, t1=None, parts=SESSION, pool=False, flow=False, progress=None, world=None):
@@ -1746,7 +1746,7 @@ def _accessor_selftest(chk):
     import paths as _p
     cal = _cal()
     td = Path(scratch.folder(prefix="orchard-accessor-"))
-    real = (_p.ARCHIVE, _p.DERIVED, dq._load, globals()["_held"], XT.today, XT.now, globals()["_live"])
+    real = (_p.ARCHIVE, _p.DERIVED, dq._load, globals()["_held"], XT.now, globals()["_live"])
     week = ["2024-03-04", "2024-03-05", "2024-03-06", "2024-03-07", "2024-03-08"]
     one = XT.span(cal, XT.parts_ns(cal, week[0])[1], "1m")
     M1 = one[1] - one[0]                                      # a minute, as the one cut measures it
@@ -1897,7 +1897,6 @@ def _accessor_selftest(chk):
             arc.add(rep("1day", pf.MARKET, d, d, [official("T", d, i), official("CPN", d, 100 + i), official("CpN", d, 200 + i), official("F", d, 300 + i)]))
         __import__("candle_store").refresh_market(XT.size_named(1, "day"))
         recs["F"] = {"t": "F", "label": "F", "holder": True, "labels": [["F", week[0], week[3]]], "first": 0, "last": 3, "splits": [], "life": [0, None]}   # a living holder: today's candle its own
-        XT.today = lambda: week[4]
         XT.now = lambda: XT.moment(XT.et(week[4], "11:00"))
         asked = []
         feed = [bar(week[4], "08:00", 99.0)] + session(week[4], 80.0)[:90]      # a pre-market minute, then the session to 10:59
@@ -2050,7 +2049,7 @@ def _accessor_selftest(chk):
             len(mk_asks) == 1 and g1_[1] == g2_[1] and stamp_ == (week[4], g1_[1])
             and kb_ == [(g1_[1] - arc.FEED_DELAY, g1_[1]), (int(XT.parts_ns(cal, week[4])[0]), None), (int(XT.parts_ns(cal, week[3])[1]) + 3_600 * XT.NS, None)],
             (mk_asks, g1_ and g1_[1], stamp_, kb_))
-        real[6]("1D", "T")
+        real[5]("1D", "T")
         slice_ = list(cs.read("1D", "T", int(XT.parts_ns(cal, week[4])[0]), 2 ** 62)["c"])
         fed_ = _ingm.live_feed(cal, mk_fetch, piece_)
         chk("A PIECE OF THE FEED'S WORK IS BORN WHERE THE VENDOR IS ASKED: an ask is one piece, begun before it and ended after its reply is laid; a look that finds the reply current - "
@@ -2096,7 +2095,7 @@ def _accessor_selftest(chk):
             (asked[n_asked:], [c["c"] for c in at_cut], [c["c"] for c in at_now], kb_cut, known_by(r_cut), cut_))
     finally:
         _p.ARCHIVE, _p.DERIVED, dq._load = real[0], real[1], real[2]
-        globals()["_held"], XT.today, XT.now, globals()["_live"] = real[3], real[4], real[5], real[6]
+        globals()["_held"], XT.now, globals()["_live"] = real[3], real[4], real[5]
 
 
 def _reach_selftest(chk):
