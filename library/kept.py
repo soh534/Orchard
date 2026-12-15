@@ -1750,6 +1750,37 @@ def _rig_records_id(source, n, z, at):
     return C.read_id(*TL.records_read(source, n, z, XT.Calendar.xnys(), at))
 
 
+def _world_sizes_once_selftest(chk):
+    """THE WORLD'S SIZES ARE READ ONCE PER MAKING (world.sizes_held through making_memo): every piece's line key (line_id -> rank.records)
+    asks them, and a making of N pieces looks at the folders and cubes once - counted by the read itself (world._sizes_held_now), here
+    replaced by a counter: forty asks inside one making, forty outside any, two makings one after the other."""
+    import world as W
+    import kept as K_                                            # the module world asks (this file run as a rig is __main__, a second copy)
+    holding = K_.holding
+    was, n = W._sizes_held_now, [0]
+
+    def counted_read():
+        n[0] += 1
+        return {"name": ["1D"], "cube": [], "laying": []}
+    W._sizes_held_now = counted_read
+    try:
+        with holding():
+            inside = [W.sizes_held() for _ in range(40)]
+        in_one = n[0]
+        for _ in range(40):
+            W.sizes_held()
+        outside = n[0] - in_one
+        for _ in range(2):
+            with holding():
+                W.sizes_held()
+                W.sizes_held()
+        two = n[0] - in_one - outside
+    finally:
+        W._sizes_held_now = was
+    chk("THE WORLD'S SIZES ARE READ ONCE PER MAKING: forty pieces' asks in one making read them once (one fact of the making, never one per piece), forty asks outside any making forty times, two makings twice",
+        in_one == 1 and all(x is inside[0] for x in inside) and outside == 40 and two == 2, (in_one, outside, two))
+
+
 def _rig_line_records_selftest(chk):
     """R6 - A LINE'S KEY IS ITS RECORDS' (kept.line_id over timeline.records_read), HELD AGAINST ITS BUILT CANDLES (_rig_built_id): a line L
     as a vendor answered it (timeline.rig_asked_rows: every field, a trading day without a candle) and as a line kept in memory exact to its
@@ -2437,6 +2468,7 @@ def _selftest():
     _step_lock_selftest(chk)
     _rig_door_selftest(chk)
     _rig_line_records_selftest(chk)
+    _world_sizes_once_selftest(chk)
     # A KEPT STAGE LIVES WHILE THE RUN MADE FROM IT IS KEPT: N entries read by one making, its run held, asked again; the run let go, asked again
     import gc
     held_root = Path(scratch.folder(prefix="orchard-held-"))
