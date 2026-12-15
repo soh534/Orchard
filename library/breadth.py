@@ -120,8 +120,18 @@ def records(spec):
 
 def record(spec, size, first):
     """THE LINE AT ONE SIZE AS A RECORD (records), exact to it, its first candle at `first`: its candles the line's row (columns) - what a
-    run read of it is that row too (candles.LineRecord.reads)."""
-    return _c.LineRecord(size, lambda t0, t1: columns(spec, size, t0, t1, _c.SESSION), XT.Calendar.xnys(), first, exact=True)
+    run read of it is what its two tables read (read_of: candles.LineRecord.reads)."""
+    return _c.LineRecord(size, lambda t0, t1: columns(spec, size, t0, t1, _c.SESSION), XT.Calendar.xnys(), first, exact=True,
+                         table_read=lambda at: read_of(spec, size, at))
+
+
+def read_of(spec, size, at):
+    """WHAT A RUN READ OF THE LINE THROUGH THE CANDLE HOLDING THE MOMENT `at`: what its two tables read there - each member's close and its
+    SMA n over the set (facts.read_through: each line's code, the set's cells and membership; the share at a slot is made of that slot's
+    values alone, share) - and the spec."""
+    import facts as _f
+    n, kind = split(spec)
+    return "|".join([_f.read_through("close", kind, size, at, _c.SESSION, MATRIX), _f.read_through("sma:%d" % n, kind, size, at, _c.SESSION, MATRIX), spec])
 
 
 def _selftest():

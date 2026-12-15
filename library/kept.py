@@ -935,7 +935,7 @@ class _Making:
 
     def __init__(self, k, path, said):
         self.k, self.path, self.said = k, path, said
-        self.askers = []                            # guarded by _ONES_LOCK
+        self.askers = ()                            # ONE VALUE, replaced whole under _ONES_LOCK when an asker joins or leaves (_join, _leave); read without it (wanted_here, at every step)
         self.done = threading.Event()
         self.value = self.error = None
         self.prog = None                            # (done, total): this making's, or the maker's on the machine while this one waits
@@ -945,9 +945,9 @@ class _Making:
         self._handed = False                        # its lock handed on (hand_lock): let go by whom it was handed to, not at the making's end
 
     def wanted_here(self):
-        with _ONES_LOCK:
-            a = list(self.askers)
-        return any(x.live() for x in a)
+        """Does an asker in this process want it: read with no lock - the askers are one value, never changed in place (a step reads the one
+        that stood when it looked, the next step the one after an asker left)."""
+        return any(x.live() for x in self.askers)
 
     def wanted(self):
         """Does anyone want it: an asker here, or a process holding its want for the key."""
@@ -1042,7 +1042,7 @@ def _join(k, path, said, asker, held, make):
         start = m is None or m.over
         if start:
             m = _ONES[k] = _Making(k, path, said)
-        m.askers.append(asker)
+        m.askers = m.askers + (asker,)
     if start:
         threading.Thread(target=m.run, args=(held, make, answered.on()), name="making " + said, daemon=True).start()
     return m
@@ -1050,7 +1050,7 @@ def _join(k, path, said, asker, held, make):
 
 def _leave(m, asker):
     with _ONES_LOCK:
-        m.askers = [a for a in m.askers if a is not asker]
+        m.askers = tuple(a for a in m.askers if a is not asker)
 
 
 def one(k, path, held, make, said):
@@ -1628,7 +1628,7 @@ def _words_rhythm_selftest(chk):
         """A making of n steps over `span` rhythms: (how many times its words were written, its count in memory exact at every step)."""
         m = _Making(("rig words",), None, "a rig's words")
         m.clock = lambda: now[0]
-        m.askers = [_Asker(None, None)]                          # the machine's own want: wanted at every step
+        m.askers = (_Asker(None, None),)                         # the machine's own want: wanted at every step
         m._lock = w = Words()
         exact = True
         for i in range(n):
@@ -1642,6 +1642,63 @@ def _words_rhythm_selftest(chk):
         % (one_r[2], many[3][0], many[10][0]),
         one_r[0] == 1 and one_r[2] == [json.dumps({"done": 0, "total": 100000})] and 3 <= many[3][0] <= 4 and 10 <= many[10][0] <= 11 and one_r[1] and many[3][1] and many[10][1],
         (one_r, many))
+
+
+def _step_lock_selftest(chk):
+    """A MAKING'S STEP TAKES NO LOCK (it runs at every decision, 1.37 million in one making of a strategy): its askers are one value replaced
+    whole under _ONES_LOCK when one joins or leaves, read without it at every step; the stop comes at the next step after the last asker's
+    cancel, and no asker elsewhere is asked (no folder listed) while one here wants it. A lock of the rig's own counts every take."""
+    global _ONES_LOCK
+
+    class Counted:
+        def __init__(self, inner):
+            self.inner, self.n = inner, 0
+
+        def __enter__(self):
+            self.n += 1
+            return self.inner.__enter__()
+
+        def __exit__(self, *a_):
+            return self.inner.__exit__(*a_)
+
+    class Flag:
+        def __init__(self):
+            self.on = True
+
+        def live(self):
+            return self.on
+    real, listed = _ONES_LOCK, [0]
+    real_elsewhere = _Making._wanted_elsewhere
+
+    def counted_elsewhere(self_):
+        listed[0] += 1
+        return real_elsewhere(self_)
+    m = _Making(("rig step",), None, "a rig's step")
+    a_, b_ = Flag(), Flag()
+    _ONES_LOCK = Counted(real)
+    _Making._wanted_elsewhere = counted_elsewhere
+    try:
+        for x_ in (a_, b_):
+            with _ONES_LOCK:
+                m.askers = m.askers + (x_,)
+        joined = _ONES_LOCK.n
+        for i in range(100000):
+            m.step(i, 100000)
+        took = _ONES_LOCK.n - joined
+        a_.on = False
+        m.step(1, 2)                                                   # one asker left wants it: it goes on
+        b_.on = False
+        stopped = None
+        try:
+            m.step(2, 2)
+        except Unwanted:
+            stopped = "at the next step"
+    finally:
+        _ONES_LOCK = real
+        _Making._wanted_elsewhere = real_elsewhere
+    chk("A MAKING'S STEP TAKES NO LOCK: 100000 steps took _ONES_LOCK %d times (the two joins %d); with one asker cancelled it goes on, with the last cancelled it stops %s; "
+        "the askers elsewhere were asked %d times while one here wanted it" % (took, joined, stopped, listed[0] - 1),
+        took == 0 and joined == 2 and stopped == "at the next step" and listed[0] == 1, (took, joined, stopped, listed))
 
 
 def _rig_door_tape(moved=None, n=300, seed=7):
@@ -1766,62 +1823,222 @@ def _rig_line_records_selftest(chk):
     chk("R6 A LINE'S KEY IS ITS RECORDS', HELD AGAINST ITS BUILT CANDLES over %d mutations (a line as the vendor answered it at a trading day and a week, one exact to its size; at a session's close and at the start of a trading day): every mutation before the cut moves the key, at a trading day the candles too; "
         "none after it moves either; never candles moved and the key not; finer where the candles stand %d times (%s)" % (len(said), len(finer), sorted({w_ for _k, _z, _w, w_ in finer})[:4]),
         not bad and not any(b_ and not i_ for *_x, b_, i_ in said) and len(said) > 60, bad[:6])
-    # THE TABLES' LINES: a rank in a set and a breadth, their records made as the product makes them (rank.record, breadth.record) over hand tables
+    # THE TABLES' LINES: a rank in a set and a breadth, their records made as the product makes them (rank.record, breadth.record) over a hand world
+    # stepped by the one table (facts.table over world.hand): what a run read of each is what its table read (facts.read_through)
+    _rig_table_lines(chk, cal, day, labels, base, rows0, gap, hold_to, span_of, moved)
+
+
+def _rig_hand_world(cal, day, labels, cols_of, member=None):
+    """A WORLD OF HAND CANDLES ON THE CALENDAR'S OWN SLOTS (world.hand) for the tables' rigs, and the patches that make it the world a
+    table reads (the world's first moment, how far it is laid, the market's reply): -> (the maker, a context that puts it in place)."""
+    import contextlib
+    import candles as C
+    import dataset_query as dq
     import breadth as BR
     import facts as F
     import rank as RK
+    import world as W
+    one = C.Rows.of(day, [{"date": lb, "o": 1.0, "h": 1.0, "l": 1.0, "c": 1.0, "v": 1.0, "vw": 1.0, "n": 1.0} for lb in labels], cal).cols
+    st_, en_ = one["start"], one["end"]
+    names = sorted(cols_of)
+    cols = {f: np.vstack([np.asarray(cols_of[t][f], dtype=np.float64) for t in names]) for f in ("o", "h", "l", "c", "v", "vw", "n")}
+    mem = np.ones((len(names), len(labels)), dtype=bool) if member is None else np.vstack([np.asarray(member.get(t, np.ones(len(labels))), dtype=bool) for t in names])
+    mk = W.hand(names, st_, en_, cols, mem, size=day)
+
+    @contextlib.contextmanager
+    def placed():
+        was = (dq._load, W.laid_through, C.known_by, RK.MATRIX, BR.MATRIX)
+        dq._load = lambda: {"matrix": {"starts": st_[:1]}, "mtime": "a hand world"}
+        W.laid_through = lambda ds_, size_: int(en_[-1])
+        C.known_by = lambda t: (int(t), "the hand world's reply")
+        RK.MATRIX = BR.MATRIX = mk
+        for memo_ in (F._TABLES, F._FINAL, RK._TABLES, BR._LINES):
+            memo_.clear()
+        try:
+            yield mk
+        finally:
+            dq._load, W.laid_through, C.known_by, RK.MATRIX, BR.MATRIX = was
+            for memo_ in (F._TABLES, F._FINAL, RK._TABLES, BR._LINES):
+                memo_.clear()
+    return st_, en_, placed
+
+
+def _rig_values_id(source, n, z, at):
+    """THE TIP'S KEY OF A LINE (before a table's line answered by what its table read): every record's candles over the one cut, digested
+    (candles.Record.reads, the cover's) - a stage kept with it is made again (R3)."""
+    import candles as C
+    import timeline as TL
+    cal = XT.Calendar.xnys()
+    src = TL.lines_of(source)
+    cut = TL.Cut(src, n, z, cal, at)
+    return "+".join(str(C.Record.reads(r, cut)) for r in src.records(n) if C.serves(r, z, cal))
+
+
+def _rig_table_lines(chk, cal, day, labels, base, rows0, gap, hold_to, span_of, moved):
+    """R6 OVER A TABLE'S LINE: a rank in a set and a breadth, made as the product makes them (rank.record, breadth.record) over a hand world
+    stepped by the one table. SAFETY: every mutation of a cell or a membership before the cut moves the key, and wherever the built candles
+    move the key moves; a change after the cut moves neither. Two specs over one set differ. A maker whose table looks ahead (a value at a
+    slot made of the next slot's cell) is caught: its candles move where its key does not. ONE READ PER (TABLE, MOMENT) in a making, whatever
+    the names. A line whose maker cannot say what its table read is its candles' own digest, the cover's (Record.reads). R3: a stage kept with
+    the tip's key (its candles' digest) falls as 'a line L' once, by itself."""
+    import candles as C
+    import facts as F
+    import rank as RK
+    import breadth as BR
+    import timeline as TL
+    import world as W
     first_ = int(C.Rows.of(day, rows0[:1], cal).cols["start"][0])
+    others = {"X": 1.004, "Y": 0.996}
 
-    def tables_of(rows):                                         # the slots are every label's day; L's value its close, NaN where it did not trade or past `through`
-        by = {r["date"]: r for r in rows}
-        one = C.Rows.of(day, [dict(base[0], date=lb) for lb in labels], cal).cols
-        get = lambda f: np.array([by[lb][f] if lb in by else np.nan for lb in labels])
-        c_, o_, h_ = get("c"), get("o"), get("h")
-        hand = {"rank": np.vstack([c_, np.asarray([r["c"] * 1.004 for r in base]), np.asarray([r["c"] * 0.996 for r in base])]),   # L between two others that follow its unmoved close
-                "close": np.vstack([c_, o_, h_]), "sma:2": np.vstack([o_, c_, h_ * 0.999])}
-        return one["start"], one["end"], hand
+    def cols_of(rows, through=hold_to, x_moved=None):
+        by = {r["date"]: r for r in rows if r["date"] <= through}
+        out = {"L": {f: [by[lb][f] if lb in by else np.nan for lb in labels] for f in ("o", "h", "l", "c", "v", "vw", "n")}}
+        for t, k_ in others.items():
+            out[t] = {f: [r[f] * (k_ if f in ("o", "h", "l", "c", "vw") else 1.0) for r in base] for f in ("o", "h", "l", "c", "v", "vw", "n")}
+        if x_moved is not None:
+            out["X"]["c"][x_moved] *= 1.01
+            out["X"]["vw"][x_moved] *= 1.01
+        return out
 
-    def table_src(rows, through=hold_to, what="rank"):
-        st_, en_, hand = tables_of([r for r in rows if r["date"] <= through])
+    def out_of(t, j):
+        m_ = np.ones(len(labels), dtype=bool)
+        m_[j] = False
+        return {t: m_}
 
-        def table(spec, kind, size, parts=C.SESSION, matrix=None, upto=None, ids=None):
-            v_ = hand["rank"] if what == "rank" else hand[spec]
-            return {"ids": ["L", "X", "Y"], "row": {"L": 0, "X": 1, "Y": 2}, "starts": st_, "ends": en_, "vals": v_, "member": np.ones(v_.shape, dtype=bool),
-                    "key": ("R6", spec, hashlib.blake2b(np.ascontiguousarray(v_).tobytes(), digest_size=8).hexdigest())}
-        rec = RK.record("rank~usp500(sma:2(dollars))", "L", day, first_) if what == "rank" else BR.record("breadth:2~usp500", day, first_)
-        return TL.TapeSource.of_records({"L": [rec]}), table
-    tbad, tsaid, agree = [], [], []
-    was_t = F.table
-    try:
-        for what in ("rank", "breadth"):
-            for where, at in (("at a session's close", int(XT.parts_at(cal, span_of(40)[0])[2])), ("at the start of a trading day", span_of(40)[0])):
-                def key(rows, through=hold_to):
-                    s_, F.table = table_src(rows, through, what)
-                    r_ = s_.records("L")[0]
-                    agree.append(r_.reads(TL.Cut(s_, "L", day, cal, at)) == C.Record.reads(r_, TL.Cut(s_, "L", day, cal, at)))   # THE OWNER'S ANSWER IS THE COVER'S
-                    return _rig_built_id(s_, "L", day, at), line_id(s_, "L", day, at)
-                b0, i0 = key(rows0)
-                held_at = XT.span(cal, at - 1, day)
-                j_in = next(j for j in range(len(labels)) if span_of(j)[0] >= held_at[0])
-                before = [("a close of an earlier candle", moved(rows0, 12, "c", 1.01)), ("the close of the candle holding the moment", moved(rows0, j_in, "c", 1.01)),
-                          ("one removed", [r for r in rows0 if r["date"] != labels[12]]), ("one inserted on the day without one", sorted(rows0 + [base[gap]], key=lambda r: r["date"]))]
-                after = [("a close of a later candle", moved(rows0, j_in + 3, "c", 1.01))]
-                for what_, rows in before:
-                    b_, i_ = (x != y for x, y in zip(key(rows), (b0, i0)))
-                    tsaid.append((what, where, what_, b_, i_))
-                    if b_ and not i_:
-                        tbad.append(("before", what, where, what_, b_, i_))
-                for what_, rows in after + [("candles added after", None)]:
-                    b_, i_ = (x != y for x, y in zip(key(rows0, labels[66]) if rows is None else key(rows), (b0, i0)))
-                    tsaid.append((what, where, what_, b_, i_))
-                    if b_ or i_:
-                        tbad.append(("after", what, where, what_, b_, i_))
-    finally:
-        F.table = was_t
+    def rec_of(what, spec=None):
+        if what == "rank":
+            return RK.record(spec or "rank~usp500(sma:2(dollars))", "L", day, first_)
+        return BR.record(spec or "breadth:2~usp500", day, first_)
+
+    def key(what, at, cols, member=None, spec=None, keys=line_id):
+        placed = _rig_hand_world(cal, day, labels, cols, member)[2]
+        with placed():
+            s_ = TL.TapeSource.of_records({"L": [rec_of(what, spec)]})
+            return _rig_built_id(s_, "L", day, at), keys(s_, "L", day, at)
+    moments = (("at a session's close", int(XT.parts_at(cal, span_of(40)[0])[2])), ("at the start of a trading day", span_of(40)[0]),
+               ("inside a session", int(XT.parts_at(cal, span_of(40)[0])[1]) + 150 * 60 * 10 ** 9))
+    tbad, tsaid = [], []
+    for what in ("rank", "breadth"):
+        for where, at in moments:
+            b0, i0 = key(what, at, cols_of(rows0))
+            held_at = XT.span(cal, at - 1, day)
+            j_in = next(j for j in range(len(labels)) if span_of(j)[1] > held_at[0])        # the candle holding the last moment before the cut
+            before = [("a close of an earlier candle", cols_of(moved(rows0, 12, "c", 1.01)), None), ("the close of the candle holding the moment", cols_of(moved(rows0, j_in, "c", 1.01)), None),
+                      ("one removed", cols_of([r for r in rows0 if r["date"] != labels[12]]), None), ("one inserted on the day without one", cols_of(sorted(rows0 + [base[gap]], key=lambda r: r["date"])), None),
+                      ("another member's close of an earlier candle", cols_of(rows0, x_moved=12), None), ("another member's close of the candle holding the moment", cols_of(rows0, x_moved=j_in), None),
+                      ("another member out of the set at an earlier candle", cols_of(rows0), out_of("X", 12)), ("the line's name out of the set at an earlier candle", cols_of(rows0), out_of("L", 12))]
+            after = [("a close of a later candle", cols_of(moved(rows0, j_in + 3, "c", 1.01)), None), ("another member's close of a later candle", cols_of(rows0, x_moved=j_in + 1), None),
+                     ("another member out of the set at a later candle", cols_of(rows0), out_of("X", j_in + 1)), ("candles added after", cols_of(rows0, through=labels[66]), None)]
+            for what_, cols, mem in before:
+                b_, i_ = (x != y for x, y in zip(key(what, at, cols, mem), (b0, i0)))
+                tsaid.append((what, where, what_, b_, i_))
+                if not i_:
+                    tbad.append(("before", what, where, what_, b_, i_))
+            for what_, cols, mem in after:
+                b_, i_ = (x != y for x, y in zip(key(what, at, cols, mem), (b0, i0)))
+                tsaid.append((what, where, what_, b_, i_))
+                if b_ or i_:
+                    tbad.append(("after", what, where, what_, b_, i_))
     moved_ = sum(1 for *_x, b_, i_ in tsaid if b_)
-    chk("R6 ...A RANK IN A SET AND A BREADTH, their records as the product makes them over hand tables (%d mutations, %d moved their candles): the key is the table's row - never candles moved and the key not, "
-        "nothing after the cut moves either; and the owner's answer (LineRecord.reads, one making of the row) is byte for byte the cover's over the record (Record.reads) at every ask (%d)" % (len(tsaid), moved_, len(agree)),
-        not tbad and moved_ >= 4 and agree and all(agree), (tbad[:4], agree.count(False)))
+    at_c = moments[0][1]
+    specs_differ = key("rank", at_c, cols_of(rows0))[1] != key("rank", at_c, cols_of(rows0), spec="rank~usp500(sma:3(dollars))")[1] and key("breadth", at_c, cols_of(rows0))[1] != key("breadth", at_c, cols_of(rows0), spec="breadth:3~usp500")[1]
+    chk("R6 ...A RANK IN A SET AND A BREADTH, their records as the product makes them over a hand world stepped by the one table (%d mutations at a session's close, a day's start and inside a session; %d moved their candles): "
+        "the key is what the table read - every cell or membership before the cut moves it (coarser than the values: another member's moves it too), never candles moved and the key not, nothing after the cut moves either; two specs over one set differ" % (len(tsaid), moved_),
+        not tbad and moved_ >= 8 and not any(b_ and not i_ for *_x, b_, i_ in tsaid) and specs_differ, (tbad[:4], specs_differ))
+    # a maker whose table looks ahead: caught
+    real_stepped = F._stepped
+
+    def peek(M_, spec_, start=None, begin=None, stop=None):
+        c_ = np.asarray(M_.vals("c", 0, M_.m, masked=False), dtype=np.float64)
+        return np.concatenate([c_[:, 1:], np.full((M_.n, 1), np.nan)], axis=1), [None] * M_.n
+    F._stepped = peek
+    try:
+        at_p = moments[0][1]
+        j_p = next(j for j in range(len(labels)) if span_of(j)[1] > XT.span(cal, at_p - 1, day)[0])
+        b0, i0 = key("rank", at_p, cols_of(rows0))
+        b1, i1 = key("rank", at_p, cols_of(moved(rows0, j_p + 1, "c", 1.3)))
+    finally:
+        F._stepped = real_stepped
+    chk("R6 ...A TABLE THAT LOOKS AHEAD IS CAUGHT: its value at the candle holding the cut made of the next candle's close - that close moved after the cut moves its candles, never its key (the rig's red)",
+        b0 != b1 and i0 == i1, (b0 != b1, i0 == i1))
+    # one read per (table, moment) in a making, whatever the names
+    names = ["N%03d" % i for i in range(690)]
+    rng = np.random.default_rng(5)
+    many = {t: {f: list(100.0 * np.exp(np.cumsum(rng.normal(0, 0.01, len(labels))))) if f != "v" else list(rng.uniform(1e5, 1e6, len(labels))) for f in ("o", "h", "l", "c", "v", "vw", "n")} for t in names}
+    reads, real_set = [], W.set_id
+
+    def counted_set(M_, k=None):
+        reads.append(1)
+        return real_set(M_, k)
+    placed = _rig_hand_world(cal, day, labels, many)[2]
+    import kept as KP_                                                 # the module the product imports (this file may run as __main__): its making's memo
+    W.set_id = counted_set
+    try:
+        with placed():
+            src_ = TL.TapeSource.of_records({t: [RK.record("rank~usp500(sma:2(dollars))", t, day, first_)] for t in names} | {"B": [BR.record("breadth:2~usp500", day, first_)]})
+            with KP_.holding():
+                ids_r = {t: line_id(src_, t, day, at_c) for t in names}
+                n_rank = len(reads)
+                line_id(src_, "B", day, at_c)
+                n_both = len(reads)
+                ids_again = {t: line_id(src_, t, day, at_c) for t in names}
+            fresh = line_id(src_, "N000", day, at_c)
+    finally:
+        W.set_id = real_set
+    chk("ONE READ PER TABLE AND MOMENT IN A MAKING: 690 names' ranks at one moment read their table's identity %d time(s), a breadth's two tables then %d more, all asked again %d more; each name its own key, the same outside the making"
+        % (n_rank, n_both - n_rank, len(reads) - n_both - 1),
+        n_rank == 1 and n_both - n_rank == 2 and len(reads) == n_both + 1 and ids_again == ids_r and len(set(ids_r.values())) == len(names) and fresh == ids_r["N000"], (n_rank, n_both, len(reads)))
+    # a maker that cannot say what its table read: its candles' digest, the cover's
+    got = C.Rows.of(day, [r for r in rows0 if r["date"] <= hold_to], cal).cols
+    plain = C.LineRecord(day, lambda t0, t1: {f: v[(got["start"] >= t0) & (got["start"] < t1)] for f, v in got.items()}, cal, int(got["start"][0]), exact=True)
+    s_p = TL.TapeSource.of_records({"L": [plain]})
+    agree = [plain.reads(TL.Cut(s_p, "L", day, cal, at)) == C.Record.reads(plain, TL.Cut(s_p, "L", day, cal, at)) for _w, at in moments]
+    chk("...A LINE WHOSE MAKER CANNOT SAY WHAT ITS TABLE READ is its candles' own digest, byte for byte the cover's over the record (%d moments)" % len(agree), all(agree), agree)
+    _rig_table_r3(chk, cal, day, first_)
+
+
+def _rig_table_r3(chk, cal, day, first_):
+    """R3 OVER A TABLE'S LINE: a piece whose rule reads a rank (L, made by rank.record over a hand world on the tape's days), kept with the
+    tip's key (its candles' digest), falls as 'a line L' at every stage once, by itself, and is made again; asked again only the tail."""
+    import scratch
+    import rank as RK
+    import rule_strategy as RS
+    import simulate as S
+    import timeline as TL
+    _cal, size, days, tape, rule = _rig_door_tape()
+    labels = [d["date"] for d in days]
+    rng = np.random.default_rng(9)
+    cols = {t: {f: list(100.0 * np.exp(np.cumsum(rng.normal(0, 0.01, len(labels))))) if f != "v" else list(rng.uniform(1e5, 1e6, len(labels))) for f in ("o", "h", "l", "c", "v", "vw", "n")} for t in ("L", "X", "Y")}
+    placed = _rig_hand_world(cal, size, labels, cols)[2]
+    end_of = lambda i_: XT.stretch(cal, days[i_]["date"], days[i_]["date"])[1]
+    first, reach = XT.stretch(cal, days[0]["date"], None)[0], XT.stretch(cal, days[240]["date"], None)[0]
+    read_id = lambda t_: ("the rule's reads", int(t_))
+    made = []
+
+    def make():
+        made.append(1)
+        return S.Run(RS.Rule("T", rule, size), ["T"], cal)
+    with placed(), scratch.block() as td:
+        root = Path(td) / "runs"
+        src = TL.TapeSource.of_records({"T": tape.records("T"), "L": [RK.record("rank~usp500(sma:2(dollars))", "L", size, int(XT.stretch(cal, days[0]["date"], None)[0]))]})
+
+        def ask():
+            t_ = tally()
+            r_ = piece(("door", "R3t"), make, _RigCut(src, cal, end_of(250)), first, reach, read_id, root=root)
+            _WRITER.flush()
+            return r_, {"made": t_["made"], "decisions": t_["decisions stepped"], "fell": dict(t_["stages fell"])}
+        _r, a0 = ask()
+        _r, a1 = ask()
+        old_ = load(("door", "R3t"), root)
+        lined = [st for st in old_["stages"] if ("L", size) in st["lines"]]
+        put(("door", "R3t"), dict(old_, stages=[dict(st, lines={k_: _rig_values_id(_RigCut(src, cal, end_of(250)), k_[0], k_[1], st["at"]) for k_ in st["lines"]}) for st in old_["stages"]]), root)
+        _WRITER.flush()
+        _r, a2 = ask()
+        _r, a3 = ask()
+    chk("R3 ...A STAGE KEPT WITH THE TIP'S KEY OF A TABLE'S LINE (its candles' digest) FALLS BY ITSELF: a rank read by the rule, made whole once and asked again (the tail, %d decisions); its %d stages rekeyed with the tip's key each fall as 'a line L' (%d), the run made again (%d); asked again only the tail, nothing falls"
+        % (a1["decisions"], len(lined), a2["fell"].get("a line L", 0), a2["made"]),
+        a0["made"] == 1 and a1["made"] == 0 and not any(w_.startswith("a line") for w_ in a1["fell"]) and len(lined) >= 3 and a2["fell"].get("a line L", 0) == len(lined) == len(old_["stages"]) and a2["made"] == 1
+        and a3["made"] == 0 and a3["decisions"] == a1["decisions"] and not any(w_.startswith("a line") for w_ in a3["fell"]), (a0, a1, a2, a3, len(lined)))
 
 
 def _rig_reply_bytes(run, source):
@@ -2217,6 +2434,7 @@ def _selftest():
     _identity_once_selftest(chk)
     _one_selftest(chk)
     _words_rhythm_selftest(chk)
+    _step_lock_selftest(chk)
     _rig_door_selftest(chk)
     _rig_line_records_selftest(chk)
     # A KEPT STAGE LIVES WHILE THE RUN MADE FROM IT IS KEPT: N entries read by one making, its run held, asked again; the run let go, asked again
