@@ -113,7 +113,7 @@ class Result:
 
 def _moments(strategy, names, door, source, cal, end=None, after=None):
     """THE SCHEDULE (one rule at every size, 2026-10-11): for each series the strategy decides from (Strategy.reads - the names it trades,
-    or a basket's line), every candle of each size it decides at whose trading day is `end` or before - decided at its end once the data
+    or a basket's line), every candle of each size it decides at whose decision moment is at or before the moment `end` - decided at its end once the data
     reaches it (the door's own rule: candles.reduce's ok - up to the first the data does not reach), or a minute before its close is set
     (execution.decision_time) where the data reaches that moment - after the candle began, from the moment every series it reads exists
     (Source.born). The candles are the door's own (one build for the schedule and the strategy's reading). The session under way (the
@@ -273,8 +273,9 @@ class Run:
     def go(self, source, end=None, keep_at=None, progress=None, stages=None):
         """Decide at every moment after the last decision, as far as the data reaches (at or before the moment `end` when given). `keep_at`: a
         moment - returns the run as it stood at its last decision at or before it, as bytes (Run.loads; None when the run stopped before
-        it). `stages`: moments in order - returns [(its last decision's moment, the run as it stood there, as bytes)] instead, one for each decision that is the last at or
-        before one of them. What a stage read ends at that decision, whatever moment asked for it; a moment before the run's first decision has no stage and is passed. `progress(k, n, T)` before each decision: the k-th of the n to make, at the moment T."""
+        it). `stages`: (moments in order, crossed) - each moment's stage handed to `crossed(its last decision's moment, the run as it stood there, as
+        bytes)` the moment the run crosses it, one argument for the one facility - once for each decision that is the last at or before one of them, so a caller holds every stage crossed whatever ends the run after
+        (a cancel raised from `progress`). What a stage read ends at that decision, whatever moment asked for it; a moment before the run's first decision has no stage and is passed. `progress(k, n, T)` before each decision: the k-th of the n to make, at the moment T."""
         door = self._door = TL.Door(TL.Clock(self.prev or 0), source, self.cal)
         self._end = end
         if self.each:                                              # each name at its own moments, as its own run's schedule
@@ -284,7 +285,8 @@ class Run:
             instants = _moments(self.strategy, self.names, door, source, self.cal, end, self.prev)
         ends = self._ends = {n: source.ended(n) for n in self.names}   # each name's life's end (Source.ended): None while it lives
         kept = None
-        due, staged = list(stages or ()), []
+        due, crossed = (list(stages[0]), stages[1]) if stages is not None else ([], None)
+        last = [None]
 
         def stage_at(before):
             """The moments before the next decision: this one state stands for those at or after the last decision, once."""
@@ -292,8 +294,9 @@ class Run:
             while due and (before is None or due[0] < before):
                 stands = stands or (self.prev is not None and self.prev <= due[0])
                 due.pop(0)
-            if stands and (not staged or staged[-1][0] != self.prev):
-                staged.append((self.prev, self.dumps()))
+            if stands and last[0] != self.prev:
+                last[0] = self.prev
+                crossed(self.prev, self.dumps())
         for k, T in enumerate(instants):
             if progress is not None:
                 progress(k, len(instants), T)
@@ -349,7 +352,7 @@ class Run:
             stage_at(None)
         if self.halted is None and self.prev is not None:          # a life that ended after the last decision, inside what the data reaches
             self._lives(ends, source, self.prev, end if end is not None else source.latest(), carry=True)
-        return staged if stages is not None else kept
+        return kept
 
     def _each_decide(self, door, T, due):
         """AN Each RUN'S MOMENT: the strategy told every book as it stands at T, then each name due at T decides on its own book with its

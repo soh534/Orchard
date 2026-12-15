@@ -131,6 +131,8 @@ _LOCK = threading.Lock()
 _FLIGHT = {}                                     # (folder, key) -> {"done": an Event, "at": the moment the run has decided to} - a run being made
 _TALLY = threading.local()                       # this thread's count of the pieces it continued from their kept stages and made anew (tally)
 MADE = [0]                                       # how many runs this process has had to make from their first candle: what a reply says, so a landing's proof can tell a run read from a run made
+FELL = [0]                                       # how many kept stages this process found moved by what they read (piece): what a reply says beside MADE, so a stage that falls at every ask is seen
+_STAMP = {}                                      # a kept file -> its modification as this process last read or wrote it: under the key's lock a file another process wrote since is read again (_newest)
 
 
 # ---------------------------------------------------------------- ONE CODE IDENTITY PER DERIVATION (2026-11-04) ------------------------
@@ -368,10 +370,13 @@ def _path(key, root=None):
 
 def _from_disk(key, root=None):
     """The entry kept under `key` as its file holds it, whole, or None (none, another code's, or kept before it said what it read)."""
+    path = _path(key, root)
     try:
-        entry = pickle.loads(zlib.decompress(fileio.read_bytes(_path(key, root))))
+        stamp = os.stat(path).st_mtime_ns
+        entry = pickle.loads(zlib.decompress(fileio.read_bytes(path)))
     except (OSError, EOFError, pickle.UnpicklingError, AttributeError, ImportError, zlib.error):
         return None
+    _STAMP[str(path)] = stamp
     if entry.get("code") != run_code() or entry.get("key") != key:
         return None
     if "stages" not in entry and "reads" not in entry:         # kept before an entry said what it read (2026-11-04): nothing to hold it by, so no entry
@@ -392,11 +397,30 @@ def load(key, root=None):
     return entry
 
 
-def put(key, entry, root=None):
-    """AN ENTRY KEPT: memory holds it at once, and its file is written after the reply (_WRITER) - an ask never waits on a file."""
+def _newest(key, root=None):
+    """THE ENTRY UNDER `key` AS THE MACHINE HOLDS IT, read with the key's lock in hand (piece): memory's, unless its file was written by
+    another process since this one last read or wrote it (the lock is let go only once the file is written: _Writer), then the file's."""
+    mk = (str(_root(root)), key)
+    hit = _MEM.get(mk)
+    path = _path(key, root)
+    try:
+        now = os.stat(path).st_mtime_ns
+    except OSError:
+        now = None
+    if hit is not None and (now is None or _STAMP.get(str(path)) == now):
+        return _hold(mk, hit)
+    entry = _from_disk(key, root)
+    if entry is None:
+        return _hold(mk, hit) if hit is not None else None
+    return _hold(mk, _MEM.put(mk, entry))
+
+
+def put(key, entry, root=None, lock=None):
+    """AN ENTRY KEPT: memory holds it at once, and its file is written after the reply (_WRITER) - an ask never waits on a file. `lock`: the
+    key's lock on the machine (kept.one's), let go by the writer once that file is written."""
     mk = (str(_root(root)), key)
     entry = _hold(mk, _MEM.put(mk, entry))
-    _WRITER.put(_path(key, root), entry)
+    _WRITER.put(_path(key, root), entry, lock)
     t_ = getattr(_TALLY, "t", None)
     if t_ is not None:                                         # what a stop during this making could lose: the most files waiting for the writer
         t_["files waiting at most"] = max(t_["files waiting at most"], _WRITER.pending())
@@ -418,12 +442,15 @@ class _Writer:
         self.hold.set()
         self._thread = None
         self._busy = False
+        self._locks = {}                                        # a file -> the keys' locks on the machine let go once it is written (put's lock)
 
-    def put(self, path, entry):
+    def put(self, path, entry, lock=None):
         with self._cv:
             if path not in self._want:
                 self._order.append(path)
             self._want[path] = entry
+            if lock is not None:
+                self._locks.setdefault(path, []).append(lock)
             if self._thread is None or not self._thread.is_alive():
                 self._thread = threading.Thread(target=self._run, name="kept-writer", daemon=True)
                 self._thread.start()
@@ -446,10 +473,8 @@ class _Writer:
                     return
                 path = self._order.popleft()
                 entry = self._want.pop(path)
-            try:
-                _write(path, entry)
-            except OSError as e:
-                print("kept: %s not written: %s" % (path.name, e), flush=True)
+                locks = self._locks.pop(path, [])
+            _written(path, entry, locks)
 
     def flush(self):
         """Every entry kept so far written (a rig standing for a process started fresh)."""
@@ -466,16 +491,28 @@ class _Writer:
                     continue                                    # woken: held again, or something to write - asked from the top
                 path = self._order.popleft()
                 entry = self._want.pop(path)
+                locks = self._locks.pop(path, [])
                 self._busy = True
             try:
-                _write(path, entry)
-            except OSError as e:                                # a file not written: the entry is made again when next asked, the earlier file whole
-                print("kept: %s not written: %s" % (path.name, e), flush=True)
+                _written(path, entry, locks)
             finally:
-                path = entry = None                             # the writer holds no entry once written: memory keeps it only while a run made from it is kept
+                path = entry = locks = None                             # the writer holds no entry once written: memory keeps it only while a run made from it is kept
                 with self._cv:
                     self._busy = False
                     self._cv.notify_all()
+
+
+def _written(path, entry, locks):
+    """An entry written to its file, its modification noted as this process's own (_newest), then the keys' locks handed with it let go -
+    written or not (a file not written: the entry is made again when next asked, the earlier file whole)."""
+    try:
+        _write(path, entry)
+        _STAMP[str(path)] = os.stat(path).st_mtime_ns
+    except OSError as e:
+        print("kept: %s not written: %s" % (path.name, e), flush=True)
+    finally:
+        for lk in locks:
+            lk.__exit__(None, None, None)
 
 
 def _write(path, entry):
@@ -527,7 +564,8 @@ def keep_moment(cal, latest):
 
 
 def stage_moments(first, reach):
-    """WHERE A PIECE IS KEPT, BETWEEN ITS FIRST CANDLE AND THE LAID CELLS' END: the end, and back from it at distances that halve toward it - so a cell moved near the end, which the newest candles do, re-steps a few candles, one long ago a share of the history, and no count of days stands anywhere. (Two moments in a nanosecond of each other are one.)"""
+    """WHERE A PIECE IS KEPT, BETWEEN ITS FIRST CANDLE AND THE LAID CELLS' END: the end, and back from it at distances that halve toward it - so a cell moved near the end, which the newest candles do, re-steps a few candles, one long ago a share of the history, and no count of days stands anywhere. (Two moments in a nanosecond of each other are one.)
+    ONE SET, FIXED BY THE LAID END WHATEVER AN ASK'S END: an ask cut before the laid end (a chart's view panned back) is kept at those of these moments it reaches and leaves the later ones as they stand (piece) - a cut never places a set of its own."""
     first, reach = int(first), int(reach)
     out, gap = {reach}, reach - first
     while gap > 1:
@@ -537,13 +575,14 @@ def stage_moments(first, reach):
 
 
 def thinned(stages):
-    """The stages kept as a piece moves on: the newest, and going back only a stage at least twice as far from the newest as the one kept after it - the same halving, whatever the moves."""
+    """The stages kept as a piece moves on: the newest, and going back only a stage at least twice as far from the newest as the one kept after it - the same halving, whatever the moves. Measured by the moment
+    of the one set each stands for ("for": stage_moments' own halving, so a set's stages are all kept; by the decision each stands at, a gap over a closed day dropped one of the set and the next ask made it again)."""
     if not stages:
         return []
-    newest = stages[-1]["at"]
+    newest = stages[-1]["for"]
     out, age = [stages[-1]], 0
     for st in reversed(stages[:-1]):
-        a = newest - st["at"]
+        a = newest - st["for"]
         if a >= 2 * age:
             out.append(st)
             age = a
@@ -551,10 +590,11 @@ def thinned(stages):
 
 
 def tally():
-    """THE PIECES A MAKING CONTINUED AND MADE ANEW, THE DECISIONS THEY STEPPED, THE MOST KEPT FILES WAITING FOR THE WRITER, AND THE SERIES
-    IT READ BUILT OR BUILT ITSELF, on this thread: {continued, made, decisions stepped, files waiting at most, series read, series built},
-    counted from zero at this call - what a making says of itself in the log (strategy._make_run; the series: timeline._Series)."""
-    t = {"continued": 0, "made": 0, "decisions stepped": 0, "files waiting at most": 0, "series read": 0, "series built": 0}
+    """THE PIECES A MAKING CONTINUED AND MADE ANEW, THE DECISIONS THEY STEPPED, THE MOST KEPT FILES WAITING FOR THE WRITER, THE SERIES
+    IT READ BUILT OR BUILT ITSELF, AND THE KEPT STAGES IT PASSED OVER WITH WHY, on this thread: {continued, made, decisions stepped, files
+    waiting at most, series read, series built, stages fell: {why: n}}, counted from zero at this call - what a making says of itself in the
+    log (strategy._make_run; the series: timeline._Series; the whys: piece)."""
+    t = {"continued": 0, "made": 0, "decisions stepped": 0, "files waiting at most": 0, "series read": 0, "series built": 0, "stages fell": {}}
     _TALLY.t = t
     return t
 
@@ -573,58 +613,188 @@ def hold(mk, obj):
 
 
 class Unkept(RuntimeError):
-    """A READ NO IDENTITY COVERS: the run read candles the stage's key would not see move - never kept silently."""
+    """A READ NO IDENTITY HOLDS: the run read a derivation by its own key (answered.kept) - no stage's identity sees it move, so it is never kept silently."""
 
 
-def piece(key, make, source, first, reach, read_id, covers, end=None, root=None, store=None):
-    """A PIECE OF A LARGER RUN (2026-11-04, A RUN IS MADE IN PIECES): the run make() builds, carried as far as `source`'s data reaches (to `end`), from the newest stage kept whose cells stand: each stage holds the run at a moment and
-    what it read before that moment (read_id(t): the world's digests of it - a stage is kept only through the laid cells' end, `reach`, so nothing it read lies past what they cover, and they are the one answer to whether
-    it moved; a correction the store logs moves a stage when the world lays it, never before). A moved cell leaves the stages before it standing, and it re-steps from the nearest; the tail past `reach` is stepped each time,
-    never kept. A STAGE IS KEYED BY EVERY READ ITS RUN MADE, as the answerers wrote them (answered.py): the world's answers by the world's digest of those cells through the stage's moment (world.held_id - an
-    execution's walk reads the world's cells at sizes read_id does not digest), a line's by the identity covers(name, size) says holds it, and the store's answers - candles the world does not hold, an execution's finest walk among them - key the stage by the store's own clock for exactly their files (`files`, `seq`:
-    candle_store.fixes_touching). A read covered by neither refuses the keep (Unkept), and so does a derivation read by its own key (a kept run: answered.kept), which no stage's identity holds. -> the run."""
+def line_id(source, n, z, at):
+    """A LINE A RUN READ, KEYED BY WHAT WAS READ OF IT: the series `n` at `z` as the asking source serves it (timeline.series_of: the one the
+    run's door reads), built to the moment `at`, and of its candles begun before `at` a digest of their start, end, every value column and
+    how far each was seen (timeline.seen_through: the one cap) - so a candle moved after `at`, or a new one, moves nothing, and one moved
+    before it moves it. Bytes of the columns alone: the same in every process. A name the source no longer serves raises its NoData."""
+    import timeline as TL
+    s_ = TL.series_of(source, n, z, XT.Calendar.xnys())
+    on, seen = TL.seen_through(s_, at)
+    h = hashlib.blake2b(digest_size=16)
+    for f in sorted(s_.cols):
+        if f not in ("seen", "ok"):                                # how far each was seen: capped below; ok is the uncapped seen's word
+            h.update(f.encode("utf-8"))
+            h.update(np.ascontiguousarray(s_.cols[f][on]).tobytes())
+    h.update(seen.tobytes())
+    return h.hexdigest()
+
+
+def _lines_of(asked, source, at):
+    """{(name, size): line_id} of every line in `asked` at the moment `at`."""
+    return {k_: line_id(source, k_[0], k_[1], at) for k_ in sorted(asked, key=repr)}
+
+
+def _why_fell(st, read_id, source, store):
+    """Why a kept stage no longer stands - what it read moved before its moment - or None: the rule's reads (read_id), the world's digests
+    of the cells it was answered, the store's files it was answered from, a line it read (named)."""
+    import timeline as TL
+    at = st["at"]
+    if st["read"] != read_id(at):
+        return "the rule's reads"
+    if _world_ids(st["world"], at) != st["world"]:
+        return "the world's digests"
+    if _rewritten_before(st["files"], st["seq"], at, store):
+        return "the store's files"
+    for (n_, z_), id_ in sorted(st["lines"].items(), key=repr):
+        try:
+            if line_id(source, n_, z_, at) != id_:
+                return "a line " + str(n_)
+        except TL.NoData:
+            return "a line " + str(n_)
+    return None
+
+
+def _standing(entry, stop, read_id, source, store):
+    """THE NEWEST STAGE OF `entry` AN ASK REACHING THE MOMENT `stop` CONTINUES FROM: (its index or -1, {why: n} of every stage passed over) -
+    one past `stop` is left as it stands, unchecked (past this ask's end); one at or before it is checked, newest first."""
+    stages = (entry or {}).get("stages") or []
+    fell = {}
+    if not stages:
+        fell["none kept"] = 1
+    for i in range(len(stages) - 1, -1, -1):
+        why = "past this ask's end" if stages[i]["at"] > stop else _why_fell(stages[i], read_id, source, store)
+        if why is None:
+            return i, fell
+        fell[why] = fell.get(why, 0) + 1
+    return -1, fell
+
+
+def _wanted(entry, i, moments, stop):
+    """The stage moments an ask reaching `stop` has to keep: those at or before it that no standing stage stands for yet."""
+    since = entry["stages"][i]["for"] if i >= 0 else None
+    return [t for t in moments if t <= stop and (since is None or t > since)]
+
+
+def piece(key, make, source, first, reach, read_id, end=None, root=None, store=None):
+    """A PIECE OF A LARGER RUN (2026-11-04, A RUN IS MADE IN PIECES): the run make() builds, carried as far as `source`'s data reaches (to `end`), from the newest stage kept that still stands: each stage holds the run at
+    its last decision at or before a moment of the ONE SET (stage_moments(first, reach): `reach` the laid cells' end, so nothing a stage read lies past what they cover) and what it read before that decision. AN ASK'S
+    END PLACES NO STAGE: an ask reaching `stop` (its data's latest moment, or `end` when sooner) keeps the moments of the set at or before stop that no stage stands for yet, and leaves every stage past stop as it stands,
+    unchecked until an ask reaches it - a chart panned back and forth steps only its tail. A moved read leaves the stages before it standing and re-steps from the nearest; the tail past `reach` is stepped each time,
+    never kept. A STAGE IS KEYED BY EVERY READ ITS RUN MADE before its moment, as the answerers wrote them (answered.py): the rule's own reads (read_id(t)), the world's answers by the world's digest of those cells
+    (world.held_id), the store's by the store's own clock for exactly their files (`files`, `seq`: candle_store.fixes_touching), and a line kept in memory - a member's line, a set's rank, a tape - by what was read of
+    it (line_id, recomputed from the asking source). A derivation read by its own key (a kept run: answered.kept) is held by no identity: refused (Unkept). A STAGE PASSED OVER IS COUNTED WITH ITS WHY (tally's "stages
+    fell", FELL): one that falls at every ask is seen, never only slow. ONE MAKING PER KEY: an ask with stages to keep makes them through kept.one (one making per key in this process, one on the machine under the key's
+    lock beside its file, every asker's cancel its own), reads the entry again with the lock in hand (_newest) and hands the lock to the writer, which lets it go once the file is written; an ask with nothing to keep
+    takes no lock. -> the run."""
     import derivations as D
+    stop = source.latest() if end is None else min(source.latest(), int(end))
+    moments = stage_moments(first, int(reach))
+    entry = load(key, root)
+    i, fell = _standing(entry, stop, read_id, source, store)
+    t_ = getattr(_TALLY, "t", None)
+    if t_ is not None:
+        for why, n_ in fell.items():
+            t_["stages fell"][why] = t_["stages fell"].get(why, 0) + n_
+    FELL[0] += sum(n_ for why, n_ in fell.items() if why not in ("past this ask's end", "none kept"))
+    if not _wanted(entry, i, moments, stop):                  # NOTHING TO KEEP: the tail stepped, no lock taken
+        return _step(key, make, source, end, stop, root, store, entry, i, [], read_id, lambda k, n, T: D.check())
+    me = object()
+    on_hold = (list(getattr(_HOLDING, "stack", None) or ()), list(getattr(_HOLDING, "memos", None) or ()))
+
+    def making(step):
+        """The stages kept under the key's lock, on the making's own thread: the asking making's holding, its reads and its count are its."""
+        _HOLDING.stack, _HOLDING.memos = on_hold
+        _TALLY.t = t_
+        try:
+            got = _newest(key, root)
+            j = _standing(got, stop, read_id, source, store)[0]
+            return me, _step(key, make, source, end, stop, root, store, got, j, _wanted(got, j, moments, stop), read_id, lambda k, n, T: step(k, n), keep=True)
+        finally:
+            _HOLDING.stack = _HOLDING.memos = _TALLY.t = None
+    by, run = one(("piece",) + (str(_root(root)), key), _path(key, root), lambda: None, making, "a run's kept stages")
+    if by is me:
+        return run
+    entry = load(key, root)                                    # another ask's making kept them: this ask continues from them, keeping nothing
+    i = _standing(entry, stop, read_id, source, store)[0]
+    return _step(key, make, source, end, stop, root, store, entry, i, [], read_id, lambda k, n, T: D.check())
+
+
+def _step(key, make, source, end, stop, root, store, entry, i, want, read_id, progress, keep=False):
+    """THE RUN CONTINUED FROM stage i of `entry` (or made from its first candle) and carried as far as `source`'s data reaches, keeping a
+    stage for each moment of `want` (keep: put, the key's lock handed to the writer) - and when the making ends unwanted, every stage crossed
+    before it is put all the same: each is a whole fact the moment it is crossed, good for every later ask. A wanted moment's stage is the run at its last
+    decision at or before it; a stage reached again with no decision since stands for the later moment too ("for"). The stages past the
+    ask's end `stop` stay as they stand; those at or before it after stage i (they fell) go."""
     import simulate as S
     seq = cs.fix_seq(store)                                    # the store's clock before anything is read: a fix logged while the run reads is after it
-    entry = load(key, root)
-    latest = source.latest()
-    held = []
-    run = None
     stages = (entry or {}).get("stages") or []
-    for i in range(len(stages) - 1, -1, -1):
-        st = stages[i]
-        if st["at"] <= latest and st["read"] == read_id(st["at"]) and _world_ids(st["world"], st["at"]) == st["world"] and not _rewritten_before(st["files"], st["seq"], st["at"], store):
-            run, held = S.Run.loads(st["run"]), stages[:i + 1]
-            break
-    if run is None:
+    held = stages[:i + 1] if i >= 0 else []
+    if held:
+        run = S.Run.loads(held[-1]["run"])
+    else:
         MADE[0] += 1
         run = make()
     t_ = getattr(_TALLY, "t", None)
     if t_ is not None:
         t_["continued" if held else "made"] += 1
-    want = [t for t in stage_moments(first, min(int(reach), latest)) if not held or t > held[-1]["at"]]
-    tick = lambda k, n, T: D.check()
     before = run.decisions
+    got, at_T, unwanted = [], [None], None
+
+    def told(k, n, T):
+        progress(k, n, T)
+        at_T[0] = T                                            # the run goes on to T: a stage crossed now stands for the moments before T
+
+    def crossed(m_, b_):                                       # the run at its decision m_, crossed: it stands for the wanted moments from m_ to the next decision
+        got.append((m_, b_, None if at_T[0] is None or m_ >= at_T[0] else at_T[0]))
     with answered.recording() as rec:
-        got = run.go(source, end, progress=tick, stages=want)
+        try:
+            run.go(source, end, progress=told, stages=(want, crossed))
+        except Unwanted as e:                                  # EVERY ASKER CANCELLED: the stepping ahead is pointless, the stages crossed are not - kept, then the making ends
+            if not keep:
+                raise
+            unwanted = e
     if t_ is not None:
         t_["decisions stepped"] += run.decisions - before
-    if run.halted is None:
-        world_, store_, line_, kept_ = rec.snapshot()
-        inherited = set(held[-1]["files"]) if held else set()
-        asked_w = set(world_) | (set(held[-1]["world"]) if held else set())
-        fresh = []
-        for m_, b_ in got:
-            if held and m_ <= held[-1]["at"]:
-                continue
-            bare = sorted([("line", n_, str(z_)) for (n_, z_), (t0_, _t1) in line_.items() if t0_ < m_ and not covers(n_, z_)]
-                          + [("kept", str(k_)[:80], "") for k_ in kept_])   # a derivation read by its own key: no stage's identity holds that key
-            if bare:
-                raise Unkept("%s read what no identity of its stage covers: %s" % (key, bare[:6]))
-            files = inherited | {f for (_n, _z), (t0_, _t1, fs) in store_.items() if t0_ < m_ for f in fs}
-            fresh.append({"at": int(m_), "run": b_, "read": read_id(m_), "world": _world_ids(asked_w, m_), "files": frozenset(files), "seq": seq})
-        if fresh:
-            put(key, {"key": key, "code": run_code(), "stages": thinned(held + fresh), "made": time.time()}, root)
+    if not keep or run.halted is not None or not got:        # a run that stopped is never kept
+        if unwanted is not None:
+            raise unwanted
+        return run
+    world_, store_, line_, kept_ = rec.snapshot()
+    if kept_:
+        raise Unkept("%s read derivations by their own keys, which no stage's identity holds: %s" % (key, sorted(str(k_)[:80] for k_ in kept_)[:3]))
+    last = held[-1] if held else None
+    inherited = set(last["files"]) if last else set()
+    asked_w = set(world_) | (set(last["world"]) if last else set())
+    asked_l = set(last["lines"]) if last else set()
+    stands_for = {}
+    for t in want:                                             # each wanted moment's stage: the run at its last decision at or before it, crossed before the next
+        for m_, _b, bound in got:
+            if m_ <= t and (bound is None or t < bound):
+                stands_for[m_] = max(stands_for.get(m_, t), t)
+    fresh = []
+    for m_, b_, _bound in got:
+        if m_ not in stands_for:
+            continue
+        if last is not None and m_ <= last["at"]:
+            if m_ == last["at"] and stands_for[m_] > last["for"]:   # no decision since the stage continued from: it stands for the later moment too
+                last = dict(last, **{"for": int(stands_for[m_])})
+                held = held[:-1] + [last]
+                fresh.append(None)
+            continue
+        files = inherited | {f for (_n, _z), (t0_, _t1, fs) in store_.items() if t0_ < m_ for f in fs}
+        lines_ = asked_l | {k_ for k_, (t0_, _t1) in line_.items() if t0_ < m_}
+        fresh.append({"at": int(m_), "for": int(stands_for[m_]), "run": b_, "read": read_id(m_), "world": _world_ids(asked_w, m_), "lines": _lines_of(lines_, source, m_),
+                      "files": frozenset(files), "seq": seq})
+    if fresh:
+        later = [st for st in stages if st["at"] > stop]
+        kept_now = sorted(held + [f for f in fresh if f is not None] + later, key=lambda st: st["for"])
+        put(key, {"key": key, "code": run_code(), "stages": thinned(kept_now), "made": time.time()}, root, _IN.making.hand_lock() if getattr(_IN, "making", None) is not None else None)
+    if unwanted is not None:
+        raise unwanted
     return run
 
 
@@ -776,6 +946,7 @@ class _Making:
         self.over = False
         self._wrote = None
         self._lock = None                           # the key's lock on the machine while this process makes it
+        self._handed = False                        # its lock handed on (hand_lock): let go by whom it was handed to, not at the making's end
 
     def wanted_here(self):
         with _ONES_LOCK:
@@ -801,6 +972,15 @@ class _Making:
         if not self.wanted():
             raise Unwanted(self.k)
 
+    def hand_lock(self):
+        """THE KEY'S LOCK ON THE MACHINE, HANDED ON BY THE MAKING (piece: to the writer, which lets it go once the kept file is written -
+        so the next process to take it reads what this one kept, and no asker waits for the write); its words cleared. None in no file."""
+        lk, self._lock = self._lock, None
+        if lk is not None:
+            self._handed = True
+            lk.say("")
+        return lk
+
     def _waiting(self):
         """While another process makes it: this one's stop when nobody here wants it, and the maker's progress read."""
         if not self.wanted_here():
@@ -822,11 +1002,12 @@ class _Making:
         D.bind(None)                                # no ask's job speaks for the making: its askers do, at each step
         _IN.making = self
         stack = contextlib.ExitStack()
+        lk = None
         try:
             if self.path is not None:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 stack.enter_context(fileio.FileLock(_want_path(self.path, os.getpid()), wait=None))
-                lk = stack.enter_context(fileio.FileLock(_lock_path(self.path), wait=None, check=self._waiting))
+                lk = fileio.FileLock(_lock_path(self.path), wait=None, check=self._waiting).__enter__()
                 lk.say("")                          # a maker that died left its last words here: none of this making's
                 self._lock = lk
             v = held()                              # made by another process while this one waited: read
@@ -839,7 +1020,9 @@ class _Making:
         finally:
             self._lock = None
             try:
-                stack.close()                       # the lock's words cleared with it
+                if lk is not None and not self._handed:
+                    lk.__exit__(None, None, None)   # the lock's words cleared with it
+                stack.close()
                 if self.path is not None:
                     fileio.remove(_want_path(self.path, os.getpid()))   # this process wants it no more: its want goes with it
             except BaseException as e:
@@ -888,7 +1071,7 @@ def one(k, path, held, make, said):
                 while not m.done.wait(0.1):
                     if not me.live():
                         me.stop()
-                    if me.job and m.prog is not None:
+                    if me.job and m.prog is not None and not D.counting():   # under a loop that counts (derivations.count) the number stays that loop's
                         D.note(me.job, m.prog[0], m.prog[1])
         finally:
             _leave(m, me)
@@ -1402,7 +1585,7 @@ def _answered_world_selftest(chk):
             out = {}
             for n in R.names:
                 t_ = tally()
-                piece(("answered piece", n), lambda n_=n: make_of(n_)()[0], src(), first, reach, lambda t__: "the declared read", lambda n__, z__: True, root=R.td / "runs")
+                piece(("answered piece", n), lambda n_=n: make_of(n_)()[0], src(), first, reach, lambda t__: "the declared read", root=R.td / "runs")
                 out[n] = (t_["made"], t_["decisions stepped"])
             return out
 
@@ -1430,8 +1613,360 @@ def _answered_world_selftest(chk):
         p4["B"][1] > tail and g4["B"] == 1 and still(p4, "A") and still(p4, "C") and g4["A"] == 0 and g4["C"] == 0, (p4, g4))
 
 
+def _rig_door_tape(moved=None, n=300, seed=7):
+    """THE DOOR'S RIGS' TAPE: T and a line L it reads (a rule buying while T's 5-candle return is above L's, selling while below), n
+    trading days from 2024-01-02, the same in every process; `moved` the index of L's candle whose close is moved. -> (cal, size, days,
+    source, rule)."""
+    import random
+    import timeline as TL
+    cal = XT.Calendar.xnys()
+    size = XT.size_named(1, "day")
+    k0 = cal.index("2024-01-02")
+    def walk(px, rng):                                       # each series its own draws: a longer tape is this one with candles after it
+        out = []
+        for d in cal.dates[k0:k0 + n]:
+            o = px * (1 + rng.gauss(0, 0.006))
+            c = o * (1 + rng.gauss(0, 0.018))
+            out.append({"date": d, "o": o, "h": max(o, c) * 1.003, "l": min(o, c) * 0.997, "c": c, "v": 1000})
+            px = c
+        return out
+    T, L = walk(100.0, random.Random(seed)), walk(100.0, random.Random(seed + 1))
+    if moved is not None:
+        L[moved] = dict(L[moved], c=L[moved]["c"] * 1.07, h=L[moved]["h"] * 1.07)
+    rule = {"buy": [{"while": [{"src": "ret:5~s/%s" % size, "what": "above", "obj": {"src": "ret:5~sL/%s" % size}}], "exec": "next_open"}],
+            "sell": [{"while": [{"src": "ret:5~s/%s" % size, "what": "below", "obj": {"src": "ret:5~sL/%s" % size}}], "exec": "next_open"}]}
+    return cal, size, T, TL.TapeSource({"T": [(size, T)], "L": [(size, L)]}), rule
+
+
+def _rig_reply_bytes(run, source):
+    """WHAT A RUN ANSWERS, AS BYTES (the door's rigs): its result's fills, halt and count of decisions as the reply says them
+    (candle_strategy.said), its last decision and what its strategy drew - a run continued from a stage and one made whole compare here, never by
+    their pickles (which carry how their objects were shared, not what they say)."""
+    import candle_strategy as CS
+    d = CS.said(run, source)
+    res = d["result"]
+    return json.dumps({"fills": res.fills, "halted": res.halted, "decisions": res.decisions, "prev": run.prev, "drawn": d["fills"], "cols": d["cols"]},
+                      sort_keys=True, default=repr).encode("utf-8")
+
+
+class _RigCut:
+    """A tape seen as the live data at a cut: its latest moment the cut (a piece's ask over a chart's view)."""
+
+    def __new__(cls, src, cal, cut):
+        import timeline as TL
+
+        class Live(TL.Truncated):
+            def latest(self):
+                return self._cut
+        return Live(src, cal, cut)
+
+
+_RIG_DOOR_CHILD = r"""
+import hashlib, json, os, sys, time
+sys.path.insert(0, {lib!r})
+from pathlib import Path
+import derivations as D, kept as KP, simulate as S, rule_strategy as RS, exchange_time as XT
+here, root, name = Path({here!r}), Path({root!r}), {name!r}
+cal, size, days, src, rule = KP._rig_door_tape()
+if name == "line":
+    print("OUT " + json.dumps({{"id": KP.line_id(src, "L", size, {at!r})}}), flush=True)
+    sys.exit(0)
+(here / ("pid." + name)).write_text(str(os.getpid()))
+def make():
+    while not (here / "go").exists():
+        time.sleep(0.01)
+    return S.Run(RS.Rule("T", rule, size), ["T"], cal)
+t_ = KP.tally()
+r = KP.piece(("door", "T"), make, KP._RigCut(src, cal, {cut!r}), {first!r}, {reach!r}, lambda t: ("the rule's reads", int(t)), root=root)
+print("OUT " + json.dumps({{"pid": os.getpid(), "sha": hashlib.sha256(KP._rig_reply_bytes(r, KP._RigCut(src, cal, {cut!r}))).hexdigest(), "made": t_["made"], "continued": t_["continued"], "decisions": t_["decisions stepped"]}}), flush=True)
+"""
+
+
+def _rig_door_selftest(chk):
+    """ONE DOOR FOR EVERY RUN OF A RULE, landing A: the stages lie at the laid end's set whatever an ask's end (R2); a line a run read is
+    keyed by what was read of it (R3); a piece that must keep its stages is made once - in two processes, in two threads - and a cancel
+    ends only its own wait (R5); a wait under a loop that counts leaves the loop's number."""
+    import hashlib as _hl
+    import json as _json
+    import subprocess
+    import tempfile
+    import derivations as D
+    import rule_strategy as RS
+    import simulate as S
+    calls = {"put": 0, "one": 0}
+    real_put, real_one = put, one
+
+    def counting_put(*a_, **k_):
+        calls["put"] += 1
+        return real_put(*a_, **k_)
+
+    def counting_one(*a_, **k_):
+        calls["one"] += 1
+        return real_one(*a_, **k_)
+    globals()["put"], globals()["one"] = counting_put, counting_one
+    cal, size, days, src, rule = _rig_door_tape()
+    end_of = lambda i_: XT.stretch(cal, days[i_]["date"], days[i_]["date"])[1]
+    start_of = lambda i_: XT.stretch(cal, days[i_]["date"], None)[0]
+    first, reach = start_of(0), start_of(240)
+    made = []
+
+    def make():
+        made.append(1)
+        return S.Run(RS.Rule("T", rule, size), ["T"], cal)
+    read_id = lambda t_: ("the rule's reads", int(t_))           # what the rule read of the world: nothing moves it here; its lines are the tape's
+    rb = lambda r_, src_, cut_: _rig_reply_bytes(r_, _RigCut(src_, cal, cut_))
+
+    def whole(src_, cut):
+        r_ = make()
+        made.pop()
+        r_.go(_RigCut(src_, cal, cut))
+        return r_
+
+    def ask(key, i_or_cut, src_=None, reach_=None):
+        cut = end_of(i_or_cut) if i_or_cut < 10 ** 6 else i_or_cut
+        c0 = dict(calls)
+        t_ = tally()
+        r_ = piece(("door", key), make, _RigCut(src_ or src, cal, cut), first, reach if reach_ is None else reach_, read_id, root=root)
+        _WRITER.flush()
+        return r_, {"made": t_["made"], "decisions": t_["decisions stepped"], "puts": calls["put"] - c0["put"], "locks": calls["one"] - c0["one"], "fell": dict(t_["stages fell"])}
+    stages_of = lambda key: [(st["at"], st["for"]) for st in load(("door", key), root)["stages"]]
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "runs"
+            # R2 - THE STAGES SWING NO MORE
+            r1, a1 = ask("R2", 250)
+            r1b, a1b = ask("R2", 250)                                  # asked again: the tail alone
+            kept1 = stages_of("R2")
+            r2, a2 = ask("R2", 200)                                     # a view panned back
+            kept2 = stages_of("R2")
+            r3, a3 = ask("R2", 250)                                     # and forward again
+            chk("R2 A PANNED-BACK ASK KEEPS THE LATER STAGES: made whole once (%d decisions, one put, one making); panned back to day 200 it writes nothing and takes no lock, the stages past it as they were; forward again it steps only the tail (%d decisions, as the ask repeated at once: %d), nothing written, no lock"
+                % (a1["decisions"], a3["decisions"], a1b["decisions"]),
+                a1["made"] == 1 and a1["puts"] == 1 and a1["locks"] == 1 and len(kept1) >= 6 and a2["made"] == 0 and a2["puts"] == 0 and a2["locks"] == 0 and kept2 == kept1
+                and any(at_ > end_of(200) for at_, _f in kept2) and a3["made"] == 0 and a3["puts"] == 0 and a3["locks"] == 0 and a3["decisions"] == a1b["decisions"] < a1["decisions"],
+                (a1, a1b, a2, a3, len(kept1), kept1 == kept2))
+            r4, a4 = ask("R2", 250, reach_=reach + 60 * 10 ** 9)        # the laid end a minute on, no decision in that minute
+            kept4 = stages_of("R2")
+            r5, a5 = ask("R2", 250, reach_=reach + 60 * 10 ** 9)
+            chk("R2 ...A STAGE REACHED AGAIN WITH NO DECISION SINCE STANDS FOR THE LATER MOMENT: the laid end a minute on, the newest stage at the same decision stands for it, nothing stepped but the tail, put once; asked again nothing written and no lock",
+                a4["made"] == 0 and a4["puts"] == 1 and a4["locks"] == 1 and kept4[-1][0] == kept1[-1][0] and kept4[-1][1] > kept1[-1][1]
+                and a5["puts"] == 0 and a5["locks"] == 0 and a5["made"] == 0, (a4, a5, kept1[-2:], kept4[-2:]))
+            byte_eq, n_cuts = [], 0
+            for at_, for_ in kept4:
+                for cut in (at_, for_):
+                    r_c, a_c = ask("R2", cut, reach_=reach + 60 * 10 ** 9)
+                    byte_eq.append(rb(r_c, src, cut) == rb(whole(src, cut), src, cut) and a_c["puts"] == 0 and a_c["made"] == 0)
+                    n_cuts += 1
+            chk("R2 ...A REPLY CONTINUED FROM STAGES IS THE ONE MADE WHOLE FROM THE FIRST CANDLE, BYTE FOR BYTE, at every stage cut the tape reaches (%d cuts: each stage's decision and the moment it stands for), nothing written" % n_cuts,
+                all(byte_eq) and rb(r3, src, end_of(250)) == rb(whole(src, end_of(250)), src, end_of(250)) and rb(r1, src, end_of(250)) == rb(r3, src, end_of(250)), byte_eq)
+            # R3 - A LINE IS KEYED BY WHAT WAS READ OF IT
+            made.clear()
+            ask("R3", 250)
+            ask("R3c", 250)
+            newest = load(("door", "R3"), root)["stages"][-1]
+            k_after = next(k_ for k_ in range(len(days)) if start_of(k_) > newest["at"])
+            k_before = next(k_ for k_ in range(len(days) - 1, -1, -1) if end_of(k_) < newest["at"] - (newest["at"] - load(("door", "R3"), root)["stages"][-2]["at"]) // 2)
+            src_after = _rig_door_tape(moved=k_after)[3]
+            r_a, b_a = ask("R3", 250, src_=src_after)
+            _r, b_c = ask("R3c", 250)                                    # its twin, nothing moved: the tail
+            src_before = _rig_door_tape(moved=k_before)[3]
+            r_b, b_b = ask("R3", 250, src_=src_before)
+            src_more = _rig_door_tape(n=320)[3]
+            _r, b_m = ask("R3c", 250, src_=src_more)
+            whys = b_b["fell"]
+            chk("R3 A SERVED LINE MOVED AFTER THE NEWEST STAGE LEAVES IT STANDING: only the tail stepped (%d, as its twin %d), fills the whole run's on the moved tape" % (b_a["decisions"], b_c["decisions"]),
+                b_a["made"] == 0 and b_a["decisions"] == b_c["decisions"] and rb(r_a, src_after, end_of(250)) == rb(whole(src_after, end_of(250)), src_after, end_of(250)), (b_a, b_c))
+            chk("R3 ...MOVED BEFORE IT, the run re-steps from the stage before the moved candle (%d decisions, nothing made), the whole run's on the moved tape byte for byte; the fall counted with its why %s" % (b_b["decisions"], whys),
+                b_b["made"] == 0 and b_b["decisions"] > b_c["decisions"] and rb(r_b, src_before, end_of(250)) == rb(whole(src_before, end_of(250)), src_before, end_of(250)) and whys.get("a line L", 0) >= 1, (b_b, whys))
+            chk("R3 ...A NEW CANDLE OF THE LINE PAST THE STAGE MOVES NOTHING: the tail alone", b_m["made"] == 0 and b_m["decisions"] == b_c["decisions"] and not any(w_.startswith("a line") for w_ in b_m["fell"]), b_m)
+            at_l = int(newest["at"])
+            mine = line_id(src, "L", size, at_l)
+            lib = str(Path(__file__).resolve().parent)
+            code = _RIG_DOOR_CHILD.format(lib=lib, here=td, root=str(root), name="line", at=at_l, cut=0, first=first, reach=reach)
+            o_ = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300)
+            theirs = [ln_ for ln_ in o_.stdout.splitlines() if ln_.startswith("OUT ")]
+            chk("R3 ...A LINE'S DIGEST IS ONE IN TWO PROCESSES: made here and in a process of its own, equal; equal on the tape with a candle moved after it and with new candles, other with one moved before",
+                bool(theirs) and _json.loads(theirs[-1][4:])["id"] == mine and line_id(src_after, "L", size, at_l) == mine and line_id(src_more, "L", size, at_l) == mine and line_id(src_before, "L", size, at_l) != mine,
+                (theirs, o_.stderr[-400:]))
+        # R5 - ONE MAKING PER KEY: two processes
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "runs"
+            lib = str(Path(__file__).resolve().parent)
+            path = _path(("door", "T"), root)
+            child = lambda nm: subprocess.Popen([sys.executable, "-c", _RIG_DOOR_CHILD.format(lib=lib, here=td, root=str(root), name=nm, at=0, cut=end_of(250), first=first, reach=reach)],
+                                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+            def until(cond, what):
+                t0_ = time.time()
+                while not cond():
+                    if time.time() - t0_ > 30:
+                        raise RuntimeError("the rig never saw " + what)
+                    time.sleep(0.01)
+            pa = child("a")
+            try:
+                until(lambda: fileio.held(_lock_path(path)), "a making, its lock held")
+            except RuntimeError:                                         # a took no lock: b is asked all the same, and the check below says so
+                pass
+            pb = child("b")
+            try:
+                until(lambda: (Path(td) / "pid.b").exists() and _want_path(path, int((Path(td) / "pid.b").read_text() or 0)).exists(), "b waiting (its want file)")
+                b_waited = True
+            except RuntimeError:                                         # b never waited on the key: the check below says so; a and b are let go all the same
+                b_waited = False
+            (Path(td) / "go").write_text("1")
+            outs = []
+            for p_ in (pa, pb):
+                try:
+                    o_, e_ = p_.communicate(timeout=300)
+                except subprocess.TimeoutExpired:
+                    p_.kill()
+                    o_, e_ = p_.communicate()
+                got = [ln_ for ln_ in o_.splitlines() if ln_.startswith("OUT ")]
+                outs.append(_json.loads(got[-1][4:]) if got else {"error": e_[-600:]})
+            oa, ob = outs
+            chk("R5 TWO PROCESSES ASKING A PIECE THAT MUST KEEP ITS STAGES MAKE IT ONCE: one steps from the first candle (%s decisions), the other waits on the key's lock and continues from the stages written (%s); the same bytes" % (oa.get("decisions"), ob.get("decisions")),
+                b_waited and oa.get("made") == 1 and ob.get("made") == 0 and ob.get("continued") == 1 and oa.get("sha") == ob.get("sha") and ob.get("decisions", 10 ** 9) < oa.get("decisions", 0), outs)
+        # R5 - two threads; a cancel ends only its own wait; every asker cancelled ends the making
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "runs"
+            gate = threading.Event()
+
+            def make_g():
+                made.append(1)
+                gate.wait()
+                return S.Run(RS.Rule("T", rule, size), ["T"], cal)
+            res = {}
+
+            def asker(job, key):
+                D.bind(job)
+                try:
+                    r_ = piece(("door", key), make_g, _RigCut(src, cal, end_of(250)), first, reach, read_id, root=root)
+                    res[job] = rb(r_, src, end_of(250))
+                except D.JobCancelled as e:
+                    res[job] = ("cancelled", e.after_ms())
+                finally:
+                    D._progdone(job)
+            made.clear()
+            c0 = dict(calls)
+            ts = [threading.Thread(target=asker, args=(j_, "threads")) for j_ in ("t-a", "t-b", "t-c")]
+            for t_ in ts:
+                t_.start()
+            k_t = ("piece", str(root), ("door", "threads"))
+            t0_ = time.time()
+            while not (k_t in _ONES and len(_ONES[k_t].askers) == 3) and time.time() - t0_ < 60:
+                time.sleep(0.01)
+            D.cancel_job("t-c")                                          # one asker cancelled while the making waits
+            t0_ = time.time()
+            while "t-c" not in res and time.time() - t0_ < 10:
+                time.sleep(0.01)
+            gate.set()
+            for t_ in ts:
+                t_.join()
+            chk("R5 ...TWO THREADS THE SAME: one making, one put, the same bytes; a third asker cancelled answers at its cancel (%s ms) and the making goes on for the others"
+                % (res.get("t-c")[1] if isinstance(res.get("t-c"), tuple) else None),
+                len(made) == 1 and calls["put"] - c0["put"] == 1 and res.get("t-a") == res.get("t-b") and isinstance(res.get("t-a"), bytes) and res["t-a"] == rb(whole(src, end_of(250)), src, end_of(250))
+                and isinstance(res.get("t-c"), tuple) and res["t-c"][1] < 500, (len(made), calls, {k_: (v_ if isinstance(v_, tuple) else len(v_)) for k_, v_ in res.items()}))
+            gate.clear()
+            made.clear()
+            c0 = dict(calls)
+            t_ = threading.Thread(target=asker, args=("u-a", "unwanted"))
+            t_.start()
+            k_u = ("piece", str(root), ("door", "unwanted"))
+            t0_ = time.time()
+            while not made and time.time() - t0_ < 60:
+                time.sleep(0.01)
+            D.cancel_job("u-a")                                          # its only asker cancelled before its first decision
+            threading.Timer(1.0, gate.set).start()                       # the making let go a moment later (were the making the asker's own thread, the rig would not hang)
+            t_.join()
+            t0_ = time.time()
+            while k_u in _ONES and time.time() - t0_ < 30:
+                time.sleep(0.01)
+            _WRITER.flush()
+            chk("R5 ...EVERY ASKER CANCELLED BEFORE ITS FIRST DECISION, THE MAKING ENDS (kept.one's rule): at its next step, nothing crossed and nothing kept",
+                isinstance(res.get("u-a"), tuple) and res["u-a"][1] < 500 and k_u not in _ONES and calls["put"] == c0["put"] and load(("door", "unwanted"), root) is None, (res.get("u-a"), calls, c0))
+            # every asker cancelled part way through a whole run: the stages it crossed are kept
+            gate.set()
+            made.clear()
+            c0 = dict(calls)
+            real_step, at_cancel = _Making.step, []
+
+            def cancelling_step(self_, done, total):
+                if done == 150 and not at_cancel:                        # the pan moves on at the 150th decision: its only asker cancelled there
+                    at_cancel.append(self_.prog)
+                    D.cancel_job("p-a")
+                return real_step(self_, done, total)
+            _Making.step = cancelling_step
+            try:
+                t_ = threading.Thread(target=asker, args=("p-a", "part"))
+                t_.start()
+                t_.join()
+            finally:
+                _Making.step = real_step
+            k_p = ("piece", str(root), ("door", "part"))
+            t0_ = time.time()
+            while k_p in _ONES and time.time() - t0_ < 30:
+                time.sleep(0.01)
+            _WRITER.flush()
+            whole_r = whole(src, end_of(250))
+            part = load(("door", "part"), root)
+            at_150 = None
+            if part:
+                r_150 = make()
+                made.pop()
+                seen_m = []
+
+                def to_150(k, n, T):
+                    seen_m.append(T)
+                    if k == 150:
+                        raise Unwanted("rig")
+                try:
+                    r_150.go(_RigCut(src, cal, end_of(250)), progress=to_150)
+                except Unwanted:
+                    at_150 = seen_m[-1]                                  # the moment of the 150th decision: the making stopped before it
+            crossed_only = bool(part) and at_150 is not None and all(st["at"] < at_150 and st["for"] < at_150 for st in part["stages"])
+            put_at_cancel = calls["put"] - c0["put"]
+            newest_part = part["stages"][-1] if part else None
+            r_next, a_next = ask("part", 250)
+            tail_from = whole_r.decisions - S.Run.loads(newest_part["run"]).decisions if newest_part else None
+            chk("R5 ...EVERY ASKER CANCELLED PART WAY THROUGH A WHOLE RUN (at its 150th decision of %d): the making ends, the stages it crossed are kept (%d, put once, none at or past the cancel); the next ask continues from the newest of them, stepping exactly the tail from it (%s decisions), its reply the one made whole"
+                % (whole_r.decisions, len(part["stages"]) if part else 0, a_next["decisions"]),
+                isinstance(res.get("p-a"), tuple) and k_p not in _ONES and put_at_cancel == 1 and crossed_only and a_next["made"] == 0 and a_next["decisions"] == tail_from < whole_r.decisions
+                and rb(r_next, src, end_of(250)) == rb(whole_r, src, end_of(250)), (res.get("p-a"), put_at_cancel, crossed_only, a_next, tail_from))
+        # a wait under a loop that counts leaves the loop's number
+        seen, stepped = [], threading.Event()
+
+        def slow(step):
+            for k_ in range(30):
+                step(k_, 30)
+                stepped.set()
+                time.sleep(0.01)
+            return "made"
+
+        def counted_asker(job, count):
+            D.bind(job)
+            try:
+                if count:
+                    D.count(3, 10)
+                one(("count rig", job), None, lambda: None, slow, "a rig's count")
+            finally:
+                seen.append((job, D.get_progress(job)))
+                D._progdone(job)
+        looks = {}
+        for job, count in (("cnt-loop", True), ("cnt-bare", False)):
+            stepped.clear()
+            t_ = threading.Thread(target=counted_asker, args=(job, count))
+            t_.start()
+            stepped.wait(30)
+            time.sleep(0.15)
+            looks[job] = D.get_progress(job)
+            t_.join()
+        chk("A WAIT UNDER A LOOP THAT COUNTS LEAVES THE LOOP'S NUMBER: an ask whose loop counts 3 of 10 says 3 of 10 while it waits on a making; one with no count says the making's done of 30 (and the waiting process of the rig above says the maker's)",
+            looks["cnt-loop"] is not None and (looks["cnt-loop"]["done"], looks["cnt-loop"]["total"]) == (3, 10) and looks["cnt-bare"] is not None and looks["cnt-bare"]["total"] == 30, looks)
+    finally:
+        globals()["put"], globals()["one"] = real_put, real_one
+
+
 def _selftest():
-    TAPE_COVERS = lambda n_, z_: True                              # a rig's tape stands in for the world: every line it reads is the piece's own
     import contextlib
     import scratch
 
@@ -1449,6 +1984,7 @@ def _selftest():
     def _fresh():                                               # a process started fresh: the last one's files written, nothing in memory
         _WRITER.flush()
         _MEM.clear()
+        _STAMP.clear()
 
     import random
     import scratch
@@ -1467,6 +2003,7 @@ def _selftest():
     _constants_selftest(chk)
     _identity_once_selftest(chk)
     _one_selftest(chk)
+    _rig_door_selftest(chk)
     # A KEPT STAGE LIVES WHILE THE RUN MADE FROM IT IS KEPT: N entries read by one making, its run held, asked again; the run let go, asked again
     import gc
     held_root = Path(scratch.folder(prefix="orchard-held-"))
@@ -1572,11 +2109,11 @@ def _selftest():
             return make()[0]
         first_p = XT.stretch(cal, days[0]["date"], None)[0]
         reach_of = lambda i_: XT.stretch(cal, days[i_]["date"], None)[0]
-        go_p = lambda i_, re_: piece(("piece", "T"), make_p, LiveP(src, cal, end_of(days[i_]["date"])), first_p, reach_of(re_), read_id_p, TAPE_COVERS, root=root_p)
+        go_p = lambda i_, re_: piece(("piece", "T"), make_p, LiveP(src, cal, end_of(days[i_]["date"])), first_p, reach_of(re_), read_id_p, root=root_p)
         whole_to = lambda i_: [x for x in key(full) if x[0] < end_of(days[i_]["date"])]
         on = go_p(250, 240)
         made_whole = len(made_p) == 1 and key(on) == whole_to(250)
-        ats = [st["at"] for st in load(("piece", "T"), root_p)["stages"]]
+        ats = [st["for"] for st in load(("piece", "T"), root_p)["stages"]]   # the moments of the one set each stage stands for
         halving = len(ats) >= 6 and all((ats[-1] - ats[i_]) >= 1.9 * (ats[-1] - ats[i_ + 1]) for i_ in range(len(ats) - 2))
         _fresh()
         on2 = go_p(290, 280)
@@ -1592,7 +2129,7 @@ def _selftest():
         made_p.clear()
         moved_at[0] = None
         before_all = int(first_p) - 20000 * 86400 * 10 ** 9                # every stage moment but the newest few lies before the run's first decision: its later ones are kept all the same
-        go_b = lambda: piece(("piece", "born late"), make_p, LiveP(src, cal, end_of(days[250]["date"])), before_all, reach_of(240), read_id_p, TAPE_COVERS, root=root_p)
+        go_b = lambda: piece(("piece", "born late"), make_p, LiveP(src, cal, end_of(days[250]["date"])), before_all, reach_of(240), read_id_p, root=root_p)
         late = go_b()
         kept_late = load(("piece", "born late"), root_p)["stages"]
         _fresh()
@@ -1604,7 +2141,7 @@ def _selftest():
             def latest(self):
                 return end_of(days[290]["date"])
         made_p.clear()
-        go_s = lambda: piece(("piece", "stopped"), make_p, StoppedP(src, cal, end_of(days[250]["date"])), first_p, reach_of(280), read_id_p, TAPE_COVERS, root=root_p)
+        go_s = lambda: piece(("piece", "stopped"), make_p, StoppedP(src, cal, end_of(days[250]["date"])), first_p, reach_of(280), read_id_p, root=root_p)
         stopped = go_s()
         last_at = load(("piece", "stopped"), root_p)["stages"][-1]["at"]
         stands_at_decision = last_at == stopped.prev
@@ -1617,7 +2154,7 @@ def _selftest():
         # after the reply, whole or not at all
         moved_at[0] = None
         made_p.clear()
-        go_h = lambda i_, re_: piece(("piece", "held"), make_p, LiveP(src, cal, end_of(days[i_]["date"])), first_p, reach_of(re_), read_id_p, TAPE_COVERS, root=root_p)
+        go_h = lambda i_, re_: piece(("piece", "held"), make_p, LiveP(src, cal, end_of(days[i_]["date"])), first_p, reach_of(re_), read_id_p, root=root_p)
         with holding() as run_h:                                      # the run made from it, kept
             go_h(250, 240)
         _WRITER.flush()
@@ -1648,9 +2185,13 @@ def _selftest():
             on_h5 = go_h(293, 283)
         waited = time.perf_counter() - t0_
         no_wait = key(on_h5) == whole_to(293) and _WRITER.pending() >= 1 and [st["at"] for st in disk_h()] == [st["at"] for st in before]
-        with _WRITER._cv:                                             # the process stops between the reply and the write
+        with _WRITER._cv:                                             # the process stops between the reply and the write: the system lets its locks go
             _WRITER._order.clear()
             _WRITER._want.clear()
+            for lks_ in _WRITER._locks.values():
+                for lk_ in lks_:
+                    lk_.__exit__(None, None, None)
+            _WRITER._locks.clear()
         _WRITER.hold.set()
         _MEM.clear()
         stop_before = [st["at"] for st in disk_h()] == [st["at"] for st in before]
@@ -1679,7 +2220,7 @@ def _selftest():
         # digests (read_id) are the one answer to whether it moved - the store's fix log is no second one
         moved_at[0] = None
         still_q = lambda t_: ("the cells before", int(t_), None)     # a name whose cells never move
-        go_f = lambda k_, i_, re_, rid_: piece(("piece", k_), make_p, LiveP(src, cal, end_of(days[i_]["date"])), first_p, reach_of(re_), rid_, TAPE_COVERS, root=root_p)
+        go_f = lambda k_, i_, re_, rid_: piece(("piece", k_), make_p, LiveP(src, cal, end_of(days[i_]["date"])), first_p, reach_of(re_), rid_, root=root_p)
 
         def stepped(f_):
             t_ = tally()
@@ -1719,7 +2260,7 @@ def _selftest():
                              np.ones((1, len(days)), dtype=bool), None, False)
         lay = [laid()]
         rid_w = lambda t_: W_.read_ids(lay[0], int(np.searchsorted(st_w, int(t_), side="left"))).tobytes()
-        go_w = lambda k_, i_, re_: piece(("piece", k_), make_p, LiveP(src, cal, end_of(days[i_]["date"])), first_p, reach_of(re_), rid_w, TAPE_COVERS, root=root_p)
+        go_w = lambda k_, i_, re_: piece(("piece", k_), make_p, LiveP(src, cal, end_of(days[i_]["date"])), first_p, reach_of(re_), rid_w, root=root_p)
         for k_ in ("relaid", "twin"):
             go_w(k_, 250, 240)
         lay[0] = laid()                                              # the same rows laid again: a new laying, the same content
@@ -1806,7 +2347,7 @@ def _selftest():
     reach_s = lambda i_: XT.stretch(cal, days_s[i_]["date"], None)[0]
     first_s = XT.stretch(cal, days_s[0]["date"], None)[0]
     src_at = lambda i_: LiveS(tape_s, cal, end_of(days_s[i_]["date"]))
-    go_s = lambda i_, re_: (lambda src_: piece(("piece", "seen"), make_one, src_, first_s, reach_s(re_), lambda t_: read_s(t_, src_), TAPE_COVERS, root=root_s))(src_at(i_))
+    go_s = lambda i_, re_: (lambda src_: piece(("piece", "seen"), make_one, src_, first_s, reach_s(re_), lambda t_: read_s(t_, src_), root=root_s))(src_at(i_))
     try:
         k_p = cal.index(days_s[pick]["date"])
         seen_cap[k_p] = short_of(days_s[pick]["date"])
@@ -1953,7 +2494,7 @@ def _selftest():
 
             def piece_w():
                 t_ = tally()
-                r_ = piece(("piece", "world"), make_pw, Live(src_w, cal, end_of(days[299]["date"])), first_w, reach_w, lambda t_: ("the declared read", int(t_)), TAPE_COVERS, root=root, store=store)
+                r_ = piece(("piece", "world"), make_pw, Live(src_w, cal, end_of(days[299]["date"])), first_w, reach_w, lambda t_: ("the declared read", int(t_)), root=root, store=store)
                 return r_, t_["decisions stepped"]
             p1, n1 = piece_w()
             p2, n2 = piece_w()

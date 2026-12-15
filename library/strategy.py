@@ -707,7 +707,7 @@ def _make_run(key, m, path, make):
             with KP.holding() as held:
                 m.out = to_keep = _HeldRun(make(), held)
         _RUNS.put(key, m.out)
-        said = "found on disk" if kept is not None else "made: %d names continued from their kept stages, %d made from their first candle, %d decisions stepped, %d kept files waiting for the writer at most; %d series read as built, %d built from their first candle" % (n_["continued"], n_["made"], n_["decisions stepped"], n_["files waiting at most"], n_["series read"], n_["series built"])
+        said = "found on disk" if kept is not None else "made: %d names continued from their kept stages, %d made from their first candle, %d decisions stepped, %d kept files waiting for the writer at most; %d series read as built, %d built from their first candle; kept stages passed over: %s" % (n_["continued"], n_["made"], n_["decisions stepped"], n_["files waiting at most"], n_["series read"], n_["series built"], ", ".join("%s %d" % (w_, c_) for w_, c_ in sorted(n_["stages fell"].items())) or "none")
         sys.stderr.write("%s [run] %s %s in %.1f s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), path.stem, said, time.perf_counter() - t0))
     except BaseException as e:
         m.err = e

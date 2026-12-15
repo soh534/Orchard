@@ -728,6 +728,17 @@ class WithLines(Source):
         return self._in.horizon()
 
 
+def seen_through(s_, at):
+    """WHAT A RUN READ OF A SERIES BEFORE THE MOMENT `at`, AS FAR AS IT WAS SEEN (one definition: a piece's identity of its names,
+    rule_strategy.Reads._seen_read, and of a line it read, kept.line_id): the series built to `at`, the candles begun before it, and each
+    one's seen capped at its own end and at `at`. The cap is exact: a stage only ever compared a candle's seen with moments inside it and at
+    or before its own moment, so past both every comparison it made has the same answer. -> (the mask of those candles, their capped seen)."""
+    at = int(at)
+    s_.extend(at)
+    on = s_.cols["start"] < at
+    return on, np.minimum(s_.cols["seen"][on], np.minimum(s_.cols["end"][on], at))
+
+
 def series_of(source, name, size, cal, since=None):
     """THE SERIES A RUN READS OF `name` AT `size` FROM `source` (its lines the world's: WithLines): one per making (kept.making_memo) - the
     door every piece of the making reads it through and the identity of what a stage read (rule_strategy.Reads) take the one series, so
