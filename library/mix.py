@@ -292,7 +292,7 @@ def combine(G, sleeves, a, b, reset, borrowing):
                     j = t_["parts"].index(p)
                     rec["parts"][j] = rec["parts"].get(j, 0.0) + f * res_rel
                 if x["open"] is not None:
-                    h_e = max(0.0, 1.0 - sum(q["share"] for q in t_["parts"] if q["b"] <= e))
+                    h_e = T.held_share(t_, e)                     # held at the segment's last close (an open result there means some is)
                     later = [j for j, q in enumerate(t_["parts"]) if e < q["b"] <= b]   # sold in a later segment of the window (one sold after the values' end is still held at it)
                     still = h_e - sum(t_["parts"][j]["share"] for j in later)
                     for j in later:
@@ -526,9 +526,7 @@ def _reply(cfg, M, name, of_mix, runs, ds, spy, g0, whole, inside, own_m, res_b,
     bt["ddBench"] = S.drawdown_tracks(Gb, benchEq, a0, bb) if a0 is not None else None
     bt["benchStart"] = a0
     bt["notes"] = notes
-    hb = bt["held"][bb]
-    names_b = list(hb.keys()) if isinstance(hb, dict) else []
-    bt["prices"] = {tk: S.close_at(Gb, tk, bb) for tk in names_b}
+    bt["holdings"] = S.holdings(Gb, bt["held"][bb], [(sl["name"], sl["acct"], _weights(sl["acct"]["held"][bb])) for sl in sleeves], bb)   # each held name with the pairs (sleeves) holding it where the values end: each sleeve's own value and held_share must agree
     bt["bookRes"] = res_b
     chk = S.count(bt, Gb, own_m)
     bt, ledger = S.view(bt, Gb, G, ledger)                                   # the record read at the chart's candles
@@ -636,6 +634,11 @@ def _selftest():
     rXY = rules_holding("X / Y", [[("X", [F(1, "BUY", 100, "turn"), F(4, "SELL", 120, "turn-exit")])], [("Y", [F(4, "BUY", 54, "turn")]), ("X", [])]])
     bp, _lp, _xp = combine(G2, [{"name": "X / Y", "allocation": 0.5, "acct": one, "rules": rXY}, {"name": "X / Z", "allocation": 0.5, "acct": S.account(G2, [("X", [F(1, "BUY", 100, "turn")])], 6, "one"), "rules": {"X": 0}}], 0, 6, NEVER, 0.0)
     chk("...each pair an equal part of the equity: the whole is the two accounts' mean, with no reset", abs(bp["eq"][6] - (0.5 * 1.2 * 56 / 54 + 0.5 * 1.2)) < 1e-12, bp["eq"])
+    pairs_ = [{"name": "X / Y", "acct": one}, {"name": "X / Z", "acct": S.account(G2, [("X", [F(1, "BUY", 100, "turn")])], 6, "one")}]
+    held_by = lambda k: [(r_["t"], [x["sleeve"] for x in r_["holders"]]) for r_ in S.holdings(G2, bp["held"][k], [(p_["name"], p_["acct"], _weights(p_["acct"]["held"][k])) for p_ in pairs_], k)]
+    h3, h4 = sorted(held_by(3)), sorted(held_by(4))
+    chk("WHAT THE MIX HOLDS AT A CLOSE, SERVED (2026-12-15, the nightly's 'every pair of a set': XLE shown held by two pairs, one of them already holding QQQ): at candle 3's close X is held by both pairs; X / Y sells X and buys Y at candle 4's OPEN, so at 4's close X is held by X / Z alone and Y by X / Y",
+        h3 == [("X", ["X / Y", "X / Z"])] and h4 == [("X", ["X / Z"]), ("Y", ["X / Y"])], (h3, h4))
     try:
         rules_holding("X / X", [[("X", [F(1, "BUY", 100, "turn")])], [("X", [F(2, "BUY", 110, "turn")])]])
         both = None

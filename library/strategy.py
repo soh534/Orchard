@@ -1158,6 +1158,40 @@ def listed(acct, a):
     return T.in_window(acct["trades"], acct["closes"], acct["value"], a, len(acct["value"]) - 1)
 
 
+def holdings(G, held_k, holders, k):
+    """THE HOLDINGS AT THE VALUES' LAST CLOSE, SERVED (2026-12-15: the page decided which legs were held by their candle indexes and counted
+    a leg sold at the open of the last candle as held): each name the book holds at candle k's close - its weight the book's own word
+    (`held_k`: CASH, a ticker held whole, or {name: signed weight}) - with its close there and its holders, each the trade that holds it at
+    that close (trades.held_share) with its entry and the move from it to that close. `holders` [(the holder's name - a mix's sleeve - or
+    None for the book itself, its account, the names its own value says it holds there)].
+    Where an account's value and held_share say two things, or one account holds a name in two trades at once, or a held name has no
+    holder, it is refused (raise): what is held at a close is said once. -> [{t, w, short, price, ret, holders: [{sleeve, inT, inPrice,
+    ret, short}]}] the heaviest first, then by gain (a name with several holders has no one gain)."""
+    weights = {} if (held_k is None or held_k == CASH) else ({held_k: 1.0} if isinstance(held_k, str) else dict(held_k))
+    by = {}
+    for name, acct, says in holders:
+        mine = {}
+        for t_ in acct["trades"]:
+            if T.held_share(t_, k) > 0:
+                if t_["key"] in mine:
+                    raise ValueError("%s holds %s in two trades at once at %s" % (name or "the book", t_["key"], XT.wall(int(G["ends"][k]))))
+                mine[t_["key"]] = t_
+        if set(says) != set(mine):
+            raise ValueError("what %s holds at %s: its value says %s, its trades %s" % (name or "the book", XT.wall(int(G["ends"][k])), sorted(says), sorted(mine)))
+        for key, t_ in mine.items():
+            by.setdefault(key, []).append((name, t_))
+    rows = []
+    for key, w in weights.items():
+        if key not in by:
+            raise ValueError("the book holds %s at %s and no trade of it does" % (key, XT.wall(int(G["ends"][k]))))
+        px = close_at(G, key, k)
+        each = [{"sleeve": nm, "inT": t_["t0"] // 1_000_000, "inPrice": t_["p0"], "short": t_["side"] < 0,
+                 "ret": t_["side"] * (px / t_["p0"] - 1) if (px is not None and t_["p0"]) else None} for nm, t_ in by[key]]
+        rows.append({"t": key, "w": float(w), "short": w < 0, "price": px, "ret": each[0]["ret"] if len(each) == 1 else None, "holders": each})
+    rows.sort(key=lambda r: (-abs(r["w"]), -(r["ret"] if r["ret"] is not None else -9)))
+    return rows
+
+
 def filled_after(legs, valued):
     """THE LISTED TRADES THE VALUES DO NOT REACH (2026-12-15): the list holds every fill by the window's end, the values end at the run's
     last own close by it (`valued`, epoch ms) - the count of rows with a fill (the entry, a part, the exit) after that close: not yet in
@@ -1412,9 +1446,8 @@ def _reply(cfg, strat, cal, ds, books, halted, own, bench, g0, res_b, whole, ins
         notes.append("%d trades ended where what they held stopped trading: cash at its last close" % ended)
     bt["notes"] = notes
     bt["months"] = year_months(Gb["ends"], bt["eq"], bt["held"], bt["legs"], ab, bb)
-    hb = bt["held"][bb]                                          # the holdings panel's P&L-since-entry needs each held name's close AT THE WINDOW END: served here, never read from a browser array
-    names_b = list(hb.keys()) if isinstance(hb, dict) else ([hb] if isinstance(hb, str) and hb != CASH else [])
-    bt["prices"] = {tk: close_at(Gb, tk, bb) for tk in names_b}
+    hb = bt["held"][bb]
+    bt["holdings"] = holdings(Gb, hb, [(None, acct, [] if (hb is None or hb == CASH) else [hb] if isinstance(hb, str) else list(hb))], bb)   # WHAT IS HELD WHERE THE VALUES END, served: the page renders it
     bt["bookRes"] = res_b
     led = ledger(Gb, bt, acct)
     chk = count(bt, Gb, own)
@@ -1748,6 +1781,11 @@ def _selftest():
         chk("THE LEDGER FINDS EACH ROW BY ITS LIST'S OWN POSITION: two trades of one name entered at one moment (bought, sold and bought again at candle 2) are two rows, each with its own result - never one row two trades share",
             len(rowsT) == 2 and rowsT[0][0] == rowsT[1][0] and [e["leg"] for e in ldT["ev"] if e["kind"] == "buy"] == [0, 1]
             and near(ldT["pnl"][0], 97 / 96 - 1) and near(ldT["pnl"][1], (97 / 96) * (99 / 98 - 1)) and abs(ldT["resid"]) < 1e-12, (rowsT, ldT["pnl"], [(e["kind"], e["leg"]) for e in ldT["ev"]]))
+        acO = account(G2, [("X", [F(2, "BUY", 96.0, "turn"), F(6, "SELL", 99.0, "turn-exit")]), ("Y", [F(6, "BUY", 50.0, "turn")])], N - 1, ("slots", 2))
+        hO = _held_of(acO["held"][6])
+        rowsO = holdings(G2, hO, [(None, acO, list(hO))], 6)
+        chk("THE HOLDINGS AT A CLOSE ARE held_share's: X sold at the open of candle 6, Y bought there - at 6's close the book holds Y alone, its one holder bought at 50; X, gone at that open, is no holding",
+            [(r_["t"], [(x["inT"], x["inPrice"]) for x in r_["holders"]]) for r_ in rowsO] == [("Y", [(6000, 50.0)])], rowsO)
         btG, _ = run_([F(2, "BUY", 100.0, "turn")], b=6)
         chk("an open leg ends at the window's end (candle 6), marked at its close: its entry at its fill's moment, its mark at the moment the close is known - candle 6's end, never its start (a mark shown before what it marks)",
             L(btG) == [(2, 6, 100, 104, "open")] and btG["legs"][0]["inT"] == 2000 and btG["legs"][0]["outT"] == 7000, (L(btG), btG["legs"][0]["outT"]))
@@ -2147,6 +2185,10 @@ def _rig_one_cut(chk):
     chk("...THE VALUES END AT THE RUN'S LAST OWN CLOSE BY THEN: the pane's record ends at Wednesday's close, the reply names that close as its values' end (valued) beside the window's end (t1), and counts the one row with a fill after it; nothing of it in the notes",
         out["pane"]["bt"]["ends"][-1] == out["pane"]["valued"] == int(P[2][3]) // 1_000_000 and out["pane"]["t1"] == int(P[3][2]) // 1_000_000 and out["pane"]["filledAfter"] == 1 and not out["pane"]["bt"].get("notes"),
         (out["pane"]["bt"]["ends"][-1:], out["pane"].get("valued"), out["pane"].get("t1"), out["pane"].get("filledAfter"), int(P[2][3]) // 1_000_000, out["pane"]["bt"].get("notes")))
+    hold1 = [(r_["t"], r_["w"], [(x["sleeve"], x["inT"], x["inPrice"]) for x in r_["holders"]]) for r_ in out["pane"]["bt"]["holdings"]]
+    hold2 = [r_["t"] for r_ in two["pane"]["bt"]["holdings"]]
+    chk("WHAT IS HELD WHERE THE VALUES END, SERVED: at Wednesday's close the book holds A, bought at Tuesday's open (its sale at Thursday's open is after that close), whole, its one holder the book; B, bought at Thursday's open after the values' close, is held by none of the values' holdings",
+        hold1 == [(nm, 1.0, [(None, int(P[1][1]) // 1_000_000, 101.0)])] and hold2 == [nm], (hold1, hold2))
     of_b = lambda r_: [L for L in r_["bt"]["legs"] if L["ticker"] == nb]
     pb, cb = of_b(two["pane"]), of_b(two["chart"])
     k_b = [k for k, L in enumerate(two["pane"]["bt"]["legs"]) if L["ticker"] == nb]
