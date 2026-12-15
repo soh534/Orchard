@@ -276,6 +276,17 @@ def mark(t_, C, k):
     return float(C.c[j]) if j >= max(t_["a"], 0) else t_["p0"]
 
 
+def held_share(t_, k):
+    """WHAT OF A TRADE IS HELD AT CANDLE k'S CLOSE, ONE DEFINITION (2026-12-15: the book's value, the slot book, a window's results, a mix's
+    ledger and the pane's holdings all ask it here): nothing before the candle it opened on; else 1 less the shares of its parts given
+    back at candles up to k - a part given back inside candle k, at its open or anywhere in it, is gone by k's close, so a leg SOLD AT
+    THE OPEN of k is NOT held at k's close, a leg bought at k's open is; a share at or below FLAT is none."""
+    if t_["a"] > k:
+        return 0.0
+    h = 1.0 - sum(p["share"] for p in t_["parts"] if p["b"] <= k)
+    return 0.0 if h <= FLAT else h
+
+
 def _as_list(val):
     """A book's value per candle as the readers take it: floats, None where no candle was valued."""
     out = val.tolist()
@@ -332,16 +343,11 @@ def value(placed, closes, n):
         k1 = min(n if t_["held"] > 0 else t_["end"], n)
         if a < k1:
             p0, parts = t_["p0"], t_["parts"]
-            sold, solds, hs = 0.0, [0.0], []                          # after each part: what was sold (its moves summed in turn) and the share still held
+            sold, solds = 0.0, [0.0]                                  # after each part: what was sold (its moves summed in turn) and the share still held
             for p in parts:
                 sold += p["share"] * (p["p"] / p0 - 1)
                 solds.append(sold)
-            for j in range(len(parts) + 1):
-                gone = 0
-                for p in parts[:j]:
-                    gone = gone + p["share"]
-                h = 1.0 - gone
-                hs.append(0.0 if h <= FLAT else h)
+            hs = [held_share(t_, k_) for k_ in [a] + [p["b"] for p in parts]]   # held at its first close, and at the close of each part's candle (held_share); a candle reads the one after the parts given back by its close (J below) - an entry for parts sharing a candle that no candle reads is that candle's
             rows.append((t_, a, k1, E, solds, hs, np.maximum.accumulate(np.array([p["b"] for p in parts], dtype=np.int64)) if parts else np.zeros(0, dtype=np.int64)))
         if t_["held"] > 0:
             fill_from = n
@@ -468,8 +474,7 @@ def value_slots(placed, closes, n, slots):
     cash, open_, taken, skipped = 1.0, [], [], []
     slot_of, refused = {}, set()                                          # a taken position -> its slot; the positions not taken
     pos_of = lambda t_: t_.get("position", id(t_))
-    h_at = lambda t_, k: max(0.0, 1.0 - sum(p["share"] for p in t_["parts"] if p["b"] <= k))
-    held_at = lambda k: [(t_, t_["e0"] * h_at(t_, k)) for t_ in open_ if h_at(t_, k) > FLAT]
+    held_at = lambda k: [(t_, t_["e0"] * held_share(t_, k)) for t_ in open_ if held_share(t_, k) > 0]
     stretches, snaps = [(0, cash)], [(0, [])]
     for k in events:
         prev_held = snaps[-1][1]                                          # what the book held through the candle before this one
@@ -477,7 +482,7 @@ def value_slots(placed, closes, n, slots):
             for p in t_["parts"]:
                 if p["b"] == k:
                     cash += t_["e0"] * p["share"] * (1 + t_["side"] * (p["p"] / t_["p0"] - 1))
-        open_ = [t_ for t_ in open_ if h_at(t_, k) > FLAT]
+        open_ = [t_ for t_ in open_ if held_share(t_, k) > 0]
         prev = None
         for t_ in by_open.get(k, []):
             pid = pos_of(t_)
@@ -503,7 +508,7 @@ def value_slots(placed, closes, n, slots):
             for p in t_["parts"]:                                         # a part given back on the opening candle itself (a trade inside one candle of the grid): its sale comes back now
                 if p["b"] <= k:
                     cash += size * p["share"] * (1 + t_["side"] * (p["p"] / t_["p0"] - 1))
-            if h_at(t_, k) > FLAT:
+            if held_share(t_, k) > 0:
                 open_.append(t_)
             taken.append(t_)
         stretches.append((k, cash))
@@ -563,8 +568,7 @@ def in_window(placed, closes, val, a, b):
         e0 = t_["e0"] / val[a]
         ref = t_["p0"] if t_["a"] > a else mark(t_, cl, a)
         move = lambda share, px: e0 * share * t_["side"] * (px - ref) / t_["p0"]
-        held_b = 1.0 - sum(p["share"] for p in t_["parts"] if p["b"] <= b)   # what is still held at b's close
-        held_b = 0.0 if held_b <= FLAT else held_b
+        held_b = held_share(t_, b)                            # what is still held at b's close
         out.append({"trade": t_, "e0": e0, "parts": [(p, move(p["share"], p["p"])) for p in t_["parts"] if a < p["b"] <= b],
                     "open": move(held_b, mark(t_, cl, b)) if held_b > 0 else None})
     return out
@@ -647,6 +651,9 @@ def _selftest():
     hw = [None if x is None else (x["key"], x["held"], round(x["w"], 12)) for x in h]
     chk("...what it holds: all of it in the stock until the sale; at the sale's close half (55 held at 110, 55 cash), then the half held's share of the value (50.5 of 105.5); flat after",
         hw[:6] == [None, ("X", 1.0, 1.0), ("X", 1.0, 1.0), ("X", 0.5, 0.5), ("X", 0.5, round(0.505 / 1.055, 12)), None], hw)
+    hsh = [held_share(t0, k) for k in range(8)]
+    chk("WHAT IS HELD AT A CLOSE, ONE DEFINITION (held_share): bought at candle 1's open - held at 1's close; half given back at candle 3 - half held at 3's close; the rest sold at candle 5's OPEN - nothing held at 5's close; nothing before the entry; the book's value holds exactly that at every close",
+        hsh == [0.0, 1.0, 1.0, 0.5, 0.5, 0.0, 0.0, 0.0] and [0.0 if x is None else x["held"] for x in h] == hsh, (hsh, hw))
     for wa, wb in ((0, 7), (2, 4), (3, 7), (4, 5)):
         iw = in_window(oc["trades"], {"X": cl}, v, wa, wb)
         tot = sum(r for x in iw for _p, r in x["parts"]) + sum(x["open"] or 0.0 for x in iw)
@@ -725,6 +732,9 @@ def _selftest():
     chk("THE BOOK WITH TWO SLOTS: X's slot 0.5 at candle 1, Y's 0.5 at candle 2 (the cash gone), X's sale 0.6 back at candle 3 - the book 1, 1, 1.05, 1.12, 1.14, 1.15; held: X and Y at candle 2 each its market value over the book, Y alone at 4; both trades taken with their slots as e0",
         all(abs(a_ - b_) < 1e-12 for a_, b_ in zip(vw, want_w)) and set(hw[2]) == {"X", "Y"} and abs(hw[2]["X"] - 0.55 / 1.05) < 1e-12 and abs(hw[2]["Y"] - 0.5 / 1.05) < 1e-12 and set(hw[4]) == {"Y"} and hw[0] is None
         and [t_["key"] for t_ in taken] == ["X", "Y"] and abs(sum(t_["e0"] for t_ in taken) - 1.0) < 1e-12 and not skipped, (vw, hw, [t_["key"] for t_ in taken]))
+    said_w = [sorted(hw[k] or {}) for k in range(6)]
+    chk("...WHAT THE SLOT BOOK HOLDS AT A CLOSE IS held_share's: X sold at candle 3's open is not held at 3's close, Y bought at 2's open is held at 2's - at every close the names it holds are the trades held_share says are held",
+        said_w == [sorted(t_["key"] for t_ in taken if held_share(t_, k) > 0) for k in range(6)] and said_w[3] == ["Y"] and said_w[2] == ["X", "Y"], said_w)
     ocw1 = on_candles([("X", fx), ("Y", fy)], stw, stw + 10 ** 9, clw)
     v1, h1, taken1, skipped1 = value_slots(ocw1["trades"], clw, 6, 1)
     chk("ONE SLOT: X takes the whole book at candle 1, Y's signal at candle 2 finds no free slot and is NOT TAKEN - the book 1.1 at candle 2, 1.2 from the sale on; Y alone among the trades not taken",

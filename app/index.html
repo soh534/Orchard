@@ -2020,28 +2020,21 @@ function renderLedger(V) {                        // a basket's ledger, newest f
   if (capEl) { capEl.addEventListener("change", () => { _ledCap = Math.max(1, +capEl.value || 10000); }); }
 }
 function renderHoldings(V) {                      // a basket's holdings at the window's end, from the view-model alone
-  const bt = V.E.bt, i = bt.b, lab = t => V.labels[t] || t;                  // basket: the current holdings at the cursor date (weight + entry date/fill + P&L since entry), click to pin its chart with buy/sell markers
-  const h = bt.held[i], names = (typeof h === "object" && h) ? Object.keys(h) : [];
-  const inv = names.reduce((s, tk) => s + h[tk], 0);
-  const grossW = names.reduce((s, tk) => s + Math.abs(h[tk]), 0), anyShort = names.some(tk => h[tk] < 0);
-  $("tradesHdr").innerHTML = _listToggle("holdings") + `Holdings <span class="muted">(${names.length}${names.length ? ", " + (anyShort ? (inv * 100).toFixed(0) + "% net · " + (grossW * 100).toFixed(0) + "% gross" : (inv * 100).toFixed(0) + "% inv") : ""})</span>`;
-  if (!names.length) { $("tradesList").innerHTML = `<div class="muted" style="padding:3px 4px">— cash (before the first rebalance / de-risked)</div>`; return; }
-  const legAt = {}, legsAt = {};
-  for (const L of bt.legs) { if (L.inIdx <= i && i <= L.outIdx) { const p = legAt[L.ticker]; if (!p || L.inIdx > p.inIdx) { legAt[L.ticker] = L; } (legsAt[L.ticker] = legsAt[L.ticker] || []).push(L); } }
-  const rows = names.map(tk => {
-    const p1 = (bt.prices && bt.prices[tk] != null) ? bt.prices[tk] : null;   // p1 = the served close at the panel's window end (engine.run carries it for every name held there) — no browser price array
-    const gain = inP => { const raw = (inP != null && p1 != null && inP > 0) ? p1 / inP - 1 : null; return raw == null ? null : (h[tk] < 0 ? -raw : raw); };
-    const open = legsAt[tk] || [], many = open.length > 1 && open.every(x => x.sleeve), L = many ? null : legAt[tk], inP = L ? L.inPrice : null;
-    return { tk, w: h[tk], short: h[tk] < 0, inT: L ? L.inT : null, inP, ret: gain(inP), each: many ? open.map(x => ({ sleeve: x.sleeve, inT: x.inT, inP: x.inPrice, ret: gain(x.inPrice) })) : null };
-  }).sort((x, y) => Math.abs(y.w) - Math.abs(x.w) || ((y.ret == null ? -9 : y.ret) - (x.ret == null ? -9 : x.ret)));
+  const rows = V.E.bt.holdings, lab = t => V.labels[t] || t;   // WHAT IS HELD WHERE THE VALUES END, AS SERVED (strategy.holdings, 2026-12-15): each name with its weight, its gain and its holders - the trades held at that close by trades.held_share; the page decides nothing of what is held
+  const inv = rows.reduce((s, R) => s + R.w, 0);
+  const grossW = rows.reduce((s, R) => s + Math.abs(R.w), 0), anyShort = rows.some(R => R.short);
+  $("tradesHdr").innerHTML = _listToggle("holdings") + `Holdings <span class="muted">(${rows.length}${rows.length ? ", " + (anyShort ? (inv * 100).toFixed(0) + "% net · " + (grossW * 100).toFixed(0) + "% gross" : (inv * 100).toFixed(0) + "% inv") : ""})</span>`;
+  if (!rows.length) { $("tradesList").innerHTML = `<div class="muted" style="padding:3px 4px">— cash (before the first rebalance / de-risked)</div>`; return; }
+  const gainWords = r => r == null ? "" : ` <span class="${r >= 0 ? "up" : "down"}">${(r >= 0 ? "+" : "") + (r * 100).toFixed(1)}%</span>`;
   let html = "";
   for (const R of rows) {
     const cls = R.ret == null ? "" : (R.ret >= 0 ? "up" : "down");
     const pct = R.ret == null ? "—" : (R.ret >= 0 ? "+" : "") + (R.ret * 100).toFixed(1) + "%";
-    html += `<div class="trow hrow" data-tk="${R.tk}"><span class="tk">${lab(R.tk)}</span>${R.short ? '<span class="tk" style="color:var(--short);font-size:10px"> short</span>' : ""}` +
+    const one = R.holders.length === 1 ? R.holders[0] : null;
+    html += `<div class="trow hrow" data-tk="${R.t}"><span class="tk">${lab(R.t)}</span>${R.short ? '<span class="tk" style="color:var(--short);font-size:10px"> short</span>' : ""}` +
       `<span class="pnl ${cls}">${pct}</span>` +
-      `<div class="tmeta">${(Math.abs(R.w) * 100).toFixed(1)}% wt${R.short ? " short" : ""} · ${R.each ? "held by " + R.each.length + " " + V.word + " at once" : "in " + (R.inT != null ? nyLabel(R.inT) : "—") + (R.inP != null ? " $" + fmtP(R.inP) : "")}</div>` +
-      (R.each || []).map(x => `<div class="tmeta">${x.sleeve} · in ${nyLabel(x.inT)}${x.inP != null ? " $" + fmtP(x.inP) : ""}${x.ret != null ? ` <span class="${x.ret >= 0 ? "up" : "down"}">${(x.ret >= 0 ? "+" : "") + (x.ret * 100).toFixed(1)}%</span>` : ""}</div>`).join("") + `</div>`;
+      `<div class="tmeta">${(Math.abs(R.w) * 100).toFixed(1)}% wt${R.short ? " short" : ""} · ${one ? "in " + nyLabel(one.inT) + " $" + fmtP(one.inPrice) : "held by " + R.holders.length + " " + V.word + " at once"}</div>` +
+      (one ? "" : R.holders.map(x => `<div class="tmeta">${x.sleeve} · in ${nyLabel(x.inT)} $${fmtP(x.inPrice)}${gainWords(x.ret)}</div>`).join("")) + `</div>`;
   }
   $("tradesList").innerHTML = html;
 }
@@ -9507,7 +9500,7 @@ uiView("the strategy panel's list", () => {        // THE LIST: a basket's holdi
   if (P.blank) { return { blank: true, err: P.err, ch: P.ch, again: !!(P.ch && _chanForget[P.ch]) }; }
   const E = P.R.E, bt = E.bt, kind = bt.basket ? (_panelList === "ledger" ? "ledger" : "holdings") : "trades";
   const show = kind === "ledger" ? Math.min(_ledShow, E.ledger.ev.length) : 0;
-  const tks = kind === "trades" ? bt.legs.map(L => L.ticker) : kind === "holdings" ? Object.keys((typeof bt.held[bt.b] === "object" && bt.held[bt.b]) || {}) : E.ledger.ev.slice(0, show).map(e => e.tk);
+  const tks = kind === "trades" ? bt.legs.map(L => L.ticker) : kind === "holdings" ? bt.holdings.map(R => R.t) : E.ledger.ev.slice(0, show).map(e => e.tk);
   return { kind, E, show, cap: _ledCap, byName: _tradesByName, labels: stratLabels(tks, E.names), word: mixWord(P.R.sk), theme: _themeVer };
 }, V => {
   if (!V) { return; }
