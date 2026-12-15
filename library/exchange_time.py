@@ -921,7 +921,7 @@ def shares(cal, a, b, size, fine, parts):
 
 
 SHARE_DAYS = 64                                                       # the trading days a table of shares is computed for at once
-SHARES_MADE = [0]                                                     # the candles whose share the calendar has computed (the rule rig reads it)
+shares_made = [0]                                                     # the candles whose share the calendar has computed (the rule rig reads it)
 
 
 def share(cal, t, res, size, fine, parts):
@@ -939,7 +939,7 @@ def share(cal, t, res, size, fine, parts):
         d0 = (k // SHARE_DAYS) * SHARE_DAYS
         S, E = _slot_arrays(cal, d0, min(d0 + SHARE_DAYS, len(cal.dates)), res, EVERY_PART)
         got = cal._ns_shares[key] = (S, E, shares(cal, S, E, size, fine, parts))
-        SHARES_MADE[0] += len(S)
+        shares_made[0] += len(S)
     S, E, sh = got
     i = int(np.searchsorted(S, int(t), side="right")) - 1
     return float(sh[i]) if i >= 0 and int(t) < int(E[i]) else None

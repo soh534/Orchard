@@ -3279,10 +3279,10 @@ def _selftest():
     Rule._share_of, XT.spans, XT.count = asked_, counted_(XT.spans), counted_(XT.count)
     try:
         cal._ns_shares.clear()
-        made_, runs_ = [XT.SHARES_MADE[0]], []
+        made_, runs_ = [XT.shares_made[0]], []
         for _ in range(2):
             runs_.append(run_rule("T", sma_rule, tape_h, cal, res=H1, end=_rig_end(cal, d3[-1]))[0])
-            made_.append(XT.SHARES_MADE[0])
+            made_.append(XT.shares_made[0])
     finally:
         Rule._share_of, XT.spans, XT.count = was_
     steps_ = len(runs_[0]["cols"]["t"])
