@@ -804,24 +804,16 @@ def status(now=None, store=None, world_through=_UNSET, facts=None, edgar=None, s
 def composed(data, work):
     """THE STATUS A READER GETS, ONE FUNCTION FOR EVERY READER (served, for /datastatus; status, in this process): the data's facts (data_status)
     and the work under way (work_under_way), and the one word that is a function of both - the state: the word the first piece that puts the
-    data work in a state says while it runs (the pass: syncing, building), with its note from its count; else the data's own word. Neither
-    file holds a word that is a function of the other."""
+    data work in a state says while it runs (the pass: syncing, building); else the data's own word. Neither file holds a word that is a
+    function of the other. A PIECE'S COUNT IS SAID ONCE, IN ITS ENTRY: the note stays the data's own (data_status), never a second saying of it."""
     d = dict(data, work=work)
     pw = next((e for e in work if e.get("state")), None)
     if pw is None:
         return d
-    c = pw.get("count") or {}
     d["state"] = pw["state"]
     if pw["state"] == "syncing":
-        unit = c.get("unit") or "sessions"
-        first = data.get("world_through") is None or (unit == "facts" and not (data.get("facts") or {}).get("present"))
-        label = {"facts": "reference facts"}.get(unit, unit)   # the EDGAR counts name themselves: "earnings dates", "quarterly filings"
-        d["note"] = (f"{c['done']} of {c['total']} {label}" if c.get("total") else "checking the calendar") + (" (first-time setup)" if first else "")
-        d["first_time"] = first                                # THE MACHINE'S FIRST SETUP, said once here: the chip reads it, never a unit's word
-    else:
-        through = data.get("world_through")
-        d["note"] = (f"building the dataset through {(data.get('store') or {}).get('through')}" + (f" (dataset now through {through})" if through else " (first build)")
-                     + (f" - {c['done']} of {c['total']} {c['unit']}" if c.get("total") else ""))
+        unit = (pw.get("count") or {}).get("unit") or "sessions"
+        d["first_time"] = data.get("world_through") is None or (unit == "facts" and not (data.get("facts") or {}).get("present"))   # THE MACHINE'S FIRST SETUP, said once here: the chip reads it, never a unit's word
     return d
 
 
@@ -951,18 +943,22 @@ def _selftest():
     def counts(s):
         """The work a status says: (step, done, total, unit) of each piece, in its order."""
         return [(e["step"],) + tuple((e["count"] or {}).get(k) for k in ("done", "total", "unit")) for e in s["work"]]
+
+    def own(s, **at):
+        """A PIECE'S COUNT IS SAID ONCE, IN ITS ENTRY: the composed status's note is the data's own (data_status's, of the same reads), whatever the work under way."""
+        return s["note"] == data_status(now, facts=FX, edgar=ED, stale=None, **at)["note"]
     try:
         _w.update({"error": None, "last_ok": None, "started": None})
         passing(None)
         # no store, no dataset, worker syncing from zero -> syncing 0/2167, first-time setup
         passing("sync", 0, 2167)
         s = status(now, facts=FX, edgar=ED, store=dict(base, present=0, missing=["x"] * 2167, through=None), world_through=None, stale=None)
-        if s["state"] != "syncing" or counts(s) != [("sync", 0, 2167, "sessions")] or "first-time setup" not in s["note"] or s["world_through"] is not None:
-            fails.append(f"syncing-from-zero: {s['state']} {s['work']} {s['note']}")
+        if s["state"] != "syncing" or counts(s) != [("sync", 0, 2167, "sessions")] or s.get("first_time") is not True or s["world_through"] is not None or not own(s, store=dict(base, present=0, missing=["x"] * 2167, through=None), world_through=None):
+            fails.append(f"syncing-from-zero: {s['state']} {s['work']} {s.get('first_time')} {s['note']}")
         passing("sync", 1500, 2167)
         s = status(now, facts=FX, edgar=ED, store=dict(base, present=1500, missing=["x"] * 667, through="2023-01-01"), world_through=None, stale=None)
-        if s["state"] != "syncing" or s["note"] != "1500 of 2167 sessions (first-time setup)" or s["store"]["missing"] != 667:
-            fails.append(f"syncing k/N: {s['note']} {s['store']}")
+        if s["state"] != "syncing" or counts(s) != [("sync", 1500, 2167, "sessions")] or s.get("first_time") is not True or not own(s, store=dict(base, present=1500, missing=["x"] * 667, through="2023-01-01"), world_through=None) or s["store"]["missing"] != 667:
+            fails.append(f"syncing k/N, ITS COUNT SAID ONCE, IN ITS ENTRY: {s['note']} {s['work']} {s['store']}")
         # THE MOMENT CHECKED IS THE INSTANCE'S NOW: pinned (exchange_time._PINNED, as the rigs pin it) at 2025-12-13 00:00 New York, a status asked
         # without a now is stamped with that moment on the machine's clock face - never the wall clock's
         pin_was = XT._PINNED
@@ -1026,15 +1022,15 @@ def _selftest():
         # one session behind, syncing 0/1: NOT first-time
         passing("sync", 0, 1)
         s = status(now, facts=FX, edgar=ED, store=dict(base, missing=["2026-08-18"], target="2026-08-18"), world_through="2026-08-17", stale=None)
-        if s["state"] != "syncing" or "first-time" in s["note"]:
-            fails.append(f"syncing 1: {s['note']}")
+        if s["state"] != "syncing" or s.get("first_time") is not False:
+            fails.append(f"syncing 1: {s.get('first_time')} {s['note']}")
         # building
         passing("build")
         s = status(now, facts=FX, edgar=ED, store=dict(base, through="2026-08-18", target="2026-08-18"), world_through="2026-08-17", stale=None)
-        if s["state"] != "building" or "through 2026-08-18" not in s["note"] or s["world_through"] != "2026-08-17":
+        if s["state"] != "building" or counts(s) != [("build", None, None, None)] or s["world_through"] != "2026-08-17" or not own(s, store=dict(base, through="2026-08-18", target="2026-08-18"), world_through="2026-08-17"):
             fails.append(f"building: {s}")
         s = status(now, facts=FX, edgar=ED, store=base, world_through=None, stale=None)
-        if s["state"] != "building" or "first build" not in s["note"]:
+        if s["state"] != "building" or s["world_through"] is not None or not own(s, store=base, world_through=None):
             fails.append(f"first build: {s['note']}")
         # current
         passing(None)
@@ -1355,8 +1351,8 @@ def _selftest():
         passing("sync", 100, 24000, "facts")
         _w["error"] = None
         s = status(now, edgar=ED, store=base, world_through="2026-08-17", stale=None, facts={"expected": 24000, "present": 0, "missing": 24000, "missing_first": ["A", "AA", "AAA"]})
-        if s["state"] != "syncing" or counts(s) != [("sync", 100, 24000, "facts")] or "100 of 24000 reference facts" not in s["note"] or "first-time setup" not in s["note"]:
-            fails.append(f"facts-syncing: {s['state']} {s['work']} {s['note']}")
+        if s["state"] != "syncing" or counts(s) != [("sync", 100, 24000, "facts")] or s.get("first_time") is not True or "100 of 24000" in s["note"]:
+            fails.append(f"facts-syncing: {s['state']} {s['work']} {s.get('first_time')} {s['note']}")
         # idle, prices current, 3 reference records missing -> NOT current: waiting, naming them
         passing(None)
         s = status(now, edgar=ED, store=base, world_through="2026-08-17", stale=None, facts={"expected": 24000, "present": 23997, "missing": 3, "missing_first": ["SPCX", "XYZ", "ZZT"]})
@@ -1375,7 +1371,7 @@ def _selftest():
         # the worker on the quarterly-filings phase -> syncing with that phase's own label
         passing("sync", 40, 692, "quarterly filings")
         s = status(now, store=base, world_through="2026-08-17", stale=None, facts=FX, edgar=ED)
-        if s["state"] != "syncing" or "40 of 692 quarterly filings" not in s["note"] or counts(s) != [("sync", 40, 692, "quarterly filings")]:
+        if s["state"] != "syncing" or "40 of 692" in s["note"] or s.get("first_time") is not False or counts(s) != [("sync", 40, 692, "quarterly filings")]:
             fails.append(f"edgar-syncing: {s['state']} {s['note']} {s['work']}")
         passing(None)
         # THE SUITE'S COPY OF THE WORK'S KEYS AGREES (selftest.js reads a server that does no data work for them): a copy that drifts fails here
