@@ -389,13 +389,13 @@ def load_state(root, name, capital, log=None):
 
 
 def _selftest():
-    import tempfile
+    import scratch
     ok = True
     def chk(nm, cond, note=""):
         nonlocal ok
         ok = ok and bool(cond)
         print(("PASS " if cond else "FAIL "), nm, note)
-    root = tempfile.mkdtemp(prefix="orchard-ledger-")
+    root = scratch.folder(prefix="orchard-ledger-")
     recs = [{"t": "2026-09-24", "kind": "pick", "names": ["SPHB"]},
             {"t": "2026-09-24", "kind": "orders", "from": "2026-09-24", "orders": [{"ticker": "SPHB", "side": "BUY", "type": "STP", "level": 153.2, "qty": 650, "why": "turn"}]},
             {"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 153.2, "qty": 650, "why": "turn", "coid": "a"},
@@ -455,7 +455,7 @@ def _selftest():
         chk("a record dated before the last is refused", True)
     # THE DATE RULE IS FOR FACTS (R10): every fact kind dated before the newest fact is refused; every label of any date is taken, and
     # a label dated after the newest fact moves no fact's floor; a kind of neither is refused
-    rootR = tempfile.mkdtemp(prefix="orchard-ledger-")
+    rootR = scratch.folder(prefix="orchard-ledger-")
     append(rootR, "r", {"t": "2026-09-24", "kind": "orders", "from": "2026-09-24", "at": "20260924-16:00:00", "orders": []})
     append(rootR, "r", {"t": "2026-09-24", "kind": "done"})
     refusedR = {}
@@ -519,7 +519,7 @@ def _selftest():
         chk("a record without a date is refused", True)
     # THE NAME IS THE FOLDER'S (2026-09-29): a renamed folder loads
     import shutil as _sh
-    rootN = tempfile.mkdtemp(prefix="orchard-ledger-")
+    rootN = scratch.folder(prefix="orchard-ledger-")
     append(rootN, "old", {"t": "2026-09-25", "kind": "pick", "names": ["SPHB"]}); append(rootN, "old", {"t": "2026-09-25", "kind": "done"})
     load_state(rootN, "old", 1000.0)
     _sh.move(str(Path(rootN) / "old"), str(Path(rootN) / "new.mirror"))
@@ -536,7 +536,7 @@ def _selftest():
         refusedN = "cash" in str(ex)
     chk("a snapshot whose records replay to something else is still refused (the cash named), the name aside", refusedN)
     # THE QUEUE'S UNTAKEN LINES (2026-09-29): the count is the cursor
-    rootQ = tempfile.mkdtemp(prefix="orchard-ledger-")
+    rootQ = scratch.folder(prefix="orchard-ledger-")
     chk("no queue file: nothing pending", pending_commands(rootQ, "q", []) == [])
     (Path(rootQ) / "q").mkdir(parents=True, exist_ok=True)
     (Path(rootQ) / "q" / "commands.jsonl").write_text('{"cmd": "pause"}\n{"cmd": "capital", "value": 30000}\n\n{"cmd": "resume"}\n', encoding="utf-8")
@@ -619,7 +619,7 @@ def _selftest():
     chk("THE SNAPSHOT WRITTEN WHILE A READER HOLDS IT (2026-11-09, the supervisor's page reads it): the write waits out the read and lands, never refused", wrote == "written" and read_snapshot(root, "sphb") == asdict(st), wrote)
     # THE LEDGERS' VERSION (2026-11-28): equal for equal ledgers, whatever the folder and the order the names are given in; another after an
     # append to any named book; other names, another version; a book without a ledger counts by its name
-    rootW, rootW2 = tempfile.mkdtemp(prefix="orchard-ledger-"), tempfile.mkdtemp(prefix="orchard-ledger-")
+    rootW, rootW2 = scratch.folder(prefix="orchard-ledger-"), scratch.folder(prefix="orchard-ledger-")
     for rw in (rootW, rootW2):
         append(rw, "w", {"t": "2026-09-24", "kind": "pick", "names": ["SPHB"]})
         append(rw, "m", {"t": "2026-09-24", "kind": "pick", "names": ["QQQ"]})

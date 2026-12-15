@@ -1154,13 +1154,13 @@ def _selftest():
         chk("THE CHAINED LINE: 100 at the birth candle; each step the mean of close / previous close over the members in force when the candle began - the first members before the birth and through the candle ending at the second birth, A B C F from the candle beginning there (F priced from its first candle), A B from the candle beginning at the third birth; a member not priced on both sides of a step is left out of it; A based at its birth close on 100, F - first priced after the birth - at its first close on the line there",
             okL and P.b0 == 1 and abs(P.mref[P.row["A"]] - 100.0) < 1e-12 and P.mbase[P.row["A"]] == 11 and P.mbase[P.row["F"]] == 40 and P.mref[P.row["F"]] == P.L[3], (P.L.tolist(), hand))
         # THE KEPT TABLE READ WHOLE (2026-10-31): what the table read (world.set_id's form: a string, the key's own) and a real file
-        import tempfile
+        import scratch
         from pathlib import Path
         counts = {"key": 0, "tree": 0}
         sk0, tr0 = globals()["_struct_key"], globals()["_tree"]
         globals()["_struct_key"] = lambda g_, b_: (counts.__setitem__("key", counts["key"] + 1), sk0(g_, b_))[1]
         globals()["_tree"] = lambda g_, b_: (counts.__setitem__("tree", counts["tree"] + 1), tr0(g_, b_))[1]
-        TABLE_DIR = Path(tempfile.mkdtemp(prefix="orchard-lineage-"))
+        TABLE_DIR = Path(scratch.folder(prefix="orchard-lineage-"))
         VERSION = lambda: "the set's read"
         try:
             _TABLES.clear()
@@ -1218,8 +1218,8 @@ def _selftest():
         PY = LineagePath(LineageMembers(rY, int(en[7]), _c.SESSION), "rebal")
         _LINES.clear()
         _RANKS.clear()
-        import tempfile as _tf
-        was_dir, TABLE_DIR = TABLE_DIR, Path(_tf.mkdtemp(prefix="orchard-lines-"))
+        import scratch
+        was_dir, TABLE_DIR = TABLE_DIR, Path(scratch.folder(prefix="orchard-lines-"))
         XK1 = lines(g, "rebal", _c.SESSION)
         _LINES.clear()
         made_lines, was_init = [], LineagePath.__init__
@@ -1279,7 +1279,7 @@ def _selftest():
         def over(k_from, k_to, moved=False):
             """The lines kept over the first k_from slots, then read over k_to: (the answer or the error's words, the paths stepped, the file's width after, the file rewritten, the whole making over k_to)."""
             global MATRIX, TABLE_DIR
-            TABLE_DIR = Path(_tf.mkdtemp(prefix="orchard-lines-wide-"))
+            TABLE_DIR = Path(scratch.folder(prefix="orchard-lines-wide-"))
             try:
                 MATRIX = first_slots(k_from)
                 _LINES.clear()
@@ -1481,10 +1481,10 @@ def _selftest():
         _TABLES.clear()
         TABLE_DIR = table_dir_was
     # THE WALKER OWNS ITS HELPERS: hand helpers (each answers a line after a pause and writes its priority class beside it; one dies at its second line)
-    import tempfile
+    import scratch
     import procs as _procs
     import env as _env
-    hd = tempfile.mkdtemp()
+    hd = scratch.folder()
     helper = ("import sys, os, time, json; sys.path.insert(0, %r); import env\n"
               "die = os.path.exists(os.path.join(%r, 'die')) and not os.path.exists(os.path.join(%r, 'died'))\n"
               "open(os.path.join(%r, 'died'), 'w').close() if die else None\n"

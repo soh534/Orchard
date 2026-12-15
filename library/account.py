@@ -217,7 +217,7 @@ def run_commands(broker_of, books_root, root, t, log=print, books=None):
 
 
 def _selftest():
-    import tempfile
+    import scratch
     from brokers.ibkr import Ibkr, _FakeClient
     ok = True
 
@@ -225,7 +225,7 @@ def _selftest():
         nonlocal ok
         ok = ok and bool(cond)
         print(("PASS " if cond else "FAIL "), nm, note)
-    tmp = Path(tempfile.mkdtemp(prefix="orchard-account-"))
+    tmp = Path(scratch.folder(prefix="orchard-account-"))
     books_root = tmp / "books"; root = root_of(books_root)
     said = []
     # (a) FLATTEN: the account is short 657 SPHB (no book's) - a BUY 657 at market under the account's own client id, the execution recorded when listed

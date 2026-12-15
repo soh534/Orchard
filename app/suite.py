@@ -49,7 +49,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -59,6 +58,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library (the key step and the warm-up both import from it)
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
+import scratch  # noqa: E402
 KNOWN = HERE / "suite_known.txt"
 SUITE_UNMEASURED = 3600                                  # seconds: the budget of a machine whose nightly has not finished a whole suite yet
 RUNS_KEPT = 64                                           # the runs whose logs stay: a day and more of gates, the suites beside them and the nightly
@@ -548,7 +548,7 @@ def _selftest():
     ok = ok and read_ok and own_ok
     # THE STANDING SERVER TAKES ONE RUN AT A TIME: another process holds its lock for 3 s; this run waits, saying who, and takes it only once
     # released; held for 15 s, a run that waits 1 s refuses naming the holder.
-    with tempfile.TemporaryDirectory() as td:
+    with scratch.block() as td:
         st_ = Path(td) / "standing"
         holds = lambda secs: subprocess.Popen([sys.executable, "-c", "import sys, time; sys.path.insert(0, %r); import suite, procs; lk = suite.standing_held(%r, lambda _l: None, 30); "
                                                 "print(procs.said(procs.me()), flush=True); time.sleep(%d); print(time.time(), flush=True); lk.__exit__(None, None, None); time.sleep(60)" % (str(HERE), str(st_), secs)],
@@ -575,7 +575,7 @@ def _selftest():
     print(("PASS " if one_ok else "FAIL ") + "the standing server takes one run at a time: a second waits, saying who holds it, and takes it once released; held past its wait it refuses naming the holder", (heard_, round(took_at - freed_at, 2), refusal))
     # A RUN'S STATE FOLDER SAYS WHOSE IT IS: a run ended from outside leaves its folder, a living run keeps its own; the next run removes the
     # first, never the second; a folder named by no process is no one's.
-    with tempfile.TemporaryDirectory() as td:
+    with scratch.block() as td:
         home_, lock_ = Path(td) / "verify", Path(td) / "sweep.lock"
         makes = lambda: subprocess.Popen([sys.executable, "-c", "import sys, time; sys.path.insert(0, %r); import suite; print(suite.own_state(%r, %r), flush=True); time.sleep(60)" % (str(HERE), str(home_), str(lock_))],
                                          stdout=subprocess.PIPE, text=True)
@@ -608,7 +608,7 @@ def _selftest():
     print(("PASS " if kept_ok else "FAIL ") + "...a kept server keeps its run's folder: it survives a later run while the server runs, and goes once the server is ended", (while_up, once_down))
     state_ok = state_ok and kept_ok
     ok = ok and one_ok and state_ok
-    with tempfile.TemporaryDirectory() as td:
+    with scratch.block() as td:
         kept = Path(td) / "nightly.json"
         none_yet = measured(kept)
         kept.write_text('{"ok": false, "secs": 2076.2}', encoding="utf-8")
@@ -620,7 +620,7 @@ def _selftest():
     capped = none_yet is None and no_length is None and torn is None and length == 2076.2 and suite_cap(length) == 4152 and suite_cap(None) == SUITE_UNMEASURED
     print(("PASS " if capped else "FAIL ") + "the suite's cap: its measured length and as long again; a machine that measured none, a nightly that kept no length and a torn file: the unmeasured budget", (none_yet, no_length, torn, length, suite_cap(length)))
     ok = ok and capped
-    with tempfile.TemporaryDirectory() as td:
+    with scratch.block() as td:
         was_kept, was_time = globals()["RUNS_KEPT"], time.strftime
         made = []
         try:

@@ -376,7 +376,7 @@ def main(argv):
 def _selftest():
     """The words on stand-ins (pure): a bench of the rig's own, an instance at the world's end that answers by hand, the code and the world's end named."""
     import shutil
-    import tempfile
+    import scratch
     import base64
     import proving
     import saved_strategies as ss
@@ -391,7 +391,7 @@ def _selftest():
             fails.append(name)
     said = []
     CODE, CODE2 = {"sha": "c" * 40, "changed": None}, {"sha": "c" * 40, "changed": "0123456789abcdef"}
-    td = Path(tempfile.mkdtemp(prefix="orchard-research-"))
+    td = Path(scratch.folder(prefix="orchard-research-"))
     was = (paths.RESEARCH, proving.ask, paths.MIXES, paths.BOOKS, os.environ.get(SD.YIELDS))
     asks = []
     replies = {}

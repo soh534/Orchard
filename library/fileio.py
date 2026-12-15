@@ -302,9 +302,9 @@ class LineLog:
 
 
 def _selftest():
-    import tempfile
+    import scratch
     fails = []
-    d = Path(tempfile.mkdtemp(prefix="orchard-fileio-"))
+    d = Path(scratch.folder(prefix="orchard-fileio-"))
     p = d / "sub" / "a.json"
     write_json(p, {"x": 1})
     if json.loads(p.read_text(encoding="utf-8")) != {"x": 1}:

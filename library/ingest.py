@@ -934,13 +934,13 @@ class _Fake:
 
 def _selftest():
     import shutil
-    import tempfile
+    import scratch
     fails = []
     S = [f"2020-01-{d:02d}" for d in (2, 3, 6, 7, 8, 9, 10, 13, 14, 15, 16, 17)]     # the exchange's sessions of 2-17 January 2020
     start_was = globals()["START"]; globals()["START"] = S[0]           # the calendar's window: the rig world's first session
     now = dt.datetime(2020, 1, 17, 18, 0, 0)
     tgt = dt.date(2020, 1, 17)
-    td = Path(tempfile.mkdtemp(prefix="orchard-ingest-"))
+    td = Path(scratch.folder(prefix="orchard-ingest-"))
 
     def fresh(name):                                                  # a rig root of its own: the ingest's folder, its archive and its store beside it
         return td / name / "ingest"
@@ -1228,7 +1228,7 @@ def _selftest():
                          f"{S[-1] in arc.held('1minute', 'OPN', arch3, calx)}; asked again as missing {left_work}")
 
         # ---- THE FACTS (the reference store under the same contract) — a fresh root, sessions first
-        td2 = Path(tempfile.mkdtemp(prefix="orchard-ingest-facts-"))   # its OWN local root: rigs a-j already filled td's reference store
+        td2 = Path(scratch.folder(prefix="orchard-ingest-facts-"))   # its OWN local root: rigs a-j already filled td's reference store
         root2 = td2 / "days"
         ref2 = places(root2)[2]                                       # sync() derives it from the root: <local>/days <-> <local>/cache/reference2
         fk = _Fake(S)

@@ -143,14 +143,14 @@ def measure():
 
 
 def _selftest():
-    import tempfile
+    import scratch
     fails = []
 
     def chk(name, ok, detail=""):
         print(("PASS  " if ok else "FAIL  ") + name + ("" if ok else "  -- %s" % (detail,)))
         if not ok:
             fails.append(name)
-    td = Path(tempfile.mkdtemp(prefix="orchard-keeper-"))
+    td = Path(scratch.folder(prefix="orchard-keeper-"))
     try:
         root, other = td / "kept", td / "proving"
         now = time.time()

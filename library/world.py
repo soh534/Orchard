@@ -1581,8 +1581,8 @@ def held_files():
 
 def _members_unread_selftest(chk):
     """THE MEMBERSHIPS NO RELEASE READS (the disk line's, held_files) LEAVE OUT EVERY LIVING CODE'S FILE: three releases' codes and a dead one, each with files of two worlds."""
-    import tempfile
-    td = Path(tempfile.mkdtemp(prefix="orchard-members-unread-"))
+    import scratch
+    td = Path(scratch.folder(prefix="orchard-members-unread-"))
     try:
         names = {}
         for i, (code, h) in enumerate([("k1", "w1"), ("k1", "w2"), ("k2", "w2"), ("k3", "w1"), ("k3", "w2"), ("dead", "w2")]):
@@ -2179,13 +2179,13 @@ def cube_states():
 def _cube_order_selftest(chk):
     """The two loops through hand folders: each takes what is its own, by what the cube is now, the fewest candles first, whatever their names sort as. A want's note."""
     import dataset_query as dq
-    import tempfile
+    import scratch
     cal = XT.Calendar.xnys()
     a0, b0 = XT.stretches(cal, [("2026-01-05", "2026-03-31")])[0]
     was_world, was_keep, was_load, was_why, was_wants = globals()["WORLD"], globals()["keep_cube"], dq._load, globals()["_why_anew_now"], dict(WANTS)
     stand, lays = [], []
     said = []
-    with tempfile.TemporaryDirectory() as tmp:
+    with scratch.block() as tmp:
         fold = lambda z: Path(tmp) / ("%d-%s" % XT.named(z))
         for z, d in (("1h", {"brought": "x"}), ("1D", {"brought": "x"}), ("1M", {"brought": "x"}), ("4h", {"brought": "x"}), ("1W", {"brought": "x"}), ("2h", {}), ("3h", {})):
             fold(z).mkdir()
@@ -2646,7 +2646,7 @@ def _relaid_selftest(chk):
     the same store and the new facts holds - cell for cell, digest for digest - the other name not read again, and a reader after it reads
     the split's candles. The same rule at each size."""
     import json as _json
-    import tempfile
+    import scratch
     import candles
     import candle_store as cs
     import candles_archive as arc
@@ -2687,7 +2687,7 @@ def _relaid_selftest(chk):
         mx = {"size": candles.DATASET_SIZE, "starts": st, "ends": en, "cube": np.zeros((2, len(st), len(FIELDS))), "row": {"A": 0, "S": 1}}
         return {"matrix": mx, "by_t": by_t, "recs": list(by_t.values()), "dates": list(week), "built": facts["built"], "mtime": facts["built"]}
 
-    td = Path(tempfile.mkdtemp(prefix="orchard-relaid-"))
+    td = Path(scratch.folder(prefix="orchard-relaid-"))
     state = {}
     reads = []
     real = (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen, candles._held, ingest.live_tail, candles.read_reading, G["load_facts"], G["universe_names"], G["WORLD"])
@@ -2825,7 +2825,7 @@ def _reading_selftest(chk):
 
 def _rig_reading(chk, market):
     import json as _json
-    import tempfile
+    import scratch
     import candles
     import candle_store as cs
     import candles_archive as arc
@@ -2856,7 +2856,7 @@ def _rig_reading(chk, market):
     life0, end_ = int(XT.parts_ns(cal, days[0])[0]), int(XT.parts_ns(cal, days[-1])[3])
     facts = {"built": "rig-reading", "span": [life0, end_], "securities": [{"t": nm, "holder": True, "stretches": [[nm, life0, end_]], "split_moments": [], "life": [life0, None]} for nm in names]}
     by_t = dq.identity_of(cube_inputs(facts))["by_t"]
-    td = Path(tempfile.mkdtemp(prefix="orchard-reading-"))
+    td = Path(scratch.folder(prefix="orchard-reading-"))
     real = (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen, candles._held, ingest.live_tail, cs.log_fix, cs._rows_in, G["load_facts"], G["universe_names"], G["WORLD"],
             G["_cube_code"], G["_cells_of"], G["JSON_EVERY"])
     reads = []
@@ -3061,8 +3061,8 @@ def _one_version_selftest(chk):
     mx = {"size": "1D", "cube": cells, "row": {"A": 0, "B": 1, "UNLAID": 2}, "starts": st[:m_held], "ends": en[:m_held]}
     ds = {"matrix": mx, "mtime": ("one version", 1), "recs": [], "by_t": {}}
     asks = []
-    import tempfile
-    td_one = Path(tempfile.mkdtemp(prefix="orchard-one-version-"))
+    import scratch
+    td_one = Path(scratch.folder(prefix="orchard-one-version-"))
 
     def store(t_, size_, lo_, hi_, sl_=None):                                  # the store: the same slots, its numbers 1000 on: a rewrite the cube has not taken
         sl_ = (st, en) if sl_ is None else sl_
@@ -3167,10 +3167,10 @@ def _cube_reads(src):
 def _no_world_selftest(chk):
     """NO WORLD ON THE MACHINE YET, where it is born: load_world over a folder holding no facts and no matrix raises NoWorldYet, transient, its
     words holding the cause (the file not found) - so an ask failing on it is asked again by itself."""
-    import tempfile
+    import scratch
     g = globals()
     saved = (g["facts_path"], g["matrix_json"])
-    with tempfile.TemporaryDirectory() as d_:
+    with scratch.block() as d_:
         g["facts_path"] = lambda: Path(d_) / "facts.json"
         g["matrix_json"] = lambda size, set_name=SET: Path(d_) / (set_name + ".json")
         try:
@@ -3188,7 +3188,7 @@ def _clock_selftest(chk):
     """THE CLOCK read_now SAYS IS THIS CODE'S OWN CUT'S, never a file's word: over a folder holding no matrix, with nothing shared moved, the
     clock a nanosecond before a trading day's candle at CUT ends and at its end - given both times, moved by the end's passing alone, the end
     itself at it, and what candles.last_ended answers at CUT."""
-    import tempfile
+    import scratch
     import candles
     import ingest
     g = globals()
@@ -3197,7 +3197,7 @@ def _clock_selftest(chk):
     end = int(XT.span(cal, int(XT.parts_ns(cal, day)[1]), CUT[0])[1])          # the end of the candle at CUT that the day's session lies in
     saved = (g["matrix_json"], g["_moved"], ingest.store_status, XT.now, XT.frozen)
     got = {}
-    with tempfile.TemporaryDirectory() as d_:
+    with scratch.block() as d_:
         g["matrix_json"] = lambda size, set_name=SET: Path(d_) / (set_name + ".json")
         g["_moved"] = lambda root=None: {}
         ingest.store_status = lambda root=None: {"through": "the rig's"}
@@ -3351,10 +3351,10 @@ def _rig_selftest():
     e_t, e_g, e_x = acr("T", "d1", "d2"), acr("G", "d1", "d3"), _across({"T": (np.array([0, 1, 2]), np.array([41.0, 40.0, 10.1]))}, {"T": (np.array([41.5, 40.5, 10.4]), np.array([40.5, 39.5, 9.9]))}, at_, {}, {})("T", "d1", "d2")
     chk("WHAT THE STORE SHOWS ACROSS A BOUNDARY: the close before in the units after it ($40 over a 4-for-1 is $10), the first session after trading through it ($9.9 - $10.4), the price across x1.01, no session missed; a session of the calendar between the two is counted; without the split the same session never traded at $40",
         e_t["missed"] == 0 and e_t["through"] is True and abs(e_t["ratio"] - 1.01) < 1e-12 and e_g["missed"] == 1 and e_g["through"] is True and e_x["through"] is False, (e_t, e_g, e_x))
-    import tempfile
+    import scratch
     g = globals()
     world_was = g["WORLD"]
-    td = Path(tempfile.mkdtemp(prefix="orchard-world-pair-"))
+    td = Path(scratch.folder(prefix="orchard-world-pair-"))
     import candles as _cn_r
     reach_real = _cn_r.reached_through
     _cn_r.reached_through = lambda size_, sids_, ds_=None, parts_=EVERY_PART, records=None: XT.horizon(XT.Calendar.xnys())   # the hand names' records reach every candle: the facts' span bounds the lay (the reach's own rig is its section below)
@@ -3704,12 +3704,12 @@ def _rig_selftest():
 
     def copy_with(edit):                                                       # this file, edited, as a module of its own: what its code hashes read
         import importlib.util
-        import tempfile as _tf
+        import scratch
         src_ = HERE.read_text(encoding="utf-8")
         edited = edit(src_)
         if edited == src_:
             raise AssertionError("the edit changed nothing")
-        with _tf.TemporaryDirectory() as d_:
+        with scratch.block() as d_:
             p_ = Path(d_) / "world_edited.py"
             p_.write_text(edited, encoding="utf-8")
             spec_ = importlib.util.spec_from_file_location("world_edited", p_)
@@ -3718,8 +3718,8 @@ def _rig_selftest():
             return mod_._cube_code(), mod_._facts_code()
     # A FACT CACHE'S MOVE RESTATES ITS NAMES ALONE (2026-11-04)
     import dataset_meta as _dm5
-    import tempfile as _tf5
-    td5 = Path(_tf5.mkdtemp(prefix="orchard-world-restate-"))
+    import scratch
+    td5 = Path(scratch.folder(prefix="orchard-world-restate-"))
     was5 = (globals()["WORLD"], paths.EARN, paths.QUARTERS, paths.REF, reference.record, _dm5._eps_ttm, _dm5.company_shares, globals()["build_facts"], globals()["_earn_moments"])
     said5 = {"A": {"name": "A co", "type": "CS", "active": True, "weighted_shares": 1e6}, "B": {"name": "B co", "type": "CS", "active": True, "weighted_shares": 2e6}}
     read5 = []
@@ -3839,7 +3839,7 @@ def _rig_selftest():
         all(np.array_equal(read_ids(mapped, k), read_ids(hashed, k)) for k in range(1, 7)) and all(np.array_equal(read_ids(inside, k), read_ids(inside_h, k)) for k in range(1, 6))
         and set(ids) == {"A", "B", "C"} and all(len(v) == 16 for v in ids.values()) and ids == cells_id(hashed, 4) and not read_ids(mapped, 0).any() and np.array_equal(read_ids(mapped, 99), read_ids(mapped, 6)))
     import dataset_query as _dq3
-    member_root = Path(tempfile.mkdtemp(prefix="orchard-world-members-"))
+    member_root = Path(scratch.folder(prefix="orchard-world-members-"))
     kept_was, made_was = paths.KEPT, _members_made
     made_n = []
     g2 = globals()
@@ -3992,8 +3992,8 @@ def _rig_selftest():
     fields_else = copy_with(lambda s: s.replace('FIELDS = ("o", "h", "l", "c", "v", "vw", "n")', 'FIELDS = ("o", "h", "l", "c", "v", "vw")', 1))
     facts_else = copy_with(lambda s: s.replace('"kind": "commodity" if (holder and label in comm) else "stock",', '"kind": "commodity" if (holder and label in comm) else "stock2",', 1))
     import importlib.util as _iu
-    import tempfile as _tf2
-    with _tf2.TemporaryDirectory() as d_:
+    import scratch
+    with scratch.block() as d_:
         p_ = Path(d_) / "world_pulled.py"
         p_.write_text(HERE.read_text(encoding="utf-8"), encoding="utf-8")
         spec_ = _iu.spec_from_file_location("world_pulled", p_)
@@ -4198,14 +4198,14 @@ def _rig_selftest():
     _cn.read_reading, _cn.reading = _rig_hand_reading([hand_c])
     _dq2._load, G["load_facts"], G["universe_names"] = (lambda: ds_c), (lambda built=None: facts_c), (lambda ds: list(names_c))
     hold_was = G["_hold_facts"]; G["_hold_facts"] = lambda built, hold: G["load_facts"](built)        # the facts stood in memory: the hold is its read (the hold has its own rig)
-    tdc = Path(tempfile.mkdtemp(prefix="orchard-world-cube-"))
+    tdc = Path(scratch.folder(prefix="orchard-world-cube-"))
     G["WORLD"] = tdc
     _CUBES.clear(); WANTS.clear(); _KEPT.clear()
     a0c = int(ss4[0])
     try:
         class _StoppedL(Exception):
             pass
-        tdl = Path(tempfile.mkdtemp(prefix="orchard-world-cube-laying-"))     # A FIRST LAY STOPPED PART WAY, in a world of its own: its json names the rows laid so far, never brought
+        tdl = Path(scratch.folder(prefix="orchard-world-cube-laying-"))     # A FIRST LAY STOPPED PART WAY, in a world of its own: its json names the rows laid so far, never brought
         G["WORLD"], every_l, plain_l, rows_l = tdl, G["JSON_EVERY"], _cn.rows, []
         G["JSON_EVERY"] = 0.0
 

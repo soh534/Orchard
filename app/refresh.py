@@ -902,7 +902,7 @@ def write_data():
 def _selftest():
     """Status derivation rig: each state renders the right JSON from injected real-shaped state; a raised
     failure lands as failed with its message; a store read failure is itself a status."""
-    import tempfile as _tf
+    import scratch
     started_on = paths.STATE
 
     def held_whole(folder):
@@ -922,7 +922,7 @@ def _selftest():
     def list_held():
         return sorted((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in paths.INDEX_LIST.glob("*")) if paths.INDEX_LIST.exists() else []
     list_was = list_held()                                          # the machine's S&P list as the rig found it
-    paths.STATE = Path(_tf.mkdtemp(prefix="orchard-refresh-rig-"))   # A RIG SAYS ITS ROUNDS UNDER A STATE OF ITS OWN, from its first line to its exit: never restored - this process ends with the rig, and the feed thread the rig starts never ends (it says its rounds here until the process exits)
+    paths.STATE = Path(scratch.folder(prefix="orchard-refresh-rig-"))   # A RIG SAYS ITS ROUNDS UNDER A STATE OF ITS OWN, from its first line to its exit: never restored - this process ends with the rig, and the feed thread the rig starts never ends (it says its rounds here until the process exits)
     fails = []
     paths._GRANT = frozenset({paths.WORLD_SAID, paths.KEPT_WORD})   # the passes below stand as the refresh's duty does, holding what it writes, on the rig's own state
     now = _dt.datetime(2026, 8, 18, 18, 0, 0)
@@ -1274,7 +1274,7 @@ def _selftest():
         if "a size" not in said_q or said_q2 is not said_q or sum("asked for, " in x for x in said_c) != 1 or not any("did not answer" in x for x in said_c):
             fails.append(f"the queue of cubes asked for: {said_q} {said_c}")
         import index_list as _il
-        _il.INDEX_LIST = Path(_tf.mkdtemp(prefix="orchard-refresh-rig-list-"))   # the rig's own list: a hand revision written at moment 1 in the machine's store would be the list every earlier instance reads
+        _il.INDEX_LIST = Path(scratch.folder(prefix="orchard-refresh-rig-list-"))   # the rig's own list: a hand revision written at moment 1 in the machine's store would be the list every earlier instance reads
         _il.refresh(_il.Hand({_il.PAGES["members"]: (1, 1, _il.members_page([("AAA", "A Co", "Energy", "1")])), _il.PAGES["changes"]: (2, 1, _il.changes_page([("January 3, 2020", "AAA", "A Co", "", "")]))}))   # the list a pass has read before its worker
         # a raised failure inside the worker lands as failed with the message
         import rounds as _rnd
@@ -1493,12 +1493,12 @@ def _selftest():
     # THE NEWEST CANDLES AGAINST THE VENDOR'S: the check writes what differed and the world it read; a check that cannot run says why, and the alert's sentence reads it
     import dataset_query as _dqn
     import world as _wn
-    import tempfile as _tfn
+    import scratch
     load_was, diff_was = _dqn._load, _wn.newest_differs
 
     def no_world():
         raise RuntimeError("the world matrix is not built yet")
-    with _tfn.TemporaryDirectory() as tdn:
+    with scratch.block() as tdn:
         pn = Path(tdn) / "newest.json"
         try:
             _dqn._load = lambda: {"matrix": {"facts_built": "F", "file": "M.bin"}}
@@ -1547,8 +1547,8 @@ def _selftest():
           "a list never, a strategy reading the chart's candles said to be the chart's to ask, a refused book a line", (asks, lines) if not ok else "")
     if not ok:
         fails.append("books")
-    import tempfile
-    td = Path(tempfile.mkdtemp(prefix="orchard-refresh-"))
+    import scratch
+    td = Path(scratch.folder(prefix="orchard-refresh-"))
     rig_state = paths.STATE
     try:
         paths.STATE = td                               # a state with no status yet: the passes' own
@@ -1636,7 +1636,7 @@ def _selftest():
         fails.append("the pass's leash")
     # A STAGE RUNS WHERE ITS PROCESS HOLDS WHAT IT WRITES: a real pass in a process the supervisor named no grant, on a hand data root - it writes
     # none of the world's locations there (the market's reply, the sync, the build are not its to write) and says so once; its status is its own state's
-    hand = Path(tempfile.mkdtemp(prefix="orchard-refresh-none-"))
+    hand = Path(scratch.folder(prefix="orchard-refresh-none-"))
     bare = {k_: v_ for k_, v_ in _os.environ.items() if not k_.startswith("ORCHARD_") and k_ != "POLYGON_API_KEY"}
     r_none = subprocess.run([sys.executable, str(HERE / "refresh.py")], cwd=str(HERE), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
                             env=dict(bare, ORCHARD_LOCAL=str(hand / "local"), ORCHARD_STATE=str(hand / "state"), ORCHARD_COMPUTER=str(hand / "computer"), ORCHARD_DATA=str(hand / "data")))
@@ -1654,7 +1654,8 @@ def _selftest():
     other = hand / "other"
     (other / "library").mkdir(parents=True)
     src_p = (ROOT / "library" / "paths.py").read_text(encoding="utf-8")
-    (other / "library" / "env.py").write_text((ROOT / "library" / "env.py").read_text(encoding="utf-8"), encoding="utf-8")
+    for m_ in ("env.py", "scratch.py", "procs.py"):                    # what paths.py runs on: its own imports (the process's scratch stands on procs)
+        (other / "library" / m_).write_text((ROOT / "library" / m_).read_text(encoding="utf-8"), encoding="utf-8")
     named_here = 'WORLD = DERIVED / "%s"' % paths.WORLD.name             # the world's folder as this code's paths names it (one definition: paths.WORLD)
     if src_p.count(named_here) != 1:
         raise AssertionError("the rig cannot find this code's world in paths.py as %r" % named_here)

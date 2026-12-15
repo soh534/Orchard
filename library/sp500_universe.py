@@ -158,7 +158,7 @@ def set_over(carried, cal, listing=None, number_of=None):
 
 def _selftest():
     import pathlib
-    import tempfile
+    import scratch
     fails = []
 
     def chk(name, cond, got=""):
@@ -191,7 +191,7 @@ def _selftest():
     out = set_over(carried, cal, L, {"EchoStar": "0001415404", "Healthpeak": "0001574540", "AAA": None})
     runs = out["runs"]
     chk("THE OTHER NUMBER IS A REPORT: a constituent whose company number is not the record's is named and keeps its place; leading zeros and an unknown number say nothing", [(u["ticker"], u["the list's"], u["the record's"]) for u in out["other_number"]] == [("DOC", "765880", "1574540")] and "Healthpeak" in runs, out["other_number"])
-    with tempfile.TemporaryDirectory() as td:
+    with scratch.block() as td:
         f_ = pathlib.Path(td) / "s.csv"
         f_.write_text("date,ticker,name,of,of_name,source\n2019-07-01,LHX,L3Harris,HRS,Harris,a source\n", encoding="utf-8")
         got_ = successions(f_)

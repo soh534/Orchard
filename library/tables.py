@@ -433,7 +433,7 @@ def _child(root, wait=0.0):
 
 def _selftest():
     import json
-    import tempfile
+    import scratch
     import derivations as _dv
     fails = []
 
@@ -441,7 +441,7 @@ def _selftest():
         print(("PASS " if cond else "FAIL ") + name + ("" if cond else "  " + str(note)))
         if not cond:
             fails.append(name)
-    td = Path(tempfile.mkdtemp(prefix="orchard-tables-"))
+    td = Path(scratch.folder(prefix="orchard-tables-"))
     try:
         names = ["AA", "BB", "CC"]
 
@@ -560,7 +560,7 @@ def _selftest():
         [t.join() for t in ts]
         chk("EIGHT VIEWERS AT ONCE: one making, every one of them the whole stepping", COUNT["steps"] == 60 and len(got) == 8 and all(np.array_equal(np.asarray(g.vals), _whole(M_v)) for g in got), COUNT["steps"])
         # two processes making at once
-        td2 = Path(tempfile.mkdtemp(prefix="orchard-tables-two-"))
+        td2 = Path(scratch.folder(prefix="orchard-tables-two-"))
         a_, b_ = _child(td2, 0.3), _child(td2, 0.3)
         out_a, err_a = a_.communicate(timeout=120)
         out_b, err_b = b_.communicate(timeout=120)

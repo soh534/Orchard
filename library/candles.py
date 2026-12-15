@@ -1741,11 +1741,11 @@ def _accessor_selftest(chk):
     """THE ONE ACCESSOR on a world built by hand (2026-10-11): a temporary archive and store, Polygon's replies written as it sends
     them, the dataset faked - rows() and candles() read it through every real step. Answers worked out by hand."""
     import json
-    import tempfile
+    import scratch
     import candle_store as cs
     import paths as _p
     cal = _cal()
-    td = Path(tempfile.mkdtemp(prefix="orchard-accessor-"))
+    td = Path(scratch.folder(prefix="orchard-accessor-"))
     real = (_p.ARCHIVE, _p.DERIVED, dq._load, globals()["_held"], XT.today, XT.now, globals()["_live"])
     week = ["2024-03-04", "2024-03-05", "2024-03-06", "2024-03-07", "2024-03-08"]
     one = XT.span(cal, XT.parts_ns(cal, week[0])[1], "1m")
@@ -2102,11 +2102,11 @@ def _accessor_selftest(chk):
 def _reach_selftest(chk):
     """THE END OF THE LAST CANDLE THE RECORDS REACH (2026-11-07: a candle ends, and is readable, at its calendar end) on a hand
     store - the whole market's day records and two names' minutes, each reply asked at a moment of the rig's - read at a moment of the rig's."""
-    import tempfile
+    import scratch
     import paths as _p
     import candle_store as cs
     cal = _cal()
-    td = Path(tempfile.mkdtemp(prefix="orchard-reach-"))
+    td = Path(scratch.folder(prefix="orchard-reach-"))
     week = ["2024-03-04", "2024-03-05", "2024-03-06", "2024-03-07", "2024-03-08"]          # Monday .. Friday
     MS = 1_000_000
     et = XT.et
@@ -2234,7 +2234,7 @@ def _rig_world(names, n, held, laid, first="2024-01-02", seed=7):
     feed ask raises: the store holds it all."""
     import json
     import random
-    import tempfile
+    import scratch
     import types
     import paths as _p
     import candle_store as cs
@@ -2243,7 +2243,7 @@ def _rig_world(names, n, held, laid, first="2024-01-02", seed=7):
     cal = _cal()
     R = types.SimpleNamespace(names=list(names), n=n, held=list(held), laid=laid, cal=cal, k0=cal.index(first))
     R.dates = cal.dates[R.k0:R.k0 + n]
-    R.td = Path(tempfile.mkdtemp(prefix="orchard-world-"))
+    R.td = Path(scratch.folder(prefix="orchard-world-"))
     real = (_p.ARCHIVE, _p.DERIVED, dq._load, globals()["_held"], ingest.live_tail)
 
     def asked(*a, **k):
@@ -2334,12 +2334,12 @@ def _cut_selftest(chk):
     Tuesday and a name's minutes of the same days, Wednesday's session under way at 14:00. Cut at Wednesday 00:00 - Tuesday's end, where a
     world laid through Tuesday ends - the candle holding the cut is read as it stands there, from the days begun before it, the same before
     and after Wednesday's records arrive (the market's reply, the name's own minutes), and neither the feed nor the archive is asked."""
-    import tempfile
+    import scratch
     import paths as _p
     import candle_store as cs
     import ingest
     cal = _cal()
-    td = Path(tempfile.mkdtemp(prefix="orchard-cut-"))
+    td = Path(scratch.folder(prefix="orchard-cut-"))
     week = ["2024-03-04", "2024-03-05", "2024-03-06", "2024-03-07", "2024-03-08"]          # Monday .. Friday
     MS = 1_000_000
     et = XT.et
@@ -2410,12 +2410,12 @@ def _settled_selftest(chk):
     """THE FEED IS NOT ASKED FOR A SESSION THE ARCHIVE HOLDS, on a hand store: Wednesday's minutes of A kept by the archive once Wednesday
     settled, B's not; later that evening - Wednesday still the trading day the feed's reach falls in - A's session under way is asked of no
     one, and B's still is."""
-    import tempfile
+    import scratch
     import paths as _p
     import ingest
     import candle_store as cs
     cal = _cal()
-    td = Path(tempfile.mkdtemp(prefix="orchard-settled-"))
+    td = Path(scratch.folder(prefix="orchard-settled-"))
     week = ["2024-03-04", "2024-03-05", "2024-03-06", "2024-03-07", "2024-03-08"]
     MS = 1_000_000
     asked_at = arc.settled_at(week[2], cal)                           # asked as Wednesday settled
@@ -2447,12 +2447,12 @@ def _feed_said_selftest(chk):
     stored candles and with them the fact, the failure's words untouched, one log line for the ask, asked again only after the feed's candle
     length, gone at the next answer; (c) the settled path and the feed's lay the same candles from the same reply."""
     import io
-    import tempfile
+    import scratch
     import candle_store as cs
     import ingest
     import paths as _p
     cal = _cal()
-    td = Path(tempfile.mkdtemp(prefix="orchard-feedsaid-"))
+    td = Path(scratch.folder(prefix="orchard-feedsaid-"))
     MS = 1_000_000
     fri, sun, mon = "2024-03-01", "2024-03-03", "2024-03-04"
 

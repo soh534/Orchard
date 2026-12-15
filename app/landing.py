@@ -372,7 +372,7 @@ def _selftest():
     import shutil
     import socket
     import subprocess
-    import tempfile
+    import scratch
     import threading
     ok = True
 
@@ -492,7 +492,7 @@ def _selftest():
         v["stands"] and len(met) == 8, len(met))
 
     # two real servers, each from its own folder of code, handing over a real port
-    td = Path(tempfile.mkdtemp(prefix="orchard-landing-"))
+    td = Path(scratch.folder(prefix="orchard-landing-"))
     procs_ = []
 
     def free_ports(n):

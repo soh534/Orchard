@@ -431,7 +431,7 @@ def delete(key, path=None, seed=None):
 
 def _selftest():
     import json
-    import tempfile
+    import scratch
     import facts as F
     import indicators as I
     import rank as RK
@@ -448,7 +448,7 @@ def _selftest():
         except ValueError as ex:
             return str(ex)
         return None
-    home = Path(tempfile.mkdtemp(prefix="orchard-lines-"))
+    home = Path(scratch.folder(prefix="orchard-lines-"))
     seed_was, path_was = globals()["SEED"], globals()["PATH"]
 
     # ---- the seed: today's four, with the numbers the old table stated ----

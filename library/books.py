@@ -667,11 +667,11 @@ def _selftest():
         nonlocal ok
         ok = ok and bool(cond)
         print(("PASS " if cond else "FAIL "), name, note)
-    import tempfile
+    import scratch
     from pathlib import Path
     import saved_strategies as _ss
     was_saved = _ss.PATH
-    _ss.PATH = Path(tempfile.mkdtemp(prefix="books-rig-")) / "strategies.json"   # the rig's own saved strategies: a book names one
+    _ss.PATH = Path(scratch.folder(prefix="books-rig-")) / "strategies.json"   # the rig's own saved strategies: a book names one
     for nm_, r_ in rig_saved().items():
         _ss.save(nm_, r_, machine=False)
     try:
@@ -1007,8 +1007,8 @@ def _rigs(chk):
         before == [("MKT", None, None), ("STP", 98.0, "c3")] and after == [("MKT", None, None), ("STP", 99.47, "c3")] and unmarked and "mark" in unmarked, str((before, after, unmarked)))
     # THE BOOKS' NEW LOCATION FILLED: a book of a spec is written naming the saved strategy it is given, the rest of it as it stood; one not
     # given is refused in words and nothing is written; a second run writes the same
-    import tempfile
-    old_f, new_f = tempfile.mkdtemp(prefix="books-old-"), os.path.join(tempfile.mkdtemp(prefix="books-new-"), "books_2")
+    import scratch
+    old_f, new_f = scratch.folder(prefix="books-old-"), os.path.join(scratch.folder(prefix="books-new-"), "books_2")
     wk_old = {"name": "weekly", "rule": "swturnclwig20:4~xnext_open/next_open", "res": "1W", "list": {"names": ["T@2018-01-02"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"}
     for nm_, d_ in (("weekly", wk_old), ("other", dict(wk_old, name="other"))):
         with open(os.path.join(old_f, nm_ + ".json"), "w", encoding="utf-8") as f_:

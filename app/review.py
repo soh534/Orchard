@@ -139,7 +139,7 @@ def word(written, transcript, door=DOOR):
 def _selftest():
     import io
     import shutil
-    import tempfile
+    import scratch
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     fails = []
@@ -149,7 +149,7 @@ def _selftest():
         if not cond:
             fails.append(name)
 
-    tmp = Path(tempfile.mkdtemp(prefix="review-rig-"))
+    tmp = Path(scratch.folder(prefix="review-rig-"))
     srv = None
     try:
         repo = tmp / "repo"

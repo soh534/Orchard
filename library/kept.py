@@ -951,7 +951,7 @@ def _world_ids(asked, at):
 def _code_selftest(chk):
     """ONE CODE IDENTITY: hand modules written to a folder and loaded, every edit against the identity; two processes with other hash seeds and other imports."""
     import subprocess
-    import tempfile
+    import scratch
     SRC = '''"""a module."""
 LOOK = 63
 SET_OF = {"a", "b", "c", "d", "e", "f"}
@@ -977,7 +977,7 @@ def maker(m, n=2):
     # a comment
     return m.step(n)
 '''
-    with tempfile.TemporaryDirectory() as td:
+    with scratch.block() as td:
         def load(src, name="cid_hand"):
             p = Path(td) / (name + ".py")
             p.write_text(src, encoding="utf-8")
@@ -1129,7 +1129,7 @@ def _one_selftest(chk):
     askers' words. EVERY ROLE IS PLACED BY WHAT IS SEEN, never by time: the maker is started alone and is the maker once its lock is held and
     its first step said (it then holds there until `go`); each other asker is seen waiting by its want file; a cancel is sent, then seen."""
     import subprocess
-    import tempfile
+    import scratch
     import json as _json
     import derivations as D
     lib = str(Path(__file__).resolve().parent)
@@ -1169,7 +1169,7 @@ def _one_selftest(chk):
 
     def log_of(d):
         return [ln_.split() for ln_ in (Path(d) / "log.txt").read_text().splitlines()] if (Path(d) / "log.txt").exists() else []
-    with tempfile.TemporaryDirectory() as d:
+    with scratch.block() as d:
         stop_reading, read_seen = threading.Event(), []
 
         def reader():                                              # A READER THAT HOLDS ON: the lock's file open from the first look to after the maker's end, its words and every want read all along
@@ -1207,7 +1207,7 @@ def _one_selftest(chk):
         chk("...NOTHING OF THE MAKING IS LEFT, A READER HOLDING THE LOCK'S FILE OPEN ACROSS THE MAKER'S END: beside the kept file only its lock, held by nobody and saying nothing; no want; the progress was read in the lock's own file meanwhile",
             left == ["table.bin", "table.bin.making"] and words_left is None and not fileio.held(Path(d) / "table.bin.making") and any(w_ for w_ in read_seen),
             (left, words_left, sum(1 for w_ in read_seen if w_)))
-    with tempfile.TemporaryDirectory() as d:
+    with scratch.block() as d:
         p_ = child(d, "a", n=40, dt=0.1)
         making(d, "a")
         send(d, "cancel.a")                                         # sent, never timed: the maker is held at its first step, its only asker cancelled
@@ -1218,7 +1218,7 @@ def _one_selftest(chk):
         chk("A CANCEL WITH ONE ASKER STOPS THE MAKING WITHIN ONE STEP: its ask answers at its cancel, the making takes no step after the one it is in, nothing is kept; its lock is held by nobody and says nothing, its last words cleared with it",
             bool(t_c) and o_.get("after_ms") is not None and o_["after_ms"] < 300 and len(after) <= 1 and not any(r_[0] == "made" for r_ in L) and not (Path(d) / "table.bin").exists()
             and fileio.said(Path(d) / "table.bin.making") is None and not fileio.held(Path(d) / "table.bin.making"), (o_, after, fileio.said(Path(d) / "table.bin.making")))
-    with tempfile.TemporaryDirectory() as d:
+    with scratch.block() as d:
         a_ = child(d, "a")
         making(d, "a")
         b_ = child(d, "b")
@@ -1234,7 +1234,7 @@ def _one_selftest(chk):
             and len({r_[1] for r_ in L if r_[0] == "step"}) == 1, (oa, ob, makers))
     # in one process: two asks, one cancelled; a build read inside a making is that making's own work
     made_n, steps = [0], []
-    with tempfile.TemporaryDirectory() as d:
+    with scratch.block() as d:
         pth = Path(d) / "x.bin"
 
         def mk(step):
@@ -1433,11 +1433,11 @@ def _answered_world_selftest(chk):
 def _selftest():
     TAPE_COVERS = lambda n_, z_: True                              # a rig's tape stands in for the world: every line it reads is the piece's own
     import contextlib
-    import tempfile as _tf_k
+    import scratch
 
     @contextlib.contextmanager
     def _tmp_dir():                                             # a rig's folder, removed once the writer has written what was kept into it
-        with _tf_k.TemporaryDirectory() as d_:
+        with scratch.block() as d_:
             try:
                 yield d_
             finally:
@@ -1451,7 +1451,7 @@ def _selftest():
         _MEM.clear()
 
     import random
-    import tempfile
+    import scratch
     import simulate as S
     import timeline as TL
     import rule_strategy as RS
@@ -1469,7 +1469,7 @@ def _selftest():
     _one_selftest(chk)
     # A KEPT STAGE LIVES WHILE THE RUN MADE FROM IT IS KEPT: N entries read by one making, its run held, asked again; the run let go, asked again
     import gc
-    held_root = Path(tempfile.mkdtemp(prefix="orchard-held-"))
+    held_root = Path(scratch.folder(prefix="orchard-held-"))
     N = 99                                                      # a mix's one ask (more than the count of 48 the memo kept before)
     for i in range(N):
         put(("held", i), {"key": ("held", i), "code": run_code(), "stages": [{"at": i}], "made": 0.0}, held_root)
@@ -1800,7 +1800,7 @@ def _selftest():
         if whole_k != short_k:
             pick = i_
             break
-    root_s, store_s = Path(tempfile.mkdtemp(prefix="orchard-seen-")) / "runs", None
+    root_s, store_s = Path(scratch.folder(prefix="orchard-seen-")) / "runs", None
     R_s = RS_s.Reads({"buy": [], "sell": []}, ["T"], DAY)
     read_s = lambda t_, src_: R_s._seen_read("T", int(t_), src_)        # what a stage read of seen, through the source the piece reads
     reach_s = lambda i_: XT.stretch(cal, days_s[i_]["date"], None)[0]

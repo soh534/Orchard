@@ -91,11 +91,11 @@ def _selftest():
     under them; a name Polygon knows nothing about - present, not live; a delisting - the last statement's detail."""
     import datetime as dt
     import shutil
-    import tempfile
+    import scratch
     import time as _t
     from pathlib import Path
     fails = []
-    d = Path(tempfile.mkdtemp(prefix="orchard-reference-"))
+    d = Path(scratch.folder(prefix="orchard-reference-"))
     try:
         t0, t1, t2 = dt.datetime(2026, 9, 18, 16, 59, 9), dt.datetime(2026, 10, 18, 16, 59, 9), dt.datetime(2026, 11, 17, 16, 59, 9)
         full = {"name": "Fund A", "type": "ETF", "share_class_shares_outstanding": 62050000, "cik": "0000000001"}
@@ -134,7 +134,7 @@ def _selftest():
     def rec(active, exchange):
         return {"active": active, "exchange": exchange}
     chk("LISTED: on an exchange, yes; a live reply on OTC Link, no; a reply not live, no; an exchange not stated says nothing", listed(rec(True, "XNAS")) and listed(rec(True, "ARCX")) and not listed(rec(True, "OTC Link")) and not listed(rec(False, "XNYS")) and listed(rec(True, None)))
-    with tempfile.TemporaryDirectory() as td_:
+    with scratch.block() as td_:
         f_ = Path(td_)
         strange = statement({"name": "Atlantic Power", "cik": "1", "weighted_shares_outstanding": 70}, False, 100)
         own = statement({"name": "A New ETF", "share_class_shares_outstanding": 5}, True, 200)

@@ -27,12 +27,13 @@ curated successions, read only; the S&P list's pages are a hand fetcher's).
 import os
 import shutil
 import sys
-import tempfile
 
-_ROOT = tempfile.mkdtemp(prefix="orchard-cold-")
-os.environ["ORCHARD_LOCAL"] = _ROOT                     # BEFORE the first paths import: every store, the dataset and every derived cache live under here
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))                       # app/ (refresh)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "library"))   # the library it exercises
+import scratch                                          # noqa: E402
+
+_ROOT = scratch.folder(prefix="orchard-cold-")
+os.environ["ORCHARD_LOCAL"] = _ROOT                     # BEFORE the first paths import: every store, the dataset and every derived cache live under here
 
 import datetime as dt                                   # noqa: E402
 import json                                             # noqa: E402

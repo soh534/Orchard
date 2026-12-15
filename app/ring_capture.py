@@ -38,13 +38,14 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "library"))
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
+import paths  # noqa: E402
+import scratch  # noqa: E402
 
 _user32 = ctypes.windll.user32
 _dwm = ctypes.windll.dwmapi
@@ -306,7 +307,7 @@ def run(to, machine, title="Orchard", fps=8, width=1920, seg=10):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         log("ffmpeg / ffprobe are not on PATH (winget install Gyan.FFmpeg)"); return 2
     _dpi_aware()
-    out_dir = Path(tempfile.gettempdir()) / "orchard_ring_capture" / machine
+    out_dir = paths.RING_OUTBOX / machine
     out_dir.mkdir(parents=True, exist_ok=True)
     log("watching for a window titled '%s ...' -> %s (machine %s)" % (title, to, machine))
     rec = Recorder(fps, width, seg, out_dir)
@@ -361,7 +362,7 @@ def _selftest():
     fails = []
     w = app_window()
     region, what = (region_of(w[0], w[2]), "the window '%s'" % w[1]) if w else (primary_screen(), "the primary screen (no Orchard window open)")
-    with tempfile.TemporaryDirectory() as td:
+    with scratch.block() as td:
         cmd = ffmpeg_cmd(region, 8, 960, 1, td)
         cmd[-1:-1] = ["-t", "3.5"]   # an output option: before the output path (after it, it binds to nothing and the recording never ends)
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
@@ -380,7 +381,7 @@ def _selftest():
         print(("PASS " if ok3 else "FAIL ") + "the newest file is never shipped while recording (%d finished of %d); all of them once stopped (%d)" % (len(fin), len(files), len(fin_stopped)))
         if not ok3:
             fails.append("finished")
-    with tempfile.TemporaryDirectory() as td:
+    with scratch.block() as td:
         rec = Recorder(8, 960, 10, td)
         rec.start(("selftest", region), region, "the self-test's window")
         b = wt.BOOL(0)
@@ -390,7 +391,7 @@ def _selftest():
         if not ok4:
             fails.append("job")
         rec.stop("the self-test")
-    with tempfile.TemporaryDirectory() as td:
+    with scratch.block() as td:
         flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)   # as the supervisor starts a child
         child = subprocess.Popen([sys.executable, __file__, "--record-until-ended", td], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags)
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "library"))

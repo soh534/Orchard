@@ -177,11 +177,11 @@ def loop_round(say, round_=None):
 def _rig_trees(chk):
     """THE TREES THE PAGE OPENS ON, on hand files: which structures (the page opens, else the /world asks of the last hour), and a round making
     each at now - made once where none was kept, a look the round after."""
-    import tempfile
+    import scratch
     import comove as C
     import paths
     was = (paths.STATE, C.Struct, C.world_tree)
-    home = Path(tempfile.mkdtemp(prefix="orchard-maker-trees-"))
+    home = Path(scratch.folder(prefix="orchard-maker-trees-"))
     (home / "logs").mkdir()
     now = 1_800_000_000.0
     try:
@@ -254,7 +254,7 @@ def _rig_trees(chk):
 
 
 def _selftest():
-    import tempfile
+    import scratch
     import numpy as np
     import lineage as L
     import paths
@@ -275,7 +275,7 @@ def _selftest():
     names = ["A", "B", "C", "D", "E"]
     Cx = np.array([[10, 11, 12, 13, 14, 15, 16, 17], [20, 20, 22, 22, 24, 24, 26, 26], [30, 33, 30, 33, 30, 33, 30, 33], [5, 6, 5, 6, 5, 6, 5, 6], [8, 8, 9, 9, 8, 8, 9, 9]], dtype=float)
     saved = (L.TREES, L.BIRTHS, L.MATRIX, L.TABLE_DIR, L.VERSION)
-    td = Path(tempfile.mkdtemp(prefix="orchard-maker-"))
+    td = Path(scratch.folder(prefix="orchard-maker-"))
     built = [0]
     was_build = L._tree
 
@@ -324,10 +324,10 @@ def _selftest():
         L.TREES, L.BIRTHS, L.MATRIX, L.TABLE_DIR, L.VERSION = saved
         L._TABLES.clear(); L._LINES.clear()
     _rig_trees(chk)
-    import tempfile
+    import scratch
     was_state, said_ = paths.STATE, []
     try:
-        paths.STATE = Path(tempfile.mkdtemp(prefix="orchard-maker-rounds-"))
+        paths.STATE = Path(scratch.folder(prefix="orchard-maker-rounds-"))
         def deep():                                      # the place a failing round rose in: a frame below the round
             raise ValueError("could not broadcast input array from shape (2226,) into shape (2225,)")
         passed = loop_round(said_.append, round_=lambda: deep())

@@ -153,8 +153,8 @@ def _selftest():
     chk("a lost session says when the next login comes", "next login in" in phrase(lost) and "session ended" in phrase(lost), phrase(lost))
     chk("the summary carries the pane's keys and the words", summary(good)["up"] and summary(good)["authenticated"] and summary(good)["generation"] == 3 and "authenticated since" in summary(good)["word"])
     chk("the summary of a stale fact is down", not summary(dict(good, age_s=999))["up"])
-    import tempfile
-    p = Path(tempfile.mkdtemp(prefix="orchard-session-")) / "s.json"
+    import scratch
+    p = Path(scratch.folder(prefix="orchard-session-")) / "s.json"
     w = write({"up": True, "authenticated": True, "phase": "authenticated", "generation": 1}, p)
     r = read(p)
     chk("write then read: the epoch is stamped, the age is small, the fields survive", r and r["generation"] == 1 and r["age_s"] <= 1 and w["epoch"] == r["epoch"] and not p.with_suffix(".json.tmp").exists())

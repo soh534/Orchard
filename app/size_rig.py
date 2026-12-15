@@ -19,16 +19,17 @@ import json
 import math
 import os
 import sys
-import tempfile
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-WORLD = Path(tempfile.mkdtemp(prefix="orchard-sizes-"))
+sys.path.insert(0, str(ROOT / "library"))
+import scratch                                            # noqa: E402
+
+WORLD = Path(scratch.folder(prefix="orchard-sizes-"))
 os.environ["ORCHARD_LOCAL"] = str(WORLD)                 # the rig's own world, before any library module reads where the data lives
 os.environ["ORCHARD_STATE"] = str(WORLD / "state")
-sys.path.insert(0, str(ROOT / "library"))
 
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np                                        # noqa: E402
