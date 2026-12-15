@@ -1360,9 +1360,7 @@ def final_cut(ds, first, size, parts, end):
     """THE FIRST CANDLE THE WORLD DOES NOT HOLD at a size, within [first, end]: the start of the slot holding the moment it has laid through, or that moment between slots
     (world.matrix's own split). What a table's identity is read through, so that asking for it builds no candle under way."""
     final = laid_through(ds, size)
-    s_fin = XT.slot_at(XT.Calendar.xnys(), final, size, parts)
-    cut = int(s_fin[0]) if s_fin is not None and s_fin[0] < final else final
-    return max(first, min(cut, end))
+    return max(first, min(XT.slot_floor(XT.Calendar.xnys(), final, size, parts), end))
 
 
 def vendor_newest(size, stretches, t0, t1):
@@ -2346,6 +2344,14 @@ def _view_slots(mx, a, b):
     return w0, max(w0, int(np.searchsorted(mx["starts"], b, side="left")))
 
 
+def begins(mx, a, size, parts):
+    """WHERE A STRETCH BEGINS IN THE WORLD, ONE OWNER (THE WORLD BEGINS AT ITS FIRST MOMENT, 2026-12-15): the later of `a` and where the
+    candle of this size holding the world's first moment (the kept matrix's first start) begins - so the slots begun from here to the
+    stretch's end are its slots that end after that moment: a slot ended by it is none of the world's, one holding it is kept whole. The
+    kept cube's view agrees by construction (its slots begin at that moment); matrix lays its built slots from here and fit counts from here."""
+    return max(int(a), XT.slot_floor(XT.Calendar.xnys(), int(mx["starts"][0]), size, parts))
+
+
 def fit(ds, kind, floor, size, a, b, parts, ids=None):
     """What the matrix of the set at `size` over [a, b) would be, without building it: (names, slots, bytes, view) - the names in the set
     on any trading day the stretch touches, the slots of the one cut, the cube's bytes (a view of the kept cube costs none). `ds`: the
@@ -2360,8 +2366,8 @@ def fit(ds, kind, floor, size, a, b, parts, ids=None):
     if size == mx["size"]:
         w0, w1 = _view_slots(mx, a, b)
         return n, w1 - w0, 0, True
-    m = XT.count(XT.Calendar.xnys(), a, b, size, parts)
-    C = cube(size)                                                             # the universes' cube at this size holding every name whole: a view (the slots' identity the matrix checks itself)
+    m = XT.count(XT.Calendar.xnys(), begins(mx, a, size, parts), b, size, parts)   # the slots matrix lays: from where the stretch begins in the world (begins)
+    C = cube(size)                                                            # the universes' cube at this size holding every name whole: a view (the slots' identity the matrix checks itself)
     if C is not None and b <= C["reach"]:
         names = [t for t in ids if t in ds["by_t"]] if ids is not None else [ds["recs"][i]["t"] for i in np.flatnonzero(members_of(ds, kind, floor)[:, k0:k1].any(axis=1))]
         if all(t in C["laid"] for t in names):
@@ -2395,8 +2401,7 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
     kept_end = int(mx["ends"][-1])
     if a < kept_end < b:                                                        # a stretch reaching past the kept cube's end: the settled stretch kept under its own key, the tail built for the ask - read as one (Joined)
         return Joined(matrix(ds, kind, floor, size, a, kept_end, parts, ids, flow), matrix(ds, kind, floor, size, kept_end, b, parts, ids, flow))
-    s_fin = XT.slot_at(XT.Calendar.xnys(), final, size, parts)
-    first_open = int(s_fin[0]) if s_fin is not None and s_fin[0] < final else final   # the first candle the store can still write begins at the start of the slot holding that moment, or at it between slots
+    first_open = XT.slot_floor(XT.Calendar.xnys(), final, size, parts)         # the first candle the store can still write begins at the start of the slot holding that moment, or at it between slots
     if a < first_open < b:                                                      # the final candles kept under their own key, the rest built for the ask - read as one (Joined)
         return Joined(matrix(ds, kind, floor, size, a, first_open, parts, ids, flow), matrix(ds, kind, floor, size, first_open, b, parts, ids, flow))
     C = cube(size) if not flow else None                                       # THE UNIVERSES' CUBE AT THIS SIZE (2026-11-03)
@@ -2423,8 +2428,7 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
         w0, w1 = _view_slots(mx, a, b)                                         # the view's slots: the kept cube's begun in the stretch - none for an empty stretch, none begun before it
         M = Matrix(kind, floor, size, tuple(parts), a, b, names, mx["starts"][w0:w1], mx["ends"][w0:w1], FIELDS, mx["cube"], rows, w0, member1[:, np.clip(np.arange(w0, w1), k0, k1 - 1) - k0], np.arange(w0, w1), True, digests=mx.get("digests"), units=mx.get("units"))
     else:
-        first = int(mx["starts"][0])
-        sl = [s_ for s_ in XT.slots(cal, a, b, size, parts) if s_[1] > first]   # the slots begun in [a, b) (the one rule, 2026-10-14): the candle holding b among them, built as it stands there. THE WORLD BEGINS AT ITS FIRST MOMENT (2026-12-15: a pane's grid held two calendar days before the data's first when its end reached into a candle, none when it did not): a slot ended by then is none of the world's, on this path as on the kept cube's view
+        sl = XT.slots(cal, begins(mx, a, size, parts), b, size, parts)       # the slots begun in [a, b) (the one rule, 2026-10-14): the candle holding b among them, built as it stands there - from where the stretch begins in the world (begins: THE WORLD BEGINS AT ITS FIRST MOMENT, a slot ended by then none of it, as on the kept cube's view)
         starts = np.array([s_ for s_, _e in sl], dtype=np.int64)
         ends = np.array([e_ for _s, e_ in sl], dtype=np.int64)
         kept = np.clip(np.searchsorted(mx["starts"], starts, side="right") - 1, k0, max(k0, k1 - 1)) if len(starts) else np.zeros(0, dtype=np.int64)   # each slot's trading day in the kept matrix; a trading day the facts do not hold yet carries the last held one's membership
@@ -4121,6 +4125,8 @@ def _rig_selftest():
         before_ = a3 - 4 * 86_400 * XT.NS                                  # a stretch begun on trading days before the world's first
         pre_view = matrix(ds_h, "full", 0.0, kept_z, before_, int(se3[1]), EVERY_PART, ids=["A"])   # the kept size, ended on a candle's end: a view of the kept cube
         pre_built = matrix(ds_h, "full", 0.0, hour, before_, int(se3[1]), EVERY_PART, ids=["A"])    # another size: built from the calendar's slots
+        pre_fit = [fit(ds_h, "full", 0.0, z_, before_, int(se3[1]), EVERY_PART, ids=["A"])[1] for z_ in (kept_z, hour)]   # what fit says each would be, without building it
+        pre_owned = len(XT.slots(cal, begins(ds_h["matrix"], before_, kept_z, EVERY_PART), int(se3[1]), kept_z, EVERY_PART))   # the kept size's slots from where the stretch begins in the world: the view's
     finally:
         _cn.rows, _cn.live_ahead, _cn.known_by = rows_was, ahead_was, known_was
         globals()["laid_through"] = laid_was
@@ -4134,6 +4140,8 @@ def _rig_selftest():
     chk("THE WORLD BEGINS AT ITS FIRST MOMENT, BY EVERY PATH (2026-12-15: a pane's grid held two calendar days before the data's first when its end reached into a candle, none when it did not): a stretch begun on trading days before the world's first holds no slot ended by then - the kept cube's view and a matrix built from the calendar's slots alike",
         pre_view.m == 2 and int(pre_view.starts[0]) == a3 and pre_built.m == len(XT.slots(cal, a3, int(se3[1]), hour, EVERY_PART)) and int(pre_built.starts[0]) >= a3,
         (pre_view.m, pre_built.m, [XT.wall(int(x)) for x in pre_built.starts[:2]], XT.wall(a3)))
+    chk("...AND fit SAYS WHAT THE MATRIX WOULD BE, BY THE ONE OWNER OF WHERE A STRETCH BEGINS (begins): over the stretch begun four days before the world's first, fit's slots are the view's at the kept size and the built matrix's at another, and the kept size's slots counted from where the stretch begins are the view's (fit counted every slot of the stretch: the menu's reach and its bytes said slots no matrix holds)",
+        pre_fit == [pre_view.m, pre_built.m] and pre_owned == pre_view.m, (pre_fit, pre_view.m, pre_built.m, pre_owned))
     chk("A READ IS TO THE STRETCH'S END, AND THE END NAMES ITS REPLY (2026-11-06): past the data's reach a name's candles are read to the reach the stretch was cut at - the store reads the reply it is the reach of, however many land mid-pass (candles' and candle_store's rigs); a moment before the reach reads to itself, the candle as it stood",
         t1_live == s3 + 3 * 3_600 * XT.NS + 1 and t1_scrub == scrub, (t1_live, s3 + 3 * 3_600 * XT.NS + 1, t1_scrub, scrub))
     c1, c1b, c2 = j1.vals("c", 0, j1.m), j1b.vals("c", 0, j1b.m), j2.vals("c", 0, j2.m)

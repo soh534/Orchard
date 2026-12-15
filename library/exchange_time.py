@@ -432,6 +432,15 @@ def slot_at(cal, t, size, parts=EVERY_PART, pool=False):
     return None
 
 
+def slot_floor(cal, t, size, parts=EVERY_PART, pool=False):
+    """WHERE THE CANDLE HOLDING A MOMENT BEGINS: the start of the slot of this size holding t, or t itself when t begins a slot or lies
+    between slots (outside the parts, after the calendar). The slots begun at or after it are exactly those ending after t - so a stretch
+    cut at it keeps the slot holding t whole (world.begins: where a stretch begins in the world; world.final_cut and world.matrix: where the
+    candles the store can still write begin)."""
+    s = slot_at(cal, t, size, parts, pool)
+    return int(s[0]) if s is not None and s[0] < int(t) else int(t)
+
+
 def backs(cal, ends, n, size):
     """exchange_time.back of many ends, in order, at a size made of trading days: one read of the groups, however many candles ask (2026-11-04: a track of a fine chart asked it per candle per horizon)."""
     import numpy as np
@@ -1275,6 +1284,16 @@ def _selftest():
         no_size = True
     chk("A CLUSTERING CANNOT BE RE-FORMED MORE OFTEN THAN ITS CANDLES ARRIVE (cadence_refused): its own size, a coarser size and one whose candles do not lie inside its own (a month over weeks, 4 hours over hours) re-form it; an hour over days, a day over weeks, an hour over 4 hours are refused, the words naming both sizes; a cadence that is no size raises",
         not takes and all(w is not None and words(r_) in w and words(c_) in w for (r_, c_), w in refused.items()) and no_size, (takes, refused))
+    # WHERE THE CANDLE HOLDING A MOMENT BEGINS (slot_floor): the slots begun at or after it are exactly those ending after the moment - at a
+    # moment inside a slot, at a slot's start and between sessions, at every size
+    wed = et("2024-03-06", "00:00")
+    moments = [wed, wed + 13 * 3_600 * 10 ** 9 + 1, et("2024-03-06", "09:30"), et("2024-03-09", "12:00")]
+    a_f, b_f = et("2024-02-26", "00:00"), et("2024-03-30", "00:00")
+    agree = [(words(z), wall(t)) for z in (hr, h4, dy, wk, mo) for t in moments for parts_ in (EVERY_PART, (False, True, False))
+             if slots(cal_o, max(a_f, slot_floor(cal_o, t, z, parts_)), b_f, z, parts_) != [s_ for s_ in slots(cal_o, a_f, b_f, z, parts_) if s_[1] > t]]
+    straddle = slot_floor(cal_o, wed, wk) < wed and slot_floor(cal_o, wed, dy) == wed
+    chk("WHERE THE CANDLE HOLDING A MOMENT BEGINS (slot_floor): the slots begun at or after it are exactly the slots ending after the moment - an hour, 4 hours, a day, a week, a month; inside a slot, at a slot's start, outside the session's parts, on a weekend; a week holding a Wednesday begins before it, a day at it",
+        not agree and straddle, agree)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
