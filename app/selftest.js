@@ -1905,6 +1905,35 @@
     log(ok, NAME, note);
   });
 
+  // A STORE'S MARKS ARE ITS OWN (2026-12-15, the drawing-follows-its-box step red since the feed's fact rode the candle entry as `unread`): the
+  // store read "a reply the page could not read" off the entry's fields, so every landed candle reply was mortal - asked again and drawn again every 5 s
+  await step("a landed reply stands: a candles reply carrying the server's unread fact stays at its address past the page's one rhythm, the same entry, asked no more - only a reply the page could not read expires", async () => {
+    const NAME = "a landed reply stands: a candles reply carrying the server's unread fact stays at its address past the page's one rhythm, the same entry, asked no more - only a reply the page could not read expires";
+    const tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, fetch0 = window.fetch, stackWas = stackMode;
+    let ok = false, note = "", asked = 0;
+    try {
+      exitStack();
+      setView(days(dates.length - 30, dates.length - 22), true);   // eight days a month back, at the size standing (the rule holds at every size; the stretch small at the finest): no minute tick refreshes the series inside the wait
+      _dockOpen.chart = true; selectedTicker = held("SPY"); paint();
+      const landed = await until(() => { paint(); return !!(_shownBv && _shownBv.src && _shownBv.src._args && !_shownBv.src.loading && _shownBv.src.candles && _shownBv.src.candles.length); }, 60000);
+      const A = _shownBv.src._args.slice(), key = _candleS.key(...A);
+      window.fetch = (u, o) => {                     // the server's reply carrying the fact, every /candles ask counted
+        if (!String(u).startsWith("/candles?")) { return fetch0(u, o); }
+        asked++;
+        return fetch0(u, o).then(r => r.json()).then(d => new Response(JSON.stringify(Object.assign(d, { unread: [{ session: "2026-12-14", shown: null, asked: 0, words: "the rig's feed refused", names: ["SPY"], said: "the rig's words" }] })), { headers: { "Content-Type": "application/json" } }));
+      };
+      _candleS.refresh(...A);
+      const carried = await until(() => { paint(); const e = _candleS.map[key]; return !!(e && e.unread && e.unread.length); }, 30000);
+      const entry = _candleS.map[key], n0 = asked;
+      await new Promise(r => setTimeout(r, AGAIN_MS * 2 + 1000)); paint();   // twice the rhythm a reply the page could not read expires at
+      const stood = _candleS.map[key] === entry, more = asked - n0;
+      ok = landed && carried && stood && more === 0;
+      note = "SPY landed " + landed + " · the reply carrying the fact landed " + carried + " · " + ((AGAIN_MS * 2 + 1000) / 1000) + " s later the same entry at its address " + stood + ", /candles asked again " + more + " times";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { window.fetch = fetch0; selectedTicker = tkWas; _dockOpen.chart = dockWas; stackMode = stackWas; setView(viewWas, true); paint(); }
+    log(ok, NAME, note);
+  });
+
   // that cadence ... scrub the cursor on the tree map, and it would give you the clusters which were generated at each alignment")
   await step("a clustering's cadence: one control, none (formed once, at the cursor) its first value, the sizes finer than the clustering's candles greyed with the server's words; with a week, every cursor inside a week shows the tree born at the week's start - one key through the week, equal to the plain tree asked at that birth - and the next week's start moves it; the legend says re-formed every week; none, the cursor's own tree again", async () => {
     let ok = false, note = "";
