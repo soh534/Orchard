@@ -550,24 +550,12 @@ def may_begin(making, free, peak, still):
     return int(free) - int(still) >= int(peak)
 
 
-def _remove_turn(p):
-    """A TURN'S FILE REMOVED, under the taking lock (_taking) by whoever holds it: the turn's own process at its end, or whoever counts and finds
-    the lock of a turn file free. Windows refuses to remove a file another handle holds open (a sharing or lock violation): that file is a
-    turn in flight, or one a reader has open this instant, and is left - never an error. Any other failure travels up."""
-    try:
-        p.unlink()
-    except FileNotFoundError:
-        pass
-    except PermissionError as e:
-        if getattr(e, "winerror", None) not in (32, 33):
-            raise
-
-
 def _counted():
     """THE MAKINGS IN FLIGHT, counted by whoever holds the taking lock (_taking): {a turn's name: what its maker says - {"by": "pid@born", and
     while it counts "done", "total", "at"}} for every turn whose lock is held. A process that ended let its lock go with it (the system's own
-    lock), so a turn whose process no longer lives is never counted: its file, found with its lock free, is removed here - a turn's file lives
-    as long as its turn (_Turn.end removes it), and what a process that died left lasts until the next count."""
+    lock), so a turn whose process no longer lives is never counted: its file, found with its lock free, is removed by that look (fileio.held) -
+    a turn's file lives as long as its turn (a lock's file goes with its lock: fileio.FileLock), and what a process that died left lasts until
+    the next count."""
     out = {}
     for p in paths.MAKINGS.glob("*.turn"):
         if fileio.held(p):
@@ -575,8 +563,6 @@ def _counted():
                 out[p.name] = json.loads(fileio.said(p) or "{}")
             except ValueError:
                 out[p.name] = {}                                 # met mid-write: its maker, unread this once
-        else:
-            _remove_turn(p)
     return out
 
 
@@ -634,12 +620,11 @@ class _Turn:
                     if kept is not None:
                         fileio.write_json(paths.MAKING, dict(kept, at=time.strftime("%Y-%m-%d %H:%M:%S")))
                 finally:
-                    self.lk.__exit__(None, None, None)           # the turn let go, and its file removed under the lock every turn is taken and counted under:
-                    gone = True                                  # no process is between making a turn's file and locking it while it goes
-                    _remove_turn(self.lk.path)
+                    self.lk.__exit__(None, None, None)           # the turn let go under the lock every turn is taken and counted under, its file with it (fileio.FileLock)
+                    gone = True
         finally:
             if not gone:
-                self.lk.__exit__(None, None, None)               # the taking lock was not had: the turn is let go, its file left for the next count
+                self.lk.__exit__(None, None, None)               # the taking lock was not had: the turn is let go all the same, its file with it
 
 
 def _turn(path, m):
@@ -2497,14 +2482,14 @@ def _rig_turn_files(chk):
             counted = makings()
         finally:
             fileio.held = held_was
-        chk("A TURN'S FILE ENDS WITH ITS TURN: %d turns taken and ended one after another leave no file but the lock's own, and the count after them reads no file" % n,
-            listing() == ["taking.lock"] and counted == {} and reads == [], (len(listing()), counted, reads))
+        chk("A TURN'S FILE ENDS WITH ITS TURN: %d turns taken and ended one after another leave no file - the taking lock's gone with it too - and the count after them reads no file" % n,
+            listing() == [] and counted == {} and reads == [], (len(listing()), counted, reads))
         gone = start("gone.turn")
         stop(gone)
         before = listing()
         counted = makings()
         chk("...A LEFTOVER OF A PROCESS THAT DIED: its file is there, the next count does not count it and removes it, and no other file goes",
-            "gone.turn" in before and counted == {} and listing() == ["taking.lock"], (before, counted, listing()))
+            "gone.turn" in before and counted == {} and listing() == [], (before, counted, listing()))
         live = start("live.turn")
         counted = makings()
         again = listing()
@@ -2513,12 +2498,12 @@ def _rig_turn_files(chk):
         stop(live)
         counted = makings()
         chk("...and once that process has ended without ending its turn, its file is a leftover the next count removes",
-            counted == {} and listing() == ["taking.lock"], (counted, listing()))
+            counted == {} and listing() == [], (counted, listing()))
         t_none = count_time()
         past(10 * n)
         t_many = count_time()
         chk("...THE COUNT'S COST FOLLOWS THE MAKINGS IN FLIGHT: after %d past makings one count takes %.4f s, after none %.4f s - within a factor of two" % (10 * n, t_many, t_none),
-            listing() == ["taking.lock"] and t_many <= 2 * t_none, (t_none, t_many, len(listing())))
+            listing() == [] and t_many <= 2 * t_none, (t_none, t_many, len(listing())))
     finally:
         fileio.held = held_was
         paths.MAKINGS = folder_was

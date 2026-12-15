@@ -1022,9 +1022,7 @@ class _Making:
             try:
                 if lk is not None and not self._handed:
                     lk.__exit__(None, None, None)   # the lock's words cleared with it
-                stack.close()
-                if self.path is not None:
-                    fileio.remove(_want_path(self.path, os.getpid()))   # this process wants it no more: its want goes with it
+                stack.close()                       # this process wants it no more: its want's lock let go, its file with it (fileio.FileLock)
             except BaseException as e:
                 if self.error is None:
                     self.error = e
@@ -1415,6 +1413,9 @@ def _one_selftest(chk):
         chk("A CANCEL WITH TWO ASKERS LEAVES IT RUNNING FOR THE OTHER: the maker's own ask is cancelled and answers at once; the making goes on, made once, and the other process reads it",
             oa.get("after_ms") is not None and oa["after_ms"] < 300 and makers == [str(oa.get("pid"))] and ob.get("got") == "made by %s" % oa.get("pid")
             and len({r_[1] for r_ in L if r_[0] == "step"}) == 1, (oa, ob, makers))
+        left = sorted(p_.name for p_ in Path(d).iterdir() if p_.name.startswith("table.bin"))
+        chk("...AND NOTHING OF THE MAKING IS LEFT ON THE MACHINE WHEN NOBODY HOLDS ITS FILES OPEN: the kept file alone - the lock's file and every want gone with their locks (fileio.FileLock: a lock's file is the lock's)",
+            left == ["table.bin"], left)
     # in one process: two asks, one cancelled; a build read inside a making is that making's own work
     made_n, steps = [0], []
     with scratch.block() as d:
@@ -1595,6 +1596,8 @@ def _answered_world_selftest(chk):
                 go(("answered go", n), make_of(n), src(), root=R.td / "runs")
             return {n: made.get(n, 0) - was.get(n, 0) for n in R.names}
         p1, g1 = pieces(), gos()
+        _WRITER.flush()
+        files_made = sorted(p_.name for p_ in (R.td / "runs").iterdir())
         p2, g2 = pieces(), gos()
         a = R.ds["matrix"]["row"]["A"]
         R.cells[a, 10, W.FIELDS.index("c")] *= 1.01                         # A's close of its 11th day laid again with another number
@@ -1607,6 +1610,8 @@ def _answered_world_selftest(chk):
     chk("KEYED BY WHAT THE REAL ANSWERERS WROTE (a scratch store and world, no stand-in): made, every piece and chart run of A, B and C from the first candle; asked again, every one continued - the pieces stepping only the candles past the laid end",
         all(p1[n] == p1["A"] and p1[n][0] == 1 for n in "ABC") and all(g1[n] == 1 for n in "ABC") and all(still(p2, n) for n in "ABC") and 0 < tail < p1["A"][1] and all(g2[n] == 0 for n in "ABC"),
         (p1, g1, p2, g2))
+    chk("...THE MAKING LEAVES ITS KEPT FILES AND NOTHING ELSE: after three pieces made and their writer's end, the folder holds a kept file for each and no lock's file and no want (a lock's file goes with its lock: fileio.FileLock)",
+        len(files_made) >= 3 and all(f_.endswith(".pkl") for f_ in files_made), files_made)
     chk("...A's cell moved and laid again: A's piece steps again from before it and its chart run is made again - by the world's digest of what it was answered; B and C as they were",
         p3["A"][1] > tail and g3["A"] == 1 and still(p3, "B") and still(p3, "C") and g3["B"] == 0 and g3["C"] == 0, (p3, g3))
     chk("...a correction of the market's day file logged: B, which the store answered from that file, steps again and its chart run is made again; A and C, which the world answered there, as they were",

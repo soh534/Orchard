@@ -3814,11 +3814,15 @@ def _rig_selftest():
         stale_was = globals()["stale"]
         seq5 = [("facts", CACHE_MOVED), None]
         globals()["stale"] = lambda root=None: seq5.pop(0) if seq5 else None
+        taken5, enter_was = [], fileio.FileLock.__enter__
+        fileio.FileLock.__enter__ = lambda self_: (taken5.append(self_.path.name), enter_was(self_))[1]
         try:
             r5 = build(log=lambda *_: None)
         finally:
             globals()["stale"] = stale_was
-        chk("...THE BUILD RESTATES INSTEAD OF BUILDING: no whole build, the one lock taken and let go, what it restated said", not full5 and "restated" in r5 and "built_facts" not in r5 and (td5 / "build.lock").exists(), r5)
+            fileio.FileLock.__enter__ = enter_was
+        chk("...THE BUILD RESTATES INSTEAD OF BUILDING: no whole build, the one lock taken and let go (its file gone with it: fileio.FileLock), what it restated said",
+            not full5 and "restated" in r5 and "built_facts" not in r5 and taken5.count("build.lock") == 1 and not (td5 / "build.lock").exists(), (r5, taken5))
         asked5 = []
 
         def moving_record(t5, since=None):
