@@ -1356,8 +1356,11 @@ class LineRecord(Record):
 
     AHEAD = 16                                           # trading days worked out at once when a stretch is asked (a run asks ahead)
 
-    def __init__(self, size, make, cal, first_start, exact=False):
-        self.size, self.make_, self.cal, self._first_start, self.exact = size, make, cal, first_start, exact
+    def __init__(self, size, make, cal, first_start, exact=False, table_read=None):
+        """`table_read(at)`: WHAT THE LINE'S TABLE READ THROUGH THE CANDLE HOLDING THE MOMENT at, as an id - its maker's word, given only by a
+        maker whose line is a table stepped in order (rank.record, breadth.record: facts.read_through); None, a maker that cannot say it (a
+        group's fact, a group's line): what a run read of the line is then its candles' own digest (reads)."""
+        self.size, self.make_, self.cal, self._first_start, self.exact, self.table_read = size, make, cal, first_start, exact, table_read
         self._by_day = {}
 
     def _make(self, t0, t1):
@@ -1401,15 +1404,40 @@ class LineRecord(Record):
         a group's its line's columns: the candles themselves, their opens and the finer candles inside past days among them) -
         read as the cover reads this record (a candle ending past cut.t1 is no part of the stretch: no tail, kept candles have none), each
         day seen by the line's one rule (line_seen), and before the moment as every record's answer is (before). The same id the cover over
-        this record alone gives (a rig holds them equal), without its days."""
+        this record alone gives (a rig holds them equal), without its days.
+        A LINE MADE FROM A TABLE STEPPED IN ORDER IS ITSELF A DERIVATION (2026-12-16): its values in the candles begun before the moment are
+        fixed by what its table read through the candle holding it, so a maker that can say that (table_read) is answered by it - the table's
+        read, never the values hashed again - and by how far the line's candles under way at the clock were seen, capped (only the days whose
+        end has not passed: none in a cut of the past)."""
         if cut.k1 < cut.k0:
             return Record.reads(self, cut)
-        a, b = _days(self.cal, cut.k0, cut.k1)
+        if self.table_read is not None:
+            return self._read_by_table(cut)
+        return self._read_whole(cut, cut.k0)
+
+    def _read_whole(self, cut, k0):
+        """The line's candles of the trading days k0..cut.k1 in ONE making, read as the cover reads them, each day seen by line_seen, before
+        the moment (before) - digested."""
+        a, b = _days(self.cal, k0, cut.k1)
         r = Rows(self.size, self._make(int(a[0]), int(b[-1])), self.cal)
-        on = (r._days >= cut.k0) & (r._days <= cut.k1)
-        seen = line_seen(self.cal, cut.k0, cut.k1, r._days[on], lambda k: r.cols["end"][r._days == k])
+        on = (r._days >= k0) & (r._days <= cut.k1)
+        seen = line_seen(self.cal, k0, cut.k1, r._days[on], lambda k: r.cols["end"][r._days == k])
         on &= r.cols["end"] <= int(cut.t1)
-        return read_id(*before(Cover(_take(r.cols, on), seen, cut.k0), cut, self.cal))
+        return read_id(*before(Cover(_take(r.cols, on), seen, k0), cut, self.cal))
+
+    def _read_by_table(self, cut):
+        """What a run read of a table's line before the cut: the table's read through the candle holding cut.at (its maker's word), and the
+        line's candles from the one holding the first moment under way at the clock, read whole as every line's are (_read_whole: the one
+        rule, line_seen, capped by before) - nothing where every day of the cut has ended."""
+        h = hashlib.blake2b(self.table_read(int(cut.at)).encode("utf-8"), digest_size=16)
+        pre, post = _days(self.cal, cut.k0, cut.k1)
+        under = np.flatnonzero(post > XT.now_ns())
+        if len(under):
+            t_u = int(pre[int(under[0])])
+            sp = XT.span(self.cal, t_u, self.size)                         # the candle holding the first moment under way: whole, from where it begins
+            i_u = int(under[0]) if sp is None else min(int(under[0]), int(np.searchsorted(post, int(sp[0]), side="right")))
+            h.update(self._read_whole(cut, cut.k0 + i_u).encode("utf-8"))
+        return h.hexdigest()
 
     def seen(self, k0, k1, held, at=None):
         return line_seen(self.cal, k0, k1, held, lambda k: (self._by_day.get(k) or {}).get("end"))

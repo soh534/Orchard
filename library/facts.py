@@ -18,6 +18,7 @@ a member's row through the door as records exact to their size (the door's clock
 Run: python facts.py (rigs on a matrix built in memory)."""
 import copy
 import functools
+import hashlib
 import math
 import sys
 
@@ -231,6 +232,38 @@ def table(spec, kind, size, parts=_c.SESSION, matrix=None, upto=None, ids=None):
            "ends": np.concatenate([F["ends"], np.asarray(R.ends, dtype=np.int64)]), "vals": F["vals"].with_tail(vals_t) if isinstance(F["vals"], TB.Rows) else np.hstack([F["vals"], vals_t]),
            "member": np.hstack([F["member"], mem_t]), "key": tkey, "final": F["final"]}
     return _TABLES.put(tkey, hit)
+
+
+@_by_what_it_reads
+def read_through(spec, kind, size, at, parts=_c.SESSION, matrix=None):
+    """WHAT THE TABLE OF `spec` OVER THE SET `kind` AT `size` READ THROUGH THE CANDLE HOLDING THE MOMENT `at`, as one id (2026-12-16): the
+    line's code (_line_code, its spec, the set, the size, the parts) and the set's cells and membership through that candle (world.set_id of the
+    very matrix maker the table reads - the one handed in, or MATRIX, or the world's - from the world's first moment, every cell by its content).
+    A table is STEPPED IN ORDER (_stepped: each member's machine fed one slot at a time, so its value at a slot is made of the cells through it;
+    this module's rig holds it for every machine and saved line, rank's places and breadth's share are made slot by slot from those values), so
+    the values of its candles begun before `at` are fixed by this: what a run read of a line made from the table (rank.record, breadth.record)
+    is identified here, never by hashing the values again. COARSER than the values: a cell that moves another name's value moves it too. The
+    candle holding `at` is read whole - its end where `at` lies inside it, `at` where it lies on its end: there the read is
+    rule_strategy.Reads._read_column's own, the same matrix (world.matrix keeps it by its stretch) and the same set_id. Read once per
+    making per (table, bound): every name's line at one moment asks the same (kept.making_memo)."""
+    import kept as KP
+    ds = dq._load()
+    mk = matrix or MATRIX or W.matrix
+    cal = XT.Calendar.xnys()
+    s_ = XT.slot_at(cal, int(at) - 1, size, parts)
+    b = int(at) if s_ is None or s_[1] <= int(at) else int(s_[1])
+    memo = KP.making_memo()
+    key = ("a table's read", spec, kind, str(size), tuple(parts), b, id(mk), repr(ds.get("mtime")))   # the world as loaded: a new one is a new read
+    got = memo.get(key) if memo is not None else None
+    if got is None:
+        first = int(ds["matrix"]["starts"][0])
+        h = hashlib.blake2b(repr((spec, kind, str(size), tuple(parts))).encode("utf-8"), digest_size=16)
+        h.update(_line_code(spec).encode("utf-8"))
+        h.update(W.set_id(mk(ds, kind, dq.FLOOR, size, first, max(first, b), parts)).encode("utf-8"))
+        got = h.hexdigest()
+        if memo is not None:
+            memo[key] = got
+    return got
 
 
 def slot_at(T, b):

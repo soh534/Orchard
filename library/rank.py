@@ -142,8 +142,20 @@ def records(spec, name, end="top"):
 
 def record(spec, name, size, first, end="top"):
     """THE NAME'S RANK AT ONE SIZE AS A RECORD (records), exact to it, its first candle at `first`: its candles the table's row (columns) -
-    what a run read of it is that row too (candles.LineRecord.reads)."""
-    return _c.LineRecord(size, lambda t0, t1: columns(spec, size, name, t0, t1, _c.SESSION, end=end), XT.Calendar.xnys(), first, exact=True)
+    what a run read of it is what its table read (read_of: candles.LineRecord.reads)."""
+    return _c.LineRecord(size, lambda t0, t1: columns(spec, size, name, t0, t1, _c.SESSION, end=end), XT.Calendar.xnys(), first, exact=True,
+                         table_read=lambda at: read_of(spec, name, size, at, end))
+
+
+def read_of(spec, name, size, at, end="top"):
+    """WHAT A RUN READ OF THE NAME'S RANK THROUGH THE CANDLE HOLDING THE MOMENT `at`: what the table of the line it orders by read there
+    (facts.read_through: the line's code, the set's cells and membership - the places at a slot are made of that slot's values alone,
+    _ranks) and which row of it, from which end. Every name's rank at one moment reads one table: read once per making."""
+    import facts as _f
+    import indicators as I
+    spec = I.resolve(spec)
+    kind, line = split(spec)
+    return _f.read_through(line, kind, size, at, _c.SESSION, MATRIX) + "|" + repr((spec, name, end))
 
 
 def _selftest():
