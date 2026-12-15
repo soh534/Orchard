@@ -1325,7 +1325,7 @@ const _setDayS = lazyStore(                           // A UNIVERSE'S MEMBERSHIP
   null, { of: "map" });
 function setMembersAt(set, at) {                   // the set's members AS OF a moment, as metadata records - a read: {members} once both entries landed, {err, unread} while either failed (the server's answer on the treemap's line, or a reply the page could not read, asked again), null on their way - an unknown is never an empty set
   const m = _setMetaS.at(set), d = _setDayS.at(set, at);
-  for (const e of [m, d]) { if (e && e.err) { return { err: e.err, unread: !!e.unread }; } }
+  for (const e of [m, d]) { if (e && e.err) { return { err: e.err, unread: !!e._unread }; } }
   if (!m || m.loading || !d || d.loading) { return null; }
   return { members: d.names.map(t => INSTR[t]).filter(Boolean) };   // (a name in the day list but not yet in INSTR can only be a dataset rebuild landing between the two asks - the freshness chip's reload picks it up)
 }
@@ -2437,7 +2437,6 @@ function lazyStore(urlOf, land, onLand, opts) {
     if (old && old._job) { progUnwatch(old._job); }                        // this key's progress watched no more
     if (val && typeof val === "object") { val._args = args; markRaw(val); }  // the entry knows what it was asked for — a dependent request (indicators for THESE candles) mirrors it exactly
     st.map[key] = val; st.seq++;
-    if (val && val.unread) { unreadExpires(() => { if (st.map[key] === val) { delete st.map[key]; st.seq++; } }); }   // A REPLY THE PAGE COULD NOT READ is mortal: it expires at the one rhythm and whoever reads the address asks again - a failure the server says passes never settles here (askServer holds it and asks it again), nor an ask the server did not answer (it waits at the door): core.js
     if (opts && opts.lastKey && val && !val.err) { st.last[opts.lastKey(...args)] = val; }   // the newest landed reply of its series
     if (onLand) { onLand(...args); }
   };
@@ -2466,7 +2465,12 @@ function lazyStore(urlOf, land, onLand, opts) {
     entry._ctrl = tk.ctrl;
     tk.promise
       .then(d => { if (st.map[key] !== entry) { return; } if (d && d.aborted) { delete st.map[key]; st.seq++; return; } settle(key, (d && d.error) ? { err: String(d.error) } : land(d), args); })   // {aborted}: superseded (our abort, or the server's word) - forget it, a later ask refetches; an error that lands is the answer to its ask, and stands
-      .catch(e => { if (st.map[key] !== entry) { return; } settle(key, { err: String(e).slice(0, 80), unread: true, at: performance.now() }, args); });   // an answer the page could not read: said, and MORTAL (5 s, settle)
+      .catch(e => {                                  // A REPLY THE PAGE COULD NOT READ is mortal, and that is known HERE, where it failed - never read off an entry's fields, which are the reply's (a served fact named unread made every landed candle reply mortal: re-asked and drawn again every 5 s, 2026-12-15)
+        if (st.map[key] !== entry) { return; }
+        const failed = { err: String(e).slice(0, 80), _unread: true, at: performance.now() };   // _unread: the store's own mark (its marks are _-named, beside the reply's fields), read by setMembersAt
+        settle(key, failed, args);
+        unreadExpires(() => { if (st.map[key] === failed) { delete st.map[key]; st.seq++; } });   // it expires at the one rhythm and whoever reads the address asks again - a failure the server says passes never lands here (askServer holds it and asks it again), nor an ask the server did not answer (it waits at the door): core.js
+      });
     return entry;
   };
   st.want = (sl, key) => {
