@@ -57,7 +57,11 @@ def _cells(ds, ids, size, a, b, parts):
     """The members' own candles of `size` over [a, b) as (starts, ends, opens n x m, closes n x m, the ids found) - the world matrix over
     the named ids in the world `ds` (a stretch reaching past the kept cube's end is the matrix's own business: the settled stretch kept,
     the tail built)."""
-    M = _world.matrix(ds, "full", dq.FLOOR, size, int(a), int(b), parts, ids=list(ids))
+    return _cells_of(_world.matrix(ds, "full", dq.FLOOR, size, int(a), int(b), parts, ids=list(ids)))
+
+
+def _cells_of(M):
+    """The members' candles a matrix read holds, as _cells gives them."""
     if not M.m:
         return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64), np.zeros((0, 0)), np.zeros((0, 0)), []
     return np.asarray(M.starts, dtype=np.int64), np.asarray(M.ends, dtype=np.int64), M.vals("o", 0, M.m), M.vals("c", 0, M.m), list(M.ids)
@@ -96,11 +100,8 @@ class Members:
     averaging: a holding is built on it (Path), the geometric average read from it (geo_kept). A group chosen at a moment holds its names
     at every candle, its past and after; a lineage's members are its periods' (lineage.LineageMembers)."""
 
-    def __init__(self, recipe, b, parts):
-        r = sel.check(recipe)
-        ds = dq._load()                                               # the line's candles in the world as it stands (today's units; the members were chosen as of the recipe's moment)
-        ids = sel.members(r)
-        self._lay(ids, sel.born(r), _cells(ds, ids, r["res"], int(ds["matrix"]["starts"][0]), b, parts))
+    def __init__(self, ids, born_at, Mx):
+        self._lay(ids, born_at, _cells_of(Mx))                       # the read members_read made, handed on: the line's candles in the world as it stands (today's units; the members were chosen as of the recipe's moment)
 
     def _lay(self, ids, born_at, cells):
         """The candles read, and what follows from them alone: each member's last close, the birth candle, the members in force."""
@@ -257,34 +258,45 @@ class Path:
 
 
 PATHS_BUDGET = 512 * 1024 ** 2                                   # bytes of the lines' paths kept in memory
-_PATHS = Memo(budget=PATHS_BUDGET, weigh=lambda P: P.nbytes)     # (recipe, avg, parts, the moment reached, the dataset) -> its Path (memo.py: the request threads share it; bounded by its bytes alone - a count evicted a stack's own lines)
-_MEMBERS = Memo(budget=PATHS_BUDGET, weigh=lambda M: M.nbytes)   # (recipe, parts, the moment reached, the dataset) -> its Members: no averaging in the key - every line of the group is built on, or read from, the one
-_FIRSTS = Memo(256)                                              # (recipe, avg, size, parts, the dataset) -> the line's first candle of that size (first_moment)
+_PATHS = Memo(budget=PATHS_BUDGET, weigh=lambda P: P.nbytes)     # (what its members read, avg) -> its Path (memo.py: the request threads share it; bounded by its bytes alone - a count evicted a stack's own lines)
+_MEMBERS = Memo(budget=PATHS_BUDGET, weigh=lambda M: M.nbytes)   # what they read (members_read) -> its Members: no averaging in the key - every line of the group is built on, or read from, the one
+_FIRSTS = Memo(256)                                              # (what its members read, avg, size, parts) -> the line's first candle of that size (first_moment)
 _MISS = object()
 
 
-def _members_key(recipe, b, parts):
-    """WHAT A GROUP'S MEMBERS READ (A KEPT DERIVATION IS KEYED BY WHAT IT READ): the recipe, the parts, the moment reached, the store and the
-    market reply's stamp - the slot under way's candles are the reply's."""
-    return (sel.encode(recipe), tuple(parts), int(b), dq._load_full()["mtime"], tuple(_c.known_by(b)))
+def members_read(recipe, b, parts):
+    """WHAT A GROUP'S MEMBERS READ (A KEPT DERIVATION IS KEYED BY WHAT IT READ), READ ONCE: {"id": its identity, "make": the members made from
+    that read alone - never a second read}. A group's: its recipe, the names it chose and the moment it chose them (selection), and the
+    members' candles at its size to the moment reached (world.set_id of the matrix read: the slot under way's candles are in it as the
+    world answers them); a lineage's: its table's and its members' candles (lineage.members_read); a group's others: their group's read and
+    the member taken out. Never the world's version: a world laid again with no cell moved reads the same."""
+    r = sel.check(recipe)
+    if r["kind"] == "others":
+        of = members_read(r["of"], b, parts)
+        return {"id": ("others", of["id"], r["member"]), "make": lambda: _Less(_kept_members(of), r["member"])}
+    if r["kind"] == "lineage":                                          # THE LINEAGE'S MEMBERS (2026-10-30, library/lineage.py): the members of each period
+        import lineage as _ln
+        return _ln.members_read(r, b, parts)
+    ds = dq._load()
+    ids, born_at = sel.members(r), sel.born(r)
+    Mx = _world.matrix(ds, "full", dq.FLOOR, r["res"], int(ds["matrix"]["starts"][0]), int(b), parts, ids=list(ids))
+    return {"id": ("group", sel.encode(r), tuple(parts), int(b), tuple(ids), int(born_at), _world.set_id(Mx)), "make": lambda: Members(ids, born_at, Mx)}
+
+
+def _kept_members(read):
+    """The members a read makes, kept once by its identity (M.read_id: what every derivation built on them is kept by)."""
+    hit = _MEMBERS.get(read["id"])
+    if hit is not None:
+        return hit
+    M = read["make"]()
+    M.read_id = read["id"]
+    return _MEMBERS.put(read["id"], M)
 
 
 def members_of(recipe, b, parts):
-    """THE DOOR TO A GROUP'S MEMBERS (Members), kept once by what they read: a lineage's its periods' (lineage.LineageMembers), a group's
-    others its group's less that member (_Less, a view of the one reading)."""
-    r = sel.check(recipe)
-    key = _members_key(r, b, parts)
-    hit = _MEMBERS.get(key)
-    if hit is not None:
-        return hit
-    if r["kind"] == "others":
-        M = _Less(members_of(r["of"], b, parts), r["member"])
-    elif r["kind"] == "lineage":                                        # THE LINEAGE'S MEMBERS (2026-10-30, library/lineage.py): the members of each period
-        import lineage as _ln
-        M = _ln.LineageMembers(r, b, parts)
-    else:
-        M = Members(r, b, parts)
-    return _MEMBERS.put(key, M)
+    """THE DOOR TO A GROUP'S MEMBERS (Members), kept once by what they read (members_read): a lineage's its periods' (lineage.LineageMembers),
+    a group's others its group's less that member (_Less, a view of the one reading)."""
+    return _kept_members(members_read(recipe, b, parts))
 
 
 def header(recipe, parts=_c.SESSION):
@@ -299,15 +311,14 @@ def header(recipe, parts=_c.SESSION):
 
 
 def path(recipe, avg, b, parts):
-    k = _members_key(recipe, b, parts)
-    key = k[:1] + (check_avg(avg),) + k[1:]                             # KEPT BY WHAT IT READ (2026-11-02): its members' key and the averaging it follows
-    hit = _PATHS.get(key)
-    if hit is not None:
-        return hit
     r_ = sel.check(recipe)
     if r_["kind"] == "others":
         raise ValueError("a group's others are read by their geometric average, a measure no holding follows: they have no line by an averaging")
     M = members_of(r_, b, parts)
+    key = (M.read_id, check_avg(avg))                                   # KEPT BY WHAT IT READ (2026-11-02): what its members read and the averaging it follows
+    hit = _PATHS.get(key)
+    if hit is not None:
+        return hit
     if r_["kind"] == "lineage":                                         # THE LINEAGE'S PATH (2026-10-30, library/lineage.py): the same shape, the members of each period
         import lineage as _ln
         P = _ln.LineagePath(M, avg)
@@ -552,7 +563,7 @@ def geo_kept(recipe, parts=_c.SESSION):
     r = sel.check(recipe)
     b = XT.reach(XT.Calendar.xnys(), XT.now_ns(), r["res"])
     M = members_of(r, b, parts)
-    key = _members_key(r, b, parts)
+    key = M.read_id                                                     # what its members read
     hit = _GEO.get(key)
     if hit is None:
         lev, d, ok = _geo_steps(M)
@@ -854,18 +865,18 @@ def first_moment(recipe, avg, size, parts=_c.SESSION, rows=None, t0=None):
     """THE LINE'S FIRST CANDLE OF A SIZE (2026-10-29, a chart that would not scroll back past a circle's birth): the start (epoch ms)
     of the first candle of `size` with a level - the line's own first candle, by the one rule its candles are laid by (columns from the
     history's start), the same whatever stretch a chart shows. A line has its past before its birth, so its first candle is never the
-    birth. Kept per recipe, averaging, size and parts for the world as it stands. None when the line has no candle of that size.
+    birth. Kept per averaging, size and parts by what its members read (members_read), never the world's version. None when the line has no candle of that size.
     WITHOUT A SECOND PASS (the same evening: a sector's reply computed its line twice): `rows` and `t0` are the caller's own reply and
     the start it asked from - a reply that began at or before the history's start already holds the first candle; otherwise the rule
     is run over a stretch from the history's start that doubles until a candle appears (cheap where the data begins early)."""
-    key = (sel.encode(recipe), check_avg(avg), size, tuple(parts), dq._load_full()["mtime"])
-    hit = _FIRSTS.get(key, _MISS)
-    if hit is not _MISS:
-        return hit
     cal = XT.Calendar.xnys()
     now = XT.now_ns()
     r = sel.check(recipe)
     P = path(r, avg, XT.reach(cal, now, r["res"]), parts)
+    key = (P.M.read_id, check_avg(avg), size, tuple(parts))             # what its members read, never the world's version
+    hit = _FIRSTS.get(key, _MISS)
+    if hit is not _MISS:
+        return hit
     if rows is not None and len(P.starts) and (t0 is None or int(t0) <= int(P.starts[0])):
         out = int(rows[0]["t"]) if len(rows) else None
     else:
@@ -1035,6 +1046,32 @@ def _selftest():
         finally:
             rows15["A"][q15[3]] = (18.0, 18.0)
             _ec._EACHES.clear()
+        # THE MEMBERS ARE KEPT BY WHAT THEY READ, NEVER THE WORLD'S VERSION: the members, their line, their geometric average and the line's
+        # first candle asked; the world's version moved with no cell moved - nothing made again; a member's candle moved - made again
+        memos_m = (_MEMBERS, _PATHS, _GEO, _FIRSTS)
+        def ask_all():
+            """The four asked; -> how many makings the memos hold (each making kept under its own key)."""
+            members_of(R, b_end, _c.SESSION)
+            path(R, "rebal", b_end, _c.SESSION)
+            geo_kept(R)
+            first_moment(R, "rebal", day)
+            return sum(len(m_) for m_ in memos_m)
+        was_a = px["A"][4]
+        try:
+            for m_ in memos_m:
+                m_.clear()
+            first_made = ask_all()
+            fake_ds["mtime"] = 2.0                                        # the world laid again: its version moved, no cell moved
+            after_version = ask_all() - first_made
+            px["A"][4] = (12, 13)                                         # A's 01-08 close laid again: 12 -> 13
+            after_cell = ask_all() - first_made - after_version
+            chk("THE MEMBERS ARE KEPT BY WHAT THEY READ, NEVER THE WORLD'S VERSION: the members, their line, their geometric average and the line's first candle made once (%d makings); the world's version moved with no cell moved: %d made again; a member's candle moved: %d made again"
+                % (first_made, after_version, after_cell), first_made >= 4 and after_version == 0 and after_cell >= 4, (first_made, after_version, after_cell))
+        finally:
+            px["A"][4] = was_a
+            fake_ds["mtime"] = 1.0
+            for m_ in memos_m:
+                m_.clear()
         chk("its close and its open alone: no high, low or volume of its own", np.isnan(cols["h"]).all() and np.isnan(cols["l"]).all() and np.isnan(cols["v"]).all())
         by_o = dict(zip(cols["start"].tolist(), cols["o"].tolist()))
         # the level at 01-03's end is 100 (the birth), so 01-06's open is 100 x mean(25/20, 50/50, 5/5)
@@ -1099,8 +1136,8 @@ def _selftest():
         finally:
             _c.known_by = known_was
             _PATHS.clear()
-        chk("A PATH IS KEPT BY WHAT IT READ (2026-11-02): asked again with the same market reply, the same path (a 257-name lineage's had been built for every ask - 144 times in a run); with the next reply, built again",
-            over1 is over2 and over3 is not over1)
+        chk("A PATH IS KEPT BY WHAT IT READ (2026-11-02): asked again with the same market reply, the same path (a 257-name lineage's had been built for every ask - 144 times in a run); with the next reply and no candle it reads moved, the same path - a reply that moved a candle moves its cells' identity (the members' rig above)",
+            over1 is over2 and over3 is over1)
         recs = records(R, "rebal")
         chk("the engine's records: one at the recipe's size, one at the finest; the first's candles equal the columns", [r_.size for r_ in recs] == [day, _c.FINEST]
             and recs[0].read(cal.index("2025-01-02"), cal.index("2025-01-10"))["c"].tolist() == got)

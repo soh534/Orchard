@@ -545,6 +545,22 @@ def _in_force(pbirths, pmems, ended_at, names, starts, ends):
     return mask
 
 
+def members_read(r, b, parts):
+    """WHAT A LINEAGE'S MEMBERS READ, READ ONCE (group_line.members_read): its clustering's table by what the table read (_key: who held a name
+    in each period, the births, the endings) and its members' candles at its size to the moment reached (world.set_id of the matrix read),
+    handed to the making - a rig's hand cells and hand table keyed as the rig's."""
+    g = _grouping(r)
+    T = table(g)
+    lid = r["id"]
+    ids = sorted(set().union(*[set(per[lid]["members"]) for per in T["periods"] if lid in per]))
+    if CELLS is not None:
+        cells = CELLS(ids, r["res"], None, int(b), parts)
+        return {"id": ("lineage", "rig", sel.encode(r), tuple(parts), int(b)), "make": lambda: LineageMembers(r, b, parts, cells=lambda _ids: cells)}
+    ds = dq._load()
+    Mx = _world.matrix(ds, "full", dq.FLOOR, r["res"], int(ds["matrix"]["starts"][0]), int(b), parts, ids=ids)
+    return {"id": ("lineage", _key(g, _read_of(g)), sel.encode(r), tuple(parts), int(b), _world.set_id(Mx)), "make": lambda: LineageMembers(r, b, parts, cells=lambda _ids: _gl._cells_of(Mx))}
+
+
 class LineageMembers(_gl.Members):
     """A LINEAGE'S MEMBERS (the group_line.Members of a lifelong cluster) over the whole history to the moment b: the members of each period
     it lived through (pbirths, pmems), each in force from the candle that begins at or after its birth (`kidx`: the period in force over
