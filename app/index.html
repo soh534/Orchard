@@ -661,6 +661,8 @@ window.addEventListener("unhandledrejection", e => {
   #stockTools > *, #stockTools .addind > *, #addCtl > * { flex: none; }   /* THE HEAD'S WORDS NEVER WRAP ITS ROWS: the tools row's controls stand at their own width - the row wraps for them and for the window alone (a narrow pane gets a second line, never a control cut: the add row's own rule, its controls now the row's) */
   #stockHead #stockFollow, #stockHead #indDecides { flex: 1 1 0; max-width: max-content; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* a line of words where it stands - the follow line, the add row's message: no room of its own (it never wraps its row), the room its row's controls leave up to its words, cut there, its words in full on hover; the items after it move right as it grows, nothing resized */
   #stockFollow:empty { display: none; }
+  #stockHead #watchSaid { flex: 1 1 0; max-width: max-content; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; color: var(--down); }   /* WHY THE STAR'S LAST PRESS DID NOT LAND, beside it (writeFrom): a line of words with no room of its own - it never wraps its row, so it never moves the stage - the room its row leaves, cut there, its words in full on hover */
+  #stockHead #watchAdd.refused { border-color: var(--down); }   /* the star whose last press did not land: its border alone, so its width never moves */
   #stockHead :is(#stockTk, select, .sigsel, .chip) { flex: none; max-width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* A CONTROL SHOWS ITS VALUE; A ROW THAT CANNOT HOLD ITS CONTROLS WRAPS: every control of the head - the chart's name, a select, the signal test, a chip - stands at the width of the words of its current value, never narrower; a row whose controls do not fit wraps to another line, nothing is shrunk to make it fit; only a control whose own value is wider than the whole pane is cut, to the pane, its words in full on hover */
   #stockHead select { field-sizing: content; }   /* a select is as wide as what it says now, not as its widest option: its other options are behind it */
   #stockHead .sigsel > select { flex: 0 1 auto; }   /* the signal test's select inside its label: cut only where the label meets the pane */
@@ -998,7 +1000,7 @@ window.addEventListener("unhandledrejection", e => {
    </div>
    <div class="hrow" id="stockTools">
     <span id="stockFollow"></span>
-    <button id="watchAdd" style="display:none;color:var(--watch-ink)" title="add this name to the watchlist — EVERY name (S&P member or not) is appended to library/data/watchlist.txt: permanent, port-independent, and git-synced across machines. If the save fails you get a loud NOT SAVED status, never a silent local-only save.">☆ watchlist</button>
+    <button id="watchAdd" style="display:none;color:var(--watch-ink)">☆ watchlist</button><span id="watchSaid" style="display:none"></span>
     <select id="ownMode" style="font-size:11px" title="OWN-MOVES chart — the SERVER divides the tide out of every close (library/comove.py: ÷SPY at β=1; ÷all at the stock's own rolling fitted betas to SPY / sector / subsector; ÷cluster against point-in-time peer vintages; ÷pairwise against the stock's own per-bar neighbourhood), anchored at the stock's FIRST bar: the price path with the tide removed, drawn as a CLOSES-ONLY line (a residual has no honest intrabar extremes). Every indicator on the chart (EMA, swings, the Signal test…) is computed on the own closes — the chart's series address carries the lens, at every candle size. Volume stays raw (the session's); P/E readouts use the REAL price. A lens the server cannot define for a name (a non-member under ÷cluster) says why in the pane — nothing is substituted."><option value="raw">price</option><option value="rpair">÷ pairwise (PIT)</option><option value="rspy">÷ SPY</option></select>
     <select id="groupAvg" style="font-size:11px;display:none" title="HOW A GROUP'S LINE HOLDS ITS MEMBERS (one choice for every group line the chart area shows - a strategy that trades the group follows it): rebalanced each candle (each candle the members' changes averaged); rebalanced when its members change (equal weights set at each re-forming of a lifelong cluster, held between - a group whose members never change has none to offer); bought and held (equal dollars in every member at its birth, never traded after - the basket's actual value)"><option value="rebal">rebalanced each candle</option><option value="members">rebalanced when its members change</option><option value="hold">bought and held</option></select>
     <select id="viewMode" style="font-size:11px" title="price rendering — candles (OHLC, green up / red down); hollow (green/red by close-vs-PREVIOUS-close so a gap-up day that fades still reads green; fill = hollow if it closed up on the session, solid if down — real prices, nothing shifted); gapless (each candle's OPEN is set to the previous close so bodies connect with no gaps — the body spans yesterday's close to today's close, colored by that net move; the real high/low still wick out wherever they exceed the body; close/high/low stay at true prices); closes (a line through the closing prices only - and the swings, their readers and the Signal test then read closes only too: no pivot from a spike that did not hold, events judged and filled on the close; the wiggle and the ATR keep their real-range size); or curves: one smooth stroke per bar entering at OPEN, up to HIGH, down to LOW, out at CLOSE. Overnight gaps show as jumps between bars."><option value="candles">candles</option><option value="hollow">hollow</option><option value="gapless">gapless</option><option value="line">closes</option><option value="vwap">VWAP</option><option value="curves">curves</option></select>
@@ -5485,13 +5487,6 @@ uiView("the chart list", () => {                     // THE LIST'S VIEW: the hea
   $("stockTk").innerHTML = V.head.html; $("stockTk").title = V.head.title;
   $("groupAvg").style.display = V.groups.any ? "" : "none";   // THE GROUP'S AVERAGING, ONE FOR THE AREA (2026-11-02): beside any group line the area shows - the single chart's or a stack's (the conjuring law)
   $("groupAvg").querySelector('option[value="members"]').disabled = !V.groups.changes;   // offered where a group's members change (a lifelong cluster): elsewhere it is bought and held
-  $("watchAdd").style.display = V.head.watch ? "" : "none";
-  if (V.head.watch) {
-    const wa = $("watchAdd"), p = V.head.watch.persisted, t = V.head.watch.tk;
-    wa.dataset.tk = t; wa.dataset.mode = p ? "remove" : "add"; wa.textContent = p ? "★ remove" : "☆ watchlist";
-    wa.title = p ? ("remove " + t + " from the watchlist (library/data/watchlist.txt) — deliberate, in the chart header, so a stray click on an indicator can never delete anything")
-                 : "add this name to the watchlist — EVERY name (S&P member or not) is appended to library/data/watchlist.txt: permanent, port-independent, git-synced across machines. Failures are loud (NOT SAVED), never a silent local-only save.";
-  }
   V.ordered.forEach((tk, k) => {
     const ch = chartObj(tk);
     if (body.children[k] !== ch.box) { body.insertBefore(ch.box, body.children[k] || null); }   // its place in the order; a block already in its place is left alone
@@ -9799,26 +9794,24 @@ $("watchlist").addEventListener("click", e => {
   if (INSTR[tk]) { pickName(tk, ""); }             // THE PICK LAW (pickName): chart it where the chart costs the view nothing, else point at it and say so
   else { fetchTicker(tk); }                        // a saved name whose record hasn't landed — fetch on demand
 });
+uiView("the watchlist star", () => {                // THE STAR: offered on the chart's head where its name can be watched (chartHeadModel); what a press asks; why its last press did not land (writeFrom)
+  const M = chartListModel.value, w = M ? M.head.watch : null;
+  if (!w) { return null; }
+  const ask = "/watchlist?" + (w.persisted ? "remove=" : "add=") + encodeURIComponent(w.tk);   // ONE path for every name (S&P or not): the server's file, or its refusal at the star
+  return { tk: w.tk, shown: tickerOf(w.tk), persisted: w.persisted, ask, said: writeSaid("watchAdd", ask), out: writeOut("watchAdd") };
+}, V => {
+  const wa = $("watchAdd"), ws = $("watchSaid");
+  wa.style.display = ws.style.display = V ? "" : "none";
+  if (!V) { return; }
+  wa.dataset.tk = V.tk; wa.dataset.mode = V.persisted ? "remove" : "add"; wa.dataset.ask = V.ask;
+  wa.textContent = V.persisted ? "★ remove" : "☆ watchlist"; wa.disabled = V.out; wa.classList.toggle("refused", V.said !== null);
+  wa.title = V.persisted ? "remove " + V.shown + " from the watchlist (watchlist.txt) — deliberate, in the chart header, so a stray click on an indicator can never delete anything"
+                         : "add this name to the watchlist — every name (S&P member or not) is written to watchlist.txt: permanent, port-independent, synced across machines. A save that does not land says why beside this button until its next press";
+  ws.textContent = V.said === null ? "" : (V.persisted ? "not removed: " : "not saved: ") + V.said; ws.title = ws.textContent;
+});
 $("watchAdd").addEventListener("click", e => {
-  const tk = e.currentTarget.dataset.tk, mode = e.currentTarget.dataset.mode; if (!tk || !INSTR[tk]) { return; }
-  if (mode === "remove") {
-    askServer("/watchlist?remove=" + encodeURIComponent(tk), { method: "POST" })
-      .then(r => r.json())
-      .then(d => {
-        if (d.ok) { _permWatch.delete(tk); say(tk + " removed from the watchlist"); }   // re-render flips the button back to ☆ (and a session-fetched name reverts to a dashed chip)
-        else { say(tk + ": NOT REMOVED — " + (d.error || "failed")); }
-      })
-      .catch(e => { say(tk + ": " + String(e)); });   // not known whether it was removed (core.js), or its reply could not be read
-    return;
-  }
-  say(tk + ": adding to watchlist…");
-  askServer("/watchlist?add=" + encodeURIComponent(tk), { method: "POST" })   // ONE path for every name (S&P or not): the server file, or a loud failure — never a silent local-only save
-    .then(r => r.json())
-    .then(d => {
-      if (d.ok) { _permWatch.add(tk); say(tk + " saved to the watchlist (watchlist.txt — permanent, syncs across machines)"); }   // re-render flips the button to ★ remove
-      else { say(tk + ": NOT SAVED — " + (d.error || "add failed")); }
-    })
-    .catch(e => { say(tk + ": " + String(e)); });   // not known whether it was saved (core.js), or its reply could not be read
+  const b = e.currentTarget, tk = b.dataset.tk, adds = b.dataset.mode === "add";
+  writeFrom("watchAdd", b.dataset.ask, {}, () => { if (adds) { _permWatch.add(tk); } else { _permWatch.delete(tk); } });   // landed: the star turns (★ remove / ☆ watchlist), the chips follow
 });
 
 // --- chart quiz: a random S&P name at a random moment, name masked, future fenced at the cut. The DIE and
