@@ -97,7 +97,8 @@ class holding:
     """THE ENTRIES A MAKING READ AND KEPT: `with KP.holding() as held:` - every entry load() returned and put() kept on this thread
     meanwhile, the newest per key, is in `held` ({(folder, key): entry}); the run memo's value holds it (strategy._make_run,
     engine_chart._runs), so the stage memo keeps those entries exactly while that run is kept. Makings nest: an outer one holds what an
-    inner one read."""
+    inner one read. THE WORLD'S CLOCK IS READ AS THE OUTERMOST BEGINS (world_clock), before anything it reads - its series, its tables, a
+    stage's identities - and every keeping inside it asks against that reading (world_stood)."""
 
     def __enter__(self):
         self.held = {}
@@ -105,14 +106,37 @@ class holding:
         if st is None:
             st = _HOLDING.stack = []
             _HOLDING.memos = []
+            _HOLDING.clocks = []
         st.append(self.held)
         _HOLDING.memos.append({})
+        _HOLDING.clocks.append(_HOLDING.clocks[0] if _HOLDING.clocks else _clock_now())
         return self.held
 
     def __exit__(self, *exc):
         _HOLDING.stack.pop()
         _HOLDING.memos.pop()
+        _HOLDING.clocks.pop()
         return False
+
+
+def _clock_now():
+    import world as W
+    return W.restated()
+
+
+def world_clock():
+    """THE WORLD'S CLOCK OF RESTATED CELLS (world.restated) AS THIS MAKING FIRST READ IT: read as the outermost making on this thread began
+    (holding), before its first read - else now, for a keeping that is a making by itself (piece, go asked outside one)."""
+    cl = getattr(_HOLDING, "clocks", None)
+    return cl[0] if cl else _clock_now()
+
+
+def world_stood(c0):
+    """ONE RULE FOR EVERY KEEPING (a piece's stages, a whole run, an indicator's machine): read after the last identity is computed and
+    before anything is put - did the world restate no laid cell since the clock read `c0` (world_clock): none begun since, none under way
+    then or now. Else what was made may hold cells the world no longer holds under identities of the cells it holds: kept nothing (the run
+    still answers its ask). A laying that only adds candles never moves the clock."""
+    return not c0[1] and _clock_now() == c0
 
 
 def making_memo():
@@ -364,8 +388,11 @@ def _root(root=None):
     return Path(root) if root is not None else paths.kept_dir("runs")   # the instance's kept runs (paths.KEPT, 2026-10-31)
 
 
+KEPT_AS = "kept only while the world restated no laid cell (2026-12-16)"   # A NEW NAME FOR EVERY KEPT FILE: one kept before it may hold cells the world no longer holds, and nothing tells which - never read
+
+
 def _path(key, root=None):
-    return _root(root) / (hashlib.sha1(repr((run_code(), key)).encode("utf-8")).hexdigest() + ".pkl")
+    return _root(root) / (hashlib.sha1(repr((run_code(), KEPT_AS, key)).encode("utf-8")).hexdigest() + ".pkl")
 
 
 def _from_disk(key, root=None):
@@ -545,14 +572,6 @@ def reads_of(read, source, upto):
     return {(n, z): line_id(source, n, z, upto) for n, z in read}
 
 
-def _facts_mark():
-    """The world's facts as they stand, as a mark: a run that saw them move is not kept (what it read and what reads_of would say are two worlds)."""
-    try:
-        return os.stat(paths.WORLD / "facts.json").st_mtime_ns
-    except OSError:
-        return None
-
-
 def keep_moment(cal, latest):
     """The moment a run is kept at, for data reaching `latest`: the start of the trading day BACK days before the last one it reaches."""
     start = XT.parts_at(cal, XT.latest_traded(cal, latest) - 1)[0]       # the trading day the data reaches begins
@@ -685,6 +704,7 @@ def piece(key, make, source, first, reach, read_id, end=None, root=None, store=N
     lock beside its file, every asker's cancel its own), reads the entry again with the lock in hand (_newest) and hands the lock to the writer, which lets it go once the file is written; an ask with nothing to keep
     takes no lock. -> the run."""
     import derivations as D
+    clock = world_clock()                                      # before the first read: the stages' identities asked below, the stage loaded
     stop = source.latest() if end is None else min(source.latest(), int(end))
     moments = stage_moments(first, int(reach))
     entry = load(key, root)
@@ -695,34 +715,35 @@ def piece(key, make, source, first, reach, read_id, end=None, root=None, store=N
             t_["stages fell"][why] = t_["stages fell"].get(why, 0) + n_
     FELL[0] += sum(n_ for why, n_ in fell.items() if why not in ("past this ask's end", "none kept"))
     if not _wanted(entry, i, moments, stop):                  # NOTHING TO KEEP: the tail stepped, no lock taken
-        return _step(key, make, source, end, stop, root, store, entry, i, [], read_id, lambda k, n, T: D.check())
+        return _step(key, make, source, end, stop, root, store, entry, i, [], read_id, lambda k, n, T: D.check(), clock)
     me = object()
-    on_hold = (list(getattr(_HOLDING, "stack", None) or ()), list(getattr(_HOLDING, "memos", None) or ()))
+    on_hold = (list(getattr(_HOLDING, "stack", None) or ()), list(getattr(_HOLDING, "memos", None) or ()), list(getattr(_HOLDING, "clocks", None) or ()))
 
     def making(step):
         """The stages kept under the key's lock, on the making's own thread: the asking making's holding, its reads and its count are its."""
-        _HOLDING.stack, _HOLDING.memos = on_hold
+        _HOLDING.stack, _HOLDING.memos, _HOLDING.clocks = on_hold
         _TALLY.t = t_
         try:
             got = _newest(key, root)
             j = _standing(got, stop, read_id, source, store)[0]
-            return me, _step(key, make, source, end, stop, root, store, got, j, _wanted(got, j, moments, stop), read_id, lambda k, n, T: step(k, n), keep=True)
+            return me, _step(key, make, source, end, stop, root, store, got, j, _wanted(got, j, moments, stop), read_id, lambda k, n, T: step(k, n), clock, keep=True)
         finally:
-            _HOLDING.stack = _HOLDING.memos = _TALLY.t = None
+            _HOLDING.stack = _HOLDING.memos = _HOLDING.clocks = _TALLY.t = None
     by, run = one(("piece",) + (str(_root(root)), key), _path(key, root), lambda: None, making, "a run's kept stages")
     if by is me:
         return run
     entry = load(key, root)                                    # another ask's making kept them: this ask continues from them, keeping nothing
     i = _standing(entry, stop, read_id, source, store)[0]
-    return _step(key, make, source, end, stop, root, store, entry, i, [], read_id, lambda k, n, T: D.check())
+    return _step(key, make, source, end, stop, root, store, entry, i, [], read_id, lambda k, n, T: D.check(), clock)
 
 
-def _step(key, make, source, end, stop, root, store, entry, i, want, read_id, progress, keep=False):
+def _step(key, make, source, end, stop, root, store, entry, i, want, read_id, progress, clock, keep=False):
     """THE RUN CONTINUED FROM stage i of `entry` (or made from its first candle) and carried as far as `source`'s data reaches, keeping a
     stage for each moment of `want` (keep: put, the key's lock handed to the writer) - and when the making ends unwanted, every stage crossed
     before it is put all the same: each is a whole fact the moment it is crossed, good for every later ask. A wanted moment's stage is the run at its last
     decision at or before it; a stage reached again with no decision since stands for the later moment too ("for"). The stages past the
-    ask's end `stop` stay as they stand; those at or before it after stage i (they fell) go."""
+    ask's end `stop` stay as they stand; those at or before it after stage i (they fell) go. Kept only while the world restated nothing
+    since `clock` (world_stood), asked once the last stage's identities are read."""
     import simulate as S
     seq = cs.fix_seq(store)                                    # the store's clock before anything is read: a fix logged while the run reads is after it
     stages = (entry or {}).get("stages") or []
@@ -783,7 +804,7 @@ def _step(key, make, source, end, stop, root, store, entry, i, want, read_id, pr
         lines_ = asked_l | {k_ for k_, (t0_, _t1) in line_.items() if t0_ < m_}
         fresh.append({"at": int(m_), "for": int(stands_for[m_]), "run": b_, "read": read_id(m_), "world": _world_ids(asked_w, m_), "lines": _lines_of(lines_, source, m_),
                       "files": frozenset(files), "seq": seq})
-    if fresh:
+    if fresh and world_stood(clock):
         later = [st for st in stages if st["at"] > stop]
         kept_now = sorted(held + [f for f in fresh if f is not None] + later, key=lambda st: st["for"])
         put(key, {"key": key, "code": run_code(), "stages": thinned(kept_now), "made": time.time()}, root, _IN.making.hand_lock() if getattr(_IN, "making", None) is not None else None)
@@ -851,7 +872,7 @@ def _go(key, make, source, end, root, store, cal, latest, fl, job):
             raise D.JobCancelled(job, D._CANCELLED.get(job))
         D.note(job, k, n, T)
     seq = cs.fix_seq(store)                                    # noted before anything is read: a fix logged while it runs is after it
-    mark = _facts_mark()
+    clock = world_clock()                                      # the world's, before anything is read (world_stood)
     at = keep_moment(cal, latest)
     entry = load(key, root)
     runs = None
@@ -878,11 +899,15 @@ def _go(key, make, source, end, root, store, cal, latest, fl, job):
             kept = [r.go(source, end, keep_at=at, progress=told) for r in runs]
         except D.JobCancelled:
             stood = [r.dumps() for r in runs if r.prev is not None and r.halted is None]   # STOPPED BY ITS ASKS: kept as it stands at its last decision, so the same ask later continues from there
-            if stood and len(stood) == len(runs) and _facts_mark() == mark:
-                put(key, kept_as(max(r.prev for r in runs) - 1, stood), root)   # a nanosecond before the last decision's moment: inside its trading day (a decision at a candle's end sits on the day's boundary - the gate found a Saturday 00:00 in no day)
+            if stood and len(stood) == len(runs):
+                got = kept_as(max(r.prev for r in runs) - 1, stood)
+                if world_stood(clock):
+                    put(key, got, root)   # a nanosecond before the last decision's moment: inside its trading day (a decision at a candle's end sits on the day's boundary - the gate found a Saturday 00:00 in no day)
             raise
-    if kept and all(k is not None for k in kept) and all(r.halted is None for r in runs) and _facts_mark() == mark:
-        put(key, kept_as(at, kept), root)
+    if kept and all(k is not None for k in kept) and all(r.halted is None for r in runs):
+        got = kept_as(at, kept)
+        if world_stood(clock):
+            put(key, got, root)
     return runs
 
 
@@ -2517,48 +2542,121 @@ def _moved_while_made_selftest(chk):
     def held_id(ds_, n_, z_, through_):                              # the world's digest of the cells through `through`, as it holds them now
         return b"laid again" if laid[0] == "new" and int(through_) > cell_at else b"as laid"
     orig_go = S.Run.go
+    broken = {"began": False}
+    owed_seen = []
+
+    def lay(restates=True):                                          # a laying, as the world's writers say it (world.restating): one owed by a dead one restates
+        with W.restating("the rig's cube") as R_:
+            owed_seen.append(R_.owed())
+            if restates or owed_seen[-1]:
+                if not broken["began"]:
+                    R_.began()
+                laid[0] = "new"
 
     def moving_go(when):
         def go_(self, source, end=None, keep_at=None, progress=None, stages=None):
             def told(k_, n_, T_):
-                if when == "in the middle of its stepping" and T_ > at_of(150):
-                    laid[0] = "new"
+                if when == "in the middle of its stepping" and T_ > at_of(150) and laid[0] == "old":
+                    lay()
                 if progress is not None:
                     progress(k_, n_, T_)
             out = orig_go(self, source, end, keep_at=keep_at, progress=told, stages=stages)
-            laid[0] = "new"                                          # laid before the identities are read
+            if when == "after its stepping":
+                lay()                                                # laid before the identities are read
+            if when == "only adding candles":
+                lay(restates=False)
             return out
         return go_
-    was = (W.held_id, dq._load)
-    W.held_id, dq._load = held_id, (lambda: {})
+
+    def case(how, when, root_):
+        """One making as a laying lands (when), then a second ask: (its fills are the whole run's over the world as it now stands, whether the
+        first kept anything, the second's count)."""
+        laid[0] = "old"
+        if when == "before its making":
+            lay()
+        rid = read_id if how == "the rule's reads" else (lambda t_: ("the declared read", int(t_)))
+        if how == "the whole run's world":
+            ask = lambda: go(("moved", how, when), make, Live(Moving("the world's answers"), cal, cut), root=root_)[0]
+        else:
+            ask = lambda: piece(("moved", how, when), lambda: make()[0], Live(Moving(how), cal, cut), at_of(0), at_of(240), rid, root=root_)
+        S.Run.go = orig_go if when == "before its making" else moving_go(when)
+        try:
+            ask()
+        finally:
+            S.Run.go = orig_go
+        _WRITER.flush()
+        kept_ = load(("moved", how, when), root_) is not None
+        t_ = tally()
+        second = ask()
+        _WRITER.flush()
+        return key(second) == whole[laid[0]], kept_, t_
+    was = (W.held_id, dq._load, W.WORLD)
     said = []
-    try:
-        for how in ("the rule's reads", "a line", "the world's answers", "the whole run's world"):
-            for when in ("before its making", "after its stepping", "in the middle of its stepping"):
-                laid[0] = "new" if when == "before its making" else "old"
-                with scratch.block() as td_:
-                    root_ = Path(td_) / "runs"
-                    rid = read_id if how == "the rule's reads" else (lambda t_: ("the declared read", int(t_)))
-                    if how == "the whole run's world":
-                        ask = lambda: go(("moved", how, when), make, Live(Moving("the world's answers"), cal, cut), root=root_)[0]
-                    else:
-                        ask = lambda: piece(("moved", how, when), lambda: make()[0], Live(Moving(how), cal, cut), at_of(0), at_of(240), rid, root=root_)
-                    S.Run.go = orig_go if when == "before its making" else moving_go(when)
-                    try:
-                        ask()
-                    finally:
-                        S.Run.go = orig_go
-                    _WRITER.flush()
-                    t_ = tally()
-                    second = ask()
-                    _WRITER.flush()
-                    ok = key(second) == whole["new"]
-                    said.append((how, when, ok, t_["continued"], t_["made"]))
-                    chk("A WORLD THAT MOVES WHILE A RUN IS MADE, through %s, laid %s: the next ask is the run made whole over the new world" % (how, when),
-                        ok, (t_["continued"], t_["made"], len(key(second)), len(whole["new"])))
-    finally:
-        W.held_id, dq._load = was
-        S.Run.go = orig_go
+    with scratch.block() as td_:
+        W.held_id, dq._load, W.WORLD = held_id, (lambda: {}), Path(td_) / "world"
+        try:
+            n_ = 0
+            for how in ("the rule's reads", "a line", "the world's answers", "the whole run's world"):
+                for when in ("before its making", "after its stepping", "in the middle of its stepping"):
+                    n_ += 1
+                    ok, kept_, t_ = case(how, when, Path(td_) / ("runs%d" % n_))
+                    said.append((how, when, ok, kept_))
+                    chk("A WORLD THAT MOVES WHILE A RUN IS MADE, through %s, laid %s: the next ask is the run made whole over the new world%s" % (
+                        how, when, " (the making kept nothing)" if when != "before its making" else ""),
+                        ok and kept_ == (when == "before its making"), (ok, kept_, t_["continued"], t_["made"]))
+            # A LAYING THAT ONLY ADDS CANDLES (the person's case all through a session) moves no clock: the making keeps its stages, the next ask continues
+            ok, kept_, t_ = case("the world's answers", "only adding candles", Path(td_) / "runs-add")
+            chk("A LAYING THAT ONLY ADDS CANDLES DURING A MAKING LEAVES IT KEPT: the next ask continues from its stage, the whole run's fills",
+                ok and kept_ and t_["continued"] == 1 and t_["made"] == 0, (ok, kept_, t_["continued"], t_["made"]))
+            # A WRITER KILLED BETWEEN BEGAN AND ENDED: under way while nobody has laid its cube anew - nothing kept; its next laying ends it
+            import subprocess
+            killed = ("import os, sys\nsys.path.insert(0, %r)\nimport world as W\nfrom pathlib import Path\nW.WORLD = Path(%r)\n"
+                      "R = W._Restating(\"the rig's cube\")\nR.began()\nos._exit(3)\n") % (str(HERE), str(W.WORLD))
+            rc = subprocess.run([sys.executable, "-c", killed], capture_output=True, text=True, timeout=120).returncode
+            dead = W.restated()
+            owed_seen.clear()
+            ok_d, kept_d, _t = case("the world's answers", "only adding candles", Path(td_) / "runs-dead")
+            owed = owed_seen == [True]
+            ok_e, kept_e, _t = case("the world's answers", "only adding candles", Path(td_) / "runs-ended")
+            chk("A WRITER KILLED BETWEEN BEGAN AND ENDED: the clock says under way (its lock let go with it, its began open) and a making keeps nothing; the writer's next laying restates (owed: it reads again what that one left) and its end ends that one - then a making keeps",
+                rc == 3 and dead[1] and ok_d and not kept_d and owed and not W.restated()[1] and ok_e and kept_e, (rc, dead, ok_d, kept_d, owed, W.restated(), ok_e, kept_e))
+            # AN ENTRY KEPT UNDER THE OLD NAME IS NEVER READ: kept by earlier code it may hold cells the world no longer holds
+            global KEPT_AS
+            name_was = KEPT_AS
+            KEPT_AS = "an earlier name"
+            try:
+                case("the world's answers", "before its making", Path(td_) / "runs-name")
+            finally:
+                KEPT_AS = name_was
+            t_ = tally()
+            piece(("moved", "the world's answers", "before its making"), lambda: make()[0], Live(Moving("the world's answers"), cal, cut), at_of(0), at_of(240), lambda t__: ("the declared read", int(t__)), root=Path(td_) / "runs-name")
+            chk("AN ENTRY KEPT UNDER THE OLD NAME IS NOT READ: kept under another name, the same ask makes the run from its first candle",
+                t_["made"] == 1 and t_["continued"] == 0, (t_["made"], t_["continued"]))
+            # EACH HALF OF THE RULE BROKEN ONCE: the case goes red
+            g_ = globals()
+            reds = {}
+            clock_was, stood_was = g_["world_clock"], g_["world_stood"]
+            g_["world_clock"] = lambda: (10 ** 9, False)               # the first read skipped: what the second reads is never the first
+            g_["world_stood"] = lambda c0: not _clock_now()[1]
+            try:
+                reds["the first read skipped"] = case("the world's answers", "after its stepping", Path(td_) / "runs-b1")[0]
+            finally:
+                g_["world_clock"], g_["world_stood"] = clock_was, stood_was
+            g_["world_stood"] = lambda c0: True                         # the second read skipped
+            try:
+                reds["the second read skipped"] = case("the world's answers", "after its stepping", Path(td_) / "runs-b2")[0]
+            finally:
+                g_["world_stood"] = stood_was
+            broken["began"] = True                                       # the writer's began removed
+            try:
+                reds["the writer's began removed"] = case("the world's answers", "after its stepping", Path(td_) / "runs-b3")[0]
+            finally:
+                broken["began"] = False
+            chk("...EACH HALF BROKEN GOES RED: the first read skipped, the second read skipped, the writer's began removed - each keeps the stage made over the old cells",
+                not any(reds.values()), reds)
+        finally:
+            W.held_id, dq._load, W.WORLD = was
+            S.Run.go = orig_go
     chk("...the correction moves the run's fills (the rig can see the hole)", whole["old"] != whole["new"] and len(whole["new"]) > 10, (len(whole["old"]), len(whole["new"])))
     return said
 
