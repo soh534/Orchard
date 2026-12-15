@@ -256,7 +256,7 @@ def view(bt, Gb, G, led=None):
 
 
 def year_months(ends, eq, held, legs, a, b):
-    """THE YEARS x MONTHS GRID (2026-11-04, R1): the book's value at each month's last candle over the window [a, b] of the book's own candles, so no chart's size moves it: {years: [{year, months: 12 x (share or None), total}], gainYr, fall, medianMonth, worstMonth, upShare, trades, heldMax, heldMean, atWork}. A candle belongs to the month its end falls in, as a label for a person; an unknown value is no month and no fall; the first month is from the window's first known value."""
+    """THE YEARS x MONTHS GRID (2026-11-04, R1): the book's value at each month's last candle over the window [a, b] of the book's own candles, so no chart's size moves it: {years: [{year, months: 12 x (share or None), total}], gainYr, fall, medianMonth, worstMonth, upShare, trades, heldMax, heldMean, atWork}. A candle belongs to the month its end falls in, as a label for a person; an unknown value is no month and no fall; the first month is from the window's first known value. Its trades are those the values reach: entered by candle b (a trade the list holds that was opened after the values' last close is none of them - THE TRADES OF A WINDOW ARE THE FILLS BY ITS END)."""
     last, start, t0, t1, peak, fall, n, work, hmax, hsum = {}, None, None, None, None, 0.0, 0, 0, 0, 0
     for i in range(a, b + 1):
         v = eq[i]
@@ -287,7 +287,7 @@ def year_months(ends, eq, held, legs, a, b):
     span = (t1 - t0) / (365.25 * 86400 * 10 ** 9)
     final = eq[b] if eq[b] is not None and eq[b] == eq[b] else prev
     return {"years": [years[k] for k in sorted(years)], "gainYr": (final / start) ** (1.0 / span) - 1.0 if span > 0 and start > 0 and final > 0 else None, "fall": fall, "medianMonth": float(np.median(rets)) if rets else None,
-            "worstMonth": min(rets) if rets else None, "upShare": sum(1 for r in rets if r > 0) / len(rets) if rets else None, "trades": len(legs), "heldMax": hmax, "heldMean": hsum / n if n else 0.0, "atWork": work / n if n else 0.0}
+            "worstMonth": min(rets) if rets else None, "upShare": sum(1 for r in rets if r > 0) / len(rets) if rets else None, "trades": sum(1 for L in legs if L["inIdx"] <= b), "heldMax": hmax, "heldMean": hsum / n if n else 0.0, "atWork": work / n if n else 0.0}
 
 
 # ---------------------------------------------------------------- series helpers ----------------------
@@ -1593,12 +1593,12 @@ def _rig_year_months(chk):
     ends = [int(XT.parts_ns(cal, d)[3]) for d in ("2023-11-29", "2023-12-28", "2024-01-30", "2024-01-31", "2024-03-27")]
     eq = [1.0, 1.1, None, 0.99, 1.188]
     held = ["AAA", {"AAA": 1, "BBB": 1}, None, CASH, {"AAA": 1, "BBB": 1, "CCC": 1}]
-    G = year_months(ends, eq, held, [{"why": "x"}, {"why": "y"}], 0, 4)
+    G = year_months(ends, eq, held, [{"why": "x", "inIdx": -1}, {"why": "y", "inIdx": 4}, {"why": "open", "inIdx": 5}], 0, 4)   # the third opened after the values' last candle: no trade of theirs
     y23, y24 = G["years"]
     ok = (y23["year"], y24["year"]) == (2023, 2024) and y23["months"][10] == 0.0 and abs(y23["months"][11] - 0.1) < 1e-12 and abs(y23["total"] - 0.1) < 1e-12
     ok = ok and abs(y24["months"][0] - (0.99 / 1.1 - 1)) < 1e-12 and y24["months"][1] is None and abs(y24["months"][2] - 0.2) < 1e-12 and abs((1 + y23["total"]) * (1 + y24["total"]) - 1.188) < 1e-12
     ok = ok and abs(G["fall"] - (0.99 / 1.1 - 1)) < 1e-12 and abs(G["worstMonth"] - (0.99 / 1.1 - 1)) < 1e-12 and G["upShare"] == 0.5 and abs(G["medianMonth"] - 0.05) < 1e-12 and G["trades"] == 2 and G["heldMax"] == 3 and G["atWork"] == 0.75 and abs(G["heldMean"] - 1.5) < 1e-12
-    chk("THE YEARS x MONTHS GRID: each month from the last value of the month before, a month with no candle no number, an unknown value no fall, each year's total the compound of its months, the years' product the whole gain; deepest fall, median and worst month, months up, trades, names held at once, time at work, by hand", ok, G)
+    chk("THE YEARS x MONTHS GRID: each month from the last value of the month before, a month with no candle no number, an unknown value no fall, each year's total the compound of its months, the years' product the whole gain; deepest fall, median and worst month, months up, trades (those entered by its last candle), names held at once, time at work, by hand", ok, G)
     chk("...nothing known: no grid", year_months(ends, [None] * 5, held, [], 0, 4) is None)
 
 
@@ -2080,7 +2080,12 @@ def _rig_one_cut(chk):
     1-day candles asked at 4-hour candles: bought at Tuesday's open, sold at Thursday's. The window ends at the end of the chart's last
     4-hour candle, inside Thursday's day candle (the calendar's, never assumed), so the Strategy pane's values end at Wednesday's close - and
     its list and a chart's boxes are one list all the same: the trade closed at Thursday's open in both, the pane saying its values end
-    before it (red before: the pane's list cut where its values end, the trade open there and closed on the chart)."""
+    before it (red before: the pane's list cut where its values end, the trade open there and closed on the chart). A SECOND SCENE on the
+    same week, a book of two slots: B bought at Thursday's open and still held at the window's end - the live edge's every session (a buy
+    at the open of the rule's candle under way). The pane lists it with no mark (no price, no gain: its moment its entry's), a chart draws
+    it as an open box marked at the chart's own last close - the two one trade, differing only in that mark, by design (the pane marks
+    where its values end, and none of them reaches it); the head counts it among the fills after the values' close; the ledger leaves its
+    row at 0 and still adds up to the curve; the equity and the years x months are those of the book without it."""
     import rules as RL
     cal = XT.Calendar.xnys()
     day, h4 = XT.size_named(1, "day"), XT.size_named(4, "hour")
@@ -2092,13 +2097,27 @@ def _rig_one_cut(chk):
     fill = lambda t, side, p: {"t": int(t), "t_end": int(t), "side": side, "qty": 1.0, "price": p, "why": "", "res": None}
     books = [(nm, [fill(P[1][1], "BUY", 101.0), fill(P[3][1], "SELL", 110.0)])]
 
+    nb = "B@2018-01-02"
+    sp2 = RL.encode({"buy": rows("above"), "sell": rows("below"), "universe": {"list": [nm, nb]}, "slots": 2})
+    books_b = books + [(nb, [fill(P[3][1], "BUY", 50.0)])]              # B bought at Thursday's open, held through the window's end
+
     def hand_grid(names, res, a, b, lines=None):
         sl = XT.slots(cal, int(a), int(b), res, _c.SESSION)
         st = np.asarray([x for x, _y in sl], dtype=np.int64)
         px = np.asarray([100.0 + k for k in range(len(sl))], dtype=float)
-        return {"starts": st, "ends": np.asarray([y for _x, y in sl], dtype=np.int64), "px": {nm: px} if nm in names else {}, "o": {nm: px.copy()} if nm in names else {}}
+        return {"starts": st, "ends": np.asarray([y for _x, y in sl], dtype=np.int64), "px": {n_: px.copy() for n_ in (nm, nb) if n_ in names}, "o": {n_: px.copy() for n_ in (nm, nb) if n_ in names}}
     saved = (XT.now_ns, _c.known_by, dq._load, dq.tickers_of, globals()["grid"])
-    out = {}
+
+    def both(spec_, books_):
+        """The Strategy pane's reply and a chart's for one book: {view: reply}."""
+        got = {}
+        for view_ in ("pane", "chart"):
+            cfg = normalize({"strategy": "signal", "W": 21, "t0": int(P[0][1]), "t1": int(P[3][2]), "ticker": "", "spec": spec_, "col": spec_, "signalExec": "open", "side": "", "res": h4, "own": None, "name": "", "benchmark": None, "view": view_})
+            g0 = XT.back(cal, cfg["t0"], 2, h4 if view_ == "chart" else day)
+            res_b = book_res(cal, h4, [day]) if view_ == "chart" else day
+            whole, inside = names_read(books_, [], g0)
+            got[view_] = _reply(cfg, STRATEGIES["signal"], cal, ds, books_, None, day, None, g0, res_b, whole, inside)
+        return got
     try:
         XT.now_ns = lambda: int(P[3][3])                                 # the world laid through Thursday: its day candle's end
         _c.known_by = lambda t: (int(P[3][3]), None)
@@ -2106,12 +2125,9 @@ def _rig_one_cut(chk):
         dq._load = lambda: ds
         dq.tickers_of = lambda ids, ds_=None: {i: i.split("@")[0] for i in ids}
         globals()["grid"] = hand_grid
-        for view_ in ("pane", "chart"):
-            cfg = normalize({"strategy": "signal", "W": 21, "t0": int(P[0][1]), "t1": int(P[3][2]), "ticker": "", "spec": sp, "col": sp, "signalExec": "open", "side": "", "res": h4, "own": None, "name": "", "benchmark": None, "view": view_})
-            g0 = XT.back(cal, cfg["t0"], 2, h4 if view_ == "chart" else day)
-            res_b = book_res(cal, h4, [day]) if view_ == "chart" else day
-            whole, inside = names_read(books, [], g0)
-            out[view_] = _reply(cfg, STRATEGIES["signal"], cal, ds, books, None, day, None, g0, res_b, whole, inside)
+        out = both(sp, books)
+        two = both(sp2, books_b)                                          # the second scene: B still held at the window's end
+        alone = both(sp2, books)                                          # ...and the same book of two slots without it
     finally:
         XT.now_ns, _c.known_by, dq._load, dq.tickers_of, globals()["grid"] = saved
     shut = lambda r_: [(L["ticker"], L["inT"], L["outT"], L["inPrice"], L["outPrice"]) for L in r_["bt"]["legs"] if L["why"] != "open"]
@@ -2120,6 +2136,20 @@ def _rig_one_cut(chk):
         shut(out["pane"]) == shut(out["chart"]) == want and not [L for L in out["pane"]["bt"]["legs"] if L["why"] == "open"], (shut(out["pane"]), shut(out["chart"]), want))
     chk("...THE VALUES END AT THE RUN'S LAST OWN CLOSE BY THEN: the pane's record ends at Wednesday's close, and its head says the trades run past it",
         out["pane"]["bt"]["ends"][-1] == int(P[2][3]) // 1_000_000 and any(n_.startswith("valued at its own closes through") for n_ in out["pane"]["bt"].get("notes", [])), (out["pane"]["bt"]["ends"][-1:], int(P[2][3]) // 1_000_000, out["pane"]["bt"].get("notes")))
+    of_b = lambda r_: [L for L in r_["bt"]["legs"] if L["ticker"] == nb]
+    pb, cb = of_b(two["pane"]), of_b(two["chart"])
+    k_b = [k for k, L in enumerate(two["pane"]["bt"]["legs"]) if L["ticker"] == nb]
+    led = two["pane"]["ledger"]
+    t_b = int(P[3][1]) // 1_000_000
+    chk("A TRADE OPENED AFTER THE VALUES' LAST CLOSE: B bought at Thursday's open, still held at the window's end - the Strategy pane lists it with no mark (no price, no gain, its moment its entry's), a chart draws it as an open box marked at its own last close (the end of its last 4-hour candle); one trade, differing only in that mark",
+        len(pb) == len(cb) == 1 and pb[0]["why"] == cb[0]["why"] == "open" and (pb[0]["inT"], pb[0]["inPrice"]) == (cb[0]["inT"], cb[0]["inPrice"]) == (t_b, 50.0)
+        and pb[0]["outPrice"] is None and pb[0]["ret"] is None and pb[0]["pct"] is None and pb[0]["outT"] == t_b
+        and cb[0]["outPrice"] is not None and cb[0]["outT"] == int(P[3][2]) // 1_000_000, (pb, cb))
+    chk("...THE HEAD COUNTS IT, THE LEDGER LEAVES IT OUT: the note says 2 fills after the values' close (A's sale, B's buy); the ledger's realized + open is the curve, B's row 0; the equity and the years x months are the book's without B",
+        any(n_.startswith("valued at its own closes through") and "- 2 with a fill after that close" in n_ for n_ in two["pane"]["bt"].get("notes", []))
+        and len(k_b) == 1 and led["pnl"][k_b[0]] == 0.0 and abs(led["resid"]) < 1e-12
+        and two["pane"]["bt"]["eq"] == alone["pane"]["bt"]["eq"] and two["pane"]["bt"]["months"] == alone["pane"]["bt"]["months"],
+        (two["pane"]["bt"].get("notes"), k_b, led["pnl"], led["resid"], two["pane"]["bt"]["months"] == alone["pane"]["bt"]["months"]))
 
 
 def _rig_run_reach(chk):
