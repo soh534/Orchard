@@ -193,14 +193,22 @@ def sleeve_legs(G, sleeves, a, b):
     cut there; a trade still held marked where the values end, candle b), each naming its sleeve and the rule whose reads decided it
     (reads_of's rows say the same place), in the order they were entered, the sleeves' order breaking a tie. `sleeves` = [{name, acct,
     rules}] - what the pane's run and a chart's trades both list."""
+    return [L for L, _t in _listed_legs(G, sleeves, a, b)]
+
+
+def _listed_legs(G, sleeves, a, b):
+    """sleeve_legs' rows, each with the trade it lists ([(leg, trade)]): the ledger finds a trade's row by the trade itself, never by a key
+    two trades could share."""
     import strategy as S
-    legs = []
+    rows = []
     for sl in sleeves:
-        for L in S.window_legs(G, sl["acct"], a, b, "one"):
+        trades = [x["trade"] for x in S.listed(sl["acct"], a)]
+        legs = S.window_legs(G, sl["acct"], a, b, "one")              # the same list, row for row (strategy.listed)
+        for L, t_ in zip(legs, trades):
             L["sleeve"] = sl["name"]
             L["rule"] = sl["rules"][L["ticker"]]
-            legs.append(L)
-    return [legs[i] for i in sorted(range(len(legs)), key=lambda i: (legs[i]["inIdx"], i))]
+            rows.append((L, t_))
+    return [rows[i] for i in sorted(range(len(rows)), key=lambda i: (rows[i][0]["inIdx"], i))]
 
 
 def combine(G, sleeves, a, b, reset, borrowing):
@@ -263,10 +271,9 @@ def combine(G, sleeves, a, b, reset, borrowing):
             own[k] = (V[s][k] / v_a) if (v_a and V[s][k] is not None) else None
         paths_.append({"name": sleeves[s]["name"], "allocation": allocs[s], "eq": own, "money": [None if eq[k] is None else (vals[s][k] / eq[k] if vals[s][k] is not None else None) for k in range(N)]})
     # the legs: every sleeve's trades inside the window, each with its sleeve
-    legs = sleeve_legs(G, sleeves, a, b)
-    leg_at = {}                                                   # (sleeve, ticker, entry candle, entry price) -> the first leg with that key (one lookup per trade, never a search over every leg)
-    for i, L in enumerate(legs):
-        leg_at.setdefault((L["sleeve"], L["ticker"], L["inIdx"], L["inPrice"]), i)
+    rows = _listed_legs(G, sleeves, a, b)
+    legs = [L for L, _t in rows]
+    leg_at = {id(t_): i for i, (_L, t_) in enumerate(rows)}     # each trade's row in the list, by the trade itself
     # THE LEDGER, exact per reset segment: a sleeve's trades read from each segment's base to its end in units of the sleeve's value
     # there, times the sleeve's allocation of that segment; a part sold later carries its share of the earlier segments' open results
     ev, pnl_by_leg, realized, open_pnl = [], {}, 0.0, 0.0
@@ -294,7 +301,7 @@ def combine(G, sleeves, a, b, reset, borrowing):
                         rec["open"] += f * x["open"] * (still / h_e)
         for rec in per_trade.values():
             t_ = rec["trade"]
-            k_leg = leg_at.get((sleeves[s]["name"], t_["key"], t_["a"], t_["p0"]))
+            k_leg = leg_at[id(t_)]                                # a trade the values reach is listed (in_window over a segment inside a..its end): a miss raises
             side = t_["side"]
             e0 = rec["e0"] if rec["e0"] is not None else 0.0
             k_at = max(t_["a"], a)
@@ -312,8 +319,7 @@ def combine(G, sleeves, a, b, reset, borrowing):
             if rec["open"]:
                 open_pnl += rec["open"]
                 tot += rec["open"]
-            if k_leg is not None:
-                pnl_by_leg[k_leg] = tot
+            pnl_by_leg[k_leg] = tot
     ev.sort(key=lambda e: (-e["idx"], 0 if e["kind"] == "sell" else 1, e["tk"]))
     curve = eq[b] - eq[a]
     ledger = {"ev": ev, "pnl": [pnl_by_leg.get(i, 0.0) for i in range(len(legs))], "realized": realized, "openPnl": open_pnl, "interest": interest_total, "curve": curve,
@@ -519,7 +525,7 @@ def _reply(cfg, M, name, of_mix, runs, ds, spy, g0, whole, inside, own_m, res_b,
     bt["months"] = S.year_months(Gb["ends"], bt["eq"], bt["held"], bt["legs"], ab, bb)
     bt["ddBench"] = S.drawdown_tracks(Gb, benchEq, a0, bb) if a0 is not None else None
     bt["benchStart"] = a0
-    bt["notes"] = notes + S.past_values(bt["legs"], cfg["valued"], cut)
+    bt["notes"] = notes
     hb = bt["held"][bb]
     names_b = list(hb.keys()) if isinstance(hb, dict) else []
     bt["prices"] = {tk: S.close_at(Gb, tk, bb) for tk in names_b}
@@ -531,7 +537,9 @@ def _reply(cfg, M, name, of_mix, runs, ds, spy, g0, whole, inside, own_m, res_b,
     out["interest"] = bt["interest"]
     out["starts"] = (starts[a:b + 1] // 1_000_000).tolist()
     out["ends"] = (ends[a:b + 1] // 1_000_000).tolist()
-    return {**head, "bt": out, "ledger": ledger, "instruments": S.by_instrument(out["legs"], ledger["pnl"]), "check": chk, "warmup": 0, "t0": t0 // 1_000_000, "t1": t1 // 1_000_000, "res": res,
+    valued = int(ends[b]) // 1_000_000                                       # the pane's two moments (strategy._reply): the window's end t1, the values' last close
+    return {**head, "bt": out, "ledger": ledger, "instruments": S.by_instrument(out["legs"], ledger["pnl"]), "check": chk, "warmup": 0, "t0": t0 // 1_000_000, "t1": t1 // 1_000_000,
+            "valued": valued, "filledAfter": S.filled_after(out["legs"], valued), "res": res,
             "label": "mix · " + name, "flags": {"basket": True, "noReb": False, "fillClose": False, "knobN": False}, "reb": None, "names": S.run_names(out["legs"], words, [spy] if spy else [])}
 
 

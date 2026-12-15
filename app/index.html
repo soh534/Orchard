@@ -1821,7 +1821,7 @@ function mixVersion(name) { const M = _savedMixes[name]; if (!M) { return "0"; }
 const _btS = lazyStore(                             // THE backtest source: one server run per config (cached there per config + dataset); the panel, the treemap borders and the chart's trades chip draw the same object. THE WINDOW IS TWO MOMENTS AT THE CHART'S CANDLE SIZE (step 4c): the record comes back per candle of that window
   (sk, W, t0, t1, res, tk, spec, col, ex, own, side, bench) => "/backtest?strategy=" + (sk.startsWith("mix:") ? "mix&name=" + encodeURIComponent(sk.slice(4)) + "&mixv=" + mixVersion(sk.slice(4)) : sk) + "&W=" + W + "&t0=" + t0 + "&t1=" + t1 + "&res=" + res + (bench ? "&benchmark=" + encodeURIComponent(bench) : "")
     + (spec ? (tk ? "&ticker=" + encodeURIComponent(tk) : "") + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (own ? "&own=" + own : "") + (side ? "&side=" + side : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
-  d => ({ bt: d.bt, ledger: d.ledger, check: d.check, warmup: d.warmup, t0: d.t0, t1: d.t1, res: d.res, names: d.names || null, instruments: d.instruments || null, clustering: d.clustering || null, mix: d.mix || null, reads: d.reads || null }),   // names: what the run calls an instrument that is not a security (a lifelong cluster by its cluster, 2026-11-03)
+  d => ({ bt: d.bt, ledger: d.ledger, check: d.check, warmup: d.warmup, t0: d.t0, t1: d.t1, valued: d.valued, filledAfter: d.filledAfter, res: d.res, names: d.names || null, instruments: d.instruments || null, clustering: d.clustering || null, mix: d.mix || null, reads: d.reads || null }),   // names: what the run calls an instrument that is not a security (a lifelong cluster by its cluster, 2026-11-03)
   null,
   { of: "strategy", progress: true, slot: (sk, W, t0, t1, res, tk) => sk + "|" + (tk || "") });   // a landed run is read by its address (the panel's and the charts' view-models)   // one run per strategy and name: a new window for the same pair supersedes the run in flight, in the browser and on the server
 const _btChartS = lazyStore(
@@ -1859,7 +1859,7 @@ function warmupOf(sk, W) {                        // the metadata carries the wa
   return k >= 0 ? st.warmup[k] : st.warmup[2];
 }
 
-function headTitles() { for (const sl of $("sideHead").children) { sl.title = sl.textContent.trim(); } }   // each slot's whole text in its title: a line cut by the pane's width is read whole by the pointer
+function headTitles() { for (const sl of $("sideHead").children) { sl.title = sl.textContent.trim() + (sl.dataset.more ? " - " + sl.dataset.more : ""); } }   // each slot's whole text in its title: a line cut by the pane's width is read whole by the pointer, with what the slot says behind its line (data-more)
 function drawHud(V) {                             // THE HEAD, from its view-model alone (V.E = the served run {bt, ledger, check}, V.i = the window's end)
   const E = V.E, i = V.i;                        // E = the served backtest {bt, ledger, check}
   const bt = E.bt, h = bt.held[i];
@@ -1871,7 +1871,7 @@ function drawHud(V) {                             // THE HEAD, from its view-mod
   const _churny = _c.trades > 0 && (_c.oneDay / _c.trades) > 0.15;
   const _ok = _c.viol === 0 && !_churny;
   const _oneDay = _c.oneDay ? ` · ${_churny ? "⚠ " : ""}${_c.oneDay} one-candle` : ``;
-  const _at = nyLabel(bt.ends[bt.ends.length - 1]);   // A COUNT SAYS WHAT IT COUNTS: what the run holds is held at its last candle's end - said with that moment, never read as a count of the window
+  const _at = nyLabel(E.valued);                   // A COUNT SAYS WHAT IT COUNTS: what the run holds is held where its values end (the reply's valued, its last equity point's close) - said with that moment, never read as a count of the window
   const _open = (bt.legs || []).filter(L => L.why === "open").length;
   const _badge = (_c.has
     ? `<div id="stratCheck" class="hslot" style="color:${_ok ? tone("up") : tone("amber-2")}">`
@@ -1904,7 +1904,7 @@ function drawHud(V) {                             // THE HEAD, from its view-mod
   $("sideHead").innerHTML = _line1 +
     `<div id="sidePnl" class="hslot" style="color:${Math.abs(g) < 0.05 ? tone("ink-3") : (g > 0 ? tone("up") : tone("down"))}">${g > 0.05 ? '+' : ''}${g.toFixed(1)}%</div>` +
     `<div id="sideGross" class="hslot muted">gross: before costs and slip</div>` +
-    `<div id="sideValued" class="hslot muted">valued at its own closes, from ${nyLabel(E.t0)} to ${nyLabel(E.t1)} (${sizeWords(bt.bookRes)} candles); a chart's boxes follow that chart's own candles</div>` +
+    `<div id="sideValued" class="hslot muted" data-more="valued at its own closes (${sizeWords(bt.bookRes)} candles) from ${nyLabel(E.t0)}; its trades listed through ${nyLabel(E.t1)}, the window's end; a chart's boxes follow that chart's own candles">valued through ${nyLabel(E.valued)}${E.filledAfter ? ` · ${E.filledAfter} trade${E.filledAfter === 1 ? "" : "s"} filled after it` : ""}</div>` +
     _badge + _notes;
   headTitles();
   $("monthGrid").innerHTML = monthGridHtml(bt.months);
@@ -1931,7 +1931,7 @@ const sleeveCol = i => { const P = sleevePalette(); return P[((i % P.length) + P
 const fmtP = v => v == null ? "—" : v.toFixed(2);
 function legParts(L) {                            // a trade sold in parts (2026-10-18): each part its share, moment and price; what is still held at its mark
   const held = 1 - L.parts.reduce((t, p) => t + p.share, 0);
-  return L.parts.map(p => `${(p.share * 100).toFixed(0)}% ${nyLabel(p.outT)} $${fmtP(p.price)}`).join(" · ") + (L.why === "open" && held > 1e-9 ? ` · ${(held * 100).toFixed(0)}% held $${fmtP(L.outPrice)}` : "");
+  return L.parts.map(p => `${(p.share * 100).toFixed(0)}% ${nyLabel(p.outT)} $${fmtP(p.price)}`).join(" · ") + (L.why === "open" && held > 1e-9 ? ` · ${(held * 100).toFixed(0)}% held${L.outPrice == null ? ", not yet valued" : " $" + fmtP(L.outPrice)}` : "");
 }
 stateNames({ _tradesByName: false });                // the pane's list: every trade, or every name they held (R4)
 function renderInstruments(V) {                  // EVERY NAME THE TRADES HELD (2026-11-04, R4), as served: largest contribution first, each row opening that name's chart
@@ -1952,9 +1952,12 @@ function renderTradeList(V) {                    // a single name's trades, newe
   for (let k = legs.length - 1; k >= 0; k--) {      // newest first
     const L = legs[k], cls = L.pct == null ? "" : (L.pct >= 0 ? "up" : "down");   // the leg's gain, served (a short gains when the price falls)
     const pct = L.pct == null ? "—" : (L.pct >= 0 ? "+" : "") + L.pct.toFixed(1) + "%";
+    const unvalued = L.why === "open" && L.outPrice == null;   // A TRADE OPENED AFTER THE VALUES' LAST CLOSE (2026-12-15): listed (a fill by the window's end), no mark yet - said in words, never an arrow to nothing
+    const path = unvalued ? `${L.short ? "sold short" : "bought"} ${nyLabel(L.inT)} $${fmtP(L.inPrice)} · ${L.parts ? legParts(L) : "held, not yet valued"}`
+      : `${nyLabel(L.inT)} $${fmtP(L.inPrice)} → ${L.parts ? legParts(L) : nyLabel(L.outT) + " $" + fmtP(L.outPrice)}`;
     html += `<div class="trow" data-t0="${L.inT}" data-t1="${L.outT}" data-tk="${L.ticker}"><span class="tk">${L.sleeve ? `<span class="muted">${L.sleeve} \u00b7 </span>` : ""}${lab(L.ticker)}</span>` +
       `<span class="pnl ${cls}">${L.share != null ? shareWords(L.share) + " \u00b7 " : ""}${pct}${L.why && L.why !== "signal" ? " ·" + L.why : ""}</span>` +
-      `<div class="tmeta">${L.added != null ? "added " + (L.added >= 0 ? "+" : "") + L.added.toFixed(2) + " points · " : ""}${L.short ? "short · " : ""}${nyLabel(L.inT)} $${fmtP(L.inPrice)} → ${L.parts ? legParts(L) : nyLabel(L.outT) + " $" + fmtP(L.outPrice)}</div></div>`;
+      `<div class="tmeta">${L.added != null ? "added " + (L.added >= 0 ? "+" : "") + L.added.toFixed(2) + " points · " : ""}${L.short && !unvalued ? "short · " : ""}${path}</div></div>`;
   }
   $("tradesList").innerHTML = html;
 }
