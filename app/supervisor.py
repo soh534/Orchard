@@ -1226,8 +1226,9 @@ class Versions:
         raise RuntimeError("the new version's server did not answer on %d in %d s" % (port, limit))
 
     def _stands(self, d):
-        """WHETHER THE WORLD THE CODE IN FOLDER d READS STANDS CURRENT, as that code says it (app/refresh.py --stands, on the machine's data: a read)."""
-        r = subprocess.run([PY, str(d / "app" / "refresh.py"), "--stands"], cwd=str(d / "app"), env=self._world_env(), capture_output=True, text=True, timeout=600,
+        """WHETHER THE WORLD THE CODE IN FOLDER d READS STANDS CURRENT, as that code says it (app/refresh.py --stands, on the machine's data: a read) -
+        the answering release's port named, so a candidate's world is judged with the cubes the answering one holds (refresh.answering_cubes)."""
+        r = subprocess.run([PY, str(d / "app" / "refresh.py"), "--stands"], cwd=str(d / "app"), env=self._world_env(ORCHARD_ANSWERING_PORT=str(self.port)), capture_output=True, text=True, timeout=600,
                            encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
             return json.loads((r.stdout or "").strip().splitlines()[-1])
@@ -3798,6 +3799,11 @@ pr = {t: ([sess[int(j)] for j in jx], c.tolist()) for t, (jx, c) in world._price
 short = {"make": {"AAA": 2, "BBB": 4}, "ledger": {"BBB": 0}}.get(step, {})   # the ledger's holder: AAA two sessions short (a quiet stretch), BBB four (across its leap), then BBB brought up
 hist = {t: [(sess[0], {"figi": "F-" + t, "cik": str(i + 1), "name": t + " Corp"})] for i, t in enumerate(sorted(pr))}
 idn.sync({t: (pr[t][0][:len(pr[t][0]) - n], pr[t][1][:len(pr[t][1]) - n]) for t, n in short.items()}, idn._FakeIdentity(hist), sess) if short else None
+if step == "cube":                                        # the answering world's refresh lays a universes' cube for a reader that asked it: the world built, the cube at a size of its own
+    z = world.XT.size_named(1, "week")
+    world.build(log=lambda *a: None, holds=lambda *names: "cache" not in names)   # the cache as the hand holder left it: no vendor asked
+    r = world.keep_cube(z, log=lambda *a: None)
+    hand.write_text(json.dumps(dict(json.loads(hand.read_text()), size_laid=z, laid=r["laid"], lacking=r["lacking"])))
 """
 
 
@@ -3871,8 +3877,9 @@ def _fill_rig(check, tmp, py):
     def fill(sha):                                        # a real pass, judged by the supervisor's one rule on its own read after it
         was = tree()
         saw = v._fill(cand, sha, lambda words: None)
+        moved = outside(was, tree())                      # what the pass wrote, before the supervisor's read: that read is named no kept, so what it computes is kept in the proving home (paths.PROVING_KEPT)
         went, words = fill_judged(saw, v._stands(cand))
-        return went, words or "", outside(was, tree())
+        return went, words or "", moved
 
     def phase(step, sha):                                 # the hand machine's writers' step, then a real pass
         holder(step)
@@ -3895,6 +3902,45 @@ def _fill_rig(check, tmp, py):
         r4 = phase("store", "c" * 40)                     # all current
         lines = Log("fill").path.read_text(encoding="utf-8", errors="replace") if Log("fill").path.exists() else ""
         st4 = v._stands(cand)
+        holder("cube")                                    # the answering world holds a universes' cube its readers read
+        hand5 = json.loads((hand / "hand.json").read_text())
+        world_a = Path(theirs["world"][0])
+        a_files = sorted(str(p_.relative_to(world_a)) for p_ in world_a.rglob("*") if p_.is_file())
+        st5a = v._stands(cand)                            # before the candidate's pass: its world holds no such cube
+        import refresh as refresh_w
+        import world as world_w
+        work_w = sup_dir() / "fill" / ("d" * 12) / refresh_w.STATE_FILES["work"]   # the pass's work under way, the file the supervisor's own reader reads (_fill)
+        world_was = world_w.WORLD
+        world_w.WORLD = Path(mine["world"][0])            # THE CUBE'S LOCK IN THE CANDIDATE'S WORLD, as the world names it (cube_json): the lock its lay asks before it lays
+        try:
+            lock_w = world_w.cube_json(hand5.get("size_laid")).with_suffix(".lock")
+        finally:
+            world_w.WORLD = world_was
+        seen_w, held_w, done_w = [], threading.Event(), threading.Event()
+
+        def hold_w():                                     # THE LAY CANNOT MOVE WHILE THIS HOLDS ITS LOCK: its piece is born and its step written before
+            with fileio.FileLock(lock_w):                 # keep_cube asks the lock, so the entry stands in the file until this has read it
+                held_w.set()
+                t0_w = time.time()
+                while not done_w.is_set() and time.time() - t0_w < 900:
+                    try:
+                        seen_w.extend(e_ for e_ in (fileio.read_json(work_w) or []) if e_["work"] == "the universes' cube at %s" % hand5.get("size_laid"))
+                    except (OSError, ValueError):
+                        pass
+                    if seen_w:
+                        break
+                    done_w.wait(0.05)
+        holder_w = threading.Thread(target=hold_w, name="the rig's holder of the candidate's cube lock", daemon=True)
+        holder_w.start()
+        held_w.wait(60)
+        try:
+            r5 = fill("d" * 40)
+        finally:
+            done_w.set()
+            holder_w.join()
+        st5 = v._stands(cand)
+        a_after = sorted(str(p_.relative_to(world_a)) for p_ in world_a.rglob("*") if p_.is_file())
+        c_world = root / "local" / "derived" / "world_c"
     finally:
         pidf.unlink()
         srv.shutdown()
@@ -3917,6 +3963,17 @@ def _fill_rig(check, tmp, py):
           "files and the saved strategies' books are left to their writers, each said once",
           r4[0] is True and st4.get("stands") and facts.exists() and any((root / "local" / "derived" / "world_c").rglob("@world.json")) and not r4[2]
           and "the saved strategies' books: made for the readers of the world that answers" in lines and "the store's files: not this process's to write" in lines, (r4, st4))
+    z5 = hand5.get("size_laid")
+    check("A CANDIDATE'S WORLD STANDS ONLY WITH THE CUBES THE ANSWERING WORLD HOLDS, READ BACK FROM REAL PROCESSES: the answering world holding a universes' cube at a size, "
+          "the candidate's world does not stand before its pass (the size named, not laid yet); its own pass lays that cube in its own world and it stands, the count of "
+          "names the store lacks said beside it; the answering world's files untouched and nothing outside what it holds written",
+          z5 is not None and not st5a.get("stands") and ("the universes' cube at %s: not laid yet" % z5) in (st5a.get("why") or "")
+          and r5[0] is True and st5.get("stands") and (st5.get("cubes") or {}).get(z5, {}).get("lacking") == hand5.get("lacking") and (st5.get("cubes") or {}).get(z5, {}).get("names", 0) > 0
+          and any(c_world.rglob("@universes.json")) and a_files == a_after and not r5[2],
+          (z5, st5a.get("why"), r5, st5.get("why"), st5.get("cubes"), hand5, len(a_files), len(a_after)))
+    check("...AND ITS LAY IS SAID IN THE PASS'S WORK UNDER WAY WHILE IT LAYS, READ BACK FROM THE FILE THE SUPERVISOR READS (work.json): the cube's lock held by the "
+          "rig before the pass, the lay cannot move; the file holds the cube's piece, laying from nothing, before the lay takes its lock",
+          held_w.is_set() and len(seen_w) == 1 and seen_w[0]["step"] == "laying from nothing" and seen_w[0]["state"] is None, (z5, str(lock_w), seen_w))
 
 
 def _selftest():
