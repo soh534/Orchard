@@ -570,6 +570,13 @@ window.addEventListener("unhandledrejection", e => {
                     padding: 4px 8px; background: var(--bar-2); border-bottom: 1px solid var(--border); font-size: 11px; }
   #mapBar .grp, #cmBar .grp { gap: 5px; flex-wrap: wrap; }   /* a control row wraps instead of running past the pane's edge (2026-10-22) */
   #mapBar #slider { width: 180px; }
+  #mapBar :is(#sizeMetric, #colorMetric) { field-sizing: content; }   /* A CONTROL SHOWS ITS VALUE: a measure menu is as wide as what it says now, not as its widest option - an option's reason (what the universe cannot give) never widens the bar */
+  #mappane { position: relative; }   /* the box the words laid over the map are placed in */
+  #mapBar { anchor-name: --map-bar; }
+  #sizeMetric { anchor-name: --size-metric; }
+  #colorMetric { anchor-name: --color-metric; }
+  #mapMoved { position: absolute; position-anchor: --size-metric; top: calc(anchor(--map-bar bottom) + 2px); left: anchor(left); right: 6px; width: fit-content; box-sizing: border-box; white-space: pre-line; overflow-wrap: anywhere; }   /* A MOVE THE PAGE MADE OF THE MEASURE, said at the menu it moved (the first moved, in the bar's order): outside the flow, so the bar and the stage are the same layout with its words or without; placed by the browser under the bar, from the menu's left edge, wrapped whole inside the pane's right edge */
+  #mapMoved:empty, #mappane.fold #mapMoved { display: none; }
   .gfind { animation: gfindPulse 1.6s ease-in-out infinite; }
   @keyframes gfindPulse { 0%, 100% { stroke-opacity: 0.95; } 50% { stroke-opacity: 0.25; } }
   #timeline { position: relative; width: 100%; height: 16px; flex: 0 0 16px; background: var(--bar);
@@ -594,7 +601,7 @@ window.addEventListener("unhandledrejection", e => {
   .leaf text { font-family: sans-serif; pointer-events: none; paint-order: stroke; }
   .sector-label { font: 10px sans-serif; fill: var(--ink-2); font-weight: 600;
                   text-transform: uppercase; letter-spacing: .04em; }   /* glyphs are hit-testable: header text is the ⌀-average click target (pointer-events:none here silently ate every human click while synthetic-dispatch checks passed) */
-  #tip, #watchSaid { background: var(--control); color: var(--ink); border: 1px solid var(--tip-line); border-radius: 6px; padding: 6px 9px; font-size: 12px; z-index: 9; }   /* THE PAGE'S WORDS LAID OVER IT: the cursor's tip, and a control's words placed at it */
+  #tip, #watchSaid, #mapMoved { background: var(--control); color: var(--ink); border: 1px solid var(--tip-line); border-radius: 6px; padding: 6px 9px; font-size: 12px; z-index: 9; }   /* THE PAGE'S WORDS LAID OVER IT: the cursor's tip, and a control's words placed at it */
   #tip { position: fixed; pointer-events: none; opacity: 0; transition: opacity .08s; }
   #tip b { color: var(--ink-strong); }
   .muted { color: var(--ink-5); }
@@ -899,6 +906,7 @@ window.addEventListener("unhandledrejection", e => {
   </div>
 </div>
 <div class="splitwrap pic" id="mapPic"><svg id="map"></svg><svg id="map2" style="display:none"></svg></div>
+<div id="mapMoved"></div><!-- A MOVE THE PAGE MADE OF A MEASURE MENU, said at that menu: laid over the map's top edge under it, outside the flow (the bar and the stage are the same layout with it or without) -->
 </div>
 <div id="comovepane"><!-- co-move owns its OWN period ("co-move tab should get its own period selector") -->
 <div id="cmBar">
@@ -1335,12 +1343,29 @@ function setMembers(set, at) {                     // ASK AND READ the set's mem
   return setMembersAt(set, at);
 }
 const FUND_METRICS = new Set(["marketcap", "pe", "composite", "leadage"]);
-function applyUniverseMetricOptions() {          // the conjuring law on the metric selects: under the world universe the fundamentals are absent, and a select left on one moves to the measure every atom has
-  const world = $("mapUniverse").value !== "sp500";   // any universe that holds FUNDS (world, S&P 500 + macro): a fund has no market cap and no earnings
-  for (const [sel, fallback] of [["sizeMetric", "dollarvol"], ["colorMetric", "return"]]) {
-    const el = $(sel); if (!el) { continue; }
-    for (const o of el.options) { if (FUND_METRICS.has(o.value)) { o.hidden = world; o.disabled = world; } }
-    if (world && FUND_METRICS.has(el.value)) { el.value = fallback; }
+function measureNotIn(set, k) {                    // THIS UNIVERSE CANNOT GIVE THIS MEASURE, defined once: the reason in words, else null - read by the measure menus' options, the move off such a measure and the words said about the move. A universe holds funds when it is not the S&P 500 (the world, S&P 500 + macro, the sector funds) - the one test of the universe's fact on the page (its derivation from the members' own records is a follow-up)
+  return FUND_METRICS.has(k) && set !== "sp500" ? "not in this universe: it holds funds" : null;
+}
+const MEASURE_SAYS = { sizeMetric: "measure", colorMetric: "color" };   // the two measure menus, by the word the bar labels each with
+const MEASURE_FALLBACK = { sizeMetric: "dollarvol", colorMetric: "return" };   // the measure every atom has, where a menu standing on one the universe cannot give moves
+const MEASURE_MOVED = shallowReactive({ sizeMetric: null, colorMetric: null });
+function measureOptions() {
+  const set = document.getElementById("mapUniverse").value;   // (run at the script's start too, by metricBoxes: before $ is defined)
+  for (const sel of Object.keys(MEASURE_SAYS)) {
+    for (const o of document.getElementById(sel).options) {
+      const m = METRICS[o.value], why = measureNotIn(set, o.value);
+      o.disabled = !!why;
+      o.textContent = m.label + (why ? " - " + why : "");
+    }
+  }
+}
+function applyUniverseMetricOptions() {          // the universe's rule on the measure menus: their options say what it can give, a menu left on one it cannot give moves to the measure every atom has, and the move is kept to be said
+  const set = $("mapUniverse").value;
+  measureOptions();
+  for (const sel of Object.keys(MEASURE_SAYS)) {
+    const el = $(sel), was = MEASURE_MOVED[sel];
+    if (measureNotIn(set, el.value)) { MEASURE_MOVED[sel] = { from: el.value, to: MEASURE_FALLBACK[sel] }; el.value = MEASURE_FALLBACK[sel]; }
+    else if (was && (el.value !== was.to || !measureNotIn(set, was.from))) { MEASURE_MOVED[sel] = null; }
   }
 }
 // ±5% color saturation over one session of the horizon; scales by sqrt(sessions). Fixed so a given color
@@ -1415,9 +1440,10 @@ function metricBoxes() {
       if (have.has(k) || (k === "cmw" && sel !== "sizeMetric")) { continue; }   // SIZE only: colouring by it would just restate the grouping
       const o = document.createElement("option"); o.value = k; el.appendChild(o);
     }
-    for (const o of [...el.options]) { if (METRICS[o.value]) { o.textContent = METRICS[o.value].label; } else { o.remove(); } }   // a saved line deleted leaves the box
-    [...el.options].sort((a, b) => a.textContent.localeCompare(b.textContent)).forEach(o => el.appendChild(o));
+    for (const o of [...el.options]) { if (!METRICS[o.value]) { o.remove(); } }   // a saved line deleted leaves the box
+    [...el.options].sort((a, b) => METRICS[a.value].label.localeCompare(METRICS[b.value].label)).forEach(o => el.appendChild(o));
   }
+  measureOptions();                                // each option's words: its label, and what the universe cannot give
 }
 metricBoxes();
 document.getElementById("sizeMetric").value = "marketcap";
@@ -8676,7 +8702,7 @@ need("the treemap's control rules", () => {        // THE CONTROLS' RULES: what 
   untracked(() => {
     if (!clu && $("mapFreeze").checked) { $("mapFreeze").checked = false; $("mapFreezeAt").value = ""; mapFreezeOption(false, ""); }   // the freeze belongs to the clusters: leaving the grouping releases it - no state behind a control that is not shown
     if (!predOn && $("mapPredict").value !== "off") { $("mapPredict").value = "off"; }   // the net's answers where a ledger answers, else off
-    applyUniverseMetricOptions();                  // under a universe of funds the fundamentals are absent, and a select left on one moves to the measure every atom has
+    applyUniverseMetricOptions();                  // a measure the universe cannot give is said in its menu, and a menu left on one moves to the measure every atom has, the move kept to be said at it
     if (!["tree", "alpha", "measure"].includes($("cluOrder").value)) { $("cluOrder").value = "tree"; }   // the order is one of its options
   });
 });
@@ -9334,6 +9360,15 @@ uiView("the treemap's controls", () => {
   for (const id of ["mapPredict", "mapPredictLbl"]) { $(id).style.display = C.pred ? "" : "none"; }
   for (const [selId, f] of C.fits) { fitGrey(selId, f); }
 });
+uiView("the measure's move", () => {
+  const set = $("mapUniverse").value;
+  const lines = Object.keys(MEASURE_SAYS).filter(sel => MEASURE_MOVED[sel]).map(sel => ({ sel, words: MEASURE_SAYS[sel] + " moved to " + METRICS[MEASURE_MOVED[sel].to].label + " - " + METRICS[MEASURE_MOVED[sel].from].label + " is " + measureNotIn(set, MEASURE_MOVED[sel].from) }));
+  return { at: lines.length ? lines[0].sel : null, words: lines.map(L => L.words).join("\n") };
+}, V => {
+  const el = $("mapMoved");
+  el.textContent = V.words;
+  el.style.positionAnchor = V.at === "colorMetric" ? "--color-metric" : "--size-metric";
+});
 function mapWaitOf() {                              // THE MAP'S WAIT (drawn by the one wait): the server jobs it waits on, else what its frame waits for
   const jobs = Object.values(_jobs).filter(j => j.pane === "map"), M = treemapModel.value;
   if (jobs.length) { const p = jobs.find(j => j.total) || jobs[0]; return { what: jobs.map(j => j.label).join(" + "), done: p.done, total: p.total, at: p.at, said: p.said, left: p.left, since: Math.min(...jobs.map(j => j.since)) }; }
@@ -9706,11 +9741,6 @@ $("slider").addEventListener("input", () => { thumbSet("map"); syncCursor("slide
 $("syncBtn").addEventListener("click", e => { e.currentTarget.blur(); syncAll(); });
 $("slider").addEventListener("pointerdown", () => { _scrubLive = true; });   // a drag IN PROGRESS previews latest-wins; everything else is a settled cursor
 for (const _ev of ["pointerup", "pointercancel"]) { window.addEventListener(_ev, () => { if (_scrubLive) { _scrubLive = false; } }); }   // release = a settled cursor: re-render under the frame law — one complete paint when its inputs land
-$("mapUniverse").addEventListener("change", () => {
-  if ($("mapUniverse").value !== "sp500" && $("sizeMetric").value === "marketcap") { $("sizeMetric").value = "dollarvol"; }   // a wider view defaults to a size EVERY name has (no shares gap; a fund has no market cap at all)
-  applyUniverseMetricOptions();                    // under the world universe the fundamentals are not offered (FUND_METRICS)
-                             // the universe is a VIEW setting like every other control: it survives a refresh (it never did — the one control missing from VIEW_IDS)
-});
 $("play").addEventListener("click", () => {
   if (playing) { playing = null; $("play").textContent = "▶"; return; }
   // showing me frame results"): the old 60ms metronome out-ran every server derivation — and each step
