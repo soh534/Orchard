@@ -96,13 +96,14 @@ def quarantine(path=None, today=None):
     return out
 
 
-def result_line(result, fails, stand):
-    """The run's last word: ALL PASS only when nothing failed and nothing stands in quarantine."""
+def result_line(result, fails, stand, missed):
+    """The run's last word: ALL PASS only when nothing failed - no step, and no ask of the warm-up (`missed`: [(what, the server's words)], proving.warm) - and nothing stands in quarantine."""
     held = (result["total"] - result["passed"]) - len(fails)
     last = ""
-    if not fails:
+    if not fails and not missed:
         last = " · ALL PASS" if not stand else " · PASS, %d IN QUARANTINE (the first expires %s)" % (len(stand), min(q["until"] for q in stand))
-    return "RESULT: %d/%d passed · %d quarantined · %d new failures%s" % (result["passed"], result["total"], held, len(fails), last)
+    warmed = "" if not missed else " · the warm-up's asks that answered an error: %s" % " · ".join(what for what, _words in missed)
+    return "RESULT: %d/%d passed · %d quarantined · %d new failures%s%s" % (result["passed"], result["total"], held, len(fails), warmed, last)
 
 
 def is_known(name, prefixes):
@@ -409,7 +410,7 @@ def _run(port, keep, timeout, log, only, standing, server_log, left):
             log(("" if mine else "FAIL ") + words)
             if not mine:
                 return False
-        proving.warm(port, log, whole=not only)                   # the world steps' reads, asked before any timed step (2026-10-24); the whole suite's trees too (2026-11-05)
+        missed = proving.warm(port, log, whole=not only)          # the world steps' reads, asked before any timed step (2026-10-24); the whole suite's trees too (2026-11-05); an ask that answered no answer fails the run (2026-12-15)
         from playwright.sync_api import sync_playwright
         with sync_playwright() as pw:
             b = pw.chromium.launch(headless=True)
@@ -478,8 +479,8 @@ def _run(port, keep, timeout, log, only, standing, server_log, left):
             return False
         for w in rec.get("wire") or []:
             log("WIRE a fetch failed at the network: " + w)   # information for the intermittent "Failed to fetch" - the verify server's log has the other side
-        log(result_line(result, fails, known))
-        return not fails
+        log(result_line(result, fails, known, missed))
+        return not fails and not missed
     finally:
         for k_, x_ in enumerate(reds, 1):
             kept_of(x_, k_)                                      # once more before the server goes: a frame posted after the red was read
@@ -736,9 +737,12 @@ def _selftest():
                 refused.append(True)
         print(("PASS " if all(refused) else "FAIL ") + "...a line with no owner, date or mechanism is refused", refused)
         one = [{"step": "x", "owner": "o", "until": "2026-11-19", "why": "w"}]
-        lines_ = result_line({"passed": 3, "total": 3}, [], []), result_line({"passed": 2, "total": 3}, [], one), result_line({"passed": 3, "total": 3}, [], one), result_line({"passed": 1, "total": 3}, ["f"], one)
-        worded = lines_[0].endswith("· ALL PASS") and "ALL PASS" not in lines_[1] and "1 IN QUARANTINE" in lines_[1] and "1 quarantined" in lines_[1] and "ALL PASS" not in lines_[2] and "1 IN QUARANTINE" in lines_[2] and "PASS," not in lines_[3] and lines_[3].endswith("1 new failures")
-        print(("PASS " if worded else "FAIL ") + "the gate's line says ALL PASS only with nothing failed and nothing in quarantine", lines_)
+        warm_red = [("the S&P beta ranking", "HTTP 500: RuntimeError: no reason for BE@2018-07-25")]
+        lines_ = (result_line({"passed": 3, "total": 3}, [], [], []), result_line({"passed": 2, "total": 3}, [], one, []), result_line({"passed": 3, "total": 3}, [], one, []), result_line({"passed": 1, "total": 3}, ["f"], one, []),
+                  result_line({"passed": 3, "total": 3}, [], [], warm_red))
+        worded = (lines_[0].endswith("· ALL PASS") and "ALL PASS" not in lines_[1] and "1 IN QUARANTINE" in lines_[1] and "1 quarantined" in lines_[1] and "ALL PASS" not in lines_[2] and "1 IN QUARANTINE" in lines_[2] and "PASS," not in lines_[3] and lines_[3].endswith("1 new failures")
+                  and "PASS," not in lines_[4] and "ALL PASS" not in lines_[4] and lines_[4].endswith("the warm-up's asks that answered an error: the S&P beta ranking"))
+        print(("PASS " if worded else "FAIL ") + "the gate's line says ALL PASS only with nothing failed - no step and no ask of the warm-up, which it names - and nothing in quarantine", lines_)
         real = quarantine()
         print(("PASS " if all(q["owner"] and q["why"] for q in real) else "FAIL ") + "the list as it stands reads: %d in quarantine" % len(real))
         ok = ok and in_force and len(last[0]) == 1 and not last[1] and all(refused) and worded
