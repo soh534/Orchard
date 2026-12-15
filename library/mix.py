@@ -189,15 +189,14 @@ def _weights(h):
 
 
 def sleeve_legs(G, sleeves, a, b):
-    """THE MIX'S LEGS inside the grid's candles a..b: every sleeve's trades held in the window (trades.in_window over its account), each
-    naming its sleeve and the rule whose reads decided it (reads_of's rows say the same place), in the order they were entered, the
-    sleeves' order breaking a tie. `sleeves` = [{name, acct, rules}] - what the pane's run and a chart's trades both list."""
+    """THE MIX'S LEGS from the grid's candle a: every sleeve's trades by the window's end (strategy.window_legs over its account, the fills
+    cut there; a trade still held marked where the values end, candle b), each naming its sleeve and the rule whose reads decided it
+    (reads_of's rows say the same place), in the order they were entered, the sleeves' order breaking a tie. `sleeves` = [{name, acct,
+    rules}] - what the pane's run and a chart's trades both list."""
     import strategy as S
     legs = []
     for sl in sleeves:
-        acct = sl["acct"]
-        for x in T.in_window(acct["trades"], acct["closes"], acct["value"], a, b):
-            L = S._leg(G, x["trade"], a)
+        for L in S.window_legs(G, sl["acct"], a, b, "one"):
             L["sleeve"] = sl["name"]
             L["rule"] = sl["rules"][L["ticker"]]
             legs.append(L)
@@ -287,7 +286,7 @@ def combine(G, sleeves, a, b, reset, borrowing):
                     rec["parts"][j] = rec["parts"].get(j, 0.0) + f * res_rel
                 if x["open"] is not None:
                     h_e = max(0.0, 1.0 - sum(q["share"] for q in t_["parts"] if q["b"] <= e))
-                    later = [j for j, q in enumerate(t_["parts"]) if q["b"] > e]
+                    later = [j for j, q in enumerate(t_["parts"]) if e < q["b"] <= b]   # sold in a later segment of the window (one sold after the values' end is still held at it)
                     still = h_e - sum(t_["parts"][j]["share"] for j in later)
                     for j in later:
                         rec["parts"][j] = rec["parts"].get(j, 0.0) + f * x["open"] * (t_["parts"][j]["share"] / h_e if h_e > 0 else 0.0)
@@ -435,9 +434,8 @@ def run(cfg):
 
 def served(cfg):
     """THE MIX'S REPLY AND THE KEY IT IS KEPT BY (strategy.served, the same shape; `cfg` normalized there): the saved mix's sleeves run by
-    the engine through the moment its asker reads - the Strategy pane's, the last close of the mix's own candles the data has reached past,
-    every sleeve read through that one moment; a chart's trades, each sleeve through the moment its data reaches (strategy.reads_through) -
-    accounted together over the window's candles. Kept by the ask, the mix as saved with every sleeve's rule (reads), every sleeve run's own
+    the engine through the moment its data reaches (strategy.reads_through: the pane's list and a chart's boxes one run), cut at the window's
+    end, accounted together over the window's candles. Kept by the ask, the mix as saved with every sleeve's rule (reads), every sleeve run's own
     key and what the reply reads beside them (strategy.beside_read). -> (key, make)."""
     import derivations as D
     import strategy as S
@@ -450,13 +448,12 @@ def served(cfg):
     cal = XT.Calendar.xnys()
     now = XT.now_ns()
     of_mix = sleeves_of(M)
-    pane_at = S.reads_through(cal, S.own_size(cfg), "pane", now) if cfg["view"] == "pane" else None   # the pane: every sleeve read through the mix's own last close
     runs, rkeys, reads_ = [], [], []
     for i_sl, sl in enumerate(of_mix):
         D.count(i_sl, len(of_mix))                                            # a first read of every pair counts its sleeves, and stops on a cancel between them
         for spec in sl["specs"]:
             cfg_s = S.normalize({"strategy": "signal", "view": "chart", "t0": t0, "t1": t1, "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": res, "own": None})
-            rk, (books, halted, own) = S._keyed_run(cfg_s, pane_at if pane_at is not None else S.reads_through(cal, S.own_size(cfg_s), "chart", now))
+            rk, (books, halted, own) = S._keyed_run(cfg_s, S.reads_through(S.own_size(cfg_s), now))   # every sleeve read through the moment its data reaches: the pane's list and a chart's boxes one run (THE TRADES OF A WINDOW ARE THE FILLS BY ITS END)
             runs.append((sl, cfg_s, books, halted, own))
             rkeys.append(rk)
             reads_.append(S._run_reads(S._run_cfg(cfg_s)))
@@ -485,11 +482,11 @@ def _reply(cfg, M, name, of_mix, runs, ds, spy, g0, whole, inside, own_m, res_b,
     if not len(starts):
         raise ValueError("no candles of %s in the window" % XT.words(res))
     a = int(np.searchsorted(starts, t0, side="left")) if cfg["view"] == "chart" else int(np.searchsorted(ends, t0, side="left"))   # the pane: from its own candle closing at t0
-    b = int(np.searchsorted(ends, t1, side="right")) - 1
+    b = int(np.searchsorted(ends, cfg["valued"], side="right")) - 1        # the values' last candle (strategy.normalize)
     if b < a:
         raise ValueError("the window holds no whole candle of %s" % XT.words(res))
-    ab, bb = S.window_on(Gb, int(starts[a]), int(ends[b])) if cfg["view"] == "chart" else (int(np.searchsorted(Gb["ends"], t0, side="left")), int(np.searchsorted(Gb["ends"], t1, side="right")) - 1)   # the pane's window: from its own close at t0 to its own close at t1 (2026-11-07)
-    cut = t1
+    ab, bb = S.window_on(Gb, int(starts[a]), int(ends[b])) if cfg["view"] == "chart" else (int(np.searchsorted(Gb["ends"], t0, side="left")), int(np.searchsorted(Gb["ends"], cfg["valued"], side="right")) - 1)   # the pane's window: from its own close at t0 to its own last close by the window's end (2026-11-07)
+    cut = t1                                                                 # THE ONE CUT: every sleeve's trades the fills by the window's end
     words = {}                                                               # what the run calls an instrument that is not a security (a lifelong cluster by its cluster)
     for _sl, c_, books, _h, _o in runs:
         if S._lineage_lines(c_) is not None:
@@ -501,7 +498,7 @@ def _reply(cfg, M, name, of_mix, runs, ds, spy, g0, whole, inside, own_m, res_b,
     for sl in of_mix:
         mine = [r for r in runs if r[0] is sl]
         books = [(tk, [f for f in fills if f["t_end"] <= cut]) for _s, _c, bks, _h, _o in mine for tk, fills in bks]
-        acct = S.account(Gb, books, bb, sl["shares"] or S._shares_of(mine[0][1]))
+        acct = S.account(Gb, books, len(Gb["starts"]) - 1, sl["shares"] or S._shares_of(mine[0][1]))   # through the grid's end: the values through bb are an account cut there
         sleeves.append({"name": sl["name"], "allocation": float(sl["allocation"]), "acct": acct, "rules": rules_holding(sl["name"], [bks for _s, _c, bks, _h, _o in mine])})
         if cfg["view"] == "chart":
             continue                                                         # a chart's trades: the sleeve's account, nothing of the pane's record
@@ -522,7 +519,7 @@ def _reply(cfg, M, name, of_mix, runs, ds, spy, g0, whole, inside, own_m, res_b,
     bt["months"] = S.year_months(Gb["ends"], bt["eq"], bt["held"], bt["legs"], ab, bb)
     bt["ddBench"] = S.drawdown_tracks(Gb, benchEq, a0, bb) if a0 is not None else None
     bt["benchStart"] = a0
-    bt["notes"] = notes
+    bt["notes"] = notes + S.past_values(bt["legs"], cfg["valued"], cut)
     hb = bt["held"][bb]
     names_b = list(hb.keys()) if isinstance(hb, dict) else []
     bt["prices"] = {tk: S.close_at(Gb, tk, bb) for tk in names_b}
