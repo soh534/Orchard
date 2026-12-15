@@ -26,7 +26,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -35,6 +34,7 @@ sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library
 import env as _env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 
 import paths
+import scratch
 import supervisor_doing as SD
 
 KEPT = paths.PROVING_KEPT
@@ -178,7 +178,9 @@ class Instance:
         import procs
         import suite
         self.throwaway = state is None
-        self.state = Path(tempfile.mkdtemp(prefix="orchard-moment-")) if self.throwaway else Path(state)
+        if detached and self.throwaway:
+            raise ValueError("a detached instance outlives the process that stood it, so it stands on a state it is given: a throwaway one is that process's scratch and ends with it")
+        self.state = Path(scratch.folder(prefix="orchard-moment-")) if self.throwaway else Path(state)
         e = env(at=at)
         link_shared(log)
         e.update((made or prepare)(self.state, int(e["ORCHARD_NOW"])))
@@ -190,8 +192,10 @@ class Instance:
                                   stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=flags)
         got = suite.listener_of(procs.of(self.p.pid), None, secs=300, gone=lambda: self.p.poll() is not None)
         if got is None or not suite.wait_up(got[0], secs=300):
+            self.slog.flush()
+            said = self.log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-25:]    # WHAT A PERSON READS OF IT: the error carries its log's end, for a throwaway state ends with this instance
             self.stop()
-            raise RuntimeError("the instance at %d did not answer (see %s)" % (at, self.log_path))
+            raise RuntimeError("the instance at %d did not answer; its log's last lines:\n%s" % (at, "\n".join(said)))
         self.port = got[0]
         self.proc = procs.said(procs.of(self.p.pid))
         if detached:
@@ -327,7 +331,7 @@ def _selftest():
     """The moment is the world's last candle end; the environment pins it, moves the kept root and drops the feed key; a linked file is
     the machine's file under a second name (one inode), the chains (mutable memory) never linked."""
     global KEPT
-    import tempfile
+    import scratch
     import numpy as np
     import dataset_query as dq
     import comove
@@ -359,7 +363,7 @@ def _selftest():
     print(("PASS " if c1 else "FAIL ") + "the moment is the world's last candle end; the environment pins it, moves the kept root, drops the feed key", m, last)
     ok &= c1
     was_k, was_m = KEPT, paths.MACHINE_KEPT
-    with tempfile.TemporaryDirectory() as td:
+    with scratch.block() as td:
         src = Path(td) / "machine" / comove.CACHE_DIR.name
         src.mkdir(parents=True)
         for nm in ("wtree_aaaa.json", "names_bbbb.json", "chains_cccc.json"):
@@ -376,7 +380,7 @@ def _selftest():
             KEPT, paths.MACHINE_KEPT = was_k, was_m
     print(("PASS " if c2 else "FAIL ") + "the trees and registries linked once (one file, two names), the chains (mutable memory) never; a second pass links nothing")
     ok &= c2
-    with tempfile.TemporaryDirectory() as td:
+    with scratch.block() as td:
         root = Path(td) / "checkout"
         (root / "app").mkdir(parents=True)
         (root / "library").mkdir()
@@ -415,7 +419,7 @@ def _selftest():
     c4 = all_[:len(some_)] == some_ and len(all_) == len(some_) + 2 and all("/superclusters?" in p_ and ("as_of=%d&" % (mx_["ends"][-1] // 1_000_000)) in p_ for _w, p_ in all_[len(some_):]) and not any("/superclusters?" in p_ for _w, p_ in some_)
     print(("PASS " if c4 else "FAIL ") + "a whole suite's warm-up asks what a part of one does and then the trees through every moment, at the world's last candle end; a part of one asks no tree", [w_ for w_, _p in all_][len(some_):])
     ok &= c4
-    with tempfile.TemporaryDirectory() as td:
+    with scratch.block() as td:
         b_ = Path(td) / "bench"
         eb = bench(b_)
         first = {k: (Path(v).read_text(encoding="utf-8") if Path(v).is_file() else sorted(os.listdir(v)) if Path(v).is_dir() else None) for k, v in eb.items() if k in named(b_) and k != "ORCHARD_STATE"}

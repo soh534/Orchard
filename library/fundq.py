@@ -92,11 +92,11 @@ def _selftest():
     under each announcement and a store learned after both - on a clock between the two announcements the second quarter, its guidance and
     its announcement are not known; on a clock past the store's learning, everything is."""
     import os
-    import tempfile
+    import scratch
     import datetime as dt
     import edgar_fin
     import paths
-    td = Path(tempfile.mkdtemp(prefix="orchard-fundq-"))
+    td = Path(scratch.folder(prefix="orchard-fundq-"))
     earn, guid = td / "earn", td / "guid"
     earn.mkdir()
     guid.mkdir()

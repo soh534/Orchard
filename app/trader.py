@@ -1486,7 +1486,7 @@ def _selftest():
     import datetime as _dt
     import rounds as _rounds
     import paths as _pS
-    import tempfile as _tfS
+    import scratch
     import brokers.ibkr as _ibR
     _started_on = _pS.STATE
 
@@ -1505,7 +1505,7 @@ def _selftest():
     # the trouble files are read from paths.STATE or a rig's own root at each ask. Restored at the end, so nothing of a rig can land in the
     # state the process was started on.
     _was = (_pS.STATE, _pS.IBKR, _ibR.IBKR_DIR, SESSION.FILE)
-    _own = Path(_tfS.mkdtemp(prefix="trader-rig-state-")).resolve()
+    _own = Path(scratch.folder(prefix="trader-rig-state-")).resolve()
     _pS.STATE, _pS.IBKR, _ibR.IBKR_DIR, SESSION.FILE = _own, _own / "ibkr", _own / "ibkr", _own / "state" / "session.json"
     _cmd_at = lambda d: XT.stamp(XT.moment(XT.et(d, "08:00")))   # a rig's command acts at 08:00 of its date: after the last day's end, before the next open
     _at = lambda d: XT.stamp(XT.moment(XT.et((_dt.date.fromisoformat(d) + _dt.timedelta(days=1)).isoformat(), "00:30")))   # a rig's cycle runs half an hour after its trading day ended (its midnight)
@@ -1529,7 +1529,7 @@ def _selftest():
     finally:
         _dqB._load = _wasB
     globals()["_broker_names"] = lambda ids, t: list(ids)          # the rig's books name its tapes, already in the broker's words (the dataset's ids are not the rig's subject; this process ends with the rig)
-    import math, random, tempfile, shutil
+    import math, random, scratch, shutil
     ok = True
     def chk(nm, cond, note=""):
         nonlocal ok
@@ -1540,7 +1540,7 @@ def _selftest():
     import saved_strategies as _ssR
     from pathlib import Path as _PathR
     _was_saved = _ssR.PATH
-    _ssR.PATH = _PathR(tempfile.mkdtemp(prefix="trader-rig-")) / "strategies.json"   # the rig's saved strategies (books.rig_saved): every hand book names one
+    _ssR.PATH = _PathR(scratch.folder(prefix="trader-rig-")) / "strategies.json"   # the rig's saved strategies (books.rig_saved): every hand book names one
     for _nm, _r in B.rig_saved().items():
         _ssR.save(_nm, _r, machine=False)
     _homes = []                                                   # every rounds folder a word was said into during the rig, as the call resolved it
@@ -1582,11 +1582,11 @@ def _rig_known(chk, _cmd_at, _at, DAY, tape_of, tape):
     import timeline as TL
     import rounds as _rounds
     import paths as _pK
-    import tempfile
+    import scratch
     quiet = lambda *a: None
     FINE = XT.size_named(1, "minute")
     ref = tape_of({"T": tape[:120]})
-    rootF = tempfile.mkdtemp(prefix="orchard-known-ref-")
+    rootF = scratch.folder(prefix="orchard-known-ref-")
     bk = lambda nm, **kw: B.validate(dict({"name": nm, "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["T"]}, "slots": 1, "capital": 100000}, **kw))
     for b in tape[40:110]:
         cycle(bk("kf"), make_broker(bk("kf"), {}, rootF, data=ref), ref, rootF, _at(b["date"]), log=quiet)
@@ -1602,7 +1602,7 @@ def _rig_known(chk, _cmd_at, _at, DAY, tape_of, tape):
     whole = asked(end + 60 * 10 ** 9)                                  # asked again past it
     ledger_of = lambda root, nm: (Path(root) / nm / "ledger.jsonl").read_bytes()
     # (a) THE 11-21 CASE
-    rootA = tempfile.mkdtemp(prefix="orchard-known-a-")
+    rootA = scratch.folder(prefix="orchard-known-a-")
     for b in tape[40:K]:
         cycle(bk("ka"), make_broker(bk("ka"), {}, rootA, data=short), short, rootA, _at(b["date"]), log=quiet)
     src = short()
@@ -1631,8 +1631,8 @@ def _rig_known(chk, _cmd_at, _at, DAY, tape_of, tape):
     chk("(c) NO CANDLE OF t IS TWO FACTS: the record holding t seen whole with no candle - T did not trade, no mark (None); the record not seen past t-1 - not known yet, never 'no candle'",
         _close_of(TL.Door(TL.Clock(end), none_, B._calendar()), none_, "T", t, end) is None and isinstance(c2, list) and c2[0]["name"] == "T" and c2[0]["asked"] == int(end), str(c2))
     # (d) THE WINDOW, and (g) A COMMAND WHILE THE BOOK WAITS - from the same state, in two folders
-    rootD = tempfile.mkdtemp(prefix="orchard-known-d-")
-    rootG = tempfile.mkdtemp(prefix="orchard-known-g-")
+    rootD = scratch.folder(prefix="orchard-known-d-")
+    rootG = scratch.folder(prefix="orchard-known-g-")
     for b in tape[40:K]:
         for nm, rt in (("kd", rootD), ("kg", rootG)):
             cycle(bk(nm), make_broker(bk(nm), {}, rt, data=short), short, rt, _at(b["date"]), log=quiet)
@@ -1678,7 +1678,7 @@ def _rig_known(chk, _cmd_at, _at, DAY, tape_of, tape):
         wg2 == "ok" and len(oG) == 1 and not any(o["side"] == "BUY" for o in oG[0]["orders"]) and L.replay("kg", 100000, recG).capital == 50000.0
         and all(a["t"] <= b["t"] for a, b in zip(recG, recG[1:])), str((wg2, oG)))
     # (e) NOTHING WRITTEN WHILE WAITING, a book of one strategy on a pick date (its first close: its list picked there)
-    rootE = tempfile.mkdtemp(prefix="orchard-known-e-")
+    rootE = scratch.folder(prefix="orchard-known-e-")
     L.append(rootE, "ke", {"t": tape[K - 1]["date"], "kind": "cmd", "cmd": "resume"})
     beforeE = ledger_of(rootE, "ke")
     we = []
@@ -1694,7 +1694,7 @@ def _rig_known(chk, _cmd_at, _at, DAY, tape_of, tape):
     # (iii) the labels of a standing book's round - none of them reached its decision's read, each stands at t
     at_t1 = XT.stamp(XT.moment(XT.et(t1, "08:30")))                     # the gateway back, the candles come: before t1's open
     no_back = lambda recs: all(a["t"] <= b["t"] for a, b in zip(recs, recs[1:]))
-    rootI = tempfile.mkdtemp(prefix="orchard-stands-i-")
+    rootI = scratch.folder(prefix="orchard-stands-i-")
     bkI = bk("ki", mode="ibkr-paper")
     for b in tape[40:K]:
         cycle(bkI, make_broker(bk("ki"), {}, rootI, data=short), short, rootI, _at(b["date"]), log=quiet)   # the IBKR book's closes before t, its broker a stand-in
@@ -1711,7 +1711,7 @@ def _rig_known(chk, _cmd_at, _at, DAY, tape_of, tape):
     chk("(i) THE GATEWAY NOT READY: an IBKR book skipped by the round while t is not known stands at t - a pause taken then is labeled t, said that the orders follow from the cycle (no error); when the candles come and the gateway returns, t is decided once, no BUY for the paused book",
         wI == {"ki": "gateway not ready - skipped"} and cmdI == [(t, "cmd")] and any("follow from the cycle" in m for m in saidI) and not any("commands:" in m for m in saidI)
         and wI2 == "ok" and len(oI) == 1 and not any(o["side"] == "BUY" for o in oI[0]["orders"]) and [r["kind"] for r in recI if r["t"] == t][-2:] == ["orders", "done"], str((wI, cmdI, saidI, wI2, oI)))
-    rootH = tempfile.mkdtemp(prefix="orchard-stands-ii-")
+    rootH = scratch.folder(prefix="orchard-stands-ii-")
     for b in tape[40:K]:
         cycle(bk("kh"), make_broker(bk("kh"), {}, rootH, data=short), short, rootH, _at(b["date"]), log=quiet)
     L.append(rootH, "kh", {"t": tape[K - 1]["date"], "kind": "halt", "reason": "the rig's halt, after t-1's close"})
@@ -1741,7 +1741,7 @@ def _rig_known(chk, _cmd_at, _at, DAY, tape_of, tape):
         def positions(self): return {"T": (5, 0.0)}
         def settle(self, t_): out, self.fills = self.fills, []; return out
         def executions(self, days=3): return []
-    rootR = tempfile.mkdtemp(prefix="orchard-stands-iii-")
+    rootR = scratch.folder(prefix="orchard-stands-iii-")
     bkR = bk("kr", mode="ibkr-paper")
     L.append(rootR, "kr", {"t": tape[K - 10]["date"], "kind": "fill", "ticker": "T", "side": "BUY", "price": 50.0, "qty": 10, "why": "turn", "coid": "kr_T_old"})   # no fee field: a bare fill
     L.append(rootR, "kr", {"t": tape[K - 1]["date"], "kind": "orders", "from": tape[K - 1]["date"], "at": _at(tape[K - 1]["date"]), "for": t, "orders": []})
@@ -1760,7 +1760,7 @@ def _rig_doors(chk, _at, _cmd_at, bk, tape, K, t, t1, short, whole, oF):
     """THE BOOK'S ROUND, ITS THREE IMPOSSIBLES TRIED: a day closed by a date (R5, R6), a day skipped (R7, the two answers of a day past its
     window), outside trouble halting a book (R1, R2, R3); the book's own contradiction still halts (R4); a fresh process each round (R9).
     Each book has closed t-1 and stands at t; `oF` is t's decision of a book whose data was whole all along."""
-    import tempfile
+    import scratch
     import timeline as TL
     quiet = lambda *a: None
     cal = B._calendar()
@@ -1771,7 +1771,7 @@ def _rig_doors(chk, _at, _cmd_at, bk, tape, K, t, t1, short, whole, oF):
     kind_of = lambda root, nm: (json.loads((Path(root) / nm / "trouble.json").read_text(encoding="utf-8")).get("kind", "no kind written") if (Path(root) / nm / "trouble.json").exists() else None)   # the trouble file's kind, None when there is none
 
     def fresh(nm, mode="sim"):
-        root = str(Path(tempfile.mkdtemp(prefix="orchard-doors-%s-" % nm)) / "books")   # its account beside it (account.root_of), its own
+        root = str(Path(scratch.folder(prefix="orchard-doors-%s-" % nm)) / "books")   # its account beside it (account.root_of), its own
         for b in tape[40:K]:
             cycle(bk(nm), make_broker(bk(nm), {}, root, data=whole), whole, root, _at(b["date"]), log=quiet)
         return root, bk(nm, mode=mode)
@@ -1993,7 +1993,7 @@ def _rig_doors(chk, _at, _cmd_at, bk, tape, K, t, t1, short, whole, oF):
     real_make = globals()["make_broker"]
     f1 = {}
     for kind, ex in (("error", RuntimeError("the rig's broker cannot be made")), ("halt", B.Halt("the rig's contradiction at the making"))):
-        base_ = Path(tempfile.mkdtemp(prefix="orchard-f1-")) / "books"
+        base_ = Path(scratch.folder(prefix="orchard-f1-")) / "books"
         ra, _b = fresh("f1a"); rb, _b = fresh("f1b")
         shutil.copytree(Path(ra) / "f1a", base_ / "f1a"); shutil.copytree(Path(rb) / "f1b", base_ / "f1b")
         fa, fb = bk("f1a"), bk("f1b")
@@ -2029,7 +2029,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     import datetime as _dt
     import rounds as _rounds
     import paths as _pS
-    import math, random, tempfile, shutil
+    import math, random, scratch, shutil
     _asked_rig(chk)
     rg = random.Random(3); px = 80.0; tape = []
     sess = B._calendar().dates; k0 = sess.index("2025-01-02")
@@ -2039,7 +2039,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     _rig_known(chk, _cmd_at, _at, DAY, tape_of, tape)
     by_date = {b["date"]: i for i, b in enumerate(tape)}
     bars_of = tape_of({"T": tape})
-    root = tempfile.mkdtemp(prefix="orchard-trader-")
+    root = scratch.folder(prefix="orchard-trader-")
     book = B.validate({"name": "t1", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
     brokers = {}; quiet = lambda *a: None
     for t in [b["date"] for b in tape[40:]]:
@@ -2066,7 +2066,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
         trades == want and len(want) >= 5, "first difference " + str(next(((a, b) for a, b in zip(trades, want) if a != b), None)) + " got %d want %d" % (len(trades), len(want)))
     # model decides at each week's last close; the trades are the engine's own whose entry was decided from the book's first close on
     bookW = B.validate({"name": "tw", "rule": B.SAVED_RULE + "turn closes weekly 2", "res": "1W", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
-    rootW1 = tempfile.mkdtemp(prefix="orchard-traderW-"); brokersW = {}
+    rootW1 = scratch.folder(prefix="orchard-traderW-"); brokersW = {}
     tapeW = []; pxW = 80.0; rgW = random.Random(5); kW = sess.index("2023-01-03")
     for i in range(700):                                          # a trend that turns every few months under daily noise: the weekly swings trade on it
         o = pxW * (1 + rgW.gauss(0, 0.007)); c = o * (1 + 0.02 * math.sin(i / 11.0) + rgW.gauss(0, 0.012))
@@ -2110,7 +2110,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
         p_h = wk_px[(_dt.date.fromisoformat(sess[k_h]) - _dt.date(2023, 1, 9)).days // 7]
         tapeH.append({"date": sess[k_h], "o": p_h, "h": p_h, "l": p_h, "c": p_h}); k_h += 1
     bookH = B.validate({"name": "th", "rule": B.SAVED_RULE + "turn weekly 10 %", "res": "1W", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
-    rootH = tempfile.mkdtemp(prefix="orchard-traderH-"); barsH = tape_of({"T": tapeH})
+    rootH = scratch.folder(prefix="orchard-traderH-"); barsH = tape_of({"T": tapeH})
     for t in [b["date"] for b in tapeH]:
         cycle(bookH, make_broker(bookH, {}, rootH, data=barsH), barsH, rootH, _at(t), log=quiet)
     wk_of = lambda d: (_dt.date.fromisoformat(d) - _dt.date(2023, 1, 9)).days // 7
@@ -2125,7 +2125,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
         said_old = str(e)
     chk("A HAND WEEKLY BOOK NAMING A SAVED RULE: cycled every session it buys at week 4's first open (120) and sells at week 6's (105), the reasons the rule's (entry, signal); a book naming a swing spec is refused in words",
         fillsH == [(4, "BUY", 120.0, "entry"), (6, "SELL", 105.0, "signal")] and datesH == [first_of(4), first_of(6)] and said_old is not None and "a book names a saved strategy" in said_old, (fillsH, datesH, said_old))
-    root3 = tempfile.mkdtemp(prefix="orchard-trader3-")
+    root3 = scratch.folder(prefix="orchard-trader3-")
     for t in [b["date"] for b in tape[40:]]:
         cycle(book, make_broker(book, {}, root3, data=bars_of), bars_of, root3, _at(t), log=quiet)         # a FRESH process every day: the sim broker rebuilt from the ledger alone
     fills3 = [(r["t"], r["side"], round(r["price"], 6), r["qty"]) for r in L.read(root3, "t1") if r["kind"] == "fill"]
@@ -2152,13 +2152,13 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     n0 = len(recs); cycle(book, make_broker(book, brokers, root, data=bars_of), bars_of, root, _at(tape[-1]["date"]), log=quiet)
     chk("a date already done is a no-op", len(L.read(root, "t1")) == n0)
     # commands: pause drops the buys, resume brings them back, remove sells at the next open
-    root2 = tempfile.mkdtemp(prefix="orchard-trader2-"); brokers2 = {}
+    root2 = scratch.folder(prefix="orchard-trader2-"); brokers2 = {}
     for t in [b["date"] for b in tape[40:200]]:
         cycle(book, make_broker(book, brokers2, root2, data=bars_of), bars_of, root2, _at(t), log=quiet)
     # THE WINDOW IN THE CYCLE (2026-10-02: a book's first cycle for the close of 10-01 ran at 09:50 on 10-02, IBKR refused its market-on-open
     # orders and the mirror booked them at that morning's open): the cycle for a close run after the next open places nothing, is not a halt,
     # and the cycle of the next close trades as ever
-    rootL = tempfile.mkdtemp(prefix="orchard-late-"); brokersL = {}; saidL = []
+    rootL = scratch.folder(prefix="orchard-late-"); brokersL = {}; saidL = []
     for t in [b["date"] for b in tape[40:200]]:
         cycle(book, make_broker(book, brokersL, rootL, data=bars_of), bars_of, rootL, _at(t), log=quiet)
     tL, tN = tape[200]["date"], tape[201]["date"]
@@ -2185,7 +2185,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     st2 = L.load_state(root2, "t1", 100000)
     chk("remove: the book is removed, holds nothing, and its last sell (if it held) was at the open, why removed", st2.status == "removed" and st2.positions == {} and all(r["why"] == "removed" for r in L.read(root2, "t1") if r["kind"] == "fill" and r["t"] >= tape[231]["date"] and r["side"] == "SELL"))
     # REMOVED WHILE HOLDING (2026-10-02: both paper books removed holding, their sells never placed - the cycle returned at once for a removed book)
-    rootH = tempfile.mkdtemp(prefix="orchard-trader-rm-"); brokersH = {}
+    rootH = scratch.folder(prefix="orchard-trader-rm-"); brokersH = {}
     kH = None
     for i in range(40, len(tape) - 3):
         cycle(book, make_broker(book, brokersH, rootH, data=bars_of), bars_of, rootH, _at(tape[i]["date"]), log=quiet)
@@ -2206,7 +2206,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     # THE PLACE DOOR: a broker failure at placing, after the orders record is written, is never a halt - the day is closed (done), the
     # trouble said, and the simulator rebuilt from the ledger at its next ask rests the record's orders (nothing lost)
     td = next(r["from"] for r in recs if r["kind"] == "orders" and r["orders"] and by_date[r["from"]] >= 120)   # a date the plain run rested at least one order on
-    root4 = tempfile.mkdtemp(prefix="orchard-trader4-"); brokers4 = {}
+    root4 = scratch.folder(prefix="orchard-trader4-"); brokers4 = {}
     for t in [b["date"] for b in tape[40:by_date[td]]]:
         cycle(book, make_broker(book, brokers4, root4, data=bars_of), bars_of, root4, _at(t), log=quiet)
     class _Failing:
@@ -2221,7 +2221,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     chk("THE PLACE DOOR, the simulator: a placing that fails after the orders record is written is no halt - the record stands, the day is closed (done), the error said and in the trouble file; the broker rebuilt from the ledger rests exactly the record's orders",
         r4 == "ok" and not halt4 and [r["kind"] for r in recs4[-2:]] == ["orders", "done"] and recs4[-2]["from"] == td and L.load_state(root4, "t1", 100000).status == "running"
         and rest4 == sorted(od["coid"] for od in recs4[-2]["orders"]) and rest4 and tj4.exists() and "IBKR refused" in tj4.read_text(encoding="utf-8") and any("stand in the ledger" in m for m in said4), str((r4, recs4[-3:], rest4, said4[-2:])))
-    root5 = tempfile.mkdtemp(prefix="orchard-trader5-"); brokers5 = {}
+    root5 = scratch.folder(prefix="orchard-trader5-"); brokers5 = {}
     for t in [b["date"] for b in tape[40:by_date[td]]]:
         cycle(book, make_broker(book, brokers5, root5, data=bars_of), bars_of, root5, _at(t), log=quiet)
     class _NotYet:
@@ -2269,7 +2269,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
                 return []
             self.given = True
             return [B.Fill(t=t, ticker="SPHB", side="BUY", price=152.42, qty=100, why="reentry", coid="ip_SPHB_20260925_reentry"), B.Fill(t=t, ticker="SPHB", side="BUY", price=152.54, qty=557, why="reentry", coid="ip_SPHB_20260925_reentry")]
-    root5 = Path(tempfile.mkdtemp(prefix="orchard-fills-"))
+    root5 = Path(scratch.folder(prefix="orchard-fills-"))
     bp = B.validate({"name": "ip", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(root5, "ip", {"t": "2026-09-24", "kind": "orders", "for": "2026-09-25", "orders": [], "from": "2026-09-24"})
     stub = _Stub()
@@ -2293,7 +2293,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     chk("a fill recorded without its fee gets one fee record when the broker lists the execution's commission; the cash pays it; a second round appends nothing",
         r3 == {"ip": 2} and sum(1 for r in L.read(root5, "ip") if r["kind"] == "fee") == 2 and abs(st6.cash - (100000 - 100 * 152.42 - 557 * 152.54 - 3.285)) < 1e-6 and r4 == {"ip": 0}, (r3, r4, st6.cash))
     # the drop rule and the others' holdings, on a sim book with a constant list that shrinks
-    root6 = Path(tempfile.mkdtemp(prefix="orchard-drop-"))
+    root6 = Path(scratch.folder(prefix="orchard-drop-"))
     bd = B.validate({"name": "dr", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["X", "Y"]}, "slots": 2, "capital": 100000, "mode": "sim"})
     L.append(root6, "dr", {"t": "2026-09-24", "kind": "orders", "for": "2026-09-25", "from": "2026-09-24", "at": "20260924-16:00:00",
                            "orders": [B.to_dict(B.Order(ticker="Y", side="BUY", type="MOO", level=None, qty=100, why="turn", coid="dr_Y_20260925_turn"))]})
@@ -2313,12 +2313,12 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
         def resting(self): return []
         def place(self, t, orders, at): pass
         def cancel(self, tickers): pass
-    root7 = Path(tempfile.mkdtemp(prefix="orchard-others-"))
+    root7 = Path(scratch.folder(prefix="orchard-others-"))
     L.append(root7, "dr", {"t": "2026-09-24", "kind": "orders", "for": "2026-09-25", "orders": [], "from": "2026-09-24"})
     L.append(root7, "dr", {"t": "2026-09-25", "kind": "fill", "ticker": "Y", "side": "BUY", "price": 50.0, "qty": 100, "why": "turn", "coid": "dr_Y_20260925_turn"})
     L.append(root7, "dr", {"t": "2026-09-25", "kind": "done"})
     r7 = cycle(bd, _Acct(), bars6, root7, _at("2026-09-28"), log=lambda m: None, others=lambda: {"Y": 300})
-    root8 = Path(tempfile.mkdtemp(prefix="orchard-others2-"))                 # the same ledger again, fresh: the first cycle marked the date done
+    root8 = Path(scratch.folder(prefix="orchard-others2-"))                 # the same ledger again, fresh: the first cycle marked the date done
     for rec in L.read(root7, "dr"):
         if rec["kind"] in ("orders", "fill") and rec["t"] <= "2026-09-25":
             L.append(root8, "dr", rec)
@@ -2327,7 +2327,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     chk("the cycle subtracts the other books' holdings on the account: 400 at the account less 300 elsewhere = this book's 100 (ok); with nothing else claimed it disagrees - the close waits, nothing written (the reconcile's rule decides)",
         r7 != "halted" and r7b == "positions differ - waiting" and not [r for r in L.read(root8, "dr") if r["t"] == "2026-09-28"], (r7, r7b))
     # THE CAPITAL COMMAND ACTS THE ROUND IT ARRIVES (2026-09-29): the record, the resting entry re-sized, the held name's resize owed at the next open, the exits at the cover
-    root9 = Path(tempfile.mkdtemp(prefix="orchard-capital-"))
+    root9 = Path(scratch.folder(prefix="orchard-capital-"))
     bc = B.validate({"name": "cp", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["Y", "Z"]}, "slots": 2, "capital": 10000, "mode": "sim"})
     rowsYZ = [{"date": d, "o": 50.0, "h": 51.0, "l": 49.0, "c": 50.0} for d in ("2026-09-23", "2026-09-24", "2026-09-25")]
     barsYZ = tape_of({"Y": rowsYZ, "Z": rowsYZ})
@@ -2381,7 +2381,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
         def positions(self): return {tk: (q, 0.0) for tk, q in self.pos.items()}
         def settle(self, t): out, self.fills = self.fills, []; return out
         def executions(self, days=3): return list(self.exs)
-    rootR = Path(tempfile.mkdtemp(prefix="orchard-reconcile-"))
+    rootR = Path(scratch.folder(prefix="orchard-reconcile-"))
     br = B.validate({"name": "rc", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB", "HOOD"]}, "slots": 2, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootR, "rc", {"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 152.52, "qty": 657, "why": "reentry", "coid": "rc_SPHB_20260924a6_reentry", "fee": 3.29})
     intentR = [{"ticker": "HOOD", "side": "BUY", "type": "STP", "level": 123.0, "qty": 16, "why": "reentry", "pct": None, "floor": None, "coid": "rc_HOOD_20260925_reentry", "children": [{"type": "TRAIL", "pct": 0.02, "floor": 123.0, "why": "trail", "qty": 16}, {"type": "STP", "level": 113.63, "why": "swing-end", "qty": 16}]},
@@ -2429,7 +2429,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
         rr4.get("rc:sync") == "positions differ" and st4.status == "running" and rr5.get("rc:sync") == "halted" and st5.status == "halted" and "KLAC" in st5.reason and "(5" not in st5.reason.replace("(0, 5)", "") , str(rr4) + str(rr5) + st5.reason)
     # A PAPER BOOK REMOVED WHILE HOLDING (2026-10-02): the fills round settles it and its reconcile places the removal's sale; once the sale
     # is filled the book is flat and skipped
-    rootX = Path(tempfile.mkdtemp(prefix="orchard-removed-"))
+    rootX = Path(scratch.folder(prefix="orchard-removed-"))
     bxr = B.validate({"name": "rm", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootX, "rm", {"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 150.0, "qty": 100, "why": "turn", "coid": "rm_SPHB_20260924_turn", "fee": 1.0})
     L.append(rootX, "rm", {"t": "2026-09-25", "kind": "done"})
@@ -2447,7 +2447,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
         placedX == ["rm_SPHB_20260925a2_removed"] and x1.get("rm:sync") == "synced" and x2.get("rm") == 1 and stX.status == "removed" and stX.positions == {} and x3 == {} and len(fx.placed) == nX,
         str((placedX, x1, x2, x3, stX.status, stX.positions, saidX[-4:])))
     # a short: halted at once, its flatten queued for the account layer (once)
-    rootS = Path(tempfile.mkdtemp(prefix="orchard-short-"))
+    rootS = Path(scratch.folder(prefix="orchard-short-"))
     bs = B.validate({"name": "sh", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootS, "sh", {"t": "2026-09-28", "kind": "fill", "ticker": "SPHB", "side": "SELL", "price": 150.11, "qty": 657, "why": "trail", "coid": "sh_SPHB_20260925_trail", "fee": 5.0})
     fs = _FakeBroker(); fs.pos = {"SPHB": -657}
@@ -2458,7 +2458,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     chk("a short in the ledger: the book halts at once, its flatten is queued for the account layer once, and a halted book is left to the account layer next round",
         rs1.get("sh:sync") == "halted" and cmds == [{"cmd": "flatten", "book": "sh", "ticker": "SPHB"}] and L.replay("sh", 100000, L.read(rootS, "sh")).status == "halted" and cmds2 == cmds and "sh:sync" not in rs2, str(rs1) + str(cmds))
     # an account-mate that cannot be replayed: this book waits, said, no halt
-    rootW = Path(tempfile.mkdtemp(prefix="orchard-wait-"))
+    rootW = Path(scratch.folder(prefix="orchard-wait-"))
     bw = B.validate({"name": "wa", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     bm = B.validate({"name": "wb", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootW, "wb", {"t": "2026-09-28", "kind": "fill", "ticker": "SPHB", "side": "X", "price": 1.0, "qty": 1, "why": "?", "coid": "wb_SPHB_x"})   # a side that is neither: a corrupt ledger
@@ -2467,7 +2467,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     tkW = json.loads((rootW / "wb" / "trouble.json").read_text(encoding="utf-8")).get("kind") if (rootW / "wb" / "trouble.json").exists() else None
     chk("an account-mate whose ledger cannot be replayed: the book waits, said each round, no halt record; the corrupt mate itself is said in trouble, of kind ledger", rw.get("wa:sync") == "waiting" and any("waits: wb" in m for m in saidW) and not any(r["kind"] == "halt" for r in L.read(rootW, "wa")) and tkW == "ledger" and not (rootW / "wa" / "trouble.json").exists(), str(rw) + str(saidW[-2:]) + str(tkW))
     # a fee beyond the broker's reach: recorded once as unknown, the round quiet after
-    rootF = Path(tempfile.mkdtemp(prefix="orchard-fee-"))
+    rootF = Path(scratch.folder(prefix="orchard-fee-"))
     bf = B.validate({"name": "fe", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootF, "fe", {"t": "2026-09-15", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 150.0, "qty": 10, "why": "turn", "coid": "fe_SPHB_20260914_turn"})
     ff = _FakeBroker(); saidF = []
@@ -2475,7 +2475,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     fees = [r for r in L.read(rootF, "fe") if r["kind"] == "fee"]
     chk("a fill beyond the broker's three-day reach gets one fee record of unknown, said once; the next round asks nothing more", n1 == 1 and n2 == 0 and len(fees) == 1 and fees[0]["fee"] is None and "reach" in fees[0]["note"] and len(saidF) == 1, str(fees) + str(saidF))
     # TROUBLE ENDS WHEN THE ROUND GOES THROUGH (2026-09-29): a book whose fills round failed (the session dropped) is in trouble until a round succeeds - not until tomorrow's cycle
-    rootT = Path(tempfile.mkdtemp(prefix="orchard-trouble-"))
+    rootT = Path(scratch.folder(prefix="orchard-trouble-"))
     bt = B.validate({"name": "tr", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootT, "tr", {"t": "2026-09-25", "kind": "done"})
     class _Dead:
@@ -2488,7 +2488,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     chk("the next round goes through: its start clears the trouble (begin) and nothing writes it again - the file gone", not tj.exists())
     # ONE ROUND WITH THE GATEWAY NOT READY (2026-09-29): the account round and the IBKR books' fills round wait, said by the marker, no 401; the sim books cycle
     import paths as _paths
-    rootG = Path(tempfile.mkdtemp(prefix="orchard-round-"))
+    rootG = Path(scratch.folder(prefix="orchard-round-"))
     bg = B.validate({"name": "gs", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "sim", "repick": "never"})
     bi = B.validate({"name": "gi", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     dG = round_close()                                                 # both books have closed the newest ended day: each stands at the next, not ended - nothing to decide
@@ -2525,7 +2525,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     chk("the same word again is not said again", len(said) == 1)
     chk("a lost session is not ready, said as its own word", not gateway_ready([ibk], log=said.append, fact=dict(good, authenticated=False, phase="lost", why="session ended")) and len(said) == 2 and "lost" in said[1])
     chk("ready again: quiet, and the next trouble will be said afresh", gateway_ready([ibk], log=said.append, fact=good) and _SESSION_SAID["word"] is None)
-    root6 = tempfile.mkdtemp(prefix="orchard-trader-")
+    root6 = scratch.folder(prefix="orchard-trader-")
 
     class _NotAnswering:                                               # each round the broker does not answer in another of the ways its client names
         def __init__(self, words):
@@ -2542,7 +2542,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     class _OrderUnanswered(_FakeBroker):                               # the reconcile's placing (a write) unanswered: raised as ibind raised it - the broker may have taken it
         def place(self, t, orders, at):
             raise TimeoutError("Reached max retries (3) for POST https://127.0.0.1:5000/v1/api/iserver/account/DU1/orders")
-    rootO = Path(tempfile.mkdtemp(prefix="orchard-write-"))
+    rootO = Path(scratch.folder(prefix="orchard-write-"))
     bo = B.validate({"name": "wo", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootO, "wo", {"t": "2026-09-25", "kind": "orders", "from": "2026-09-25", "at": "20260925-16:00:00", "for": "2026-09-28", "orders": [B.to_dict(B.Order(ticker="SPHB", side="BUY", type="STP", level=150.0, qty=10, why="turn", coid="wo_SPHB_20260925_turn"))]})
     L.append(rootO, "wo", {"t": "2026-09-25", "kind": "done"})
@@ -2551,13 +2551,13 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     tjO = rootO / "wo" / "trouble.json"
     chk("AN ORDER UNANSWERED STAYS LOUD: the reconcile's placing times out (a write: the broker may have taken it) - an error nobody foresaw, the trouble file of kind error, as before",
         tjO.exists() and json.loads(tjO.read_text(encoding="utf-8")).get("kind") == "error" and "TimeoutError" in tjO.read_text(encoding="utf-8"), (saidO[-2:], tjO.read_text(encoding="utf-8") if tjO.exists() else "no file"))
-    rootAc = Path(tempfile.mkdtemp(prefix="orchard-acct-")) / "books"
+    rootAc = Path(scratch.folder(prefix="orchard-acct-")) / "books"
     saidAc = []
     outAc = [account_round([ibk], {"account": _NotAnswering("GET iserver/account/trades: it answered 503 :: ExternalBrokerError: response error :: 503 :: Service Unavailable")}, str(rootAc), t="2026-09-25", log=saidAc.append) for _ in range(2)]
     chk("THE BROKER NOT ANSWERING THE ACCOUNT ROUND: said each round as the broker not answering, nothing done, nothing written",
         outAc == [[], []] and len(saidAc) == 2 and all(m.startswith("[account] the broker did not answer") for m in saidAc) and not (A.root_of(rootAc) / "ledger.jsonl").exists(), saidAc)
     # THE MIRROR IN THE ROUND (2026-09-29)
-    rootM = tempfile.mkdtemp(prefix="orchard-trader-")
+    rootM = scratch.folder(prefix="orchard-trader-")
     bpm = B.validate({"name": "mp", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["T"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     mm = B.mirror_of(bpm)
     entryM = B.Order(ticker="T", side="BUY", type="MOO", level=None, qty=10, why="turn", coid="mp.mirror_T_20260925_turn", children=[{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.02, "floor": None, "why": "trail", "qty": 10}])
@@ -2587,7 +2587,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     chk("after a restart the mirror's sim is rebuilt from its ledger and resumes after the last fill of the day: nothing fills twice", o4 == {mm.name: 0} and sum(1 for r in L.read(rootM, mm.name) if r["kind"] == "fill") == 1)
     chk("the trader runs every IBKR book with its mirror", [b.name for b in B.with_mirrors([bpm])] == ["mp", "mp.mirror"])
     # A COMMAND IS ACTED ON THE ROUND IT ARRIVES (2026-09-29): every kind, the capital included
-    rootC = tempfile.mkdtemp(prefix="orchard-trader-")
+    rootC = scratch.folder(prefix="orchard-trader-")
     bcm = B.validate({"name": "cm", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
     L.append(rootC, "cm", {"t": "2026-09-28", "kind": "orders", "from": "2026-09-28", "at": "20260929-00:30:00", "for": "2026-09-29", "orders": []})
     L.append(rootC, "cm", {"t": "2026-09-28", "kind": "done"}); L.append(rootC, "cm", {"t": "2026-09-28", "kind": "halt", "reason": "a check that tripped"})
@@ -2605,7 +2605,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     a3 = act_commands([bcm], {}, rootC, _cmd_at("2026-09-29"), log=saidC.append, data=lambda: TL.TapeSource.of_records({"T": [TL.rig_asked_rows(DAY, [], XT.et("2026-09-29", "08:00"), "2026-09-28")]}))
     chk("an unknown command is said and left, nothing enters the ledger", a3 == {} and any("not one of" in m for m in saidC) and not any(r["kind"] == "cmd" and r["cmd"] == "explode" for r in L.read(rootC, "cm")), str(saidC[-1:]))
     # THE BOOK FOLLOWS THE MODEL (2026-09-29): the model out at the close while the book holds -> sold at the next open
-    rootF = tempfile.mkdtemp(prefix="orchard-trader-")
+    rootF = scratch.folder(prefix="orchard-trader-")
     bf = B.validate({"name": "fl", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["T"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootF, "fl", {"t": "2026-09-25", "kind": "pick", "names": ["T"]}); L.append(rootF, "fl", {"t": "2026-09-25", "kind": "done"})
     L.append(rootF, "fl", {"t": "2026-09-28", "kind": "fill", "ticker": "T", "side": "BUY", "price": 100.0, "qty": 10, "why": "turn", "coid": "fl_T_20260925_turn"})
@@ -2633,18 +2633,18 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
         B.alpha = model_out
         bk1 = _Bk({"T": (10, 100.0)})
         w1 = cycle(bf, bk1, dataF, rootF, _at("2026-09-28"), log=saidF.append)
-        rootF2 = tempfile.mkdtemp(prefix="orchard-trader-")
+        rootF2 = scratch.folder(prefix="orchard-trader-")
         L.append(rootF2, "fl", {"t": "2026-09-25", "kind": "pick", "names": ["T"]}); L.append(rootF2, "fl", {"t": "2026-09-25", "kind": "done"})
         B.alpha = model_in
         bk2 = _Bk({})
         w2 = cycle(bf, bk2, dataF, rootF2, _at("2026-09-28"), log=saidF.append)
-        rootF4 = tempfile.mkdtemp(prefix="orchard-trader-")
+        rootF4 = scratch.folder(prefix="orchard-trader-")
         L.append(rootF4, "fl", {"t": "2026-09-25", "kind": "pick", "names": ["T"]}); L.append(rootF4, "fl", {"t": "2026-09-25", "kind": "done"})
         B.alpha = model_leaving
         bk4 = _Bk({})
         w4 = cycle(bf, bk4, dataF, rootF4, _at("2026-09-28"), log=saidF.append)
         shutil.rmtree(rootF4, ignore_errors=True)
-        rootF3 = tempfile.mkdtemp(prefix="orchard-trader-")
+        rootF3 = scratch.folder(prefix="orchard-trader-")
         L.append(rootF3, "fl", {"t": "2026-09-25", "kind": "pick", "names": ["T"]})
         L.append(rootF3, "fl", {"t": "2026-09-28", "kind": "orders", "for": "2026-09-29", "from": "2026-09-28", "orders": [B.to_dict(B.Order(ticker="T", side="BUY", type="STP", level=100.0, qty=10, why="turn", coid="fl_T_20260928_turn", children=[{"side": "SELL", "type": "STP", "level": 95.0, "pct": None, "floor": None, "why": "swing-end", "qty": 10}]))]})
         L.append(rootF3, "fl", {"t": "2026-09-28", "kind": "done"})
@@ -2686,7 +2686,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
 
     def rounds_n(name, plan, rounds, cmds=()):                         # plan: close -> the model's state; rounds: the closes the book's round runs on; cmds: (close, cmd) entered after that close's round
         stateN.clear(); stateN.update(plan)
-        rootN = tempfile.mkdtemp(prefix="orchard-trader-")
+        rootN = scratch.folder(prefix="orchard-trader-")
         L.append(rootN, name, {"t": "2026-09-25", "kind": "pick", "names": ["T"]}); L.append(rootN, name, {"t": "2026-09-25", "kind": "done"})
         bN = B.validate({"name": name, "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["T"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
         out = {}
@@ -2723,7 +2723,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     chk("(c) ...an entry that becomes true at the first close after the resume is bought at its open",
         outC2[dN[1]][1] == [] and outC2[dN[2]][0] == "ok" and [o[:4] for o in outC2[dN[2]][1]] == [("BUY", "MOO", 1000, "turn")] and ordC2 == [(dN[2], "BUY", "turn")], str((outC2, ordC2)))
     # THE NAME FROM THE ROW; A SET PLACED AGAIN WITHOUT ITS FILLED PARENT; A PAUSED BOOK RECONCILED (2026-09-29)
-    rootU = Path(tempfile.mkdtemp(prefix="orchard-trader-"))
+    rootU = Path(scratch.folder(prefix="orchard-trader-"))
     bu = B.validate({"name": "u_book", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["HOOD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     kidsU = [{"side": "SELL", "type": "STP", "level": 95.0, "pct": None, "floor": None, "why": "swing-end", "qty": 10}, {"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.02, "floor": None, "why": "trail", "qty": 10}]
     L.append(rootU, "u_book", {"t": "2026-09-25", "kind": "pick", "names": ["HOOD"]})
@@ -2736,7 +2736,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     syncU = [r for r in L.read(rootU, "u_book") if r["kind"] == "sync"]
     chk("a book named with an underscore, a child missing under a filled parent: the name comes from the row (HOOD, not 'book'); the set is placed again as the two exits alone, under the children's ids - the filled parent is never placed again",
         wu == "synced" and syncU and syncU[-1].get("replaced") == ["HOOD"] and fu.placed and fu.placed[-1][1] == ["u_book_HOOD_20260925_turn_c0_swingend", "u_book_HOOD_20260925_turn_c1_trail"], str((wu, syncU[-1:], fu.placed[-1:])))
-    rootP = Path(tempfile.mkdtemp(prefix="orchard-trader-"))
+    rootP = Path(scratch.folder(prefix="orchard-trader-"))
     bpz = B.validate({"name": "pz", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["HOOD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootP, "pz", {"t": "2026-09-25", "kind": "done"}); L.append(rootP, "pz", {"t": "2026-09-26", "kind": "cmd", "cmd": "pause"})
     L.append(rootP, "pz", {"t": "2026-09-26", "kind": "orders", "for": "2026-09-28", "from": "2026-09-25", "orders": []})
@@ -2744,7 +2744,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     wp = reconcile_book(bpz, fpz, rootP, "2026-09-26", {}, at=XT.stamp(XT.moment(XT.et("2026-09-26", "15:59"))), log=lambda m: None)
     chk("a paused book is reconciled too: the entry still resting at the broker is not in the intent (no entries while paused) - cancelled", wp == "synced" and fpz.cancelled == ["pz_HOOD_20260925_turn"] and fpz.live == [], str((wp, fpz.cancelled)))
     # THE ENTRY DAY'S TRAIL UNDER THE FILL, PLACED AGAIN; A LAGGING POSITIONS VIEW IS NOT A DISAGREEMENT (2026-09-29)
-    rootV = Path(tempfile.mkdtemp(prefix="orchard-trader-"))
+    rootV = Path(scratch.folder(prefix="orchard-trader-"))
     bv = B.validate({"name": "v_book", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["AMAT"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     kidsV = [{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.0158, "floor": None, "why": "trail", "qty": 4}, {"side": "SELL", "type": "STP", "level": 456.88, "pct": None, "floor": None, "why": "swing-end", "qty": 4}]
     L.append(rootV, "v_book", {"t": "2026-09-28", "kind": "pick", "names": ["AMAT"]})
@@ -2760,7 +2760,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
         trailV is not None and abs(trailV.level - 498.32) < 1e-9 and fv.placed and fv.placed[-1][1] == ["v_book_AMAT_20260928_reentry_c0_trail", "v_book_AMAT_20260928_reentry_c1_swingend"], str((fv.placed[-1:], [(o.coid, o.level) for o in fv.live])))
     chk("the positions view missing a name bought today, two rounds running: said as the view lagging, the book never halted", wv1 == "positions lag" and wv2 == "positions lag" and L.replay("v_book", 100000.0, L.read(rootV, "v_book")).status == "running", str((wv1, wv2)))
     # A RESUME WITH A NAME BOUGHT TODAY: the filled entry's row is a fact, not a new buy (2026-09-29, the halt "a buy for AMAT while it is held")
-    rootW2 = tempfile.mkdtemp(prefix="orchard-trader-")
+    rootW2 = scratch.folder(prefix="orchard-trader-")
     bw2 = B.validate({"name": "w2", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["T"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootW2, "w2", {"t": "2026-09-25", "kind": "pick", "names": ["T"]})
     L.append(rootW2, "w2", {"t": "2026-09-28", "kind": "orders", "for": "2026-09-29", "from": "2026-09-28", "orders": [B.to_dict(B.Order(ticker="T", side="BUY", type="STP", level=100.0, qty=10, why="turn", coid="w2_T_20260928_turn", children=[{"side": "SELL", "type": "STP", "level": 95.0, "pct": None, "floor": None, "why": "swing-end", "qty": 10}]))]})
@@ -2773,7 +2773,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     chk("a resume while T, bought this morning, is held: the filled entry's row stands in the new record as a fact (its children hang on it) and the book runs - no 'buy while held' halt",
         aw2 == {"w2": ["resume"]} and stW2.status == "running" and [o["coid"] for o in lastW2["orders"]] == ["w2_T_20260928_turn"] and lastW2["t"] == "2026-09-29", str((aw2, stW2.status, stW2.reason, [o["coid"] for o in lastW2["orders"]])))
     # A MATE'S SALE STILL SHOWING IN THE VIEW LANDS ON THIS BOOK: the lag rule is the account's (2026-09-30)
-    rootX = Path(tempfile.mkdtemp(prefix="orchard-trader-"))
+    rootX = Path(scratch.folder(prefix="orchard-trader-"))
     bx = B.validate({"name": "x_flat", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     by = B.validate({"name": "y_mate", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["TER"]}, "slots": 1, "capital": 30000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootX, "x_flat", {"t": "2026-09-29", "kind": "done"}); L.append(rootX, "x_flat", {"t": "2026-09-29", "kind": "orders", "for": "2026-09-30", "from": "2026-09-29", "orders": []})
@@ -2786,7 +2786,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     chk("a flat book sees the mate's sold TER (0 held, 5 in the view) two rounds running: the view lagging on a name the account traded today - never a halt", wx1 == "positions lag" and wx2 == "positions lag" and L.replay("x_flat", 100000.0, L.read(rootX, "x_flat")).status == "running", str((wx1, wx2)))
     # PICKED UP FROM THE LEDGER ALONE (2026-10-03, the halt after a restart): TONIGHT'S CASE - a close decided and refused by the broker,
     # the book halted, resumed in the NEXT session (the command dated after the close), then a fresh process asks the close again
-    rootN = tempfile.mkdtemp(prefix="orchard-trader-n-"); brokersN = {}
+    rootN = scratch.folder(prefix="orchard-trader-n-"); brokersN = {}
     for t in [b["date"] for b in tape[40:by_date[td]]]:
         cycle(book, make_broker(book, brokersN, rootN, data=bars_of), bars_of, rootN, _at(t), log=quiet)
     wN0 = cycle(book, _Failing(make_broker(book, brokersN, rootN, data=bars_of)), bars_of, rootN, _at(td), log=quiet)
@@ -2803,7 +2803,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     wN2 = cycle(book, make_broker(book, {}, rootN, data=bars_of), bars_of, rootN, _at(tn), log=quiet)
     chk("...and the resume's session's own close is cycled as ever (its orders record written)", wN2 != "halted" and any(r["kind"] == "orders" and r["from"] == tn for r in L.read(rootN, "t1")), wN2)
     # A CLOSE HALTED BEFORE IT WAS DECIDED (the risk stage's veto, before the orders record), asked every round while halted, resumed in the next session
-    rootQ = tempfile.mkdtemp(prefix="orchard-trader-q-"); brokersQ = {}
+    rootQ = scratch.folder(prefix="orchard-trader-q-"); brokersQ = {}
     for t in [b["date"] for b in tape[40:by_date[td]]]:
         cycle(book, make_broker(book, brokersQ, rootQ, data=bars_of), bars_of, rootQ, _at(t), log=quiet)
     _risk = B.risk
@@ -2849,7 +2849,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     at_l = lambda hhmm, ss=0: XT.stamp(XT.moment(XT.et(day_l, hhmm, ss)))
 
     def book_l(name, side="BUY", status=None):
-        rootL = Path(tempfile.mkdtemp(prefix="orchard-late-"))
+        rootL = Path(scratch.folder(prefix="orchard-late-"))
         bk = B.validate({"name": name, "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["XOM"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
         if side == "SELL":
             L.append(rootL, name, {"t": "2026-09-25", "kind": "fill", "ticker": "XOM", "side": "BUY", "price": 170.0, "qty": 13, "why": "entry", "coid": name + "_XOM_1_entry", "fee": 0.0})
@@ -2954,7 +2954,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     clock_q, said_q = [XT.et(day_l, "12:00", 0)], []
 
     def book_q(name):
-        return B.validate({"name": name, "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["XOM"]}, "slots": 1, "capital": 100000, "mode": "sim", "repick": "never"}), Path(tempfile.mkdtemp(prefix="orchard-queue-"))
+        return B.validate({"name": name, "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["XOM"]}, "slots": 1, "capital": 100000, "mode": "sim", "repick": "never"}), Path(scratch.folder(prefix="orchard-queue-"))
 
     def wait_q(bk_, root_, left, write_at=None, line=None):
         start, naps, wrote = clock_q[0], [], []
@@ -3008,7 +3008,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
         left_d == {} and abs(waited_d - ROUND_SECS) < 1e-6 and any("the rig's taking fails" in m and "next round" in m for m in said_q), (left_d, waited_d))
     chk("...nothing waiting: the wait runs its whole length, the queues read every nap", abs(waited_e - ROUND_SECS) < 1e-6 and all(x <= QUEUE_NAP_SECS for x in naps_e) and len(naps_e) >= ROUND_SECS // QUEUE_NAP_SECS, (waited_e, len(naps_e)))
     # THE ORDER WINDOW AT THE RECONCILE'S DOOR: a next-open buy from Monday's close is handed over before Tuesday's open; after it, unfilled, it is over
-    rootO = Path(tempfile.mkdtemp(prefix="orchard-window-"))
+    rootO = Path(scratch.folder(prefix="orchard-window-"))
     bo = B.validate({"name": "ow", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["HOOD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootO, "ow", {"t": "2026-09-28", "kind": "pick", "names": ["HOOD"]})
     L.append(rootO, "ow", {"t": "2026-09-28", "kind": "orders", "from": "2026-09-28", "for": "2026-09-29", "at": "20260928-16:30:00", "orders": [B.to_dict(B.Order(ticker="HOOD", side="BUY", type="MOO", level=None, qty=10, why="follow", coid="ow_HOOD_20260928_follow", children=[{"side": "SELL", "type": "STP", "level": 90.0, "pct": None, "floor": None, "why": "turn-exit", "qty": 10}]))]})
@@ -3025,7 +3025,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     chk("the order window at the reconcile: Monday's next-open buy is handed over before Tuesday's open (with its exit); after that open, unfilled, it is over - nothing placed again, nothing missing",
         wO1 == "synced" and placedO and placedO[-1][1] == ["ow_HOOD_20260928_follow"] and wO2 == "in sync" and fo.placed == [], str((wO1, placedO, wO2, fo.placed)))
     # A COMMAND ENDS A RUN OF DISAGREEMENTS: positions differ (recorded), a command, they differ again - a first again, not a halt
-    rootD = Path(tempfile.mkdtemp(prefix="orchard-differ-"))
+    rootD = Path(scratch.folder(prefix="orchard-differ-"))
     bdd = B.validate({"name": "dd", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["HOOD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootD, "dd", {"t": "2026-09-28", "kind": "orders", "from": "2026-09-28", "for": "2026-09-29", "orders": []}); L.append(rootD, "dd", {"t": "2026-09-28", "kind": "done"})
     fd = _FakeBroker(); fd.pos = {"KLAC": 5}
@@ -3039,7 +3039,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     kindsD = [r["kind"] for r in L.read(rootD, "dd") if r["kind"] in ("differ", "agree", "halt", "cmd")]
     chk("the positions' disagreement in the ledger: differ (recorded), a command, differ again = a first again (recorded), the next = two running (halted); the record kinds in order",
         wD1 == "positions differ" and wD2 == "positions differ" and wD3 == "halted" and kindsD[:4] == ["differ", "cmd", "differ", "halt"], str((wD1, wD2, wD3, wD4, kindsD)))
-    rootA = Path(tempfile.mkdtemp(prefix="orchard-agree-"))
+    rootA = Path(scratch.folder(prefix="orchard-agree-"))
     L.append(rootA, "dd", {"t": "2026-09-28", "kind": "orders", "from": "2026-09-28", "for": "2026-09-29", "orders": []}); L.append(rootA, "dd", {"t": "2026-09-28", "kind": "done"})
     fa = _FakeBroker(); fa.pos = {"KLAC": 5}
     wA1 = reconcile_book(bdd, fa, rootA, "2026-09-29", {}, at=atD, log=lambda m: None)
@@ -3052,7 +3052,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     chk("positions differ, then agree (recorded once), then differ again: a first again, not a halt", (wA1, wA2, wA3, wA4) == ("positions differ", "in sync", "in sync", "positions differ") and kindsA == ["differ", "agree", "differ"], str((wA1, wA2, wA3, wA4, kindsA)))
     # THE MIX BOOK (2026-10-25): two sleeves over a tape - the models and the definition injected at the engine's seat, the ids the tape's
     # own words (ticker_of identity), the sim broker filling at the next open. X 100 then 110 from 01-07, Y 50 throughout.
-    rootM = Path(tempfile.mkdtemp(prefix="orchard-mixbook-"))
+    rootM = Path(scratch.folder(prefix="orchard-mixbook-"))
     sessM = [d for d in B._calendar().dates if "2026-01-02" <= d <= "2026-02-03"]
     rowsX = [{"date": d, "o": (110.0 if d >= "2026-01-07" else 100.0), "h": (111.0 if d >= "2026-01-07" else 101.0), "l": (109.0 if d >= "2026-01-07" else 99.0), "c": (110.0 if d >= "2026-01-07" else 100.0)} for d in sessM]
     rowsY = [{"date": d, "o": 50.0, "h": 51.0, "l": 49.0, "c": 50.0} for d in sessM]
@@ -3124,13 +3124,13 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
         chk("A COMMAND on a mix book goes through the one derivation: paused from the pane, its orders derived again from 01-30's close (nothing to place - the lots stay, no entries), the book paused", stP.status == "paused" and lastP["from"] == "2026-01-30" and lastP["t"] == "2026-02-02" and lastP["orders"] == [], str((stP.status, lastP)))
         n0 = len(callsM); _new_round()
         bookM2 = B.validate({"name": "mb2", "rule": "mix:m", "capital": 50000, "mode": "sim"}, mixes={"m": {"sleeves": [{"name": "a", "allocation": 1.0}, {"name": "b", "allocation": 0.5}], "reset": "1M", "borrowing": 0.06}})
-        rootM2 = Path(tempfile.mkdtemp(prefix="orchard-mixbook2-"))
+        rootM2 = Path(scratch.folder(prefix="orchard-mixbook2-"))
         cycle(bookM, make_broker(bookM, brokersM, rootM, data=tapeM), tapeM, rootM, _at("2026-02-02"), log=quiet)
         n1 = len(callsM)
         cycle(bookM2, make_broker(bookM2, {}, rootM2, data=tapeM), tapeM, rootM2, _at("2026-02-02"), log=quiet)
         chk("ONE MODEL PER ROUND: a second book of the same mix cycled at the same close (a mirror's case) asks the engine for nothing - the three models were computed once", n1 - n0 == 3 and len(callsM) == n1, str((n0, n1, len(callsM))))
         bookM3 = B.validate({"name": "mb3", "rule": "mix:m", "capital": 100000, "mode": "sim"}, mixes={"m": {"sleeves": [{"name": "a", "allocation": 1.0}, {"name": "b", "allocation": 0.5}], "reset": "1M", "borrowing": 0.06}})
-        rootM3 = Path(tempfile.mkdtemp(prefix="orchard-mixbook3-")); brokersM3 = {}; _new_round()
+        rootM3 = Path(scratch.folder(prefix="orchard-mixbook3-")); brokersM3 = {}; _new_round()
         cycle(bookM3, make_broker(bookM3, brokersM3, rootM3, data=tapeM), tapeM, rootM3, _at("2026-01-05"), log=quiet)
         heldM3 = make_broker(bookM3, brokersM3, rootM3, data=tapeM)
         calM3 = B._calendar(); passed = int(calM3.closes[calM3.index("2026-01-06")])
@@ -3143,7 +3143,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
             fillsM3 == [("2026-01-06", "a", "X", 500, 100.0), ("2026-01-06", "a", "Y", 1000, 50.0), ("2026-01-06", "b", "X", 500, 100.0)] and brokersM3 == {}, str((fillsM3, list(brokersM3))))
         # (e) NOTHING WRITTEN WHILE WAITING, a mix book: 01-07 with the night's interest due (the sleeves borrowed 50,000 at 01-06's open),
         # 01-30 with the reset due (February begins at the next session)
-        rootMW = Path(tempfile.mkdtemp(prefix="orchard-mixwait-"))
+        rootMW = Path(scratch.folder(prefix="orchard-mixwait-"))
         bookMW = B.validate({"name": "mw", "rule": "mix:m", "capital": 100000, "mode": "sim"}, mixes={"m": {"sleeves": [{"name": "a", "allocation": 1.0}, {"name": "b", "allocation": 0.5}], "reset": "1M", "borrowing": 0.06}})
         for t in [d for d in sessM if "2026-01-05" <= d <= "2026-01-30"]:
             if t in ("2026-01-07", "2026-01-30"):
@@ -3173,7 +3173,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     nextR = sess[sess.index(dR) + 1]
     tapeR = lambda: TL.TapeSource({"LA": [(DAY, tape[-60:])], "LB": [(DAY, tape[-60:-2])]})
     bookR = B.validate({"name": "lr", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["LA", "LB"]}, "slots": 1, "capital": 100000, "mode": "sim"})
-    rootR = Path(tempfile.mkdtemp(prefix="orchard-round-real-"))
+    rootR = Path(scratch.folder(prefix="orchard-round-real-"))
     _idR, _stR, _nowR = id_data, _pR.STATE, XT.now
     globals()["id_data"] = tapeR
     _pR.STATE = rootR

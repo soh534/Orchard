@@ -586,7 +586,7 @@ class _World:
 def _selftest():
     import socket
     import subprocess
-    import tempfile
+    import scratch
     import rounds
     started_on = paths.STATE
     left = rounds.held(started_on)                       # the state this rig was started on: its rounds as they lie, compared at the end
@@ -714,7 +714,7 @@ def _selftest():
     # 11. a check that raises is the loop's word at once (rounds), cleared by the next check that passes
     was_state, said_ = paths.STATE, []
     try:
-        paths.STATE = Path(tempfile.mkdtemp(prefix="orchard-gateway-rounds-"))
+        paths.STATE = Path(scratch.folder(prefix="orchard-gateway-rounds-"))
         bent = type("Bent", (), {"step": lambda self, now: (_ for _ in ()).throw(PermissionError("[WinError 5] Access is denied: 'session.json.tmp'"))})()
         passed = check(bent, T0, log=said_.append)
         chk("a check that raises is said, the loop goes on, and the gateway's round word is failing, in its words",

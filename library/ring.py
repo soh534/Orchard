@@ -391,7 +391,6 @@ def _cli(a):
         return 0
     if a[:1] == ["video"] and "--at" in a:
         # python ring.py video --at HH:MM[:SS] [--machine NAME] [--before S] [--after S] [--out DIR]: the review of the window around a moment
-        import tempfile
         t = _at(a[a.index("--at") + 1])
         before = int(float(a[a.index("--before") + 1]) * 1000) if "--before" in a else 60 * SEC
         after = int(float(a[a.index("--after") + 1]) * 1000) if "--after" in a else 10 * SEC
@@ -399,7 +398,7 @@ def _cli(a):
         found = video_around(t, before, after, machine=mach)
         if not found:
             print("no video around %s%s (machines: %s)" % (_when(t), " from " + mach if mach else "", ", ".join("%s=%s" % (n, r["who"]) for n, r in machines().items()) or "none")); return 1
-        out = Path(a[a.index("--out") + 1]) if "--out" in a else Path(tempfile.gettempdir()) / "orchard_ring_review" / dt.datetime.fromtimestamp(t / 1000).strftime("%m%d_%H%M%S")
+        out = Path(a[a.index("--out") + 1]) if "--out" in a else paths.RING_REVIEW / dt.datetime.fromtimestamp(t / 1000).strftime("%m%d_%H%M%S")
         for n, segs in found.items():
             fr, sheets = review(t, segs, n, out / n, before, after)
             print("%s: %d segments %s .. %s -> %d frames, %d sheets under %s" % (n, len(segs), _when(segs[0]["start"]), _when(segs[-1]["end"]), len(fr), len(sheets), out / n))
@@ -445,7 +444,7 @@ def _cli(a):
 
 
 def _selftest():
-    import tempfile
+    import scratch
     fails = []
 
     def check(ok, what):
@@ -454,7 +453,7 @@ def _selftest():
             fails.append(what)
 
     gz = lambda o: gzip.compress(json.dumps(o).encode("utf-8"))
-    with tempfile.TemporaryDirectory() as td:
+    with scratch.block() as td:
         now = int(time.time() * 1000)
         old = now - 5 * 60 * MIN
         n1 = write("b1", gz({"t": old, "panes": {}}), page="pA", now_ms=old, state=td, ua="UA1", ip="192.168.200.6")

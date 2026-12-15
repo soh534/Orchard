@@ -86,7 +86,7 @@ RELOAD_EXIT = 3                                       # a child's "code changed 
 ENDED_BY_WINDOWS = 0x40010004
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
 GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/engine_chart.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
-             "app/trader.py --selftest", "app/serve.py --selftest", "app/refresh.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/holding.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/releases.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py", "library/keeper.py",
+             "app/trader.py --selftest", "app/serve.py --selftest", "app/refresh.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/holding.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/scratch.py", "library/releases.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py", "library/keeper.py",
              "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/fundq.py", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", "library/modes.py", "library/rounds.py", ".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest", "app/review.py --selftest", "app/machine_page.py --selftest", "app/moment_rig.py --routes", "library/supervisor_doing.py", "app/research.py --selftest",
              "library/breadth.py", "library/rank.py", "library/answered.py", "library/costs.py", "library/picks.py", "library/tape.py")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
@@ -134,16 +134,15 @@ GATE_BY_HAND = {                                      # A RIG NO LIST RUNS UNATT
     "app/cold_rig.py": "asks the vendor, against its own words: world.build makes the vendor's client for the identity step when no fetcher is handed (owed: the rig hands its fake there)",
     "library/dataset_reader.py": "reads the machine's dataset: a smoke of the research reader on the real dataset, never on a hand root",
 }
-RIG_FOLDERS = ("app", "library", ".claude/hooks")     # the product's code: what the gate checks out and the machine runs (lab/ and prototyping/ are studies nothing here imports)
 _HOLDS_RIG = re.compile(r"""^def _?selftest\(|['"]--(?:selftest|test)['"]""", re.M)
 _SAYS_FAIL = re.compile(r"""['"]\s*FAIL\b""")
 
 
 def rigs_held(root):
-    """THE RIGS THE CODE HOLDS, read from the files themselves: every .py under RIG_FOLDERS named *_rig.py, defining a selftest, taking a
+    """THE RIGS THE CODE HOLDS, read from the files themselves: every .py under paths.CODE_FOLDERS (the product's code) named *_rig.py, defining a selftest, taking a
     --selftest / --test word, or whose __main__ block says FAIL - as paths from the root."""
     out = set()
-    for d in RIG_FOLDERS:
+    for d in paths.CODE_FOLDERS:
         for p in sorted((Path(root) / d).rglob("*.py")):
             s = p.read_text(encoding="utf-8", errors="replace")
             main = s.split('if __name__ == "__main__":', 1)
@@ -3978,7 +3977,7 @@ def _fill_rig(check, tmp, py):
 
 def _selftest():
     global LOCAL, HOME, CRASH_WAIT, STORM_WINDOW
-    import tempfile
+    import scratch
     import urllib.error
     import urllib.request
     fails = []
@@ -4043,7 +4042,7 @@ def _selftest():
         if not cond:
             fails.append(name)
 
-    tmp = Path(tempfile.mkdtemp(prefix="orchard_sup_"))
+    tmp = Path(scratch.folder(prefix="orchard_sup_"))
     LOCAL = tmp / "local"
     HOME = tmp / "home"                                   # the app's own folders, made here: the door's transcripts
     py = sys.executable
@@ -4871,11 +4870,11 @@ def _selftest():
     # A BOOK IN TROUBLE IS TOLD BY ITS KIND (the 2026-12-13 alerts: a broker that timed out was told seven times as a ledger that does not replay):
     # the row carries the kind the trader wrote where the failure was caught, and the runbook line is chosen by it
     import ast
-    import tempfile as _tfk
+    import scratch
     tk_src = (ROOT / "app" / "trader.py").read_text(encoding="utf-8")
     trader_kinds = next(ast.literal_eval(n.value) for n in ast.parse(tk_src).body if isinstance(n, ast.Assign) and any(getattr(x, "id", None) == "TROUBLE_KINDS" for x in n.targets))
     check("the trouble kinds the trader writes are the ones the runbook tells: each has its line (a halt's is the halt's own)", set(trader_kinds) == set(Supervisor.TROUBLE_NEXT) | {"halt"}, (trader_kinds, sorted(Supervisor.TROUBLE_NEXT)))
-    kb = Path(_tfk.mkdtemp(prefix="orchard-kinds-"))
+    kb = Path(scratch.folder(prefix="orchard-kinds-"))
     rows_k = {}
     for kind_k, reason_k in (("error", "fills: TypeError: settle() takes 2 positional arguments"), ("ledger", "an error: Unreplayable: ledger b: a fill with side 'X'"), ("halt", "positions disagree two rounds running: (ledger, broker) {}")):
         (kb / kind_k).mkdir()
@@ -4891,7 +4890,7 @@ def _selftest():
     check("the commit declares its gate: --gate-list says this file's rigs and suite, which the gate runs in the commit's worktree",
           declared.get("rigs") == list(GATE_RIGS) and declared.get("suite") == GATE_SUITE and declared.get("nightly") == list(GATE_NIGHTLY)
           and all((ROOT / r.split()[0]).exists() for r in GATE_RIGS + GATE_NIGHTLY), (gl.returncode, gl.stderr[-200:]))
-    tr = Path(tempfile.mkdtemp(prefix="orchard-rigs-"))
+    tr = Path(scratch.folder(prefix="orchard-rigs-"))
     try:
         for f_, body_ in (("app/x_rig.py", "pass\n"), ("library/a.py", "def _selftest():\n    pass\n"), ("library/b.py", "def f():\n    return 'FAIL'\n"),
                           ("library/c.py", 'if __name__ == "__main__":\n    print("FAIL")\n'), (".claude/hooks/h.py", "import sys\nif '--selftest' in sys.argv:\n    pass\n")):

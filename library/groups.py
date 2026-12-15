@@ -609,7 +609,7 @@ def _selftest():
         if not cond:
             fails.append(name)
     global MATRIX, TREE, SECTORS, TABLE_DIR, _MARKS_CALLS, _PERSIST_RIG
-    import tempfile as _tf
+    import scratch
     import shutil as _sh
     table_dir_was = TABLE_DIR
     TABLE_DIR = None
@@ -824,7 +824,7 @@ def _selftest():
         TREE = lambda end_ns, ids_: _cm_r.hand_tree(trees7.get(int(end_ns // S) - 1, {}))
         _TABLES.clear()
         # A DERIVATION CARRIES THE INPUTS IT WAS MADE FROM, SLOT BY SLOT (2026-10-29): the table kept on disk, resumed from the first slot whose inputs changed
-        TABLE_DIR = Path(_tf.mkdtemp(prefix="orchard-groups-")); _PERSIST_RIG = True
+        TABLE_DIR = Path(scratch.folder(prefix="orchard-groups-")); _PERSIST_RIG = True
         try:
             _TABLES.clear(); _MARKS_CALLS = 0
             G7 = table(gs, "1D")

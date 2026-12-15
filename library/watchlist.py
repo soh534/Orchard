@@ -70,9 +70,9 @@ def remove(tk, path=None, same=None):
 
 
 def _selftest():
-    import tempfile
+    import scratch
     fails = []
-    p = Path(tempfile.mkdtemp(prefix="orchard-watch-")) / "watchlist.txt"
+    p = Path(scratch.folder(prefix="orchard-watch-")) / "watchlist.txt"
     p.write_text("# my names\nAAPL\nBRK-B  # berkshire\n\nMSFT\n", encoding="utf-8")
     if names(p) != ["AAPL", "BRK-B", "MSFT"]:
         fails.append("read: each line's ticker, comments and blanks skipped: %s" % names(p))
@@ -95,7 +95,7 @@ def _selftest():
     # A LINE IS A NAME KEPT OUTSIDE THE WORLD, MATCHED BY ITS SECURITY: OLD@2020-01-01 and NEW@2018-01-02 name one security (`same`, as the
     # server's dataset_query.own_id answers) - adding the record's id beside the kept line writes nothing, removing it takes the kept line, and
     # the lines are never respelt; an id is a name the list takes
-    q = Path(tempfile.mkdtemp(prefix="orchard-watch-")) / "watchlist.txt"
+    q = Path(scratch.folder(prefix="orchard-watch-")) / "watchlist.txt"
     q.write_text("# kept\nOLD@2020-01-01\nMSFT@2018-01-02\n", encoding="utf-8")
     same = lambda x: {"OLD@2020-01-01": "NEW@2018-01-02"}.get(x, x)
     before = q.read_text(encoding="utf-8")

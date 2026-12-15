@@ -1055,8 +1055,8 @@ def _selftest():
         r1[abcS]["chain"] == r0[abc0]["chain"] == s0[abc0]["chain"] and r1[abcS]["name"] == s1[abcS]["name"] and r0[abc0]["name"] == s0[abc0]["name"])
     # (1a2e) MEMORY IS NEVER KEYED BY CODE: a registry and its chains made and kept on disk; the tree builder's identity moves (an edit that changes no value); in a
     # process that forgot everything the trees are made again under the new identity and the same registry and chains are read - not one name made again
-    import tempfile as _tfm, shutil as _shm
-    _tdm = Path(_tfm.mkdtemp(prefix="orchard-memory-"))
+    import scratch, shutil as _shm
+    _tdm = Path(scratch.folder(prefix="orchard-memory-"))
     _was_m = (globals()["CACHE_DIR"], globals()["DISK_CACHE"], dict(_WTREE_ID), globals()["_LEADER_RULES"])
     globals()["CACHE_DIR"], globals()["DISK_CACHE"] = _tdm, True
     try:

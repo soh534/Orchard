@@ -667,9 +667,9 @@ def _selftest():
         and refused(lambda: check({"sleeves": [{"name": "a", "allocation": 0}], "reset": "1M", "borrowing": 0.06})) and refused(lambda: check({"sleeves": [{"name": "a", "allocation": 1}], "reset": "month", "borrowing": 0.06}))
         and refused(lambda: check({"sleeves": [{"name": "a", "allocation": 1}], "reset": NEVER, "borrowing": -1})) and check({"sleeves": [{"name": "a", "allocation": 1.5}], "reset": NEVER, "borrowing": 0}) is not None
         and check({"sleeves": [{"name": "a", "allocation": 1}], "reset": "1W", "borrowing": 0}) is not None)
-    import tempfile
+    import scratch
     from pathlib import Path
-    with tempfile.TemporaryDirectory() as td:
+    with scratch.block() as td:
         import saved_strategies as SS_store
         p = Path(td) / "mixes.json"
         strat_was = SS_store.PATH

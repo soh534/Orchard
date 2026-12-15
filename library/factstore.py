@@ -244,10 +244,10 @@ def _selftest():
     """The contract, by construction: a fact stores and reads back stamped; an absence counts as PRESENT and
     is recognisable; a transient failure is not terminal while a 404 is; status arithmetic follows."""
     import shutil
-    import tempfile
+    import scratch
     from pathlib import Path
     fails = []
-    d = Path(tempfile.mkdtemp(prefix="orchard-factstore-"))
+    d = Path(scratch.folder(prefix="orchard-factstore-"))
     try:
         exp = ["AAA", "BBB", "CCC", "DDD-E", "ADSw"]
         write(d, "AAA", {"q": [1, 2]})

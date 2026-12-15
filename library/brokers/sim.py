@@ -246,7 +246,7 @@ class Sim(Broker):
 
 
 def _selftest():
-    import tempfile
+    import scratch
     fails = []
 
     def chk(nm, cond, note=""):
@@ -329,7 +329,7 @@ def _selftest():
         [(x.side, x.price, x.at) for x in f1] == [("BUY", 99.0, "20260928-09:30:00")] and reach1 == XT.et(D, "09:33") and f2 == [] and f3 == [] and len(s4.fills(D)) == 1,
         str(([(x.side, x.price, x.at) for x in f1], XT.wall(reach1), f2, f3)))
     # D. A REBUILD MID-SESSION: the ledger replayed from the last orders record, the fill it holds carried, not reported again
-    with tempfile.TemporaryDirectory() as td:
+    with scratch.block() as td:
         L.append(td, "rb", {"t": D0, "kind": "orders", "from": D0, "at": "20260925-16:00:00", "orders": [B.to_dict(buy)]})
         L.append(td, "rb", {"t": D, "kind": "fill", "ticker": "T", "side": "BUY", "price": 99.0, "qty": 10, "why": "turn", "coid": buy.coid, "fee": 0.0, "at": "20260928-09:30:00"})
         recs = L.read(td, "rb")
@@ -354,7 +354,7 @@ def _selftest():
     chk("revised overnight (05:00 Monday, before the open): the smaller market-on-open fills at the open for 3 under its new id, the first never",
         [(x.qty, x.price, x.coid) for x in f6] == [(3, 99.0, "b_T_20260925a2_turn")], str([(x.qty, x.coid) for x in f6]))
     # F. A RESIZE: a market-on-open for its own quantity, adding to the position at the weighted entry
-    with tempfile.TemporaryDirectory() as td:
+    with scratch.block() as td:
         L.append(td, "rz", {"t": D0, "kind": "fill", "ticker": "Z", "side": "BUY", "price": 50.0, "qty": 100, "why": "turn", "coid": "rz_Z_x", "fee": 0.0, "at": "20260925-09:30:00"})
         rz = Order(ticker="Z", side="BUY", type="MOO", level=None, qty=40, why="resize", coid="rz_Z_20260925_resize")
         L.append(td, "rz", {"t": D0, "kind": "orders", "from": D0, "at": "20260925-16:00:00", "orders": [B.to_dict(rz)]})
@@ -369,7 +369,7 @@ def _selftest():
     chk("the book's costs ride on the fill: the minimum commission $1.00 on 10 shares", [round(x.fee, 2) for x in s8.settle(D)] == [1.0])
     # H. A RESTING STOP, by the matcher's law: a level reached inside the day needs the day's minutes
     stp = Order(ticker="T", side="SELL", type="STP", level=97.0, qty=10, why="stop", coid="b_T_20260925_stop")
-    with tempfile.TemporaryDirectory() as td:
+    with scratch.block() as td:
         L.append(td, "st", {"t": D0, "kind": "fill", "ticker": "T", "side": "BUY", "price": 100.0, "qty": 10, "why": "turn", "coid": "st_T_x", "fee": 0.0, "at": "20260925-09:30:00"})
         L.append(td, "st", {"t": D0, "kind": "orders", "from": D0, "at": "20260925-16:00:00", "orders": [B.to_dict(stp)]})
         low = {"o": 99.0, "h": 100.0, "l": 96.5, "c": 98.0}

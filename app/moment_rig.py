@@ -40,7 +40,6 @@ import json
 import re
 import shutil
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -51,6 +50,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library
 import env  # noqa: E402,F401
+import scratch  # noqa: E402
 from proving import Instance as Server  # noqa: E402  (an instance standing at a moment: one definition, app/proving.py)
 
 SIZES = ("1D", "1h")                       # two candle sizes; the moment EARLY stands at ends a candle of each
@@ -547,7 +547,7 @@ def rule_rig(log=print):
     import exchange_time as XT
     early, end = 1_780_000_000_000, 1_782_000_000_000                       # ms: EARLY and the world's end
     label = lambda ms: XT.wall(ms * 1_000_000)[:10]
-    td = Path(tempfile.mkdtemp(prefix="orchard-moment-rule-"))
+    td = Path(scratch.folder(prefix="orchard-moment-rule-"))
     was = (paths.CACHE_ROOT, paths.EARN)
     fails = []
     try:

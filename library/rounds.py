@@ -97,14 +97,14 @@ def trader_marker(state=None):
 
 
 def _selftest():
-    import tempfile
+    import scratch
     ok = True
 
     def chk(name, cond, note=""):
         nonlocal ok
         ok &= bool(cond)
         print(("PASS " if cond else "FAIL ") + name + ("" if cond else " - %r" % (note,)))
-    st = Path(tempfile.mkdtemp(prefix="orchard-rounds-"))
+    st = Path(scratch.folder(prefix="orchard-rounds-"))
     chk("no loop has said a round: nothing is failing", failing(st) == {})
     said("loopa", None, st)
     chk("a passing round is no alert", failing(st) == {})
@@ -124,14 +124,14 @@ def _selftest():
     chk("a round that passes clears that loop's alone", list(failing(st)) == ["loopb"], failing(st))
     (st / "rounds" / "loopc.json").write_text("{bent", encoding="utf-8")
     chk("a word that cannot be read is said so", "could not be read" in failing(st).get("loopc", ""), failing(st))
-    st2 = Path(tempfile.mkdtemp(prefix="orchard-rounds-"))
+    st2 = Path(scratch.folder(prefix="orchard-rounds-"))
     before = held(st2)
     said("loopd", None, st2)
     after = held(st2)
     said("loopd", "OSError: x", st2)
     chk("held: a state with no rounds folder is None, a word said is its bytes, a changed word is a changed hold",
         before is None and after is not None and list(after) == ["loopd.json"] and held(st2) != after, (before, after))
-    st3 = Path(tempfile.mkdtemp(prefix="orchard-rounds-"))
+    st3 = Path(scratch.folder(prefix="orchard-rounds-"))
     none_ = trader_marker(st3)
     (st3 / "state").mkdir()
     paths.round_file(st3).write_text('{"at": "2026-12-12 02:24:10", "epoch": %f, "phase": "fills"}' % (time.time() - 30), encoding="utf-8")

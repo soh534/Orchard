@@ -43,14 +43,14 @@ def codes(name, at=None):
 
 
 def _selftest():
-    import tempfile
+    import scratch
     ok = True
 
     def chk(label, cond, note=""):
         nonlocal ok
         ok &= bool(cond)
         print(("PASS" if cond else "FAIL"), label, "" if cond else note)
-    td = Path(tempfile.mkdtemp(prefix="orchard-releases-"))
+    td = Path(scratch.folder(prefix="orchard-releases-"))
     f = td / "releases.json"
     chk("no supervisor has written the set: none", read(f) == {} and codes("members", f) == set())
     fileio.write_json(f, {"current": 61001, "releases": {"61001": {"sha": "b", "page": "p2", "codes": {"members": "k2"}}, "60990": {"sha": "a", "page": "p1", "codes": {"members": "k1"}},

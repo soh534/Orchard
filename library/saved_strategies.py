@@ -160,14 +160,14 @@ def delete(name, path=None, *, machine):
 
 
 def _selftest():
-    import tempfile
+    import scratch
     fails = []
 
     def chk(name, cond, note=""):
         print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else "  " + str(note)))
         if not cond:
             fails.append(name)
-    p = Path(tempfile.mkdtemp(prefix="orchard-saved-")) / "strategies.json"
+    p = Path(scratch.folder(prefix="orchard-saved-")) / "strategies.json"
     import rules as _RL
     R = {"rule": {"buy": [{"when": None, "while": [{"src": "rsi:2~s/1D", "what": "below", "obj": {"num": 5}}]}], "sell": []}, "exec": {"entry": "next_open"},
          "indicators": [{"spec": "rsi:2~s/1D", "def": {"key": "rsi", "period": 2, "sres": "1D"}}],
@@ -193,7 +193,7 @@ def _selftest():
     as_page = lambda r: "rule:" + _b64.urlsafe_b64encode(_json.dumps(r).encode("utf-8")).decode("ascii").rstrip("=")   # the page's own key order
     rr = {"sell": [{"while": [{"src": "rsi:2.0~s/1D", "what": "above", "obj": {"num": 70.0}}], "exec": "next_open"}], "buy": [{"while": [{"src": "(rsi:2)~s/1D", "what": "below", "obj": {"num": 5}}], "exec": "next_open"}]}
     R2 = dict(R, spec=as_page(rr), indicators=[{"spec": "rsi:2.0~s/1D", "def": {"key": "rsi"}}], rule={"buy": [{"when": None, "while": [{"src": "rsi:2.0~s/1D", "chipSpec": "(rsi:2)~s/1D", "what": "below", "obj": {"num": 5}}]}], "sell": []})
-    q = Path(tempfile.mkdtemp(prefix="orchard-saved-")) / "strategies.json"
+    q = Path(scratch.folder(prefix="orchard-saved-")) / "strategies.json"
     import fileio as _fio
     _fio.write_json(q, {"page": R2}, indent=1)                      # a store written before the writer: the page's texts as they came
     before = unwritten(q)
@@ -208,7 +208,7 @@ def _selftest():
         rr_ = {"buy": [{"while": [{"src": line, "what": "above", "obj": {"num": 0}}], "exec": "next_open"}], "sell": [{"while": [{"src": line, "what": "below", "obj": {"num": 0}}], "exec": "next_open"}]}
         return {"spec": as_page(rr_), "indicators": [{"spec": line, "def": key}],
                 "rule": {"buy": [{"when": None, "while": [{"src": line, "chipSpec": line, "what": "above", "obj": {"num": 0}}], "exec": "next_open"}], "sell": []}}
-    k = Path(tempfile.mkdtemp(prefix="orchard-saved-")) / "strategies.json"
+    k = Path(scratch.folder(prefix="orchard-saved-")) / "strategies.json"
     formula, name = "sma:20(dollars)~s/1D", "$dollarvol:20~s/1D"
     save("built by hand", as_kept(formula, {"key": "sma", "period": 20, "of": "dollars", "sres": "1D"}), k, machine=False)
     save("picked by name", as_kept(name, {"key": "dollarvol", "period": 20, "sres": "1D"}), k, machine=False)
@@ -226,9 +226,9 @@ def _selftest():
 def _who_made_rig(chk, R):
     """WHO MADE A SAVED STRATEGY: the person's file and the machine's beside it, on a throwaway folder whose mixes and books are its own."""
     import json as _json
-    import tempfile
+    import scratch
     global PATH
-    w = Path(tempfile.mkdtemp(prefix="orchard-who-"))
+    w = Path(scratch.folder(prefix="orchard-who-"))
     hp, ip = w / "strategies.json", paths.machine_made(w / "strategies.json")
     (w / "books").mkdir()
     was = PATH, paths.MIXES, paths.BOOKS

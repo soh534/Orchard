@@ -207,14 +207,14 @@ class Hand:
 
 def _selftest():
     import pathlib
-    import tempfile
+    import scratch
     fails = []
 
     def chk(name, cond, got=""):
         print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else "  got " + str(got)))
         if not cond:
             fails.append(name)
-    folder = pathlib.Path(tempfile.mkdtemp(prefix="orchard-index-list-"))
+    folder = pathlib.Path(scratch.folder(prefix="orchard-index-list-"))
     M, C = PAGES["members"], PAGES["changes"]
     html_m = members_page([("ECHO", "EchoStar", "Communication Services", "1415404"), ("BRK.B", "Berkshire", "Financials", "1067983"), ("NA", "A ticker pandas would read as nothing", "Energy", "1")])
     html_c = changes_page([("October 6, 2026", "TWLO", "Twilio", "WBD", "Warner Bros. Discovery"), ("October 1, 2026", "VYLR", "Vylor", "", ""), ("June 30, 2026", "", "", "CAG", "Conagra Brands")])

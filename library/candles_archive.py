@@ -510,7 +510,7 @@ def scopes(size, root=None):
 
 def _selftest():
     """A temporary archive; replies built by hand (no network); the calendar's real sessions."""
-    import tempfile
+    import scratch
     import time as _t
     fails = []
 
@@ -518,7 +518,7 @@ def _selftest():
         print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else "  " + str(note)))
         if not cond:
             fails.append(name)
-    root = Path(tempfile.mkdtemp(prefix="orchard-archive-"))
+    root = Path(scratch.folder(prefix="orchard-archive-"))
     cal = XT.Calendar.xnys()
     d1, d2, d3 = "2025-03-03", "2025-03-04", "2025-03-05"
 

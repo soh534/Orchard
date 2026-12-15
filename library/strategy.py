@@ -1812,8 +1812,8 @@ def _selftest():
         NF.membership = real_mem
     # THE BOOK IS KEPT, AND RUNS IN THE ENGINE'S CHILD (2026-11-03): a book kept on disk is read back whole under its key and not under
     # another; a child of another family takes the book its hook gives (the engine's child's) and keeps it by the same key, computing nothing
-    import tempfile as _tf
-    _td = Path(_tf.mkdtemp(prefix="orchard-book-"))
+    import scratch
+    _td = Path(scratch.folder(prefix="orchard-book-"))
     try:
         key_ = (["rig", 1.0], ("reads", "1D"), 1234567890, "rule:x")
         out_ = {"instruments": {"B", "A"}, "fills": {"A": [{"t": 1, "t_end": 1, "side": "BUY", "qty": 1.0, "price": 10.0, "why": "turn", "order": 3}]}, "notTaken": {"B": 2}, "own": "1D", "slots": 2, "universe": {"list": ["A", "B"]}, "halted": None}
@@ -1928,9 +1928,9 @@ def _selftest():
     chk("UNKNOWN IS NOT ZERO: a candle with no value yet is no fall - the worst stays what the known candles fell (10%), never a total loss", _ddT[-1] is not None and abs(_ddT[-1] - 0.1) < 1e-12, _ddT)
     # A RUN SHARED BY WHOEVER ASKS: two asks, one making; one ask cancelled, the making goes on and the other has it; asked again, no making; a new process reads it from disk; no ask left, it stops
     import derivations as D
-    import tempfile
+    import scratch
     import time as _t
-    with tempfile.TemporaryDirectory() as tmp_:
+    with scratch.block() as tmp_:
         path_ = Path(tmp_) / "r.json"
         made, gate, stop_seen = [], threading.Event(), []
 
@@ -2015,8 +2015,8 @@ def _selftest():
 def _rig_kept_after(chk):
     """A RUN'S DISK COPY IS WRITTEN ONCE ITS ASKERS HAVE IT: the copy's write held back, the ask returns with the run; a read of its path in
     this process waits for the copy and finds it."""
-    import tempfile as _tf
-    td = Path(_tf.mkdtemp(prefix="orchard-keptafter-"))
+    import scratch
+    td = Path(scratch.folder(prefix="orchard-keptafter-"))
     gate_ = threading.Event()
     keep_was = globals()["_run_keep"]
     globals()["_run_keep"] = lambda path_, key_, out_: (gate_.wait(10), keep_was(path_, key_, out_))[1]
@@ -2049,7 +2049,7 @@ def _rig_run_reach(chk):
     """A RUN IS READ THROUGH THE MOMENT ITS DATA REACHES, AND KEPT BY WHAT IT READ (2026-11-13), on a hand world over a real week: the market's
     reach and the clock stubbed, what a run reads stubbed by the cells through its moment; a run and a book over a universe asked through one
     trading day - what the run's source is cut at, and when each is made again."""
-    import tempfile as _tf
+    import scratch
     import rules as RL
     global RUN_READ, BOOK_FROM
     cal = XT.Calendar.xnys()
@@ -2063,7 +2063,7 @@ def _rig_run_reach(chk):
     world = {int(wed[0]): 1.0}                                        # the cells: a slot's start -> what its candle says
     made, asked, cuts = [], [], []
     saved = (XT.now_ns, _c.known_by, dq._load, RUN_READ, BOOK_FROM, globals()["_signal_runs"], paths.KEPT)
-    td = Path(_tf.mkdtemp(prefix="orchard-reach-"))
+    td = Path(scratch.folder(prefix="orchard-reach-"))
 
     def at(now, reach):
         """The Strategy pane's run, a chart's trades and a chart's book asked at `now` with the market's data reaching `reach`: -> (the pane's made,
@@ -2172,9 +2172,9 @@ def _rig_makings(chk):
     import procs
     import subprocess
     import sys
-    import tempfile as _tf
+    import scratch
     G = 2 ** 30
-    td = Path(_tf.mkdtemp(prefix="orchard-makings-"))
+    td = Path(scratch.folder(prefix="orchard-makings-"))
     free_was = procs.free_memory
 
     def ask_two(free):
@@ -2271,10 +2271,10 @@ def _rig_turn_files(chk):
     turn in flight in another process is counted and its file stays; the count after many past makings costs what it costs after none."""
     import subprocess
     import sys
-    import tempfile as _tf
+    import scratch
     import types
     folder_was, held_was = paths.MAKINGS, fileio.held
-    paths.MAKINGS = Path(_tf.mkdtemp(prefix="orchard-turn-files-"))
+    paths.MAKINGS = Path(scratch.folder(prefix="orchard-turn-files-"))
     lib = str(HERE)
     hand = ("import sys, os, json; sys.path.insert(0, sys.argv[1]); import fileio, procs; lk = fileio.FileLock(sys.argv[2], wait=None); lk.__enter__(); "
             "lk.say(json.dumps({'by': procs.said(procs.me())})); print('held', flush=True); sys.stdin.readline(); os._exit(0)")

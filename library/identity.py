@@ -710,7 +710,7 @@ class _FakeIdentity:
 
 def _selftest():
     import datetime as dt
-    import tempfile
+    import scratch
     from pathlib import Path
     fails = []
     def chk(name, cond, got=""):
@@ -750,7 +750,7 @@ def _selftest():
     chk("same(): ids decide; without an id on one side the company number; without that the name, boilerplate set aside; nothing to compare = undecided",
         same(A, dict(A)) is True and same(A, B) is False and same(late, A) is True and same({"name": "Whiting Petroleum Corporation"}, {"name": "WHITING PETROLEUM CORP."}) is True
         and same({"name": "Alpha"}, {"name": "Beta"}) is False and same({}, A) is None and same({"type": "CS"}, {}) is True)
-    with tempfile.TemporaryDirectory() as td:
+    with scratch.block() as td:
         root = Path(td); f = _FakeIdentity({"T": [(days[0], A), (days[613], B)], "U": [(days[0], C)]})
         flat = lambda dd: [10.0] * len(dd)
         r1, e1 = sync({"T": (days, flat(days)), "U": (days[:300], flat(days[:300]))}, f, days, root=root); c1 = f.calls
@@ -1018,7 +1018,7 @@ def _selftest():
         abs(label_factor(sfeed, {}, "SN", "2026-11-11", "2026-11-12", 880.0, 110.0) - 0.125) < 1e-12, label_factor(sfeed, {}, "SN", "2026-11-11", "2026-11-12", 880.0, 110.0))
     bad = 0
     import json as _j
-    with tempfile.TemporaryDirectory() as td2:
+    with scratch.block() as td2:
         for row in ({"ticker": "X", "first": "2020-01-01", "action": "join", "source": "s"}, {"ticker": "X", "first": "2020-01-01", "action": "guess", "factor": 2, "source": "s"}, {"ticker": "X", "first": "2020-01-01", "action": "join", "factor": 2}):
             pth = Path(td2) / "c.json"; pth.write_text(_j.dumps([row]))
             try:
@@ -1028,12 +1028,12 @@ def _selftest():
     chk("the corrections file is loud: a join without a factor, an unknown action, a fact without its source - each refused", bad == 3, bad)
     # THE IDENTITY FIX (2026-11-04), each case from a real one: SATS, FISV, SMCI, II-VI, CAPA, BIIB
     def resolved(hist, priced, cal=days):
-        with tempfile.TemporaryDirectory() as td_:
+        with scratch.block() as td_:
             f_ = _FakeIdentity(hist)
             got = {t: resolve(t, dd, f_, cal, Path(td_)) for t, dd in priced.items()}
             return {t: (priced[t], sg, bd) for t, (sg, bd) in got.items()}, f_.calls, {t: fs.read(Path(td_), t) for t in priced}
     EC = {"figi": "F-EC", "cik": "1415404", "name": "EchoStar"}; ST = {"figi": None, "cik": "1920406", "name": "Strive Preferred"}
-    with tempfile.TemporaryDirectory() as td:
+    with scratch.block() as td:
         root = Path(td)
         f = _FakeIdentity({"SATS": [(days[0], EC), (days[100], {})]})
         gapped = days[:100] + days[182:220]

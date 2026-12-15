@@ -421,9 +421,9 @@ def _selftest():
     # KEPT BY WHAT IT READS (2026-11-04): a saved line's name is its expansion in the table's key, on a hand store
     import json
     import lines as _sl
-    import tempfile
+    import scratch
     from pathlib import Path
-    hand = Path(tempfile.mkdtemp(prefix="orchard-facts-")) / "lines.json"
+    hand = Path(scratch.folder(prefix="orchard-facts-")) / "lines.json"
     rec = lambda spec: {"spec": spec, "words": "hand", "holes": [{"hole": "n", "words": "candles", "usual": 2}]}
     hand.write_text(json.dumps({"lines": {"hand": rec("sum:{n}(dollars)")}, "removed": []}), encoding="utf-8")
     path_was = _sl.PATH
@@ -524,7 +524,7 @@ def _selftest():
     st_r = np.array([s_ for s_, _e in slots_r], dtype=np.int64)
     en_r = np.array([e_ for _s, e_ in slots_r], dtype=np.int64)
     base = {f: np.ones((3, 30)) * 2e6 if f == "v" else 10.0 + np.arange(90, dtype=float).reshape(3, 30) for f in ("o", "h", "l", "c", "vw", "v")}
-    keep_td = Path(tempfile.mkdtemp(prefix="orchard-facts-kept-"))
+    keep_td = Path(scratch.folder(prefix="orchard-facts-kept-"))
     steps = {"n": 0}
     stepped_was = globals()["_stepped"]
 

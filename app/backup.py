@@ -18,7 +18,6 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import tempfile
 import time
 from pathlib import Path
 
@@ -26,6 +25,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))
 import fileio
 import paths
+import scratch  # noqa: E402
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 DEST = Path(os.environ.get("ORCHARD_BACKUP") or (Path.home() / "OrchardBackup"))   # the other physical disk than the checkout's and the data's
@@ -249,7 +249,7 @@ def restore(into, rev="HEAD", dest=None):
     """A commit of the other disk's store written into a folder, nothing else touched. -> its commit's hash."""
     dest, into = Path(DEST if dest is None else dest), Path(into)
     into.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as t:
+    with scratch.block() as t:
         _git(dest, "read-tree", rev, env_more={"GIT_INDEX_FILE": str(Path(t) / "index")})
         _git(dest, "checkout-index", "-a", "-f", work=into, env_more={"GIT_INDEX_FILE": str(Path(t) / "index")})
     return _git(dest, "rev-parse", rev).stdout.strip()
@@ -310,7 +310,7 @@ def reading():
 def _reading_of(env_more):
     """reading() in a process of its own, frozen as a proving instance is and with kept runs of its own, so nothing here is served from what the machine holds."""
     import proving
-    with tempfile.TemporaryDirectory() as kept:
+    with scratch.block() as kept:
         e = dict(proving.env(), ORCHARD_KEPT=kept, **env_more)
         r = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--reading"], env=e, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
     if r.returncode != 0:
@@ -326,7 +326,7 @@ def drill(dest=None, home=None, settings=None):
         if fsck.returncode != 0:
             raise RuntimeError("git fsck: %s" % (fsck.stderr or fsck.stdout).strip()[-400:])
     far = _in(home, "remote", "get-url", "origin").stdout.strip() if _pushes(settings) else str(dest / "orchard_data.git")
-    with tempfile.TemporaryDirectory() as t:
+    with scratch.block() as t:
         store = Path(t) / "store"
         restore(store, dest=dest)
         differs = compare(store, dest / "latest")
@@ -459,7 +459,7 @@ def _selftest():
         print(("PASS " if cond else "FAIL ") + name + ("" if cond else "  " + str(note)))
         if not cond:
             fails.append(name)
-    with tempfile.TemporaryDirectory() as t:
+    with scratch.block() as t:
         t = Path(t)
         work, dest, status, settings = t / "work", t / "disk2", t / "backup.json", t / "settings.json"
         (work / "sub").mkdir(parents=True)

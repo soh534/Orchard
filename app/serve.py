@@ -3792,7 +3792,7 @@ def _rig_making_alone(chk, started):
     in, then two real engine children - one making a rigged slow run under its turn, a light ask beside it."""
     import http.client
     import subprocess
-    import tempfile
+    import scratch
     hm = _Pool(lambda family: (started.append(family), (9300 + len(started), None))[1], 2)
     hm.add("engine", 1, ready=True, pid=101)
     hm.add("engine", 2, ready=True, pid=102)
@@ -3815,7 +3815,7 @@ def _rig_making_alone(chk, started):
     p_at_cap = h1.take("engine", light_w, "j-cap")
     chk("...at the cap, every member making: one more is started at once and the light ask goes to it - the cap counts no making member",
         p_at_cap != 1 and started[n0:] == ["engine"], (p_at_cap, started[n0:]))
-    tmp = Path(tempfile.mkdtemp(prefix="orchard-making-alone-"))
+    tmp = Path(scratch.folder(prefix="orchard-making-alone-"))
     script = ("import sys, os, time, json; port = sys.argv[1]; sys.argv = [sys.argv[0], '--compute', port]; sys.path.insert(0, %r)\n"
               "import serve, strategy as S, derivations as D; from pathlib import Path\n"
               "def make():\n    open(%r, 'a').write('made\\n')\n    for k in range(40):\n        D.tick(k, 40); time.sleep(0.15)\n    return ([('SLOW', [{'t_end': 1}])], None, '1D')\n"
@@ -3882,9 +3882,9 @@ def _rig_two_makings(chk):
     global _POOL
     import http.client
     import subprocess
-    import tempfile
+    import scratch
     import paths as _pt
-    tmp = Path(tempfile.mkdtemp(prefix="orchard-two-makings-"))
+    tmp = Path(scratch.folder(prefix="orchard-two-makings-"))
     fileio.write_json(_pt.MAKING, {"peak": 1, "born": "seed"})          # the machine's memory holds two makings by construction
     ticks = {"slowA": 60, "slowB": 80}                                    # a quarter second each: the first is made in 15 s, the second in 20 s
     script = ("import sys, os, time, json; port = sys.argv[1]; sys.argv = [sys.argv[0], '--compute', port]; sys.path.insert(0, %r)\n"
@@ -4284,7 +4284,7 @@ def _selftest():
     # mate's, makes the book's next answer the word on its way - no verdict, no headline from the broker - until a read begun beside the
     # ledgers as they now are judges again; and a record landing in the middle of the ask (written from inside the account layer's call)
     # makes that very answer the word on its way
-    import account as _A, books as _B, ledger as _L, paths as _pp, tempfile as _tf0, rounds as _rounds_t
+    import account as _A, books as _B, ledger as _L, paths as _pp, scratch, rounds as _rounds_t
 
     class _FlatIbkr:
         reads = 0
@@ -4294,7 +4294,7 @@ def _selftest():
             n = _FlatIbkr.reads
             time.sleep(0.2)
             return {"at": "read %d" % n, "orders": [], "fills": [], "positions": {}, "values": {}}
-    seam = Path(_tf0.mkdtemp(prefix="orchard-seam-"))
+    seam = Path(scratch.folder(prefix="orchard-seam-"))
     (seam / "defs").mkdir()
     was_v, was_state, was_books, was_defs, was_others = globals()["_VERIFY"], _pp.STATE, _pp.BOOKS, globals()["_books_defs"], _A.others_holdings
     _BROKER_READERS[("paper.json", "rig-seam")] = _FlatIbkr()
@@ -4354,7 +4354,7 @@ def _selftest():
     # definitions handed in, the verify stand-in for the broker: no adapter is made), their ledgers written with ledger.append. Through
     # _books_view and _books_cmd themselves: each served with what its replayed status takes, the mirror with none; the door queues what is
     # taken (the halted book's resume, to its mirror too) and refuses in words what is not (pause on the halted, pause on the paused)
-    takes_at = Path(_tf0.mkdtemp(prefix="orchard-takes-"))
+    takes_at = Path(scratch.folder(prefix="orchard-takes-"))
     (takes_at / "defs").mkdir()
     was_v, was_state, was_books, was_defs = globals()["_VERIFY"], _pp.STATE, _pp.BOOKS, globals()["_books_defs"]
     globals()["_VERIFY"] = True
@@ -4434,8 +4434,8 @@ def _selftest():
         and trader_w.get("wait_s") == _rounds_t.ROUND_SECS, (trader_none, trader_w))
     # THE BROKER'S FILES ARE THE INSTANCE'S (2026-10-02): complete (fake) live keys in a data folder - an instance whose state is that
     # folder (the live machine: STATE = LOCAL) finds them; an instance with its own state (a verify instance) does not
-    import json as _json, subprocess as _sp, tempfile as _tf
-    data, own = Path(_tf.mkdtemp(prefix="orchard-ibkr-data-")), Path(_tf.mkdtemp(prefix="orchard-ibkr-own-"))
+    import json as _json, subprocess as _sp, scratch
+    data, own = Path(scratch.folder(prefix="orchard-ibkr-data-")), Path(scratch.folder(prefix="orchard-ibkr-own-"))
     (data / "ibkr").mkdir()
     (data / "ibkr" / "config.json").write_text(_json.dumps({"consumer_key": "K", "access_token": "T", "access_token_secret": "S"}), encoding="utf-8")
     probe = "import sys; sys.argv = ['serve.py', '8999', '--verify']; sys.path.insert(0, r'%s'); import serve; print(bool(serve._oauth_ready()), serve._ibkr_dir())" % str(HERE)
@@ -4450,7 +4450,7 @@ def _selftest():
     chk("the broker's files are the instance's: the live machine (state = its data folder) finds the keys; a verify instance (its own state) finds none, whatever the data folder holds",
         live_view.startswith("True") and verify_view.startswith("False") and str(own) in verify_view, str((live_view, verify_view)))
     # active alert, never an event's older words; none where there is no supervisor (a verify instance's own state); an unreadable status is a line
-    st_on, st_none, st_bad = (Path(_tf.mkdtemp(prefix="orchard-alerts-")) for _ in range(3))
+    st_on, st_none, st_bad = (Path(scratch.folder(prefix="orchard-alerts-")) for _ in range(3))
     (st_on / "supervisor").mkdir(); (st_bad / "supervisor").mkdir()
     (st_on / "supervisor" / "status.json").write_text(_json.dumps({"notify": {"active": ["book weekly_paper halted", "service level missed"], "own": [
         {"key": "book weekly_paper halted", "text": "IBKR refused. WHAT RESUMES IT: resume from the pane."}]}, "events": [
@@ -4496,10 +4496,10 @@ def _selftest():
         seen_d[True].get("from") == "the reach" and "retry_s" not in seen_d[True] and seen_d[False].get("from") == "the refresh's file"
         and seen_d["no dataset", True].get("from") == "the reach" and seen_d["no dataset", False].get("from") == "the refresh's file", str(seen_d))
     # /datastatus IS THE REFRESH'S COMPOSED STATUS OF ITS TWO FILES: the data's facts and the work under way, composed by refresh.composed alone
-    import tempfile as _tf_d
+    import scratch
     import paths as _paths_d
     st_was_d, was_v = _paths_d.STATE, (globals()["_VERIFY"], globals()["_alerts"])
-    _paths_d.STATE = Path(_tf_d.mkdtemp(prefix="orchard-serve-datastatus-"))
+    _paths_d.STATE = Path(scratch.folder(prefix="orchard-serve-datastatus-"))
     data_d = {"state": "current", "note": "", "world_through": "2026-08-17", "store": {"through": "2026-08-18"}, "facts": {"present": 1}, "error": None}
     work_d = [{"work": "the pass", "since": "2026-12-15T10:00:00", "step": "build", "state": "building", "count": {"done": 3, "total": 9, "unit": "securities identified", "since": "2026-12-15T10:00:05"}},
               {"work": "a size's cube", "since": "2026-12-15T10:01:00", "step": "laying from nothing", "state": None, "count": None}]
@@ -4663,7 +4663,7 @@ def _selftest():
     import gzip as _gz
     import landing as _landing_mod
     import paths as _pto
-    import tempfile as _tfp
+    import scratch
 
     rig_lives = ("abc123", "def456", "zz9999", "lzzz9999")
 
@@ -4676,7 +4676,7 @@ def _selftest():
         return (sorted(k for k, o in opens_.items() if o.get("life") in rig_lives or any(k.endswith(l_) for l_ in rig_lives)),
                 sorted(q.name for q in ring_.glob("*/*.json.gz") if any(q.name.endswith("-%s.json.gz" % l_) for l_ in rig_lives)) if ring_.exists() else [])
     state_was = _pto.STATE
-    _pto.STATE = Path(_tfp.mkdtemp(prefix="orchard-opens-"))   # THE RIG LAYS ITS OWN STATE: its pages' opens and frames in a folder of its own, never the machine's (it once wrote two hand-made browsers into the machine's opens and ring)
+    _pto.STATE = Path(scratch.folder(prefix="orchard-opens-"))   # THE RIG LAYS ITS OWN STATE: its pages' opens and frames in a folder of its own, never the machine's (it once wrote two hand-made browsers into the machine's opens and ring)
     opens_srv = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
     Thread(target=opens_srv.serve_forever, daemon=True).start()
     _LIVES.clear()
@@ -4902,8 +4902,8 @@ def _selftest():
         sorted(lines) == ["A", "B", "C"] and all(lines[k].get("child") and lines[k]["child"]["pid"] == os.getpid() for k in lines)
         and named("A") == ["B"] and named("B") == ["A"] and all(0 < got[k][1] <= got[k][2] for k in ("A", "B"))
         and named("C") == [] and got["C"][3] == 0, (got, {k: ((v.get("child") or {}).get("beside_of"), v.get("beside_of")) for k, v in lines.items()}))
-    import tempfile as _tf
-    slo_file = Path(_tf.mkdtemp(prefix="orchard-slo-")) / "slo.jsonl"
+    import scratch
+    slo_file = Path(scratch.folder(prefix="orchard-slo-")) / "slo.jsonl"
     _SLO.clear()
     _slo_note(3.5, "/backtest?slow")
     _slo_note(0.2, "/saved")
@@ -4989,11 +4989,11 @@ def _selftest():
     chk("AN ASK PAST THE STANDARD SAYS WHERE IT STANDS: just past the standard, one line naming the function it is in; at the next look none; past twice its age, one more",
         len(first_) == 1 and "_deep_in_its_work" in first_[0] and not again_ and len(later_) == 1, (first_, again_, later_))
     import subprocess as _sp
-    import tempfile as _tf2
+    import scratch
     import candles as _candles
     _cal, _size = XT.Calendar.xnys(), XT.size_named(1, "day")
     _sl = XT.slots(_cal, XT.et("2024-01-02", "00:00"), XT.et("2024-03-15", "00:00"), _size, _candles.SESSION)[:40]
-    _slots = Path(_tf2.mkdtemp(prefix="orchard-cold-")) / "slots.json"
+    _slots = Path(scratch.folder(prefix="orchard-cold-")) / "slots.json"
     _slots.write_text(json.dumps([[int(a_), int(b_)] for a_, b_ in _sl]), encoding="utf-8")
     got = _sp.run([sys.executable, "-c", "import sys; sys.path[:0] = [%r, %r]; import serve; serve._cold_cancel_rig(%r)" % (str(HERE), str(HERE.parent / "library"), str(_slots))],
                   capture_output=True, text=True, timeout=600, env=dict(os.environ, ORCHARD_LOCAL=str(_slots.parent)))
@@ -5016,9 +5016,9 @@ def _one_saved_work_rig(chk):
     strategies, mixes and watched names at the same moments; then the dev server restarted."""
     import shutil as _sho
     import subprocess as _spo
-    import tempfile as _tfo
+    import scratch
     import urllib.request as _uro
-    one = Path(_tfo.mkdtemp(prefix="orchard-one-"))
+    one = Path(scratch.folder(prefix="orchard-one-"))
     local = one / "machine" / "x" / ".local"
     own = one / "machine" / "OrchardData"
     (own / "books_2").mkdir(parents=True)

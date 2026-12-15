@@ -1585,7 +1585,7 @@ def sessions(size, scope, arch=None, root=None):
 
 def _selftest():
     """A temporary archive and store; replies built by hand; the calendar's real sessions."""
-    import tempfile
+    import scratch
     fails = []
     read_plain = globals()["read"]
 
@@ -1597,7 +1597,7 @@ def _selftest():
         print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else "  " + str(note)))
         if not cond:
             fails.append(name)
-    td = Path(tempfile.mkdtemp(prefix="orchard-cstore-"))
+    td = Path(scratch.folder(prefix="orchard-cstore-"))
     A, S = td / "archive", td / "store"
     cal = XT.Calendar.xnys()
     d = [x for x in cal.dates if x >= "2025-03-03"][:8]

@@ -14,7 +14,10 @@ import os
 import re
 from pathlib import Path
 
+import scratch                                                          # THIS PROCESS'S SCRATCH stands before anything is written: the one place a process writes what is its alone (scratch.py)
+
 ROOT = Path(__file__).resolve().parent.parent
+CODE_FOLDERS = ("app", "library", ".claude/hooks")                     # THE PRODUCT'S CODE: what the gate checks out and the machine runs - where every rig lives (supervisor.rigs_held) and where no file names a temp place of its own (scratch.raw_makers); lab/ and prototyping/ are studies nothing here imports
 LOCAL = Path(os.environ.get("ORCHARD_LOCAL") or (ROOT / ".local")).resolve()
 STATE = Path(os.environ.get("ORCHARD_STATE") or LOCAL).resolve()      # THE INSTANCE'S OWN STATE (2026-09-26, state vs data): books, ledgers, the broker's memory, the supervisor, logs.
 SUPERVISOR_PORT = 8700                                                  # THE MACHINE'S SUPERVISOR answers here: its page, its status, and the door's /review
@@ -54,12 +57,15 @@ def stand_rig(prefix):
     reaches the computer's record of its peak, a peer rig's turns or the state of the root it was handed. What a module took from paths at its
     import (refresh's status file) keeps the root it was handed: a rig that writes those stands before it imports them."""
     global STATE, IBKR, COMPUTER, MAKING, MAKINGS
-    import tempfile
-    home = Path(tempfile.mkdtemp(prefix=prefix)).resolve()
+    home = Path(scratch.folder(prefix)).resolve()
     os.environ["ORCHARD_STATE"], os.environ["ORCHARD_COMPUTER"] = str(home / "state"), str(home / "computer")
     STATE, COMPUTER = home / "state", home / "computer"
     IBKR, MAKING, MAKINGS = STATE / "ibkr", COMPUTER / "making.json", COMPUTER / "makings"
     return home
+
+
+RING_OUTBOX = scratch.HANDED / "orchard_ring_capture"   # THE SCREEN RECORDER'S OUTBOX (ring_capture.py): each machine's segments as ffmpeg writes them, until they are sent to the ring - kept across the recorder's restarts, so never its scratch; in the temp folder its starter handed it, where it always stood
+RING_REVIEW = scratch.HANDED / "orchard_ring_review"   # A RING REVIEW'S FRAMES AND SHEETS (ring.py review, unless --out names another folder): what a person opens after the review ends, so never the review's scratch; in the temp folder it was handed, where it always stood
 
 
 MIXES = Path(os.environ.get("ORCHARD_MIXES") or (DATA_HOME / "saved_mixes.json")).resolve()

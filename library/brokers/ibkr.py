@@ -652,14 +652,14 @@ _SAT = lambda: XT.et("2026-10-03", "12:00")                          # the rigs'
 
 
 def _selftest():
-    import tempfile
+    import scratch
     ok = True
     def chk(nm, cond, note=""):
         nonlocal ok
         ok = ok and bool(cond)
         print(("PASS " if cond else "FAIL "), nm, note)
     trace_row = lambda status, reason=None: dict({"orderId": 1636507433, "order_ref": "alpha_XOM_20261030.s0_follow", "ticker": "XOM", "side": "BUY", "orderType": "Market", "origOrderType": "MARKET", "timeInForce": "OPEN", "filledQuantity": 0.0, "remainingQuantity": 13.0, "totalSize": 13.0, "status": status}, **({"order_cancellation_by_system_reason": reason} if reason else {}))
-    fake_w = _FakeClient(); bw = Ibkr(config="paper.json", clock=lambda: 0, client=fake_w, store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "w.json", book="alpha")
+    fake_w = _FakeClient(); bw = Ibkr(config="paper.json", clock=lambda: 0, client=fake_w, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "w.json", book="alpha")
     words_w = []
     for row_w in (trace_row("PreSubmitted"), trace_row("Submitted"), trace_row("Cancelled", "Cancelled by System:\nAt the open order can not be executed."), trace_row("Cancelled")):
         fake_w.orders_rows = [row_w, dict(row_w, order_ref="beta_XOM_x_follow")]
@@ -668,11 +668,11 @@ def _selftest():
         [w["alpha_XOM_20261030.s0_follow"]["status"] for w in words_w] == ["PreSubmitted", "Submitted", "Cancelled", "Cancelled"] and [w["alpha_XOM_20261030.s0_follow"]["late_open"] for w in words_w] == [False, False, True, False]
         and words_w[2]["alpha_XOM_20261030.s0_follow"]["reason"] == "Cancelled by System: At the open order can not be executed." and all(set(w) == {"alpha_XOM_20261030.s0_follow"} for w in words_w), words_w)
     fake_s = _FakeClient(); fake_s.orders_rows = [{"orderId": 7, "order_ref": "alpha_SPHB_1_turn", "ticker": "SPHB", "side": "SELL", "orderType": "Stop", "status": "Submitted", "remainingQuantity": 5}]
-    bs_s = Ibkr(config="paper.json", clock=lambda: 0, client=fake_s, store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "s2.json", book="alpha")
+    bs_s = Ibkr(config="paper.json", clock=lambda: 0, client=fake_s, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "s2.json", book="alpha")
     bs_s.mem["conids"]["SPHB"] = 273950
     bs_s.send("2026-11-02", Order(ticker="SPHB", side="BUY", type="MKT", level=None, qty=5, why="follow", coid="alpha_SPHB_1r_follow"))
     chk("send: one market order for the day, nothing of the name's set cancelled, IBKR's id remembered", fake_s.cancelled == [] and [(r.order_type, r.tif, r.quantity, r.coid) for r in fake_s.placed] == [("MKT", "DAY", 5, "alpha_SPHB_1r_follow")] and "alpha_SPHB_1r_follow" in bs_s.mem["orders"], (fake_s.cancelled, fake_s.placed))
-    fake = _FakeClient(); store = Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "mem.json"
+    fake = _FakeClient(); store = Path(scratch.folder(prefix="orchard-ibkr-")) / "mem.json"
     b = Ibkr(config="paper.json", clock=_SAT, client=fake, store=store)
     b.client()
     chk("the paper consumer's one DU account is chosen", b.account == "ABC000000" and b.mode == "ibkr-paper")
@@ -738,7 +738,7 @@ def _selftest():
     q = b.quote(["SPHB", "NOPE"])
     chk("quote(): the last price per name from the snapshot (asked twice - the first primes; a C prefix is the closing price), None for a name IBKR does not know, the memory file untouched",
         q == {"SPHB": 153.5, "NOPE": None} and fake.snap_calls == 2 and store.read_text(encoding="utf-8") == mem_before, str(q))
-    fake2 = _FakeClient(); st_a = Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "a.json"; st_b = st_a.parent / "b.json"
+    fake2 = _FakeClient(); st_a = Path(scratch.folder(prefix="orchard-ibkr-")) / "a.json"; st_b = st_a.parent / "b.json"
     ba = Ibkr(config="paper.json", clock=_SAT, client=fake2, store=st_a, book="alpha"); bb = Ibkr(config="paper.json", clock=_SAT, client=fake2, store=st_b, book="beta")
     ba.client(); bb.client()
     ba.place("2026-09-28", [Order(ticker="SPHB", side="BUY", type="STP", level=150.0, qty=10, why="turn", coid="alpha_SPHB_20260928_turn")], "20260101-16:00:00")
@@ -771,7 +771,7 @@ def _selftest():
 
     def factory(cfg):
         made.append(_FakeClient()); return made[-1]
-    bs = Ibkr(config="paper.json", clock=_SAT, store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "s.json", factory=factory, session=fact)
+    bs = Ibkr(config="paper.json", clock=_SAT, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "s.json", factory=factory, session=fact)
     c1 = bs.client(); c1b = bs.client()
     chk("a client is built from the session's generation and kept while it stands; the account is read; no keep-alive thread is started", len(made) == 1 and c1 is c1b and bs.account == "ABC000000" and not getattr(c1, "tickled", False))
     sess["g"] = 2; c2 = bs.client()
@@ -829,7 +829,7 @@ def _selftest():
         return c
     gen = {"g": 1}
     fact3 = lambda: {"up": True, "authenticated": True, "connected": True, "generation": gen["g"], "phase": "authenticated", "since": "t", "logins": 1, "age_s": 1}
-    bw3 = Ibkr(config="paper.json", clock=_SAT, store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "w3.json", factory=wired, session=fact3, book="alpha")
+    bw3 = Ibkr(config="paper.json", clock=_SAT, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "w3.json", factory=wired, session=fact3, book="alpha")
     got1 = bw3.settle("2026-11-06"); w3 = wires[-1]; n1 = len(w3.asked)
     bw3.positions(); bw3.settle("2026-11-06")
     chk("a session's first iserver read is preceded by the client's own accounts call, made once in it; the account is the session's; a portfolio read asks nothing of it",
@@ -899,7 +899,7 @@ def _selftest():
     chk("a write in a brokerage session made new under the client: the gateway's accounts-first refusal is the broker not answering (it never took the order); the next write first asks the accounts call, and that call unanswered (503) is the broker not answering - the write never sent",
         isinstance(acc_w, BrokerDidNotAnswer) and "accounts call again" in str(acc_w) and isinstance(acc_q, BrokerDidNotAnswer) and "GET iserver/accounts" in str(acc_q) and ws.asked[-1] == "iserver/accounts", (repr(acc_w), repr(acc_q), ws.asked[-3:]))
     # THE CANCEL FOR A BOOK WHOSE NAME CARRIES AN UNDERSCORE (2026-09-29, the double sell's cause)
-    fake4 = _FakeClient(); bu = Ibkr(config="paper.json", clock=_SAT, client=fake4, store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "u.json", book="sphb_paper"); bu.client()
+    fake4 = _FakeClient(); bu = Ibkr(config="paper.json", clock=_SAT, client=fake4, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "u.json", book="sphb_paper"); bu.client()
     bu.place("2026-09-24", [Order(ticker="SPHB", side="BUY", type="STP", level=152.15, qty=657, why="re-entry", coid="sphb_paper_SPHB_20260924_reentry",
                                   children=[{"side": "SELL", "type": "STP", "level": 150.72, "pct": None, "floor": None, "why": "trail", "qty": 657}])], "20260101-16:00:00")
     fake4.orders_rows = [{"orderId": 91, "order_ref": "sphb_paper_SPHB_20260924_reentry", "ticker": "SPHB", "side": "BUY", "orderType": "STP", "price": "152.15", "totalSize": "657", "filledQuantity": "657", "status": "Filled"},
@@ -920,7 +920,7 @@ def _selftest():
         and opg_open(XT.et("2026-10-03", "12:00"), cal_s) and opg_open(XT.et("2026-10-04", "20:00"), cal_s))
     now_s = [XT.et("2026-10-02", "11:00")]
     fake_s = _FakeClient()
-    bst = Ibkr(config="paper.json", client=fake_s, store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "st.json", clock=lambda: now_s[0])
+    bst = Ibkr(config="paper.json", client=fake_s, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "st.json", clock=lambda: now_s[0])
     moo_s = Order(ticker="SPHB", side="BUY", type="MOO", level=None, qty=8, why="follow", coid="weekly_paper_SPHB_20261001_follow")
     staged = []
     for hhmm in ("11:00", "16:03"):
@@ -936,7 +936,7 @@ def _selftest():
         staged == [True, True] and untouched and len(fake_s.placed) == 1, str((staged, untouched, len(fake_s.placed))))
     class _InSession(_FakeClient):
         def place_order(self, reqs, answers, account_id=None): return self._R({"error": "BUY 8 SPHB NYSEARCA\nAt the open order can not be executed."})
-    bis = Ibkr(config="paper.json", client=_InSession(), store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "is.json", clock=_SAT)
+    bis = Ibkr(config="paper.json", client=_InSession(), store=Path(scratch.folder(prefix="orchard-ibkr-")) / "is.json", clock=_SAT)
     bis.client()
     try:
         bis.place("2026-10-02", [moo_s], "20261003-12:00:00"); got_is = None
@@ -946,7 +946,7 @@ def _selftest():
     # NOT ACCEPTED YET (2026-10-02, the 2026-09-30 halt): IBKR answers next-open orders sent just after the close with "Exchange is closed"
     class _Closed(_FakeClient):
         def place_order(self, reqs, answers, account_id=None): return self._R({"error": "SELL 4 TER NASDAQ.NMS\nExchange is closed."})
-    bc = Ibkr(config="paper.json", clock=_SAT, client=_Closed(), store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "mem.json")
+    bc = Ibkr(config="paper.json", clock=_SAT, client=_Closed(), store=Path(scratch.folder(prefix="orchard-ibkr-")) / "mem.json")
     bc.client()
     got = []
     for od in (Order(ticker="SPHB", side="SELL", type="MOO", level=None, qty=191, why="follow", coid="x_SPHB_20260930_follow"),
