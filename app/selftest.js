@@ -508,48 +508,69 @@
 
   // said only on the passing status line). No name the chart offers is one the watchlist's writer refuses, so the step's transport sends the
   // star's one add with the name the writer refuses ('@@@', as the save-list probe asks it) - to the server itself, whose reply is its own.
-  // The words beside the star are the server's (the step asks the same refusal itself and compares), they stand after the status line has
-  // carried another word and let it go, the head's height does not move, and the next press - which lands - takes them away.
-  await step("a refused save stays at its button: the star's add refused by the server says the server's own words beside the star, still there after the status line moved on, the head's height unmoved, gone after a press that lands", async () => {
+  // The words at the star are the server's (the step asks the same refusal itself and compares); they are laid over the chart under the
+  // star - whole, inside the pane, on top, clear of the star - at the suite's width and at a narrow pane; the head's layout (every box in
+  // it) is the same before the press, while they stand and after they go; they stand after the status line has carried another word and
+  // let it go; and the next press - which lands - takes them away, the list then the server's reply.
+  await step("a refused save stays at its button: the star's add refused by the server says the server's own words whole at the star, laid over the chart inside its pane at 1600 and at a narrow pane, the head's layout unmoved, still there after the status line moved on, gone after a press that lands", async () => {
     let ok = false, note = "", onList = false, sent = null;
     const was = { tk: selectedTicker, dock: { ..._dockOpen }, stack: stackMode, fetch: window.fetch }, NAME = ID.MSFT, REFUSED = "@@@";
-    const btn = () => document.getElementById("watchAdd"), slotEl = () => document.getElementById("watchSaid"), said = () => slotEl() ? slotEl().textContent : "";
-    const head = () => document.getElementById("stockHead").getBoundingClientRect().height;
+    const btn = () => document.getElementById("watchAdd"), slotEl = () => document.getElementById("watchSaid"), said = () => slotEl() ? slotEl().textContent : "", pane = document.getElementById("stockpane");
+    const boxes = () => [document.getElementById("stockHead"), ...document.querySelectorAll("#stockHead *")].map(e => { const q = e.getBoundingClientRect(); return (e.id || e.className || e.tagName) + ":" + [q.left, q.top, q.width, q.height].map(x => Math.round(x * 10) / 10).join(","); });
+    const layout = () => boxes().join(";");               // every box of the head
+    const moved = (a, b) => { const x = a.split(";"), y = b.split(";"); return x.length !== y.length ? x.length + " boxes -> " + y.length : x.map((v, k) => v === y[k] ? null : v + " -> " + y[k].split(":").pop()).filter(Boolean).slice(0, 4).join(" | "); };
+    const placed = () => {
+      const w = slotEl(), q = w.getBoundingClientRect(), P = pane.getBoundingClientRect(), st = btn().getBoundingClientRect();
+      const hit = document.elementFromPoint((q.left + q.right) / 2, (q.top + q.bottom) / 2);
+      return { whole: q.width > 0 && w.scrollWidth <= w.clientWidth && w.scrollHeight <= w.clientHeight && getComputedStyle(w).textOverflow !== "ellipsis",
+               inside: q.left >= P.left && q.right <= P.right && q.top >= P.top && q.bottom <= P.bottom, atop: !!hit && (hit === w || w.contains(hit)),
+               clear: q.top >= st.bottom || q.bottom <= st.top || q.left >= st.right || q.right <= st.left, under: Math.abs(q.left - st.left) < 1 && q.top >= st.bottom,
+               at: [q.left, q.top, q.width, q.height].map(Math.round).join(","), pane: Math.round(P.width) };
+    };
+    const good = x => x.whole && x.inside && x.atop && x.clear && x.under;
     const listed = async () => ((await (await fetch("/watchlist")).json()).names || []).includes(NAME);
     try {
       onList = await listed();
-      if (onList && !(await (await fetch("/watchlist?remove=" + encodeURIComponent(NAME), { method: "POST" })).json()).ok) { throw new Error("the suite's list kept " + NAME); }
-      _permWatch.delete(NAME);
+      if (onList) { const d0 = await (await fetch("/watchlist?remove=" + encodeURIComponent(NAME), { method: "POST" })).json(); if (!d0.ok) { throw new Error("the suite's list kept " + NAME); } _permWatch = new Set(d0.names); }
       const server = (await (await fetch("/watchlist?add=" + encodeURIComponent(REFUSED), { method: "POST" })).json()).error;   // the server's own words for the name its writer refuses, asked by the step
       stackMode = false; _dockOpen.chart = true; selectedTicker = NAME; flush();
       const offered = await until(() => { flush(); return btn().offsetParent !== null && btn().dataset.tk === NAME && btn().dataset.mode === "add"; }, 60000);
       if (!offered) { throw new Error("the star was not offered on " + NAME + "'s chart"); }
-      const h0 = head();
+      await until(() => false, 1500);                      // the head settled: its chart's words landed
+      const L0 = layout();
       window.fetch = (input, init) => { const u = typeof input === "string" ? input : input.url; if (sent === null && u.startsWith("/watchlist?add=")) { sent = u; return was.fetch("/watchlist?add=" + encodeURIComponent(REFUSED), init); } return was.fetch(input, init); };
       btn().click();
       const refused = await until(() => { flush(); return sent !== null && said() !== "" && !btn().disabled; }, 30000);
       window.fetch = was.fetch;
-      const words = said(), own = typeof server === "string" && server !== "" && words.endsWith(server), h1 = head();
-      const r = slotEl() ? slotEl().getBoundingClientRect() : null, b = btn().getBoundingClientRect();
-      const beside = !!r && r.width > 0 && r.left >= b.right && r.top < b.bottom && r.bottom > b.top && slotEl().scrollWidth <= slotEl().clientWidth && btn().classList.contains("unlanded");   // at the star, on its line, whole
+      if (!refused) { throw new Error("no words at the star after its refused add (" + JSON.stringify(sent) + ")"); }
+      const words = said(), own = typeof server === "string" && server !== "" && words.endsWith(server), L1 = layout(), wide = placed(), marked = btn().classList.contains("unlanded");
+      pane.style.maxWidth = "420px"; flush();
+      await until(() => { flush(); return pane.getBoundingClientRect().width <= 420.5; }, 10000);
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const narrow = placed();
+      pane.style.maxWidth = ""; flush();
+      await until(() => { flush(); return layout() === L1; }, 10000);
       const unsaved = !_permWatch.has(NAME) && !await listed();
       say("the status line carries another word"); flush(); say(""); flush();
       const stays = said() === words;
       btn().click();                                       // the next press: its add lands
       const landed = await until(() => { flush(); return _permWatch.has(NAME) && btn().dataset.mode === "remove" && !btn().disabled; }, 30000);
-      const gone = landed && said() === "" && !btn().classList.contains("unlanded") && await listed();
+      const wl1 = (await (await fetch("/watchlist")).json()).names || [];
+      const gone = landed && said() === "" && !btn().classList.contains("unlanded") && wl1.includes(NAME) && JSON.stringify([..._permWatch].sort()) === JSON.stringify([...wl1].sort());   // the page's list is the server's
       btn().click();                                       // and its remove lands: the list as it was
       const back = await until(() => { flush(); return !_permWatch.has(NAME) && btn().dataset.mode === "add" && !btn().disabled; }, 30000) && said() === "";
-      ok = refused && own && beside && h0 === h1 && unsaved && stays && gone && back;
-      note = "the star's add sent " + JSON.stringify(sent) + " as " + REFUSED + " · its words at the star " + refused + " (" + JSON.stringify(words) + ") · the server's own " + own + " (" + JSON.stringify(server) + ") · beside it on its line, whole, its border marked " + beside
-        + " (the words " + (r ? [r.left, r.top, r.width, r.height].map(Math.round).join(",") + " scroll " + slotEl().scrollWidth + "/" + slotEl().clientWidth : "none") + ", the star " + [b.left, b.top, b.right, b.bottom].map(Math.round).join(",") + ")" + " · the head " + h0 + " -> " + h1 + " · nothing saved " + unsaved + " · after the status line moved on " + stays + " · the next press lands and the words go " + gone + " · its remove lands, nothing said " + back;
+      const L2 = await until(() => { flush(); return layout() === L0; }, 10000), L3 = layout();
+      ok = own && good(wide) && good(narrow) && marked && L0 === L1 && L2 && unsaved && stays && gone && back;
+      note = "the star's add sent " + JSON.stringify(sent) + " as " + REFUSED + " · its words " + JSON.stringify(words) + " the server's own " + own + " (" + JSON.stringify(server) + ") · the star marked " + marked
+        + " · at 1600 " + JSON.stringify(wide) + " · at a narrow pane " + JSON.stringify(narrow) + " · the head's every box the same while they stand " + (L0 === L1) + " (" + moved(L0, L1) + ") and after they go " + L2 + " (" + moved(L0, L3) + ")"
+        + " · nothing saved " + unsaved + " · after the status line moved on " + stays + " · the next press lands, the words go, the page's list the server's " + gone + " · its remove lands, nothing said " + back;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
-      window.fetch = was.fetch;
-      try { if (onList !== await listed()) { await fetch("/watchlist?" + (onList ? "add=" : "remove=") + encodeURIComponent(NAME), { method: "POST" }); } if (onList) { _permWatch.add(NAME); } else { _permWatch.delete(NAME); } } catch (e) {}
+      window.fetch = was.fetch; pane.style.maxWidth = "";
+      try { if (onList !== await listed()) { await fetch("/watchlist?" + (onList ? "add=" : "remove=") + encodeURIComponent(NAME), { method: "POST" }); } _permWatch = new Set((await (await fetch("/watchlist")).json()).names || []); } catch (e) {}
       selectedTicker = was.tk; stackMode = was.stack; Object.assign(_dockOpen, was.dock); flush();
     }
-    log(ok, "a refused save stays at its button: the star's add refused by the server says the server's own words beside the star, still there after the status line moved on, the head's height unmoved, gone after a press that lands", note);
+    log(ok, "a refused save stays at its button: the star's add refused by the server says the server's own words whole at the star, laid over the chart inside its pane at 1600 and at a narrow pane, the head's layout unmoved, still there after the status line moved on, gone after a press that lands", note);
   });
 
   // A PAGE WHOSE OWN SCRIPT CANNOT BE READ SAYS SO: the page as served, its main script made unreadable (one stray mark in boot, as a
