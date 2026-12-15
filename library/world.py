@@ -413,8 +413,9 @@ def _restated_say(entry):
 
 def restated():
     """THE WORLD'S CLOCK OF RESTATED CELLS: (how many restating layings have begun, whether one is under way - begun and not ended, its
-    writer living or dead: a dead one's cells count as moved until a laying of the same writer has read them again, _Restating.ended).
-    One look at the log's file when it has not grown since the last read (a line is only ever appended)."""
+    writer living, or dead while the cube it wrote is one the world still holds (its json stands): a dead one's cells count as moved until
+    that writer's next laying ends, _Restating.ended; a cube no json names is read by nobody and holds nothing up). One look at the log's
+    file when it has not grown since the last read and nothing was open (a line is only ever appended)."""
     p = _restated_path()
     try:
         st = os.stat(p)
@@ -427,19 +428,35 @@ def restated():
     es = _restated_entries()
     began = [e for e in es if "began" in e]
     ended = {e["ended"] for e in es if "ended" in e}
-    got = (len(began), any(e["seq"] not in ended for e in began))
-    _RESTATED["read"] = (mark, got)
+    open_ = [e for e in began if e["seq"] not in ended]
+    got = (len(began), any(fileio.held(WORLD / e["lock"]) or (WORLD / e["began"]).exists() for e in open_))
+    if not open_:
+        _RESTATED["read"] = (mark, got)
     return got
 
 
-_RESTATED = {}                                   # the clock as last read, by its file's size and time (restated)
+_RESTATED = {}                                   # the clock as last read, by its file's size and time, when nothing was open (restated)
+
+
+def _writes(json_p):
+    """THE WRITER A LAYING IS: the json of the cube it writes, as the world folder names it."""
+    try:
+        return Path(json_p).relative_to(WORLD).as_posix()
+    except ValueError:
+        return Path(json_p).as_posix()
+
+
+def stopped(json_p):
+    """Did a laying of the cube whose json is `json_p` stop after it began restating - its lock let go, its began never ended? Its writer's
+    next laying ends it (a caller that skips a current cube asks this: world.stale)."""
+    return _Restating(json_p).owed()
 
 
 class _Restating:
-    """ONE LAYING OF ONE WRITER (`what`: the cube it writes), as the clock hears it."""
+    """ONE LAYING OF ONE WRITER (the cube it writes, by its json), as the clock hears it."""
 
-    def __init__(self, what):
-        self.what, self.seq, self._lock = what, None, None
+    def __init__(self, json_p):
+        self.what, self.seq, self._lock = _writes(json_p), None, None
 
     def _open(self):
         es = _restated_entries()
@@ -447,9 +464,7 @@ class _Restating:
         return [e for e in es if e.get("began") == self.what and e["seq"] not in ended]
 
     def owed(self):
-        """Did a laying of this writer stop after it began restating (its lock let go, its began never ended)? This laying restates: it reads
-        again what that one left (the writer's own rule: each row names what it read, _Reading, and a stopped pass's rows are read again), and
-        its end ends that one too."""
+        """Did a laying of this writer stop after it began restating (its lock let go, its began never ended)?"""
         return any(e["seq"] != self.seq and not fileio.held(WORLD / e["lock"]) for e in self._open())
 
     def began(self):
@@ -462,9 +477,10 @@ class _Restating:
         self.seq = _restated_say({"began": self.what, "lock": lk.name, "at": time.time()})["seq"]
 
     def ended(self):
-        """Said once every cell, digest and json of the laying is written: its own began ended, and, when it restated, any dead one's of
-        this writer (owed)."""
-        for e in (self._open() if self.seq is not None else ()):
+        """Said once every cell, digest and json of the laying is written: its own began ended, and any stopped one's of this writer (owed),
+        restating or not - the writer's own rule has read again what that one left (each row names what it read, _Reading: a row whose
+        reading differs from what the store answers now is read again), and a pass that finds nothing to read again has nothing left."""
+        for e in self._open():
             if e["seq"] == self.seq or not fileio.held(WORLD / e["lock"]):
                 _restated_say({"ended": e["seq"], "at": time.time()})
         self.let_go()
@@ -476,10 +492,10 @@ class _Restating:
 
 
 @contextlib.contextmanager
-def restating(what):
-    """A LAYING OF THE WRITER `what`, AS THE CLOCK HEARS IT: yields its _Restating (began, owed); ended when the laying returns. A laying that
-    raises lets its lock go with its began open: dead, so the clock says under way until this writer's next laying has laid the cube anew."""
-    r = _Restating(what)
+def restating(json_p):
+    """A LAYING OF THE WRITER OF THE CUBE WHOSE JSON IS `json_p`, AS THE CLOCK HEARS IT: yields its _Restating (began); ended when the laying
+    returns. A laying that raises lets its lock go with its began open: stopped, so the clock says under way until this writer's next laying ends."""
+    r = _Restating(json_p)
     try:
         yield r
     except BaseException:
@@ -937,7 +953,7 @@ def build_matrix(size="1D", set_name=SET, parts=EVERY_PART, log=print, progress=
     through is not laid; when that reach steps back (a slot the json lists no longer reached) the json lists the slots before it, in place.
     A LAID CELL RESTATED IS SAID (restating): a row laid again or read again, a reach stepped back, a cube laid anew over the one that served,
     or newer facts paired - never the slots only added."""
-    with restating("the matrix of %s at %s" % (set_name, size)) as R:
+    with restating(matrix_json(size, set_name)) as R:
         return _build_matrix(size, set_name, parts, log, progress, R)
 
 
@@ -1046,8 +1062,8 @@ def _continue_matrix(cur, json_p, facts, inputs, ident, b, starts, ends, parts, 
     moved = {t: j for t, j in _to_read_again([(f["t"], row_of[f["t"]]) for f in facts["securities"] if f["t"] in row_of and f["t"] not in again], rm, base, size, a,
                                              int(cur["ends"][stood - 1]) if stood else a, ident, ends).items() if j < stood}
     t_start = time.time()
-    if again or moved or m < m_old or cur.get("facts_built") != facts["built"] or R.owed():
-        R.began()                                                              # a laid cell restated: a row laid or read again, the reach stepped back, the facts its units come from, or a stopped laying's rows read again
+    if again or moved or m < m_old or cur.get("facts_built") != facts["built"]:
+        R.began()                                                              # a laid cell restated: a row laid or read again, the reach stepped back, or the facts its units come from
     if m == m_old and not again and not joined and not moved:
         rm.close()
         fileio.write_json(json_p, dict(cur, facts_built=facts["built"], paired=time.strftime("%Y-%m-%dT%H:%M:%S")))
@@ -1958,7 +1974,7 @@ def keep_cube(size, log=print, said=None):
     said(done, total, unit): its count as it goes - the names it has passed of the names it lays or continues (its caller's: the refresh's work under way)."""
     import contextlib
     with contextlib.ExitStack() as hold:
-        R = hold.enter_context(restating("the universes' cube at %s" % size))      # ended last, once the json names the facts it laid from
+        R = hold.enter_context(restating(cube_json(size)))      # ended last, once the json names the facts it laid from
         return _keep_cube(size, log, hold, said or _unsaid_count, R)
 
 
@@ -2071,8 +2087,8 @@ def _keep_cube(size, log, hold, said, R):
                      "laid_from": {"code": code}, "facts_built": facts["built"], "brought": C.get("brought")}
             again = {t for t in names if t not in C["laid"] or C["laid"][t] != inputs.get(t)}
             moved = _to_read_again([(t, C["row"][t]) for t in names if t not in again], rm, C["read_from"], size, a0, int(C["reach"]), ds, ends)
-        if C is not None and (why is not None or moved or any(t in C["laid"] for t in again) or C.get("facts_built") != facts["built"] or R.owed()):
-            R.began()                                                         # a laid cell restated: a row laid or read again, the cube laid anew over the one that served, newer facts, or a stopped laying's rows read again
+        if C is not None and (why is not None or moved or any(t in C["laid"] for t in again) or C.get("facts_built") != facts["built"]):
+            R.began()                                                         # a laid cell restated: a row laid or read again, the cube laid anew over the one that served, or newer facts
         for t in names:
             if t not in state["names"]:
                 state["names"].append(t)
@@ -2685,7 +2701,8 @@ def stale(root=None):
     """What must be rebuilt: ('facts', why) when the facts are missing, the code that builds them changed (with the curated facts in git it reads: a confirmed correction, a succession), the index's list as the store mirrors it, the store's
     sessions (candle_store.market_state's changed_at), the split feed or a fact cache (earnings, EPS, reference) moved past them;
     ('matrix', why) when the world matrix is missing, belongs to other facts, or its last candle is no longer where its records reach (_laid_end:
-    a candle seen through since, or a reach stepped back); None when current."""
+    a candle seen through since, or a reach stepped back), or a laying of it stopped after it began restating (stopped: the clock says under
+    way until its next laying); None when current."""
     f = facts_path()
     if not f.exists():
         return ("facts", "no facts yet")
@@ -2704,6 +2721,8 @@ def stale(root=None):
     import dataset_query as dq
     if int(cur["ends"][-1]) != _laid_end(facts, dq.identity_of(cube_inputs(facts)), cur["size"], tuple(cur["parts"])):
         return ("matrix", "its records reach moved from its last candle")
+    if stopped(j):
+        return ("matrix", "a laying that restated it stopped before it said it ended")   # its next laying ends the mark (the clock's: restated)
     return None
 
 
@@ -3827,6 +3846,27 @@ def _rig_selftest():
                 j9 = fileio.read_json(jz)
                 c9 = whole_true(j9)[0]
                 got8["stale_now"] = stale()
+                # A WRITER STOPPED AFTER ITS JSON, BEFORE ITS END: the matrix current, its mark open - the look that skips a current matrix sees it, and the next laying ends it
+                dead_ = _Restating(_world_matrix())                             # the matrix stale() judges
+                dead_.began()
+                dead_.let_go()                                                  # as a killed process lets its lock go: its began never ended
+                got8["stale_stopped"] = (stale(), restated()[1])
+                got8["relaid"] = build(log=lambda *_: None)                    # the caller that skips a current matrix: its look, then its laying
+                got8["stale_after"] = (stale(), restated()[1])
+                # A STOPPED MARK IS ENDED BY ITS WRITER'S NEXT LAYING EVEN WHEN THAT ONE RESTATES NOTHING (a cube laid from nothing, a pass with nothing to read again)
+                dead_ = _Restating(cube_json(CUT[0]))
+                dead_.began()
+                dead_.let_go()
+                cube_json(CUT[0]).parent.mkdir(parents=True, exist_ok=True)
+                had_json = cube_json(CUT[0]).exists()
+                if not had_json:
+                    cube_json(CUT[0]).write_text("{}")
+                got8["cube_stopped"] = restated()[1]
+                with restating(cube_json(CUT[0])):
+                    pass
+                got8["cube_after"] = restated()[1]
+                if not had_json:
+                    cube_json(CUT[0]).unlink()
             finally:
                 _cn.reached_through = reach_was
             moved_ = ("matrix", "its records reach moved from its last candle")
@@ -3838,6 +3878,10 @@ def _rig_selftest():
                 and got8["stale_on"] == moved_ and j9["file"] == j7["file"] and len(j9["starts"]) == new_j + 1 and asks9.get("A") == int(ss[new_j]) and asks9.get("JOIN@2024-03-08") == int(ss[new_j])
                 and c9[row_a, new_j] == 13.0 and c9[row_j, new_j] == 31.0 and j9["last"][row_a] == new_j and (j9["first"][row_j], j9["last"][row_j]) == (new_j, new_j) and got8["stale_now"] is None,
                 (got8, asks9, len(j8["starts"]), j8["last"][row_a], (j8["first"][row_j], j8["last"][row_j]), new_j))
+            chk("A LAYING STOPPED AFTER ITS JSON AND BEFORE ITS END IS SEEN BY THE LOOK THAT SKIPS A CURRENT MATRIX (stale: 'a laying that restated it stopped'); the build it asks ends the mark, then current and nothing under way",
+                got8["stale_stopped"][0] is not None and "stopped" in got8["stale_stopped"][0][1] and got8["stale_stopped"][1] and got8["stale_after"] == (None, False), {k_: got8[k_] for k_ in ("stale_stopped", "stale_after")})
+            chk("...A STOPPED MARK IS ENDED BY ITS WRITER'S NEXT LAYING EVEN WHEN THAT ONE RESTATES NOTHING: under way, then a laying of the same cube that never began, then not",
+                got8["cube_stopped"] and not got8["cube_after"], (got8["cube_stopped"], got8["cube_after"]))
             ss = ss_was
         finally:
             _cn.rows = rows_was

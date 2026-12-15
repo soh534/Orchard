@@ -135,8 +135,16 @@ def world_stood(c0):
     """ONE RULE FOR EVERY KEEPING (a piece's stages, a whole run, an indicator's machine): read after the last identity is computed and
     before anything is put - did the world restate no laid cell since the clock read `c0` (world_clock): none begun since, none under way
     then or now. Else what was made may hold cells the world no longer holds under identities of the cells it holds: kept nothing (the run
-    still answers its ask). A laying that only adds candles never moves the clock."""
-    return not c0[1] and _clock_now() == c0
+    still answers its ask). A laying that only adds candles never moves the clock. KEEPING NOTHING IS SEEN: counted as a why beside the
+    stages that fell (tally's "stages fell", FELL), so a mark left open shows in the making's line at its first run, never only as slowness."""
+    if not c0[1] and _clock_now() == c0:
+        return True
+    why = NOTHING_KEPT
+    t_ = getattr(_TALLY, "t", None)
+    if t_ is not None:
+        t_["stages fell"][why] = t_["stages fell"].get(why, 0) + 1
+    FELL[0] += 1
+    return False
 
 
 def making_memo():
@@ -2457,6 +2465,9 @@ def _rig_door_selftest(chk):
         globals()["put"], globals()["one"] = real_put, real_one
 
 
+NOTHING_KEPT = "kept nothing: the world restated a cell while it was made"
+
+
 def _moved_while_made_selftest(chk):
     """A WORLD THAT MOVES WHILE A RUN IS MADE (2026-12-16): a past cell laid again (a split, a correction) after a piece's run stepped and before
     its stages' identities were read, or in the middle of its stepping - through each channel a stage is keyed by: the rule's own reads
@@ -2545,10 +2556,10 @@ def _moved_while_made_selftest(chk):
     broken = {"began": False}
     owed_seen = []
 
-    def lay(restates=True):                                          # a laying, as the world's writers say it (world.restating): one owed by a dead one restates
-        with W.restating("the rig's cube") as R_:
+    def lay(restates=True):                                          # a laying of the rig's cube, as the world's writers say it (world.restating)
+        with W.restating(W.WORLD / "rig.json") as R_:
             owed_seen.append(R_.owed())
-            if restates or owed_seen[-1]:
+            if restates:
                 if not broken["began"]:
                     R_.began()
                 laid[0] = "new"
@@ -2580,6 +2591,7 @@ def _moved_while_made_selftest(chk):
         else:
             ask = lambda: piece(("moved", how, when), lambda: make()[0], Live(Moving(how), cal, cut), at_of(0), at_of(240), rid, root=root_)
         S.Run.go = orig_go if when == "before its making" else moving_go(when)
+        t1 = tally()
         try:
             ask()
         finally:
@@ -2589,37 +2601,48 @@ def _moved_while_made_selftest(chk):
         t_ = tally()
         second = ask()
         _WRITER.flush()
-        return key(second) == whole[laid[0]], kept_, t_
+        return key(second) == whole[laid[0]], kept_, t_, t1
     was = (W.held_id, dq._load, W.WORLD)
     said = []
     with scratch.block() as td_:
         W.held_id, dq._load, W.WORLD = held_id, (lambda: {}), Path(td_) / "world"
+        W.WORLD.mkdir(parents=True)
+        (W.WORLD / "rig.json").write_text("{}")                      # the rig's cube's json: a cube the world holds
         try:
             n_ = 0
             for how in ("the rule's reads", "a line", "the world's answers", "the whole run's world"):
                 for when in ("before its making", "after its stepping", "in the middle of its stepping"):
                     n_ += 1
-                    ok, kept_, t_ = case(how, when, Path(td_) / ("runs%d" % n_))
+                    ok, kept_, t_, t1 = case(how, when, Path(td_) / ("runs%d" % n_))
                     said.append((how, when, ok, kept_))
                     chk("A WORLD THAT MOVES WHILE A RUN IS MADE, through %s, laid %s: the next ask is the run made whole over the new world%s" % (
                         how, when, " (the making kept nothing)" if when != "before its making" else ""),
-                        ok and kept_ == (when == "before its making"), (ok, kept_, t_["continued"], t_["made"]))
+                        ok and kept_ == (when == "before its making") and (when == "before its making") == (not t1["stages fell"].get(NOTHING_KEPT)),
+                        (ok, kept_, t_["continued"], t_["made"], t1["stages fell"]))
             # A LAYING THAT ONLY ADDS CANDLES (the person's case all through a session) moves no clock: the making keeps its stages, the next ask continues
-            ok, kept_, t_ = case("the world's answers", "only adding candles", Path(td_) / "runs-add")
+            ok, kept_, t_, t1 = case("the world's answers", "only adding candles", Path(td_) / "runs-add")
             chk("A LAYING THAT ONLY ADDS CANDLES DURING A MAKING LEAVES IT KEPT: the next ask continues from its stage, the whole run's fills",
                 ok and kept_ and t_["continued"] == 1 and t_["made"] == 0, (ok, kept_, t_["continued"], t_["made"]))
             # A WRITER KILLED BETWEEN BEGAN AND ENDED: under way while nobody has laid its cube anew - nothing kept; its next laying ends it
             import subprocess
             killed = ("import os, sys\nsys.path.insert(0, %r)\nimport world as W\nfrom pathlib import Path\nW.WORLD = Path(%r)\n"
-                      "R = W._Restating(\"the rig's cube\")\nR.began()\nos._exit(3)\n") % (str(HERE), str(W.WORLD))
+                      "R = W._Restating(W.WORLD / \"rig.json\")\nR.began()\nos._exit(3)\n") % (str(HERE), str(W.WORLD))
             rc = subprocess.run([sys.executable, "-c", killed], capture_output=True, text=True, timeout=120).returncode
             dead = W.restated()
             owed_seen.clear()
-            ok_d, kept_d, _t = case("the world's answers", "only adding candles", Path(td_) / "runs-dead")
+            ok_d, kept_d, _t, _t1 = case("the world's answers", "only adding candles", Path(td_) / "runs-dead")
             owed = owed_seen == [True]
-            ok_e, kept_e, _t = case("the world's answers", "only adding candles", Path(td_) / "runs-ended")
-            chk("A WRITER KILLED BETWEEN BEGAN AND ENDED: the clock says under way (its lock let go with it, its began open) and a making keeps nothing; the writer's next laying restates (owed: it reads again what that one left) and its end ends that one - then a making keeps",
+            ok_e, kept_e, _t, _t1 = case("the world's answers", "only adding candles", Path(td_) / "runs-ended")
+            chk("A WRITER KILLED BETWEEN BEGAN AND ENDED: the clock says under way (its lock let go with it, its began open) and a making keeps nothing, saying so; the writer's next laying, which only adds, finds it owed and its end ends it - then a making keeps",
                 rc == 3 and dead[1] and ok_d and not kept_d and owed and not W.restated()[1] and ok_e and kept_e, (rc, dead, ok_d, kept_d, owed, W.restated(), ok_e, kept_e))
+            # A STOPPED WRITER OF A CUBE THE WORLD NO LONGER HOLDS (its json gone: a size no longer kept) holds nothing up
+            rc2 = subprocess.run([sys.executable, "-c", killed.replace("rig.json", "gone.json")], capture_output=True, text=True, timeout=120).returncode
+            under_gone = W.restated()[1]
+            (W.WORLD / "gone.json").write_text("{}")
+            under_held = W.restated()[1]
+            (W.WORLD / "gone.json").unlink()
+            chk("...A STOPPED WRITER OF A CUBE NO JSON NAMES HOLDS NOTHING UP: under way while its json stands, not once it is gone",
+                rc2 == 3 and under_held and not under_gone, (rc2, under_held, under_gone))
             # AN ENTRY KEPT UNDER THE OLD NAME IS NEVER READ: kept by earlier code it may hold cells the world no longer holds
             global KEPT_AS
             name_was = KEPT_AS
