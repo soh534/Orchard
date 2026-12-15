@@ -373,6 +373,121 @@ def version(size, set_name=SET):
     return (fileio.stat(f).st_mtime if f.exists() else 0.0, 0.0)
 
 
+# ---------------------------------------------------------------- A LAID CELL WAS RESTATED (2026-12-16) -----------------------------
+# THE WORLD'S CLOCK OF ITS OWN PAST: the store's fix log (candle_store.log_fix, fix_seq) one layer up. A laying that writes again a cell the
+# world had laid - a correction, a split, a reach stepped back, a cube laid anew over one that served, the facts its readers' units come
+# from - says it BEGAN before the first such cell is written and ENDED once its last cell, its digests and its json are written. A laying
+# that only adds cells past what was laid never touches it. A reader that keeps what it made from the world (kept.world_stood) reads the
+# clock before its first read and again before it keeps anything: a laying begun between, or under way at either end, and it keeps nothing.
+# The cube is a memory map written in place, so no reader can hold the cells it read: this clock is how one knows they stood.
+
+def _restated_path():
+    return WORLD / "restated.log"
+
+
+def _restated_entries():
+    """The clock's lines as written; a line met mid-write (only ever the last) is not yet said - the writer writes no cell before it is."""
+    try:
+        text = _restated_path().read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    out = []
+    for line in text.splitlines():
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            pass
+    return out
+
+
+def _restated_say(entry):
+    p = _restated_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with fileio.FileLock(p.with_suffix(".lock")):
+        if "began" in entry:
+            entry = dict(entry, seq=sum(1 for e in _restated_entries() if "began" in e) + 1)
+        with open(p, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry) + "\n")
+    return entry
+
+
+def restated():
+    """THE WORLD'S CLOCK OF RESTATED CELLS: (how many restating layings have begun, whether one is under way - begun and not ended, its
+    writer living or dead: a dead one's cells count as moved until a laying of the same writer has read them again, _Restating.ended).
+    One look at the log's file when it has not grown since the last read (a line is only ever appended)."""
+    p = _restated_path()
+    try:
+        st = os.stat(p)
+        mark = (str(p), st.st_mtime_ns, st.st_size)
+    except FileNotFoundError:
+        return 0, False
+    hit = _RESTATED.get("read")
+    if hit is not None and hit[0] == mark:
+        return hit[1]
+    es = _restated_entries()
+    began = [e for e in es if "began" in e]
+    ended = {e["ended"] for e in es if "ended" in e}
+    got = (len(began), any(e["seq"] not in ended for e in began))
+    _RESTATED["read"] = (mark, got)
+    return got
+
+
+_RESTATED = {}                                   # the clock as last read, by its file's size and time (restated)
+
+
+class _Restating:
+    """ONE LAYING OF ONE WRITER (`what`: the cube it writes), as the clock hears it."""
+
+    def __init__(self, what):
+        self.what, self.seq, self._lock = what, None, None
+
+    def _open(self):
+        es = _restated_entries()
+        ended = {e["ended"] for e in es if "ended" in e}
+        return [e for e in es if e.get("began") == self.what and e["seq"] not in ended]
+
+    def owed(self):
+        """Did a laying of this writer stop after it began restating (its lock let go, its began never ended)? This laying restates: it reads
+        again what that one left (the writer's own rule: each row names what it read, _Reading, and a stopped pass's rows are read again), and
+        its end ends that one too."""
+        return any(e["seq"] != self.seq and not fileio.held(WORLD / e["lock"]) for e in self._open())
+
+    def began(self):
+        """Said before the first laid cell is written again; once per laying. The writer's lock is taken first, so a reader of the clock tells
+        a living writer from a dead one (fileio.held)."""
+        if self.seq is not None:
+            return
+        lk = WORLD / ("restating~%d~%d.lock" % (os.getpid(), time.time_ns()))
+        self._lock = fileio.FileLock(lk, wait=None).__enter__()
+        self.seq = _restated_say({"began": self.what, "lock": lk.name, "at": time.time()})["seq"]
+
+    def ended(self):
+        """Said once every cell, digest and json of the laying is written: its own began ended, and, when it restated, any dead one's of
+        this writer (owed)."""
+        for e in (self._open() if self.seq is not None else ()):
+            if e["seq"] == self.seq or not fileio.held(WORLD / e["lock"]):
+                _restated_say({"ended": e["seq"], "at": time.time()})
+        self.let_go()
+
+    def let_go(self):
+        if self._lock is not None:
+            self._lock.__exit__(None, None, None)
+            self._lock = None
+
+
+@contextlib.contextmanager
+def restating(what):
+    """A LAYING OF THE WRITER `what`, AS THE CLOCK HEARS IT: yields its _Restating (began, owed); ended when the laying returns. A laying that
+    raises lets its lock go with its began open: dead, so the clock says under way until this writer's next laying has laid the cube anew."""
+    r = _Restating(what)
+    try:
+        yield r
+    except BaseException:
+        r.let_go()
+        raise
+    r.ended()
+
+
 # ---------------------------------------------------------------- the facts ---------------------------------------------------------
 def _priced(sessions, root, log, holds=lambda *names: True):
     """Every ticker's priced sessions in the candle store (the whole-market read, by scope): {ticker (dash form): (session indexes, closes
@@ -819,7 +934,14 @@ def build_matrix(size="1D", set_name=SET, parts=EVERY_PART, log=print, progress=
     pair the cube with them: nothing read, the same file, a new json. A CUBE IS LAID AGAIN - A NEW FILE, its room for the names and slots to come - only when the code that decides a cell changed
     (_cube_code), the calendar's slots moved under the ones it has, or the room ran out. THE SLOTS END WHERE THE RECORDS REACH (2026-11-07,
     _laid_end): the facts' span through the last candle every security's records have seen through - a candle the data has not been seen
-    through is not laid; when that reach steps back (a slot the json lists no longer reached) the json lists the slots before it, in place."""
+    through is not laid; when that reach steps back (a slot the json lists no longer reached) the json lists the slots before it, in place.
+    A LAID CELL RESTATED IS SAID (restating): a row laid again or read again, a reach stepped back, a cube laid anew over the one that served,
+    or newer facts paired - never the slots only added."""
+    with restating("the matrix of %s at %s" % (set_name, size)) as R:
+        return _build_matrix(size, set_name, parts, log, progress, R)
+
+
+def _build_matrix(size, set_name, parts, log, progress, R):
     import candle_store as cs
     import dataset_query as dq
     cal = XT.Calendar.xnys()
@@ -848,7 +970,7 @@ def build_matrix(size="1D", set_name=SET, parts=EVERY_PART, log=print, progress=
         why = "its rows are full"
     t_start = time.time()
     if why is None:
-        return _continue_matrix(cur, json_p, facts, inputs, ident, b, starts, ends, parts, log, progress)
+        return _continue_matrix(cur, json_p, facts, inputs, ident, b, starts, ends, parts, log, progress, R)
     n = len(secs)
     log(f"the matrix of {set_name} at {size}: {why} - laying {n} securities x {m} slots ({XT.wall(a)} .. {XT.wall(b)})")
     cube = np.full((n, m, len(FIELDS)), np.nan, dtype=np.float64)
@@ -891,6 +1013,8 @@ def build_matrix(size="1D", set_name=SET, parts=EVERY_PART, log=print, progress=
     for r_, i in enumerate(np.flatnonzero(keep)):
         _remember(rm, r_, reads[i], base, starts, 0)
     rm.close()
+    if cur is not None:
+        R.began()                                                              # the cube laid anew over the one that served: readers move to it with the json
     fileio.write_json(json_p, {"size": size, "set": set_name, "parts": list(parts), "shape": list(room), "ids": ids_kept, "starts": starts.tolist(), "ends": ends.tolist(), "first": first[keep].tolist(), "last": last[keep].tolist(),
                                "file": cube_p.name, "facts_built": facts["built"], "built": built, "laid_from": {"code": code}, "read_from": int(base), "laid": {t: inputs[t] for t in ids_kept}})   # the json is read whole, never mapped: replaced under its readers
     gone = sweep_cubes(json_p)
@@ -905,7 +1029,7 @@ def _laid_end(facts, ident, size, parts):
     return min(int(facts["span"][1]), candles.reached_through(size, [f["t"] for f in facts["securities"]], ident, parts))
 
 
-def _continue_matrix(cur, json_p, facts, inputs, ident, b, starts, ends, parts, log, progress):
+def _continue_matrix(cur, json_p, facts, inputs, ident, b, starts, ends, parts, log, progress, R):
     """The cube on disk brought up to the facts, in place (see build_matrix), the json last; its slots through b. -> what it did."""
     size = cur["size"]
     m_old, m = len(cur["starts"]), len(starts)
@@ -922,6 +1046,8 @@ def _continue_matrix(cur, json_p, facts, inputs, ident, b, starts, ends, parts, 
     moved = {t: j for t, j in _to_read_again([(f["t"], row_of[f["t"]]) for f in facts["securities"] if f["t"] in row_of and f["t"] not in again], rm, base, size, a,
                                              int(cur["ends"][stood - 1]) if stood else a, ident, ends).items() if j < stood}
     t_start = time.time()
+    if again or moved or m < m_old or cur.get("facts_built") != facts["built"] or R.owed():
+        R.began()                                                              # a laid cell restated: a row laid or read again, the reach stepped back, the facts its units come from, or a stopped laying's rows read again
     if m == m_old and not again and not joined and not moved:
         rm.close()
         fileio.write_json(json_p, dict(cur, facts_built=facts["built"], paired=time.strftime("%Y-%m-%dT%H:%M:%S")))
@@ -1832,7 +1958,8 @@ def keep_cube(size, log=print, said=None):
     said(done, total, unit): its count as it goes - the names it has passed of the names it lays or continues (its caller's: the refresh's work under way)."""
     import contextlib
     with contextlib.ExitStack() as hold:
-        return _keep_cube(size, log, hold, said or _unsaid_count)
+        R = hold.enter_context(restating("the universes' cube at %s" % size))      # ended last, once the json names the facts it laid from
+        return _keep_cube(size, log, hold, said or _unsaid_count, R)
 
 
 def _unsaid_count(done, total, unit):
@@ -1854,7 +1981,7 @@ def _unsaid(work):
     yield _Unsaid()
 
 
-def _keep_cube(size, log, hold, said):
+def _keep_cube(size, log, hold, said, R):
     """THE UNIVERSES' CUBE AT A SIZE, KEPT CURRENT (2026-11-03: the market-wide table at every candle size - a lifelong cluster's line at
     a size other than the kept matrix's read its members file by file, minutes a stack). Laid once over the slots of the one cut from the
     facts' start through the calendar's end (every part of the trading day; an ask's parts are among them), one row per name the universes
@@ -1944,6 +2071,8 @@ def _keep_cube(size, log, hold, said):
                      "laid_from": {"code": code}, "facts_built": facts["built"], "brought": C.get("brought")}
             again = {t for t in names if t not in C["laid"] or C["laid"][t] != inputs.get(t)}
             moved = _to_read_again([(t, C["row"][t]) for t in names if t not in again], rm, C["read_from"], size, a0, int(C["reach"]), ds, ends)
+        if C is not None and (why is not None or moved or any(t in C["laid"] for t in again) or C.get("facts_built") != facts["built"] or R.owed()):
+            R.began()                                                         # a laid cell restated: a row laid or read again, the cube laid anew over the one that served, newer facts, or a stopped laying's rows read again
         for t in names:
             if t not in state["names"]:
                 state["names"].append(t)
@@ -2917,9 +3046,10 @@ def _rig_reading(chk, market):
         n0 = len(reads)
         G["WORLD"] = td / "kept"
         _CUBES.clear()
+        c0 = restated()
         mx_r = build_matrix(z, "rigset", log=lambda *_: None)
         k_r = keep_cube(z, log=lambda *_: None)
-        got = {"reads": reads[n0:], "mx": mx_r, "cube": k_r}
+        got = {"reads": reads[n0:], "mx": mx_r, "cube": k_r, "clock": (c0, restated())}
         _CUBES.clear()
         b_ = got["b"] = int(cube(z)["reach"])                                # the readings over the stretch the cube holds
         n1 = len(reads)
@@ -2990,6 +3120,7 @@ def _rig_reading(chk, market):
             keep_cube(z, log=lambda *_: None)
         except KeyboardInterrupt:
             pass
+        out["stopped clock"] = restated()
         G["_cells_of"] = cells_of
         under = json_e = None
         if cube_json(z).with_suffix(".laying.json").exists():
@@ -3003,6 +3134,7 @@ def _rig_reading(chk, market):
         C = cube(z)
         jc = int(np.searchsorted(C["ends"], C["reach"], side="right"))
         reads_e = reads[n0:]
+        out["restarted clock"] = restated()
         G["WORLD"] = td / "fresh-restart"
         _CUBES.clear()
         keep_cube(z, log=lambda *_: None)
@@ -3022,6 +3154,11 @@ def _rig_reading(chk, market):
     if "error" in out:
         chk("A ROW NAMES WHAT IT READ (%s): the rig ran" % kind, False, out["error"])
         return
+    ck = {k_: out[k_]["clock"] for k_ in ("laid", "out", "back", "rev", "still", "behind", "brought")}
+    moved_ = lambda k_: ck[k_][1][0] > ck[k_][0][0] and not ck[k_][1][1]
+    chk("A LAID CELL RESTATED IS SAID, A CELL ADDED IS NOT (%s; world.restated): the first lay, a session added (one name taken empty), nothing moved, a session read from behind and brought up leave the clock; a laid cell filled in and a revision move it, ended (the matrix and the cube each say theirs); a lay stopped after it began leaves it under way, and the writer's next laying ends it" % kind,
+        not any(moved_(k_) or ck[k_][1] != ck[k_][0] for k_ in ("laid", "out", "still", "behind", "brought")) and moved_("back") and moved_("rev")
+        and out["stopped clock"][1] and not out["restarted clock"][1] and out["restarted clock"][0] > out["stopped clock"][0], (ck, out["stopped clock"], out["restarted clock"]))
     st = out["brought"]["starts"]
     at_day = lambda k: int(np.searchsorted(st, XT.parts_ns(cal, days[k])[0]))
     d1, d2, d3, d4 = at_day(1), at_day(2), at_day(3), at_day(4)
