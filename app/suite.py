@@ -96,14 +96,17 @@ def quarantine(path=None, today=None):
     return out
 
 
-def result_line(result, fails, stand, missed):
-    """The run's last word: ALL PASS only when nothing failed - no step, and no ask of the warm-up (`missed`: [(what, the server's words)], proving.warm) - and nothing stands in quarantine."""
+def verdict(result, fails, stand, missed):
+    """THE RUN'S VERDICT, ONE FACT SAID TWICE BY ONE FUNCTION: (ok, its last line). ok only when nothing failed - no step, and no ask of the warm-up
+    (`missed`: [(what, the server's words)], proving.warm); a step in quarantine alone does not fail it. The line says ALL PASS only when it is ok and
+    nothing stands in quarantine. The run logs the line and exits by ok, so the line and the exit cannot disagree."""
     held = (result["total"] - result["passed"]) - len(fails)
+    ok = not fails and not missed
     last = ""
-    if not fails and not missed:
+    if ok:
         last = " · ALL PASS" if not stand else " · PASS, %d IN QUARANTINE (the first expires %s)" % (len(stand), min(q["until"] for q in stand))
     warmed = "" if not missed else " · the warm-up's asks that answered an error: %s" % " · ".join(what for what, _words in missed)
-    return "RESULT: %d/%d passed · %d quarantined · %d new failures%s%s" % (result["passed"], result["total"], held, len(fails), warmed, last)
+    return ok, "RESULT: %d/%d passed · %d quarantined · %d new failures%s%s" % (result["passed"], result["total"], held, len(fails), warmed, last)
 
 
 def is_known(name, prefixes):
@@ -479,8 +482,9 @@ def _run(port, keep, timeout, log, only, standing, server_log, left):
             return False
         for w in rec.get("wire") or []:
             log("WIRE a fetch failed at the network: " + w)   # information for the intermittent "Failed to fetch" - the verify server's log has the other side
-        log(result_line(result, fails, known, missed))
-        return not fails and not missed
+        ok, line = verdict(result, fails, known, missed)
+        log(line)
+        return ok
     finally:
         for k_, x_ in enumerate(reds, 1):
             kept_of(x_, k_)                                      # once more before the server goes: a frame posted after the red was read
@@ -738,11 +742,12 @@ def _selftest():
         print(("PASS " if all(refused) else "FAIL ") + "...a line with no owner, date or mechanism is refused", refused)
         one = [{"step": "x", "owner": "o", "until": "2026-11-19", "why": "w"}]
         warm_red = [("the S&P beta ranking", "HTTP 500: RuntimeError: no reason for BE@2018-07-25")]
-        lines_ = (result_line({"passed": 3, "total": 3}, [], [], []), result_line({"passed": 2, "total": 3}, [], one, []), result_line({"passed": 3, "total": 3}, [], one, []), result_line({"passed": 1, "total": 3}, ["f"], one, []),
-                  result_line({"passed": 3, "total": 3}, [], [], warm_red))
-        worded = (lines_[0].endswith("· ALL PASS") and "ALL PASS" not in lines_[1] and "1 IN QUARANTINE" in lines_[1] and "1 quarantined" in lines_[1] and "ALL PASS" not in lines_[2] and "1 IN QUARANTINE" in lines_[2] and "PASS," not in lines_[3] and lines_[3].endswith("1 new failures")
+        said_ = (verdict({"passed": 3, "total": 3}, [], [], []), verdict({"passed": 2, "total": 3}, [], one, []), verdict({"passed": 3, "total": 3}, [], one, []), verdict({"passed": 1, "total": 3}, ["f"], one, []),
+                 verdict({"passed": 3, "total": 3}, [], [], warm_red))
+        oks_, lines_ = [o_ for o_, _l in said_], [l_ for _o, l_ in said_]
+        worded = (oks_ == [True, True, True, False, False] and lines_[0].endswith("· ALL PASS") and "ALL PASS" not in lines_[1] and "1 IN QUARANTINE" in lines_[1] and "1 quarantined" in lines_[1] and "ALL PASS" not in lines_[2] and "1 IN QUARANTINE" in lines_[2] and "PASS," not in lines_[3] and lines_[3].endswith("1 new failures")
                   and "PASS," not in lines_[4] and "ALL PASS" not in lines_[4] and lines_[4].endswith("the warm-up's asks that answered an error: the S&P beta ranking"))
-        print(("PASS " if worded else "FAIL ") + "the gate's line says ALL PASS only with nothing failed - no step and no ask of the warm-up, which it names - and nothing in quarantine", lines_)
+        print(("PASS " if worded else "FAIL ") + "THE RUN'S VERDICT, ITS EXIT AND ITS LINE FROM ONE FUNCTION: ok with nothing failed (a step in quarantine alone stays ok), not ok with a failed step or a warm-up ask that answered an error, which the line names; the line says ALL PASS only when ok with nothing in quarantine", list(zip(oks_, lines_)))
         real = quarantine()
         print(("PASS " if all(q["owner"] and q["why"] for q in real) else "FAIL ") + "the list as it stands reads: %d in quarantine" % len(real))
         ok = ok and in_force and len(last[0]) == 1 and not last[1] and all(refused) and worded
