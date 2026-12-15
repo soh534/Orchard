@@ -698,24 +698,21 @@ def _ranks_read(line):
 EXTREME_ALONE = "the highest or the lowest among the members is read as it stands, one fact of the group: %s - read an average or a place of it on the row that reads it"
 
 
-def _across(recipe, avg, size, name, inner, t0, t1, eth):
+def _across(R):
     """THE HIGHEST OR THE LOWEST AMONG THE MEMBERS OF A LINE WRITTEN FOR EACH MEMBER - a fact of the GROUP at each candle, from what was known at its close: `inner` read for every member (each), the largest (highest) or smallest (lowest) of
     the values of the members the group holds at the candle's close (Members.members_at, the membership a place counts among) that have one (group_facts.extreme_among, the one definition); unknown where none has a value. The same series is
     served for every member listed (one fact of the group, the layer's own shape), so a row of the group and a row of a member read one value."""
     import group_facts as _gf
-    parts, _pool = _c.parts_of_eth(eth)
-    cols = columns(recipe, avg, size, t0, t1, parts)
-    en_v = np.asarray(cols["end"], dtype=np.int64)
-    M, _lev, _A, _Aless, _beside = geo_kept(recipe, parts)
+    en_v, M = R["en"], R["geo"][0]
     names = list(M.names)
     if not len(en_v):
         return _served(M, names, en_v, [[] for _ in names])
-    E = each(recipe, avg, size, inner, t0, t1, eth)
+    E = each_made(dict(R, line=R["inner"], ext=None))
     V = np.full((len(names), len(en_v)), np.nan)
     for j, m in enumerate(E["members"]):
         V[names.index(m)] = [np.nan if x is None else x for x in E["m"][j]]
     _n, held = M.members_at(en_v, en_v + 1)
-    end = "top" if name == "highest" else "bottom"
+    end = "top" if R["ext"][0] == "highest" else "bottom"
     got = [_gf.extreme_among(np.where(held[:, c], V[:, c], np.nan), end) for c in range(len(en_v))]
     series = [None if x != x else float(x) for x in got]
     return _served(M, names, en_v, [list(series) for _ in names])
@@ -737,12 +734,39 @@ def each(recipe, avg, size, line, t0=None, t1=None, eth="0", end="top"):
     (group_facts.place_among), a field of each member's candle like othersgeo. `end`: the end the line's own place is counted from, when
     the line is a place (a rule reading it from the bottom: the same ordering, turned - the places inside it stay the top's). {"members":
     the ids listed, "m": members x candles, and what _served serves beside them: in, by, held}."""
+    return each_made(each_read(recipe, avg, size, line, t0, t1, eth), end)
+
+
+def each_read(recipe, avg, size, line, t0=None, t1=None, eth="0"):
+    """WHAT each READS, READ ONCE (the identity a kept line is keyed by is this read's, handed on to the making - never a second read): the
+    group's candles of `size` over [t0, t1) (columns), its members and their geometric average (geo_kept), how far the line reaches (None:
+    its whole history - a place reads every member's line at the candle), and the members' own candles of `size` it steps over (the slots
+    of the one cut: a line of one candle reads the view alone, one that reaches back from the group's first candle; None where the group
+    has no candle there); `id`: world.set_id of that matrix - what a moved candle of a member at `size` moves, which the recipe's set at its
+    own size (read_id) does not hold. A line among the members (highest / lowest) reads its inner line's."""
     import indicators as _ind
     parts, _pool = _c.parts_of_eth(eth)
-    _ranks_read(line)
     ext = _ind.extreme_of(line)
-    if ext is not None:
-        return _across(recipe, avg, size, ext[0], ext[1], t0, t1, eth)
+    inner = line if ext is None else ext[1]
+    cols = columns(recipe, avg, size, t0, t1, parts)
+    en_v = np.asarray(cols["end"], dtype=np.int64)
+    geo = geo_kept(recipe, parts)
+    M = geo[0]
+    back = None if _ind.member_places(inner) else _ind.reach(inner)
+    Mx = None
+    if len(en_v):
+        a = int(cols["start"][0]) if back == 1 else int(M.starts[0])
+        Mx = _world.matrix(dq._load(), "full", dq.FLOOR, size, a, int(en_v[-1]), parts, ids=list(M.names))
+    return {"size": size, "parts": parts, "line": line, "inner": inner, "ext": ext, "cols": cols, "en": en_v, "geo": geo, "back": back, "Mx": Mx, "id": "" if Mx is None else _world.set_id(Mx)}
+
+
+def each_made(R, end="top"):
+    """`R`'s line made for every member, from what each_read read (see each)."""
+    import indicators as _ind
+    line = R["line"]
+    _ranks_read(line)
+    if R["ext"] is not None:
+        return _across(R)
     if any(name in _ind.EXTREMES for _key, name, _inner in _ind.member_places(line)):
         raise ValueError(EXTREME_ALONE % _ind.spoken(line))
     mm, kind, out = _ind.member_machine(line)
@@ -750,16 +774,11 @@ def each(recipe, avg, size, line, t0=None, t1=None, eth="0", end="top"):
     own_place = _ind.member_places(line)[0][0] if places and _ind.spec_name(_ind.split_of(line)[0]) in _ind.MEMBER_PLACES else None   # the line itself a place: the one `end` turns
     if end != "top" and own_place is None:
         raise ValueError("only a rank is counted from the bottom: %s" % _ind.spoken(line))
-    cols = columns(recipe, avg, size, t0, t1, parts)
-    en_v = np.asarray(cols["end"], dtype=np.int64)
-    M, lev, _A, Aless, _beside = geo_kept(recipe, parts)
+    en_v, (M, lev, _A, Aless, _beside), back, Mx = R["en"], R["geo"], R["back"], R["Mx"]
+    size, parts = R["size"], R["parts"]
     names = list(M.names)
-    if not len(en_v):
+    if Mx is None:
         return _served(M, names, en_v, [[] for _ in names])
-    ds = dq._load()
-    back = None if places else _ind.reach(line)                         # a place reads every member's line at the candle: each one's whole history
-    a = int(cols["start"][0]) if back == 1 else int(M.starts[0])     # a line of one candle reads the view alone; one that reaches back, from the group's first candle
-    Mx = _world.matrix(ds, "full", dq.FLOOR, size, a, int(en_v[-1]), parts, ids=names)   # the members' own candles of `size` (the slots of the one cut)
     st_x, en_x = np.asarray(Mx.starts, dtype=np.int64), np.asarray(Mx.ends, dtype=np.int64)
     row = {t: i for i, t in enumerate(Mx.ids)}
     def take(f):
@@ -940,7 +959,7 @@ def _selftest():
     q15 = [s for s, _e in XT.slots(cal, open15, close15, "15m", _c.SESSION)]
     rows15 = {"A": {q15[1]: (21.0, 22.0), q15[3]: (18.0, 18.0)}, "B": {q15[2]: (48.0, 46.0)}, "C": {}}
     try:
-        _world.matrix = lambda ds, kind, floor, size, a, b, parts, ids=None, flow=False: _rig_matrix(list(ids), size, a, b, parts, (lambda nm: rows15.get(nm, {})) if XT.nests(cal, size, day) and size != day else (lambda nm: fold(nm, size)))
+        _world.matrix = lambda ds, kind, floor, size, a, b, parts, ids=None, flow=False: _rig_matrix(["A", "B", "C"] if ids is None else list(ids), size, a, b, parts, (lambda nm: rows15.get(nm, {})) if XT.nests(cal, size, day) and size != day else (lambda nm: fold(nm, size)))
         dq._load = lambda: fake_ds
         dq._load_full = lambda: fake_ds
         R = {"kind": "sector", "set": "sp500", "as_of": D[1][1] // 1_000_000, "name": "x", "res": day}   # chosen at 01-03's end: BORN there; bought at 01-06's open
@@ -997,6 +1016,25 @@ def _selftest():
             _gp.TREE = None
             _gp._TABLES.clear(); _gf._TABLES.clear(); _fx._TABLES.clear()
             dq._load = lambda: fake_ds
+        # A MEMBER'S LINE KEPT BY THE CANDLES IT READ: the engine's members' lines at the rig's finer size on a group whose recipe is of
+        # trading days, a member's finer candle moved between two asks (its trading days unmoved, so the recipe's set reads the same) - the
+        # second ask is the moved candle's, never the one kept before it
+        import engine_chart as _ec
+        grp_e, fine_e = {"recipe": R, "avg": "rebal"}, XT.size_named(15, "minute")
+        try:
+            _ec._EACHES.clear()
+            e_before = _ec._member_each(grp_e, "close", fine_e, "top")
+            id_set = read_id(R)
+            rows15["A"][q15[3]] = (18.0, 27.0)                          # A's fourth finer candle of 01-06 laid again: its close 18 -> 27
+            e_after = _ec._member_each(grp_e, "close", fine_e, "top")
+            fresh = each(R, "rebal", fine_e, "close")
+            at_a = lambda E_: E_["m"][E_["members"].index("A")][E_["start"].index(q15[3])]
+            chk("A MEMBER'S LINE KEPT BY THE CANDLES IT READ: a member's finer candle moved under a group of trading days (the recipe's set unmoved: %s), the engine's kept line answers the moved candle (A's close %s, then %s), as a fresh each does"
+                % (read_id(R) == id_set, at_a(e_before), at_a(e_after)),
+                read_id(R) == id_set and at_a(e_before) == 18.0 and at_a(e_after) == 27.0 and e_after["m"] == fresh["m"], (at_a(e_before), at_a(e_after)))
+        finally:
+            rows15["A"][q15[3]] = (18.0, 18.0)
+            _ec._EACHES.clear()
         chk("its close and its open alone: no high, low or volume of its own", np.isnan(cols["h"]).all() and np.isnan(cols["l"]).all() and np.isnan(cols["v"]).all())
         by_o = dict(zip(cols["start"].tolist(), cols["o"].tolist()))
         # the level at 01-03's end is 100 (the birth), so 01-06's open is 100 x mean(25/20, 50/50, 5/5)
