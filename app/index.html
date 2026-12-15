@@ -661,8 +661,8 @@ window.addEventListener("unhandledrejection", e => {
   #stockTools > *, #stockTools .addind > *, #addCtl > * { flex: none; }   /* THE HEAD'S WORDS NEVER WRAP ITS ROWS: the tools row's controls stand at their own width - the row wraps for them and for the window alone (a narrow pane gets a second line, never a control cut: the add row's own rule, its controls now the row's) */
   #stockHead #stockFollow, #stockHead #indDecides { flex: 1 1 0; max-width: max-content; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* a line of words where it stands - the follow line, the add row's message: no room of its own (it never wraps its row), the room its row's controls leave up to its words, cut there, its words in full on hover; the items after it move right as it grows, nothing resized */
   #stockFollow:empty { display: none; }
-  #stockHead #watchSaid { flex: 1 1 0; max-width: max-content; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; color: var(--down); }   /* WHY THE STAR'S LAST PRESS DID NOT LAND, beside it (writeFrom): a line of words with no room of its own - it never wraps its row, so it never moves the stage - the room its row leaves, cut there, its words in full on hover */
-  #stockHead #watchAdd.refused { border-color: var(--down); }   /* the star whose last press did not land: its border alone, so its width never moves */
+  #stockHead #watchSaid { flex: 1 1 0; min-width: 16em; max-width: max-content; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; color: var(--down); }   /* WHY THE STAR'S LAST PRESS DID NOT LAND, beside it (writeFrom): a room of its own, 16em, there whenever the star is - empty or not, so the row wraps the same and its words never move the stage - and whatever its line leaves beside it up to its words; cut there, its words in full on hover */
+  #stockHead #watchAdd.unlanded { border-color: var(--down); }   /* the star whose last press did not land (or is not known to have): its border alone, so its width never moves */
   #stockHead :is(#stockTk, select, .sigsel, .chip) { flex: none; max-width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* A CONTROL SHOWS ITS VALUE; A ROW THAT CANNOT HOLD ITS CONTROLS WRAPS: every control of the head - the chart's name, a select, the signal test, a chip - stands at the width of the words of its current value, never narrower; a row whose controls do not fit wraps to another line, nothing is shrunk to make it fit; only a control whose own value is wider than the whole pane is cut, to the pane, its words in full on hover */
   #stockHead select { field-sizing: content; }   /* a select is as wide as what it says now, not as its widest option: its other options are behind it */
   #stockHead .sigsel > select { flex: 0 1 auto; }   /* the signal test's select inside its label: cut only where the label meets the pane */
@@ -9804,10 +9804,10 @@ uiView("the watchlist star", () => {                // THE STAR: offered on the 
   wa.style.display = ws.style.display = V ? "" : "none";
   if (!V) { return; }
   wa.dataset.tk = V.tk; wa.dataset.mode = V.persisted ? "remove" : "add"; wa.dataset.ask = V.ask;
-  wa.textContent = V.persisted ? "★ remove" : "☆ watchlist"; wa.disabled = V.out; wa.classList.toggle("refused", V.said !== null);
+  wa.textContent = V.persisted ? "★ remove" : "☆ watchlist"; wa.disabled = V.out; wa.classList.toggle("unlanded", V.said !== null);
   wa.title = V.persisted ? "remove " + V.shown + " from the watchlist (watchlist.txt) — deliberate, in the chart header, so a stray click on an indicator can never delete anything"
                          : "add this name to the watchlist — every name (S&P member or not) is written to watchlist.txt: permanent, port-independent, synced across machines. A save that does not land says why beside this button until its next press";
-  ws.textContent = V.said === null ? "" : (V.persisted ? "not removed: " : "not saved: ") + V.said; ws.title = ws.textContent;
+  ws.textContent = V.said === null ? "" : (V.said.refused ? (V.persisted ? "not removed: " : "not saved: ") : "") + V.said.said; ws.title = ws.textContent;   // refused: it did not land, in the server's words; else the door's words - whether it landed is not known
 });
 $("watchAdd").addEventListener("click", e => {
   const b = e.currentTarget, tk = b.dataset.tk, adds = b.dataset.mode === "add";

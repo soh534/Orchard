@@ -531,18 +531,18 @@
       window.fetch = was.fetch;
       const words = said(), own = typeof server === "string" && server !== "" && words.endsWith(server), h1 = head();
       const r = slotEl() ? slotEl().getBoundingClientRect() : null, b = btn().getBoundingClientRect();
-      const beside = !!r && r.width > 0 && r.left >= b.right && r.top < b.bottom && r.bottom > b.top && slotEl().scrollWidth <= slotEl().clientWidth && btn().classList.contains("refused");   // at the star, on its line, whole
+      const beside = !!r && r.width > 0 && r.left >= b.right && r.top < b.bottom && r.bottom > b.top && slotEl().scrollWidth <= slotEl().clientWidth && btn().classList.contains("unlanded");   // at the star, on its line, whole
       const unsaved = !_permWatch.has(NAME) && !await listed();
       say("the status line carries another word"); flush(); say(""); flush();
       const stays = said() === words;
       btn().click();                                       // the next press: its add lands
       const landed = await until(() => { flush(); return _permWatch.has(NAME) && btn().dataset.mode === "remove" && !btn().disabled; }, 30000);
-      const gone = landed && said() === "" && !btn().classList.contains("refused") && await listed();
+      const gone = landed && said() === "" && !btn().classList.contains("unlanded") && await listed();
       btn().click();                                       // and its remove lands: the list as it was
       const back = await until(() => { flush(); return !_permWatch.has(NAME) && btn().dataset.mode === "add" && !btn().disabled; }, 30000) && said() === "";
       ok = refused && own && beside && h0 === h1 && unsaved && stays && gone && back;
       note = "the star's add sent " + JSON.stringify(sent) + " as " + REFUSED + " · its words at the star " + refused + " (" + JSON.stringify(words) + ") · the server's own " + own + " (" + JSON.stringify(server) + ") · beside it on its line, whole, its border marked " + beside
-        + " · the head " + h0 + " -> " + h1 + " · nothing saved " + unsaved + " · after the status line moved on " + stays + " · the next press lands and the words go " + gone + " · its remove lands, nothing said " + back;
+        + " (the words " + (r ? [r.left, r.top, r.width, r.height].map(Math.round).join(",") + " scroll " + slotEl().scrollWidth + "/" + slotEl().clientWidth : "none") + ", the star " + [b.left, b.top, b.right, b.bottom].map(Math.round).join(",") + ")" + " · the head " + h0 + " -> " + h1 + " · nothing saved " + unsaved + " · after the status line moved on " + stays + " · the next press lands and the words go " + gone + " · its remove lands, nothing said " + back;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       window.fetch = was.fetch;

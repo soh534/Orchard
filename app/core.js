@@ -471,22 +471,23 @@ const { pageRelease, askServer, heldWords, heldSay, HELD_AGAIN, waiters, startAs
   return { pageRelease: () => ({ page: PAGE, current, out, leaving, life: life ? life.readyState : null, opened, unanswered: since, held: [...held].map(h => h.url), waiting: waitingWords(), waiterless: waiterless.slice() }), askServer, heldWords, heldSay, HELD_AGAIN, waiters, startAsk, bootEnded, startOver, AGAIN_MS };
 })();
 // A PRESS OF A CONTROL THAT WRITES IS SAID AT THAT CONTROL, UNTIL ITS NEXT PRESS: the outcome of a write is a fact about the last press
-// of the control that sent it, held here as state (WRITES: control -> {url, out, said}) - out: the write on its way; said: why it did not
-// land - refused, the server's own words (its reply's error, untouched); not answered, the door's words (whether it landed is not known);
-// a reply that could not be read, its reader's. It stands until that control's next press; a write that lands takes it away and hands its
-// reply to its caller (landed), who never sees a refusal and so cannot forget one. The control's view reads writeSaid(control, url) - the
-// words of its last press when that press asked what a press would ask now (the same name, the same act), else null - and writeOut(control),
-// and draws them at the control; the passing status line never carries them.
+// of the control that sent it, held here as state (WRITES: control -> {url, out, said, refused}) - out: the write on its way; said: why it
+// did not land, and refused whether it is known not to have: refused, the server's own words (its reply's error, untouched); not answered,
+// the door's words (whether it landed is not known); a reply that could not be read, its reader's (not known either). It stands until that
+// control's next press; a write that lands takes it away and hands its reply to its caller (landed), who never sees a refusal and so cannot
+// forget one. The control's view reads writeSaid(control, url) - {said, refused} of its last press when that press asked what a press would
+// ask now (the same name, the same act), else null - and writeOut(control), and draws them at the control; the passing status line never
+// carries them.
 const WRITES = shallowReactive({});
 function writeFrom(control, url, init, landed) {
   if (WRITES[control] && WRITES[control].out) { return WRITES[control].out; }   // a click on a control the frame had not redrawn yet: the press on its way is the one
   const out = askServer(url, Object.assign({}, init, { method: "POST" })).then(r => r.json()).then(d => {
-    if (d.error) { WRITES[control] = { url, out: null, said: String(d.error) }; return; }
+    if (d.error) { WRITES[control] = { url, out: null, said: String(d.error), refused: true }; return; }
     delete WRITES[control];
     landed(d);
-  }, e => { WRITES[control] = { url, out: null, said: String(e) }; });
-  WRITES[control] = { url, out, said: null };
+  }, e => { WRITES[control] = { url, out: null, said: String(e), refused: false }; });
+  WRITES[control] = { url, out, said: null, refused: false };
   return out;
 }
-function writeSaid(control, url) { const w = WRITES[control]; return w && w.said !== null && w.url === url ? w.said : null; }
+function writeSaid(control, url) { const w = WRITES[control]; return w && w.said !== null && w.url === url ? { said: w.said, refused: w.refused } : null; }
 function writeOut(control) { return !!(WRITES[control] && WRITES[control].out); }
