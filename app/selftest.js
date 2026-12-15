@@ -12496,9 +12496,10 @@
       await until(() => { paint(); return !!indSpec(S, 0, 10); }, 30000);
       setView({ a: null, b: "live", period: "max" }, true); viewStrategy(S);
       const ready = await until(() => { paint(); const M = btModel.value; return M.state === "ready" && !!M.E && !!M.E.bt && stackMode === "traded"; }, 600000);
-      await until(() => { paint(); return tradedSubjects().length > 0; }, 600000);
       const E = btModel.value.E;
       if (!ready || !E || !E.bt) { throw new Error("the run: " + (btModel.value.err || btModel.value.state)); }
+      const traded = [...new Set(E.bt.legs.map(L => L.ticker))];   // every name the list's rows hold: the stack must show each of them (a stack read half-filled had passed on 1 of 11)
+      const whole = await until(() => { paint(); const sh = tradedSubjects().map(x => x[2]); return traded.every(t => sh.includes(t)); }, 600000);
       const rows = E.bt.legs.filter(L => L.why !== "open");   // the Strategy pane's list: its closed rows
       const shownNames = tradedSubjects().map(x => x[2]), inStack = names.filter(tk => shownNames.includes(tk));
       const paneOf = tk => [...$("stockBody").querySelectorAll(".cpane")].find(pn => pn.querySelector("b[data-tk]").dataset.tk === tk);
@@ -12518,8 +12519,8 @@
         if (mine.length !== shut.length) { bad.push(tk + ": " + shut.length + " boxes, " + mine.length + " rows"); }
         per.push(tk.split("@")[0] + " " + shut.length);
       }
-      ok = seen && !bad.length && matched === boxes && boxes > 20 && rows.length >= boxes && inStack.length === shownNames.length;
-      note = matched + " of " + boxes + " boxes match their rows; " + rows.length + " closed rows; the stack holds " + inStack.length + " of " + names.length + " funds (" + shownNames.length + " panes); " + per.join(", ") + (bad.length ? " · " + bad.slice(0, 6).join(" · ") : "");
+      ok = whole && seen && !bad.length && matched === boxes && boxes > 20 && rows.length === boxes && inStack.length === shownNames.length && traded.every(t => inStack.includes(t));
+      note = matched + " of " + boxes + " boxes match their rows; " + rows.length + " closed rows; the stack holds " + inStack.length + " of the " + traded.length + " funds the rows hold (" + shownNames.length + " panes); " + per.join(", ") + (bad.length ? " · " + bad.slice(0, 6).join(" · ") : "");
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { setStrategy("none"); panelOpen = panelWas; setView(viewWas, true); activeInds.splice(n0); _ruleEdId = edWas; selectedTicker = tkWas; flush(); }
     log(ok, "the book's boxes are its list's trades: a rule over eleven names with three slots - on every name's chart each closed trade's box has the gain of its row in the Strategy pane's list, the same trades both ways", note);
