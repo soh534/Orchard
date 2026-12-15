@@ -141,6 +141,10 @@ WIRE = None                                       # what wraps a wait on another
 WAITED = None                                     # who hears a lock's wait: (name, seconds) (derivations.waited sets itself here: an ask's log line names what it waited for)
 
 
+COUNT_EVERY = 1.0                                 # seconds: A COUNT SAID TO OTHER PROCESSES is written at most this often - the refresh's work file, a kept making's
+                                                  # lock words (kept._Making.step), a strategy making's turn (strategy._Turn); in its own process a count is read from memory
+
+
 class Held(RuntimeError):
     """A LOCK ANOTHER PROCESS HELD PAST THE WAIT: born of the moment, not of what was asked - an ask that failed on it is asked again (transient)."""
     transient = True

@@ -937,6 +937,8 @@ class _Making:
     that asker's wait at once and the making goes on while anyone wants it. On the machine, one process makes the key (the lock beside its
     kept file); this process's making waits there, saying the maker's progress, and reads the kept file when the lock is let go."""
 
+    clock = staticmethod(time.monotonic)            # the clock of the lock's words' rhythm (step); a rig sets its own
+
     def __init__(self, k, path, said):
         self.k, self.path, self.said = k, path, said
         self.askers = []                            # guarded by _ONES_LOCK
@@ -944,7 +946,7 @@ class _Making:
         self.value = self.error = None
         self.prog = None                            # (done, total): this making's, or the maker's on the machine while this one waits
         self.over = False
-        self._wrote = None
+        self._wrote = self._wrote_at = None         # the count the lock's words last said, and when (clock)
         self._lock = None                           # the key's lock on the machine while this process makes it
         self._handed = False                        # its lock handed on (hand_lock): let go by whom it was handed to, not at the making's end
 
@@ -964,11 +966,15 @@ class _Making:
         return any(p != mine and fileio.held(p) for p in self.path.parent.glob(self.path.name + ".want.*"))
 
     def step(self, done, total):
-        """THE MAKING'S CHECKPOINT: how far it is (said to every asker, here and in other processes), and its stop when nobody wants it."""
+        """THE MAKING'S CHECKPOINT: how far it is, and its stop when nobody wants it. Its askers in this process read the count in memory at
+        every step; the lock's words say it to OTHER PROCESSES at the machine's one rhythm (fileio.COUNT_EVERY): at the first step, so a
+        waiter sees it began, then once that rhythm has passed since they were last written - never once per decision."""
         self.prog = (int(done), int(total))
         if self._lock is not None and self.prog != self._wrote:
-            self._lock.say(json.dumps({"done": self.prog[0], "total": self.prog[1]}))
-            self._wrote = self.prog
+            now = self.clock()
+            if self._wrote is None or now - self._wrote_at >= fileio.COUNT_EVERY:
+                self._lock.say(json.dumps({"done": self.prog[0], "total": self.prog[1]}))
+                self._wrote, self._wrote_at = self.prog, now
         if not self.wanted():
             raise Unwanted(self.k)
 
@@ -1613,6 +1619,37 @@ def _answered_world_selftest(chk):
         p4["B"][1] > tail and g4["B"] == 1 and still(p4, "A") and still(p4, "C") and g4["A"] == 0 and g4["C"] == 0, (p4, g4))
 
 
+def _words_rhythm_selftest(chk):
+    """A MAKING'S COUNT IS SAID TO OTHER PROCESSES AT THE MACHINE'S ONE RHYTHM (fileio.COUNT_EVERY), its own count in memory at every step:
+    a clock of the rig's own, so no time passes but what it says."""
+    class Words:
+        def __init__(self):
+            self.said = []
+
+        def say(self, text):
+            self.said.append(text)
+    now = [1000.0]
+
+    def stepped(n, span):
+        """A making of n steps over `span` rhythms: (how many times its words were written, its count in memory exact at every step)."""
+        m = _Making(("rig words",), None, "a rig's words")
+        m.clock = lambda: now[0]
+        m.askers = [_Asker(None, None)]                          # the machine's own want: wanted at every step
+        m._lock = w = Words()
+        exact = True
+        for i in range(n):
+            m.step(i, n)
+            exact = exact and m.prog == (i, n)
+            now[0] += span * fileio.COUNT_EVERY / n
+        return len(w.said), exact, w.said[:1]
+    one_r = stepped(100000, 0.5)
+    many = {k: stepped(20000, k) for k in (3, 10)}
+    chk("A MAKING'S WORDS ARE WRITTEN AT THE ONE RHYTHM, ITS COUNT IN MEMORY AT EVERY STEP: 100000 steps inside one rhythm write them once (at the first step: %s); over 3 and 10 rhythms %d and %d times; the count in memory exact at every step"
+        % (one_r[2], many[3][0], many[10][0]),
+        one_r[0] == 1 and one_r[2] == [json.dumps({"done": 0, "total": 100000})] and 3 <= many[3][0] <= 4 and 10 <= many[10][0] <= 11 and one_r[1] and many[3][1] and many[10][1],
+        (one_r, many))
+
+
 def _rig_door_tape(moved=None, n=300, seed=7):
     """THE DOOR'S RIGS' TAPE: T and a line L it reads (a rule buying while T's 5-candle return is above L's, selling while below), n
     trading days from 2024-01-02, the same in every process; `moved` the index of L's candle whose close is moved. -> (cal, size, days,
@@ -1686,7 +1723,6 @@ def _rig_door_selftest(chk):
     """ONE DOOR FOR EVERY RUN OF A RULE, landing A: the stages lie at the laid end's set whatever an ask's end (R2); a line a run read is
     keyed by what was read of it (R3); a piece that must keep its stages is made once - in two processes, in two threads - and a cancel
     ends only its own wait (R5); a wait under a loop that counts leaves the loop's number."""
-    import hashlib as _hl
     import json as _json
     import subprocess
     import scratch
@@ -2003,6 +2039,7 @@ def _selftest():
     _constants_selftest(chk)
     _identity_once_selftest(chk)
     _one_selftest(chk)
+    _words_rhythm_selftest(chk)
     _rig_door_selftest(chk)
     # A KEPT STAGE LIVES WHILE THE RUN MADE FROM IT IS KEPT: N entries read by one making, its run held, asked again; the run let go, asked again
     import gc
