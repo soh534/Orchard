@@ -1808,6 +1808,36 @@
     log(ok, "a refresh asks the tail: from the first candle under way, the head kept, the reply's tail taken; another data version asks the whole", note);
   });
 
+  // the server's fact (unread: the feed's failed ask, in its words) puts its sentence on the chart's feed line; the next reply without it takes it away
+  await step("the feed's failure is said at the chart: a candles reply carrying the server's unread fact shows its words on the chart's feed line, and a reply without it takes them away", async () => {
+    const NAME = "the feed's failure is said at the chart: a candles reply carrying the server's unread fact shows its words on the chart's feed line, and a reply without it takes them away";
+    const tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, fetch0 = window.fetch, stackWas = stackMode;
+    const said = "2026-12-14 under way is not shown: the feed's ask for SPY's 1 minute candles at 09:41 New York failed - ValueError: the rig's feed refused";
+    let ok = false, note = "", rigged = true, seen = "";
+    try {
+      exitStack();
+      setView({ a: null, b: "live", res: "1D", period: "6M" }, true);
+      _dockOpen.chart = true; selectedTicker = held("SPY"); paint();
+      const landed = await until(() => { paint(); return !!(_shownBv && _shownBv.src && _shownBv.src._args && !_shownBv.src.loading && _shownBv.src.candles && _shownBv.src.candles.length); }, 60000);
+      const A = _shownBv.src._args.slice();
+      window.fetch = (u, o) => {                     // the server's reply as it says the fact: its own candles, the unread beside them
+        const su = String(u);
+        if (!rigged || !su.startsWith("/candles?")) { return fetch0(u, o); }
+        return fetch0(u, o).then(r => r.json()).then(d => new Response(JSON.stringify(Object.assign(d, { unread: [{ session: "2026-12-14", shown: null, asked: 0, words: "ValueError: the rig's feed refused", names: ["SPY"], said }] })), { headers: { "Content-Type": "application/json" } }));
+      };
+      const line = () => { paint(); const el = DOCK_EL.chart().querySelector(":scope > .paneFeed"); seen = el && el.style.display !== "none" ? el.textContent : ""; return seen; };
+      _candleS.refresh(...A);
+      const shown = await until(() => line().includes(said), 30000);
+      rigged = false;
+      _candleS.refresh(...A);
+      const gone = await until(() => line() === "", 30000);
+      ok = landed && shown && gone;
+      note = "SPY landed " + landed + " · the fact's words on the chart's feed line " + shown + " · gone with the next reply " + gone + " (" + JSON.stringify(seen.slice(0, 120)) + ")";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { window.fetch = fetch0; selectedTicker = tkWas; _dockOpen.chart = dockWas; stackMode = stackWas; setView(viewWas, true); paint(); }
+    log(ok, NAME, note);
+  });
+
   // that cadence ... scrub the cursor on the tree map, and it would give you the clusters which were generated at each alignment")
   await step("a clustering's cadence: one control, none (formed once, at the cursor) its first value, the sizes finer than the clustering's candles greyed with the server's words; with a week, every cursor inside a week shows the tree born at the week's start - one key through the week, equal to the plain tree asked at that birth - and the next week's start moves it; the legend says re-formed every week; none, the cursor's own tree again", async () => {
     let ok = false, note = "";

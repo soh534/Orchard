@@ -765,6 +765,7 @@ window.addEventListener("unhandledrejection", e => {
 #alertBar { background: var(--alert-bg); color: var(--on-alert); padding: 4px 10px; font-size: 12px; --lh: 1.5; }
 #alertBar .ab-why { opacity: 0.9; font-style: italic; }
 .paneHeld { color: var(--amber); font-size: 11px; padding: 2px 8px; background: var(--warn-bg); border-bottom: 1px solid var(--warn-line); white-space: pre-wrap; }   /* a read the panel waits on, held: the server's words, beside what it shows */
+.paneFeed { color: var(--amber); font-size: 11px; padding: 2px 8px; background: var(--warn-bg); border-bottom: 1px solid var(--warn-line); white-space: pre-wrap; }   /* the session under way the feed could not give: the server's words, at the chart that shows it */
 .paneErr { color: var(--down); font-size: 11px; padding: 2px 8px; background: var(--err-bg); border-bottom: 1px solid var(--err-line); white-space: pre-wrap; }   /* an ask the server could not honour: its own words, at the pane that asked */
 </style>
 
@@ -2516,7 +2517,7 @@ function seriesQuery(tk, res, a, b, eth, own) {     // the ONE addressing of a s
 // dependent request (indicators for THESE candles) mirrors the candle entry's `_args` slot for slot.
 const _candleS = lazyStore(                           // THE candle source: one ask at every size (tk, res, start, end, eth, own) - the stretch of moments the window needs; a synthetic group (⌀…) asks by its members and universe — the server computes the equal-weight index. An own-moves entry carries the lens's served metadata under .own (betas / peers / vintages for the header badge and the crosshair; .own.none = the lens is undefined for this name, and why)
   (tk, res, a, b, eth, own) => "/candles?" + seriesQuery(tk, res, a, b, eth, own),
-  d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [], newest: !!d.newest, v: d.v != null ? d.v : null, settled: d.settled != null ? d.settled : null, first: d.first != null ? d.first : null, own: d.own || null, recipe: d.recipe || null, members: d.members || null, since: d.since != null ? d.since : null, unshown: d.unshown || null, born: d.born || null, bought: d.bought || null, chosen: d.chosen || null, avg: d.avg || null, others: d.others || null }),
+  d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [], newest: !!d.newest, v: d.v != null ? d.v : null, settled: d.settled != null ? d.settled : null, first: d.first != null ? d.first : null, own: d.own || null, recipe: d.recipe || null, members: d.members || null, since: d.since != null ? d.since : null, unshown: d.unshown || null, born: d.born || null, bought: d.bought || null, chosen: d.chosen || null, avg: d.avg || null, others: d.others || null, unread: d.unread || [] }),
   null,                                                // a landing redraws what read it (A STORE IS DATA AT ADDRESSES, 2026-11-01)
   { of: "chart", progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own),   // one candle load per name (and lens): a new period or bar size for the same name supersedes the old load
     lastKey: (tk, res, a, b, eth, own) => [tk, res, eth, own || ""].join("|"),   // THE SERIES HOLDS ITS LAST LANDED STRETCH (the store's fact): drawn while the next stretch is on its way
@@ -5420,6 +5421,16 @@ const chartListModel = derive(() => {              // THE LIST'S MODEL: each sub
   const R0 = ordered.find(r => r.tk === L.lead) || ordered[0];
   const head = chartHeadModel(L, R0);
   return { L, ranked: !L.stack || L.stack === "traded" || !!G, ordered: ordered.map(r => r.tk), rows: Object.fromEntries(rows.map(r => [r.tk, r])), head, range: chartRangeHtml(L, R0, ordered, G, head.sub) };
+});
+uiView("the chart's feed line", () => {
+  const M = chartListModel.value, said = [];
+  for (const tk of (M ? M.ordered : [])) { const r = M.rows[tk]; for (const u of ((r && r.st && r.st.unread) || [])) { if (!said.includes(u.said)) { said.push(u.said); } } }
+  return said.join("\n");
+}, V => {
+  const host = DOCK_EL.chart(), el = V ? paneLine("chart", "paneFeed") : (host && host.querySelector(":scope > .paneFeed"));
+  if (!el) { return; }
+  el.textContent = V;
+  el.style.display = V ? "" : "none";
 });
 function chartHeadModel(L, R0) {                   // THE PAGE HEADER: the single chart's name, badges and watchlist button; a stack's title
   if (L.stack) {

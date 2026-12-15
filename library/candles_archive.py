@@ -317,16 +317,25 @@ def _settled(head, cal):
     return _sessions(cal)[0][k0:k1]
 
 
-def _by_session(results, head, days):
-    """{session: its candles (as sent, in order)} for the sessions `days` of a frame - a frame asked for one session holds its candles alone."""
-    a = head["asked"]
-    if a["from"] == a["to"]:
-        return {a["from"]: sorted(results, key=lambda c: (c.get("t", 0), c.get("T", "")))} if a["from"] in days else {}
+def in_sessions(results, days, cal=None):
+    """THE CANDLES OF EACH TRADING DAY IN A REPLY, BY THE CALENDAR'S ONE RULE (2026-12-15): {session: its candles (as sent, in time order)} for
+    each session of `days` - a candle is in the trading day the calendar puts its stamp in (exchange_time.days_of: a session's whole New York
+    date), whatever the reply was asked for; a candle stamped in no trading day, or in one not among `days`, is in none. Since 2026-12-06 the
+    vendor's reply for one date D begins at 21:00 New York the evening before (the exchanges trade 23 hours a day), so a reply asked for D
+    holds candles of another date: a frame asked for one session was handed whole as that session's, which the settled path then cut by the
+    candle's date and the feed's laying did not (its reply refused whole for a Sunday evening's candle). THE ONE CHOICE of a session's
+    candles from a reply: the archive's reads (read_sessions), the store's laying of them, and the feed's laying of the session under way
+    (ingest.live_tail, live_market) all ask this."""
+    cal = cal or XT.Calendar.xnys()
     out = {d: [] for d in days}
-    for c in results:
-        d = XT.at_ms(c["t"]).date().isoformat()
-        if d in out:
-            out[d].append(c)
+    if not results:
+        return out
+    names = _sessions(cal)[0]
+    ks = XT.days_of(cal, np.fromiter((int(c["t"]) for c in results), dtype=np.int64, count=len(results)) * 1_000_000).tolist()
+    for c, k in zip(results, ks):
+        got = out.get(names[k]) if k >= 0 else None
+        if got is not None:
+            got.append(c)
     for d in out:
         out[d].sort(key=lambda c: (c.get("t", 0), c.get("T", "")))
     return out
@@ -360,7 +369,7 @@ def add(reply, root=None, cal=None):
                 fh.truncate(0)
             _SCAN.pop(str(path), None)
         days = _settled(reply, cal)
-        new = days and whole and _same_as_held(size, scope, root, cal, reply, new_results, days)
+        new = days and whole and _same_as_held(size, scope, root, cal, new_results, days)
         head = {"size": size, "scope": scope, "url": reply["url"], "asked": reply["asked"], "asked_at": reply["asked_at"], "got_at": reply["got_at"]}
         if new:
             body = b""
@@ -377,7 +386,7 @@ def add(reply, root=None, cal=None):
     return not new
 
 
-def _same_as_held(size, scope, root, cal, reply, new_results, days):
+def _same_as_held(size, scope, root, cal, new_results, days):
     """Whether every session `days` of the reply is held and its candles are exactly the held ones."""
     h = held(size, scope, root, cal)
     if any(d not in h for d in days):
@@ -386,8 +395,8 @@ def _same_as_held(size, scope, root, cal, reply, new_results, days):
     have = {}
     for i in sorted({h[d] for d in days}):
         mine = [d for d in days if h[d] == i]
-        have.update(_by_session(_results(pages(size, scope, fr[i], root)), fr[i][0], set(mine)))
-    got = _by_session(new_results, reply, set(days))
+        have.update(in_sessions(_results(pages(size, scope, fr[i], root)), mine, cal))
+    got = in_sessions(new_results, days, cal)
     return all(have.get(d, []) == got.get(d, []) for d in days)
 
 
@@ -469,16 +478,24 @@ def read(size, scope, start, end, root=None, cal=None):
     """The candles of the sessions start..end (ISO dates), chronological - each session's from the newest frame that holds it settled.
     A session no frame holds settled gives nothing (the caller asks for it: held() says what is missing)."""
     cal = cal or XT.Calendar.xnys()
-    h = {d: i for d, i in held(size, scope, root, cal).items() if start <= d <= end}
-    if not h:
+    return read_sessions(size, scope, [d for d in held(size, scope, root, cal) if start <= d <= end], root, cal)
+
+
+def read_sessions(size, scope, days, root=None, cal=None):
+    """The candles of the sessions `days` (ISO dates), chronological - each session's from the newest frame that holds it settled, chosen from
+    that frame by the one rule (in_sessions). A session no frame holds settled gives nothing (the caller asks for it: held() says what is missing)."""
+    cal = cal or XT.Calendar.xnys()
+    hd = held(size, scope, root, cal)
+    by_frame = {}
+    for d in days:
+        if d in hd:
+            by_frame.setdefault(hd[d], []).append(d)
+    if not by_frame:
         return []
     fr = frames(size, scope, root)
-    by_frame = {}
-    for d, i in h.items():
-        by_frame.setdefault(i, set()).add(d)
     out = []
-    for i, days in by_frame.items():
-        for cs in _by_session(_results(pages(size, scope, fr[i], root)), fr[i][0], days).values():
+    for i, ds in by_frame.items():
+        for cs in in_sessions(_results(pages(size, scope, fr[i], root)), ds, cal).values():
             out += cs
     out.sort(key=lambda c: (c.get("t", 0), c.get("T", "")))
     return out

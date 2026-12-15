@@ -433,26 +433,28 @@ FEED_LOOK = 5.0                                       # seconds between looks at
 
 def _feed():
     """THE MARKET'S REPLY KEPT CURRENT (2026-11-04): one thread of the refresh's process and the one asker on the machine; every other process maps the file it lays (ingest.live_feed, candle_store.put_reply). A pass may take minutes and the feed
-    does not wait for it. A feed error lands in the status once, and the next step asks again."""
+    does not wait for it. A feed error - the feed's failed ask, its answer (ingest.live_market's Unread: kept beside the reply for every reader), or a
+    step that raised - lands in the status once, and the step after the failure's candle length asks again."""
     with _w["lock"]:
         t = _w.get("feed")
         if t is not None and t.is_alive():
             return
 
         def run():
+            import candle_store as cs
             import ingest
             import rounds
             said = None
             while True:
                 try:
-                    ingest.live_feed(piece=doing)                  # a piece of the work only while the vendor is asked (ingest.live_market)
-                    said = None
-                    rounds.said("refresh feed", None)
+                    got = ingest.live_feed(piece=doing)            # a piece of the work only while the vendor is asked (ingest.live_market)
+                    failed = "; ".join("%s: %s" % (sz, a["words"]) for sz, a in got.items() if isinstance(a, cs.Unread))
                 except Exception as e:
-                    rounds.said("refresh feed", "%s: %s" % (type(e).__name__, str(e)[:300]))   # A LOOP'S ROUND IS SAID: a step that raised is the alert 'refresh feed failing' at once, until a step passes
-                    if said != str(e)[:80]:
-                        said = str(e)[:80]
-                        note_error("the market's reply", e)
+                    failed = "%s: %s" % (type(e).__name__, e)
+                rounds.said("refresh feed", failed[:300] if failed else None)   # A LOOP'S ROUND IS SAID: a step that failed is the alert 'refresh feed failing' at once, until a step passes
+                if failed and said != failed[:80]:
+                    note_said("the market's reply", failed)
+                said = failed[:80] if failed else None
                 _time.sleep(FEED_LOOK)
         t = threading.Thread(target=run, name="the market's reply", daemon=True)
         _w["feed"] = t
@@ -717,7 +719,12 @@ def _process():
 
 def note_error(where, e):
     """A failure seen by a caller (serve.py's page-load / refresher paths) lands in the status, not a log line."""
-    _w["error"] = {"where": where, "msg": f"{type(e).__name__}: {str(e)[:280]}", "when": _dt.datetime.now().isoformat(timespec="seconds")}
+    note_said(where, f"{type(e).__name__}: {e}")
+
+
+def note_said(where, words):
+    """A failure in its own words (the exception's class and message, or a failed answer's words) landed in the status."""
+    _w["error"] = {"where": where, "msg": words[:300], "when": _dt.datetime.now().isoformat(timespec="seconds")}
     write_data()
 
 
@@ -1150,26 +1157,30 @@ def _selftest():
         # THE MARKET'S REPLY KEPT CURRENT: one thread however many passes; a feed error said once while it lasts; the next step asks again and a later error is said again
         import ingest
         steps, said_f = [], []
-        real_lf, real_ne, real_look = ingest.live_feed, globals()["note_error"], FEED_LOOK
+        real_lf, real_ns, real_look = ingest.live_feed, globals()["note_said"], FEED_LOOK
+        import candle_store as cs_feed
 
-        def rig_feed(piece=None):
+        def rig_feed(piece=None):                           # THE FEED'S FAILED ASK IS ITS ANSWER (an Unread, never raised) - and a step that raises is said alike
             steps.append(1)
-            if len(steps) <= 3 or len(steps) == 5:
-                raise RuntimeError("Polygon 503 (rigged feed)")
+            if len(steps) <= 3:
+                return {"a size": cs_feed.Unread(session="2026-08-18", asked=0, words="RuntimeError: Polygon 503 (rigged feed)")}
+            if len(steps) == 5:
+                raise RuntimeError("the reply's lock (rigged)")
             if len(steps) >= 6:
                 globals()["FEED_LOOK"] = 1e9                # the rig's feed ends here, between asks: the thread is a daemon and asks nothing more (no ask stands under way)
+            return {"a size": ("2026-08-18", 1)}
         ingest.live_feed = rig_feed
-        globals().update(note_error=lambda where, e: said_f.append(where), FEED_LOOK=0.01)
+        globals().update(note_said=lambda where, words: said_f.append((where, words)), FEED_LOOK=0.01)
         _feed()
         first_f = _w["feed"]
         _feed()
         t_end = _time.time() + 20
         while len(steps) < 6 and _time.time() < t_end:
             _time.sleep(0.01)
-        if not (len(steps) == 6 and said_f == ["the market's reply"] * 2 and _w["feed"] is first_f):
+        if not (len(steps) == 6 and said_f == [("the market's reply", "a size: RuntimeError: Polygon 503 (rigged feed)"), ("the market's reply", "RuntimeError: the reply's lock (rigged)")] and _w["feed"] is first_f):
             fails.append(f"the feed: {len(steps)} steps, said {said_f}")
         ingest.live_feed = real_lf
-        globals().update(note_error=real_ne, FEED_LOOK=real_look)
+        globals().update(note_said=real_ns, FEED_LOOK=real_look)
         # THE MACHINE'S WORK IS NEVER A RIG'S: from here every pass runs over hand layers; the machine's own writers - the memberships, the
         # cubes, the store's files, the world's build, the newest candles' check against the vendor, the archive's candles, the sync - are guarded, and a call that reaches one is a failure
         import world as world_rig

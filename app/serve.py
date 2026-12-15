@@ -2514,27 +2514,28 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 parts, pool = _candles.parts_of_eth(eth)
                 return t1 is None or t1 >= _XT.latest_traded(cal, _candles.series_clock(tk), parts)   # THE ASK REACHED THE LATEST TRADED MOMENT BY THE SERIES' CLOCK (candles.series_clock: the wall clock, or the end of an ended security's life): whatever candle it holds last is the newest there is (the feed trails the clock; at a size shorter than its lag the newest candle ends before now, so the candle's own end cannot say)
             try:
-                if own is not None:
-                    import comove as _cmv
+                with _candles.unread_noted() as unread:   # THE SESSION UNDER WAY NOT READ, NOTED BY THE READ (candles.unread_noted): said in the reply beside the candles
+                    if own is not None:
+                        import comove as _cmv
+                        if not tk:
+                            raise RuntimeError("no ticker")
+                        rows = _candles.candles(tk, res, t0, t1, eth, own=own, progress=prog)
+                        self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "v": _data_version(), "settled": _world_holds(res), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth)), "own": _cmv.own_meta(tk, own, res), "unread": unread.said()}).encode(), code=200)
+                        return
+                    if group is not None:
+                        import group_line as _gl
+                        g = _group_of(q)
+                        rows = _gl.candles(g["recipe"], g["avg"], res, t0, t1, eth)   # the group's line from the world matrix, one rule at every size (its past, 100 at the open of the candle it is bought at)
+                        self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "v": _data_version(), "settled": _world_holds(res), "first": _gl.first_moment(g["recipe"], g["avg"], res, _candles.parts_of_eth(eth)[0], rows=rows, t0=t0), **_gl.header(g["recipe"], _candles.parts_of_eth(eth)[0]), "born": g["born"] // 1_000_000, "bought": g["bought"] // 1_000_000, "chosen": g["chosen"] // 1_000_000, "recipe": (q.get("recipe") or [""])[0], "avg": g["avg"], "others": _gl.others_word(g["recipe"], _candles.parts_of_eth(eth)[0]), "unread": unread.said()}).encode(), code=200)   # avg: how the line holds its members (THE TITLE SAYS HOW THE LINE HOLDS ITS NAMES, 2026-11-03); members, since, unshown: the header's - the members in force at the moment chosen, read from the members both panes draw by (group_line.header)
+                        return
                     if not tk:
                         raise RuntimeError("no ticker")
-                    rows = _candles.candles(tk, res, t0, t1, eth, own=own, progress=prog)
-                    self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "v": _data_version(), "settled": _world_holds(res), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth)), "own": _cmv.own_meta(tk, own, res)}).encode(), code=200)
-                    return
-                if group is not None:
-                    import group_line as _gl
-                    g = _group_of(q)
-                    rows = _gl.candles(g["recipe"], g["avg"], res, t0, t1, eth)   # the group's line from the world matrix, one rule at every size (its past, 100 at the open of the candle it is bought at)
-                    self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "v": _data_version(), "settled": _world_holds(res), "first": _gl.first_moment(g["recipe"], g["avg"], res, _candles.parts_of_eth(eth)[0], rows=rows, t0=t0), **_gl.header(g["recipe"], _candles.parts_of_eth(eth)[0]), "born": g["born"] // 1_000_000, "bought": g["bought"] // 1_000_000, "chosen": g["chosen"] // 1_000_000, "recipe": (q.get("recipe") or [""])[0], "avg": g["avg"], "others": _gl.others_word(g["recipe"], _candles.parts_of_eth(eth)[0])}).encode(), code=200)   # avg: how the line holds its members (THE TITLE SAYS HOW THE LINE HOLDS ITS NAMES, 2026-11-03); members, since, unshown: the header's - the members in force at the moment chosen, read from the members both panes draw by (group_line.header)
-                    return
-                if not tk:
-                    raise RuntimeError("no ticker")
-                rows = _candles.candles(tk, res, t0, t1, eth, progress=prog)
-                opens = None
-                if (q.get("opens") or [""])[0] == "1":                # THE MOMENT EACH CANDLE'S OPEN WAS SET (2026-11-07): the matcher's own (matcher.open_moments), for a reader that holds a fill against it
-                    import matcher as _mt, timeline as _tl, exchange_time as _xt
-                    opens = [None if m_ is None else m_ // 1_000_000 for m_ in _mt.open_moments(tk, [(r_["t"] * 1_000_000, r_["tEnd"] * 1_000_000) for r_ in rows], _tl.Truncated(_tl.StoreSource(), _xt.Calendar.xnys(), _xt.now_ns()), _xt.Calendar.xnys())]   # the records as known now, as the engine reads them
-                self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "opens": opens, "newest": newest(rows), "v": _data_version(), "settled": _world_holds(res), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth))}).encode(), code=200)
+                    rows = _candles.candles(tk, res, t0, t1, eth, progress=prog)
+                    opens = None
+                    if (q.get("opens") or [""])[0] == "1":                # THE MOMENT EACH CANDLE'S OPEN WAS SET (2026-11-07): the matcher's own (matcher.open_moments), for a reader that holds a fill against it
+                        import matcher as _mt, timeline as _tl, exchange_time as _xt
+                        opens = [None if m_ is None else m_ // 1_000_000 for m_ in _mt.open_moments(tk, [(r_["t"] * 1_000_000, r_["tEnd"] * 1_000_000) for r_ in rows], _tl.Truncated(_tl.StoreSource(), _xt.Calendar.xnys(), _xt.now_ns()), _xt.Calendar.xnys())]   # the records as known now, as the engine reads them
+                    self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "opens": opens, "newest": newest(rows), "v": _data_version(), "settled": _world_holds(res), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth)), "unread": unread.said()}).encode(), code=200)
             except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens, an unknown lens, a name not in the dataset) — the caller's error, said plainly
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
