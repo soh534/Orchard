@@ -1407,7 +1407,7 @@ class LineRecord(Record):
         a, b = _days(self.cal, cut.k0, cut.k1)
         r = Rows(self.size, self._make(int(a[0]), int(b[-1])), self.cal)
         on = (r._days >= cut.k0) & (r._days <= cut.k1)
-        seen = line_seen(self.cal, cut.k0, cut.k1, set(np.unique(r._days[on]).tolist()), lambda k: r.cols["end"][r._days == k])
+        seen = line_seen(self.cal, cut.k0, cut.k1, r._days[on], lambda k: r.cols["end"][r._days == k])
         on &= r.cols["end"] <= int(cut.t1)
         return read_id(*before(Cover(_take(r.cols, on), seen, cut.k0), cut, self.cal))
 
@@ -1418,14 +1418,16 @@ class LineRecord(Record):
 def line_seen(cal, k0, k1, held, ends_of):
     """HOW FAR EACH TRADING DAY k0..k1 OF A LINE MADE IN MEMORY IS SEEN, the one rule (LineRecord.seen, LineRecord.reads): a day whose end
     has passed is seen whole (a day without a candle: the line did not trade); the day under way at the clock up to the end of its last
-    candle (ends_of(k): the ends of its candles that day, or None); a day not begun not seen. `held`: the days with a candle."""
+    candle (ends_of(k): the ends of its candles that day, or None); a day not begun not seen. `held`: the days with a candle (a set or
+    an array of days). Only a day whose end has not passed is asked of its candles - one or two, whatever the stretch's length."""
     pre, post = _days(cal, k0, k1)
     now = XT.now_ns()
     out = np.where(pre > now, NEVER, WHOLE).astype(np.int64)
-    for k in held:
-        if k0 <= k <= k1 and post[k - k0] > now:
-            e = ends_of(k)
-            out[k - k0] = int(np.max(e)) if e is not None and len(e) else int(pre[k - k0])
+    for k in (k0 + np.flatnonzero(post > now)).tolist():
+        if k not in held:
+            continue
+        e = ends_of(k)
+        out[k - k0] = int(np.max(e)) if e is not None and len(e) else int(pre[k - k0])
     return out
 
 
@@ -2613,6 +2615,33 @@ def _selftest():
                      "GP~2020": {"t": "GP~2020", "label": "GP", "holder": False, "labels": [["GP", "2018-01-02", "2020-11-25"]], "life": [1, 2]},
                      "DD": {"t": "DD", "label": "DD", "holder": True, "labels": [["DD", "2018-01-02", "2019-10-02"]], "life": [1, 2]}}}
     chk("label stretches: a range across a rename is asked in two parts, each under its own label", label_stretches("AA", "2021-01-20", "2021-02-01", fake) == [("AX0", "2021-01-20", "2021-01-25"), ("AA", "2021-01-26", "2021-02-01")])
+    # A LINE'S SEEN ASKS ONLY THE DAYS UNDER WAY (line_seen): ~2,000 held days, the clock inside the last one - its candles asked once,
+    # every other day whole without being asked, a set and an array of days the same answer
+    cal_ = XT.Calendar.xnys()
+    k0_, k1_ = cal_.index("2018-01-02"), cal_.index("2026-01-02")
+    pre_, post_ = _days(cal_, k1_, k1_)
+    real_now_ = XT.now_ns
+    asked_ = []
+    try:
+        XT.now_ns = lambda: int(pre_[0]) + 3600 * 10 ** 9
+        ends_ = lambda k: asked_.append(k) or np.array([int(pre_[0]) + 1800 * 10 ** 9])
+        class Counted(set):                                       # the days held, counting what is read of them
+            looked = [0, 0]
+
+            def __iter__(self):
+                for k in set.__iter__(self):
+                    self.looked[0] += 1
+                    yield k
+
+            def __contains__(self, k):
+                self.looked[1] += 1
+                return set.__contains__(self, k)
+        by_set = line_seen(cal_, k0_, k1_, Counted(range(k0_, k1_ + 1)), ends_)
+        by_arr = line_seen(cal_, k0_, k1_, np.arange(k0_, k1_ + 1), ends_)
+    finally:
+        XT.now_ns = real_now_
+    chk("a line's seen asks only the days under way: %d days held, %d walked and %d looked up, the candles asked %d times (once per call), every past day whole" % (k1_ - k0_ + 1, Counted.looked[0], Counted.looked[1], len(asked_)),
+        Counted.looked == [0, 1] and asked_ == [k1_, k1_] and (by_set == by_arr).all() and (by_set[:-1] == WHOLE).all() and int(by_set[-1]) == int(pre_[0]) + 1800 * 10 ** 9, (asked_, by_set[-3:]))
     # THE CLOCK OF A SERIES (2026-10-13): the wall clock for a living security and for a series that is no security; the end of its life for an ended one
     world = {"by_t": {"LIVE": {"t": "LIVE", "life": [1_000_000_000_000_000_000, None]}, "GONE": {"t": "GONE", "life": [1_000_000_000_000_000_000, 1_700_000_000_000_000_000]}}}
     real_now = XT.now_ns
