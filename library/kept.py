@@ -2432,6 +2432,137 @@ def _rig_door_selftest(chk):
         globals()["put"], globals()["one"] = real_put, real_one
 
 
+def _moved_while_made_selftest(chk):
+    """A WORLD THAT MOVES WHILE A RUN IS MADE (2026-12-16): a past cell laid again (a split, a correction) after a piece's run stepped and before
+    its stages' identities were read, or in the middle of its stepping - through each channel a stage is keyed by: the rule's own reads
+    (read_id), a line it read (line_id: its records answer from the world as it now stands), the world's answers (world.held_id); and the
+    whole run's (go) through the world's. Right: a second ask never continues from a stage made over cells the world no longer holds - its
+    fills are a run made whole over the new world."""
+    import scratch
+    import simulate as S
+    import timeline as TL
+    import rule_strategy as RS
+    import dataset_query as dq
+    import world as W
+    import random
+    cal = XT.Calendar.xnys()
+    DAY = XT.size_named(1, "day")
+    rng = random.Random(11)
+    k0 = cal.index("2024-01-02")
+    old, px = [], 100.0
+    for d in cal.dates[k0:k0 + 300]:
+        o = px * (1 + rng.gauss(0, 0.006))
+        c = o * (1 + rng.gauss(0, 0.018))
+        old.append({"date": d, "o": o, "h": max(o, c) * (1 + abs(rng.gauss(0, 0.006))), "l": min(o, c) * (1 - abs(rng.gauss(0, 0.006))), "c": c, "v": 1000})
+        px = c
+    new = [dict(x, **{f: x[f] * (0.7 if 20 <= i < 40 else 1.0) for f in ("o", "h", "l", "c")}) for i, x in enumerate(old)]   # days 20-39 laid again: a correction long before every stage
+    tapes = {"old": TL.TapeSource({"T": [(DAY, old)]}), "new": TL.TapeSource({"T": [(DAY, new)]})}
+    turn = {"buy": [{"when": {"src": "swingsclwig20:2", "what": "upturn"}, "exec": "next_open"}], "sell": [{"when": {"src": "swingsclwig20:2", "what": "downturn"}, "exec": "next_open"}]}
+    make = lambda: [S.Run(RS.Rule("T", turn, DAY), ["T"], cal)]
+    key = lambda r: [(f["t"], f["side"], round(f["price"], 9), f["qty"]) for f in r.books["T"].fills]
+    end_of = lambda d: XT.stretch(cal, d, d)[1]
+    at_of = lambda i_: XT.stretch(cal, old[i_]["date"], None)[0]
+    cut = end_of(old[250]["date"])
+    whole = {}
+    for w_, s_ in tapes.items():
+        r_ = make()[0]
+        r_.go(TL.Truncated(s_, cal, cut))
+        whole[w_] = key(r_)
+    laid, cell_at = ["old"], at_of(20)                               # the world as it stands, and its moved cell's moment
+
+    class Answering:                                                 # a record answering from the world as it stands at each read, as the world's readers do
+        def __init__(self, name, i, how):
+            self.name_, self.i, self.how = name, i, how
+
+        def _r(self):
+            return tapes[laid[0]].records(self.name_)[self.i]
+
+        def __getattr__(self, a_):
+            return getattr(self._r(), a_)
+
+        def read(self, k0_, k1_, at=None):
+            out = self._r().read(k0_, k1_, at)
+            if len(out["start"]) and self.how == "a line":
+                answered.line(self.name_, self.size, int(out["start"][0]), int(out["end"][-1]))
+            if len(out["start"]) and self.how == "the world's answers":
+                answered.world(self.name_, self.size, int(out["end"][-1]))
+            return out
+
+        def reads(self, cut_):
+            return self._r().reads(cut_)
+
+    class Moving(TL.Source):                                         # the world as it stands: its records the tape now laid
+        def __init__(self, how):
+            self.how = how
+
+        def records(self, name):
+            return [Answering(name, i, self.how) for i in range(len(tapes[laid[0]].records(name)))]
+
+        def closes_only(self, name):
+            return False
+
+        def born(self, name):
+            return None
+
+        def ended(self, name):
+            return None
+
+    class Live(TL.Truncated):
+        def latest(self):
+            return self._cut
+
+    def read_id(t):                                                  # the rule's own reads: its cells before t, as the world holds them now
+        return ("the rule's cells", "laid again" if laid[0] == "new" and int(t) > cell_at else "as laid")
+
+    def held_id(ds_, n_, z_, through_):                              # the world's digest of the cells through `through`, as it holds them now
+        return b"laid again" if laid[0] == "new" and int(through_) > cell_at else b"as laid"
+    orig_go = S.Run.go
+
+    def moving_go(when):
+        def go_(self, source, end=None, keep_at=None, progress=None, stages=None):
+            def told(k_, n_, T_):
+                if when == "in the middle of its stepping" and T_ > at_of(150):
+                    laid[0] = "new"
+                if progress is not None:
+                    progress(k_, n_, T_)
+            out = orig_go(self, source, end, keep_at=keep_at, progress=told, stages=stages)
+            laid[0] = "new"                                          # laid before the identities are read
+            return out
+        return go_
+    was = (W.held_id, dq._load)
+    W.held_id, dq._load = held_id, (lambda: {})
+    said = []
+    try:
+        for how in ("the rule's reads", "a line", "the world's answers", "the whole run's world"):
+            for when in ("before its making", "after its stepping", "in the middle of its stepping"):
+                laid[0] = "new" if when == "before its making" else "old"
+                with scratch.block() as td_:
+                    root_ = Path(td_) / "runs"
+                    rid = read_id if how == "the rule's reads" else (lambda t_: ("the declared read", int(t_)))
+                    if how == "the whole run's world":
+                        ask = lambda: go(("moved", how, when), make, Live(Moving("the world's answers"), cal, cut), root=root_)[0]
+                    else:
+                        ask = lambda: piece(("moved", how, when), lambda: make()[0], Live(Moving(how), cal, cut), at_of(0), at_of(240), rid, root=root_)
+                    S.Run.go = orig_go if when == "before its making" else moving_go(when)
+                    try:
+                        ask()
+                    finally:
+                        S.Run.go = orig_go
+                    _WRITER.flush()
+                    t_ = tally()
+                    second = ask()
+                    _WRITER.flush()
+                    ok = key(second) == whole["new"]
+                    said.append((how, when, ok, t_["continued"], t_["made"]))
+                    chk("A WORLD THAT MOVES WHILE A RUN IS MADE, through %s, laid %s: the next ask is the run made whole over the new world" % (how, when),
+                        ok, (t_["continued"], t_["made"], len(key(second)), len(whole["new"])))
+    finally:
+        W.held_id, dq._load = was
+        S.Run.go = orig_go
+    chk("...the correction moves the run's fills (the rig can see the hole)", whole["old"] != whole["new"] and len(whole["new"]) > 10, (len(whole["old"]), len(whole["new"])))
+    return said
+
+
 def _selftest():
     import contextlib
     import scratch
@@ -2473,6 +2604,7 @@ def _selftest():
     _step_lock_selftest(chk)
     _rig_door_selftest(chk)
     _rig_line_records_selftest(chk)
+    _moved_while_made_selftest(chk)
     _world_sizes_once_selftest(chk)
     # A KEPT STAGE LIVES WHILE THE RUN MADE FROM IT IS KEPT: N entries read by one making, its run held, asked again; the run let go, asked again
     import gc
