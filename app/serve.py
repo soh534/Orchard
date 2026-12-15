@@ -2119,8 +2119,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     _wl.add(tk, same=dataset_query.own_name)
                     body = json.dumps({"ok": True, "added": _wl.norm(tk), "names": dataset_query.watched()}).encode()
                 self._reply(body, code=200)
-            except ValueError:
-                self._reply(json.dumps({"error": "bad ticker"}).encode(), code=400)
+            except ValueError as ex:
+                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)   # the writer's own words (watchlist.py: "not a name: ..."), shown at the star that asked
             return
         # pagehide beacon: the (last) tab is closing -> arm a short exit fuse.
         # A reload or a surviving tab cancels it with its next request/heartbeat.

@@ -506,6 +506,52 @@
     log(ok, "a watched name kept under an id its security no longer stands under: one chip charting its security, the filled star on its chart, remove removes it, listed once in the watch universe, the S&P member's own record untouched", note);
   });
 
+  // said only on the passing status line). No name the chart offers is one the watchlist's writer refuses, so the step's transport sends the
+  // star's one add with the name the writer refuses ('@@@', as the save-list probe asks it) - to the server itself, whose reply is its own.
+  // The words beside the star are the server's (the step asks the same refusal itself and compares), they stand after the status line has
+  // carried another word and let it go, the head's height does not move, and the next press - which lands - takes them away.
+  await step("a refused save stays at its button: the star's add refused by the server says the server's own words beside the star, still there after the status line moved on, the head's height unmoved, gone after a press that lands", async () => {
+    let ok = false, note = "", onList = false, sent = null;
+    const was = { tk: selectedTicker, dock: { ..._dockOpen }, stack: stackMode, fetch: window.fetch }, NAME = ID.MSFT, REFUSED = "@@@";
+    const btn = () => document.getElementById("watchAdd"), slotEl = () => document.getElementById("watchSaid"), said = () => slotEl() ? slotEl().textContent : "";
+    const head = () => document.getElementById("stockHead").getBoundingClientRect().height;
+    const listed = async () => ((await (await fetch("/watchlist")).json()).names || []).includes(NAME);
+    try {
+      onList = await listed();
+      if (onList && !(await (await fetch("/watchlist?remove=" + encodeURIComponent(NAME), { method: "POST" })).json()).ok) { throw new Error("the suite's list kept " + NAME); }
+      _permWatch.delete(NAME);
+      const server = (await (await fetch("/watchlist?add=" + encodeURIComponent(REFUSED), { method: "POST" })).json()).error;   // the server's own words for the name its writer refuses, asked by the step
+      stackMode = false; _dockOpen.chart = true; selectedTicker = NAME; flush();
+      const offered = await until(() => { flush(); return btn().offsetParent !== null && btn().dataset.tk === NAME && btn().dataset.mode === "add"; }, 60000);
+      if (!offered) { throw new Error("the star was not offered on " + NAME + "'s chart"); }
+      const h0 = head();
+      window.fetch = (input, init) => { const u = typeof input === "string" ? input : input.url; if (sent === null && u.startsWith("/watchlist?add=")) { sent = u; return was.fetch("/watchlist?add=" + encodeURIComponent(REFUSED), init); } return was.fetch(input, init); };
+      btn().click();
+      const refused = await until(() => { flush(); return sent !== null && said() !== "" && !btn().disabled; }, 30000);
+      window.fetch = was.fetch;
+      const words = said(), own = typeof server === "string" && server !== "" && words.endsWith(server), h1 = head();
+      const r = slotEl() ? slotEl().getBoundingClientRect() : null, b = btn().getBoundingClientRect();
+      const beside = !!r && r.width > 0 && r.left >= b.right && r.top < b.bottom && r.bottom > b.top && slotEl().scrollWidth <= slotEl().clientWidth && btn().classList.contains("refused");   // at the star, on its line, whole
+      const unsaved = !_permWatch.has(NAME) && !await listed();
+      say("the status line carries another word"); flush(); say(""); flush();
+      const stays = said() === words;
+      btn().click();                                       // the next press: its add lands
+      const landed = await until(() => { flush(); return _permWatch.has(NAME) && btn().dataset.mode === "remove" && !btn().disabled; }, 30000);
+      const gone = landed && said() === "" && !btn().classList.contains("refused") && await listed();
+      btn().click();                                       // and its remove lands: the list as it was
+      const back = await until(() => { flush(); return !_permWatch.has(NAME) && btn().dataset.mode === "add" && !btn().disabled; }, 30000) && said() === "";
+      ok = refused && own && beside && h0 === h1 && unsaved && stays && gone && back;
+      note = "the star's add sent " + JSON.stringify(sent) + " as " + REFUSED + " · its words at the star " + refused + " (" + JSON.stringify(words) + ") · the server's own " + own + " (" + JSON.stringify(server) + ") · beside it on its line, whole, its border marked " + beside
+        + " · the head " + h0 + " -> " + h1 + " · nothing saved " + unsaved + " · after the status line moved on " + stays + " · the next press lands and the words go " + gone + " · its remove lands, nothing said " + back;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      window.fetch = was.fetch;
+      try { if (onList !== await listed()) { await fetch("/watchlist?" + (onList ? "add=" : "remove=") + encodeURIComponent(NAME), { method: "POST" }); } if (onList) { _permWatch.add(NAME); } else { _permWatch.delete(NAME); } } catch (e) {}
+      selectedTicker = was.tk; stackMode = was.stack; Object.assign(_dockOpen, was.dock); flush();
+    }
+    log(ok, "a refused save stays at its button: the star's add refused by the server says the server's own words beside the star, still there after the status line moved on, the head's height unmoved, gone after a press that lands", note);
+  });
+
   // A PAGE WHOSE OWN SCRIPT CANNOT BE READ SAYS SO: the page as served, its main script made unreadable (one stray mark in boot, as a
   // merge's conflict leaves one) - the page's start never runs, so nothing else of it can speak; the page's first script says it across the top.
   await step("a page whose own script cannot be read says so across its top: the page as served with a stray mark in its main script shows the crash banner naming the syntax error", async () => {
