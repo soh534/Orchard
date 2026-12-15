@@ -676,10 +676,12 @@ def _unasked(work):
 
 def live_market(size, cal=None, fetch=None, piece=_unasked):
     """THE WHOLE MARKET'S REPLY FOR THE SESSION UNDER WAY, BROUGHT CURRENT (2026-11-01; 2026-11-04, one file on the machine): asked again once older than the feed's candle length and laid as the store's one reply (candle_store.put_reply), which every
-    process maps and every name's session under way is a slice of; the refresh's feed is its one asker (live_feed), one at a time across processes. -> (the trading day, asked_at), or None when today is no trading day, the hour is one no candle can
-    arrive in, the day is settled in the pack or the instance is frozen. `fetch(archive size, scope)`: the ask (a rig's stand-in). `piece(work)`: its
+    process maps and every name's session under way is a slice of; the refresh's feed is its one asker (live_feed), one at a time across processes. -> (the trading day, asked_at); the Unread when the
+    feed's last ask failed (_asked: kept beside the reply and said where a reader reads it, never raised); or None when today is no trading day, the hour is one no candle can
+    arrive in, the day is settled in the pack or the instance is frozen. AN ASK'S ANSWER STANDS FOR THE FEED'S CANDLE LENGTH, A REPLY OR A FAILURE: a failure is asked again once it is that old,
+    as a reply is. `fetch(archive size, scope)`: the ask (a rig's stand-in). `piece(work)`: its
     caller's work under way (the refresh's doing) - A PIECE IS BORN WHERE THE VENDOR IS ASKED, around the ask and its laying alone: a look that finds
-    the reply current, no candle able to arrive, the day held or the instance frozen asks nothing and is no work."""
+    the answer current, no candle able to arrive, the day held or the instance frozen asks nothing and is no work."""
     import candle_store as cs
     if XT.frozen():
         return None
@@ -694,23 +696,25 @@ def live_market(size, cal=None, fetch=None, piece=_unasked):
 
     def current():
         cur = cs.market_tail(size)
-        return cur if cur is not None and cur[0] == label and now - cur[1] <= arc.FEED_LEN else None
+        if cur is not None and cur[0] == label and now - cur[1] <= arc.FEED_LEN:
+            return cur
+        un = cs.unread_of(size, pf.MARKET)
+        return un if un is not None and un["session"] == label and now - un["asked"] <= arc.FEED_LEN else None
     if current() is not None:
         return current()
     with fileio.FileLock(cs.reply_lock(size)):
         if current() is not None:
             return current()
+        def lay(asked, cands, rows):
+            cs.put_reply(size, label, pa[0], asked, [c["T"] for c in cands], rows)
+            return label, asked
         with piece("the market's reply"):
-            rep = (fetch or (lambda sz, sc: pf.candles(sz, sc, label, label, pf.key())))(cs.archive_size(size), pf.MARKET)
-            cands = pf.results(rep)
-            asked = int(rep["asked_at"] * XT.NS)
-            cs.put_reply(size, label, pa[0], asked, [c["T"] for c in cands], cs.encode(cands, size, "the feed %s" % size, cal))
-    return label, asked
+            return _asked(size, pf.MARKET, label, cal, fetch or (lambda sz, sc: pf.candles(sz, sc, label, label, pf.key())), lay)
 
 
 def live_feed(cal=None, fetch=None, piece=_unasked):
     """THE MARKET'S REPLIES KEPT CURRENT: each size kept as whole-market replies brought up (live_market), each ask a piece of `piece`'s caller's
-    work. The refresh's own, a step at a time; a reader asks nothing."""
+    work. The refresh's own, a step at a time; a reader asks nothing. -> {size: its answer} (live_market's: a failure among them an Unread)."""
     import candle_store as cs
     return {size: live_market(size, cal, fetch, piece) for size in cs.sizes() if cs.market(size)}
 
@@ -719,7 +723,8 @@ def live_tail(size, scope, cal=None, fetch=None):
     """THE SESSION UNDER WAY INTO THE STORE (2026-10-13: the feed's reply received and added to the one format, read by the
     lowest level): today's candles of a record asked of the feed by the name's own - and written as the file's tail (candle_store.tail), replaced by the next ask and finally by the settled rows (a record kept as whole-market replies is the market's one
     reply's: live_market, asked here never). The
-    reply reaches as far as the ask moment less the feed's delay, or its last candle's end when that is earlier. Nothing when today is
+    reply reaches as far as the ask moment less the feed's delay, or its last candle's end when that is earlier. -> the count of candles laid; the Unread
+    when the ask or its laying failed (_asked); nothing when today is
     no trading day or the hour is one no candle can arrive in. `fetch(archive size, scope)`: the ask (a rig's stand-in)."""
     import candle_store as cs
     cal = cal or XT.Calendar.xnys()
@@ -728,16 +733,34 @@ def live_tail(size, scope, cal=None, fetch=None):
     if pa is None:
         return None
     label = XT.wall(pa[0])[:10]                                        # that trading day as the feed and the store name it
-    asz = cs.archive_size(size)
-    ask = fetch or (lambda sz, sc: pf.candles(sz, sc, label, label, pf.key()))
-    rep = ask(asz, scope)
-    asked_at, cands = int(rep["asked_at"] * XT.NS), pf.results(rep)
-    rows = cs.encode(cands, size, "the feed %s %s" % (size, scope), cal)
-    reach = asked_at - arc.FEED_DELAY
-    if len(rows):
-        reach = min(reach, int(rows[:, 1].max()))
-    cs.tail(size, scope, label, pa[0], rows, reach, asked_at)
-    return len(rows)
+
+    def lay(asked, cands, rows):
+        reach = asked - arc.FEED_DELAY
+        if len(rows):
+            reach = min(reach, int(rows[:, 1].max()))
+        cs.tail(size, scope, label, pa[0], rows, reach, asked)
+        return len(rows)
+    return _asked(size, scope, label, cal, fetch or (lambda sz, sc: pf.candles(sz, sc, label, label, pf.key())), lay)
+
+
+def _asked(size, scope, label, cal, ask, lay):
+    """ONE ASK OF THE FEED FOR THE SESSION UNDER WAY AND ITS LAYING (2026-12-15): the reply asked (ask(archive size, scope)), the session's
+    candles chosen from it by the archive's one rule (candles_archive.in_sessions - the vendor's reply for a date begins the evening before, and a
+    candle of another trading day, or of none, is not this session's: the settled path cuts a frame the same way), encoded and laid
+    (lay(asked, candles, rows)) -> lay's answer. A FAILURE ASKING OR LAYING IS THE FEED'S ANSWER, NEVER SWALLOWED: its words untouched, kept
+    beside the answer it stands for (candle_store.unread - read by every process that reads the session under way, and said at the pane
+    that asked), and one line in this process's log for each ask that failed -> the Unread."""
+    import candle_store as cs
+    asked = XT.now_ns()                                                # the moment asked, until the reply names its own
+    try:
+        rep = ask(cs.archive_size(size), scope)
+        asked = int(rep["asked_at"] * XT.NS)
+        cands = arc.in_sessions(pf.results(rep), [label], cal)[label]
+        return lay(asked, cands, cs.encode(cands, size, "the feed %s %s" % (size, scope), cal))
+    except Exception as e:
+        words = "%s: %s" % (type(e).__name__, e)
+        print("the feed: %s %s of %s asked at %s failed - %s" % (scope, size, label, XT.wall(asked, True), words), flush=True)
+        return cs.unread(size, scope, label, asked, words)
 
 
 def sync_candles(size, stretches, progress=None, arch=None, fetch=None, budget=CANDLE_PASS_BUDGET, now_t=None, now_s=None, kinds=("missing", "recent", "old")):

@@ -15,6 +15,7 @@ reducer (line_records, line_candles); a group's line is library/group_line.py (t
 
 import bisect
 import contextlib
+import contextvars
 import datetime as dt
 import hashlib
 import json
@@ -109,6 +110,12 @@ class Record:
         end ahead of the clock, its values the feed's own as of its reach): the one candle a stretch may hold past its end, when the end lies
         at or past that reach. None otherwise; kept candles have no tail."""
         return None
+
+    def unread(self, k0, k1):
+        """THE FEED'S FAILED ASK OF THE SESSION UNDER WAY (2026-12-15): when this record's session under way lies in the trading days k0..k1
+        and the feed's last word on it was a failure (candle_store.unread_of) - [{name, size, session, asked, words, k (its calendar index)}],
+        one for each name it reads the day under. [] otherwise; candles kept in memory ask no feed."""
+        return []
 
     def first(self):
         """The calendar index of the first trading day it holds (None: none)."""
@@ -311,6 +318,19 @@ class StoreRecord(Record):
                 return int(tl[1])
         return None
 
+    def unread(self, k0, k1):
+        import candle_store as cs
+        if self.kept:
+            return []                                        # a kept file's session under way is its source's to serve (held)
+        out = []
+        for lab, scope, lo, hi in self._labels(k0, k1):
+            k = self._under_way(lab)
+            if k is not None and lo <= k <= hi:
+                un = cs.unread_of(self.size, scope)
+                if un is not None and self._tail_k(scope, (un["session"],)) == k:   # the failure stands for the tail of day k: read as a tail's session is
+                    out.append(dict(un, name=lab, size=self.size, k=k))
+        return out
+
     def _market_sessions(self, size):
         """The calendar indexes of the sessions the store has taken in from the whole market's pack (the state the same object while its
         file is unchanged; the refresh's process brings it up, a reader reads it: candle_store.refresh)."""
@@ -496,6 +516,9 @@ class NamedRecord(Record):
     def tail_reach(self, k, at=None):
         return next((rc for rc in (r.tail_reach(k, at) for r, _lo, _hi in self._parts(k, k)) if rc is not None), None)
 
+    def unread(self, k0, k1):
+        return [un for r, lo, hi in self._parts(k0, k1) for un in r.unread(lo, hi)]
+
     def read(self, k0, k1, at=None):
         parts = [r.read(lo, hi, at) for r, lo, hi in self._parts(k0, k1)]
         parts = [p for p in parts if len(p["start"])]
@@ -618,13 +641,16 @@ def cover(records, size, cal, k0, k1, t1=None, ids=None):
     parts = []
     seen = np.full(max(0, k1 - k0 + 1), NEVER, dtype=np.int64)
     fit = [r for r in records if serves(r, size, cal)]
+    noting, tried = _UNREAD.get() is not None, []      # THE FEED'S FAILED ASKS OF THE SESSION UNDER WAY the records tried met (Record.unread), when the read notes them: said by the record that showed the day, or by every one tried when none did
     for r in fit:
         __import__('derivations').check()               # each record read on the way to an answer: the asking job checked
         if not rest:
             break
         a, b = min(rest), max(rest)
         have = _record_seen(r, a, b, rest, t1, seen, k0)
+        uns = [un for un in r.unread(a, b) if un["k"] in rest] if noting else []
         if not have:
+            tried += uns
             continue
         lo = min(have)
         if ids is None:
@@ -648,7 +674,13 @@ def cover(records, size, cal, k0, k1, t1=None, ids=None):
         if ids is not None:
             mine = np.fromiter(have, dtype=np.int64, count=len(have))
             ids[mine - k0] = rid[mine - lo]
+        for un in uns:
+            if un["k"] in have:
+                _note_unread([un], r.tail_reach(un["k"], t1))   # the day shown by this record, as far as its feed's last answer reached (None: its settled rows, never a tail)
+            else:
+                tried.append(un)
         rest -= have
+    _note_unread([un for un in tried if un["k"] in rest], None)   # the day no record could show
     parts = [p for p in parts if len(p["start"])]
     if not parts:
         return Cover(_empty_rows(), seen, k0)
@@ -880,7 +912,7 @@ def tail(sids, size, t, parts=SESSION, pool=False):
     as they are asked; a reply as of an earlier moment is answered and not kept."""
     import candle_store as cs
     cal = _cal()
-    msz = next((sz for sz in cs.sizes() if cs.market(sz) and XT.nests(cal, sz, size)), None)   # the store's whole-market record whose stretch a candle of `size` holds
+    msz = _market_size(cal, size)
     rp = None if msz is None else cs.reply(msz, at=None if t is None else int(t))
     if rp is None:
         return {}
@@ -898,6 +930,25 @@ def tail(sids, size, t, parts=SESSION, pool=False):
         with _TAIL_LOCK:
             table.update(made)
     return {s_: table[s_] for s_ in sids if table.get(s_) is not None}
+
+
+def _market_size(cal, size):
+    """The store's whole-market record whose stretch a candle of `size` holds (tail reads the session under way from its one reply), or None."""
+    import candle_store as cs
+    return next((sz for sz in cs.sizes() if cs.market(sz) and XT.nests(cal, sz, size)), None)
+
+
+def _note_market_unread(sid, ds, size, shown):
+    """A candle under way read from the market's one reply (tail) while the feed's last ask of that reply failed: the failure noted by the read
+    under way, if one notes (unread_noted), with how far the candle is seen."""
+    import candle_store as cs
+    if _UNREAD.get() is None:
+        return
+    msz = _market_size(_cal(), size)
+    un, mt = cs.unread_of(msz, pf.MARKET), cs.market_tail(msz)
+    if un is not None and mt is not None and un["session"] == mt[0]:
+        m = _rec(ds, sid)
+        _note_unread([dict(un, name=dq.ticker_now(m) if m is not None else sid, size=msz)], shown)
 
 
 def _tail_made(sids, size, msz, rp, ds, cal, parts, pool):
@@ -946,7 +997,8 @@ def _past_held(sid, ds, cal, size, t0, t1, parts, pool, progress):
     if tb is not None and len(tb["start"]):
         s0, e0 = int(tb["start"][0]), int(tb["end"][0])
         if (t0 is None or int(t0) < e0) and (t1 is None or int(t1) > s0):
-            before = _stored(sid, ds, cal, size, t0, s0, parts, pool, False, progress) if (t0 is None or int(t0) < s0) else _empty_rows(ok=True)
+            _note_market_unread(sid, ds, size, int(tb["seen"][-1]))
+            before =_stored(sid, ds, cal, size, t0, s0, parts, pool, False, progress) if (t0 is None or int(t0) < s0) else _empty_rows(ok=True)
             return {k: np.concatenate([before[k], tb[k]]) for k in before}
     return _stored(sid, ds, cal, size, t0, t1, parts, pool, False, progress)
 
@@ -1434,6 +1486,59 @@ def _lack():
     return getattr(_LACK, "on", None)
 
 
+_UNREAD = contextvars.ContextVar("candles.unread", default=None)
+
+
+class unread_noted:
+    """WHAT A READ COULD NOT READ OF THE SESSION UNDER WAY, NOTED BY THE READ THAT MET IT (2026-12-15, a chart of ANT three days stale with
+    no word): inside the block, a read whose session under way met the feed's failed ask (Record.unread) notes it - of the record that showed
+    the day, with how far what it shows reaches; of every record tried when none could show it (cover; the market's reply's table: _past_held).
+    `said()`: the facts and their words (unread_said), for the reply of the ask that read them. Outside a block a read notes nothing and reads
+    as it always did."""
+
+    def __enter__(self):
+        self.notes, self._lock = {}, threading.Lock()
+        self._tok = _UNREAD.set(self)
+        return self
+
+    def __exit__(self, *_):
+        _UNREAD.reset(self._tok)
+
+    def note(self, un, shown):
+        with self._lock:
+            self.notes.setdefault((un["name"], un["size"], un["session"], un["asked"]), dict(un, shown=shown))
+
+    def said(self):
+        return unread_said(list(self.notes.values()))
+
+
+def _note_unread(uns, shown):
+    """The failures `uns` (Record.unread's) noted by the read under way, if one notes (unread_noted); `shown` how far the day is shown, None: not at all."""
+    on = _UNREAD.get()
+    if on is not None:
+        for un in uns:
+            on.note(un, shown)
+
+
+def unread_said(notes):
+    """THE SESSION UNDER WAY NOT READ, IN WORDS A PERSON READS (the server says them, the page shows them at the pane that asked): one sentence
+    for each failure - its session, how far it is shown (not at all, or through the moment the feed's last answer reached), whose ask failed
+    and when (New York time), and the failure's own words, untouched; several names failing alike are one sentence. -> [{session, shown,
+    asked, words, names, said}]; shown and asked epoch ms."""
+    groups = {}
+    for n in sorted(notes, key=lambda n: (n["session"], n["name"])):
+        g = groups.setdefault((n["session"], n["shown"], n["size"], n["words"]), {"session": n["session"], "shown": n["shown"], "asked": n["asked"], "words": n["words"], "size": n["size"], "names": []})
+        g["names"].append(n["name"])
+        g["asked"] = max(g["asked"], n["asked"])
+    out = []
+    for g in groups.values():
+        who = g["names"][0] + ("'s" if len(g["names"]) == 1 else " and %d more names'" % (len(g["names"]) - 1))
+        how = "is not shown" if g["shown"] is None else "is shown only through %s" % XT.wall(g["shown"])[11:]
+        out.append({"session": g["session"], "shown": None if g["shown"] is None else g["shown"] // 1_000_000, "asked": g["asked"] // 1_000_000, "words": g["words"], "names": g["names"],
+                    "said": "%s under way %s: the feed's ask for %s %s candles at %s New York failed - %s" % (g["session"], how, who, XT.words(g["size"]), XT.wall(g["asked"])[11:], g["words"])})
+    return out
+
+
 def _held(size, scope, a, b, progress=None):
     """THE ON-DEMAND ASK (2026-10-08): the sessions a..b of `scope` the archive does not hold settled, asked of Polygon now and kept as
     sent (ingest.sync_candles - one ask per month, several at once); a name in the kept set is already there and asks nothing. Only what is
@@ -1452,8 +1557,9 @@ def _held(size, scope, a, b, progress=None):
 
 def _live(size, scope):
     """THE SESSION UNDER WAY ASKED (2026-10-13): when the record's file has no tail of the trading day under way, or one asked longer ago
-    than the feed's candle length, the feed's reply for that day's candles of the name is written into the store as the file's tail (ingest.live_tail); one ask per record at a time. A feed error leaves the tail as it
-    was (the reader reads what the store holds). A record kept as whole-market replies asks nothing: the refresh keeps the market's one reply current (ingest.live_feed) and this name's session under way is a slice of it. A session the archive
+    than the feed's candle length, the feed's reply for that day's candles of the name is written into the store as the file's tail (ingest.live_tail); one ask per record at a time. AN ASK'S ANSWER STANDS
+    FOR THE FEED'S CANDLE LENGTH, A REPLY OR A FAILURE (2026-12-15): a failed ask is the feed's answer too (candle_store.unread, kept beside the tail - the tail stands as it was, and the read says
+    the failure: noted), asked again once it is that old - never at every read in between. A record kept as whole-market replies asks nothing: the refresh keeps the market's one reply current (ingest.live_feed) and this name's session under way is a slice of it. A session the archive
     holds settled is asked never. Returns the trading day under way as the store labels it."""
     import candle_store as cs
     import ingest
@@ -1462,17 +1568,18 @@ def _live(size, scope):
         return ny                                           # THE FROZEN WORLD: nothing is asked of the feed; the market's reply: nothing is asked by a reader
     if ny in arc.held(cs.archive_size(size), scope):
         return ny                                           # THE ARCHIVE HOLDS THE SESSION SETTLED: there is no session under way to ask - its candles are the pack's, a tail is no longer read (candle_store._tail_standing), so a reply asked now would never be read, and asked again at every read until the next session began
-    fresh = lambda: (lambda tl: tl is not None and tl[0] == ny and XT.now_ns() - tl[2] <= FEED_LEN)(cs.tail_of(size, scope))
+
+    def fresh():                                            # the feed's last answer for the day under way - its reply or its failure - asked within its candle length
+        tl, un = cs.tail_of(size, scope), cs.unread_of(size, scope)
+        answers = ([(tl[0], tl[2])] if tl is not None else []) + ([(un["session"], un["asked"])] if un is not None else [])
+        return any(day == ny and XT.now_ns() - asked <= FEED_LEN for day, asked in answers)
     if fresh():
         return ny
     with _ASKING_GUARD:
         lk = _ASKING.setdefault(("live", size, scope), threading.Lock())
     with __import__('derivations').named(lk, "a name's live tail"):
         if not fresh():
-            try:
-                ingest.live_tail(size, scope, _cal())
-            except Exception:
-                pass
+            ingest.live_tail(size, scope, _cal())           # its answer, a failure among them, is the store's: the read notes it (cover, Record.unread)
     return ny
 
 
@@ -1961,15 +2068,16 @@ def _accessor_selftest(chk):
         def fails_(sz, sc):
             mk_asks.append((sz, sc))
             raise RuntimeError("the vendor refused (rigged)")
-        try:
-            _ingm.live_market(list(fed2_)[0], cal, fails_, piece_)           # the size the feed just asked
-            raised_ = None
-        except RuntimeError as ex_:
-            raised_ = str(ex_)
+        msz_f = list(fed2_)[0]                                          # the size the feed just asked
+        failed_ = _ingm.live_market(msz_f, cal, fails_, piece_)
+        kept_f = cs.unread_of(msz_f, "T")                               # every name's reader reads the market's failure
+        again_f = _ingm.live_market(msz_f, cal, fails_, piece_)         # within the failure's candle length: its answer stands, nothing asked
         XT.now = was_now_
-        chk("...an ask is a piece again once the reply is older than its length, and A PIECE WHOSE ASK RAISES IS ENDED: begun and ended around each ask, the failure raised to its caller",
-            pieces_[2:] == [("begun", "the market's reply", 1), ("ended", "the market's reply", 2), ("begun", "the market's reply", 2), ("ended", "the market's reply", 3)] and raised_ == "the vendor refused (rigged)",
-            (pieces_, raised_))
+        chk("...an ask is a piece again once the reply is older than its length, and A PIECE WHOSE ASK FAILS IS ENDED: begun and ended around each ask; THE FAILURE IS THE FEED'S ANSWER (2026-12-15) - "
+            "its words untouched, kept beside the reply for every reader, never raised, and standing for the feed's candle length (asked again only then)",
+            pieces_[2:] == [("begun", "the market's reply", 1), ("ended", "the market's reply", 2), ("begun", "the market's reply", 2), ("ended", "the market's reply", 3)]
+            and isinstance(failed_, cs.Unread) and failed_["words"] == "RuntimeError: the vendor refused (rigged)" and kept_f == failed_ and again_f == failed_ and len(mk_asks) == 3,
+            (pieces_, failed_, kept_f, again_f, mk_asks))
         del mk_asks[2:]
         chk("...a reply older than the feed's candle length asked again by the feed, the new moment the stamp", len(mk_asks) == 2 and list(fed2_.values()) == [stamp2_] and stamp2_[1] > g1_[1], (mk_asks, fed2_, stamp2_))
         # A REPLY'S REACH NAMES IT (2026-11-06, the sector map stalled an hour): a stretch cut at one reply's reach and read after a newer
@@ -2332,6 +2440,95 @@ def _settled_selftest(chk):
         under == week[2] and asks == [(FINEST, "B")], (under, asks))
 
 
+def _feed_said_selftest(chk):
+    """THE FEED'S REPLY CUT BY THE ONE RULE, AND ITS FAILURE SAID (2026-12-15), on a hand store over the real calendar's week of 2024-03-04 (a
+    Monday), the feed a stand-in: (a) the reply for Monday begins Sunday 21:00, as the vendor's has since 2026-12-06 - Monday's session under
+    way is laid from it and read, the Sunday evening's candles (in no trading day) left out; (b) the feed's ask raises - the read answers the
+    stored candles and with them the fact, the failure's words untouched, one log line for the ask, asked again only after the feed's candle
+    length, gone at the next answer; (c) the settled path and the feed's lay the same candles from the same reply."""
+    import io
+    import tempfile
+    import candle_store as cs
+    import ingest
+    import paths as _p
+    cal = _cal()
+    td = Path(tempfile.mkdtemp(prefix="orchard-feedsaid-"))
+    MS = 1_000_000
+    fri, sun, mon = "2024-03-01", "2024-03-03", "2024-03-04"
+
+    def bar(day, hhmm, c):
+        return {"t": XT.et(day, hhmm) // MS, "o": c, "h": c + 0.5, "l": c - 0.5, "c": c, "v": 10.0, "vw": c, "n": 1}
+
+    def reply(day, results, asked):
+        return {"size": cs.archive_size(FINEST), "scope": "T", "url": "rig", "asked": {"from": day, "to": day}, "asked_at": asked / XT.NS, "got_at": asked / XT.NS,
+                "pages": [json.dumps({"results": results}).encode()]}
+    evening = [bar(sun, "21:00", 1.0), bar(sun, "23:59", 2.0)]          # the evening before, stamped on a Sunday: in no trading day
+    monday = [bar(mon, "04:00", 3.0), bar(mon, "09:30", 4.0), bar(mon, "10:30", 5.0)]
+    clock = {"now": XT.et(mon, "10:00"), "fails": True}
+    asks, real_lt = [], ingest.live_tail
+
+    def feed(asz, scope):                                                # the vendor's reply for Monday as it now comes, or its refusal
+        asks.append(clock["now"])
+        if clock["fails"]:
+            raise RuntimeError("the vendor refused (rigged)")
+        return reply(mon, evening + monday, clock["now"])
+
+    def read():                                                           # the chart's read: Friday's start to now, its unread noted
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), unread_noted() as un:
+            got = candles("T", FINEST, int(XT.parts_ns(cal, fri)[0]), clock["now"], eth="1")
+        return [c["c"] for c in got], un.said(), out.getvalue()
+    real = (_p.ARCHIVE, _p.DERIVED, dq._load, globals()["_held"], XT.now, XT.frozen)
+    try:
+        _p.ARCHIVE, _p.DERIVED = td / "archive", td / "derived"
+        XT.frozen = lambda: False
+        globals()["_held"] = lambda *a, **k: None                       # nothing asked of the archive: it holds what was written
+        XT.now = lambda: XT.moment(clock["now"])
+        ingest.live_tail = lambda size, scope, cal_=None, fetch=None: real_lt(size, scope, cal_, feed)
+        arc.add(reply(fri, [bar(fri, "10:00", 9.0)], arc.settled_at(fri, cal) + XT.NS))   # Friday, settled
+        rec = {"t": "T", "label": "T", "holder": True, "labels": [["T", fri, mon]], "life": [1, None], "first": 0, "last": 0, "splits": []}
+        dq._load = lambda: {"dates": [fri], "by_t": {"T": rec}, "recs": [rec]}
+        none_c, none_u, none_log = read()                                 # 10:00: Monday's first ask refused
+        clock.update(now=XT.et(mon, "11:00"), fails=False)
+        a_c, a_u, _ = read()                                              # 11:00: the reply, beginning Sunday 21:00
+        tf_ = cs._tail_file(FINEST, "T")
+        tail_rows = np.array(tf_["rows"]) if tf_ is not None else np.empty((0, len(cs.FIELDS)), dtype=np.int64)   # none: the reply was not laid
+        clock.update(now=XT.et(mon, "11:02"), fails=True)
+        b_c, b_u, b_log = read()                                          # 11:02: refused, the 11:00 reply standing
+        clock["now"] += 10 * XT.NS
+        n_asks = len(asks)
+        b2_c, b2_u, _ = read()                                            # ten seconds on: the failure stands for the feed's candle length, nothing asked
+        b2_asks = len(asks) - n_asks
+        clock.update(now=XT.et(mon, "11:04"), fails=False)
+        c_c, c_u, _ = read()                                              # answered again: the failure gone
+        gone = cs.unread_of(FINEST, "T") is None and not cs._unread_path(FINEST, "T", None).exists()
+        clock["now"] = arc.settled_at(mon, cal) + XT.NS                  # Monday settled: the same reply kept by the archive, laid by the settled path
+        arc.add(reply(mon, evening + monday, clock["now"]))
+        cs.refresh(FINEST, "T")
+        settled = cs.read(FINEST, "T", int(XT.parts_ns(cal, mon)[0]), int(XT.parts_ns(cal, mon)[3]))
+        fed = cs.columns(tail_rows)
+    finally:
+        _p.ARCHIVE, _p.DERIVED, dq._load, globals()["_held"], XT.now, XT.frozen = real
+        ingest.live_tail = real_lt
+    words = "RuntimeError: the vendor refused (rigged)"
+    chk("THE FEED'S REPLY FOR MONDAY BEGINS SUNDAY 21:00 (since 2026-12-06): Monday's session under way is laid from it and read - Friday's settled candle, then Monday's "
+        "04:00, 09:30 and 10:30, the Sunday evening's two (in no trading day) left out by the archive's one rule, and nothing unread",
+        a_c == [9.0, 3.0, 4.0, 5.0] and a_u == [], (a_c, a_u))
+    chk("A FEED THAT FAILS IS SAID WITH THE READ: Monday's first ask refused - the read answers the stored candles (Friday's) and the fact, 'not shown', the words untouched; "
+        "one log line for the ask",
+        none_c == [9.0] and [(u["session"], u["shown"], u["words"], u["names"]) for u in none_u] == [(mon, None, words, ["T"])]
+        and "is not shown" in none_u[0]["said"] and words in none_u[0]["said"] and none_log.count(words) == 1, (none_c, none_u, none_log))
+    chk("...a later ask refused with a reply standing: the read answers that reply's candles and the fact 'shown only through 10:31' (how far the standing reply reached); "
+        "one log line; within the feed's candle length the failure is the answer and nothing is asked; at the next answer the fact is gone and so is its record",
+        b_c == a_c and [(u["shown"], u["words"]) for u in b_u] == [((XT.et(mon, "10:31")) // MS, words)] and "is shown only through 10:31" in b_u[0]["said"]
+        and b_log.count(words) == 1 and b2_c == a_c and b2_u == b_u and b2_asks == 0 and c_c == a_c and c_u == [] and gone,
+        (b_c, b_u, b_log, b2_u, b2_asks, c_u, gone))
+    chk("THE SETTLED PATH AND THE FEED'S AGREE ON ONE REPLY: Monday's reply laid as the session under way (the feed's tail) and the same reply kept by the archive and laid "
+        "settled (the store's file) are the same candles - the Sunday evening's left out by both",
+        len(fed["start"]) == 3 and np.array_equal(settled["start"], fed["start"]) and np.array_equal(settled["c"], fed["c"]) and np.array_equal(settled["v"], fed["v"]),
+        (fed["start"].tolist(), settled["start"].tolist()))
+
+
 def _run_reach_selftest(chk):
     """THE MOMENT A RUN'S DATA REACHES (2026-11-13), on the calendar of a real week, the market's reach stubbed: the moment the newest candle
     holding a trade is read through, as a served candle of that slot is (dicts, through) - one rule for a chart and a run - and what it is at
@@ -2452,6 +2649,7 @@ def _selftest():
     _cut_selftest(chk)                                      # A READ CUT AT A MOMENT READS NO DAY BEGUN AFTER IT
     _answerers_selftest(chk)                                # THE ANSWERERS WRITE WHAT THEY ANSWER, over a scratch store and world
     _settled_selftest(chk)                                  # THE FEED IS NOT ASKED FOR A SESSION THE ARCHIVE HOLDS
+    _feed_said_selftest(chk)                                # THE FEED'S REPLY CUT BY THE ONE RULE, AND ITS FAILURE SAID
     import candle_store as _cs
     cal_s = _cal()
     dd = [d for d in cal_s.dates if d >= "2025-01-06"][:3]                          # Monday .. Wednesday

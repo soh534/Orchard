@@ -494,10 +494,6 @@ def _sessions_of(start):
     return np.array(cal.dates, dtype=object)[XT.days_of(cal, np.asarray(start, dtype=np.int64))]
 
 
-def _polygon_session(c):
-    return XT.at_ms(c["t"]).date().isoformat()
-
-
 def refresh(size, scope, arch=None, root=None):
     """THE FILE BROUGHT UP TO ITS PACK (see the module's doc), THE REFRESH PROCESS'S ALONE (bring_up; A READER NEVER WRITES A NAME'S FILE, 2026-11-04: a reader reads what the last bring-up left, head). Returns its header (None when the archive holds nothing for the scope).
     A size the archive keeps as whole-market replies: the file as the last finished refresh_market left it - A READER NEVER WRITES THE
@@ -546,9 +542,7 @@ def refresh(size, scope, arch=None, root=None):
             changed = sorted(d for d, i in held.items() if i >= h["frames"])
             moved = []
             if changed:                                      # new sessions or corrected ones
-                got = arc.read(asz, scope, changed[0], changed[-1], arch)
-                cset = set(changed)
-                rows = encode([c for c in got if _polygon_session(c) in cset], size, "%s %s" % (size, scope))
+                rows = encode(arc.read_sessions(asz, scope, changed, arch), size, "%s %s" % (size, scope))
                 moved = _moved_sessions(tab, changed, rows)
             told = moved[:1] + ([settling] if settling is not None and settling in changed else [])
             if told:                                         # NO WRITER DECIDES WHETHER A CHANGE DESERVES A NOTE: every session whose rows the write changes, appended or put again, from the first; the session settling from the feed's tail too (a cube may have laid the feed's numbers) - logged before it is written
@@ -802,6 +796,7 @@ def tail(size, scope, session, since, rows, reach, asked_at, root=None, arch=Non
     p = _tail_path(size, scope, root)
     p.parent.mkdir(parents=True, exist_ok=True)
     fileio.write_bytes(p, json.dumps({"session": session, "since": int(since), "reach": int(reach), "asked": int(asked_at), "rows": len(rows)}).encode("utf-8") + b"\n" + rows.tobytes())
+    _answered(size, scope, root)
 
 
 def _tail_file(size, scope, root=None):
@@ -894,6 +889,7 @@ def put_reply(size, session, since, asked_at, tickers, rows, root=None):
         was = None
     fileio.write_json(file_.with_suffix(".json"), said)
     fileio.write_json(p, said)
+    _answered(size, pf.MARKET, root)
     if was == session:
         return
     for old in list(p.parent.glob("@reply~*.bin")) + list(p.parent.glob("@reply~*.json")):
@@ -996,6 +992,64 @@ def market_tail(size, root=None, at=None):
     return None if rp is None else (rp["session"], rp["asked"])
 
 
+class Unread(dict):
+    """THE FEED'S ASK THAT FAILED, AS A VALUE (2026-12-15): {session, asked, words} - the trading day it asked, the moment it asked (epoch ns)
+    and the failure's own words, untouched. An answer of the feed beside its reply, never raised: the reader still reads what the store holds."""
+
+
+def _unread_path(size, scope, root):
+    """Where the feed's failed ask of a record is kept, beside its answer: the market's reply's ({size}/@reply.unread.json) for a whole-market
+    size, a name's tail's for a size asked per name."""
+    if scope == pf.MARKET:
+        return _reply_path(size, root).with_name("@reply.unread.json")
+    p = path_of(size, scope, root)
+    return p.with_name(p.name[:-4] + ".unread")
+
+
+def unread(size, scope, session, asked, words, root=None):
+    """THE FEED'S ASK OF A RECORD'S SESSION UNDER WAY FAILED (2026-12-15, a chart three days stale with no word: the failure was swallowed
+    where it was born): kept beside the answer it stands for - the market's reply (scope pf.MARKET) or a name's tail - so every process that
+    reads that answer reads the failure with it (unread_of); the next answer replaces it (tail, put_reply). -> the Unread. A frozen instance
+    asks no feed and keeps none."""
+    got = Unread(session=session, asked=int(asked), words=str(words))
+    if XT.frozen():
+        return got
+    p = _unread_path(size, scope, root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fileio.write_json(p, got)
+    return got
+
+
+def _answered(size, scope, root):
+    """The feed answered the record (its tail or the market's reply laid): a failure kept before this answer is no longer the feed's last word."""
+    try:
+        fileio.remove(_unread_path(size, scope, root))
+    except FileNotFoundError:
+        pass
+
+
+def unread_of(size, scope, root=None, arch=None):
+    """THE FEED'S LAST WORD ON A RECORD'S SESSION UNDER WAY, WHEN IT WAS A FAILURE: the Unread kept for it (of the market's reply for a
+    whole-market size, whatever name is read), or None - none kept, an answer asked later than it (a second process's), its session settled in
+    the pack (the store's rows are the archive's then), or a frozen instance (the feed is not its)."""
+    if XT.frozen():
+        return None
+    mk = market(size, arch)
+    try:
+        got = Unread(fileio.read_json(_unread_path(size, pf.MARKET if mk else scope, root)))
+    except FileNotFoundError:
+        return None
+    if mk:
+        rp = reply(size, root)
+        if got["session"] in (market_state(size, root).get("held") or {}) or (rp is not None and rp["asked"] >= got["asked"]):
+            return None
+        return got
+    tl = _tail_file(size, scope, root)
+    if got["session"] in arc.held(archive_size(size), scope, arch) or (tl is not None and tl["asked"] >= got["asked"]):
+        return None
+    return got
+
+
 _MSTATE = {}                                      # str(state path) -> (its mtime, the state)
 MARKET_CHUNK = 200                                # sessions taken in at once (their candles held as integer rows, not dicts)
 
@@ -1056,12 +1110,12 @@ def refresh_market(size, arch=None, root=None, progress=None):
             chunk = changed[c0:c0 + MARKET_CHUNK]
             tk_all, rows_all, old_tk = [], [], set()
             for d in chunk:
-                cands = arc._by_session(arc._results(arc.pages(asz, mk, fr[held[d]], arch)), fr[held[d]][0], {d}).get(d, [])
+                cands = arc.in_sessions(arc._results(arc.pages(asz, mk, fr[held[d]], arch)), [d], cal)[d]
                 tk_all += [c["T"] for c in cands]
                 rows_all.append(encode(cands, size, "%s %s %s" % (size, mk, d), cal))
                 j = st["held"].get(d)
                 if j is not None and j < len(fr):                    # a correction: who traded in the session before (their old rows go if they no longer do)
-                    old_tk.update(c["T"] for c in arc._by_session(arc._results(arc.pages(asz, mk, fr[j], arch)), fr[j][0], {d}).get(d, []))
+                    old_tk.update(c["T"] for c in arc.in_sessions(arc._results(arc.pages(asz, mk, fr[j], arch)), [d], cal)[d])
             rows, names = _grouped(tk_all, np.concatenate(rows_all) if rows_all else np.empty((0, len(FIELDS)), dtype=np.int64))
             seen = set()
 
@@ -1093,7 +1147,7 @@ def _whole_from_pack(size, scope, arch, root):
     fr = arc.frames(asz, mk, arch)
     cands = []
     for d in sorted(held):
-        cands += [c for c in arc._by_session(arc._results(arc.pages(asz, mk, fr[held[d]], arch)), fr[held[d]][0], {d}).get(d, []) if c.get("T") == scope]
+        cands += [c for c in arc.in_sessions(arc._results(arc.pages(asz, mk, fr[held[d]], arch)), [d])[d] if c.get("T") == scope]
     rows = encode(cands, size, "%s %s" % (size, scope))
     path = path_of(size, scope, root)
     first = _first_unlike(path, rows) if path.exists() else None
@@ -1415,8 +1469,7 @@ def _behind(size, scope, h, tab, current, path, arch, root, t0, t1):
 
     def made(a, b):
         if own:
-            want = set(lack[a:b])
-            return encode([c for c in arc.read(archive_size(size), scope, lack[a], lack[b - 1], arch) if _polygon_session(c) in want], size, "%s %s" % (size, scope))
+            return encode(arc.read_sessions(archive_size(size), scope, lack[a:b], arch), size, "%s %s" % (size, scope))
         cols = read(src, scope, int(spans[a, 0]), int(spans[b - 1, 1]), arch, root)
         return _reduced(cols, _inside(cols["start"], spans[a:b]), size, scope)
     kept_ = _BEHIND.get(str(path))
