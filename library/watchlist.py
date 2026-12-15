@@ -51,7 +51,7 @@ def _same(same):
 def add(tk, path=None, same=None):
     tk, same = norm(tk), _same(same)
     if not _a_name(tk):
-        raise ValueError("not a name: %r" % tk)
+        raise ValueError("%s is not a name: a watched name is a ticker or a security's id" % (tk or "an empty name"))   # said as a person reads it, at the star that asked
     with fileio.folder_lock(Path(path or PATH)):              # ONE WRITER AT A TIME (2026-11-10): live and the dev server change the one list
         lines = _lines(path)
         if same(tk) not in {same(norm(ln)) for ln in lines if norm(ln)}:
@@ -90,8 +90,9 @@ def _selftest():
     try:
         add("not a ticker", p)
         fails.append("a bad ticker refused")
-    except ValueError:
-        pass
+    except ValueError as ex:
+        if str(ex) != "not a ticker is not a name: a watched name is a ticker or a security's id":
+            fails.append("a refusal says the name as a person reads it: %s" % ex)
     # A LINE IS A NAME KEPT OUTSIDE THE WORLD, MATCHED BY ITS SECURITY: OLD@2020-01-01 and NEW@2018-01-02 name one security (`same`, as the
     # server's dataset_query.own_id answers) - adding the record's id beside the kept line writes nothing, removing it takes the kept line, and
     # the lines are never respelt; an id is a name the list takes

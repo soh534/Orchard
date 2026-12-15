@@ -594,9 +594,8 @@ window.addEventListener("unhandledrejection", e => {
   .leaf text { font-family: sans-serif; pointer-events: none; paint-order: stroke; }
   .sector-label { font: 10px sans-serif; fill: var(--ink-2); font-weight: 600;
                   text-transform: uppercase; letter-spacing: .04em; }   /* glyphs are hit-testable: header text is the ⌀-average click target (pointer-events:none here silently ate every human click while synthetic-dispatch checks passed) */
-  #tip { position: fixed; pointer-events: none; background: var(--control); color: var(--ink);
-         border: 1px solid var(--tip-line); border-radius: 6px; padding: 6px 9px; font-size: 12px;
-         opacity: 0; transition: opacity .08s; z-index: 9; }
+  #tip, #watchSaid { background: var(--control); color: var(--ink); border: 1px solid var(--tip-line); border-radius: 6px; padding: 6px 9px; font-size: 12px; z-index: 9; }   /* THE PAGE'S WORDS LAID OVER IT: the cursor's tip, and a control's words placed at it */
+  #tip { position: fixed; pointer-events: none; opacity: 0; transition: opacity .08s; }
   #tip b { color: var(--ink-strong); }
   .muted { color: var(--ink-5); }
   #side { flex: 1 1 auto; height: 100%; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; box-sizing: border-box;   /* the panel scrolls as a whole (the mix editor pushed the lists out of sight) */
@@ -661,7 +660,11 @@ window.addEventListener("unhandledrejection", e => {
   #stockTools > *, #stockTools .addind > *, #addCtl > * { flex: none; }   /* THE HEAD'S WORDS NEVER WRAP ITS ROWS: the tools row's controls stand at their own width - the row wraps for them and for the window alone (a narrow pane gets a second line, never a control cut: the add row's own rule, its controls now the row's) */
   #stockHead #stockFollow, #stockHead #indDecides { flex: 1 1 0; max-width: max-content; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* a line of words where it stands - the follow line, the add row's message: no room of its own (it never wraps its row), the room its row's controls leave up to its words, cut there, its words in full on hover; the items after it move right as it grows, nothing resized */
   #stockFollow:empty { display: none; }
-  #stockHead #watchSaid { flex: 1 1 0; min-width: 16em; max-width: max-content; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; color: var(--down); }   /* WHY THE STAR'S LAST PRESS DID NOT LAND, beside it (writeFrom): a room of its own, 16em, there whenever the star is - empty or not, so the row wraps the same and its words never move the stage - and whatever its line leaves beside it up to its words; cut there, its words in full on hover */
+  #stockpane { position: relative; }   /* the box the words laid over the chart are placed in */
+  #stockHead { anchor-name: --stock-head; }
+  #watchAdd { anchor-name: --watch-star; }
+  #watchSaid { position: absolute; top: calc(anchor(--stock-head bottom) + 2px); left: anchor(--watch-star left); right: 6px; width: fit-content; box-sizing: border-box; white-space: normal; overflow-wrap: anywhere; color: var(--down); border-color: var(--down); }   /* WHY THE STAR'S LAST PRESS DID NOT LAND (writeFrom): outside the flow, so the head is the same layout with its words or without; placed by the browser from the star and the head (anchor positioning: it follows them wherever the pane or a divider moves them) - under the head, so it never covers the star or a control, from the star's left edge, wrapped whole inside the pane's right edge, above the chart's drawing */
+  #watchSaid:empty { display: none; }
   #stockHead #watchAdd.unlanded { border-color: var(--down); }   /* the star whose last press did not land (or is not known to have): its border alone, so its width never moves */
   #stockHead :is(#stockTk, select, .sigsel, .chip) { flex: none; max-width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* A CONTROL SHOWS ITS VALUE; A ROW THAT CANNOT HOLD ITS CONTROLS WRAPS: every control of the head - the chart's name, a select, the signal test, a chip - stands at the width of the words of its current value, never narrower; a row whose controls do not fit wraps to another line, nothing is shrunk to make it fit; only a control whose own value is wider than the whole pane is cut, to the pane, its words in full on hover */
   #stockHead select { field-sizing: content; }   /* a select is as wide as what it says now, not as its widest option: its other options are behind it */
@@ -1000,7 +1003,7 @@ window.addEventListener("unhandledrejection", e => {
    </div>
    <div class="hrow" id="stockTools">
     <span id="stockFollow"></span>
-    <button id="watchAdd" style="display:none;color:var(--watch-ink)">☆ watchlist</button><span id="watchSaid" style="display:none"></span>
+    <button id="watchAdd" style="display:none;color:var(--watch-ink)">☆ watchlist</button>
     <select id="ownMode" style="font-size:11px" title="OWN-MOVES chart — the SERVER divides the tide out of every close (library/comove.py: ÷SPY at β=1; ÷all at the stock's own rolling fitted betas to SPY / sector / subsector; ÷cluster against point-in-time peer vintages; ÷pairwise against the stock's own per-bar neighbourhood), anchored at the stock's FIRST bar: the price path with the tide removed, drawn as a CLOSES-ONLY line (a residual has no honest intrabar extremes). Every indicator on the chart (EMA, swings, the Signal test…) is computed on the own closes — the chart's series address carries the lens, at every candle size. Volume stays raw (the session's); P/E readouts use the REAL price. A lens the server cannot define for a name (a non-member under ÷cluster) says why in the pane — nothing is substituted."><option value="raw">price</option><option value="rpair">÷ pairwise (PIT)</option><option value="rspy">÷ SPY</option></select>
     <select id="groupAvg" style="font-size:11px;display:none" title="HOW A GROUP'S LINE HOLDS ITS MEMBERS (one choice for every group line the chart area shows - a strategy that trades the group follows it): rebalanced each candle (each candle the members' changes averaged); rebalanced when its members change (equal weights set at each re-forming of a lifelong cluster, held between - a group whose members never change has none to offer); bought and held (equal dollars in every member at its birth, never traded after - the basket's actual value)"><option value="rebal">rebalanced each candle</option><option value="members">rebalanced when its members change</option><option value="hold">bought and held</option></select>
     <select id="viewMode" style="font-size:11px" title="price rendering — candles (OHLC, green up / red down); hollow (green/red by close-vs-PREVIOUS-close so a gap-up day that fades still reads green; fill = hollow if it closed up on the session, solid if down — real prices, nothing shifted); gapless (each candle's OPEN is set to the previous close so bodies connect with no gaps — the body spans yesterday's close to today's close, colored by that net move; the real high/low still wick out wherever they exceed the body; close/high/low stay at true prices); closes (a line through the closing prices only - and the swings, their readers and the Signal test then read closes only too: no pivot from a spike that did not hold, events judged and filled on the close; the wiggle and the ATR keep their real-range size); or curves: one smooth stroke per bar entering at OPEN, up to HIGH, down to LOW, out at CLOSE. Overnight gaps show as jumps between bars."><option value="candles">candles</option><option value="hollow">hollow</option><option value="gapless">gapless</option><option value="line">closes</option><option value="vwap">VWAP</option><option value="curves">curves</option></select>
@@ -1058,6 +1061,7 @@ window.addEventListener("unhandledrejection", e => {
     <select id="sigExec" style="display:none;font-size:11px" title="When the Signal test fills. 'next open' = decide on today's close, fill at tomorrow's open (no lookahead, t+1). 'this close' = act the moment the signal fires, fill at today's close (assumes a market-on-close order; mild same-bar lookahead)."><option value="open">@ next open</option><option value="close">@ this close</option></select>
    </div>
   </div>
+  <div id="watchSaid"></div><!-- WHY THE STAR'S LAST PRESS DID NOT LAND: laid over the chart's top edge under the star, outside the flow (the head is the same layout with it or without) -->
   <div id="stockRoom"><div id="ruleEd" style="display:none"></div><div id="stockBody" class="pic"></div></div><!-- THE CHART IS AN OBJECT (2026-10-31): the list of chart blocks, each made by the page (chartObj) - the single chart with its companions above it, or a stack -->
 </div>
 <div id="side">
@@ -9810,8 +9814,7 @@ uiView("the watchlist star", () => {                // THE STAR: offered on the 
   ws.textContent = V.said === null ? "" : (V.said.refused ? (V.persisted ? "not removed: " : "not saved: ") : "") + V.said.said; ws.title = ws.textContent;   // refused: it did not land, in the server's words; else the door's words - whether it landed is not known
 });
 $("watchAdd").addEventListener("click", e => {
-  const b = e.currentTarget, tk = b.dataset.tk, adds = b.dataset.mode === "add";
-  writeFrom("watchAdd", b.dataset.ask, {}, () => { if (adds) { _permWatch.add(tk); } else { _permWatch.delete(tk); } });   // landed: the star turns (★ remove / ☆ watchlist), the chips follow
+  writeFrom("watchAdd", e.currentTarget.dataset.ask, {}, d => { watchedAre(d.names); });   // landed: the list is the server's reply, the star turns (★ remove / ☆ watchlist), the chips follow
 });
 
 // --- chart quiz: a random S&P name at a random moment, name masked, future fenced at the cut. The DIE and
@@ -10161,10 +10164,11 @@ async function boot() {
 // THE WATCHED NAMES as the server says them (/watchlist: each line under its security's own id, once) + their chart-only EXTRAS: the
 // names that are not S&P members (RKLB/GLD/NBIS/...) are asked of the one source (/members?names=) and folded into INSTR - the whole
 // watchlist charts at once (its candles come from /candles like every name), never treemap boxes. The boot's alone: the page's start waits on it (startAsk); nothing reads the watched names again after the start.
+function watchedAre(names) { _permWatch = new Set(names); }   // THE WATCHED NAMES ARE THE SERVER'S LIST (dataset_query.watched: each line under its security's record id, once), replaced whole wherever the server says it - the page's start and every landed add or remove
 async function loadWatched() {
   try {
     const wl = await startAsk("/watchlist").catch(() => ({}));
-    if (wl.names) { _permWatch.clear(); for (const t of wl.names) { _permWatch.add(t); } }   // server file is AUTHORITATIVE — replace, don't union
+    if (wl.names) { watchedAre(wl.names); }
     const want = [..._permWatch].filter(t => !INSTR[t]);
     if (want.length) {
       const got = await startAsk("/members?names=" + want.map(encodeURIComponent).join(","));
