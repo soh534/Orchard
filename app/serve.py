@@ -1629,8 +1629,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return True
 
     def _no_dataset(self, e):
-        """No dataset on disk yet (a cold machine mid-setup, or a failed build): answer 503 + the DERIVED status, its note - how far the data work
-        has come, in the status's own words - said in the reply's words, born of the moment: the page's one way to ask holds its asks, says
+        """No dataset on disk yet (a cold machine mid-setup, or a failed build): answer 503 + the DERIVED status, its note - the data's own words
+        (how far the work has come is its work list's, which the chip says beside these words) - said in the reply's words, born of the moment: the page's one way to ask holds its asks, says
         these words in its one line each time it asks again, and its start goes on by itself once the dataset lands; never a 500 traceback."""
         try:
             st = refresh.reach() if _VERIFY else refresh.served()
@@ -4471,7 +4471,7 @@ def _selftest():
     import refresh as _rf_d
     was_d = (globals()["_VERIFY"], _rf_d.reach, _rf_d.served, _rf_d.status, globals()["_alerts"])
     _rf_d.reach = lambda: {"state": "current", "from": "the reach"}
-    _rf_d.served = lambda: {"state": "syncing", "from": "the refresh's file", "retry_s": 300, "note": "1500 of 2167 sessions (first-time setup)"}
+    _rf_d.served = lambda: {"state": "syncing", "from": "the refresh's file", "retry_s": 300, "note": "no dataset yet — the store holds 1500 of 2167 sessions"}
     _rf_d.status = lambda *a, **k: {"state": "failed", "from": "the work's status", "retry_s": 300}
     globals()["_alerts"] = lambda: []
     srv_d = _Counted(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
@@ -4518,9 +4518,9 @@ def _selftest():
         srv_c.shutdown(); srv_c.server_close()
     chk("/datastatus IS THE REFRESH'S COMPOSED STATUS OF ITS TWO FILES: for the same data's facts and work under way it answers what refresh.composed does, and nothing of them besides",
         {k: v for k, v in got_c.items() if k not in ("alerts", "feed_behind", "feed_delay_ms", "settle_ms")} == _rf_d.composed(data_d, work_d) and got_c.get("state") == "building", str(got_c))
-    chk("NO DATASET YET SAYS HOW FAR THE DATA WORK HAS COME, IN ITS WORDS: the reply is born of the moment (503, transient - the page holds its start and asks again, saying "
-        "the words in its one line) and its words carry the status's own note where it has one, and none where it has none",
-        seen_d["no dataset said", False] == ({"error": "no dataset yet: no world on disk (rigged) - 1500 of 2167 sessions (first-time setup)", "transient": True}, 503)
+    chk("NO DATASET YET SAYS WHERE THE DATA STANDS, IN ITS WORDS: the reply is born of the moment (503, transient - the page holds its start and asks again, saying "
+        "the words in its one line) and its words carry the status's own note - the data's, how far the work has come being the chip's from the work list - where it has one, and none where it has none",
+        seen_d["no dataset said", False] == ({"error": "no dataset yet: no world on disk (rigged) - no dataset yet — the store holds 1500 of 2167 sessions", "transient": True}, 503)
         and seen_d["no dataset said", True] == ({"error": "no dataset yet: no world on disk (rigged)", "transient": True}, 503), str({k: v for k, v in seen_d.items() if "said" in str(k)}))
     # THE LISTEN QUEUE (2026-10-03): a burst of 40 new connections while three threads keep the interpreter busy - none refused
     import threading as _th, socket as _so
