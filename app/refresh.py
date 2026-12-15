@@ -16,6 +16,7 @@ the pass ends; the next (5 min, or a page load) starts fresh, so the retry is th
 Nothing here raises to the caller: an exception is a status, not a crash.
 """
 
+import contextlib
 import datetime as _dt
 import json as _json
 import os as _os
@@ -39,7 +40,8 @@ sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library
 import env  # noqa: E402,F401                  # before any native library, and it stands this process where its starter named it (env.stand_as)
 import fileio  # noqa: E402
 import paths  # noqa: E402
-STATE_FILES = {"status": "data_status.json",      # the derived status, surfaced to the browser (/datastatus): the instance's, whichever folder its code runs from
+STATE_FILES = {"status": "data_status.json",      # THE DATA'S FACTS, derived from the store, the facts and the clock (data_status): with the work under way, what /datastatus composes (served)
+               "work": "work.json",               # THE WORK UNDER WAY, this process's own memory (work_under_way): written by the one writer as it moves
                "newest": "newest_check.json",     # the newest candles against the vendor's (world.newest_differs), as last checked after a build: the supervisor's alert reads it
                "asked": "refresh_asked"}          # a page load's ask for a pass: this file's moment moving (main)
 
@@ -54,8 +56,109 @@ import exchange_time as XT                         # noqa: E402
 
 _UNSET = object()                              # status(): "read the real value" (None is a real value: no dataset)
 
-_w = {"lock": threading.Lock(), "phase": None, "prog": None, "started": None, "ended": None,
-      "sync": None, "build": None, "candles": None, "error": None, "last_ok": None, "status_written": 0.0}
+_w = {"lock": threading.Lock(), "pass": None, "started": None, "ended": None,
+      "sync": None, "build": None, "candles": None, "error": None, "last_ok": None}
+
+
+def _iso(ns):
+    """A moment of the refresh's own clock face (naive local, as every moment of its status), to the second."""
+    return _dt.datetime.fromtimestamp(ns / 1e9).isoformat(timespec="seconds")
+
+
+class Piece:
+    """ONE PIECE OF THE REFRESH'S WORK UNDER WAY (the pass, a size's universes' cube, the store's files, the saved strategies' books, one ask of
+    the market's reply): what it is for a person (`work` - words for a person, never matched by code: whoever needs a piece holds its handle), when
+    it began, the step it is at, and its count with the moment that count began - A RATE IS A FACT OF A COUNT, NEVER OF THE PIECE (a pass's
+    second step counts from its own beginning). Born where its work begins and gone where it ends, raised or not (doing)."""
+
+    def __init__(self, work, n):
+        self.work, self.n, self.since_ns, self.step, self.state, self.count = work, n, _time.time_ns(), None, None, None
+
+    def at(self, step, state=None):
+        """Its step now, and the state of the data work it puts the status in while it runs (the pass's alone: syncing, building - the
+        composed status's word while it is under way, said by the piece, never found by its words): a new step begins with no count."""
+        if (step, state) != (self.step, self.state):
+            self.step, self.state, self.count = step, state, None
+            _moved(at_once=True)
+
+    def said(self, done, total, unit):
+        """Its count now: one that names another unit or total, or goes back, is a new count, beginning now."""
+        c = self.count
+        if c is None or c["unit"] != unit or c["total"] != total or done < c["done"]:
+            c = {"unit": unit, "total": total, "since_ns": _time.time_ns()}
+        self.count = dict(c, done=done)
+        _moved(at_once=False)
+
+    def entry(self):
+        c = self.count
+        return {"work": self.work, "since": _iso(self.since_ns), "step": self.step, "state": self.state,
+                "count": None if c is None else {"done": c["done"], "total": c["total"], "unit": c["unit"], "since": _iso(c["since_ns"])}}
+
+
+_pieces = {"lock": threading.Lock(), "list": [], "n": 0}
+
+
+@contextlib.contextmanager
+def doing(work):
+    """A PIECE OF WORK UNDER WAY for the length of the block: in the list from its first line, out of it however the block ends."""
+    with _pieces["lock"]:
+        _pieces["n"] += 1
+        p = Piece(work, _pieces["n"])
+        _pieces["list"].append(p)
+    _moved(at_once=True)
+    try:
+        yield p
+    finally:
+        with _pieces["lock"]:
+            _pieces["list"].remove(p)
+        _moved(at_once=True)
+
+
+def work_under_way():
+    """THE WORK UNDER WAY, ONE ORDER FOR EVERY READER: by when each piece began, oldest first (two begun in one instant by their birth's
+    order) - the face, the hover and a candidate's fill words all read it in this order and never sort it again. [] is idle."""
+    with _pieces["lock"]:
+        ps = sorted(_pieces["list"], key=lambda q: (q.since_ns, q.n))
+    return [q.entry() for q in ps]
+
+
+WRITE_EVERY = 1.0                                   # seconds: a count is written at most this often
+_writer = {"moved": threading.Event(), "thread": None, "lock": threading.Lock(), "file": threading.Lock()}
+
+
+def _moved(at_once):
+    """THE WORK MOVED. A piece begun, ended or stepped is written at once; a count within WRITE_EVERY by the writer's thread, never once per
+    tick - and a move of the work derives nothing of the data's facts (data_status: what it reads did not move)."""
+    if at_once:
+        write_work()
+        return
+    _writer["moved"].set()
+    with _writer["lock"]:
+        t = _writer["thread"]
+        if t is None or not t.is_alive():
+            t = threading.Thread(target=_write_counts, name="the work's writer", daemon=True)
+            _writer["thread"] = t
+            t.start()
+
+
+def _write_counts():
+    while True:
+        _writer["moved"].wait()
+        _writer["moved"].clear()
+        t0 = _time.time()
+        write_work()
+        _time.sleep(max(0.0, WRITE_EVERY - (_time.time() - t0)))
+
+
+def write_work():
+    """THE ONE ATOMIC WRITER OF THE WORK UNDER WAY: the list taken and written under one lock, so a list taken earlier is never written over
+    one taken later; the file replaced whole (fileio.write_bytes: a temporary of this writer and thread, flushed and synced, then renamed over
+    it), so a reader opens it before or after a write, never half written. A failure is printed, never raised."""
+    try:
+        with _writer["file"]:
+            fileio.write_text(state_file("work"), _json.dumps(work_under_way()))
+    except Exception as e:
+        print(f"the work's write failed: {e}", flush=True)
 
 
 def dataset_through():
@@ -197,11 +300,11 @@ def runs(stage):
     return False
 
 
-def _candles(prog):
-    """The 1-minute candles that must exist for CANDLE_SET, asked (ingest.sync_candles: a budget a pass, the rest next pass)."""
+def _candles(p):
+    """The 1-minute candles that must exist for CANDLE_SET, asked (ingest.sync_candles: a budget a pass, the rest next pass) - the pass `p`'s step."""
     import ingest
-    _w.update(phase="sync", prog=None)
-    rep = ingest.sync_candles("1minute", candle_stretches(), progress=prog)
+    p.at("sync", "syncing")
+    rep = ingest.sync_candles("1minute", candle_stretches(), progress=lambda done, total, unit="sessions": p.said(done, total, unit))
     _w["candles"] = dict(rep, errors=rep["errors"][:3], when=_dt.datetime.now().isoformat(timespec="seconds"))
     if rep["errors"]:
         print(f"candle archive: {len(rep['errors'])} asks failed ({rep['errors'][0]})", flush=True)
@@ -212,80 +315,78 @@ def _candles(prog):
 def _worker():
     """sync -> (build if the store is complete and the dataset is stale) -> the world's derivations (_world_stands) - these also when the
     store is missing sessions but a world stands (2026-11-03) -> (the audit after a build) -> the 1-minute candles of CANDLE_SET. Every
-    transition writes the status; any exception becomes the status' error and ends this pass."""
+    step and count moves the work under way (the one writer writes the status); any exception becomes the status' error and ends this pass."""
     import ingest
     import rounds
     if runs("market's reply"):
         _feed()
     failed = None
-    try:
-        _w.update(phase="sync", prog=None, started=_dt.datetime.now().isoformat(timespec="seconds"))
-        write_status()
+    with doing("the pass") as p:                                   # THE PASS IS ONE PIECE OF THE WORK UNDER WAY: its handle is the refresh's, so "a pass is under way" is asked of it, never of its words
+        _w.update({"pass": p, "started": _dt.datetime.now().isoformat(timespec="seconds")})
+        write_data()                                               # the data's facts as the pass begins (its start is one of them; under a pass the build rule is not asked)
+        try:
+            p.at("sync", "syncing")
 
-        def prog(done, total, phase="sessions"):
-            _w["prog"] = (done, total, phase)                    # sessions | facts: the chip says which counts these are
-            if _time.time() - _w["status_written"] >= 1.0:      # live counts for the chip, at most once a second
-                write_status()
-        synced = runs("sync")
-        rep = ingest.sync(progress=prog) if synced else {}
-        if rep.get("busy"):
-            return
-        if synced:
-            _w["sync"] = rep
-        if rep.get("errors"):
-            _w["error"] = {"where": "sync", "msg": "; ".join(rep["errors"][:3])[:300], "when": _dt.datetime.now().isoformat(timespec="seconds")}
-        elif (_w["error"] or {}).get("where") == "sync":
-            _w["error"] = None                                     # THIS pass's sync is the truth about sync: a clean one retires the last one's error (a build error waits for the next build)
-        st = ingest.store_status()
-        if (st["missing"] or not st["present"]) and not paths.holds("archive"):
-            raise paths.Behind("archive", "the archive lacks %d of the %d sessions its calendar names (first: %s): its writer asks them"
-                               % (len(st["missing"]) or st["expected"], st["expected"], (st["missing"] or ["all"])[0]))
-        if st["missing"] or not st["present"]:
-            if dataset_through() is not None and runs("world's derivations"):
-                _world_stands()                                # THE WORLD THAT STANDS GETS ITS DERIVATIONS (2026-11-03): the next version waits for its pack; this one's books and cubes do not
-            return                                             # not buildable yet: the status says how far along the store is
-        if not dataset_stale():
-            if not rep.get("errors"):
-                _w["error"] = None
-                _w["last_ok"] = _dt.datetime.now().isoformat(timespec="seconds")
+            def prog(done, total, unit="sessions"):
+                p.said(done, total, unit)                         # sessions | facts | ...: the chip says which counts these are
+            synced = runs("sync")
+            rep = ingest.sync(progress=prog) if synced else {}
+            if rep.get("busy"):
+                return
+            if synced:
+                _w["sync"] = rep
+            if rep.get("errors"):
+                _w["error"] = {"where": "sync", "msg": "; ".join(rep["errors"][:3])[:300], "when": _dt.datetime.now().isoformat(timespec="seconds")}
+            elif (_w["error"] or {}).get("where") == "sync":
+                _w["error"] = None                                     # THIS pass's sync is the truth about sync: a clean one retires the last one's error (a build error waits for the next build)
+            st = ingest.store_status()
+            if (st["missing"] or not st["present"]) and not paths.holds("archive"):
+                raise paths.Behind("archive", "the archive lacks %d of the %d sessions its calendar names (first: %s): its writer asks them"
+                                   % (len(st["missing"]) or st["expected"], st["expected"], (st["missing"] or ["all"])[0]))
+            if st["missing"] or not st["present"]:
+                if dataset_through() is not None and runs("world's derivations"):
+                    _world_stands()                                # THE WORLD THAT STANDS GETS ITS DERIVATIONS (2026-11-03): the next version waits for its pack; this one's books and cubes do not
+                return                                             # not buildable yet: the status says how far along the store is
+            if not dataset_stale():
+                if not rep.get("errors"):
+                    _w["error"] = None
+                    _w["last_ok"] = _dt.datetime.now().isoformat(timespec="seconds")
+                if runs("world's derivations"):
+                    _world_stands()
+                if runs("candles"):
+                    _candles(p)                                     # the dataset is current: the universe's candles, a budget a pass
+                return
+            if not runs("build"):
+                return
+            p.at("build", "building")
+            t0 = _time.time()
+            import world
+            r = world.build(progress=lambda done, total: prog(done, total, "securities identified"), holds=paths.holds)   # what this process does not hold is read as its writer keeps it
+            _w["build"] = dict(r, when=_dt.datetime.now().isoformat(timespec="seconds"), secs=round(_time.time() - t0))
+            print(f"the world rebuilt in {_time.time() - t0:.0f}s ({r})", flush=True)
+            check_newest()
             if runs("world's derivations"):
                 _world_stands()
+            _w["error"] = None if not rep.get("errors") else _w["error"]
+            _w["last_ok"] = _dt.datetime.now().isoformat(timespec="seconds")
+            p.at("audit", "building")
+            try:                                                   # the data audit after EVERY rebuild — the selftest of data
+                import audit_data
+                fails, warns, _ = audit_data.run()
+                print(f"data audit: {fails} FAIL, {warns} WARN", flush=True)
+            except Exception as e:
+                print(f"data audit skipped ({str(e)[:120]})", flush=True)
             if runs("candles"):
-                _candles(prog)                                     # the dataset is current: the universe's candles, a budget a pass
-            return
-        if not runs("build"):
-            return
-        _w.update(phase="build", prog=None)
-        write_status()
-        t0 = _time.time()
-        import world
-        r = world.build(progress=lambda done, total: prog(done, total, "securities identified"), holds=paths.holds)   # what this process does not hold is read as its writer keeps it
-        _w["build"] = dict(r, when=_dt.datetime.now().isoformat(timespec="seconds"), secs=round(_time.time() - t0))
-        print(f"the world rebuilt in {_time.time() - t0:.0f}s ({r})", flush=True)
-        check_newest()
-        if runs("world's derivations"):
-            _world_stands()
-        _w["error"] = None if not rep.get("errors") else _w["error"]
-        _w["last_ok"] = _dt.datetime.now().isoformat(timespec="seconds")
-        _w.update(phase="audit")
-        write_status()
-        try:                                                   # the data audit after EVERY rebuild — the selftest of data
-            import audit_data
-            fails, warns, _ = audit_data.run()
-            print(f"data audit: {fails} FAIL, {warns} WARN", flush=True)
+                _candles(p)                                         # the dataset is current again: the universe's candles, a budget a pass
         except Exception as e:
-            print(f"data audit skipped ({str(e)[:120]})", flush=True)
-        if runs("candles"):
-            _candles(prog)                                         # the dataset is current again: the universe's candles, a budget a pass
-    except Exception as e:
-        _w["error"] = {"where": _w.get("phase") or "refresh", "msg": f"{type(e).__name__}: {str(e)[:280]}", "when": _dt.datetime.now().isoformat(timespec="seconds"),
-                       "behind": getattr(e, "location", None) if isinstance(e, paths.Behind) else None}   # a location read and behind its writer: what the pass waits on
-        failed = "%s: %s: %s" % (_w.get("phase") or "refresh", type(e).__name__, str(e)[:280])
-        print(f"refresh {_w.get('phase')} FAILED: {e}", flush=True)
-    finally:
-        _w.update(phase=None, prog=None, ended=_dt.datetime.now().isoformat(timespec="seconds"))
-        write_status()
-        rounds.said("refresh", failed)                             # A LOOP'S ROUND IS SAID: a pass that raised is the supervisor's alert 'refresh failing' at once, until a pass ends without raising
+            _w["error"] = {"where": p.step or "refresh", "msg": f"{type(e).__name__}: {str(e)[:280]}", "when": _dt.datetime.now().isoformat(timespec="seconds"),
+                           "behind": getattr(e, "location", None) if isinstance(e, paths.Behind) else None}   # a location read and behind its writer: what the pass waits on
+            failed = "%s: %s: %s" % (p.step or "refresh", type(e).__name__, str(e)[:280])
+            print(f"refresh {p.step} FAILED: {e}", flush=True)
+        finally:
+            _w.update({"pass": None, "ended": _dt.datetime.now().isoformat(timespec="seconds")})
+            write_data()                                           # THE DATA'S FACTS AS THE PASS ENDS, the build rule asked - written before the pass leaves the list, so the composed status never reads a data file older than the pass's end without the pass beside it
+            rounds.said("refresh", failed)                             # A LOOP'S ROUND IS SAID: a pass that raised is the supervisor's alert 'refresh failing' at once, until a pass ends without raising
 
 
 FEED_LOOK = 5.0                                       # seconds between looks at whether the market's reply is older than the feed's candle length
@@ -305,7 +406,8 @@ def _feed():
             said = None
             while True:
                 try:
-                    ingest.live_feed()
+                    with doing("the market's reply"):
+                        ingest.live_feed()
                     said = None
                     rounds.said("refresh feed", None)
                 except Exception as e:
@@ -344,6 +446,12 @@ def _books(log):
             log("the book of %r stands: %d instruments, %d trades, %.0f s" % (name, len(d.get("instruments") or []), sum(len(v) for v in (d.get("fills") or {}).values()), _time.time() - t0))
         except Exception as ex:
             log("the book of %r: %s: %s" % (name, type(ex).__name__, str(ex)[:160]))
+
+
+def _booked(log):
+    """The books, as a piece of the work under way (no count of their own yet: said with the moment they began)."""
+    with doing("the saved strategies' books"):
+        _books(log)
 
 
 def _fetch_wants():
@@ -392,7 +500,8 @@ def _cubes():
         if runs("store's files") and (f is None or not f.is_alive()):   # A READER NEVER WRITES A NAME'S FILE (2026-11-04): after every pass's replies, never held by the books
 
             def files():
-                rep = cs.bring_up(log, asked=sorted(asked_files))
+                with doing("the store's files"):
+                    rep = cs.bring_up(log, asked=sorted(asked_files))
                 if rep["failed"]:
                     note_error("store files", RuntimeError("%d files not brought up (the refresh's log names them)" % rep["failed"]))
             f = threading.Thread(target=files, name="store-files", daemon=True)
@@ -400,7 +509,7 @@ def _cubes():
             f.start()
         lays = _w.get("lays")
         if lays is None or not lays.is_alive():            # A LAY NEVER HOLDS A CONTINUATION (2026-11-04): beside the loop, not in it
-            lays = threading.Thread(target=lambda: world.lay_cubes(dict(asked), log=log), name="world-lays", daemon=True)
+            lays = threading.Thread(target=lambda: world.lay_cubes(dict(asked), log=log, piece=doing), name="world-lays", daemon=True)
             _w["lays"] = lays
             lays.start()
         t = _w.get("cubes")
@@ -410,10 +519,10 @@ def _cubes():
         def run():
             if f is not None:
                 f.join()                                   # the files first, the cubes laid from them, the books reading those
-            world.bring_up_cubes(dict(asked), log=log)
+            world.bring_up_cubes(dict(asked), log=log, piece=doing)
             books = _w.get("books")
             if runs("the saved strategies' books") and (books is None or not books.is_alive()):     # A BOOK NEVER HOLDS A CUBE (2026-11-05: from 03:01 to 03:33 no cube moved, the books running on new facts in this thread): reading what was just kept, beside the next pass
-                books = threading.Thread(target=lambda: _books(log), name="world-books", daemon=True)
+                books = threading.Thread(target=lambda: _booked(log), name="world-books", daemon=True)
                 _w["books"] = books
                 books.start()
         t = threading.Thread(target=run, name="world-cubes", daemon=True)
@@ -426,7 +535,7 @@ def main():
     raises. The status file stands before any page asks (served)."""
     try:
         if not state_file("status").exists():
-            write_status()
+            write_data()
         fileio.write_text(state_file("asked"), str(_time.time()))
     except Exception as e:
         note_error("asking the refresh for a pass", e)
@@ -494,8 +603,13 @@ def newest_wrong(path=None):
 
 
 def served():
-    """What /datastatus answers where the refresh runs: the status its process last derived and wrote."""
-    return fileio.read_json(state_file("status"))
+    """What /datastatus answers where the refresh runs: the status composed (composed) of the data's facts its process last derived and the
+    work under way it last wrote - no work file yet is no work."""
+    try:
+        work = fileio.read_json(state_file("work"))
+    except FileNotFoundError:
+        work = []
+    return composed(fileio.read_json(state_file("status")), work)
 
 
 def _asked_at():
@@ -559,7 +673,7 @@ def _process():
 def note_error(where, e):
     """A failure seen by a caller (serve.py's page-load / refresher paths) lands in the status, not a log line."""
     _w["error"] = {"where": where, "msg": f"{type(e).__name__}: {str(e)[:280]}", "when": _dt.datetime.now().isoformat(timespec="seconds")}
-    write_status()
+    write_data()
 
 
 SCHEDULE_BACK, SCHEDULE_AHEAD = 60, 10                # the sessions the page is given: the last 60 closed (how far behind it can say exactly) and the next 10
@@ -570,7 +684,7 @@ def _read_failed(where, e, now):
     return {"where": where, "msg": f"{type(e).__name__}: {str(e)[:200]}", "when": now.isoformat(timespec="seconds")}
 
 
-WORK_KEYS = ("activity", "progress", "retry_s", "last_ok", "started", "facts", "edgar", "audit")   # the facts of the data work: said only by the process that does it
+WORK_KEYS = ("work", "first_time", "retry_s", "last_ok", "started", "facts", "edgar", "audit")   # the facts of the data work: said only by the process that does it
 
 
 def reach(now=None, store=None, world_through=_UNSET):
@@ -625,12 +739,12 @@ def reach(now=None, store=None, world_through=_UNSET):
     return d
 
 
-def _overdue(due, phase, started, ended, now):
+def _overdue(due, passing, started, ended, now):
     """WHETHER THE REFRESH COULD HAVE ASKED A SESSION AND DID NOT, derived from what it did (its pass's start and end, the session's due moment - every
     one the machine's own clock face, naive local): never while a pass is under way, however long it runs (its activity says what it does); after
     one, when that pass began after the session was due (its sync asked and the session is still not asked), or when no pass has begun for the
     refresh's cadence since the last one ended and since the session was due."""
-    if phase is not None or ended is None:
+    if passing or ended is None:
         return False
     if started is not None and started >= due:
         return True
@@ -638,15 +752,45 @@ def _overdue(due, phase, started, ended, now):
 
 
 def status(now=None, store=None, world_through=_UNSET, facts=None, edgar=None, stale=_UNSET):
-    """THE STATUS WHERE THE DATA WORK RUNS (the refresh's process writes it): the instance's reach and, over it, the work - its phase and
-    progress, its last error and its cadence, the reference and EDGAR records it still has to fetch, the audit's verdict. A read that
-    fails here is said in this status and never kept as the work's last error. `store`/`world_through`/`facts`/`edgar`/`stale` are injectable for the
-    rig; production reads them."""
+    """THE STATUS AS A READER GETS IT, NOW, IN THIS PROCESS: the data's facts derived (data_status) composed with the work under way."""
+    return composed(data_status(now, store, world_through, facts, edgar, stale), work_under_way())
+
+
+def composed(data, work):
+    """THE STATUS A READER GETS, ONE FUNCTION FOR EVERY READER (served, for /datastatus; status, in this process): the data's facts (data_status)
+    and the work under way (work_under_way), and the one word that is a function of both - the state: the word the first piece that puts the
+    data work in a state says while it runs (the pass: syncing, building), with its note from its count; else the data's own word. Neither
+    file holds a word that is a function of the other."""
+    d = dict(data, work=work)
+    pw = next((e for e in work if e.get("state")), None)
+    if pw is None:
+        return d
+    c = pw.get("count") or {}
+    d["state"] = pw["state"]
+    if pw["state"] == "syncing":
+        unit = c.get("unit") or "sessions"
+        first = data.get("world_through") is None or (unit == "facts" and not (data.get("facts") or {}).get("present"))
+        label = {"facts": "reference facts"}.get(unit, unit)   # the EDGAR counts name themselves: "earnings dates", "quarterly filings"
+        d["note"] = (f"{c['done']} of {c['total']} {label}" if c.get("total") else "checking the calendar") + (" (first-time setup)" if first else "")
+        d["first_time"] = first                                # THE MACHINE'S FIRST SETUP, said once here: the chip reads it, never a unit's word
+    else:
+        through = data.get("world_through")
+        d["note"] = (f"building the dataset through {(data.get('store') or {}).get('through')}" + (f" (dataset now through {through})" if through else " (first build)")
+                     + (f" - {c['done']} of {c['total']} {c['unit']}" if c.get("total") else ""))
+    return d
+
+
+def data_status(now=None, store=None, world_through=_UNSET, facts=None, edgar=None, stale=_UNSET):
+    """THE DATA'S FACTS WHERE THE DATA WORK RUNS (the refresh's process writes them, write_data): the instance's reach and, over it, what the
+    work leaves - the build rule's verdict (asked only when no pass is under way: the pass acts on it, its step is then the state), its last
+    error and its cadence, the reference and EDGAR records it still has to fetch, the audit's verdict - never a word of the work under way
+    (composed adds it). A read that fails here is said in this status and never kept as the work's last error. `store`/`world_through`/
+    `facts`/`edgar`/`stale` are injectable for the rig; production reads them."""
     import ingest
     now = now or XT.now().astimezone().replace(tzinfo=None)
-    phase, prog = _w["phase"], _w["prog"]
+    pw = _w["pass"]                                            # the pass under way, by its handle (None: none)
     d = reach(now, store, world_through)
-    if phase is None and d["state"] in ("current", "waiting") and d["world_through"] is not None:   # WHAT MUST BE REBUILT, said where the work runs and only when no pass is under way (its phase is then the state); derived at each status, never kept
+    if pw is None and d["state"] in ("current", "waiting") and d["world_through"] is not None:   # WHAT MUST BE REBUILT, said where the work runs and only when no pass is under way (its step is then the state) - whatever else is under way: the build rule reads the facts and the world matrix, which no other piece writes; derived at each status, never kept
         try:
             verdict = dataset_stale() if stale is _UNSET else stale
         except Exception as e:                                 # the build rule's read failing is a status too
@@ -670,27 +814,15 @@ def status(now=None, store=None, world_through=_UNSET, facts=None, edgar=None, s
     emissing = int(ed.get("earn_missing") or 0) + int(ed.get("quarters_missing") or 0)
     err = _w["error"] or d["error"] or said
     through, st = d["world_through"], d["store"]
-    late = [e for e in st["tail"] if e["state"] == ingest.NOT_ASKED and _overdue(e["at"], phase, _w["started"], _w["ended"], now)]
+    late = [e for e in st["tail"] if e["state"] == ingest.NOT_ASKED and _overdue(e["at"], pw is not None, _w["started"], _w["ended"], now)]
     if late and not err:                                       # AN ASK OVERDUE IS THE REFRESH'S FAULT, said where its faults are said (never kept as the work's last error: derived again at every status)
         err = {"where": "sync", "msg": "the ask of %s is overdue: due since %s, and the refresh did not ask it (%s)" % (late[0]["session"], late[0]["at"].replace("T", " "),
                "its last pass began after it was due" if _w["started"] and _w["started"] >= late[0]["at"] else "no pass for %d min" % ((now - _dt.datetime.fromisoformat(_w["ended"])).total_seconds() // 60)),
                "when": now.isoformat(timespec="seconds")}
     d.update({"facts": {"expected": fx.get("expected", 0), "present": fx.get("present", 0), "missing": fmissing, "missing_first": list(fx.get("missing_first") or [])[:3]},
               "edgar": {"expected": ed.get("expected", 0), "earn_missing": int(ed.get("earn_missing") or 0), "quarters_missing": int(ed.get("quarters_missing") or 0)},
-              "activity": phase or "idle",
-              "progress": {"done": prog[0], "total": prog[1], "phase": (prog[2] if len(prog) > 2 else "sessions")} if prog else None,
               "error": err, "retry_s": RETRY_S, "last_ok": _w["last_ok"], "started": _w["started"]})
-    if phase == "sync":
-        d["state"] = "syncing"
-        k, n = (prog or (0, 0))[:2]
-        ph = prog[2] if (prog and len(prog) > 2) else "sessions"
-        setup = " (first-time setup)" if through is None or (ph == "facts" and fx.get("present", 0) == 0) else ""
-        label = {"sessions": "sessions", "facts": "reference facts"}.get(ph, ph)   # the EDGAR phases name themselves: "earnings dates", "quarterly filings"
-        d["note"] = ((f"{k} of {n} {label}" if n else "checking the calendar") + setup)
-    elif phase in ("build", "audit"):
-        d["state"] = "building"
-        d["note"] = f"building the dataset through {st['through']}" + (f" (dataset now through {through})" if through else " (first build)") + (f" - {prog[0]} of {prog[1]} {prog[2]}" if (prog and prog[1]) else "")
-    elif err:
+    if err:
         d["state"] = "failed"
         d["note"] = f"{err['where']} failed: {err['msg']} — retries every {RETRY_S // 60} min"
     elif d["state"] == "current" and fmissing:
@@ -708,16 +840,17 @@ def status(now=None, store=None, world_through=_UNSET, facts=None, edgar=None, s
     return d
 
 
-_status_lock = threading.Lock()                # the worker and main() both write: one replace at a time (Windows can't replace over a file another thread is replacing)
+_status_lock = threading.Lock()                # the pass, a caller's error and a page load's first status each write: one at a time
 
 
-def write_status():
-    """Write the derived status atomically; a write failure is printed, never raised."""
+def write_data():
+    """Write the data's facts (data_status) atomically, at the moments they are derived: a pass's start and end, a caller's error, a page load's
+    first status - never on a move of the work. DERIVED AND WRITTEN UNDER ONE LOCK, so facts derived earlier are never written over ones derived
+    later; the file is replaced whole (fileio.write_bytes), so a reader opens it before or after a write, never half written. A write failure is
+    printed, never raised."""
     try:
-        body = _json.dumps(status())
         with _status_lock:
-            fileio.write_text(state_file("status"), body)
-            _w["status_written"] = _time.time()
+            fileio.write_text(state_file("status"), _json.dumps(data_status()))
     except Exception as e:
         print(f"status write failed: {e}", flush=True)
 
@@ -753,14 +886,35 @@ def _selftest():
     saved = dict(_w)
     FX = {"expected": 24000, "present": 24000, "missing": 0, "missing_first": []}   # facts complete unless a case says otherwise
     ED = {"expected": 692, "earn_present": 692, "earn_missing": 0, "quarters_present": 692, "quarters_missing": 0}   # EDGAR stores complete unless a case says otherwise
+    moved_was = _moved
+    globals()["_moved"] = lambda at_once: None                      # the status cases derive it by hand: the writer is a case of its own (THE ONE WRITER)
+
+    def passing(step, done=None, total=None, unit="sessions"):
+        """The pass under way at `step` with its count, as the worker's handle stands it (None: no pass)."""
+        with _pieces["lock"]:
+            if _w["pass"] in _pieces["list"]:
+                _pieces["list"].remove(_w["pass"])
+            q = None
+            if step is not None:
+                _pieces["n"] += 1
+                q = Piece("the pass", _pieces["n"])
+                q.step, q.state = step, {"sync": "syncing", "build": "building", "audit": "building"}[step]   # as the worker steps it
+                q.count = None if done is None else {"done": done, "total": total, "unit": unit, "since_ns": _time.time_ns()}
+                _pieces["list"].append(q)
+        _w["pass"] = q
+
+    def counts(s):
+        """The work a status says: (step, done, total, unit) of each piece, in its order."""
+        return [(e["step"],) + tuple((e["count"] or {}).get(k) for k in ("done", "total", "unit")) for e in s["work"]]
     try:
-        _w.update(phase=None, prog=None, error=None, last_ok=None, started=None)
+        _w.update({"error": None, "last_ok": None, "started": None})
+        passing(None)
         # no store, no dataset, worker syncing from zero -> syncing 0/2167, first-time setup
-        _w.update(phase="sync", prog=(0, 2167))
+        passing("sync", 0, 2167)
         s = status(now, facts=FX, edgar=ED, store=dict(base, present=0, missing=["x"] * 2167, through=None), world_through=None, stale=None)
-        if s["state"] != "syncing" or s["progress"] != {"done": 0, "total": 2167, "phase": "sessions"} or "first-time setup" not in s["note"] or s["world_through"] is not None:
-            fails.append(f"syncing-from-zero: {s['state']} {s['progress']} {s['note']}")
-        _w.update(prog=(1500, 2167))
+        if s["state"] != "syncing" or counts(s) != [("sync", 0, 2167, "sessions")] or "first-time setup" not in s["note"] or s["world_through"] is not None:
+            fails.append(f"syncing-from-zero: {s['state']} {s['work']} {s['note']}")
+        passing("sync", 1500, 2167)
         s = status(now, facts=FX, edgar=ED, store=dict(base, present=1500, missing=["x"] * 667, through="2023-01-01"), world_through=None, stale=None)
         if s["state"] != "syncing" or s["note"] != "1500 of 2167 sessions (first-time setup)" or s["store"]["missing"] != 667:
             fails.append(f"syncing k/N: {s['note']} {s['store']}")
@@ -783,9 +937,10 @@ def _selftest():
         def raises(*_a, **_k):
             raise RuntimeError("a read that fails (rigged)")
         was_r = (ingest_r.edgar_status, ingest_r.facts_status, ingest_r.store_status, list_r.read)
-        work_was = {k: _w[k] for k in ("phase", "prog", "error")}
+        work_was = _w["error"]
         try:
-            _w.update(phase=None, prog=None, error=None)
+            passing(None)
+            _w["error"] = None
             ingest_r.edgar_status = raises
             s_bad = status(now, facts=FX, store=base, world_through="2026-08-17", stale=None)
             work_err = _w["error"]
@@ -816,19 +971,20 @@ def _selftest():
         finally:
             XT._PINNED = pin_was
             ingest_r.edgar_status, ingest_r.facts_status, ingest_r.store_status, list_r.read = was_r
-            _w.update(work_was)
+            _w["error"] = work_was
+            passing("sync", 1500, 2167)
         work_in = sorted(set(WORK_KEYS) & (set(r_at) | set(r_bad)))
         if not (r_at["state"] == "current" and r_at["error"] is None and not work_in
                 and r_bad["state"] == "failed" and (r_bad["error"] or {}).get("where") == "store" and "retries" not in r_bad["note"]
                 and r_next["state"] == "current" and r_next["error"] is None):
             fails.append(f"THE REACH IS THE DATA'S ALONE: {r_at['state']} {r_at['error']} work facts {work_in} | a failed store read {r_bad['state']} {r_bad['note']} | next {r_next['state']}")
         # one session behind, syncing 0/1: NOT first-time
-        _w.update(prog=(0, 1))
+        passing("sync", 0, 1)
         s = status(now, facts=FX, edgar=ED, store=dict(base, missing=["2026-08-18"], target="2026-08-18"), world_through="2026-08-17", stale=None)
         if s["state"] != "syncing" or "first-time" in s["note"]:
             fails.append(f"syncing 1: {s['note']}")
         # building
-        _w.update(phase="build", prog=None)
+        passing("build")
         s = status(now, facts=FX, edgar=ED, store=dict(base, through="2026-08-18", target="2026-08-18"), world_through="2026-08-17", stale=None)
         if s["state"] != "building" or "through 2026-08-18" not in s["note"] or s["world_through"] != "2026-08-17":
             fails.append(f"building: {s}")
@@ -836,7 +992,7 @@ def _selftest():
         if s["state"] != "building" or "first build" not in s["note"]:
             fails.append(f"first build: {s['note']}")
         # current
-        _w.update(phase=None)
+        passing(None)
         s = status(now, facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
         if s["state"] != "current" or s["note"] != "" or s["error"] is not None:
             fails.append(f"current: {s}")
@@ -858,18 +1014,20 @@ def _selftest():
                    ("a pass begun after the due moment, ended", None, iso(now - _dt.timedelta(seconds=2 * RETRY_S)), iso(now - _dt.timedelta(seconds=60)), True),
                    ("a pass begun before it, ended a moment ago", None, iso(now - _dt.timedelta(seconds=4 * RETRY_S)), iso(now - _dt.timedelta(seconds=60)), False),
                    ("idle past its cadence", None, iso(now - _dt.timedelta(seconds=9 * RETRY_S)), iso(now - _dt.timedelta(seconds=8 * RETRY_S)), True))
-        was_w = (_w["phase"], _w["started"], _w["ended"])
+        was_w = (_w["started"], _w["ended"])
         got_w = []
         try:
             for name_w, ph_w, st_w, en_w, want_w in cases_w:
-                _w.update(phase=ph_w, started=st_w, ended=en_w)
+                passing(ph_w)
+                _w.update(started=st_w, ended=en_w)
                 s = status(now, facts=FX, edgar=ED, store=dict(base, target="2026-08-18", tail=tail_of(ingest.NOT_ASKED, due_w)), world_through="2026-08-17", stale=None)
                 said_w = "the ask of 2026-08-18 is overdue" in (s["error"] or {}).get("msg", "")
                 got_w.append((name_w, said_w))
                 if said_w != want_w or (want_w and s["state"] != "failed") or "overdue" in ((_w["error"] or {}).get("msg") or ""):
                     fails.append(f"AN ASK IS OVERDUE ONLY WHEN THE REFRESH COULD HAVE ASKED AND DID NOT - {name_w}: said {said_w}, {s['state']} {s['note']}")
         finally:
-            _w.update(phase=was_w[0], started=was_w[1], ended=was_w[2])
+            passing(None)
+            _w.update(started=was_w[0], ended=was_w[1])
         # WHAT THE PANES SHOW IS THE NEWEST SESSION SOMETHING HOLDS, THE EDGE BOUNDING IT; "BEHIND" IS THE BUILD RULE'S VERDICT (world.stale) ALONE
         # (2026-12-15, the mornings after a session): the clock pinned (exchange_time._PINNED) at each moment, the holdings as they stand then
         def at_w(day, hm, store_w, stale_w=None, world_w="2026-12-11"):
@@ -899,19 +1057,28 @@ def _selftest():
         if s["state"] != "behind" or "rebuilds next pass" not in s["note"] or not s["reaches_said"].startswith("the world's ended candles through 2026-12-11; the store's settled sessions through 2026-12-14"):
             fails.append(f"BEHIND IS THE BUILD RULE'S VERDICT, its promise said: {s['state']} {s['note']!r} {s['reaches_said']!r}")
         # THE VERDICT IS DERIVED AT EACH STATUS, NEVER KEPT: in one process a verdict, then the world rebuilt with no input moving, then none - the
-        # status follows the rule, not a keeping of it; and while a pass is under way it is not asked (its phase is the state)
+        # status follows the rule, not a keeping of it; while a pass is under way it is not asked (its step is the state); and a piece of other
+        # work under way with no pass - a size's cube laying - neither hides the verdict nor fakes it: the build rule reads the facts and the world
+        # matrix, which a lay never writes, so it is asked and said as it is (behind when stale, current when not)
         was_ds, calls_ds, said_ds = dataset_stale, [], [("facts", "the store's sessions moved"), None]
         try:
             globals()["dataset_stale"] = lambda: (calls_ds.append(1), said_ds[min(len(calls_ds), 2) - 1])[1]
             s1 = status(now, facts=FX, edgar=ED, store=dict(base, tail=[]), world_through=base["through"])
             s2 = status(now, facts=FX, edgar=ED, store=dict(base, tail=[]), world_through=base["through"])
-            _w.update(phase="build")
+            passing("build")
             s3 = status(now, facts=FX, edgar=ED, store=dict(base, tail=[]), world_through=base["through"])
-            _w.update(phase=None)
+            passing(None)
+            with doing("the universes' cube at one week") as lay_v:
+                lay_v.at("laying from nothing")
+                lay_v.said(3, 10, "names")
+                s4 = status(now, facts=FX, edgar=ED, store=dict(base, tail=[]), world_through=base["through"], stale=("matrix", "rigged"))
+                s5 = status(now, facts=FX, edgar=ED, store=dict(base, tail=[]), world_through=base["through"], stale=None)
         finally:
             globals()["dataset_stale"] = was_ds
         if s1["state"] != "behind" or s2["state"] != "current" or s3["state"] != "building" or len(calls_ds) != 2:
             fails.append(f"THE VERDICT IS DERIVED AT EACH STATUS, NEVER KEPT: {s1['state']} then {s2['state']}, under a pass {s3['state']}, asked {len(calls_ds)} times")
+        if s4["state"] != "behind" or s5["state"] != "current" or counts(s4) != counts(s5) != [("laying from nothing", 3, 10, "names")]:
+            fails.append(f"A LAY UNDER WAY NEITHER HIDES THE VERDICT NOR FAKES IT: stale {s4['state']}, not stale {s5['state']}, the work {s4['work']}")
         # WHAT MUST BE REBUILT IS THE WORK'S FACT: reach never asks the build rule - across every reach case (each state it derives), zero asks
         was_r, asks_r = dataset_stale, []
         try:
@@ -933,11 +1100,12 @@ def _selftest():
         if s["state"] != "failed" or "StoreIncomplete: missing 3 sessions" not in s["note"] or "5 min" not in s["note"]:
             fails.append(f"failed: {s['state']} {s['note']}")
         # ...but while a new pass is syncing, the chip shows the activity (the error stays attached)
-        _w.update(phase="sync", prog=(0, 3))
+        passing("sync", 0, 3)
         s = status(now, facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
         if s["state"] != "syncing" or s["error"] is None:
             fails.append(f"syncing-with-error: {s['state']} {s['error']}")
-        _w.update(phase=None, error=None)
+        passing(None)
+        _w["error"] = None
         # THE MARKET'S REPLY KEPT CURRENT: one thread however many passes; a feed error said once while it lasts; the next step asks again and a later error is said again
         import ingest
         steps, said_f = [], []
@@ -948,7 +1116,7 @@ def _selftest():
             if len(steps) <= 3 or len(steps) == 5:
                 raise RuntimeError("Polygon 503 (rigged feed)")
             if len(steps) >= 6:
-                threading.Event().wait()                 # the rig's feed ends here: the thread is a daemon and asks nothing more
+                globals()["FEED_LOOK"] = 1e9                # the rig's feed ends here, between asks: the thread is a daemon and asks nothing more (no ask stands under way)
         ingest.live_feed = rig_feed
         globals().update(note_error=lambda where, e: said_f.append(where), FEED_LOOK=0.01)
         _feed()
@@ -977,7 +1145,7 @@ def _selftest():
         # THE CUBES BEFORE THE BOOKS: a book reads the cubes
         order_c, bring_was, books_was, cubes_was, up_was, lay_was, lays_was, fetch_was, wants_was = [], world_rig.bring_up_cubes, globals()["_books"], _w.get("cubes"), cs_rig.bring_up, world_rig.lay_cubes, _w.get("lays"), globals()["_fetch_wants"], _w.get("wants")
         books_ran, stood_c, said_c = threading.Event(), [], []
-        world_rig.lay_cubes = lambda asked, log=None: stood_c.append((books_ran.wait(10.0), dict(asked)))     # a lay that does not end until the books have run: in the loop, this would wait the whole time
+        world_rig.lay_cubes = lambda asked, log=None, piece=None: stood_c.append((books_ran.wait(10.0), dict(asked)))     # a lay that does not end until the books have run: in the loop, this would wait the whole time
         globals()["_fetch_wants"] = lambda: {"cubes": {"a size": {"pid": 7, "job": "j", "at": "then"}}, "files": [["a size", "a name"]]}
         _w["wants"], files_was = {}, _w.get("file_wants")
         _w["file_wants"] = set()
@@ -985,7 +1153,7 @@ def _selftest():
         globals()["_fetch_wants"] = lambda: (_ for _ in ()).throw(OSError("the server restarting"))
         said_q2, _said_f2 = _asked_cubes(said_c.append)
         globals()["_fetch_wants"] = lambda: {"cubes": {"a size": {"pid": 7, "job": "j", "at": "then"}}, "files": [["a size", "a name"]]}
-        world_rig.bring_up_cubes = lambda asked, log=None: order_c.append("cubes")
+        world_rig.bring_up_cubes = lambda asked, log=None, piece=None: order_c.append("cubes")
         asked_files_c = []
         cs_rig.bring_up = lambda log=None, asked=(): (order_c.append("files"), asked_files_c.append(list(asked)), {"failed": 0})[2]
         book_stands = threading.Event()
@@ -1014,7 +1182,7 @@ def _selftest():
         # A WORLD THAT STANDS GETS ITS DERIVATIONS FIRST: the real pass over hand layers, each way through it
         import ingest as ingest_o
         import audit_data as audit_o
-        order_p, was_o = [], (ingest_o.sync, ingest_o.store_status, world_rig.build, world_rig.keep_members, audit_o.run, globals()["_cubes"], globals()["_candles"], globals()["_feed"], globals()["dataset_stale"], globals()["dataset_through"], globals()["write_status"], dict(_w))
+        order_p, was_o = [], (ingest_o.sync, ingest_o.store_status, world_rig.build, world_rig.keep_members, audit_o.run, globals()["_cubes"], globals()["_candles"], globals()["_feed"], globals()["dataset_stale"], globals()["dataset_through"], globals()["write_data"], dict(_w))
         ingest_o.sync = lambda progress=None: {}
         store_o = [{"missing": 0, "present": 1}]
         ingest_o.store_status = lambda: store_o[0]
@@ -1024,7 +1192,7 @@ def _selftest():
         audit_o.run = lambda: (order_p.append("audit"), (0, 0, None))[1]
         globals()["_cubes"] = lambda: order_p.append("cubes")
         globals()["_candles"] = lambda prog: order_p.append("archive")
-        globals()["_feed"] = globals()["write_status"] = lambda: None
+        globals()["_feed"] = globals()["write_data"] = lambda: None
         stale_o = [("facts", "rigged")]
         globals()["dataset_stale"], globals()["dataset_through"] = (lambda: stale_o[0]), (lambda: "a moment")
         _worker()
@@ -1037,7 +1205,7 @@ def _selftest():
         store_o[0] = {"missing": 1, "present": 1}
         _worker()
         missing_o = list(order_p)
-        ingest_o.sync, ingest_o.store_status, world_rig.build, world_rig.keep_members, audit_o.run, globals()["_cubes"], globals()["_candles"], globals()["_feed"], globals()["dataset_stale"], globals()["dataset_through"], globals()["write_status"] = was_o[:11]
+        ingest_o.sync, ingest_o.store_status, world_rig.build, world_rig.keep_members, audit_o.run, globals()["_cubes"], globals()["_candles"], globals()["_feed"], globals()["dataset_stale"], globals()["dataset_through"], globals()["write_data"] = was_o[:11]
         globals()["check_newest"] = guard("refresh.check_newest")
         _w.clear()
         _w.update(was_o[11])
@@ -1131,19 +1299,21 @@ def _selftest():
             fails.append(f"note_error: {s['note']}")
         # the status file itself: JSON, atomic write, has the derived keys
         _w["error"] = None
-        write_status()
-        j = fileio.read_json(state_file("status"))
-        for k in ("state", "world_through", "shows", "shows_said", "reaches_said", "target", "checked", "store", "activity", "progress", "error", "retry_s", "note"):
+        write_data()
+        write_work()
+        j = served()
+        for k in ("state", "world_through", "shows", "shows_said", "reaches_said", "target", "checked", "store", "work", "error", "retry_s", "note"):
             if k not in j:
-                fails.append(f"status file lacks {k}")
+                fails.append(f"the status served lacks {k}")
         # ---- THE FACTS in the status
         # prices complete, the worker fetching reference facts from zero -> syncing, facts counts, first-time setup
-        _w.update(phase="sync", prog=(100, 24000, "facts"), error=None)
+        passing("sync", 100, 24000, "facts")
+        _w["error"] = None
         s = status(now, edgar=ED, store=base, world_through="2026-08-17", stale=None, facts={"expected": 24000, "present": 0, "missing": 24000, "missing_first": ["A", "AA", "AAA"]})
-        if s["state"] != "syncing" or s["progress"] != {"done": 100, "total": 24000, "phase": "facts"} or "100 of 24000 reference facts" not in s["note"] or "first-time setup" not in s["note"]:
-            fails.append(f"facts-syncing: {s['state']} {s['progress']} {s['note']}")
+        if s["state"] != "syncing" or counts(s) != [("sync", 100, 24000, "facts")] or "100 of 24000 reference facts" not in s["note"] or "first-time setup" not in s["note"]:
+            fails.append(f"facts-syncing: {s['state']} {s['work']} {s['note']}")
         # idle, prices current, 3 reference records missing -> NOT current: waiting, naming them
-        _w.update(phase=None, prog=None)
+        passing(None)
         s = status(now, edgar=ED, store=base, world_through="2026-08-17", stale=None, facts={"expected": 24000, "present": 23997, "missing": 3, "missing_first": ["SPCX", "XYZ", "ZZT"]})
         if s["state"] != "waiting" or "reference facts missing for 3 of 24000" not in s["note"] or "SPCX" not in s["note"] or s["facts"]["missing"] != 3:
             fails.append(f"facts-missing: {s['state']} {s['note']} {s['facts']}")
@@ -1152,17 +1322,115 @@ def _selftest():
         if s["state"] != "current" or s["facts"] != {"expected": 24000, "present": 24000, "missing": 0, "missing_first": []}:
             fails.append(f"facts-complete: {s['state']} {s['facts']}")
         # ---- THE EDGAR STORES in the status: prices + reference complete, 157 earnings-date records missing -> waiting, named
-        _w.update(phase=None, prog=None, error=None)
+        passing(None)
+        _w["error"] = None
         s = status(now, store=base, world_through="2026-08-17", stale=None, facts=FX, edgar={"expected": 692, "earn_present": 535, "earn_missing": 157, "quarters_present": 692, "quarters_missing": 0})
         if s["state"] != "waiting" or "157 earnings-date" not in s["note"] or s["edgar"]["earn_missing"] != 157:
             fails.append(f"edgar-missing: {s['state']} {s['note']} {s['edgar']}")
         # the worker on the quarterly-filings phase -> syncing with that phase's own label
-        _w.update(phase="sync", prog=(40, 692, "quarterly filings"))
+        passing("sync", 40, 692, "quarterly filings")
         s = status(now, store=base, world_through="2026-08-17", stale=None, facts=FX, edgar=ED)
-        if s["state"] != "syncing" or "40 of 692 quarterly filings" not in s["note"] or s["progress"]["phase"] != "quarterly filings":
-            fails.append(f"edgar-syncing: {s['state']} {s['note']} {s['progress']}")
-        _w.update(phase=None, prog=None)
+        if s["state"] != "syncing" or "40 of 692 quarterly filings" not in s["note"] or counts(s) != [("sync", 40, 692, "quarterly filings")]:
+            fails.append(f"edgar-syncing: {s['state']} {s['note']} {s['work']}")
+        passing(None)
+        # THE SUITE'S COPY OF THE WORK'S KEYS AGREES (selftest.js reads a server that does no data work for them): a copy that drifts fails here
+        import re as _re
+        copy_k = _re.search(r'const workSaid = live \? \[([^\]]*)\]', (ROOT / "app" / "selftest.js").read_text(encoding="utf-8"))
+        if copy_k is None or [x.strip().strip('"') for x in copy_k.group(1).split(",")] != list(WORK_KEYS):
+            fails.append(f"THE SUITE'S COPY OF WORK_KEYS AGREES: {copy_k and copy_k.group(1)} against {WORK_KEYS}")
+        # THE WORK UNDER WAY IS A LIST, ONE ORDER FOR EVERY READER: idle is none; a lay beside a pass is two entries with their counts, by
+        # when each began; the pass's step is the state; both gone, idle again
+        s_idle = status(now, facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
+        with doing("the pass") as pa:
+            _w["pass"] = pa
+            pa.at("sync", "syncing")
+            pa.said(5, 10, "sessions")
+            with doing("the universes' cube at one week") as la:
+                la.at("laying from nothing")
+                la.said(2, 9, "names")
+                s_two = status(now, facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
+            _w["pass"] = None
+        s_after = status(now, facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
+        if s_idle["work"] != [] or s_after["work"] != [] or s_two["state"] != "syncing" or counts(s_two) != [("sync", 5, 10, "sessions"), ("laying from nothing", 2, 9, "names")]:
+            fails.append(f"THE WORK UNDER WAY IS A LIST: idle {s_idle['work']}, a lay beside a pass {s_two['state']} {s_two['work']}, after {s_after['work']}")
+        # ...TWO PIECES BEGUN IN ONE INSTANT keep one order, their birth's, at every read
+        with doing("a") as qa, doing("b") as qb:
+            qb.since_ns = qa.since_ns
+            reads_o = [[e["work"] for e in work_under_way()] for _ in range(5)]
+            with _pieces["lock"]:
+                _pieces["list"].reverse()                          # however the registry happens to hold them
+            reads_o += [[e["work"] for e in work_under_way()] for _ in range(5)]
+        if any(r_o != ["a", "b"] for r_o in reads_o):
+            fails.append(f"TWO PIECES BEGUN IN ONE INSTANT KEEP ONE ORDER: {reads_o}")
+        # ...A RATE IS A FACT OF A COUNT: a step's count begins with it, so a second step's count is timed from its own beginning, never the piece's
+        with doing("the pass") as pr_:
+            pr_.at("sync")
+            pr_.said(1, 10, "sessions")
+            first_c = pr_.count["since_ns"]
+            _time.sleep(0.05)
+            t_build = _time.time_ns()
+            pr_.at("build")
+            none_c = pr_.count
+            pr_.said(1, 100, "securities identified")
+            second_c = pr_.count["since_ns"]
+            pr_.said(2, 100, "securities identified")
+            same_c = pr_.count["since_ns"]
+        if not (none_c is None and second_c >= t_build > first_c and same_c == second_c and pr_.since_ns <= first_c):
+            fails.append(f"A RATE IS A FACT OF A COUNT: first {first_c}, the step began {t_build}, its count {none_c} then {second_c}, a later count {same_c}")
+        # ...AN ENTRY IS GONE WHEN ITS WORK RAISES
+        try:
+            with doing("a piece that raises") as qr:
+                raise ValueError("rigged")
+        except ValueError:
+            pass
+        if qr in _pieces["list"] or any(e["work"] == "a piece that raises" for e in work_under_way()):
+            fails.append("AN ENTRY IS GONE WHEN ITS WORK RAISES: it stands")
+        # THE ONE WRITER OF THE WORK: a piece begun and ended written at once; thirty counts within a second written at most twice by the writer's
+        # thread, the last after the last count - AND A COUNT TICK DERIVES NO STATUS: the data's facts and the build rule asked not once through it
+        writes_w, data_n, stale_n = [], [], []
+        ww_was, dd_was, ds_was2 = globals()["write_work"], globals()["data_status"], globals()["dataset_stale"]
+        globals()["_moved"], globals()["write_work"] = moved_was, (lambda: writes_w.append(_time.time()))
+        globals()["data_status"] = lambda *a, **k: (data_n.append(1), dd_was(*a, **k))[1]
+        globals()["dataset_stale"] = lambda: (stale_n.append(1), None)[1]
+        try:
+            with doing("a lay of thirty names") as qm:
+                begun_w = len(writes_w)
+                for i_m in range(30):
+                    qm.said(i_m, 30, "names")
+                    _time.sleep(0.02)
+                last_m = _time.time()
+                _time.sleep(1.5)
+                counted_w = len(writes_w) - begun_w
+            ended_w = len(writes_w) - begun_w - counted_w
+            _time.sleep(1.2)
+        finally:
+            globals()["_moved"], globals()["write_work"], globals()["data_status"], globals()["dataset_stale"] = (lambda at_once: None), ww_was, dd_was, ds_was2
+        if not (begun_w == 1 and 1 <= counted_w <= 2 and ended_w == 1 and writes_w[-2] >= last_m and len(writes_w) == begun_w + counted_w + ended_w and not data_n and not stale_n):
+            fails.append(f"THE ONE WRITER OF THE WORK, AND A TICK DERIVES NO STATUS: begun {begun_w}, counts {counted_w}, ended {ended_w} of {len(writes_w)} writes "
+                         f"at {[round(w_ - last_m, 2) for w_ in writes_w]}; the data derived {len(data_n)} times, the build rule asked {len(stale_n)}")
+        # THE DATA'S FACTS NEVER SAY A WORD OF THE WORK: derived under a pass they say the data's own state; composed with a work list whose pass has
+        # ended, the status says the data's word, whatever the data's file holds; with the pass, the pass's
+        passing("build")
+        d_p = data_status(now, facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
+        w_p = work_under_way()
+        passing(None)
+        w_e = work_under_way()
+        c_p, c_e = composed(d_p, w_p), composed(d_p, w_e)
+        c_odd = composed(dict(d_p, state="failed", note="a file of another moment"), w_e)
+        if d_p["state"] in ("syncing", "building") or "work" in d_p or c_p["state"] != "building" or c_e["state"] != d_p["state"] or c_odd["state"] != "failed" or c_odd["note"] != "a file of another moment":
+            fails.append(f"THE DATA'S FACTS NEVER SAY A WORD OF THE WORK: derived under a pass {d_p['state']}, composed with it {c_p['state']}, after it {c_e['state']}, an odd file {c_odd['state']}")
+        # /datastatus'S STATUS IS THE COMPOSED ONE: what the refresh serves for its two files is composed of exactly them
+        with doing("a size's cube") as qd:
+            qd.at("laying from nothing")
+            qd.said(4, 9, "names")
+            write_data()
+            write_work()
+            served_d = served()
+            files_d = composed(fileio.read_json(state_file("status")), fileio.read_json(state_file("work")))
+        if served_d != files_d or counts(served_d) != [("laying from nothing", 4, 9, "names")]:
+            fails.append(f"WHAT IS SERVED IS THE COMPOSED STATUS OF THE TWO FILES: {served_d.get('work')} against {files_d.get('work')}")
     finally:
+        globals()["_moved"] = moved_was
         import index_list as _il_back
         _il_back.INDEX_LIST = paths.INDEX_LIST
         for m, n, f in locals().get("guards_was") or []:

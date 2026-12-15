@@ -39,6 +39,7 @@ the sum of its candles', its close the last of them, so the number is the same a
 Run: python world.py            (the facts, then the world matrix at 1D, when stale)
      python world.py --selftest (the rigs: the facts' provenance on the built file, the matrix laid by hand, the floor over slots by hand)"""
 import bisect
+import contextlib
 import hashlib
 import json
 import os
@@ -52,7 +53,7 @@ import env                                               # before any native lib
 import answered
 import numpy as np
 
-import said as _said
+import said as refusal                                   # a failure said as the reply's words (said.refused); not `_said`, which is the facts' own function below
 
 for _stream in (sys.stdout, sys.stderr):                 # a log line must never fail a build under a redirected stdout (cp1252): utf-8, replace
     try:
@@ -1822,14 +1823,34 @@ def _why_anew(C, size, names, final, code, cal):
     return None
 
 
-def keep_cube(size, log=print):
-    """The universes' cube at `size` kept current (_keep_cube), the facts it lays from held open until its json names them (_hold_facts)."""
+def keep_cube(size, log=print, said=None):
+    """The universes' cube at `size` kept current (_keep_cube), the facts it lays from held open until its json names them (_hold_facts).
+    said(done, total, unit): its count as it goes - the names it has passed of the names it lays or continues (its caller's: the refresh's work under way)."""
     import contextlib
     with contextlib.ExitStack() as hold:
-        return _keep_cube(size, log, hold)
+        return _keep_cube(size, log, hold, said or _unsaid_count)
 
 
-def _keep_cube(size, log, hold):
+def _unsaid_count(done, total, unit):
+    """A count nobody reads."""
+
+
+class _Unsaid:
+    """A PIECE OF WORK NOBODY READS (a caller that keeps no list of its work under way): its step and its count go nowhere."""
+
+    def at(self, step):
+        pass
+
+    def said(self, done, total, unit):
+        pass
+
+
+@contextlib.contextmanager
+def _unsaid(work):
+    yield _Unsaid()
+
+
+def _keep_cube(size, log, hold, said):
     """THE UNIVERSES' CUBE AT A SIZE, KEPT CURRENT (2026-11-03: the market-wide table at every candle size - a lifelong cluster's line at
     a size other than the kept matrix's read its members file by file, minutes a stack). Laid once over the slots of the one cut from the
     facts' start through the calendar's end (every part of the trading day; an ask's parts are among them), one row per name the universes
@@ -1932,6 +1953,7 @@ def _keep_cube(size, log, hold):
         pending = set(again)                                                  # the rows not yet laid whole in this call: not listed laid in a json written along the way
         t_start = t_json = time.time()
         for k, t in enumerate(order):
+            said(k, len(order), "names")
             whole = t in again
             lo = a0 if whole else (min(old_reach, int(starts[moved[t]])) if t in moved else old_reach)
             jlo, jhi = int(np.searchsorted(starts, lo, side="left")), int(np.searchsorted(ends, reach, side="right"))
@@ -1972,6 +1994,7 @@ def _keep_cube(size, log, hold):
                 fileio.write_json(under if held else j, dict(state, laid={t_: h_ for t_, h_ in state["laid"].items() if t_ not in pending}, reach=reach if why is not None else old_reach))
                 t_json = time.time()
                 log(f"  {size} {k + 1}/{len(order)} ({time.time() - t_start:.0f}s)")
+        said(len(order), len(order), "names")
         mm.flush()
         dg.flush()
         rm.close()
@@ -2050,22 +2073,25 @@ def _cube_work(asked, log):
     return fewest(stand), fewest(anew), fewest(first), nobody
 
 
-def _keep_each(sizes, log):
-    """keep_cube'd in turn; a failure is logged and the next size taken."""
+def _keep_each(sizes, log, step, piece):
+    """keep_cube'd in turn, each size a piece of its caller's work under way (piece(work): a context yielding its at(step) and said(done,
+    total, unit) - begun as the size is taken, ended as it is done or raised); a failure is logged and the next size taken."""
     out = {}
     for z in sizes:
         t0 = time.time()
         try:
-            r = keep_cube(z, log=log)
+            with piece("the universes' cube at %s" % z) as p:
+                p.at(step(z))
+                r = keep_cube(z, log=log, said=p.said)
             out[z] = r
             log(f"the universes' cube at {z}: {r['laid']} laid, {r['again']} laid again, {r['continued']} continued, {r['lacking']} lacking, through {XT.wall(r['reach'])} in {time.time() - t0:.0f}s")
         except Exception as ex:
-            out[z] = _said.refused(str(ex)[:200])
+            out[z] = refusal.refused(str(ex)[:200])
             log(f"the universes' cube at {z}: {type(ex).__name__}: {str(ex)[:160]}")
     return out
 
 
-def bring_up_cubes(asked=(), log=print):
+def bring_up_cubes(asked=(), log=print, piece=_unsaid):
     """EVERY CUBE WHOLE AND CURRENT, CONTINUED (the data refresh, once the world stands). A LAY NEVER HOLDS A CONTINUATION (2026-11-04: from 17:28 every chart read cubes hours old because the loop was laying one nobody read yet): a first lay, and a lay anew over a cube that stands, are lay_cubes', in a thread of its own, so a continuation waits on nothing of them. NO READER, NO CUBE: a cube's files no json names and no one asks for are swept, saying the disk given back."""
     stand, _anew, _first, nobody = _cube_work(asked, log)
     for z in nobody:
@@ -2076,13 +2102,13 @@ def bring_up_cubes(asked=(), log=print):
             log(f"the universes' cube at {z}: no json and no one asks - swept {', '.join(gone)}, {sum(back[n] for n in gone) / 1e9:.1f} GB given back")
         if not any(p.iterdir()):
             p.rmdir()                                         # no cube, no folder: the walk finds none and a menu reads a lay that would come
-    return _keep_each(stand, log)
+    return _keep_each(stand, log, lambda z: "continuing", piece)
 
 
-def lay_cubes(asked=(), log=print):
+def lay_cubes(asked=(), log=print, piece=_unsaid):
     """THE LAYS, one at a time, beside the loop that continues the others (bring_up_cubes): first those over a cube that stands and is read, then the first lays. The cube that stands serves until the new one holds its names (ONE VERSION allows nothing else: it is read whole or not at all); a lay's rows finished survive a restart. Once whole and current a cube is the other loop's."""
     _stand, anew, first, _nobody = _cube_work(asked, log)
-    return _keep_each(anew + first, log)
+    return _keep_each(anew + first, log, lambda z: "laying anew" if z in anew else "laying from nothing", piece)
 
 
 def name_sizes():
@@ -2151,11 +2177,11 @@ def _cube_order_selftest(chk):
             globals()["WORLD"], dq._load = Path(tmp), lambda: {"matrix": {"starts": np.array([a0]), "ends": np.array([b0])}}
             laid_by_older_code = {"4h", "1W"}
             globals()["_why_anew_now"] = lambda z: "the builder changed" if z in laid_by_older_code else None
-            globals()["keep_cube"] = lambda size, log=print: (stand.append(size), {"laid": 0, "again": 0, "continued": 0, "lacking": 0, "reach": a0})[1]
+            globals()["keep_cube"] = lambda size, log=print, said=None: (stand.append(size), {"laid": 0, "again": 0, "continued": 0, "lacking": 0, "reach": a0})[1]
             bring_up_cubes(("4m", "15m"), log=said.append)
             left_files = sorted(q.name for q in fold("7h").iterdir())
             asked_kept = (fold("4m") / (UNIVERSES_SET + "~20260101T000000.bin")).exists()
-            globals()["keep_cube"] = lambda size, log=print: (lays.append(size), {"laid": 0, "again": 0, "continued": 0, "lacking": 0, "reach": a0})[1]
+            globals()["keep_cube"] = lambda size, log=print, said=None: (lays.append(size), {"laid": 0, "again": 0, "continued": 0, "lacking": 0, "reach": a0})[1]
             lay_cubes(("4m", "15m"), log=said.append)
             lays_seen = list(lays)
             # a cube dropped: its json moved aside, its files go and the bytes are said
@@ -2234,6 +2260,26 @@ def _cube_order_selftest(chk):
                 globals()["universe_names"], globals()["room_for"] = was_names, was_room_fn
             finally:
                 globals()["cube"], cs_h.sizes, cs_h.kept_sizes = was_cube, was_sizes, was_kept
+            # A SIZE THAT FAILS COSTS ONLY ITSELF: its failure said as the reply's words and the next size taken, each a piece begun and ended
+            pieces_f, said_f = [], []
+
+            @contextlib.contextmanager
+            def piece_f(work):
+                pieces_f.append(("begun", work))
+                try:
+                    yield _Unsaid()
+                finally:
+                    pieces_f.append(("ended", work))
+
+            def keep_f(size, log=print, said=None):
+                if size == "first":
+                    raise RuntimeError("a lay that fails (rigged)")
+                return {"laid": 1, "again": 0, "continued": 0, "lacking": 0, "reach": a0}
+            globals()["keep_cube"] = keep_f
+            out_f = _keep_each(["first", "second"], said_f.append, lambda z: "continuing", piece_f)
+            chk("A SIZE THAT FAILS COSTS ONLY ITSELF: its failure said as the reply's words, logged, and the next size laid - each size a piece begun and ended, the failed one too",
+                "rigged" in str(out_f.get("first")) and out_f.get("second", {}).get("laid") == 1 and len(said_f) == 2
+                and pieces_f == [("begun", "the universes' cube at first"), ("ended", "the universes' cube at first"), ("begun", "the universes' cube at second"), ("ended", "the universes' cube at second")], (out_f, said_f, pieces_f))
         finally:
             globals()["WORLD"], globals()["keep_cube"], dq._load, globals()["_why_anew_now"] = was_world, was_keep, was_load, was_why
             WANTS.clear()
@@ -4134,7 +4180,10 @@ def _rig_selftest():
     _CUBES.clear(); WANTS.clear(); _KEPT.clear()
     a0c = int(ss4[0])
     try:
-        r1 = keep_cube(hour, log=lambda *_: None)
+        counts_c = []
+        r1 = keep_cube(hour, log=lambda *_: None, said=lambda done_, total_, unit_: counts_c.append((done_, total_, unit_)))
+        chk("A LAY SAYS ITS COUNT AS IT GOES (said: its caller's work under way): from 0 of its names to all of them, never back",
+            counts_c[0] == (0, 3, "names") and counts_c[-1] == (3, 3, "names") and all(a_[0] <= b_[0] for a_, b_ in zip(counts_c, counts_c[1:])), counts_c)
         C1 = cube_of(hour)
         j1 = fileio.read_json(cube_json(hour))
         reach1 = int(C1["ends"][np.searchsorted(C1["ends"], settled_c[0], side="right") - 1])
