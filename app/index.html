@@ -1213,12 +1213,14 @@ function dataStatusModel() {                         // THE DATA CHIP'S VIEW-MOD
   let msg = "data —";
   const fx = d.facts || {};
   // THE WORK UNDER WAY (refresh.work_under_way): every piece in the status's one order, oldest first - the face says the state's own words,
-  // then the first piece that has a count, then "+N" for the rest (the hover holds them all); no piece is recognised by its words
+  // then THE FIRST PIECE named - the first with a count (its count and bar) when one has a count, else the first in the order by its words - then
+  // "+N" for the others, so a number always follows a named piece (the hover holds them all); no piece is recognised by its words
   const unitOf = c => c.unit === "facts" ? "reference fact" + (c.total > 1 ? "s" : "") : c.unit === "sessions" ? "session" + (c.total > 1 ? "s" : "") : c.unit;
   const counted = work.find(e => e.count && e.count.total);
   const countSaid = e => e.work + ": " + e.count.done + " of " + e.count.total + " " + unitOf(e.count)
     + ' <span style="display:inline-block;width:60px;height:6px;background:var(--rule-line);border-radius:3px;vertical-align:middle"><span style="display:block;width:' + Math.round(100 * e.count.done / e.count.total) + '%;height:6px;background:var(--amber-2);border-radius:3px"></span></span>';
-  const workFace = (counted ? " · " + countSaid(counted) : "") + (work.length > (counted ? 1 : 0) ? " · +" + (work.length - (counted ? 1 : 0)) : "");
+  const named = counted || work[0];
+  const workFace = (named ? " · " + (counted ? countSaid(counted) : named.work) : "") + (work.length > 1 ? " · +" + (work.length - 1) : "");
   if (d.state === "syncing") {                       // the store is being completed (a cold machine = "first-time setup")
     msg = d.first_time ? "first-time setup" : "data → " + d.shows_said + " · syncing";
   } else if (d.state === "building") {

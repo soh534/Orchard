@@ -14,6 +14,7 @@ reducer (line_records, line_candles); a group's line is library/group_line.py (t
 """
 
 import bisect
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -1919,10 +1920,20 @@ def _accessor_selftest(chk):
             t_ = XT.now_ns() / XT.NS
             return {"size": sz, "scope": sc, "url": "rig", "asked": {"from": week[4], "to": week[4]}, "asked_at": t_, "got_at": t_,
                     "pages": [json.dumps({"results": [official("T", week[4], 9)]}).encode()]}
+        pieces_ = []                                               # the feed's work under way, as its caller would keep it (refresh.doing): begun and ended
+
+        @contextlib.contextmanager
+        def piece_(work):
+            pieces_.append(("begun", work, len(mk_asks)))
+            try:
+                yield None
+            finally:
+                pieces_.append(("ended", work, len(mk_asks)))
         cs._REPLIES.clear()
         cs._reply_path("1D", None).unlink()                       # the reply the stand-in laid for the reads above: the feed's own ask from here
-        g1_ = _ingm.live_market("1D", cal, mk_fetch)
-        g2_ = _ingm.live_market("1D", cal, mk_fetch)
+        g1_ = _ingm.live_market("1D", cal, mk_fetch, piece_)
+        asked_pieces = list(pieces_)
+        g2_ = _ingm.live_market("1D", cal, mk_fetch, piece_)
         stamp_ = cs.market_tail("1D")
         t_op = int(XT.parts_ns(cal, week[4])[1])
         kb_ = [known_by(XT.now_ns()), known_by(t_op + 5 * M1), known_by(int(XT.parts_ns(cal, week[3])[1]) + 3_600 * XT.NS)]
@@ -1934,14 +1945,32 @@ def _accessor_selftest(chk):
             (mk_asks, g1_ and g1_[1], stamp_, kb_))
         real[6]("1D", "T")
         slice_ = list(cs.read("1D", "T", int(XT.parts_ns(cal, week[4])[0]), 2 ** 62)["c"])
-        fed_ = _ingm.live_feed(cal, mk_fetch)
+        fed_ = _ingm.live_feed(cal, mk_fetch, piece_)
+        chk("A PIECE OF THE FEED'S WORK IS BORN WHERE THE VENDOR IS ASKED: an ask is one piece, begun before it and ended after its reply is laid; a look that finds the reply current - "
+            "the market's or the feed's step - asks nothing and begins no piece (so it writes nothing of the work under way)",
+            asked_pieces == [("begun", "the market's reply", 0), ("ended", "the market's reply", 1)] and pieces_ == asked_pieces, (asked_pieces, pieces_))
         chk("...A READER ASKS NOTHING: a name's read and known_by reach the feed never; its session under way is its slice of the one reply; the feed's step within the candle length asks nothing either",
             len(mk_asks) == 1 and slice_ == [official("T", week[4], 9)["c"]] and list(fed_.values()) == [stamp_], (mk_asks, slice_, fed_))
         t_later, was_now_ = XT.moment(XT.now_ns() + 61 * XT.NS), XT.now
         XT.now = lambda: t_later
-        fed2_ = _ingm.live_feed(cal, mk_fetch)
+        fed2_ = _ingm.live_feed(cal, mk_fetch, piece_)
         stamp2_ = cs.market_tail("1D")
+        t_fail = XT.moment(XT.now_ns() + 61 * XT.NS)
+        XT.now = lambda: t_fail
+
+        def fails_(sz, sc):
+            mk_asks.append((sz, sc))
+            raise RuntimeError("the vendor refused (rigged)")
+        try:
+            _ingm.live_market("1D", cal, fails_, piece_)
+            raised_ = None
+        except RuntimeError as ex_:
+            raised_ = str(ex_)
         XT.now = was_now_
+        chk("...an ask is a piece again once the reply is older than its length, and A PIECE WHOSE ASK RAISES IS ENDED: begun and ended around each ask, the failure raised to its caller",
+            pieces_[2:] == [("begun", "the market's reply", 1), ("ended", "the market's reply", 2), ("begun", "the market's reply", 2), ("ended", "the market's reply", 3)] and raised_ == "the vendor refused (rigged)",
+            (pieces_, raised_))
+        del mk_asks[2:]
         chk("...a reply older than the feed's candle length asked again by the feed, the new moment the stamp", len(mk_asks) == 2 and list(fed2_.values()) == [stamp2_] and stamp2_[1] > g1_[1], (mk_asks, fed2_, stamp2_))
         # A REPLY'S REACH NAMES IT (2026-11-06, the sector map stalled an hour): a stretch cut at one reply's reach and read after a newer
         # reply landed reads the reply it was cut by - its candle, never the name's minutes - and known_by says the same there however many land
