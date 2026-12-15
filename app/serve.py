@@ -4494,6 +4494,30 @@ def _selftest():
     chk("AN INSTANCE THAT DOES NO DATA WORK SAYS WHERE ITS DATA REACHES: a verify instance's /datastatus and its no-dataset reply are the reach, with no retry; the live server's the refresh's file",
         seen_d[True].get("from") == "the reach" and "retry_s" not in seen_d[True] and seen_d[False].get("from") == "the refresh's file"
         and seen_d["no dataset", True].get("from") == "the reach" and seen_d["no dataset", False].get("from") == "the refresh's file", str(seen_d))
+    # /datastatus IS THE REFRESH'S COMPOSED STATUS OF ITS TWO FILES: the data's facts and the work under way, composed by refresh.composed alone
+    import tempfile as _tf_d
+    import paths as _paths_d
+    st_was_d, was_v = _paths_d.STATE, (globals()["_VERIFY"], globals()["_alerts"])
+    _paths_d.STATE = Path(_tf_d.mkdtemp(prefix="orchard-serve-datastatus-"))
+    data_d = {"state": "current", "note": "", "world_through": "2026-08-17", "store": {"through": "2026-08-18"}, "facts": {"present": 1}, "error": None}
+    work_d = [{"work": "the pass", "since": "2026-12-15T10:00:00", "step": "build", "state": "building", "count": {"done": 3, "total": 9, "unit": "securities identified", "since": "2026-12-15T10:00:05"}},
+              {"work": "a size's cube", "since": "2026-12-15T10:01:00", "step": "laying from nothing", "state": None, "count": None}]
+    fileio.write_json(_rf_d.state_file("status"), data_d)
+    fileio.write_json(_rf_d.state_file("work"), work_d)
+    srv_c = _Counted(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
+    Thread(target=srv_c.serve_forever, daemon=True).start()
+    try:
+        globals()["_VERIFY"], globals()["_alerts"] = False, (lambda: [])
+        c_c = http.client.HTTPConnection("127.0.0.1", srv_c.server_address[1], timeout=10)
+        c_c.request("GET", "/datastatus")
+        got_c = _json.loads(c_c.getresponse().read())
+        c_c.close()
+    finally:
+        globals()["_VERIFY"], globals()["_alerts"] = was_v
+        _paths_d.STATE = st_was_d
+        srv_c.shutdown(); srv_c.server_close()
+    chk("/datastatus IS THE REFRESH'S COMPOSED STATUS OF ITS TWO FILES: for the same data's facts and work under way it answers what refresh.composed does, and nothing of them besides",
+        {k: v for k, v in got_c.items() if k not in ("alerts", "feed_behind", "feed_delay_ms", "settle_ms")} == _rf_d.composed(data_d, work_d) and got_c.get("state") == "building", str(got_c))
     chk("NO DATASET YET SAYS HOW FAR THE DATA WORK HAS COME, IN ITS WORDS: the reply is born of the moment (503, transient - the page holds its start and asks again, saying "
         "the words in its one line) and its words carry the status's own note where it has one, and none where it has none",
         seen_d["no dataset said", False] == ({"error": "no dataset yet: no world on disk (rigged) - 1500 of 2167 sessions (first-time setup)", "transient": True}, 503)

@@ -1206,19 +1206,23 @@ function dataStatusModel() {                         // THE DATA CHIP'S VIEW-MOD
     return V;
   }
   // The status is DERIVED by refresh.py from real state (the store's completeness, the dataset's actual
-  // through-date, the worker's phase + progress, the last error) — the chip renders it as-is: never
+  // through-date, the work under way, the last error) — the chip renders it as-is: never
   // "rebuilding" after a failure, never "current" for sessions the chart can't show.
   const dot = ({ current: tone("up"), waiting: tone("amber-2"), building: tone("amber-2"), syncing: tone("amber-2"), behind: tone("amber-2"), missing: tone("down"), failed: tone("down") })[d.state] || tone("ink-5");   // red is a fault and only a fault: a hole, a failure (an overdue ask is one)
-  const st = d.store || {}, pr = d.progress;
+  const st = d.store || {}, work = Array.isArray(d.work) ? d.work : [];
   let msg = "data —";
   const fx = d.facts || {};
-  if (d.state === "syncing") {                       // the store is being completed: real counts (a cold machine = "first-time setup — k of N"); the phase says WHICH store: sessions, then reference facts
-    const unit = !pr ? "" : pr.phase === "facts" ? " reference fact" + (pr.total > 1 ? "s" : "") : (!pr.phase || pr.phase === "sessions") ? " session" + (pr.total > 1 ? "s" : "") : " " + pr.phase;   // sessions · reference facts · earnings dates · quarterly filings — the phase names itself
-    const kn = pr && pr.total ? pr.done + " of " + pr.total + unit : "checking the calendar";
-    const bar = pr && pr.total ? ' <span style="display:inline-block;width:60px;height:6px;background:var(--rule-line);border-radius:3px;vertical-align:middle"><span style="display:block;width:' + Math.round(100 * pr.done / pr.total) + '%;height:6px;background:var(--amber-2);border-radius:3px"></span></span>' : "";
-    msg = ((!d.world_through || (pr && pr.phase === "facts" && !fx.present)) ? "first-time setup — " : "data → " + d.shows_said + " · syncing ") + kn + bar;
+  // THE WORK UNDER WAY (refresh.work_under_way): every piece in the status's one order, oldest first - the face says the state's own words,
+  // then the first piece that has a count, then "+N" for the rest (the hover holds them all); no piece is recognised by its words
+  const unitOf = c => c.unit === "facts" ? "reference fact" + (c.total > 1 ? "s" : "") : c.unit === "sessions" ? "session" + (c.total > 1 ? "s" : "") : c.unit;
+  const counted = work.find(e => e.count && e.count.total);
+  const countSaid = e => e.work + ": " + e.count.done + " of " + e.count.total + " " + unitOf(e.count)
+    + ' <span style="display:inline-block;width:60px;height:6px;background:var(--rule-line);border-radius:3px;vertical-align:middle"><span style="display:block;width:' + Math.round(100 * e.count.done / e.count.total) + '%;height:6px;background:var(--amber-2);border-radius:3px"></span></span>';
+  const workFace = (counted ? " · " + countSaid(counted) : "") + (work.length > (counted ? 1 : 0) ? " · +" + (work.length - (counted ? 1 : 0)) : "");
+  if (d.state === "syncing") {                       // the store is being completed (a cold machine = "first-time setup")
+    msg = d.first_time ? "first-time setup" : "data → " + d.shows_said + " · syncing";
   } else if (d.state === "building") {
-    msg = "building the dataset (through " + (st.through || d.target || "?") + ")" + (d.shows ? " · data → " + d.shows_said : "") + ((pr && pr.total) ? " · " + pr.done + " of " + pr.total + " " + pr.phase : "");   // the identity ledger's count while it is brought current (2026-09-22)
+    msg = "building the dataset (through " + (st.through || d.target || "?") + ")" + (d.shows ? " · data → " + d.shows_said : "");
   } else if (d.state === "failed") {
     msg = "FAILED: " + ((d.error && d.error.msg) ? d.error.msg.slice(0, 90) : "unknown") + (d.retry_s ? " · retries every " + Math.round(d.retry_s / 60) + " min" : "") + (d.shows ? " · data → " + d.shows_said : "");
   } else if (d.shows) {
@@ -1230,12 +1234,15 @@ function dataStatusModel() {                         // THE DATA CHIP'S VIEW-MOD
   } else if (d.state === "behind") {
     msg = "no dataset yet — store " + (st.present || 0) + " of " + (st.expected || "?") + " sessions";
   }
+  msg += workFace;                                   // whatever the state, the work under way after its words
   V.html = '<span style="color:' + dot + '">●</span> ' + msg;
   V.title = (d.reaches_said || "") + (d.target ? " (latest closed " + d.target + ")" : "")
     + (st.expected ? " — store " + st.present + " of " + st.expected + " trading days" + (st.missing ? " (" + st.missing + " missing)" : "") : "")
     + (fx.expected ? " — reference facts " + fx.present + "/" + fx.expected + (fx.missing ? " (" + fx.missing + " missing)" : "") : "")
     + " — status derived " + (d.checked || "?").replace("T", " ") + " (" + checkedTxt + ")"
-    + (d.note ? " — " + d.note : "") + (d.error ? " — last error (" + d.error.where + " @ " + d.error.when + "): " + d.error.msg : "")
+    + (d.note ? " — " + d.note : "")
+    + work.map(e => " — " + e.work + ": " + [e.step, e.count && e.count.total ? e.count.done + " of " + e.count.total + " " + unitOf(e.count) : null, "since " + String(e.since || "").slice(11, 19)].filter(x => x).join(", ")).join("")
+    + (d.error ? " — last error (" + d.error.where + " @ " + d.error.when + "): " + d.error.msg : "")
     + (d.audit ? " — data audit: " + d.audit.fails + " FAIL / " + d.audit.warns + " WARN" : "") + ". Refresh the page to re-check.";
   return V;
 }
@@ -1270,7 +1277,7 @@ uiView("the alert bar", () => (Array.isArray(_alerts) ? _alerts : []).map(a => {
 function _checkDataStatus() {                        // the GEV July-22 lesson: a completed session must APPEAR without a reload ritual. The server now refreshes itself every 5 min; this poll notices the dataset moved past the page's copy and picks it up — auto-reload when parked at the live edge and idle (the saved view restores, the live edge follows the new session), a loud clickable chip otherwise (never yank the page mid-interaction).
   askServer("/datastatus", { of: "chip" }).then(r => r.json()).then(d => {   // asked as the data chip's: a hold is said on the chip
     _dsSeen = d; if (Array.isArray(d.schedule) && d.schedule.length) { _sched = d.schedule; } _alerts = Array.isArray(d.alerts) ? d.alerts : [];
-    const busy = d.state === "syncing" || d.state === "building";
+    const busy = Array.isArray(d.work) && d.work.length > 0;   // fast while any work is under way: what the chip says can move until the list is empty
     if (busy && !_dsFast) { _dsFast = setInterval(_checkDataStatus, 5000); }
     if (!busy && _dsFast) { clearInterval(_dsFast); _dsFast = null; }
     if (_newSession(d)) {

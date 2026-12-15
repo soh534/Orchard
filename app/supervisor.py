@@ -778,14 +778,26 @@ def fill_judged(saw, after):
     return None, "it does not stand after its own pass on what did not move: %s" % (saw.get("error") or saw.get("why") or after.get("why") or "it said nothing")
 
 
-def fill_said(st, secs):
-    """WHAT A PERSON READS OF A FILL UNDER WAY, from its pass's own status: its count and phase, and the time left at the rate so far."""
-    pr = st.get("progress") or {}
-    if not pr.get("total"):
-        return "making the world this code reads: %s, %.0f s so far" % (st.get("activity") or "starting", secs)
-    left = secs / pr["done"] * (pr["total"] - pr["done"]) if pr.get("done") else None
-    return "making the world this code reads: %s of %s %s, %s" % (format(pr["done"], ","), format(pr["total"], ","), pr.get("phase") or "",
-                                                                   "about %.0f min" % (left / 60) if left is not None else "%.0f s so far" % secs)
+def fill_said(work, secs, now=None):
+    """WHAT A PERSON READS OF A FILL UNDER WAY, from its pass's own work under way (refresh's work.json, the work alone - never the data's
+    facts): how long it has run, then every piece in the list's one order, each by one rule (piece_said) - no file yet (None): starting; none
+    under way: nothing."""
+    words = "starting" if work is None else ("nothing under way" if not work else "; ".join(piece_said(e, now or datetime.datetime.now()) for e in work))
+    return "making the world this code reads, %.0f s so far: %s" % (secs, words)
+
+
+def piece_said(e, now):
+    """ONE PIECE OF WORK UNDER WAY IN WORDS, one rule for every piece: its work, its step, its count and the time left AT THAT COUNT'S OWN RATE
+    (from the moment the count began, never the piece: a second step is timed from its own beginning) - a piece with no count, since when."""
+    c = e.get("count")
+    parts = [e["step"]] if e.get("step") else []
+    if c and c.get("total"):
+        took = (now - datetime.datetime.fromisoformat(c["since"])).total_seconds()
+        parts.append("%s of %s %s" % (format(c["done"], ","), format(c["total"], ","), c["unit"]))
+        parts.append("about %.0f min" % (took / c["done"] * (c["total"] - c["done"]) / 60) if c["done"] else "%.0f s on its first" % took)
+    else:
+        parts.append("since %s" % e["since"][11:19])
+    return "%s: %s" % (e["work"], ", ".join(parts))
 
 
 def suite_state():
@@ -1249,8 +1261,10 @@ class Versions:
                 flog.write("%s: %s" % (sha[:7], lines[-1][:400]))
         reader = threading.Thread(target=read, name="the fill's lines", daemon=True)
         reader.start()
+        import refresh
+        work_f = state / refresh.STATE_FILES["work"]                  # the pass's work under way, by the refresh's own name for its file
         while reader.is_alive():
-            said(fill_said(fileio.read_json(state / "data_status.json") if (state / "data_status.json").exists() else {}, time.time() - t0))
+            said(fill_said(fileio.read_json(work_f) if work_f.exists() else None, time.time() - t0))
             reader.join(SAID_EVERY)
         code = p.wait()
         try:
@@ -3677,7 +3691,7 @@ def _world_for_rig(check, tmp, py):
                 "new-bad": {"stands": False, "error": "IndexError: a fault of its own build", "why": "facts: no facts yet", "read": R},
                 "new-ended": {"stands": False, "ended": "its pass ended with exit 1 and said nothing of what it saw: Traceback"}}
     w._stands = lambda d: reads[d.name].pop(0) if reads[d.name] else {"stands": False, "why": "read more often than the rig gave"}
-    w._fill = lambda d, sha, said: (filled.append(sha), said("making the world this code reads: 812 of 24,875 securities identified, about 9 min"), verdicts.get(sha, {"stands": False, "error": "a pass run where none may be", "read": R}))[2]
+    w._fill = lambda d, sha, said: (filled.append(sha), said("making the world this code reads, 18 s so far: the pass: build, 812 of 24,875 securities identified, about 9 min"), verdicts.get(sha, {"stands": False, "error": "a pass run where none may be", "read": R}))[2]
     up = {"stands": True, "world": own}
     no = lambda why="facts: no facts yet", read=R: {"stands": False, "why": why, "world": other, "read": read}
     reads.update({"current": [{"stands": True, "world": own}], "behind": [{"stands": False, "why": "facts: the builder changed", "world": own, "builder": "the answering code's"}],
@@ -3709,10 +3723,19 @@ def _world_for_rig(check, tmp, py):
           and "its refresh brings it up" in (waits["behind"] or "") and "did not say the world it reads" in (waits["unknown"] or "") and "own world does not stand" in (waits["unsettled"] or "")
           and "moved while it ran" in (waits["new-moved"] or "") and "or the clock moved" in (waits["new-clock"] or "") and "its records reach moved" in w.held.get("new-own", {}).get("why", "") and "the cache it reads is behind" in (waits["new-waits"] or "")
           and waits["current"] is None and waits["new-ok"] is None and waits["new-bad"] is None and w.waiting is None
-          and said_.count("making the world this code reads: 812 of 24,875 securities identified, about 9 min") == 7 and not reads["answering"], (out, filled, w.held, waits, reads["answering"]))
-    check("...and what a person reads of a fill under way is its pass's own count, phase and the time left at its rate",
-          fill_said({"progress": {"done": 812, "total": 24875, "phase": "securities identified"}}, 18.0) == "making the world this code reads: 812 of 24,875 securities identified, about 9 min"
-          and fill_said({"activity": "sync"}, 4.0) == "making the world this code reads: sync, 4 s so far", fill_said({"progress": {"done": 812, "total": 24875, "phase": "securities identified"}}, 18.0))
+          and said_.count("making the world this code reads, 18 s so far: the pass: build, 812 of 24,875 securities identified, about 9 min") == 7 and not reads["answering"], (out, filled, w.held, waits, reads["answering"]))
+    now_f = datetime.datetime(2026, 12, 15, 10, 0, 0)
+    at_f = lambda secs_: (now_f - datetime.timedelta(seconds=secs_)).isoformat(timespec="seconds")
+    work_f = [{"work": "the pass", "since": at_f(600), "step": "build", "count": {"done": 812, "total": 24875, "unit": "securities identified", "since": at_f(18)}},
+              {"work": "the universes' cube at one week", "since": at_f(600), "step": "laying from nothing", "count": {"done": 1000, "total": 2455, "unit": "names", "since": at_f(600)}},
+              {"work": "the saved strategies' books", "since": at_f(30), "step": None, "count": None}]
+    said_f = fill_said(work_f, 620.0, now_f)
+    check("...and what a person reads of a fill under way is every piece of its work in the status's one order, each by one rule: its step, its count and "
+          "the time left at THAT COUNT's rate (the pass's build counted from its own beginning, 18 s ago, not the piece's 600 s), a piece with no count since when; "
+          "no status yet: starting; none under way: nothing",
+          said_f == "making the world this code reads, 620 s so far: the pass: build, 812 of 24,875 securities identified, about 9 min; "
+                    "the universes' cube at one week: laying from nothing, 1,000 of 2,455 names, about 15 min; the saved strategies' books: since 09:59:30"
+          and fill_said(None, 4.0) == "making the world this code reads, 4 s so far: starting" and fill_said([], 4.0) == "making the world this code reads, 4 s so far: nothing under way", said_f)
 
     silent = tmp / "worlds" / "silent"
     (silent / "app").mkdir(parents=True, exist_ok=True)

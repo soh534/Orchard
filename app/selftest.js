@@ -13817,15 +13817,24 @@
     await until(() => Array.isArray(_sched) && _sched.length > 0, 30000);   // its own stage: the exchange's sessions landed (the first /datastatus reply)
     const el = $("dataStatus"), saved = _dsSeen, bad = [];
     const now = new Date().toISOString().slice(0, 19), last = dates[dates.length - 1];
-    const base = { target: last, checked: now, retry_s: 300, error: null, progress: null, audit: null };
+    const base = { target: last, checked: now, retry_s: 300, error: null, work: [], audit: null };
+    const piece = (work, step, done, total, unit, since) => ({ work, step, since: since || now, count: total ? { done, total, unit, since: since || now } : null });   // refresh.Piece.entry's shape
     const render = d => { _dsSeen = d; paint(); return el.textContent; };
     const _es = _expectedSession; _expectedSession = () => last;   // THE CLOCK HELD STILL (2026-09-29): the constructed statuses are judged as of the dataset's last date, whatever session the wall clock says has closed
     let t;
     try {
-    t = render(Object.assign({}, base, { state: "syncing", world_through: null, shows: null, shows_said: "nothing held yet", progress: { done: 1234, total: 2167 }, store: { expected: 2167, present: 1234, missing: 933, through: "2022-11-01" } }));
-    if (!/first-time setup — 1234 of 2167 sessions/.test(t)) { bad.push("setup: " + t); }
-    t = render(Object.assign({}, base, { state: "syncing", world_through: last, shows: { session: last, from: "world" }, shows_said: last, progress: { done: 0, total: 1 }, store: { expected: 2168, present: 2167, missing: 1, through: last } }));
-    if (!/data → .* · syncing 0 of 1 session/.test(t) || /first-time/.test(t)) { bad.push("syncing 1: " + t); }
+    t = render(Object.assign({}, base, { state: "syncing", first_time: true, world_through: null, shows: null, shows_said: "nothing held yet", work: [piece("the pass", "sync", 1234, 2167, "sessions")], store: { expected: 2167, present: 1234, missing: 933, through: "2022-11-01" } }));
+    if (!/^● first-time setup · the pass: 1234 of 2167 sessions/.test(t) || /\+\d/.test(t)) { bad.push("setup: " + t); }
+    t = render(Object.assign({}, base, { state: "syncing", world_through: last, shows: { session: last, from: "world" }, shows_said: last, work: [piece("the pass", "sync", 0, 1, "sessions")], store: { expected: 2168, present: 2167, missing: 1, through: last } }));
+    if (!/data → .* · syncing · the pass: 0 of 1 session/.test(t) || /first-time/.test(t)) { bad.push("syncing 1: " + t); }
+    // THE WORK UNDER WAY, ONE ORDER (refresh.work_under_way, oldest first): the face is the state's words, the first piece with a count, then +N; the hover all of them
+    const lay = piece("the universes' cube at one week", "laying from nothing", 812, 2455, "names", now.slice(0, 11) + "09:00:00"), pass_ = piece("the pass", "sync", 3, 9, "sessions", now.slice(0, 11) + "09:05:00"), books = piece("the saved strategies' books", null, 0, 0, null, now.slice(0, 11) + "09:06:00");
+    t = render(Object.assign({}, base, { state: "syncing", world_through: last, shows: { session: last, from: "world" }, shows_said: last, work: [lay, pass_, books], store: { expected: 2168, present: 2167, missing: 1, through: last } }));
+    const hover = el.title;
+    if (!/data → .* · syncing · the universes' cube at one week: 812 of 2455 names.* · \+2$/.test(t)
+        || !hover.includes(" — the universes' cube at one week: laying from nothing, 812 of 2455 names, since 09:00:00 — the pass: sync, 3 of 9 sessions, since 09:05:00 — the saved strategies' books: since 09:06:00")) { bad.push("the work under way, one order: " + t + " | " + hover); }
+    t = render(Object.assign({}, base, { state: "current", world_through: last, shows: { session: last, from: "world" }, shows_said: last, work: [books], store: { expected: 2167, present: 2167, missing: 0, through: last } }));
+    if (t !== "● data → " + last + " · +1") { bad.push("a piece with no count: only +1 on the face: " + t); }
     t = render(Object.assign({}, base, { state: "building", world_through: last, shows: { session: last, from: "world" }, shows_said: last, store: { expected: 2168, present: 2168, missing: 0, through: "2099-01-01" } }));
     if (!/building the dataset \(through 2099-01-01\)/.test(t)) { bad.push("building: " + t); }
     t = render(Object.assign({}, base, { state: "current", world_through: last, shows: { session: last, from: "world" }, shows_said: last, store: { expected: 2167, present: 2167, missing: 0, through: last } }));
@@ -13836,8 +13845,8 @@
     delete reached.retry_s;                                          // AN INSTANCE THAT DOES NO DATA WORK PROMISES NO RETRY: its status (refresh.reach) names no cadence, so the chip names none
     t = render(reached);
     if (!/FAILED: OSError: the store could not be read/.test(t) || /retries/.test(t)) { bad.push("failed with no work: " + t); }
-    t = render(Object.assign({}, base, { state: "syncing", world_through: last, shows: { session: last, from: "world" }, shows_said: last, progress: { done: 500, total: 24000, phase: "facts" }, store: { expected: 2168, present: 2168, missing: 0, through: last }, facts: { expected: 24000, present: 0, missing: 24000, missing_first: ["A", "AA", "AAA"] } }));
-    if (!/first-time setup — 500 of 24000 reference facts/.test(t)) { bad.push("facts setup: " + t); }
+    t = render(Object.assign({}, base, { state: "syncing", world_through: last, shows: { session: last, from: "world" }, shows_said: last, first_time: true, work: [piece("the pass", "sync", 500, 24000, "facts")], store: { expected: 2168, present: 2168, missing: 0, through: last }, facts: { expected: 24000, present: 0, missing: 24000, missing_first: ["A", "AA", "AAA"] } }));
+    if (!/first-time setup · the pass: 500 of 24000 reference facts/.test(t)) { bad.push("facts setup: " + t); }
     t = render(Object.assign({}, base, { state: "waiting", world_through: last, shows: { session: last, from: "world" }, shows_said: last, store: { expected: 2168, present: 2168, missing: 0, through: last }, facts: { expected: 24000, present: 23997, missing: 3, missing_first: ["SPCX", "XYZ", "ZZT"] } }));
     if (!/reference facts missing for 3 of 24000 names \(SPCX, XYZ, ZZT\)/.test(t)) { bad.push("facts missing: " + t); }
     // WHERE A SERVER ANSWERS IT COMPUTES WHAT IS EXPECTED, THE CHIP RENDERS IT (2026-12-15): a session closed by the page's clock and not in the dataset is the
@@ -13868,7 +13877,7 @@
     if (!/BEHIND · latest 2099-12-31/.test(t) || !red()) { bad.push("no server: the page's own verdict: " + t); }
     } finally { _expectedSession = _es; }
     const live = await fetch("/datastatus").then(r => r.json()).catch(() => null);
-    const workSaid = live ? ["activity", "progress", "retry_s", "last_ok", "started", "facts", "edgar", "audit"].filter(k => k in live) : [];   // refresh.WORK_KEYS: the suite's server does no data work
+    const workSaid = live ? ["work", "first_time", "retry_s", "last_ok", "started", "facts", "edgar", "audit"].filter(k => k in live) : [];   // refresh.WORK_KEYS (its rig holds this copy to it): the suite's server does no data work
     const okLive = live && ["current", "waiting", "behind", "missing", "failed"].includes(live.state) && "shows_said" in live && !("through" in live) && live.store && typeof live.store.expected === "number" && !workSaid.length;
     if (!okLive) { bad.push("the suite's /datastatus is not where its data reaches (refresh.reach)" + (workSaid.length ? ", it says the work's " + workSaid.join(", ") : "") + ": " + JSON.stringify(live).slice(0, 80)); }
     _dsSeen = live || saved; paint();
