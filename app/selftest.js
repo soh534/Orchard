@@ -12965,20 +12965,53 @@
     const drawnOnce = rowsN > 600 && on.size === rowsN && twice === 0 && [...on].every(t2 => served.includes(t2));
     const macro = served.filter(t2 => INSTR[t2] && String(INSTR[t2].sector || "").startsWith("macro")), macroOn = macro.filter(t2 => on.has(t2));
     const valued = new Set(window.__frameRows || []), macroValued = macro.filter(t2 => valued.has(t2)), macroNull = macro.filter(t2 => !valued.has(t2));   // a macro atom without a value that day is under the same law as every name: null never draws (IBIT on 2023-11-02 - Polygon carries no bar for it between 2023-05 and its 2024-01 launch)
-    const hidden = [...$("sizeMetric").options].filter(o => FUND_METRICS.has(o.value)).every(o => o.hidden) && [...$("colorMetric").options].filter(o => FUND_METRICS.has(o.value)).every(o => o.hidden);
+    const greyed = ["sizeMetric", "colorMetric"].every(sel => [...$(sel).options].filter(o => FUND_METRICS.has(o.value)).every(o => !o.hidden && o.disabled && o.textContent === METRICS[o.value].label + " - " + measureNotIn("world", o.value)));   // not selectable, in the list with the reason
     const sizeOk = $("sizeMetric").value === "dollarvol";
     const treeKey = _mapTree.key, worldTree = /\|world$/.test(treeKey);
     const legH = +(($("legClu").textContent.match(/(\d+) names? not in the tree/) || [, 0])[1]);
     $("mapUniverse").value = "sp500"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); paint();
-    const back = [...$("sizeMetric").options].filter(o => FUND_METRICS.has(o.value)).every(o => !o.hidden);
+    const back = [...$("sizeMetric").options].filter(o => FUND_METRICS.has(o.value)).every(o => !o.disabled && o.textContent === METRICS[o.value].label);
     if ($("mapUnheld").checked !== unheldWas) { $("mapUnheld").click(); }
     $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); flush(); $("sizeMetric").value = wasS; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true })); flush();
     $("mapUniverse").value = wasU; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); flush(); _cur.map = curWasW;
     Object.assign(_dockOpen, dockWas); panelOpen = panelWas; paint();
-    const ok = drawnOnce && macroValued.length >= 10 && macroOn.length === macroValued.length && macroNull.every(t2 => !on.has(t2)) && hidden && sizeOk && worldTree && back;
+    const ok = drawnOnce && macroValued.length >= 10 && macroOn.length === macroValued.length && macroNull.every(t2 => !on.has(t2)) && greyed && sizeOk && worldTree && back;
     log(ok, "treemap: the world universe draws every served atom, funds included",
-        served.length + " served on " + dates[i2] + ", " + rowsN + " with values, " + on.size + " drawn (once each=" + drawnOnce + "; " + legH + " not in the tree this window, the box on for the count) · " + macroOn.length + "/" + macroValued.length + " valued macro atoms drawn" + (macroNull.length ? " (" + macroNull.length + " without a value that day: " + macroNull.join(",") + ")" : "") + " · fundamentals hidden=" + hidden +
+        served.length + " served on " + dates[i2] + ", " + rowsN + " with values, " + on.size + " drawn (once each=" + drawnOnce + "; " + legH + " not in the tree this window, the box on for the count) · " + macroOn.length + "/" + macroValued.length + " valued macro atoms drawn" + (macroNull.length ? " (" + macroNull.length + " without a value that day: " + macroNull.join(",") + ")" : "") + " · fundamentals greyed with their reason=" + greyed +
         " · size→dollar volume=" + sizeOk + " · world tree=" + worldTree + " · S&P restores the options=" + back + (stillOn ? " · at the budget's end still waiting on: " + stillOn : ""));
+  });
+  // holds funds the fundamentals stay in both menus, greyed, each with the universe's reason in its own words; a menu standing on one moves to
+  await step("treemap: a measure the universe cannot give stays in its menu with its reason, and the menu's move off it is said at the menu", async () => {
+    let ok = false, note = "";
+    const was = { uni: $("mapUniverse").value, grp: $("mapGroup").value, size: $("sizeMetric").value, color: $("colorMetric").value }, dockWas = { ..._dockOpen }, panelWas = panelOpen;
+    const set = (id, v) => { $(id).value = v; $(id).dispatchEvent(new Event("change", { bubbles: true })); flush(); };
+    const optsSay = (k, why) => ["sizeMetric", "colorMetric"].every(sel => { const o = [...$(sel).options].find(x => x.value === k); return !!o && !o.hidden && o.disabled === !!why && o.textContent === METRICS[k].label + (why ? " - " + why : ""); });
+    const said = () => $("mapMoved").textContent, box = el => el.getBoundingClientRect();
+    try {
+      for (const dk of Object.keys(_dockOpen)) { _dockOpen[dk] = dk === "map"; }
+      panelOpen = false; paint();
+      set("mapUniverse", "sp500"); set("mapGroup", "sector"); set("sizeMetric", "marketcap"); set("colorMetric", "pe"); paint();
+      set("mapUniverse", "sp500macro"); paint();
+      const why = "not in this universe: it holds funds";
+      const inList = [...FUND_METRICS].every(k => optsSay(k, why));
+      const moved = $("sizeMetric").value === "dollarvol" && $("colorMetric").value === "return";
+      const sizeWords = "measure moved to " + METRICS.dollarvol.label + " - " + METRICS.marketcap.label + " is " + why, colorWords = "color moved to " + METRICS.return.label + " - " + METRICS.pe.label + " is " + why;
+      const words0 = said(), wb = box($("mapMoved")), sb = box($("sizeMetric")), bar = box($("mapBar"));
+      const saidAt = words0 === sizeWords + "\n" + colorWords && wb.height > 0 && Math.abs(wb.left - sb.left) < 1 && wb.top >= bar.bottom && getComputedStyle($("mapMoved")).position === "absolute";   // at the menu, under the bar, outside the flow
+      set("sizeMetric", "return"); paint();
+      const choseClears = said() === colorWords && Math.abs(box($("mapMoved")).left - box($("colorMetric")).left) < 1;
+      set("mapUniverse", "sp500"); paint();
+      const giveBack = [...FUND_METRICS].every(k => optsSay(k, null)) && said() === "" && box($("mapMoved")).height === 0;
+      set("sizeMetric", "marketcap");
+      const drawn = await mapFrameIs(() => { paint(); return mapStamp("size") === "marketcap" && $("map").querySelectorAll("g.leaf").length > 400; }, 120000);
+      ok = inList && moved && saidAt && choseClears && giveBack && drawn && said() === "";
+      note = "in the list, greyed with the reason=" + inList + " · moved to dollar volume / return=" + moved + " · said at the menu=" + saidAt + " ('" + words0.replace(/\n/g, " | ") + "', left " + Math.round(wb.left) + " vs the menu's " + Math.round(sb.left) + ", top " + Math.round(wb.top) + " vs the bar's bottom " + Math.round(bar.bottom) + ") · a person's choice clears its words=" + choseClears + " · the S&P 500 gives them back=" + giveBack + " · drawn by market cap=" + drawn + " (" + mapStamp("size") + ", " + $("map").querySelectorAll("g.leaf").length + " tiles)";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally {
+      set("mapUniverse", was.uni); set("mapGroup", was.grp); set("sizeMetric", was.size); set("colorMetric", was.color);
+      Object.assign(_dockOpen, dockWas); panelOpen = panelWas; paint();
+    }
+    log(ok, "treemap: a measure the universe cannot give stays in its menu with its reason, and the menu's move off it is said at the menu", note);
   });
 
   // 15k — treemap header ⌀ averages: (a) rigged construction — two injected members with returns
