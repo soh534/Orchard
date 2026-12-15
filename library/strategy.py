@@ -1144,6 +1144,9 @@ def window_legs(G, acct, a, b, shares):
     (the ledger's own reckoning; nothing for a trade the values do not reach), and the share it held."""
     win = listed(acct, a)
     legs = [_leg(G, _marked_at(x["trade"], acct, b) if x["trade"]["held"] > 0 else x["trade"], a) for x in win]
+    valued = int(G["ends"][b]) // 1_000_000                          # the values' last close: the reply's `valued` (the same candle b)
+    for leg in legs:
+        leg["after"] = _filled_after(leg, valued)                     # each row says whether a fill of it lies after the values' end: the head's count is of these (filled_after)
     if shares == "chosen":
         valued = {id(x["trade"]): x for x in T.in_window(acct["trades"], acct["closes"], acct["value"], a, b)}
         for leg, x in zip(legs, win):
@@ -1192,11 +1195,17 @@ def holdings(G, held_k, holders, k):
     return rows
 
 
-def filled_after(legs, valued):
-    """THE LISTED TRADES THE VALUES DO NOT REACH (2026-12-15): the list holds every fill by the window's end, the values end at the run's
-    last own close by it (`valued`, epoch ms) - the count of rows with a fill (the entry, a part, the exit) after that close: not yet in
-    the equity, the head's figures or the ledger's sums. Served beside the two moments; the page says it where it says them."""
-    return sum(1 for L in legs if max([L["inT"]] + ([L["outT"]] if L["why"] != "open" else []) + [p["outT"] for p in L.get("parts", [])]) > int(valued))
+def _filled_after(L, valued):
+    """A LISTED TRADE WITH A FILL AFTER THE VALUES' LAST CLOSE (2026-12-15), one definition: its entry, a part or its exit after `valued`
+    (epoch ms) - a fill the list holds (every fill by the window's end) that the equity, the head's figures and the ledger's sums do not
+    reach yet. A held trade's mark is no fill. Said on each row as it is made (window_legs: L["after"]); the head's count is of the rows."""
+    return max([L["inT"]] + ([L["outT"]] if L["why"] != "open" else []) + [p["outT"] for p in L.get("parts", [])]) > int(valued)
+
+
+def filled_after(legs):
+    """THE LISTED TRADES THE VALUES DO NOT REACH: the count of rows that say they have a fill after the values' last close (their `after`,
+    _filled_after) - served beside the two moments; the page says it where it says them, and marks the rows that make it."""
+    return sum(1 for L in legs if L["after"])
 
 
 def _marked_at(t_, acct, b):
@@ -1212,7 +1221,7 @@ def _marked_at(t_, acct, b):
 def by_moments(legs):
     """A CHART'S LEGS ARE THEIR MOMENTS: a leg as a chart draws it - its fills' moments and prices, never an index into the book's candles,
     which no chart holds."""
-    return [{k: (v if k != "parts" else [{kk: vv for kk, vv in p.items() if kk != "outIdx"} for p in v]) for k, v in L.items() if k not in ("inIdx", "outIdx")} for L in legs]
+    return [{k: (v if k != "parts" else [{kk: vv for kk, vv in p.items() if kk != "outIdx"} for p in v]) for k, v in L.items() if k not in ("inIdx", "outIdx", "after")} for L in legs]   # nor whether a fill lies after the pane's values' end: a chart has no values' end, and draws every fill
 
 
 def ledger(G, bt, acct):
@@ -1245,8 +1254,15 @@ def ledger(G, bt, acct):
         pnl[k] = tot
     ev.sort(key=lambda e: (-e["idx"], 0 if e["kind"] == "sell" else 1, e["tk"]))   # newest first; sells before buys in a candle; then ticker
     curve = eq[b] - eq[a]
-    return {"ev": ev, "pnl": pnl, "realized": realized, "openPnl": openPnl, "curve": curve, "resid": realized + openPnl - curve, "nLegs": len(win),
-            "nOpen": sum(1 for x in win if x["open"] is not None)}
+    return {"ev": ev, "pnl": pnl, "realized": realized, "openPnl": openPnl, "curve": curve, "resid": realized + openPnl - curve, **ledger_counts([x["trade"] for x in win], b)}
+
+
+def ledger_counts(trades, b):
+    """A LEDGER'S COUNTS ARE OF THE TRADES ITS SUMS ARE MADE OF (2026-12-15: the mix's counted the list through the window's end while its
+    sums end at the values' last close): `trades` those the values reach, open meaning held at candle b's close (trades.held_share) - a
+    trade sold after it is open there, one opened after it is none of them. The book's ledger and the mix's both say their counts here.
+    -> {nLegs, nOpen}."""
+    return {"nLegs": len(trades), "nOpen": sum(1 for t_ in trades if T.held_share(t_, b) > 0)}
 
 
 def count(bt, Gb, own):
@@ -1457,7 +1473,7 @@ def _reply(cfg, strat, cal, ds, books, halted, own, bench, g0, res_b, whole, ins
     out["ends"] = (ends[a:b + 1] // 1_000_000).tolist()
     valued = int(ends[b]) // 1_000_000                              # THE PANE HAS TWO MOMENTS (2026-12-15): t1 the window's end, through which its trades are listed; valued the close its values end at - the last equity point's
     reply = {"bt": out, "ledger": led, "check": chk, "warmup": cfg["warmup"], "t0": cfg["t0"] // 1_000_000, "t1": cfg["t1"] // 1_000_000, "valued": valued,
-             "filledAfter": filled_after(out["legs"], valued), "res": cfg["res"], "label": strat.get("label"), "flags": {k: bool(strat.get(k)) for k in ("basket", "noReb", "fillClose", "knobN")}, "reb": strat.get("reb")}
+             "filledAfter": filled_after(out["legs"]), "res": cfg["res"], "label": strat.get("label"), "flags": {k: bool(strat.get(k)) for k in ("basket", "noReb", "fillClose", "knobN")}, "reb": strat.get("reb")}
     reply["instruments"] = by_instrument(out["legs"], led["pnl"])
     reply["names"] = run_names(out["legs"], instrument_words(cfg, books) if lifelong else None, [bench] if bench else ())
     if lifelong:
@@ -2185,6 +2201,10 @@ def _rig_one_cut(chk):
     chk("...THE VALUES END AT THE RUN'S LAST OWN CLOSE BY THEN: the pane's record ends at Wednesday's close, the reply names that close as its values' end (valued) beside the window's end (t1), and counts the one row with a fill after it; nothing of it in the notes",
         out["pane"]["bt"]["ends"][-1] == out["pane"]["valued"] == int(P[2][3]) // 1_000_000 and out["pane"]["t1"] == int(P[3][2]) // 1_000_000 and out["pane"]["filledAfter"] == 1 and not out["pane"]["bt"].get("notes"),
         (out["pane"]["bt"]["ends"][-1:], out["pane"].get("valued"), out["pane"].get("t1"), out["pane"].get("filledAfter"), int(P[2][3]) // 1_000_000, out["pane"]["bt"].get("notes")))
+    says = lambda r_: [(L["ticker"], L["after"]) for L in r_["bt"]["legs"]]
+    chk("...EACH ROW SAYS WHETHER A FILL OF IT LIES AFTER THE VALUES' END, AND THE HEAD'S COUNT IS OF THOSE ROWS: A's sale at Thursday's open is after Wednesday's close (its row says so); in the second scene A's and B's rows both, and the count 2; a chart's legs say nothing of it (a chart has no values' end)",
+        says(out["pane"]) == [(nm, True)] and sorted(says(two["pane"])) == [(nm, True), (nb, True)] and two["pane"]["filledAfter"] == sum(1 for L in two["pane"]["bt"]["legs"] if L["after"]) == 2
+        and not any("after" in L for r_ in (out, two) for L in r_["chart"]["bt"]["legs"]), (says(out["pane"]), says(two["pane"])))
     hold1 = [(r_["t"], r_["w"], [(x["sleeve"], x["inT"], x["inPrice"]) for x in r_["holders"]]) for r_ in out["pane"]["bt"]["holdings"]]
     hold2 = [r_["t"] for r_ in two["pane"]["bt"]["holdings"]]
     chk("WHAT IS HELD WHERE THE VALUES END, SERVED: at Wednesday's close the book holds A, bought at Tuesday's open (its sale at Thursday's open is after that close), whole, its one holder the book; B, bought at Thursday's open after the values' close, is held by none of the values' holdings",
