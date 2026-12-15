@@ -219,9 +219,40 @@ def stands():
     try:
         s = dataset_stale()
         read = world.read_now()
+        cubes = answering_cubes() if s is None else {}
     except Exception as e:
         return {"stands": False, "why": "the world could not be read: %s: %s" % (type(e).__name__, str(e)[:280]), "world": str(paths.WORLD), "builder": builder, "read": None}
-    return {"stands": s is None, "why": None if s is None else "%s: %s" % s, "world": str(paths.WORLD), "builder": builder, "read": read}
+    if s is None and cubes is None:
+        s = ("cubes", "the answering release did not say its locations (%s): the cubes its world holds are unknown" % paths.why_unknown())
+    unlaid = [(z, c["unlaid"]) for z, c in (cubes or {}).items() if c["unlaid"] is not None]
+    if s is None and unlaid:
+        s = ("cubes", "; ".join("the universes' cube at %s: %s" % zc for zc in unlaid))
+    return {"stands": s is None, "why": None if s is None else "%s: %s" % s, "world": str(paths.WORLD), "builder": builder, "read": read,
+            "cubes": {z: {k: v for k, v in c.items() if k != "unlaid"} for z, c in (cubes or {}).items()}}
+
+
+def their_world():
+    """WHETHER THIS PROCESS'S WORLD IS THE ONE ANSWERING, from the locations alone (never a grant: the supervisor's read of a candidate holds none)
+    -> (False, None) where it is: no other release named beside this code (ORCHARD_ANSWERING_PORT), or the one named reads this same folder;
+    (True, the answering world's folder) where it is not - a candidate's; (None, None) when the release named did not say its locations."""
+    if not _os.environ.get("ORCHARD_ANSWERING_PORT"):
+        return False, None
+    theirs = paths.answering_location("world")
+    if theirs is None:
+        return None, None
+    return (False, None) if Path(theirs).resolve() == Path(paths.WORLD).resolve() else (True, Path(theirs))
+
+
+def answering_cubes():
+    """THE CUBES A CANDIDATE'S WORLD MUST HOLD, AS ITS READERS WILL READ THEM (2026-12-15: the first chart after a landing waited for a lay from
+    nothing - its pass had laid no cube, nobody asks a candidate's world): where this world is not the one answering (their_world), every size
+    the answering world holds a universes' cube at (world.held_cubes of its folder), each as world.cube_laid says it here -> {size: {unlaid,
+    names, lacking}}; {} where this world answers (its readers' asks are its cubes); None when the release named did not say its locations."""
+    import world
+    other, theirs = their_world()
+    if other is None:
+        return None
+    return {z: world.cube_laid(z) for z in world.held_cubes(theirs)} if other else {}
 
 
 def fill():
@@ -240,16 +271,24 @@ def fill():
                            "error": None, "why": was["why"], "read": was.get("read"), "world": was["world"]}), flush=True)
         return False
     _worker()
+    for name in ("lays", "cubes"):                                 # THE CUBES ITS PASS LAYS, TO THEIR END: what the answering world holds is what its readers will read (stands)
+        t = _w.get(name)
+        if t is not None:
+            t.join()
     now = stands()
-    if now["stands"]:
-        for name in ("lays", "cubes"):                             # the cubes its pass laid, to their end (the books are the answering world's pass's)
-            t = _w.get(name)
-            if t is not None:
-                t.join()
     err = _w.get("error") or {}
     print(_json.dumps({"stands": now["stands"], "behind": ("the %s it reads is behind its writer: %s" % (err["behind"], err.get("msg"))) if err.get("behind") else None,
-                       "error": None if err.get("behind") else err.get("msg"), "why": now["why"], "read": was.get("read"), "world": now["world"]}), flush=True)
+                       "error": None if err.get("behind") else err.get("msg"), "why": now["why"], "read": was.get("read"), "world": now["world"],
+                       "cubes": now.get("cubes"), "books": _books_said()}), flush=True)
     return now["stands"]
+
+
+def _books_said():
+    """WHOSE WORK THE SAVED STRATEGIES' BOOKS ARE, derived from runs(): this pass's where it keeps them, else that of the pass keeping the world
+    that answers, after that world's cubes - never a time (a book is made from its first candle again when the engine's code moved)."""
+    if runs("the saved strategies' books"):
+        return "this pass's, after its cubes"
+    return "not this pass's: made for the readers of the world that answers, by that world's pass once it answers, after its cubes"
 
 
 CANDLE_SET = "world"
@@ -475,6 +514,13 @@ def _asked_cubes(log):
         if z not in q:
             q[z] = who
             log("the universes' cube at %s: asked for, %s" % (z, who))
+    other, theirs = their_world()                                  # A CANDIDATE'S WORLD IS ASKED WHAT THE ANSWERING ONE HOLDS (answering_cubes)
+    if other:
+        import world
+        for z in world.held_cubes(theirs):
+            if z not in q:
+                q[z] = {"held by the answering world": str(theirs)}
+                log("the universes' cube at %s: held by the answering world (%s)" % (z, theirs))
     qf.update(tuple(x) for x in got["files"])
     return q, qf
 
@@ -1651,6 +1697,61 @@ def _selftest():
           "says its facts stand; the same checkout with other confirmed corrections says the builder changed", "" if ok else (same_, other_))
     if not ok:
         fails.append("what is in git is the code")
+    # A CANDIDATE'S WORLD STANDS ONLY WITH EVERY CUBE THE ANSWERING WORLD HOLDS LAID HERE (answering_cubes): its readers will read them; a name
+    # the store lacks is said, never a reason; a world that answers has no other world to hold; unknown locations are no standing; the asks follow
+    import world as world_c
+    real_c = (paths.answering_location, paths.why_unknown, world_c.held_cubes, world_c.cube_laid, world_c.read_now, globals()["dataset_stale"], globals()["_fetch_wants"])
+    port_c = _os.environ.pop("ORCHARD_ANSWERING_PORT", None)
+    z_c = XT.size_named(4, "hour")                                 # a size the answering world holds a cube at
+    laid_c = {z_c: {"unlaid": "not laid yet", "names": 0, "lacking": 0}}
+    got_c = {}
+    try:
+        globals()["dataset_stale"], world_c.read_now = (lambda: None), (lambda root=None: {"rig": 1})
+        world_c.held_cubes = lambda folder: [z_c] if str(folder).endswith("their-world") else []
+        world_c.cube_laid = lambda z: dict(laid_c[z])
+        paths.why_unknown = lambda: "port 1: HTTP 503"
+        globals()["_fetch_wants"] = lambda: {"cubes": {}, "files": []}
+        paths.answering_location = lambda n: Path("their-world")
+        got_c["answers"] = stands()                                # no answering release named beside it: the machine's own world
+        _w.pop("wants", None)
+        got_c["answers asks"] = dict(_asked_cubes(lambda line: None)[0])
+        _os.environ["ORCHARD_ANSWERING_PORT"] = "1"
+        paths.answering_location = lambda n: paths.WORLD
+        got_c["same"] = stands()                                   # the release named reads this same world: it answers
+        paths.answering_location = lambda n: Path("their-world")
+        got_c["unlaid"] = stands()
+        _w.pop("wants", None)
+        got_c["candidate asks"] = dict(_asked_cubes(lambda line: None)[0])
+        laid_c[z_c] = {"unlaid": None, "names": 3, "lacking": 1}
+        got_c["laid"] = stands()
+        paths.answering_location = lambda n: None
+        got_c["unknown"] = stands()
+    finally:
+        (paths.answering_location, paths.why_unknown, world_c.held_cubes, world_c.cube_laid, world_c.read_now, globals()["dataset_stale"], globals()["_fetch_wants"]) = real_c
+        _w.pop("wants", None)
+        _os.environ.pop("ORCHARD_ANSWERING_PORT", None)
+        if port_c is not None:
+            _os.environ["ORCHARD_ANSWERING_PORT"] = port_c
+    ok_c = (got_c["answers"]["stands"] and got_c["answers"]["cubes"] == {} and got_c["answers asks"] == {} and got_c["same"]["stands"] and got_c["same"]["cubes"] == {}
+            and not got_c["unlaid"]["stands"] and got_c["unlaid"]["why"] == "cubes: the universes' cube at %s: not laid yet" % z_c
+            and list(got_c["candidate asks"]) == [z_c] and "held by the answering world" in got_c["candidate asks"][z_c]
+            and got_c["laid"]["stands"] and got_c["laid"]["cubes"] == {z_c: {"names": 3, "lacking": 1}}
+            and not got_c["unknown"]["stands"] and "did not say its locations (port 1: HTTP 503)" in got_c["unknown"]["why"])
+    print(("PASS  " if ok_c else "FAIL  ") + "A CANDIDATE'S WORLD STANDS ONLY WITH EVERY CUBE THE ANSWERING WORLD HOLDS LAID HERE: its pass asks them; not laid, it does not stand, "
+          "naming the size; laid whole with a name the store lacks, it stands and says the count; a world that answers holds no other's; unknown locations are no standing",
+          "" if ok_c else got_c)
+    if not ok_c:
+        fails.append("a candidate's cubes")
+    runs_was = globals()["runs"]                                    # THE BOOKS' LINE IS DERIVED FROM runs(): whose work, never a time
+    try:
+        said_b = []
+        for r_b in (True, False):
+            globals()["runs"] = lambda stage, r_b=r_b: r_b
+            said_b.append(_books_said())
+    finally:
+        globals()["runs"] = runs_was
+    if not (said_b[0].startswith("this pass's") and said_b[1].startswith("not this pass's") and not any(ch.isdigit() for ch in "".join(said_b))):
+        fails.append("the books' line: %s" % said_b)
     list_now = list_held()
     print(("PASS  " if list_now == list_was else "FAIL  ") + "THE RIG LEFT THE MACHINE'S S&P LIST UNTOUCHED: the default folder of the public tables' replies (paths.INDEX_LIST) holds after the rig what it held before it",
           "" if list_now == list_was else ("came: %s, went: %s" % (sorted(set(list_now) - set(list_was)), sorted(set(list_was) - set(list_now)))))

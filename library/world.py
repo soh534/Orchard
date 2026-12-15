@@ -2019,6 +2019,28 @@ def _why_anew_now(size):
     return _why_anew(cube(size), size, names, candles.reached_through(size, names, ds), _cube_code(), XT.Calendar.xnys())
 
 
+def held_cubes(folder):
+    """THE SIZES A WORLD HOLDS A UNIVERSES' CUBE AT: every size folder under `folder` whose universes' json stands (the one walk of a world's folders,
+    _size_folders, over any world - this one's or the answering release's, which a candidate's pass lays the same of)."""
+    return sorted(z for z, p in _size_folders(folder).items() if (p / (UNIVERSES_SET + ".json")).exists())
+
+
+def cube_laid(size):
+    """WHETHER THIS WORLD'S UNIVERSES' CUBE AT `size` IS LAID, AS ITS READERS READ IT (cube(): the loader held_rows, cube_slots and the matrix read
+    through; `laid`: the names they are answered for) -> {unlaid: None when the cube is whole (its lay ended: `brought`) and continuable by this code
+    (laid by it, _why_anew none) - its continuation to the records' reach, as each slot ends, is the routine of the pass that keeps it, never a
+    judgement of it; else the words why; names: its rows; lacking: the rows its lay left unlaid (a name whose settled sessions the archive still
+    lacks - candles.lacking - read through the accessor until they come: a state the store put it in, said, never a reason it is not laid)}."""
+    C = cube(size)
+    if C is None:
+        return {"unlaid": "not laid yet", "names": 0, "lacking": 0}
+    lacking = sum(1 for t in C["names"] if t not in C["laid"])
+    if not C.get("brought"):
+        return {"unlaid": "laying (%d of %d names laid)" % (len(C["laid"]), len(C["names"])), "names": len(C["names"]), "lacking": lacking}
+    why = _why_anew_now(size)
+    return {"unlaid": None if why is None else "laid anew: %s" % why, "names": len(C["names"]), "lacking": lacking}
+
+
 def _size_of_folder(name):
     """The size a folder's name says (size_folder), or None."""
     count, _, word = name.partition("-")
@@ -2028,10 +2050,11 @@ def _size_of_folder(name):
         return None
 
 
-def _size_folders():
-    """THE ONE WALK OF THE WORLD'S FOLDERS, size -> its folder: a folder naming no size is no size's, for whoever walks."""
+def _size_folders(world=None):
+    """THE ONE WALK OF A WORLD'S FOLDERS (this one's, or `world`), size -> its folder: a folder naming no size is no size's, for whoever walks."""
     out = {}
-    for p in WORLD.iterdir() if WORLD.exists() else ():
+    world = WORLD if world is None else Path(world)
+    for p in world.iterdir() if world.exists() else ():
         z = _size_of_folder(p.name)
         if p.is_dir() and z is not None:
             out[z] = p
@@ -4180,11 +4203,45 @@ def _rig_selftest():
     _CUBES.clear(); WANTS.clear(); _KEPT.clear()
     a0c = int(ss4[0])
     try:
+        class _StoppedL(Exception):
+            pass
+        tdl = Path(tempfile.mkdtemp(prefix="orchard-world-cube-laying-"))     # A FIRST LAY STOPPED PART WAY, in a world of its own: its json names the rows laid so far, never brought
+        G["WORLD"], every_l, plain_l, rows_l = tdl, G["JSON_EVERY"], _cn.rows, []
+        G["JSON_EVERY"] = 0.0
+
+        def stops_l(*a_, **k_):
+            if rows_l and a_[0] not in rows_l:
+                raise _StoppedL()
+            rows_l.append(a_[0])
+            return plain_l(*a_, **k_)
+        _cn.rows = stops_l
+        stopped_l = False
+        try:
+            keep_cube(hour, log=lambda *_: None)
+        except _StoppedL:
+            stopped_l = True
+        finally:
+            _cn.rows, G["JSON_EVERY"] = plain_l, every_l
+        _CUBES.clear()
+        laying_c = (cube_laid(hour), [held_rows(ds_c, t_, hour, None, None, EVERY_PART) is not None for t_ in names_c])
+        chk("TWO CONSUMERS OF ONE FACT AGREE ON A LAY UNDER WAY: a first lay stopped after its first name - the pass's word says laying, one of three, and the readers "
+            "are answered from the cube for that name alone",
+            stopped_l and laying_c[0] == {"unlaid": "laying (1 of 3 names laid)", "names": 3, "lacking": 2} and laying_c[1] == [t_ == rows_l[0] for t_ in names_c], (stopped_l, rows_l, laying_c))
+        G["WORLD"] = tdc
+        _CUBES.clear(); WANTS.clear(); _KEPT.clear()
+        del asked_c[:]
+        shutil.rmtree(tdl, ignore_errors=True)
+        before_c = (cube_laid(hour), held_rows(ds_c, "A", hour, None, None, EVERY_PART))
         counts_c = []
         r1 = keep_cube(hour, log=lambda *_: None, said=lambda done_, total_, unit_: counts_c.append((done_, total_, unit_)))
         chk("A LAY SAYS ITS COUNT AS IT GOES (said: its caller's work under way): from 0 of its names to all of them, never back",
             counts_c[0] == (0, 3, "names") and counts_c[-1] == (3, 3, "names") and all(a_[0] <= b_[0] for a_, b_ in zip(counts_c, counts_c[1:])), counts_c)
         C1 = cube_of(hour)
+        after_c = (cube_laid(hour), held_rows(ds_c, "A", hour, None, None, EVERY_PART), held_rows(ds_c, "L", hour, None, None, EVERY_PART))
+        chk("TWO CONSUMERS OF ONE FACT AGREE: the pass's word for laid (cube_laid) and the readers' (held_rows through cube()) - no cube, not laid and no reader "
+            "answered from it; laid whole with L lacking, laid (L said, one of three) and a reader of A answered from the cube, one of L not (the accessor reads it)",
+            before_c[0]["unlaid"] == "not laid yet" and before_c[1] is None and after_c[0] == {"unlaid": None, "names": 3, "lacking": 1}
+            and after_c[1] is not None and len(after_c[1][0]["start"]) > 0 and after_c[2] is None, (before_c[0], before_c[1] is None, after_c[0], after_c[1] is None, after_c[2] is None))
         j1 = fileio.read_json(cube_json(hour))
         reach1 = int(C1["ends"][np.searchsorted(C1["ends"], settled_c[0], side="right") - 1])
         chk("THE UNIVERSES' CUBE LAID: no cube yet -> a new file with a row per name and room for more, the slots of the one cut over every part from the facts' start through the calendar's end, "

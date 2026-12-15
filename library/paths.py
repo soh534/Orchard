@@ -160,8 +160,16 @@ def new_locations():
     answering release did not say its locations: nothing is known to be new, so nothing is held as new (why_unknown says what the ask got)."""
     if not _NEW:
         theirs, why = _answering_locations()
-        _NEW.append((_new_against(theirs), why))
+        _NEW.append((_new_against(theirs), why, theirs))
     return _NEW[0][0]
+
+
+def answering_location(name):
+    """THE FOLDER THE RELEASE ANSWERING NAMES FOR A LOCATION, as its own word said it (the same read as new_locations, read once): where its readers
+    read that location - a candidate's pass reads what the answering world holds there. None when it did not say its locations, or names no such one."""
+    new_locations()
+    theirs = _NEW[0][2]
+    return None if not theirs or name not in theirs else Path(theirs[name])
 
 
 def why_unknown():
