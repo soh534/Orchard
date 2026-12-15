@@ -27,7 +27,8 @@ them. Nothing here prices a fill.
   A NUMBER PER A CANDLE SIZE (2026-10-18): a row whose line is an amount over its candle's trading time (rules.per_chain) compares
   it with its number times the line's SHARE of that size's candle - each candle of the line kept with its own share beside its value (its
   trading minutes over the minutes of the candles of that size it lies in), built through the same averages the line is (an SMA 30 of
-  volume against the SMA 30 of the shares): on candles of the size named the share is 1 and the number itself is compared.
+  volume against the SMA 30 of the shares): on candles of the size named the share is 1 and the number itself is compared. The share is
+  the calendar's fact (exchange_time.share): each candle's computed once in the process, never at a decision.
   A LINE AGAINST ANOTHER LINE (2026-10-09): a word's object may be another line comparable with it (rules.comparable, judged
   against the chart's security) - read as any value is, at its own candles (another size or source through Sourced), so EMA 50 daily
   crosses above SMA 200 daily when it was at or below it at the last close and above it at this one; the rule checks at the finest of the
@@ -677,10 +678,14 @@ class Worth:
 
     def step(self, t, fills, price):
         """The value at the close `t`: `fills` {instrument: its book's fills (in order)}, `price(instrument)` its close at t."""
-        new = sorted([(f["t"], 0 if self._leaves(n, f) else 1, n, f) for n, fs in fills.items() for f in fs[self.seen.get(n, 0):] if f["t"] <= t],
-                     key=lambda x: (x[0], x[1]))                    # in time order; at one moment a leaving fill before an entry
+        now = []                                                     # A BOOK'S FILLS COME IN TIME ORDER: those since the last step's, up to this close, each read once (2026-12-16: every fill recounted at every close - a chart's rule over its whole history was quadratic in its candles)
         for n, fs in fills.items():
-            self.seen[n] = sum(1 for f in fs if f["t"] <= t)
+            k = self.seen.get(n, 0)
+            while k < len(fs) and fs[k]["t"] <= t:
+                now.append((n, fs[k]))
+                k += 1
+            self.seen[n] = k
+        new = sorted([(f["t"], 0 if self._leaves(n, f) else 1, n, f) for n, f in now], key=lambda x: (x[0], x[1]))   # in time order; at one moment a leaving fill before an entry
         start = sum(lg["eq"] for lg in self.legs.values())          # the legs held at the close before, as they stood then
         done = 0.0                                                   # what the legs that left in this candle were worth at their leaving fills
         left = None                                                  # the position's value at the fills that closed the last of it in this candle
@@ -835,7 +840,6 @@ class Rule(CS.CandleStrategy):
                 if k in self._whole:
                     self._whole[fk] = ([], [])
         self._perm = {(k, size): I.outers_of(chain) for k, sizes in self._per.items() for size, chain in sizes.items()}   # the line's averages, stepped on its candles' shares (indicators.over)
-        self._shares = {}                                           # (its size, the size named, a candle's end) -> its share: the calendar's, kept
         self._steps = []                                            # the moments of those closes
         self._shist = {s: [] for s in self.swing_src}               # each swings indicator's state, likewise
         self._ev = {}
@@ -917,23 +921,13 @@ class Rule(CS.CandleStrategy):
 
     def _share_of(self, src, t_end, size):
         """A CANDLE'S SHARE OF A CANDLE OF `size` (2026-10-18): the trading minutes of the line's candle ended at t_end over the minutes of
-        the candle of `size` it lies in - of each it overlaps, its part, added up (a 1-week candle holds five 1-day candles: 5)."""
+        the candle of `size` it lies in - of each it overlaps, its part, added up (a 1-week candle holds five 1-day candles: 5). The
+        calendar's fact, asked of the calendar (exchange_time.share: each candle's computed once, in arrays, never at a decision)."""
         import candles as _cn
         res = word_res(src, self.cres)
-        key = (res, size, int(t_end))
-        got = self._shares.get(key)
+        got = XT.share(self._cal, int(t_end) - 1, res, size, _cn.FINEST, _cn.SESSION)
         if got is None:
-            sp = XT.span(self._cal, int(t_end) - 1, res)
-            if sp is None:
-                raise ValueError("a candle of %s ending %s lies in no trading day" % (res, XT.wall(int(t_end))))
-            a, b = sp
-            mins = lambda x, y: XT.count(self._cal, x, y, _cn.FINEST, _cn.SESSION)
-            got = 0.0
-            for pa, pb in XT.spans(self._cal, a, b, size, _cn.SESSION):
-                tot = mins(pa, pb)
-                if tot:
-                    got += mins(max(a, pa), min(b, pb)) / tot
-            self._shares[key] = got
+            raise ValueError("a candle of %s ending %s lies in no trading day" % (res, XT.wall(int(t_end))))
         return got
 
     def _mark(self):
@@ -1810,6 +1804,25 @@ def _rig_worth(chk, cal, DAY, tape_of):
     w = Worth()
     v = [w.step(10, {"A": [F(5, "BUY", 1, 100), F(15, "SELL", 1, 120)]}, {"A": 110}.get)]
     chk("...THE DOOR: the value at a close reads the fills up to it - a sale after the close does not move it", near(v[0], 110) and "A" in w.legs, v)
+
+    class Read_(list):                                                  # a book that counts the fills read out of it
+        n = 0
+
+        def __iter__(self):
+            for f_ in list.__iter__(self):
+                Read_.n += 1
+                yield f_
+
+        def __getitem__(self, k_):
+            got_ = list.__getitem__(self, k_)
+            Read_.n += len(got_) if isinstance(k_, slice) else 1
+            return Read_(got_) if isinstance(k_, slice) else got_
+    bk_ = Read_(F(10 * j_ + 5, "BUY" if j_ % 2 == 0 else "SELL", 1, 100 + j_) for j_ in range(200))
+    w, Read_.n = Worth(), 0
+    for j_ in range(400):
+        w.step(5 * j_ + 10, {"A": bk_}, {"A": 100.0}.get)
+    chk("A BOOK'S FILLS ARE READ ONCE AS THE CLOSES PASS THEM (2026-12-16: every fill recounted at every close - a chart's rule over its whole history quadratic in its candles): 400 closes over a book of 200 fills read %d fills (each once, and one look past the close at each), flat after its last sale" % Read_.n,
+        Read_.n <= 2 * len(bk_) + 400 and w.v is None and len(w.vals) == 400, Read_.n)
 
     def stretched(Wc):                                                  # WHAT IS HELD TOGETHER IS A STRETCH: the hand's boundaries, values and results of each case, for a Worth made by Wc
         sh = lambda w_: [(x_["a"], x_["b"], x_["legs"], [round(y_, 9) for y_ in x_["vals"]], round(x_["result"], 9), x_["open"]) for x_ in w_.stretches]
@@ -3248,6 +3261,37 @@ def _selftest():
     got_d = [(XT.wall(f["t"])[5:16], f["side"]) for f in rd_["result"].fills]
     chk("...ON CANDLES OF THE SIZE IT NAMES THE NUMBER IS ITSELF: 1-day candles - day 1's 0.45 M above 0.39 (bought at day 2's open, sold after one candle at day 3's); day 3's "
         "0.342 M not above", got_d == [(d3[1][5:] + " 09:30", "BUY"), (d3[2][5:] + " 09:30", "SELL")], got_d)
+    walk_ = {"in": 0, "walked": 0}                                  # the calendar walked (spans / count) while a candle's share was asked: never, at a decision
+    was_ = (Rule._share_of, XT.spans, XT.count)
+
+    def asked_(self_, *a_):
+        walk_["in"] += 1
+        try:
+            return was_[0](self_, *a_)
+        finally:
+            walk_["in"] -= 1
+
+    def counted_(f_):
+        def g_(*a_, **k_):
+            walk_["walked"] += 1 if walk_["in"] else 0
+            return f_(*a_, **k_)
+        return g_
+    Rule._share_of, XT.spans, XT.count = asked_, counted_(XT.spans), counted_(XT.count)
+    try:
+        cal._ns_shares.clear()
+        made_, runs_ = [XT.SHARES_MADE[0]], []
+        for _ in range(2):
+            runs_.append(run_rule("T", sma_rule, tape_h, cal, res=H1, end=_rig_end(cal, d3[-1]))[0])
+            made_.append(XT.SHARES_MADE[0])
+    finally:
+        Rule._share_of, XT.spans, XT.count = was_
+    steps_ = len(runs_[0]["cols"]["t"])
+    first_, again_ = made_[1] - made_[0], made_[2] - made_[1]
+    chk("A CANDLE'S SHARE IS THE CALENDAR'S, COMPUTED ONCE (2026-12-16: a chart's rule chip spent seconds walking the calendar for each candle's share, again in every run): "
+        "two runs of the hourly rule over %d decisions walk the calendar at no decision; the first has the calendar compute every candle of its days once (%d, in arrays), "
+        "the second none - and both decide the same" % (steps_, first_),
+        walk_["walked"] == 0 and steps_ > 10 and first_ > 0 and again_ == 0 and [f["t"] for f in runs_[0]["result"].fills] == [f["t"] for f in runs_[1]["result"].fills] == [f["t"] for f in rs_["result"].fills],
+        (walk_, steps_, made_))
     import groups as _gp_r
     T_r = _gp_r.tag({"g": "sector", "set": "sp500"})
     ratio_r = "close~s/" + DAY + "~/~othersgeo" + T_r + "~s/" + DAY

@@ -11932,6 +11932,26 @@
     }
     log(ok, NAME, note);
   });
+  await step("a rule chip made whole answers inside three seconds: on AAPL's 1-hour chart from 2018, a rule never asked before reading SMA 20 of volume per 1-day candle - its run made whole, its server's own time for it under 3 s, its trades drawn", async () => {
+    const NAME = "a rule chip made whole answers inside three seconds: on AAPL's 1-hour chart from 2018, a rule never asked before reading SMA 20 of volume per 1-day candle - its run made whole, its server's own time for it under 3 s, its trades drawn";
+    let ok = false, note = "";
+    try {
+      const day = "1D", size = "1h";                                 // the size the number is per, and the chart's candle: the slowest setting the measure found that a made-whole run answers in time
+      const num = 30 + (Date.now() % 9973) / 10000;                  // A RULE NEVER ASKED BEFORE: no kept run of it anywhere, so its run is made whole (2026-12-16: a chip made whole after every landing)
+      const rule = { buy: [{ exec: "next_open", while: [{ src: "sma:20(volume)", what: "above", obj: { num, per: day } }, { src: "close", what: "above", obj: { src: "sma:50" } }] }],
+                     sell: [{ exec: "next_open", while: [{ src: "close", what: "below", obj: { src: "sma:50" } }] }] };
+      const spec = "rule:" + btoa(JSON.stringify(rule)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      const t0 = Date.UTC(2018, 0, 2), w0 = performance.now();
+      const r = await fetch("/indicators?" + seriesQuery(ID.AAPL, size, t0) + "&eth=0&ind=" + encodeURIComponent(spec));
+      const wall = Math.round(performance.now() - w0), work = +r.headers.get("X-Ask-Work"), e = await r.json();
+      if (!e || e.error) { throw new Error("the server's reply: " + (e && e.error)); }
+      const meta = (e.meta || {})[spec] || {}, rects = (e.rects || {})[spec] || [], sig = (e.cols || {})[spec + ":sig"] || [];
+      const drawn = !meta.error && rects.length >= 20 && sig.length === e.n && e.n > 10000 && meta.decides === size;
+      ok = drawn && work > 0 && work <= 3000;
+      note = (meta.error ? "refused: " + meta.error + " · " : "") + e.n + " candles, decided at " + meta.decides + ", " + rects.length + " trades drawn · the server's own time for the ask " + Math.round(work) + " ms (the page's wall " + wall + " ms)";
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    log(ok, NAME, note);
+  });
   await step("a pullback strategy built in the editor: three red candles on each of the last 3, the trailing stop since entry, the candles held - every trade where the served candles say, by hand", async () => {
     const NAME = "a pullback strategy built in the editor: three red candles on each of the last 3, the trailing stop since entry, the candles held - every trade where the served candles say, by hand";
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker;
