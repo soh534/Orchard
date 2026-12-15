@@ -1742,7 +1742,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         for _ in range(20 if gone is None else 1):                    # a child binds within a second of its start; a release refusing has gone
             try:
                 with urllib.request.urlopen(url, timeout=None if _family(self.path, "/backtest", "/book", "/indicators") else 600) as r:
-                    self._ask_code = r.headers.get("X-Orchard-Code"), r.headers.get("X-Orchard-Made")
+                    self._ask_code = r.headers.get("X-Orchard-Code"), r.headers.get("X-Orchard-Made"), r.headers.get("X-Orchard-Fell")
                     self._ask_split = json.loads(r.headers.get("X-Ask-Split") or "null")
                     self._ask_child = (r.headers.get("X-Ask-Work") or 0, r.headers.get("X-Ask-Ended") or time.time())
                     body = r.read()
@@ -1754,7 +1754,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     self.wfile.write(body)
                     return
             except urllib.error.HTTPError as e:            # a real reply with an error status: relay it verbatim
-                self._ask_code = e.headers.get("X-Orchard-Code"), e.headers.get("X-Orchard-Made")
+                self._ask_code = e.headers.get("X-Orchard-Code"), e.headers.get("X-Orchard-Made"), e.headers.get("X-Orchard-Fell")
                 self._ask_split = json.loads(e.headers.get("X-Ask-Split") or "null")
                 self._ask_child = (e.headers.get("X-Ask-Work") or 0, e.headers.get("X-Ask-Ended") or time.time())
                 body = e.read()
@@ -3484,9 +3484,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Expires", "0")
         if _LEAVING.is_set():                            # this server has left the port: the page's next ask opens a connection to the version that holds it
             self.send_header("Connection", "close")
-        code, made = getattr(self, "_ask_code", None) or (_CODE_NAME, _kept_made())
+        code, made, fell = getattr(self, "_ask_code", None) or (_CODE_NAME, _kept_made(), kept.FELL[0])
         self.send_header("X-Orchard-Code", code)
         self.send_header("X-Orchard-Made", str(made))
+        self.send_header("X-Orchard-Fell", str(fell))   # how many kept stages that process found moved by what they read (kept.FELL): a stage falling at every ask is seen
         self.send_header("X-Orchard-Page-Current", _current_page())
         if getattr(self, "_ask0", None) is not None:     # THE SERVER'S OWN TIME ON EVERY REPLY (2026-11-04): X-Ask-Work, what the ask cost its thread (ms, the child's when it was forwarded), and X-Ask-Ended, the moment it was ready to go: what the suite's waits spend and a cancel is judged by
             work, ended = self._ask_child or ((time.thread_time() - self._ask0[1]) * 1000, time.time())

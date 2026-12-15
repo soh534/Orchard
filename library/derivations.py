@@ -212,6 +212,11 @@ def count(done, total):
     _prog(getattr(_TL, "job", None), done, total)
 
 
+def counting():
+    """Does a long loop on this thread own the job's number (count)? A wait below it says nothing over that number."""
+    return getattr(_TL, "counted", False)
+
+
 def tick(done, total):
     """A checkpoint inside any long loop: progress for the bar, and the raise when the bound job was cancelled. Nothing bound = nothing. Under a loop that counts (count) the number stays that loop's."""
     if getattr(_TL, "counted", False):
