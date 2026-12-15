@@ -13833,8 +13833,11 @@
     const hover = el.title;
     if (!/data → .* · syncing · the universes' cube at one week: 812 of 2455 names.* · \+2$/.test(t)
         || !hover.includes(" — the universes' cube at one week: laying from nothing, 812 of 2455 names, since 09:00:00 — the pass: sync, 3 of 9 sessions, since 09:05:00 — the saved strategies' books: since 09:06:00")) { bad.push("the work under way, one order: " + t + " | " + hover); }
-    t = render(Object.assign({}, base, { state: "current", world_through: last, shows: { session: last, from: "world" }, shows_said: last, work: [books], store: { expected: 2167, present: 2167, missing: 0, through: last } }));
-    if (t !== "● data → " + last + " · +1") { bad.push("a piece with no count: only +1 on the face: " + t); }
+    const files = piece("the store's files", null, 0, 0, null, now.slice(0, 11) + "09:07:00");
+    t = render(Object.assign({}, base, { state: "current", world_through: last, shows: { session: last, from: "world" }, shows_said: last, work: [books, files], store: { expected: 2167, present: 2167, missing: 0, through: last } }));
+    if (t !== "● data → " + last + " · the saved strategies' books · +1") { bad.push("pieces with no count: the first named by its words, then +1: " + t); }
+    t = render(Object.assign({}, base, { state: "current", world_through: last, shows: { session: last, from: "world" }, shows_said: last, work: [], store: { expected: 2167, present: 2167, missing: 0, through: last } }));
+    if (t !== "● data → " + last) { bad.push("idle: nothing of the work on the face: " + t); }
     t = render(Object.assign({}, base, { state: "building", world_through: last, shows: { session: last, from: "world" }, shows_said: last, store: { expected: 2168, present: 2168, missing: 0, through: "2099-01-01" } }));
     if (!/building the dataset \(through 2099-01-01\)/.test(t)) { bad.push("building: " + t); }
     t = render(Object.assign({}, base, { state: "current", world_through: last, shows: { session: last, from: "world" }, shows_said: last, store: { expected: 2167, present: 2167, missing: 0, through: last } }));

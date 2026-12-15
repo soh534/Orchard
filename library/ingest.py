@@ -32,6 +32,7 @@ a data problem — the report carries errors — but a fetcher that keeps failin
 """
 
 import fileio
+import contextlib
 import datetime as dt
 import json
 import os
@@ -668,10 +669,17 @@ def candle_work(size, stretches, arch=None, now_t=None, cal=None, now_s=None, ki
     return (missing if "missing" in kinds else []) + (recent if "recent" in kinds else []) + ([w for _seen, w in old] if "old" in kinds else [])
 
 
-def live_market(size, cal=None, fetch=None):
+def _unasked(work):
+    """An ask nobody keeps a list of (a caller with no work under way to say: a rig, a reader)."""
+    return contextlib.nullcontext()
+
+
+def live_market(size, cal=None, fetch=None, piece=_unasked):
     """THE WHOLE MARKET'S REPLY FOR THE SESSION UNDER WAY, BROUGHT CURRENT (2026-11-01; 2026-11-04, one file on the machine): asked again once older than the feed's candle length and laid as the store's one reply (candle_store.put_reply), which every
     process maps and every name's session under way is a slice of; the refresh's feed is its one asker (live_feed), one at a time across processes. -> (the trading day, asked_at), or None when today is no trading day, the hour is one no candle can
-    arrive in, the day is settled in the pack or the instance is frozen. `fetch(archive size, scope)`: the ask (a rig's stand-in)."""
+    arrive in, the day is settled in the pack or the instance is frozen. `fetch(archive size, scope)`: the ask (a rig's stand-in). `piece(work)`: its
+    caller's work under way (the refresh's doing) - A PIECE IS BORN WHERE THE VENDOR IS ASKED, around the ask and its laying alone: a look that finds
+    the reply current, no candle able to arrive, the day held or the instance frozen asks nothing and is no work."""
     import candle_store as cs
     if XT.frozen():
         return None
@@ -692,17 +700,19 @@ def live_market(size, cal=None, fetch=None):
     with fileio.FileLock(cs.reply_lock(size)):
         if current() is not None:
             return current()
-        rep = (fetch or (lambda sz, sc: pf.candles(sz, sc, label, label, pf.key())))(cs.archive_size(size), pf.MARKET)
-        cands = pf.results(rep)
-        asked = int(rep["asked_at"] * XT.NS)
-        cs.put_reply(size, label, pa[0], asked, [c["T"] for c in cands], cs.encode(cands, size, "the feed %s" % size, cal))
+        with piece("the market's reply"):
+            rep = (fetch or (lambda sz, sc: pf.candles(sz, sc, label, label, pf.key())))(cs.archive_size(size), pf.MARKET)
+            cands = pf.results(rep)
+            asked = int(rep["asked_at"] * XT.NS)
+            cs.put_reply(size, label, pa[0], asked, [c["T"] for c in cands], cs.encode(cands, size, "the feed %s" % size, cal))
     return label, asked
 
 
-def live_feed(cal=None, fetch=None):
-    """THE MARKET'S REPLIES KEPT CURRENT: each size kept as whole-market replies brought up (live_market). The refresh's own, a step at a time; a reader asks nothing."""
+def live_feed(cal=None, fetch=None, piece=_unasked):
+    """THE MARKET'S REPLIES KEPT CURRENT: each size kept as whole-market replies brought up (live_market), each ask a piece of `piece`'s caller's
+    work. The refresh's own, a step at a time; a reader asks nothing."""
     import candle_store as cs
-    return {size: live_market(size, cal, fetch) for size in cs.sizes() if cs.market(size)}
+    return {size: live_market(size, cal, fetch, piece) for size in cs.sizes() if cs.market(size)}
 
 
 def live_tail(size, scope, cal=None, fetch=None):

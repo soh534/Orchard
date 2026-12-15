@@ -406,8 +406,7 @@ def _feed():
             said = None
             while True:
                 try:
-                    with doing("the market's reply"):
-                        ingest.live_feed()
+                    ingest.live_feed(piece=doing)                  # a piece of the work only while the vendor is asked (ingest.live_market)
                     said = None
                     rounds.said("refresh feed", None)
                 except Exception as e:
@@ -1111,7 +1110,7 @@ def _selftest():
         steps, said_f = [], []
         real_lf, real_ne, real_look = ingest.live_feed, globals()["note_error"], FEED_LOOK
 
-        def rig_feed():
+        def rig_feed(piece=None):
             steps.append(1)
             if len(steps) <= 3 or len(steps) == 5:
                 raise RuntimeError("Polygon 503 (rigged feed)")
