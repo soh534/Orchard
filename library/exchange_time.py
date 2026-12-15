@@ -19,6 +19,8 @@ stores, the trader, the server). ONE source for every exchange-time fact:
   stretch / stretches   THE ONE DOOR where a person's or an outside source's date becomes a stretch of moments (a trading day's start to
                 a trading day's end) - one pair, or many at once.
   span / spans  THE ONE CUT: the candle of any size holding a moment (a week's or a month's stretch is the candle holding it).
+  shares / share   A CANDLE'S SHARE OF THE CANDLES OF A SIZE (the trading minutes it holds of each it overlaps, added up): for many
+                candles at once, and for the candle holding one moment, read from the calendar's own table (each candle computed once).
   words         a size as a person says it ('15m' -> '15 minutes').
 
 Nothing else in the code may compute an exchange-time offset, a session's hours, a holiday, a week or a month (the 2026-10-02 rule:
@@ -246,6 +248,7 @@ def _day_arrays(cal):
     if getattr(cal, "_ns", None) is None:
         cal._ns = cal.part_arrays()
         cal._ns_groups = {}
+        cal._ns_shares = {}
     return cal._ns
 
 
@@ -837,6 +840,111 @@ def spans(cal, t0, t1, size, parts=(True, True, True)):
     return out
 
 
+def _begun_before(cal, t, size, parts):
+    """HOW MANY SLOTS OF A SIZE OF FIXED LENGTH BEGAN BEFORE EACH MOMENT of `t` (an array), counted from the calendar's first day over the
+    parts shown - count()'s running sum: count(cal, x, y, size, parts) == _begun_before(y) - _begun_before(x), for many moments at once."""
+    import numpy as np
+    n, unit = size_of(size)
+    if unit.length is None:
+        raise ValueError("the slots begun before a moment are counted for a size of fixed length: %r" % (size,))
+    w = int(n * unit.length)
+    pre, op, cl, post = _day_arrays(cal)
+    t = np.asarray(t, dtype=np.int64)
+    k = np.searchsorted(pre, t, side="right") - 1                      # the last trading day begun by each moment
+    kk = np.clip(k, 0, None)
+    total = np.zeros(t.shape, dtype=np.int64)
+    for on, A, B in zip(parts, (pre, op, cl), (op, cl, post)):
+        if not on:
+            continue
+        A, B = A.astype(np.int64), B.astype(np.int64)
+        J = np.where(B > A, -((-(B - A)) // w), 0)                     # the part's slots each day, the last cut short by its end
+        before = np.concatenate(([0], np.cumsum(J)))                  # the part's slots in the days before day k
+        inside = np.clip(t - A[kk], 0, np.maximum(B[kk] - A[kk], 0))  # how far into the part of its own day the moment lies
+        total += np.where(k >= 0, before[kk] + (-((-inside) // w)), 0)
+    return total
+
+
+def _slot_arrays(cal, d0, d1, size, parts):
+    """THE CANDLES OF A SIZE HOLDING THE TRADING DAYS [d0, d1) as arrays (starts, ends), in order: a fixed length the slots of those days
+    in the parts shown (span's cut, _day_slots'), a size made of trading days the candles holding them (whole)."""
+    import numpy as np
+    n, unit = size_of(size)
+    pre, op, cl, post = _day_arrays(cal)
+    if unit.length is None:
+        number, first, last = _groups(cal, unit, n)
+        g = np.arange(int(number[d0]), int(number[d1 - 1]) + 1)
+        return pre[first[g]].astype(np.int64), post[last[g]].astype(np.int64)
+    w = int(n * unit.length)
+    S, E = [], []
+    for on, A, B in zip(parts, (pre, op, cl), (op, cl, post)):
+        if not on:
+            continue
+        a, b = A[d0:d1].astype(np.int64), B[d0:d1].astype(np.int64)
+        J = np.where(b > a, -((-(b - a)) // w), 0)
+        j = np.arange(int(J.sum()), dtype=np.int64) - np.repeat(np.cumsum(J) - J, J)   # each slot's place in its day's part
+        s = np.repeat(a, J) + j * w
+        S.append(s)
+        E.append(np.minimum(s + w, np.repeat(b, J)))
+    S, E = np.concatenate(S), np.concatenate(E)
+    o = np.argsort(S, kind="stable")                                   # the parts never overlap: by their starts they are in time order
+    return S[o], E[o]
+
+
+def shares(cal, a, b, size, fine, parts):
+    """A CANDLE'S SHARE OF THE CANDLES OF A SIZE (2026-10-18, rule_strategy's "a number per a candle size"; its one definition 2026-12-16):
+    for candles [a, b) (arrays of moments), the slots of `fine` in `parts` (the trading minutes) each holds of every candle of `size` it
+    overlaps (spans' cut, the parts shown), over that candle's own - added up in their order: a 4h candle its part of the 1-day candle
+    holding it, a 1-week candle the 1-day candles it holds (5). A candle of `size` with none of them counts nothing. Many candles at once:
+    the larger candles and their minutes are read once, in arrays."""
+    import numpy as np
+    a, b = np.asarray(a, dtype=np.int64), np.asarray(b, dtype=np.int64)
+    out = np.zeros(len(a), dtype=np.float64)
+    if not len(a):
+        return out
+    pre, _op, _cl, post = _day_arrays(cal)
+    d0 = int(np.searchsorted(post, int(a.min()), side="right"))
+    d1 = int(np.searchsorted(pre, int(b.max()), side="left"))
+    if d1 <= d0:
+        return out
+    PS, PE = _slot_arrays(cal, d0, d1, size, parts)
+    tot = _begun_before(cal, PE, fine, parts) - _begun_before(cal, PS, fine, parts)
+    p0 = np.searchsorted(PE, a, side="right")                         # the first candle of `size` ending after the candle's start
+    p1 = np.searchsorted(PS, b, side="left")                          # past the last one begun before its end
+    for j in range(int((p1 - p0).max())):                             # in their order: the sum is the one a walk over them makes
+        i = np.nonzero(p0 + j < p1)[0]
+        q = p0[i] + j
+        x, y = np.maximum(a[i], PS[q]), np.minimum(b[i], PE[q])
+        m = _begun_before(cal, y, fine, parts) - _begun_before(cal, x, fine, parts)
+        ok = tot[q] > 0
+        out[i[ok]] += m[ok] / tot[q][ok]
+    return out
+
+
+SHARE_DAYS = 64                                                       # the trading days a table of shares is computed for at once
+SHARES_MADE = [0]                                                     # the candles whose share the calendar has computed (the rule rig reads it)
+
+
+def share(cal, t, res, size, fine, parts):
+    """THE SHARE OF THE CANDLE OF `res` HOLDING THE MOMENT t (shares) - read from the calendar's own table: the first ask in a stretch of
+    SHARE_DAYS trading days computes the share of every candle of `res` holding them at once, kept on the calendar beside its groups, so a
+    run reading one candle at a time asks the calendar a lookup, and each candle's share is computed once in the process. None for a
+    moment in no trading day."""
+    import numpy as np
+    k = day_of(cal, t)
+    if k < 0:
+        return None
+    key = (res, size, fine, tuple(parts), k // SHARE_DAYS)
+    got = cal._ns_shares.get(key)
+    if got is None:
+        d0 = (k // SHARE_DAYS) * SHARE_DAYS
+        S, E = _slot_arrays(cal, d0, min(d0 + SHARE_DAYS, len(cal.dates)), res, EVERY_PART)
+        got = cal._ns_shares[key] = (S, E, shares(cal, S, E, size, fine, parts))
+        SHARES_MADE[0] += len(S)
+    S, E, sh = got
+    i = int(np.searchsorted(S, int(t), side="right")) - 1
+    return float(sh[i]) if i >= 0 and int(t) < int(E[i]) else None
+
+
 def now_ns():
     """Now, as a moment (a whole nanosecond since the epoch)."""
     return inst(now())
@@ -1152,6 +1260,38 @@ def _selftest():
                 if got and (back(cal, t1, len(got), sz, parts, pool) != got[0][0] or forward(cal, t0, len(got), sz, parts, pool) != got[-1][1]):
                     bad.append(("walk", d0, sz, parts, pool))
     chk("counted = listed, and walking back / forward over the listed slots lands on their ends: 60 random stretches x 7 sizes x 3 part settings", not bad, bad[:4])
+    bad = []
+    for _ in range(60):
+        k0_ = rg.randrange(cal.index("2024-01-02"), cal.index("2026-09-01"))
+        t0, t1 = (et(cal.dates[k_], "%02d:%02d" % (rg.randrange(0, 24), rg.choice((0, 7, 30, 59)))) for k_ in (k0_, k0_ + rg.choice((0, 0, 1, 30))))
+        for sz in ("1m", "15m", "1h", "4h"):
+            for parts in (SES, EVERY_PART, (True, False, True)):
+                bb = _begun_before(cal, [t0, t1], sz, parts)
+                if t1 > t0 and int(bb[1] - bb[0]) != count(cal, t0, t1, sz, parts):
+                    bad.append((wall(t0), wall(t1), sz, parts, int(bb[1] - bb[0]), count(cal, t0, t1, sz, parts)))
+    chk("THE COUNT'S RUNNING SUM: the slots begun before t1 less those begun before t0 are count()'s slots in [t0, t1) - 60 random stretches x 4 fixed lengths x 3 part settings", not bad, bad[:4])
+    fine_, sizes_ = (size_named(1, "minute"),), [size_named(n_, u_) for n_, u_ in ((15, "minute"), (1, "hour"), (4, "hour"), (1, "day"), (1, "week"), (1, "month"), (30, "minute"))]
+    walked = lambda a_, b_, z_, f_: sum([count(cal, max(a_, pa), min(b_, pb), f_, SES) / count(cal, pa, pb, f_, SES) for pa, pb in spans(cal, a_, b_, z_, SES) if count(cal, pa, pb, f_, SES)], 0.0)   # the definition walked by hand: each candle of z_ it overlaps, in order
+    d_a, d_b = cal.index("2025-11-20"), cal.index("2025-12-10")          # Thanksgiving's early close and a month's end among them
+    bad, n_sh = [], 0
+    for res_ in sizes_[:6]:
+        S_, E_ = _slot_arrays(cal, d_a, d_b, res_, EVERY_PART)
+        for z_ in sizes_[1:]:
+            for f_ in fine_:
+                got_ = shares(cal, S_, E_, z_, f_, SES)
+                for i_ in range(len(S_)):
+                    one_ = share(cal, int(S_[i_]), res_, z_, f_, SES)
+                    want_ = walked(int(S_[i_]), int(E_[i_]), z_, f_)
+                    n_sh += 1
+                    if not (got_[i_] == want_ == one_):
+                        bad.append((res_, z_, wall(int(S_[i_])), float(got_[i_]), one_, want_))
+    chk("A CANDLE'S SHARE OF THE CANDLES OF A SIZE: shares() and share() (the calendar's table) equal, to the last bit, the walk over each candle of the size it overlaps - "
+        "every candle of 15m, 1h, 4h, 1D, 1W and 1M holding 2025-11-20 .. 12-10 (Thanksgiving's early close, a month's end), per 1h, 4h, 1D, 1W, 1M and 30m (%d shares)" % n_sh,
+        not bad and n_sh > 2000, bad[:4])
+    H_, D_, W_ = sizes_[1], sizes_[3], sizes_[4]
+    sh_h, sh_w, sh_p, sh_s = (share(cal, et(d_, hm_), r_, D_, fine_[0], SES) for d_, hm_, r_ in (("2025-11-28", "12:40", H_), ("2025-11-25", "12:10", W_), ("2025-11-25", "08:10", H_), ("2025-11-29", "12:00", H_)))
+    chk("...BY HAND: the 12:30 hour of the day after Thanksgiving (an early close at 13:00) is 30 of its 210 minutes; Thanksgiving week holds four 1-day candles (4.0); a pre-market hour none; a Saturday no candle",
+        sh_h == 30 / 210 and sh_w == 4.0 and sh_p == 0.0 and sh_s is None, (sh_h, sh_w, sh_p, sh_s))
     menu = ["1D", "1W", "1h", "15m"]
     chosen, counts_ = pick(cal, et("2026-09-11", "00:00"), et("2026-10-10", "00:00"), menu, 300, SES)
     chk("the automatic size over a month of sessions: the hour (147 slots - the most under 300); the quarter-hour has 546; four weeks (the one begun before the stretch is not in it)",
