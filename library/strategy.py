@@ -898,7 +898,7 @@ def _keyed_run(cfg, cut):
     if uni:                                                                                # A RUN IS KEPT BY WHAT IT READ (2026-11-04): a rebuild of the world that moved no candle moves nothing; its slots are the book's accounting, no part of what each name did
         rule_ = _rule_of(cfg)
         kept_as = json.dumps({k_: v_ for k_, v_ in rule_.items() if k_ != "slots"}, sort_keys=True, default=str)
-        key = (KP.run_code(), run_read_id(rule_, cfg["res"], cut), ("reads", reads_key(cfg)), kept_as, str(cfg.get("own")))   # KEPT BY WHAT IT READ THROUGH THAT MOMENT (2026-11-13): a slot begun with nothing in it moves nothing, a candle it read moving moves it   # A KEPT RUN NAMES THE CODE THAT MADE IT (2026-11-05, proved red: a changed engine read 136 fills its own making has as 1,349, until the next candle moved the cut, and on the frozen world until the world moved)
+        key = (KP.run_code(), KP.KEPT_AS, run_read_id(rule_, cfg["res"], cut), ("reads", reads_key(cfg)), kept_as, str(cfg.get("own")))   # KEPT BY WHAT IT READ THROUGH THAT MOMENT (2026-11-13): a slot begun with nothing in it moves nothing, a candle it read moving moves it   # A KEPT RUN NAMES THE CODE THAT MADE IT (2026-11-05, proved red: a changed engine read 136 fills its own making has as 1,349, until the next candle moved the cut, and on the frozen world until the world moved)
     else:
         key = (one_read_id(cfg, cut), ("reads", reads_key(cfg))) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "spec", "own", "ticker", "col", "signalExec", "side"))
     answered.kept(key)                                                                     # THE RUN ANSWERS BY ITS KEY (answered.py): what it read is that key's, never the reader's own
@@ -914,7 +914,7 @@ def _keyed_run(cfg, cut):
             return _netflow_runs(cfg, src, cal, cut) + (cfg["res"],)  # net-flow follow decides at the chart's candles
         raise ValueError("unknown strategy %r" % cfg["strategy"])
     if uni:
-        return key, _shared_run(key, _run_path(kept_as, reads_key(cfg), KP.run_code()), make)
+        return key, _shared_run(key, _run_path(kept_as, reads_key(cfg), KP.run_code() + KP.KEPT_AS), make)
     with KP.holding() as held:
         out = _HeldRun(make(), held)
     return key, _RUNS.put(key, out)
@@ -964,7 +964,7 @@ def book_fills(spec, chart_res):
     cfg = {"strategy": "signal", "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": own, "own": None}
     ds = dq._load()
     cut = reads_through(own, XT.now_ns())                           # the moment its data reaches, as every run's
-    key = (KP.run_code(), run_read_id(rule, own, cut), ("reads", reads_key(cfg)), spec)   # kept by what it read through that moment
+    key = (KP.run_code(), KP.KEPT_AS, run_read_id(rule, own, cut), ("reads", reads_key(cfg)), spec)   # kept by what it read through that moment
     answered.kept(key)                                               # THE BOOK ANSWERS BY ITS KEY (answered.py)
     hit = _BOOKS.get(key)
     if hit is not None:

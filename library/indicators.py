@@ -2429,6 +2429,7 @@ def _kept_values(spec, ticker, res, eth, cands):
     latest = XT.inst(XT.now())
     key = ("indicator", ticker, res, eth, spec)
     seq = cs.fix_seq()                                           # noted before anything is read
+    clock = KP.world_clock()                                     # the world's too (kept.world_stood)
     at = KP.keep_moment(cal, latest)
     entry = KP.load(key)
     read = {(ticker, res)}
@@ -2453,7 +2454,8 @@ def _kept_values(spec, ticker, res, eth, cands):
         snap = (pickle.dumps(m, protocol=pickle.HIGHEST_PROTOCOL), len(ts))
     if entry is None or entry["keep_at"] != at or len(entry["ts"]) != snap[1]:   # kept again only when the kept moment moved or more candles ended by it (an unchanged entry was written - and the kept folder swept - on every ask: a third of the suite's server time, 2026-10-13)
         world_ids, files = KP.answered_keys(key, rec, at, before)
-        KP.put(key, {"key": key, "code": KP.run_code(), "seq": seq, "keep_at": at, "files": files, "world": world_ids, "reads": KP.reads_of(read, TL.StoreSource(), at), "machine": snap[0], "ts": ts[:snap[1]], "vals": vals[:snap[1]]})
+        if KP.world_stood(clock):
+            KP.put(key, {"key": key, "code": KP.run_code(), "seq": seq, "keep_at": at, "files": files, "world": world_ids, "reads": KP.reads_of(read, TL.StoreSource(), at), "machine": snap[0], "ts": ts[:snap[1]], "vals": vals[:snap[1]]})
     by = dict(zip(ts, vals))
     none_ = dict.fromkeys(outs0)
     return [by.get(c["t"], none_) for c in cands]
