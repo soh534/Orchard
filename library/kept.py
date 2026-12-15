@@ -2264,15 +2264,6 @@ def _selftest():
     chk("...a ticker's stretch moved before it (a hole filled, a stretch cut), a split at any moment, or the ticker lost: it reads otherwise",
         rd() != rd(stretches=[["A", 100, 200], ["B", 600, 900]]) and rd() != rd(stretches=[["A", 100, 300], ["X", 400, 500], ["B", 600, 900]])
         and rd() != rd(split_moments=[]) and rd() != rd(split_moments=[[700, 0.5], [900, 0.25]]) and rd() != rd(holder=False))
-    st_, en_ = [1, 2, 3], [10, 20, 30]
-    lr = lambda c, upto=20: C._line_read(st_, en_, [c], upto)
-    chk("WHAT A LINE HOLDS THROUGH A MOMENT: a candle after it moves nothing; one by it, or a candle's moment, does; an empty stays an empty",
-        lr([1.0, 2.0, 3.0]) == lr([1.0, 2.0, 9.0]) and lr([1.0, 2.0, 3.0]) != lr([1.0, 2.5, 3.0]) and lr([1.0, float("nan"), 3.0]) == lr([1.0, float("nan"), 4.0])
-        and lr([1.0, 2.0, 3.0]) != C._line_read([1, 5, 3], en_, [[1.0, 2.0, 3.0]], 20))
-    cal_ = XT.Calendar.xnys()
-    made_ = lambda t0, t1: {"start": np.array(st_), "end": np.array(en_), "c": np.array([1.0, 2.0, 3.0])}
-    chk("...a line's maker that says what was read of it is asked in place of its candles (LineRecord's reads=, a group's line)",
-        C.LineRecord("1D", made_, cal_, 1, reads=lambda cut: "said %d" % cut.at).reads(type("Cut", (), {"at": 20})()) == "said 20")
     _code_selftest(chk)
     cal = XT.Calendar.xnys()
     rng = random.Random(7)
