@@ -1962,7 +1962,7 @@ def _accessor_selftest(chk):
             mk_asks.append((sz, sc))
             raise RuntimeError("the vendor refused (rigged)")
         try:
-            _ingm.live_market("1D", cal, fails_, piece_)
+            _ingm.live_market(list(fed2_)[0], cal, fails_, piece_)           # the size the feed just asked
             raised_ = None
         except RuntimeError as ex_:
             raised_ = str(ex_)
