@@ -12998,14 +12998,21 @@
       const sizeWords = "measure moved to " + METRICS.dollarvol.label + " - " + METRICS.marketcap.label + " is " + why, colorWords = "color moved to " + METRICS.return.label + " - " + METRICS.pe.label + " is " + why;
       const words0 = said(), wb = box($("mapMoved")), sb = box($("sizeMetric")), bar = box($("mapBar"));
       const saidAt = words0 === sizeWords + "\n" + colorWords && wb.height > 0 && Math.abs(wb.left - sb.left) < 1 && wb.top >= bar.bottom && getComputedStyle($("mapMoved")).position === "absolute";   // at the menu, under the bar, outside the flow
+      paint();
+      const stood = said() === words0;   // the frame after: the words stand
+      const tile = $("map").querySelector("g.leaf");
+      if (tile) { tile.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); } paint();
+      const pressClears = !!tile && said() === "" && $("sizeMetric").value === "dollarvol" && $("colorMetric").value === "return";
+      set("mapUniverse", "sp500"); set("sizeMetric", "marketcap"); set("colorMetric", "pe"); set("mapUniverse", "sp500macro"); paint();
+      const again = said() === words0;   // a second move is said again
       set("sizeMetric", "return"); paint();
       const choseClears = said() === colorWords && Math.abs(box($("mapMoved")).left - box($("colorMetric")).left) < 1;
       set("mapUniverse", "sp500"); paint();
       const giveBack = [...FUND_METRICS].every(k => optsSay(k, null)) && said() === "" && box($("mapMoved")).height === 0;
       set("sizeMetric", "marketcap");
       const drawn = await mapFrameIs(() => { paint(); return mapStamp("size") === "marketcap" && $("map").querySelectorAll("g.leaf").length > 400; }, 120000);
-      ok = inList && moved && saidAt && choseClears && giveBack && drawn && said() === "";
-      note = "in the list, greyed with the reason=" + inList + " · moved to dollar volume / return=" + moved + " · said at the menu=" + saidAt + " ('" + words0.replace(/\n/g, " | ") + "', left " + Math.round(wb.left) + " vs the menu's " + Math.round(sb.left) + ", top " + Math.round(wb.top) + " vs the bar's bottom " + Math.round(bar.bottom) + ") · a person's choice clears its words=" + choseClears + " · the S&P 500 gives them back=" + giveBack + " · drawn by market cap=" + drawn + " (" + mapStamp("size") + ", " + $("map").querySelectorAll("g.leaf").length + " tiles)";
+      ok = inList && moved && saidAt && stood && pressClears && again && choseClears && giveBack && drawn && said() === "";
+      note = "in the list, greyed with the reason=" + inList + " · moved to dollar volume / return=" + moved + " · said at the menu=" + saidAt + " ('" + words0.replace(/\n/g, " | ") + "', left " + Math.round(wb.left) + " vs the menu's " + Math.round(sb.left) + ", top " + Math.round(wb.top) + " vs the bar's bottom " + Math.round(bar.bottom) + ") · they stand=" + stood + " · a press on a tile clears them, the menus kept=" + pressClears + " · a second move says them again=" + again + " · a person's choice clears its words=" + choseClears + " · the S&P 500 gives them back=" + giveBack + " · drawn by market cap=" + drawn + " (" + mapStamp("size") + ", " + $("map").querySelectorAll("g.leaf").length + " tiles)";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally {
       set("mapUniverse", was.uni); set("mapGroup", was.grp); set("sizeMetric", was.size); set("colorMetric", was.color);

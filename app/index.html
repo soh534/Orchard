@@ -575,7 +575,7 @@ window.addEventListener("unhandledrejection", e => {
   #mapBar { anchor-name: --map-bar; }
   #sizeMetric { anchor-name: --size-metric; }
   #colorMetric { anchor-name: --color-metric; }
-  #mapMoved { position: absolute; position-anchor: --size-metric; top: calc(anchor(--map-bar bottom) + 2px); left: anchor(left); right: 6px; width: fit-content; box-sizing: border-box; white-space: pre-line; overflow-wrap: anywhere; }   /* A MOVE THE PAGE MADE OF THE MEASURE, said at the menu it moved (the first moved, in the bar's order): outside the flow, so the bar and the stage are the same layout with its words or without; placed by the browser under the bar, from the menu's left edge, wrapped whole inside the pane's right edge */
+  #mapMoved { position: absolute; position-anchor: --size-metric; top: calc(anchor(--map-bar bottom) + 2px); left: anchor(left); right: 6px; width: fit-content; box-sizing: border-box; white-space: pre-line; overflow-wrap: anywhere; pointer-events: none; }   /* A MOVE THE PAGE MADE OF THE MEASURE, said at the menu it moved (the first moved, in the bar's order): outside the flow, so the bar and the stage are the same layout with its words or without; placed by the browser under the bar, from the menu's left edge, wrapped whole inside the pane's right edge */
   #mapMoved:empty, #mappane.fold #mapMoved { display: none; }
   .gfind { animation: gfindPulse 1.6s ease-in-out infinite; }
   @keyframes gfindPulse { 0%, 100% { stroke-opacity: 0.95; } 50% { stroke-opacity: 0.25; } }
@@ -9369,6 +9369,7 @@ uiView("the measure's move", () => {
   el.textContent = V.words;
   el.style.positionAnchor = V.at === "colorMetric" ? "--color-metric" : "--size-metric";
 });
+$("mappane").addEventListener("pointerdown", () => { for (const sel of Object.keys(MEASURE_SAYS)) { MEASURE_MOVED[sel] = null; } }, true);
 function mapWaitOf() {                              // THE MAP'S WAIT (drawn by the one wait): the server jobs it waits on, else what its frame waits for
   const jobs = Object.values(_jobs).filter(j => j.pane === "map"), M = treemapModel.value;
   if (jobs.length) { const p = jobs.find(j => j.total) || jobs[0]; return { what: jobs.map(j => j.label).join(" + "), done: p.done, total: p.total, at: p.at, said: p.said, left: p.left, since: Math.min(...jobs.map(j => j.since)) }; }
