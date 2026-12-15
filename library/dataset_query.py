@@ -378,8 +378,9 @@ def _record(f, mx):
 def _names(stretches, split_moments):
     """The views a read of a security's candles takes from its identity: labels (each ticker it carried, from and to as the calendar's
     dates), label (the ticker carried last), splits (as the calendar's dates)."""
-    return {"labels": [[lab, XT.wall(a)[:10], XT.wall(b - 1)[:10]] for lab, a, b in stretches], "label": stretches[-1][0],
-            "splits": [[XT.wall(t)[:10], fac] for t, fac in split_moments]}
+    cal = XT.Calendar.xnys()
+    return {"labels": [[lab, XT.label_at(cal, a), XT.label_at(cal, b - 1)] for lab, a, b in stretches], "label": stretches[-1][0],
+            "splits": [[XT.label_at(cal, t), fac] for t, fac in split_moments]}
 
 
 def identity_of(inputs):

@@ -119,10 +119,10 @@ def build_world(cal, seq):
         for (a, b), c in zip(lay, seq):
             rows += finest_rows(cal, a, b, c)
         for r in rows:
-            d = XT.at_ms(r["t"]).date().isoformat()
+            d = XT.label_at(cal, r["t"] * 1_000_000)
             by_month.setdefault((ticker, d[:7]), []).append(r)
             by_session.setdefault(d, {}).setdefault(ticker, []).append(r)
-        d0, d1 = XT.wall(lay[0][0])[:10], XT.wall(lay[-1][1] - 1)[:10]
+        d0, d1 = XT.label_at(cal, lay[0][0]), XT.label_at(cal, lay[-1][1] - 1)
         made[size] = (ticker + "@" + d0, ticker, d0, d1)
     for (ticker, month), rows in sorted(by_month.items()):
         y, m = map(int, month.split("-"))

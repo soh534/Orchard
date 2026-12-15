@@ -2301,8 +2301,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import exchange_time as _XT
             q = parse_qs(urlparse(self.path).query)
             cal = _XT.Calendar.xnys()
-            frm, today = (q.get("from") or [cal.dates[0]])[0], _XT.today()
-            ks = [k for k, d in enumerate(cal.dates) if frm <= d <= today]
+            frm, today = (q.get("from") or [cal.dates[0]])[0], _XT.begun_by(cal, _XT.now_ns())   # through the trading day begun by now (the calendar's today)
+            ks = [k for k, d in enumerate(cal.dates) if frm <= d and k <= today]
             pre, op, cl, post = (a // 1_000_000 for a in _XT.day_parts(cal))
             szs = [sz for sz in (q.get("sizes") or [""])[0].split(",") if sz]
             self._reply(json.dumps({"dates": [cal.dates[k] for k in ks], "pre": [int(pre[k]) for k in ks], "post": [int(post[k]) for k in ks],

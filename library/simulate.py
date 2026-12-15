@@ -566,8 +566,8 @@ def _src(whole, fine=()):
 
 
 def _rig_day(m):
-    """A fill's session (its open, a moment) as the rig's day."""
-    return XT.wall(m)[:10]
+    """A fill's session (its open, a moment) as the rig's day: the calendar's label of the day holding it."""
+    return XT.label_at(XT.Calendar.xnys(), m)
 
 
 def _selftest():
@@ -594,7 +594,7 @@ def _selftest():
         size = "1h"                                                  # decides at each hour's end inside the session
 
         def decide(self, door, book, state):
-            door.candles("T", _DAY).at(XT.wall(door.now())[:10])
+            door.candles("T", _DAY).at(XT.label_at(cal, door.now()))
             return Decision()
 
     class LeakFiner(LeakToday):
@@ -631,7 +631,7 @@ def _selftest():
 
         def decide(self, door, book, state):
             now = door.now()
-            today = XT.wall(now)[:10]
+            today = XT.label_at(cal, now)
             if today == dates[3] and XT.wall(now)[-5:] == "15:49" and book.pos == 0:
                 return Decision(place=(M.Order("BUY", "MOC", session=cal.open(today), why="at the close"),), state=state)
             return Decision(state=state)
@@ -784,7 +784,7 @@ def _selftest():
 
         def decide(self, door, book, state):
             now = door.now()
-            today = XT.wall(now)[:10]
+            today = XT.label_at(cal, now)
             if book.pos == 0 and not book.orders and today == dates[1]:
                 return Decision(place=(M.Order("BUY", "MOC", session=cal.open(today), why="turn"),), state=state)
             if book.pos > 0 and today == dates[5]:

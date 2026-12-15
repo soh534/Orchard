@@ -142,10 +142,6 @@ class Polygon:
             return {}
 
 
-def _ms_day(ms):
-    return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%Y-%m-%d")
-
-
 def latest_expected_session(now_utc=None):
     """The last session whose close has passed by the instance's now (exchange_time.now: the wall clock, or the moment an instance is pinned
     at - a session closing after it has not closed there); holidays and early closes by the exchange's own schedule (2026-10-02 - it was the
@@ -690,7 +686,7 @@ def live_market(size, cal=None, fetch=None, piece=_unasked):
     pa = XT.parts_at(cal, now - arc.FEED_DELAY)                        # the trading day the feed's reach lies in; None: no candle can arrive now
     if pa is None:
         return None
-    label = XT.wall(pa[0])[:10]                                        # that trading day as the feed and the store name it
+    label = XT.label_at(cal, now - arc.FEED_DELAY)                     # that trading day as the feed and the store name it: the calendar's label
     if label in (cs.market_state(size).get("held") or {}):
         return None
 
@@ -732,7 +728,7 @@ def live_tail(size, scope, cal=None, fetch=None):
     pa = XT.parts_at(cal, now - arc.FEED_DELAY)                        # the trading day the feed's reach lies in; None: no candle can arrive now
     if pa is None:
         return None
-    label = XT.wall(pa[0])[:10]                                        # that trading day as the feed and the store name it
+    label = XT.label_at(cal, now - arc.FEED_DELAY)                     # that trading day as the feed and the store name it: the calendar's label
 
     def lay(asked, cands, rows):
         reach = asked - arc.FEED_DELAY

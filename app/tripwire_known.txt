@@ -14,7 +14,7 @@ app/selftest.js                          colour-literal    77
 app/selftest.js                          size-arg          93
 app/selftest.js                          size-compare       2
 app/selftest.js                          size-word         11
-app/serve.py                             day-api           10
+app/serve.py                             day-api            9
 app/serve.py                             day-list           3
 app/serve.py                             day-word          11
 app/serve.py                             size-arg           6
@@ -45,14 +45,14 @@ library/candle_store.py                  day-api            7
 library/candle_store.py                  day-word           6
 library/candle_store.py                  size-arg         165
 library/candle_strategy.py               size-arg          12
-library/candles.py                       day-api           50
+library/candles.py                       day-api           44
 library/candles.py                       day-key            3
 library/candles.py                       day-list           4
 library/candles.py                       day-word          32
 library/candles.py                       size-arg          73
 library/comove.py                        day-key            1
 library/comove.py                        size-arg           8
-library/dataset_meta.py                  day-api            2
+library/dataset_meta.py                  day-api            1
 library/dataset_meta.py                  day-word           4
 library/dataset_query.py                 day-api            3
 library/dataset_query.py                 day-key            5
@@ -95,7 +95,7 @@ library/indicators.py                    day-word           2
 library/indicators.py                    size-arg           3
 library/ingest.py                        day-api           16
 library/ingest.py                        day-list           2
-library/ingest.py                        day-word           9
+library/ingest.py                        day-word           8
 library/ingest.py                        size-arg          46
 library/kept.py                          day-api            1
 library/kept.py                          size-arg           4

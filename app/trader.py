@@ -1435,8 +1435,8 @@ def _frozen_round():
 
 
 def _rig_day(m):
-    """A fill's session (its open, a moment) as the rig's day."""
-    return XT.wall(m)[:10]
+    """A fill's session (its open, a moment) as the rig's day: the calendar's label of the day holding it."""
+    return XT.label_at(XT.Calendar.xnys(), m)
 
 
 def _asked_rig(chk):
@@ -3067,7 +3067,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
 
     def model_m(book_, sleeve, sid, src, end, cal=None):
         callsM.append((sleeve["name"], sid, int(end)))
-        d = XT.wall(int(end) - 1)[:10]                                       # the session that ended at `end` (its last moment's date; `end` itself is the next day's midnight)
+        d = XT.label_at(B._calendar(), int(end) - 1)                          # the session that ended at `end`: the calendar's label of the day holding its last moment
         said = saysM[(sleeve["name"], sid)]
         if d in said:
             return said[d]

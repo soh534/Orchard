@@ -3027,7 +3027,7 @@ def _rig_reading(chk, market):
     def moved_days(k_was, k_now, nm):
         (k0, fw, iw), (_k, fn, in_) = out[k_was]["asked"][nm], out[k_now]["asked"][nm]
         n_ = min(len(iw), len(in_))
-        return [str(XT.wall(int(fn[i]))[:10]) for i in np.flatnonzero(iw[:n_] != in_[:n_])]
+        return [XT.label_at(cal, int(fn[i])) for i in np.flatnonzero(iw[:n_] != in_[:n_])]
     one_day = (moved_days("out", "back", "A") == [days[3]] and moved_days("out", "back", "B") == [] and moved_days("back", "rev", "B") == [days[1]]
                and moved_days("back", "rev", "A") == moved_days("back", "rev", "C") == [] and moved_days("rev", "still", "B") == [])
     chk("THE ACCESSOR'S SEAM (%s): after every step the reading asked without reading a row equals the one answered with the rows, day for day; a session's change moves "
