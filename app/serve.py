@@ -95,6 +95,35 @@ def _work_key(path):
     return u.path + "?" + "&".join(sorted("%s=%s" % kv for kv in parse_qsl(u.query, keep_blank_values=True) if kv[0] not in _NOT_THE_WORK))
 
 
+ASK_VALUE_SHOWN = 48                               # a parameter's value longer than this is shown in a record by its head and the digest of the whole value (ask_named)
+
+
+def _digest(text):
+    """A short digest of a text: two texts that differ never share it in practice (12 hex digits)."""
+    import hashlib
+    return hashlib.blake2b(text.encode("utf-8"), digest_size=6).hexdigest()
+
+
+def ask_named(path):
+    """AN ASK NAMED WHOLE IN EVERY RECORD (2026-12-16, the asks record: a cut at 200 characters fell inside a rule's packed text and five
+    different asks were read as one ask computed three times): {route, job, ask: the digest of the whole path, work: the digest of the work
+    it asks for (_work_key: the same work at another moment or job shares it), path: the path for a person - every parameter in its place,
+    a value longer than ASK_VALUE_SHOWN shown by its head and its own digest, never the url's tail cut off - shortened: the parameters whose
+    value in `path` is not whole}. Every record that names an ask - logs/asks.jsonl, the [ask] lines, /asks, slo.jsonl's slowest - names it here."""
+    from urllib.parse import urlsplit, parse_qsl
+    u = urlsplit(path)
+    shown, shortened = [], []
+    for part in (u.query.split("&") if u.query else []):
+        k, eq, v = part.partition("=")
+        if len(v) > ASK_VALUE_SHOWN:
+            v = "%s...#%s" % (v[:12], _digest(v))
+            shortened.append(k)
+        shown.append(k + eq + v)
+    job = dict(parse_qsl(u.query, keep_blank_values=True)).get("job")
+    return {"route": u.path, "job": job, "ask": _digest(path), "work": _digest(_work_key(path)),
+            "path": u.path + ("?" + "&".join(shown) if u.query else ""), "shortened": shortened}
+
+
 SECURITY_ASKS = ("ticker", "tickers", "names", "ids", "benchmark", "of_name", "chart")   # THE ASK'S PARAMETERS A HANDLER READS AS SECURITIES, each a name or a list of them (a,b): said once, here
 ASKS_OF_ASKS = ("series",)                         # a parameter whose pieces (;) are asks of their own (a series' ticker=, res=, ...)
 
@@ -507,7 +536,7 @@ def _where_asks_stand(told, frames, now):
         if any(x.name == "_forwarded" for x in st):
             continue
         where = " < ".join("%s %s:%d" % (x.name, os.path.basename(x.filename), x.lineno) for x in reversed(st[-12:]))
-        out.append("%s [ask] pid %d %s stands at +%.0f s: %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), a["path"][:100], age, where))
+        out.append("%s [ask] pid %d %s (work %s) stands at +%.0f s: %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), a["path"], a["work"], age, where))
     return out
 _BACKTESTS = Replies(24)                      # /backtest replies by what each read (strategy.served): the panel re-asks on every slider move; the engine runs once per run
 _SETUPS = Replies(24)                         # /setups replies by (dataset mtime, size, window, names)
@@ -1512,7 +1541,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         ok = super().parse_request()
         self._ask0 = (time.perf_counter(), time.thread_time())        # the ask begins here: a kept connection's wait for its next request is no ask's
         self._ask_waits = {}
-        self._ask_stopped = None
+        self._ask_cancelled, self._ask_stopped = False, None     # whether the ask ended cancelled in this process, and its work's stop after the cancel (ms; _get)
         self._ask_cancelled_at = None
         self._ask_child = None
         self._ask_code = None
@@ -1527,7 +1556,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._ask_queued = max(0.0, time.time() - float(sent)) if sent else 0.0
         self._ask_at, self._ask_split = time.time(), None
         if ok:
-            _ASKS[threading.get_ident()] = {"path": self.path[:200], "at": self._ask_at}
+            _ASKS[threading.get_ident()] = dict(ask_named(self.path), at=self._ask_at)
         return ok
 
     def handle_one_request(self):
@@ -1549,29 +1578,39 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         fwd = bool(_ASKS.get(me, {}).get("fwd"))
         beside_s, beside_of = _beside(self._ask_at, now, me)
         _ASKS.pop(me, None)
-        _SPANS.append((self._ask_at, now, fwd, getattr(self, "path", "")[:200]))
         path = getattr(self, "path", "") or ""
-        _ASKS_DONE.append({"path": path[:200], "wall": round(wall, 3), "stopped_ms": self._ask_stopped})
+        named = ask_named(path)
+        _SPANS.append((self._ask_at, now, fwd, named["path"]))
+        cancelled, stopped = self._ask_ended()
+        _ASKS_DONE.append(dict(named, wall=round(wall, 3), cancelled=cancelled, stopped_ms=stopped))
         machine = _machine(self.headers)
         waited = wall if self._ask_cancelled_at is None else max(0.0, min(wall, wall - (time.time() - self._ask_cancelled_at)))
         waited = _counted_wait(waited, self._ask_waits)
         if not machine and not self.headers.get("X-Ask-Sent") and not path.startswith(_RECENT_NOT):
             code = self._answered_by or _CODE_COMMIT                  # the release that answered it: this one, or the one a page of another version was routed to (its minutes are its own)
-            _slo_note(waited, path, code)
-            _ask_record({"at": round(self._ask_at, 3), "path": path[:200], "code": code[:12], "wall": round(wall, 3), "waited": round(waited, 3),
-                         "queued": round(self._ask_queued, 3), "cpu": round(cpu, 3), "blocked": {k: round(v, 3) for k, v in self._ask_waits.items()},
-                         "beside": round(beside_s, 3), "beside_of": beside_of, "child": self._ask_split, "stopped_ms": self._ask_stopped})
+            _slo_note(waited, named, code)
+            _ask_record(dict(named, at=round(self._ask_at, 3), code=code[:12], wall=round(wall, 3), waited=round(waited, 3),
+                             queued=round(self._ask_queued, 3), cpu=round(cpu, 3), blocked={k: round(v, 3) for k, v in self._ask_waits.items()},
+                             beside=round(beside_s, 3), beside_of=beside_of, child=self._ask_split, cancelled=cancelled, stopped_ms=stopped))
         if wall < SLOW_ASK_S:
             return
         blocked = sum(self._ask_waits.values())
         names = ", ".join("%s %.1f" % (k, v) for k, v in sorted(self._ask_waits.items(), key=lambda kv: -kv[1]))
         rest = max(0.0, wall - self._ask_queued - blocked - cpu)
-        beside = [a["path"][:50] for a in list(_ASKS.values())][:4] if rest >= SLOW_ASK_S else []
-        sys.stderr.write("%s [ask] pid %d %s %s wall %.1f s cpu %.1f s queued %.1f s blocked %.1f s%s rest %.1f s%s%s%s%s\n" % (
-            time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), self.command, path[:160], wall, cpu, self._ask_queued, blocked, " (%s)" % names if names else "", rest,
-            " beside %s" % beside if beside else "", " stopped %s ms after its cancel" % self._ask_stopped if self._ask_stopped is not None else "", " by the machine" if machine else "",
+        beside = [a["path"] for a in list(_ASKS.values())][:4] if rest >= SLOW_ASK_S else []
+        sys.stderr.write("%s [ask] pid %d %s %s (work %s) wall %.1f s cpu %.1f s queued %.1f s blocked %.1f s%s rest %.1f s%s%s%s%s\n" % (
+            time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), self.command, named["path"], named["work"], wall, cpu, self._ask_queued, blocked, " (%s)" % names if names else "", rest,
+            " beside %s" % beside if beside else "", (" ended cancelled, its work stopped %s ms after the cancel" % stopped) if cancelled else "", " by the machine" if machine else "",
             " OVER %.0f s" % ASK_STANDARD_S if wall > ASK_STANDARD_S else ""))   # the line whole: its OVER ends it, before its newline
         sys.stderr.flush()
+
+    def _ask_ended(self):
+        """HOW THE ASK ENDED (2026-12-16): (whether it ended cancelled - its reply {"aborted"} - and how long after its cancel its work stopped, ms,
+        or None when the cancel's moment is not known) - this process's own, or the child's for an ask forwarded to one (its X-Ask-Split)."""
+        if self._ask_cancelled:
+            return True, self._ask_stopped
+        c = self._ask_split or {}
+        return bool(c.get("cancelled")), c.get("stopped_ms")
 
     def _one_request(self):
         if not _VERIFY:
@@ -1584,7 +1623,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._nreq += 1
         came = self._arrived if self._arrived is not None else t0          # a request refused before it was parsed (a line too long) is timed from the wait's start
         idle = came - t0                                                 # the connection kept idle before this request arrived: the page's silence, said apart
-        _wire("conn %s #%d %s %s -> %s %dB %.0fms%s%s%s" % (self.client_address[1], self._nreq, self.command, self.path[:140], self._code,
+        _wire("conn %s #%d %s %s -> %s %dB %.0fms%s%s%s" % (self.client_address[1], self._nreq, self.command, ask_named(self.path)["path"], self._code,
               self.wfile.sent - sent0, (time.perf_counter() - came) * 1000, (" after %.1f s idle" % idle) if idle >= 1.0 else "",
               (" SAID %s" % self._said) if self._said else "",                 # a refusal's own words (a 400 or a 500): the log is where a red gate is read
               (" CLOSE (%s)" % (self._why_close or "asked by the request: Connection: %s" % (self.headers.get("Connection") if self.headers else "?"))) if self.close_connection else ""))
@@ -1603,7 +1642,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         connection error included - is written to the server's log with its traceback and answered 500 with its name; if the reply
         had already begun, the connection is closed instead (a second reply would corrupt it)."""
         import traceback
-        sys.stderr.write("%s %s %s FAILED\n%s" % (time.strftime("%Y-%m-%d %H:%M:%S"), self.command, self.path[:200], traceback.format_exc()))
+        sys.stderr.write("%s %s %s FAILED\n%s" % (time.strftime("%Y-%m-%d %H:%M:%S"), self.command, ask_named(self.path)["path"], traceback.format_exc()))
         sys.stderr.flush()
         if self._replied:
             self.close_connection = True
@@ -1652,7 +1691,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if code >= 400:
             self._said = body[:240].decode("utf-8", "replace")
         if code >= 500:
-            sys.stderr.write("%s %s %s ANSWERED %d %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), self.command, self.path[:200], code, body[:400].decode("utf-8", "replace")))
+            sys.stderr.write("%s %s %s ANSWERED %d %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), self.command, ask_named(self.path)["path"], code, body[:400].decode("utf-8", "replace")))
             sys.stderr.flush()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
@@ -2148,9 +2187,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             _dv.check()                                # a job already cancelled is never started (a cancel that overtook its ask)
             self._get1()
         except _dv.JobCancelled as c:
-            self._ask_stopped = c.after_ms()
+            self._ask_cancelled, self._ask_stopped = True, c.after_ms()
             if not self._replied:
-                self._reply(json.dumps({"aborted": job, "after_ms": c.after_ms()}).encode(), code=200)   # after_ms: the server's own stamp - from the cancel's arrival to this reply (the contract's number)
+                self._reply(json.dumps({"aborted": job, "after_ms": self._ask_stopped}).encode(), code=200)   # after_ms: the server's own stamp - from the cancel's arrival to this reply (the contract's number)
         finally:
             _dv.waits_into(None)
             self._ask_cancelled_at = _dv.cancelled_at(job)
@@ -3457,7 +3496,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 beside_s, beside_of = _beside(self._ask_at, time.time(), threading.get_ident())
                 self.send_header("X-Ask-Split", json.dumps({"pid": os.getpid(), "family": os.environ.get("ORCHARD_FAMILY") or "", "wall": round(time.perf_counter() - self._ask0[0], 3), "queued": round(self._ask_queued, 3),
                                                             "cpu": round(time.thread_time() - self._ask0[1], 3), "blocked": round(sum(self._ask_waits.values()), 3),
-                                                            "beside": round(beside_s, 3), "beside_of": [p_[:120] for p_ in beside_of]}))
+                                                            "beside": round(beside_s, 3), "beside_of": beside_of, **dict(zip(("cancelled", "stopped_ms"), self._ask_ended()))}))   # and how it ended: cancelled, its work stopped so long after the cancel (the worker's record holds both)
         self._replied = True                             # the reply has begun: a failure after this point closes the connection instead of answering twice
         super().end_headers()
 
@@ -4825,11 +4864,21 @@ def _selftest():
     import paths as _pt
 
     pair_in = threading.Barrier(2, timeout=60)        # A AND B ARE IN THE CHILD AT ONCE BY CONSTRUCTION (2026-11-10: a loaded machine ran the two one after the other, and the rig read A beside nobody)
+    x_in = threading.Event()                          # X IS IN ITS WORK AT THE CHILD when it is cancelled, by construction
 
     class _BusyChild(Handler):
         def _get1(self):
             if self.path.startswith("/wants"):
                 self._reply(json.dumps({"cubes": {}, "files": []}).encode())
+                return
+            if "ticker=X&" in self.path:                  # work with a checkpoint, until its cancel reaches it (10 s at most: the rig's own bound)
+                import derivations as _dvx
+                x_in.set()
+                t_x = time.time()
+                while time.time() - t_x < 10:
+                    _dvx.check()
+                    time.sleep(0.01)
+                self._reply(b"{}")
                 return
             if "ticker=A&" in self.path or "ticker=B&" in self.path:
                 pair_in.wait()
@@ -4870,6 +4919,12 @@ def _selftest():
         finally:
             del _DROPS.forget
             Handler.end_headers = real_eh
+        import derivations as _dvc
+        x_ask = Thread(target=own, args=("/candles?ticker=X&job=rec-X",))
+        x_ask.start()
+        x_in.wait(30)
+        _dvc.cancel_job("rec-X")
+        x_ask.join(30)
         import refresh as _rf
         was_port = os.environ.get("ORCHARD_SERVER_PORT")
         os.environ["ORCHARD_SERVER_PORT"] = str(front.server_address[1])
@@ -4891,6 +4946,16 @@ def _selftest():
         set(wanted) == {"cubes", "files"} and not [p_ for p_ in recorded if p_.startswith("/wants")], (wanted, recorded))
     lines = {json.loads(x)["path"].split("ticker=")[1][:1]: json.loads(x) for x in rec.read_text(encoding="utf-8").splitlines() if "ticker=" in x} if rec.exists() else {}
     lines.pop("D", None)
+    x_line = lines.pop("X", None) or {}
+    chk("A FORWARDED ASK'S RECORD CARRIES ITS STOP (2026-12-16: every forwarded ask's stopped_ms was None by construction, and a time until its cancel read as a whole cost): "
+        "an ask cancelled while its work ran at the child is recorded as ended cancelled, with how long after the cancel the child's work stopped; one answered whole as not cancelled, with no stop",
+        x_line.get("cancelled") is True and isinstance(x_line.get("stopped_ms"), int) and 0 <= x_line["stopped_ms"] < 5000 and (x_line.get("child") or {}).get("cancelled") is True
+        and all(lines[k].get("cancelled") is False and lines[k].get("stopped_ms") is None for k in lines),
+        ({k: (v.get("cancelled"), v.get("stopped_ms")) for k, v in lines.items()}, {k: x_line.get(k) for k in ("cancelled", "stopped_ms", "child", "wall")}))
+    chk("...AN ASK NAMED WHOLE IN EVERY RECORD: the record's line names its ask by its route, its job, the digest of its whole path and of its work, the path for a person beside them",
+        bool(x_line) and (x_line.get("route"), x_line.get("job"), x_line.get("path")) == ("/candles", "rec-X", "/candles?ticker=X&job=rec-X")
+        and x_line.get("ask") == ask_named("/candles?ticker=X&job=rec-X")["ask"] and x_line.get("work") == ask_named("/candles?ticker=X&job=another")["work"],
+        {k: x_line.get(k) for k in ("route", "job", "ask", "work", "path", "shortened")})
     chk("...A FORWARDED ASK IS WATCHED ONLY WHILE ITS WORK RUNS (2026-11-10: the page read a reply and closed, the worker took that for a dropped ask and cancelled the finished job at the child - "
         "the cancel ran beside the child's next ask): the worker stops watching the page's connection once the child has answered, before the reply goes to the page",
         "forget" in order and "reply" in order and order.index("forget") < order.index("reply"), order)
@@ -4904,10 +4969,22 @@ def _selftest():
         and named("C") == [] and got["C"][3] == 0, (got, {k: ((v.get("child") or {}).get("beside_of"), v.get("beside_of")) for k, v in lines.items()}))
     import scratch
     slo_file = Path(scratch.folder(prefix="orchard-slo-")) / "slo.jsonl"
+    head_ = "/indicators?ticker=X1&ind=rule%3A" + "".join(chr(97 + i % 26) for i in range(260))   # a rule's packed text, longer than the old cut (200) on its own
+    one_, other_ = ask_named(head_ + "q&res=1D&job=j-1"), ask_named(head_ + "z&res=1D&job=j-1")
+    job2_ = ask_named(head_ + "q&res=1D&job=j-2")
+    short_ = "/candles?ticker=A&res=1D&job=rec-A"
+    chk("AN ASK NAMED WHOLE IN EVERY RECORD (2026-12-16: the record cut each path at 200 characters, inside a rule's packed text, and five different asks read as one ask computed three times): "
+        "two asks whose paths differ only after the 200th character have different digests and person's paths, the same route; two of the same work under two jobs share the work's digest, never the ask's",
+        one_["route"] == other_["route"] == "/indicators" and one_["ask"] != other_["ask"] and one_["work"] != other_["work"] and one_["path"] != other_["path"]
+        and job2_["work"] == one_["work"] and job2_["ask"] != one_["ask"] and (one_["job"], job2_["job"]) == ("j-1", "j-2"),
+        {k: (one_[k], other_[k], job2_[k]) for k in ("route", "job", "ask", "work")})
+    chk("...the person's path keeps every parameter in its place: a long value shortened where it stands to its head and its own digest, said in `shortened`, the parameters after it (res, job) whole; a short ask whole",
+        one_["path"].startswith("/indicators?ticker=X1&ind=rule%3Aabcde") and "...#" in one_["path"] and one_["path"].endswith("&res=1D&job=j-1") and len(one_["path"]) < 100
+        and one_["shortened"] == ["ind"] and ask_named(short_)["path"] == short_ and ask_named(short_)["shortened"] == [], (one_["path"], other_["path"], ask_named(short_)))
     _SLO.clear()
-    _slo_note(3.5, "/backtest?slow")
-    _slo_note(0.2, "/saved")
-    _slo_note(1.5, "/backtest?quick")
+    _slo_note(3.5, ask_named("/backtest?slow"))
+    _slo_note(0.2, ask_named("/saved"))
+    _slo_note(1.5, ask_named("/backtest?quick"))
     _slo_flush(slo_file)
     early = slo_file.exists()
     _slo_flush(slo_file, time.time() + 60)
@@ -4921,9 +4998,11 @@ def _selftest():
         """An ask as a request handler holds it, its work a wait with no checkpoint (the worker's wait on its child): _get and _ask_said run as they run."""
         def __init__(self, path):
             self.path, self.command, self.headers, self._replied = path, "GET", {}, False
-            self._ask0, self._ask_queued, self._ask_waits, self._ask_stopped, self._ask_cancelled_at = (time.perf_counter(), time.thread_time()), 0.0, {}, None, None
+            self._ask0, self._ask_queued, self._ask_waits, self._ask_cancelled, self._ask_stopped, self._ask_cancelled_at = (time.perf_counter(), time.thread_time()), 0.0, {}, False, None, None
             self._ask_at, self._ask_split = time.time(), None
             self._answered_by = None                                       # as parse_request leaves it: no page of another version routed
+
+        _ask_ended = Handler._ask_ended
 
         def _get1(self):
             t_end = time.perf_counter() + 0.6
@@ -4953,11 +5032,11 @@ def _selftest():
         "its cancel is counted from its start to the cancel's arrival, short of its work; one never cancelled for all of its work - what the record says, never how fast the machine was",
         abs(cancelled - to_cancel) <= 0.01 and cancelled < work_c and abs(whole - work_w) <= 0.01, (cancelled, to_cancel, work_c, whole, work_w))
     _SLO.clear()
-    _slo_note(_counted_wait(240.0, {"the engine's run being made": 238.0}), "/backtest?made")
-    _slo_note(_counted_wait(240.0, {"a run another ask is making": 100.0, "a book another ask is making": 138.0}), "/backtest?two")
-    _slo_note(_counted_wait(243.0, {"the engine's run being made": 238.0}), "/backtest?five")
-    _slo_note(_counted_wait(240.0, {"a turn among the strategies being made": 180.0, "the engine's run being made": 58.0}), "/backtest?turn")
-    _slo_note(_counted_wait(4.0, {"the names' live tails": 3.9}), "/chart")
+    _slo_note(_counted_wait(240.0, {"the engine's run being made": 238.0}), ask_named("/backtest?made"))
+    _slo_note(_counted_wait(240.0, {"a run another ask is making": 100.0, "a book another ask is making": 138.0}), ask_named("/backtest?two"))
+    _slo_note(_counted_wait(243.0, {"the engine's run being made": 238.0}), ask_named("/backtest?five"))
+    _slo_note(_counted_wait(240.0, {"a turn among the strategies being made": 180.0, "the engine's run being made": 58.0}), ask_named("/backtest?turn"))
+    _slo_note(_counted_wait(4.0, {"the names' live tails": 3.9}), ask_named("/chart"))
     by_route = dict(list(_SLO.values())[0][4])
     _SLO.clear()
     chk("A RUN BEING MADE IS NOT A PERSON'S WAIT (an ask that is the first to need a run waits its making; the page says so at the pane): an ask of 240 s of which 238 s are the run being made is not over, "
@@ -4977,7 +5056,7 @@ def _selftest():
     th_ = Thread(target=_deep_in_its_work, daemon=True)
     th_.start()
     time.sleep(0.05)
-    _ASKS[th_.ident] = {"path": "/rig?stands", "at": time.time() - (ASK_STANDARD_S + 0.1)}
+    _ASKS[th_.ident] = dict(ask_named("/rig?stands"), at=time.time() - (ASK_STANDARD_S + 0.1))
     told_ = {}
     try:
         first_ = [l_ for l_ in _where_asks_stand(told_, sys._current_frames(), time.time()) if "/rig?stands" in l_]
@@ -5309,7 +5388,8 @@ def _counted_wait(waited, waits):
     return max(0.0, waited - sum(waits.get(n, 0.0) for n in MAKING_WAITS))
 
 
-def _slo_note(wall, path, code=None):
+def _slo_note(wall, named, code=None):
+    """One ask of a person's into its minute: `named` the ask as ask_named names it (the slowest's path is its person's path, the same as in logs/asks.jsonl)."""
     m = int(time.time() // 60)
     over = wall > ASK_STANDARD_S
     with _SLO_LOCK:
@@ -5317,8 +5397,8 @@ def _slo_note(wall, path, code=None):
         r[0] += 1
         r[1] += over
         if wall > r[2]:
-            r[2], r[3] = wall, path[:160]
-        by = r[4].setdefault(path.split("?", 1)[0][:80], [0, 0, 0.0])   # its route: the path without its query
+            r[2], r[3] = wall, named["path"]
+        by = r[4].setdefault(named["route"], [0, 0, 0.0])   # its route: the path without its query
         by[0] += 1
         by[1] += over
         by[2] = max(by[2], wall)
