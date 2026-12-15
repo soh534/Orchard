@@ -2423,7 +2423,8 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
         w0, w1 = _view_slots(mx, a, b)                                         # the view's slots: the kept cube's begun in the stretch - none for an empty stretch, none begun before it
         M = Matrix(kind, floor, size, tuple(parts), a, b, names, mx["starts"][w0:w1], mx["ends"][w0:w1], FIELDS, mx["cube"], rows, w0, member1[:, np.clip(np.arange(w0, w1), k0, k1 - 1) - k0], np.arange(w0, w1), True, digests=mx.get("digests"), units=mx.get("units"))
     else:
-        sl = XT.slots(cal, a, b, size, parts)                         # the slots begun in [a, b) (the one rule, 2026-10-14): the candle holding b among them, built as it stands there
+        first = int(mx["starts"][0])
+        sl = [s_ for s_ in XT.slots(cal, a, b, size, parts) if s_[1] > first]   # the slots begun in [a, b) (the one rule, 2026-10-14): the candle holding b among them, built as it stands there. THE WORLD BEGINS AT ITS FIRST MOMENT (2026-12-15: a pane's grid held two calendar days before the data's first when its end reached into a candle, none when it did not): a slot ended by then is none of the world's, on this path as on the kept cube's view
         starts = np.array([s_ for s_, _e in sl], dtype=np.int64)
         ends = np.array([e_ for _s, e_ in sl], dtype=np.int64)
         kept = np.clip(np.searchsorted(mx["starts"], starts, side="right") - 1, k0, max(k0, k1 - 1)) if len(starts) else np.zeros(0, dtype=np.int64)   # each slot's trading day in the kept matrix; a trading day the facts do not hold yet carries the last held one's membership
@@ -4117,6 +4118,9 @@ def _rig_selftest():
         fit_mid = fit(ds_h, "full", 0.0, kept_z, a3 + 1, int(se3[1]), EVERY_PART, ids=["A"])
         past_v = matrix(view_v, "sp500", 0.0, hour, int(ss3[1]), b_v, EVERY_PART)
         fit_v = fit(view_v, "sp500", 0.0, hour, a3, b_v, EVERY_PART)
+        before_ = a3 - 4 * 86_400 * XT.NS                                  # a stretch begun on trading days before the world's first
+        pre_view = matrix(ds_h, "full", 0.0, kept_z, before_, int(se3[1]), EVERY_PART, ids=["A"])   # the kept size, ended on a candle's end: a view of the kept cube
+        pre_built = matrix(ds_h, "full", 0.0, hour, before_, int(se3[1]), EVERY_PART, ids=["A"])    # another size: built from the calendar's slots
     finally:
         _cn.rows, _cn.live_ahead, _cn.known_by = rows_was, ahead_was, known_was
         globals()["laid_through"] = laid_was
@@ -4127,6 +4131,9 @@ def _rig_selftest():
         "slot none, as the calendar's slots say, and fit says the same (it held the slot it began inside, whole: a world read as of a moment inside a candle held that candle twice, the second time with what came after the moment)",
         mid_v.m == 1 and int(mid_v.starts[0]) == int(ss3[1]) and mid_v.m == len(XT.slots(cal, a3 + 1, int(se3[1]), kept_z, EVERY_PART)) and mid_last.m == 0 and fit_mid[1] == 1,
         (mid_v.m, [XT.wall(int(x)) for x in mid_v.starts], mid_last.m, fit_mid))
+    chk("THE WORLD BEGINS AT ITS FIRST MOMENT, BY EVERY PATH (2026-12-15: a pane's grid held two calendar days before the data's first when its end reached into a candle, none when it did not): a stretch begun on trading days before the world's first holds no slot ended by then - the kept cube's view and a matrix built from the calendar's slots alike",
+        pre_view.m == 2 and int(pre_view.starts[0]) == a3 and pre_built.m == len(XT.slots(cal, a3, int(se3[1]), hour, EVERY_PART)) and int(pre_built.starts[0]) >= a3,
+        (pre_view.m, pre_built.m, [XT.wall(int(x)) for x in pre_built.starts[:2]], XT.wall(a3)))
     chk("A READ IS TO THE STRETCH'S END, AND THE END NAMES ITS REPLY (2026-11-06): past the data's reach a name's candles are read to the reach the stretch was cut at - the store reads the reply it is the reach of, however many land mid-pass (candles' and candle_store's rigs); a moment before the reach reads to itself, the candle as it stood",
         t1_live == s3 + 3 * 3_600 * XT.NS + 1 and t1_scrub == scrub, (t1_live, s3 + 3 * 3_600 * XT.NS + 1, t1_scrub, scrub))
     c1, c1b, c2 = j1.vals("c", 0, j1.m), j1b.vals("c", 0, j1b.m), j2.vals("c", 0, j2.m)
