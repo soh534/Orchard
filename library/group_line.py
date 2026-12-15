@@ -1285,7 +1285,7 @@ def _selftest():
         # (before it joins). G trades on after it leaves and H before it joins: neither line has a point there - a member's line is drawn
         # where it is a member.
         import lineage as _ln
-        ln_was = (_ln.TREES, _ln.BIRTHS, _ln.CELLS, _ln.TABLE_DIR, _ln.VERSION)
+        ln_was = (_ln.TREES, _ln.BIRTHS, _ln.MATRIX, _ln.TABLE_DIR, _ln.VERSION)
         px.update({"E": [(10, 10), (12, 12), (9, 9), (15, 15), (15, 15), (18, 18)], "F": [None, (20, 20), (22, 22), (20, 20), (25, 25), (25, 25)],
                    "G": [(30, 30), (30, 30), (33, 33), (30, 30), (36, 36), (30, 30)], "H": [None, None, (5, 5), (6, 6), (4, 4), (5, 5)]})
         _pre, open8, close8, _post = XT.parts_at(cal, S[4])          # 01-08's session: inside the candle of the recipe's size under way after the re-forming
@@ -1297,7 +1297,7 @@ def _selftest():
         tree = lambda key, *mss: {"key": key, "inside": [t_ for ms in mss for t_ in ms], "root": {"id": "r", "atoms": [], "children": [{"id": "r.%d" % c_, "atoms": list(ms), "children": [], "topdv": ms[0]} for c_, ms in enumerate(mss)]}}
         trees_l = {bs_l[0]: tree("k1", ["E", "F", "G"]), bs_l[1]: tree("k2", ["E", "F", "H"], ["G", "J"])}   # after the re-forming G is held by a cluster of its own with J; before it, no cluster holds H
         try:
-            _ln.TREES, _ln.BIRTHS, _ln.CELLS, _ln.TABLE_DIR, _ln.VERSION = (lambda birth: trees_l.get(int(birth))), bs_l, None, None, None
+            _ln.TREES, _ln.BIRTHS, _ln.MATRIX, _ln.TABLE_DIR, _ln.VERSION = (lambda birth: trees_l.get(int(birth))), bs_l, None, None, None
             _ln._TABLES.clear()
             sel.members = real[3]
             gL = {"g": "cluster", "set": "sp500", "window": "all", "res": day, "cadence": "1W"}
@@ -1456,7 +1456,7 @@ def _selftest():
                 early_p == 1 and late_p == 2 and len(kept_) >= 9 and sum(1 for x_ in kept_ if x_[3] is not None) >= 6 and all(same_(a_, b_) for _l, _m, _k, a_, b_ in kept_),
                 (early_p, late_p, [x_ for x_ in kept_ if not same_(x_[3], x_[4])]))
         finally:
-            _ln.TREES, _ln.BIRTHS, _ln.CELLS, _ln.TABLE_DIR, _ln.VERSION = ln_was
+            _ln.TREES, _ln.BIRTHS, _ln.MATRIX, _ln.TABLE_DIR, _ln.VERSION = ln_was
             _ln._TABLES.clear()
     finally:
         _world.matrix, dq._load, dq._load_full, sel.members = real
