@@ -1689,7 +1689,7 @@ def _rig_door_selftest(chk):
     import hashlib as _hl
     import json as _json
     import subprocess
-    import tempfile
+    import scratch
     import derivations as D
     import rule_strategy as RS
     import simulate as S
@@ -1731,7 +1731,7 @@ def _rig_door_selftest(chk):
         return r_, {"made": t_["made"], "decisions": t_["decisions stepped"], "puts": calls["put"] - c0["put"], "locks": calls["one"] - c0["one"], "fell": dict(t_["stages fell"])}
     stages_of = lambda key: [(st["at"], st["for"]) for st in load(("door", key), root)["stages"]]
     try:
-        with tempfile.TemporaryDirectory() as td:
+        with scratch.block() as td:
             root = Path(td) / "runs"
             # R2 - THE STAGES SWING NO MORE
             r1, a1 = ask("R2", 250)
@@ -1789,7 +1789,7 @@ def _rig_door_selftest(chk):
                 bool(theirs) and _json.loads(theirs[-1][4:])["id"] == mine and line_id(src_after, "L", size, at_l) == mine and line_id(src_more, "L", size, at_l) == mine and line_id(src_before, "L", size, at_l) != mine,
                 (theirs, o_.stderr[-400:]))
         # R5 - ONE MAKING PER KEY: two processes
-        with tempfile.TemporaryDirectory() as td:
+        with scratch.block() as td:
             root = Path(td) / "runs"
             lib = str(Path(__file__).resolve().parent)
             path = _path(("door", "T"), root)
@@ -1827,7 +1827,7 @@ def _rig_door_selftest(chk):
             chk("R5 TWO PROCESSES ASKING A PIECE THAT MUST KEEP ITS STAGES MAKE IT ONCE: one steps from the first candle (%s decisions), the other waits on the key's lock and continues from the stages written (%s); the same bytes" % (oa.get("decisions"), ob.get("decisions")),
                 b_waited and oa.get("made") == 1 and ob.get("made") == 0 and ob.get("continued") == 1 and oa.get("sha") == ob.get("sha") and ob.get("decisions", 10 ** 9) < oa.get("decisions", 0), outs)
         # R5 - two threads; a cancel ends only its own wait; every asker cancelled ends the making
-        with tempfile.TemporaryDirectory() as td:
+        with scratch.block() as td:
             root = Path(td) / "runs"
             gate = threading.Event()
 
