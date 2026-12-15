@@ -53,6 +53,9 @@ def what_saved_work_reads(saved=None):
     return out
 
 
+_WORLD_READS = ("set", "floor", "res", "win", "eth", "cad")   # the values of a /world ask a structure is read from (what_the_page_opens_on)
+
+
 def what_the_page_opens_on(now_s=None):
     """[(set, floor, res, win, eth, cad)]: the structures the page opens on, each once - the /world and tree-scored /gderive asks of each
     browser's newest open (opens.json), else the /world asks of the hour before now_s (logs/asks.jsonl). The moment an ask named is left off."""
@@ -76,7 +79,9 @@ def what_the_page_opens_on(now_s=None):
                     d = json.loads(line)
                 except ValueError:
                     continue
-                if now_s - 3600 <= d["at"] <= now_s and d["path"].startswith("/world?"):
+                if "shortened" not in d or set(d["shortened"]) & set(_WORLD_READS):   # a line that does not say which of its values are whole (one written before 2026-12-16, cut at 200 characters), or one whose value read here is shortened, names no structure
+                    continue
+                if now_s - 3600 <= d["at"] <= now_s and d["route"] == "/world":
                     paths_.append(d["path"])
     out = []
     for p in paths_:
@@ -186,10 +191,12 @@ def _rig_trees(chk):
     now = 1_800_000_000.0
     try:
         paths.STATE = home
-        rec = [{"at": now - 600, "path": "/world?set=sp500macro&win=all&res=1D&b=1794027600000&prev=1793854800000"},
-               {"at": now - 300, "path": "/world?set=sp500macro&win=all&res=1D&b=1794027660000"},
-               {"at": now - 7200, "path": "/world?set=world&win=1Y&res=1D&b=1"},
-               {"at": now - 200, "path": "/derive?name=return&set=sp500&b=1&win=-1&res=1D"}]
+        rec = [{"at": now - 600, "route": "/world", "path": "/world?set=sp500macro&win=all&res=1D&b=1794027600000&prev=1793854800000", "shortened": []},
+               {"at": now - 300, "route": "/world", "path": "/world?set=sp500macro&win=all&res=1D&b=1794027660000", "shortened": []},
+               {"at": now - 7200, "route": "/world", "path": "/world?set=world&win=1Y&res=1D&b=1", "shortened": []},
+               {"at": now - 200, "route": "/derive", "path": "/derive?name=return&set=sp500&b=1&win=-1&res=1D", "shortened": []},
+               {"at": now - 150, "route": "/world", "path": "/world?set=group%3Aabcdef...#0123456789ab&win=all&res=1D&b=1", "shortened": ["set"]},   # its set not whole in the record: no structure
+               {"at": now - 100, "path": "/world?set=sp500&win=1M&res=1D&b=1"}]                                                                   # a line of the record's old shape: not read
         (home / "logs" / "asks.jsonl").write_text("\n".join(json.dumps(d) for d in rec) + "\n", encoding="utf-8")
         from_record = what_the_page_opens_on(now)
         (home / "opens.json").write_text(json.dumps({"laptop": {"life": "a", "at": now, "asks": [
@@ -197,7 +204,8 @@ def _rig_trees(chk):
             "/gderive?name=marketcap&kind=sector&swin=1&sres=1D&sb=1&b=1&win=-1&set=sp500&res=1D", "/derive?name=beta&set=sp500&b=1&win=-126&res=1D"]}}), encoding="utf-8")
         from_opens = what_the_page_opens_on(now)
         chk("THE TREES THE PAGE OPENS ON (2026-11-07, the tree at a candle just ended took 12.6 s on the screen): from the page opens - its /world and tree-scored "
-            "/gderive asks, the moment left off, each once (a sector score and a measure are no tree); with no open kept yet, the /world asks of the last hour alone",
+            "/gderive asks, the moment left off, each once (a sector score and a measure are no tree); with no open kept yet, the /world asks of the last hour alone - "
+            "never one whose value read here the record shortened, nor a line that does not say (2026-12-16)",
             from_opens == [("sp500", 50_000_000.0, "1D", "6M", "0", None), ("sp500macro", 50_000_000.0, "1D", "all", "0", None)]
             and from_record == [("sp500macro", 50_000_000.0, "1D", "all", "0", None)], (from_opens, from_record))
         import threading
