@@ -1104,22 +1104,26 @@ class Joined(Matrix):
     """A MATRIX OVER A STRETCH REACHING PAST THE KEPT CUBE'S END, read as one (2026-10-13, after the live row rebuilt a set's whole
     stretch through the accessor on every tick): `left` the settled stretch up to the kept end (kept under its own key - a view at the
     kept size, built once at any other), `right` the stretch from there to the ask's end (the slot under way: built for the ask, the
-    feed's tail). The names are the settled stretch's; a name the tail lacks reads NaN there, one the settled stretch lacks is not in the
-    set then. Nothing is copied but the slot arrays and the membership."""
+    feed's tail). THE NAMES ARE THE WHOLE STRETCH'S (2026-12-15: three names joined the S&P 500 on the day a ranking's moment stood in, the tail
+    alone held them, and the ranking's reading had no value and no reason for them - a 500): the settled stretch's, then those of the tail it
+    lacks, as the set over [a, b) is every name in it on any trading day the stretch touches. A name reads NaN, out of the set, in the piece
+    that lacks it. Nothing is copied but the slot arrays and the membership."""
 
     def __init__(self, left, right):
         self.left, self.right = left, right
         self.kind, self.floor, self.size, self.parts, self.a, self.b = left.kind, left.floor, left.size, left.parts, left.a, right.b
-        self.ids, self.row, self.fields = list(left.ids), dict(left.row), left.fields
+        self.ids = list(left.ids) + [t for t in right.ids if t not in left.row]
+        self.row, self.fields = {t: i for i, t in enumerate(self.ids)}, left.fields
         self.starts = np.concatenate([np.asarray(left.starts, dtype=np.int64), np.asarray(right.starts, dtype=np.int64)])
         self.ends = np.concatenate([np.asarray(left.ends, dtype=np.int64), np.asarray(right.ends, dtype=np.int64)])
         self.kept = np.concatenate([np.asarray(left.kept, dtype=np.int64), np.asarray(right.kept, dtype=np.int64)])
+        self._lmap = np.array([left.row.get(t, -1) for t in self.ids], dtype=np.int64)    # each name's row in the settled piece (-1: none)
         self._rmap = np.array([right.row.get(t, -1) for t in self.ids], dtype=np.int64)   # each name's row in the tail (-1: none)
-        has = self._rmap >= 0
-        mem_r = np.zeros((len(self.ids), right.m), dtype=bool)
-        if right.m:
-            mem_r[has] = right.member[self._rmap[has]]
-        self.member = np.concatenate([left.member, mem_r], axis=1)
+        self.member = np.zeros((len(self.ids), left.m + right.m), dtype=bool)
+        for piece, at, off in ((left, self._lmap, 0), (right, self._rmap, left.m)):
+            has = at >= 0
+            if piece.m:
+                self.member[has, off:off + piece.m] = np.asarray(piece.member, dtype=bool)[at[has]]
         self._cube, self._rows, self._off, self.view = None, None, 0, False
         self._digests, self._hashed, self._units = None, {}, None
 
@@ -1134,7 +1138,8 @@ class Joined(Matrix):
         out = np.full((n, max(0, j1 - j0)), np.nan)
         if j0 < m1 and j1 > j0:
             L = self.left.vals(field, j0, min(j1, m1), masked)
-            out[:, :L.shape[1]] = L
+            has = self._lmap >= 0
+            out[has, :L.shape[1]] = L[self._lmap[has]]
         if j1 > m1 and j1 > j0:
             lo = max(j0, m1)
             R = self.right.vals(field, lo - m1, j1 - m1, masked)
@@ -1160,15 +1165,15 @@ def read_ids(M, k):
         return np.zeros((M.n, 2), dtype=np.uint64)
     if isinstance(M, Joined):
         m1 = M.left.m
-        if k <= m1:                                          # the stretch lies in the first piece: its own read, the same names
-            return read_ids(M.left, k)
-        out = read_ids(M.left, m1).copy()
-        kr = k - m1
-        has = M._rmap >= 0
-        if has.any():
-            out[has] += read_ids(M.right, kr)[M._rmap[has]]
-        if not has.all():
-            out[~has] += _digests(np.full((1, kr, len(M.fields)), np.nan), M.right.starts[:kr], M.fields)[0, -1]
+        out = np.zeros((M.n, 2), dtype=np.uint64)
+        for piece, at, kp in ((M.left, M._lmap, min(k, m1)), (M.right, M._rmap, k - m1)):   # each piece through its own slots of the k; a name the piece lacks reads candles with nothing in them there
+            if kp <= 0:
+                continue
+            has = at >= 0
+            if has.any():
+                out[has] += read_ids(piece, kp)[at[has]]
+            if not has.all():
+                out[~has] += _digests(np.full((1, kp, len(M.fields)), np.nan), piece.starts[:kp], M.fields)[0, -1]
         return out
     if M._digests is not None:
         lo, hi = (int(M._cols[0]), int(M._cols[k - 1])) if M._cols is not None else (M._off, M._off + k - 1)
@@ -4026,23 +4031,24 @@ def _rig_selftest():
     chk("the candle under way at the clock is read as what it holds so far: a stretch ending inside it holds it, and it is the slot before a moment inside it",
         under.slots(int(st4[1]), int(now - 5 * H)) == (1, 4) and under.before(int(now - 5 * H)) == 3 and under.slots(int(st4[1]), int(st4[3])) == (1, 3),
         (under.slots(int(st4[1]), int(now - 5 * H)), under.before(int(now - 5 * H))))
-    # A STRETCH REACHING PAST THE KEPT END, READ AS ONE: the settled piece (A, B over three slots) and the tail (B alone, one slot under way) joined
+    # A STRETCH REACHING PAST THE KEPT END, READ AS ONE: the settled piece (A, B over three slots) and the tail (B, and C joining the set there, one slot under way) joined
     cl = np.full((2, 3, len(FIELDS)), np.nan); cl[0, :, FIELDS.index("c")] = [1.0, 2.0, 3.0]; cl[1, :, FIELDS.index("c")] = [10.0, 20.0, 30.0]
     left = Matrix("full", 0.0, "10h", EVERY_PART, int(st4[0]), int(st4[3]), ["A", "B"], st4[:3], st4[:3] + 10 * H, FIELDS, cl, None, 0, np.array([[True, True, False], [True, True, True]]), np.arange(3), False)
-    cr = np.full((1, 1, len(FIELDS)), np.nan); cr[0, 0, FIELDS.index("c")] = 40.0
-    right = Matrix("full", 0.0, "10h", EVERY_PART, int(st4[3]), int(now + 5 * H), ["B"], st4[3:], np.array([now + 5 * H]), FIELDS, cr, None, 0, np.ones((1, 1), dtype=bool), np.array([2]), False)
+    cr = np.full((2, 1, len(FIELDS)), np.nan); cr[0, 0, FIELDS.index("c")] = 40.0; cr[1, 0, FIELDS.index("c")] = 50.0
+    right = Matrix("full", 0.0, "10h", EVERY_PART, int(st4[3]), int(now + 5 * H), ["B", "C"], st4[3:], np.array([now + 5 * H]), FIELDS, cr, None, 0, np.ones((2, 1), dtype=bool), np.array([2]), False)
     J = Joined(left, right)
     v = J.vals("c", 0, 4)
-    chk("JOINED: the names are the settled piece's; its closes over the whole stretch read the settled piece then the tail (A, out of the set on the third slot and with no tail: NaN there); the membership and the slots follow",
-        J.ids == ["A", "B"] and J.m == 4 and v[1].tolist() == [10.0, 20.0, 30.0, 40.0] and v[0, :2].tolist() == [1.0, 2.0] and np.isnan(v[0, 2]) and np.isnan(v[0, 3])
-        and J.member.tolist() == [[True, True, False, False], [True, True, True, True]] and J.kept.tolist() == [0, 1, 2, 2] and int(J.ends[-1]) == now + 5 * H, (J.ids, v.tolist(), J.member.tolist()))
+    chk("JOINED: the names are the whole stretch's - the settled piece's, then C, which joins the set in the tail alone; its closes over the whole stretch read the settled piece then the tail (A, out of the set on the third slot and with no tail: NaN there; C, in neither the set nor the settled piece before the tail: NaN there); the membership and the slots follow",
+        J.ids == ["A", "B", "C"] and J.row == {"A": 0, "B": 1, "C": 2} and J.m == 4 and v[1].tolist() == [10.0, 20.0, 30.0, 40.0] and v[0, :2].tolist() == [1.0, 2.0] and np.isnan(v[0, 2]) and np.isnan(v[0, 3])
+        and np.isnan(v[2, :3]).all() and v[2, 3] == 50.0 and np.isnan(J.vals("c", 0, 3, masked=False)[2]).all()
+        and J.member.tolist() == [[True, True, False, False], [True, True, True, True], [False, False, False, True]] and J.kept.tolist() == [0, 1, 2, 2] and int(J.ends[-1]) == now + 5 * H, (J.ids, v.tolist(), J.member.tolist()))
     chk("...a read across the seam and one inside the tail: masked, A's third slot (out of the set) reads NaN; the tail's slot is the one under way at the clock",
         J.vals("c", 2, 4)[1].tolist() == [30.0, 40.0] and np.isnan(J.vals("c", 2, 3)[0, 0]) and J.vals("c", 2, 3, masked=False)[0, 0] == 3.0 and J.vals("c", 3, 4)[1, 0] == 40.0
         and J.slots(int(st4[1]), int(now - 5 * H)) == (1, 4) and J.before(int(now - 5 * H)) == 3, J.vals("c", 2, 4).tolist())
     none = Matrix("full", 0.0, "10h", EVERY_PART, int(st4[3]), int(st4[3]) + 1, ["B"], np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64), FIELDS, np.full((1, 0, len(FIELDS)), np.nan), None, 0, np.zeros((1, 0), dtype=bool), np.zeros(0, dtype=np.int64), False)
     J0 = Joined(left, none)
     chk("...a tail holding no slot (the clock before the first candle of the day has begun): the joined matrix is the settled piece",
-        J0.m == 3 and np.array_equal(J0.vals("c", 0, 3), left.vals("c", 0, 3), equal_nan=True) and J0.member.shape == (2, 3) and J0.before(int(st4[3]) + 1) == 2, (J0.m, J0.vals("c", 0, 3).tolist()))
+        J0.m == 3 and J0.ids == ["A", "B"] and np.array_equal(J0.vals("c", 0, 3), left.vals("c", 0, 3), equal_nan=True) and J0.member.shape == (2, 3) and J0.before(int(st4[3]) + 1) == 2, (J0.m, J0.vals("c", 0, 3).tolist()))
     whole_id = lambda X, k_: _digests(np.stack([X.vals(f, 0, k_, masked=False) for f in X.fields], axis=2), X.starts[:k_], X.fields)[:, -1]
     same_id = [np.array_equal(read_ids(Joined(left, right), k_), whole_id(J, k_)) for k_ in range(1, 5)]
     read_ids(Joined(left, right), 4)
@@ -4053,7 +4059,7 @@ def _rig_selftest():
         again_id, settled_read = None, True
     finally:
         del left.vals
-    chk("A READ AS ONE IS ITS PIECES' READS COMPOSED: over a matrix read as one, the identity through every slot is the whole stretch's own (A, which the tail lacks, as candles with nothing in them "
+    chk("A READ AS ONE IS ITS PIECES' READS COMPOSED: over a matrix read as one, the identity through every slot is the whole stretch's own (A, which the tail lacks, and C, which the settled piece lacks, as candles with nothing in them "
         "there), and a matrix read as one made again reads no settled cell again (it hashed every cell of the stretch for each one made: a rank over the S&P 500 read as of a moment inside a candle, 0.4 s a name)",
         all(same_id) and not settled_read and np.array_equal(again_id, whole_id(J, 4)), (same_id, settled_read))
     # THE SLOT UNDER WAY IS KEPT BY THE REPLY IT WAS READ FROM (2026-10-31, 2026-11-01): a stretch reaching past the moment the store's

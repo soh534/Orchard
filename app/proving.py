@@ -288,8 +288,10 @@ def warm(port, log=print, whole=False):
     suite's own server and the standing server, which asks it of itself once it listens): the world set's dollar volume and return
     at the last kept day's close (the page's cursor on a kept day is its 1-day slot's end, the session's close - not the candle's end at
     midnight: the ask must carry the step's own `b` or the server's cache never serves the step), its tree over the clustering window,
-    the S&P beta ranking and derive at the ranked-baskets step's cursor (the close 60 kept days back). Each ask lands in the server's own memory (the facts tables) or on disk (the tree), where the steps find it;
-    a failure is logged, never fatal - the step will say so itself. `whole`: the whole suite's run also makes the trees its steps read through every moment of the S&P (2026-11-05, the nightly red at its cap): a fix that moves who was in a set
+    the S&P beta ranking and derive at the ranked-baskets step's cursor (the close 60 kept days back). Each ask lands in the server's own memory (the facts tables) or on disk (the tree), where the steps find it.
+    AN ASK THAT ANSWERS NO ANSWER IS A FAILURE OF THE RUN (2026-12-15: the S&P beta ranking answered a 500 in twenty runs, each printed and passed over, each ALL PASS): the server asked
+    what a page asks, and an error there is the page's error. -> [(what, the server's own words)] for every ask that did not answer, logged as it comes; the run reads them as its failures.
+    `whole`: the whole suite's run also makes the trees its steps read through every moment of the S&P (2026-11-05, the nightly red at its cap): a fix that moves who was in a set
     makes every moment's tree anew, the first whole suite on it paid 3,970 of them inside its clock, and a cap only says a run has hung. On trees already kept these two asks only read them."""
     import json
     import urllib.request
@@ -299,6 +301,7 @@ def warm(port, log=print, whole=False):
     t0 = time.time()
     with urllib.request.urlopen("http://127.0.0.1:%d/proving" % port, timeout=60) as r:
         at = int(json.loads(r.read())["now"])                    # THE MOMENT THE SERVER STANDS AT, its own word: the asks are its, at its moment
+    missed = []
     for what, path in warm_asks(world.held_through(dq._load()["matrix"], at * 1_000_000), whole):
         t1 = time.time()
         try:
@@ -306,8 +309,24 @@ def warm(port, log=print, whole=False):
                 n = len(r.read())
             log("warm %s: %d B in %.0f s" % (what, n, time.time() - t1))
         except Exception as ex:
-            log("warm %s: %s" % (what, str(ex)[:120]))
+            words = _answered(ex)
+            missed.append((what, words))
+            log("FAIL warm %s: %s (%s)" % (what, words, path))
     log("warm the server: %.0f s" % (time.time() - t0))
+    return missed
+
+
+def _answered(ex):
+    """What an ask that did not answer says: the server's own words when it answered an error ({"error": ...}), else the failure itself."""
+    import json
+    import urllib.error
+    if isinstance(ex, urllib.error.HTTPError):
+        body = ex.read().decode("utf-8", "replace")
+        try:
+            return "HTTP %d: %s" % (ex.code, json.loads(body)["error"])
+        except (ValueError, KeyError, TypeError):
+            return "HTTP %d: %s" % (ex.code, body[:600])
+    return "%s: %s" % (type(ex).__name__, ex)
 
 
 def warm_asks(mx, whole):
@@ -419,6 +438,41 @@ def _selftest():
     c4 = all_[:len(some_)] == some_ and len(all_) == len(some_) + 2 and all("/superclusters?" in p_ and ("as_of=%d&" % (mx_["ends"][-1] // 1_000_000)) in p_ for _w, p_ in all_[len(some_):]) and not any("/superclusters?" in p_ for _w, p_ in some_)
     print(("PASS " if c4 else "FAIL ") + "a whole suite's warm-up asks what a part of one does and then the trees through every moment, at the world's last candle end; a part of one asks no tree", [w_ for w_, _p in all_][len(some_):])
     ok &= c4
+    # A WARM-UP'S ASK THAT ANSWERS AN ERROR IS A FAILURE OF THE RUN: a hand server standing at the hand world's last candle end answers every ask but the ranking, which answers a 500 in its own words
+    import http.server
+    import threading
+    said_ = "RuntimeError: a reading must give the reason for every name it has no value for, and none for a value: no reason for BE@2018-07-25"
+
+    class _Hand(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.startswith("/proving"):
+                code, body = 200, {"now": int(mx_["ends"][-1]) // 1_000_000}
+            elif self.path.startswith("/ranking"):
+                code, body = 500, {"error": said_}
+            else:
+                code, body = 200, {"ok": True}
+            raw = json.dumps(body).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *a_):
+            pass
+    hand_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Hand)
+    threading.Thread(target=hand_srv.serve_forever, daemon=True).start()
+    lines_w = []
+    dq._load = lambda: {"matrix": {"starts": np.array(mx_["starts"], dtype=np.int64), "ends": np.array(mx_["ends"], dtype=np.int64)}}
+    try:
+        missed_w = warm(hand_srv.server_address[1], log=lines_w.append)
+    finally:
+        dq._load = real_load
+        hand_srv.shutdown()
+        hand_srv.server_close()
+    c6 = (missed_w == [("the S&P beta ranking", "HTTP 500: " + said_)] and sum(1 for x_ in lines_w if x_.startswith("FAIL warm the S&P beta ranking: HTTP 500: " + said_)) == 1
+          and sum(1 for x_ in lines_w if " B in " in x_) == len(some_) - 1)
+    print(("PASS " if c6 else "FAIL ") + "A WARM-UP'S ASK THAT ANSWERS AN ERROR IS A FAILURE OF THE RUN: warm returns it named, with the server's own words, and says it as a FAIL; every other ask answered", missed_w, lines_w)
+    ok &= c6
     with scratch.block() as td:
         b_ = Path(td) / "bench"
         eb = bench(b_)
