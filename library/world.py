@@ -2154,7 +2154,20 @@ def _finest(sizes, a0, b0):
 
 
 def sizes_held():
-    """WHAT THE WORLD HOLDS AT WHICH SIZE (2026-11-04, the page's size menus come from it, never a list), each the finest first: {"name": ready to read for a name: the store's sizes, those kept from them, those made of trading days; "cube": a universes' cube whole; "laying": a first lay under way, its names so far serving}."""
+    """WHAT THE WORLD HOLDS AT WHICH SIZE (2026-11-04, the page's size menus come from it, never a list), each the finest first: {"name": ready to read for a name: the store's sizes, those kept from them, those made of trading days; "cube": a universes' cube whole; "laying": a first lay under way, its names so far serving}.
+    ONE READ PER MAKING (kept.making_memo, 2026-12-16): every line a making reads or keys a kept stage by (rank.records, breadth.records, group_facts' records - kept.line_id asks one for each piece) is built over the sizes the making read first, so the folders and cubes are looked at once for the making, never once per piece; outside a making, read at each ask."""
+    import kept
+    memo = kept.making_memo()
+    got = memo.get(("the world's sizes",)) if memo is not None else None
+    if got is None:
+        got = _sizes_held_now()
+        if memo is not None:
+            memo[("the world's sizes",)] = got
+    return got
+
+
+def _sizes_held_now():
+    """The world's sizes (sizes_held) as its folders and cubes stand now."""
     import dataset_query as dq
     mx = dq._load()["matrix"]
     a0, b0 = int(mx["starts"][0]), int(mx["ends"][-1])
