@@ -618,7 +618,7 @@ class _Turn:
 
     def _say(self):
         import derivations as D
-        while not self.over.wait(0.5):
+        while not self.over.wait(fileio.COUNT_EVERY):
             p = D._PROGRESS.get(self.job)
             self.lk.say(json.dumps(dict({"by": self.by}, **({"done": p[0], "total": p[1], "at": p[2]} if p else {}))))
 

@@ -122,12 +122,11 @@ def work_under_way():
     return [q.entry() for q in ps]
 
 
-WRITE_EVERY = 1.0                                   # seconds: a count is written at most this often
-_writer = {"moved": threading.Event(), "thread": None, "lock": threading.Lock(), "file": threading.Lock()}
+_writer ={"moved": threading.Event(), "thread": None, "lock": threading.Lock(), "file": threading.Lock()}
 
 
 def _moved(at_once):
-    """THE WORK MOVED. A piece begun, ended or stepped is written at once; a count within WRITE_EVERY by the writer's thread, never once per
+    """THE WORK MOVED. A piece begun, ended or stepped is written at once; a count within fileio.COUNT_EVERY by the writer's thread, never once per
     tick - and a move of the work derives nothing of the data's facts (data_status: what it reads did not move)."""
     if at_once:
         write_work()
@@ -147,7 +146,7 @@ def _write_counts():
         _writer["moved"].clear()
         t0 = _time.time()
         write_work()
-        _time.sleep(max(0.0, WRITE_EVERY - (_time.time() - t0)))
+        _time.sleep(max(0.0, fileio.COUNT_EVERY - (_time.time() - t0)))
 
 
 def write_work():
