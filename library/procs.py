@@ -8,6 +8,8 @@ nothing outside this module can: every fact below takes or gives a Proc, carried
   me() / of(pid)       this process; the process holding `pid` now - for a pid a live handle holds (a Popen's), read at once
   starter(text)        the supervisor that started this process, from its environment, read once at its start (the landing's transition)
   said(p) / heard(t)   a Proc as text ("pid@born", for a file or an environment) and back (None for anything else: an old bare pid is no one)
+  gone(p)              True only when it provably runs no more (no such pid, the pid another's, or exited); a process this one may not open
+                       is not gone - what is removed because its owner ended (scratch's sweep) is never a living unreadable process's
   running(p)           True while that process runs: the pid running AND created at that moment (Windows: an OpenProcess + a zero wait -
                        WAIT_TIMEOUT means still running - and its creation time; never os.kill, which TERMINATES on Windows)
   port_owners(port)    the processes listening on a TCP port (the OS's own table of listeners), [Proc], [] when none or the table cannot be asked
@@ -213,6 +215,37 @@ def starter(text):
 def running(p):
     """True while the process runs as itself: its pid running and created at its moment."""
     return isinstance(p, Proc) and p.born is not None and _pid_alive(p.pid) and _born(p.pid) == p.born
+
+
+def gone(p):
+    """True only when the process is PROVABLY no longer running as itself: no process holds its pid, the one holding it was born at another
+    moment, or it has exited. A process this one may not open (another account's, a protected one) is not provably gone: False - so what is
+    removed because its owner is gone is never a living process's that cannot be read (running() says False for both)."""
+    if not isinstance(p, Proc) or p.born is None:
+        return False
+    if os.name != "nt":
+        try:
+            os.kill(int(p.pid), 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+        b = _born(p.pid)
+        return b is not None and b != p.born
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = wintypes.HANDLE
+    h = k.OpenProcess(0x1000, False, int(p.pid))                    # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ctypes.get_last_error() == 87                          # ERROR_INVALID_PARAMETER: no process holds the pid (a refusal is ERROR_ACCESS_DENIED: alive, unreadable)
+    try:
+        b = _created(k, h)
+        if b is not None and b != p.born:
+            return True
+        code = wintypes.DWORD()
+        return b == p.born and bool(k.GetExitCodeProcess(wintypes.HANDLE(h), ctypes.byref(code))) and code.value != 259   # STILL_ACTIVE: running
+    finally:
+        k.CloseHandle(wintypes.HANDLE(h))
 
 
 def end(p):

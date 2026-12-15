@@ -298,7 +298,7 @@ def own_state(home, lock):
                 users = fileio.read_text(q / "users").split()
             except OSError:
                 users = []                                       # a folder that lists no one is no one's
-            if q.is_dir() and not any(procs.running(procs.heard(u)) for u in users):
+            if q.is_dir() and all(procs.heard(u) is None or procs.gone(procs.heard(u)) for u in users):   # only what is provably no one's: a user this process may not read is not gone
                 shutil.rmtree(q, ignore_errors=True)
         mine = home / ("suite-" + procs.said(procs.me()))
         shutil.rmtree(mine, ignore_errors=True)
