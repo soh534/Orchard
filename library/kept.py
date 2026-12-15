@@ -538,15 +538,11 @@ def holds(entry, cal, store=None):
     return not _rewritten_before(entry["files"], entry["seq"], entry["keep_at"], store)
 
 
-def reads_of(read, source, upto, cal):
-    """WHAT A RUN READ, AS THE WORLD HOLDS IT THROUGH THE MOMENT upto (2026-11-04, the rehearsal of the identity fix: a saved rule over the S&P kept its trades on the old set, its own column beside them on
-    the new): {(name, size): the ids of the records its candles of that size are built from}, derived on each ask and never stamped. `read`: the series it read through the door (simulate.Run.reading). A
-    fact it read moved before upto, the ids differ and the run starts again; moved after, it reads the new fact from there as any run does."""
-    import candles as C
-    import timeline as TL
-    lines = TL.WithLines(source)                                          # as its door read them: a universe's line is the world's
-    of = lambda r: of(r.r) if isinstance(r, TL._Cut) else r             # a source's cut of a record reads as the record: what it holds through upto is the same
-    return {(n, z): sorted({str(of(r).reads(upto)) for r in lines.records(n) if C.serves(r, z, cal)}) for n, z in read}
+def reads_of(read, source, upto):
+    """WHAT A RUN READ BEFORE THE MOMENT upto (2026-11-04, the rehearsal of the identity fix: a saved rule over the S&P kept its trades on the old set, its own column beside them on the new):
+    {(name, size): what was read of it (line_id, the one fact a kept stage's lines are too)}, derived on each ask and never stamped. `read`: the series it read through the door
+    (simulate.Run.reading). A fact it read moved before upto, the ids differ and the run starts again; moved after, it reads the new fact from there as any run does."""
+    return {(n, z): line_id(source, n, z, upto) for n, z in read}
 
 
 def _facts_mark():
@@ -617,20 +613,18 @@ class Unkept(RuntimeError):
 
 
 def line_id(source, n, z, at):
-    """A LINE A RUN READ, KEYED BY WHAT ITS SOURCE HOLDS OF IT BEFORE THE MOMENT `at`: a line's candles are its records in the one candle
-    format, so its identity is its records' - the stored candles its candles of `z` begun before `at` are made of and how far each of those
-    candles was seen, capped (timeline.records_read, the one cut and the one cap), as the asking source serves them - digested: each stored
-    candle's moments and every value, and each candle's capped seen. A record moved after the cut, or a new one, moves nothing; one moved
-    before it moves it. BUILDS NO SERIES: the records are read as a build to `at` would read them and no candle is made. Bytes of the
-    columns alone: the same in every process. A name the source no longer serves raises its NoData."""
+    """WHAT A RUN READ OF THE SERIES `n` AT `z` BEFORE THE MOMENT `at`: its records' own answers (candles.Record.reads), each asked of the
+    one cut a build to `at` reads (timeline.Cut), in the order the source serves them - the records the making reads (timeline.lines_of),
+    never made again. Each record answers from where its candles are born (a rank's or a breadth's from its table's row, a group's line by
+    its maker, a security's by who it is - its candles held by the store's own clock); this digests nothing. A record moved after the cut,
+    or a new one, moves nothing; one moved before it moves it. The same in every process. A name the source no longer serves raises its
+    NoData. ONE FACT FOR EVERY READER: a kept stage's lines (_lines_of) and a kept run's reads (reads_of)."""
+    import candles as C
     import timeline as TL
-    cols, seen = TL.records_read(source, n, z, XT.Calendar.xnys(), at)
-    h = hashlib.blake2b(digest_size=16)
-    for f in sorted(cols):
-        h.update(f.encode("utf-8"))
-        h.update(np.ascontiguousarray(cols[f]).tobytes())
-    h.update(np.ascontiguousarray(seen).tobytes())
-    return h.hexdigest()
+    cal = XT.Calendar.xnys()
+    src = TL.lines_of(source)
+    cut = TL.Cut(src, n, z, cal, at)
+    return "+".join(str(r.reads(cut)) for r in src.records(n) if C.serves(r, z, cal))
 
 
 def _lines_of(asked, source, at):
@@ -861,7 +855,7 @@ def _go(key, make, source, end, root, store, cal, latest, fl, job):
     at = keep_moment(cal, latest)
     entry = load(key, root)
     runs = None
-    if entry is not None and entry["keep_at"] <= latest and answers_hold(entry, cal, store) and reads_of(entry["read"], source, entry["keep_at"], cal) == entry["reads"]:
+    if entry is not None and entry["keep_at"] <= latest and answers_hold(entry, cal, store) and reads_of(entry["read"], source, entry["keep_at"]) == entry["reads"]:
         import simulate as S
         runs = [S.Run.loads(b) for b in entry["runs"]]
     before = entry if runs is not None else None              # the kept run continued: what it read before is read still
@@ -878,7 +872,7 @@ def _go(key, make, source, end, root, store, cal, latest, fl, job):
         security's tickers and splits, a line's own columns)."""
         world_ids, files = answered_keys(key, rec, stood_at, before)
         read = reading()
-        return {"key": key, "code": run_code(), "seq": seq, "keep_at": stood_at, "files": files, "world": world_ids, "read": read, "reads": reads_of(read, source, stood_at, cal), "runs": runs_, "made": time.time()}
+        return {"key": key, "code": run_code(), "seq": seq, "keep_at": stood_at, "files": files, "world": world_ids, "read": read, "reads": reads_of(read, source, stood_at), "runs": runs_, "made": time.time()}
     with answered.recording() as rec:
         try:
             kept = [r.go(source, end, keep_at=at, progress=told) for r in runs]
@@ -1691,6 +1685,14 @@ def _rig_built_id(source, n, z, at):
     return h.hexdigest()
 
 
+def _rig_records_id(source, n, z, at):
+    """A RIG'S DIGEST OF WHAT A LINE'S RECORDS HOLD BEFORE `at`, ALL OF THEM AT ONCE (timeline.records_read - the oracle every record's own
+    answer holds to): what line_id was before each record answered for itself (a stage kept with it is made again: R3)."""
+    import candles as C
+    import timeline as TL
+    return C.read_id(*TL.records_read(source, n, z, XT.Calendar.xnys(), at))
+
+
 def _rig_line_records_selftest(chk):
     """R6 - A LINE'S KEY IS ITS RECORDS' (kept.line_id over timeline.records_read), HELD AGAINST ITS BUILT CANDLES (_rig_built_id): a line L
     as a vendor answered it (timeline.rig_asked_rows: every field, a trading day without a candle) and as a line kept in memory exact to its
@@ -1764,6 +1766,62 @@ def _rig_line_records_selftest(chk):
     chk("R6 A LINE'S KEY IS ITS RECORDS', HELD AGAINST ITS BUILT CANDLES over %d mutations (a line as the vendor answered it at a trading day and a week, one exact to its size; at a session's close and at the start of a trading day): every mutation before the cut moves the key, at a trading day the candles too; "
         "none after it moves either; never candles moved and the key not; finer where the candles stand %d times (%s)" % (len(said), len(finer), sorted({w_ for _k, _z, _w, w_ in finer})[:4]),
         not bad and not any(b_ and not i_ for *_x, b_, i_ in said) and len(said) > 60, bad[:6])
+    # THE TABLES' LINES: a rank in a set and a breadth, their records made as the product makes them (rank.record, breadth.record) over hand tables
+    import breadth as BR
+    import facts as F
+    import rank as RK
+    first_ = int(C.Rows.of(day, rows0[:1], cal).cols["start"][0])
+
+    def tables_of(rows):                                         # the slots are every label's day; L's value its close, NaN where it did not trade or past `through`
+        by = {r["date"]: r for r in rows}
+        one = C.Rows.of(day, [dict(base[0], date=lb) for lb in labels], cal).cols
+        get = lambda f: np.array([by[lb][f] if lb in by else np.nan for lb in labels])
+        c_, o_, h_ = get("c"), get("o"), get("h")
+        hand = {"rank": np.vstack([c_, np.asarray([r["c"] * 1.004 for r in base]), np.asarray([r["c"] * 0.996 for r in base])]),   # L between two others that follow its unmoved close
+                "close": np.vstack([c_, o_, h_]), "sma:2": np.vstack([o_, c_, h_ * 0.999])}
+        return one["start"], one["end"], hand
+
+    def table_src(rows, through=hold_to, what="rank"):
+        st_, en_, hand = tables_of([r for r in rows if r["date"] <= through])
+
+        def table(spec, kind, size, parts=C.SESSION, matrix=None, upto=None, ids=None):
+            v_ = hand["rank"] if what == "rank" else hand[spec]
+            return {"ids": ["L", "X", "Y"], "row": {"L": 0, "X": 1, "Y": 2}, "starts": st_, "ends": en_, "vals": v_, "member": np.ones(v_.shape, dtype=bool),
+                    "key": ("R6", spec, hashlib.blake2b(np.ascontiguousarray(v_).tobytes(), digest_size=8).hexdigest())}
+        rec = RK.record("rank~usp500(sma:2(dollars))", "L", day, first_) if what == "rank" else BR.record("breadth:2~usp500", day, first_)
+        return TL.TapeSource.of_records({"L": [rec]}), table
+    tbad, tsaid, agree = [], [], []
+    was_t = F.table
+    try:
+        for what in ("rank", "breadth"):
+            for where, at in (("at a session's close", int(XT.parts_at(cal, span_of(40)[0])[2])), ("at the start of a trading day", span_of(40)[0])):
+                def key(rows, through=hold_to):
+                    s_, F.table = table_src(rows, through, what)
+                    r_ = s_.records("L")[0]
+                    agree.append(r_.reads(TL.Cut(s_, "L", day, cal, at)) == C.Record.reads(r_, TL.Cut(s_, "L", day, cal, at)))   # THE OWNER'S ANSWER IS THE COVER'S
+                    return _rig_built_id(s_, "L", day, at), line_id(s_, "L", day, at)
+                b0, i0 = key(rows0)
+                held_at = XT.span(cal, at - 1, day)
+                j_in = next(j for j in range(len(labels)) if span_of(j)[0] >= held_at[0])
+                before = [("a close of an earlier candle", moved(rows0, 12, "c", 1.01)), ("the close of the candle holding the moment", moved(rows0, j_in, "c", 1.01)),
+                          ("one removed", [r for r in rows0 if r["date"] != labels[12]]), ("one inserted on the day without one", sorted(rows0 + [base[gap]], key=lambda r: r["date"]))]
+                after = [("a close of a later candle", moved(rows0, j_in + 3, "c", 1.01))]
+                for what_, rows in before:
+                    b_, i_ = (x != y for x, y in zip(key(rows), (b0, i0)))
+                    tsaid.append((what, where, what_, b_, i_))
+                    if b_ and not i_:
+                        tbad.append(("before", what, where, what_, b_, i_))
+                for what_, rows in after + [("candles added after", None)]:
+                    b_, i_ = (x != y for x, y in zip(key(rows0, labels[66]) if rows is None else key(rows), (b0, i0)))
+                    tsaid.append((what, where, what_, b_, i_))
+                    if b_ or i_:
+                        tbad.append(("after", what, where, what_, b_, i_))
+    finally:
+        F.table = was_t
+    moved_ = sum(1 for *_x, b_, i_ in tsaid if b_)
+    chk("R6 ...A RANK IN A SET AND A BREADTH, their records as the product makes them over hand tables (%d mutations, %d moved their candles): the key is the table's row - never candles moved and the key not, "
+        "nothing after the cut moves either; and the owner's answer (LineRecord.reads, one making of the row) is byte for byte the cover's over the record (Record.reads) at every ask (%d)" % (len(tsaid), moved_, len(agree)),
+        not tbad and moved_ >= 4 and agree and all(agree), (tbad[:4], agree.count(False)))
 
 
 def _rig_reply_bytes(run, source):
@@ -1937,6 +1995,12 @@ def _rig_door_selftest(chk):
             chk("R3 ...A STAGE KEPT WITH A LINE'S OLD KEY (the digest of its built candles) IS MADE AGAIN BY ITSELF: every such stage falls as 'a line L' (%d), the run made from its first candle again (%d), its reply the whole run's; asked again only the tail" % (b_o["fell"].get("a line L", 0), b_o["made"]),
                 b_o["fell"].get("a line L", 0) == len(old_["stages"]) and b_o["made"] == 1 and rb(r_o, src, end_of(250)) == rb(whole(src, end_of(250)), src, end_of(250))
                 and ask("R3o", 250)[1]["decisions"] == b_c["decisions"], (b_o, len(old_["stages"])))
+            old_ = load(("door", "R3o"), root)
+            put(("door", "R3o"), dict(old_, stages=[dict(st, lines={k_: _rig_records_id(src, k_[0], k_[1], st["at"]) for k_ in st["lines"]}) for st in old_["stages"]]), root)
+            _WRITER.flush()
+            r_t, b_t = ask("R3o", 250)
+            chk("R3 ...A STAGE KEPT WITH THE KEY BEFORE EACH RECORD ANSWERED FOR ITSELF (the digest of the records' read together) STANDS where the line is one record: the same fact, the same bytes - only the tail (%d, as its twin %d)" % (b_t["decisions"], b_c["decisions"]),
+                not b_t["fell"] and b_t["made"] == 0 and b_t["decisions"] == b_c["decisions"] and rb(r_t, src, end_of(250)) == rb(whole(src, end_of(250)), src, end_of(250)), b_t)
         # R5 - ONE MAKING PER KEY: two processes
         with scratch.block() as td:
             root = Path(td) / "runs"
@@ -2206,15 +2270,9 @@ def _selftest():
         lr([1.0, 2.0, 3.0]) == lr([1.0, 2.0, 9.0]) and lr([1.0, 2.0, 3.0]) != lr([1.0, 2.5, 3.0]) and lr([1.0, float("nan"), 3.0]) == lr([1.0, float("nan"), 4.0])
         and lr([1.0, 2.0, 3.0]) != C._line_read([1, 5, 3], en_, [[1.0, 2.0, 3.0]], 20))
     cal_ = XT.Calendar.xnys()
-    vals_ = {"c": [1.0, 2.0, 3.0]}
-    made_ = lambda t0, t1: {"start": np.array(st_), "end": np.array(en_), "c": np.array(vals_["c"])}
-    line_ = C.LineRecord("1D", made_, cal_, 1)
-    was_ = line_.reads(20)
-    vals_["c"] = [1.0, 2.0, 7.0]
-    same_ = line_.reads(20) == was_
-    vals_["c"] = [1.5, 2.0, 7.0]
-    chk("...a line's record reads its own columns; a maker that says what it read is asked instead; a line with no first candle holds nothing",
-        same_ and line_.reads(20) != was_ and C.LineRecord("1D", made_, cal_, 1, reads=lambda upto: "said %d" % upto).reads(20) == "said 20" and C.LineRecord("1D", made_, cal_, None).reads(20) == "")
+    made_ = lambda t0, t1: {"start": np.array(st_), "end": np.array(en_), "c": np.array([1.0, 2.0, 3.0])}
+    chk("...a line's maker that says what was read of it is asked in place of its candles (LineRecord's reads=, a group's line)",
+        C.LineRecord("1D", made_, cal_, 1, reads=lambda cut: "said %d" % cut.at).reads(type("Cut", (), {"at": 20})()) == "said 20")
     _code_selftest(chk)
     cal = XT.Calendar.xnys()
     rng = random.Random(7)
@@ -2430,7 +2488,7 @@ def _selftest():
     import rule_strategy as RS_s
     seen_cap = {}                                                       # calendar index -> the moment its record is seen to
 
-    class SeenAt:
+    class SeenAt(C.Record):                                          # a record: what was read of it is the cover's (Record.reads)
         def __init__(self, r):
             self.r, self.size = r, r.size
 
@@ -2679,7 +2737,7 @@ def _selftest():
         made_first = len(made)
         r5 = stated()
         chk("...a series that reads as it did: the kept run continues", made_first == 1 and len(made) == 1 and key(r5) == key(full), len(made))
-        chk("...and it knows what it read: the series through its door, at its size", load("stated", root)["read"] == {("T", DAY)} and load("stated", root)["reads"] == {("T", DAY): ["the world as it was"]}, load("stated", root)["read"])
+        chk("...and it knows what it read: the series through its door, at its size", load("stated", root)["read"] == {("T", DAY)} and load("stated", root)["reads"] == {("T", DAY): "the world as it was"}, load("stated", root)["read"])
         was_entry = load("stated", root)
         put("stated", {k_: v_ for k_, v_ in was_entry.items() if k_ not in ("read", "reads")}, root)
         _fresh()
@@ -2687,7 +2745,7 @@ def _selftest():
         put("stated", was_entry, root)
         said["id"] = "the world moved"
         r6 = stated()
-        chk("A SERIES THAT READS OTHERWISE NOW (a set's members, a security's tickers, moved under a kept run, no fix logged): it starts again from the first candle, and is kept by what it read now", len(made) == 2 and key(r6) == key(full) and load("stated", root)["reads"] == {("T", DAY): ["the world moved"]}, len(made))
+        chk("A SERIES THAT READS OTHERWISE NOW (a set's members, a security's tickers, moved under a kept run, no fix logged): it starts again from the first candle, and is kept by what it read now", len(made) == 2 and key(r6) == key(full) and load("stated", root)["reads"] == {("T", DAY): "the world moved"}, len(made))
         stated()
         chk("...and from there it continues", len(made) == 2, len(made))
         # ONE RUN PER KEY AT A TIME: two asks at once make it once; a cancelled ask stops its own waiting, never the run

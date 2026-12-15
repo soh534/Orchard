@@ -26,11 +26,13 @@ import numpy as np
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
+from memo import Memo
 
 KINDS = ("sp500", "sp500macro", "expanded", "world", "sectorfunds")
 MATRIX = None                                     # rigs only: a matrix built in memory in place of the world's (world.matrix)
 _SPEC = re.compile(r"^breadth:([1-9][0-9]*)~u([a-z0-9]+)$")
 NAME = "breadth"
+_LINES = Memo(8)                                   # (spec, the close table's key, the average's) -> the line over the whole history (_line; memo.py: the request threads share it)
 PARAMS = [("candles", 50, 2)]                      # ITS NUMBER: what it means, its usual value, its least (2026-11-03, as indicators.PARAMS): a close against its own SMA of one candle is against itself
 
 
@@ -67,16 +69,25 @@ def share(close, avg, member):
     return out
 
 
-def columns(spec, size, t0=None, t1=None, parts=_c.SESSION, matrix=None):
-    """THE LINE'S CANDLES OF `size` OVER [t0, t1) (nanoseconds; None open) as columns {start, end, c} - the share alone (o h l v vw NaN,
-    n 0). The members' candles come from the world's matrix of the universe at `size` (world.matrix - the kept cube for its size, built
-    through the accessor for another, kept in memory), read from n candles before t0 so the first candle asked has its averages."""
+def _line(spec, size, parts, matrix):
+    """THE LINE OVER THE WHOLE HISTORY: (the share at every slot, the slots' starts, their ends), once per the two tables it reads - kept
+    by their own keys (facts.table: the reply their later candles were read from), as rank.table keeps its places."""
     import facts as _f
     n, kind = split(spec)
     Tc = _f.table("close", kind, size, parts, matrix or MATRIX)            # ONE DEFINITION (2026-10-21): each member's close and SMA n are the language's own tables
     Ta = _f.table("sma:%d" % n, kind, size, parts, matrix or MATRIX)
-    sh = share(Tc["vals"], Ta["vals"], Tc["member"])
-    starts, ends = Tc["starts"], Tc["ends"]
+    key = (spec, Tc["key"], Ta["key"])
+    hit = _LINES.get(key)
+    if hit is None:
+        hit = _LINES.put(key, (share(Tc["vals"], Ta["vals"], Tc["member"]), Tc["starts"], Tc["ends"]))
+    return hit
+
+
+def columns(spec, size, t0=None, t1=None, parts=_c.SESSION, matrix=None):
+    """THE LINE'S CANDLES OF `size` OVER [t0, t1) (nanoseconds; None open) as columns {start, end, c} - the share alone (o h l v vw NaN,
+    n 0). The members' candles come from the world's matrix of the universe at `size` (world.matrix - the kept cube for its size, built
+    through the accessor for another, kept in memory), read from n candles before t0 so the first candle asked has its averages."""
+    sh, starts, ends = _line(spec, size, parts, matrix)
     show = ~np.isnan(sh)
     if t0 is not None:
         show &= starts >= int(t0)
@@ -102,12 +113,15 @@ def records(spec):
     universe's own matrix at that size), EACH EXACT TO ITS SIZE (candles.serves: the share at a size is not made of the share at a finer
     one) - the door reads the record of the size a rule names and no other; the files are the world's own."""
     split(spec)
-    cal = XT.Calendar.xnys()
-    ds = dq._load()
-    first = int(ds["matrix"]["starts"][0])
-    make = lambda size: (lambda t0, t1: columns(spec, size, t0, t1, _c.SESSION))
+    first = int(dq._load()["matrix"]["starts"][0])
     import world as _W
-    return [_c.LineRecord(size, make(size), cal, first, exact=True) for size in reversed(_W.sizes_held()["name"])]   # a record for each size the world holds, each exact to its size, the largest first (the door reads the one a rule names)
+    return [record(spec, size, first) for size in reversed(_W.sizes_held()["name"])]   # a record for each size the world holds, each exact to its size, the largest first (the door reads the one a rule names)
+
+
+def record(spec, size, first):
+    """THE LINE AT ONE SIZE AS A RECORD (records), exact to it, its first candle at `first`: its candles the line's row (columns) - what a
+    run read of it is that row too (candles.LineRecord.reads)."""
+    return _c.LineRecord(size, lambda t0, t1: columns(spec, size, t0, t1, _c.SESSION), XT.Calendar.xnys(), first, exact=True)
 
 
 def _selftest():

@@ -40,6 +40,7 @@ Run: python world.py            (the facts, then the world matrix at 1D, when st
      python world.py --selftest (the rigs: the facts' provenance on the built file, the matrix laid by hand, the floor over slots by hand)"""
 import bisect
 import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -2144,13 +2145,20 @@ def name_sizes():
     return set(cs.sizes()) | set(cs.kept_sizes()) | {"1" + u for u, x in XT.UNITS.items() if x.length is None}
 
 
+@functools.lru_cache(maxsize=None)
+def _finest(sizes, a0, b0):
+    """`sizes` the finest first: by how many candles of each the moments [a0, b0) hold (the calendar's count over every part) - a pure
+    reading of the three, kept by them (it cost sizes_held a millisecond at every ask: every line's records asked it)."""
+    cal = XT.Calendar.xnys()
+    return tuple(sorted(sizes, key=lambda z: -XT.count(cal, a0, b0, z, EVERY_PART)))
+
+
 def sizes_held():
     """WHAT THE WORLD HOLDS AT WHICH SIZE (2026-11-04, the page's size menus come from it, never a list), each the finest first: {"name": ready to read for a name: the store's sizes, those kept from them, those made of trading days; "cube": a universes' cube whole; "laying": a first lay under way, its names so far serving}."""
     import dataset_query as dq
     mx = dq._load()["matrix"]
-    cal = XT.Calendar.xnys()
     a0, b0 = int(mx["starts"][0]), int(mx["ends"][-1])
-    finest = lambda zs: sorted(zs, key=lambda z: -XT.count(cal, a0, b0, z, EVERY_PART))
+    finest = lambda zs: list(_finest(tuple(sorted(zs)), a0, b0))
     name = name_sizes()
     whole, laying = [], []
     for z in _size_folders():
