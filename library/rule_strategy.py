@@ -1804,6 +1804,12 @@ def _rig_worth(chk, cal, DAY, tape_of):
     w = Worth()
     v = [w.step(10, {"A": [F(5, "BUY", 1, 100), F(15, "SELL", 1, 120)]}, {"A": 110}.get)]
     chk("...THE DOOR: the value at a close reads the fills up to it - a sale after the close does not move it", near(v[0], 110) and "A" in w.legs, v)
+    w = Worth()
+    bk = {"A": [F(10, "BUY", 1, 100), F(20, "SELL", 1, 110)], "B": [F(20, "BUY", 1, 50), F(25, "SELL", 1, 66)], "C": [F(30, "BUY", 1, 200)]}
+    px = [(10, {"A": 104}), (20, {"A": 108, "B": 60}), (30, {"A": 108, "B": 63, "C": 210}), (40, {"A": 108, "B": 63, "C": 220})]
+    v = [w.step(t_, bk, p_.get) for t_, p_ in px]
+    chk("...A FILL AT A CLOSE'S OWN MOMENT IS IN THAT CLOSE'S VALUE (the next candle's open is the last candle's close): A bought at 100 at the close 10 itself, A closes 104 - 104 at that close, not first at the next; at 20 A sold at 110 and B bought at 50 at one moment, the leaving first - A's position ends, B's is a new one from 100: B closes 60 - 120 (B entered before A left would be 104 x (1.1 + 1.2) / 2.04); B sold at 66 at 25, between two closes, and C bought at 200 at the close 30 itself: C closes 210 - 105; then 220 - 110",
+        all(near(a_, b_) for a_, b_ in zip(v, [104, 120, 105, 110])) and w.entry == 2 and w.entry_t == 30 and w.names == [1, 1, 1, 1], (v, w.entry, w.entry_t, w.names))
 
     class Read_(list):                                                  # a book that counts the fills read out of it
         n = 0
