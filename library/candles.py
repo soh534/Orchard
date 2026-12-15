@@ -140,16 +140,6 @@ def _security_read(m, upto):
     return hashlib.blake2b(json.dumps([bool(m["holder"]), [[lab, a, min(b, upto)] for lab, a, b in m["stretches"] if a < upto], m["split_moments"]], separators=(",", ":")).encode(), digest_size=16).hexdigest()
 
 
-def _line_read(starts, ends, cols, upto):
-    """WHAT A LINE HOLDS THROUGH THE MOMENT upto, as an id: its candles ended by then, every number on its moment. Whatever moved the line (a set's members, their candles, the code that makes it) moves
-    this, and nothing else does."""
-    on = np.asarray(ends, dtype=np.int64) <= upto
-    h = hashlib.blake2b(np.asarray(starts, dtype=np.int64)[on].tobytes(), digest_size=16)
-    for c in cols:
-        h.update(np.asarray(c, dtype=np.float64)[on].tobytes())
-    return h.hexdigest()
-
-
 def _take(cols, keep):
     return {k: v[keep] for k, v in cols.items()}
 
@@ -1366,8 +1356,8 @@ class LineRecord(Record):
 
     AHEAD = 16                                           # trading days worked out at once when a stretch is asked (a run asks ahead)
 
-    def __init__(self, size, make, cal, first_start, exact=False, reads=None):
-        self.size, self.make_, self.cal, self._first_start, self.exact, self._reads = size, make, cal, first_start, exact, reads
+    def __init__(self, size, make, cal, first_start, exact=False):
+        self.size, self.make_, self.cal, self._first_start, self.exact = size, make, cal, first_start, exact
         self._by_day = {}
 
     def _make(self, t0, t1):
@@ -1406,14 +1396,12 @@ class LineRecord(Record):
         return None if self._first_start is None else int(XT.days_of(self.cal, [self._first_start])[0])
 
     def reads(self, cut):
-        """WHAT A RUN READ OF THE LINE BEFORE THE CUT, FROM WHERE IT IS BORN (Record.reads): what its maker says (`reads`: a line whose
-        candles are a long way to go for the same fact - a group's, group_line), else its candles as the maker gives them - the trading days
-        the cover reads, whole, in ONE making (no day kept, no candle remade per day: a rank's or a breadth's columns are its table's row) -
+        """WHAT A RUN READ OF THE LINE BEFORE THE CUT, FROM WHERE IT IS BORN (Record.reads): its candles as the maker gives them - the trading
+        days the cover reads, whole, in ONE making (no day kept, no candle remade per day: a rank's or a breadth's columns are its table's row,
+        a group's its line's columns: the candles themselves, their opens and the finer candles inside past days among them) -
         read as the cover reads this record (a candle ending past cut.t1 is no part of the stretch: no tail, kept candles have none), each
         day seen by the line's one rule (line_seen), and before the moment as every record's answer is (before). The same id the cover over
         this record alone gives (a rig holds them equal), without its days."""
-        if self._reads is not None:
-            return self._reads(cut)
         if cut.k1 < cut.k0:
             return Record.reads(self, cut)
         a, b = _days(self.cal, cut.k0, cut.k1)

@@ -98,7 +98,7 @@ library/ingest.py                        day-list           2
 library/ingest.py                        day-word           8
 library/ingest.py                        size-arg          46
 library/kept.py                          day-api            1
-library/kept.py                          size-arg           2
+library/kept.py                          size-arg           1
 library/matcher.py                       day-api            4
 library/mix.py                           size-arg           4
 library/mixbook.py                       size-arg           3

@@ -906,19 +906,7 @@ def records(recipe, avg):
     first_start = int(P.starts[held[0]]) if len(held) else None                                  # the first candle with a level
     first_inside = int(P.starts[held[0] + 1]) if len(held) and held[0] + 1 < len(P.starts) else None   # the first candle the inside rule can price: it reads the level before it
     make = lambda size: (lambda t0, t1: columns(r, avg, size, t0, t1, _c.SESSION))
-    def reads(cut):
-        """WHAT A RUN READ OF THE LINE BEFORE THE CUT (candles.Record.reads), FROM WHERE IT IS BORN: the path's level at every candle of the
-        recipe's size ended by the stretch's end (what its candles of every size are made from), and - when a candle of the recipe's size
-        is under way there, begun before the moment - the finest candles inside it the cut reads (the inside rule prices them from the
-        members' candles and the level before). How far each is seen is the clock's word over these candles (candles.line_seen), capped at
-        the moment: nothing more to say."""
-        i = int(np.searchsorted(P.ends, int(cut.t1), side="right"))
-        out = _c._line_read(P.starts, P.ends, [P.L], int(cut.t1))
-        if i < len(P.starts) and int(P.starts[i]) < cut.at:
-            got = columns(r, avg, _c.FINEST, int(P.starts[i]), int(cut.t1), _c.SESSION)
-            out += "+" + _c.read_id(got, np.empty(0, dtype=np.int64))
-        return out
-    return [_c.LineRecord(r["res"], make(r["res"]), cal, first_start, reads=reads), _c.LineRecord(_c.FINEST, make(_c.FINEST), cal, first_inside, reads=reads)]
+    return [_c.LineRecord(r["res"], make(r["res"]), cal, first_start), _c.LineRecord(_c.FINEST, make(_c.FINEST), cal, first_inside)]
 
 
 # ---------------------------------------------------------------- rigs ----------------------------------------------------------------
@@ -945,8 +933,49 @@ def _rig_matrix(names, size, a, b, parts, candles_of):
                          np.ones((len(names), len(starts)), dtype=bool), np.arange(len(starts)), False)
 
 
+def _rig_line_key(chk, R, px, rows15, q15, S, cal, day):
+    """R6 OVER A GROUP'S LINE (kept's rig, its records as the engine reads them: records): the line's key (kept.line_id) held against its
+    built candles (kept._rig_built_id) at the recipe's size and at a finer one, at a session's close and at the start of a trading day.
+    SAFETY: whatever moves the built candles before the cut - a member's close, a member's open, a member's finer candle inside a past day -
+    moves the key. STABILITY: a member's candle after the cut moves neither. The rig's px and rows15 moved in place and put back."""
+    import copy
+    import kept as KP
+    import timeline as TL
+    fine = XT.size_named(15, "minute")
+    src = lambda: TL.TapeSource.of_records({"L": records(R, "rebal")})
+    was = (copy.deepcopy(px), copy.deepcopy(rows15))
+
+    def put(nm, k, v):
+        px[nm][k] = v
+
+    def put15(nm, q, v):
+        rows15[nm][q] = v
+    before = [("a member's close of an earlier day", lambda: put("A", 1, (16, 21))), ("a member's open of an earlier day", lambda: put("A", 3, (11, 12))),
+              ("a member's open of the day of the finer candles", lambda: put("B", 2, (52, 50))),
+              ("a member's finer close inside a past day", lambda: put15("A", q15[1], (21.0, 23.0))), ("a member's finer open inside a past day", lambda: put15("B", q15[2], (49.0, 46.0)))]
+    after = [("a member's close of a later day", lambda: put("A", 5, (12, 16)))]
+    said, bad = [], []
+    try:
+        for z in (day, fine):
+            for where, at in (("at a session's close", int(XT.parts_at(cal, S[4])[2])), ("at the start of a trading day", int(S[4]))):
+                b0, i0 = KP._rig_built_id(src(), "L", z, at), KP.line_id(src(), "L", z, at)
+                for side, muts in (("before", before), ("after", after)):
+                    for what, mut in muts:
+                        mut()
+                        b_, i_ = KP._rig_built_id(src(), "L", z, at) != b0, KP.line_id(src(), "L", z, at) != i0
+                        px.clear(); px.update(copy.deepcopy(was[0])); rows15.clear(); rows15.update(copy.deepcopy(was[1]))
+                        said.append((side, z, where, what, b_, i_))
+                        if (side == "before" and b_ and not i_) or (side == "after" and (b_ or i_)):
+                            bad.append((side, z, where, what, b_, i_))
+    finally:
+        px.clear(); px.update(was[0]); rows15.clear(); rows15.update(was[1])
+    moved = sum(1 for s_, *_x, b_, _i in said if s_ == "before" and b_)
+    chk("R6 OVER A GROUP'S LINE (%d mutations, %d moved its built candles before the cut; at the recipe's size and at 15 minutes, at a session's close and at the start of a trading day): never the candles moved and the key not; nothing after the cut moves either"
+        % (len(said), moved), not bad and moved >= 8, bad)
+
+
 def _selftest():
-    PRESET = "close~/~othersgeo"                                 # each member ÷ the others, as the saved line holds it: each(close~/~othersgeo)
+    PRESET ="close~/~othersgeo"                                 # each member ÷ the others, as the saved line holds it: each(close~/~othersgeo)
     """The line by hand on matrices built in memory: the rebalanced line, 100 at the birth candle's end, bought and held with its
     past, the inside rule at a finer size (a member not yet traded in the candle under way counts for nothing; the finer candle ending
     where the recipe's candle ends reads its level), a coarser size reading the path's value, and the engine's records equal to the
@@ -1154,6 +1183,7 @@ def _selftest():
             and recs[0].read(cal.index("2025-01-02"), cal.index("2025-01-10"))["c"].tolist() == got)
         chk("the record at the recipe's size begins at the first candle with a level (01-02); the finest begins at the candle after it (01-03) - the inside rule reads the level before its candle, so a run at a finer size starts there and never asks a day the line cannot price",
             recs[0].first() == cal.index("2025-01-02") and recs[1].first() == cal.index("2025-01-03") and recs[1].held(cal.index("2025-01-02"), cal.index("2025-01-02")) == set(), (recs[0].first(), recs[1].first()))
+        _rig_line_key(chk, R, px, rows15, q15, S, cal, day)
         # EACH MEMBER ÷ THE OTHERS (the preset): each member's own close over the geometric average of the others' growth, by hand
         flat = [(10, 10)] * 6
         px.update({"M": flat, "X": [(10, 10), (20, 20), (10, 10), (10, 10), (10, 10), (10, 10)], "Y": flat, "W": [(10, 10), (10, 20), (20, 20), (20, 20), (20, 20), (20, 20)],
