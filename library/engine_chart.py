@@ -237,7 +237,7 @@ def _members_source(group, specs, members, res, cut, source, cal):
     return _MEMBER_SRC.put(key, BS.Served(source or TL.StoreSource(), lines))
 
 
-_EACHES = Memo(8)                                              # a member's line for every member over the whole history, per (group, line, size, end, world)
+_EACHES = Memo(8)                                              # a member's line for every member over the whole history, per (group, the cells it read, line, size, end)
 
 
 def _member_each(group, line, size, end):
@@ -245,11 +245,12 @@ def _member_each(group, line, size, end):
     same arguments: aligned by construction)."""
     import group_line as GL
     import selection as _sel
-    key = (_sel.encode(group["recipe"]), group["avg"], GL.read_id(group["recipe"]), line, size, end)   # kept by what it read (group_line.read_id), never the world's file time
+    R = GL.each_read(group["recipe"], group["avg"], size, line)   # what the line reads, read once: its identity keys it, and the making is handed it
+    key = (_sel.encode(group["recipe"]), group["avg"], GL.read_id(group["recipe"]), R["id"], line, size, end)   # kept by what it read: the group's set (group_line.read_id) and the members' own candles at `size` it steps over (each_read's id), never the world's file time
     hit = _EACHES.get(key)
     if hit is None:
-        E = GL.each(group["recipe"], group["avg"], size, line, end=end)
-        cols = GL.columns(group["recipe"], group["avg"], size, None, None, _c.SESSION)
+        E = GL.each_made(R, end)
+        cols = R["cols"]
         if len(cols["end"]) != len(E["m"][0] if E["m"] else cols["end"]):
             raise ValueError("a member's line and the group's candles disagree")
         hit = _EACHES.put(key, dict(E, start=[int(x) for x in cols["start"]]))
