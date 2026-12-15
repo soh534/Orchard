@@ -276,7 +276,7 @@ def combine(G, sleeves, a, b, reset, borrowing):
     leg_at = {id(t_): i for i, (_L, t_) in enumerate(rows)}     # each trade's row in the list, by the trade itself
     # THE LEDGER, exact per reset segment: a sleeve's trades read from each segment's base to its end in units of the sleeve's value
     # there, times the sleeve's allocation of that segment; a part sold later carries its share of the earlier segments' open results
-    ev, pnl_by_leg, realized, open_pnl = [], {}, 0.0, 0.0
+    ev, pnl_by_leg, realized, open_pnl, reached = [], {}, 0.0, 0.0, []   # reached: the trades the sums are made of (the ledger's counts are of them)
     for s in range(n_s):
         acct = sleeves[s]["acct"]
         per_trade = {}                                            # id(trade) -> {"parts": {part index: pnl}, "open": pnl, "trade": t_}
@@ -301,6 +301,7 @@ def combine(G, sleeves, a, b, reset, borrowing):
                         rec["open"] += f * x["open"] * (still / h_e)
         for rec in per_trade.values():
             t_ = rec["trade"]
+            reached.append(t_)
             k_leg = leg_at[id(t_)]                                # a trade the values reach is listed (in_window over a segment inside a..its end): a miss raises
             side = t_["side"]
             e0 = rec["e0"] if rec["e0"] is not None else 0.0
@@ -323,7 +324,7 @@ def combine(G, sleeves, a, b, reset, borrowing):
     ev.sort(key=lambda e: (-e["idx"], 0 if e["kind"] == "sell" else 1, e["tk"]))
     curve = eq[b] - eq[a]
     ledger = {"ev": ev, "pnl": [pnl_by_leg.get(i, 0.0) for i in range(len(legs))], "realized": realized, "openPnl": open_pnl, "interest": interest_total, "curve": curve,
-              "resid": realized + open_pnl - interest_total - curve, "nLegs": len(legs), "nOpen": sum(1 for L in legs if L["why"] == "open")}
+              "resid": realized + open_pnl - interest_total - curve, **S.ledger_counts(reached, b)}
     bt = {"held": held, "eq": eq, "legs": legs, "a": a, "b": b, "sleeves": paths_, "interest": interest_total, "basket": True}
     return bt, ledger, {"skipped": sum(int(sl["acct"].get("skipped") or 0) for sl in sleeves)}
 
@@ -537,7 +538,7 @@ def _reply(cfg, M, name, of_mix, runs, ds, spy, g0, whole, inside, own_m, res_b,
     out["ends"] = (ends[a:b + 1] // 1_000_000).tolist()
     valued = int(ends[b]) // 1_000_000                                       # the pane's two moments (strategy._reply): the window's end t1, the values' last close
     return {**head, "bt": out, "ledger": ledger, "instruments": S.by_instrument(out["legs"], ledger["pnl"]), "check": chk, "warmup": 0, "t0": t0 // 1_000_000, "t1": t1 // 1_000_000,
-            "valued": valued, "filledAfter": S.filled_after(out["legs"], valued), "res": res,
+            "valued": valued, "filledAfter": S.filled_after(out["legs"]), "res": res,
             "label": "mix · " + name, "flags": {"basket": True, "noReb": False, "fillClose": False, "knobN": False}, "reb": None, "names": S.run_names(out["legs"], words, [spy] if spy else [])}
 
 
@@ -606,6 +607,31 @@ def _selftest():
     chk("THE RESET'S UNITS ARE CUT ONCE: the same equity as above, and no cut of one moment per candle", bt3["eq"] == bt2["eq"] and not cuts, (len(cuts), bt3["eq"]))
     chk("EACH SLEEVE'S OWN PATH beside the mix: A = its book alone (1.2 at the end), B = Y / 50; and its money in the mix at each close",
         abs(bt0["sleeves"][0]["eq"][6] - 1.2) < 1e-12 and abs(bt0["sleeves"][1]["eq"][6] - 56 / 50) < 1e-12 and abs(bt0["sleeves"][0]["money"][6] - 1.2 / want0[6]) < 1e-12, bt0["sleeves"])
+    # FILLS AFTER THE VALUES' END (THE TRADES OF A WINDOW ARE THE FILLS BY ITS END, the mirror of strategy._rig_one_cut's second scene): the
+    # sleeves' accounts hold the fills through candle 6 (the window's end), the values end at candle 4's close (b), a reset inside (a month's
+    # first candle, 4). Sleeve A sells X at candle 5 (after the values' end, inside the window) and opens Y at candle 6; B holds Y from candle 2.
+    month = XT.size_named(1, "month")
+    at_open = lambda k, side, p, why="": dict(F(k, side, p, why), t=int(cal.parts(dates[k])[1]), t_end=int(cal.parts(dates[k])[1]))   # a fill at the session's open, inside its candle (one at the candle's start is at the close before it)
+    acctA_ = S.account(G, [("X", [F(1, "BUY", 100, "turn"), at_open(5, "SELL", 120, "turn-exit")]), ("Y", [at_open(6, "BUY", 56, "turn")])], 6, ("slots", 1))
+    acctA0 = S.account(G, [("X", [F(1, "BUY", 100, "turn")])], 6, ("slots", 1))                     # the same sleeve without the fills after the values' end
+    after_ = [{"name": "A", "allocation": 1.0, "acct": acctA_, "rules": {"X": 0, "Y": 0}}, sleeves[1]]
+    alone_ = [{"name": "A", "allocation": 1.0, "acct": acctA0, "rules": {"X": 0}}, sleeves[1]]
+    btA, ledA, _x = combine(G, after_, 0, 4, month, 0.0)
+    btN, ledN, _x = combine(G, alone_, 0, 4, month, 0.0)
+    rowsA = [(L["sleeve"], L["ticker"], L["why"] == "open", L["after"]) for L in btA["legs"]]
+    k_x = [k for k, L in enumerate(btA["legs"]) if (L["sleeve"], L["ticker"]) == ("A", "X")]
+    k_y = [k for k, L in enumerate(btA["legs"]) if (L["sleeve"], L["ticker"]) == ("A", "Y")]
+    k_x0 = [k for k, L in enumerate(btN["legs"]) if (L["sleeve"], L["ticker"]) == ("A", "X")]
+    chk("A MIX'S FILLS AFTER ITS VALUES' END: the list (sleeve_legs) holds X sold at candle 5 and Y opened at candle 6, each saying it has a fill after the values' end (B's Y, filled before, says not) - the head's count is theirs",
+        sorted(rowsA) == [("A", "X", False, True), ("A", "Y", True, True), ("B", "Y", True, False)] and S.filled_after(btA["legs"]) == 2
+        and [(L["sleeve"], L["ticker"], L["inT"]) for L in sleeve_legs(G, after_, 0, 4)] == [(L["sleeve"], L["ticker"], L["inT"]) for L in btA["legs"]], rowsA)
+    chk("...THE LEDGER ADDS UP TO THE CURVE AND READS THEM AS THE VALUES DO: X, sold after the values' end, still held at it - its row its open result there, none of its sale realized, no sale in the events; Y's row 0; its counts the trades its sums are made of (2 trades, 2 still open: X and B's Y), the same as the mix without those fills",
+        abs(ledA["resid"]) < 1e-12 and len(k_x) == len(k_y) == len(k_x0) == 1 and abs(ledA["pnl"][k_x[0]] - ledN["pnl"][k_x0[0]]) < 1e-12 and ledA["pnl"][k_y[0]] == 0.0
+        and abs(ledA["realized"] - ledN["realized"]) < 1e-12 and abs(ledA["openPnl"] - ledN["openPnl"]) < 1e-12 and not [e for e in ledA["ev"] if e["kind"] == "sell"]
+        and (ledA["nLegs"], ledA["nOpen"]) == (ledN["nLegs"], ledN["nOpen"]) == (2, 2),
+        (ledA["resid"], ledA["pnl"], ledN["pnl"], ledA["realized"], ledA["openPnl"], ledN["openPnl"], ledA["nLegs"], ledA["nOpen"], ledN["nLegs"], ledN["nOpen"]))
+    chk("...THE EQUITY AND THE SLEEVES' PATHS ARE THOSE OF THE MIX WITHOUT THE FILLS AFTER THE VALUES' END",
+        btA["eq"] == btN["eq"] and [(p_["eq"], p_["money"]) for p_ in btA["sleeves"]] == [(p_["eq"], p_["money"]) for p_ in btN["sleeves"]], (btA["eq"], btN["eq"]))
 
     # EVERY PAIR OF A SET
     r1, r2 = pair_rules("A@1", "B@1", 50, "1D", "log")
