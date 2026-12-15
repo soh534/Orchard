@@ -906,7 +906,18 @@ def records(recipe, avg):
     first_start = int(P.starts[held[0]]) if len(held) else None                                  # the first candle with a level
     first_inside = int(P.starts[held[0] + 1]) if len(held) and held[0] + 1 < len(P.starts) else None   # the first candle the inside rule can price: it reads the level before it
     make = lambda size: (lambda t0, t1: columns(r, avg, size, t0, t1, _c.SESSION))
-    reads = lambda upto: _c._line_read(P.starts, P.ends, [P.L], upto)                            # the path's level: what its candles of every size are made from
+    def reads(cut):
+        """WHAT A RUN READ OF THE LINE BEFORE THE CUT (candles.Record.reads), FROM WHERE IT IS BORN: the path's level at every candle of the
+        recipe's size ended by the stretch's end (what its candles of every size are made from), and - when a candle of the recipe's size
+        is under way there, begun before the moment - the finest candles inside it the cut reads (the inside rule prices them from the
+        members' candles and the level before). How far each is seen is the clock's word over these candles (candles.line_seen), capped at
+        the moment: nothing more to say."""
+        i = int(np.searchsorted(P.ends, int(cut.t1), side="right"))
+        out = _c._line_read(P.starts, P.ends, [P.L], int(cut.t1))
+        if i < len(P.starts) and int(P.starts[i]) < cut.at:
+            got = columns(r, avg, _c.FINEST, int(P.starts[i]), int(cut.t1), _c.SESSION)
+            out += "+" + _c.read_id(got, np.empty(0, dtype=np.int64))
+        return out
     return [_c.LineRecord(r["res"], make(r["res"]), cal, first_start, reads=reads), _c.LineRecord(_c.FINEST, make(_c.FINEST), cal, first_inside, reads=reads)]
 
 

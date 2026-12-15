@@ -2432,7 +2432,7 @@ def _kept_values(spec, ticker, res, eth, cands):
     at = KP.keep_moment(cal, latest)
     entry = KP.load(key)
     read = {(ticker, res)}
-    before = entry if entry is not None and entry["keep_at"] <= latest and KP.answers_hold(entry, cal) and KP.reads_of(read, TL.StoreSource(), entry["keep_at"], cal) == entry["reads"] else None
+    before = entry if entry is not None and entry["keep_at"] <= latest and KP.answers_hold(entry, cal) and KP.reads_of(read, TL.StoreSource(), entry["keep_at"]) == entry["reads"] else None
     with answered.recording() as rec:                            # KEYED BY WHAT IT WAS ANSWERED (kept.answered_keys): the world's cells by its digests, the store's by its clock for those files
         if before is not None:
             m, ts, vals = pickle.loads(entry["machine"]), list(entry["ts"]), list(entry["vals"])
@@ -2453,7 +2453,7 @@ def _kept_values(spec, ticker, res, eth, cands):
         snap = (pickle.dumps(m, protocol=pickle.HIGHEST_PROTOCOL), len(ts))
     if entry is None or entry["keep_at"] != at or len(entry["ts"]) != snap[1]:   # kept again only when the kept moment moved or more candles ended by it (an unchanged entry was written - and the kept folder swept - on every ask: a third of the suite's server time, 2026-10-13)
         world_ids, files = KP.answered_keys(key, rec, at, before)
-        KP.put(key, {"key": key, "code": KP.run_code(), "seq": seq, "keep_at": at, "files": files, "world": world_ids, "reads": KP.reads_of(read, TL.StoreSource(), at, cal), "machine": snap[0], "ts": ts[:snap[1]], "vals": vals[:snap[1]]})
+        KP.put(key, {"key": key, "code": KP.run_code(), "seq": seq, "keep_at": at, "files": files, "world": world_ids, "reads": KP.reads_of(read, TL.StoreSource(), at), "machine": snap[0], "ts": ts[:snap[1]], "vals": vals[:snap[1]]})
     by = dict(zip(ts, vals))
     none_ = dict.fromkeys(outs0)
     return [by.get(c["t"], none_) for c in cands]

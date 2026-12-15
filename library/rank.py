@@ -135,12 +135,15 @@ def records(spec, name, end="top"):
     import selection as _sel
     if isinstance(name, str) and name.startswith(_sel.GROUP_SIGN):
         raise ValueError(_rl.CIRCLE_NO_MEMBER)
-    cal = XT.Calendar.xnys()
-    ds = dq._load()
-    first = int(ds["matrix"]["starts"][0])
-    make = lambda size: (lambda t0, t1: columns(spec, size, name, t0, t1, _c.SESSION, end=end))
+    first = int(dq._load()["matrix"]["starts"][0])
     import world as _W
-    return [_c.LineRecord(size, make(size), cal, first, exact=True) for size in reversed(_W.sizes_held()["name"])]
+    return [record(spec, name, size, first, end) for size in reversed(_W.sizes_held()["name"])]
+
+
+def record(spec, name, size, first, end="top"):
+    """THE NAME'S RANK AT ONE SIZE AS A RECORD (records), exact to it, its first candle at `first`: its candles the table's row (columns) -
+    what a run read of it is that row too (candles.LineRecord.reads)."""
+    return _c.LineRecord(size, lambda t0, t1: columns(spec, size, name, t0, t1, _c.SESSION, end=end), XT.Calendar.xnys(), first, exact=True)
 
 
 def _selftest():

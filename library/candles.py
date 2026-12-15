@@ -122,10 +122,16 @@ class Record:
         ks = self.held(0, XT.begun_by(_cal(), XT.now_ns()))
         return min(ks) if ks else None
 
-    def reads(self, upto):
-        """WHAT THE SERIES IS, AS THE WORLD HOLDS IT THROUGH THE MOMENT upto (2026-11-04): an id a kept run read it under and compares when it is continued (kept.reads_of). None: nothing of the
-        world's facts (candles kept in memory)."""
-        return None
+    def reads(self, cut):
+        """WHAT A RUN READ OF THIS RECORD BEFORE THE CUT (2026-11-04; one fact since 2026-12-16): an id a kept run or a kept stage read it under
+        and compares when it is continued (kept.line_id - every reader asks it there). `cut` is the build's own (timeline.Cut: a series of
+        cut.size built to the moment cut.at reads the stored candles of the trading days cut.k0..cut.k1, none ending past cut.t1). The answer
+        is the record's, from where its candles are born; this one is for a record with no cheaper truth: the cover a build reads of it alone,
+        its candles begun before the moment and each one's seen capped (before) - every value it holds there, digested. A record of the
+        store's answers what no other clock holds (StoreRecord: its stored candles are held by the store's own clock)."""
+        if cut.k1 < cut.k0:
+            return read_id(*before(Cover(_empty_rows(), np.empty(0, dtype=np.int64), 0), cut, cut.cal))
+        return read_id(*before(cover([self], cut.size, cut.cal, cut.k0, cut.k1, cut.t1), cut, cut.cal))
 
 
 def _security_read(m, upto):
@@ -275,8 +281,8 @@ class StoreRecord(Record):
                 out |= {(size, scope) for _lab, scope, _lo, _hi in self._labels(0, len(self.cal.dates) - 1)}
         return out
 
-    def reads(self, upto):
-        return _security_read(self.m, upto)
+    def reads(self, cut):
+        return _security_read(self.m, cut.at)
 
     def first(self):
         """The security's first trading day in the data - where its record can begin (asked without reading: a finer record is filled on
@@ -540,8 +546,8 @@ class NamedRecord(Record):
     def _every_part(self):
         return self._parts(0, len(self.cal.dates) - 1)
 
-    def reads(self, upto):
-        return "+".join(str(r.reads(upto)) for r, _lo, _hi in self._every_part())
+    def reads(self, cut):
+        return "+".join(str(r.reads(cut)) for r, _lo, _hi in self._every_part())
 
 
 _LARGEST = {}                                        # (the calendar, the sizes) -> their order: a pure function of the two, read for every name
@@ -833,6 +839,35 @@ def candle_seen_of(cov, cal, S, E):
         return np.full(len(S), NEVER, dtype=np.int64)
     pre, _op, _cl, post = XT.day_parts(cal)
     return candle_seen(pre[cov.k0:cov.k0 + n], post[cov.k0:cov.k0 + n], cov.seen, S, E)
+
+
+def capped(seen, ends, at):
+    """THE ONE SEEN CAP: how far each candle was seen, capped at its own end and at the moment `at`. Exact for what a run read before
+    `at`: it only ever compared a candle's seen with moments inside it and at or before its own moment, so past both every comparison it
+    made has the same answer (timeline.seen_through, before)."""
+    return np.minimum(np.asarray(seen, dtype=np.int64), np.minimum(np.asarray(ends, dtype=np.int64), int(at)))
+
+
+def before(cov, cut, cal):
+    """WHAT A COVER HOLDS BEFORE THE CUT, AS A BUILD TO cut.at READS IT: the stored candles of the candles of cut.size begun before the
+    moment (one in no trading day is in no candle) and how far each such candle was seen, by the build's own rule (candle_seen_of) with
+    the one cap (capped). One definition: every record's answer (Record.reads) and the series' records together (timeline.records_read).
+    -> (the stored candles' columns, each candle's capped seen in the order of their starts)."""
+    S, E = XT.span_many(cal, cov.cols["start"], cut.size)
+    on = (S >= 0) & (S < cut.at)
+    S, first = np.unique(S[on], return_index=True)
+    E = E[on][first]
+    return {f: v[on] for f, v in cov.cols.items()}, capped(candle_seen_of(cov, cal, S, E), E, cut.at)
+
+
+def read_id(cols, seen):
+    """A READ AS ONE ID: every column's bytes under its name, in the names' order, and the seen - the same in every process."""
+    h = hashlib.blake2b(digest_size=16)
+    for f in sorted(cols):
+        h.update(f.encode("utf-8"))
+        h.update(np.ascontiguousarray(cols[f]).tobytes())
+    h.update(np.ascontiguousarray(seen, dtype=np.int64).tobytes())
+    return h.hexdigest()
 
 
 def _days(cal, k0, k1):
@@ -1370,26 +1405,40 @@ class LineRecord(Record):
     def first(self):
         return None if self._first_start is None else int(XT.days_of(self.cal, [self._first_start])[0])
 
-    def reads(self, upto):
-        """Its own columns through upto (or what its maker says, `reads`: a line whose finest candles are a long way to go for the same fact)."""
+    def reads(self, cut):
+        """WHAT A RUN READ OF THE LINE BEFORE THE CUT, FROM WHERE IT IS BORN (Record.reads): what its maker says (`reads`: a line whose
+        candles are a long way to go for the same fact - a group's, group_line), else its candles as the maker gives them - the trading days
+        the cover reads, whole, in ONE making (no day kept, no candle remade per day: a rank's or a breadth's columns are its table's row) -
+        read as the cover reads this record (a candle ending past cut.t1 is no part of the stretch: no tail, kept candles have none), each
+        day seen by the line's one rule (line_seen), and before the moment as every record's answer is (before). The same id the cover over
+        this record alone gives (a rig holds them equal), without its days."""
         if self._reads is not None:
-            return self._reads(upto)
-        if self._first_start is None:
-            return ""
-        cols = self._make(self._first_start, upto)
-        return _line_read(cols["start"], cols["end"], [cols[f] for f in sorted(cols) if f not in ("start", "end")], upto)
+            return self._reads(cut)
+        if cut.k1 < cut.k0:
+            return Record.reads(self, cut)
+        a, b = _days(self.cal, cut.k0, cut.k1)
+        r = Rows(self.size, self._make(int(a[0]), int(b[-1])), self.cal)
+        on = (r._days >= cut.k0) & (r._days <= cut.k1)
+        seen = line_seen(self.cal, cut.k0, cut.k1, set(np.unique(r._days[on]).tolist()), lambda k: r.cols["end"][r._days == k])
+        on &= r.cols["end"] <= int(cut.t1)
+        return read_id(*before(Cover(_take(r.cols, on), seen, cut.k0), cut, self.cal))
 
     def seen(self, k0, k1, held, at=None):
-        """A day whose end has passed is seen whole (a day without a candle: the line did not trade); the day under way at the clock
-        up to the end of its last candle; a day not begun not seen."""
-        pre, _op, _cl, post = XT.day_parts(self.cal)
-        now = XT.now_ns()
-        out = np.where(pre[k0:k1 + 1] > now, NEVER, WHOLE).astype(np.int64)
-        for k in held:
-            if k0 <= k <= k1 and post[k] > now:
-                got = self._by_day.get(k)
-                out[k - k0] = int(got["end"].max()) if got is not None and len(got["start"]) else int(pre[k])
-        return out
+        return line_seen(self.cal, k0, k1, held, lambda k: (self._by_day.get(k) or {}).get("end"))
+
+
+def line_seen(cal, k0, k1, held, ends_of):
+    """HOW FAR EACH TRADING DAY k0..k1 OF A LINE MADE IN MEMORY IS SEEN, the one rule (LineRecord.seen, LineRecord.reads): a day whose end
+    has passed is seen whole (a day without a candle: the line did not trade); the day under way at the clock up to the end of its last
+    candle (ends_of(k): the ends of its candles that day, or None); a day not begun not seen. `held`: the days with a candle."""
+    pre, post = _days(cal, k0, k1)
+    now = XT.now_ns()
+    out = np.where(pre > now, NEVER, WHOLE).astype(np.int64)
+    for k in held:
+        if k0 <= k <= k1 and post[k - k0] > now:
+            e = ends_of(k)
+            out[k - k0] = int(np.max(e)) if e is not None and len(e) else int(pre[k - k0])
+    return out
 
 
 def line_candles(records, size, cal=None, t0=None, t1=None, dates=None):

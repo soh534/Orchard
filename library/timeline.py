@@ -309,6 +309,10 @@ class _Cut:
         k = self.r.first()
         return k if k is not None and k <= self._k else None
 
+    def reads(self, cut):
+        """The record's answer (candles.Record.reads) through its own cut: nothing past it read (the cut's moment lies at or before it)."""
+        return self.r.reads(cut.until(self.cut))
+
 
 class Truncated(Source):
     """The data as it stood at the moment `cut`: every record's candles that had ended by then, no day seen past it."""
@@ -652,11 +656,15 @@ def _stored(src, name, size, cal, t0, t1):
     """THE STORED CANDLES A BUILD OF THE CANDLES OF `size` OVER [t0, t1) READS: cover's (candles.cover, the one rule of which record serves
     a trading day) over the trading days candles.days_for names, t1 its end - a Cover, or None where no day is read. One read of a series'
     records: every stretch a series builds (_Series._extend) and what a build to a moment reads of them (records_read)."""
-    C = _c()
-    k0, k1 = C.days_for(cal, size, t0, t1) if t0 < t1 else (0, -1)
+    k0, k1 = _read_span(cal, size, t0, t1)
     if k1 < k0:
         return None
-    return C.cover(src.records(name), size, cal, k0, k1, t1)
+    return _c().cover(src.records(name), size, cal, k0, k1, t1)
+
+
+def _read_span(cal, size, t0, t1):
+    """The trading days (k0, k1) a build of the candles of `size` over [t0, t1) reads (candles' rule), (0, -1) for none: _stored, Cut."""
+    return _c().days_for(cal, size, t0, t1) if t0 is not None and t0 < t1 else (0, -1)
 
 
 class WithLines(Source):
@@ -753,55 +761,91 @@ def built_until(src, cal):
     return t if p is None else p[3]
 
 
-def capped(seen, ends, at):
-    """THE ONE SEEN CAP: how far each candle was seen, capped at its own end and at the moment `at`. Exact for what a stage read before
-    `at`: a stage only ever compared a candle's seen with moments inside it and at or before its own moment, so past both every comparison
-    it made has the same answer (seen_through, records_read)."""
-    return np.minimum(np.asarray(seen, dtype=np.int64), np.minimum(np.asarray(ends, dtype=np.int64), int(at)))
-
-
 def seen_through(s_, at):
     """WHAT A RUN READ OF A SECURITY'S SERIES BEFORE THE MOMENT `at`, AS FAR AS IT WAS SEEN (rule_strategy.Reads._seen_read: a piece's
-    identity of its names): the series built to `at`, the candles begun before it, and each one's seen capped (capped). -> (the mask of
-    those candles, their capped seen)."""
+    identity of its names): the series built to `at`, the candles begun before it, and each one's seen capped (candles.capped). -> (the
+    mask of those candles, their capped seen)."""
     at = int(at)
     s_.extend(at)
     on = s_.cols["start"] < at
-    return on, capped(s_.cols["seen"][on], s_.cols["end"][on], at)
+    return on, _c().capped(s_.cols["seen"][on], s_.cols["end"][on], at)
+
+
+class Cut:
+    """THE ONE CUT: what a series of `name` at `size` built from `src` to the moment `at` reads of its records - the stored candles of the
+    trading days k0..k1 that _stored reads from the series' first candle (t0: begins) through the candle holding the last moment before
+    `at`, whole, never past built_until (the build's own bound) nor past `bound` (a record cut at a moment: _Cut) - t1, none of them ending
+    after it. Each bound is derived when a record asks it (a security's record asks only the moment). What every record answers a read by
+    (candles.Record.reads) and what the records together hold (records_read)."""
+
+    def __init__(self, src, name, size, cal, at, bound=None):
+        self._src, self.name, self.size, self.cal, self.at, self._bound = src, name, size, cal, int(at), bound
+
+    @functools.cached_property
+    def t0(self):
+        return begins(self._src, self.name, self.size, self.cal)
+
+    @functools.cached_property
+    def t1(self):
+        sp = XT.span(self.cal, self.at - 1, self.size)                 # the candle holding the last moment before `at`, whole
+        t = min(self.at if sp is None else max(self.at, int(sp[1])), built_until(self._src, self.cal))
+        return t if self._bound is None else min(t, int(self._bound))
+
+    @functools.cached_property
+    def _ks(self):
+        return _read_span(self.cal, self.size, self.t0, self.t1)
+
+    @property
+    def k0(self):
+        return self._ks[0]
+
+    @property
+    def k1(self):
+        return self._ks[1]
+
+    def until(self, t):
+        """The same cut, no stored candle read past the moment t."""
+        return Cut(self._src, self.name, self.size, self.cal, self.at, t if self._bound is None else min(int(t), int(self._bound)))
 
 
 def records_read(source, name, size, cal, at):
-    """WHAT A SERIES' RECORDS HOLD OF IT BEFORE THE MOMENT `at`, AS A SERIES BUILT TO `at` READS THEM - BUILDING NONE (one definition: a
-    line's identity before a moment, kept.line_id). A line's candles are its records in the one candle format and nothing else (every
-    source that serves a line - WithLines, basket_strategy's LineSource and Served, lineage's - holds none of the world's candles for it
-    and no reply: held and tail are None), and how far each is seen is the records' word (cover's seen). So its identity before `at` is
-    its records': the stored candles its candles begun before `at` are made of - what _stored reads from the series' first candle
-    (begins) through the candle holding the last moment before `at`, whole, never past built_until (the build's own bound) - each whole,
-    and how far each candle they make was seen, by the build's own rule (candles.candle_seen_of over that cover) with the one cap
-    (capped). Each candle a series built to `at` holds begun before it is reduced from exactly these stored candles, and its capped seen is
-    one of these, so whatever moves such a candle moves this; a stored candle of a later candle, or a day seen past the cap, moves nothing.
-    It is FINER than the built candles where the reducer passes a stored candle over (outside the session, no close: a candle of only such
-    is not built; one's open inside a longer candle) and where the build leaves out a candle under way that reaches past the day the
-    series is built through, asked before that day began: conservative, a stage falls where it might have stood.
+    """WHAT A SERIES' RECORDS HOLD OF IT BEFORE THE MOMENT `at`, AS A SERIES BUILT TO `at` READS THEM - BUILDING NONE: the meaning every
+    record's own answer (candles.Record.reads, asked by kept.line_id) holds to, and the rigs' oracle for it. A line's candles are its
+    records in the one candle format and nothing else (every source that serves a line - WithLines, basket_strategy's LineSource and
+    Served, lineage's - holds none of the world's candles for it and no reply: held and tail are None), and how far each is seen is the
+    records' word (cover's seen). So its identity before `at` is its records': the stored candles of the one cut (Cut, read by _stored)
+    its candles begun before `at` are made of, each whole, and how far each candle they make was seen, by the build's own rule with the
+    one cap (candles.before). Each candle a series built to `at` holds begun before it is reduced from exactly these stored candles, and
+    its capped seen is one of these, so whatever moves such a candle moves this; a stored candle of a later candle, or a day seen past the
+    cap, moves nothing. It is FINER than the built candles where the reducer passes a stored candle over (outside the session, no close: a
+    candle of only such is not built; one's open inside a longer candle) and where the build leaves out a candle under way that reaches
+    past the day the series is built through, asked before that day began: conservative, a stage falls where it might have stood.
     -> (the stored candles' columns, each candle's capped seen in the order of their starts)."""
     C = _c()
-    at = int(at)
-    src = WithLines(source)
-    t0 = begins(src, name, size, cal)
-    sp = XT.span(cal, at - 1, size)                                # the candle holding the last moment before `at`, whole
-    t1 = min(at if sp is None else max(at, int(sp[1])), built_until(src, cal))
-    cov = None if t0 is None else _stored(src, name, size, cal, t0, t1)
+    src = lines_of(source)
+    cut = Cut(src, name, size, cal, at)
+    cov = None if cut.t0 is None else _stored(src, name, size, cal, cut.t0, cut.t1)
     if cov is None:
         return C._empty_rows(), np.empty(0, dtype=np.int64)
-    S, E = XT.span_many(cal, cov.cols["start"], size)
-    on = (S >= 0) & (S < at)                                       # the stored candles of the candles begun before `at` (one in no trading day is in no candle)
-    S, first = np.unique(S[on], return_index=True)
-    E = E[on][first]
-    return {f: v[on] for f, v in cov.cols.items()}, capped(C.candle_seen_of(cov, cal, S, E), E, at)
+    return C.before(cov, cut, cal)
+
+
+def lines_of(source):
+    """THE MAKING'S ONE READ OF A SOURCE WITH ITS LINES (WithLines): one per source in a making (kept.making_memo) - every series it builds
+    and every line's key it asks (kept.line_id) read the same records, made once; outside a making, one of its own."""
+    import kept as KP
+    memo = KP.making_memo()
+    mk = ("lines", id(source))
+    got = memo.get(mk) if memo is not None else None
+    if got is None:
+        got = WithLines(source)
+        if memo is not None:
+            memo[mk] = got
+    return got
 
 
 def series_of(source, name, size, cal, since=None):
-    """THE SERIES A RUN READS OF `name` AT `size` FROM `source` (its lines the world's: WithLines): one per making (kept.making_memo) - the
+    """THE SERIES A RUN READS OF `name` AT `size` FROM `source` (its lines the world's: lines_of): one per making (kept.making_memo) - the
     door every piece of the making reads it through and the identity of what a stage read (rule_strategy.Reads) take the one series, so
     how far its candles are seen is read once; outside a making, a series of its own."""
     import kept as KP
@@ -809,7 +853,7 @@ def series_of(source, name, size, cal, since=None):
     mk = ("series", id(source), name, size, since)
     got = memo.get(mk) if memo is not None else None
     if got is None:
-        got = _Series(WithLines(source), name, size, cal, since)
+        got = _Series(lines_of(source), name, size, cal, since)
         if memo is not None:
             memo[mk] = got
     return got
