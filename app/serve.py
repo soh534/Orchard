@@ -5018,6 +5018,7 @@ def _one_saved_work_rig(chk):
     import subprocess as _spo
     import scratch
     import urllib.request as _uro
+    import urllib.error as _ure
     one = Path(scratch.folder(prefix="orchard-one-"))
     local = one / "machine" / "x" / ".local"
     own = one / "machine" / "OrchardData"
@@ -5081,6 +5082,19 @@ def _one_saved_work_rig(chk):
             said_save == at_save == listed[0] == listed[1] and said_del == at_del and "seam" not in said_del
             and all(texts_(x) == (hand,) * 3 for x in [said_save] + listed),
             {"replied": said_save.get("seam"), "stored": at_save.get("seam"), "listed": [x.get("seam") for x in listed]})
+        import watchlist as _wlr
+        try:
+            _wlr.add("@@@", path=one / "refused_watchlist.txt")
+            writer_ = None
+        except ValueError as ex_:
+            writer_ = str(ex_)                                                          # the writer's own words for a name it refuses
+        try:
+            ask(live_port, "/watchlist?add=%40%40%40", {})
+            route_ = None
+        except _ure.HTTPError as herr:
+            route_ = (herr.code, json.loads(herr.read().decode("utf-8")))
+        chk("A REFUSED WATCHED NAME IS REFUSED IN THE WRITER'S OWN WORDS: the /watchlist POST of a name watchlist.add refuses answers 400 with that refusal's message untouched - never a phrase of the route's own",
+            writer_ is not None and route_ == (400, {"error": writer_}), {"writer": writer_, "route": route_})
         ths = [threading.Thread(target=saver, args=(live_port, "live")), threading.Thread(target=saver, args=(dev_port, "dev"))]
         for th in ths:
             th.start()
