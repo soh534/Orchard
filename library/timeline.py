@@ -460,7 +460,6 @@ class _Series:
         self.src, self.name, self.size, self.cal = src, name, size, cal
         C = _c()
         self.cols = dict(C._empty_rows(ok=True), seen=np.empty(0, dtype=np.int64))   # each candle's seen beside it (candles.candle_seen)
-        self._ends = []                                       # cols["end"] as a list, appended as the columns are (known: a bisect per ask, no array)
         pre = XT.day_parts(cal)[0]
         if since is None:
             k = src.first(name, size)
@@ -502,7 +501,6 @@ class _Series:
             sn = C.seen_of(self.src.records(self.name), self.size, self.cal, ka, int(got.de[-1]))   # HOW FAR THE DATA REACHES IS THE RECORDS' WORD, read now
             cseen = C.candle_seen_of(C.Cover(None, sn, ka), self.cal, got.cols["start"], got.cols["end"])
         self.cols = dict(got.cols, seen=cseen, ok=cseen >= got.cols["end"])
-        self._ends = got.cols["end"].tolist()
         self._ds, self._de = got.ds, got.de
         self.missing = set(got.missing)
         self.to = got.to
@@ -607,7 +605,6 @@ class _Series:
         """Candles built, in time order after the ones before."""
         if len(got["start"]):
             self.cols = {f: np.concatenate([self.cols[f], got[f]]) for f in self.cols}
-            self._ends.extend(got["end"].tolist())
             self._ds = XT.days_of(self.cal, self.cols["start"])
             self._de = XT.days_of(self.cal, self.cols["end"] - 1)
 
@@ -617,7 +614,7 @@ class _Series:
 
     def known(self, now):
         """How many candles are known at `now`: those that have ended by now and that the data reaches, up to the first that it does not."""
-        n = bisect.bisect_right(self._ends, now)                  # the candles' ends as the build's own list: a fact of the series, the same for every clock that asks it
+        n = bisect.bisect_right(self.cols["end"].data, now)       # a bisect over the ends column itself (its buffer, no copy): the build's own fact, the same for every clock that asks it; a column that is not contiguous has no buffer and raises - loud, never wrong
         if self._reach is None or self._reach[0] != len(self.cols["ok"]):          # the first candle the data does not reach, once per build
             short = np.flatnonzero(~self.cols["ok"])
             self._reach = (len(self.cols["ok"]), int(short[0]) if len(short) else len(self.cols["ok"]))
