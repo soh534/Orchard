@@ -274,7 +274,7 @@ def _selftest():
     trees = {int(en[1]): mk("k1", [["A", "B", "C"], ["D", "E"]]), int(en[4]): mk("k2", [["A", "B", "C"], ["D", "E"]]), int(en[6]): mk("k3", [["A", "B"], ["C", "D", "E"]]), int(en[7]): mk("k4", [["A", "B"], ["C", "D", "E"]])}
     names = ["A", "B", "C", "D", "E"]
     Cx = np.array([[10, 11, 12, 13, 14, 15, 16, 17], [20, 20, 22, 22, 24, 24, 26, 26], [30, 33, 30, 33, 30, 33, 30, 33], [5, 6, 5, 6, 5, 6, 5, 6], [8, 8, 9, 9, 8, 8, 9, 9]], dtype=float)
-    saved = (L.TREES, L.BIRTHS, L.CELLS, L.TABLE_DIR, L.VERSION)
+    saved = (L.TREES, L.BIRTHS, L.MATRIX, L.TABLE_DIR, L.VERSION)
     td = Path(tempfile.mkdtemp(prefix="orchard-maker-"))
     built = [0]
     was_build = L._tree
@@ -284,7 +284,7 @@ def _selftest():
         return was_build(g_, birth_)
     try:
         L.TREES = lambda birth: trees.get(int(birth))
-        L.CELLS = lambda ids, size, a, b, parts: (st, en, Cx[[names.index(t) for t in ids]].copy(), Cx[[names.index(t) for t in ids]].copy(), list(ids))
+        L.MATRIX = lambda ids, size, b, parts: L.rig_matrix(ids, st, en, Cx[[names.index(t) for t in ids]], Cx[[names.index(t) for t in ids]], size, parts, b)
         L.TABLE_DIR = td
         L.BIRTHS = [int(en[1]), int(en[4])]
         L.VERSION = lambda: "two births"
@@ -321,7 +321,7 @@ def _selftest():
         chk("...the control: a birth with no round after it, the ask itself makes the tree", built[0] == 1, built[0])
     finally:
         L._tree = was_build
-        L.TREES, L.BIRTHS, L.CELLS, L.TABLE_DIR, L.VERSION = saved
+        L.TREES, L.BIRTHS, L.MATRIX, L.TABLE_DIR, L.VERSION = saved
         L._TABLES.clear(); L._LINES.clear()
     _rig_trees(chk)
     import tempfile

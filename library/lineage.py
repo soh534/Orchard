@@ -54,7 +54,7 @@ from paths import kept_dir
 TABLE_DIR = kept_dir("lineage")
 TREES = None                                      # rigs only: birth_ns -> a tree dict ({"root": ..., "key": ..., "inside": the names in the set at the birth}) or None (no tree in force yet)
 BIRTHS = None                                     # rigs only: the births (ns) in place of the calendar's cadence slots
-CELLS = None                                      # rigs only: (ids, size, a, b, parts) -> (starts, ends, O, C, names) in place of the world matrix
+MATRIX = None                                     # rigs only: (ids, size, b, parts) -> a world.Matrix of the named ids in place of the world's read (_members_matrix) - kept by the one rule, world.set_id of what it holds
 VERSION = None                                    # rigs only: () -> what the table read, in place of the world's cells through its last birth
 _TABLES = Memo(8)                                 # the lineage tables kept in memory per process (memo.py: the request threads share it)
 
@@ -68,7 +68,7 @@ def check(g):
 
 
 def _key(g, read):
-    return (sel.packed(g), read) if BIRTHS is None else (sel.packed(g), "rig")
+    return (sel.packed(g), read)
 
 
 def births(g, reach=None):
@@ -545,19 +545,24 @@ def _in_force(pbirths, pmems, ended_at, names, starts, ends):
     return mask
 
 
+def _members_matrix(ids, size, b, parts):
+    """THE MEMBERS' CANDLES, ONE READ: the world matrix over the named ids at a size from the data's first candle to b - a rig's hand matrix
+    (MATRIX) in its place, read and keyed by the same rule as the world's (world.set_id of what it holds)."""
+    if MATRIX is not None:
+        return MATRIX(list(ids), size, int(b), parts)
+    ds = dq._load()
+    return _world.matrix(ds, "full", dq.FLOOR, size, int(ds["matrix"]["starts"][0]), int(b), parts, ids=list(ids))
+
+
 def members_read(r, b, parts):
     """WHAT A LINEAGE'S MEMBERS READ, READ ONCE (group_line.members_read): its clustering's table by what the table read (_key: who held a name
-    in each period, the births, the endings) and its members' candles at its size to the moment reached (world.set_id of the matrix read),
-    handed to the making - a rig's hand cells and hand table keyed as the rig's."""
+    in each period, the births, the endings) and its members' candles - every period's - at its size to the moment reached (world.set_id of
+    the matrix read), handed to the making. One key rule: a rig's hand matrix is read and keyed as the world's."""
     g = _grouping(r)
     T = table(g)
     lid = r["id"]
     ids = sorted(set().union(*[set(per[lid]["members"]) for per in T["periods"] if lid in per]))
-    if CELLS is not None:
-        cells = CELLS(ids, r["res"], None, int(b), parts)
-        return {"id": ("lineage", "rig", sel.encode(r), tuple(parts), int(b)), "make": lambda: LineageMembers(r, b, parts, cells=lambda _ids: cells)}
-    ds = dq._load()
-    Mx = _world.matrix(ds, "full", dq.FLOOR, r["res"], int(ds["matrix"]["starts"][0]), int(b), parts, ids=ids)
+    Mx = _members_matrix(ids, r["res"], b, parts)
     return {"id": ("lineage", _key(g, _read_of(g)), sel.encode(r), tuple(parts), int(b), _world.set_id(Mx)), "make": lambda: LineageMembers(r, b, parts, cells=lambda _ids: _gl._cells_of(Mx))}
 
 
@@ -580,12 +585,9 @@ class LineageMembers(_gl.Members):
         self.pmems = [list(T["periods"][k][lid]["members"]) for k in ks]
         ids = sorted(set().union(*[set(m_) for m_ in self.pmems]))
         if cells is not None:
-            cells = cells(ids)                                       # sliced from one read of every lineage's members (lineage.lines)
-        elif CELLS is not None:
-            cells = CELLS(ids, r["res"], None, int(b), parts)         # a rig's cells (the world is not read)
+            cells = cells(ids)                                       # sliced from one read of every lineage's members (lineage.lines), or the read its key was made from (members_read)
         else:
-            ds = dq._load()
-            cells = _gl._cells(ds, ids, r["res"], int(ds["matrix"]["starts"][0]), int(b), parts)
+            cells = _gl._cells_of(_members_matrix(ids, r["res"], b, parts))
         self._lay(ids, int(self.pbirths[0]), cells)
         self.row = {t: i for i, t in enumerate(self.names)}
         self.kidx = np.maximum(_gl.period_at(self.pbirths, self.starts), 0)   # the period in force when each candle began - the last birth at or before its start (A LINEAGE'S MEMBERS TAKE EFFECT FROM THE CANDLE AFTER THE RE-FORMING, 2026-10-31); before the first birth its past, with the first members
@@ -802,12 +804,7 @@ def _lines_made(g, avg, parts, b, key, stands, path, step):
     def read(lids_):
         """The slots read now and the cells of the members of `lids_` over them: (starts, ends, cells(ids))."""
         names = sorted(set().union(*[set(x["members"]) for per in T["periods"] for lid, x in per.items() if lid in lids_]))
-        if CELLS is not None:
-            cells_ = lambda ids: CELLS(ids, g["res"], None, int(b), parts)   # a rig's cells (the world is not read)
-            st_, en_ = cells_(names)[:2]
-            return np.asarray(st_, dtype=np.int64), np.asarray(en_, dtype=np.int64), cells_
-        ds = dq._load()
-        M = _world.matrix(ds, "full", dq.FLOOR, g["res"], int(ds["matrix"]["starts"][0]), int(b), parts, ids=names)
+        M = _members_matrix(names, g["res"], b, parts)
         st_, en_ = np.asarray(M.starts, dtype=np.int64), np.asarray(M.ends, dtype=np.int64)
         O, C = M.vals("o", 0, M.m), M.vals("c", 0, M.m)
 
@@ -871,9 +868,9 @@ def _lines_save(path, key, out):
 
 
 def _cells_read(g, b, parts):
-    """WHAT THE LINES' CELLS ARE READ FROM (their key): the rig's hand cells, else the set's candles the store can no longer write and who was in the set (world.set_id), and what the market's data
+    """WHAT THE LINES' CELLS ARE READ FROM (their key): the rig's hand matrix, else the set's candles the store can no longer write and who was in the set (world.set_id), and what the market's data
     reaches by b (candles.known_by: the slot under way's candles are the market reply's)."""
-    if CELLS is not None:
+    if MATRIX is not None:
         return ("rig",)
     ds = dq._load()
     first = int(ds["matrix"]["starts"][0])
@@ -1031,8 +1028,20 @@ class _ToyInner:
     """The inner source a rig's Instruments never reads."""
 
 
+def rig_matrix(ids, starts, ends, O, C, size, parts, b):
+    """A RIG'S HAND MATRIX (MATRIX's answer): the named ids' opens O and closes C (name x slot, NaN no candle) over the slots begun before b, a
+    world.Matrix as the world's read is - so its identity (world.set_id) is what every key built on it holds."""
+    keep = np.asarray(starts, dtype=np.int64) < int(b)
+    st_, en_ = np.asarray(starts, dtype=np.int64)[keep], np.asarray(ends, dtype=np.int64)[keep]
+    cube = np.full((len(ids), len(st_), len(_world.FIELDS)), np.nan)
+    cube[:, :, _world.FIELDS.index("o")] = np.asarray(O, dtype=np.float64)[:, keep]
+    cube[:, :, _world.FIELDS.index("c")] = np.asarray(C, dtype=np.float64)[:, keep]
+    return _world.Matrix("rig", 0.0, size, tuple(parts), int(st_[0]) if len(st_) else 0, int(b), list(ids), st_, en_, _world.FIELDS, cube, None, 0,
+                         np.ones((len(ids), len(st_)), dtype=bool), np.arange(len(st_)), False)
+
+
 def _selftest():
-    global TREES, BIRTHS, CELLS, TABLE_DIR, VERSION
+    global TREES, BIRTHS, MATRIX, TABLE_DIR, VERSION
     fails = []
 
     def chk(name, cond, got=""):
@@ -1054,7 +1063,7 @@ def _selftest():
                    [8, 8, 8, 8, 8, 8, 8, 8], [np.nan, np.nan, np.nan, 40, 44, 44, 48, 48], [1, 1, 1, 1, 1, 1, 1, 1], [2, 2, 2, 2, 2, 2, 2, 2]], dtype=float)
     TREES = lambda birth: trees.get(int(birth))
     BIRTHS = bs
-    CELLS = lambda ids, size, a, b, parts: (st, en, Cx[[names8.index(t) for t in ids]].copy(), Cx[[names8.index(t) for t in ids]].copy(), list(ids))
+    MATRIX = lambda ids, size, b, parts: rig_matrix(ids, st, en, Cx[[names8.index(t) for t in ids]], Cx[[names8.index(t) for t in ids]], size, parts, b)
     table_dir_was = TABLE_DIR
     TABLE_DIR = None
     try:
@@ -1144,7 +1153,7 @@ def _selftest():
         okL = all(abs(P.L[j] - hand[j]) < 1e-9 for j in range(8))
         chk("THE CHAINED LINE: 100 at the birth candle; each step the mean of close / previous close over the members in force when the candle began - the first members before the birth and through the candle ending at the second birth, A B C F from the candle beginning there (F priced from its first candle), A B from the candle beginning at the third birth; a member not priced on both sides of a step is left out of it; A based at its birth close on 100, F - first priced after the birth - at its first close on the line there",
             okL and P.b0 == 1 and abs(P.mref[P.row["A"]] - 100.0) < 1e-12 and P.mbase[P.row["A"]] == 11 and P.mbase[P.row["F"]] == 40 and P.mref[P.row["F"]] == P.L[3], (P.L.tolist(), hand))
-        # THE KEPT TABLE READ WHOLE (2026-10-31): a world version that is a tuple (as the dataset's stamp is) and a real file
+        # THE KEPT TABLE READ WHOLE (2026-10-31): what the table read (world.set_id's form: a string, the key's own) and a real file
         import tempfile
         from pathlib import Path
         counts = {"key": 0, "tree": 0}
@@ -1152,7 +1161,7 @@ def _selftest():
         globals()["_struct_key"] = lambda g_, b_: (counts.__setitem__("key", counts["key"] + 1), sk0(g_, b_))[1]
         globals()["_tree"] = lambda g_, b_: (counts.__setitem__("tree", counts["tree"] + 1), tr0(g_, b_))[1]
         TABLE_DIR = Path(tempfile.mkdtemp(prefix="orchard-lineage-"))
-        VERSION = lambda: (0.0, 1.5)
+        VERSION = lambda: "the set's read"
         try:
             _TABLES.clear()
             Tw = table(g)
@@ -1160,7 +1169,7 @@ def _selftest():
             _TABLES.clear(); counts.update(key=0, tree=0)
             Tr = table(g)
             k_back, t_back = counts["key"], counts["tree"]
-            VERSION = lambda: (0.0, 2.5)                             # the world moved; nothing in it that the trees read
+            VERSION = lambda: "the set's read, moved"             # the set's candles moved; nothing in them that the trees read
             _TABLES.clear(); counts.update(key=0, tree=0)
             Tm = table(g)
             k_moved, t_moved = counts["key"], counts["tree"]
@@ -1169,7 +1178,7 @@ def _selftest():
             VERSION = None
             TABLE_DIR = None
             _TABLES.clear()
-        chk("THE KEPT TABLE READ WHOLE: a world version that is a tuple, the table written to a file - read back by a process that forgot it, nothing keyed and nothing built (the version through JSON equals the world's); the world moved, every birth keyed again and no tree built where its key stands; the same periods every time",
+        chk("THE KEPT TABLE READ WHOLE: what the table read, the table written to a file - read back by a process that forgot it, nothing keyed and nothing built (the read through JSON equals the set's); the set's read moved, every birth keyed again and no tree built where its key stands; the same periods every time",
             k_first == len(bs) and t_first == len(bs) and k_back == 0 and t_back == 0 and k_moved == len(bs) and t_moved == 0
             and Tr["periods"] == Tw["periods"] and Tm["periods"] == Tw["periods"], (k_first, t_first, k_back, t_back, k_moved, t_moved))
         rY = dict(rX, id=Y)
@@ -1226,14 +1235,14 @@ def _selftest():
         ended_ids = [lid_ for lid_ in XK1["ids"] if table(g)["ended"].get(lid_) is not None]
         chk("THE LINES ARE KEPT ON DISK: with the memory gone (another process, or four other clusterings since) only the clusters still alive are stepped, the same numbers; another code steps its own whole", alive_n == len(XK1["ids"]) - len(ended_ids) and whole_n == len(XK1["ids"]) > 0 and bool(ended_ids) and XK2["ids"] == XK1["ids"]
             and XK2["ended"] == XK1["ended"] and np.array_equal(XK2["L"], XK1["L"], equal_nan=True) and np.array_equal(XK2["Lo"], XK1["Lo"], equal_nan=True) and np.array_equal(XK2["born"], XK1["born"]) and XK3["ids"] == XK1["ids"], (alive_n, whole_n, len(XK1["ids"]), len(ended_ids)))
-        cells_was, read_was = CELLS, globals()["_cells_read"]
+        cells_was, read_was = MATRIX, globals()["_cells_read"]
 
-        def moved_cells(ids, res, a, b_, parts_):                              # the candle under way moved: the last slot's numbers, nothing the store can no longer write
-            st_, en_, O_, C_, nm_ = cells_was(ids, res, a, b_, parts_)
+        def moved_cells(ids, res, b_, parts_):                                 # the candle under way moved: the last slot's numbers, nothing the store can no longer write
+            st_, en_, O_, C_, nm_ = _gl._cells_of(cells_was(ids, res, b_, parts_))
             O_, C_ = np.array(O_, dtype=np.float64), np.array(C_, dtype=np.float64)
             O_[:, -1], C_[:, -1] = O_[:, -1] * 1.5, C_[:, -1] * 2.0
-            return st_, en_, O_, C_, nm_
-        CELLS = moved_cells
+            return rig_matrix(nm_, st_, en_, O_, C_, res, parts_, b_)
+        MATRIX = moved_cells
         globals()["_cells_read"] = lambda g_, b_, parts_: ("rig", "the market's reply moved")
         made_lines.clear()
         _LINES.clear()
@@ -1243,23 +1252,23 @@ def _selftest():
         _LINES.clear()
         XK5 = lines(g, "rebal", _c.SESSION)
         TABLE_DIR = was_dir_2
-        CELLS, globals()["_cells_read"] = cells_was, read_was
+        MATRIX, globals()["_cells_read"] = cells_was, read_was
         LineagePath.__init__ = was_init
         chk("A CANDLE UNDER WAY THAT MOVES: only the clusters still alive are stepped, and the lines are exactly those stepped whole from every first candle", stepped_n == alive_n and np.array_equal(XK4["L"], XK5["L"], equal_nan=True) and np.array_equal(XK4["Lo"], XK5["Lo"], equal_nan=True) and not np.array_equal(XK4["L"], XK1["L"], equal_nan=True), (stepped_n, alive_n))
         # A KEPT LINE CONTINUES OVER THE CANDLES THE WORLD GAINS: the lines kept over the first k slots, then the cells answer more slots
         # (the market's data reached past a slot's end) under the same key - the kept arrays continue to the slots read now
         def first_slots(k_, moved=False):
-            def cells_k(ids, res, a, b_, parts_):
-                st_, en_, O_, C_, nm_ = cells_was(ids, res, a, b_, parts_)
+            def cells_k(ids, res, b_, parts_):
+                st_, en_, O_, C_, nm_ = _gl._cells_of(cells_was(ids, res, b_, parts_))
                 st_, en_ = st_[:k_].copy(), en_[:k_].copy()
                 if moved:
                     st_[0] += U // 2                                           # a past candle's start moved: the kept slots are not the beginning of these
-                return st_, en_, np.array(O_[:, :k_], dtype=np.float64), np.array(C_[:, :k_], dtype=np.float64), nm_
+                return rig_matrix(nm_, st_, en_, O_[:, :k_], C_[:, :k_], res, parts_, b_)
             return cells_k
 
         def whole_over(cells_k):                                               # the lines made whole over these cells, kept in no file
-            global CELLS, TABLE_DIR
-            CELLS, dir_ = cells_k, TABLE_DIR
+            global MATRIX, TABLE_DIR
+            MATRIX, dir_ = cells_k, TABLE_DIR
             TABLE_DIR = None
             _LINES.clear()
             try:
@@ -1269,15 +1278,15 @@ def _selftest():
 
         def over(k_from, k_to, moved=False):
             """The lines kept over the first k_from slots, then read over k_to: (the answer or the error's words, the paths stepped, the file's width after, the file rewritten, the whole making over k_to)."""
-            global CELLS, TABLE_DIR
+            global MATRIX, TABLE_DIR
             TABLE_DIR = Path(_tf.mkdtemp(prefix="orchard-lines-wide-"))
             try:
-                CELLS = first_slots(k_from)
+                MATRIX = first_slots(k_from)
                 _LINES.clear()
                 lines(g, "rebal", _c.SESSION)
                 f_ = next(TABLE_DIR.glob("lines_*.npz"))
                 bytes_was = f_.read_bytes()
-                CELLS = first_slots(k_to, moved)
+                MATRIX = first_slots(k_to, moved)
                 _LINES.clear()
                 made_lines.clear()
                 LineagePath.__init__ = lambda self, *a_, **k__: (made_lines.append(1), was_init(self, *a_, **k__))[1]
@@ -1292,7 +1301,7 @@ def _selftest():
                     width_ = z_["L"].shape[1]
                 return got_, stepped_, width_, f_.read_bytes() != bytes_was, whole_over(first_slots(k_to, moved))
             finally:
-                CELLS = cells_was
+                MATRIX = cells_was
                 TABLE_DIR = was_dir_2
                 _LINES.clear()
 
@@ -1313,7 +1322,7 @@ def _selftest():
             same(g0, wh0) and s0_ == alive_n and w0_ == 8 and not re0, g0 if isinstance(g0, str) else (s0_, alive_n, w0_, re0))
         gm, sm_, wm_, rem, whm = over(7, 8, moved=True)
         chk("A KEPT FILE WHOSE SLOTS ARE NOT THE BEGINNING OF THOSE READ NOW (a past candle's start moved): made whole, every lineage stepped, equal to a fresh making, the file now the new slots'",
-            same(gm, whm) and sm_ == n_all and wm_ == 8 and rem and np.array_equal(gm["starts"], first_slots(8, True)(["A"], g["res"], None, 0, _c.SESSION)[0]), gm if isinstance(gm, str) else (sm_, n_all, wm_, rem))
+            same(gm, whm) and sm_ == n_all and wm_ == 8 and rem and np.array_equal(gm["starts"], first_slots(8, True)(["A"], g["res"], int(en[7]), _c.SESSION).starts), gm if isinstance(gm, str) else (sm_, n_all, wm_, rem))
         chk("THE SEAM OF THE TWO PATHS: continued after a gain (one candle: the 3 lines alive of 4 stepped, the kept row of the ended one taken; three candles: all 4 can still change) equals made whole after it (every lineage stepped), array for array - ids, births, ends, slots, closes, opens",
             same(g1, wh1) and same(g3, wh3) and s1_ == n_all - 1 and s3_ == n_all, (s1_, s3_, n_all))
         TABLE_DIR = was_dir
@@ -1406,12 +1415,9 @@ def _selftest():
             nw1 == nw2 and len(nw1) == 1 and nw1[0].startswith("V cluster · 2 names") and ni1.tolist() == ni2.tolist() == [[0, 0]], (nw1, nw2))
         # A HEADER SAYS WHOSE MEMBERS IT NAMES AND AS OF WHEN: X re-formed exactly at the cursor (the third birth), the data reaching the
         # candle ending there (candles 0-6) - no candle begins at or after it, so none can draw the period born there
-        cells_all = CELLS
-        CELLS = lambda ids, size, a, b, parts: tuple(x[..., st < int(b)] if isinstance(x, np.ndarray) else x for x in cells_all(ids, size, a, b, parts))
         rC = dict(rX, as_of=bs[2] // 1_000_000)
-        MC = LineageMembers(rC, int(en[6]), _c.SESSION)
+        MC = LineageMembers(rC, int(en[6]), _c.SESSION)                # the hand matrix holds the slots begun before b, as the world's read does
         MF = LineageMembers(rC, int(en[7]), _c.SESSION)
-        CELLS = cells_all
         col = lambda M_, j_: sorted(t for i_, t in enumerate(M_.names) if M_.mask[i_, j_])
         seam = all(sorted(t for t in MC.at(int(MC.starts[j]))[1] if t in MC.row) == col(MC, j) for j in range(len(MC.starts)))   # every candle: the moment rule at its start is the panes' mask
         heads = all(members_at(dict(rX, as_of=int(MC.starts[j]) // 1_000_000)) == MC.at(int(MC.starts[j]))[1] for j in range(len(MC.starts)) if int(MC.starts[j]) >= bs[0])   # the header's reading (selection.members) at each candle's start is the same period
@@ -1419,6 +1425,35 @@ def _selftest():
         said = MC.unshown(bs[2]) == {"at": bs[2], "left": ["C", "F"], "joined": []} and MC.unshown(int(en[5])) is None and MF.unshown(bs[2]) is None
         chk("A HEADER SAYS WHOSE MEMBERS IT NAMES AND AS OF WHEN; A CHANGE NO CANDLE HAS SHOWN YET IS SAID: X re-formed exactly at the cursor with the data to the candle ending there - the header (the members at the cursor) A B, the last candle's A B C F, the change said: C and F left at that birth; at every candle the moment rule at its start is the panes' own mask and the header's reading; a cursor a candle earlier, or a candle beginning at the birth, says nothing",
             seam and heads and cur and said, (seam, heads, MC.at(bs[2]), MC.unshown(bs[2]), MC.unshown(int(en[5])), MF.unshown(bs[2])))
+        # A LINEAGE'S MEMBERS ARE KEPT BY WHAT THEY READ, ONE KEY RULE: the hand matrix read and keyed as the world's (world.set_id) - asked
+        # again over a matrix read again with no cell moved, nothing made; A's candle moved, made again; F's (a member of X's second period
+        # alone, asked in the third) moved, made again; the table's own read moved, made again
+        cx_was = Cx.copy()
+        reads_m = []
+        mx_was = MATRIX
+        MATRIX = lambda ids, size, b, parts: (reads_m.append(1), mx_was(ids, size, b, parts))[1]
+
+        def ask_m():
+            _gl._kept_members(members_read(rX, int(en[7]), _c.SESSION))   # group_line.members_of's door, over this module's read
+            return len(_gl._MEMBERS)
+        try:
+            _gl._MEMBERS.clear()
+            first_m = ask_m()
+            again_m = ask_m() - first_m
+            read_again = len(reads_m) >= 2
+            Cx[names8.index("A"), 5] = Cx[names8.index("A"), 5] + 1.0
+            moved_a = ask_m() - first_m - again_m
+            Cx[names8.index("F"), 4] = Cx[names8.index("F"), 4] + 1.0
+            moved_f = ask_m() - first_m - again_m - moved_a
+            VERSION = lambda: "the table's read moved"
+            moved_t = ask_m() - first_m - again_m - moved_a - moved_f
+        finally:
+            Cx[:] = cx_was
+            MATRIX, VERSION = mx_was, None
+            _gl._MEMBERS.clear()
+            _TABLES.clear()
+        chk("A LINEAGE'S MEMBERS ARE KEPT BY WHAT THEY READ, ONE KEY RULE: made once (%d); read again with no cell moved: %d made again; a member's candle moved: %d; a member of another period's candle moved: %d; the table's own read moved: %d"
+            % (first_m, again_m, moved_a, moved_f, moved_t), first_m == 1 and read_again and again_m == 0 and moved_a == 1 and moved_f == 1 and moved_t == 1, (first_m, again_m, moved_a, moved_f, moved_t))
         kept_ok, kept_err = False, None
         try:                                                          # A LINEAGE'S PATH IS A PATH (2026-11-01): kept by the lines' memo as any path - weighed by its bytes
             _gl._PATHS.put(("rig", "lineage"), P)
@@ -1442,7 +1477,7 @@ def _selftest():
         want = P.L[6] * np.mean([18.0 / Cx[0, 6], 26.0 / Cx[1, 6]])
         chk("INSIDE THE CANDLE UNDER WAY: the level at the last ended candle times the mean of last price / that close over the period's members (A B in the third period, C's price ignored)", abs(float(inside[0]) - want) < 1e-9, (inside, want))
     finally:
-        TREES = None; BIRTHS = None; CELLS = None
+        TREES = None; BIRTHS = None; MATRIX = None
         _TABLES.clear()
         TABLE_DIR = table_dir_was
     # THE WALKER OWNS ITS HELPERS: hand helpers (each answers a line after a pause and writes its priority class beside it; one dies at its second line)
