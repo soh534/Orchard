@@ -1953,9 +1953,11 @@ function renderTradeList(V) {                    // a single name's trades, newe
     const L = legs[k], cls = L.pct == null ? "" : (L.pct >= 0 ? "up" : "down");   // the leg's gain, served (a short gains when the price falls)
     const pct = L.pct == null ? "—" : (L.pct >= 0 ? "+" : "") + L.pct.toFixed(1) + "%";
     const unvalued = L.why === "open" && L.outPrice == null;   // A TRADE OPENED AFTER THE VALUES' LAST CLOSE (2026-12-15): listed (a fill by the window's end), no mark yet - said in words, never an arrow to nothing
-    const path = unvalued ? `${L.short ? "sold short" : "bought"} ${nyLabel(L.inT)} $${fmtP(L.inPrice)} · ${L.parts ? legParts(L) : "held, not yet valued"}`
-      : `${nyLabel(L.inT)} $${fmtP(L.inPrice)} → ${L.parts ? legParts(L) : nyLabel(L.outT) + " $" + fmtP(L.outPrice)}`;
-    html += `<div class="trow" data-t0="${L.inT}" data-t1="${L.outT}" data-tk="${L.ticker}"><span class="tk">${L.sleeve ? `<span class="muted">${L.sleeve} \u00b7 </span>` : ""}${lab(L.ticker)}</span>` +
+    const path = (unvalued ? `${L.short ? "sold short" : "bought"} ${nyLabel(L.inT)} $${fmtP(L.inPrice)} · ${L.parts ? legParts(L) : "held, not yet valued"}`
+      : `${nyLabel(L.inT)} $${fmtP(L.inPrice)} → ${L.parts ? legParts(L) : nyLabel(L.outT) + " $" + fmtP(L.outPrice)}`)
+      + (L.after && !unvalued ? " · after the values' end" : "");   // A ROW WITH A FILL AFTER THE VALUES' END SAYS SO (the leg's own fact, served: strategy._filled_after - the head's count is of these rows); one opened after them says it already ("not yet valued")
+    const afterWhy = L.after ? ` data-after="1" title="a fill of this trade comes after the values' end (${nyLabel(V.E.valued)}): it is listed, as every fill by the window's end is, but the equity, the figures and the ledger reach only to that close"` : "";
+    html += `<div class="trow" data-t0="${L.inT}" data-t1="${L.outT}" data-tk="${L.ticker}"${afterWhy}><span class="tk">${L.sleeve ? `<span class="muted">${L.sleeve} \u00b7 </span>` : ""}${lab(L.ticker)}</span>` +
       `<span class="pnl ${cls}">${L.share != null ? shareWords(L.share) + " \u00b7 " : ""}${pct}${L.why && L.why !== "signal" ? " ·" + L.why : ""}</span>` +
       `<div class="tmeta">${L.added != null ? "added " + (L.added >= 0 ? "+" : "") + L.added.toFixed(2) + " points · " : ""}${L.short && !unvalued ? "short · " : ""}${path}</div></div>`;
   }
@@ -2033,7 +2035,7 @@ function renderHoldings(V) {                      // a basket's holdings at the 
     const one = R.holders.length === 1 ? R.holders[0] : null;
     html += `<div class="trow hrow" data-tk="${R.t}"><span class="tk">${lab(R.t)}</span>${R.short ? '<span class="tk" style="color:var(--short);font-size:10px"> short</span>' : ""}` +
       `<span class="pnl ${cls}">${pct}</span>` +
-      `<div class="tmeta">${(Math.abs(R.w) * 100).toFixed(1)}% wt${R.short ? " short" : ""} · ${one ? "in " + nyLabel(one.inT) + " $" + fmtP(one.inPrice) : "held by " + R.holders.length + " " + V.word + " at once"}</div>` +
+      `<div class="tmeta">${(Math.abs(R.w) * 100).toFixed(1)}% wt${R.short ? " short" : ""} · ${one ? (one.sleeve ? one.sleeve + " · " : "") + "in " + nyLabel(one.inT) + " $" + fmtP(one.inPrice) : "held by " + R.holders.length + " " + V.word + " at once"}</div>` +
       (one ? "" : R.holders.map(x => `<div class="tmeta">${x.sleeve} · in ${nyLabel(x.inT)} $${fmtP(x.inPrice)}${gainWords(x.ret)}</div>`).join("")) + `</div>`;
   }
   $("tradesList").innerHTML = html;

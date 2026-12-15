@@ -12483,8 +12483,9 @@
   // read, every closed trade's box against its row - the same trades, the same prices
   await step("the book's boxes are its list's trades: a rule over eleven names with three slots - on every name's chart each closed trade's box has the gain of its row in the Strategy pane's list, the same trades both ways", async () => {
     let ok = false, note = "";
-    const n0 = activeInds.length, panelWas = panelOpen, viewWas = { ...view }, edWas = _ruleEdId, tkWas = selectedTicker;
+    const n0 = activeInds.length, panelWas = panelOpen, viewWas = { ...view }, edWas = _ruleEdId, tkWas = selectedTicker, byWas = _tradesByName;
     try {
+      _tradesByName = false;                                         // the list of trades (its rows say what lies after the values' end), not of names
       const names = ["XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI", "XLB", "XLU", "XLRE", "XLC"].map(t => held(t));
       if (names.some(x => !x)) { throw new Error("a fund is not in this world: " + names.join(",")); }
       // THE STRATEGY ON VIEW: net flow 21 above / below 0 as a rule, the eleven funds as what it trades, three slots - the stack of the funds it traded, each pane's boxes drawn from the run's trades
@@ -12508,6 +12509,10 @@
       const saysEnd = E.valued === lastEq && svText.startsWith("valued through " + nyLabel(lastEq)) && E.filledAfter === fillsAfter
         && (fillsAfter ? E.valued < E.t1 && svText.includes(" · " + fillsAfter + " trade" + (fillsAfter === 1 ? "" : "s") + " filled after it") : !svText.includes("filled after"));
       const whole1 = !!sv && sv.clientWidth > 0 && sv.scrollWidth <= sv.clientWidth;   // not cut: its words fit its slot at the pane's width
+      await until(() => { flush(); return document.querySelectorAll("#tradesList .trow[data-t0]").length === E.bt.legs.length; }, 60000);
+      const marked = [...document.querySelectorAll("#tradesList .trow[data-after]")];
+      const markSaid = marked.every(r2 => /after the values' end|not yet valued/.test(r2.querySelector(".tmeta").textContent) && (r2.title || "").includes("after the values' end"));
+      const rowsSay = marked.length === E.filledAfter && marked.length === fillsAfter && markSaid;
       const shownNames = tradedSubjects().map(x => x[2]), inStack = names.filter(tk => shownNames.includes(tk));
       const paneOf = tk => [...$("stockBody").querySelectorAll(".cpane")].find(pn => pn.querySelector("b[data-tk]").dataset.tk === tk);
       const seen = await seeEach(b => b.querySelectorAll("rect.tbox").length > 0, 600000, inStack.map(paneOf).filter(Boolean));
@@ -12526,11 +12531,12 @@
         if (mine.length !== shut.length) { bad.push(tk + ": " + shut.length + " boxes, " + mine.length + " rows"); }
         per.push(tk.split("@")[0] + " " + shut.length);
       }
-      ok = whole && seen && !bad.length && matched === boxes && boxes > 20 && rows.length === boxes && inStack.length === shownNames.length && traded.every(t => inStack.includes(t)) && saysEnd && whole1;
+      ok = whole && seen && !bad.length && matched === boxes && boxes > 20 && rows.length === boxes && inStack.length === shownNames.length && traded.every(t => inStack.includes(t)) && saysEnd && whole1 && rowsSay;
       note = matched + " of " + boxes + " boxes match their rows; " + rows.length + " closed rows; the stack holds " + inStack.length + " of the " + traded.length + " funds the rows hold (" + shownNames.length + " panes); " + per.join(", ") + (bad.length ? " · " + bad.slice(0, 6).join(" · ") : "")
-        + " · the head says \"" + svText + "\" (values end " + nyLabel(lastEq) + ", window " + nyLabel(E.t1) + ", " + fillsAfter + " rows with a fill after) " + saysEnd + " · read whole " + whole1 + " (" + (sv ? sv.scrollWidth + " of " + sv.clientWidth + " px" : "no slot") + ")";
+        + " · the head says \"" + svText + "\" (values end " + nyLabel(lastEq) + ", window " + nyLabel(E.t1) + ", " + fillsAfter + " rows with a fill after) " + saysEnd + " · read whole " + whole1 + " (" + (sv ? sv.scrollWidth + " of " + sv.clientWidth + " px" : "no slot") + ")"
+        + " · " + marked.length + " rows marked after the values' end (reply " + E.filledAfter + ", head " + fillsAfter + ", each said " + markSaid + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { setStrategy("none"); panelOpen = panelWas; setView(viewWas, true); activeInds.splice(n0); _ruleEdId = edWas; selectedTicker = tkWas; flush(); }
+    finally { setStrategy("none"); panelOpen = panelWas; setView(viewWas, true); activeInds.splice(n0); _ruleEdId = edWas; selectedTicker = tkWas; _tradesByName = byWas; flush(); }
     log(ok, "the book's boxes are its list's trades: a rule over eleven names with three slots - on every name's chart each closed trade's box has the gain of its row in the Strategy pane's list, the same trades both ways", note);
   });
 
