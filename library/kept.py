@@ -617,19 +617,19 @@ class Unkept(RuntimeError):
 
 
 def line_id(source, n, z, at):
-    """A LINE A RUN READ, KEYED BY WHAT WAS READ OF IT: the series `n` at `z` as the asking source serves it (timeline.series_of: the one the
-    run's door reads), built to the moment `at`, and of its candles begun before `at` a digest of their start, end, every value column and
-    how far each was seen (timeline.seen_through: the one cap) - so a candle moved after `at`, or a new one, moves nothing, and one moved
-    before it moves it. Bytes of the columns alone: the same in every process. A name the source no longer serves raises its NoData."""
+    """A LINE A RUN READ, KEYED BY WHAT ITS SOURCE HOLDS OF IT BEFORE THE MOMENT `at`: a line's candles are its records in the one candle
+    format, so its identity is its records' - the stored candles its candles of `z` begun before `at` are made of and how far each of those
+    candles was seen, capped (timeline.records_read, the one cut and the one cap), as the asking source serves them - digested: each stored
+    candle's moments and every value, and each candle's capped seen. A record moved after the cut, or a new one, moves nothing; one moved
+    before it moves it. BUILDS NO SERIES: the records are read as a build to `at` would read them and no candle is made. Bytes of the
+    columns alone: the same in every process. A name the source no longer serves raises its NoData."""
     import timeline as TL
-    s_ = TL.series_of(source, n, z, XT.Calendar.xnys())
-    on, seen = TL.seen_through(s_, at)
+    cols, seen = TL.records_read(source, n, z, XT.Calendar.xnys(), at)
     h = hashlib.blake2b(digest_size=16)
-    for f in sorted(s_.cols):
-        if f not in ("seen", "ok"):                                # how far each was seen: capped below; ok is the uncapped seen's word
-            h.update(f.encode("utf-8"))
-            h.update(np.ascontiguousarray(s_.cols[f][on]).tobytes())
-    h.update(seen.tobytes())
+    for f in sorted(cols):
+        h.update(f.encode("utf-8"))
+        h.update(np.ascontiguousarray(cols[f]).tobytes())
+    h.update(np.ascontiguousarray(seen).tobytes())
     return h.hexdigest()
 
 
@@ -1675,6 +1675,97 @@ def _rig_door_tape(moved=None, n=300, seed=7):
     return cal, size, T, TL.TapeSource({"T": [(size, T)], "L": [(size, L)]}), rule
 
 
+def _rig_built_id(source, n, z, at):
+    """A RIG'S DIGEST OF A LINE'S BUILT CANDLES BEFORE `at` (the rigs may build series; the product never does for a line's key): the series
+    `n` at `z` built to `at`, its candles begun before it - start, end, every value column - and each one's seen capped (timeline.seen_through).
+    What line_id was before it read the records (a stage kept with it is made again: R3), and what the records' key is held against (R6)."""
+    import timeline as TL
+    s_ = TL._Series(TL.WithLines(source), n, z, XT.Calendar.xnys())
+    on, seen = TL.seen_through(s_, at)
+    h = hashlib.blake2b(digest_size=16)
+    for f in sorted(s_.cols):
+        if f not in ("seen", "ok"):
+            h.update(f.encode("utf-8"))
+            h.update(np.ascontiguousarray(s_.cols[f][on]).tobytes())
+    h.update(seen.tobytes())
+    return h.hexdigest()
+
+
+def _rig_line_records_selftest(chk):
+    """R6 - A LINE'S KEY IS ITS RECORDS' (kept.line_id over timeline.records_read), HELD AGAINST ITS BUILT CANDLES (_rig_built_id): a line L
+    as a vendor answered it (timeline.rig_asked_rows: every field, a trading day without a candle) and as a line kept in memory exact to its
+    size (candles.LineRecord), read at one trading day and at a week, at a session's close and at the start of a trading day. SAFETY: every
+    mutation before the cut - each field of a stored candle of an earlier candle and of the candle holding the moment, one removed, one
+    inserted on the day without a candle, how far the data is seen moved below the cap - moves the id, and wherever the built candles move
+    the id moves. STABILITY: a stored candle of a later candle changed, candles added after, the seen moved past the cap move neither.
+    FINER: where the id moves and the candles do not, counted."""
+    import random
+    import timeline as TL
+    import candles as C
+    cal = XT.Calendar.xnys()
+    day, week = XT.size_named(1, "day"), XT.size_named(1, "week")
+    k0 = cal.index("2024-01-02")
+    labels = cal.dates[k0:k0 + 80]
+    rng = random.Random(11)
+    base = []
+    px = 100.0
+    for lb in labels:
+        o = px * (1 + rng.gauss(0, 0.006))
+        c = o * (1 + rng.gauss(0, 0.018))
+        base.append({"date": lb, "o": o, "h": max(o, c) * 1.003, "l": min(o, c) * 0.997, "c": c, "v": 1000.0 + rng.randrange(500), "vw": (o + c) / 2, "n": 50.0 + rng.randrange(50)})
+        px = c
+    gap = 30                                                     # a trading day the line did not trade
+    rows0 = [r for i_, r in enumerate(base) if i_ != gap]
+    hold_to = labels[59]
+    span_of = lambda i_: XT.stretch(cal, labels[i_], labels[i_])
+    late = span_of(70)[1]                                        # the vendor asked after every day it holds: each seen whole
+
+    def asked_src(rows, asked=late, through=hold_to):
+        return TL.TapeSource.of_records({"L": [TL.rig_asked_rows(day, [r for r in rows if r["date"] <= through], asked, through)]})
+
+    def exact_src(rows, asked=None, through=hold_to):
+        got = C.Rows.of(day, [r for r in rows if r["date"] <= through], cal).cols
+
+        def make(t0, t1):
+            on = (got["start"] >= t0) & (got["start"] < t1)
+            return {f: v[on] for f, v in got.items()}
+        return TL.TapeSource.of_records({"L": [C.LineRecord(day, make, cal, int(got["start"][0]), exact=True)]})
+    moved = lambda rows, i_, f, by: [dict(r, **{f: r[f] * by + (1.0 if f == "n" else 0.0)}) if r["date"] == labels[i_] else r for r in rows]
+    finer, bad, said = [], [], []
+    for kind, mk in (("as asked", asked_src), ("exact", exact_src)):
+        for z in ((day, week) if kind == "as asked" else (day,)):
+            for where, at in (("at a session's close", int(XT.parts_at(cal, span_of(40)[0])[2])), ("at the start of a trading day", span_of(40)[0])):
+                ref = mk(rows0)
+                b0, i0 = _rig_built_id(ref, "L", z, at), line_id(ref, "L", z, at)
+                held_at = XT.span(cal, at - 1, z)                          # the candle holding the last moment before `at`
+                after_i = next(j for j in range(len(labels)) if span_of(j)[0] >= held_at[1])
+                inside = [j for j in range(len(labels)) if span_of(j)[0] < held_at[1] and span_of(j)[1] > held_at[0] and j != gap]
+                before = [("a field %s of an earlier candle" % f, mk(moved(rows0, 12, f, 1.01))) for f in ("o", "h", "l", "c", "v", "vw", "n")]
+                before += [("a field %s of the candle holding the moment (day %d)" % (f, j), mk(moved(rows0, j, f, 1.01))) for f in ("o", "c", "n") for j in inside]
+                before += [("one removed", mk([r for r in rows0 if r["date"] != labels[12]])), ("one inserted on the day without one", mk(sorted(rows0 + [base[gap]], key=lambda r: r["date"])))]
+                if kind == "as asked":
+                    before.append(("the seen moved below the cap", mk(rows0, asked=at - 3600 * 10 ** 9)))
+                after = [("a field %s of a later candle" % f, mk(moved(rows0, after_i + 2, f, 1.01))) for f in ("o", "c", "n")]
+                after += [("candles added after", mk(rows0, through=labels[66]))]
+                if kind == "as asked":
+                    after += [("the seen moved past the cap", mk(rows0, asked=at + 3600 * 10 ** 9)), ("...and further past it", mk(rows0, asked=at + 5 * 3600 * 10 ** 9))]
+                for what, s_ in before:
+                    b_, i_ = _rig_built_id(s_, "L", z, at) != b0, line_id(s_, "L", z, at) != i0
+                    said.append((kind, z, where, what, b_, i_))
+                    if not i_ or (z == day and not b_):
+                        bad.append(("before", kind, z, where, what, b_, i_))
+                    if i_ and not b_:
+                        finer.append((kind, z, where, what))
+                for what, s_ in after:
+                    b_, i_ = _rig_built_id(s_, "L", z, at) != b0, line_id(s_, "L", z, at) != i0
+                    said.append((kind, z, where, what, b_, i_))
+                    if b_ or i_:
+                        bad.append(("after", kind, z, where, what, b_, i_))
+    chk("R6 A LINE'S KEY IS ITS RECORDS', HELD AGAINST ITS BUILT CANDLES over %d mutations (a line as the vendor answered it at a trading day and a week, one exact to its size; at a session's close and at the start of a trading day): every mutation before the cut moves the key, at a trading day the candles too; "
+        "none after it moves either; never candles moved and the key not; finer where the candles stand %d times (%s)" % (len(said), len(finer), sorted({w_ for _k, _z, _w, w_ in finer})[:4]),
+        not bad and not any(b_ and not i_ for *_x, b_, i_ in said) and len(said) > 60, bad[:6])
+
+
 def _rig_reply_bytes(run, source):
     """WHAT A RUN ANSWERS, AS BYTES (the door's rigs): its result's fills, halt and count of decisions as the reply says them
     (candle_strategy.said), its last decision and what its strategy drew - a run continued from a stage and one made whole compare here, never by
@@ -1824,6 +1915,28 @@ def _rig_door_selftest(chk):
             chk("R3 ...A LINE'S DIGEST IS ONE IN TWO PROCESSES: made here and in a process of its own, equal; equal on the tape with a candle moved after it and with new candles, other with one moved before",
                 bool(theirs) and _json.loads(theirs[-1][4:])["id"] == mine and line_id(src_after, "L", size, at_l) == mine and line_id(src_more, "L", size, at_l) == mine and line_id(src_before, "L", size, at_l) != mine,
                 (theirs, o_.stderr[-400:]))
+            import timeline as TL
+            built, real_init = [], TL._Series.__init__
+
+            def counting_init(self_, src_, name_, *a_, **k_):
+                built.append(name_)
+                return real_init(self_, src_, name_, *a_, **k_)
+            entry_ = load(("door", "R3c"), root)
+            TL._Series.__init__ = counting_init
+            try:
+                i_, fell_ = _standing(entry_, end_of(250), read_id, _RigCut(src, cal, end_of(250)), None)
+            finally:
+                TL._Series.__init__ = real_init
+            chk("R3 ...A STAGE'S LINES ARE CHECKED BUILDING NO SERIES: the newest of %d kept stages, each holding line L, stands, checked from the tape's records alone - %d series built (%s)" % (len(entry_["stages"]), len(built), sorted(set(map(str, built)))),
+                i_ == len(entry_["stages"]) - 1 and all(("L", size) in st["lines"] for st in entry_["stages"]) and not built, (i_, fell_, built[:5]))
+            ask("R3o", 250)
+            old_ = load(("door", "R3o"), root)
+            put(("door", "R3o"), dict(old_, stages=[dict(st, lines={k_: _rig_built_id(src, k_[0], k_[1], st["at"]) for k_ in st["lines"]}) for st in old_["stages"]]), root)
+            _WRITER.flush()
+            r_o, b_o = ask("R3o", 250)
+            chk("R3 ...A STAGE KEPT WITH A LINE'S OLD KEY (the digest of its built candles) IS MADE AGAIN BY ITSELF: every such stage falls as 'a line L' (%d), the run made from its first candle again (%d), its reply the whole run's; asked again only the tail" % (b_o["fell"].get("a line L", 0), b_o["made"]),
+                b_o["fell"].get("a line L", 0) == len(old_["stages"]) and b_o["made"] == 1 and rb(r_o, src, end_of(250)) == rb(whole(src, end_of(250)), src, end_of(250))
+                and ask("R3o", 250)[1]["decisions"] == b_c["decisions"], (b_o, len(old_["stages"])))
         # R5 - ONE MAKING PER KEY: two processes
         with scratch.block() as td:
             root = Path(td) / "runs"
@@ -2041,6 +2154,7 @@ def _selftest():
     _one_selftest(chk)
     _words_rhythm_selftest(chk)
     _rig_door_selftest(chk)
+    _rig_line_records_selftest(chk)
     # A KEPT STAGE LIVES WHILE THE RUN MADE FROM IT IS KEPT: N entries read by one making, its run held, asked again; the run let go, asked again
     import gc
     held_root = Path(scratch.folder(prefix="orchard-held-"))

@@ -449,6 +449,18 @@ _BUILT = __import__("weakref").WeakValueDictionary()           # ("series", name
 _BUILT_LOCK = __import__("threading").Lock()                   # the makings' threads share it: every touch under this lock
 
 
+def begins(src, name, size, cal, since=None):
+    """THE MOMENT A SERIES OF `name` AT `size` IS BUILT FROM: the start of the candle holding its first trading day (Source.first), or
+    with `since` the first candle starting at or after it - None where the series has no candle of `size`. One definition: every build
+    (_Series) and what a build reads of its records (records_read)."""
+    if since is None:
+        k = src.first(name, size)
+        sp = None if k is None else XT.span(cal, int(XT.day_parts(cal)[0][k]), size)
+        return None if sp is None else sp[0]
+    sp = XT.span(cal, since, size)
+    return int(since) if sp is None else (sp[0] if sp[0] >= since else sp[1])
+
+
 class _Series:
     """THE CANDLES OF ONE SERIES AT ONE SIZE, built from its records chunk by chunk as far as the clock needs (each chunk ends at the start
     of a candle of that size, so no candle is cut in two): columns {start, end, o h l c v vw n}, in time order, from `since` (a moment;
@@ -460,17 +472,10 @@ class _Series:
         self.src, self.name, self.size, self.cal = src, name, size, cal
         C = _c()
         self.cols = dict(C._empty_rows(ok=True), seen=np.empty(0, dtype=np.int64))   # each candle's seen beside it (candles.candle_seen)
-        pre = XT.day_parts(cal)[0]
-        if since is None:
-            k = src.first(name, size)
-            sp = None if k is None else XT.span(cal, int(pre[k]), size)
-            self.to = None if sp is None else sp[0]             # from the candle holding the series' first trading day
-        else:
-            sp = XT.span(cal, since, size)
-            self.to = int(since) if sp is None else (sp[0] if sp[0] >= since else sp[1])
+        self.to = begins(src, name, size, cal, since)
         self._ds = self._de = np.empty(0, dtype=np.int64)
-        lt = src.latest()                                     # the session under way: its day is read only when the moment asked reaches into it (its feed costs a call)
-        self._last = int(np.searchsorted(pre, lt if lt is not None else XT.now_ns(), side="right")) - 1
+        self._until = built_until(src, cal)                   # the session under way: its day is read only when the moment asked reaches into it (its feed costs a call)
+        self._last = XT.begun_by(cal, self._until - 1)
         self.missing = set()                                  # traded days whose candles of this size cannot be built (candles.uncovered)
         self._reach = None                                    # (candles built, the first the data does not reach)
         self._row_at, self._row = None, None                  # the candle last read, as its dict
@@ -559,7 +564,7 @@ class _Series:
             if k_to <= k_from:
                 break
             last_chunk = k_to - 1 >= self._last
-            end = int(post[self._last]) if last_chunk else int(pre[k_to])
+            end = self._until if last_chunk else int(pre[k_to])
             if not last_chunk:
                 sp = XT.span(self.cal, end, self.size)
                 if sp is not None:
@@ -590,10 +595,9 @@ class _Series:
                 upto = int(tb["start"][0])
             else:
                 tb = None
-            k0, k1 = C.days_for(self.cal, self.size, frm, upto) if frm < upto else (0, -1)
-            if k1 >= k0:
-                self.missing |= C.uncovered(self.src.records(self.name), self.size, self.cal, k0, k1)
-                cov = C.cover(self.src.records(self.name), self.size, self.cal, k0, k1, upto)
+            cov = _stored(self.src, self.name, self.size, self.cal, frm, upto)
+            if cov is not None:
+                self.missing |= C.uncovered(self.src.records(self.name), self.size, self.cal, cov.k0, cov.k0 + len(cov.seen) - 1)
                 got = C.reduce(cov, self.size, self.cal, frm, upto, SESSION)
                 self._add({f: v[(got["start"] >= frm) & (got["start"] < upto)] for f, v in got.items()})
             if tb is not None:
@@ -642,6 +646,17 @@ class _Series:
         if not self.cal.has(date):
             return False
         return n == 0 or self.cal.index(date) > int(self._de[n - 1])
+
+
+def _stored(src, name, size, cal, t0, t1):
+    """THE STORED CANDLES A BUILD OF THE CANDLES OF `size` OVER [t0, t1) READS: cover's (candles.cover, the one rule of which record serves
+    a trading day) over the trading days candles.days_for names, t1 its end - a Cover, or None where no day is read. One read of a series'
+    records: every stretch a series builds (_Series._extend) and what a build to a moment reads of them (records_read)."""
+    C = _c()
+    k0, k1 = C.days_for(cal, size, t0, t1) if t0 < t1 else (0, -1)
+    if k1 < k0:
+        return None
+    return C.cover(src.records(name), size, cal, k0, k1, t1)
 
 
 class WithLines(Source):
@@ -728,15 +743,61 @@ class WithLines(Source):
         return self._in.horizon()
 
 
+def built_until(src, cal):
+    """THE MOMENT NO BUILD OF A SERIES OF `src` READS PAST: the end of the trading day holding its latest moment (the wall clock's, for a
+    source with none) - between two trading days the latest moment itself (no candle ends between it and the day before's end). One
+    definition: every build's last stretch (_Series) and what a build reads of its records (records_read)."""
+    lt = src.latest()
+    t = int(lt if lt is not None else XT.now_ns())
+    p = XT.parts_at(cal, t)
+    return t if p is None else p[3]
+
+
+def capped(seen, ends, at):
+    """THE ONE SEEN CAP: how far each candle was seen, capped at its own end and at the moment `at`. Exact for what a stage read before
+    `at`: a stage only ever compared a candle's seen with moments inside it and at or before its own moment, so past both every comparison
+    it made has the same answer (seen_through, records_read)."""
+    return np.minimum(np.asarray(seen, dtype=np.int64), np.minimum(np.asarray(ends, dtype=np.int64), int(at)))
+
+
 def seen_through(s_, at):
-    """WHAT A RUN READ OF A SERIES BEFORE THE MOMENT `at`, AS FAR AS IT WAS SEEN (one definition: a piece's identity of its names,
-    rule_strategy.Reads._seen_read, and of a line it read, kept.line_id): the series built to `at`, the candles begun before it, and each
-    one's seen capped at its own end and at `at`. The cap is exact: a stage only ever compared a candle's seen with moments inside it and at
-    or before its own moment, so past both every comparison it made has the same answer. -> (the mask of those candles, their capped seen)."""
+    """WHAT A RUN READ OF A SECURITY'S SERIES BEFORE THE MOMENT `at`, AS FAR AS IT WAS SEEN (rule_strategy.Reads._seen_read: a piece's
+    identity of its names): the series built to `at`, the candles begun before it, and each one's seen capped (capped). -> (the mask of
+    those candles, their capped seen)."""
     at = int(at)
     s_.extend(at)
     on = s_.cols["start"] < at
-    return on, np.minimum(s_.cols["seen"][on], np.minimum(s_.cols["end"][on], at))
+    return on, capped(s_.cols["seen"][on], s_.cols["end"][on], at)
+
+
+def records_read(source, name, size, cal, at):
+    """WHAT A SERIES' RECORDS HOLD OF IT BEFORE THE MOMENT `at`, AS A SERIES BUILT TO `at` READS THEM - BUILDING NONE (one definition: a
+    line's identity before a moment, kept.line_id). A line's candles are its records in the one candle format and nothing else (every
+    source that serves a line - WithLines, basket_strategy's LineSource and Served, lineage's - holds none of the world's candles for it
+    and no reply: held and tail are None), and how far each is seen is the records' word (cover's seen). So its identity before `at` is
+    its records': the stored candles its candles begun before `at` are made of - what _stored reads from the series' first candle
+    (begins) through the candle holding the last moment before `at`, whole, never past built_until (the build's own bound) - each whole,
+    and how far each candle they make was seen, by the build's own rule (candles.candle_seen_of over that cover) with the one cap
+    (capped). Each candle a series built to `at` holds begun before it is reduced from exactly these stored candles, and its capped seen is
+    one of these, so whatever moves such a candle moves this; a stored candle of a later candle, or a day seen past the cap, moves nothing.
+    It is FINER than the built candles where the reducer passes a stored candle over (outside the session, no close: a candle of only such
+    is not built; one's open inside a longer candle) and where the build leaves out a candle under way that reaches past the day the
+    series is built through, asked before that day began: conservative, a stage falls where it might have stood.
+    -> (the stored candles' columns, each candle's capped seen in the order of their starts)."""
+    C = _c()
+    at = int(at)
+    src = WithLines(source)
+    t0 = begins(src, name, size, cal)
+    sp = XT.span(cal, at - 1, size)                                # the candle holding the last moment before `at`, whole
+    t1 = min(at if sp is None else max(at, int(sp[1])), built_until(src, cal))
+    cov = None if t0 is None else _stored(src, name, size, cal, t0, t1)
+    if cov is None:
+        return C._empty_rows(), np.empty(0, dtype=np.int64)
+    S, E = XT.span_many(cal, cov.cols["start"], size)
+    on = (S >= 0) & (S < at)                                       # the stored candles of the candles begun before `at` (one in no trading day is in no candle)
+    S, first = np.unique(S[on], return_index=True)
+    E = E[on][first]
+    return {f: v[on] for f, v in cov.cols.items()}, capped(C.candle_seen_of(cov, cal, S, E), E, at)
 
 
 def series_of(source, name, size, cal, since=None):
