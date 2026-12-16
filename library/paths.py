@@ -49,6 +49,7 @@ RING = Path(os.environ.get("ORCHARD_RING") or (LOCAL / "ring")).resolve()   # TH
 COMPUTER = Path(os.environ.get("ORCHARD_COMPUTER") or (Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "Orchard" / "computer")).resolve()   # THE COMPUTER'S OWN HOME: facts of this computer - its memory - shared by every process on it whatever data root it reads (the live and dev servers, every proving instance, a gate's suite); never a folder of a data root. A rig that exercises them stands on a hand home of its own (ORCHARD_COMPUTER), so a hand making never reaches the computer's record
 MAKING = COMPUTER / "making.json"   # THE COMPUTER'S MAKING RECORD: the largest peak private memory a process making a strategy's run has held (strategy.py, the makings' one count) - once on the computer, read by every instance
 MAKINGS = COMPUTER / "makings"      # THE MAKINGS' ONE COUNT: a turn file per strategy's run being made on the computer, held by the process making it (strategy.py) - every engine child of every instance reads and takes them, so instances yield to each other's makings
+WANTS = COMPUTER / "wants"          # THE PROCESSES' WANTS ON THE COMPUTER (kept_want): a file per process and kept file it waits on, held while it waits - only wants live here, so a look costs what is wanted, never what is kept
 
 
 def stand_rig(prefix):
@@ -56,11 +57,11 @@ def stand_rig(prefix):
     (STATE, IBKR) and the computer's facts (COMPUTER, MAKING, MAKINGS) from it - so a rig that exercises the makings or its own record never
     reaches the computer's record of its peak, a peer rig's turns or the state of the root it was handed. What a module took from paths at its
     import (refresh's status file) keeps the root it was handed: a rig that writes those stands before it imports them."""
-    global STATE, IBKR, COMPUTER, MAKING, MAKINGS
+    global STATE, IBKR, COMPUTER, MAKING, MAKINGS, WANTS
     home = Path(scratch.folder(prefix)).resolve()
     os.environ["ORCHARD_STATE"], os.environ["ORCHARD_COMPUTER"] = str(home / "state"), str(home / "computer")
     STATE, COMPUTER = home / "state", home / "computer"
-    IBKR, MAKING, MAKINGS = STATE / "ibkr", COMPUTER / "making.json", COMPUTER / "makings"
+    IBKR, MAKING, MAKINGS, WANTS = STATE / "ibkr", COMPUTER / "making.json", COMPUTER / "makings", COMPUTER / "wants"
     return home
 
 
@@ -270,18 +271,62 @@ def kept_dir(kind):
     return KEPT / kind
 
 
-def kept_lock(kept_file, pid=None):
-    """A KEPT FILE'S LOCK (fileio.FileLock, 2026-12-16): <file>.making, held by the one process making it on the machine (pid None), or
-    <file>.want.<pid>, held by each process while it has asks waiting on it (kept). A lock's file is where processes meet: it stands while
-    its kept file stands and goes with it (keeper)."""
+def kept_lock(kept_file):
+    """A KEPT FILE'S LOCK (fileio.FileLock, 2026-12-16): <file>.making, held by the one process making it on the machine. A lock's file is
+    where processes meet: it stands while its kept file stands and goes with it (keeper) - one known name beside it, never looked for."""
     kept_file = Path(kept_file)
-    return kept_file.with_name(kept_file.name + (".making" if pid is None else ".want.%d" % pid))
+    return kept_file.with_name(kept_file.name + ".making")
 
 
 def kept_lock_of(name):
     """The name of the kept file whose lock is named `name` (kept_lock), or None when `name` names no kept file's lock."""
-    m = re.fullmatch(r"(.+)\.(?:making|want\.\d+)", name)
+    m = re.fullmatch(r"(.+)\.making", name)
     return m.group(1) if m else None
+
+
+def _folder_of(kept_file):
+    """WHERE A KEPT FILE LIES, AS A WANT NAMES IT: its folder, whole and in the system's own case, as a short digest - two kept roots are two
+    folders, so the wants of one key never meet another root's (a rig's scratch, a proving instance, live)."""
+    import hashlib
+    f = os.path.normcase(os.path.abspath(kept_file))
+    return hashlib.sha1(os.path.dirname(f).encode("utf-8")).hexdigest()[:16], os.path.basename(f)
+
+
+def kept_want(kept_file, by):
+    """A PROCESS'S WANT OF A KEPT FILE (2026-12-16, kept.wanting): WANTS/<its folder>.<its name>.<by>, held by the process `by` (procs.said)
+    while it has asks waiting on it. A want is a fact of the processes running now, not of the kept file: it lives where only wants live."""
+    d, n = _folder_of(kept_file)
+    return WANTS / ("%s.%s.%s" % (d, n, by))
+
+
+def kept_wants(kept_file):
+    """The wants of the kept file standing now (kept_want): one look at the wants, what is kept never read."""
+    d, n = _folder_of(kept_file)
+    return _wants(d + "." + n + ".", whole=True)
+
+
+def kept_wants_in(folder):
+    """The wants of every kept file in `folder` standing now (kept_want): one look at the wants."""
+    return _wants(_folder_of(Path(folder) / "_")[0] + ".", whole=False)
+
+
+def all_wants():
+    """Every want on the computer standing now (kept_want)."""
+    return _wants("", whole=False)
+
+
+def _wants(prefix, whole):
+    """The wants whose names begin `prefix` - with `whole`, those whose rest is the wanting process alone (a kept file named longer is another)."""
+    try:
+        with os.scandir(WANTS) as it:
+            return [Path(e.path) for e in it if e.name.startswith(prefix) and not (whole and "." in e.name[len(prefix):])]
+    except FileNotFoundError:
+        return []
+
+
+def want_by(want):
+    """The process holding the want at `want` (kept_want), as procs.said wrote it."""
+    return Path(want).name.rsplit(".", 1)[-1]
 
 
 def fact_file(folder, ticker):
