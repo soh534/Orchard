@@ -407,31 +407,52 @@ def settled_at(session, cal=None):
     return cal.close(session) + SETTLED_AFTER
 
 
-_INDEX = Memo(budget=INDEX_BUDGET, weigh=lambda v: v[3].nbytes + v[4].nbytes)   # pack path -> (its frame count, the calendar, k0, held, asked): a pure function of an append-only file and the calendar
+_INDEX = Memo(budget=INDEX_BUDGET, weigh=lambda v: sum(int(x.nbytes) for x in v[2]) + v[4].nbytes + v[5].nbytes)   # pack path -> (frames folded, the calendar, the folded frames' (a0, a1, at, same), k0, held, asked): a fold of an append-only file over the calendar
+_FOLDED = ("a0", "a1", "at", "same")             # what the fold reads of each frame: its share depends on these and its place alone
+
+
+def _fold(k0, hld, ask, a0, a1, at, same, n, cal):
+    """(k0, held, asked) with the frames from n on folded onto them - at once over arrays, no step per frame. Each frame holds the
+    sessions [lo, hi) of _held_span's rule; a session's held is the largest place of a frame with a body holding it, its asked the
+    largest moment of any frame holding it - both maxima, so a frame's share leaves the others' alone. New arrays: the ones given are
+    read, never written (a reader may hold them)."""
+    _names, ords, ready = _sessions(cal)
+    lo = np.searchsorted(ords, a0[n:], side="left")
+    hi = np.maximum(lo, np.minimum(np.searchsorted(ords, a1[n:], side="right"), np.searchsorted(ready, at[n:].astype(np.int64) * XT.NS, side="right")))
+    some = np.flatnonzero(hi > lo)
+    if not len(some):
+        return k0, hld, ask
+    lo, ln = lo[some], (hi - lo)[some]
+    nk0, nk1 = int(lo.min()), int((lo + ln).max())
+    if len(hld):
+        nk0, nk1 = min(nk0, k0), max(nk1, k0 + len(hld))
+    out_h, out_a = np.full(nk1 - nk0, -1, dtype=np.int32), np.zeros(nk1 - nk0, dtype=np.float64)
+    out_h[k0 - nk0:k0 - nk0 + len(hld)] = hld
+    out_a[k0 - nk0:k0 - nk0 + len(ask)] = ask
+    s = np.repeat(lo - nk0 - (np.cumsum(ln) - ln), ln) + np.arange(int(ln.sum()))   # every (session, frame) pair the new frames hold
+    place = np.repeat(some + n, ln)
+    np.maximum.at(out_a, s, np.repeat(at[some + n], ln))
+    body = ~np.repeat(same[some + n], ln)
+    np.maximum.at(out_h, s[body], place[body].astype(np.int32))
+    return nk0, out_h, out_a
 
 
 def _index(size, scope, root, cal):
     """(k0, held, asked) of a pack: from calendar index k0 on, each session's newest frame holding it settled (-1: none) and the epoch
-    second it was last asked settled (0: never) - arrays, worked out again only when frames were added (2026-10-08, step 4: a reader
-    asked "what is missing" once per month read, and every frame's sessions were settled again each time)."""
+    second it was last asked settled (0: never) - arrays (2026-10-08, step 4: a reader asked "what is missing" once per month read). A
+    FOLD OF AN APPEND-ONLY LIST (2026-12-16): what was folded is kept with the frames it read, and only frames added since are folded
+    onto it - when the frames it read are, element for element, the first of the pack's now; a pack replaced or cut starts again."""
     ix = _scan(path_of(size, scope, root))
     k = str(path_of(size, scope, root))
+    now = tuple(getattr(ix, f) for f in _FOLDED)
     hit = _INDEX.get(k)
-    if hit is not None and hit[0] == len(ix) and hit[1] is cal:
-        return hit[2], hit[3], hit[4]
-    _names, ords, ready = _sessions(cal)
-    lo = np.searchsorted(ords, ix.a0, side="left")                       # every frame's span at once (_held_span's rule)
-    hi = np.maximum(lo, np.minimum(np.searchsorted(ords, ix.a1, side="right"), np.searchsorted(ready, ix.at.astype(np.int64) * XT.NS, side="right")))
-    some = hi > lo
-    k0 = int(lo[some].min()) if some.any() else 0
-    k1 = int(hi[some].max()) if some.any() else k0
-    hld, ask = np.full(k1 - k0, -1, dtype=np.int32), np.zeros(k1 - k0, dtype=np.float64)
-    for i in np.flatnonzero(some).tolist():
-        a, b = int(lo[i]) - k0, int(hi[i]) - k0
-        if not ix.same[i]:
-            hld[a:b] = i
-        np.maximum(ask[a:b], ix.at[i], out=ask[a:b])
-    _INDEX.put(k, (len(ix), cal, k0, hld, ask))
+    n, k0, hld, ask = 0, 0, np.full(0, -1, dtype=np.int32), np.zeros(0, dtype=np.float64)
+    if hit is not None and hit[1] is cal and hit[0] <= len(ix) and all(a is b or np.array_equal(a, b[:hit[0]]) for a, b in zip(hit[2], now)):
+        n, k0, hld, ask = hit[0], hit[3], hit[4], hit[5]
+    if n == len(ix) and hit is not None and all(a is b for a, b in zip(hit[2], now)):
+        return k0, hld, ask
+    k0, hld, ask = _fold(k0, hld, ask, *now, n, cal)
+    _INDEX.put(k, (len(ix), cal, now, k0, hld, ask))
     return k0, hld, ask
 
 
@@ -664,6 +685,60 @@ def _selftest():
     chk("THE INDEX IS ARRAYS, BOUNDED BY ITS BYTES: twelve frames in a few dozen bytes each, kept in memory by their bytes; the session they hold an array over the calendar - the twelfth frame holding it, asked last at the twelfth ask",
         0 < ix_m.nbytes < 200 * len(ix_m) and _SCAN.get(str(path_of("1minute", "MANY", root))) is ix_m and len(held_m) == 1 and int(held_m[0]) == 11
         and int(asked_m[0]) == after + 11 and held("1minute", "MANY", root) == {d1: 11}, (ix_m.nbytes, held_m.tolist(), asked_m.tolist()))
+    # A PACK'S INDEX IS FOLDED, NOT WALKED AGAIN (2026-12-16): the fold at once, in every two parts, and the walk it replaced give the same
+    # three values; an array a reader holds never moves; a pack replaced under its name, of the same length, is folded anew
+    def walk(a0, a1, at, same):                               # the walk before the fold, written out: a Python step per frame
+        _nm, ords, ready = _sessions(cal)
+        lo = np.searchsorted(ords, a0, side="left")
+        hi = np.maximum(lo, np.minimum(np.searchsorted(ords, a1, side="right"), np.searchsorted(ready, at.astype(np.int64) * XT.NS, side="right")))
+        some = hi > lo
+        w0 = int(lo[some].min()) if some.any() else 0
+        w1 = int(hi[some].max()) if some.any() else w0
+        wh, wa = np.full(w1 - w0, -1, dtype=np.int32), np.zeros(w1 - w0, dtype=np.float64)
+        for i in np.flatnonzero(some).tolist():
+            if not same[i]:
+                wh[int(lo[i]) - w0:int(hi[i]) - w0] = i
+            np.maximum(wa[int(lo[i]) - w0:int(hi[i]) - w0], at[i], out=wa[int(lo[i]) - w0:int(hi[i]) - w0])
+        return w0, wh, wa
+
+    def same3(x, y):
+        return x[0] == y[0] and np.array_equal(x[1], y[1]) and np.array_equal(x[2], y[2])
+    o_ = lambda d: _dt.date.fromisoformat(d).toordinal()
+    s_ = lambda d: settled_at(d, cal) // XT.NS
+    hand = [("2025-03-03", "2025-03-07", s_("2025-03-07") + 60, False),     # a body over a week
+            ("2025-03-05", "2025-03-05", s_("2025-03-05") + 900, True),     # a confirmation inside it
+            ("2025-03-06", "2025-03-12", s_("2025-03-10") + 5, False),      # overlapping, asked mid-stretch: holds through the 10th only
+            ("2025-01-02", "2025-01-10", s_("2025-01-10") + 7, False),      # an older month added late: k0 moves down
+            ("2025-03-04", "2025-03-06", s_("2025-03-06") - 3600, False),   # asked before the frame before it (its at is earlier)
+            ("2025-03-10", "2025-03-11", s_("2025-03-11") + 99, True),      # a confirmation reaching past what any body holds
+            ("2025-03-08", "2025-03-09", s_("2025-03-10") + 1, False),      # a weekend: holds nothing
+            ("2025-03-12", "2025-03-12", s_("2025-03-12") - 1, False)]      # asked before the session settled: holds nothing
+    h_a0, h_a1 = np.array([o_(h[0]) for h in hand], dtype=np.int32), np.array([o_(h[1]) for h in hand], dtype=np.int32)
+    h_at, h_same = np.array([float(h[2]) for h in hand]), np.array([h[3] for h in hand], dtype=bool)
+    empty = (0, np.full(0, -1, dtype=np.int32), np.zeros(0, dtype=np.float64))
+    whole = _fold(*empty, h_a0, h_a1, h_at, h_same, 0, cal)
+    parts = [p for p in range(len(hand) + 1) if not same3(_fold(*_fold(*empty, h_a0[:p], h_a1[:p], h_at[:p], h_same[:p], 0, cal), h_a0, h_a1, h_at, h_same, p, cal), whole)]
+    chk("A PACK'S INDEX IS FOLDED, NOT WALKED AGAIN: over bodies, confirmations, overlapping stretches, an older month added late and a frame asked before the one before, the fold at once, the fold in every two parts and the walk give the same (k0, held, asked)",
+        same3(whole, walk(h_a0, h_a1, h_at, h_same)) and not parts and whole[0] == cal.index("2025-01-02") and len(set(whole[1].tolist())) > 3, (parts, whole[0], whole[1].tolist()))
+    for j, h in enumerate(hand[:4]):
+        add({"size": "1minute", "scope": "FOLD", "url": "u", "asked": {"from": h[0], "to": h[1]}, "asked_at": h[2], "got_at": h[2], "pages": [page([bar(h[0] if h[0] in _sessions(cal)[0] else d1, "09:30", 30.0 + j)])]}, root)
+    kept = by_session("1minute", "FOLD", root)
+    was = (kept[0], kept[1].copy(), kept[2].copy())
+    for j, h in enumerate(hand[4:]):
+        add({"size": "1minute", "scope": "FOLD", "url": "u", "asked": {"from": h[0], "to": h[1]}, "asked_at": h[2], "got_at": h[2], "pages": [page([bar(h[0] if h[0] in _sessions(cal)[0] else d1, "09:30", 40.0 + j)])]}, root)
+    ix_f = _scan(path_of("1minute", "FOLD", root))
+    chk("...on a pack: frames added after a read fold onto it, the same as the walk over them all, and the arrays the reader held do not move",
+        same3(by_session("1minute", "FOLD", root), walk(ix_f.a0, ix_f.a1, ix_f.at, ix_f.same)) and same3(kept, was) and len(ix_f) == len(hand))
+    pf_, pm_ = path_of("1minute", "FOLD", root), path_of("1minute", "MANY", root)
+    n_many = len(_scan(pm_))
+    raw_m = pm_.read_bytes()
+    cut = int(_scan(pm_).end[len(hand) - 1])
+    by_session("1minute", "FOLD", root)
+    pf_.write_bytes(raw_m[:cut])                              # another pack under the name, as many frames: what was folded no longer stands
+    _SCAN.clear()
+    ix_r = _scan(pf_)
+    chk("...a pack replaced by another of the same length is folded anew, never read as the one folded", len(ix_r) == len(hand) < n_many
+        and same3(by_session("1minute", "FOLD", root), walk(ix_r.a0, ix_r.a1, ix_r.at, ix_r.same)), (len(ix_r), by_session("1minute", "FOLD", root)[1].tolist()))
     frac = after + 0.4293885
     add({"size": "1minute", "scope": "FRAC", "url": "u", "asked": {"from": d1, "to": d1}, "asked_at": frac, "got_at": frac, "pages": [page([bar(d1, "09:30", 1.0)])]}, root)
     chk("...the moment a session was asked kept exactly as the reply says it, its fraction of a second too", asked("1minute", "FRAC", root) == {d1: frac}
