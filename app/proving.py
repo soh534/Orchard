@@ -34,6 +34,7 @@ sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library
 import env as _env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 
 import paths
+import settings
 import scratch
 import supervisor_doing as SD
 
@@ -58,7 +59,7 @@ def env(base=None, at=None):
     out = dict(os.environ if base is None else base)
     out["ORCHARD_NOW"] = str(moment() if at is None else stands(int(at)))
     out["ORCHARD_KEPT"] = str(KEPT)
-    out.pop("POLYGON_API_KEY", None)
+    out = settings.without(out)                                  # no setting of the machine: no feed key, no filings contact
     out.pop(SD.YIELDS, None)                                     # an instance yields only where its state's maker names it (bench), never by what its starter's environment held
     return out
 
@@ -362,7 +363,7 @@ def _selftest():
     real_sizes = cs_.sizes
     try:
         m = moment()
-        e = env({"POLYGON_API_KEY": "x", "PATH": "p"})
+        e = env({"POLYGON_API_KEY": "x", "SEC_CONTACT": "y", "PATH": "p"})
         cs_.sizes = lambda *a_, **k_: ["1D", "1m"]                  # the store's sizes: a moment stands where none of their candles straddles it
         e_at = env({}, at=1_793_332_800_000)                         # the first candle's end: Friday 2026-10-30 00:00 New York
         refused = []
@@ -378,8 +379,8 @@ def _selftest():
     print(("PASS " if c0 else "FAIL ") + "an instance stands at a named earlier moment inside the world where no stored candle straddles it; outside the world, or inside a stored candle, it is refused in words", refused)
     ok &= c0
     last = 1_793_419_200_000
-    c1 = m == last and e["ORCHARD_NOW"] == str(m) and e["ORCHARD_KEPT"] == str(KEPT) and "POLYGON_API_KEY" not in e and e["PATH"] == "p"
-    print(("PASS " if c1 else "FAIL ") + "the moment is the world's last candle end; the environment pins it, moves the kept root, drops the feed key", m, last)
+    c1 = m == last and e["ORCHARD_NOW"] == str(m) and e["ORCHARD_KEPT"] == str(KEPT) and "POLYGON_API_KEY" not in e and "SEC_CONTACT" not in e and e["PATH"] == "p"
+    print(("PASS " if c1 else "FAIL ") + "the moment is the world's last candle end; the environment pins it, moves the kept root, drops the machine's settings (the feed key, the filings contact)", m, last)
     ok &= c1
     was_k, was_m = KEPT, paths.MACHINE_KEPT
     with scratch.block() as td:

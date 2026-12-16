@@ -65,6 +65,7 @@ import fileio
 import landing
 import modes
 import paths
+import settings
 import suite as _suite
 import review                                         # THE DOOR'S RECORDS (app/review.py): pointers at the lines that open the door
 sys.path.insert(0, str(ROOT / ".claude" / "hooks"))
@@ -604,16 +605,13 @@ def dev_child(live, sup_pid):
     own serve.py, reloading on every code change): the dev checkout named in .local/supervisor/dev.json (--set-dev) served on DEV_PORT the
     way the live server is - serve.py --worker, whose reload watch exits 3 on a code change and the supervisor starts it again on the new
     code - as a verify instance (no broker, no trader, no data worker of its own: its own state beside the dev checkout, the live machine's
-    price data, the live checkout's Polygon key, as the gate's instance). None without the file - a machine with no dev checkout."""
+    price data, the live checkout's settings - the vendor's key, the filings contact - as the gate's instance). None without the file - a machine with no dev checkout."""
     cfg = kept_read(sup_dir() / "dev.json", None, None)
     if not cfg or not cfg.get("path"):
         return None
     dev, port = Path(cfg["path"]), int(cfg.get("port") or DEV_PORT)
     kid_env = {"ORCHARD_SUP_PID": str(sup_pid), "ORCHARD_LOCAL": str(paths.LOCAL), "ORCHARD_STATE": str(paths.verify_state(dev)), "ORCHARD_PRIORITY": env.FOREGROUND}
-    import polygon_fetch as _pf
-    k_ = _pf.key_in(Path(live) / ".env")
-    if k_:
-        kid_env["POLYGON_API_KEY"] = k_
+    kid_env.update(settings.held(Path(live) / ".env"))      # the machine's settings, as the live checkout gives them
     return Child("dev", [PY, dev / "app" / "serve.py", str(port), "--worker", "--verify"], cwd=dev / "app", env=kid_env, grant=(paths.WORLD_SAID, paths.OWN, paths.KEPT_WORD),
                  blocked=lambda: ("the dev checkout %s is not there (--set-dev)" % dev) if not (dev / "app" / "serve.py").exists()
                  else ("port %d is answered by a server the supervisor did not start - close it" % port) if port_answers(port) else None)
@@ -1071,12 +1069,7 @@ class Versions:
 
     def machine_env(self):
         """A version's folder is its code alone: what is the machine's, the supervisor names."""
-        import polygon_fetch
-        env = {"ORCHARD_LOCAL": str(paths.LOCAL)}
-        key = polygon_fetch.key_in(self.live / ".env")
-        if key:
-            env["POLYGON_API_KEY"] = key
-        return env
+        return dict(settings.held(self.live / ".env"), ORCHARD_LOCAL=str(paths.LOCAL))
 
     def child(self, sha, port, front):
         d = self.folder(sha)
@@ -1235,10 +1228,9 @@ class Versions:
             return {"stands": False, "why": "its code could not say whether its world stands (exit %d): %s" % (r.returncode, ((r.stderr or "") + (r.stdout or ""))[-300:]), "world": None}
 
     def _world_env(self, **given):
-        """THE ENVIRONMENT OF A CANDIDATE'S WORLD, read or made: the machine's data, no vendor key in it at all (an ungated code asks the vendor of
+        """THE ENVIRONMENT OF A CANDIDATE'S WORLD, read or made: the machine's data, no setting of the machine in it at all - no vendor key, no filings contact (an ungated code asks the vendor of
         nothing - what its code would newly ask is asked after the switch by the refresh that holds every word), no live port, a grant only as named."""
-        out = dict(landing_env(**self.machine_env()), **given)
-        out.pop("POLYGON_API_KEY", None)
+        out = settings.without(dict(landing_env(**self.machine_env()), **given))
         out.pop("ORCHARD_SERVER_PORT", None)
         return out
 
@@ -3629,7 +3621,7 @@ def _world_for_rig(check, tmp, py):
     pp = cand / "library" / "paths.py"
     _names_world_c(pp)
     data = hand / "local"
-    bare = {k_: v_ for k_, v_ in os.environ.items() if not k_.startswith("ORCHARD_") and k_ != "POLYGON_API_KEY"}
+    bare = {k_: v_ for k_, v_ in settings.without(os.environ).items() if not k_.startswith("ORCHARD_")}
     theirs = json.loads(subprocess.run([py, str(HERE.parent / "library" / "paths.py"), "--locations"], capture_output=True, text=True, timeout=60,
                                        env=dict(bare, ORCHARD_LOCAL=str(data))).stdout)              # the answering code's own word
 
@@ -3652,13 +3644,14 @@ def _world_for_rig(check, tmp, py):
 
     class V(Versions):
         def machine_env(self):
-            return {"ORCHARD_LOCAL": str(data), "POLYGON_API_KEY": "a-key-the-supervisor-holds"}
+            return {"ORCHARD_LOCAL": str(data), "POLYGON_API_KEY": "a-key-the-supervisor-holds", "SEC_CONTACT": "a-contact-the-supervisor-holds"}
     v = V(tmp, Log("rig"), 1)
     v.port = srv.server_address[1]
     pidf = sup_dir() / "supervisor.pid"
     fileio.write_text(pidf, procs.said(procs.me()))                          # this rig stands as the supervisor its pid file names
-    ask = ("import json, sys; sys.path.insert(0, %r); import paths, polygon_fetch as pf\n"
+    ask = ("import json, sys; sys.path.insert(0, %r); import paths, polygon_fetch as pf, sec\n"
            "try:\n    k = pf.key()\nexcept RuntimeError as e:\n    k = 'none: ' + str(e)[:40]\n"
+           "try:\n    k += ' ' + sec.contact()\nexcept RuntimeError as e:\n    k += ' none: ' + str(e)[:40]\n"
            "print(json.dumps([sorted(paths.grant()), sorted(n for n in paths.locations() if paths.holds(n)), str(paths.KEPT), k]))") % str(cand / "library")
     r = subprocess.run([py, "-c", ask], cwd=str(cand / "app"), env=v._fill_env(hand / "fill_state"), capture_output=True, text=True, timeout=120)
     pidf.unlink()
@@ -3666,8 +3659,8 @@ def _world_for_rig(check, tmp, py):
     got = json.loads((r.stdout or "[]").strip().splitlines()[-1]) if (r.stdout or "").strip() else (r.stderr or "")[-300:]
     check("A CANDIDATE'S PASS HOLDS ITS OWN WORLD AND NOTHING SHARED, AND NO VENDOR KEY, READ BACK FROM A REAL PROCESS: in a checkout naming another world than the answering "
           "release says it reads, the fill's environment holds the new world and the kept root - not the store, the archive, the caches, the ledgers or the work - and holds no key "
-          "to the vendor although the supervisor holds one",
-          isinstance(got, list) and got[0] == ["kept", "new"] and got[1] == ["kept root", "world"] and Path(got[2]) == (data / "derived").resolve() and got[3].startswith("none: "), got)
+          "to the vendor and no filings contact although the supervisor holds both",
+          isinstance(got, list) and got[0] == ["kept", "new"] and got[1] == ["kept root", "world"] and Path(got[2]) == (data / "derived").resolve() and got[3].startswith("none: ") and got[3].count("none: ") == 2, got)
     said_, filled = [], []
     own, other = str(data / paths.WORLD.relative_to(paths.LOCAL)), str(data / "derived" / "world_c")   # the answering code's world where its paths name it
 
@@ -3819,7 +3812,7 @@ def _fill_rig(check, tmp, py):
     pp = cand / "library" / "paths.py"
     _names_world_c(pp)
     root = hand / "machine"
-    bare = {k_: v_ for k_, v_ in os.environ.items() if not k_.startswith("ORCHARD_") and k_ != "POLYGON_API_KEY"}
+    bare = {k_: v_ for k_, v_ in settings.without(os.environ).items() if not k_.startswith("ORCHARD_")}
     henv = dict(bare, ORCHARD_LOCAL=str(root / "local"), ORCHARD_DATA=str(root / "data"), ORCHARD_COMPUTER=str(root / "computer"), ORCHARD_STATE=str(root / "state"))
 
     def holder(step):                                     # the hand machine's writers: what the refresh holding every word does there

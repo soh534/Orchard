@@ -102,7 +102,9 @@ def ensure_quarters(tk, now=None, flush=True):
 
 def sweep_quarters(tickers, progress=None, abort_after=5):
     """Make the QUARTERS store complete for `tickers` (the ingest's fact universe) and refresh the due names — the
-    same contract as the other stores: expected − current = the work, atomic files, consecutive failures abort."""
+    same contract as the other stores: expected − current = the work, atomic files, consecutive failures abort.
+    A machine that gives no contact for the filings service (sec.contact) stops the pass here, before any name (earnings.sweep)."""
+    sec.contact()
     import factstore as fs
     from paths import QUARTERS, fact_file
     rep = {"expected": len(tickers), "fetched": 0, "absent": 0, "errors": 0, "aborted": False}

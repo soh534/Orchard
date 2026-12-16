@@ -89,7 +89,7 @@ point in-window (~658, incl. ~155 delisted), each **masked to its true membershi
 window**, so the treemap and strategies only ever see the real constituents on each date.
 
 Everything under `.local/` and `viz/dataset.bin` is **regenerable**. On a fresh machine,
-put your key in `.env` (`POLYGON_API_KEY=...`) and open via `launch.bat`: the server
+put your settings in `.env` (`POLYGON_API_KEY=...`, `SEC_CONTACT=...` for EDGAR) and open via `launch.bat`: the server
 provisions the day store itself (~7 min at 8 parallel fetches), then the reference facts of every
 name in it (Polygon reference: name / type / shares / CIK / SIC, ~35k requests, ~30 min at 8
 parallel; refreshed every 30 days for live names), and builds the dataset — the chip counts both
