@@ -115,12 +115,15 @@ def path_of(size, scope, root=None):
 class _Index:
     """A PACK'S INDEX (2026-10-31, see the module's doc): its whole frames in the order added, as arrays - where each lies (off, end), the
     stretch it asked (a0, a1: the sessions' ordinals), when (at, epoch seconds as kept), whether a confirmation (same), its trade count (n), its
-    check (crc), its pages' lengths (pg, from pg_at[i] to pg_at[i + 1]) - and the bytes it covers (to)."""
-    __slots__ = ("to", "off", "end", "a0", "a1", "at", "same", "n", "crc", "pg", "pg_at")
+    check (crc), its pages' lengths (pg, from pg_at[i] to pg_at[i + 1]) - and the bytes it covers (to). And what its frames were folded
+    into (fold: the calendar, how many frames, k0, held, asked - _index's), carried by an index made from it with frames added, never by
+    one read or begun anew (2026-12-16)."""
+    __slots__ = ("to", "off", "end", "a0", "a1", "at", "same", "n", "crc", "pg", "pg_at", "fold")
     FIELDS = ("off", "end", "a0", "a1", "at", "same", "n", "crc", "pg", "pg_at")
 
-    def __init__(self, to, **arrays):
+    def __init__(self, to, fold=None, **arrays):
         self.to = int(to)
+        self.fold = fold
         for f in _Index.FIELDS:
             setattr(self, f, arrays[f])
 
@@ -138,7 +141,7 @@ class _Index:
         at0 = base.pg_at if base is not None else np.zeros(1, dtype=np.int64)
         out["pg"] = np.concatenate([base.pg if base is not None else np.zeros(0, dtype=np.int64), pg_new])
         out["pg_at"] = np.concatenate([at0, at0[-1] + np.cumsum(np.array(lens, dtype=np.int64))])
-        return cls(to, **out)
+        return cls(to, fold=base.fold if base is not None else None, **out)   # the frames added follow base's: its fold is continued over them
 
     def __len__(self):
         return len(self.off)
@@ -154,7 +157,7 @@ class _Index:
 
     @property
     def nbytes(self):
-        return sum(int(getattr(self, f).nbytes) for f in _Index.FIELDS)
+        return sum(int(getattr(self, f).nbytes) for f in _Index.FIELDS) + (int(self.fold[3].nbytes + self.fold[4].nbytes) if self.fold is not None else 0)
 
 
 _IDX_MAGIC = b"OCAIDX01"
@@ -407,7 +410,6 @@ def settled_at(session, cal=None):
     return cal.close(session) + SETTLED_AFTER
 
 
-_INDEX = Memo(budget=INDEX_BUDGET, weigh=lambda v: sum(int(x.nbytes) for x in v[2]) + v[4].nbytes + v[5].nbytes)   # pack path -> (frames folded, the calendar, the folded frames' (a0, a1, at, same), k0, held, asked): a fold of an append-only file over the calendar
 _FOLDED = ("a0", "a1", "at", "same")             # what the fold reads of each frame: its share depends on these and its place alone
 
 
@@ -440,19 +442,20 @@ def _fold(k0, hld, ask, a0, a1, at, same, n, cal):
 def _index(size, scope, root, cal):
     """(k0, held, asked) of a pack: from calendar index k0 on, each session's newest frame holding it settled (-1: none) and the epoch
     second it was last asked settled (0: never) - arrays (2026-10-08, step 4: a reader asked "what is missing" once per month read). A
-    FOLD OF AN APPEND-ONLY LIST (2026-12-16): what was folded is kept with the frames it read, and only frames added since are folded
-    onto it - when the frames it read are, element for element, the first of the pack's now; a pack replaced or cut starts again."""
-    ix = _scan(path_of(size, scope, root))
-    k = str(path_of(size, scope, root))
-    now = tuple(getattr(ix, f) for f in _FOLDED)
-    hit = _INDEX.get(k)
+    FOLD OF AN APPEND-ONLY LIST (2026-12-16): the pack's index carries what its frames were folded into, and an index made from it with
+    frames added carries it on (_Index.of), so only the added frames are folded; an index read or begun anew carries none and is folded
+    whole. Kept in the index's memo and weighed there with it."""
+    p = path_of(size, scope, root)
+    ix = _scan(p)
     n, k0, hld, ask = 0, 0, np.full(0, -1, dtype=np.int32), np.zeros(0, dtype=np.float64)
-    if hit is not None and hit[1] is cal and hit[0] <= len(ix) and all(a is b or np.array_equal(a, b[:hit[0]]) for a, b in zip(hit[2], now)):
-        n, k0, hld, ask = hit[0], hit[3], hit[4], hit[5]
-    if n == len(ix) and hit is not None and all(a is b for a, b in zip(hit[2], now)):
+    if ix.fold is not None and ix.fold[0] is cal:
+        n, k0, hld, ask = ix.fold[1:]
+    if n == len(ix):
         return k0, hld, ask
-    k0, hld, ask = _fold(k0, hld, ask, *now, n, cal)
-    _INDEX.put(k, (len(ix), cal, now, k0, hld, ask))
+    k0, hld, ask = _fold(k0, hld, ask, *(getattr(ix, f) for f in _FOLDED), n, cal)
+    ix.fold = (cal, len(ix), k0, hld, ask)             # two threads folding one index give the same; no array is written in place
+    if _SCAN.get(str(p)) is ix:
+        _SCAN.put(str(p), ix)                          # weighed again with its fold
     return k0, hld, ask
 
 
@@ -647,7 +650,6 @@ def _selftest():
     pr = path_of("1minute", "RIG", root)
     want_fr, want_held = [(h["asked_at"], o) for h, o in frames("1minute", "RIG", root)], held("1minute", "RIG", root)
     _SCAN.clear()
-    _INDEX.clear()
     opened = []
     open_was = fileio.open_read
 
@@ -729,16 +731,21 @@ def _selftest():
     ix_f = _scan(path_of("1minute", "FOLD", root))
     chk("...on a pack: frames added after a read fold onto it, the same as the walk over them all, and the arrays the reader held do not move",
         same3(by_session("1minute", "FOLD", root), walk(ix_f.a0, ix_f.a1, ix_f.at, ix_f.same)) and same3(kept, was) and len(ix_f) == len(hand))
-    pf_, pm_ = path_of("1minute", "FOLD", root), path_of("1minute", "MANY", root)
-    n_many = len(_scan(pm_))
-    raw_m = pm_.read_bytes()
-    cut = int(_scan(pm_).end[len(hand) - 1])
-    by_session("1minute", "FOLD", root)
-    pf_.write_bytes(raw_m[:cut])                              # another pack under the name, as many frames: what was folded no longer stands
+    pf_, pq_ = path_of("1minute", "FOLD", root), path_of("1minute", "FOLD2", root)
     _SCAN.clear()
+    ix_f = _scan(pf_)
+    by_session("1minute", "FOLD", root)
+    held_w = _SCAN._w[str(pf_)]                               # weighed as it stands after the fold, before any read puts it again
+    arrays_b = sum(int(getattr(ix_f, f).nbytes) for f in _Index.FIELDS) + int(ix_f.fold[3].nbytes + ix_f.fold[4].nbytes)
+    chk("...the index's memo holds what it says: after a fold, the pack's weight is its arrays' bytes, the fold's among them",
+        ix_f.fold is not None and ix_f.fold[1] == len(hand) and held_w == ix_f.nbytes == arrays_b, (held_w, ix_f.nbytes, arrays_b))
+    for j in range(len(hand)):
+        add({"size": "1minute", "scope": "FOLD2", "url": "u", "asked": {"from": d1, "to": d1}, "asked_at": after + j, "got_at": after + j, "pages": [page([])]}, root)
+    raw_q2 = pq_.read_bytes()
+    pf_.write_bytes(raw_q2)                                   # another pack under the name, as many frames, fewer bytes: what was folded no longer stands
     ix_r = _scan(pf_)
-    chk("...a pack replaced by another of the same length is folded anew, never read as the one folded", len(ix_r) == len(hand) < n_many
-        and same3(by_session("1minute", "FOLD", root), walk(ix_r.a0, ix_r.a1, ix_r.at, ix_r.same)), (len(ix_r), by_session("1minute", "FOLD", root)[1].tolist()))
+    chk("...a pack replaced by another of the same length is folded anew, never read as the one folded", len(raw_q2) < ix_f.to and len(ix_r) == len(hand) and ix_r is not ix_f
+        and same3(by_session("1minute", "FOLD", root), walk(ix_r.a0, ix_r.a1, ix_r.at, ix_r.same)), (len(raw_q2), ix_f.to, len(ix_r), by_session("1minute", "FOLD", root)[1].tolist()))
     frac = after + 0.4293885
     add({"size": "1minute", "scope": "FRAC", "url": "u", "asked": {"from": d1, "to": d1}, "asked_at": frac, "got_at": frac, "pages": [page([bar(d1, "09:30", 1.0)])]}, root)
     chk("...the moment a session was asked kept exactly as the reply says it, its fraction of a second too", asked("1minute", "FRAC", root) == {d1: frac}
