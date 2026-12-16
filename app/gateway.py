@@ -98,8 +98,8 @@ def base():
 def java_exe():
     if shutil.which("java"):
         return shutil.which("java")
-    for pat in (r"C:\Program Files\Microsoft\jdk-*\bin\java.exe", r"C:\Program Files\Eclipse Adoptium\*\bin\java.exe", r"C:\Program Files\Java\*\bin\java.exe"):
-        hits = sorted(glob.glob(pat))
+    for vendor in ("Microsoft\\jdk-*", "Eclipse Adoptium\\*", "Java\\*"):         # where the JDK installers put it, under the system's own Program Files
+        hits = sorted(glob.glob(os.path.join(os.environ["ProgramFiles"], vendor, "bin", "java.exe")))
         if hits:
             return hits[-1]
     return None

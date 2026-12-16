@@ -456,14 +456,14 @@ def _selftest():
     with scratch.block() as td:
         now = int(time.time() * 1000)
         old = now - 5 * 60 * MIN
-        n1 = write("b1", gz({"t": old, "panes": {}}), page="pA", now_ms=old, state=td, ua="UA1", ip="192.168.200.6")
+        n1 = write("b1", gz({"t": old, "panes": {}}), page="pA", now_ms=old, state=td, ua="UA1", ip="192.0.2.9")
         n2 = write("b1", gz({"t": old, "panes": {}}), page="pA", now_ms=now - 3 * 60 * MIN, state=td)
         n4 = write("b1", gz({"t": now, "panes": {"map": "<svg><rect/><rect/></svg>"}, "controls": {"a": 1}, "asks": [], "errors": [], "text": {}}), page="pB", now_ms=now, state=td)
         fr = frames("b1", state=td)
         check([f["name"] for f in fr] == [n2, n4], "the ring's turn at the newest write: the five-hour-old frame gone, the three-hour-old one kept (%s; %s went)" % ([f["name"] for f in fr], n1))
         check(read("b1", n4, state=td)["controls"] == {"a": 1}, "a frame reads back as posted")
         b = browsers(state=td)["b1"]
-        check(b["frames"] == 2 and b["ua"] == "UA1" and b["ip"] == "192.168.200.6" and b["last"] == now and b["first"] == old, "the browser's record: ua, ip, first, last, count (%r)" % b)
+        check(b["frames"] == 2 and b["ua"] == "UA1" and b["ip"] == "192.0.2.9" and b["last"] == now and b["first"] == old, "the browser's record: ua, ip, first, last, count (%r)" % b)
         check(frames("b1", t0=now, state=td) == [fr[1]] and frames("b1", t1=now - 1, state=td) == [fr[0]], "frames by time")
         lines = summary(read("b1", n4, state=td), read("b1", n2, state=td))
         T = 1794489086600
@@ -491,14 +491,14 @@ def _selftest():
         mp4 = lambda n: (b"\x00\x00\x00\x18ftypisom" + b"\x00" * max(0, n - 12))
         hour = 60 * MIN
         for k in range(6):   # six segments ending 4 h 30 m .. 4 h 5 m ago (10 s each, five minutes apart), all past KEEP at the newest write
-            video_write("laptop", "%d-10000.mp4" % (now - 4 * hour - 30 * MIN + k * 5 * MIN), mp4(100), ip="192.168.200.3", now_ms=now - 4 * hour, local=td)
-        fresh = video_write("laptop", "%d-10000.mp4" % (now - 20000), mp4(100), ip="192.168.200.3", now_ms=now - 9000, local=td)
-        video_write("laptop", "%d-10000.mp4" % (now - 10000), mp4(100), ip="192.168.200.3", now_ms=now, local=td)   # the newest write sweeps
+            video_write("laptop", "%d-10000.mp4" % (now - 4 * hour - 30 * MIN + k * 5 * MIN), mp4(100), ip="192.0.2.5", now_ms=now - 4 * hour, local=td)
+        fresh = video_write("laptop", "%d-10000.mp4" % (now - 20000), mp4(100), ip="192.0.2.5", now_ms=now - 9000, local=td)
+        video_write("laptop", "%d-10000.mp4" % (now - 10000), mp4(100), ip="192.0.2.5", now_ms=now, local=td)   # the newest write sweeps
         video_write("desk", "%d-10000.mp4" % (now - 15000), mp4(100), ip="127.0.0.1", now_ms=now, local=td)
         segs = video_segments("laptop", local=td)
         check(len(segs) == 2 and segs[0]["name"] == fresh, "the video ring's turn: the six old segments gone, the fresh two kept (%s)" % [s["name"] for s in segs])
         rec = machines(local=td)["laptop"]
-        check(rec["who"] == "192.168.200.3" and rec["segments"] == 2 and rec["skew_ms"] == 0 and rec["last"] == now and machines(local=td)["desk"]["who"] == "local", "the machines' records: who, counts, the clock skew (%r)" % rec)
+        check(rec["who"] == "192.0.2.5" and rec["segments"] == 2 and rec["skew_ms"] == 0 and rec["last"] == now and machines(local=td)["desk"]["who"] == "local", "the machines' records: who, counts, the clock skew (%r)" % rec)
         found = video_around(now - 15000, 2 * SEC, 2 * SEC, local=td)   # [-17 s, -13 s]: the laptop's fresh segment (-20..-10 s) and the desk's (-15..-5 s), not the laptop's newest (-10..0 s)
         check(sorted(found) == ["desk", "laptop"] and [s["name"] for s in found["laptop"]] == [fresh] and len(found["desk"]) == 1, "the segments around a moment, every machine that has any (%s)" % {k: [s["name"] for s in v] for k, v in found.items()})
         check(video_around(now - 15000, 2 * SEC, 2 * SEC, machine="desk", local=td).keys() == {"desk"} and video_around(now - 3 * hour, local=td) == {}, "by one machine; none where nothing was recorded")

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""THE COPIES OF WHAT CANNOT BE MADE AGAIN (2026-11-05: the work safe, 3-2-1 with a tested restore). Git is the tool: a commit never overwrites an older one, every byte is named by its hash, and a push is the off-machine copy.
+"""THE COPIES OF WHAT CANNOT BE MADE AGAIN (2026-11-05: the work safe, 3-2-1 with a tested restore; a repository of its own for the saved work). Git is the tool: a commit never overwrites an older one, every byte is named by its hash, and a push is the off-machine copy.
 
-  THE SAVED WORK LIVES IN ITS OWN REPOSITORY (paths.DATA_HOME, E:\\Code\\OrchardData): the app reads and writes it there. A data pass commits what changed, a line per save and never in a save's way, copies in what lives elsewhere (copied_set) and pushes:
+  THE SAVED WORK LIVES IN ITS OWN REPOSITORY (paths.DATA_HOME, OrchardData beside the checkout's folder): the app reads and writes it there. A data pass commits what changed, a line per save and never in a save's way, copies in what lives elsewhere (copied_set) and pushes:
   always to a bare mirror on the other physical disk, and off the machine when SETTINGS says "push": a failed push is an alert, and the save and its commit stand.
   WHAT IS NOT FOR ANOTHER MACHINE stays on the other disk alone (default_set, the store orchard.git, `latest` the last copy as plain files): the sessions' memory and the exported conversation, the studies' code, and what the vendor and the public tables said at a moment.
   A file is kept because it is named here, so a key, a login or a heavy store cannot arrive by being beside one: not the broker's folder, the world, the candle archive or the ring.

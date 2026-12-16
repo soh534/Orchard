@@ -1086,15 +1086,15 @@ def _selftest():
                 XT._PINNED = pin_w
         feed_w = {"session": "2026-12-14", "state": ingest.NOT_SETTLED, "at": "2026-12-15T06:30:00", "shown": "2026-12-15T06:20:00"}
         reply_w = {"session": "2026-12-14", "asked": "2026-12-15T06:20:00"}
-        cases_s = (("06:26 Tokyo: the feed's reply holds 12-14", ("2026-12-14", "16:26"), dict(through="2026-12-11", target="2026-12-11", tail=[feed_w], reply=reply_w), None,
+        cases_s = (("16:26 ET: the feed's reply holds 12-14", ("2026-12-14", "16:26"), dict(through="2026-12-11", target="2026-12-11", tail=[feed_w], reply=reply_w), None,
                     "2026-12-14 · the feed · settles at 12-15 06:30"),
                    ("11:00 New York of a session, its reply held", ("2026-12-15", "11:00"), dict(through="2026-12-14", target="2026-12-14", tail=[],
                     reply={"session": "2026-12-15", "asked": "2026-12-16T00:59:00"}), None, "2026-12-15 · the feed, 15 minutes behind"),
                    ("11:00 New York of a session, no reply", ("2026-12-15", "11:00"), dict(through="2026-12-14", target="2026-12-14", tail=[]), None, "2026-12-14 · settled"),
-                   ("06:50 Tokyo: the store holds 12-14 settled", ("2026-12-14", "16:50"), dict(through="2026-12-14", target="2026-12-14", tail=[]), None, "2026-12-14 · settled"),
-                   ("10:00 Tokyo: the same", ("2026-12-14", "20:00"), dict(through="2026-12-14", target="2026-12-14", tail=[]), None, "2026-12-14 · settled"),
-                   ("14:01 Tokyo: 12-14's slot ended, its records not yet seen through", ("2026-12-15", "00:01"), dict(through="2026-12-14", target="2026-12-14", tail=[]), None, "2026-12-14 · settled"),
-                   ("06:26 Tokyo, the feed silent: the newest held", ("2026-12-14", "16:26"), dict(through="2026-12-11", target="2026-12-11",
+                   ("16:50 ET: the store holds 12-14 settled", ("2026-12-14", "16:50"), dict(through="2026-12-14", target="2026-12-14", tail=[]), None, "2026-12-14 · settled"),
+                   ("20:00 ET: the same", ("2026-12-14", "20:00"), dict(through="2026-12-14", target="2026-12-14", tail=[]), None, "2026-12-14 · settled"),
+                   ("00:01 ET: 12-14's slot ended, its records not yet seen through", ("2026-12-15", "00:01"), dict(through="2026-12-14", target="2026-12-14", tail=[]), None, "2026-12-14 · settled"),
+                   ("16:26 ET, the feed silent: the newest held", ("2026-12-14", "16:26"), dict(through="2026-12-11", target="2026-12-11",
                     tail=[{"session": "2026-12-14", "state": ingest.AWAITING, "at": "2026-12-15T06:24:00"}]), None, "2026-12-11 · 2026-12-14 not posted by the feed when asked at 12-15 06:24 (asked again every 120 s)"))
         for name_s, (day_s, hm_s), store_s, stale_s, face_s in cases_s:
             s = at_w(day_s, hm_s, store_s, stale_s)

@@ -28,7 +28,7 @@ and the store is read for a fact born between EARLY and the world's end (PROBES)
 "this ask proves nothing" (the recipe is at fault). Held by none: NOT PROVABLE TONIGHT, said, not red. --keep F writes END's replies; --against F compares END's replies with a kept file (today's code against a change: the
 same asks on the world's end unchanged).
 
-  python app/moment_rig.py [--keep F | --against F] [--only /route,/route]      ORCHARD_LOCAL=E:\\Code\\Orchard\\.local (the machine's data)
+  python app/moment_rig.py [--keep F | --against F] [--only /route,/route]      ORCHARD_LOCAL=<the live checkout>\\.local (the machine's data)
   python app/moment_rig.py --page        the page alone: one instance at EARLY, a headless page on it, its header holding no moment after
                                          EARLY and saying where it stands (the whole harness reads it too, on its EARLY)
   python app/moment_rig.py --routes      the route table against the recipes and the stores, and the verdict's rule on hand stores

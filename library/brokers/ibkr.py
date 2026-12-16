@@ -286,7 +286,7 @@ class Ibkr(Broker):
 
     # ---- orders ------------------------------------------------------------------------------------------------------------
     def _suppress(self, c):
-        """THE KNOWN QUESTIONS, ANSWERED ONCE PER SESSION (2026-09-25 17:08 JST on the paper account: the bracket's placement looped
+        """THE KNOWN QUESTIONS, ANSWERED ONCE PER SESSION (2026-09-25 08:08 UTC on the paper account: the bracket's placement looped
         on o354 - "You are submitting an order without market data" - eight replies of yes and the same question back, outside
         trading hours; the order sat Inactive). IBKR suppresses a question for the brokerage session on request: the two this
         book always answers yes to are suppressed when the client opens - o354 (no market data) and o10331 (stop orders may fill

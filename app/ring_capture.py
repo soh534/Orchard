@@ -7,7 +7,7 @@ Orchard server (POST /ring/video?machine=&name=), which keeps the machine's roll
 screen is recorded, and nothing at all while no Orchard window is open: the recorder watches for one every two seconds, starts when it
 appears, stops when it goes, and starts again when the window moves or is resized (a short gap). Runs on every machine a person looks at the
 app from: on the desktop as the supervisor's `capture` child posting to the live server; on the laptop by hand -
-    python ring_capture.py --to http://192.168.200.5:8770
+    python ring_capture.py --to http://<the server>:8770
 (needs ffmpeg on PATH: winget install Gyan.FFmpeg).
 
 THE GRAB IS THE DESKTOP DUPLICATION API (ffmpeg's ddagrab, 2026-10-28 05:00): the window's

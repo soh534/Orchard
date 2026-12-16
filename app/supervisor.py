@@ -2,7 +2,7 @@
 """THE SUPERVISOR (2026-09-26, after the follower failed silently): the ONE process a trader machine starts at logon. Before it, every process on the desktop supervised
 itself - the app server pulled the code (for the trader too) and restarted itself, the trader restarted itself, each had its own
 Startup shortcut and reported only to its own console - so when one died, slept or never woke, its supervision and its reporting
-died with it (the laptop's first push, 2026-09-25 21:00 JST, never reached the desktop and nothing said why).
+died with it (the laptop's first push, 2026-09-25 12:00 UTC, never reached the desktop and nothing said why).
 
 Five duties, nothing else:
 
