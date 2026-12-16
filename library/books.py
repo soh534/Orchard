@@ -713,7 +713,7 @@ def _rigs(chk):
     wk_book = dict(good, rule=SAVED_RULE + "turn weekly", res="1W")
     chk("a weekly book naming the saved rule on the closes with a wiggle over the last 20 candles: valid", validate(wk_book).res == wk_book["res"])
     bad = [(dict(good, extra=1), "unknown keys"), (dict(good, mode="live"), "mode"), (dict(good, rule=SAVED_RULE + "turn at the close"), "next open only"), (dict(good, rule=SAVED_RULE + "turn short"), "long only"),
-           (dict(good, rule="swturnclwig20:4~xnext_open/next_open"), "a book names a saved strategy"), (dict(good, rule=SAVED_RULE + "no such"), "no saved strategy named 'no such'"),
+           (dict(good, rule="smacross50:200~xnext_open/next_open"), "a book names a saved strategy"), (dict(good, rule=SAVED_RULE + "no such"), "no saved strategy named 'no such'"),
            (dict(good, rule=SAVED_RULE + "turn on the chart's candles"), "reads the chart's candles"), (dict(good, rule=SAVED_RULE + "turn on a universe"), "carries a universe"),
            (dict(good, res="15m"), "res"), ({k: v for k, v in good.items() if k != "res"}, "missing"), (dict(good, list={"names": []}), "list.names"),
            (dict(good, list={"rule": "beta", "universe": "sp500macro", "top": 20, "window": 252}), "repick cadence"), (dict(good, name="../x"), "plain word"), ({k: v for k, v in good.items() if k != "capital"}, "missing")]
@@ -1009,7 +1009,7 @@ def _rigs(chk):
     # given is refused in words and nothing is written; a second run writes the same
     import scratch
     old_f, new_f = scratch.folder(prefix="books-old-"), os.path.join(scratch.folder(prefix="books-new-"), "books_2")
-    wk_old = {"name": "weekly", "rule": "swturnclwig20:4~xnext_open/next_open", "res": "1W", "list": {"names": ["T@2018-01-02"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"}
+    wk_old = {"name": "weekly", "rule": "smacross50:200~xnext_open/next_open", "res": "1W", "list": {"names": ["T@2018-01-02"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"}
     for nm_, d_ in (("weekly", wk_old), ("other", dict(wk_old, name="other"))):
         with open(os.path.join(old_f, nm_ + ".json"), "w", encoding="utf-8") as f_:
             json.dump(d_, f_)

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""A MIX BOOK'S STAGES (2026-10-25: paper-trade the frontier, triggered from the Strategy pane). A book whose rule is a saved mix
+"""A MIX BOOK'S STAGES (2026-10-25: paper-trade a mix, triggered from the Strategy pane). A book whose rule is a saved mix
 ("mix:<name>", books.Book.mix) trades what the pane runs: each SLEEVE is a saved strategy (a rule with a universe or a list, and its
 slots) run by the rule engine through the door at the session's end; each sleeve has its own MONEY - the allocation of the book's equity
 it was handed at the last reset, following its own lots and cash since (library/mix.py's arithmetic, kept here as ledger facts: per-sleeve

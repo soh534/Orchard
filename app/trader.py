@@ -306,7 +306,7 @@ def _model_at(book, sl, sid, src, end, cal):
 
 
 def derive_orders_mix(book, st, t, end, data, ledger, log=say):
-    """A MIX BOOK'S ORDERS FROM A SESSION'S END (2026-10-25: paper-trade the frontier from the Strategy pane). The mix's sleeves
+    """A MIX BOOK'S ORDERS FROM A SESSION'S END (2026-10-25: paper-trade a mix from the Strategy pane). The mix's sleeves
     (mixbook.definition: each a saved strategy with its universe and its slots), each run by the rule engine over every name of its
     universe as the data stood at t's end (mixbook.model, by permanent id through the store's own source - the engine's seat, as the pane
     runs it); the book follows each model out on the sleeve's own lot, a buy sized from the sleeve's money, never a late one (mixbook.orders). The ledger
@@ -2100,7 +2100,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     shutil.rmtree(rootW1, ignore_errors=True)
     # A HAND WEEKLY BOOK NAMING A SAVED RULE: buy when the swings on the weekly closes at 10 % turn up, sell when they turn down, the next
     # open; each week's sessions at one price - the low 90 confirmed up at week 3's close (100), the high 120 down at week 5's (105): the
-    # book buys at week 4's first open (120) and sells at week 6's (105), cycled every session; a book naming a swing spec is refused in words
+    # book buys at week 4's first open (120) and sells at week 6's (105), cycled every session; a book naming a raw spec is refused in words
     import saved_strategies as _ssH
     import rules as _rlH
     _ssH.save("turn weekly 10 %", {"rule": B.rig_turn("swingscl:10~s/1W"), "spec": _rlH.encode(B.rig_turn("swingscl:10~s/1W"))}, machine=False)
@@ -2119,11 +2119,11 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     datesH = [r["t"] for r in L.read(rootH, "th") if r["kind"] == "fill"]
     shutil.rmtree(rootH, ignore_errors=True)
     try:
-        B.validate({"name": "old", "rule": "swturnclwig20:4~xnext_open/next_open", "res": "1W", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
+        B.validate({"name": "old", "rule": "smacross50:200~xnext_open/next_open", "res": "1W", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
         said_old = None
     except ValueError as e:
         said_old = str(e)
-    chk("A HAND WEEKLY BOOK NAMING A SAVED RULE: cycled every session it buys at week 4's first open (120) and sells at week 6's (105), the reasons the rule's (entry, signal); a book naming a swing spec is refused in words",
+    chk("A HAND WEEKLY BOOK NAMING A SAVED RULE: cycled every session it buys at week 4's first open (120) and sells at week 6's (105), the reasons the rule's (entry, signal); a book naming a raw spec is refused in words",
         fillsH == [(4, "BUY", 120.0, "entry"), (6, "SELL", 105.0, "signal")] and datesH == [first_of(4), first_of(6)] and said_old is not None and "a book names a saved strategy" in said_old, (fillsH, datesH, said_old))
     root3 = scratch.folder(prefix="orchard-trader3-")
     for t in [b["date"] for b in tape[40:]]:

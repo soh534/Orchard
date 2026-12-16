@@ -89,7 +89,7 @@ _CLIENT_CLASS = []
 
 
 def client_class():
-    """THE ACCOUNTS CALL IS THE CLIENT'S (2026-11-07, the_frontier and weekly_paper 'in trouble' at 15:10:12, as on 11-03, 11-04 and
+    """THE ACCOUNTS CALL IS THE CLIENT'S (2026-11-07, both paper books 'in trouble' at 15:10:12, as on 11-03, 11-04 and
     11-05: an iserver read answered 500 "Please query /accounts first"). The gateway serves an iserver read only after its brokerage
     session's accounts call (/iserver/accounts); that call is a fact of the brokerage session, so it lives in the one client class
     every IBKR client is built from (the adapter's gateway and OAuth clients, the app server's account view): before the first
@@ -178,7 +178,7 @@ _CLASS_IBKR = re.compile(r"^([A-Z]+) ([A-Z])$")                    # IBKR's: BRK
 
 
 def ibkr_symbol(ticker):
-    """OUR TICKER IN IBKR'S WORDS (2026-10-25, the frontier's first night: IBKR answered BRK-B with nothing): a share class is spelled
+    """OUR TICKER IN IBKR'S WORDS (2026-10-25, the first paper mix's first night: IBKR answered BRK-B with nothing): a share class is spelled
     with a space at IBKR - BRK-B is BRK B; any other ticker is itself."""
     m = _CLASS.match(ticker)
     return "%s %s" % (m.group(1), m.group(2)) if m else ticker
@@ -723,7 +723,7 @@ def _selftest():
         and [f["id"] for f in v["fills"]] == ["e3"] and v["fills"][0]["price"] == 152.67 and v["fills"][0]["at"] == _today + "-13:30:01" and v["positions"] == {"SPHB": {"qty": 657, "avg": 152.2, "mark": 153.47, "unrealized": 834.4}}, str(v)[:300])
     chk("view() keeps today's executions only (e1/e2 of 2026-09-24 are not today's)", all(f["at"].startswith(_today) for f in v["fills"]))
     chk("view() carries the fee per execution", v["fills"][0]["fee"] == 3.285)
-    _bc = buy.coid.replace("SPHB", "BRK-B")                                          # A SHARE CLASS IN IBKR'S WORDS, in the view too (2026-10-27: the frontier's first day read -1.9 % for +0.4 %)
+    _bc = buy.coid.replace("SPHB", "BRK-B")                                          # A SHARE CLASS IN IBKR'S WORDS, in the view too (2026-10-27: a paper mix's first day read -1.9 % for +0.4 %)
     fake.orders_rows = fake.orders_rows + [{"orderId": 9, "order_ref": _bc, "ticker": "BRK B", "side": "BUY", "orderType": "MKT", "price": "", "totalSize": "4", "filledQuantity": "4", "avgPrice": "542.75", "status": "Filled"}]
     fake.trade_rows = fake.trade_rows + [{"execution_id": "e4", "order_ref": _bc, "trade_time": _today + "-13:30:12", "side": "B", "symbol": "BRK B", "price": "542.75", "size": "4", "commission": "1.0"}]
     fake.pos_rows = fake.pos_rows + [{"ticker": "BRK B", "position": "4", "avgCost": "543.0", "mktPrice": "545.9", "unrealizedPnl": "11.6"}]
@@ -921,7 +921,7 @@ def _selftest():
     now_s = [XT.et("2026-10-02", "11:00")]
     fake_s = _FakeClient()
     bst = Ibkr(config="paper.json", client=fake_s, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "st.json", clock=lambda: now_s[0])
-    moo_s = Order(ticker="SPHB", side="BUY", type="MOO", level=None, qty=8, why="follow", coid="weekly_paper_SPHB_20261001_follow")
+    moo_s = Order(ticker="SPHB", side="BUY", type="MOO", level=None, qty=8, why="follow", coid="alpha_SPHB_20261001_follow")
     staged = []
     for hhmm in ("11:00", "16:03"):
         now_s[0] = XT.et("2026-10-02", hhmm)

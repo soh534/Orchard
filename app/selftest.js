@@ -14063,8 +14063,8 @@
   // THE ALERT BAR (2026-10-03): the supervisor's alerts drawn above everything - what happened and what resumes it; none = hidden
   await step("alert bar: the supervisor's alerts show what happened and what resumes it; with none the bar is hidden", async () => {
     const el = $("alertBar");
-    _alerts = ([{ key: "book weekly_paper halted", text: "broker: IBKR refused the order: <b>x</b>\n\nWHAT RESUMES IT: resume from the pane after the close." }]); paint();
-    const shown = el && !el.hidden && el.textContent.includes("book weekly_paper halted") && el.textContent.includes("What resumes it: resume from the pane after the close") && !el.querySelector("b b") && el.textContent.includes("<b>x</b>");
+    _alerts = ([{ key: "book alpha halted", text: "broker: IBKR refused the order: <b>x</b>\n\nWHAT RESUMES IT: resume from the pane after the close." }]); paint();
+    const shown = el && !el.hidden && el.textContent.includes("book alpha halted") && el.textContent.includes("What resumes it: resume from the pane after the close") && !el.querySelector("b b") && el.textContent.includes("<b>x</b>");
     _alerts = []; paint();
     const gone = el && el.hidden && el.textContent === "";
     _alerts = (_dsSeen && _dsSeen.alerts) || []; paint();

@@ -4371,7 +4371,7 @@ def _selftest():
         waits_on(mate) and is_judged(judged3), (mate["broker"], judged3["broker"]))
     chk("UNDER THE ASK (2026-11-28): a mate's record landing while the ask judges (written from inside the account layer's call) makes that very answer the word on its way, no verdict; the next read judges again",
         landed == [1] and waits_on(under) and is_judged(judged4), (landed, under["broker"], judged4["broker"]))
-    # WHAT A BOOK TAKES IS ITS STATE'S FACT (2026-12-11, weekly_paper halted two weeks with Resume greyed by the page's own copy of the rule):
+    # WHAT A BOOK TAKES IS ITS STATE'S FACT (2026-12-11, a paper book halted two weeks with Resume greyed by the page's own copy of the rule):
     # THE SEAM - a halted paper book and a paused sim book in a folder of their own (the state and the books' home pointed there, their
     # definitions handed in, the verify stand-in for the broker: no adapter is made), their ledgers written with ledger.append. Through
     # _books_view and _books_cmd themselves: each served with what its replayed status takes, the mirror with none; the door queues what is
@@ -4474,9 +4474,9 @@ def _selftest():
     # active alert, never an event's older words; none where there is no supervisor (a verify instance's own state); an unreadable status is a line
     st_on, st_none, st_bad = (Path(scratch.folder(prefix="orchard-alerts-")) for _ in range(3))
     (st_on / "supervisor").mkdir(); (st_bad / "supervisor").mkdir()
-    (st_on / "supervisor" / "status.json").write_text(_json.dumps({"notify": {"active": ["book weekly_paper halted", "service level missed"], "own": [
-        {"key": "book weekly_paper halted", "text": "IBKR refused. WHAT RESUMES IT: resume from the pane."}]}, "events": [
-        {"at": "01:00", "key": "book weekly_paper halted", "text": "old"}, {"at": "02:00", "key": "service level missed", "text": "25.1 s"}]}), encoding="utf-8")
+    (st_on / "supervisor" / "status.json").write_text(_json.dumps({"notify": {"active": ["book alpha halted", "service level missed"], "own": [
+        {"key": "book alpha halted", "text": "IBKR refused. WHAT RESUMES IT: resume from the pane."}]}, "events": [
+        {"at": "01:00", "key": "book alpha halted", "text": "old"}, {"at": "02:00", "key": "service level missed", "text": "25.1 s"}]}), encoding="utf-8")
     (st_bad / "supervisor" / "status.json").write_text("{half", encoding="utf-8")
     probe_a = "import sys, json; sys.argv = ['serve.py', '8999', '--verify']; sys.path.insert(0, r'%s'); import serve; print(json.dumps(serve._alerts()))" % str(HERE)
 
@@ -4487,7 +4487,7 @@ def _selftest():
         return _json.loads((r.stdout.strip().splitlines() or ["null"])[-1])
     a_on, a_none, a_bad = alerts_in(st_on), alerts_in(st_none), alerts_in(st_bad)
     chk("the alert bar's lines: the alerts the status names a person's, in their words as they stand (the sessions' alert beside it and an event's older words not shown); none without a supervisor; an unreadable status is a line",
-        a_on == [{"key": "book weekly_paper halted", "text": "IBKR refused. WHAT RESUMES IT: resume from the pane."}] and a_none == []
+        a_on == [{"key": "book alpha halted", "text": "IBKR refused. WHAT RESUMES IT: resume from the pane."}] and a_none == []
         and len(a_bad) == 1 and a_bad[0]["key"] == "the supervisor's status cannot be read", str((a_on, a_none, a_bad)))
     # AN INSTANCE THAT DOES NO DATA WORK SAYS WHERE ITS DATA REACHES: a verify instance's /datastatus is refresh.reach (no fact of the work,
     # no failure of it, no retry), the live server's the status its refresh process wrote

@@ -1572,7 +1572,7 @@ def _lineage_clustering(cfg, legs):
 
 def bench_of(cfg, ds):
     """THE BENCHMARK IS A SECURITY, BY ITS ID (2026-10-25: SPY or QQQ; 2026-11-10): the security the ask names (benchmark=<its id>), held outright over the run's window (held_outright); an ask naming
-    none has no benchmark line. A ticker names whoever holds it today - the frontier held APC, whose ticker is another security's since
+    none has no benchmark line. A ticker names whoever holds it today - a mix held APC, whose ticker is another security's since
     2026-02-12, and VIAC, whose ticker nobody holds - so the ask carries the id the run's own names are; the page names SPY and QQQ through
     the ids holding them, as every chart. A FIELD NEVER CHANGES WHAT IT MEANS: the id is a field of its own, and the old one (bench=<a
     ticker>) is read by no release from this one on - an ask an older page made is answered without the line, never read as another."""

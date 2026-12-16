@@ -3512,15 +3512,15 @@ def _versions_rig(check, tmp, py):
             return out_w, list(popped_r), json.loads((r_.stdout.strip().splitlines() or ["null"])[-1])
         ev_slow = sup_r.active_events()
         w_slow, pop_slow, bar_slow = reached(ev_slow)
-        sup_r.books = [{"name": "weekly_paper", "status": "halted", "reason": "IBKR refused the order"}]
+        sup_r.books = [{"name": "alpha", "status": "halted", "reason": "IBKR refused the order"}]
         ev_book = sup_r.active_events()
         w_book, pop_book, bar_book = reached(ev_book)
         check("AN ALERT REACHES WHO ACTS ON IT: a service-level alert wakes the waiter and reaches neither the pop-up nor the bar (the server's lines from the status)",
               "service level missed" in ev_slow and ev_slow["service level missed"].to == SESSIONS and "ORCHARD ALERT" in w_slow and "service level missed" in w_slow
               and pop_slow == [] and bar_slow == [], (w_slow, pop_slow, bar_slow))
         check("...a halted book reaches all three: the waiter, the pop-up and the bar, in its words as they stand, saying what resumes it - and the service level, standing beside it, still not the bar",
-              ev_book["book weekly_paper halted"].to == OWNER and "book weekly_paper halted" in w_book and "service level missed" not in w_book and pop_book == ["Orchard: book weekly_paper halted"]
-              and [a["key"] for a in bar_book] == ["book weekly_paper halted"] and "IBKR refused the order" in bar_book[0]["text"] and "WHAT RESUMES IT" in bar_book[0]["text"], (w_book, pop_book, bar_book))
+              ev_book["book alpha halted"].to == OWNER and "book alpha halted" in w_book and "service level missed" not in w_book and pop_book == ["Orchard: book alpha halted"]
+              and [a["key"] for a in bar_book] == ["book alpha halted"] and "IBKR refused the order" in bar_book[0]["text"] and "WHAT RESUMES IT" in bar_book[0]["text"], (w_book, pop_book, bar_book))
         said.clear()
         stood = v.stand("ddd")
         notes = [json.loads(x) for x in (sup_dir() / "releases.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -4857,7 +4857,7 @@ def _selftest():
     sup.http.shutdown()
     wn = Supervisor.what_next
     check("THE RUNBOOK LINE: a broker refusal says fix the cause, resume at any hour; positions disagreeing say compare and fix; a code failure says tell Claude; a red gate says the live code is unchanged",
-          "fix the cause, then resume from the pane - at any hour" in wn("book weekly_paper halted", "broker: IBKR refused the order: At the open order can not be executed.")
+          "fix the cause, then resume from the pane - at any hour" in wn("book alpha halted", "broker: IBKR refused the order: At the open order can not be executed.")
           and "Compare the ledger" in wn("book b halted", "positions disagree: ledger {}, broker {'A': 1}")
           and "tell Claude" in wn("book b halted", "TypeError: place() takes 3 positional arguments") and "unchanged" in wn("gate red 1c0c8d5", "FAIL x"))
     # A BOOK IN TROUBLE IS TOLD BY ITS KIND (the 2026-12-13 alerts: a broker that timed out was told seven times as a ledger that does not replay):
