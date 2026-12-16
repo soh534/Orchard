@@ -1996,7 +1996,7 @@ class _Unsaid:
 
 
 @contextlib.contextmanager
-def _unsaid(work):
+def _unsaid(work, step=None):
     yield _Unsaid()
 
 
@@ -2249,15 +2249,14 @@ def _cube_work(asked, log):
 
 
 def _keep_each(sizes, log, step, piece):
-    """keep_cube'd in turn, each size a piece of its caller's work under way (piece(work): a context yielding its at(step) and said(done,
-    total, unit) - begun as the size is taken, ended as it is done or raised); a failure is logged and the next size taken."""
+    """keep_cube'd in turn, each size a piece of its caller's work under way (piece(work, step): a context yielding its said(done, total,
+    unit) - BORN WITH ITS STEP, so no reader of the work under way meets a piece that does not say what it does; begun as the size is taken,
+    ended as it is done or raised); a failure is logged and the next size taken."""
     out = {}
     for z in sizes:
         t0 = time.time()
         try:
-            with piece("the universes' cube at %s" % z) as p:
-                p.at(step(z))
-                r = keep_cube(z, log=log, said=p.said)
+            with piece("the universes' cube at %s" % z, step(z)) as p:                r = keep_cube(z, log=log, said=p.said)
             out[z] = r
             log(f"the universes' cube at {z}: {r['laid']} laid, {r['again']} laid again, {r['continued']} continued, {r['lacking']} lacking, through {XT.wall(r['reach'])} in {time.time() - t0:.0f}s")
         except Exception as ex:
@@ -2459,7 +2458,7 @@ def _cube_order_selftest(chk):
             pieces_f, said_f = [], []
 
             @contextlib.contextmanager
-            def piece_f(work):
+            def piece_f(work, step=None):
                 pieces_f.append(("begun", work))
                 try:
                     yield _Unsaid()

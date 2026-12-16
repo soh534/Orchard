@@ -71,8 +71,8 @@ class Piece:
     it began, the step it is at, and its count with the moment that count began - A RATE IS A FACT OF A COUNT, NEVER OF THE PIECE (a pass's
     second step counts from its own beginning). Born where its work begins and gone where it ends, raised or not (doing)."""
 
-    def __init__(self, work, n):
-        self.work, self.n, self.since_ns, self.step, self.state, self.count = work, n, _time.time_ns(), None, None, None
+    def __init__(self, work, n, step=None, state=None):
+        self.work, self.n, self.since_ns, self.step, self.state, self.count = work, n, _time.time_ns(), step, state, None
 
     def at(self, step, state=None):
         """Its step now, and the state of the data work it puts the status in while it runs (the pass's alone: syncing, building - the
@@ -99,11 +99,12 @@ _pieces = {"lock": threading.Lock(), "list": [], "n": 0}
 
 
 @contextlib.contextmanager
-def doing(work):
-    """A PIECE OF WORK UNDER WAY for the length of the block: in the list from its first line, out of it however the block ends."""
+def doing(work, step=None, state=None):
+    """A PIECE OF WORK UNDER WAY for the length of the block: in the list from its first line, out of it however the block ends. BORN WITH
+    ITS STEP (and state) in its one first write: a reader of the work under way never meets a piece between its birth and what it does."""
     with _pieces["lock"]:
         _pieces["n"] += 1
-        p = Piece(work, _pieces["n"])
+        p = Piece(work, _pieces["n"], step, state)
         _pieces["list"].append(p)
     _moved(at_once=True)
     try:
@@ -359,12 +360,10 @@ def _worker():
     if runs("market's reply"):
         _feed()
     failed = None
-    with doing("the pass") as p:                                   # THE PASS IS ONE PIECE OF THE WORK UNDER WAY: its handle is the refresh's, so "a pass is under way" is asked of it, never of its words
+    with doing("the pass", "sync", "syncing") as p:                # THE PASS IS ONE PIECE OF THE WORK UNDER WAY: its handle is the refresh's, so "a pass is under way" is asked of it, never of its words
         _w.update({"pass": p, "started": _dt.datetime.now().isoformat(timespec="seconds")})
         write_data()                                               # the data's facts as the pass begins (its start is one of them; under a pass the build rule is not asked)
         try:
-            p.at("sync", "syncing")
-
             def prog(done, total, unit="sessions"):
                 p.said(done, total, unit)                         # sessions | facts | ...: the chip says which counts these are
             synced = runs("sync")
@@ -1115,8 +1114,7 @@ def _selftest():
             passing("build")
             s3 = status(now, facts=FX, edgar=ED, store=dict(base, tail=[]), world_through=base["through"])
             passing(None)
-            with doing("the universes' cube at one week") as lay_v:
-                lay_v.at("laying from nothing")
+            with doing("the universes' cube at one week", "laying from nothing") as lay_v:
                 lay_v.said(3, 10, "names")
                 s4 = status(now, facts=FX, edgar=ED, store=dict(base, tail=[]), world_through=base["through"], stale=("matrix", "rigged"))
                 s5 = status(now, facts=FX, edgar=ED, store=dict(base, tail=[]), world_through=base["through"], stale=None)
@@ -1392,12 +1390,10 @@ def _selftest():
         # THE WORK UNDER WAY IS A LIST, ONE ORDER FOR EVERY READER: idle is none; a lay beside a pass is two entries with their counts, by
         # when each began; the pass's step is the state; both gone, idle again
         s_idle = status(now, facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
-        with doing("the pass") as pa:
+        with doing("the pass", "sync", "syncing") as pa:
             _w["pass"] = pa
-            pa.at("sync", "syncing")
             pa.said(5, 10, "sessions")
-            with doing("the universes' cube at one week") as la:
-                la.at("laying from nothing")
+            with doing("the universes' cube at one week", "laying from nothing") as la:
                 la.said(2, 9, "names")
                 s_two = status(now, facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
             _w["pass"] = None
@@ -1414,8 +1410,7 @@ def _selftest():
         if any(r_o != ["a", "b"] for r_o in reads_o):
             fails.append(f"TWO PIECES BEGUN IN ONE INSTANT KEEP ONE ORDER: {reads_o}")
         # ...A RATE IS A FACT OF A COUNT: a step's count begins with it, so a second step's count is timed from its own beginning, never the piece's
-        with doing("the pass") as pr_:
-            pr_.at("sync")
+        with doing("the pass", "sync") as pr_:
             pr_.said(1, 10, "sessions")
             first_c = pr_.count["since_ns"]
             _time.sleep(0.05)
@@ -1471,8 +1466,7 @@ def _selftest():
         if d_p["state"] in ("syncing", "building") or "work" in d_p or c_p["state"] != "building" or c_e["state"] != d_p["state"] or c_odd["state"] != "failed" or c_odd["note"] != "a file of another moment":
             fails.append(f"THE DATA'S FACTS NEVER SAY A WORD OF THE WORK: derived under a pass {d_p['state']}, composed with it {c_p['state']}, after it {c_e['state']}, an odd file {c_odd['state']}")
         # /datastatus'S STATUS IS THE COMPOSED ONE: what the refresh serves for its two files is composed of exactly them
-        with doing("a size's cube") as qd:
-            qd.at("laying from nothing")
+        with doing("a size's cube", "laying from nothing") as qd:
             qd.said(4, 9, "names")
             write_data()
             write_work()
