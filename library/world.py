@@ -2256,7 +2256,8 @@ def _keep_each(sizes, log, step, piece):
     for z in sizes:
         t0 = time.time()
         try:
-            with piece("the universes' cube at %s" % z, step(z)) as p:                r = keep_cube(z, log=log, said=p.said)
+            with piece("the universes' cube at %s" % z, step(z)) as p:
+                r = keep_cube(z, log=log, said=p.said)
             out[z] = r
             log(f"the universes' cube at {z}: {r['laid']} laid, {r['again']} laid again, {r['continued']} continued, {r['lacking']} lacking, through {XT.wall(r['reach'])} in {time.time() - t0:.0f}s")
         except Exception as ex:

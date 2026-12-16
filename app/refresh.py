@@ -123,7 +123,7 @@ def work_under_way():
     return [q.entry() for q in ps]
 
 
-_writer ={"moved": threading.Event(), "thread": None, "lock": threading.Lock(), "file": threading.Lock()}
+_writer = {"moved": threading.Event(), "thread": None, "lock": threading.Lock(), "file": threading.Lock()}
 
 
 def _moved(at_once):
