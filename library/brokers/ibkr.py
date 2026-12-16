@@ -630,7 +630,7 @@ class _FakeClient:
         self.placed = []; self.cancelled = []; self.orders_rows = []; self.trade_rows = []; self.pos_rows = []; self.n = 100
     class _R:
         def __init__(self, d): self.data = d
-    def accounts(self): return {"accounts": ["ABC000000"]}
+    def accounts(self): return {"accounts": ["DU1234567"]}
     def security_stocks_by_symbol(self, q): return self._R({q: ([{"contracts": [{"conid": 273950, "exchange": "ARCA", "isUS": True}]}] if q == "SPHB" else [{"contracts": [{"conid": 72063691, "exchange": "NYSE", "isUS": True}]}] if q == "BRK B" else [])})   # IBKR answers an unknown symbol with nothing; Berkshire's class B only by its own spelling (2026-10-25)
     def place_order(self, reqs, answers, account_id=None):
         rows = []
@@ -675,7 +675,7 @@ def _selftest():
     fake = _FakeClient(); store = Path(scratch.folder(prefix="orchard-ibkr-")) / "mem.json"
     b = Ibkr(config="paper.json", clock=_SAT, client=fake, store=store)
     b.client()
-    chk("the paper consumer's one DU account is chosen", b.account == "ABC000000" and b.mode == "ibkr-paper")
+    chk("the paper consumer's one DU account is chosen", b.account == "DU1234567" and b.mode == "ibkr-paper")
     buy = Order(ticker="SPHB", side="BUY", type="STP", level=152.1493, qty=657, why="re-entry", coid="sphb_SPHB_20260923_reentry",
                 children=[{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.0094, "floor": 150.0, "why": "trail", "qty": 657}, {"side": "SELL", "type": "STP", "level": 147.817, "pct": None, "floor": None, "why": "swing-end", "qty": 657}])
     b.place("2026-09-23", [buy], "20260101-16:00:00")
@@ -773,9 +773,9 @@ def _selftest():
         made.append(_FakeClient()); return made[-1]
     bs = Ibkr(config="paper.json", clock=_SAT, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "s.json", factory=factory, session=fact)
     c1 = bs.client(); c1b = bs.client()
-    chk("a client is built from the session's generation and kept while it stands; the account is read; no keep-alive thread is started", len(made) == 1 and c1 is c1b and bs.account == "ABC000000" and not getattr(c1, "tickled", False))
+    chk("a client is built from the session's generation and kept while it stands; the account is read; no keep-alive thread is started", len(made) == 1 and c1 is c1b and bs.account == "DU1234567" and not getattr(c1, "tickled", False))
     sess["g"] = 2; c2 = bs.client()
-    chk("the generation moved: a new client, the account read again", len(made) == 2 and c2 is not c1 and bs.account == "ABC000000")
+    chk("the generation moved: a new client, the account read again", len(made) == 2 and c2 is not c1 and bs.account == "DU1234567")
     sess["ok"] = False
     try:
         bs.client(); raised = None
@@ -808,7 +808,7 @@ def _selftest():
                 return r
             if path == "iserver/accounts":
                 self.made = True
-                r._content = b'{"accounts": ["ABC000000"], "selectedAccount": "ABC000000"}'
+                r._content = b'{"accounts": ["DU1234567"], "selectedAccount": "DU1234567"}'
             elif path.startswith("iserver/") and not self.made:
                 r.status_code, r.reason, r._content = 500, "Internal Server Error", b'{"error":"Please query /accounts first"}'
             elif path.startswith("iserver/account/") and path.endswith("/summary"):
@@ -833,7 +833,7 @@ def _selftest():
     got1 = bw3.settle("2026-11-06"); w3 = wires[-1]; n1 = len(w3.asked)
     bw3.positions(); bw3.settle("2026-11-06")
     chk("a session's first iserver read is preceded by the client's own accounts call, made once in it; the account is the session's; a portfolio read asks nothing of it",
-        got1 == [] and w3.asked[0] == "iserver/accounts" and w3.asked.count("iserver/accounts") == 1 and bw3.account == "ABC000000" and not any(a.startswith("iserver/accounts") for a in w3.asked[n1:]), w3.asked)
+        got1 == [] and w3.asked[0] == "iserver/accounts" and w3.asked.count("iserver/accounts") == 1 and bw3.account == "DU1234567" and not any(a.startswith("iserver/accounts") for a in w3.asked[n1:]), w3.asked)
     w3.restart()
     try:
         bw3.settle("2026-11-06"); said3 = None
@@ -845,13 +845,13 @@ def _selftest():
     gen["g"] = 2; bw3.settle("2026-11-06")
     chk("a new generation: a new client, its first iserver read again preceded by its accounts call", len(wires) == 2 and wires[-1].asked[0] == "iserver/accounts" and wires[-1].asked.count("iserver/accounts") == 1, wires[-1].asked)
     cv = wired({"port": 5000}); wv = wires[-1]
-    view1 = (cv.live_orders().data, cv.trades(days="7").data, cv.account_summary("ABC000000").data)
+    view1 = (cv.live_orders().data, cv.trades(days="7").data, cv.account_summary("DU1234567").data)
     wv.restart()
     try:
-        cv.account_summary("ABC000000"); saidv = None
+        cv.account_summary("DU1234567"); saidv = None
     except Exception as ex:
         saidv = ex
-    nv = len(wv.asked); view2 = cv.account_summary("ABC000000").data
+    nv = len(wv.asked); view2 = cv.account_summary("DU1234567").data
     chk("the app server's account view needs no accounts call of its own: its orders, trades and summary answer in a fresh session, and after the session is made new the summary answers once the refused read has said so",
         view1[2] == {"netLiquidationValue": 100000} and wv.asked[0] == "iserver/accounts" and isinstance(saidv, BrokerDidNotAnswer) and view2 == {"netLiquidationValue": 100000} and wv.asked[nv:][:1] == ["iserver/accounts"], (wv.asked, repr(saidv)))
     # THE BROKER DID NOT ANSWER IS NAMED IN THE CLIENT (the 2026-12-13 alerts: a read that timed out, then answered 500 and 503, was filed with
@@ -859,7 +859,7 @@ def _selftest():
     # each request met once with each way of not answering, and the answers that are answers
     cs = wired({"port": 5000}); ws = wires[-1]; cs._max_retries = 0
     cs.accounts()
-    trades, orders, order1 = "iserver/account/trades", "iserver/account/ABC000000/orders", "iserver/account/ABC000000/order/7"
+    trades, orders, order1 = "iserver/account/trades", "iserver/account/DU1234567/orders", "iserver/account/DU1234567/order/7"
 
     def met(method, path, how):
         ws.fail = {(method, path): how}
