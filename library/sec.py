@@ -66,18 +66,17 @@ def _selftest():
         if len(seen) != 2:
             fails.append("a 404 asked once, not retried: %d asks" % len(seen))
     del os.environ["SEC_CONTACT"]
-    import tempfile
+    import scratch
     from pathlib import Path
     real_root = settings.ROOT
-    with tempfile.TemporaryDirectory() as d:
-        settings.ROOT = Path(d)                             # a checkout whose .env gives no contact
-        try:
-            get(base + "/x")
-            fails.append("no contact given: the GET was made")
-        except settings.Missing as e:
-            if len(seen) != 2 or "SEC_CONTACT" not in str(e):
-                fails.append("no contact given: nothing is asked, and the error names the setting (%d asks: %s)" % (len(seen), e))
-        settings.ROOT = real_root
+    settings.ROOT = Path(scratch.folder(prefix="sec-rig-"))  # a checkout whose .env gives no contact
+    try:
+        get(base + "/x")
+        fails.append("no contact given: the GET was made")
+    except settings.Missing as e:
+        if len(seen) != 2 or "SEC_CONTACT" not in str(e):
+            fails.append("no contact given: nothing is asked, and the error names the setting (%d asks: %s)" % (len(seen), e))
+    settings.ROOT = real_root
     if saved is not None:
         os.environ["SEC_CONTACT"] = saved
     srv.shutdown()

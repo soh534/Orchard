@@ -53,7 +53,7 @@ def without(environ):
 
 
 def _selftest():
-    import tempfile
+    import scratch
     fails = []
 
     def check(what, ok, got=""):
@@ -62,30 +62,29 @@ def _selftest():
             fails.append(what)
     saved = {n: os.environ.pop(n, None) for n in NAMES}
     try:
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            try:
-                get("SEC_CONTACT", root)
-                check("a setting in neither place is Missing", False, "no error")
-            except Missing as e:
-                check("a setting in neither place is Missing, naming the setting and both places", "SEC_CONTACT" in str(e) and str(root / ".env") in str(e) and "environment" in str(e), str(e))
-            (root / ".env").write_text("POLYGON_API_KEY=k-file\nSEC_CONTACT=\nOTHER=x\n", encoding="utf-8")
-            check("the checkout's .env is read when the environment holds nothing", get("POLYGON_API_KEY", root) == "k-file")
-            try:
-                get("SEC_CONTACT", root)
-                check("an empty line is not a value", False, "no error")
-            except Missing:
-                check("an empty line is not a value: Missing", True)
-            os.environ["POLYGON_API_KEY"] = " k-env "
-            check("the process's environment comes first", get("POLYGON_API_KEY", root) == "k-env")
-            check("held: every setting the file gives, nothing else", held(root / ".env") == {"POLYGON_API_KEY": "k-file"}, held(root / ".env"))
-            check("held: no file = nothing", held(root / "none.env") == {})
-            check("without: no setting is left, everything else is", without({"POLYGON_API_KEY": "a", "SEC_CONTACT": "b", "PATH": "p"}) == {"PATH": "p"})
-            try:
-                get("PATH", root)
-                check("only a setting is read here", False, "no error")
-            except ValueError:
-                check("only a setting is read here: another name is refused", True)
+        root = Path(scratch.folder(prefix="settings-rig-"))
+        try:
+            get("SEC_CONTACT", root)
+            check("a setting in neither place is Missing", False, "no error")
+        except Missing as e:
+            check("a setting in neither place is Missing, naming the setting and both places", "SEC_CONTACT" in str(e) and str(root / ".env") in str(e) and "environment" in str(e), str(e))
+        (root / ".env").write_text("POLYGON_API_KEY=k-file\nSEC_CONTACT=\nOTHER=x\n", encoding="utf-8")
+        check("the checkout's .env is read when the environment holds nothing", get("POLYGON_API_KEY", root) == "k-file")
+        try:
+            get("SEC_CONTACT", root)
+            check("an empty line is not a value", False, "no error")
+        except Missing:
+            check("an empty line is not a value: Missing", True)
+        os.environ["POLYGON_API_KEY"] = " k-env "
+        check("the process's environment comes first", get("POLYGON_API_KEY", root) == "k-env")
+        check("held: every setting the file gives, nothing else", held(root / ".env") == {"POLYGON_API_KEY": "k-file"}, held(root / ".env"))
+        check("held: no file = nothing", held(root / "none.env") == {})
+        check("without: no setting is left, everything else is", without({"POLYGON_API_KEY": "a", "SEC_CONTACT": "b", "PATH": "p"}) == {"PATH": "p"})
+        try:
+            get("PATH", root)
+            check("only a setting is read here", False, "no error")
+        except ValueError:
+            check("only a setting is read here: another name is refused", True)
     finally:
         for n, v in saved.items():
             os.environ.pop(n, None)
