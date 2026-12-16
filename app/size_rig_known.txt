@@ -1,3 +1,3 @@
-# THE SAME-AT-EVERY-SIZE RIG'S LIST (app/size_rig.py): the checks that fail today - one real sequence of candles handed to the app as
+# THE SAME-AT-EVERY-SIZE RIG'S LIST (app/size_rig.py): the checks that fail today - one sequence of candles handed to the app as
 # candles of every size must give the same answer counted in candles everywhere. The run is red when a check fails that this list does
 # not name, or passes that it does; `python app/size_rig.py --shrink` drops the passing ones. Done when this list is empty.
