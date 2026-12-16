@@ -1,6 +1,6 @@
 """THE SAME-AT-EVERY-SIZE RIG (2026-10-11: a candle is one concept at every size; its size is only a parameter value).
 
-One real sequence of candles - AAPL's 60 one-day candles of 2024-01-02 .. 2024-03-27 as the store holds them (app/size_rig_candles.json)
+One sequence of 60 candles made by a fixed recipe (sequence(): no vendor's numbers - each open gapped from the last close, each range uneven, the volume moving with the price)
 - is handed to the app unchanged as candles of every size: laid out by THE ONE CUT (exchange_time.spans) from 2019-01-02, one made-up
 security per size, and written as Polygon would send it (each candle's session minutes and each session's whole-market day, the two
 records agreeing) into an archive of the rig's own; the app prepares its store from that archive and reads it as it always does. The
@@ -267,16 +267,33 @@ def read_known():
     return {line.strip() for line in KNOWN.read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")}
 
 
-HEAD = """# THE SAME-AT-EVERY-SIZE RIG'S LIST (app/size_rig.py): the checks that fail today - one real sequence of candles handed to the app as
+HEAD = """# THE SAME-AT-EVERY-SIZE RIG'S LIST (app/size_rig.py): the checks that fail today - one sequence of candles handed to the app as
 # candles of every size must give the same answer counted in candles everywhere. The run is red when a check fails that this list does
 # not name, or passes that it does; `python app/size_rig.py --shrink` drops the passing ones. Done when this list is empty.
 """
 
 
+def sequence():
+    """THE SEQUENCE THE RIG HANDS THE APP, MADE BY A FIXED RECIPE: 60 candles whose move is two waves (a slow one, so SMA 3 and SMA 5 cross
+    six times, every trade closed by its signal, and a fast one), each open gapped from the last close, its range reaching unevenly past the open and the close, its volume
+    and trade count moving with the size of the move. The same numbers on every run and every machine (rounded to 4 places)."""
+    out, last = [], 100.0
+    for i in range(60):
+        o = round(last * (1 + 0.004 * math.sin(i * 2.3)), 4)
+        move = 0.02 * math.sin(i * 0.75 + 1) + 0.008 * math.sin(i * 1.7 + 1)
+        c = round(o * (1 + move), 4)
+        h = round(max(o, c) * (1.004 + 0.006 * abs(math.sin(i * 0.9))), 4)
+        lo = round(min(o, c) * (0.997 - 0.007 * abs(math.cos(i * 1.3))), 4)
+        v = float(round(40e6 + 30e6 * abs(move) / 0.027 + 10e6 * math.sin(i * 0.7)))
+        out.append({"o": o, "h": h, "l": lo, "c": c, "v": v, "vw": round((h + lo + c) / 3, 4), "n": int(v // 75)})
+        last = c
+    return out
+
+
 def main():
     args = sys.argv[1:]
     cal = XT.Calendar.xnys()
-    seq = json.loads((HERE / "size_rig_candles.json").read_text(encoding="utf-8"))["candles"]
+    seq = sequence()
     world, full = build_world(cal, seq)
     dq._load_full = lambda: full
     got = checks(world, seq)
