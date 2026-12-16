@@ -284,6 +284,7 @@ class Run:
         else:
             instants = _moments(self.strategy, self.names, door, source, self.cal, end, self.prev)
         ends = self._ends = {n: source.ended(n) for n in self.names}   # each name's life's end (Source.ended): None while it lives
+        walk = M.Sessions(source, self.cal)                        # THE SESSIONS OF THIS WALK (matcher.Sessions): each session the books stand in read once, whatever the steps inside it; this walk's alone, never in a stage
         kept = None
         due, crossed = (list(stages[0]), stages[1]) if stages is not None else ([], None)
         last = [None]
@@ -308,7 +309,7 @@ class Run:
                     if not self.books[n].orders or n in self.halts:
                         continue
                     try:
-                        self.books[n], assumed = M.advance(self.books[n], n, self.prev, T, source, self.cal, self.mode, self.unclear, stats=self.settled)
+                        self.books[n], assumed = M.advance(self.books[n], n, self.prev, T, walk, self.mode, self.unclear, stats=self.settled)
                     except M.Halt as ex:
                         if self.each:
                             self.halts[n] = {"at": self.prev, "why": str(ex)}
@@ -318,7 +319,7 @@ class Run:
                     self.assumed += assumed
                 if self.halted is not None:
                     break
-                self._lives(ends, source, self.prev, T)
+                self._lives(ends, walk, self.prev, T)
                 if self.halted is not None:
                     break
             door._clock.advance(T)
@@ -351,7 +352,7 @@ class Run:
         if self.halted is None:
             stage_at(None)
         if self.halted is None and self.prev is not None:          # a life that ended after the last decision, inside what the data reaches
-            self._lives(ends, source, self.prev, end if end is not None else source.latest(), carry=True)
+            self._lives(ends, walk, self.prev, end if end is not None else source.latest(), carry=True)
         return kept
 
     def _each_decide(self, door, T, due):
@@ -377,11 +378,11 @@ class Run:
                 b.orders = []                                      # a name whose life has ended takes no orders: none could ever fill
             self.state[n] = d.state
 
-    def _lives(self, ends, source, t0, t1, carry=False):
+    def _lives(self, ends, walk, t0, t1, carry=False):
         """AN INSTRUMENT'S LIFE ENDS: CASH AT ITS LAST CLOSE (2026-10-06; in the engine 2026-11-02): each name whose life ended
         inside (t0, t1] (Source.ended; t1 None: no bound) - the market carried to its end first when `carry` (past the run's last
         decision: its resting orders' last fills), then its orders gone and the position it holds closed at its last close
-        (matcher.life_end)."""
+        (matcher.life_end). `walk`: the walk's sessions (matcher.Sessions) - its source the one the life's end is read from."""
         for n in self.names:
             e = ends.get(n)
             b = self.books[n]
@@ -389,9 +390,9 @@ class Run:
                 continue
             try:
                 if carry and b.orders:
-                    b, assumed = M.advance(b, n, t0, e, source, self.cal, self.mode, self.unclear, stats=self.settled)
+                    b, assumed = M.advance(b, n, t0, e, walk, self.mode, self.unclear, stats=self.settled)
                     self.assumed += assumed
-                self.books[n] = M.life_end(b, n, e, source, self.cal)
+                self.books[n] = M.life_end(b, n, e, walk.src, self.cal)
             except M.Halt as ex:
                 if self.each:
                     self.halts[n] = {"at": t0, "why": str(ex)}
@@ -443,13 +444,14 @@ class Run:
         knowing = (lambda: self.known(source, asked)) if (source is not None and asked is not None) else None
         if not self.one:
             res = ManyResult(assumed=list(self.assumed), halted=self.halted, decisions=self.decisions, settled=dict(self.settled), halts=dict(self.halts), knowing=knowing)
+            walk = M.Sessions(source, self.cal)                    # this call's own walk past the last decision
             books = dict(self.books)
             if until is not None and self.halted is None and self.prev is not None and until > self.prev:
                 for n, b in self.books.items():
                     if not b.orders or n in self.halts:
                         continue
                     try:
-                        books[n], assumed = M.advance(b.clone(), n, self.prev, until, source, self.cal, self.mode, self.unclear, stats=res.settled)
+                        books[n], assumed = M.advance(b.clone(), n, self.prev, until, walk, self.mode, self.unclear, stats=res.settled)
                         res.assumed += assumed
                         e = source.ended(n) if self.each else None
                         if e is not None and self.prev < e <= until:
@@ -468,7 +470,7 @@ class Run:
         book = self.books[name]
         if until is not None and self.halted is None and self.prev is not None and until > self.prev:
             try:
-                book, assumed = M.advance(book.clone(), name, self.prev, until, source, self.cal, self.mode, self.unclear, stats=res.settled)
+                book, assumed = M.advance(book.clone(), name, self.prev, until, M.Sessions(source, self.cal), self.mode, self.unclear, stats=res.settled)
                 res.assumed += assumed
                 e = source.ended(name)
                 if e is not None and self.prev < e <= until:
@@ -547,6 +549,35 @@ class _Breakout(Strategy):
             return Decision(place=(M.Order("SELL", "MOC", qty=book.pos, why="time"),), cancel=True, state=held)
         trail = max(book.avg * (1 - self.stop), v[-1]["c"] * (1 - 2 * self.stop))
         return Decision(place=(M.Order("SELL", "STP", trail, qty=book.pos, why="trail", oca="x"),), cancel=True, state=held)
+
+
+class _Trail(Strategy):
+    """A rig strategy over its names, deciding at each hour's end (a session holds many decisions): a name flat with nothing resting - a
+    buy stop above the last hour's high with a trailing sale attached; held - after `hold` decisions a sale at the close in place of the
+    trail; a buy stop not reached rests on."""
+    size = "1h"
+
+    def __init__(self, names, pct=0.004, hold=9):
+        self.names, self.pct, self.hold = list(names), pct, hold
+
+    def initial_state(self):
+        return {}
+
+    def decide(self, door, books, state):
+        st, place, cancel = dict(state), [], {}
+        for n in self.names:
+            b = books[n]
+            if b.pos == 0 and not b.orders:
+                v = door.candles(n, self.size)
+                if len(v):
+                    place.append((n, M.Order("BUY", "STP", v.last()["h"] * 1.001, why="break", children=(M.Child("SELL", "TRAIL", pct=self.pct, why="trail"),))))
+                st[n] = 0
+            elif b.pos > 0:
+                st[n] = st.get(n, 0) + 1
+                if st[n] == self.hold:
+                    cancel[n] = True
+                    place.append((n, M.Order("SELL", "MOC", qty=b.pos, why="time")))
+        return Decision(place=tuple(place), cancel=cancel or False, state=st)
 
 
 def _rig_tape(cal, first, n, seed, gaps=False, step=0.0012):
@@ -809,6 +840,75 @@ def _selftest():
     rA = run(Hold(), "T", TL.TapeSource({"T": [(_DAY, lt)]}), cal)
     chk("...a name whose life has not ended keeps its position at its last candle",
         fk5(rA) == [(dates[1], "BUY", round(lt[1]["o"], 9), "turn")] and rA.book.pos == 1.0, fk5(rA))
+    # A SESSION IS READ ONCE BY THE RUN THAT WALKS IT (2026-12-16): the walk's matcher.Sessions against a reader made fresh at every call
+    # of the matcher (the levels of each session made anew, as before), counting the store's reads (matcher._day_cols: a record's day)
+    import pickle
+    walk_cls, day_cols = M.Sessions, M._day_cols
+
+    class _Fresh(walk_cls):                                       # the fault put back: every call of the matcher reads its sessions anew
+        def levels(self, name, k, op, cl):
+            return M._Levels(self.src.records(name), k, XT.label_at(self.cal, op), op, cl)
+
+    def walked(make, reader):
+        """make() -> what a run says, as bytes, read through `reader`; and the store's reads it made [(record size, trading day)]."""
+        reads = []
+
+        def counted(rec, k, op, cl):
+            reads.append((rec.size, k))
+            return day_cols(rec, k, op, cl)
+        M.Sessions, M._day_cols = reader, counted
+        try:
+            return make(), reads
+        finally:
+            M.Sessions, M._day_cols = walk_cls, day_cols
+    many_b = lambda r_: pickle.dumps((r_.books, r_.fills, r_.assumed, r_.halted, r_.settled, r_.halts, r_.decisions))
+    one_b = lambda r_: pickle.dumps((r_.book, r_.fills, r_.assumed, r_.halted, r_.settled, r_.decisions))
+    MIN = XT.size_named(1, "minute")
+    wU, fU = _rig_tape(cal, "2024-01-02", 60, 9, gaps=True)
+    twoU = TL.TapeSource({"T": [(_DAY, whole), (MIN, list(fine))], "U": [(_DAY, wU), (MIN, list(fU))]})
+    e12 = XT.stretch(cal, dates[11], dates[11])[1]
+    dying = TL.TapeSource({"T": [(_DAY, whole[:12]), (MIN, [r_ for r_ in fine if r_["t"] < e12])]}, ended={"T": e12})
+    stage_at = cal.close(dates[20])
+
+    def continued(src_):
+        """The run cut at the stage it crossed at day 20's close and continued from it on the same source."""
+        got = []
+        Run(_Trail(["T"]), ["T"], cal, one=False).go(src_, stages=([stage_at], lambda at, b: got.append(b)))
+        r_ = Run.loads(got[0])
+        r_.go(src_)
+        return many_b(r_.result(src_))
+    cases = {"trails and market-on-close, one name": lambda: many_b(run_many(_Trail(["T"]), ["T"], src, cal)),
+             "trails and market-on-close, two names": lambda: many_b(run_many(_Trail(["T", "U"]), ["T", "U"], twoU, cal)),
+             "stops and market-on-close (the breakout), one book": lambda: one_b(run(_Breakout("T", stop=0.004), "T", _src(*_rig_tape(cal, "2024-01-02", 60, 6, gaps=True)), cal)),
+             "a missing finer record (Halt)": lambda: one_b(run(_Breakout("T", stop=0.03), "T", _src(_rig_tape(cal, "2024-01-02", 60, found[0], gaps=True)[0]), cal)),
+             "a life ended inside the walk": lambda: many_b(run_many(_Trail(["T"], pct=0.5, hold=10 ** 6), ["T"], dying, cal)),
+             "carried past the last decision (until)": lambda: one_b(run(_Breakout("T"), "T", TL.Truncated(src, cal, cal.close(dates[30])), cal, until=cal.close(dates[30]))),
+             "cut and continued from a stage": lambda: continued(src)}
+    same_b, n_walk, n_fresh, seen_b = [], 0, 0, {}
+    for nm_, make in cases.items():
+        (bw, rw), (bf, rf) = walked(make, walk_cls), walked(make, _Fresh)
+        same_b.append(bw == bf)
+        n_walk, n_fresh = n_walk + len(rw), n_fresh + len(rf)
+        seen_b[nm_] = (bw == bf, len(rw), len(rf))
+    halted_ = pickle.loads(walked(cases["a missing finer record (Halt)"], walk_cls)[0])[3]   # the breakout's tape without its finest candles (NO DATA, NO RESULT above)
+    ended_ = pickle.loads(walked(cases["a life ended inside the walk"], walk_cls)[0])[1].get("T", [])
+    chk("A SESSION IS READ ONCE, THE BOOKS UNCHANGED: over trailing stops, stops, market-on-close orders, a missing finer record (halted: %s), a life ended inside the walk (%s), one name and two, carried past the last decision, and a run cut and continued from a stage - each run's books, fills, assumptions and halts as bytes equal to a walk reading its sessions anew at every call (%d reads against %d)"
+        % (halted_ is not None and "no finer candles" in halted_["why"], [f_["why"] for f_ in ended_][-1:], n_walk, n_fresh),
+        all(same_b) and halted_ is not None and "no finer candles" in halted_["why"] and any(f_["why"] == "ended" for f_ in ended_), seen_b)
+    _b, rd = walked(cases["trails and market-on-close, one name"], walk_cls)
+    _b, rdf = walked(cases["trails and market-on-close, one name"], _Fresh)
+    steps = len(rdf)
+    chk("A SESSION HOLDING MANY DECISIONS IS READ ONCE PER RECORD OPENED: an hourly rule over 60 sessions with an order resting at every hour reads each record's day once (%d reads, %d distinct) - read anew at every call it was %d"
+        % (len(rd), len(set(rd)), steps), len(rd) == len(set(rd)) and len(rd) > 50 and steps > 3 * len(rd), (len(rd), len(set(rd)), steps))
+    held_ = []
+    Run(_Trail(["T"]), ["T"], cal, one=False).go(src, stages=([cal.close(d_) for d_ in dates[5:50:5]], lambda at, b: held_.append(b)))
+    refused_ = None
+    try:
+        pickle.dumps(M.Sessions(src, cal))
+    except TypeError as ex:
+        refused_ = str(ex)
+    chk("THE READER IS IN NO STAGE: none of the %d stages crossed holds a walk's sessions or a session's levels, and a walk's sessions refuse to be pickled (%s)" % (len(held_), refused_),
+        len(held_) >= 8 and not any(b"Sessions" in b_ or b"_Levels" in b_ for b_ in held_) and refused_ is not None, len(held_))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
