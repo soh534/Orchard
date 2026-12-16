@@ -189,7 +189,10 @@ def fetch(ticker, cik):
 def sweep(tickers, progress=None, abort_after=5):
     """Make the EARN store complete for `tickers` (the ingest's fact universe) and refresh the names that are DUE
     (see _is_current): expected − current = the work; each fetch an atomic file; consecutive failures abort the pass.
-    Returns {"expected", "present", "missing", "nocik", "fetched", "errors"} — the ingest folds it into the status."""
+    Returns {"expected", "present", "missing", "nocik", "fetched", "errors"} — the ingest folds it into the status.
+    A machine that gives no contact for the filings service (sec.contact) stops the pass here, before any name: settings.Missing travels up
+    to the ingest, which says it - an unknown, never a name with no filings."""
+    sec.contact()
     todo = [t for t in tickers if not _is_current(t)]
     rep = {"expected": len(tickers), "fetched": 0, "absent": 0, "errors": 0, "nocik": 0, "aborted": False}
     total = len(todo)

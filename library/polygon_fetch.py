@@ -1,4 +1,4 @@
-"""The Polygon HTTP helper: the API key (from ../.env, never printed) and one authenticated GET.
+"""The Polygon HTTP helper: the API key (the machine's setting, library/settings.py, never printed) and one authenticated GET.
 
 Every Polygon reader in the repo goes through these two — the market's daily bars via ingest.py (the
 day store), the live snapshot / IPO calendar / dividends in viz/serve.py, EPS in viz/fundq.py. The
@@ -23,34 +23,15 @@ import select
 import threading
 import time
 import urllib.error
-import os
-from pathlib import Path
+import settings
 from urllib.parse import urlsplit
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
-ROOT = Path(__file__).resolve().parent.parent
-
-
-def key_in(env_file):
-    """THE POLYGON KEY IN AN .env FILE (2026-10-03, one reader): its value, or None when the file or the line is not there."""
-    f = Path(env_file)
-    if not f.exists():
-        return None
-    for line in f.read_text(encoding="utf-8").splitlines():
-        if line.startswith("POLYGON_API_KEY="):
-            return line.split("=", 1)[1].strip()
-    return None
 
 
 def key():
-    """THE POLYGON KEY THIS PROCESS USES: its own environment first (the gate's suite runs in a worktree that has no .env - the
-    supervisor hands the key down), else the checkout's .env; neither = an error naming both."""
-    if os.environ.get("POLYGON_API_KEY"):
-        return os.environ["POLYGON_API_KEY"].strip()
-    k = key_in(ROOT / ".env")
-    if k is None:
-        raise RuntimeError("no POLYGON_API_KEY in the environment and none in %s" % (ROOT / ".env"))
-    return k
+    """THE POLYGON KEY THIS PROCESS USES: the machine's setting POLYGON_API_KEY (library/settings.py: the environment, else the checkout's .env)."""
+    return settings.get("POLYGON_API_KEY")
 
 
 def get(url, key, timeout=60):

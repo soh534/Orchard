@@ -40,6 +40,7 @@ sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library
 import env  # noqa: E402,F401                  # before any native library, and it stands this process where its starter named it (env.stand_as)
 import fileio  # noqa: E402
 import paths  # noqa: E402
+import settings  # noqa: E402
 STATE_FILES = {"status": "data_status.json",      # THE DATA'S FACTS, derived from the store, the facts and the clock (data_status): with the work under way, what /datastatus composes (served)
                "work": "work.json",               # THE WORK UNDER WAY, this process's own memory (work_under_way): written by the one writer as it moves
                "newest": "newest_check.json",     # the newest candles against the vendor's (world.newest_differs), as last checked after a build: the supervisor's alert reads it
@@ -1630,7 +1631,7 @@ def _selftest():
     # A STAGE RUNS WHERE ITS PROCESS HOLDS WHAT IT WRITES: a real pass in a process the supervisor named no grant, on a hand data root - it writes
     # none of the world's locations there (the market's reply, the sync, the build are not its to write) and says so once; its status is its own state's
     hand = Path(scratch.folder(prefix="orchard-refresh-none-"))
-    bare = {k_: v_ for k_, v_ in _os.environ.items() if not k_.startswith("ORCHARD_") and k_ != "POLYGON_API_KEY"}
+    bare = {k_: v_ for k_, v_ in settings.without(_os.environ).items() if not k_.startswith("ORCHARD_")}
     r_none = subprocess.run([sys.executable, str(HERE / "refresh.py")], cwd=str(HERE), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
                             env=dict(bare, ORCHARD_LOCAL=str(hand / "local"), ORCHARD_STATE=str(hand / "state"), ORCHARD_COMPUTER=str(hand / "computer"), ORCHARD_DATA=str(hand / "data")))
     wrote = sorted(str(p_.relative_to(hand)) for p_ in hand.rglob("*") if not str(p_.relative_to(hand)).startswith(("state", "computer")))

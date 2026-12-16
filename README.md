@@ -54,8 +54,9 @@ app\launch.bat
 starts the auto-reloading server on :8765 and opens the page. A cold machine
 provisions itself: the whole-market day store (~2,170 sessions), every name's
 reference facts, earnings dates and quarterly filings, then builds the dataset
-— with an honest progress chip, resumable at any point. Needs a Polygon key in
-`.env`; EDGAR needs nothing.
+— with an honest progress chip, resumable at any point. Needs two settings in
+`.env`: `POLYGON_API_KEY=...` and `SEC_CONTACT=...` (the contact EDGAR asks every
+client to name; without it the filings are not fetched and the status says so).
 
 ## Verification
 
