@@ -87,7 +87,7 @@ RELOAD_EXIT = 3                                       # a child's "code changed 
 ENDED_BY_WINDOWS = 0x40010004
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
 GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/day_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/engine_chart.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
-             "app/trader.py --selftest", "app/serve.py --selftest", "app/refresh.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/holding.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/scratch.py", "library/releases.py", "library/sec.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py", "library/keeper.py",
+             "app/trader.py --selftest", "app/serve.py --selftest", "app/refresh.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/holding.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/scratch.py", "library/releases.py", "library/sec.py", "library/settings.py", "app/public_rig.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py", "library/keeper.py",
              "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/fundq.py", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", "library/modes.py", "library/rounds.py", ".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest", "app/review.py --selftest", "app/machine_page.py --selftest", "app/moment_rig.py --routes", "library/supervisor_doing.py", "app/research.py --selftest",
              "library/breadth.py", "library/rank.py", "library/answered.py", "library/costs.py", "library/picks.py", "library/tape.py")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
@@ -3037,23 +3037,23 @@ def _probe_rig(check, tmp):
     codes = {k * 7: k * 40 for k in "12345"}
     day = []
 
-    def minute(hm, code, routes):
+    def asked(hm, code, routes):
         slow = max(routes.items(), key=lambda kv: kv[1][2])
         day.append({"minute": at(hm + ":00"), "pid": 4242, "code": codes[code * 7], "asks": sum(v[0] for v in routes.values()), "over": sum(v[1] for v in routes.values()),
                     "slowest": slow[1][2], "path": slow[0], "routes": {k_: list(v) for k_, v in routes.items()}})
     for k in range(2, 7):
-        minute("09:%02d" % k, "1", {"/chart": (1, 0, 0.4)})
+        asked("09:%02d" % k, "1", {"/chart": (1, 0, 0.4)})
     for k in range(11, 19):
-        minute("09:%02d" % k, "2", {"/map": (1, 0, 0.6)})
+        asked("09:%02d" % k, "2", {"/map": (1, 0, 0.6)})
     for k in range(21, 56, 5):
-        minute("09:%02d" % k, "3", {"/chart": (1, 0, 0.5)})
+        asked("09:%02d" % k, "3", {"/chart": (1, 0, 0.5)})
     for k in range(56, 91):
-        minute("%02d:%02d" % (9 + k // 60, k % 60), "3", {"/chart": (1, 0, 0.5), "/books": (2, 2, 17.0 + (k % 7) / 10)})
+        asked("%02d:%02d" % (9 + k // 60, k % 60), "3", {"/chart": (1, 0, 0.5), "/books": (2, 2, 17.0 + (k % 7) / 10)})
     for k in range(41, 59):
-        minute("10:%02d" % k, "4", {"/books": (1, 1, 16.9)} if k == 50 else {"/chart": (1, 0, 0.4)})
-    minute("11:07", "5", {"/books": (2, 0, 0.27), "/chart": (1, 0, 0.3)})
+        asked("10:%02d" % k, "4", {"/books": (1, 1, 16.9)} if k == 50 else {"/chart": (1, 0, 0.4)})
+    asked("11:07", "5", {"/books": (2, 0, 0.27), "/chart": (1, 0, 0.3)})
     for k in range(10, 59, 4):
-        minute("11:%02d" % k, "5", {"/chart": (1, 0, 0.3)})
+        asked("11:%02d" % k, "5", {"/chart": (1, 0, 0.3)})
     replay = tmp / "slo_day.jsonl"
     replay.write_text("\n" + "\n".join(json.dumps(x) for x in day) + "\n", encoding="utf-8")
     landed = [(at("08:50:00"), codes["1111111"]), (at("09:10:30"), codes["2222222"]), (at("09:20:15"), codes["3333333"]), (at("10:40:08"), codes["4444444"]), (at("11:07:17"), codes["5555555"])]
