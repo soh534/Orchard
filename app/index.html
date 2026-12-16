@@ -1139,7 +1139,7 @@ stateRaw({ _clock: null });                        // THE INSTANCE'S CLOCK, AS T
 function instanceNow() {                           // THE MOMENT IT IS, IN THE WORLD THIS PAGE SHOWS: the instance's now - the wall clock on live, the moment an instance stands at - read from the server and run forward by the time elapsed since, unless it stands still; read before the server has said it, it refuses (clockUnsaid). Every reader of what moment it is in the market (which session has closed, a live window's end, what today is) reads this; the browser's own clock (wallNow, app/core.js) is the person's, never the market's
   const C = _clock;
   if (!C) { clockUnsaid(); }
-  return C.frozen ? C.now : C.now + (performance.now() - C.seen);
+  return C.frozen ? C.now : Math.floor(C.now + (performance.now() - C.seen));   // A MOMENT IS A WHOLE MILLISECOND (2026-12-16): the page's elapsed time has fractions, so the running now is born whole here (floored: never a moment that has not come) - every window, stretch and ask built from it is whole, as every served moment is
 }
 stateNames({ _now: null });                        // THE INSTANCE'S NOW AS STATE (written as the server says it and at every tick): a view of the calendar ahead reads it, so the schedule's days move when the day does, not when something else redraws
 function nowState() {                              // the instance's now as state, for a view that follows the clock: refused, as instanceNow is, before the server has said it
@@ -2287,7 +2287,6 @@ function paneStep(kind, dir) {                     // the moment to the end of t
 }
 function paneLabel(kind, t) { return nyLabel(t == null ? paneT(kind) : t); }   // a cursor's moment as a person reads it
 function dayLabel(k) { const S = _slots[slotKey("1D")]; return S ? nyDate(S.starts[Math.max(0, Math.min(S.n - 1, k))]) : ""; }   // a kept trading day by its index, as a person reads it - the Strategy pane's and the backtest's day grid until step 4c
-function dayMid(k) { const S = _slots[slotKey("1D")]; return S ? (S.starts[Math.max(0, Math.min(S.n - 1, k))] + S.ends[Math.max(0, Math.min(S.n - 1, k))]) / 2 : instanceNow(); }   // the middle of a kept trading day (a trade or event row lands there)
 function dayOf(ms) { if (ms == null || !_life || ms >= _life[1] || !_slots[slotKey("1D")]) { return null; } const k = slotBegunBy("1D", ms); return k < 0 ? null : k; }   // the kept trading day holding a moment; null past the kept days (a forming candle belongs to no settled day) or before the first
 const _sizeWords = shallowReactive({});           // each of the chart's sizes as a person says it (/calendar words) - reactive: a label made before the words landed follows them
 const WINDOWS = [1, 5, 21, 63, 126, 252, 504];
