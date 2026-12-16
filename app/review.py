@@ -3,7 +3,7 @@
 and the byte the line begins at. The supervisor reads that one line as the door reads it, keeps the pointer only when the line opens the
 door for the commit it names, and answers the words that open it or why it does not: this prints that answer and exits by it. The records
 have that one writer; no state folder is shared by convention, and a session in any checkout or worktree gets the same answer. An accept
-names a commit the supervisor can read (in the live repository's store, or on origin): work from another clone is pushed to its queue
+names a commit the supervisor can read (in the live repository's store, or on the remote the machine follows, settings FOLLOW): work from another clone is pushed to its queue
 branch first, and held there until its review - the held alert is the review's ask.
 
   python app/review.py accept <sha>   run by the reviewing model in its own session: points at the line of this very call, once the app
@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "library"))
 sys.path.insert(0, str(ROOT / ".claude" / "hooks"))
 import paths  # noqa: E402
+import settings  # noqa: E402
 import roles  # noqa: E402
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
@@ -47,7 +48,8 @@ def _git(repo, *a):
 
 
 def _one_commit(prefix, repo):
-    """The one commit a short sha names in this repository (fetched once when it names none), refused when it names more than one."""
+    """The one commit a short sha names in this repository (fetched once from the remote the machine follows, settings FOLLOW, when it names
+    none), refused when it names more than one; on a machine that follows no remote, refused saying so."""
     for fetched in (False, True):
         r = _git(repo, "rev-parse", "--verify", prefix + "^{commit}")
         if r.returncode == 0:
@@ -55,7 +57,10 @@ def _one_commit(prefix, repo):
         if "ambiguous" in r.stderr:
             raise Refused("%s names more than one commit: write more of its sha" % prefix)
         if not fetched:
-            _git(repo, "fetch", "-q", "origin")
+            remote = settings.get("FOLLOW", root=repo)
+            if remote is None:
+                raise Refused("%s names no commit in this repository, and this machine follows no remote to fetch it from (settings FOLLOW)" % prefix)
+            _git(repo, "fetch", "-q", remote)
     raise Refused("%s names no commit, even after a fetch" % prefix)
 
 
@@ -173,6 +178,26 @@ def _selftest():
         chk("A WRITTEN SHA NAMES ONE COMMIT: its full sha from seven characters; a prefix naming two commits refused and said so; one naming none, or too short, refused",
             resolve(sha[:7], repo) == sha and "more than one commit" in _refused(lambda: _one_commit(h[:4], repo)) and "seven characters" in _refused(lambda: resolve(sha[:6], repo))
             and "names no commit" in _refused(lambda: resolve("abcdef0123", repo)))
+        far, other = tmp / "far.git", tmp / "other"
+        subprocess.run(["git", "clone", "-q", "--bare", str(repo), str(far)], check=True)
+        subprocess.run(["git", "clone", "-q", str(far), str(other)], check=True)
+        (other / "g.txt").write_text("y\n", encoding="utf-8")
+        _git(other, "add", "g.txt")
+        _git(other, "-c", "user.email=r@r", "-c", "user.name=r", "commit", "-q", "-m", "two")
+        _git(other, "push", "-q", "origin", "HEAD:refs/heads/two")
+        two = _git(other, "rev-parse", "HEAD").stdout.strip()
+        g("remote", "add", "far", str(far))
+        follow_was = os.environ.pop("FOLLOW", None)
+        try:
+            not_followed = _refused(lambda: resolve(two[:9], repo))
+            (repo / ".env").write_text("FOLLOW=far\n", encoding="utf-8")
+            followed = resolve(two[:9], repo)
+        finally:
+            (repo / ".env").unlink(missing_ok=True)
+            if follow_was is not None:
+                os.environ["FOLLOW"] = follow_was
+        chk("A COMMIT NOT HERE IS FETCHED FROM THE REMOTE THE MACHINE FOLLOWS: with no FOLLOW the answer says this machine follows no remote, and fetches nothing; with FOLLOW=far it is fetched from far and named",
+            "follows no remote" in not_followed and followed == two, (not_followed, followed))
         home = tmp / "home"
         tr = home / ".claude" / "projects" / "E--Code-Orchard" / "s1.jsonl"
         tr.parent.mkdir(parents=True)

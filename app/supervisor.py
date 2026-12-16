@@ -6,7 +6,8 @@ died with it (the laptop's first push, 2026-09-25 12:00 UTC, never reached the d
 
 Five duties, nothing else:
 
-  code      every minute `git fetch`; when origin moved: the GATE, then a fast-forward of the live checkout, then app/provision.py.
+  code      every minute `git fetch` of the remote the machine follows (settings FOLLOW; none: the code changes only when its owner
+            changes it, and nothing here reaches a remote); when its main moved: the GATE, then a fast-forward of the live checkout, then app/provision.py.
             A pull that cannot fast-forward is left alone and recorded (a dirty tracked file is a person's to sort out).
   gate      the pushed commit checked out in a git worktree (.local/supervisor/gate) and every rig in GATE_RIGS run there - no
             store, no state: those rigs are pure. Red = the live checkout stays where it is; recorded and notified; the same
@@ -21,7 +22,7 @@ Five duties, nothing else:
             leave the stop flag so the loop ends. Its children stop and start with it. Every child's output goes to a
             rolling log under .local/logs/. A server or trader started OUTSIDE the supervisor is never fought: the port or the
             process list says so, the status says "close it", and the child waits.
-  status    http://<machine>:8700/ - a page; /status.json for the app and for a laptop's session; /log/<name>?n=200 for any log.
+  status    http://<the machine's address>:8700/ (settings LISTEN: this computer only unless the machine's settings say otherwise) - a page; /status.json for the app and for a laptop's session; /log/<name>?n=200 for any log.
             The same status goes to .local/supervisor/status.json for the app server's /books.
   notify    a red gate, a child that keeps dying, a halted book, a fetch failing for an hour, a pull that cannot fast-forward:
             one email per event while it lasts (.local/supervisor/notify.json, filled once by --set-notify; absent = recorded,
@@ -41,6 +42,7 @@ file it loaded differs at the checkout's head from that commit; a landing that c
 """
 import contextlib
 import datetime
+import ipaddress
 import re
 import json
 import os
@@ -858,8 +860,9 @@ def default_children(live, sup_pid, server, server_port=SERVER_PORT, trader=True
     pv = proving_child(live, sup_pid)
     if pv is not None:
         kids.append(pv)
-    kids.append(Child("capture", [PY, app / "ring_capture.py", "--to", "http://127.0.0.1:%d" % server_port], cwd=app,
-                      blocked=lambda: None if shutil.which("ffmpeg") else "ffmpeg is not on PATH (winget install Gyan.FFmpeg)"))
+    if settings.get("RING_HOURS", root=live) > 0:     # the recorder runs while the ring keeps anything (settings RING_HOURS): with no hours to keep there is nothing to record
+        kids.append(Child("capture", [PY, app / "ring_capture.py", "--to", "http://127.0.0.1:%d" % server_port], cwd=app,
+                          blocked=lambda: None if shutil.which("ffmpeg") else "ffmpeg is not on PATH (winget install Gyan.FFmpeg)"))
     return kids
 
 
@@ -1481,12 +1484,14 @@ class Versions:
 
 # ---- the code duty --------------------------------------------------------------------------------------------------------------
 class Code:
-    """Fetch, gate, fast-forward, provision - against the live checkout at `live`. gate_cmds=None runs GATE_RIGS in the worktree
-    (the rig injects its own commands)."""
+    """Fetch, gate, fast-forward, provision - against the live checkout at `live`, following the remote `follow` (settings FOLLOW, read by the
+    supervisor and handed in; None: no remote - nothing is fetched, queued, promoted, pulled or run nightly, the checkout's own head is what
+    answers). gate_cmds=None runs GATE_RIGS in the worktree (the rig injects its own commands)."""
 
-    def __init__(self, live, log, gate_cmds=None):
+    def __init__(self, live, log, follow, gate_cmds=None):
         self.live = Path(live)
         self.log = log
+        self.follow = follow                          # the git remote this machine follows and lands, by its name; None: none
         self.gate_cmds = gate_cmds
         self.versions = None
         self.head = None
@@ -1527,14 +1532,14 @@ class Code:
         self.reads += 1
         c, out, _ = self.git("rev-parse", "HEAD")
         self.head = out if c == 0 and out else None
-        c, out, _ = self.git("rev-parse", "origin/main")
-        self.origin = out if c == 0 and out else None
+        c, out, _ = self.git("rev-parse", "%s/main" % self.follow) if self.follow is not None else (1, "", "")
+        self.origin = out if c == 0 and out else None   # the followed remote's main, as last fetched
         c, out, _ = self.git("log", "-1", "--format=%s%n%ci", "HEAD")
         if c == 0:
             parts = out.split("\n")
             self.head_subject = parts[0][:140]
             self.head_when = parts[1] if len(parts) > 1 else ""
-        c, out, _ = self.git("rev-parse", "--verify", "-q", "origin/candidate")
+        c, out, _ = self.git("rev-parse", "--verify", "-q", "%s/candidate" % self.follow) if self.follow is not None else (1, "", "")
         self.candidate = out if c == 0 and out else None
         self.candidate_ahead = bool(self.candidate and self.origin and self.candidate != self.origin
                                     and self.git("merge-base", "--is-ancestor", self.candidate, self.origin)[0] != 0)
@@ -1542,7 +1547,7 @@ class Code:
     def fetch(self):
         self.fetch_at = time.time()
         try:
-            c, out, err = self.git("fetch", "-q", "--prune", "origin", timeout=90)   # what origin no longer holds is gone here too: a deleted queue branch is no longer queued
+            c, out, err = self.git("fetch", "-q", "--prune", self.follow, timeout=90)   # what origin no longer holds is gone here too: a deleted queue branch is no longer queued
             if c == 0:
                 self.fetch_ok_at = time.time()
                 self.fetch_err = None
@@ -1618,12 +1623,13 @@ class Code:
         return res
 
     def _queued(self):
-        """[(name, tip)], the oldest first: what the sessions have handed to the queue (origin's queue/<name> branches)."""
-        c, out, _ = self.git("for-each-ref", "--sort=committerdate", "--format=%(refname) %(objectname)", "refs/remotes/origin/" + QUEUE)
+        """[(name, tip)], the oldest first: what the sessions have handed to the queue (the followed remote's queue/<name> branches)."""
+        refs = "refs/remotes/%s/" % self.follow
+        c, out, _ = self.git("for-each-ref", "--sort=committerdate", "--format=%(refname) %(objectname)", refs + QUEUE)
         got = []
         for line in out.splitlines() if c == 0 else []:
             ref, sha = line.split()
-            got.append((ref[len("refs/remotes/origin/"):], sha))
+            got.append((ref[len(refs):], sha))
         return got
 
     def review_records(self):
@@ -1856,7 +1862,7 @@ class Code:
             self.keep_record({"kind": "built", "sha": cur, "of": tip})   # kept BEFORE the push: a supervisor ended after it strands nothing; a build never pushed is a pointer nothing asks for
         queued = dict(self._queued())
         gone = [":refs/heads/" + n for n, tip, _o in taken if queued.get(n) == tip]   # a tip built alone again has no branch left to take
-        p = self.git("push", "-q", "origin", "+%s:refs/heads/candidate" % cur, *gone, timeout=120)   # the candidate is the queue's own: one that went as far as it can is replaced
+        p = self.git("push", "-q", self.follow, "+%s:refs/heads/candidate" % cur, *gone, timeout=120)   # the candidate is the queue's own: one that went as far as it can is replaced
         self.log.write("queue %s -> candidate %s on main %s: %s; %s" % (" + ".join("%s (%s)" % (n, t[:7]) for n, t, _o in taken), cur[:7], self.origin[:7],
                                                                       "ok" if p[0] == 0 else "REFUSED " + (p[2] or p[1])[:200], " | ".join(o for _n, _t, o in taken)))
         self._refused({n: v for n, v in self.queue_refused.items() if n not in {n_ for n_, _t, _o in taken}})
@@ -1892,7 +1898,7 @@ class Code:
         g = self.gate.get(cand) or self.run_gate(cand, main)
         if not g["ok"] or not self.stand(cand):
             return
-        c, out, err = self.git("push", "-q", "origin", "%s:refs/heads/main" % cand, timeout=120)
+        c, out, err = self.git("push", "-q", self.follow, "%s:refs/heads/main" % cand, timeout=120)
         self.promote = {"at": now_s(), "sha": cand, "ok": c == 0, "why": "pushed" if c == 0 else "push refused", "text": (err or out)[:300]}
         self.log.write("promote %s -> main: %s; %s" % (cand[:7], "ok" if c == 0 else "REFUSED - " + (err or out)[:200], opened))
         if c == 0:
@@ -1931,9 +1937,12 @@ class Code:
         return landed
 
     def _duty(self):
-        self.fetch()
-        self._look_at_queue()
-        self._promote()
+        if self.follow is None:                       # no remote followed: no fetch, no queue, no candidate, no main to pull - the checkout's own head is what answers
+            self.refresh_heads()
+        else:
+            self.fetch()
+            self._look_at_queue()
+            self._promote()
         if not (self.head and self.origin) or self.head == self.origin:
             self.held.pop("main", None)
             if self.head:
@@ -2038,7 +2047,7 @@ class Code:
     def status(self):
         now = time.time()
         g = self.gate.get(self.origin) if self.origin else None
-        return {"head": self.head, "head_subject": self.head_subject, "head_when": self.head_when, "origin": self.origin,
+        return {"head": self.head, "head_subject": self.head_subject, "head_when": self.head_when, "follows": self.follow, "origin": self.origin,
                 "behind": bool(self.head and self.origin and self.head != self.origin),
                 "fetch": {"at": time.strftime("%H:%M:%S", time.localtime(self.fetch_at)) if self.fetch_at else None,
                           "ok_ago_s": round(now - self.fetch_ok_at) if self.fetch_ok_at else None,
@@ -2277,7 +2286,7 @@ class Supervisor:
         self.pid = os.getpid()
         self.said = procs.said(procs.me())            # this supervisor as its children know it: its pid and its moment (ORCHARD_SUP_PID)
         self.port = port
-        self.code = code if code is not None else Code(self.live, self.log)
+        self.code = code if code is not None else Code(self.live, self.log, settings.get("FOLLOW", root=self.live))
         if code is None:
             self.code.refresh_heads()                 # a supervisor that MAKES its own code duty reads its checkout's heads here, at its birth; a code duty handed in keeps what its maker gave it
         self.born = self.code.head                    # THE COMMIT THIS PROCESS WAS BORN AT: the head its code duty holds as it is built (none for a duty never read: nothing is then ever marked)
@@ -2498,7 +2507,7 @@ class Supervisor:
         def code_look(src):                        # the door asked of the candidate and of main, the promotion and the pull, at the code duty's last tick
             out = {}
             for where, (sha, why) in list(c.held.items()):
-                out["held " + sha[:7]] = Alert("held: %s has no review; a review or the owner's `land %s` opens it (origin/%s: %s)" % (sha[:7], sha[:7], where, "; ".join(why)), SESSIONS, src)
+                out["held " + sha[:7]] = Alert("held: %s has no review; a review or the owner's `land %s` opens it (%s/%s: %s)" % (sha[:7], sha[:7], c.follow, where, "; ".join(why)), SESSIONS, src)
             if c.candidate_ahead and c.promote and c.promote.get("sha") == c.candidate and not c.promote["ok"]:
                 out["promotion failing"] = Alert(c.promote["text"], SESSIONS, src)
             if c.pull and not c.pull["ok"] and c.behind_now():
@@ -2512,9 +2521,9 @@ class Supervisor:
         fetch_long = bool(c.fetch_err_since and now - c.fetch_err_since > FETCH_FAILING_AFTER)
         ev.add("the kept verdicts", kept_verdicts("the kept verdicts") if c.reads > 0 else None)
         ev.add("the code duty's look", code_look("the code duty's look") if c.looked_at is not None else None)
-        ev.add("the queue's look", queue_look("the queue's look") if c.queue_held is not None else None)
-        ev.add("the fetch", ({"fetch failing": Alert(c.fetch_err or "", SESSIONS, "the fetch")} if fetch_long else {})
-               if fetch_long or (c.fetch_at is not None and c.fetch_err_since is None) else None)   # known once a fetch answers, or one has failed past its hour
+        ev.add("the queue's look", {} if c.follow is None else queue_look("the queue's look") if c.queue_held is not None else None)   # a machine following no remote has no queue: known, and bears nothing
+        ev.add("the fetch", {} if c.follow is None else ({"fetch failing": Alert(c.fetch_err or "", SESSIONS, "the fetch")} if fetch_long else {})
+               if fetch_long or (c.fetch_at is not None and c.fetch_err_since is None) else None)   # known once a fetch answers, or one has failed past its hour; with no remote, nothing is fetched
         for ch in self.children:
             src = "%s's crashes" % ch.name                                   # kept across restarts (crashes_<name>.json)
             ev.add(src, {"%s keeps dying" % ch.name: Alert("last exit %s" % json.dumps(ch.last), SESSIONS, src)} if ch.paused_until > now else {})
@@ -2589,7 +2598,7 @@ class Supervisor:
         gw = st.get("gateway") or {}
         dk = st.get("disk") or {}
         disk = ("disk %.0f GB free (the keeper makes room under %s), %.1f GB of world files no release reads" % (dk["free"] / 1e9, "no laying yet" if dk.get("need") is None else "%.1f GB, the last laying's" % (dk["need"] / 1e9), dk["held"] / 1e9)) if "free" in dk else ("disk: %s" % dk.get("error", "not read yet"))
-        return trader_phrase(st.get("trader")) + " · " + disk + " · " + "code %s%s · %s · children: %s · gateway %s · books %s" % ((c.get("head") or "?")[:7], (" (origin %s ahead)" % (c.get("origin") or "")[:7]) if c.get("origin") and c.get("origin") != c.get("head") else "", gate, kids or "none",
+        return trader_phrase(st.get("trader")) + " · " + disk + " · " + "code %s%s · %s · children: %s · gateway %s · books %s" % ((c.get("head") or "?")[:7], (" (%s %s ahead)" % (c.get("follows"), (c.get("origin") or "")[:7])) if c.get("origin") and c.get("origin") != c.get("head") else "" if c.get("follows") else " (follows no remote)", gate, kids or "none",
                                                                           gw.get("word") or "?", ", ".join("%s %s" % (b["name"], b.get("status")) for b in st.get("books") or []) or "none")
 
     def build_status(self, active):
@@ -2694,7 +2703,7 @@ class Supervisor:
         class _Http(ThreadingHTTPServer):
             request_queue_size = socket.SOMAXCONN          # the listen queue at the system's maximum (serve._Server's note, 2026-10-03)
             daemon_threads = True
-        self.http = _Http(("", self.port), H)
+        self.http = _Http((settings.get("LISTEN", root=self.live), self.port), H)   # at the address the machine answers on: this computer only unless its settings say otherwise
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
         self.port = self.http.server_address[1]
         return self.port
@@ -2742,8 +2751,9 @@ function render(d) {
   const g = c.gate, p = c.pull, f = c.fetch;
   document.getElementById("code").innerHTML =
     `<div><span class="k">HEAD</span> <b>${esc((c.head || "?").slice(0, 7))}</b> ${esc(c.head_subject)} <small>${esc(c.head_when)}</small></div>` +
-    `<div><span class="k">origin/main</span> ${esc((c.origin || "?").slice(0, 7))} ${c.behind ? '<span class="warn">origin is ahead - not landed</span>' : '<span class="ok">in step</span>'}</div>` +
-    `<div><span class="k">fetch</span> ${f.error ? '<span class="bad">failing ' + ago(f.error_for_s) + ': ' + esc(f.error) + '</span>' : (f.ok_ago_s == null ? 'not yet' : 'ok ' + ago(f.ok_ago_s) + ' ago')}</div>` +
+    (c.follows == null ? `<div><span class="k">follows</span> no remote: the code changes only when its owner changes it</div>` :
+    `<div><span class="k">${esc(c.follows)}/main</span> ${esc((c.origin || "?").slice(0, 7))} ${c.behind ? '<span class="warn">' + esc(c.follows) + ' is ahead - not landed</span>' : '<span class="ok">in step</span>'}</div>` +
+    `<div><span class="k">fetch</span> ${f.error ? '<span class="bad">failing ' + ago(f.error_for_s) + ': ' + esc(f.error) + '</span>' : (f.ok_ago_s == null ? 'not yet' : 'ok ' + ago(f.ok_ago_s) + ' ago')}</div>`) +
     `<div><span class="k">under way</span> ${c.under_way ? '<span class="warn">' + esc(c.under_way.what) + ' for ' + esc((c.under_way.sha || "?").slice(0, 7)) + ' since ' + esc(c.under_way.since) + (c.under_way.said ? ' - ' + esc(c.under_way.said) : '') + '</span>' : 'nothing'}</div>` +
     (c.waits ? `<div><span class="k">waits</span> <span class="warn">${esc((c.waits.sha || "?").slice(0, 7))} since ${esc(c.waits.since)} - ${esc(c.waits.why)}</span></div>` : '') +
     `<div><span class="k">gate</span> ${g ? (g.ok ? '<span class="ok">ok</span>' : '<span class="bad">RED</span>') + ' ' + esc(g.sha.slice(0, 7)) + ' · ' + g.rigs + ' rigs · ' + g.secs + ' s · ' + esc(g.at) + (g.ok ? '' : '<pre>' + esc(g.tail.join("\n")) + '</pre>') : 'nothing gated yet'}</div>` +
@@ -2849,6 +2859,11 @@ def holders(port):
     return out
 
 
+def opens_at(listen, port):
+    """The address of a page that opens: at every address (the unspecified one) the machine's name, which opens from its network too; else the address it listens at."""
+    return "http://%s:%d/" % (socket.gethostname() if ipaddress.ip_address(listen).is_unspecified else listen, port)
+
+
 def run(port=PORT, server_port=SERVER_PORT, trader=True):
     held = holders(port)                                                 # A SECOND SUPERVISOR CANNOT START: asked before anything is written or started
     if held:
@@ -2862,7 +2877,7 @@ def run(port=PORT, server_port=SERVER_PORT, trader=True):
     sup = Supervisor(port=port, server_port=server_port, trader=trader)
     sup.code.refresh_heads()
     sup.serve_http()
-    line = "supervisor up (pid %d, code %s, status http://%s:%d/, children: %s)" % (os.getpid(), (sup.code.head or "?")[:7], socket.gethostname(), sup.port, ", ".join(c.name for c in sup.children))
+    line = "supervisor up (pid %d, code %s, status %s, children: %s)" % (os.getpid(), (sup.code.head or "?")[:7], opens_at(settings.get("LISTEN"), sup.port), ", ".join(c.name for c in sup.children))
     sup.log.write(line)
     if sys.stdout is not None:                                          # under pythonw there is no console at all
         print(line, flush=True)
@@ -3116,7 +3131,7 @@ def _ends_rig(check, tmp, slog):
     kept_write(sup_dir() / "crashes_rigkid.json", {"exits": [], "paused_until": time.time() + 600})   # the child was paused when the supervisor ended: no start is tried at birth
     kept_write(sup_dir() / "refused.json", {"queue/r": [r1, ["f.txt"]]})   # the queue's refusal of a tip, from before the restart
     kid = Child("rigkid", [sys.executable, "-c", "pass"], cwd=tmp, blocked=lambda: "held by a stranger")
-    code = Code(tmp, slog, gate_cmds=[])                  # born: no look made, no fetch answered
+    code = Code(tmp, slog, "origin", gate_cmds=[])                  # born: no look made, no fetch answered
     code.git = lambda *a, **k: (1, "", "github cannot be reached")
     code.batch, code.batch_kept = {"cand": None, "tips": [], "alone": []}, tmp / "batch_ends.json"      # this rig's own queue, apart from the queue rigs before it
     queued = [("queue/a", a1), ("queue/b", a2), ("queue/r", r1)]
@@ -3278,7 +3293,7 @@ def _under_way_rig(check, gw, told, sha_c):
           said == ["gate", "gate", "nightly", "nightly", "landing", "landing"] and shas == [sha_c] * 4 + ["d" * 40, "f" * 40] and all((u or {}).get("since") for u in seen)
           and after == [None] * 6 and g_ok["ok"] and not g_red["ok"] and n_ok["ok"] and not n_red["ok"] and l_ok and raised == "the warm raised", (said, shas, after))
     import types
-    ns = types.SimpleNamespace(lock=threading.Lock(), status={"code": {"origin": "a" * 40, "head": "b" * 40, "gate": None, "under_way": {"what": "nightly", "sha": "c" * 40, "since": "x"}}})
+    ns = types.SimpleNamespace(lock=threading.Lock(), status={"code": {"follows": "origin", "origin": "a" * 40, "head": "b" * 40, "gate": None, "under_way": {"what": "nightly", "sha": "c" * 40, "since": "x"}}})
     on = Supervisor.one_line(ns)
     ns.status["code"]["under_way"] = None
     off = Supervisor.one_line(ns)
@@ -3451,7 +3466,7 @@ def _versions_rig(check, tmp, py):
         check("the waiter waits, saying nothing, until an alert is said", waiter.poll() is None)
         check("THE WAIT NAMES THE SESSION IT RUNS IN, as the app tells its processes: the operations room, read by the roles hook",
               fileio.read_json(sup_dir() / "alerts.wait").get("session") == "local_the-rig-session", fileio.read_json(sup_dir() / "alerts.wait"))
-        code_ = Code(tmp, Log("rig"), gate_cmds=[])
+        code_ = Code(tmp, Log("rig"), "origin", gate_cmds=[])
         code_.versions, code_.candidate, code_.head, code_.origin = v, "ccc", "bbb", "bbb"
         code_.reads = 1                                   # its heads handed in, as a read of them would give
         sup_ = Supervisor(live=tmp, children=[], code=code_, notifier=Notifier(Log("rig"), send=lambda s_, b_: None, popup=lambda t_, b_: None), port=0)
@@ -3568,7 +3583,7 @@ def _versions_rig(check, tmp, py):
               stood and v.sha == "ddd" and v.children[0].alive() and notes[-1]["sha"] == "ddd" and not any(k_.startswith("landed slower") for k_ in ev_)
               and list(kept_s) == ["ddd"] and notes[-1]["warm"]["refused_once"] == verdicts["ddd"]["refused_once"] and kept_s["ddd"]["asks"] == verdicts["ddd"]["refused_once"]
               and "landed refusing once ddd" in ev_ and "page open" in ev_["landed refusing once ddd"] and "Nothing is held" in ev_["landed refusing once ddd"], (stood, v.sha, notes[-1], kept_s, ev_))
-        c_ = Code(tmp, Log("rig"), gate_cmds=[])
+        c_ = Code(tmp, Log("rig"), "origin", gate_cmds=[])
         c_.fetch = lambda: None
         merged = []
         c_.git = lambda *a, **k: (merged.append(a), (0, "", ""))[1]
@@ -4113,7 +4128,7 @@ def _selftest():
     chk("THE MEASURE IS A SUITE THAT FINISHED: a run that said its RESULT measures its own seconds; a run ended at its cap keeps the length measured before, so a hung night never raises the next cap",
         suite_length("PASS a\nRESULT: 1/1 passed", 2076.24, 1253.2) == 2076.2 and suite_length("PASS a\nFAIL the suite did not finish within 4152 s (84 steps logged)", 4152.0, 1253.2) == 1253.2
         and suite_length("", 4272.0, None) is None)
-    nc = Code(ROOT, Log("rig"), gate_cmds=None)
+    nc = Code(ROOT, Log("rig"), "origin", gate_cmds=None)
     ran_ = []
     nc.moment = lambda: 5
     nc.run_nightly = lambda sha, mo: ran_.append((sha, mo)) or {"moment": mo}
@@ -4157,7 +4172,7 @@ def _selftest():
     g(A, "checkout", "-q", "-b", "main")
     (A / "f.txt").write_text("one\n")
     g(A, "add", "."); g(A, "commit", "-q", "-m", "one")
-    g(A, "remote", "add", "origin", str(origin)); g(A, "push", "-q", "-u", "origin", "main")
+    g(A, "remote", "add", "upstream", str(origin)); g(A, "push", "-q", "-u", "upstream", "main")   # THE REMOTE FOLLOWED IS THE SETTING'S NAME: the live checkout follows one named other than origin, so every fetch, ref, push and pull below proves it
     B = tmp / "other"
     g(tmp, "clone", "-q", str(origin), str(B))
     (B / "f.txt").write_text("two\n"); g(B, "commit", "-q", "-am", "two"); g(B, "push", "-q")
@@ -4194,7 +4209,7 @@ def _selftest():
         return g(cwd, "rev-parse", ref).stdout.strip()
     green = [[py, "-c", "import sys; sys.exit(0)"]]
     red = [[py, "-c", "print('boom'); import sys; sys.exit(1)"]]
-    code = Code(A, slog, gate_cmds=green)
+    code = Code(A, slog, "upstream", gate_cmds=green)
     sha_two = g(B, "rev-parse", "HEAD").stdout.strip()
     opened_by(accept_line("claude-fable-x", sha_two), sha_two)
     landed = code.tick()
@@ -4228,14 +4243,23 @@ def _selftest():
     ibkr_ = LOCAL / "ibkr" / "paper.json"                     # the rig's own state: IBKR configured, so the gateway is one of the children
     ibkr_.parent.mkdir(parents=True, exist_ok=True)
     ibkr_.write_text("{}", encoding="utf-8")
+    hours_was = os.environ.get("RING_HOURS")
     try:
+        os.environ["RING_HOURS"] = "4"                        # a machine whose ring keeps four hours: the recorder is one of the children
         kids_ = default_children(ROOT, os.getpid(), None, trader=True)[1:]
+        os.environ["RING_HOURS"] = "0"
+        kids_none = [k_.name for k_ in default_children(ROOT, os.getpid(), None, trader=True)[1:]]
     finally:
+        os.environ.pop("RING_HOURS")
+        if hours_was is not None:
+            os.environ["RING_HOURS"] = hours_was
         ibkr_.unlink()
         if dev_was is None:
             dev_kept.unlink()
         else:
             dev_kept.write_text(dev_was, encoding="utf-8")
+    check("A RING THAT KEEPS NO HOURS HAS NO RECORDER: with RING_HOURS=0 the supervisor starts every other child and not the screen recorder",
+          kids_none == [k_.name for k_ in kids_ if k_.name != "capture"] and "capture" in [k_.name for k_ in kids_], (kids_none, [k_.name for k_ in kids_]))
     stood_ = {k_.name: _stood(py, k_.environ()) for k_ in kids_}
     check("EVERY CHILD STANDS WHERE ITS KIND SAYS, READ BACK FROM A REAL PROCESS: each child the supervisor starts beside the release, its environment as the supervisor's own code builds it, "
           "started as a stand-in that loads env: the dev server in the foreground, the standing proving server as a session's own, the refresh, trader, backup, maker, gateway and capture in the background",
@@ -4306,7 +4330,7 @@ def _selftest():
     code.gate_cmds = green
     landed = code.tick()
     check("a commit is gated once: the red verdict holds for that commit", (not landed) and code.head == sha_two and code.gate[sha_three]["ok"] is False)
-    code_b = Code(A, slog, gate_cmds=green)          # the supervisor restarted: a fresh Code, nothing remembered
+    code_b = Code(A, slog, "upstream", gate_cmds=green)          # the supervisor restarted: a fresh Code, nothing remembered
     check("a restarted supervisor keeps each commit's verdict: the red commit is not gated again (its verdict read from the folder)", (not code_b.tick()) and code_b.gate.get(sha_three, {}).get("ok") is False and code_b.gate[sha_three]["at"] == code.gate[sha_three]["at"], code_b.gate.get(sha_three))
     (B / "f.txt").write_text("four\n"); g(B, "commit", "-q", "-am", "four"); g(B, "push", "-q")
     sha_four = g(B, "rev-parse", "HEAD").stdout.strip()
@@ -4484,7 +4508,7 @@ def _selftest():
     code.tick()
     ev_ = sv_.active_events()
     check("THE DOOR ON THE CANDIDATE'S ROAD: a commit pushed straight to origin/candidate with no record - no gate run on it, not promoted, the live code unmoved, held and said",
-          runs_of(c1) == 0 and code.head == head_was and rev(origin, "main") != c1 and "origin/candidate" in (ev_.get("held " + c1[:7]) or ""), (runs_of(c1), list(ev_)))
+          runs_of(c1) == 0 and code.head == head_was and rev(origin, "main") != c1 and "upstream/candidate" in (ev_.get("held " + c1[:7]) or ""), (runs_of(c1), list(ev_)))
     opened_by(accept_line("claude-fable-x", c1), c1)
     landed = code.tick()
     promo = [x for x in tail(slog.path, 400) if "promote %s -> main: ok" % c1[:7] in x]
@@ -4500,7 +4524,7 @@ def _selftest():
     code.tick()
     ev_ = sv_.active_events()
     check("THE DOOR ON THE LANDING'S ROAD: a commit pushed straight to origin/main with no record - not landed, no gate run on it, held and said - and nothing is built on it "
-          "(a reviewed queue push waits, its branch kept)", code.head == head_was and runs_of(m1) == 0 and "origin/main" in (ev_.get("held " + m1[:7]) or "")
+          "(a reviewed queue push waits, its branch kept)", code.head == head_was and runs_of(m1) == 0 and "upstream/main" in (ev_.get("held " + m1[:7]) or "")
           and rev(origin, "candidate") == cand_was and "refs/heads/queue/q4" in g(origin, "for-each-ref", "--format=%(refname)", "refs/heads/queue").stdout, (list(ev_), code.head))
     opened_by(owner_line("land %s" % m1[:7]), m1)
     landed = code.tick()
@@ -4514,7 +4538,7 @@ def _selftest():
     code.fetch()
     code._from_queue()                                    # the build, and nothing after it: the supervisor stops here
     built = rev(origin, "candidate")
-    code_r = Code(A, slog, gate_cmds=green)               # a new supervisor on the same state, between the build and its promotion
+    code_r = Code(A, slog, "upstream", gate_cmds=green)               # a new supervisor on the same state, between the build and its promotion
     landed = code_r.tick()
     promo = [x for x in tail(slog.path, 400) if "promote %s -> main: ok" % built[:7] in x]
     check("A NEW SUPERVISOR BETWEEN A BUILD AND ITS PROMOTION: the candidate goes on - gated, promoted, landed - its line saying what opened it, the kept build followed to its tip's line",
@@ -4592,7 +4616,7 @@ def _selftest():
         ended = True
     code.git = git_was
     built9 = rev(origin, "candidate")
-    code_e = Code(A, slog, gate_cmds=green)               # the next supervisor, on the same state
+    code_e = Code(A, slog, "upstream", gate_cmds=green)               # the next supervisor, on the same state
     landed = code_e.tick()
     promo = [x for x in tail(slog.path, 400) if "promote %s -> main: ok" % built9[:7] in x]
     check("THE BUILD POINTER IS KEPT BEFORE THE PUSH: a supervisor ended right after the push - its queue branch gone, nothing written after it - and the next one on the "
@@ -4889,6 +4913,36 @@ def _selftest():
     lf = loaded_files()
     check("the files this process loaded are derived from sys.modules: supervisor, landing and procs are in, nothing is outside the checkout, no backslash",
           {"app/supervisor.py", "app/landing.py", "library/procs.py"} <= lf and not any("\\" in f_ or f_.startswith("..") or ":" in f_ or f_.startswith("/") for f_ in lf), sorted(lf)[:5])
+    # NO REMOTE FOLLOWED (settings FOLLOW not given): the remote holds a newer main, a candidate and a queued branch, and a minute's duty reaches
+    # none of them - no git command that speaks to a remote, no gate, no nightly, the checkout where it was; the status says it, and no alert waits for a fetch
+    o_nf = tmp / "origin_nf.git"
+    g(tmp, "clone", "-q", "--bare", str(origin), str(o_nf))
+    nf, w_nf = tmp / "follows_none", tmp / "nf_writer"
+    g(tmp, "clone", "-q", str(o_nf), str(nf))
+    g(tmp, "clone", "-q", str(o_nf), str(w_nf))
+    (w_nf / "nf.txt").write_text("ahead\n"); g(w_nf, "add", "nf.txt"); g(w_nf, "commit", "-q", "-m", "nf")
+    for ref_ in ("main", "candidate", "queue/nf"):
+        g(w_nf, "push", "-q", "origin", "HEAD:" + ref_)
+    import types
+    asked_nf, gated_nf, nightly_nf = [], [], []
+    code_nf = Code(nf, slog, None, gate_cmds=None)
+    git_nf = code_nf.git
+    code_nf.git = lambda *a, **k: asked_nf.append(a[0]) or git_nf(*a, **k)
+    code_nf.run_gate = lambda *a, **k: gated_nf.append(a) or {"ok": True}
+    code_nf.run_nightly = lambda *a, **k: nightly_nf.append(a)
+    code_nf.moment = lambda: 1
+    head_nf = rev(nf)
+    landed_nf = code_nf.tick()
+    code_nf.nightly_tick(every=0.0)
+    reached_nf = [a_ for a_ in asked_nf if a_ in ("fetch", "push", "pull", "ls-remote", "merge", "remote")]
+    sv_nf = Supervisor(live=nf, children=[], code=code_nf, notifier=Notifier(slog, send=lambda s_, b_: None, popup=lambda t_, b_: None), port=0)
+    ev_nf = sv_nf.active_events()
+    st_nf = code_nf.status()
+    check("NO REMOTE FOLLOWED: a minute's duty runs no git command that reaches a remote, no gate and no nightly, though the remote holds a newer main, a candidate and a queued branch; the checkout stays at its head",
+          not landed_nf and reached_nf == [] and gated_nf == [] and nightly_nf == [] and rev(nf) == head_nf and code_nf.origin is None and code_nf.candidate is None and asked_nf, (asked_nf, gated_nf, nightly_nf))
+    check("...its status says it follows no remote, the one line a follower sees says so, and neither the fetch nor the queue is a source waiting to be read: no alert can wait on them",
+          st_nf["follows"] is None and "follows no remote" in Supervisor.one_line(types.SimpleNamespace(lock=threading.Lock(), status={"code": st_nf}))
+          and not ({"the fetch", "the queue's look"} & set(ev_nf.unread)) and not [k_ for k_ in ev_nf if "fetch" in k_ or k_.startswith("held")], (st_nf.get("follows"), sorted(ev_nf.unread), list(ev_nf)))
     # (3) the seam on a clone the rig writes: a supervisor built as run() builds it, no birth commit set by hand
     cl = tmp / "born"
     g(tmp, "clone", "-q", str(origin), str(cl))
@@ -4896,7 +4950,7 @@ def _selftest():
     supC = Supervisor(live=cl, children=[], notifier=Notifier(slog, send=lambda s_, b_: None, popup=lambda t_, b_: None), port=0)   # no code duty handed in: it makes its own and reads the heads, as run() does
     codeC = supC.code
     check("a supervisor built the way run() builds it knows its birth commit: the clone's head as the rig reads it with its own git call", bool(cl_head) and supC.born == cl_head, (supC.born, cl_head))
-    supU = Supervisor(live=cl, children=[], code=Code(cl, slog), notifier=Notifier(slog, send=lambda s_, b_: None, popup=lambda t_, b_: None), port=0)
+    supU = Supervisor(live=cl, children=[], code=Code(cl, slog, "origin"), notifier=Notifier(slog, send=lambda s_, b_: None, popup=lambda t_, b_: None), port=0)
     check("a code duty handed in keeps what its maker gave it: one never read has no head, so no birth commit and nothing is ever marked", supU.born is None and supU.code.head is None and supU.loaded_changed == [] and supU.reload is None, (supU.born, supU.code.head))
     supC.code_last = time.time()                                        # the code duty is not started: nothing fetches or lands here
     diff_asks = []
@@ -5001,7 +5055,7 @@ def _selftest():
     check("EVERY RIG IS ON ONE LIST: each file of the product's code that holds a rig is named exactly once - the gate's, the nightly's, or by hand with its reason",
           not unplaced and all(GATE_BY_HAND.values()), unplaced)
     # (h) the gate itself, through run_gate and run_nightly: a constructed commit's own gate list and suite, nothing of git's
-    gw = Code(ROOT, Log("rig"), gate_cmds=None)
+    gw = Code(ROOT, Log("rig"), "origin", gate_cmds=None)
     told = {"body": "", "suite": 'import pathlib, sys; pathlib.Path("asked.txt").write_text(" ".join(sys.argv[1:])); print("RESULT: 1/1 passed")',
             "harness": 'import pathlib; pathlib.Path("harnessed.txt").write_text("ran"); print("RESULT: ALL PASS")'}
 
