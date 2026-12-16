@@ -618,9 +618,12 @@ class _Turn:
 
     def _say(self):
         import derivations as D
+        import kept as KP
         while not self.over.wait(fileio.COUNT_EVERY):
             p = D._PROGRESS.get(self.job)
             self.lk.say(json.dumps(dict({"by": self.by}, **({"done": p[0], "total": p[1], "at": p[2]} if p else {}))))
+            if KP.outranked(self.lk.path):
+                D.cancel_job(self.job)                           # THE MACHINE'S WORK GIVES WAY (kept.outranked): a process above this one waits for this run - the making stops at its next count, its names' stages crossed kept, and the one above makes on from them
 
     def end(self):
         import procs
@@ -667,14 +670,16 @@ def _turn(path, m):
                     D._SAID.pop(m.job, None)
                     return _Turn(lk, m.job)
         if name in now:
+            import kept as KP
             m.queued = False
             D._SAID.pop(m.job, None)
-            while fileio.held(tp):
-                w = makings().get(name) or {}
-                if "total" in w:
-                    D.note(m.job, w["done"], w["total"], w.get("at"))
-                D.check()
-                time.sleep(0.5)
+            with KP.wanting(tp):                                 # this process waits for the run: a making below it gives way (_Turn._say)
+                while fileio.held(tp):
+                    w = makings().get(name) or {}
+                    if "total" in w:
+                        D.note(m.job, w["done"], w["total"], w.get("at"))
+                    D.check()
+                    time.sleep(0.5)
             return None
         m.queued = True
         D._SAID[m.job] = "waiting for %d %s being made before it" % (len(now), "strategy" if len(now) == 1 else "strategies")
@@ -1381,6 +1386,24 @@ def beside_read(reads, names, sizes, through):
         if left:
             out.append((str(size), RS.Reads({"buy": [], "sell": []}, left, size).whole(int(through))))
     return tuple(out)
+
+
+def asked(q):
+    """A /backtest ASK AS THE RUN READS IT: its parsed query ({name: [values]}) -> the config served() is made from. The one reading of the
+    ask: the server's route and the machine's maker (app/maker.py, the runs made before a person asks) read it here, so both reach one run by one key."""
+    g1 = lambda k, d=None: (q.get(k) or [d])[0]
+    t0, t1 = XT.window_asked(q)                                     # THE PANE'S WINDOW IS TWO MOMENTS (step 4c): t0= / t1= epoch ms, at the candle size res=
+    if not g1("res"):
+        raise ValueError("the strategy pane runs at a candle size: res=<size>")
+    cfg = {"strategy": g1("strategy", "none"), "W": int(g1("W", "21")), "t0": t0, "t1": t1,
+           "ticker": g1("ticker", "") or "", "spec": g1("spec", ""), "col": g1("col", ""), "signalExec": g1("exec", "open"), "side": g1("side", ""),
+           "res": g1("res"),                                         # the chart's candle size
+           "own": g1("own") or None, "name": g1("name", "") or "",  # name: a saved mix's (strategy=mix, 2026-10-24)
+           "benchmark": g1("benchmark") or None,                     # THE BENCHMARK: a security by its id, named when a line is wanted (bench_of)
+           "view": g1("view", "pane")}                               # the Strategy pane's run, or a chart's trades (view=chart, 2026-11-07)
+    if cfg["strategy"] not in STRATEGIES:
+        raise RuntimeError("unknown strategy " + cfg["strategy"])
+    return cfg
 
 
 def served(cfg):

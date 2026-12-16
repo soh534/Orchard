@@ -1346,13 +1346,6 @@ def _stretch(q, res, eth):
     return b, e
 
 
-def _window(q):
-    """A SERIES' WINDOW IS A STRETCH OF MOMENTS (2026-10-11, step 7): t0= / t1= in epoch milliseconds - the browser's clock - as moments
-    in nanoseconds (absent: open). The page asks in moments; no date names a window."""
-    g = lambda k: (q.get(k) or [""])[0]
-    return tuple(int(g(k)) * 1_000_000 if g(k) not in ("", "null") else None for k in ("t0", "t1"))
-
-
 _SP = {}                                                 # the dataset version -> the ids ever in the S&P set (the dice deal from them)
 
 
@@ -2539,7 +2532,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             q = parse_qs(urlparse(self.path).query)
             tk = (q.get("ticker") or [""])[0]
             res = (q.get("res") or ["1D"])[0]
-            t0, t1 = _window(q)
+            t0, t1 = XT.window_asked(q)
             eth = (q.get("eth") or ["0"])[0]
             job = (q.get("job") or [None])[0]             # progress for a cold minute fetch (intraday months) -> /progress fills a real bar
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
@@ -2610,7 +2603,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             from urllib.parse import urlparse, parse_qs
             import indicators as _ind
             q = parse_qs(urlparse(self.path).query)
-            t0, t1 = _window(q)
+            t0, t1 = XT.window_asked(q)
             try:
                 items = []
                 for piece in [p for p in (q.get("series") or [""])[0].split(";") if p]:
@@ -2633,7 +2626,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             specs = [s for s in _re.split(r",(?=[a-z$(])", (q.get("ind") or [""])[0]) if s.strip()]   # a new spec starts at a comma before a letter: a name begins with one, a parameter list (macd:12,26,9) never does - and a spec may have no parameters at all (wiggle, rvwap)
             tk = (q.get("ticker") or [""])[0]
             res = (q.get("res") or ["1D"])[0]
-            t0, t1 = _window(q)
+            t0, t1 = XT.window_asked(q)
             eth = (q.get("eth") or ["0"])[0]
             group = (q.get("group") or [None])[0]
             i0 = (q.get("i0") or [None])[0]               # the client's VISIBLE bar range, for window-relative specs (range VWAP): the server computes over exactly those bars
@@ -2671,7 +2664,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             g1 = lambda k, d=None: (q.get(k) or [d])[0]
             tk = g1("ticker", "")
             res, eth, group = g1("res", "1D"), g1("eth", "0"), g1("group")
-            t0, t1 = _window(q)
+            t0, t1 = XT.window_asked(q)
             src = g1("src", "vol")
             i0, i1 = g1("i0"), g1("i1")
             nbins = int(g1("nbins", "64")); dollar = g1("dollar", "0") == "1"; inv = g1("inv", "0") == "1"
@@ -2956,19 +2949,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             q = parse_qs(urlparse(self.path).query)
             job = (q.get("job") or [None])[0]                          # the backtest's job: bound so the engine's day loop ticks; a superseded run answers {aborted}
             import derivations                                          # (a local import: later routes in this method import it locally, which makes the name local to the whole method)
-            g1 = lambda k, d=None: (q.get(k) or [d])[0]
             try:
-                t0, t1 = _window(q)                                 # THE PANE'S WINDOW IS TWO MOMENTS (step 4c): t0= / t1= epoch ms, at the candle size res=
-                if not g1("res"):
-                    raise ValueError("the strategy pane runs at a candle size: res=<size>")
-                cfg = {"strategy": g1("strategy", "none"), "W": int(g1("W", "21")), "t0": t0, "t1": t1,
-                       "ticker": g1("ticker", "") or "", "spec": g1("spec", ""), "col": g1("col", ""), "signalExec": g1("exec", "open"), "side": g1("side", ""),
-                       "res": g1("res"),                                                   # the chart's candle size
-                       "own": g1("own") or None, "name": g1("name", "") or "",            # name: a saved mix's (strategy=mix, 2026-10-24)
-                       "benchmark": g1("benchmark") or None,                               # THE BENCHMARK: a security by its id, named when a line is wanted (strategy.bench_of)
-                       "view": g1("view", "pane")}
-                if cfg["strategy"] not in _eng.STRATEGIES:
-                    raise RuntimeError("unknown strategy " + cfg["strategy"])
+                cfg = _eng.asked(q)                                     # THE ASK AS THE RUN READS IT (strategy.asked): the one reading of a /backtest, the maker's too
                 try:
                     key, make = _eng.served(cfg)                   # A REPLY IS KEPT BY WHAT IT READ (strategy.served): the run's own key, the ask as normalized there (the warm-up and the window), what it reads beside the run - never the world file's version or a clamped end
                     out = _BACKTESTS.reply(key, make)

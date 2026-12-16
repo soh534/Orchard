@@ -945,6 +945,13 @@ def share(cal, t, res, size, fine, parts):
     return float(sh[i]) if i >= 0 and int(t) < int(E[i]) else None
 
 
+def window_asked(q):
+    """A SERIES' WINDOW IS A STRETCH OF MOMENTS (2026-10-11, step 7): an ask's t0= / t1= (its parsed query, {name: [values]}) in epoch
+    milliseconds - the browser's clock - as moments in nanoseconds (absent: open). The page asks in moments; no date names a window."""
+    g = lambda k: (q.get(k) or [""])[0]
+    return tuple(int(g(k)) * 1_000_000 if g(k) not in ("", "null") else None for k in ("t0", "t1"))
+
+
 def now_ns():
     """Now, as a moment (a whole nanosecond since the epoch)."""
     return inst(now())

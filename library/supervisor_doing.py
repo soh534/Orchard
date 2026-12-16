@@ -53,6 +53,26 @@ def doing(url=STATUS, timeout=5.0):
         return Doing("no supervisor", None, None, None, "no supervisor answers at %s: no gate, landing or nightly runs" % url)
     except Exception as ex:
         return Doing("does not say", None, None, None, "the supervisor at %s does not say what it is doing: %s: %s" % (url, type(ex).__name__, ex))
+    return _said(body, url)
+
+
+def written(path=None):
+    """What the supervisor says it is doing, from the status it writes on disk (<state>/supervisor/status.json, written at each of its
+    rounds as it serves it) - for a process of the supervisor's own (the maker), which reads the file the machine already writes, never a
+    poll of its port. No file: 'no supervisor'; never raises."""
+    import fileio
+    path = paths.STATE / "supervisor" / "status.json" if path is None else path
+    try:
+        body = fileio.read_text(path).encode("utf-8")
+    except FileNotFoundError:
+        return Doing("no supervisor", None, None, None, "no supervisor has written its status at %s: no gate, landing or nightly runs" % path)
+    except Exception as ex:
+        return Doing("does not say", None, None, None, "the supervisor's status at %s cannot be read: %s: %s" % (path, type(ex).__name__, ex))
+    return _said(body, path)
+
+
+def _said(body, url):
+    """A status's bytes -> Doing (doing, written)."""
     try:
         code = json.loads(body.decode("utf-8")).get("code")
     except Exception as ex:

@@ -112,6 +112,11 @@ def priority_class():
     return k.GetPriorityClass(k.GetCurrentProcess())
 
 
+def standing():
+    """Where this process stands (one of STANDINGS), as stand_as set it at this module's import - its starter's word, else a session's own."""
+    return os.environ["ORCHARD_PRIORITY"]
+
+
 def standing_read():
     """(class, memory priority, I/O priority) of this process as the system reads them back."""
     import ctypes

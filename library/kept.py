@@ -27,6 +27,7 @@ continues a run the old code made.
 Run: python kept.py (rigs)."""
 import atexit
 import collections
+import contextlib
 import dis
 import hashlib
 import importlib
@@ -954,6 +955,33 @@ def _want_path(path, pid):
     return paths.kept_lock(path, pid)                    # held by each process while it has asks waiting on the key
 
 
+GIVE_WAY_S = 0.05                                   # how soon a making gives way to a process above it that asks its key: at its first step this long after it last looked
+
+
+@contextlib.contextmanager
+def wanting(path):
+    """THIS PROCESS WANTS THE KEY KEPT AT `path` while the block runs: its want held (<file>.want.<pid>), saying where it stands
+    (env.standing) - what a making below it reads (outranked), and what keeps a making on another process wanted (_wanted_elsewhere)."""
+    w_ = _want_path(path, os.getpid())
+    try:
+        with fileio.FileLock(w_, wait=None) as lk:
+            lk.say(env.standing())
+            yield
+    finally:
+        fileio.remove(w_)                                # this process wants it no more: its want goes with it
+
+
+def outranked(path):
+    """THE MACHINE'S WORK GIVES WAY (2026-12-16, THE RUNS ARE MADE BEFORE A PERSON ASKS): does a process standing above this one (env.STANDINGS,
+    the machine's one order) want the key kept at `path` now - its want held, saying so (wanting)."""
+    mine = env.STANDINGS.index(env.standing())
+    me = _want_path(path, os.getpid())
+    for p_ in path.parent.glob(path.name + ".want.*"):
+        if p_ != me and fileio.held(p_) and env.STANDINGS.index(fileio.said(p_) or env.SESSION) < mine:
+            return True
+    return False
+
+
 _ONES = {}                                          # key -> its making in this process (_Making)
 _ONES_LOCK = threading.Lock()
 _IN = threading.local()                             # the making this thread works for: a build read inside it is wanted while it is
@@ -976,6 +1004,7 @@ class _Making:
         self._wrote = self._wrote_at = None         # the count the lock's words last said, and when (clock)
         self._lock = None                           # the key's lock on the machine while this process makes it
         self._handed = False                        # its lock handed on (hand_lock): let go by whom it was handed to, not at the making's end
+        self._looked = None                         # when a step last looked for a process above this one asking the key (outranked; clock)
 
     def wanted_here(self):
         """Does an asker in this process want it: read with no lock - the askers are one value, never changed in place (a step reads the one
@@ -1004,6 +1033,10 @@ class _Making:
                 self._wrote, self._wrote_at = self.prog, now
         if not self.wanted():
             raise Unwanted(self.k)
+        if self.path is not None and (self._looked is None or self.clock() - self._looked >= GIVE_WAY_S):
+            self._looked = self.clock()
+            if outranked(self.path):
+                raise Unwanted(self.k)              # GIVES WAY: what it crossed is kept as an unwanted making keeps it (piece), the one above goes on from there
 
     def hand_lock(self):
         """THE KEY'S LOCK ON THE MACHINE, HANDED ON BY THE MAKING (piece: to the writer, which lets it go once the kept file is written -
@@ -1039,7 +1072,7 @@ class _Making:
         try:
             if self.path is not None:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
-                stack.enter_context(fileio.FileLock(_want_path(self.path, os.getpid()), wait=None))
+                stack.enter_context(wanting(self.path))
                 lk = fileio.FileLock(_lock_path(self.path), wait=None, check=self._waiting).__enter__()
                 lk.say("")                          # a maker that died left its last words here: none of this making's
                 self._lock = lk
@@ -1055,9 +1088,7 @@ class _Making:
             try:
                 if lk is not None and not self._handed:
                     lk.__exit__(None, None, None)   # the lock's words cleared with it
-                stack.close()
-                if self.path is not None:
-                    fileio.remove(_want_path(self.path, os.getpid()))   # this process wants it no more: its want goes with it
+                stack.close()                       # the want let go and removed with it (wanting)
             except BaseException as e:
                 if self.error is None:
                     self.error = e
@@ -1111,7 +1142,11 @@ def one(k, path, held, make, said):
         if isinstance(m.error, Unwanted):
             if not me.live():
                 me.stop()
-            continue                                # stopped for want of askers as this one came: made again
+            while path is not None and outranked(path):
+                if not me.live():
+                    me.stop()
+                time.sleep(GIVE_WAY_S)              # IT GAVE WAY: asked again once the process above has what it asked
+            continue                                # stopped for want of askers as this one came, or given way: made again
         if m.error is not None:
             raise m.error
         return m.value
@@ -1526,6 +1561,77 @@ for _ in range(8):
     got.append(K.run_code())
 print(len(walks), len(set(got)))
 '''
+
+
+_GIVE_CHILD = r'''
+import json, os, sys, time
+sys.path.insert(0, {lib!r})
+from pathlib import Path
+import kept as KP
+path, part, N, DT = Path({path!r}), Path({path!r} + ".part"), {n!r}, float(sys.argv[1])
+def held():
+    return path.read_bytes() if path.exists() else None
+def make(step):
+    i0 = int(part.read_text()) if part.exists() else 0   # what a making crossed is kept: the next goes on from there
+    for i in range(i0, N):
+        step(i, N)
+        time.sleep(DT)
+        part.write_text(str(i + 1))
+        with open({log!r}, "a") as f:
+            f.write("step %d %d\n" % (os.getpid(), i))
+    data = ("made by %d" % os.getpid()).encode()
+    path.write_bytes(data)
+    return data
+t0 = time.perf_counter()
+got = KP.one(("give",), path, held, make, "a rig's key")
+print("OUT " + json.dumps({{"secs": time.perf_counter() - t0, "got": got.decode(), "pid": os.getpid()}}), flush=True)
+'''
+
+
+def _give_way_selftest(chk):
+    """THE MACHINE'S WORK GIVES WAY (2026-12-16, THE RUNS ARE MADE BEFORE A PERSON ASKS), two real processes: a making standing below (a session's
+    own, at a slow pace) is under way when a process standing above it (the machine's background) asks the same key - the one below lets go at
+    its next step, what it crossed kept, and the one above goes on from there: answered no later than alone."""
+    import subprocess
+    import scratch
+    lib = str(Path(__file__).resolve().parent)
+    n_ = 40
+
+    def child(d, standing, dt):
+        code = _GIVE_CHILD.format(lib=lib, path=str(Path(d) / "run.bin"), log=str(Path(d) / "log.txt"), n=n_)
+        return subprocess.Popen([sys.executable, "-c", code, str(dt)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                env=dict(os.environ, ORCHARD_PRIORITY=standing))
+
+    def out_of(p):
+        o, e = p.communicate(timeout=120)
+        got = [ln_ for ln_ in o.splitlines() if ln_.startswith("OUT ")]
+        return json.loads(got[-1][4:]) if got else {"error": (e or o)[-600:]}
+
+    def steps(d):
+        f_ = Path(d) / "log.txt"
+        rows = [ln_.split() for ln_ in f_.read_text().splitlines()] if f_.exists() else []
+        out = {}
+        for r_ in rows:
+            out[r_[1]] = out.get(r_[1], 0) + 1
+        return out
+    with scratch.block() as d:
+        alone = out_of(child(d, env.BACKGROUND, 0.02))
+    with scratch.block() as d:
+        below = child(d, env.SESSION, 0.25)
+        t0 = time.time()
+        while not ((Path(d) / "run.bin.part").exists() and int((Path(d) / "run.bin.part").read_text() or 0) >= n_ // 2):
+            if time.time() - t0 > 60:
+                raise RuntimeError("the rig never saw the making below half way")
+            time.sleep(0.01)
+        above = out_of(child(d, env.BACKGROUND, 0.02))
+        low = out_of(below)
+        st = steps(d)
+    by_above = st.get(str(above.get("pid")), 0)
+    chk("THE MACHINE'S WORK GIVES WAY (two real processes): a making below half way through when a process above asks its key lets go at its next step; the one above goes on "
+        "from what was crossed (%d of %d steps its own) and is answered in %.2f s - no later than alone (%.2f s); the one below then reads what the one above made"
+        % (by_above, n_, above.get("secs", -1), alone.get("secs", -1)),
+        0 < by_above <= n_ // 2 + 2 and above.get("secs", 99) <= alone.get("secs", 0) and above.get("got") == "made by %s" % above.get("pid") and low.get("got") == above.get("got"),
+        (alone, above, low, st))
 
 
 def _identity_once_selftest(chk):
@@ -2716,6 +2822,7 @@ def _selftest():
     _constants_selftest(chk)
     _identity_once_selftest(chk)
     _one_selftest(chk)
+    _give_way_selftest(chk)
     _words_rhythm_selftest(chk)
     _step_lock_selftest(chk)
     _rig_door_selftest(chk)
