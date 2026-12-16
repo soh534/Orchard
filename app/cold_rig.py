@@ -62,10 +62,11 @@ def _fresh_modules():
 
 
 def main():
-    S = [f"2020-01-{d:02d}" for d in (2, 3, 6, 7, 8, 9, 10, 13, 14, 15, 16, 17)]
-    now = dt.datetime(2020, 1, 17, 18, 0, 0)
-    tgt = dt.date(2020, 1, 17)
-    ingest.START = S[0]                                          # the calendar's window is the fake world's: the exchange's sessions of 2-17 January 2020
+    import exchange_time as XT
+    S = [d for d in XT.Calendar.xnys().dates if d >= "2020-01-02"][:45]  # the exchange's first 45 sessions of 2020: the world tree's correlation needs 40 returns (comove.CMV_MIN_OVERLAP)
+    tgt = dt.date.fromisoformat(S[-1])
+    now = dt.datetime(tgt.year, tgt.month, tgt.day, 23, 0, 0)
+    ingest.START = S[0]                                          # the calendar's window is the fake world's: the exchange's first sessions of 2020
     ingest.latest_expected_session = lambda now_utc=None: tgt    # the fake world's clock: its last session is the last one closed
     print(f"cold rig in {_ROOT}")
 
@@ -110,7 +111,7 @@ def main():
     shutil.rmtree(paths.REF, ignore_errors=True)                 # the sync's facts step fetched them from the fake: take them away again - THIS is the cold-machine shape
     paths.REF.mkdir(parents=True, exist_ok=True)
     _fresh_modules()
-    r = world.build()
+    r = world.build(fetch=fk)                                    # the hand fetcher stands in for the vendor here too: the build asks it for the identities the store's names lack
     import dataset_query as dq                                   # noqa: F811  (re-imported against the new dataset)
     import derivations as dv
     import comove
@@ -147,7 +148,7 @@ def main():
     ingest.sync(root=paths.INGEST, fetch=fk, now=now + dt.timedelta(seconds=ingest.UNPOSTED_COOLDOWN + 1), target=tgt)
     check(ingest.facts_status()["missing"] == 0, "the facts store completes")
     _fresh_modules()
-    world.build()
+    world.build(fetch=fk)
     import dataset_query as dq                                   # noqa: F811
     import derivations as dv                                     # noqa: F811
     import comove                                                # noqa: F811
@@ -158,7 +159,7 @@ def main():
     live = {t: v for t, v in caps.items() if v}
     check(len(live) >= 4 and all(v > 0 for v in live.values()), "market cap is a real number once shares exist", f"{len(live)} priced")
     U = E.universe("full", 0.0)
-    wt = comove.world_tree(U, 0, len(ds["dates"]) - 1)
+    wt = comove.world_tree(_film._struct(U, 0, len(ds["dates"]) - 1))
     check(wt["N"] == sum(1 for s2 in U["stocks"] if s2.get("px")), "the world tree still measures every priced name once shares exist", f"N={wt['N']}")
 
     # ---------------------------------------------------------------- the store contract's terminal state
