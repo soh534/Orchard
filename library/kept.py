@@ -29,6 +29,7 @@ import atexit
 import collections
 import contextlib
 import dis
+import glob
 import hashlib
 import importlib
 import importlib.util
@@ -971,15 +972,19 @@ def wanting(path):
         fileio.remove(w_)                                # this process wants it no more: its want goes with it
 
 
-def outranked(path):
-    """THE MACHINE'S WORK GIVES WAY (2026-12-16, THE RUNS ARE MADE BEFORE A PERSON ASKS): does a process standing above this one (env.STANDINGS,
-    the machine's one order) want the key kept at `path` now - its want held, saying so (wanting)."""
+def above(wants):
+    """THE MACHINE'S WORK GIVES WAY (2026-12-16, THE RUNS ARE MADE BEFORE A PERSON ASKS): does any of these wants (wanting's files), held, say a
+    standing above this process's (env.STANDINGS, the machine's one order)."""
     mine = env.STANDINGS.index(env.standing())
-    me = _want_path(path, os.getpid())
-    for p_ in path.parent.glob(path.name + ".want.*"):
-        if p_ != me and fileio.held(p_) and env.STANDINGS.index(fileio.said(p_) or env.SESSION) < mine:
+    for p_ in wants:
+        if fileio.held(p_) and env.STANDINGS.index(fileio.said(p_) or env.SESSION) < mine:
             return True
     return False
+
+
+def outranked(path):
+    """Does a process standing above this one want the key kept at `path` now (above, over the key's wants)."""
+    return above(path.parent.glob(glob.escape(path.name) + ".want.*"))
 
 
 _ONES = {}                                          # key -> its making in this process (_Making)

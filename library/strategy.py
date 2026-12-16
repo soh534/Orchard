@@ -622,8 +622,8 @@ class _Turn:
         while not self.over.wait(fileio.COUNT_EVERY):
             p = D._PROGRESS.get(self.job)
             self.lk.say(json.dumps(dict({"by": self.by}, **({"done": p[0], "total": p[1], "at": p[2]} if p else {}))))
-            if KP.outranked(self.lk.path):
-                D.cancel_job(self.job)                           # THE MACHINE'S WORK GIVES WAY (kept.outranked): a process above this one waits for this run - the making stops at its next count, its names' stages crossed kept, and the one above makes on from them
+            if _above_waits():
+                D.cancel_job(self.job)                           # THE MACHINE'S WORK GIVES WAY: a process above this one waits in the count (for this run, or for memory this making holds) - the making stops at its next count, its names' stages crossed kept, and the one above makes on from them
 
     def end(self):
         import procs
@@ -645,12 +645,40 @@ class _Turn:
                 self.lk.__exit__(None, None, None)               # the taking lock was not had: the turn is let go, its file left for the next count
 
 
-def _turn(path, m):
+def _above_waits():
+    """A PROCESS STANDING ABOVE THIS ONE WAITS IN THE MAKINGS' COUNT (2026-12-16, THE RUNS ARE MADE BEFORE A PERSON ASKS): its want held on the
+    turn it waits for (kept.wanting) - for the same run, being made, or for a turn the machine's memory does not hold yet. While one does, a
+    making below lets go at its next count (_Turn._say) and none below takes a turn (_turn): one rule for both reasons of a wait."""
+    import kept as KP
+    return KP.above(paths.MAKINGS.glob("*.turn.want.*"))
+
+
+class _Want:
+    """AN ASK'S WANT OF ITS RUN'S TURN, held from the moment it has to wait until its turn is taken or its run is found (_make_run), without
+    a gap between two looks at the count: on the run's own turn file, so one process's two runs are two wants. Held only once the ask has to
+    wait - a want held for an instant by an ask that never waits stops nobody."""
+
+    def __init__(self, tp):
+        self.tp, self.held = tp, None
+
+    def hold(self):
+        import kept as KP
+        if self.held is None:
+            self.held = KP.wanting(self.tp)
+            self.held.__enter__()
+
+    def end(self):
+        if self.held is not None:
+            held, self.held = self.held, None
+            held.__exit__(None, None, None)
+
+
+def _turn(path, m, want):
     """THE MAKING TAKES ITS TURN IN THE MACHINE'S ONE COUNT before it makes (_make_run: the run neither in memory nor kept): with the count
-    and a turn taken as one (_taking), it begins when the machine's memory holds one more (may_begin); else it waits, its askers told
-    "waiting for N strategies being made before it". A turn is the run's own file's name: the same run being made by another process is
-    waited for, its count said here, never made twice. -> the turn held (_Turn), or None when the other process's making has ended (its
-    kept file is read again). Its job's cancel (no ask wants it) stops the wait."""
+    and a turn taken as one (_taking), it begins when the machine's memory holds one more (may_begin) and no process above it waits in the
+    count (_above_waits); else it waits, its want held (want: _Want), its askers told what it waits for. A turn is the run's own file's
+    name: the same run being made by another process is waited for, its count said here, never made twice. -> the turn held (_Turn), or
+    None when the other process's making has ended (its kept file is read again). Its job's cancel (no ask wants it) stops the wait."""
     import derivations as D
     import procs
     name = path.name + ".turn"
@@ -659,7 +687,8 @@ def _turn(path, m):
     while True:
         with _taking():
             now = _counted()
-            if name not in now:
+            above = _above_waits()
+            if name not in now and not above:
                 rec = _record()
                 peak = int(rec["peak"]) if rec is not None else None
                 still = 0 if peak is None else sum(max(0, peak - _held_by(w)) for w in now.values())
@@ -669,20 +698,19 @@ def _turn(path, m):
                     m.queued = False
                     D._SAID.pop(m.job, None)
                     return _Turn(lk, m.job)
+        want.hold()                                              # this ask has to wait: its want held until its turn is taken or its run found
         if name in now:
-            import kept as KP
             m.queued = False
             D._SAID.pop(m.job, None)
-            with KP.wanting(tp):
-                while fileio.held(tp):
-                    w = makings().get(name) or {}
-                    if "total" in w:
-                        D.note(m.job, w["done"], w["total"], w.get("at"))
-                    D.check()
-                    time.sleep(0.5)
+            while fileio.held(tp):
+                w = makings().get(name) or {}
+                if "total" in w:
+                    D.note(m.job, w["done"], w["total"], w.get("at"))
+                D.check()
+                time.sleep(0.5)
             return None
         m.queued = True
-        D._SAID[m.job] = "waiting for %d %s being made before it" % (len(now), "strategy" if len(now) == 1 else "strategies")
+        D._SAID[m.job] = "waiting for an ask above it" if above and not now else "waiting for %d %s being made before it" % (len(now), "strategy" if len(now) == 1 else "strategies")
         D.check()
         time.sleep(0.5)
 
@@ -700,9 +728,13 @@ def _make_run(key, m, path, make):
     to_keep = turn = None
     try:
         kept = _run_kept(path, key)
-        while kept is None and turn is None:                     # NOT FOUND: A MAKING, WHICH TAKES ITS TURN AMONG THE MAKINGS ON THE MACHINE (_turn) - or finds the run another process made meanwhile
-            turn = _turn(path, m)
-            kept = _run_kept(path, key)                          # read again with the turn in hand: a run another process kept before this turn began is found, never made twice
+        want = _Want(paths.MAKINGS / (path.name + ".turn"))
+        try:
+            while kept is None and turn is None:                 # NOT FOUND: A MAKING, WHICH TAKES ITS TURN AMONG THE MAKINGS ON THE MACHINE (_turn) - or finds the run another process made meanwhile
+                turn = _turn(path, m, want)
+                kept = _run_kept(path, key)                      # read again with the turn in hand: a run another process kept before this turn began is found, never made twice
+        finally:
+            want.end()                                           # its turn taken or its run found: it waits no more
         if kept is not None:
             if turn is not None:
                 turn.end()
@@ -2123,6 +2155,7 @@ def _selftest():
     _rig_one_cut(chk)
     _rig_kept_after(chk)
     _rig_makings(chk)
+    _rig_gives_way(chk)
     _rig_turn_files(chk)
     if fails:
         raise SystemExit("strategy selftest FAILED:" + "".join(chr(10) + "  - " + f for f in fails))
@@ -2468,6 +2501,88 @@ def _rig_makings(chk):
         procs.free_memory = free_was
 
 
+_GIVE_CHILD = r"""
+import json, os, sys, time
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+import derivations as D
+import strategy as S
+nm, dt, log, d, N = sys.argv[2], float(sys.argv[3]), sys.argv[4], Path(sys.argv[5]), 40
+def make():
+    for i in range(N):
+        D.count(i, N)
+        time.sleep(dt)
+        with open(log, "a") as f:
+            f.write("%d %d %.4f\n" % (os.getpid(), i, time.time()))
+    return ([(nm, [{"t_end": 1}])], None, "1D")
+D.bind("job-give-%d" % os.getpid())
+t0 = time.perf_counter()
+S._shared_run(("give", nm), d / ("run_give_%s.json" % nm), make)
+secs = time.perf_counter() - t0
+while not (d / ("run_give_%s.json" % nm)).exists() and time.perf_counter() - t0 < 60:
+    time.sleep(0.01)                                   # the run kept on disk after its askers have it (_make_run): this process lives until it is, as a server does
+print("OUT " + json.dumps({"secs": secs, "end": time.time(), "pid": os.getpid()}), flush=True)
+"""
+
+
+def _rig_gives_way(chk):
+    """THE MACHINE'S WORK GIVES WAY IN THE MAKINGS' COUNT (2026-12-16, THE RUNS ARE MADE BEFORE A PERSON ASKS), two real processes on a hand
+    computer: a making standing below (a session's own, at a slow pace) half way through when a process above it (a person's) asks - (a) the same
+    run, (b) another run with the count full (a record whose peak no free memory holds) - lets go at its next count, takes no turn while the
+    one above waits, and the one above is answered no later than alone plus one COUNT_EVERY, one poll and the one below's step; (c) of equal
+    standing, nobody gives way."""
+    import os
+    import subprocess
+    import sys
+    import env
+    home = paths.stand_rig("orchard-gives-way-")
+    d = home / "runs"
+    d.mkdir()
+    paths.MAKINGS.mkdir(parents=True, exist_ok=True)
+    fileio.write_json(paths.MAKING, {"peak": 10 ** 18, "born": "measure"})   # the count full: no free memory holds a second making
+    lib = str(Path(__file__).resolve().parent)
+    slow, fast, poll = 0.25, 0.02, 0.5
+
+    def child(nm, standing, dt, log):
+        return subprocess.Popen([sys.executable, "-c", _GIVE_CHILD, lib, nm, str(dt), str(log), str(d)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, env=dict(os.environ, ORCHARD_PRIORITY=standing))
+
+    def out_of(p_):
+        o, e = p_.communicate(timeout=180)
+        got = [ln_ for ln_ in o.splitlines() if ln_.startswith("OUT ")]
+        return json.loads(got[-1][4:]) if got else {"error": (e or o)[-400:], "secs": 99, "end": 0, "pid": -1}
+
+    def steps(log):
+        return [(int(a_), int(i_), float(t_)) for a_, i_, t_ in (ln_.split() for ln_ in log.read_text().splitlines())] if log.exists() else []
+
+    def one_try(tag, low_nm, high_nm, high):
+        log = home / ("log_%s.txt" % tag)
+        low = child(low_nm, env.SESSION, slow, log)
+        t0 = time.time()
+        while len(steps(log)) < 20:
+            if time.time() - t0 > 90 or low.poll() is not None:
+                raise RuntimeError("the rig never saw the making below half way: %s" % (low.communicate()[1] or "")[-400:])
+            time.sleep(0.01)
+        a_ = out_of(child(high_nm, high, fast, log))
+        b_ = out_of(low)
+        st = steps(log)
+        mine = [t_ for p_, _i, t_ in st if p_ == a_["pid"]]
+        between = [t_ for p_, _i, t_ in st if p_ == b_["pid"] and mine and min(mine) < t_ < a_["end"]]
+        return a_, b_, len(mine), len(between), len([1 for p_, _i, _t in st if p_ == b_["pid"]])
+    alone = out_of(child("alone", env.FOREGROUND, fast, home / "log_alone.txt"))
+    bound = alone["secs"] + fileio.COUNT_EVERY + poll + slow
+    for case, same in (("a", True), ("b", False)):
+        tries = [one_try("%s%d" % (case, k), "%s%d" % (case, k), "%s%d" % (case, k) if same else "%s%d-other" % (case, k), env.FOREGROUND) for k in range(5)]
+        chk("THE MACHINE'S WORK GIVES WAY IN THE COUNT, (%s) %s: at each of 5 tries the one above is answered in %s s - no later than alone (%.2f s) plus one COUNT_EVERY, one poll "
+            "and the one below's step (%.2f s) - and the one below steps %s times between the one above's first step and its end (none)"
+            % (case, "the same run" if same else "another run, the count full", [round(a_["secs"], 2) for a_, *_r in tries], alone["secs"], bound,
+               [n_ for *_r, n_, _all in tries]),
+            all(a_["secs"] <= bound and n_ == 0 and mine_ == 40 and "error" not in b_ for a_, b_, mine_, n_, _all in tries), tries)
+    a_, b_, mine_, _n, all_ = one_try("c", "c", "c", env.SESSION)
+    chk("...(c) OF EQUAL STANDING NOBODY GIVES WAY: the second asker of the same run waits for the first's making whole (%d of 40 steps the first's, %d its own)" % (all_, mine_),
+        all_ == 40 and mine_ == 0 and "error" not in a_ and "error" not in b_, (a_, b_, mine_, all_))
+
+
 def _rig_turn_files(chk):
     """A TURN'S FILE LIVES AS LONG AS ITS TURN, by construction, in a folder of its own: turns taken and ended one after another leave no file and
     the count reads none; a hand process ended without ending its turn leaves its file, which the next count does not count and removes; a
@@ -2494,7 +2609,7 @@ def _rig_turn_files(chk):
 
     def past(n):
         for k in range(n):
-            _turn(Path("past_%d.json" % k), types.SimpleNamespace(job="job-turn-file-%d" % k, queued=False)).end()
+            _turn(Path("past_%d.json" % k), types.SimpleNamespace(job="job-turn-file-%d" % k, queued=False), _Want(None)).end()
 
     def listing():
         return sorted(f.name for f in paths.MAKINGS.iterdir())
