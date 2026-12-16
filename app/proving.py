@@ -51,6 +51,9 @@ def moment():
     return int(dq._load()["matrix"]["ends"][-1]) // 1_000_000
 
 
+RING_HOURS = "4"                                                 # A PROVING INSTANCE'S RING KEEPS FOUR HOURS: its frames are the suite's browser's, read by its ring steps and kept by a red step (suite.keep_red) - a run's length and more
+
+
 def env(base=None, at=None):
     """A proving instance's environment: base (default this process's) pinned at `at` (epoch ms: an earlier moment the instance stands at,
     refused unless it stands - stands) or, with none named, the moment; its kept root the proving home's, no feed key (an ask it should
@@ -59,7 +62,8 @@ def env(base=None, at=None):
     out = dict(os.environ if base is None else base)
     out["ORCHARD_NOW"] = str(moment() if at is None else stands(int(at)))
     out["ORCHARD_KEPT"] = str(KEPT)
-    out = settings.without(out)                                  # no setting of the machine: no feed key, no filings contact
+    out = settings.without(out)                                  # no setting of the machine: no feed key, no filings contact, no address but this computer, no remote followed
+    out["RING_HOURS"] = RING_HOURS                               # and the ring's length its own, as its ring's place is (named): it records the suite's browser, not a person
     out.pop(SD.YIELDS, None)                                     # an instance yields only where its state's maker names it (bench), never by what its starter's environment held
     return out
 
@@ -363,7 +367,7 @@ def _selftest():
     real_sizes = cs_.sizes
     try:
         m = moment()
-        e = env({"POLYGON_API_KEY": "x", "SEC_CONTACT": "y", "PATH": "p"})
+        e = env({"POLYGON_API_KEY": "x", "SEC_CONTACT": "y", "LISTEN": "0.0.0.0", "FOLLOW": "origin", "RING_HOURS": "9", "PATH": "p"})   # a starter holding every setting of the machine
         cs_.sizes = lambda *a_, **k_: ["1D", "1m"]                  # the store's sizes: a moment stands where none of their candles straddles it
         e_at = env({}, at=1_793_332_800_000)                         # the first candle's end: Friday 2026-10-30 00:00 New York
         refused = []
@@ -379,8 +383,9 @@ def _selftest():
     print(("PASS " if c0 else "FAIL ") + "an instance stands at a named earlier moment inside the world where no stored candle straddles it; outside the world, or inside a stored candle, it is refused in words", refused)
     ok &= c0
     last = 1_793_419_200_000
-    c1 = m == last and e["ORCHARD_NOW"] == str(m) and e["ORCHARD_KEPT"] == str(KEPT) and "POLYGON_API_KEY" not in e and "SEC_CONTACT" not in e and e["PATH"] == "p"
-    print(("PASS " if c1 else "FAIL ") + "the moment is the world's last candle end; the environment pins it, moves the kept root, drops the machine's settings (the feed key, the filings contact)", m, last)
+    c1 = (m == last and e["ORCHARD_NOW"] == str(m) and e["ORCHARD_KEPT"] == str(KEPT) and "POLYGON_API_KEY" not in e and "SEC_CONTACT" not in e and e["PATH"] == "p"
+          and "LISTEN" not in e and "FOLLOW" not in e and e["RING_HOURS"] == RING_HOURS == "4")
+    print(("PASS " if c1 else "FAIL ") + "the moment is the world's last candle end; the environment pins it, moves the kept root, drops the machine's settings (the feed key, the filings contact, the address, the remote) and names its ring's own hours", m, last)
     ok &= c1
     was_k, was_m = KEPT, paths.MACHINE_KEPT
     with scratch.block() as td:

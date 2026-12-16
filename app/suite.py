@@ -703,7 +703,7 @@ def _selftest():
         st_, b_, base = Path(td) / "state", "suiterig", 1_800_000_000_000
         for d_ in (-10000, -6000, -3000, -500, 5000):
             ring.write(b_, gzip.compress(json.dumps({"t": base + d_, "text": {"stockTk": "at %d" % d_}, "scroll": [{"el": "stockRoom", "top": 3545, "height": 3827, "client": 282, "box": [700, 982]}],
-                                                  "blocks": [{"tk": "XLU", "box": [1100, 1394]}]}).encode()), page="p1", now_ms=base + d_, state=st_)
+                                                  "blocks": [{"tk": "XLU", "box": [1100, 1394]}]}).encode()), page="p1", now_ms=base + d_, state=st_, hours=4)   # a ring of the rig's own making names its hours
         x_ = {"ok": False, "name": "a step: that failed", "note": "what it computed", "secs": 3.6, "began": base - 4000, "at": base - 400, "browser": b_}
         got_ = keep_red(x_, 1, st_, Path(td) / "run.red", now_ms=base)
         d_ = Path(td) / "run.red" / "01-a-step-that-failed"
