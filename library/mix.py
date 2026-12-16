@@ -708,16 +708,16 @@ def _selftest():
         p = Path(td) / "mixes.json"
         strat_was = SS_store.PATH
         SS_store.PATH = Path(td) / "sleeves.json"
-        SS_store.PATH.write_text(json.dumps({"frontier \u00b7 ibs": {"spec": "rule:x"}, "bear": {"spec": "rule:x"}}), encoding="utf-8")
-        m = {"sleeves": [{"name": "frontier · ibs", "allocation": 1.0}, {"name": "bear", "allocation": 0.5}], "reset": "1M", "borrowing": 0.06}
-        save("the frontier", m, p)
+        SS_store.PATH.write_text(json.dumps({"ibs reversion": {"spec": "rule:x"}, "bear": {"spec": "rule:x"}}), encoding="utf-8")
+        m = {"sleeves": [{"name": "ibs reversion", "allocation": 1.0}, {"name": "bear", "allocation": 0.5}], "reset": "1M", "borrowing": 0.06}
+        save("sector leaders", m, p)
         got = every(p)
         m2 = dict(m, borrowing=0.05)
-        moved = rename("the frontier", "the frontier 2", m2, p)
+        moved = rename("sector leaders", "sector leaders 2", m2, p)
         save("other", m, p)
         chk("THE STORE: a mix saved under its name, read back whole; RENAMED it moves - the edited content under the new name, the old gone - in one write; a rename onto a saved name, or of a mix not saved, refused by name; deleted by name; a nameless save refused",
-            got == {"the frontier": m} and moved == {"the frontier 2": m2} and refused(lambda: rename("the frontier 2", "other", m2, p)) and refused(lambda: rename("nobody", "x", m2, p))
-            and delete("the frontier 2", p) == {"other": m} and delete("other", p) == {} and refused(lambda: save("", m, p)), (got, moved))
+            got == {"sector leaders": m} and moved == {"sector leaders 2": m2} and refused(lambda: rename("sector leaders 2", "other", m2, p)) and refused(lambda: rename("nobody", "x", m2, p))
+            and delete("sector leaders 2", p) == {"other": m} and delete("other", p) == {} and refused(lambda: save("", m, p)), (got, moved))
         chk("A MIX NAMES SAVED STRATEGIES: a sleeve not saved is refused at the save and at a rename, in its name", "nobody" in str(refused(lambda: save("x", dict(m, sleeves=[{"name": "nobody", "allocation": 1.0}]), p)))
             or refused(lambda: save("x", dict(m, sleeves=[{"name": "nobody", "allocation": 1.0}]), p)) and "x" not in every(p))
         SS_store.PATH = strat_was

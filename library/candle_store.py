@@ -903,7 +903,7 @@ def put_reply(size, session, since, asked_at, tickers, rows, root=None):
 def reply(size, root=None, at=None):
     """THE MARKET'S REPLY FOR THE SESSION UNDER WAY, as the file holds it: {session, since, asked, index (name -> [first row, past its last]), rows (mapped)} - or None when none was taken, on a frozen instance (the feed is not its) and once its
     session is settled in the pack (the store's own rows are the archive's then). The newest; AS OF `at`, THE MARKET'S WORD THROUGH THAT MOMENT: the latest reply whose reach (the moment it was asked less the feed's delay) does not pass it - a
-    moment that is a reply's reach reads that reply (2026-11-06, the sector map: a stretch cut at one reply's reach read one reply however many landed after it); a moment between two reaches the earlier (2026-11-07, the frontier mixes stood
+    moment that is a reply's reach reads that reply (2026-11-06, the sector map: a stretch cut at one reply's reach read one reply however many landed after it); a moment between two reaches the earlier (2026-11-07, a mix's runs stood
     60 s: the warm's and the probe's asks name the moment they began, a past moment inside the session under way, and the newest reply's reach passing it sent every name's day to its own feed ask - a reader reads the world and the market's
     kept replies, only the laying reads the feed); a moment before the session's first reply's reach, none. One stat an ask; read again when the pointer moved, the newer pointer when a sweep took the file from under it."""
     if XT.frozen():
