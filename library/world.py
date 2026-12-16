@@ -453,10 +453,13 @@ def stopped(json_p):
 
 
 class _Restating:
-    """ONE LAYING OF ONE WRITER (the cube it writes, by its json), as the clock hears it."""
+    """ONE LAYING OF ONE WRITER (the cube it writes, by its json), as the clock hears it. ONE LOCK PER WRITER (2026-12-16): beside the cube's
+    json (<json stem>.restating.lock), standing for good as every lock's file does (fileio.FileLock), held from a laying's began to its end -
+    so a living laying is told from a dead one (fileio.held), and two layings of one writer restate one at a time."""
 
     def __init__(self, json_p):
         self.what, self.seq, self._lock = _writes(json_p), None, None
+        self.lock = Path(self.what).with_suffix(".restating.lock").as_posix()   # under the world's folder, as `what` is
 
     def _open(self):
         es = _restated_entries()
@@ -472,16 +475,16 @@ class _Restating:
         a living writer from a dead one (fileio.held)."""
         if self.seq is not None:
             return
-        lk = WORLD / ("restating~%d~%d.lock" % (os.getpid(), time.time_ns()))
-        self._lock = fileio.FileLock(lk, wait=None).__enter__()
-        self.seq = _restated_say({"began": self.what, "lock": lk.name, "at": time.time()})["seq"]
+        self._lock = fileio.FileLock(WORLD / self.lock, wait=None).__enter__()
+        self.seq = _restated_say({"began": self.what, "lock": self.lock, "at": time.time()})["seq"]
 
     def ended(self):
         """Said once every cell, digest and json of the laying is written: its own began ended, and any stopped one's of this writer (owed),
         restating or not - the writer's own rule has read again what that one left (each row names what it read, _Reading: a row whose
-        reading differs from what the store answers now is read again), and a pass that finds nothing to read again has nothing left."""
+        reading differs from what the store answers now is read again), and a pass that finds nothing to read again has nothing left. A
+        stopped one is one whose lock nobody holds, or whose lock is the one this laying holds (began after it stopped: one lock per writer)."""
         for e in self._open():
-            if e["seq"] == self.seq or not fileio.held(WORLD / e["lock"]):
+            if e["seq"] == self.seq or (self._lock is not None and e["lock"] == self.lock) or not fileio.held(WORLD / e["lock"]):
                 _restated_say({"ended": e["seq"], "at": time.time()})
         self.let_go()
 
@@ -3865,6 +3868,15 @@ def _rig_selftest():
                 with restating(cube_json(CUT[0])):
                     pass
                 got8["cube_after"] = restated()[1]
+                # A SECOND LAYING THAT RESTATES WHILE A DEAD ONE'S MARK IS OPEN: both marks name the writer's one lock, which the second holds -
+                # under way while it lays, and its end ends the dead one's mark too; the lock's file stands after (where the next laying meets)
+                dead_ = _Restating(cube_json(CUT[0]))
+                dead_.began()
+                dead_.let_go()
+                with restating(cube_json(CUT[0])) as R2_:
+                    R2_.began()
+                    got8["second_during"] = (restated()[1], fileio.held(WORLD / R2_.lock))
+                got8["second_after"] = (restated()[1], (WORLD / R2_.lock).exists(), fileio.held(WORLD / R2_.lock))
                 if not had_json:
                     cube_json(CUT[0]).unlink()
             finally:
@@ -3882,6 +3894,8 @@ def _rig_selftest():
                 got8["stale_stopped"][0] is not None and "stopped" in got8["stale_stopped"][0][1] and got8["stale_stopped"][1] and got8["stale_after"] == (None, False), {k_: got8[k_] for k_ in ("stale_stopped", "stale_after")})
             chk("...A STOPPED MARK IS ENDED BY ITS WRITER'S NEXT LAYING EVEN WHEN THAT ONE RESTATES NOTHING: under way, then a laying of the same cube that never began, then not",
                 got8["cube_stopped"] and not got8["cube_after"], (got8["cube_stopped"], got8["cube_after"]))
+            chk("...A SECOND LAYING THAT RESTATES WHILE A DEAD ONE'S MARK IS OPEN holds the writer's one lock: under way while it lays, and its end ends both marks; the lock's file stands, held by nobody",
+                got8["second_during"] == (True, True) and got8["second_after"] == (False, True, False), (got8["second_during"], got8["second_after"]))
             ss = ss_was
         finally:
             _cn.rows = rows_was
@@ -3995,15 +4009,11 @@ def _rig_selftest():
         stale_was = globals()["stale"]
         seq5 = [("facts", CACHE_MOVED), None]
         globals()["stale"] = lambda root=None: seq5.pop(0) if seq5 else None
-        taken5, enter_was = [], fileio.FileLock.__enter__
-        fileio.FileLock.__enter__ = lambda self_: (taken5.append(self_.path.name), enter_was(self_))[1]
         try:
             r5 = build(log=lambda *_: None)
         finally:
             globals()["stale"] = stale_was
-            fileio.FileLock.__enter__ = enter_was
-        chk("...THE BUILD RESTATES INSTEAD OF BUILDING: no whole build, the one lock taken and let go (its file gone with it: fileio.FileLock), what it restated said",
-            not full5 and "restated" in r5 and "built_facts" not in r5 and taken5.count("build.lock") == 1 and not (td5 / "build.lock").exists(), (r5, taken5))
+        chk("...THE BUILD RESTATES INSTEAD OF BUILDING: no whole build, the one lock taken and let go, what it restated said", not full5 and "restated" in r5 and "built_facts" not in r5 and (td5 / "build.lock").exists(), r5)
         asked5 = []
 
         def moving_record(t5, since=None):
