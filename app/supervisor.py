@@ -3029,33 +3029,55 @@ def _probe_rig(check, tmp):
     check("...and an hour of the release that raised it holding no ask over the standard ends it", "service level missed" not in q.events(now=now))
     answering[0] = None
     check("...none answering, nothing judged", q.service_level(now=now)["asks"] == 0 and "service level missed" not in q.events(now=now))
-    # still 16.9 s on 360db65 at 14:31, and 0.27 s on 8eb7c3e from 14:48.
+    # A DAY REPLAYED (an invented day, made here: the shape of a slow route the probe once let stand): five releases landing one after another,
+    # each minute's asks of the server named by the release its process ran, the route of its slowest ask carrying the asks over the standard; the
+    # on the fifth from 11:07. Its own asks count: the third's reach 20 in an hour only at 10:01.
     import datetime as _dt
-    jst = lambda hms: float(_dt.datetime.strptime("2026-11-06 " + hms, "%Y-%m-%d %H:%M:%S").replace(tzinfo=_dt.timezone(_dt.timedelta(hours=9))).timestamp())
-    replay = HERE / "slo_rig_2026-11-06.jsonl"
-    codes = {d["code"][:7]: d["code"] for d in (json.loads(x) for x in replay.read_text(encoding="utf-8").splitlines() if x.strip())}
-    landed = [(jst("10:13:57"), codes["6ba734e"]), (jst("12:51:06"), codes["4183cbe"]), (jst("13:04:59"), codes["39003ff"]), (jst("14:21:08"), codes["360db65"]), (jst("14:48:17"), codes["8eb7c3e"])]
+    at = lambda hms: float(_dt.datetime.strptime("2026-01-05 " + hms, "%Y-%m-%d %H:%M:%S").replace(tzinfo=_dt.timezone.utc).timestamp())
+    codes = {k * 7: k * 40 for k in "12345"}
+    day = []
+
+    def minute(hm, code, routes):
+        slow = max(routes.items(), key=lambda kv: kv[1][2])
+        day.append({"minute": at(hm + ":00"), "pid": 4242, "code": codes[code * 7], "asks": sum(v[0] for v in routes.values()), "over": sum(v[1] for v in routes.values()),
+                    "slowest": slow[1][2], "path": slow[0], "routes": {k_: list(v) for k_, v in routes.items()}})
+    for k in range(2, 7):
+        minute("09:%02d" % k, "1", {"/chart": (1, 0, 0.4)})
+    for k in range(11, 19):
+        minute("09:%02d" % k, "2", {"/map": (1, 0, 0.6)})
+    for k in range(21, 56, 5):
+        minute("09:%02d" % k, "3", {"/chart": (1, 0, 0.5)})
+    for k in range(56, 91):
+        minute("%02d:%02d" % (9 + k // 60, k % 60), "3", {"/chart": (1, 0, 0.5), "/books": (2, 2, 17.0 + (k % 7) / 10)})
+    for k in range(41, 59):
+        minute("10:%02d" % k, "4", {"/books": (1, 1, 16.9)} if k == 50 else {"/chart": (1, 0, 0.4)})
+    minute("11:07", "5", {"/books": (2, 0, 0.27), "/chart": (1, 0, 0.3)})
+    for k in range(10, 59, 4):
+        minute("11:%02d" % k, "5", {"/chart": (1, 0, 0.3)})
+    replay = tmp / "slo_day.jsonl"
+    replay.write_text("\n" + "\n".join(json.dumps(x) for x in day) + "\n", encoding="utf-8")
+    landed = [(at("08:50:00"), codes["1111111"]), (at("09:10:30"), codes["2222222"]), (at("09:20:15"), codes["3333333"]), (at("10:40:08"), codes["4444444"]), (at("11:07:17"), codes["5555555"])]
     clock = [0.0]
     on = lambda: [c for t_, c in landed if t_ <= clock[0]][-1]
     kept_replay = tmp / "slo_kept_replay.json"
     r = Probe(front=1, ask=lambda path: R(secs=0.1, status=200, code="c1", made="0"), things=[], answering=on, slo=replay, kept=kept_replay)
-    moments = sorted({jst("12:41:00") + 60 * k for k in range(180)} | {jst("14:21:08"), jst("14:48:17"), jst("15:28:18")})
+    moments = sorted({at("09:01:00") + 60 * k for k in range(180)} | {at("10:40:08"), at("11:07:17"), at("11:47:18")})
     seen, restarted = {}, None
     for t_ in moments:
         clock[0] = t_
-        if t_ == jst("14:30:00"):                                    # the supervisor restarted while the alert is held: a new probe, the same kept file
+        if t_ == at("10:45:00"):                                     # the supervisor restarted while the alert is held: a new probe, the same kept file
             r = Probe(front=1, ask=lambda path: R(secs=0.1, status=200, code="c1", made="0"), things=[], answering=on, slo=replay, kept=kept_replay)
             restarted = r.standing
         seen[t_] = r.events(now=t_).get("service level missed")
     raised = min(t_ for t_ in moments if seen[t_])
-    held = [t_ for t_ in moments if jst("14:21:08") <= t_ < jst("14:49:00")]
-    after = [t_ for t_ in moments if t_ >= jst("14:49:00")]
-    check("THE DAY REPLAYED, 2026-11-06: RAISED at 13:45 from 39003ff's own asks (/books), and not a minute before",
-          raised == jst("13:45:00") and "/books" in seen[raised] and codes["39003ff"][:7] in seen[raised], (raised, seen.get(raised)))
-    check("...HELD THROUGH 360db65 (landed 14:21:08 with no asks; /books still 16.9 s at 14:31), saying so, and through a restart of the supervisor",
+    held = [t_ for t_ in moments if at("10:40:08") <= t_ < at("11:08:00")]
+    after = [t_ for t_ in moments if t_ >= at("11:08:00")]
+    check("A DAY REPLAYED: RAISED at 10:01 from the third release's own asks (/books), and not a minute before",
+          raised == at("10:01:00") and "/books" in seen[raised] and codes["3333333"][:7] in seen[raised], (raised, seen.get(raised)))
+    check("...HELD THROUGH the fourth (landed 10:40:08 with no asks; /books still 16.9 s at 10:50), saying so, and through a restart of the supervisor",
           all(seen[t_] and "held" in seen[t_] for t_ in held) and bool(restarted) and restarted.get("route") == "/books", [(t_, (seen[t_] or "")[-90:]) for t_ in held[:3]])
-    check("...CLEARED once 8eb7c3e's first minute serving /books within the standard (14:48) has ended, and calm after it - at 15:28:18 too, where the rolling hour over two releases alerted on 14:31's ask",
-          not any(seen[t_] for t_ in after) and seen[jst("15:28:18")] is None and not (kept_replay.read_text(encoding="utf-8") if kept_replay.exists() else "").strip("{} \n"), [(t_, seen[t_]) for t_ in after if seen[t_]][:3])
+    check("...CLEARED once the fifth's first minute serving /books within the standard (11:07) has ended, and calm after it - at 11:47:18 too, where a rolling hour over two releases would alert on 10:50's ask",
+          not any(seen[t_] for t_ in after) and seen[at("11:47:18")] is None and not (kept_replay.read_text(encoding="utf-8") if kept_replay.exists() else "").strip("{} \n"), [(t_, seen[t_]) for t_ in after if seen[t_]][:3])
 
 
 def _ends_rig(check, tmp, slog):
