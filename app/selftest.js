@@ -6772,7 +6772,7 @@
       const words = [P, E4, S12, R, SR].map(indLabel), shown = $("indChips").innerText, noDollar = words.every(w => !w.includes("$")) && !shown.includes("$");   // no chip word on the page carries a saved line's $name
       const pane = () => [...$("stockBody").querySelectorAll("svg")].find(s2 => s2.dataset.ylog === "1" && s2 !== $("priceChart"));
       let paths = [];
-      await until(() => { paint(); const p2 = pane(); paths = p2 ? [...p2.querySelectorAll("path.pline")] : []; return paths.some(e => (e.getAttribute("data-line") || "").includes("EMA 4")) && paths.some(e => (e.getAttribute("data-line") || "").includes("SMA 12")); }, 180000);
+      await until(() => { paint(); const p2 = pane(); paths = p2 ? [...p2.querySelectorAll("path.pline")] : []; return ["EMA 4", "SMA 12"].every(w => paths.some(e => (e.getAttribute("data-line") || "").includes(w) && e.getAttribute("data-base") != null)); }, 180000);
       const by = {};
       for (const e of paths) { const nm = e.getAttribute("data-line") || "", tk = nm.split(" ")[0]; (by[tk] = by[tk] || []).push({ nm, base: e.getAttribute("data-base"), dash: e.getAttribute("stroke-dasharray"), color: e.getAttribute("stroke") }); }
       const members = Object.keys(by).filter(tk => by[tk].some(x => x.nm.includes("EMA 4")));
