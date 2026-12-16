@@ -192,6 +192,12 @@
       await new Promise(r => setTimeout(r, 250)); paint();
     }
   };
+  const runOnView = async ms => {                   // THE RUN WHOSE TRADES THE CHART DRAWS, LANDED (2026-12-16): the charts keep a strategy's last landed trades while its next run comes (btLegs, said by the page), so a box standing is no proof of the new run - a step reads boxes and legs once the run on view itself (stratFrame's args at _btChartS) is there and not loading; its error ends the wait -> { ok, err }
+    let R = null;
+    const got = await until(() => { paint(); const F = stratFrame.value; R = F && F.args ? _btChartS.at(...F.args) : null; return !!R && !R.loading; }, ms);
+    const err = R && R.err ? String(R.err) : (got ? "" : "the run on view never landed in " + Math.round(ms / 1000) + " s");
+    return { ok: got && !err, err };
+  };
   const lands = async (p, ms) => { let done = false; p.then(() => { done = true; }, () => { done = true; }); await until(() => done, ms); return done; };   // a promise settled, within a wait's budget
   const frameNo = token => window[token] || 0;      // server-fed panes bump a frame counter (window.__mapFrame / __rankFrame) each time a RESOLVED frame draws — read to prove a redraw actually happened
   const awaitFrame = (predicate, ms) => until(predicate, ms || 8000);
@@ -9806,12 +9812,11 @@
       await savedLoad(); paint();
       if (!(await until(() => [...$("strategy").options].some(o => o.value === "saved:" + nm && !o.disabled), 15000))) { throw new Error("the saved strategy is not offered"); }
       $("strategy").value = "saved:" + nm; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
-      let R = null;
-      const landed = await until(() => { paint(); const F = stratFrame.value; R = F && F.args ? _btChartS.at(...F.args) : null; return !!R && !R.loading && !R.err; }, 300000);
+      const onView = await runOnView(300000), landed = onView.ok;
       const marks = () => document.querySelectorAll("#stockBody rect.tbox, #stockBody rect.tstrip").length;
       const drawn = await until(() => { paint(); return !!document.querySelector("#priceChart") && marks() > 0 && !chartSays().includes("the strategy: "); }, 60000);
       ok = landed && drawn;
-      note = "its trades landed " + landed + (R && R.err ? " with an error: " + R.err : "") + " · the chart's svg " + !!document.querySelector("#priceChart") + ", trade marks " + marks() + ", the wait line '" + chartSays().slice(0, 120) + "' · drawn with its trades and no wait " + drawn;
+      note = "its trades landed " + landed + (onView.err ? " with an error: " + onView.err : "") + " · the chart's svg " + !!document.querySelector("#priceChart") + ", trade marks " + marks() + ", the wait line '" + chartSays().slice(0, 120) + "' · drawn with its trades and no wait " + drawn;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       setStrategy("none"); if (skWas !== "none" && !skWas.startsWith("saved:")) { setStrategy(skWas); }
@@ -11775,9 +11780,10 @@
         setStrategy("none"); flush(); setView({ a: null, b: "live", period: "max" }, true); viewStrategy(S);
         const there = await until(() => { paint(); return tradedSubjects().some(x => x[2] === ID.AAPL); }, 900000);
         const paneA = () => [...$("stockBody").querySelectorAll(".cpane")].find(p => p.querySelector("b[data-tk]").dataset.tk === ID.AAPL);
-        const seen = there && await seeEach(b => b.querySelectorAll("rect.tbox").length > 0, 300000, [paneA()]);
+        const onView = there ? await runOnView(900000) : { ok: false, err: "AAPL never in the stack" };   // the run the boxes are of, landed: never the last one's boxes kept while it comes
+        const seen = onView.ok && await seeEach(b => b.querySelectorAll("rect.tbox").length > 0, 300000, [paneA()]);
         const boxes = paneA() ? [...paneA().querySelectorAll("rect.tbox")].map(r2 => r2.dataset.t) : [], run = (_btLegsBy && _btLegsBy.get(runKeyOf(ID.AAPL))) || [];
-        return { there, seen, boxes, run, ofRun: boxes.every(b => run.some(L => L.inT + " " + L.outT === b)) };
+        return { there, seen, err: onView.err, boxes, run, ofRun: boxes.every(b => run.some(L => L.inT + " " + L.outT === b)) };
       };
       const ch3 = await aaplRow(), legs3 = whole.legs.filter(L => L.ticker === ID.AAPL).length;
       const chartOk = ch3.there && ch3.seen && ch3.ofRun && ch3.boxes.length === legs3 && ch3.run.length === legs3;
@@ -11817,7 +11823,7 @@
       note = "slots asked after the universe, unfinished until typed " + slotsUnfinished + " · kind " + kindOk + " · empty list unfinished " + emptyUnfinished + " · unknown said " + unknownSaid + " · as written " + asWritten + " · said " + said + " · a typed NVDA resolved through the add button " + typedOn + " · " + n + " candles, whole vs the slot book by hand max diff " + maxDiff.toExponential(1)
         + " · one slot: " + whole1.legs.length + " of " + legsSum + " trades taken, said " + oneSlot
         + " · legs " + whole.legs.length + " = " + singles.map(s => s.legs.length).join("+") + " " + legsOk + " · held at the end " + JSON.stringify(heldEnd) + ", by hand " + (handNames.map(k => tickerOf(k)).join(", ") || "nothing") + " " + heldOk
-        + " · the strategy on view: AAPL's row draws the book's trades on it: " + ch3.boxes.length + " boxes = the book's " + legs3 + " (the chart's run " + ch3.run.length + ") " + chartOk + " · with one slot " + ch1.boxes.length + " boxes = the book's " + legs1 + " (the chart's run " + ch1.run.length + "), fewer than its own " + singles[0].legs.length + " " + chartOne;
+        + " · the strategy on view: AAPL's row draws the book's trades on it: " + ch3.boxes.length + " boxes = the book's " + legs3 + " (the chart's run " + ch3.run.length + (ch3.err ? ", its run: " + ch3.err : "") + ") " + chartOk + " · with one slot " + ch1.boxes.length + " boxes = the book's " + legs1 + " (the chart's run " + ch1.run.length + (ch1.err ? ", its run: " + ch1.err : "") + "), fewer than its own " + singles[0].legs.length + " " + chartOne;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { setStrategy("none"); panelOpen = panelOn; setView(viewWas, true); activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; }
     log(ok, NAME, note);
@@ -12613,7 +12619,8 @@
       const rowsSay = marked.length === E.filledAfter && marked.length === fillsAfter && markSaid;
       const shownNames = tradedSubjects().map(x => x[2]), inStack = names.filter(tk => shownNames.includes(tk));
       const paneOf = tk => [...$("stockBody").querySelectorAll(".cpane")].find(pn => pn.querySelector("b[data-tk]").dataset.tk === tk);
-      const seen = await seeEach(b => b.querySelectorAll("rect.tbox").length > 0, 600000, inStack.map(paneOf).filter(Boolean));
+      const onView = await runOnView(600000);                    // the chart's run of the strategy on view, landed: the boxes read are its trades, never the last run's kept while it comes
+      const seen = onView.ok && await seeEach(b => b.querySelectorAll("rect.tbox").length > 0, 600000, inStack.map(paneOf).filter(Boolean));
       const bad = [], per = [];
       let boxes = 0, matched = 0;
       for (const tk of inStack) {
@@ -12630,7 +12637,7 @@
         per.push(tk.split("@")[0] + " " + shut.length);
       }
       ok = whole && seen && !bad.length && matched === boxes && boxes > 20 && rows.length === boxes && inStack.length === shownNames.length && traded.every(t => inStack.includes(t)) && saysEnd && whole1 && rowsSay;
-      note = matched + " of " + boxes + " boxes match their rows; " + rows.length + " closed rows; the stack holds " + inStack.length + " of the " + traded.length + " funds the rows hold (" + shownNames.length + " panes); " + per.join(", ") + (bad.length ? " · " + bad.slice(0, 6).join(" · ") : "")
+      note = (onView.err ? "the run on view: " + onView.err + "; " : "") + matched + " of " + boxes + " boxes match their rows; " + rows.length + " closed rows; the stack holds " + inStack.length + " of the " + traded.length + " funds the rows hold (" + shownNames.length + " panes); " + per.join(", ") + (bad.length ? " · " + bad.slice(0, 6).join(" · ") : "")
         + " · the head says \"" + svText + "\" (values end " + nyLabel(lastEq) + ", window " + nyLabel(E.t1) + ", " + fillsAfter + " rows with a fill after) " + saysEnd + " · read whole " + whole1 + " (" + (sv ? sv.scrollWidth + " of " + sv.clientWidth + " px" : "no slot") + ")"
         + " · " + marked.length + " rows marked after the values' end (reply " + E.filledAfter + ", head " + fillsAfter + ", each said " + markSaid + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
