@@ -2507,7 +2507,7 @@ sys.path.insert(0, sys.argv[1])
 from pathlib import Path
 import derivations as D
 import strategy as S
-nm, dt, log, d, N = sys.argv[2], float(sys.argv[3]), sys.argv[4], Path(sys.argv[5]), 40
+nm, dt, log, d, N, go = sys.argv[2], float(sys.argv[3]), sys.argv[4], Path(sys.argv[5]), int(sys.argv[6]), Path(sys.argv[7])
 def make():
     for i in range(N):
         D.count(i, N)
@@ -2515,6 +2515,8 @@ def make():
         with open(log, "a") as f:
             f.write("%d %d %.4f\n" % (os.getpid(), i, time.time()))
     return ([(nm, [{"t_end": 1}])], None, "1D")
+while not go.exists():
+    time.sleep(0.01)                                   # started beside the others, it asks when told: its process's start is off its clock
 D.bind("job-give-%d" % os.getpid())
 t0 = time.perf_counter()
 S._shared_run(("give", nm), d / ("run_give_%s.json" % nm), make)
@@ -2526,61 +2528,77 @@ print("OUT " + json.dumps({"secs": secs, "end": time.time(), "pid": os.getpid()}
 
 
 def _rig_gives_way(chk):
-    """THE MACHINE'S WORK GIVES WAY IN THE MAKINGS' COUNT (2026-12-16, THE RUNS ARE MADE BEFORE A PERSON ASKS), two real processes on a hand
-    computer: a making standing below (a session's own, at a slow pace) half way through when a process above it (a person's) asks - (a) the same
-    run, (b) another run with the count full (a record whose peak no free memory holds) - lets go at its next count, takes no turn while the
-    one above waits, and the one above is answered no later than alone plus one COUNT_EVERY, one poll and the one below's step; (c) of equal
-    standing, nobody gives way."""
+    """THE MACHINE'S WORK GIVES WAY IN THE MAKINGS' COUNT (2026-12-16, THE RUNS ARE MADE BEFORE A PERSON ASKS), two real processes a try, every try
+    at once, each on a hand computer of its own (its count, its record, its runs): a making standing below (a session's own, 0.25 s a step)
+    caught with steps left when a process above it (a person's) asks - (a) the same run, (b) another run with the count full (a record whose peak
+    no free memory holds) - lets go at its next count, takes no turn while the one above waits, and the one above is answered no later than
+    alone (beside the same load) plus one COUNT_EVERY, one poll and the one below's step; (c) of equal standing, nobody gives way."""
     import os
     import subprocess
     import sys
     import env
     home = paths.stand_rig("orchard-gives-way-")
-    d = home / "runs"
-    d.mkdir()
-    paths.MAKINGS.mkdir(parents=True, exist_ok=True)
-    fileio.write_json(paths.MAKING, {"peak": 10 ** 18, "born": "measure"})   # the count full: no free memory holds a second making
     lib = str(Path(__file__).resolve().parent)
-    slow, fast, poll = 0.25, 0.02, 0.5
+    slow, fast, poll, n_, tries_ = 0.25, 0.02, 0.5, 12, 5
 
-    def child(nm, standing, dt, log):
-        return subprocess.Popen([sys.executable, "-c", _GIVE_CHILD, lib, nm, str(dt), str(log), str(d)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, env=dict(os.environ, ORCHARD_PRIORITY=standing))
+    def computer(tag):
+        c_ = home / tag
+        (c_ / "computer" / "makings").mkdir(parents=True)
+        (c_ / "runs").mkdir()
+        fileio.write_json(c_ / "computer" / "making.json", {"peak": 10 ** 18, "born": "measure"})   # the count full: no free memory holds a second making
+        return c_
+
+    def child(c_, nm, standing, dt, go):
+        return subprocess.Popen([sys.executable, "-c", _GIVE_CHILD, lib, nm, str(dt), str(c_ / "log.txt"), str(c_ / "runs"), str(n_), str(go)],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                env=dict(os.environ, ORCHARD_PRIORITY=standing, ORCHARD_COMPUTER=str(c_ / "computer")))
 
     def out_of(p_):
-        o, e = p_.communicate(timeout=180)
+        o, e = p_.communicate(timeout=120)
         got = [ln_ for ln_ in o.splitlines() if ln_.startswith("OUT ")]
         return json.loads(got[-1][4:]) if got else {"error": (e or o)[-400:], "secs": 99, "end": 0, "pid": -1}
 
-    def steps(log):
-        return [(int(a_), int(i_), float(t_)) for a_, i_, t_ in (ln_.split() for ln_ in log.read_text().splitlines())] if log.exists() else []
-
-    def one_try(tag, low_nm, high_nm, high):
-        log = home / ("log_%s.txt" % tag)
-        low = child(low_nm, env.SESSION, slow, log)
-        t0 = time.time()
-        while len(steps(log)) < 20:
-            if time.time() - t0 > 90 or low.poll() is not None:
-                raise RuntimeError("the rig never saw the making below half way: %s" % (low.communicate()[1] or "")[-400:])
-            time.sleep(0.01)
-        a_ = out_of(child(high_nm, high, fast, log))
-        b_ = out_of(low)
-        st = steps(log)
+    def steps(c_):
+        f_ = c_ / "log.txt"
+        return [(int(a_), int(i_), float(t_)) for a_, i_, t_ in (ln_.split() for ln_ in f_.read_text().splitlines())] if f_.exists() else []
+    tries = []
+    for case, k in [("a", k) for k in range(tries_)] + [("b", k) for k in range(tries_)] + [("c", 0)]:
+        c_ = computer("%s%d" % (case, k))
+        low = child(c_, "run", env.SESSION, slow, c_ / "go_low")
+        high = child(c_, "run" if case != "b" else "other", env.SESSION if case == "c" else env.FOREGROUND, fast, c_ / "go_high")
+        (c_ / "go_low").write_text("")
+        tries.append((case, c_, low, high))
+    alones = []
+    for k in range(3):
+        c_ = computer("alone%d" % k)
+        alones.append(child(c_, "alone", env.FOREGROUND, fast, home / "go_alone"))
+    t0 = time.time()
+    waiting = list(tries)
+    while waiting and time.time() - t0 < 90:                 # each one above asks once the one below has made its second step: caught with steps left
+        for t_ in list(waiting):
+            if len(steps(t_[1])) >= 2:
+                (t_[1] / "go_high").write_text("")
+                waiting.remove(t_)
+        time.sleep(0.01)
+    (home / "go_alone").write_text("")                        # alone, beside the same load
+    alone = max(out_of(p_)["secs"] for p_ in alones)
+    bound = alone + fileio.COUNT_EVERY + poll + slow
+    done = []
+    for case, c_, low, high in tries:
+        a_, b_ = out_of(high), out_of(low)
+        st = steps(c_)
         mine = [t_ for p_, _i, t_ in st if p_ == a_["pid"]]
         between = [t_ for p_, _i, t_ in st if p_ == b_["pid"] and mine and min(mine) < t_ < a_["end"]]
-        return a_, b_, len(mine), len(between), len([1 for p_, _i, _t in st if p_ == b_["pid"]])
-    alone = out_of(child("alone", env.FOREGROUND, fast, home / "log_alone.txt"))
-    bound = alone["secs"] + fileio.COUNT_EVERY + poll + slow
-    for case, same in (("a", True), ("b", False)):
-        tries = [one_try("%s%d" % (case, k), "%s%d" % (case, k), "%s%d" % (case, k) if same else "%s%d-other" % (case, k), env.FOREGROUND) for k in range(5)]
-        chk("THE MACHINE'S WORK GIVES WAY IN THE COUNT, (%s) %s: at each of 5 tries the one above is answered in %s s - no later than alone (%.2f s) plus one COUNT_EVERY, one poll "
-            "and the one below's step (%.2f s) - and the one below steps %s times between the one above's first step and its end (none)"
-            % (case, "the same run" if same else "another run, the count full", [round(a_["secs"], 2) for a_, *_r in tries], alone["secs"], bound,
-               [n_ for *_r, n_, _all in tries]),
-            all(a_["secs"] <= bound and n_ == 0 and mine_ == 40 and "error" not in b_ for a_, b_, mine_, n_, _all in tries), tries)
-    a_, b_, mine_, _n, all_ = one_try("c", "c", "c", env.SESSION)
-    chk("...(c) OF EQUAL STANDING NOBODY GIVES WAY: the second asker of the same run waits for the first's making whole (%d of 40 steps the first's, %d its own)" % (all_, mine_),
-        all_ == 40 and mine_ == 0 and "error" not in a_ and "error" not in b_, (a_, b_, mine_, all_))
+        done.append((case, a_, b_, len(mine), len(between), len([1 for p_, _i, _t in st if p_ == b_["pid"]])))
+    for case, what in (("a", "the same run"), ("b", "another run, the count full")):
+        ts = [t_ for t_ in done if t_[0] == case]
+        chk("THE MACHINE'S WORK GIVES WAY IN THE COUNT, (%s) %s: at each of %d tries at once the one above is answered in %s s - no later than alone beside them (%.2f s) "
+            "plus one COUNT_EVERY, one poll and the one below's step (%.2f s) - and the one below steps %s times between the one above's first step and its end (none)"
+            % (case, what, len(ts), [round(a_["secs"], 2) for _c, a_, *_r in ts], alone, bound, [n_b for *_r, n_b, _all in ts]),
+            not waiting and all(a_["secs"] <= bound and n_b == 0 and mine_ == n_ and "error" not in b_ for _c, a_, b_, mine_, n_b, _all in ts), ts)
+    _c, a_, b_, mine_, _n, all_ = [t_ for t_ in done if t_[0] == "c"][0]
+    chk("...(c) OF EQUAL STANDING NOBODY GIVES WAY: the second asker of the same run waits for the first's making whole (%d of %d steps the first's, %d its own)" % (all_, n_, mine_),
+        all_ == n_ and mine_ == 0 and "error" not in a_ and "error" not in b_, (a_, b_, mine_, all_))
 
 
 def _rig_turn_files(chk):
