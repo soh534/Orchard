@@ -3028,10 +3028,13 @@
 
   // A MOMENT IS A WHOLE MILLISECOND (2026-12-16, live's log: 17 asks refused with a 500 - t0=1796782594892.2002): the page's now runs on its
   // own elapsed time, which has fractions; a live window's length read from it widened a bare side by a fraction. The suite's own server
-  // stands still, so the step makes the page's clock move (said through clockSaid, its one writer) at the open of the world's last trading day
-  // after a weekend, a live window from there: its first stretch holds no candle before the window and is widened. Every ask whole, every one 200.
+  // stands still, so the step makes the page's clock move (said through clockSaid, its one writer) from the end of the world's last trading day
+  // after a weekend. THE FACT AT ITS BIRTH: instanceNow read at many ticks of the page's elapsed time - some of them with a fraction since the
+  // clock was said (none met is a fail) - each reading whole. THE ASK: a live window from that day's start, its first stretch holding no candle
+  // before the window, is widened; every ask whole, every one 200.
   await step("the page's now is a whole millisecond: with its clock moving, a live window widened before it asks in whole moments, each answered", async () => {
-    const realFetch = window.fetch, realClock = _clock, asks = [], wasView = { a: view.a, b: view.b, res: view.res }, wasTk = selectedTicker, tk = ID.AAPL;
+    let readings = 0, fracTicks = 0;
+    const broken = [], realFetch = window.fetch, realClock = _clock, asks = [], wasView = { a: view.a, b: view.b, res: view.res }, wasTk = selectedTicker, tk = ID.AAPL;
     let k = dates.length - 1;
     while (k > 0 && Date.parse(dates[k]) - Date.parse(dates[k - 1]) < 3 * 864e5) { k--; }   // the newest trading day after a weekend
     try {
@@ -3045,6 +3048,16 @@
       };
       exitStack(); _dockOpen.chart = true; selectedTicker = tk;
       clockSaid({ now: _calT.post[k], frozen: false });                        // the page's clock moves, from that day's end
+      const seen = _clock.seen, tR = performance.now();
+      while (fracTicks < 20 && performance.now() - tR < 200) {                 // a reading counts only when one tick holds it: the elapsed time read on both sides of it alike
+        const e0 = performance.now(), v = instanceNow(), e1 = performance.now();
+        if (e0 === e1) {
+          const el = e0 - seen;
+          readings++;
+          if (Math.abs(el - Math.round(el)) > 0.01) { fracTicks++; }
+          if (!Number.isInteger(v)) { broken.push(v); }
+        }
+      }
       setView({ a: _calT.pre[k], b: "live", period: null, res: "5m" }, true); paint();
       await until(() => { paint(); return asks.length >= 2 && asks.every(r => r.status != null); }, 8000);
     } finally {
@@ -3053,9 +3066,10 @@
       selectedTicker = wasTk; setView(wasView, true); paint();
     }
     const moments = asks.map(r => (r.u.match(/[?&]t[01]=[^&]*/g) || []).map(x => x.split("=")[1])), whole = moments.every(m => m.every(v => /^\d+$/.test(v)));
-    const ok = k > 0 && asks.length >= 2 && whole && asks.every(r => r.status === 200);
+    const born = fracTicks > 0 && broken.length === 0;
+    const ok = k > 0 && born && asks.length >= 2 && whole && asks.every(r => r.status === 200);
     log(ok, "the page's now is a whole millisecond: with its clock moving, a live window widened before it asks in whole moments, each answered",
-        "from " + (k > 0 ? dates[k] : "NO DAY AFTER A WEEKEND") + " · " + asks.length + " asks (" + (asks.length >= 2 ? "widened" : "NEVER WIDENED") + "): " + asks.map((r, i) => moments[i].join("..") + " " + r.status).join(", "));
+        "from " + (k > 0 ? dates[k] : "NO DAY AFTER A WEEKEND") + " · the now read at " + readings + " ticks, " + fracTicks + " with a fraction elapsed" + (fracTicks ? "" : " (NONE MET: NOTHING PROVEN)") + ", " + (broken.length ? broken.length + " NOT WHOLE, e.g. " + broken.slice(0, 2).join(", ") : "every one whole") + " · " + asks.length + " asks (" + (asks.length >= 2 ? "widened" : "NEVER WIDENED") + "): " + asks.map((r, i) => moments[i].join("..") + " " + r.status).join(", "));
   });
 
   // 15 — earnLine doctrine: every absence EXPLAINED (rigged records with known-by-construction output).
