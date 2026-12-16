@@ -81,7 +81,7 @@ NOT_SETTLED, NOT_ASKED, AWAITING = "not settled", "not asked yet", "awaiting the
 
 # ---------------------------------------------------------------- the fetcher --------------------------------
 class Polygon:
-    """The real fetcher: four questions asked of Polygon. A fake with the same four methods drives the selftest."""
+    """The real fetcher: five questions asked of Polygon. A fake with the same five methods (_Fake) drives the rigs."""
 
     def __init__(self, key=None):
         self.key = key or pf.key()
@@ -926,6 +926,17 @@ class _Fake:
             return {"name": f"{ticker} Inc.", "type": "CS", "cik": f"{j:010d}", "sic_code": "7372"}, True
         return {"name": f"{ticker} Inc.", "type": "CS" if ticker != "SPY" else "ETF", "weighted_shares_outstanding": 1e6 * j,
                 "share_class_shares_outstanding": 1e6 * j, "cik": f"{j:010d}", "sic_code": "7372"}, True
+
+    def identity(self, ticker, date):
+        """WHO THE TICKER WAS ON A DATE (Polygon.identity): in this world each name is one security for good - its id and its company
+        number from its place in the list, and nothing more (its name and type are reference facts, reference()'s); {} for a name the
+        world does not hold."""
+        self.calls.append(("identity", ticker, date))
+        pt = ticker.replace("-", ".")
+        if pt not in self.tickers:
+            return {}
+        j = self.tickers.index(pt) + 1
+        return {"composite_figi": "FAKEFIGI%04d" % j, "cik": f"{j:010d}"}
 
 
 def _selftest():

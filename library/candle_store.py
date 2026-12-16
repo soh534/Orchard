@@ -123,22 +123,25 @@ def archive_size(size):
     return hit
 
 
-_SIZES = {}                                       # str(root) -> (when it was read, the sizes): the folders of the archive, asked of the disk at most a minute apart (2026-11-04: a pass over 521 names asked it 15,000 times, 47,000 file checks, half a clock's step at the live edge)
+_SIZES = {}                                       # str(root) -> (the archive folder's mtime when read, the sizes): its size folders read again only when a folder came or went - never a clock's guess (2026-12-17: a minute's memo kept a size the archive had just gained unseen; 2026-11-04: unmemoized, a pass over 521 names made 47,000 file checks)
 
 
 def sizes(arch=None):
     """The size values the archive holds packs of (Polygon's records, named as sizes)."""
     root = Path(arch) if arch is not None else paths.ARCHIVE
+    try:
+        key = os.stat(root).st_mtime_ns                                # a size folder made or removed moves its parent's mtime
+    except OSError:
+        key = None
     hit = _SIZES.get(str(root))
-    now = time.monotonic()
-    if hit is not None and now - hit[0] < 60.0:
+    if hit is not None and hit[0] == key:
         return hit[1]
     out = []
     for k, v in pf.SIZES.items():
         if (root / k).exists():
             out.append(XT.size_named(*v))
     out = sorted(out)
-    _SIZES[str(root)] = (now, out)
+    _SIZES[str(root)] = (key, out)
     return out
 
 
