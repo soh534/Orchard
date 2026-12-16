@@ -15,7 +15,7 @@ took the position out - IBKR cancels the other of the pair); a child whose paren
 brings its children); a parent whose whole quantity filled in pieces. What is NOT drifted: a trailing stop's moving trigger; a
 market-on-open's price; a child's quantity (IBKR keeps the pair's).
 
-The SPHB paper book carried two children of Thursday's re-entry beside Friday's exits for three sessions; both sets sold on the
+A paper book carried two children of Thursday's re-entry beside Friday's exits for three sessions; both sets sold on the
 same night. Every round through this, that set would have been cancelled at once.
 """
 import sys
@@ -113,49 +113,49 @@ def _selftest():
         nonlocal ok
         ok = ok and bool(cond)
         print(("PASS " if cond else "FAIL "), nm, note)
-    buy = {"ticker": "HOOD", "side": "BUY", "type": "STP", "level": 123.0, "qty": 16, "why": "reentry", "coid": "b_HOOD_20260925_reentry",
+    buy = {"ticker": "GILD", "side": "BUY", "type": "STP", "level": 123.0, "qty": 16, "why": "reentry", "coid": "b_GILD_20260925_reentry",
            "children": [{"type": "TRAIL", "pct": 0.02, "floor": 123.0, "why": "trail"}, {"type": "STP", "level": 113.63, "why": "swing-end"}]}
-    trail = {"ticker": "SPHB", "side": "SELL", "type": "TRAIL", "level": 152.24, "qty": 657, "why": "trail", "pct": 0.0094, "coid": "b_SPHB_20260925_trail", "children": []}
-    tex = {"ticker": "SPHB", "side": "SELL", "type": "STP", "level": 147.9, "qty": 657, "why": "turn-exit", "coid": "b_SPHB_20260925_turnexit", "children": []}
+    trail = {"ticker": "ACME", "side": "SELL", "type": "TRAIL", "level": 52.24, "qty": 640, "why": "trail", "pct": 0.0094, "coid": "b_ACME_20260925_trail", "children": []}
+    tex = {"ticker": "ACME", "side": "SELL", "type": "STP", "level": 47.9, "qty": 640, "why": "turn-exit", "coid": "b_ACME_20260925_turnexit", "children": []}
     rows = expected([buy, trail, tex])
     chk("expected: a parent and its children with the adapter's client ids and levels (the trail child at the floor 123, the swing-end at its level), the position's two exits - the trail as the STOP the study means, at its level",
         [(r["coid"], r["side"], r["type"], round(r["level"], 2), r["qty"], r["parent"]) for r in rows] ==
-        [("b_HOOD_20260925_reentry", "BUY", "STP", 123.0, 16, None), ("b_HOOD_20260925_reentry_c0_trail", "SELL", "STP", 123.0, 16, "b_HOOD_20260925_reentry"), ("b_HOOD_20260925_reentry_c1_swingend", "SELL", "STP", 113.63, 16, "b_HOOD_20260925_reentry"),
-         ("b_SPHB_20260925_trail", "SELL", "STP", 152.24, 657, None), ("b_SPHB_20260925_turnexit", "SELL", "STP", 147.9, 657, None)], str(rows))
-    rj = expected([buy, trail, tex], judged={"b_HOOD_20260925_reentry"})
-    chk("an entry judged for the day (filled at its level): its children are not expected at the broker", [r["coid"] for r in rj] == ["b_HOOD_20260925_reentry", "b_SPHB_20260925_trail", "b_SPHB_20260925_turnexit"], str([r["coid"] for r in rj]))
+        [("b_GILD_20260925_reentry", "BUY", "STP", 123.0, 16, None), ("b_GILD_20260925_reentry_c0_trail", "SELL", "STP", 123.0, 16, "b_GILD_20260925_reentry"), ("b_GILD_20260925_reentry_c1_swingend", "SELL", "STP", 113.63, 16, "b_GILD_20260925_reentry"),
+         ("b_ACME_20260925_trail", "SELL", "STP", 52.24, 640, None), ("b_ACME_20260925_turnexit", "SELL", "STP", 47.9, 640, None)], str(rows))
+    rj = expected([buy, trail, tex], judged={"b_GILD_20260925_reentry"})
+    chk("an entry judged for the day (filled at its level): its children are not expected at the broker", [r["coid"] for r in rj] == ["b_GILD_20260925_reentry", "b_ACME_20260925_trail", "b_ACME_20260925_turnexit"], str([r["coid"] for r in rj]))
     L = lambda coid, side, typ, lvl, qty: Order(ticker=coid.split("_")[1], side=side, type=typ, level=lvl, qty=qty, why="", coid=coid)
-    live_ok = [L("b_HOOD_20260925_reentry", "BUY", "Stop", 123.0, 16), L("b_HOOD_20260925_reentry_c0_trail", "SELL", "Stop", 123.0, 16), L("b_HOOD_20260925_reentry_c1_swingend", "SELL", "Stop", 113.63, 16),
-               L("b_SPHB_20260925_trail", "SELL", "Stop", 152.24, 657), L("b_SPHB_20260925_turnexit", "SELL", "Stop", 147.9, 657)]
-    d = orders_diff(rows, live_ok, {}, {"SPHB": 657})
+    live_ok = [L("b_GILD_20260925_reentry", "BUY", "Stop", 123.0, 16), L("b_GILD_20260925_reentry_c0_trail", "SELL", "Stop", 123.0, 16), L("b_GILD_20260925_reentry_c1_swingend", "SELL", "Stop", 113.63, 16),
+               L("b_ACME_20260925_trail", "SELL", "Stop", 52.24, 640), L("b_ACME_20260925_turnexit", "SELL", "Stop", 47.9, 640)]
+    d = orders_diff(rows, live_ok, {}, {"ACME": 640})
     chk("in sync: nothing extra, nothing missing, nothing drifted", d == {"extra": [], "missing": [], "drifted": []}, str(d))
-    dt = orders_diff(rows, live_ok[:3] + [L("b_SPHB_20260925_trail", "SELL", "TRAILING_STOP", 150.26, 657), live_ok[4]], {}, {"SPHB": 657})
-    chk("a trailing order resting where the study's fixed stop belongs is drifted - re-placed as the stop (the 09-28 exit: 151.69 by the rule, 150.11 by IBKR's trail)", dt["drifted"] == ["b_SPHB_20260925_trail"] and not dt["extra"] and not dt["missing"], str(dt))
-    stale = live_ok + [L("b_SPHB_20260924a6_reentry_c0_trail", "SELL", "Stop", 150.72, 657), L("b_SPHB_20260924a6_reentry_c1_swingend", "SELL", "Stop", 147.82, 657)]
-    d = orders_diff(rows, stale, {}, {"SPHB": 657})
-    chk("THE STALE CHILDREN (Thursday's re-entry beside Friday's exits): extra, to be cancelled", d["extra"] == ["b_SPHB_20260924a6_reentry_c0_trail", "b_SPHB_20260924a6_reentry_c1_swingend"] and not d["missing"] and not d["drifted"], str(d))
-    d = orders_diff(rows, [o for o in live_ok if not o.coid.startswith("b_HOOD")], {}, {"SPHB": 657})
-    chk("a parent gone without a fill is missing - its children are not listed twice (the parent's re-placement brings them)", d["missing"] == ["b_HOOD_20260925_reentry"] and not d["extra"], str(d))
-    d = orders_diff(rows, [o for o in live_ok if o.coid != "b_HOOD_20260925_reentry"], {"b_HOOD_20260925_reentry": 16}, {"SPHB": 657, "HOOD": 16})
+    dt = orders_diff(rows, live_ok[:3] + [L("b_ACME_20260925_trail", "SELL", "TRAILING_STOP", 50.26, 640), live_ok[4]], {}, {"ACME": 640})
+    chk("a trailing order resting where the study's fixed stop belongs is drifted - re-placed as the stop (the 09-28 exit: 51.69 by the rule, 50.11 by IBKR's trail)", dt["drifted"] == ["b_ACME_20260925_trail"] and not dt["extra"] and not dt["missing"], str(dt))
+    stale = live_ok + [L("b_ACME_20260924a6_reentry_c0_trail", "SELL", "Stop", 50.72, 640), L("b_ACME_20260924a6_reentry_c1_swingend", "SELL", "Stop", 47.82, 640)]
+    d = orders_diff(rows, stale, {}, {"ACME": 640})
+    chk("THE STALE CHILDREN (Thursday's re-entry beside Friday's exits): extra, to be cancelled", d["extra"] == ["b_ACME_20260924a6_reentry_c0_trail", "b_ACME_20260924a6_reentry_c1_swingend"] and not d["missing"] and not d["drifted"], str(d))
+    d = orders_diff(rows, [o for o in live_ok if not o.coid.startswith("b_GILD")], {}, {"ACME": 640})
+    chk("a parent gone without a fill is missing - its children are not listed twice (the parent's re-placement brings them)", d["missing"] == ["b_GILD_20260925_reentry"] and not d["extra"], str(d))
+    d = orders_diff(rows, [o for o in live_ok if o.coid != "b_GILD_20260925_reentry"], {"b_GILD_20260925_reentry": 16}, {"ACME": 640, "GILD": 16})
     chk("a parent that filled is not missing; its children rest and are expected", d == {"extra": [], "missing": [], "drifted": []}, str(d))
-    d = orders_diff(rows, [o for o in live_ok if not o.coid.startswith("b_SPHB")], {"b_SPHB_20260925_trail": 657}, {})
+    d = orders_diff(rows, [o for o in live_ok if not o.coid.startswith("b_ACME")], {"b_ACME_20260925_trail": 640}, {})
     chk("an exit that filled took the position out: neither it nor its pair (IBKR cancelled it) is missing", d == {"extra": [], "missing": [], "drifted": []}, str(d))
-    part = [o for o in live_ok]; part[0] = L("b_HOOD_20260925_reentry", "BUY", "Stop", 123.0, 6)
-    d = orders_diff(rows, part, {"b_HOOD_20260925_reentry": 10}, {"HOOD": 10, "SPHB": 657})
+    part = [o for o in live_ok]; part[0] = L("b_GILD_20260925_reentry", "BUY", "Stop", 123.0, 6)
+    d = orders_diff(rows, part, {"b_GILD_20260925_reentry": 10}, {"GILD": 10, "ACME": 640})
     chk("a parent filled in part: the remaining quantity resting is right, not a drift (re-placing it would buy the filled part again)", d["drifted"] == [] and d["missing"] == [], str(d))
-    moved = [o for o in live_ok]; moved[4] = L("b_SPHB_20260925_turnexit", "SELL", "Stop", 146.0, 657); moved[0] = L("b_HOOD_20260925_reentry", "BUY", "Stop", 123.0, 20)
-    d = orders_diff(rows, moved, {}, {"SPHB": 657})
-    chk("a stop resting at another level or another quantity is drifted", sorted(d["drifted"]) == ["b_HOOD_20260925_reentry", "b_SPHB_20260925_turnexit"], str(d))
-    child_moved = [o for o in live_ok]; child_moved[2] = L("b_HOOD_20260925_reentry_c1_swingend", "SELL", "Stop", 110.0, 16)
-    d = orders_diff(rows, child_moved, {}, {"SPHB": 657})
-    chk("a child resting at another level is drifted - with the type as IBKR reports it (\"Stop\", not the \"STP\" the adapter asked)", d["drifted"] == ["b_HOOD_20260925_reentry_c1_swingend"], str(d))
-    d = orders_diff(expected([dict(buy, qty=16)]), [L("b_HOOD_20260925_reentry_c0_trail", "SELL", "Stop", 123.0, 20), L("b_HOOD_20260925_reentry_c1_swingend", "SELL", "Stop", 113.63, 16)], {"b_HOOD_20260925_reentry": 20}, {"HOOD": 16})
-    chk("a filled parent's child at another quantity than the intent's cover (20 resting, 16 to be held after a resize sale) is drifted; the sibling at the cover is not", d["drifted"] == ["b_HOOD_20260925_reentry_c0_trail"] and not d["missing"], str(d))
+    moved = [o for o in live_ok]; moved[4] = L("b_ACME_20260925_turnexit", "SELL", "Stop", 46.0, 640); moved[0] = L("b_GILD_20260925_reentry", "BUY", "Stop", 123.0, 20)
+    d = orders_diff(rows, moved, {}, {"ACME": 640})
+    chk("a stop resting at another level or another quantity is drifted", sorted(d["drifted"]) == ["b_ACME_20260925_turnexit", "b_GILD_20260925_reentry"], str(d))
+    child_moved = [o for o in live_ok]; child_moved[2] = L("b_GILD_20260925_reentry_c1_swingend", "SELL", "Stop", 110.0, 16)
+    d = orders_diff(rows, child_moved, {}, {"ACME": 640})
+    chk("a child resting at another level is drifted - with the type as IBKR reports it (\"Stop\", not the \"STP\" the adapter asked)", d["drifted"] == ["b_GILD_20260925_reentry_c1_swingend"], str(d))
+    d = orders_diff(expected([dict(buy, qty=16)]), [L("b_GILD_20260925_reentry_c0_trail", "SELL", "Stop", 123.0, 20), L("b_GILD_20260925_reentry_c1_swingend", "SELL", "Stop", 113.63, 16)], {"b_GILD_20260925_reentry": 20}, {"GILD": 16})
+    chk("a filled parent's child at another quantity than the intent's cover (20 resting, 16 to be held after a resize sale) is drifted; the sibling at the cover is not", d["drifted"] == ["b_GILD_20260925_reentry_c0_trail"] and not d["missing"], str(d))
     d = orders_diff(rows, [], {}, {})
-    chk("nothing at the broker and nothing filled: the buy is missing; the position's exits are not (nothing held to sell)", d["missing"] == ["b_HOOD_20260925_reentry"], str(d))
-    chk("positions: the ledger against the broker, differences only, absent = 0", positions_diff({"SPHB": 657, "KLAC": 10}, {"SPHB": 657}) == {"KLAC": (10, 0)} and positions_diff({}, {"SPHB": -657}) == {"SPHB": (0, -657)} and positions_diff({"A": 1}, {"A": 1}) == {})
-    d = orders_diff(expected([buy], fills={"b_HOOD_20260925_reentry": 130.0}), [L("b_HOOD_20260925_reentry_c0_trail", "SELL", "Stop", 123.0, 16), L("b_HOOD_20260925_reentry_c1_swingend", "SELL", "Stop", 113.63, 16)], {"b_HOOD_20260925_reentry": 16}, {"HOOD": 16})
-    chk("the parent filled at 130 on a gap over its 123 level: its trail child belongs at 127.40 (2% under the fill, the study's entry day), so the one resting at 123 (under the level) is drifted", d["drifted"] == ["b_HOOD_20260925_reentry_c0_trail"] and not d["missing"], str(d))
+    chk("nothing at the broker and nothing filled: the buy is missing; the position's exits are not (nothing held to sell)", d["missing"] == ["b_GILD_20260925_reentry"], str(d))
+    chk("positions: the ledger against the broker, differences only, absent = 0", positions_diff({"ACME": 640, "BOLT": 10}, {"ACME": 640}) == {"BOLT": (10, 0)} and positions_diff({}, {"ACME": -640}) == {"ACME": (0, -640)} and positions_diff({"A": 1}, {"A": 1}) == {})
+    d = orders_diff(expected([buy], fills={"b_GILD_20260925_reentry": 130.0}), [L("b_GILD_20260925_reentry_c0_trail", "SELL", "Stop", 123.0, 16), L("b_GILD_20260925_reentry_c1_swingend", "SELL", "Stop", 113.63, 16)], {"b_GILD_20260925_reentry": 16}, {"GILD": 16})
+    chk("the parent filled at 130 on a gap over its 123 level: its trail child belongs at 127.40 (2% under the fill, the study's entry day), so the one resting at 123 (under the level) is drifted", d["drifted"] == ["b_GILD_20260925_reentry_c0_trail"] and not d["missing"], str(d))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

@@ -511,7 +511,7 @@ def child_coid(coid, k, why):
 def ibkr_rows(od, fill=None):
     """THE ROWS IBKR GETS FOR ONE ORDER (2026-09-29, one definition for the adapter, the reconcile and the pane's verdict). The parent as
     the studied rule states it: a stop at a fixed price - a trail included, at the level the reader set at the close (IBKR's own trailing
-    order moved inside the day, which the study never did: 151.69 by the rule against 150.11 at IBKR on 09-28); a market-on-open as MKT
+    order moved inside the day, which the study never did: one level by the rule, another at IBKR, on 09-28); a market-on-open as MKT
     OPG; a market order as MKT DAY. Then its children, stops by parentId: a trail child at the parent's fill once known (`fill`: the study's entry-day stop is pct under the FILL), else its level, less its distance, never
     below its floor; a STP child at its level; a STP child with only a distance at its floor (none without one). `od` is an order dict
     as the ledger's orders record holds it (to_dict). A row: coid, side, type (STP | MKT), level, qty, tif, parent, why."""
@@ -527,7 +527,7 @@ def ibkr_rows(od, fill=None):
             base = fill if fill is not None else (lvl if lvl is not None else od.get("mark"))   # A NEXT-OPEN BUY'S TRAIL GOES WITH IT (2026-10-03): under the close it was decided at until its fill is known, then moved under the fill
             if base is None:
                 raise ValueError("%s: a next-open order's trail child needs the close it was decided at (mark)" % od["coid"])
-            cl = float(base) * (1 - float(ch["pct"]))   # under the fill once it is known (2026-09-29: AMAT bought 506.32 on a gap over 479.98 - the study's stop 498.32, not 472.40)
+            cl = float(base) * (1 - float(ch["pct"]))   # under the fill once it is known (2026-09-29: a buy filled on a gap over the close it was decided at - the study's stop sits under the fill, not under that close)
             if ch.get("floor") is not None:
                 cl = max(cl, float(ch["floor"]))
         elif ch.get("type") == "STP" and ch.get("level") is not None:
@@ -696,7 +696,7 @@ def rig_saved():
     short_ = {"sell": [{"when": {"src": "swingswig:2~s/1D", "what": "downturn"}, "exec": "next_open", "act": "enter"}], "buy": [{"when": {"src": "swingswig:2~s/1D", "what": "upturn"}, "exec": "next_open", "act": "leave"}]}
     return {"turn": rec(rig_turn("swingswig:2~s/1D")), "turn weekly": rec(rig_turn("swingsclwig20:4~s/1W")), "turn closes weekly 2": rec(rig_turn("swingsclwig20:2~s/1W")),
             "turn at the close": rec(rig_turn("swingswig:2~s/1D", "at_close", "at_close")), "turn short": rec(short_), "turn on the chart's candles": rec(rig_turn("swingswig:2")),
-            "turn on a universe": rec(dict(rig_turn("swingswig:2~s/1D"), universe={"list": ["SPHB@2018-01-02"]}, slots=1))}
+            "turn on a universe": rec(dict(rig_turn("swingswig:2~s/1D"), universe={"list": ["ACME@2018-01-02"]}, slots=1))}
 
 
 def _rigs(chk):
@@ -707,9 +707,9 @@ def _rigs(chk):
         nonlocal ok
         ok = ok and bool(cond)
         _chk(name, cond, note)
-    good = {"name": "sphb", "rule": SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000}
+    good = {"name": "gamma", "rule": SAVED_RULE + "turn", "res": "1D", "list": {"names": ["ACME"]}, "slots": 1, "capital": 100000}
     b = validate(good)
-    chk("a valid book: a saved rule (buy when the swings turn up, sell when they turn down) on SPHB at a day's candle, one slot, sim by default, never re-picked", b.mode == "sim" and b.repick == "never" and b.slots == 1 and b.res == good["res"] and b.saved == "turn")
+    chk("a valid book: a saved rule (buy when the swings turn up, sell when they turn down) on ACME at a day's candle, one slot, sim by default, never re-picked", b.mode == "sim" and b.repick == "never" and b.slots == 1 and b.res == good["res"] and b.saved == "turn")
     wk_book = dict(good, rule=SAVED_RULE + "turn weekly", res="1W")
     chk("a weekly book naming the saved rule on the closes with a wiggle over the last 20 candles: valid", validate(wk_book).res == wk_book["res"])
     bad = [(dict(good, extra=1), "unknown keys"), (dict(good, mode="live"), "mode"), (dict(good, rule=SAVED_RULE + "turn at the close"), "next open only"), (dict(good, rule=SAVED_RULE + "turn short"), "long only"),
@@ -732,8 +732,8 @@ def _rigs(chk):
     import mixbook as _mb
     import rules as _rl
     ab_, bl_ = {"src": "close~s/1D", "what": "above", "obj": {"src": "sma:20~s/1D"}}, {"src": "close~s/1D", "what": "below", "obj": {"src": "sma:20~s/1D"}}
-    long_r = {"buy": [{"while": [ab_], "exec": "next_open"}], "sell": [{"while": [bl_], "exec": "next_open"}], "universe": {"list": ["SPHB@2018-01-02"]}, "slots": 1}
-    short_r = {"sell": [{"while": [bl_], "exec": "next_open", "act": "enter"}], "buy": [{"while": [ab_], "exec": "next_open", "act": "leave"}], "universe": {"list": ["SPHB@2018-01-02"]}, "slots": 1}
+    long_r = {"buy": [{"while": [ab_], "exec": "next_open"}], "sell": [{"while": [bl_], "exec": "next_open"}], "universe": {"list": ["ACME@2018-01-02"]}, "slots": 1}
+    short_r = {"sell": [{"while": [bl_], "exec": "next_open", "act": "enter"}], "buy": [{"while": [ab_], "exec": "next_open", "act": "leave"}], "universe": {"list": ["ACME@2018-01-02"]}, "slots": 1}
     mbook = Book(name="mx", rule="mix:m", res="", list={}, slots=0, capital=100000.0)
     said_mb = []
     for r_ in (long_r, short_r):
@@ -837,7 +837,7 @@ def _rigs(chk):
     at_ = _XT.et("2026-09-25", "00:00")                                                # the moment 2026-09-24's candle is complete
     asked_ = []
     chk("universe: a constant list is itself; a rule list asks the provider as of the moment at the book's candle size and refuses more names than top",
-        universe(b, at_) == ["SPHB"] and universe(beta, at_, lambda L, at, res: asked_.append((at, res)) or ["A", "B"]) == ["A", "B"] and asked_ == [(at_, "1D")])
+        universe(b, at_) == ["ACME"] and universe(beta, at_, lambda L, at, res: asked_.append((at, res)) or ["A", "B"]) == ["A", "B"] and asked_ == [(at_, "1D")])
     try:
         universe(beta, at_, lambda L, at, res: ["X"] * 21); chk("too many names refused", False)
     except ValueError:
@@ -887,57 +887,57 @@ def _rigs(chk):
             halts += 1
     chk("risk halts: a sell with no position, a buy while held, a partial sell, a buy beyond cash (leverage), a side that is neither", halts == 5)
     try:
-        risk(beta, BookState(name="x", cash=1000.0, positions={"A": Position("A", -43, 155.0, "d")}), [], marks); chk("a short position halts the book before any order is looked at, naming it", False)
+        risk(beta, BookState(name="x", cash=1000.0, positions={"A": Position("A", -60, 55.0, "d")}), [], marks); chk("a short position halts the book before any order is looked at, naming it", False)
     except Halt as ex:
-        chk("a short position halts the book before any order is looked at, naming it", "short of 43 A" in str(ex) and "flatten" in str(ex), str(ex))
+        chk("a short position halts the book before any order is looked at, naming it", "short of 60 A" in str(ex) and "flatten" in str(ex), str(ex))
     full = BookState(name="one", cash=1000.0, positions={"A": Position("A", 1, 1.0, "d")})
     chk("risk with every slot held: a buy simply waits (not a halt)", risk(validate(dict(asdict(beta), slots=1)), full, [Order("B", "BUY", "STP", 1.0, 1, "turn")], {}) == [])
-    rest = [{"coid": "p_SPHB_20260924_reentry", "ticker": "SPHB", "side": "BUY", "type": "STP", "level": 152.15, "qty": 657, "why": "re-entry",
-             "children": [{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.0094, "why": "trail", "qty": 657}, {"side": "SELL", "type": "STP", "level": 147.82, "pct": None, "why": "swing-end", "qty": 657}]}]
-    view = {"orders": [{"coid": "p_SPHB_20260924_reentry_c0_trail", "ticker": "SPHB", "side": "SELL", "status": "PreSubmitted", "filled": 0, "avg": None}, {"coid": "p_SPHB_20260924_reentry", "ticker": "SPHB", "side": "BUY", "status": "Filled", "filled": 657, "avg": 152.52}],
-            "fills": [], "positions": {"SPHB": {"qty": 657, "avg": 152.52}}}
+    rest = [{"coid": "p_ACME_20260924_reentry", "ticker": "ACME", "side": "BUY", "type": "STP", "level": 52.15, "qty": 640, "why": "re-entry",
+             "children": [{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.0094, "why": "trail", "qty": 640}, {"side": "SELL", "type": "STP", "level": 47.82, "pct": None, "why": "swing-end", "qty": 640}]}]
+    view = {"orders": [{"coid": "p_ACME_20260924_reentry_c0_trail", "ticker": "ACME", "side": "SELL", "status": "PreSubmitted", "filled": 0, "avg": None}, {"coid": "p_ACME_20260924_reentry", "ticker": "ACME", "side": "BUY", "status": "Filled", "filled": 640, "avg": 52.52}],
+            "fills": [], "positions": {"ACME": {"qty": 640, "avg": 52.52}}}
     v = broker_verdict(rest, {}, view)
-    chk("broker verdict with the executions feed empty (the first real read): the parent filled per its order row (657 @ 152.52), the trail child resting, the swing-end child MISSING; the position explained by the row's filled quantity",
-        [(l["state"], l["ibkr"][:13]) for l in v["orders"]] == [("filled", "filled 657 @ "), ("resting", "PreSubmitted"), ("missing", "MISSING at IB")] and "152.5200" in v["orders"][0]["ibkr"] and v["positions"][0]["state"] == "filled" and v["ok"] is False, str(v))
-    view["fills"] = [{"coid": "p_SPHB_20260924_reentry", "ticker": "SPHB", "side": "BUY", "price": 152.52, "qty": 657, "at": "20260925-13:30:01"}]
+    chk("broker verdict with the executions feed empty (the first real read): the parent filled per its order row (640 @ 52.52), the trail child resting, the swing-end child MISSING; the position explained by the row's filled quantity",
+        [(l["state"], l["ibkr"][:13]) for l in v["orders"]] == [("filled", "filled 640 @ "), ("resting", "PreSubmitted"), ("missing", "MISSING at IB")] and "52.5200" in v["orders"][0]["ibkr"] and v["positions"][0]["state"] == "filled" and v["ok"] is False, str(v))
+    view["fills"] = [{"coid": "p_ACME_20260924_reentry", "ticker": "ACME", "side": "BUY", "price": 52.52, "qty": 640, "at": "20260925-13:30:01"}]
     v = broker_verdict(rest, {}, view)
     chk("with the execution listed too: the time joins the line and the quantity is not counted twice", v["orders"][0]["ibkr"].endswith("at 20260925-13:30:01") and v["positions"][0]["state"] == "filled", str(v["orders"][0]))
-    v = broker_verdict(rest, {}, {"orders": [], "fills": view["fills"], "positions": {"SPHB": {"qty": 657, "avg": 152.52}}})
+    v = broker_verdict(rest, {}, {"orders": [], "fills": view["fills"], "positions": {"ACME": {"qty": 640, "avg": 52.52}}})
     chk("an execution whose order is no longer listed still explains the position and fills its line", v["orders"][0]["state"] == "filled" and v["positions"][0]["state"] == "filled")
-    exits = [{"coid": "p_SPHB_20260925_trail", "ticker": "SPHB", "side": "SELL", "type": "TRAIL", "level": 152.24, "pct": 0.0094, "qty": 657, "why": "trail", "children": []},
-             {"coid": "p_SPHB_20260925_turnexit", "ticker": "SPHB", "side": "SELL", "type": "STP", "level": 147.9, "pct": None, "qty": 657, "why": "turn-exit", "children": []}]
-    vs = broker_verdict(exits, {}, {"orders": [{"coid": "p_SPHB_20260925_trail", "ticker": "SPHB", "side": "SELL", "status": "Filled", "filled": 657, "avg": 150.11}, {"coid": "p_SPHB_20260925_turnexit", "ticker": "SPHB", "side": "SELL", "status": "Cancelled", "filled": 0, "avg": None}], "fills": [], "positions": {}})
+    exits = [{"coid": "p_ACME_20260925_trail", "ticker": "ACME", "side": "SELL", "type": "TRAIL", "level": 52.24, "pct": 0.0094, "qty": 640, "why": "trail", "children": []},
+             {"coid": "p_ACME_20260925_turnexit", "ticker": "ACME", "side": "SELL", "type": "STP", "level": 47.9, "pct": None, "qty": 640, "why": "turn-exit", "children": []}]
+    vs = broker_verdict(exits, {}, {"orders": [{"coid": "p_ACME_20260925_trail", "ticker": "ACME", "side": "SELL", "status": "Filled", "filled": 640, "avg": 50.11}, {"coid": "p_ACME_20260925_turnexit", "ticker": "ACME", "side": "SELL", "status": "Cancelled", "filled": 0, "avg": None}], "fills": [], "positions": {}})
     chk("a position's two exits, one filled and the other cancelled by IBKR (the pair): the cancelled one is SPENT, said so with its pair's name, and the book is fine", [l["state"] for l in vs["orders"]] == ["filled", "spent"] and vs["orders"][1]["ibkr"] == "cancelled by IBKR - its pair filled (trail)" and vs["ok"], str(vs["orders"]))
-    vs2 = broker_verdict(exits, {}, {"orders": [{"coid": "p_SPHB_20260925_trail", "ticker": "SPHB", "side": "SELL", "status": "Filled", "filled": 657, "avg": 150.11}], "fills": [], "positions": {}})
+    vs2 = broker_verdict(exits, {}, {"orders": [{"coid": "p_ACME_20260925_trail", "ticker": "ACME", "side": "SELL", "status": "Filled", "filled": 640, "avg": 50.11}], "fills": [], "positions": {}})
     chk("the cancelled pair no longer listed at all: gone, its pair filled - spent, fine", vs2["orders"][1]["state"] == "spent" and vs2["orders"][1]["ibkr"].startswith("gone - its pair filled") and vs2["ok"], str(vs2["orders"][1]))
-    vs3 = broker_verdict(exits, {}, {"orders": [{"coid": "p_SPHB_20260925_trail", "ticker": "SPHB", "side": "SELL", "status": "Cancelled", "filled": 0, "avg": None}], "fills": [], "positions": {}})
+    vs3 = broker_verdict(exits, {}, {"orders": [{"coid": "p_ACME_20260925_trail", "ticker": "ACME", "side": "SELL", "status": "Cancelled", "filled": 0, "avg": None}], "fills": [], "positions": {}})
     chk("an exit cancelled with no filled pair and nothing held: the cancelled one stays OTHER (unexplained, the book not fine); the unlisted one with nothing held to sell is spent", vs3["orders"][0]["state"] == "other" and vs3["orders"][1]["state"] == "spent" and not vs3["ok"], str(vs3["orders"]))
-    vs4 = broker_verdict(rest, {}, {"orders": [{"coid": "p_SPHB_20260924_reentry", "ticker": "SPHB", "side": "BUY", "status": "Cancelled", "filled": 0, "avg": None}], "fills": [], "positions": {}})
+    vs4 = broker_verdict(rest, {}, {"orders": [{"coid": "p_ACME_20260924_reentry", "ticker": "ACME", "side": "BUY", "status": "Cancelled", "filled": 0, "avg": None}], "fills": [], "positions": {}})
     chk("a cancelled BUY is never spent: other, the book not fine", vs4["orders"][0]["state"] == "other" and not vs4["ok"], str(vs4["orders"][0]))
-    v2 = broker_verdict([], {"SPHB": 657}, {"orders": [], "fills": [], "positions": {"SPHB": {"qty": 657, "avg": 152.67}}})
+    v2 = broker_verdict([], {"ACME": 640}, {"orders": [], "fills": [], "positions": {"ACME": {"qty": 640, "avg": 52.67}}})
     chk("a held position at the broker as the book has it is fine", v2["positions"][0]["state"] == "held" and v2["ok"])
-    v3 = broker_verdict([], {"SPHB": 657}, {"orders": [], "fills": [], "positions": {}})
+    v3 = broker_verdict([], {"ACME": 640}, {"orders": [], "fills": [], "positions": {}})
     chk("a position the book holds that the broker does not is MISSING", v3["positions"][0]["state"] == "missing" and not v3["ok"])
     v4 = broker_verdict([], {}, {"orders": [], "fills": [], "positions": {"XYZ": {"qty": 10, "avg": 1.0}}})
     chk("a position at the broker that nothing explains is UNKNOWN", v4["positions"][0]["state"] == "unknown" and not v4["ok"])
-    view["positions"] = {"SPHB": {"qty": 657, "avg": 152.5267, "mark": 153.47, "unrealized": 620.0}}
+    view["positions"] = {"ACME": {"qty": 640, "avg": 52.5267, "mark": 53.47, "unrealized": 603.7}}
     v5 = broker_verdict(rest, {}, view, cash=100000.0)
-    chk("the book's equity now = cash - bought today (657 x 152.52 per the order row) + positions at IBKR's mark (657 x 153.47) = 100,624.15, before fees",
-        abs(v5["equity_now"] - (100000.0 - 657 * 152.52 + 657 * 153.47)) < 0.01, v5["equity_now"])
-    rec = [{"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "qty": 100, "price": 152.42}, {"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "qty": 557, "price": 152.54}]
-    view["orders"][1]["avg"] = 152.521735                          # the order row's average of the two pieces
-    v5b = broker_verdict(rest, {"SPHB": 657}, view, cash=100000.0 - 100206.78, recorded=rec)
-    chk("once the ledger holds today's pieces (cash -206.78), equity now nets nothing twice: -206.78 + 657 x 153.47 = 100,623.01",
-        abs(v5b["equity_now"] - (-206.78 + 657 * 153.47)) < 0.05, v5b["equity_now"])
-    v5c = broker_verdict(rest, {"SPHB": 657}, view, cash=100000.0 - 100206.78 + 200 * 155.0, recorded=rec + [{"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "SELL", "qty": 200, "price": 155.0}])
-    chk("a sell the ledger already holds is not added twice either", abs(v5c["equity_now"] - (100000.0 - 100206.78 + 200 * 155.0 + 657 * 153.47)) < 0.05, v5c["equity_now"])
-    v6 = broker_verdict([], {"SPHB": 657}, {"orders": [], "fills": [], "positions": {"SPHB": {"qty": 657, "avg": 152.5267, "mark": None}}}, cash=-206.76)
+    chk("the book's equity now = cash - bought today (640 x 52.52 per the order row) + positions at IBKR's mark (640 x 53.47) = 100,608.00, before fees",
+        abs(v5["equity_now"] - (100000.0 - 640 * 52.52 + 640 * 53.47)) < 0.01, v5["equity_now"])
+    rec = [{"t": "2026-09-25", "kind": "fill", "ticker": "ACME", "side": "BUY", "qty": 100, "price": 52.42}, {"t": "2026-09-25", "kind": "fill", "ticker": "ACME", "side": "BUY", "qty": 540, "price": 52.54}]
+    view["orders"][1]["avg"] = 52.52125                          # the order row's average of the two pieces
+    v5b = broker_verdict(rest, {"ACME": 640}, view, cash=100000.0 - 33613.6, recorded=rec)
+    chk("once the ledger holds today's pieces (cash 66386.4), equity now nets nothing twice: 66386.4 + 640 x 53.47 = 100,607.20",
+        abs(v5b["equity_now"] - (66386.4 + 640 * 53.47)) < 0.05, v5b["equity_now"])
+    v5c = broker_verdict(rest, {"ACME": 640}, view, cash=100000.0 - 33613.6 + 200 * 55.0, recorded=rec + [{"t": "2026-09-25", "kind": "fill", "ticker": "ACME", "side": "SELL", "qty": 200, "price": 55.0}])
+    chk("a sell the ledger already holds is not added twice either", abs(v5c["equity_now"] - (100000.0 - 33613.6 + 200 * 55.0 + 640 * 53.47)) < 0.05, v5c["equity_now"])
+    v6 = broker_verdict([], {"ACME": 640}, {"orders": [], "fills": [], "positions": {"ACME": {"qty": 640, "avg": 52.5267, "mark": None}}}, cash=66386.4)
     chk("no mark at IBKR = no equity now (never a guess)", v6["equity_now"] is None and v6["positions"][0]["state"] == "held")
     chk("without the ledger's cash there is no equity now", "equity_now" in v4 and v4["equity_now"] is None)
-    bc = validate({"name": "c", "rule": SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "costs": {"per_share": 0.005, "min": 1.0, "slip": 0.0}})
+    bc = validate({"name": "c", "rule": SAVED_RULE + "turn", "res": "1D", "list": {"names": ["ACME"]}, "slots": 1, "capital": 100000, "costs": {"per_share": 0.005, "min": 1.0, "slip": 0.0}})
     chk("a book may carry its cost model", bc.costs == {"per_share": 0.005, "min": 1.0, "slip": 0.0})
     try:
-        validate({"name": "c", "rule": SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "costs": {"per_share": 0.005, "fee": 1}}); chk("a cost model with an unknown key is refused", False)
+        validate({"name": "c", "rule": SAVED_RULE + "turn", "res": "1D", "list": {"names": ["ACME"]}, "slots": 1, "capital": 100000, "costs": {"per_share": 0.005, "fee": 1}}); chk("a cost model with an unknown key is refused", False)
     except ValueError:
         chk("a cost model with an unknown key is refused", True)
     bm = validate(dict(asdict(beta), repick="monthly"))
@@ -952,27 +952,27 @@ def _rigs(chk):
     rz = risk(beta, stA, [Order("A", "BUY", "MOO", None, 50, "resize"), Order("A", "SELL", "MOO", None, 40, "resize")], {"A": 250.0})
     chk("risk lets a resize buy add to a held name and a resize sell take part of it", len(rz) == 2)
     # THE MIRROR (2026-09-29)
-    bp_ = validate({"name": "px", "rule": SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper"})
+    bp_ = validate({"name": "px", "rule": SAVED_RULE + "turn", "res": "1D", "list": {"names": ["ACME"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper"})
     mm = mirror_of(bp_)
     chk("a paper book's mirror: <name>.mirror, mode sim, the same rule / list / slots / capital / repick, IBKR's fixed pricing as its costs when the book names none",
         mm and mm.name == "px.mirror" and mm.mode == "sim" and (mm.rule, mm.list, mm.slots, mm.capital, mm.repick) == (bp_.rule, bp_.list, bp_.slots, bp_.capital, bp_.repick) and mm.costs == MIRROR_COSTS and is_mirror(mm) and not is_mirror(bp_))
-    bc_ = validate({"name": "pc", "rule": SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "costs": {"per_share": 0.01, "min": 2.0, "slip": 0.02}})
+    bc_ = validate({"name": "pc", "rule": SAVED_RULE + "turn", "res": "1D", "list": {"names": ["ACME"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "costs": {"per_share": 0.01, "min": 2.0, "slip": 0.02}})
     chk("a book that names costs hands them to its mirror; a sim book has no mirror; with_mirrors puts each mirror right after its book",
-        mirror_of(bc_).costs == {"per_share": 0.01, "min": 2.0, "slip": 0.02} and mirror_of(validate({"name": "s1", "rule": SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 1000})) is None
-        and [b.name for b in with_mirrors([bp_, validate({"name": "s1", "rule": SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 1000}), bc_])] == ["px", "px.mirror", "s1", "pc", "pc.mirror"])
+        mirror_of(bc_).costs == {"per_share": 0.01, "min": 2.0, "slip": 0.02} and mirror_of(validate({"name": "s1", "rule": SAVED_RULE + "turn", "res": "1D", "list": {"names": ["ACME"]}, "slots": 1, "capital": 1000})) is None
+        and [b.name for b in with_mirrors([bp_, validate({"name": "s1", "rule": SAVED_RULE + "turn", "res": "1D", "list": {"names": ["ACME"]}, "slots": 1, "capital": 1000}), bc_])] == ["px", "px.mirror", "s1", "pc", "pc.mirror"])
     # THE ROWS IBKR GETS (2026-09-29)
-    odF = {"coid": "p_AMAT_20260928_reentry", "ticker": "AMAT", "side": "BUY", "type": "STP", "level": 479.98, "qty": 4, "why": "re-entry", "children": [{"type": "TRAIL", "pct": 0.0158, "floor": None, "why": "trail"}, {"type": "STP", "level": 456.88, "why": "swing-end"}]}
-    rwf = ibkr_rows(odF, fill=506.32); rwl = ibkr_rows(odF)
-    chk("the entry day's trail: pct under the FILL once known (AMAT bought 506.32 on a gap over its 479.98 level: the stop at 498.32, the study's), under the level until then (472.40); the swing's exit unmoved",
-        [r["level"] for r in rwf] == [479.98, 498.32, 456.88] and [r["level"] for r in rwl] == [479.98, 472.4, 456.88], str(([r["level"] for r in rwf], [r["level"] for r in rwl])))
-    rws = ibkr_rows({"coid": "p_SPHB_20260925_trail", "ticker": "SPHB", "side": "SELL", "type": "TRAIL", "level": 152.2355, "pct": 0.0094, "qty": 657, "why": "trail", "children": []})
-    chk("a trail goes to IBKR as a STOP at the level the reader set at the close (2 dp), GTC - never a trailing order", rws == [{"coid": "p_SPHB_20260925_trail", "side": "SELL", "type": "STP", "level": 152.24, "qty": 657, "tif": "GTC", "parent": None, "why": "trail"}], str(rws))
+    odF = {"coid": "p_DYNA_20260928_reentry", "ticker": "DYNA", "side": "BUY", "type": "STP", "level": 179.98, "qty": 4, "why": "re-entry", "children": [{"type": "TRAIL", "pct": 0.0158, "floor": None, "why": "trail"}, {"type": "STP", "level": 156.88, "why": "swing-end"}]}
+    rwf = ibkr_rows(odF, fill=206.32); rwl = ibkr_rows(odF)
+    chk("the entry day's trail: pct under the FILL once known (DYNA bought 206.32 on a gap over its 179.98 level: the stop at 203.06, the study's), under the level until then (177.14); the swing's exit unmoved",
+        [r["level"] for r in rwf] == [179.98, 203.06, 156.88] and [r["level"] for r in rwl] == [179.98, 177.14, 156.88], str(([r["level"] for r in rwf], [r["level"] for r in rwl])))
+    rws = ibkr_rows({"coid": "p_ACME_20260925_trail", "ticker": "ACME", "side": "SELL", "type": "TRAIL", "level": 52.2355, "pct": 0.0094, "qty": 640, "why": "trail", "children": []})
+    chk("a trail goes to IBKR as a STOP at the level the reader set at the close (2 dp), GTC - never a trailing order", rws == [{"coid": "p_ACME_20260925_trail", "side": "SELL", "type": "STP", "level": 52.24, "qty": 640, "tif": "GTC", "parent": None, "why": "trail"}], str(rws))
     rws = ibkr_rows(rest[0])
-    chk("a buy stop with its children: the parent, the trail child at the parent's level less its distance (150.72), the swing-end at its level - stops by parentId",
-        [(r["coid"], r["side"], r["type"], r["level"], r["parent"]) for r in rws] == [("p_SPHB_20260924_reentry", "BUY", "STP", 152.15, None), ("p_SPHB_20260924_reentry_c0_trail", "SELL", "STP", 150.72, "p_SPHB_20260924_reentry"), ("p_SPHB_20260924_reentry_c1_swingend", "SELL", "STP", 147.82, "p_SPHB_20260924_reentry")], str(rws))
+    chk("a buy stop with its children: the parent, the trail child at the parent's level less its distance (51.66), the swing-end at its level - stops by parentId",
+        [(r["coid"], r["side"], r["type"], r["level"], r["parent"]) for r in rws] == [("p_ACME_20260924_reentry", "BUY", "STP", 52.15, None), ("p_ACME_20260924_reentry_c0_trail", "SELL", "STP", 51.66, "p_ACME_20260924_reentry"), ("p_ACME_20260924_reentry_c1_swingend", "SELL", "STP", 47.82, "p_ACME_20260924_reentry")], str(rws))
     rws = ibkr_rows({"coid": "p_T_20260928_follow", "ticker": "T", "side": "BUY", "type": "MOO", "level": None, "qty": 10, "why": "follow", "children": [{"side": "SELL", "type": "STP", "level": 98.5, "pct": None, "floor": None, "why": "trail", "qty": 10}]})
     chk("a market-on-open follow buy is MKT OPG with its exits attached as stops at their levels", [(r["type"], r["tif"], r["level"], r["parent"]) for r in rws] == [("MKT", "OPG", None, None), ("STP", "GTC", 98.5, "p_T_20260928_follow")], str(rws))
-    vj = broker_verdict(rest, {}, {"orders": [{"coid": "p_SPHB_20260924_reentry", "ticker": "SPHB", "side": "BUY", "status": "Filled", "filled": 657, "avg": 152.52}], "fills": [], "positions": {"SPHB": {"qty": 657, "avg": 152.52}}}, judged={"p_SPHB_20260924_reentry"})
+    vj = broker_verdict(rest, {}, {"orders": [{"coid": "p_ACME_20260924_reentry", "ticker": "ACME", "side": "BUY", "status": "Filled", "filled": 640, "avg": 52.52}], "fills": [], "positions": {"ACME": {"qty": 640, "avg": 52.52}}}, judged={"p_ACME_20260924_reentry"})
     chk("an entry judged (filled at its level, not the open): its children are OFF for the day, said so, and the book is fine without them at IBKR", [l["state"] for l in vj["orders"]] == ["filled", "judged", "judged"] and vj["ok"] and "the close judges" in vj["orders"][1]["ibkr"], str([(l["state"], l["ibkr"][:30]) for l in vj["orders"]]))
     # THE MIRROR HOLDS WHAT IBKR HOLDS (2026-10-02): matcher_order's children, born at a fill, sit where ibkr_rows sends IBKR's for that fill
     import matcher as _M, exchange_time as _XT

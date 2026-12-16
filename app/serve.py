@@ -765,8 +765,8 @@ def _books_view(facts=False):
             mark_of = lambda tk, d: _dq.close_asof(_dq.named_on(tk, d), d)   # THE LEDGER SPEAKS THE BROKER'S TICKERS (2026-10-08): a position is priced as the security its ticker named on the date
             curve = L.equity_curve(bk.name, bk.capital, recs, mark_of)   # THE EQUITY BY COMPLETED DATE: the ledger's, each position at its last close on or before the date (2026-10-03)
             asof = XT.today()
-            marks = {p.ticker: mark_of(p.ticker, asof) for p in st.positions.values()}
-            mark_at = {p.ticker: (lambda t_: None if t_ is None else t_ // 1_000_000)(_dq.close_asof_start(_dq.named_on(p.ticker, asof), asof)) for p in st.positions.values()}
+            marks = {p.ticker: mark_of(p.ticker, asof) for p in st.positions.values()}   # A POSITION'S MARK IS THE PANE'S NOW (2026-10-31: a held name's mark was the day before's close): the latest close known here - the broker's mark or the live quote below takes its place, as the headline's own source does; never the close of the book's last decided day
+            mark_at = {p.ticker: (lambda t_: None if t_ is None else t_ // 1_000_000)(_dq.close_asof_start(_dq.named_on(p.ticker, asof), asof)) for p in st.positions.values()}   # A MARK SAYS ITS MOMENT: the start (epoch ms) of the candle that close ends; "IBKR" / "quote" below (2026-10-31: a held name's mark was the day before's close): the latest close known here - the broker's mark or the live quote below takes its place, as the headline's own source does; never the close of the book's last decided day
             if curve:
                 equity = curve[-1][1]                                # AT THE LAST CLOSE = the equity at the last completed date (None: a held name has no price yet - said, never guessed)
             else:
