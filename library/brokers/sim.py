@@ -152,12 +152,13 @@ class Sim(Broker):
         t0 = self.upto.get(tk)
         i = self.applied.get(tk, 0)
         out = []
+        walk = M.Sessions(src, self.cal)                          # this carry's own walk: the source grows between two carries, so nothing is held across them
         while True:
             nxt = self.placements[i] if i < len(self.placements) and self.placements[i][0] <= target else None
             stop = nxt[0] if nxt is not None else target
             if t0 is not None and stop > t0:
                 n0 = len(b.fills)
-                b, _assumed = M.advance(b, tk, t0, stop, src, self.cal, "auto", self.unclear)
+                b, _assumed = M.advance(b, tk, t0, stop, walk, "auto", self.unclear)
                 out += self._report(tk, b.fills[n0:])
                 t0 = stop
             if nxt is None:
@@ -328,6 +329,16 @@ def _selftest():
     chk("three minutes in: the market-on-open fills on the first minute at its open 99.0, stamped 09:30, the book carried to 09:33 (as far as the data reaches); two minutes later and with the trading day's candle nothing more - nothing fills twice",
         [(x.side, x.price, x.at) for x in f1] == [("BUY", 99.0, "20260928-09:30:00")] and reach1 == XT.et(D, "09:33") and f2 == [] and f3 == [] and len(s4.fills(D)) == 1,
         str(([(x.side, x.price, x.at) for x in f1], XT.wall(reach1), f2, f3)))
+    # C2. THE SOURCE GROWN BETWEEN TWO CARRIES IS READ ANEW (2026-12-16, a session is read once by the walk: each carry its own walk): a buy
+    # stop at 99.55 rests; the first round's data holds the 09:30 minute alone (high 99.5), the next round's the 09:31 minute that reaches it
+    cutS = {"T": 1}
+    sS = sim(mins={("T", D): rows}, cut=cutS)
+    sS.place(D0, [Order(ticker="T", side="BUY", type="STP", level=99.55, qty=10, why="break", coid="b_T_20260925_break")], "20260925-16:00:00")
+    gS1 = sS.settle(D)
+    cutS["T"] = 2
+    gS2 = sS.settle(D)
+    chk("the source grown between two carries is read anew: one minute in, the stop rests (the book carried to 09:31); the next round's 09:31 minute reaches 99.55 and fills it there",
+        gS1 == [] and [(x.side, x.price, x.at) for x in gS2] == [("BUY", 99.55, "20260928-09:31:00")], str((gS1, [(x.price, x.at) for x in gS2])))
     # D. A REBUILD MID-SESSION: the ledger replayed from the last orders record, the fill it holds carried, not reported again
     with scratch.block() as td:
         L.append(td, "rb", {"t": D0, "kind": "orders", "from": D0, "at": "20260925-16:00:00", "orders": [B.to_dict(buy)]})

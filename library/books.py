@@ -988,7 +988,7 @@ def _rigs(chk):
         bk = _M.Book(); _M.place(bk, mo, _XT.et("2026-09-25", "16:00"), cal_m)
         day = {"o": 101.5, "h": 102.0, "l": 101.0, "c": 101.8}          # opens through the 100 stop (filled at 101.5) / the market-on-open's print
         src_m = _TL.TapeSource({"T": [(_XT.size_named(1, "day"), [dict(day, date=dm)])]})
-        bk2, _a = _M.advance(bk, "T", _XT.et("2026-09-25", "16:00"), cal_m.close(dm), src_m, cal_m)
+        bk2, _a = _M.advance(bk, "T", _XT.et("2026-09-25", "16:00"), cal_m.close(dm), _M.Sessions(src_m, cal_m))
         fill = bk2.fills[0]["price"]
         born = sorted(round(o.level, 2) for o in bk2.orders if o.parent is not None)
         sent = sorted(r["level"] for r in ibkr_rows(od, fill=fill) if r["parent"] is not None)

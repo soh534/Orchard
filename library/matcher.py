@@ -646,28 +646,58 @@ def _sessions(cal, t0, t1):
         yield int(k), cal.opens[k], cal.closes[k]
 
 
-def advance(book, name, t0, t1, src, cal, mode="auto", unclear="stopped", stats=None):
+class Sessions:
+    """THE SESSIONS OF ONE WALK OVER ONE SOURCE (2026-12-16, a session is read once by the run that walks it): per name, its records and
+    finest size, and the levels (_Levels) of the session the name stands in - held while the walk stays in that session, dropped when it
+    moves to another. The candles a record holds of a session are a fact of the record and the day; the walk asks them at every step, the
+    store once. Its life is one walk over a source that does not change under it (simulate.Run.go: one per go; every other caller one per
+    its own call) - never part of a run, never kept, never pickled."""
+
+    def __init__(self, src, cal):
+        self.src, self.cal = src, cal
+        self._names = {}                                          # name -> [records, finest, the levels of the session it stands in or None]
+
+    def __getstate__(self):
+        raise TypeError("the sessions of a walk are no part of what a run is: never pickled")
+
+    def _of(self, name):
+        got = self._names.get(name)
+        if got is None:
+            got = self._names[name] = [self.src.records(name), self.src.finest(name), None]
+        return got
+
+    def levels(self, name, k, op, cl):
+        """The records holding `name`'s session k [op, cl), largest first: the same levels however often the walk asks within it."""
+        got = self._of(name)
+        lv = got[2]
+        if lv is None or lv.k != k:
+            lv = got[2] = _Levels(got[0], k, XT.label_at(self.cal, op), op, cl)
+        return lv
+
+    def finest(self, name):
+        return self._of(name)[1]
+
+
+def advance(book, name, t0, t1, sessions, mode="auto", unclear="stopped", stats=None):
     """The market between two moments, every event in (t0, t1]: each session inside, oldest first, read from the name's records (the source's
-    stored candles) largest first - ONE RULE AT EVERY SIZE (2026-10-11): a stored candle settles its stretch only where it proves what its
-    finer candles would say (resolve: its opening print and its extremes); otherwise it is opened into the next stored size inside it,
-    down to the finest prices there are, walked candle by candle. Returns (the book at t1, the assumptions made on unclear candles).
-    Raises Halt when the market cannot be told: finer candles needed and absent, or a candle the setting says not to settle. `stats`,
-    when given, counts the session stretches settled by a coarser candle ("coarse") and those walked at the finest prices ("finest")."""
+    stored candles, through the walk's Sessions) largest first - ONE RULE AT EVERY SIZE (2026-10-11): a stored candle settles its stretch
+    only where it proves what its finer candles would say (resolve: its opening print and its extremes); otherwise it is opened into the
+    next stored size inside it, down to the finest prices there are, walked candle by candle. Returns (the book at t1, the assumptions made
+    on unclear candles). Raises Halt when the market cannot be told: finer candles needed and absent, or a candle the setting says not to
+    settle. `stats`, when given, counts the session stretches settled by a coarser candle ("coarse") and those walked at the finest prices
+    ("finest")."""
     if unclear not in UNCLEAR:
         raise ValueError("the setting for an unclear candle is one of %s: %r" % (UNCLEAR, unclear))
     if mode not in MODES:
         raise ValueError("the matcher's mode is one of %s: %r" % (MODES, mode))
     assumed = []
     b = book
-    recs = None
-    for k, op, cl in _sessions(cal, t0, t1):
+    for k, op, cl in _sessions(sessions.cal, t0, t1):
         if not b.orders:                                          # NOTHING RESTS: no candle can fill anything and no order lives to the close - the session is not opened
             if stats is not None:
                 stats["idle"] = stats.get("idle", 0) + 1
             continue
-        if recs is None:
-            recs, finest = src.records(name), src.finest(name)
-        b, a = _session(b, name, k, op, cl, t0, t1, recs, finest, cal, mode, unclear, stats)
+        b, a = _session(b, name, op, cl, t0, t1, sessions.levels(name, k, op, cl), sessions.finest(name), mode, unclear, stats)
         assumed += a
     b.fills.fold()
     return b, assumed
@@ -738,8 +768,8 @@ class _Levels:
         return self._got[i] if i < len(self._got) else None
 
 
-def _session(b, name, k, op, cl, t0, t1, recs, finest, cal, mode, unclear, stats=None):
-    levels = _Levels(recs, k, XT.label_at(cal, op), op, cl)    # the records holding the session, largest first
+def _session(b, name, op, cl, t0, t1, levels, finest, mode, unclear, stats=None):
+    """One session of the walk: `levels` the records holding it, largest first (Sessions.levels: the walk's own, read once)."""
     bb = b.clone()
     if levels.get(0) is None:                                 # the name did not trade this session: nothing fills; its session orders go at the close
         if cl <= t1:
@@ -1042,7 +1072,7 @@ def _selftest():
             for unc in ("stopped", "held"):
                 bb = Book(); bb.seq = 1
                 od = Order("BUY", "STP", E, why="entry", children=(Child("SELL", "TRAIL", pct=pct, why="trail"),)); od.id = 1; bb.orders.append(od)
-                res[(mode, unc)] = advance(bb, "T", op - 1, cl, src, cal, mode=mode, unclear=unc)
+                res[(mode, unc)] = advance(bb, "T", op - 1, cl, Sessions(src, cal), mode=mode, unclear=unc)
         eng = lambda r_: [(f["side"], round(f["price"], 9), None if f["coarse"] else at_m[f["t"]]) for f in r_[0].fills]
         bm, am = res[("finest", "stopped")]
         if not am:
@@ -1083,7 +1113,7 @@ def _selftest():
             od = Order("BUY", "STP", E, why="entry", children=(Child("SELL", "TRAIL", pct=pct, why="trail"),)); od.id = 1; bb.orders.append(od)
             return bb
         t0, t1 = cal.open(dates[0]) - 1, cal.close(dates[-1])
-        outs = {m: advance(fresh(), "T", t0, t1, src, cal, mode=m, stats=st if m == "auto" else None) for m in ("auto", "finest", "ticks")}
+        outs = {m: advance(fresh(), "T", t0, t1, Sessions(src, cal), mode=m, stats=st if m == "auto" else None) for m in ("auto", "finest", "ticks")}
         kk = lambda o_: ([(f["side"], round(f["price"], 9), f["session"], f.get("assumed")) for f in o_[0].fills], o_[0].key(), [a["t"] for a in o_[1]])
         agree_d += kk(outs["auto"]) == kk(outs["finest"])
         agree_m += kk(outs["finest"]) == kk(outs["ticks"])
@@ -1097,6 +1127,25 @@ def _selftest():
     chk("five days of a buy stop with a trailing sale, %d runs over finest candles that jump between each other: the day settled by its candle where it can equals the day walked at its finest prices, fill for fill and peak for peak, assumptions included (%d of %d; %d stretches settled by a coarser candle, %d walked; %d runs sold by the trail)" % (N, agree_d, N, st.get("coarse", 0), st.get("finest", 0), trailed),
         agree_d == N and st.get("coarse", 0) > 50 and trailed > 20)
     chk("the walk with trailing stops clearing stretches equals the walk of every candle (%d of %d); every fill inside its candle" % (agree_m, N), agree_m == N and inside_t)
+    # A SESSION IS READ ONCE BY THE WALK (Sessions, 2026-12-16): the last five days' trailing stop carried hour by hour - one walk's Sessions
+    # against a new one at every call: the same book and assumptions, each record's day read once
+    global _day_cols
+    day_cols, reads = _day_cols, {"walk": [], "call": []}
+    hours = [t0] + [h for d in dates for h in range(cal.open(d) + 3600 * XT.NS, cal.close(d), 3600 * XT.NS)] + [t1]
+    outs_h = {}
+    for how in ("walk", "call"):
+        _day_cols = lambda rec, k, op_, cl_, how=how: (reads[how].append((rec.size, k)), day_cols(rec, k, op_, cl_))[1]
+        try:
+            walk, b_h, a_h = Sessions(src, cal), fresh(), []
+            for h0, h1 in zip(hours, hours[1:]):
+                b_h, a_ = advance(b_h, "T", h0, h1, walk if how == "walk" else Sessions(src, cal))
+                a_h += a_
+            outs_h[how] = kk((b_h, a_h))
+        finally:
+            _day_cols = day_cols
+    chk("A SESSION IS READ ONCE BY THE WALK: a trailing stop carried hour by hour over five days (%d calls) gives the book of a new reader at every call, and reads each record's day once (%d reads, %d distinct; %d with a reader at every call)"
+        % (len(hours) - 1, len(reads["walk"]), len(set(reads["walk"])), len(reads["call"])),
+        outs_h["walk"] == outs_h["call"] and len(reads["walk"]) == len(set(reads["walk"])) and len(reads["call"]) > 2 * len(reads["walk"]), outs_h)
     # A LEVEL AS A LINE IN THE FILL: the fill x scale + delta - the share under the fill a stop was (pct) is the point scale = 1 - pct, the same number
     lin_lv = [_child_level(Child("SELL", "STP", scale=1 - p_), px_) == px_ * (1 - p_) and _child_level(Child("BUY", "STP", scale=1 + p_), px_) == px_ * (1 + p_)
               and _child_level(Child("SELL", "STP", delta=d_), px_) == px_ + d_ for p_ in (0.0, 0.01, 0.075, 0.3) for px_ in (99.37, 506.32, 12.5) for d_ in (-5.0, 2.25)]
