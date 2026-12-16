@@ -6,7 +6,8 @@ checkout's .env (NAME=value lines); neither = Missing, an error naming the setti
   NAMES                    every setting
   get(name)                the value this process uses, or Missing
   in_file(env_file, name)  its value in an .env file, or None when the file or the line is not there
-  held(env_file)           {name: value} of every setting the file holds - what the supervisor hands down to the children it starts
+  held(env_file)           {name: value} of every NAME=value line the file gives, a setting of this version or not - what the supervisor hands
+                           down to the children it starts
   without(environ)         the environment with no setting in it - what a proving instance, a candidate's pass and a rig's bare child get
 
 Run: python settings.py (the rig)."""
@@ -24,14 +25,22 @@ class Missing(RuntimeError):
     """A setting neither in the environment nor in the checkout's .env: the work that needs it cannot be done, and says so."""
 
 
-def in_file(env_file, name):
+def _lines(env_file):
+    """THE FILE'S LINES, ONE READING FOR in_file AND held: {name: value or None} of every NAME=value line, the first of a name standing (a comment,
+    a blank line or a line with no name before its = is no line; an empty value is None)."""
     f = Path(env_file)
+    out = {}
     if not f.exists():
-        return None
+        return out
     for line in f.read_text(encoding="utf-8").splitlines():
-        if line.startswith(name + "="):
-            return line.split("=", 1)[1].strip() or None
-    return None
+        name, eq, value = line.partition("=")
+        if eq and name and not name.startswith("#") and name == name.strip():
+            out.setdefault(name, value.strip() or None)
+    return out
+
+
+def in_file(env_file, name):
+    return _lines(env_file).get(name)
 
 
 def get(name, root=None):
@@ -47,7 +56,10 @@ def get(name, root=None):
 
 
 def held(env_file):
-    return {n: v for n in NAMES for v in [in_file(env_file, n)] if v is not None}
+    """EVERY LINE THE FILE GIVES, NOT ONLY THE NAMES THIS VERSION KNOWS: the starter may be older than what it starts (a landing's release is
+    started by the supervisor of the version before it), so a filter by this version's NAMES would keep from a newer release the very setting
+    it was made to read. What is handed down is the file whole; the one who reads a setting judges it (get)."""
+    return {n: v for n, v in _lines(env_file).items() if v is not None}
 
 
 def without(environ):
@@ -79,7 +91,10 @@ def _selftest():
             check("an empty line is not a value: Missing", True)
         os.environ["POLYGON_API_KEY"] = " k-env "
         check("the process's environment comes first", get("POLYGON_API_KEY", root) == "k-env")
-        check("held: every setting the file gives, nothing else", held(root / ".env") == {"POLYGON_API_KEY": "k-file"}, held(root / ".env"))
+        check("held: every line the file gives with a value, a setting this version knows or not", held(root / ".env") == {"POLYGON_API_KEY": "k-file", "OTHER": "x"}, held(root / ".env"))
+        (root / "lines.env").write_text("# A=comment\n\nNEWER=0.0.0.0\n=no name\nno line\nEMPTY=\nNEWER=second\n", encoding="utf-8")
+        check("held: a comment, a blank line, a line with no name and an empty value are no lines; a name's first line stands, as in_file reads it",
+              held(root / "lines.env") == {"NEWER": "0.0.0.0"} and in_file(root / "lines.env", "NEWER") == "0.0.0.0" and in_file(root / "lines.env", "EMPTY") is None, held(root / "lines.env"))
         check("held: no file = nothing", held(root / "none.env") == {})
         check("without: no setting is left, everything else is", without({"POLYGON_API_KEY": "a", "SEC_CONTACT": "b", "PATH": "p"}) == {"PATH": "p"})
         try:
