@@ -10,7 +10,8 @@ When: only when the disk's free room is under what the machine's next large writ
 What goes first: the least recently read. The file system keeps each file's last access (NTFS, to the hour: a read moves it once
 it is an hour old); the keeper's own walk only stats, which moves nothing. A file no key reaches is never read, so it goes first by
 the same rule - there is no second rule for 'dead'. An entry is a file of a kind's folder, or a folder in it (a line's table,
-tables.py: read when any file in it was), removed whole. A name beginning with paths.KEPT_MEMORY is memory, not a derivation, and
+tables.py: read when any file in it was), removed whole, with its locks' files (paths.kept_lock: a lock's file is where processes
+meet, so it stands while its kept file stands and goes with it, each one only when it is free). A name beginning with paths.KEPT_MEMORY is memory, not a derivation, and
 is no entry. A file a process holds open or maps is refused by Windows and passed over. The removing stops the moment the disk
 has the room, not one entry later.
 
@@ -18,6 +19,7 @@ has the room, not one entry later.
   make_room(roots, free, need, log)     the least recently read removed until free() >= need -> [(path, bytes given back)]
 
 Run: python keeper.py (the rig); python keeper.py --measure (the walk over the machine's kept roots: read only, nothing removed)."""
+import glob
 import os
 import shutil
 import sys
@@ -25,6 +27,7 @@ import time
 from pathlib import Path
 
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
+import fileio
 import paths
 
 
@@ -56,7 +59,9 @@ def _entry(e):
 
 
 def entries(roots, kinds=None):
-    """Every entry of every kept kind's folder under `roots`, least recently read first: [(last read, bytes, path)]."""
+    """Every entry of every kept kind's folder under `roots`, least recently read first: [(last read, bytes, path)]. An entry is a kept
+    file (or folder) with its locks (paths.kept_lock: one entry, its last read the latest of them, its bytes their sum); a lock whose kept
+    file is not there is that kept name's entry still."""
     kinds = paths.KEPT_KINDS if kinds is None else kinds
     out = []
     for root in roots:
@@ -64,21 +69,51 @@ def entries(roots, kinds=None):
             d = Path(root) / kind
             if not d.is_dir():
                 continue
+            named = {}
             with os.scandir(d) as it:
                 for e in it:
-                    if e.name.startswith(paths.KEPT_MEMORY):
+                    name = paths.kept_lock_of(e.name) or e.name
+                    if name.startswith(paths.KEPT_MEMORY):
                         continue
+                    named.setdefault(name, []).append(e)
+            for name, es in named.items():
+                at, n, seen = 0.0, 0, False
+                for e in es:
                     try:
-                        at, n = _entry(e)
+                        a_, n_ = _entry(e)
                     except FileNotFoundError:
                         continue
-                    out.append((at, n, Path(e.path)))
+                    at, n, seen = max(at, a_), n + n_, True
+                if seen:
+                    out.append((at, n, d / name))
     out.sort(key=lambda x: (x[0], str(x[2])))
     return out
 
 
+def _locks(p):
+    """The locks' files of the kept file (or folder) at `p` that stand (paths.kept_lock)."""
+    return [q for q in p.parent.glob(glob.escape(p.name) + ".*") if paths.kept_lock_of(q.name) == p.name]
+
+
 def _remove(p):
-    """The entry removed: the bytes it gave the disk (a file's when it was its last name, nothing while another name stands), None when refused."""
+    """The entry removed: the kept file (or folder), then each of its locks found free - a lock's file goes with its kept file and never
+    before it (one held is its holder's, and the next turn's). -> the bytes it gave the disk, None when nothing of it was removed."""
+    took = p.exists()
+    back = _removed(p)
+    if back is None:
+        return None                                       # the kept file refused: its locks stand with it
+    for q in _locks(p):
+        if fileio.held(q):
+            continue
+        b = _removed(q)
+        if b is not None:
+            back, took = back + b, True
+    return back if took else None
+
+
+def _removed(p):
+    """One file or folder removed: the bytes it gave the disk (a file's when it was its last name, nothing while another name stands), 0 when
+    it is not there, None when refused."""
     if p.is_dir():
         files = []
         for dp, _dn, fn in os.walk(p):
@@ -223,6 +258,27 @@ def _selftest():
         got4 = make(free() + 100)
         chk("A FILE WITH TWO NAMES GIVES THE DISK NOTHING UNTIL ITS LAST NAME GOES: both names taken for 100 bytes of room, the first saying none given back",
             [(p.relative_to(td).as_posix(), n) for p, n in got4] == [("kept/runs/same.pkl", 0), ("proving/runs/same.pkl", 100)], got4)
+        # A KEPT FILE'S LOCKS GO WITH IT (2026-12-16): its making's and a want's lock are one entry with it, never one of their own; removed,
+        # it takes each lock found free and leaves one held; a lock whose kept file is not there (a making that never kept) is that name's entry
+        import fileio
+        k1 = root / "runs" / "k1.pkl"
+        put(k1, 100, 90)
+        put(paths.kept_lock(k1), 1, 1)
+        put(paths.kept_lock(k1, 4242), 1, 1)
+        k2 = root / "runs" / "k2.pkl"
+        put(paths.kept_lock(k2), 1, 95)
+        put(root / "runs" / "k3.pkl", 100, 85)
+        put(paths.kept_lock(root / "runs" / "k3.pkl"), 1, 85)
+        listed = [p.relative_to(td).as_posix() for _a, _n, p in entries((root,), kinds=("runs",))]
+        chk("A KEPT FILE'S LOCKS ARE ONE ENTRY WITH IT: no lock listed on its own, the entry read when its latest file was (k1's lock taken an hour ago); a lock with no kept file is its name's",
+            listed == ["kept/runs/k2.pkl", "kept/runs/k3.pkl", "kept/runs/k1.pkl"], listed)
+        with fileio.FileLock(paths.kept_lock(root / "runs" / "k3.pkl")):
+            got5 = make(free() + 102)
+            left5 = sorted(q.name for q in (root / "runs").iterdir())
+        chk("...REMOVED, A KEPT FILE TAKES ITS FREE LOCKS WITH IT AND LEAVES ONE HELD: the lone lock goes as its entry, k3 goes and its held lock stands, k1 goes with its making's and its want's lock",
+            [p.name for p, _b in got5] == ["k2.pkl", "k3.pkl", "k1.pkl"] and left5 == ["k3.pkl.making"], (got5, left5))
+        got6 = make(free() + 1)
+        chk("...a held lock left behind is its kept name's entry, removed at its turn once free", [p.name for p, _b in got6] == ["k3.pkl"] and not any((root / "runs").iterdir()), got6)
         # A READ MOVES THE LAST ACCESS: a kept file an hour old and more, read through the readers the kept kinds read with (fileio's json, numpy's load and map, a pickle), says the read
         import pickle
         import numpy as np

@@ -270,6 +270,20 @@ def kept_dir(kind):
     return KEPT / kind
 
 
+def kept_lock(kept_file, pid=None):
+    """A KEPT FILE'S LOCK (fileio.FileLock, 2026-12-16): <file>.making, held by the one process making it on the machine (pid None), or
+    <file>.want.<pid>, held by each process while it has asks waiting on it (kept). A lock's file is where processes meet: it stands while
+    its kept file stands and goes with it (keeper)."""
+    kept_file = Path(kept_file)
+    return kept_file.with_name(kept_file.name + (".making" if pid is None else ".want.%d" % pid))
+
+
+def kept_lock_of(name):
+    """The name of the kept file whose lock is named `name` (kept_lock), or None when `name` names no kept file's lock."""
+    m = re.fullmatch(r"(.+)\.(?:making|want\.\d+)", name)
+    return m.group(1) if m else None
+
+
 def fact_file(folder, ticker):
     """The per-ticker fact file for `ticker` (dash form) under `folder`, CASE-SAFE: Polygon spells share
     classes / warrants / preferreds with a lowercase suffix (BRK-B's sibling "BRKb"? no — "ADSw", "ALpA",

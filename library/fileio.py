@@ -155,7 +155,8 @@ class FileLock:
     what it guards, held for a block - the live server, a verify instance (the gate's suite) and a fill share the price data. Windows:
     msvcrt.locking on the first byte, retried until held (up to a minute: a guarded write takes milliseconds). A lock held over a long making
     (tables.py) is waited on without a limit: `wait` None, `check` called at each try (a cancelled ask raises there and stops waiting).
-    ITS FILE IS ITS OWN: removed when the lock is let go with nobody holding the file open (_gone), made again by the next taker."""
+    ITS FILE IS WHERE PROCESSES MEET (2026-12-16): letting go removes nothing - the file stands as long as what it guards stands, and goes
+    with that (a kept file's lock: keeper). Its open is tried again while a removal refuses it for a moment (_held_past), as every read here."""
     def __init__(self, path, wait=60.0, check=None):
         self.path = Path(path)
         self.fh = None
@@ -163,24 +164,7 @@ class FileLock:
 
     def __enter__(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        while True:
-            self._take()
-            if self._named():
-                return self
-            self.fh.close()                           # taken on a file its last holder removed after this handle opened it: no lock - taken again at the name
-
-    def _named(self):
-        """Is the file held the one at the lock's name (the holder before removed it on letting go: __exit__)? On Windows a removal is
-        refused while any handle is open, so it always is; elsewhere an open handle outlives the name, and a lock on it locks nothing."""
-        try:
-            at = os.stat(self.path)
-        except FileNotFoundError:
-            return False
-        mine = os.fstat(self.fh.fileno())
-        return (at.st_ino, at.st_dev) == (mine.st_ino, mine.st_dev)
-
-    def _take(self):
-        self.fh = open(self.path, "a+b")
+        self.fh = _held_past(lambda: open(self.path, "a+b"), "opening the lock %s" % self.path)
         t0 = time.perf_counter()
         if os.name == "nt":
             import msvcrt
@@ -230,19 +214,7 @@ class FileLock:
                 fcntl.flock(self.fh.fileno(), fcntl.LOCK_UN)
         finally:
             self.fh.close()
-        _gone(self.path)
         return False
-
-
-def _gone(path):
-    """A LOCK'S FILE IS THE LOCK'S (2026-12-16: a making left one beside every kept file it made): removed when the lock is let go and
-    found free - unless someone holds it open, a waiter about to take it or a reader of its words: then the removal is refused (Windows:
-    no handle here shares deletion) and the file is theirs, removed by the next to let it go. Tried once, never waited on. Elsewhere a
-    removal under an open handle succeeds, and a taker that locked the removed file sees it is no longer at the name (FileLock._named)."""
-    try:
-        os.unlink(path)
-    except OSError:
-        pass
 
 
 def folder_lock(path, wait=60.0):
@@ -254,9 +226,10 @@ def folder_lock(path, wait=60.0):
 
 
 def said(path):
-    """What the holder of the lock file at `path` says now (FileLock.say), or None: nothing said, or no file."""
+    """What the holder of the lock file at `path` says now (FileLock.say), or None: nothing said, or no file. Its open is tried again while
+    a removal refuses it for a moment (_again: the keeper removes a kept file's lock with the kept file)."""
     try:
-        with open(path, "rb") as fh:
+        with _again(lambda: open(path, "rb")) as fh:
             fh.seek(1)
             data = fh.read()
     except FileNotFoundError:
@@ -266,39 +239,30 @@ def said(path):
 
 def held(path):
     """Is the lock file at `path` held now (FileLock) - by another process, or by another handle of this one? Asked without waiting and
-    without holding it: a lock found free is let go at once, and its file removed as its holder's letting go removes it (_gone: one a
-    process that died left behind goes with the first look). A file that is not there is held by nobody."""
+    without holding it: a lock found free is let go at once. A file that is not there, or one being removed this instant, is held by nobody."""
     try:
         fh = open(path, "r+b")
     except (FileNotFoundError, PermissionError):
         return False
     try:
-        free = _free(fh)
+        if os.name == "nt":
+            import msvcrt
+            try:
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                return True
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            return False
+        import fcntl
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        return False
     finally:
         fh.close()
-    if free:
-        _gone(path)
-    return not free
-
-
-def _free(fh):
-    """Is the lock on the file open at `fh` free: taken without waiting and let go at once."""
-    if os.name == "nt":
-        import msvcrt
-        try:
-            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError:
-            return False
-        fh.seek(0)
-        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
-        return True
-    import fcntl
-    try:
-        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return False
-    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-    return True
 
 
 ROLL_AT = 5_000_000                                           # bytes: a rolling log keeps one previous file of about this size
@@ -380,22 +344,9 @@ def _selftest():
     t0 = time.time()
     with FileLock(lk):
         waited = time.time() - t0
-        stood = lk.exists()
     holder.wait()
     if waited < 0.3:
         fails.append("a lock another process holds is waited for (waited %.2fs)" % waited)
-    # A LOCK'S FILE IS THE LOCK'S (2026-12-16): the holder above let go while this process waited on the file open - its removal refused, the
-    # file this one's to take; let go with nobody holding it open, it is gone. (The folder's six writers below take and remove it 90 times.)
-    if not stood or lk.exists():
-        fails.append("A LOCK'S FILE IS THE LOCK'S: a waiter holding it open keeps it past its holder's end (%s), and the last to let go removes it (left: %s)" % (stood, lk.exists()))
-    left = d / "left.lock"
-    left.write_bytes(b"\x00a maker that died")
-    if held(left) or left.exists():
-        fails.append("...a lock's file nobody holds - one a process that died left - is removed by the first look that finds it free (held)")
-    with FileLock(left):
-        pass
-    if left.exists():
-        fails.append("...taken and let go: its file is gone")
     # THE READ SIDE (2026-10-07): a read refused for a moment is tried again and returns; refused past two seconds it raises
     tries = []
 
@@ -460,6 +411,45 @@ def _selftest():
     if kept_bare >= 90:
         fails.append("...the rig's own check: without the lock some change is lost (kept %d of 90 - the race was not met)" % kept_bare)
     print("  one writer for a folder: %d of 90 kept under the lock, %d without it" % (kept_locked, kept_bare))
+    # A LOCK'S FILE IS WHERE PROCESSES MEET (2026-12-16: a lock that removed its file on letting go made another process's open of it refused,
+    # and /candles answered 500): four processes take and let go one lock for three seconds, each adding one to a count under it and saying
+    # its words, pausing up to 20 ms between takings (the file then often held open by nobody, as between a server's asks: a taker that never
+    # pauses keeps the file open and meets nothing); two more ask held and said of it every 2 ms or less. No process meets an exception, and
+    # every count is kept. (On the lock that removed its file, 2026-12-16: two of the six raised PermissionError at its name.)
+    meet = d / "meet"
+    meet.mkdir()
+    (meet / "count").write_text("0")
+    lib = str(Path(__file__).resolve().parent)
+    taker = ("import sys, time, random, traceback; sys.path.insert(0, %r); import fileio\n"
+             "lk, cp, n, e = %r, %r, 0, time.time() + 3.0\n"
+             "try:\n"
+             "    while time.time() < e:\n"
+             "        with fileio.FileLock(lk) as L:\n"
+             "            L.say('taker %%s at %%d' %% (sys.argv[1], n))\n"
+             "            with open(cp, 'r+') as f:\n"
+             "                k = int(f.read()); f.seek(0); f.write(str(k + 1))\n"
+             "        n += 1\n"
+             "        time.sleep(random.random() * 0.02)\n"
+             "    print('ok %%d' %% n)\n"
+             "except BaseException:\n"
+             "    print('raised after %%d: %%s' %% (n, traceback.format_exc().strip().splitlines()[-1]))\n") % (lib, str(meet / "x.lock"), str(meet / "count"))
+    asker = ("import sys, time, random, traceback; sys.path.insert(0, %r); import fileio\n"
+             "lk, n, e = %r, 0, time.time() + 3.0\n"
+             "try:\n"
+             "    while time.time() < e:\n"
+             "        fileio.held(lk); fileio.said(lk); n += 1\n"
+             "        time.sleep(random.random() * 0.002)\n"
+             "    print('ok %%d' %% n)\n"
+             "except BaseException:\n"
+             "    print('raised after %%d: %%s' %% (n, traceback.format_exc().strip().splitlines()[-1]))\n") % (lib, str(meet / "x.lock"))
+    ps = [subprocess.Popen([sys.executable, "-c", taker, "t%d" % k], stdout=subprocess.PIPE, text=True) for k in range(4)]
+    ps += [subprocess.Popen([sys.executable, "-c", asker], stdout=subprocess.PIPE, text=True) for _k in range(2)]
+    outs = [p_.communicate()[0].strip() for p_ in ps]
+    took = sum(int(o_.split()[1]) for o_ in outs[:4] if o_.startswith("ok "))
+    counted = int((meet / "count").read_text())
+    print("  a lock's file where processes meet: %s; %d takings, %d counted" % (outs, took, counted))
+    if not all(o_.startswith("ok ") for o_ in outs) or took != counted or took < 40:
+        fails.append("A LOCK'S FILE IS WHERE PROCESSES MEET: four takers and two askers of one lock for three seconds meet no exception and keep every count (%s; %d takings, %d counted)" % (outs, took, counted))
     # A FILE REMOVED WHOLE: a reader holding it open refuses the removal for a moment - remove waits for it, then the file is gone
     rm = d / "removed.json"
     write_json(rm, {"x": 1})
