@@ -74,7 +74,7 @@ SETTLE_AFTER = "30m"       # HOW LONG AFTER ITS CLOSE A SESSION IS HELD (the mod
 SETTLED_AFTER = XT.size_of(SETTLE_AFTER)[0] * XT.size_of(SETTLE_AFTER)[1].length   # the same in nanoseconds: a session is settled at its close plus this (settled_at)
 _HEAD = struct.Struct("<4sII")
 _LOCKS, _LOCKS_GUARD = {}, threading.Lock()      # pack path -> its lock in this process (the pack's FileLock orders the processes): two packs append at once
-INDEX_BUDGET = 512 * 1024 ** 2                   # bytes of the packs' indexes kept in memory - every pack's at once (and as much again for the sessions they hold)
+INDEX_BUDGET = 1024 * 1024 ** 2                  # bytes of the packs' indexes kept in memory, each with what its frames were folded into: every pack's at once, the two together (what main's two memos of 512 MB held)
 _SCAN = Memo(budget=INDEX_BUDGET, weigh=lambda ix: ix.nbytes)   # str(path) -> its _Index (memo.py: the request threads share it)
 
 
