@@ -29,7 +29,6 @@ import atexit
 import collections
 import contextlib
 import dis
-import glob
 import hashlib
 import importlib
 import importlib.util
@@ -952,18 +951,43 @@ def _lock_path(path):
     return paths.kept_lock(path)                         # held by the one process making the key, which says its progress in it (FileLock.say)
 
 
-def _want_path(path, pid):
-    return paths.kept_lock(path, pid)                    # held by each process while it has asks waiting on the key
+def _want_path(path, by):
+    return paths.kept_want(path, by)                     # held by each process while it has asks waiting on the key
+
+
+_ME = {}                                            # this process as procs says it ({pid: "pid@born"}): read once, a want's name
+
+
+def _me():
+    import procs
+    pid = os.getpid()
+    if pid not in _ME:
+        _ME[pid] = procs.said(procs.me())
+    return _ME[pid]
 
 
 GIVE_WAY_S = 0.05                                   # how soon a making gives way to a process above it that asks its key: at its first step this long after it last looked
 
 
+def _swept():
+    """THE WANTS OF PROCESSES THAT ENDED, REMOVED: a process that died let its want's lock go with it and left its file. A want found free is
+    removed only when the process its name says provably runs no more (procs.gone) - never one a living process is opening or letting go."""
+    import procs
+    for w_ in paths.all_wants():
+        if not fileio.held(w_) and procs.gone(procs.heard(paths.want_by(w_))):
+            try:
+                fileio.remove(w_)
+            except FileNotFoundError:
+                pass                                     # swept by another process this instant
+
+
 @contextlib.contextmanager
 def wanting(path):
-    """THIS PROCESS WANTS THE KEY KEPT AT `path` while the block runs: its want held (<file>.want.<pid>), saying where it stands
-    (env.standing) - what a making below it reads (outranked), and what keeps a making on another process wanted (_wanted_elsewhere)."""
-    w_ = _want_path(path, os.getpid())
+    """THIS PROCESS WANTS THE KEY KEPT AT `path` while the block runs: its want held (paths.kept_want, where only wants live), saying where it
+    stands (env.standing) - what a making below it reads (outranked), and what keeps a making on another process wanted (_wanted_elsewhere).
+    Each want begun sweeps the wants of processes that ended (_swept), so what a death leaves lasts until the next want on the computer."""
+    _swept()
+    w_ = _want_path(path, _me())
     try:
         with fileio.FileLock(w_, wait=None) as lk:
             lk.say(env.standing())
@@ -984,7 +1008,7 @@ def above(wants):
 
 def outranked(path):
     """Does a process standing above this one want the key kept at `path` now (above, over the key's wants)."""
-    return above(path.parent.glob(glob.escape(path.name) + ".want.*"))
+    return above(paths.kept_wants(path))
 
 
 _ONES = {}                                          # key -> its making in this process (_Making)
@@ -1023,8 +1047,8 @@ class _Making:
     def _wanted_elsewhere(self):
         if self.path is None:
             return False
-        mine = _want_path(self.path, os.getpid())
-        return any(p != mine and fileio.held(p) for p in self.path.parent.glob(self.path.name + ".want.*"))
+        mine = _want_path(self.path, _me())
+        return any(p != mine and fileio.held(p) for p in paths.kept_wants(self.path))
 
     def step(self, done, total):
         """THE MAKING'S CHECKPOINT: how far it is, and its stop when nobody wants it. Its askers in this process read the count in memory at
@@ -1330,7 +1354,7 @@ sys.path.insert(0, {lib!r})
 from pathlib import Path
 import derivations as D, fileio, kept as KP
 path, log, here, name, N, DT = Path({path!r}), Path({log!r}), Path({here!r}), {name!r}, {n!r}, {dt!r}
-(here / ("pid." + name)).write_text(str(os.getpid()))
+(here / ("pid." + name)).write_text(KP._me())                 # the process as its want names it (paths.kept_want)
 def held():
     return path.read_bytes() if path.exists() else None
 def make(step):
@@ -1412,7 +1436,7 @@ def _one_selftest(chk):
         until(lambda: fileio.held(lk_) and fileio.said(lk_), name + " making (its lock held, its first step said)")
 
     def waiting(d, name):
-        w_ = Path(d) / ("table.bin.want." + pid_of(d, name))
+        w_ = _want_path(Path(d) / "table.bin", pid_of(d, name))
         until(w_.exists, name + " waiting (its want file)")
 
     def send(d, what):
@@ -1434,7 +1458,7 @@ def _one_selftest(chk):
                 if fh_ is None and lk_.exists():
                     fh_ = open(lk_, "rb")
                 read_seen.append(fileio.said(lk_))
-                for w_ in Path(d).glob("table.bin.want.*"):
+                for w_ in paths.kept_wants(Path(d) / "table.bin"):
                     fileio.held(w_)
                 time.sleep(0.005)
             if fh_ is not None:
@@ -1461,7 +1485,7 @@ def _one_selftest(chk):
         chk("...EVERY ASK WAITING ON IT CARRIES ITS PROGRESS: a waiting process's job says the maker's done of total and what is made (derivations.get_progress, the pane's poll)",
             w_ is not None and w_[1] == 30 and 0 < w_[0] < 30 and w_[2] == "making a rig's table" and outs[1].get("first_seen") is not None, (outs[1], outs[2]))
         chk("...NOTHING OF THE MAKING IS LEFT, A READER HOLDING THE LOCK'S FILE OPEN ACROSS THE MAKER'S END: beside the kept file only its lock, held by nobody and saying nothing; no want; the progress was read in the lock's own file meanwhile",
-            left == ["table.bin", "table.bin.making"] and words_left is None and not fileio.held(Path(d) / "table.bin.making") and any(w_ for w_ in read_seen),
+            left == ["table.bin", "table.bin.making"] and not paths.kept_wants(Path(d) / "table.bin") and words_left is None and not fileio.held(Path(d) / "table.bin.making") and any(w_ for w_ in read_seen),
             (left, words_left, sum(1 for w_ in read_seen if w_)))
     with scratch.block() as d:
         p_ = child(d, "a", n=40, dt=0.1)
@@ -1637,6 +1661,81 @@ def _give_way_selftest(chk):
         % (by_above, n_, above.get("secs", -1), alone.get("secs", -1)),
         0 < by_above <= n_ // 2 + 2 and above.get("secs", 99) <= alone.get("secs", 0) and above.get("got") == "made by %s" % above.get("pid") and low.get("got") == above.get("got"),
         (alone, above, low, st))
+
+
+def _wants_look_selftest(chk):
+    """A LOOK FOR WANTS COSTS WHAT IS WANTED, NEVER WHAT IS KEPT (2026-12-16, by count): a kept folder of 3000 files that are nobody's wants,
+    three wants held on the computer (two of one key, one of another); a look by outranked and by _wanted_elsewhere reads as many directory
+    entries as there are wants (os.scandir's yields, counted). Then the sweep: a free want whose process ended goes at the next want begun,
+    a free want whose process lives (one about to lock it) stands."""
+    import subprocess
+    import procs
+    import scratch
+    wants_was, scandir_was = paths.WANTS, os.scandir
+    read = [0]
+
+    class Counted:
+        def __init__(self, it):
+            self.it = it
+
+        def __enter__(self):
+            self.it.__enter__()
+            return self
+
+        def __exit__(self, *a_):
+            return self.it.__exit__(*a_)
+
+        def __iter__(self):
+            for e_ in self.it:
+                read[0] += 1
+                yield e_
+    with scratch.block() as d:
+        paths.WANTS = Path(d) / "wants"
+        runs = Path(d) / "runs"
+        runs.mkdir()
+        for i in range(3000):
+            (runs / ("k%04d.pkl" % i)).write_bytes(b"")
+        key, other = runs / "k0001.pkl", runs / "k0002.pkl"
+        holders = []
+        try:
+            for path_, by_, says in ((key, "1@1", env.STANDINGS[0]), (key, "2@2", env.SESSION), (other, "3@3", env.STANDINGS[0])):
+                lk = fileio.FileLock(paths.kept_want(path_, by_), wait=None).__enter__()
+                lk.say(says)
+                holders.append(lk)
+            os.scandir = lambda p_=".": Counted(scandir_was(p_))
+            try:
+                got_out = outranked(key)
+                n_out, read[0] = read[0], 0
+                got_else = _Making(("rig wants",), key, "a rig's key")._wanted_elsewhere()
+                n_else = read[0]
+            finally:
+                os.scandir = scandir_was
+            chk("A LOOK FOR WANTS COSTS WHAT IS WANTED, NEVER WHAT IS KEPT: beside %d kept files, outranked read %d directory entries and _wanted_elsewhere %d - "
+                "the %d wants on the computer; the key's wants read (outranked %s, wanted elsewhere %s)" % (sum(1 for _ in runs.iterdir()), n_out, n_else, len(holders), got_out, got_else),
+                n_out == len(holders) and n_else == len(holders) and got_out == (env.standing() != env.STANDINGS[0]) and got_else, (n_out, n_else, got_out, got_else))
+        finally:
+            for lk in holders:
+                lk.__exit__(None, None, None)
+            for w_ in paths.all_wants():
+                fileio.remove(w_)
+        dead = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+        dead_by = procs.said(procs.of(dead.pid))                    # read while its handle is held: the pid is that process's
+        dead.stdin.close()
+        dead.wait()
+        try:
+            for by_ in (dead_by, _me()):
+                paths.kept_want(key, by_).parent.mkdir(parents=True, exist_ok=True)
+                paths.kept_want(key, by_).write_bytes(b"")          # a want's file whose lock is free: its process ended, or is just about to lock it
+            with wanting(other):
+                during = sorted(p_.name for p_ in paths.all_wants())
+            after = sorted(p_.name for p_ in paths.all_wants())
+            chk("...A DEAD PROCESS'S WANT IS SWEPT AT THE NEXT WANT, A LIVING ONE'S STANDS: the want of an ended process removed, the free want of this living one "
+                "kept, the new want held while wanted and gone after (%s)" % (after,),
+                after == [paths.kept_want(key, _me()).name] and paths.kept_want(other, _me()).name in during and len(during) == 2, (during, after))
+        finally:
+            for w_ in paths.all_wants():
+                fileio.remove(w_)
+            paths.WANTS = wants_was
 
 
 def _identity_once_selftest(chk):
@@ -2249,7 +2348,7 @@ cal, size, days, src, rule = KP._rig_door_tape()
 if name == "line":
     print("OUT " + json.dumps({{"id": KP.line_id(src, "L", size, {at!r})}}), flush=True)
     sys.exit(0)
-(here / ("pid." + name)).write_text(str(os.getpid()))
+(here / ("pid." + name)).write_text(KP._me())                 # the process as its want names it (paths.kept_want)
 def make():
     while not (here / "go").exists():
         time.sleep(0.01)
@@ -2414,7 +2513,7 @@ def _rig_door_selftest(chk):
                 pass
             pb = child("b")
             try:
-                until(lambda: (Path(td) / "pid.b").exists() and _want_path(path, int((Path(td) / "pid.b").read_text() or 0)).exists(), "b waiting (its want file)")
+                until(lambda: (Path(td) / "pid.b").exists() and _want_path(path, (Path(td) / "pid.b").read_text()).exists(), "b waiting (its want file)")
                 b_waited = True
             except RuntimeError:                                         # b never waited on the key: the check below says so; a and b are let go all the same
                 b_waited = False
@@ -2827,6 +2926,7 @@ def _selftest():
     _constants_selftest(chk)
     _identity_once_selftest(chk)
     _one_selftest(chk)
+    _wants_look_selftest(chk)
     _give_way_selftest(chk)
     _words_rhythm_selftest(chk)
     _step_lock_selftest(chk)

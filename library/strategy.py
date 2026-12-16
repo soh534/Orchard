@@ -650,7 +650,7 @@ def _above_waits():
     turn it waits for (kept.wanting) - for the same run, being made, or for a turn the machine's memory does not hold yet. While one does, a
     making below lets go at its next count (_Turn._say) and none below takes a turn (_turn): one rule for both reasons of a wait."""
     import kept as KP
-    return KP.above(paths.MAKINGS.glob("*.turn.want.*"))
+    return KP.above(paths.kept_wants_in(paths.MAKINGS))          # the wants of the count's turns, where only wants live (paths.kept_want)
 
 
 class _Want:
