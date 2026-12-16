@@ -14,6 +14,8 @@ import os
 import sys
 from pathlib import Path
 
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
+
 ROOT = Path(__file__).resolve().parent.parent
 NAMES = ("POLYGON_API_KEY", "SEC_CONTACT")
 
