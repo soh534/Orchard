@@ -3917,7 +3917,7 @@ def _fill_rig(check, tmp, py):
             world_w.WORLD = world_was
         seen_w, held_w, done_w = [], threading.Event(), threading.Event()
 
-        def hold_w():                                     # THE LAY CANNOT MOVE WHILE THIS HOLDS ITS LOCK: its piece is born and its step written before
+        def hold_w():                                     # THE LAY CANNOT MOVE WHILE THIS HOLDS ITS LOCK: its piece is born with its step, written before
             with fileio.FileLock(lock_w):                 # keep_cube asks the lock, so the entry stands in the file until this has read it
                 held_w.set()
                 t0_w = time.time()
