@@ -673,7 +673,7 @@ def _turn(path, m):
             import kept as KP
             m.queued = False
             D._SAID.pop(m.job, None)
-            with KP.wanting(tp):                                 # this process waits for the run: a making below it gives way (_Turn._say)
+            with KP.wanting(tp):
                 while fileio.held(tp):
                     w = makings().get(name) or {}
                     if "total" in w:
