@@ -1027,11 +1027,13 @@ def _selftest():
     a_.pos = 0.0
     b_.fills.append({"t": 3, "side": "SELL", "qty": 1.0, "price": 8.0, "placed": 2})
     b_.pos = 0.0
-    own_ = (held_a["entry"], M.position(a_), round(M.last_closed(a_)["result"], 9), round(M.last_closed(b_)["result"], 9))
+    b_read = round(M.last_closed(b_)["result"], 9)
+    b_.fills.fold()                                               # b_'s own fill folded too: a history of its own, never a_'s facts handed to it
+    own_ = (held_a["entry"], M.position(a_), round(M.last_closed(a_)["result"], 9), b_read, round(M.last_closed(b_)["result"], 9))
     n_hist = sum(len(b.fills) for b in rA.books.values())
     chk("A BOOK'S FACTS MOVE AT A FILL, NEVER AT A DECISION: %d decisions asked their books' position and last closed trade %d times - the fills were read %d times (%d fills); each answer what the fills it was asked of say; a stage loaded holds no kept fact (%s); two copies of one history, each a fill of its own, each read their own (%s)"
         % (rA.decisions, len(asked) * 2, fills_read[0], n_hist, no_stale, own_),
-        told and no_stale and 0 < fills_read[0] <= 2 * (n_hist + len(rA.books)) and len(asked) * 2 > 10 * fills_read[0] and own_ == (10.0, None, 0.2, -0.2), (fills_read[0], n_hist, len(asked)))
+        told and no_stale and 0 < fills_read[0] <= 2 * (n_hist + len(rA.books)) and len(asked) * 2 > 10 * fills_read[0] and own_ == (10.0, None, 0.2, -0.2, -0.2), (fills_read[0], n_hist, len(asked)))
     # A RESULT OWNS ITS BOOKS (2026-12-16): a result taken with an order resting and nothing moved, its book's bytes noted, the same run
     # continued over more data
     def owned(strat, one, until):
