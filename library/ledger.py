@@ -223,7 +223,7 @@ def replay(name, capital, records):
     is its own fill record; a BUY piece of the order that opened a position (the same client id) adds to it - quantity summed, the
     entry the volume-weighted price; a SELL piece takes from the position and closes it at zero. A fill that contradicts the state
     (a buy of a held long under another order, a side that is neither) is a corrupt ledger and raises - it is never smoothed over.
-    A SELL BEYOND WHAT IS HELD OPENS A SHORT (2026-09-28, the SPHB over-sell: the broker filled the trader's own trail after a stale
+    A SELL BEYOND WHAT IS HELD OPENS A SHORT (2026-09-28, an over-sell: the broker filled the trader's own trail after a stale
     child had already sold the position): a fact the broker reported under this book's client ids, held here as a negative
     position; a long-only book cannot keep it - books.risk halts on it - but the ledger never refuses what happened."""
     st = BookState(name=name, cash=float(capital), capital=float(capital))
@@ -326,7 +326,7 @@ def lot_key(ticker, sleeve=""):
 
 def schema():
     """THE STATE'S SHAPE (2026-09-28): the BookState fields in order. A snapshot carries the shape it was written under, so one from
-    older code is known to be OLDER, not wrong - the sim SPHB book's Friday snapshot, without the capital field added on Sunday, was
+    older code is known to be OLDER, not wrong - a sim book's Friday snapshot, without the capital field added on Sunday, was
     refused as a disagreement every round for twenty hours."""
     from dataclasses import fields
     return "v3:" + "|".join(f.name for f in fields(BookState))   # v3 (2026-10-25): the sleeves   # v2 (2026-09-29): the snapshot also carries the count of records it was replayed from
@@ -396,61 +396,61 @@ def _selftest():
         ok = ok and bool(cond)
         print(("PASS " if cond else "FAIL "), nm, note)
     root = scratch.folder(prefix="orchard-ledger-")
-    recs = [{"t": "2026-09-24", "kind": "pick", "names": ["SPHB"]},
-            {"t": "2026-09-24", "kind": "orders", "from": "2026-09-24", "orders": [{"ticker": "SPHB", "side": "BUY", "type": "STP", "level": 153.2, "qty": 650, "why": "turn"}]},
-            {"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 153.2, "qty": 650, "why": "turn", "coid": "a"},
+    recs = [{"t": "2026-09-24", "kind": "pick", "names": ["ACME"]},
+            {"t": "2026-09-24", "kind": "orders", "from": "2026-09-24", "orders": [{"ticker": "ACME", "side": "BUY", "type": "STP", "level": 53.2, "qty": 650, "why": "turn"}]},
+            {"t": "2026-09-25", "kind": "fill", "ticker": "ACME", "side": "BUY", "price": 53.2, "qty": 650, "why": "turn", "coid": "a"},
             {"t": "2026-09-25", "kind": "done"},
-            {"t": "2026-09-26", "kind": "fill", "ticker": "SPHB", "side": "SELL", "price": 155.0, "qty": 650, "why": "trail", "coid": "b"},
+            {"t": "2026-09-26", "kind": "fill", "ticker": "ACME", "side": "SELL", "price": 55.0, "qty": 650, "why": "trail", "coid": "b"},
             {"t": "2026-09-26", "kind": "cmd", "cmd": "pause"},
             {"t": "2026-09-26", "kind": "done"}]
     for r in recs:
-        append(root, "sphb", r)
-    st = replay("sphb", 100000, read(root, "sphb"))
+        append(root, "gamma", r)
+    st = replay("gamma", 100000, read(root, "gamma"))
     chk("replay: the pick sets the list, the buy takes cash and opens the position, the sell returns it and closes, the command pauses, done marks the date",
-        st.names == ["SPHB"] and st.positions == {} and abs(st.cash - (100000 - 650 * 153.2 + 650 * 155.0)) < 1e-6 and st.status == "paused" and st.last_t == "2026-09-26" and st.picked_on == "2026-09-24", str(st))
-    st2 = replay("sphb", 100000, read(root, "sphb"))
+        st.names == ["ACME"] and st.positions == {} and abs(st.cash - (100000 - 650 * 53.2 + 650 * 55.0)) < 1e-6 and st.status == "paused" and st.last_t == "2026-09-26" and st.picked_on == "2026-09-24", str(st))
+    st2 = replay("gamma", 100000, read(root, "gamma"))
     chk("replay is deterministic", st == st2)
-    (Path(root) / "sphb" / "state.json").unlink(missing_ok=True)
-    got0 = load_state(root, "sphb", 100000)
-    chk("no snapshot yet: load_state writes it from the ledger", got0 == st and (Path(root) / "sphb" / "state.json").exists())
-    snapshot(root, "sphb", st)
-    chk("the snapshot equals its replay and load_state accepts it", load_state(root, "sphb", 100000) == st)
-    p = Path(root) / "sphb" / "state.json"
+    (Path(root) / "gamma" / "state.json").unlink(missing_ok=True)
+    got0 = load_state(root, "gamma", 100000)
+    chk("no snapshot yet: load_state writes it from the ledger", got0 == st and (Path(root) / "gamma" / "state.json").exists())
+    snapshot(root, "gamma", st)
+    chk("the snapshot equals its replay and load_state accepts it", load_state(root, "gamma", 100000) == st)
+    p = Path(root) / "gamma" / "state.json"
     s_ = json.load(open(p, encoding="utf-8")); s_["state"]["cash"] += 1; json.dump(s_, open(p, "w", encoding="utf-8"))
     try:
-        load_state(root, "sphb", 100000); chk("a snapshot of the same shape that disagrees with the ledger is refused, naming the field", False)
+        load_state(root, "gamma", 100000); chk("a snapshot of the same shape that disagrees with the ledger is refused, naming the field", False)
     except ValueError as ex:
         chk("a snapshot of the same shape that disagrees with the ledger is refused, naming the field", "['cash']" in str(ex) and "snapshot" in str(ex), str(ex))
     from dataclasses import asdict
     json.dump(dict(asdict(st), cash=st.cash + 1), open(p, "w", encoding="utf-8"))          # a snapshot as older code wrote it: no shape, and the numbers of an older state
     said = []
-    got = load_state(root, "sphb", 100000, log=said.append)
+    got = load_state(root, "gamma", 100000, log=said.append)
     chk("a snapshot of another shape is a stale cache: rebuilt from the ledger and said, and the file now carries the code's shape",
-        got == st and len(said) == 1 and "rebuilt" in said[0] and json.load(open(p, encoding="utf-8")).get("schema") == schema() and read_snapshot(root, "sphb") == asdict(st), str(said))
-    json.dump({"schema": "name|cash", "state": {"name": "sphb", "cash": 1.0}}, open(p, "w", encoding="utf-8"))
-    got = load_state(root, "sphb", 100000)
+        got == st and len(said) == 1 and "rebuilt" in said[0] and json.load(open(p, encoding="utf-8")).get("schema") == schema() and read_snapshot(root, "gamma") == asdict(st), str(said))
+    json.dump({"schema": "name|cash", "state": {"name": "gamma", "cash": 1.0}}, open(p, "w", encoding="utf-8"))
+    got = load_state(root, "gamma", 100000)
     chk("a snapshot under another shape's name is rebuilt too, whatever its numbers", got == st and json.load(open(p, encoding="utf-8")).get("schema") == schema())
-    n_now = len(read(root, "sphb"))
-    append(root, "sphb", {"t": "2026-09-27", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 150.0, "qty": 10, "why": "turn", "coid": "z"})
+    n_now = len(read(root, "gamma"))
+    append(root, "gamma", {"t": "2026-09-27", "kind": "fill", "ticker": "ACME", "side": "BUY", "price": 50.0, "qty": 10, "why": "turn", "coid": "z"})
     said2 = []
-    got2 = load_state(root, "sphb", 100000, log=said2.append)
+    got2 = load_state(root, "gamma", 100000, log=said2.append)
     snap2 = json.load(open(p, encoding="utf-8"))
     chk("a ledger that grew after the snapshot is a cache behind, not a disagreement: rebuilt, said, and the snapshot now stands on every record",
-        got2.positions["SPHB"].qty == 10 and len(said2) == 1 and "stood on %d of %d" % (n_now, n_now + 1) in said2[0] and snap2["n"] == n_now + 1 and snap2["state"]["positions"]["SPHB"]["qty"] == 10, str(said2))
+        got2.positions["ACME"].qty == 10 and len(said2) == 1 and "stood on %d of %d" % (n_now, n_now + 1) in said2[0] and snap2["n"] == n_now + 1 and snap2["state"]["positions"]["ACME"]["qty"] == 10, str(said2))
     s3 = json.load(open(p, encoding="utf-8")); s3["state"]["cash"] += 1; json.dump(s3, open(p, "w", encoding="utf-8"))
-    append(root, "sphb", {"t": "2026-09-28", "kind": "done"})
+    append(root, "gamma", {"t": "2026-09-28", "kind": "done"})
     try:
-        load_state(root, "sphb", 100000); chk("a snapshot whose own records replay to something else is refused even when the ledger grew since", False)
+        load_state(root, "gamma", 100000); chk("a snapshot whose own records replay to something else is refused even when the ledger grew since", False)
     except ValueError as ex:
         chk("a snapshot whose own records replay to something else is refused even when the ledger grew since", "['cash']" in str(ex), str(ex))
-    snapshot(root, "sphb", replay("sphb", 100000, read(root, "sphb")))
+    snapshot(root, "gamma", replay("gamma", 100000, read(root, "gamma")))
     s4 = json.load(open(p, encoding="utf-8")); s4["n"] = 999; json.dump(s4, open(p, "w", encoding="utf-8"))
     try:
-        load_state(root, "sphb", 100000); chk("a snapshot that stood on more records than the ledger holds means records are missing: refused", False)
+        load_state(root, "gamma", 100000); chk("a snapshot that stood on more records than the ledger holds means records are missing: refused", False)
     except ValueError as ex:
         chk("a snapshot that stood on more records than the ledger holds means records are missing: refused", "missing" in str(ex))
     try:
-        append(root, "sphb", {"t": "2026-09-20", "kind": "done"}); chk("a record dated before the last is refused", False)
+        append(root, "gamma", {"t": "2026-09-20", "kind": "done"}); chk("a record dated before the last is refused", False)
     except ValueError:
         chk("a record dated before the last is refused", True)
     # THE DATE RULE IS FOR FACTS (R10): every fact kind dated before the newest fact is refused; every label of any date is taken, and
@@ -489,46 +489,46 @@ def _selftest():
                                 {"t": "e", "kind": "fill", "ticker": "A", "side": "BUY", "price": 8.0, "qty": 5, "why": "flatten", "coid": "x_A_e_flatten"}])
     chk("a short grows at the volume-weighted price (-4 @ 10.5), a partial cover shrinks it (-3, entry kept), a cover beyond it leaves a long of the excess at that fill (+2 @ 8)",
         st_ov.positions["A"].qty == 2 and st_ov.positions["A"].entry == 8.0 and st_ov.positions["A"].t == "e" and abs(st_ov.cash - (1000 + 30 + 12 - 9 - 40)) < 1e-9, str(st_ov.positions))
-    pieces = [{"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 152.42, "qty": 100, "why": "reentry", "coid": "p_SPHB_20260924a6_reentry"},
-              {"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 152.54, "qty": 557, "why": "reentry", "coid": "p_SPHB_20260924a6_reentry"}]
+    pieces = [{"t": "2026-09-25", "kind": "fill", "ticker": "ACME", "side": "BUY", "price": 52.42, "qty": 100, "why": "reentry", "coid": "p_ACME_20260924a6_reentry"},
+              {"t": "2026-09-25", "kind": "fill", "ticker": "ACME", "side": "BUY", "price": 52.54, "qty": 540, "why": "reentry", "coid": "p_ACME_20260924a6_reentry"}]
     st = replay("x", 100000, pieces)
-    st_fee = replay("x", 100000, [dict(pieces[0], fee=1.0), dict(pieces[1], fee=2.285)])
+    st_fee = replay("x", 100000, [dict(pieces[0], fee=1.0), dict(pieces[1], fee=2.2)])
     st_cap = replay("x", 100000, pieces + [{"t": "2026-09-26", "kind": "capital", "capital": 130000.0},
-                                          {"t": "2026-09-29", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 153.0, "qty": 100, "why": "resize", "coid": "p_SPHB_20260926_resize"}])
+                                          {"t": "2026-09-29", "kind": "fill", "ticker": "ACME", "side": "BUY", "price": 53.0, "qty": 100, "why": "resize", "coid": "p_ACME_20260926_resize"}])
     chk("a capital record moves the allocation and the cash by the difference; a resize buy adds to the held position under its own id",
-        st_cap.capital == 130000.0 and abs(st_cap.cash - (100000 - 100 * 152.42 - 557 * 152.54 + 30000 - 100 * 153.0)) < 1e-6 and st_cap.positions["SPHB"].qty == 757, (st_cap.capital, st_cap.cash))
-    st_late = replay("x", 100000, pieces + [{"t": "2026-09-25", "kind": "fee", "exec": "x1", "coid": pieces[0]["coid"], "ticker": "SPHB", "qty": 100, "price": 152.42, "fee": 1.0}])
-    chk("a fee record learned later leaves the cash like the fill's own fee would have", abs(st_late.cash - (100000 - 100 * 152.42 - 557 * 152.54 - 1.0)) < 1e-6)
-    chk("the fee on a fill leaves the cash: 100 + 557 shares with $1.00 + $2.285 of commission -> cash down by the shares AND $3.285",
-        abs(st_fee.cash - (100000 - 100 * 152.42 - 557 * 152.54 - 3.285)) < 1e-6 and st_fee.positions["SPHB"].qty == 657, st_fee.cash)
-    chk("an order filled in two pieces (the desktop's 100 + 557) is one position of 657 at the volume-weighted entry, the cash down by both",
-        st.positions["SPHB"].qty == 657 and abs(st.positions["SPHB"].entry - (100 * 152.42 + 557 * 152.54) / 657) < 1e-9 and abs(st.cash - (100000 - 100 * 152.42 - 557 * 152.54)) < 1e-6 and st.positions["SPHB"].coid == "p_SPHB_20260924a6_reentry")
+        st_cap.capital == 130000.0 and abs(st_cap.cash - (100000 - 100 * 52.42 - 540 * 52.54 + 30000 - 100 * 53.0)) < 1e-6 and st_cap.positions["ACME"].qty == 740, (st_cap.capital, st_cap.cash))
+    st_late = replay("x", 100000, pieces + [{"t": "2026-09-25", "kind": "fee", "exec": "x1", "coid": pieces[0]["coid"], "ticker": "ACME", "qty": 100, "price": 52.42, "fee": 1.0}])
+    chk("a fee record learned later leaves the cash like the fill's own fee would have", abs(st_late.cash - (100000 - 100 * 52.42 - 540 * 52.54 - 1.0)) < 1e-6)
+    chk("the fee on a fill leaves the cash: 100 + 540 shares with $1.00 + $2.2 of commission -> cash down by the shares AND $3.2",
+        abs(st_fee.cash - (100000 - 100 * 52.42 - 540 * 52.54 - 3.2)) < 1e-6 and st_fee.positions["ACME"].qty == 640, st_fee.cash)
+    chk("an order filled in two pieces (the desktop's 100 + 540) is one position of 640 at the volume-weighted entry, the cash down by both",
+        st.positions["ACME"].qty == 640 and abs(st.positions["ACME"].entry - (100 * 52.42 + 540 * 52.54) / 640) < 1e-9 and abs(st.cash - (100000 - 100 * 52.42 - 540 * 52.54)) < 1e-6 and st.positions["ACME"].coid == "p_ACME_20260924a6_reentry")
     try:
-        replay("x", 100000, pieces + [{"t": "2026-09-26", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 150.0, "qty": 10, "why": "turn", "coid": "p_SPHB_20260925_turn"}])
+        replay("x", 100000, pieces + [{"t": "2026-09-26", "kind": "fill", "ticker": "ACME", "side": "BUY", "price": 50.0, "qty": 10, "why": "turn", "coid": "p_ACME_20260925_turn"}])
         chk("a buy of a held name under ANOTHER order is still a corrupt ledger", False)
     except ValueError:
         chk("a buy of a held name under ANOTHER order is still a corrupt ledger", True)
-    st = replay("x", 100000, pieces + [{"t": "2026-09-26", "kind": "fill", "ticker": "SPHB", "side": "SELL", "price": 155.0, "qty": 200, "why": "trail", "coid": "p_SPHB_20260924a6_reentry_c0_trail"},
-                                      {"t": "2026-09-26", "kind": "fill", "ticker": "SPHB", "side": "SELL", "price": 155.1, "qty": 457, "why": "trail", "coid": "p_SPHB_20260924a6_reentry_c0_trail"}])
-    chk("an exit filled in two pieces takes the position to zero and closes it", "SPHB" not in st.positions and abs(st.cash - (100000 - 100 * 152.42 - 557 * 152.54 + 200 * 155.0 + 457 * 155.1)) < 1e-6)
-    st_x = replay("x", 100000, pieces + [{"t": "2026-09-26", "kind": "fill", "ticker": "SPHB", "side": "SELL", "price": 155.0, "qty": 700, "why": "trail", "coid": "c"}])
-    chk("a sell of more than held (the SPHB over-sell): the long closes and a short of the excess opens at that fill - the fact, held", st_x.positions["SPHB"].qty == -43 and st_x.positions["SPHB"].entry == 155.0 and st_x.positions["SPHB"].coid == "c")
+    st = replay("x", 100000, pieces + [{"t": "2026-09-26", "kind": "fill", "ticker": "ACME", "side": "SELL", "price": 55.0, "qty": 200, "why": "trail", "coid": "p_ACME_20260924a6_reentry_c0_trail"},
+                                      {"t": "2026-09-26", "kind": "fill", "ticker": "ACME", "side": "SELL", "price": 55.1, "qty": 440, "why": "trail", "coid": "p_ACME_20260924a6_reentry_c0_trail"}])
+    chk("an exit filled in two pieces takes the position to zero and closes it", "ACME" not in st.positions and abs(st.cash - (100000 - 100 * 52.42 - 540 * 52.54 + 200 * 55.0 + 440 * 55.1)) < 1e-6)
+    st_x = replay("x", 100000, pieces + [{"t": "2026-09-26", "kind": "fill", "ticker": "ACME", "side": "SELL", "price": 55.0, "qty": 700, "why": "trail", "coid": "c"}])
+    chk("a sell of more than held (the ACME over-sell): the long closes and a short of the excess opens at that fill - the fact, held", st_x.positions["ACME"].qty == -60 and st_x.positions["ACME"].entry == 55.0 and st_x.positions["ACME"].coid == "c")
     try:
-        append(root, "sphb", {"kind": "done"}); chk("a record without a date is refused", False)
+        append(root, "gamma", {"kind": "done"}); chk("a record without a date is refused", False)
     except ValueError:
         chk("a record without a date is refused", True)
     # THE NAME IS THE FOLDER'S (2026-09-29): a renamed folder loads
     import shutil as _sh
     rootN = scratch.folder(prefix="orchard-ledger-")
-    append(rootN, "old", {"t": "2026-09-25", "kind": "pick", "names": ["SPHB"]}); append(rootN, "old", {"t": "2026-09-25", "kind": "done"})
+    append(rootN, "old", {"t": "2026-09-25", "kind": "pick", "names": ["ACME"]}); append(rootN, "old", {"t": "2026-09-25", "kind": "done"})
     load_state(rootN, "old", 1000.0)
     _sh.move(str(Path(rootN) / "old"), str(Path(rootN) / "new.mirror"))
     saidN = []
     stN = load_state(rootN, "new.mirror", 1000.0, log=saidN.append)
     snapN = read_snapshot(rootN, "new.mirror")
-    chk("a folder renamed under its snapshot loads: the state replays, the snapshot is rewritten under the folder's name, said once", stN.name == "new.mirror" and stN.names == ["SPHB"] and snapN and snapN.get("name") == "new.mirror" and len(saidN) == 1 and "rewritten" in saidN[0], str(saidN))
+    chk("a folder renamed under its snapshot loads: the state replays, the snapshot is rewritten under the folder's name, said once", stN.name == "new.mirror" and stN.names == ["ACME"] and snapN and snapN.get("name") == "new.mirror" and len(saidN) == 1 and "rewritten" in saidN[0], str(saidN))
     chk("loaded again: quiet", load_state(rootN, "new.mirror", 1000.0, log=saidN.append).name == "new.mirror" and len(saidN) == 1)
-    append(rootN, "new.mirror", {"t": "2026-09-26", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 10.0, "qty": 1, "why": "turn", "coid": "x"})
+    append(rootN, "new.mirror", {"t": "2026-09-26", "kind": "fill", "ticker": "ACME", "side": "BUY", "price": 10.0, "qty": 1, "why": "turn", "coid": "x"})
     (Path(rootN) / "new.mirror" / "state.json").write_text((Path(rootN) / "new.mirror" / "state.json").read_text(encoding="utf-8").replace('"cash": 1000.0', '"cash": 999.0'), encoding="utf-8")
     try:
         load_state(rootN, "new.mirror", 1000.0); refusedN = False
@@ -598,7 +598,7 @@ def _selftest():
     recJ = [{"kind": "orders", "t": "a", "orders": [1]}, {"kind": "entryday", "coid": "x", "at_open": True}, {"kind": "entryday", "coid": "y"}, {"kind": "orders", "t": "b", "orders": [2]}, {"kind": "fill"}]
     chk("the intent is the last orders record; the judged entries are those not filled at the open", last_orders(recJ)["t"] == "b" and last_orders([]) is None and judged(recJ) == {"y"})
     import threading
-    held = Path(root) / "sphb" / "state.json"
+    held = Path(root) / "gamma" / "state.json"
     opened, release = threading.Event(), threading.Event()
 
     def hold():
@@ -610,18 +610,18 @@ def _selftest():
     opened.wait(5)
     threading.Timer(0.5, release.set).start()
     try:
-        snapshot(root, "sphb", st)
+        snapshot(root, "gamma", st)
         wrote = "written"
     except Exception as ex:
         wrote = "%s: %s" % (type(ex).__name__, ex)
     release.set()
     th.join()
-    chk("THE SNAPSHOT WRITTEN WHILE A READER HOLDS IT (2026-11-09, the supervisor's page reads it): the write waits out the read and lands, never refused", wrote == "written" and read_snapshot(root, "sphb") == asdict(st), wrote)
+    chk("THE SNAPSHOT WRITTEN WHILE A READER HOLDS IT (2026-11-09, the supervisor's page reads it): the write waits out the read and lands, never refused", wrote == "written" and read_snapshot(root, "gamma") == asdict(st), wrote)
     # THE LEDGERS' VERSION (2026-11-28): equal for equal ledgers, whatever the folder and the order the names are given in; another after an
     # append to any named book; other names, another version; a book without a ledger counts by its name
     rootW, rootW2 = scratch.folder(prefix="orchard-ledger-"), scratch.folder(prefix="orchard-ledger-")
     for rw in (rootW, rootW2):
-        append(rw, "w", {"t": "2026-09-24", "kind": "pick", "names": ["SPHB"]})
+        append(rw, "w", {"t": "2026-09-24", "kind": "pick", "names": ["ACME"]})
         append(rw, "m", {"t": "2026-09-24", "kind": "pick", "names": ["QQQ"]})
     v_same, v_other = version(rootW, ["w", "m"]), version(rootW2, ["m", "w"])
     v_none = version(rootW, ["w", "m", "absent"])

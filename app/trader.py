@@ -142,7 +142,7 @@ def make_broker(book, brokers, root, data=ticker_data):
     ASK (2026-11-02, no memory between rounds - the mirror's broker too): the state at the last orders record, its orders placed at the
     moment it states, carried forward over the data as it stands (`data()`: by the broker's tickers), so it reports nothing twice and
     what it says is the ledger's and the data's alone. A cursor a long-running process carried past a session's open is never
-    remembered (2026-10-30: the long-running mirror's broker had carried COST, DELL and V past that open without their fills - from the
+    remembered (2026-10-30: the long-running mirror's broker had carried three names past that open without their fills - from the
     night's data, gone with the process; a broker built from the same ledger at the next close, on that close's data, filled all three
     at the open - the trader decided from the close and the fills were never taken). The book's execution says what an unclear candle
     does. An IBKR adapter is kept for the process (its session); `brokers` holds those alone."""
@@ -893,7 +893,7 @@ _FEES_SAID = {}
 def traded_today(books_, root, book, t):
     """THE ACCOUNT'S NAMES TRADED TODAY (2026-09-30): every name any IBKR book on this book's account filled on date t, this book's own
     included. IBKR's positions view lags its executions by minutes, and the attribution (the account less the mates' ledgers) lands a
-    mate's sale still showing on THIS book's side: beta15_paper sold TER at 00:10, the view still held 5, sphb_paper saw TER (0, 5)."""
+    mate's sale still showing on THIS book's side: one book sold a name at 00:10, the view still held 5, its mate saw that name (0, 5)."""
     out = set()
     for b in books_:
         if b.mode != book.mode or b.mode not in ("ibkr-paper", "ibkr-live"):
@@ -1106,7 +1106,7 @@ def _reconcile(book, broker, root, t, others, log, traded, at):
     if d["extra"]:
         broker.cancel_orders(d["extra"]); deed["cancelled"] = d["extra"]
     name_of = {r["coid"]: r["ticker"] for r in rows}
-    redo = sorted({name_of[c] for c in d["missing"] + d["drifted"]})   # THE NAME FROM THE ROW (2026-09-29): a parse of the client id read a book name's second word (sphb_paper -> "paper"), so no set was ever placed again for a book named with an underscore
+    redo = sorted({name_of[c] for c in d["missing"] + d["drifted"]})   # THE NAME FROM THE ROW (2026-09-29): a parse of the client id read a book name's second word (alpha_book -> "book"), so no set was ever placed again for a book named with an underscore
     if redo:
         try:
             broker.place(t, replaceable(intent, redo, filled, held, judged, fills=fill_px), XT.stamp(XT.now()))   # the name's whole set again: the set placed last is the whole truth
@@ -2268,21 +2268,21 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
             if self.given:
                 return []
             self.given = True
-            return [B.Fill(t=t, ticker="SPHB", side="BUY", price=152.42, qty=100, why="reentry", coid="ip_SPHB_20260925_reentry"), B.Fill(t=t, ticker="SPHB", side="BUY", price=152.54, qty=557, why="reentry", coid="ip_SPHB_20260925_reentry")]
+            return [B.Fill(t=t, ticker="ACME", side="BUY", price=52.42, qty=100, why="reentry", coid="ip_ACME_20260925_reentry"), B.Fill(t=t, ticker="ACME", side="BUY", price=52.54, qty=540, why="reentry", coid="ip_ACME_20260925_reentry")]
     root5 = Path(scratch.folder(prefix="orchard-fills-"))
-    bp = B.validate({"name": "ip", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bp = B.validate({"name": "ip", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["ACME"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(root5, "ip", {"t": "2026-09-24", "kind": "orders", "for": "2026-09-25", "orders": [], "from": "2026-09-24"})
     stub = _Stub()
     r1 = fills_round([bp], {}, root5, at=XT.stamp(XT.moment(XT.et("2026-09-25", "15:59"))), broker_of=lambda bk: stub, log=lambda m: None)
     st5 = L.replay("ip", 100000, L.read(root5, "ip"))
     snap = L.read_snapshot(root5, "ip")
     r2 = fills_round([bp], {}, root5, at=XT.stamp(XT.moment(XT.et("2026-09-25", "15:59"))), broker_of=lambda bk: stub, log=lambda m: None)
-    chk("the fills round: the executions enter the ledger as they arrive (two pieces -> one position of 657, the snapshot written); a second round adds nothing; no done mark",
-        r1 == {"ip": 2} and st5.positions["SPHB"].qty == 657 and snap["positions"]["SPHB"]["qty"] == 657 and r2 == {"ip": 0} and st5.last_t is None and sum(1 for r in L.read(root5, "ip") if r["kind"] == "fill") == 2, (r1, r2, st5.positions))
+    chk("the fills round: the executions enter the ledger as they arrive (two pieces -> one position of 640, the snapshot written); a second round adds nothing; no done mark",
+        r1 == {"ip": 2} and st5.positions["ACME"].qty == 640 and snap["positions"]["ACME"]["qty"] == 640 and r2 == {"ip": 0} and st5.last_t is None and sum(1 for r in L.read(root5, "ip") if r["kind"] == "fill") == 2, (r1, r2, st5.positions))
     class _Late(_Stub):                                       # the same broker, now able to list its executions with their commissions
         def executions(self, days=3):
-            return [{"id": "x1", "coid": "ip_SPHB_20260925_reentry", "t": "2026-09-25", "ticker": "SPHB", "side": "BUY", "price": 152.42, "qty": 100, "why": "reentry", "fee": 1.0},
-                    {"id": "x2", "coid": "ip_SPHB_20260925_reentry", "t": "2026-09-25", "ticker": "SPHB", "side": "BUY", "price": 152.54, "qty": 557, "why": "reentry", "fee": 2.285}]
+            return [{"id": "x1", "coid": "ip_ACME_20260925_reentry", "t": "2026-09-25", "ticker": "ACME", "side": "BUY", "price": 52.42, "qty": 100, "why": "reentry", "fee": 1.0},
+                    {"id": "x2", "coid": "ip_ACME_20260925_reentry", "t": "2026-09-25", "ticker": "ACME", "side": "BUY", "price": 52.54, "qty": 540, "why": "reentry", "fee": 2.2}]
     late = _Late(); late.given = True
     recs5 = L.read(root5, "ip")
     lp = Path(root5) / "ip" / "ledger.jsonl"                    # the two fills were written by the stub WITHOUT a fee field (the records before fees were read): strip it to rig the past
@@ -2291,7 +2291,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     st6 = L.replay("ip", 100000, L.read(root5, "ip"))
     r4 = fills_round([bp], {}, root5, at=XT.stamp(XT.moment(XT.et("2026-09-25", "15:59"))), broker_of=lambda bk: late, log=lambda m: None)
     chk("a fill recorded without its fee gets one fee record when the broker lists the execution's commission; the cash pays it; a second round appends nothing",
-        r3 == {"ip": 2} and sum(1 for r in L.read(root5, "ip") if r["kind"] == "fee") == 2 and abs(st6.cash - (100000 - 100 * 152.42 - 557 * 152.54 - 3.285)) < 1e-6 and r4 == {"ip": 0}, (r3, r4, st6.cash))
+        r3 == {"ip": 2} and sum(1 for r in L.read(root5, "ip") if r["kind"] == "fee") == 2 and abs(st6.cash - (100000 - 100 * 52.42 - 540 * 52.54 - 3.2)) < 1e-6 and r4 == {"ip": 0}, (r3, r4, st6.cash))
     # the drop rule and the others' holdings, on a sim book with a constant list that shrinks
     root6 = Path(scratch.folder(prefix="orchard-drop-"))
     bd = B.validate({"name": "dr", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["X", "Y"]}, "slots": 2, "capital": 100000, "mode": "sim"})
@@ -2382,32 +2382,32 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
         def settle(self, t): out, self.fills = self.fills, []; return out
         def executions(self, days=3): return list(self.exs)
     rootR = Path(scratch.folder(prefix="orchard-reconcile-"))
-    br = B.validate({"name": "rc", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB", "HOOD"]}, "slots": 2, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
-    L.append(rootR, "rc", {"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 152.52, "qty": 657, "why": "reentry", "coid": "rc_SPHB_20260924a6_reentry", "fee": 3.29})
-    intentR = [{"ticker": "HOOD", "side": "BUY", "type": "STP", "level": 123.0, "qty": 16, "why": "reentry", "pct": None, "floor": None, "coid": "rc_HOOD_20260925_reentry", "children": [{"type": "TRAIL", "pct": 0.02, "floor": 123.0, "why": "trail", "qty": 16}, {"type": "STP", "level": 113.63, "why": "swing-end", "qty": 16}]},
-               {"ticker": "SPHB", "side": "SELL", "type": "TRAIL", "level": 152.24, "qty": 657, "why": "trail", "pct": 0.0094, "floor": None, "coid": "rc_SPHB_20260925_trail", "children": []},
-               {"ticker": "SPHB", "side": "SELL", "type": "STP", "level": 147.9, "qty": 657, "why": "turn-exit", "pct": None, "floor": None, "coid": "rc_SPHB_20260925_turnexit", "children": []}]
+    br = B.validate({"name": "rc", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["ACME", "GILD"]}, "slots": 2, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(rootR, "rc", {"t": "2026-09-25", "kind": "fill", "ticker": "ACME", "side": "BUY", "price": 52.52, "qty": 640, "why": "reentry", "coid": "rc_ACME_20260924a6_reentry", "fee": 3.2})
+    intentR = [{"ticker": "GILD", "side": "BUY", "type": "STP", "level": 123.0, "qty": 16, "why": "reentry", "pct": None, "floor": None, "coid": "rc_GILD_20260925_reentry", "children": [{"type": "TRAIL", "pct": 0.02, "floor": 123.0, "why": "trail", "qty": 16}, {"type": "STP", "level": 113.63, "why": "swing-end", "qty": 16}]},
+               {"ticker": "ACME", "side": "SELL", "type": "TRAIL", "level": 52.24, "qty": 640, "why": "trail", "pct": 0.0094, "floor": None, "coid": "rc_ACME_20260925_trail", "children": []},
+               {"ticker": "ACME", "side": "SELL", "type": "STP", "level": 47.9, "qty": 640, "why": "turn-exit", "pct": None, "floor": None, "coid": "rc_ACME_20260925_turnexit", "children": []}]
     L.append(rootR, "rc", {"t": "2026-09-25", "kind": "orders", "for": "2026-09-28", "from": "2026-09-25", "orders": intentR}); L.append(rootR, "rc", {"t": "2026-09-25", "kind": "done"})
-    fb = _FakeBroker(); fb.pos = {"SPHB": 657}
+    fb = _FakeBroker(); fb.pos = {"ACME": 640}
     mk = lambda coid, side, typ, lvl, qty: B.Order(ticker=coid.split("_")[1], side=side, type=typ, level=lvl, qty=qty, why="", coid=coid)
-    fb.live = [mk("rc_HOOD_20260925_reentry", "BUY", "Stop", 123.0, 16), mk("rc_HOOD_20260925_reentry_c0_trail", "SELL", "Stop", 123.0, 16), mk("rc_HOOD_20260925_reentry_c1_swingend", "SELL", "Stop", 113.63, 16),
-               mk("rc_SPHB_20260925_trail", "SELL", "TRAILING_STOP", 150.26, 657), mk("rc_SPHB_20260925_turnexit", "SELL", "Stop", 147.9, 657),
-               mk("rc_SPHB_20260924a6_reentry_c0_trail", "SELL", "Stop", 150.72, 657), mk("rc_SPHB_20260924a6_reentry_c1_swingend", "SELL", "Stop", 147.82, 657)]
+    fb.live = [mk("rc_GILD_20260925_reentry", "BUY", "Stop", 123.0, 16), mk("rc_GILD_20260925_reentry_c0_trail", "SELL", "Stop", 123.0, 16), mk("rc_GILD_20260925_reentry_c1_swingend", "SELL", "Stop", 113.63, 16),
+               mk("rc_ACME_20260925_trail", "SELL", "TRAILING_STOP", 50.26, 640), mk("rc_ACME_20260925_turnexit", "SELL", "Stop", 47.9, 640),
+               mk("rc_ACME_20260924a6_reentry_c0_trail", "SELL", "Stop", 50.72, 640), mk("rc_ACME_20260924a6_reentry_c1_swingend", "SELL", "Stop", 47.82, 640)]
     saidR = []
     rr1 = fills_round([br], {}, rootR, at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
     syncs = [r for r in L.read(rootR, "rc") if r["kind"] == "sync"]
     chk("the reconcile round: the two stale children (Thursday's re-entry beside Friday's exits) are cancelled at the broker on the first round, the deed a sync record, the book running",
-        fb.cancelled == ["rc_SPHB_20260924a6_reentry_c0_trail", "rc_SPHB_20260924a6_reentry_c1_swingend"] and rr1.get("rc:sync") == "synced" and len(syncs) == 1 and syncs[0]["cancelled"] == fb.cancelled and L.replay("rc", 100000, L.read(rootR, "rc")).status == "running", str(rr1) + str(fb.cancelled))
+        fb.cancelled == ["rc_ACME_20260924a6_reentry_c0_trail", "rc_ACME_20260924a6_reentry_c1_swingend"] and rr1.get("rc:sync") == "synced" and len(syncs) == 1 and syncs[0]["cancelled"] == fb.cancelled and L.replay("rc", 100000, L.read(rootR, "rc")).status == "running", str(rr1) + str(fb.cancelled))
     rr2 = fills_round([br], {}, rootR, at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
     rr2b = fills_round([br], {}, rootR, at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
     syncs2 = [r for r in L.read(rootR, "rc") if r["kind"] == "sync"]
     chk("the next round: in sync, nothing done at the broker - the return to sync recorded once (an empty sync, so the same deed later is a new one); the round after records nothing",
         "rc:sync" not in rr2 and "rc:sync" not in rr2b and len(syncs2) == 2 and set(syncs2[1]) == {"t", "kind"}, str((rr2, rr2b, syncs2)))
-    fb.live = [o for o in fb.live if not o.coid.startswith("rc_HOOD")]
+    fb.live = [o for o in fb.live if not o.coid.startswith("rc_GILD")]
     rr3 = fills_round([br], {}, rootR, at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
     chk("a buy that vanished without a fill: the name's whole set is placed again (the parent with its children), the deed recorded, and the next round finds it resting",
-        fb.placed and fb.placed[-1][1] == ["rc_HOOD_20260925_reentry"] and any(o.coid == "rc_HOOD_20260925_reentry_c1_swingend" for o in fb.live) and rr3.get("rc:sync") == "synced" and "rc:sync" not in fills_round([br], {}, rootR, at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append), str(fb.placed) + str(rr3))
-    fb.live = [o for o in fb.live if not o.coid.startswith("rc_HOOD")]
+        fb.placed and fb.placed[-1][1] == ["rc_GILD_20260925_reentry"] and any(o.coid == "rc_GILD_20260925_reentry_c1_swingend" for o in fb.live) and rr3.get("rc:sync") == "synced" and "rc:sync" not in fills_round([br], {}, rootR, at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append), str(fb.placed) + str(rr3))
+    fb.live = [o for o in fb.live if not o.coid.startswith("rc_GILD")]
     real_place = fb.place
     fb.place = lambda t, orders, at: (_ for _ in ()).throw(NotAcceptedYet("IBKR does not take next-open orders yet (just after the close): Exchange is closed."))
     rr3w = fills_round([br], {}, rootR, at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
@@ -2418,65 +2418,65 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     fb.place = real_place
     rr3p = fills_round([br], {}, rootR, at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
     chk("the reconcile's set placed again but NOT ACCEPTED YET: the book keeps running, the deed says waiting; the next round places it",
-        st3w.status == "running" and waits and waits[-1]["waiting"] == ["HOOD"] and fb.placed[-1][1] == ["rc_HOOD_20260925_reentry"] and rr3p.get("rc:sync") == "synced"
-        and any(o.coid == "rc_HOOD_20260925_reentry" for o in fb.live), str((rr3w, rr3p, waits[-1:] if waits else None)))
-    fb.pos = {"SPHB": 657, "KLAC": 5}
+        st3w.status == "running" and waits and waits[-1]["waiting"] == ["GILD"] and fb.placed[-1][1] == ["rc_GILD_20260925_reentry"] and rr3p.get("rc:sync") == "synced"
+        and any(o.coid == "rc_GILD_20260925_reentry" for o in fb.live), str((rr3w, rr3p, waits[-1:] if waits else None)))
+    fb.pos = {"ACME": 640, "BOLT": 5}
     rr4 = fills_round([br], {}, rootR, at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
     st4 = L.replay("rc", 100000, L.read(rootR, "rc"))
     rr5 = fills_round([br], {}, rootR, at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
     st5 = L.replay("rc", 100000, L.read(rootR, "rc"))
     chk("positions that disagree: said the first round (the executions feed lags), halted the second with both sides named",
-        rr4.get("rc:sync") == "positions differ" and st4.status == "running" and rr5.get("rc:sync") == "halted" and st5.status == "halted" and "KLAC" in st5.reason and "(5" not in st5.reason.replace("(0, 5)", "") , str(rr4) + str(rr5) + st5.reason)
+        rr4.get("rc:sync") == "positions differ" and st4.status == "running" and rr5.get("rc:sync") == "halted" and st5.status == "halted" and "BOLT" in st5.reason and "(5" not in st5.reason.replace("(0, 5)", "") , str(rr4) + str(rr5) + st5.reason)
     # A PAPER BOOK REMOVED WHILE HOLDING (2026-10-02): the fills round settles it and its reconcile places the removal's sale; once the sale
     # is filled the book is flat and skipped
     rootX = Path(scratch.folder(prefix="orchard-removed-"))
-    bxr = B.validate({"name": "rm", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
-    L.append(rootX, "rm", {"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 150.0, "qty": 100, "why": "turn", "coid": "rm_SPHB_20260924_turn", "fee": 1.0})
+    bxr = B.validate({"name": "rm", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["ACME"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(rootX, "rm", {"t": "2026-09-25", "kind": "fill", "ticker": "ACME", "side": "BUY", "price": 50.0, "qty": 100, "why": "turn", "coid": "rm_ACME_20260924_turn", "fee": 1.0})
     L.append(rootX, "rm", {"t": "2026-09-25", "kind": "done"})
     L.append(rootX, "rm", {"t": "2026-09-28", "kind": "cmd", "cmd": "remove"})
-    L.append(rootX, "rm", {"t": "2026-09-28", "kind": "orders", "for": "2026-09-29", "from": "2026-09-25", "orders": [B.to_dict(B.Order(ticker="SPHB", side="SELL", type="MOO", level=None, qty=100, why="removed", coid="rm_SPHB_20260925a2_removed"))]})
-    fx = _FakeBroker(); fx.pos = {"SPHB": 100}; saidX = []
+    L.append(rootX, "rm", {"t": "2026-09-28", "kind": "orders", "for": "2026-09-29", "from": "2026-09-25", "orders": [B.to_dict(B.Order(ticker="ACME", side="SELL", type="MOO", level=None, qty=100, why="removed", coid="rm_ACME_20260925a2_removed"))]})
+    fx = _FakeBroker(); fx.pos = {"ACME": 100}; saidX = []
     x1 = fills_round([bxr], {}, rootX, at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fx, log=saidX.append)
     placedX = fx.placed[-1][1] if fx.placed else None
-    fx.fills = [B.Fill(t="2026-09-29", ticker="SPHB", side="SELL", price=151.0, qty=100, why="removed", coid="rm_SPHB_20260925a2_removed", fee=1.0, at="20260929-13:30:00")]
+    fx.fills = [B.Fill(t="2026-09-29", ticker="ACME", side="SELL", price=51.0, qty=100, why="removed", coid="rm_ACME_20260925a2_removed", fee=1.0, at="20260929-13:30:00")]
     fx.pos = {}; fx.live = []
     x2 = fills_round([bxr], {}, rootX, at=XT.stamp(XT.moment(XT.et("2026-09-29", "15:59"))), broker_of=lambda bk: fx, log=saidX.append)
     stX = L.replay("rm", 100000, L.read(rootX, "rm")); nX = len(fx.placed)
     x3 = fills_round([bxr], {}, rootX, at=XT.stamp(XT.moment(XT.et("2026-09-29", "15:59"))), broker_of=lambda bk: fx, log=saidX.append)
     chk("A PAPER BOOK REMOVED WHILE HOLDING: the fills round places the removal's sale at IBKR (the reconcile), records its fill, and once flat the book is skipped (nothing settled, nothing placed)",
-        placedX == ["rm_SPHB_20260925a2_removed"] and x1.get("rm:sync") == "synced" and x2.get("rm") == 1 and stX.status == "removed" and stX.positions == {} and x3 == {} and len(fx.placed) == nX,
+        placedX == ["rm_ACME_20260925a2_removed"] and x1.get("rm:sync") == "synced" and x2.get("rm") == 1 and stX.status == "removed" and stX.positions == {} and x3 == {} and len(fx.placed) == nX,
         str((placedX, x1, x2, x3, stX.status, stX.positions, saidX[-4:])))
     # a short: halted at once, its flatten queued for the account layer (once)
     rootS = Path(scratch.folder(prefix="orchard-short-"))
-    bs = B.validate({"name": "sh", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
-    L.append(rootS, "sh", {"t": "2026-09-28", "kind": "fill", "ticker": "SPHB", "side": "SELL", "price": 150.11, "qty": 657, "why": "trail", "coid": "sh_SPHB_20260925_trail", "fee": 5.0})
-    fs = _FakeBroker(); fs.pos = {"SPHB": -657}
+    bs = B.validate({"name": "sh", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["ACME"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(rootS, "sh", {"t": "2026-09-28", "kind": "fill", "ticker": "ACME", "side": "SELL", "price": 50.11, "qty": 640, "why": "trail", "coid": "sh_ACME_20260925_trail", "fee": 5.0})
+    fs = _FakeBroker(); fs.pos = {"ACME": -640}
     rs1 = fills_round([bs], {}, rootS, at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fs, log=saidR.append)
     cmds = [json.loads(x) for x in (A.root_of(rootS) / "commands.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
     rs2 = fills_round([bs], {}, rootS, at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fs, log=saidR.append)
     cmds2 = [json.loads(x) for x in (A.root_of(rootS) / "commands.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
     chk("a short in the ledger: the book halts at once, its flatten is queued for the account layer once, and a halted book is left to the account layer next round",
-        rs1.get("sh:sync") == "halted" and cmds == [{"cmd": "flatten", "book": "sh", "ticker": "SPHB"}] and L.replay("sh", 100000, L.read(rootS, "sh")).status == "halted" and cmds2 == cmds and "sh:sync" not in rs2, str(rs1) + str(cmds))
+        rs1.get("sh:sync") == "halted" and cmds == [{"cmd": "flatten", "book": "sh", "ticker": "ACME"}] and L.replay("sh", 100000, L.read(rootS, "sh")).status == "halted" and cmds2 == cmds and "sh:sync" not in rs2, str(rs1) + str(cmds))
     # an account-mate that cannot be replayed: this book waits, said, no halt
     rootW = Path(scratch.folder(prefix="orchard-wait-"))
-    bw = B.validate({"name": "wa", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
-    bm = B.validate({"name": "wb", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
-    L.append(rootW, "wb", {"t": "2026-09-28", "kind": "fill", "ticker": "SPHB", "side": "X", "price": 1.0, "qty": 1, "why": "?", "coid": "wb_SPHB_x"})   # a side that is neither: a corrupt ledger
+    bw = B.validate({"name": "wa", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["ACME"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bm = B.validate({"name": "wb", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["ACME"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(rootW, "wb", {"t": "2026-09-28", "kind": "fill", "ticker": "ACME", "side": "X", "price": 1.0, "qty": 1, "why": "?", "coid": "wb_ACME_x"})   # a side that is neither: a corrupt ledger
     fw = _FakeBroker(); saidW = []
     rw = fills_round([bw, bm], {}, rootW, at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fw, log=saidW.append)
     tkW = json.loads((rootW / "wb" / "trouble.json").read_text(encoding="utf-8")).get("kind") if (rootW / "wb" / "trouble.json").exists() else None
     chk("an account-mate whose ledger cannot be replayed: the book waits, said each round, no halt record; the corrupt mate itself is said in trouble, of kind ledger", rw.get("wa:sync") == "waiting" and any("waits: wb" in m for m in saidW) and not any(r["kind"] == "halt" for r in L.read(rootW, "wa")) and tkW == "ledger" and not (rootW / "wa" / "trouble.json").exists(), str(rw) + str(saidW[-2:]) + str(tkW))
     # a fee beyond the broker's reach: recorded once as unknown, the round quiet after
     rootF = Path(scratch.folder(prefix="orchard-fee-"))
-    bf = B.validate({"name": "fe", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
-    L.append(rootF, "fe", {"t": "2026-09-15", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 150.0, "qty": 10, "why": "turn", "coid": "fe_SPHB_20260914_turn"})
+    bf = B.validate({"name": "fe", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["ACME"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(rootF, "fe", {"t": "2026-09-15", "kind": "fill", "ticker": "ACME", "side": "BUY", "price": 50.0, "qty": 10, "why": "turn", "coid": "fe_ACME_20260914_turn"})
     ff = _FakeBroker(); saidF = []
     n1 = fees_learned(rootF, bf, ff, XT.stamp(XT.now()), log=saidF.append); n2 = fees_learned(rootF, bf, ff, XT.stamp(XT.now()), log=saidF.append)
     fees = [r for r in L.read(rootF, "fe") if r["kind"] == "fee"]
     chk("a fill beyond the broker's three-day reach gets one fee record of unknown, said once; the next round asks nothing more", n1 == 1 and n2 == 0 and len(fees) == 1 and fees[0]["fee"] is None and "reach" in fees[0]["note"] and len(saidF) == 1, str(fees) + str(saidF))
     # TROUBLE ENDS WHEN THE ROUND GOES THROUGH (2026-09-29): a book whose fills round failed (the session dropped) is in trouble until a round succeeds - not until tomorrow's cycle
     rootT = Path(scratch.folder(prefix="orchard-trouble-"))
-    bt = B.validate({"name": "tr", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bt = B.validate({"name": "tr", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["ACME"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootT, "tr", {"t": "2026-09-25", "kind": "done"})
     class _Dead:
         def settle(self, t): raise RuntimeError("the Client Portal Gateway on port 5000 has nobody logged in")
@@ -2489,8 +2489,8 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     # ONE ROUND WITH THE GATEWAY NOT READY (2026-09-29): the account round and the IBKR books' fills round wait, said by the marker, no 401; the sim books cycle
     import paths as _paths
     rootG = Path(scratch.folder(prefix="orchard-round-"))
-    bg = B.validate({"name": "gs", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "sim", "repick": "never"})
-    bi = B.validate({"name": "gi", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bg = B.validate({"name": "gs", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["ACME"]}, "slots": 1, "capital": 100000, "mode": "sim", "repick": "never"})
+    bi = B.validate({"name": "gi", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["ACME"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     dG = round_close()                                                 # both books have closed the newest ended day: each stands at the next, not ended - nothing to decide
     for nmG in ("gs", "gi"):
         L.append(rootG, nmG, {"t": dG, "kind": "orders", "from": dG, "at": XT.stamp(XT.moment(day_end(dG))), "for": B.open_for(day_end(dG)), "orders": []}); L.append(rootG, nmG, {"t": dG, "kind": "done"})
@@ -2543,8 +2543,8 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
         def place(self, t, orders, at):
             raise TimeoutError("Reached max retries (3) for POST https://127.0.0.1:5000/v1/api/iserver/account/DU1/orders")
     rootO = Path(scratch.folder(prefix="orchard-write-"))
-    bo = B.validate({"name": "wo", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
-    L.append(rootO, "wo", {"t": "2026-09-25", "kind": "orders", "from": "2026-09-25", "at": "20260925-16:00:00", "for": "2026-09-28", "orders": [B.to_dict(B.Order(ticker="SPHB", side="BUY", type="STP", level=150.0, qty=10, why="turn", coid="wo_SPHB_20260925_turn"))]})
+    bo = B.validate({"name": "wo", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["ACME"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(rootO, "wo", {"t": "2026-09-25", "kind": "orders", "from": "2026-09-25", "at": "20260925-16:00:00", "for": "2026-09-28", "orders": [B.to_dict(B.Order(ticker="ACME", side="BUY", type="STP", level=50.0, qty=10, why="turn", coid="wo_ACME_20260925_turn"))]})
     L.append(rootO, "wo", {"t": "2026-09-25", "kind": "done"})
     saidO = []
     fills_round([bo], {}, rootO, at=XT.stamp(XT.moment(XT.et("2026-09-28", "10:00"))), broker_of=lambda bk: _OrderUnanswered(), log=saidO.append)
@@ -2724,42 +2724,42 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
         outC2[dN[1]][1] == [] and outC2[dN[2]][0] == "ok" and [o[:4] for o in outC2[dN[2]][1]] == [("BUY", "MOO", 1000, "turn")] and ordC2 == [(dN[2], "BUY", "turn")], str((outC2, ordC2)))
     # THE NAME FROM THE ROW; A SET PLACED AGAIN WITHOUT ITS FILLED PARENT; A PAUSED BOOK RECONCILED (2026-09-29)
     rootU = Path(scratch.folder(prefix="orchard-trader-"))
-    bu = B.validate({"name": "u_book", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["HOOD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bu = B.validate({"name": "u_book", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["GILD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     kidsU = [{"side": "SELL", "type": "STP", "level": 95.0, "pct": None, "floor": None, "why": "swing-end", "qty": 10}, {"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.02, "floor": None, "why": "trail", "qty": 10}]
-    L.append(rootU, "u_book", {"t": "2026-09-25", "kind": "pick", "names": ["HOOD"]})
-    L.append(rootU, "u_book", {"t": "2026-09-25", "kind": "orders", "for": "2026-09-28", "from": "2026-09-25", "orders": [B.to_dict(B.Order(ticker="HOOD", side="BUY", type="STP", level=100.0, qty=10, why="turn", coid="u_book_HOOD_20260925_turn", children=kidsU))]})
+    L.append(rootU, "u_book", {"t": "2026-09-25", "kind": "pick", "names": ["GILD"]})
+    L.append(rootU, "u_book", {"t": "2026-09-25", "kind": "orders", "for": "2026-09-28", "from": "2026-09-25", "orders": [B.to_dict(B.Order(ticker="GILD", side="BUY", type="STP", level=100.0, qty=10, why="turn", coid="u_book_GILD_20260925_turn", children=kidsU))]})
     L.append(rootU, "u_book", {"t": "2026-09-25", "kind": "done"})
-    L.append(rootU, "u_book", {"t": "2026-09-26", "kind": "fill", "ticker": "HOOD", "side": "BUY", "price": 100.0, "qty": 10, "why": "turn", "coid": "u_book_HOOD_20260925_turn", "at": "20260926-09:30:00"})
-    fu = _FakeBroker(); fu.pos = {"HOOD": 10}
-    fu.live = [B.Order(ticker="HOOD", side="SELL", type="Stop", level=95.0, qty=10, why="", coid="u_book_HOOD_20260925_turn_c0_swingend")]   # the trail child is gone from the broker
+    L.append(rootU, "u_book", {"t": "2026-09-26", "kind": "fill", "ticker": "GILD", "side": "BUY", "price": 100.0, "qty": 10, "why": "turn", "coid": "u_book_GILD_20260925_turn", "at": "20260926-09:30:00"})
+    fu = _FakeBroker(); fu.pos = {"GILD": 10}
+    fu.live = [B.Order(ticker="GILD", side="SELL", type="Stop", level=95.0, qty=10, why="", coid="u_book_GILD_20260925_turn_c0_swingend")]   # the trail child is gone from the broker
     wu = reconcile_book(bu, fu, rootU, "2026-09-26", {}, at=XT.stamp(XT.moment(XT.et("2026-09-26", "15:59"))), log=lambda m: None)
     syncU = [r for r in L.read(rootU, "u_book") if r["kind"] == "sync"]
-    chk("a book named with an underscore, a child missing under a filled parent: the name comes from the row (HOOD, not 'book'); the set is placed again as the two exits alone, under the children's ids - the filled parent is never placed again",
-        wu == "synced" and syncU and syncU[-1].get("replaced") == ["HOOD"] and fu.placed and fu.placed[-1][1] == ["u_book_HOOD_20260925_turn_c0_swingend", "u_book_HOOD_20260925_turn_c1_trail"], str((wu, syncU[-1:], fu.placed[-1:])))
+    chk("a book named with an underscore, a child missing under a filled parent: the name comes from the row (GILD, not 'book'); the set is placed again as the two exits alone, under the children's ids - the filled parent is never placed again",
+        wu == "synced" and syncU and syncU[-1].get("replaced") == ["GILD"] and fu.placed and fu.placed[-1][1] == ["u_book_GILD_20260925_turn_c0_swingend", "u_book_GILD_20260925_turn_c1_trail"], str((wu, syncU[-1:], fu.placed[-1:])))
     rootP = Path(scratch.folder(prefix="orchard-trader-"))
-    bpz = B.validate({"name": "pz", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["HOOD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bpz = B.validate({"name": "pz", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["GILD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootP, "pz", {"t": "2026-09-25", "kind": "done"}); L.append(rootP, "pz", {"t": "2026-09-26", "kind": "cmd", "cmd": "pause"})
     L.append(rootP, "pz", {"t": "2026-09-26", "kind": "orders", "for": "2026-09-28", "from": "2026-09-25", "orders": []})
-    fpz = _FakeBroker(); fpz.live = [B.Order(ticker="HOOD", side="BUY", type="Stop", level=100.0, qty=10, why="", coid="pz_HOOD_20260925_turn")]
+    fpz = _FakeBroker(); fpz.live = [B.Order(ticker="GILD", side="BUY", type="Stop", level=100.0, qty=10, why="", coid="pz_GILD_20260925_turn")]
     wp = reconcile_book(bpz, fpz, rootP, "2026-09-26", {}, at=XT.stamp(XT.moment(XT.et("2026-09-26", "15:59"))), log=lambda m: None)
-    chk("a paused book is reconciled too: the entry still resting at the broker is not in the intent (no entries while paused) - cancelled", wp == "synced" and fpz.cancelled == ["pz_HOOD_20260925_turn"] and fpz.live == [], str((wp, fpz.cancelled)))
+    chk("a paused book is reconciled too: the entry still resting at the broker is not in the intent (no entries while paused) - cancelled", wp == "synced" and fpz.cancelled == ["pz_GILD_20260925_turn"] and fpz.live == [], str((wp, fpz.cancelled)))
     # THE ENTRY DAY'S TRAIL UNDER THE FILL, PLACED AGAIN; A LAGGING POSITIONS VIEW IS NOT A DISAGREEMENT (2026-09-29)
     rootV = Path(scratch.folder(prefix="orchard-trader-"))
-    bv = B.validate({"name": "v_book", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["AMAT"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
-    kidsV = [{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.0158, "floor": None, "why": "trail", "qty": 4}, {"side": "SELL", "type": "STP", "level": 456.88, "pct": None, "floor": None, "why": "swing-end", "qty": 4}]
-    L.append(rootV, "v_book", {"t": "2026-09-28", "kind": "pick", "names": ["AMAT"]})
-    L.append(rootV, "v_book", {"t": "2026-09-28", "kind": "orders", "for": "2026-09-29", "from": "2026-09-28", "orders": [B.to_dict(B.Order(ticker="AMAT", side="BUY", type="STP", level=479.98, qty=4, why="re-entry", coid="v_book_AMAT_20260928_reentry", children=kidsV))]})
+    bv = B.validate({"name": "v_book", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["DYNA"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    kidsV = [{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.0158, "floor": None, "why": "trail", "qty": 4}, {"side": "SELL", "type": "STP", "level": 156.88, "pct": None, "floor": None, "why": "swing-end", "qty": 4}]
+    L.append(rootV, "v_book", {"t": "2026-09-28", "kind": "pick", "names": ["DYNA"]})
+    L.append(rootV, "v_book", {"t": "2026-09-28", "kind": "orders", "for": "2026-09-29", "from": "2026-09-28", "orders": [B.to_dict(B.Order(ticker="DYNA", side="BUY", type="STP", level=179.98, qty=4, why="re-entry", coid="v_book_DYNA_20260928_reentry", children=kidsV))]})
     L.append(rootV, "v_book", {"t": "2026-09-28", "kind": "done"})
-    L.append(rootV, "v_book", {"t": "2026-09-29", "kind": "fill", "ticker": "AMAT", "side": "BUY", "price": 506.32, "qty": 4, "why": "re-entry", "coid": "v_book_AMAT_20260928_reentry", "at": "20260929-13:30:27"})
+    L.append(rootV, "v_book", {"t": "2026-09-29", "kind": "fill", "ticker": "DYNA", "side": "BUY", "price": 206.32, "qty": 4, "why": "re-entry", "coid": "v_book_DYNA_20260928_reentry", "at": "20260929-13:30:27"})
     fv = _FakeBroker(); fv.pos = {}                                   # the positions view has not caught up
-    fv.live = [B.Order(ticker="AMAT", side="SELL", type="Stop", level=472.4, qty=4, why="", coid="v_book_AMAT_20260928_reentry_c0_trail"), B.Order(ticker="AMAT", side="SELL", type="Stop", level=456.88, qty=4, why="", coid="v_book_AMAT_20260928_reentry_c1_swingend")]
+    fv.live = [B.Order(ticker="DYNA", side="SELL", type="Stop", level=177.14, qty=4, why="", coid="v_book_DYNA_20260928_reentry_c0_trail"), B.Order(ticker="DYNA", side="SELL", type="Stop", level=156.88, qty=4, why="", coid="v_book_DYNA_20260928_reentry_c1_swingend")]
     wv1 = reconcile_book(bv, fv, rootV, "2026-09-29", {}, at=XT.stamp(XT.moment(XT.et("2026-09-29", "15:59"))), log=lambda m: None, traded=traded_today([bv], rootV, bv, "2026-09-29"))
     wv2 = reconcile_book(bv, fv, rootV, "2026-09-29", {}, at=XT.stamp(XT.moment(XT.et("2026-09-29", "15:59"))), log=lambda m: None, traded=traded_today([bv], rootV, bv, "2026-09-29"))
-    trailV = next((o for o in fv.live if o.coid == "v_book_AMAT_20260928_reentry_c0_trail"), None)
-    chk("AMAT bought at the open on a gap (506.32 over its 479.98 level): the trail child resting under the level (472.40) is drifted and placed again alone at 498.32, 1.58% under the fill - the study's entry-day stop; the swing's exit with it",
-        trailV is not None and abs(trailV.level - 498.32) < 1e-9 and fv.placed and fv.placed[-1][1] == ["v_book_AMAT_20260928_reentry_c0_trail", "v_book_AMAT_20260928_reentry_c1_swingend"], str((fv.placed[-1:], [(o.coid, o.level) for o in fv.live])))
+    trailV = next((o for o in fv.live if o.coid == "v_book_DYNA_20260928_reentry_c0_trail"), None)
+    chk("DYNA bought at the open on a gap (206.32 over its 179.98 level): the trail child resting under the level (177.14) is drifted and placed again alone at 203.06, 1.58% under the fill - the study's entry-day stop; the swing's exit with it",
+        trailV is not None and abs(trailV.level - 203.06) < 1e-9 and fv.placed and fv.placed[-1][1] == ["v_book_DYNA_20260928_reentry_c0_trail", "v_book_DYNA_20260928_reentry_c1_swingend"], str((fv.placed[-1:], [(o.coid, o.level) for o in fv.live])))
     chk("the positions view missing a name bought today, two rounds running: said as the view lagging, the book never halted", wv1 == "positions lag" and wv2 == "positions lag" and L.replay("v_book", 100000.0, L.read(rootV, "v_book")).status == "running", str((wv1, wv2)))
-    # A RESUME WITH A NAME BOUGHT TODAY: the filled entry's row is a fact, not a new buy (2026-09-29, the halt "a buy for AMAT while it is held")
+    # A RESUME WITH A NAME BOUGHT TODAY: the filled entry's row is a fact, not a new buy (2026-09-29, the halt "a buy for DYNA while it is held")
     rootW2 = scratch.folder(prefix="orchard-trader-")
     bw2 = B.validate({"name": "w2", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["T"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootW2, "w2", {"t": "2026-09-25", "kind": "pick", "names": ["T"]})
@@ -2774,16 +2774,16 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
         aw2 == {"w2": ["resume"]} and stW2.status == "running" and [o["coid"] for o in lastW2["orders"]] == ["w2_T_20260928_turn"] and lastW2["t"] == "2026-09-29", str((aw2, stW2.status, stW2.reason, [o["coid"] for o in lastW2["orders"]])))
     # A MATE'S SALE STILL SHOWING IN THE VIEW LANDS ON THIS BOOK: the lag rule is the account's (2026-09-30)
     rootX = Path(scratch.folder(prefix="orchard-trader-"))
-    bx = B.validate({"name": "x_flat", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
-    by = B.validate({"name": "y_mate", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["TER"]}, "slots": 1, "capital": 30000, "mode": "ibkr-paper", "repick": "never"})
+    bx = B.validate({"name": "x_flat", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["ACME"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    by = B.validate({"name": "y_mate", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["COG"]}, "slots": 1, "capital": 30000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootX, "x_flat", {"t": "2026-09-29", "kind": "done"}); L.append(rootX, "x_flat", {"t": "2026-09-29", "kind": "orders", "for": "2026-09-30", "from": "2026-09-29", "orders": []})
-    L.append(rootX, "y_mate", {"t": "2026-09-29", "kind": "fill", "ticker": "TER", "side": "BUY", "price": 411.99, "qty": 5, "why": "reentry", "coid": "y_mate_TER_20260928_reentry", "at": "20260929-13:30:10"})
-    L.append(rootX, "y_mate", {"t": "2026-09-29", "kind": "fill", "ticker": "TER", "side": "SELL", "price": 405.0, "qty": 5, "why": "trail", "coid": "y_mate_TER_20260928_reentry_c0_trail", "at": "20260929-15:10:51"})
-    fx = _FakeBroker(); fx.pos = {"TER": 5}                            # the account's view still holds the mate's TER
-    chk("traded_today names the account's fills of the day, the mate's included", traded_today([bx, by], rootX, bx, "2026-09-29") == {"TER"} and traded_today([bx, by], rootX, bx, "2026-09-28") == set())
+    L.append(rootX, "y_mate", {"t": "2026-09-29", "kind": "fill", "ticker": "COG", "side": "BUY", "price": 111.99, "qty": 5, "why": "reentry", "coid": "y_mate_COG_20260928_reentry", "at": "20260929-13:30:10"})
+    L.append(rootX, "y_mate", {"t": "2026-09-29", "kind": "fill", "ticker": "COG", "side": "SELL", "price": 105.0, "qty": 5, "why": "trail", "coid": "y_mate_COG_20260928_reentry_c0_trail", "at": "20260929-15:10:51"})
+    fx = _FakeBroker(); fx.pos = {"COG": 5}                            # the account's view still holds the mate's COG
+    chk("traded_today names the account's fills of the day, the mate's included", traded_today([bx, by], rootX, bx, "2026-09-29") == {"COG"} and traded_today([bx, by], rootX, bx, "2026-09-28") == set())
     wx1 = reconcile_book(bx, fx, rootX, "2026-09-29", A.others_holdings([bx, by], rootX, bx), at=XT.stamp(XT.moment(XT.et("2026-09-29", "15:59"))), log=lambda m: None, traded=traded_today([bx, by], rootX, bx, "2026-09-29"))
     wx2 = reconcile_book(bx, fx, rootX, "2026-09-29", A.others_holdings([bx, by], rootX, bx), at=XT.stamp(XT.moment(XT.et("2026-09-29", "15:59"))), log=lambda m: None, traded=traded_today([bx, by], rootX, bx, "2026-09-29"))
-    chk("a flat book sees the mate's sold TER (0 held, 5 in the view) two rounds running: the view lagging on a name the account traded today - never a halt", wx1 == "positions lag" and wx2 == "positions lag" and L.replay("x_flat", 100000.0, L.read(rootX, "x_flat")).status == "running", str((wx1, wx2)))
+    chk("a flat book sees the mate's sold COG (0 held, 5 in the view) two rounds running: the view lagging on a name the account traded today - never a halt", wx1 == "positions lag" and wx2 == "positions lag" and L.replay("x_flat", 100000.0, L.read(rootX, "x_flat")).status == "running", str((wx1, wx2)))
     # PICKED UP FROM THE LEDGER ALONE (2026-10-03, the halt after a restart): TONIGHT'S CASE - a close decided and refused by the broker,
     # the book halted, resumed in the NEXT session (the command dated after the close), then a fresh process asks the close again
     rootN = scratch.folder(prefix="orchard-trader-n-"); brokersN = {}
@@ -2850,15 +2850,15 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
 
     def book_l(name, side="BUY", status=None):
         rootL = Path(scratch.folder(prefix="orchard-late-"))
-        bk = B.validate({"name": name, "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["XOM"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+        bk = B.validate({"name": name, "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["EXO"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
         if side == "SELL":
-            L.append(rootL, name, {"t": "2026-09-25", "kind": "fill", "ticker": "XOM", "side": "BUY", "price": 170.0, "qty": 13, "why": "entry", "coid": name + "_XOM_1_entry", "fee": 0.0})
-        L.append(rootL, name, {"t": "2026-09-28", "kind": "orders", "from": "2026-09-28", "for": day_l, "at": "20260928-16:30:00", "orders": [B.to_dict(B.Order(ticker="XOM", side=side, type="MOO", level=None, qty=13, why="follow", coid=name + "_XOM_20260928.s0_follow"))]})
+            L.append(rootL, name, {"t": "2026-09-25", "kind": "fill", "ticker": "EXO", "side": "BUY", "price": 170.0, "qty": 12, "why": "entry", "coid": name + "_EXO_1_entry", "fee": 0.0})
+        L.append(rootL, name, {"t": "2026-09-28", "kind": "orders", "from": "2026-09-28", "for": day_l, "at": "20260928-16:30:00", "orders": [B.to_dict(B.Order(ticker="EXO", side=side, type="MOO", level=None, qty=12, why="follow", coid=name + "_EXO_20260928.s0_follow"))]})
         L.append(rootL, name, {"t": "2026-09-28", "kind": "done"})
         if status:
             L.append(rootL, name, {"t": "2026-09-28", "kind": "cmd", "cmd": status})
         return bk, rootL
-    bl, rootLt = book_l("lt"); coid_l = "lt_XOM_20260928.s0_follow"; new_l = "lt_XOM_20260928.s0r_follow"
+    bl, rootLt = book_l("lt"); coid_l = "lt_EXO_20260928.s0_follow"; new_l = "lt_EXO_20260928.s0r_follow"
     fl = _LateBroker(); quiet_l = []
     before_bell = opening_orders(bl, fl, rootLt, at_l("09:29", 36), quiet_l.append)
     asked_before = fl.asked
@@ -2873,7 +2873,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     ended = [r for r in recs_c if r["kind"] == "order_end"]
     sent_r = [r for r in recs_c if r["kind"] == "resend"]
     chk("IBKR'S SYSTEM CANCELS IT AT 23:30:31, THE AUCTION LATE: one market order for the day under its own client id, its quantity and side and why; the ledger holds IBKR's reason and the deed before the broker heard it",
-        after_cancel is False and [(o.type, o.side, o.qty, o.ticker, o.why, o.coid) for o in fl.sent] == [("MKT", "BUY", 13, "XOM", "follow", new_l)] and len(ended) == 1 and ended[0]["reason"] == REASON_L and len(sent_r) == 1 and sent_r[0]["of"] == coid_l,
+        after_cancel is False and [(o.type, o.side, o.qty, o.ticker, o.why, o.coid) for o in fl.sent] == [("MKT", "BUY", 12, "EXO", "follow", new_l)] and len(ended) == 1 and ended[0]["reason"] == REASON_L and len(sent_r) == 1 and sent_r[0]["of"] == coid_l,
         (fl.sent, ended, sent_r))
     n_l = len(L.read(rootLt, "lt"))
     again_l = opening_orders(bl, _LateBroker(), rootLt, at_l("09:31"), quiet_l.append)
@@ -2885,11 +2885,11 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     fl.live = []
     syn_l2 = reconcile_book(bl, fl, rootLt, day_l, {}, at=at_l("09:33"), log=quiet_l.append)
     chk("...and gone from IBKR's list before its fill reached the ledger, it is not handed over again: a duplicate is the one cost never paid", fl.placed == [] and fl.sent[1:] == [] and syn_l2 == "in sync", (fl.placed, syn_l2))
-    fl.fills_ = [B.Fill(t=day_l, ticker="XOM", side="BUY", price=181.8, qty=13, why="follow", coid=new_l, fee=1.0, at="20260929-13:32:00")]
-    fl.pos = {"XOM": 13}
+    fl.fills_ = [B.Fill(t=day_l, ticker="EXO", side="BUY", price=80.8, qty=12, why="follow", coid=new_l, fee=1.0, at="20260929-13:32:00")]
+    fl.pos = {"EXO": 12}
     fills_round([bl], {}, rootLt, at=at_l("09:34"), broker_of=lambda bk: fl, log=quiet_l.append)
     st_l = L.replay("lt", 100000, L.read(rootLt, "lt"))
-    day_cand = {"t": XT.et(day_l, "00:00"), "t_end": XT.et(day_l, "23:59"), "o": 180.0}
+    day_cand = {"t": XT.et(day_l, "00:00"), "t_end": XT.et(day_l, "23:59"), "o": 80.0}
 
     class _DaysL:
         def __init__(self, rows): self.rows = rows
@@ -2904,21 +2904,21 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
         TL_L.Door = door_was
     slips_l = [r for r in L.read(rootLt, "lt") if r["kind"] == "slip"]
     view_l = L.opening_ends(L.read(rootLt, "lt"))
-    chk("ONE FILL, ITS SLIP AGAINST THE OFFICIAL OPEN: the fill enters under the sent order's id and the position is held; bought 181.80 against the open 180.00 is 1.00 % worse, recorded once; the pane's row says IBKR's reason, the sending, the fill and the slip",
-        st_l.by_ticker() == {"XOM": 13} and len(slips_l) == 1 and abs(slips_l[0]["slip"] - 1.0) < 1e-9 and slips_l[0]["open"] == 180.0
-        and view_l == [{"t": day_l, "at": at_l("09:30", 31), "ticker": "XOM", "side": "BUY", "qty": 13, "status": "Cancelled", "reason": REASON_L, "sent": new_l, "sent_at": at_l("09:30", 31), "failed": None, "price": 181.8, "open": 180.0, "slip": slips_l[0]["slip"]}], (st_l.by_ticker(), slips_l, view_l))
-    bo2, rootOurs = book_l("ou"); fo2 = _LateBroker(); fo2.word = {"ou_XOM_20260928.s0_follow": word_l("Cancelled")}
+    chk("ONE FILL, ITS SLIP AGAINST THE OFFICIAL OPEN: the fill enters under the sent order's id and the position is held; bought 80.80 against the open 80.00 is 1.00 % worse, recorded once; the pane's row says IBKR's reason, the sending, the fill and the slip",
+        st_l.by_ticker() == {"EXO": 12} and len(slips_l) == 1 and abs(slips_l[0]["slip"] - 1.0) < 1e-9 and slips_l[0]["open"] == 80.0
+        and view_l == [{"t": day_l, "at": at_l("09:30", 31), "ticker": "EXO", "side": "BUY", "qty": 12, "status": "Cancelled", "reason": REASON_L, "sent": new_l, "sent_at": at_l("09:30", 31), "failed": None, "price": 80.8, "open": 80.0, "slip": slips_l[0]["slip"]}], (st_l.by_ticker(), slips_l, view_l))
+    bo2, rootOurs = book_l("ou"); fo2 = _LateBroker(); fo2.word = {"ou_EXO_20260928.s0_follow": word_l("Cancelled")}
     w_o = opening_orders(bo2, fo2, rootOurs, at_l("09:31"), quiet_l.append)
     chk("A CANCEL WITH NO SYSTEM'S REASON (ours): nothing sent again; its end is written once", w_o is False and fo2.sent == [] and [r["reason"] for r in L.read(rootOurs, "ou") if r["kind"] == "order_end"] == [""] and not [r for r in L.read(rootOurs, "ou") if r["kind"] == "resend"], fo2.sent)
-    bo3, rootLate = book_l("lc"); fo3 = _LateBroker(); fo3.word = {"lc_XOM_20260928.s0_follow": word_l("Cancelled", REASON_L, True)}
+    bo3, rootLate = book_l("lc"); fo3 = _LateBroker(); fo3.word = {"lc_EXO_20260928.s0_follow": word_l("Cancelled", REASON_L, True)}
     opening_orders(bo3, fo3, rootLate, at_l("16:01"), quiet_l.append)
-    bo4, rootPz = book_l("pz", status="pause"); fo4 = _LateBroker(); fo4.word = {"pz_XOM_20260928.s0_follow": word_l("Cancelled", REASON_L, True)}
+    bo4, rootPz = book_l("pz", status="pause"); fo4 = _LateBroker(); fo4.word = {"pz_EXO_20260928.s0_follow": word_l("Cancelled", REASON_L, True)}
     opening_orders(bo4, fo4, rootPz, at_l("09:31"), quiet_l.append)
-    bo5, rootPs = book_l("ps", side="SELL", status="pause"); fo5 = _LateBroker(); fo5.word = {"ps_XOM_20260928.s0_follow": word_l("Cancelled", REASON_L, True)}
+    bo5, rootPs = book_l("ps", side="SELL", status="pause"); fo5 = _LateBroker(); fo5.word = {"ps_EXO_20260928.s0_follow": word_l("Cancelled", REASON_L, True)}
     opening_orders(bo5, fo5, rootPs, at_l("09:31"), quiet_l.append)
     chk("...read after the close: its end written, nothing sent; a paused book sends no buy, and its sell goes - the side named on the order",
         fo3.sent == [] and [r["kind"] for r in L.read(rootLate, "lc")].count("order_end") == 1 and fo4.sent == [] and [(o.side, o.type) for o in fo5.sent] == [("SELL", "MKT")], (fo3.sent, fo4.sent, fo5.sent))
-    bo6, rootFail = book_l("fa"); fo6 = _LateBroker(); fo6.word = {"fa_XOM_20260928.s0_follow": word_l("Cancelled", REASON_L, True)}; fo6.fail = RuntimeError("no session")
+    bo6, rootFail = book_l("fa"); fo6 = _LateBroker(); fo6.word = {"fa_EXO_20260928.s0_follow": word_l("Cancelled", REASON_L, True)}; fo6.fail = RuntimeError("no session")
     opening_orders(bo6, fo6, rootFail, at_l("09:31"), quiet_l.append)
     fo6.fail = None
     opening_orders(bo6, fo6, rootFail, at_l("09:32"), quiet_l.append)
@@ -2933,7 +2933,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
 
     def sleep_w(secs):
         slept.append(secs); clock_w[0] += int(round(secs * XT.NS))
-        fw.word = {"wt_XOM_20260928.s0_follow": word_l("Cancelled", REASON_L, True) if clock_w[0] >= XT.et(day_l, "09:30", 25) else word_l("Submitted")}
+        fw.word = {"wt_EXO_20260928.s0_follow": word_l("Cancelled", REASON_L, True) if clock_w[0] >= XT.et(day_l, "09:30", 25) else word_l("Submitted")}
     was_mb = globals()["make_broker"]
     globals()["make_broker"] = lambda bk, brokers, root: (asked_w.append(clock_w[0]), fw)[1]
     try:
@@ -2954,7 +2954,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     clock_q, said_q = [XT.et(day_l, "12:00", 0)], []
 
     def book_q(name):
-        return B.validate({"name": name, "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["XOM"]}, "slots": 1, "capital": 100000, "mode": "sim", "repick": "never"}), Path(scratch.folder(prefix="orchard-queue-"))
+        return B.validate({"name": name, "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["EXO"]}, "slots": 1, "capital": 100000, "mode": "sim", "repick": "never"}), Path(scratch.folder(prefix="orchard-queue-"))
 
     def wait_q(bk_, root_, left, write_at=None, line=None):
         start, naps, wrote = clock_q[0], [], []
@@ -3009,9 +3009,9 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     chk("...nothing waiting: the wait runs its whole length, the queues read every nap", abs(waited_e - ROUND_SECS) < 1e-6 and all(x <= QUEUE_NAP_SECS for x in naps_e) and len(naps_e) >= ROUND_SECS // QUEUE_NAP_SECS, (waited_e, len(naps_e)))
     # THE ORDER WINDOW AT THE RECONCILE'S DOOR: a next-open buy from Monday's close is handed over before Tuesday's open; after it, unfilled, it is over
     rootO = Path(scratch.folder(prefix="orchard-window-"))
-    bo = B.validate({"name": "ow", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["HOOD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
-    L.append(rootO, "ow", {"t": "2026-09-28", "kind": "pick", "names": ["HOOD"]})
-    L.append(rootO, "ow", {"t": "2026-09-28", "kind": "orders", "from": "2026-09-28", "for": "2026-09-29", "at": "20260928-16:30:00", "orders": [B.to_dict(B.Order(ticker="HOOD", side="BUY", type="MOO", level=None, qty=10, why="follow", coid="ow_HOOD_20260928_follow", children=[{"side": "SELL", "type": "STP", "level": 90.0, "pct": None, "floor": None, "why": "turn-exit", "qty": 10}]))]})
+    bo = B.validate({"name": "ow", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["GILD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(rootO, "ow", {"t": "2026-09-28", "kind": "pick", "names": ["GILD"]})
+    L.append(rootO, "ow", {"t": "2026-09-28", "kind": "orders", "from": "2026-09-28", "for": "2026-09-29", "at": "20260928-16:30:00", "orders": [B.to_dict(B.Order(ticker="GILD", side="BUY", type="MOO", level=None, qty=10, why="follow", coid="ow_GILD_20260928_follow", children=[{"side": "SELL", "type": "STP", "level": 90.0, "pct": None, "floor": None, "why": "turn-exit", "qty": 10}]))]})
     L.append(rootO, "ow", {"t": "2026-09-28", "kind": "done"})
     fo = _FakeBroker()
     wO1 = reconcile_book(bo, fo, rootO, "2026-09-28", {}, at=XT.stamp(XT.moment(XT.et("2026-09-28", "16:10"))), log=lambda m: None)
@@ -3023,12 +3023,12 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     fo.live = []
     wO2 = reconcile_book(bo, fo, rootO, "2026-09-29", {}, at=XT.stamp(XT.moment(XT.et("2026-09-29", "10:00"))), log=lambda m: None)
     chk("the order window at the reconcile: Monday's next-open buy is handed over before Tuesday's open (with its exit); after that open, unfilled, it is over - nothing placed again, nothing missing",
-        wO1 == "synced" and placedO and placedO[-1][1] == ["ow_HOOD_20260928_follow"] and wO2 == "in sync" and fo.placed == [], str((wO1, placedO, wO2, fo.placed)))
+        wO1 == "synced" and placedO and placedO[-1][1] == ["ow_GILD_20260928_follow"] and wO2 == "in sync" and fo.placed == [], str((wO1, placedO, wO2, fo.placed)))
     # A COMMAND ENDS A RUN OF DISAGREEMENTS: positions differ (recorded), a command, they differ again - a first again, not a halt
     rootD = Path(scratch.folder(prefix="orchard-differ-"))
-    bdd = B.validate({"name": "dd", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["HOOD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bdd = B.validate({"name": "dd", "rule": B.SAVED_RULE + "turn", "res": "1D", "list": {"names": ["GILD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootD, "dd", {"t": "2026-09-28", "kind": "orders", "from": "2026-09-28", "for": "2026-09-29", "orders": []}); L.append(rootD, "dd", {"t": "2026-09-28", "kind": "done"})
-    fd = _FakeBroker(); fd.pos = {"KLAC": 5}
+    fd = _FakeBroker(); fd.pos = {"BOLT": 5}
     atD = XT.stamp(XT.moment(XT.et("2026-09-29", "11:00")))
     wD1 = reconcile_book(bdd, fd, rootD, "2026-09-29", {}, at=atD, log=lambda m: None)
     L.append(rootD, "dd", {"t": "2026-09-29", "kind": "cmd", "cmd": "pause"})
@@ -3041,12 +3041,12 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
         wD1 == "positions differ" and wD2 == "positions differ" and wD3 == "halted" and kindsD[:4] == ["differ", "cmd", "differ", "halt"], str((wD1, wD2, wD3, wD4, kindsD)))
     rootA = Path(scratch.folder(prefix="orchard-agree-"))
     L.append(rootA, "dd", {"t": "2026-09-28", "kind": "orders", "from": "2026-09-28", "for": "2026-09-29", "orders": []}); L.append(rootA, "dd", {"t": "2026-09-28", "kind": "done"})
-    fa = _FakeBroker(); fa.pos = {"KLAC": 5}
+    fa = _FakeBroker(); fa.pos = {"BOLT": 5}
     wA1 = reconcile_book(bdd, fa, rootA, "2026-09-29", {}, at=atD, log=lambda m: None)
     fa.pos = {}
     wA2 = reconcile_book(bdd, fa, rootA, "2026-09-29", {}, at=atD, log=lambda m: None)
     wA3 = reconcile_book(bdd, fa, rootA, "2026-09-29", {}, at=atD, log=lambda m: None)
-    fa.pos = {"KLAC": 5}
+    fa.pos = {"BOLT": 5}
     wA4 = reconcile_book(bdd, fa, rootA, "2026-09-29", {}, at=atD, log=lambda m: None)
     kindsA = [r["kind"] for r in L.read(rootA, "dd") if r["kind"] in ("differ", "agree", "halt")]
     chk("positions differ, then agree (recorded once), then differ again: a first again, not a halt", (wA1, wA2, wA3, wA4) == ("positions differ", "in sync", "in sync", "positions differ") and kindsA == ["differ", "agree", "differ"], str((wA1, wA2, wA3, wA4, kindsA)))

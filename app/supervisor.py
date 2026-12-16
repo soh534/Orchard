@@ -4691,9 +4691,9 @@ def _selftest():
     import rounds as _rn_t
     rj = paths.round_file(LOCAL); rj.parent.mkdir(parents=True, exist_ok=True)
     check("no round marker: the trader is not fresh, the phrase says no round yet", trader_round() is None and not trader_fresh() and trader_phrase(None) == "trader: no round yet")
-    rj.write_text(json.dumps({"at": "x", "epoch": time.time() - 30, "pid": 5, "code": "abc", "phase": "fills", "t": "2026-09-28", "books": {"sphb_paper": 0, "sphb_paper:sync": "synced", "beta15_paper": 0}}), encoding="utf-8")
+    rj.write_text(json.dumps({"at": "x", "epoch": time.time() - 30, "pid": 5, "code": "abc", "phase": "fills", "t": "2026-09-28", "books": {"alpha": 0, "alpha:sync": "synced", "beta": 0}}), encoding="utf-8")
     d_ = trader_round()
-    check("a marker 30 s old: fresh, not stale, its phrase names the phase, the date, the pid and the books' words (a sync deed shown, a quiet fill count too)", trader_fresh() and not d_["stale"] and 25 <= d_["age_s"] <= 40 and trader_phrase(d_).startswith("trader round fills") and "sphb_paper:sync synced" in trader_phrase(d_) and "pid 5" in trader_phrase(d_), trader_phrase(d_))
+    check("a marker 30 s old: fresh, not stale, its phrase names the phase, the date, the pid and the books' words (a sync deed shown, a quiet fill count too)", trader_fresh() and not d_["stale"] and 25 <= d_["age_s"] <= 40 and trader_phrase(d_).startswith("trader round fills") and "alpha:sync synced" in trader_phrase(d_) and "pid 5" in trader_phrase(d_), trader_phrase(d_))
     rj.write_text(json.dumps({"at": "x", "epoch": time.time() - _rn_t.ROUND_SECS * _rn_t.SILENT_ROUNDS - 5, "pid": 5, "code": "abc", "phase": "starting", "t": None, "books": {}}), encoding="utf-8")
     check("a marker older than three rounds: stale, the probe misses, the phrase says SILENT", not trader_fresh() and trader_round()["stale"] and trader_phrase(trader_round()).startswith("TRADER SILENT: round starting"), trader_phrase(trader_round()))
     rj.unlink()

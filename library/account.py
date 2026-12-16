@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""THE ACCOUNT LAYER (2026-09-28, after the SPHB over-sell): what ONE brokerage account is, independent of the books that sit on it -
+"""THE ACCOUNT LAYER (2026-09-28, after an over-sell): what ONE brokerage account is, independent of the books that sit on it -
 its positions, its live orders, its executions as the broker reports them - and the administrative operations on it, each recorded
 in the account's own ledger (.local/state/account/ledger.jsonl) and each confirmed by reading the broker back, never by the send:
 
@@ -228,38 +228,38 @@ def _selftest():
     tmp = Path(scratch.folder(prefix="orchard-account-"))
     books_root = tmp / "books"; root = root_of(books_root)
     said = []
-    # (a) FLATTEN: the account is short 657 SPHB (no book's) - a BUY 657 at market under the account's own client id, the execution recorded when listed
-    fake = _FakeClient(); fake.pos_rows = [{"ticker": "SPHB", "position": "-657", "avgCost": "150.10"}]
+    # (a) FLATTEN: the account is short 640 ACME (no book's) - a BUY 640 at market under the account's own client id, the execution recorded when listed
+    fake = _FakeClient(); fake.pos_rows = [{"ticker": "ACME", "position": "-640", "avgCost": "50.10"}]
     b = Ibkr(config="paper.json", client=fake, store=tmp / "acct.json", book=BOOK); b.client()
-    rec = flatten(b, root, "SPHB", "2026-09-28", log=said.append, wait=0)
+    rec = flatten(b, root, "ACME", "2026-09-28", log=said.append, wait=0)
     placed = fake.placed[-1]
-    chk("flatten: a short of 657 is closed with a BUY 657 MKT under account_SPHB_20260928_flatten, recorded before the fill", rec["side"] == "BUY" and rec["qty"] == 657 and rec["was"] == -657 and placed.side == "BUY" and placed.quantity == 657 and placed.order_type == "MKT" and placed.coid == "account_SPHB_20260928_flatten" and read(root)[-1]["kind"] == "flatten", str(rec) + str(placed.__dict__))
-    fake.trade_rows = [{"execution_id": "f1", "order_ref": "account_SPHB_20260928_flatten", "trade_time": "20260928-14:50:03", "side": "B", "symbol": "SPHB", "price": "149.90", "size": "657", "commission": "3.3"}]
+    chk("flatten: a short of 640 is closed with a BUY 640 MKT under account_ACME_20260928_flatten, recorded before the fill", rec["side"] == "BUY" and rec["qty"] == 640 and rec["was"] == -640 and placed.side == "BUY" and placed.quantity == 640 and placed.order_type == "MKT" and placed.coid == "account_ACME_20260928_flatten" and read(root)[-1]["kind"] == "flatten", str(rec) + str(placed.__dict__))
+    fake.trade_rows = [{"execution_id": "f1", "order_ref": "account_ACME_20260928_flatten", "trade_time": "20260928-14:50:03", "side": "B", "symbol": "ACME", "price": "49.90", "size": "640", "commission": "3.3"}]
     n = settle(b, root, "2026-09-28", log=said.append)
-    chk("the execution enters the account ledger as the broker lists it, with its time", n == 657 and read(root)[-1]["kind"] == "fill" and read(root)[-1]["at"] == "20260928-14:50:03" and read(root)[-1]["coid"] == "account_SPHB_20260928_flatten")
+    chk("the execution enters the account ledger as the broker lists it, with its time", n == 640 and read(root)[-1]["kind"] == "fill" and read(root)[-1]["at"] == "20260928-14:50:03" and read(root)[-1]["coid"] == "account_ACME_20260928_flatten")
     fake.pos_rows = []
-    rec2 = flatten(b, root, "SPHB", "2026-09-28", log=said.append, wait=0)
+    rec2 = flatten(b, root, "ACME", "2026-09-28", log=said.append, wait=0)
     chk("flat already: nothing placed, said and recorded", rec2["qty"] == 0 and len(fake.placed) == 1)
-    fake.pos_rows = [{"ticker": "SPHB", "position": "10", "avgCost": "150.10"}]
-    rec3 = flatten(b, root, "SPHB", "2026-09-28", log=said.append, wait=0)
-    chk("a long is closed with a SELL, under a client id of its own (the second submission of the day: a2)", rec3["side"] == "SELL" and rec3["qty"] == 10 and fake.placed[-1].coid == "account_SPHB_20260928a2_flatten", fake.placed[-1].coid)
-    fk0 = _FakeClient(); fk0.pos_rows = [{"ticker": "SPHB", "position": "-657", "avgCost": "150.10"}]
-    bs = Ibkr(config="paper.json", client=fk0, store=tmp / "sp.json", book="sphb_paper"); bs.client()
+    fake.pos_rows = [{"ticker": "ACME", "position": "10", "avgCost": "50.10"}]
+    rec3 = flatten(b, root, "ACME", "2026-09-28", log=said.append, wait=0)
+    chk("a long is closed with a SELL, under a client id of its own (the second submission of the day: a2)", rec3["side"] == "SELL" and rec3["qty"] == 10 and fake.placed[-1].coid == "account_ACME_20260928a2_flatten", fake.placed[-1].coid)
+    fk0 = _FakeClient(); fk0.pos_rows = [{"ticker": "ACME", "position": "-640", "avgCost": "50.10"}]
+    bs = Ibkr(config="paper.json", client=fk0, store=tmp / "sp.json", book="gamma_book"); bs.client()
     n_before = len(read(root))
-    rec5 = flatten(bs, root, "SPHB", "2026-09-28", log=said.append, held=-657)
-    chk("a BOOK's flatten: the book's ledger position (-657) closed with a BUY 657 MKT under the book's own client id, recorded as the book's; nothing settled here (the fill is the book's ledger's, through its own settle)",
-        fk0.placed[-1].coid == "sphb_paper_SPHB_20260928_flatten" and fk0.placed[-1].side == "BUY" and fk0.placed[-1].quantity == 657 and rec5["book"] == "sphb_paper" and rec5["was"] == -657 and len(read(root)) == n_before + 1, str(rec5))
+    rec5 = flatten(bs, root, "ACME", "2026-09-28", log=said.append, held=-640)
+    chk("a BOOK's flatten: the book's ledger position (-640) closed with a BUY 640 MKT under the book's own client id, recorded as the book's; nothing settled here (the fill is the book's ledger's, through its own settle)",
+        fk0.placed[-1].coid == "gamma_book_ACME_20260928_flatten" and fk0.placed[-1].side == "BUY" and fk0.placed[-1].quantity == 640 and rec5["book"] == "gamma_book" and rec5["was"] == -640 and len(read(root)) == n_before + 1, str(rec5))
     # (b) REPAIR-ORDER: a book's day with the sell listed before the buy, the broker's executions with their times
     bk = "b1"; (books_root / bk).mkdir(parents=True)
     for r in [{"t": "2026-09-25", "kind": "done"},
-              {"t": "2026-09-28", "kind": "fill", "ticker": "KLAC", "side": "SELL", "price": 185.75, "qty": 10, "why": "trail", "coid": "b1_KLAC_20260925_reentry_c0_trail", "fee": 1.04},
+              {"t": "2026-09-28", "kind": "fill", "ticker": "BOLT", "side": "SELL", "price": 85.75, "qty": 10, "why": "trail", "coid": "b1_BOLT_20260925_reentry_c0_trail", "fee": 1.04},
               {"t": "2026-09-28", "kind": "orders", "from": "2026-09-28", "orders": []},
-              {"t": "2026-09-28", "kind": "fill", "ticker": "KLAC", "side": "BUY", "price": 185.61, "qty": 10, "why": "reentry", "coid": "b1_KLAC_20260925_reentry", "fee": 1.0}]:
+              {"t": "2026-09-28", "kind": "fill", "ticker": "BOLT", "side": "BUY", "price": 85.61, "qty": 10, "why": "reentry", "coid": "b1_BOLT_20260925_reentry", "fee": 1.0}]:
         L.append(books_root, bk, r)
     (books_root / bk / "state.json").write_text("{}", encoding="utf-8")
     fk = _FakeClient(); fk.trade_rows = [
-        {"execution_id": "k2", "order_ref": "b1_KLAC_20260925_reentry_c0_trail", "trade_time": "20260928-13:31:39", "side": "S", "symbol": "KLAC", "price": "185.75", "size": "10", "commission": "1.04"},
-        {"execution_id": "k1", "order_ref": "b1_KLAC_20260925_reentry", "trade_time": "20260928-13:31:27", "side": "B", "symbol": "KLAC", "price": "185.61", "size": "10", "commission": "1.0"}]
+        {"execution_id": "k2", "order_ref": "b1_BOLT_20260925_reentry_c0_trail", "trade_time": "20260928-13:31:39", "side": "S", "symbol": "BOLT", "price": "85.75", "size": "10", "commission": "1.04"},
+        {"execution_id": "k1", "order_ref": "b1_BOLT_20260925_reentry", "trade_time": "20260928-13:31:27", "side": "B", "symbol": "BOLT", "price": "85.61", "size": "10", "commission": "1.0"}]
     bb = Ibkr(config="paper.json", client=fk, store=tmp / "b1.json", book=bk); bb.client()
     st0 = L.replay(bk, 30000, L.read(books_root, bk))
     chk("before the repair the ledger replays to flat but tells it wrong: a short that never happened, then a buy that covers it (the sell was listed first)", st0.positions == {} and [r["side"] for r in L.read(books_root, bk) if r["kind"] == "fill"] == ["SELL", "BUY"])
@@ -268,8 +268,8 @@ def _selftest():
     st = L.replay(bk, 30000, recs)
     chk("repair-order: the day's fills in the broker's time order, in their own slots (the orders record stays between them), each with its time; the ledger replays; the snapshot is gone; the old file kept; the account ledger says what moved",
         [r["kind"] for r in recs] == ["done", "fill", "orders", "fill"] and recs[1]["side"] == "BUY" and recs[3]["side"] == "SELL" and recs[1]["at"] == "20260928-13:31:27" and recs[3]["at"] == "20260928-13:31:39"
-        and st.positions == {} and abs(st.cash - (30000 - 10 * 185.61 + 10 * 185.75 - 2.04)) < 1e-6 and not (books_root / bk / "state.json").exists()
-        and any(p.name.startswith("ledger.jsonl.bak-") for p in (books_root / bk).iterdir()) and rec4["before"] == ["b1_KLAC_20260925_reentry_c0_trail", "b1_KLAC_20260925_reentry"] and rec4["after"] == ["b1_KLAC_20260925_reentry", "b1_KLAC_20260925_reentry_c0_trail"],
+        and st.positions == {} and abs(st.cash - (30000 - 10 * 85.61 + 10 * 85.75 - 2.04)) < 1e-6 and not (books_root / bk / "state.json").exists()
+        and any(p.name.startswith("ledger.jsonl.bak-") for p in (books_root / bk).iterdir()) and rec4["before"] == ["b1_BOLT_20260925_reentry_c0_trail", "b1_BOLT_20260925_reentry"] and rec4["after"] == ["b1_BOLT_20260925_reentry", "b1_BOLT_20260925_reentry_c0_trail"],
         str([r.get("side") for r in recs]) + str(st))
     fk.trade_rows = fk.trade_rows[:1]
     try:
@@ -278,25 +278,25 @@ def _selftest():
         chk("a record the broker does not list refuses the repair, nothing written", "matches no execution" in str(ex) and L.read(books_root, bk) == recs)
     # (b2) ASSIGN: the account's flatten fills attributed to the book whose short they closed
     bk2 = "b2"; (books_root / bk2).mkdir(parents=True)
-    L.append(books_root, bk2, {"t": "2026-09-28", "kind": "fill", "ticker": "SPHB", "side": "SELL", "price": 150.11, "qty": 657, "why": "trail", "coid": "b2_SPHB_20260925_trail"})
-    rec6 = assign(books_root, root, bk2, "account_SPHB_20260928_flatten", log=said.append)
+    L.append(books_root, bk2, {"t": "2026-09-28", "kind": "fill", "ticker": "ACME", "side": "SELL", "price": 50.11, "qty": 640, "why": "trail", "coid": "b2_ACME_20260925_trail"})
+    rec6 = assign(books_root, root, bk2, "account_ACME_20260928_flatten", log=said.append)
     st2 = L.replay(bk2, 100000, L.read(books_root, bk2))
     chk("assign: the account's fill under the flatten's client id enters the book's ledger marked from the account, the book replays flat with the round trip's cash, and the account ledger records the assignment",
-        rec6["qty"] == 657 and st2.positions == {} and abs(st2.cash - (100000 + 657 * 150.11 - 657 * 149.90 - 3.3)) < 1e-6 and L.read(books_root, bk2)[-1].get("from") == BOOK and read(root)[-1]["kind"] == "assigned", str(st2))
+        rec6["qty"] == 640 and st2.positions == {} and abs(st2.cash - (100000 + 640 * 50.11 - 640 * 49.90 - 3.3)) < 1e-6 and L.read(books_root, bk2)[-1].get("from") == BOOK and read(root)[-1]["kind"] == "assigned", str(st2))
     try:
-        assign(books_root, root, bk2, "account_SPHB_20260928_flatten", log=said.append); chk("a client id is assigned once", False)
+        assign(books_root, root, bk2, "account_ACME_20260928_flatten", log=said.append); chk("a client id is assigned once", False)
     except ValueError as ex:
         chk("a client id is assigned once", "assigned already" in str(ex))
     # (c) COMMANDS: acted on once each, a refused one recorded with its reason
-    (root / "commands.jsonl").write_text(json.dumps({"cmd": "flatten", "ticker": "sphb"}) + "\n" + json.dumps({"cmd": "repair", "book": bk, "date": "2026-09-27"}) + "\n" + json.dumps({"cmd": "flatten", "book": bk, "ticker": "KLAC"}) + "\n", encoding="utf-8")
+    (root / "commands.jsonl").write_text(json.dumps({"cmd": "flatten", "ticker": "gamma"}) + "\n" + json.dumps({"cmd": "repair", "book": bk, "date": "2026-09-27"}) + "\n" + json.dumps({"cmd": "flatten", "book": bk, "ticker": "BOLT"}) + "\n", encoding="utf-8")
     fake.pos_rows = []
     out = run_commands(lambda name: b if name == BOOK else bb, books_root, root, "2026-09-28", log=said.append, books=[bk, bk2])
     kinds = [r["kind"] for r in read(root)]
     out2 = run_commands(lambda name: b if name == BOOK else bb, books_root, root, "2026-09-28", log=said.append, books=[bk, bk2])
     chk("commands: the account flatten acted on (flat already), the repair refused (no fills that day), the book's flatten acted on (its ledger is flat: nothing placed), each recorded once; a second round finds nothing new",
         len(out) == 2 and kinds.count("cmd") == 3 and kinds.count("refused") == 1 and out[-1]["qty"] == 0 and out[-1]["book"] == bk and out2 == [] and kinds.count("cmd") == 3, str(kinds))
-    L.append(books_root, bk, {"t": "2026-09-29", "kind": "fill", "ticker": "KLAC", "side": "SELL", "price": 180.0, "qty": 5, "why": "trail", "coid": "b1_KLAC_20260929_trail"})   # the book is short 5 KLAC
-    queue_command(root, {"cmd": "flatten", "ticker": "KLAC"})
+    L.append(books_root, bk, {"t": "2026-09-29", "kind": "fill", "ticker": "BOLT", "side": "SELL", "price": 80.0, "qty": 5, "why": "trail", "coid": "b1_BOLT_20260929_trail"})   # the book is short 5 BOLT
+    queue_command(root, {"cmd": "flatten", "ticker": "BOLT"})
     out3 = run_commands(lambda name: b if name == BOOK else bb, books_root, root, "2026-09-29", log=said.append, books=[bk, bk2])
     last = read(root)[-1]
     chk("an account flatten of a name a book holds is refused and names the book: the position is closed as the book's, under its own id, never as the account's", out3 == [] and last["kind"] == "refused" and "held by book b1" in last["reason"] and len(fake.placed) == 2, str(last))
