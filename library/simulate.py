@@ -437,7 +437,8 @@ class Run:
     def result(self, source=None, until=None):
         """What the run says so far (a Result for one name, a ManyResult for several), with the moment it is known through (known: at
         `until`, else at the end it was run to - None when it was given none and its source has no clock); `until`: each book carried past
-        the last decision to that moment by the matcher alone (which never writes the book it is handed), the run itself still continuable from its last decision."""
+        the last decision to that moment by the matcher alone, the run itself still continuable from its last decision. A RESULT OWNS ITS BOOKS
+        (2026-12-16): each a copy made here, once, so the run going on (its orders replaced at its next decision) never moves a result handed out."""
         asked = until if until is not None else getattr(self, "_end", None)
         if asked is None and source is not None:
             asked = source.horizon() if source.horizon() is not None else source.latest()
@@ -445,9 +446,9 @@ class Run:
         if not self.one:
             res = ManyResult(assumed=list(self.assumed), halted=self.halted, decisions=self.decisions, settled=dict(self.settled), halts=dict(self.halts), knowing=knowing)
             walk = M.Sessions(source, self.cal)                    # this call's own walk past the last decision
-            books = dict(self.books)
+            books = {n: b.clone() for n, b in self.books.items()}   # the result's own (A RESULT OWNS ITS BOOKS)
             if until is not None and self.halted is None and self.prev is not None and until > self.prev:
-                for n, b in self.books.items():
+                for n, b in books.items():
                     if not b.orders or n in self.halts:
                         continue
                     try:
@@ -467,7 +468,7 @@ class Run:
             return res
         name = self.names[0]
         res = Result(name, assumed=list(self.assumed), halted=self.halted, decisions=self.decisions, settled=dict(self.settled), knowing=knowing)
-        book = self.books[name]
+        book = self.books[name].clone()                            # the result's own (A RESULT OWNS ITS BOOKS)
         if until is not None and self.halted is None and self.prev is not None and until > self.prev:
             try:
                 book, assumed = M.advance(book, name, self.prev, until, M.Sessions(source, self.cal), self.mode, self.unclear, stats=res.settled)
@@ -1031,6 +1032,32 @@ def _selftest():
     chk("A BOOK'S FACTS MOVE AT A FILL, NEVER AT A DECISION: %d decisions asked their books' position and last closed trade %d times - the fills were read %d times (%d fills); each answer what the fills it was asked of say; a stage loaded holds no kept fact (%s); two copies of one history, each a fill of its own, each read their own (%s)"
         % (rA.decisions, len(asked) * 2, fills_read[0], n_hist, no_stale, own_),
         told and no_stale and 0 < fills_read[0] <= 2 * (n_hist + len(rA.books)) and len(asked) * 2 > 10 * fills_read[0] and own_ == (10.0, None, 0.2, -0.2), (fills_read[0], n_hist, len(asked)))
+    # A RESULT OWNS ITS BOOKS (2026-12-16): a result taken with an order resting and nothing moved, its book's bytes noted, the same run
+    # continued over more data
+    def owned(strat, one, until):
+        cut_ = TL.Truncated(src, cal, stage_at)
+        r_ = Run(strat, ["T"], cal, one=one)
+        r_.go(cut_)
+        res_ = r_.result(cut_, until=None if until is None else r_.prev + 1)
+        bk = res_.book if one else res_.books["T"]
+        before, still = pickle.dumps(bk), bool(bk.orders) and len(bk.fills) == len(r_.books["T"].fills)
+        r_.go(src)
+        return still and r_.decisions > 30, pickle.dumps(bk) == before
+    class _ManyBreakout(Strategy):                                # the breakout spoken over a book per name: its orders replaced at every decision
+        size = _DAY
+
+        def __init__(self):
+            self.one = _Breakout("T")
+
+        def initial_state(self):
+            return 0
+
+        def decide(self, door, books, state):
+            d = self.one.decide(door, books["T"] if "T" in books else M.Book(), state)
+            return Decision(place=tuple(("T", od) for od in d.place), cancel=d.cancel, state=d.state)
+    own_r = {(nm_, u_): owned(mk(), one_, u_) for nm_, mk, one_ in (("one name", lambda: _Breakout("T"), True), ("many", _ManyBreakout, False)) for u_ in (None, "until")}
+    chk("A RESULT OWNS ITS BOOKS: a result taken with an order resting and nothing moved - one name and many, carried to a moment past the last decision and not - stands as bytes while the same run goes on over more data (%s)" % own_r,
+        all(a_ and b_ for a_, b_ in own_r.values()), own_r)
     chk("A STRATEGY THAT WRITES INTO THE BOOK IT WAS HANDED CANNOT MOVE THE RUN'S OWN: one that moves every position, adds a fill and an order and moves every resting order's level, quantity and peak leaves the run's books, fills and assumptions as bytes equal to its polite twin's",
         polite == vandal)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
