@@ -44,6 +44,7 @@ if os.environ.get("ORCHARD_LOG"):                        # A SERVER OUTLIVES THE
     import fileio as _fileio
     sys.stdout = sys.stderr = _fileio.LineLog(os.environ["ORCHARD_LOG"])
 import procs                                          # noqa: E402  (library/procs.py: the machine's process facts)
+import settings                                       # noqa: E402  (library/settings.py: the address this server answers on, LISTEN, among the machine's settings)
 import modes as _modes                                # noqa: E402  (library/modes.py: the one reading of what a program is asked to do)
 import fileio                                         # noqa: E402  (library/fileio.py: whole-file writes, and the reads of files other processes replace)
 import exchange_time as XT                         # every exchange-time fact
@@ -1998,8 +1999,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         elif do == "share":
             self._reply(json.dumps({"socket": _FRONT["server"].socket.share(int(q["pid"][0])).hex()}).encode(), code=200)
         elif do == "take":
-            _front_open(int(q["port"][0]), bytes.fromhex(self._body.decode("ascii")) if self._body else None)
-            self._reply(b"{}", code=200)
+            taken = _front_open(int(q["port"][0]), bytes.fromhex(self._body.decode("ascii")) if self._body else None)
+            self._reply(json.dumps({"taken": taken}).encode(), code=200)
         elif do == "leave":
             self._reply(b"{}", code=200)
             Thread(target=_leave_port, name="leaving the port", daemon=True).start()
@@ -5412,15 +5413,38 @@ def _slo_flush(path, now=None):
 
 
 def _front_open(port, shared=None):
-    """THE PORT A PERSON USES: bound here, or taken from the version holding it (socket.share, so there is no moment with nobody listening and nothing to hop through)."""
-    srv = _Server(("", port), partial(Handler, directory=str(HERE)), bind_and_activate=shared is None)
+    """THE PORT A PERSON USES, AT THE ADDRESS THE MACHINE ANSWERS ON (settings LISTEN): bound here, or taken from the version holding it (socket.share, so
+    there is no moment with nobody listening and nothing to hop through). A SHARED SOCKET KEEPS THE ADDRESS IT WAS BOUND AT, so it is taken only
+    when that address is LISTEN's; one bound at another is closed here, and the port is bound anew at LISTEN's once the version holding it has
+    let it go (its leave, which the landing asks next) - so the setting and the open door cannot disagree until a restart. That one case has a
+    moment with nobody answering on the port, said in the log. -> True when the port is held from this moment, False when it is bound anew later."""
+    listen = settings.get("LISTEN")
+    if shared is not None:
+        got = socket.fromshare(shared)
+        if got.getsockname()[0] != listen:
+            got.close()
+            print("the port a person uses was handed over at another address than LISTEN's: it is bound anew once the version holding it lets it go", flush=True)
+            Thread(target=_front_anew, args=(port,), name="the port a person uses, bound anew", daemon=True).start()
+            return False
+    srv = _Server((listen, port), partial(Handler, directory=str(HERE)), bind_and_activate=shared is None)
     if shared is not None:
         srv.socket.close()
-        srv.socket = socket.fromshare(shared)
+        srv.socket = got
         srv.server_address = srv.socket.getsockname()
     Thread(target=srv.serve_forever, name="the port a person uses", daemon=True).start()
     _FRONT["server"] = srv
     print(f"Orchard answers on port {port} now ({_CODE_NAME})", flush=True)
+    return True
+
+
+def _front_anew(port):
+    """The port a person uses bound anew at LISTEN's address once no other process listens on it (the OS's own table of listeners): the moment with nobody
+    answering, from the old one's letting go to this bind, said."""
+    while any(p.pid != os.getpid() for p in procs.port_owners(port)):
+        time.sleep(0.02)
+    t0 = time.perf_counter()
+    _front_open(port)
+    print("the port a person uses was let go and bound anew at LISTEN's address: nobody answered on it for about %.2f s" % (time.perf_counter() - t0 + 0.02), flush=True)
 
 
 def _leave_port():
@@ -5544,7 +5568,7 @@ def _serve(mode, opt):
     _free_port(PORT)        # take over cleanly: kill any stale listener on this port first
     Thread(target=_warm_world, daemon=True).start()   # the worker warms itself too (its /members and /slots read the same world)
     handler = partial(Handler, directory=str(HERE))
-    server = _Server(("", PORT), handler)
+    server = _Server((settings.get("LISTEN"), PORT), handler)   # its own port at the address the machine answers on: this computer only unless the machine's settings say otherwise
     PORT = server.server_address[1]
     server.allow_reuse_address = True                # instant rebind across reloads (HTTPServer sets this already; explicit for intent)
     _OWN["server"] = server
