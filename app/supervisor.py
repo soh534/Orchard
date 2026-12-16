@@ -600,6 +600,16 @@ def gateway_child(live):
     return Child("gateway", [PY, app / "gateway.py", "--own"], cwd=live, blocked=lambda: foreign_owner(live), probe=lambda: session_fresh(live), probe_every=60.0, probe_misses=5, grant=(paths.BOOKS_KIND,))
 
 
+def handed(live):
+    """THE MACHINE'S SETTINGS AS A CHILD IS HANDED THEM: every line of the live checkout's .env (settings.held: the file whole, since what this
+    supervisor starts may be newer than it and read a setting it has no name for) that this supervisor's own environment does not give - so a
+    child reads each name as its starter does (settings.get: the environment first, else the file). Its starter lays what it names for the
+    child (its standing, its grant, its ORCHARD_ words) over these, so no line of the file replaces them; and an ORCHARD_ word is a starter's
+    word to its child, read from the environment alone (env, paths) and never a setting (settings.get refuses it), so a line in that namespace is
+    handed to no child: a word the supervisor neither holds nor names (a clock pinned, a state moved) cannot reach a release from the file."""
+    return {k: v for k, v in settings.held(Path(live) / ".env").items() if not k.upper().startswith("ORCHARD_") and not (os.environ.get(k) or "").strip()}
+
+
 def dev_child(live, sup_pid):
     """THE DEV SERVER (2026-10-08: the gate takes a quarter of an hour; the dev server we had before was the working copy's
     own serve.py, reloading on every code change): the dev checkout named in .local/supervisor/dev.json (--set-dev) served on DEV_PORT the
@@ -610,8 +620,7 @@ def dev_child(live, sup_pid):
     if not cfg or not cfg.get("path"):
         return None
     dev, port = Path(cfg["path"]), int(cfg.get("port") or DEV_PORT)
-    kid_env = {"ORCHARD_SUP_PID": str(sup_pid), "ORCHARD_LOCAL": str(paths.LOCAL), "ORCHARD_STATE": str(paths.verify_state(dev)), "ORCHARD_PRIORITY": env.FOREGROUND}
-    kid_env.update(settings.held(Path(live) / ".env"))      # the machine's settings, as the live checkout gives them
+    kid_env = dict(handed(live), ORCHARD_SUP_PID=str(sup_pid), ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(dev)), ORCHARD_PRIORITY=env.FOREGROUND)
     return Child("dev", [PY, dev / "app" / "serve.py", str(port), "--worker", "--verify"], cwd=dev / "app", env=kid_env, grant=(paths.WORLD_SAID, paths.OWN, paths.KEPT_WORD),
                  blocked=lambda: ("the dev checkout %s is not there (--set-dev)" % dev) if not (dev / "app" / "serve.py").exists()
                  else ("port %d is answered by a server the supervisor did not start - close it" % port) if port_answers(port) else None)
@@ -666,7 +675,7 @@ class _Ran:
 def landing_env(**given):
     """THE LANDING'S OWN WORK STANDS IN THE BACKGROUND (env.stand_as): the environment of a gate's rigs and suite, the nightly suite and a warm - named no
     grant (named): this process's own environment never holds one, and what it starts holds only the one its duty is named."""
-    return named(dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", ORCHARD_PRIORITY=env.BACKGROUND, **given), ())
+    return named(dict(os.environ, **dict(given, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", ORCHARD_PRIORITY=env.BACKGROUND)), ())   # its own words laid over what it is given: a settings line among them cannot replace them
 
 
 def rig_state(wt):
@@ -1067,9 +1076,13 @@ class Versions:
             shutil.rmtree(d, ignore_errors=True)
         return not Path(d).exists()
 
+    def machine_data(self):
+        """Where the machine's data stands: the saved work follows from it (paths.DATA_HOME)."""
+        return {"ORCHARD_LOCAL": str(paths.LOCAL)}
+
     def machine_env(self):
-        """A version's folder is its code alone: what is the machine's, the supervisor names."""
-        return dict(settings.held(self.live / ".env"), ORCHARD_LOCAL=str(paths.LOCAL))
+        """A version's folder is its code alone: what is the machine's, the supervisor names - its settings (handed) and its data, the data laid over the settings."""
+        return dict(handed(self.live), **self.machine_data())
 
     def child(self, sha, port, front):
         d = self.folder(sha)
@@ -1192,7 +1205,7 @@ class Versions:
         plog.write("provision -> exit %d" % r.returncode)
 
     def _warm_env(self):
-        return landing_env(**self.machine_env(), ORCHARD_ANSWERING_PORT=str(self.port))
+        return landing_env(**dict(self.machine_env(), ORCHARD_ANSWERING_PORT=str(self.port)))
 
     def _warm(self, d, port, old_port, glog):
         """The commit's own warm, in its own folder: the commit declares what it is (as it declares its gate). -> its verdict."""
@@ -1229,8 +1242,10 @@ class Versions:
 
     def _world_env(self, **given):
         """THE ENVIRONMENT OF A CANDIDATE'S WORLD, read or made: the machine's data, no setting of the machine in it at all - no vendor key, no filings contact (an ungated code asks the vendor of
-        nothing - what its code would newly ask is asked after the switch by the refresh that holds every word), no live port, a grant only as named."""
-        out = settings.without(dict(landing_env(**self.machine_env()), **given))
+        nothing - what its code would newly ask is asked after the switch by the refresh that holds every word), no live port, a grant only as named.
+        Built from the machine's data alone, never from its settings (machine_env): no line of the .env enters it, a setting this version has no name
+        for included; settings.without takes out what this supervisor's own environment holds of the settings it knows."""
+        out = settings.without(dict(landing_env(**self.machine_data()), **given))
         out.pop("ORCHARD_SERVER_PORT", None)
         return out
 
@@ -3630,6 +3645,66 @@ def _versions_rig(check, tmp, py):
     check("...and can end it: its pid gone, nothing left on the port", not found.alive() and not port_answers(port_))
 
 
+def _handed_rig(check, tmp, py):
+    """THE SETTINGS FILE IS HANDED DOWN WHOLE, READ BACK FROM REAL PROCESSES: a release is started by the supervisor of the version before it, so the
+    first landing of a new setting starts a release from a supervisor with no name for it. An .env with LISTEN (a name this version does not know)
+    and a line no version knows: the release, the one beside it, the warm and the dev server hold both; a candidate's world holds neither. What the
+    supervisor names for a child (its ORCHARD_ words, its standing, its grant) and what its own environment gives are never replaced by a line."""
+    live = tmp / "handed"
+    live.mkdir(parents=True, exist_ok=True)
+    lines = {"LISTEN": "0.0.0.0", "A_SETTING_NO_VERSION_KNOWS": "given", "HANDED_RIG_ENV": "from-the-file", "PYTHONUTF8": "0",
+             "ORCHARD_LOCAL": "from-the-file", "ORCHARD_SUP_PID": "from-the-file", "ORCHARD_PRIORITY": "from-the-file", "ORCHARD_GRANT": "world,own,books,kept",
+             "ORCHARD_ANSWERING_PORT": "from-the-file", "ORCHARD_NOW": "from-the-file"}
+    (live / ".env").write_text("# the machine's settings\n\n" + "".join("%s=%s\n" % kv for kv in lines.items()), encoding="utf-8")
+    os.environ["HANDED_RIG_ENV"] = "from-the-environment"
+    utf8 = os.environ.pop("PYTHONUTF8", None)               # a word the warm names, given by the file and not by this environment
+
+    class V(Versions):
+        def folder(self, sha):
+            d = tmp / "handed_versions" / sha
+            (d / "app").mkdir(parents=True, exist_ok=True)
+            return d
+    v = V(live, Log("rig"), 4242)
+    v.port = a_port()
+    devco = tmp / "handed_dev"
+    (devco / "app").mkdir(parents=True, exist_ok=True)
+    (devco / "app" / "serve.py").write_text("# rig\n")
+    sup_dir().mkdir(parents=True, exist_ok=True)
+    fileio.write_json(sup_dir() / "dev.json", {"path": str(devco), "port": DEV_PORT})
+    try:
+        envs = {"the release on its port": Versions.child(v, "hhh", a_port(), True).environ(), "a release beside it": Versions.child(v, "hhh", a_port(), False).environ(),
+                "the warm": v._warm_env(), "the dev server": dev_child(live, 4242).environ(), "a candidate's world read": v._world_env(ORCHARD_ANSWERING_PORT=str(v.port)),
+                "a candidate's pass": v._fill_env(tmp / "handed_fill")}
+    finally:
+        (sup_dir() / "dev.json").unlink()
+        os.environ.pop("HANDED_RIG_ENV", None)
+        if utf8 is not None:
+            os.environ["PYTHONUTF8"] = utf8
+    ask = "import json, os; print(json.dumps({n: os.environ.get(n) for n in %r}))" % (sorted(lines),)
+    seen = {}
+    for what, kid_env in envs.items():
+        r = subprocess.run([py, "-c", ask], cwd=str(tmp), env=kid_env, capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace")
+        seen[what] = json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 and r.stdout.strip() else "exit %d: %s" % (r.returncode, (r.stderr or "")[-200:])
+    givers = ("the release on its port", "a release beside it", "the warm", "the dev server")
+    worlds = ("a candidate's world read", "a candidate's pass")
+    check("THE SETTINGS FILE IS HANDED DOWN WHOLE: the releases a landing starts, the warm and the dev server hold LISTEN, which this version has no name for, and a line no version knows",
+          all(isinstance(seen[w], dict) and seen[w]["LISTEN"] == "0.0.0.0" and seen[w]["A_SETTING_NO_VERSION_KNOWS"] == "given" for w in givers), {w: seen[w] for w in givers})
+    check("A CANDIDATE'S WORLD HOLDS NO LINE OF THE FILE, ONE THIS VERSION HAS NO NAME FOR INCLUDED: it is built from the machine's data alone, not by taking known names out",
+          all(isinstance(seen[w], dict) and seen[w]["LISTEN"] is None and seen[w]["A_SETTING_NO_VERSION_KNOWS"] is None and seen[w]["PYTHONUTF8"] == "1" for w in worlds), {w: seen[w] for w in worlds})
+    grant = lambda words: ",".join(sorted(words)) if words else None
+    named_ = {"the release on its port": (str(paths.LOCAL), "4242", env.FOREGROUND, grant(SERVER_GRANT), None),
+              "a release beside it": (str(paths.LOCAL), "4242", env.BACKGROUND, grant(SERVER_GRANT), None),
+              "the warm": (str(paths.LOCAL), os.environ.get("ORCHARD_SUP_PID"), env.BACKGROUND, None, str(v.port)),
+              "the dev server": (str(paths.LOCAL), "4242", env.FOREGROUND, grant((paths.WORLD_SAID, paths.OWN, paths.KEPT_WORD)), None),
+              "a candidate's world read": (str(paths.LOCAL), os.environ.get("ORCHARD_SUP_PID"), env.BACKGROUND, None, str(v.port)),
+              "a candidate's pass": (str(paths.LOCAL), os.environ.get("ORCHARD_SUP_PID") or procs.said(procs.me()), env.BACKGROUND, grant((paths.NEW, paths.KEPT_WORD)), str(v.port))}
+    got_ = {w: (s_["ORCHARD_LOCAL"], s_["ORCHARD_SUP_PID"], s_["ORCHARD_PRIORITY"], s_["ORCHARD_GRANT"], s_["ORCHARD_ANSWERING_PORT"]) if isinstance(s_, dict) else s_ for w, s_ in seen.items()}
+    check("NO LINE OF THE FILE REPLACES WHAT THE SUPERVISOR NAMES OR HOLDS: each child's ORCHARD_ words, standing and grant are the supervisor's, an ORCHARD_ word it names none reaches no child, "
+          "the warm's own words stand over the file's, and a name the supervisor's environment gives is read from there, as settings.get reads it",
+          got_ == named_ and all(isinstance(s_, dict) and s_["ORCHARD_NOW"] == os.environ.get("ORCHARD_NOW") and s_["HANDED_RIG_ENV"] == "from-the-environment" for s_ in seen.values())
+          and seen["the warm"]["PYTHONUTF8"] == "1", {w: (got_[w], named_[w]) for w in seen if got_[w] != named_[w]} or seen)
+
+
 def _world_for_rig(check, tmp, py):
     """THE WORLD A CANDIDATE'S CODE READS, MADE BY THE MACHINE BEFORE ITS GATE: the fill's environment read back from a real process in a second
     checkout naming another world (what it holds, its kept root, no vendor key), and the supervisor's decisions on what --stands says."""
@@ -3665,8 +3740,11 @@ def _world_for_rig(check, tmp, py):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
     class V(Versions):
+        def machine_data(self):
+            return {"ORCHARD_LOCAL": str(data)}
+
         def machine_env(self):
-            return {"ORCHARD_LOCAL": str(data), "POLYGON_API_KEY": "a-key-the-supervisor-holds", "SEC_CONTACT": "a-contact-the-supervisor-holds"}
+            return dict(self.machine_data(), POLYGON_API_KEY="a-key-the-supervisor-holds", SEC_CONTACT="a-contact-the-supervisor-holds")
     v = V(tmp, Log("rig"), 1)
     v.port = srv.server_address[1]
     pidf = sup_dir() / "supervisor.pid"
@@ -3868,8 +3946,11 @@ def _fill_rig(check, tmp, py):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
     class V(Versions):
+        def machine_data(self):
+            return {k_: henv[k_] for k_ in ("ORCHARD_LOCAL", "ORCHARD_DATA", "ORCHARD_COMPUTER")}
+
         def machine_env(self):
-            return {k_: henv[k_] for k_ in ("ORCHARD_LOCAL", "ORCHARD_DATA", "ORCHARD_COMPUTER")} | {"POLYGON_API_KEY": "a-key-the-supervisor-holds"}
+            return self.machine_data() | {"POLYGON_API_KEY": "a-key-the-supervisor-holds"}
     v = V(tmp, Log("rig"), 1)
     v.port = srv.server_address[1]
     owner = sorted(((Path(f_).resolve(), n_) for n_, (f_, _w, _k) in mine.items()), key=lambda x: -len(str(x[0])))
@@ -4968,6 +5049,7 @@ def _selftest():
     gw.nightly = {"suite_secs": 2076.2}
     n_hung = gw.run_nightly(sha_c, 8)
     _versions_rig(check, tmp, py)
+    _handed_rig(check, tmp, py)
     _world_for_rig(check, tmp, py)
     _fill_rig(check, tmp, py)
     _probe_rig(check, tmp)
