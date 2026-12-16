@@ -1,28 +1,107 @@
-"""THE MACHINE'S SETTINGS (2026-12-17): what the machine's owner gives the code and no file of the code holds - the price vendor's key
-(POLYGON_API_KEY) and the contact the filings service is told who asks (SEC_CONTACT). Each is read one way, here and nowhere else: the
-process's own environment first (a child holds what its starter handed down: the gate's suite runs in a worktree with no .env), else the
-checkout's .env (NAME=value lines); neither = Missing, an error naming the setting and both places. A value is never printed.
+"""THE MACHINE'S SETTINGS (2026-12-17): what the machine's owner gives the code and no file of the code holds. Each is read one way, here and
+nowhere else: the process's own environment first (a child holds what its starter handed down: a release stands in a folder with no .env,
+and so does the gate's suite), else the checkout's .env (NAME=value lines). Two kinds only:
+  - one with no possible default: the price vendor's key (POLYGON_API_KEY) and the contact the filings service is told who asks
+    (SEC_CONTACT); given in neither place it is Missing, an error naming the setting and both places;
+  - one with a default, stated once in TABLE beside its name: the address the machine's servers answer on (LISTEN, 127.0.0.1: this
+    computer only), the git remote whose code the machine follows and lands (FOLLOW, none: the code changes only when its owner changes
+    it), the hours of use the rings keep (RING_HOURS, 0: nothing is kept).
+A value given is read by its setting's reader once per process; one that cannot be read is Bad, an error naming the setting and the place
+it came from. A value is never printed, in an error or anywhere else.
 
   NAMES                    every setting
-  get(name)                the value this process uses, or Missing
-  in_file(env_file, name)  its value in an .env file, or None when the file or the line is not there
-  held(env_file)           {name: value} of every NAME=value line the file gives, a setting of this version or not - what the supervisor hands
+  get(name, root=None)     the value this process uses, read: an address, a remote's name or None, a number of hours, the key's text; or
+                           Missing, or Bad
+  in_file(env_file, name)  its text in an .env file, or None when the file or the line is not there
+  held(env_file)           {name: text} of every NAME=value line the file gives, a setting of this version or not - what the supervisor hands
                            down to the children it starts
   without(environ)         the environment with no setting in it - what a proving instance, a candidate's pass and a rig's bare child get
 
 Run: python settings.py (the rig)."""
+import math
 import os
+import socket
+import subprocess
 import sys
 from pathlib import Path
 
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 ROOT = Path(__file__).resolve().parent.parent
-NAMES = ("POLYGON_API_KEY", "SEC_CONTACT")
+_NO_DEFAULT = object()
 
 
 class Missing(RuntimeError):
-    """A setting neither in the environment nor in the checkout's .env: the work that needs it cannot be done, and says so."""
+    """A setting with no default neither in the environment nor in the checkout's .env: the work that needs it cannot be done, and says so."""
+
+
+class Bad(RuntimeError):
+    """A setting given in words its reader cannot read: named with the place it came from, never with its value."""
+
+
+def _as_given(text, root):
+    return text
+
+
+def _address(text, root):
+    """THE ADDRESS THE MACHINE'S SERVERS ANSWER ON IS ONE ITS OWN ASKS REACH: every ask the machine makes of its own servers (a landing's door,
+    the warm, the probe, the review door, the screen recorder) goes to 127.0.0.1. So the address is tried as a server would use it: a free port
+    is listened on there and asked from 127.0.0.1. -> the address as the system reads it (what a listening socket's getsockname says)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        try:
+            s.bind((text, 0))
+            s.listen(1)
+        except OSError as ex:
+            raise ValueError("it is not an address this computer can listen on (%s)" % type(ex).__name__)
+        s.settimeout(2.0)
+        address, port = s.getsockname()
+        try:
+            c = socket.create_connection(("127.0.0.1", port), timeout=2.0)
+        except OSError as ex:
+            raise ValueError("this computer listens there, but an ask from 127.0.0.1, where the machine asks its own servers, does not arrive (%s)" % type(ex).__name__)
+        try:
+            a, _ = s.accept()
+            a.close()
+        except OSError as ex:
+            raise ValueError("an ask from 127.0.0.1 was not taken there (%s)" % type(ex).__name__)
+        finally:
+            c.close()
+        return address
+    finally:
+        s.close()
+
+
+def _remote(text, root):
+    """A remote the checkout's git holds."""
+    r = subprocess.run(["git", "-C", str(root), "remote"], capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        raise ValueError("git could not list the remotes of %s" % root)
+    if text not in r.stdout.split():
+        raise ValueError("git holds no remote of that name in %s" % root)
+    return text
+
+
+def _hours(text, root):
+    """A number of hours, zero or more."""
+    try:
+        h = float(text)
+    except ValueError:
+        raise ValueError("it is not a number of hours")
+    if not math.isfinite(h) or h < 0:
+        raise ValueError("it is not a number of hours of zero or more")
+    return h
+
+
+TABLE = {                  # name: (what it is when it is not given, how its words are read)
+    "POLYGON_API_KEY": (_NO_DEFAULT, _as_given),
+    "SEC_CONTACT": (_NO_DEFAULT, _as_given),
+    "LISTEN": ("127.0.0.1", _address),
+    "FOLLOW": (None, _remote),
+    "RING_HOURS": ("0", _hours),
+}
+NAMES = tuple(TABLE)
+_READ = {}                 # (name, text, root) -> its value: a value is read once per process
 
 
 def _lines(env_file):
@@ -46,13 +125,26 @@ def in_file(env_file, name):
 def get(name, root=None):
     if name not in NAMES:
         raise ValueError("not a setting: %r (the settings are %s)" % (name, ", ".join(NAMES)))
+    root = Path(ROOT if root is None else root)
+    f = root / ".env"
+    default, read = TABLE[name]
     if (os.environ.get(name) or "").strip():
-        return os.environ[name].strip()
-    f = Path(ROOT if root is None else root) / ".env"
-    v = in_file(f, name)
-    if v is None:
-        raise Missing("the setting %s is not given: put %s=... in %s, or in this process's environment" % (name, name, f))
-    return v
+        text, place = os.environ[name].strip(), "this process's environment"
+    else:
+        text, place = in_file(f, name), str(f)
+    if text is None:
+        if default is _NO_DEFAULT:
+            raise Missing("the setting %s is not given: put %s=... in %s, or in this process's environment" % (name, name, f))
+        if default is None:
+            return None
+        text, place = default, "its default"
+    key = (name, text, str(root))
+    if key not in _READ:
+        try:
+            _READ[key] = read(text, root)
+        except ValueError as ex:
+            raise Bad("the setting %s in %s cannot be read: %s" % (name, place, ex))
+    return _READ[key]
 
 
 def held(env_file):
@@ -102,6 +194,49 @@ def _selftest():
             check("only a setting is read here", False, "no error")
         except ValueError:
             check("only a setting is read here: another name is refused", True)
+        del os.environ["POLYGON_API_KEY"]
+
+        def refused(name, text, words):
+            """The setting given as `text` in the checkout's .env is Bad, naming the setting, its place and why, never the value."""
+            (root / ".env").write_text("%s=%s\n" % (name, text), encoding="utf-8")
+            try:
+                got = get(name, root)
+                check("%s given unreadable words is Bad (%s)" % (name, words), False, "read as a value: %r" % (got,))
+            except Bad as e:
+                check("%s given unreadable words is Bad, naming the setting and its place and saying %s, never the value" % (name, words),
+                      name in str(e) and str(root / ".env") in str(e) and words in str(e) and text not in str(e), str(e))
+        (root / ".env").write_text("", encoding="utf-8")
+        check("not given, each setting with a default is its default, read: LISTEN this computer only, FOLLOW no remote, RING_HOURS nothing kept",
+              (get("LISTEN", root), get("FOLLOW", root), get("RING_HOURS", root)) == ("127.0.0.1", None, 0.0), (get("LISTEN", root), get("FOLLOW", root), get("RING_HOURS", root)))
+        (root / ".env").write_text("LISTEN=0.0.0.0\nRING_HOURS=4\n", encoding="utf-8")
+        check("given, LISTEN is the address as the system reads it and RING_HOURS a number", (get("LISTEN", root), get("RING_HOURS", root)) == ("0.0.0.0", 4.0), (get("LISTEN", root), get("RING_HOURS", root)))
+        (root / ".env").write_text("LISTEN=localhost\n", encoding="utf-8")
+        check("LISTEN is read as the system reads the address: a name of this computer is its address", get("LISTEN", root) == "127.0.0.1", get("LISTEN", root))
+        refused("LISTEN", "no-such-host-zq9.invalid", "not an address this computer can listen on")
+        refused("LISTEN", "192.0.2.77", "not an address this computer can listen on")
+        nets = []
+        try:
+            nets = [a for a in socket.gethostbyname_ex(socket.gethostname())[2] if not a.startswith("127.")]
+        except OSError:
+            pass
+        if nets:
+            refused("LISTEN", nets[0], "an ask from 127.0.0.1")
+        else:
+            check("this computer has a network address to try LISTEN on (none found: the check that its asks must arrive is not made)", False)
+        for bad_h in ("four", "-1", "nan", "inf"):
+            refused("RING_HOURS", bad_h, "hours")
+        g = lambda *a: subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True, timeout=60)
+        g("init", "-q")
+        g("remote", "add", "upstream", "https://example.invalid/code.git")
+        (root / ".env").write_text("FOLLOW=upstream\n", encoding="utf-8")
+        check("FOLLOW is a remote the checkout's git holds, by its name", get("FOLLOW", root) == "upstream", get("FOLLOW", root))
+        refused("FOLLOW", "origin", "no remote of that name")
+        (root / ".env").write_text("LISTEN=0.0.0.0\nFOLLOW=upstream\nRING_HOURS=4\nPATH=x\n", encoding="utf-8")
+        check("held: the settings with a default are handed down as given, as the keys are and as any other line is", held(root / ".env") == {"LISTEN": "0.0.0.0", "FOLLOW": "upstream", "RING_HOURS": "4", "PATH": "x"}, held(root / ".env"))
+        os.environ["LISTEN"] = "0.0.0.0"
+        (root / ".env").write_text("", encoding="utf-8")
+        check("a child with no .env reads what its starter handed it: LISTEN from the environment", get("LISTEN", root) == "0.0.0.0", get("LISTEN", root))
+        check("without: none of the new settings is left either", without({"LISTEN": "a", "FOLLOW": "b", "RING_HOURS": "c", "PATH": "p"}) == {"PATH": "p"})
     finally:
         for n, v in saved.items():
             os.environ.pop(n, None)
