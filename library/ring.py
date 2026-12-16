@@ -6,7 +6,7 @@ page loaded, with the page's clock; the page's first frame carries its open (cor
 end, the page before's unload, its first script, on the machine's clock). The page posts a frame, gzipped, to the server it was loaded
 from (POST /ring) whenever what it shows has changed and settled, never the same picture twice. The server keeps each browser's frames under ITS OWN state (paths.STATE /
 ring / pages / <browser>: the live server's under the live .local, the dev server's under the dev checkout's verify state), named by the
-server's clock and the page life, a rolling four hours. A browser is its own id, made once by the page and kept in its storage, so the
+server's clock and the page life, rolling over the hours the machine's settings give the ring (RING_HOURS; none given, nothing is kept). A browser is its own id, made once by the page and kept in its storage, so the
 laptop's and the desktop's rings never mix; the browser's record (browser.json) says whose it is (the user agent, the address it posts
 from, first and last frame). "ring 15:26" is then read here, on the desktop, whichever machine's browser it was: `python ring.py show
 <browser> --at 15:26`, or app/ring.html in a browser, which lays the frame's panes out under the page's own stylesheet, exactly as drawn.
@@ -15,13 +15,14 @@ from, first and last frame). "ring 15:26" is then read here, on the desktop, whi
   frames(browser, t0=None, t1=None)                   [{name, t, page, size}] oldest first (t = the server's clock, ms)
   read(browser, name) -> dict                         the frame
   browsers()                                           {browser: {ua, ip, first, last, frames, bytes}}
-  sweep(browser)                                       frames older than KEEP gone
+  sweep(browser)                                       frames older than the ring's hours gone
+  length(hours=None) -> ms                             how long the rings keep: the machine's setting RING_HOURS, or the hours a rig names
   keep(browser, t0, t1, dest)                          a span's frames - and the one the page stood on as it began - copied out, with their summaries
   summary(frame, prev=None) -> lines                  a frame for a person: when, what is shown, the controls that differ from the frame
                                                        before, the asks in flight, the errors, the panes
 
 THE VIDEO RING (2026-10-28): see the section below - the machines' Orchard windows, posted by app/ring_capture.py, kept under
-paths.RING/video/<machine>, a rolling four hours; `python ring.py machines`, `python ring.py video --at HH:MM`.
+paths.RING/video/<machine>, over the same hours; `python ring.py machines`, `python ring.py video --at HH:MM`.
 
 Run: python ring.py                                        the rig
      python ring.py list                                   every browser's record
@@ -39,14 +40,21 @@ from pathlib import Path
 
 import fileio
 import paths
+import settings
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 SEC = 1000                 # a second of the wall clock, in ms (the rings' lengths are the clock's, not market time)
 MIN = 60 * SEC             # a minute of it
-KEEP = 4 * 60 * MIN        # a frame, a segment: four hours
+HOUR = 60 * MIN            # an hour of it
 _NAME = re.compile(r"^(\d+)-([A-Za-z0-9]+)\.json\.gz$")
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 _PANE_TAGS = ("rect", "path", "text", "circle", "line")
+
+
+def length(hours=None):
+    """HOW LONG THE RINGS KEEP, ONE LENGTH FOR FRAMES AND VIDEO ALIKE (ms): the hours of use the machine's settings give them (RING_HOURS,
+    0 when not given: nothing is kept), or the hours a rig names for a ring of its own making. A thing is written only while it would be kept."""
+    return (settings.get("RING_HOURS") if hours is None else hours) * HOUR
 
 
 def root(state=None):
@@ -63,11 +71,15 @@ def _dir(browser, state=None):
     return root(state) / _browser(browser)
 
 
-def write(browser, gz, page="", ua="", ip="", now_ms=None, state=None):
+def write(browser, gz, page="", ua="", ip="", now_ms=None, state=None, hours=None):
     """A frame as the page posted it: gzipped JSON, kept under the browser's own folder, named by the server's clock and the page life
-    (<ms>-<page>.json.gz); the browser's record updated; then the ring's turn."""
+    (<ms>-<page>.json.gz); the browser's record updated; then the ring's turn. A ring that keeps nothing (length 0) writes nothing, the
+    browser's record neither: -> None."""
     if not isinstance(gz, (bytes, bytearray)) or bytes(gz[:2]) != b"\x1f\x8b":
         raise ValueError("a frame is gzipped JSON (%d bytes with no gzip head)" % len(gz or b""))
+    keep = length(hours)
+    if not keep > 0:
+        return None
     pg = re.sub(r"[^A-Za-z0-9]", "", page or "")[:16] or "p"
     d = _dir(browser, state)
     d.mkdir(parents=True, exist_ok=True)
@@ -82,7 +94,7 @@ def write(browser, gz, page="", ua="", ip="", now_ms=None, state=None):
         m["ip"] = str(ip)[:60]
     m["last"] = t
     fileio.write_json(meta, m)
-    sweep(browser, now_ms=t, state=state)
+    sweep(browser, now_ms=t, state=state, hours=keep / HOUR)
     return name
 
 
@@ -130,13 +142,14 @@ def browsers(state=None):
     return out
 
 
-def sweep(browser, now_ms=None, state=None):
-    """The ring's turn: a frame older than KEEP is gone. Returns how many went."""
+def sweep(browser, now_ms=None, state=None, hours=None):
+    """The ring's turn: a frame older than the ring's length is gone. Returns how many went."""
     now = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    keep = length(hours)
     gone = 0
     d = _dir(browser, state)
     for f in frames(browser, state=state):
-        if now - f["t"] > KEEP:
+        if now - f["t"] > keep:
             try:
                 (d / f["name"]).unlink()
                 gone += 1
@@ -214,7 +227,7 @@ def keep(browser, t0, t1, dest, state=None):
 
 
 # segments) and posts the segments to an Orchard server, which keeps them here, under THE MACHINE'S ring
-# (paths.RING/video/<machine>/<start ms>-<length ms>.mp4, the clock the recorder's): a rolling four hours, read by time. The machine's
+# (paths.RING/video/<machine>/<start ms>-<length ms>.mp4, the clock the recorder's): over the ring's hours (length), read by time. The machine's
 # record beside them says who posts (the address it posts from, this machine's own addresses read as "local") and the skew between its
 # clock and ours. The review: the segments around a moment, their frames once a second as contact sheets (ffmpeg) that I look at.
 _SEG = re.compile(r"^(\d+)-(\d+)\.mp4$")
@@ -247,15 +260,19 @@ def _machine(name):
     return name
 
 
-def video_write(machine, name, data, ip="", now_ms=None, local=None):
+def video_write(machine, name, data, ip="", now_ms=None, local=None, hours=None):
     """A segment as the recorder posted it: <start ms>-<length ms>.mp4 (its clock) with an MP4 head; the machine's record updated (who
-    posts it, the skew between its clock and ours); then the video ring's turn."""
+    posts it, the skew between its clock and ours); then the video ring's turn. A ring that keeps nothing writes nothing: -> None."""
     m = _SEG.match(name or "")
     if not m:
         raise ValueError("a segment is named <start ms>-<length ms>.mp4 (got %r)" % (name,))
     if not isinstance(data, (bytes, bytearray)) or len(data) < 64 or bytes(data[4:8]) != b"ftyp":
         raise ValueError("a segment is an MP4 file (%d bytes, no ftyp head)" % len(data or b""))
-    d = video_root(local) / _machine(machine)
+    _machine(machine)
+    keep = length(hours)
+    if not keep > 0:
+        return None
+    d = video_root(local) / machine
     d.mkdir(parents=True, exist_ok=True)
     now = int(time.time() * 1000) if now_ms is None else int(now_ms)
     fileio.write_bytes(d / name, bytes(data))
@@ -263,7 +280,7 @@ def video_write(machine, name, data, ip="", now_ms=None, local=None):
     rec = fileio.read_json(meta) if meta.exists() else {"first": now}
     rec.update({"who": who(ip), "last": now, "skew_ms": now - (int(m.group(1)) + int(m.group(2)))})   # skew: our clock at receipt less the segment's end on its clock (the upload's own delay included)
     fileio.write_json(meta, rec)
-    video_sweep(machine, now_ms=now, local=local)
+    video_sweep(machine, now_ms=now, local=local, hours=keep / HOUR)
     return name
 
 
@@ -303,13 +320,14 @@ def machines(local=None):
     return out
 
 
-def video_sweep(machine, now_ms=None, local=None):
-    """The video ring's turn: a segment that ended more than KEEP ago is gone. Returns how many went."""
+def video_sweep(machine, now_ms=None, local=None, hours=None):
+    """The video ring's turn: a segment that ended longer ago than the ring's length is gone. Returns how many went."""
     now = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    keep = length(hours)
     d = video_root(local) / machine
     gone = 0
     for s in video_segments(machine, local=local):
-        if now - s["end"] > KEEP:
+        if now - s["end"] > keep:
             try:
                 (d / s["name"]).unlink()
                 gone += 1
@@ -453,6 +471,8 @@ def _selftest():
             fails.append(what)
 
     gz = lambda o: gzip.compress(json.dumps(o).encode("utf-8"))
+    hours_was = os.environ.get("RING_HOURS")
+    os.environ["RING_HOURS"] = "4"                     # the machine's setting as this rig hands it to itself: a ring of four hours
     with scratch.block() as td:
         now = int(time.time() * 1000)
         old = now - 5 * 60 * MIN
@@ -490,7 +510,7 @@ def _selftest():
         # THE VIDEO RING: segments by the recorder's clock, the machine's record, the turn, the reach by time
         mp4 = lambda n: (b"\x00\x00\x00\x18ftypisom" + b"\x00" * max(0, n - 12))
         hour = 60 * MIN
-        for k in range(6):   # six segments ending 4 h 30 m .. 4 h 5 m ago (10 s each, five minutes apart), all past KEEP at the newest write
+        for k in range(6):   # six segments ending 4 h 30 m .. 4 h 5 m ago (10 s each, five minutes apart), all past the four hours at the newest write
             video_write("laptop", "%d-10000.mp4" % (now - 4 * hour - 30 * MIN + k * 5 * MIN), mp4(100), ip="192.0.2.5", now_ms=now - 4 * hour, local=td)
         fresh = video_write("laptop", "%d-10000.mp4" % (now - 20000), mp4(100), ip="192.0.2.5", now_ms=now - 9000, local=td)
         video_write("laptop", "%d-10000.mp4" % (now - 10000), mp4(100), ip="192.0.2.5", now_ms=now, local=td)   # the newest write sweeps
@@ -510,6 +530,26 @@ def _selftest():
             except ValueError as ex:
                 check(True, "refused: %s (%s)" % (why, ex))
         check(who("127.0.0.1") == "local" and who("::1") == "local" and who("10.200.0.1") == "10.200.0.1", "who: loopback is local, another address itself")
+        # THE RING'S LENGTH IS THE MACHINE'S SETTING, ONE FOR FRAMES AND VIDEO: none given, nothing is kept and nothing is written; a length given is the turn of both
+        os.environ.pop("RING_HOURS")
+        z_ = Path(td) / "zero"
+        none_f = write("b0", gz({"t": now}), page="p", now_ms=now, state=z_, ua="UA0", ip="192.0.2.9")
+        none_v = video_write("m0", "%d-10000.mp4" % (now - 10000), mp4(100), now_ms=now, local=z_)
+        check(length() == 0 and none_f is None and none_v is None and not z_.exists() and browsers(state=z_) == {} and machines(local=z_) == {},
+              "RING_HOURS not given: the rings keep nothing - no frame, no segment, no browser's or machine's record written (%s, %s)" % (none_f, none_v))
+        os.environ["RING_HOURS"] = "1.5"
+        one_ = Path(td) / "one"
+        for age_ in (2 * hour, hour):
+            write("b1", gz({"t": now - age_}), page="p", now_ms=now - age_, state=one_)
+            video_write("m1", "%d-10000.mp4" % (now - age_ - 10000), mp4(100), now_ms=now - age_, local=one_)
+        write("b1", gz({"t": now}), page="p", now_ms=now, state=one_)
+        video_write("m1", "%d-10000.mp4" % (now - 10000), mp4(100), now_ms=now, local=one_)
+        check(length() == 1.5 * hour and len(frames("b1", state=one_)) == 2 and len(video_segments("m1", local=one_)) == 2 and length(4) == 4 * hour,
+              "RING_HOURS=1.5: frames and segments alike are kept an hour and a half - the two-hour-old ones gone, the hour-old and the new kept; a rig names its own hours (%d frames, %d segments)"
+              % (len(frames("b1", state=one_)), len(video_segments("m1", local=one_))))
+    os.environ.pop("RING_HOURS", None)
+    if hours_was is not None:
+        os.environ["RING_HOURS"] = hours_was
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
