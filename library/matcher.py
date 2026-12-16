@@ -139,6 +139,19 @@ def line(side, pct, floor, peak):
     return v if floor is None else min(v, floor)
 
 
+def _marked(b, h, l, own):
+    """The book after prints at h and l (_mark): `b` itself, written in place, when it is the walk's `own`, or when no trailing stop's peak
+    moves; else a copy - A COPY EXISTS SO THAT A STEP CANNOT WRITE INTO A BOOK SOMEONE ELSE HOLDS (2026-12-16): a step that moves nothing
+    has nothing to write, and copies nothing."""
+    if not own and any(od.kind == "TRAIL" and ((od.side == "SELL" and max(h, l) > od.peak) or (od.side == "BUY" and min(h, l) < od.peak)) for od in b.orders):
+        b = b.clone()
+        own = True
+    if own:
+        _mark(b, h)
+        _mark(b, l)
+    return b
+
+
 def _mark(b, p):
     """A print at p: every trailing stop's peak follows it (a SELL's the highest price, a BUY's the lowest), and its line with it."""
     for od in b.orders:
@@ -161,13 +174,15 @@ class Fills(Sequence):
     matcher opened and every time its strategy was shown its book: the cost grew with the square of the history). A copy shares the
     history up to its own length and keeps what it takes after in a tail of its own - a copy costs nothing, a fill costs nothing. The
     book the matcher returns folds its tail into the shared history (fold), which only ever appends past every copy's length, so no
-    copy ever sees a fill taken after it was made."""
-    __slots__ = ("_base", "_n", "_tail")
+    copy ever sees a fill taken after it was made. THE FACTS OF A HISTORY (2026-12-16, a step costs what moved in it: the position's open
+    trade, the last closed trade) are kept with the shared history itself, by its length (fact): a fill moves them, a decision never."""
+    __slots__ = ("_base", "_n", "_tail", "_facts")
 
     def __init__(self, items=None):
         self._base = list(items or ())
         self._n = len(self._base)
         self._tail = []
+        self._facts = {}
 
     def __len__(self):
         return self._n + len(self._tail)
@@ -190,12 +205,23 @@ class Fills(Sequence):
         return list(self)
 
     def __setstate__(self, items):
-        self._base, self._n, self._tail = list(items), len(items), []
+        self._base, self._n, self._tail, self._facts = list(items), len(items), [], {}
 
     def copy(self):
         c = Fills.__new__(Fills)
-        c._base, c._n, c._tail = self._base, self._n, list(self._tail)
+        c._base, c._n, c._tail, c._facts = self._base, self._n, list(self._tail), self._facts
         return c
+
+    def fact(self, read, pos):
+        """read(these fills, pos), kept with the shared history at this length: the first n fills of a history never change (it only
+        grows past every copy's length), so what was read of them for a position stands for every copy that holds exactly them - and a
+        fill added makes a new length, never the kept one. A copy holding fills of its own (a tail) reads anew; nothing is pickled."""
+        if self._tail:
+            return read(self, pos)
+        key = (read, self._n, pos)
+        if key not in self._facts:
+            self._facts[key] = read(self, pos)
+        return self._facts[key]
 
     def append(self, f):
         self._tail.append(f)
@@ -208,7 +234,7 @@ class Fills(Sequence):
         if len(self._base) == self._n:
             self._base.extend(self._tail)
         else:
-            self._base = self._base[:self._n] + self._tail
+            self._base, self._facts = self._base[:self._n] + self._tail, {}
         self._n, self._tail = len(self._base), []
 
 
@@ -244,18 +270,28 @@ def position(book):
     """THE POSITION THE BOOK HOLDS (2026-10-17, the exits), its open trade read from its own fills (trades.open_trade - the one reading of
     a book's trades) - None when flat, else {"qty": what it holds (signed), "entry": its entry price, "bought": the quantity taken, "sold":
     the share of that given back since, "decided": the moment the order that opened it was placed (the decision that made it), "filled":
-    the moment it filled}."""
-    tr = T.open_trade(book.fills, book.pos)
+    the moment it filled}. A fact of the fills, kept with them (Fills.fact): read once per fill, never per decision."""
+    got = book.fills.fact(_position, book.pos)
+    return None if got is None else dict(got)
+
+
+def _position(fills, pos):
+    tr = T.open_trade(fills, pos)
     if tr is None:
         return None
     f0 = tr["open"]
-    return {"qty": book.pos, "entry": tr["entry"], "bought": tr["took"], "sold": 1.0 - tr["held"], "decided": f0.get("placed"), "filled": f0["t"]}
+    return {"qty": pos, "entry": tr["entry"], "bought": tr["took"], "sold": 1.0 - tr["held"], "decided": f0.get("placed"), "filled": f0["t"]}
 
 
 def last_closed(book):
     """THE LAST TRADE THE BOOK CLOSED, from its own fills (trades.last_closed): {"result": its gain as a fraction (trades.gain - every part
-    at its own price for its share), "closed": the moment}; None before the first."""
-    tr = T.last_closed(book.fills, book.pos)
+    at its own price for its share), "closed": the moment}; None before the first. Kept with the fills, as position's."""
+    got = book.fills.fact(_last_closed, book.pos)
+    return None if got is None else dict(got)
+
+
+def _last_closed(fills, pos):
+    tr = T.last_closed(fills, pos)
     if tr is None:
         return None
     return {"result": T.gain(tr), "closed": tr["parts"][-1]["fill"]["t"]}
@@ -469,10 +505,7 @@ def resolve(book, cnd, ctx):
             return ("ok", book, [])
         if coarse and any((od.side == "SELL" and h > od.peak) or (od.side == "BUY" and l < od.peak) for od in trails):
             return ("unclear", None)                              # a new best price inside the candle: its minutes say where the peak went
-        b = book.clone()
-        _mark(b, h)
-        _mark(b, l)
-        return ("ok", b, [])
+        return ("ok", _marked(book, h, l, False), [])
     moves = _trail_moves(book, o, h, l, ctx)
     if coarse and moves:
         return ("unclear", None)
@@ -488,7 +521,11 @@ def resolve(book, cnd, ctx):
 
 def close_auction(b, session, day, t_close):
     """The session's close: market-on-close orders for it fill at the closing auction (the daily candle's close), reductions first; then
-    the orders that lived only in this session (DAY orders, a market-on-open that never met an open) are gone."""
+    the orders that lived only in this session (DAY orders, a market-on-open that never met an open) are gone. Returns the book after: `b`
+    itself when no order lived for the session (nothing to write), else a copy - the book handed is never written."""
+    if not any(od.session == session for od in b.orders):
+        return b
+    b = b.clone()
     ctx = {"t": t_close, "t_end": t_close, "t_open": t_close, "session": session, "res": "close", "coarse": False, "first_of_session": False}
     while True:
         moc = [od for od in b.orders if od.kind == "MOC" and od.session == session]
@@ -497,6 +534,7 @@ def close_auction(b, session, day, t_close):
         moc.sort(key=lambda o: (0 if not _adds(o, b.pos) else 1))
         _apply(b, moc[0], day["c"], ctx, at_open=False)
     b.orders = [od for od in b.orders if od.session != session]
+    return b
 
 
 def life_end(book, name, e, src, cal):
@@ -557,7 +595,7 @@ def _finest_walk(book, name, cols, i0, i1, first_i, session, size, mode, unclear
     a candle an order can reach is resolved - or, when it cannot say what came first, settled by the `unclear` setting and recorded.
     Returns (book, [assumption records])."""
     S, E, O, H, L, Cc = cols["start"], cols["end"], cols["o"], cols["h"], cols["l"], cols["c"]
-    b = book
+    b = book                                                      # the book handed is never written: a peak moved is moved on a copy (_marked)
     assumed = []
     i = i0
     while i < i1:
@@ -569,8 +607,7 @@ def _finest_walk(book, name, cols, i0, i1, first_i, session, size, mode, unclear
                 j = i + w
                 bo, bh, bl = float(O[i]), float(np.max(H[i:j])), float(np.min(L[i:j]))
                 if not any(_reachable(od, bo, bh, bl, {"session": session, "first_of_session": i == first_i}) for od in b.orders):
-                    _mark(b, bh)
-                    _mark(b, bl)
+                    b = _marked(b, bh, bl, b is not book)
                     step = w
                     break
                 w //= 2
@@ -682,7 +719,8 @@ def advance(book, name, t0, t1, sessions, mode="auto", unclear="stopped", stats=
     """The market between two moments, every event in (t0, t1]: each session inside, oldest first, read from the name's records (the source's
     stored candles, through the walk's Sessions) largest first - ONE RULE AT EVERY SIZE (2026-10-11): a stored candle settles its stretch
     only where it proves what its finer candles would say (resolve: its opening print and its extremes); otherwise it is opened into the
-    next stored size inside it, down to the finest prices there are, walked candle by candle. Returns (the book at t1, the assumptions made
+    next stored size inside it, down to the finest prices there are, walked candle by candle. Returns (the book at t1 - the book handed
+    when nothing moved, which is never written: a step copies only what it writes -, the assumptions made
     on unclear candles). Raises Halt when the market cannot be told: finer candles needed and absent, or a candle the setting says not to
     settle. `stats`, when given, counts the session stretches settled by a coarser candle ("coarse") and those walked at the finest prices
     ("finest")."""
@@ -750,7 +788,7 @@ class _Levels:
     def __init__(self, recs, k, label, op, cl):
         self.k, self.label, self.op, self.cl = k, label, op, cl
         self._recs, self._got, self._next = recs, [], 0
-        self._days = {}
+        self._days, self._spans = {}, {}
 
     def day(self, i):
         """THE i-TH RECORD'S CANDLES OF THE SESSION (_day_cols of the levels' own k, op, cl), read once: every reader asks the levels,
@@ -758,6 +796,14 @@ class _Levels:
         if i not in self._days:
             self._days[i] = _day_cols(self.get(i), self.k, self.op, self.cl)
         return self._days[i]
+
+    def prices_of(self, i):
+        """WHERE EACH OF THE i-TH RECORD'S CANDLES HOLDS PRICES OF THE SESSION (its start and end inside [op, cl)), in time order like the
+        candles: a step finds the first candle it touches by its moment, never by passing every earlier one. Read once, as day."""
+        if i not in self._spans:
+            cols = self.day(i)
+            self._spans[i] = (np.maximum(cols["start"], self.op), np.minimum(cols["end"], self.cl))
+        return self._spans[i]
 
     def get(self, i):
         while len(self._got) <= i and self._next < len(self._recs):
@@ -769,10 +815,13 @@ class _Levels:
 
 
 def _session(b, name, op, cl, t0, t1, levels, finest, mode, unclear, stats=None):
-    """One session of the walk: `levels` the records holding it, largest first (Sessions.levels: the walk's own, read once)."""
-    bb = b.clone()
+    """One session of the walk: `levels` the records holding it, largest first (Sessions.levels: the walk's own, read once). The book
+    handed is never written: what the session moves is moved on a copy, made where it moves (resolve, _marked, close_auction) - a
+    session that moves nothing returns the book handed, copied nowhere."""
+    bb = b
     if levels.get(0) is None:                                 # the name did not trade this session: nothing fills; its session orders go at the close
-        if cl <= t1:
+        if cl <= t1 and any(od.session == op for od in bb.orders):
+            bb = b.clone()
             bb.orders = [od for od in bb.orders if od.session != op]
         return bb, []
     top = levels.day(0)
@@ -782,7 +831,7 @@ def _session(b, name, op, cl, t0, t1, levels, finest, mode, unclear, stats=None)
         raise Halt("%s %s: no closing price for a market-on-close (no stored candle holds the whole session)" % (name, levels.label))
     bb, assumed = _level(bb, name, levels, 0, max(op, t0), min(cl, t1), finest, mode, unclear, stats, cols=top)
     if cl <= t1:
-        close_auction(bb, op, {"c": auction}, cl)
+        bb = close_auction(bb, op, {"c": auction}, cl)
     return bb, assumed
 
 
@@ -793,27 +842,27 @@ def _level(b, name, levels, i, lo, hi, finest, mode, unclear, stats, cols=None):
     session = op
     rec = levels.get(i)
     cols = levels.day(i) if cols is None else cols
+    P0, P1 = levels.prices_of(i)                              # where each candle's prices come from, in time order
     if rec.size == finest:
         if stats is not None:
             stats["finest"] = stats.get("finest", 0) + 1
-        p0, p1 = np.maximum(cols["start"], op), np.minimum(cols["end"], cl)   # the stretches their prices come from
-        i0 = int(np.searchsorted(p0, lo, side="left"))
-        i1 = int(np.searchsorted(p1, hi, side="right"))
+        i0 = int(P0.searchsorted(lo, "left"))
+        i1 = int(P1.searchsorted(hi, "right"))
         return _finest_walk(b, name, cols, i0, max(i0, i1), 0, session, rec.size, mode, unclear)
     assumed = []
-    for j in range(len(cols["start"])):
+    j0 = int(P1.searchsorted(lo, "right"))           # THE CANDLES THE STRETCH [lo, hi) TOUCHES, found by their moments
+    j1 = int(P0.searchsorted(hi, "left"))
+    for j in range(j0, max(j0, j1)):
         if not b.orders:
             break
         s, e = int(cols["start"][j]), int(cols["end"][j])
         p0, p1 = max(s, op), min(e, cl)                       # the stretch its prices come from
-        if p1 <= lo or p0 >= hi:
-            continue
         cnd = {"o": float(cols["o"][j]), "h": float(cols["h"][j]), "l": float(cols["l"][j]), "c": float(cols["c"][j])}
         ctx = {"t": p0, "t_end": p1, "t_open": (lambda p0=p0: open_moment(levels, p0)), "session": session, "res": rec.size, "coarse": True, "first_of_session": p0 == op}   # a coarse candle's open: the moment it was set, read from the deepest record holding the day (opened)
         if p0 >= lo and p1 <= hi and mode == "auto":
             out = resolve(b, cnd, ctx)
             if out[0] == "ok":
-                b = out[1] if out[1] is not b else b.clone()
+                b = out[1]
                 if stats is not None:
                     stats["coarse"] = stats.get("coarse", 0) + 1
                 continue
@@ -887,7 +936,7 @@ def _selftest():
     b = Book(1, 100)
     b.seq = 1
     b.orders.append(Order("SELL", "MOC", qty=1, why="close", session=op, id=1))
-    close_auction(b, op, C(99, 103, 96, 101), cl)
+    b = close_auction(b, op, C(99, 103, 96, 101), cl)
     chk("a market-on-close sale fills at the closing auction, the daily close", [(f["side"], f["price"], f["res"]) for f in b.fills] == [("SELL", 101, "close")] and b.pos == 0)
     # THE THREE PATHS: a buy stop at 100 with a 3 % stop attached (97)
     bracket = lambda: Order("BUY", "STP", 100, children=(Child("SELL", "STP", scale=1 - 0.03, why="stop"),))

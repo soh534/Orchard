@@ -437,7 +437,7 @@ class Run:
     def result(self, source=None, until=None):
         """What the run says so far (a Result for one name, a ManyResult for several), with the moment it is known through (known: at
         `until`, else at the end it was run to - None when it was given none and its source has no clock); `until`: each book carried past
-        the last decision to that moment by the matcher alone - on a copy, the run itself still continuable from its last decision."""
+        the last decision to that moment by the matcher alone (which never writes the book it is handed), the run itself still continuable from its last decision."""
         asked = until if until is not None else getattr(self, "_end", None)
         if asked is None and source is not None:
             asked = source.horizon() if source.horizon() is not None else source.latest()
@@ -451,7 +451,7 @@ class Run:
                     if not b.orders or n in self.halts:
                         continue
                     try:
-                        books[n], assumed = M.advance(b.clone(), n, self.prev, until, walk, self.mode, self.unclear, stats=res.settled)
+                        books[n], assumed = M.advance(b, n, self.prev, until, walk, self.mode, self.unclear, stats=res.settled)
                         res.assumed += assumed
                         e = source.ended(n) if self.each else None
                         if e is not None and self.prev < e <= until:
@@ -470,7 +470,7 @@ class Run:
         book = self.books[name]
         if until is not None and self.halted is None and self.prev is not None and until > self.prev:
             try:
-                book, assumed = M.advance(book.clone(), name, self.prev, until, M.Sessions(source, self.cal), self.mode, self.unclear, stats=res.settled)
+                book, assumed = M.advance(book, name, self.prev, until, M.Sessions(source, self.cal), self.mode, self.unclear, stats=res.settled)
                 res.assumed += assumed
                 e = source.ended(name)
                 if e is not None and self.prev < e <= until:
@@ -909,6 +909,130 @@ def _selftest():
         refused_ = str(ex)
     chk("THE READER IS IN NO STAGE: none of the %d stages crossed holds a walk's sessions or a session's levels, and a walk's sessions refuse to be pickled (%s)" % (len(held_), refused_),
         len(held_) >= 8 and not any(b"Sessions" in b_ or b"_Levels" in b_ for b_ in held_) and refused_ is not None, len(held_))
+    # A STEP LOOKS AT THE CANDLES OF ITS STRETCH (2026-12-16, a step costs what moved in it): an hourly rule over a name whose sessions are
+    # stored at the trading day, a quarter of an hour and the minute - every quarter a step reads (a scalar read of its start) is counted
+    # against the quarters its stretch touches
+    import bisect
+    looked, touched, level_ = [0], [0], M._level
+
+    class _Looked(np.ndarray):
+        def __getitem__(self, j):
+            if isinstance(j, (int, np.integer)):
+                looked[0] += 1
+            return np.ndarray.__getitem__(self, j)
+
+    QTR = XT.size_named(15, "minute")
+    starts_ = [r_["t"] for r_ in fine]
+    qtrs = []
+    for s_, e_ in XT.spans(cal, fine[0]["t"], fine[-1]["t"] + 1, QTR, TL.SESSION):
+        g_ = fine[bisect.bisect_left(starts_, s_):bisect.bisect_left(starts_, e_)]
+        if g_:
+            qtrs.append({"t": s_, "o": g_[0]["o"], "h": max(m_["h"] for m_ in g_), "l": min(m_["l"] for m_ in g_), "c": g_[-1]["c"], "v": 100 * len(g_), "vw": g_[-1]["vw"]})
+    three = TL.TapeSource({"T": [(_DAY, whole), (QTR, qtrs), (MIN, list(fine))]})
+
+    def counted_q(rec, k, op, cl):
+        got = day_cols(rec, k, op, cl)
+        if rec.size == QTR:
+            got["start"] = got["start"].view(_Looked)
+        return got
+
+    def level_q(b, name, levels, i, lo, hi, finest, mode, unclear, stats, cols=None):
+        if levels.get(i).size == QTR:
+            c_ = levels.day(i)
+            touched[0] += int(np.count_nonzero((np.minimum(c_["end"], levels.cl) > lo) & (np.maximum(c_["start"], levels.op) < hi)))
+        return level_(b, name, levels, i, lo, hi, finest, mode, unclear, stats, cols)
+    M._day_cols, M._level = counted_q, level_q
+    try:
+        r3 = run_many(_Trail(["T"]), ["T"], three, cal)
+    finally:
+        M._day_cols, M._level = day_cols, level_
+    q_fills = sum(1 for f_ in r3.fills.get("T", []) if f_["res"] == QTR)
+    chk("A STEP LOOKS AT THE CANDLES OF ITS STRETCH: an hourly rule over a day, its quarters and its minutes (%d decisions, %d fills, %d at a quarter) looks at %d quarters, never more than the %d its steps' stretches touch - the first one a step touches found by its moment"
+        % (r3.decisions, len(r3.fills.get("T", [])), q_fills, looked[0], touched[0]), 0 < looked[0] <= touched[0] and r3.decisions > 300 and r3.halted is None, (looked[0], touched[0]))
+    # A STEP COPIES ONLY WHAT IT WRITES (2026-12-16): every step of the matcher over the cases above - the book it was handed as bytes
+    # before and after, the copies made inside it, and whether it moved anything (a fill, or an order's key: its level, its peak)
+    advance_, clone_ = M.advance, M.Book.clone
+    copies, idle, wrote_handed, copied_idle = [0], [0], [], []
+
+    def counted_clone(self):
+        copies[0] += 1
+        return clone_(self)
+
+    def watched(book, *a, **k):
+        before, n_f, key0, c0 = pickle.dumps(book), len(book.fills), book.key(), copies[0]
+        got = advance_(book, *a, **k)
+        if pickle.dumps(book) != before:
+            wrote_handed.append(a[:3])
+        if len(got[0].fills) == n_f and got[0].key() == key0:
+            idle[0] += 1
+            if copies[0] != c0 or got[0] is not book:
+                copied_idle.append(a[:3])
+        return got
+    M.advance, M.Book.clone = watched, counted_clone
+    try:
+        for make in cases.values():
+            make()
+    finally:
+        M.advance, M.Book.clone = advance_, clone_
+    chk("A STEP COPIES ONLY WHAT IT WRITES: over the cases above, of the matcher's steps, %d moved nothing (no fill, no order's level or peak) - each returned the book it was handed with no copy made (%d did not); no step wrote into the book it was handed (%d did)"
+        % (idle[0], len(copied_idle), len(wrote_handed)), idle[0] > 200 and not copied_idle and not wrote_handed, (copied_idle[:3], wrote_handed[:3]))
+
+    class _Vandal(_Trail):                                        # writes into every book it is handed, then decides as _Trail
+        def decide(self, door, books, state):
+            got = _Trail.decide(self, door, books, state)
+            for b in books.values():
+                b.pos, b.avg, b.seq = b.pos + 5, 1.0, b.seq + 7
+                b.fills.append({"t": 0, "side": "BUY", "qty": 5, "price": 1.0})
+                for od in b.orders:
+                    od.level, od.qty, od.peak = 1.0, 99.0, 1.0
+                b.orders.append(M.Order("BUY", "MKT", qty=3.0, id=999))
+            return got
+    polite, vandal = many_b(run_many(_Trail(["T", "U"]), ["T", "U"], twoU, cal)), many_b(run_many(_Vandal(["T", "U"]), ["T", "U"], twoU, cal))
+    # A BOOK'S FACTS MOVE AT A FILL, NEVER AT A DECISION (2026-12-16): an hourly strategy that asks its book's position and last closed
+    # trade at every decision, the reads of the fills (trades.open_trade, trades.last_closed) counted
+    open_, closed_, fills_read = T.open_trade, T.last_closed, [0]
+
+    def read_open(fills, pos):
+        fills_read[0] += 1
+        return open_(fills, pos)
+
+    def read_closed(fills, pos):
+        fills_read[0] += 1
+        return closed_(fills, pos)
+    asked = []
+
+    class _Asks(_Trail):
+        def decide(self, door, books, state):
+            for n, b in books.items():
+                asked.append((n, len(b.fills), b.pos, M.position(b), M.last_closed(b)))
+            return _Trail.decide(self, door, books, state)
+    T.open_trade, T.last_closed = read_open, read_closed
+    try:
+        rA = run_many(_Asks(["T", "U"]), ["T", "U"], twoU, cal)
+        kept_ = []
+        Run(_Trail(["T"]), ["T"], cal, one=False).go(src, stages=([stage_at], lambda at, b: kept_.append(b)))
+    finally:
+        T.open_trade, T.last_closed = open_, closed_
+    fresh_ = lambda b: (M._position(b.fills, b.pos), M._last_closed(b.fills, b.pos))
+    told = all((p_, l_) == (M._position(M.Fills(list(rA.books[n].fills)[:k]), pos), M._last_closed(M.Fills(list(rA.books[n].fills)[:k]), pos)) for n, k, pos, p_, l_ in asked[::7])
+    loaded = Run.loads(kept_[0]).books["T"] if kept_ else None
+    no_stale = loaded is not None and loaded.fills._facts == {} and (M.position(loaded), M.last_closed(loaded)) == fresh_(loaded)
+    a_, b_ = M.Book(), M.Book()                                   # two copies of one history, each a fill of its own; one folded
+    base_ = M.Fills([{"t": 1, "side": "BUY", "qty": 1.0, "price": 10.0, "placed": 0}])
+    a_.fills, b_.fills, a_.pos, b_.pos = base_.copy(), base_.copy(), 1.0, 1.0
+    held_a = M.position(a_)
+    a_.fills.append({"t": 2, "side": "SELL", "qty": 1.0, "price": 12.0, "placed": 1})
+    a_.fills.fold()
+    a_.pos = 0.0
+    b_.fills.append({"t": 3, "side": "SELL", "qty": 1.0, "price": 8.0, "placed": 2})
+    b_.pos = 0.0
+    own_ = (held_a["entry"], M.position(a_), round(M.last_closed(a_)["result"], 9), round(M.last_closed(b_)["result"], 9))
+    n_hist = sum(len(b.fills) for b in rA.books.values())
+    chk("A BOOK'S FACTS MOVE AT A FILL, NEVER AT A DECISION: %d decisions asked their books' position and last closed trade %d times - the fills were read %d times (%d fills); each answer what the fills it was asked of say; a stage loaded holds no kept fact (%s); two copies of one history, each a fill of its own, each read their own (%s)"
+        % (rA.decisions, len(asked) * 2, fills_read[0], n_hist, no_stale, own_),
+        told and no_stale and 0 < fills_read[0] <= 2 * (n_hist + len(rA.books)) and len(asked) * 2 > 10 * fills_read[0] and own_ == (10.0, None, 0.2, -0.2), (fills_read[0], n_hist, len(asked)))
+    chk("A STRATEGY THAT WRITES INTO THE BOOK IT WAS HANDED CANNOT MOVE THE RUN'S OWN: one that moves every position, adds a fill and an order and moves every resting order's level, quantity and peak leaves the run's books, fills and assumptions as bytes equal to its polite twin's",
+        polite == vandal)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
