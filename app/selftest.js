@@ -2382,6 +2382,7 @@
     log(ok, NAME, note);
   });
 
+  // A GROUPING WHOSE BOXES ARE ON THEIR WAY (2026-10-30, a superclusters grouping's first frame read as the none grouping): one rule for every
   // grouping - every tile in one container whose header says what is computing, the tiles dimmed, until the boxes land
   await step("a grouping whose boxes are on their way: one waiting container, every tile dimmed under it, the map's bar saying what computes and how far; the sets' boxes when they land", async () => {
     let ok = false, note = "";
@@ -2485,6 +2486,7 @@
     log(ok, NAME, note);
   });
 
+  // TWO BASKETS, ONE NAME (2026-10-05: a cluster chart's SMAs looked unconvincing): clusters are named after their
   // leader, so two cursors can open two different baskets both called ⌀AAPL. The page's stores were keyed by the name, so the second
   // basket drew the first one's SMA. The SMA the chart draws (the entry its own request reads) must be the open basket's, over its candles.
   await step("two group averages with one name: the second basket's chart draws its own SMA 20 - as long as its own candles and equal to the mean of its own last 20 closes - never the first basket's", async () => {
@@ -2542,6 +2544,8 @@
         `12-tick burst -> ${asks1 - asks0} runs asked and ${draws1 - draws0} draws in the events; the frame asked ${asks2 - asks1} and drew ${draws2 - draws1}` + (settled ? ", settled on release" : " — release didn't settle"));
   });
 
+  // 14b3 — A TILE CLICK KEEPS THE CHART'S SETTINGS (2026-10-09: a click only swaps what is charted - the period, the bar size and
+  // where the window sits stay; it used to re-pair the bar size from the span, and the period button is where they are paired).
   await step("tile click: the bar size and the period stay", async () => {
     const keepTk = selectedTicker, keepSlider = $("slider").value; const keepView = { ...view };
     thumb("slider", dates.length - 1);
@@ -2591,6 +2595,7 @@
         + (ok1 ? " · marks cleared when it landed" : " · marks never cleared"));
   });
 
+  // 14b3 — EACH WINDOW OWNS ITS OWN SLIDER. The strategy panel's start/end handles are
   // the PANEL's window: they may not bound the map's scrubber and may not move its cursor. Traced before the
   // fix: picking a strategy shrank the map's range to the strategy's warm-up, and moving the end handle dragged
   // the treemap's date from 2026-08-18 to 2025-06-06. The reverse direction was already law here ("the slider is
@@ -2630,6 +2635,7 @@
         + (panelHeld ? " · moving the map left the panel's window alone" : " · MOVING THE MAP MOVED THE PANEL"));
   });
 
+  // 14b4 — ANYTHING THAT REQUIRES A WAIT REQUIRES A PROGRESS BAR. The chart's frame
   // stands on several server requests (bars, every indicator chip, the profile, the own-moves lens) and only
   // the bars had a loading state, so a pending chip updated the chart silently seconds later. The wait here is
   // RIGGED — /candles replies are held 2.5s inside the page — because a wait that depends on how warm the
@@ -2645,7 +2651,7 @@
         return (typeof u === "string" && u.indexOf("/candles") === 0) ? pr.then(r => new Promise(res => setTimeout(() => res(r), 2500))) : pr;
       };
       selectedTicker = fresh; _dockOpen.chart = true; paint();
-      const btn = [...document.querySelectorAll("#stockPeriod button")].find(b => b.textContent.trim() === "2Y");
+      const btn = [...document.querySelectorAll("#stockPeriod button")].find(b => b.textContent.trim() === "2Y");   // the case: a period change (held too whenever it changes the bar size)
       if (btn) { btn.click(); }
       asked = await until(() => { paint(); return !!waitText("chart"); }, 4000);
       bar = !!waitText("chart") && $("stockpane").classList.contains("waiting");
@@ -2661,6 +2667,7 @@
         + (cleared ? " · cleared when it landed" : ` · NEVER cleared — still "${stuck.slice(0, 70)}"`));
   });
 
+  // 14b5 — A WAIT MUST NOT MOVE THE UI (2026-08-20: the bar's appearance pushed the chart header
   // and the price pane down 26px, so every wait began and ended with a jolt). Every busy host is a RESERVED
   // one-line slot and the bar is one line, so the content below sits at the same pixel idle, busy and after.
   await step("a wait does not move the UI: the bar lies over the picture", async () => {
@@ -2679,6 +2686,8 @@
         (shown ? "both bars drawn · " : "a bar was NOT drawn · ") + (still ? `header row / price pane / strategy HUD at ${idle.join("/")}px idle, busy and after` : `MOVED: idle ${idle.join("/")} · busy ${busy.join("/")} · after ${after.join("/")}`));
   });
 
+  // A WAIT'S LINE IS TWO PARTS: what was asked for, and how far it is. How far never is cut: it stands whole at the bar's right end; what
+  // was asked for takes the rest and ends in an ellipsis, whole on hover. The layout decides, no width: the step draws a long ask with a
   // count into the chart pane's bar and sets the bar's own width - narrow, then wide.
   await step("a wait's line is two parts: how far stands whole at the bar's right end at every width, what was asked for takes the rest and is the one cut, whole on hover", async () => {
     const NAME = "a wait's line is two parts: how far stands whole at the bar's right end at every width, what was asked for takes the rest and is the one cut, whole on hover";
@@ -2788,7 +2797,7 @@
       const gone = await until(() => { paint(); return !waitText("map") && !$("mappane").classList.contains("waiting") && !paneBusy("map"); }, 120000);
       const plain = oneWaitPlain(m0, c1, [t0, S1.text, t2]);
       ok = immediate && asked && plain && S1.ok && kept && followed && gone;
-      note = "the words first '" + want + "' " + asked + " ('" + t0.slice(0, 90) + "') · without a count as plain: block " + JSON.stringify(m0) + " counted " + JSON.stringify(c1) + " " + plain + " · the bar at the ask's frame " + immediate + " · its facts " + S1.ok + " (" + S1.text.slice(0, 110) + ", the picture at opacity " + S1.dim + ") · the tiles kept " + kept + " · a second window under it: cancelled " + (R.cancels.length - c0) + ", the bar now '" + t2.slice(0, 160) + "' " + followed + " · released, gone " + gone;
+      note = "the ask's words first '" + want + "' " + asked + " ('" + t0.slice(0, 90) + "') · without a count as plain: block " + JSON.stringify(m0) + " counted " + JSON.stringify(c1) + " " + plain + " · the bar at the ask's frame " + immediate + " · its facts " + S1.ok + " (" + S1.text.slice(0, 110) + ", the picture at opacity " + S1.dim + ") · the tiles kept " + kept + " · a second window under it: cancelled " + (R.cancels.length - c0) + ", the bar now '" + t2.slice(0, 160) + "' " + followed + " · released, gone " + gone;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { if (R) { R.restore(); } sel.value = was; sel.dispatchEvent(new Event("change", { bubbles: true })); Object.assign(_dockOpen, dockWas); flush(); }
     log(ok, NAME, note);
@@ -2814,7 +2823,7 @@
       const gone = await until(() => { paint(); return !waitText("chart") && !$("stockpane").classList.contains("waiting") && !document.querySelector("#stockBody > .cpane.held"); }, 120000);
       const plain = oneWaitPlain(m0, c1, [t0, S1.text, t2]);
       ok = immediate && asked && plain && S1.ok && kept && followed && gone;
-      note = "the words first '" + want + "' " + asked + " ('" + t0.slice(0, 90) + "') · without a count as plain: block " + JSON.stringify(m0) + " counted " + JSON.stringify(c1) + " " + plain + " · the bar at the ask's frame " + immediate + " · its facts " + S1.ok + " (" + S1.text.slice(0, 110) + ", the picture at opacity " + S1.dim + ") · the chart it had kept " + kept + " · another candle size under it: cancelled " + (R.cancels.length - c0) + ", the bar now '" + t2.slice(0, 160) + "' " + followed + " · released, gone " + gone;
+      note = "the ask's words first '" + want + "' " + asked + " ('" + t0.slice(0, 90) + "') · without a count as plain: block " + JSON.stringify(m0) + " counted " + JSON.stringify(c1) + " " + plain + " · the bar at the ask's frame " + immediate + " · its facts " + S1.ok + " (" + S1.text.slice(0, 110) + ", the picture at opacity " + S1.dim + ") · the chart it had kept " + kept + " · another candle size under it: cancelled " + (R.cancels.length - c0) + ", the bar now '" + t2.slice(0, 160) + "' " + followed + " · released, gone " + gone;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { if (R) { R.restore(); } selectedTicker = tkWas; view = viewL; _applyView(); paint(); }
     log(ok, NAME, note);
@@ -2843,7 +2852,7 @@
       const gone = await until(() => { paint(); return !waitText("strategy") && !$("side").classList.contains("waiting") && $("chart").childElementCount > 0; }, 120000);
       const plain = oneWaitPlain(m0, c1, [t0, S1.text, t2]);
       ok = immediate && asked && plain && S1.ok && kept && followed && gone;
-      note = "the words first '" + want + "' " + asked + " ('" + t0.slice(0, 90) + "') · without a count as plain: block " + JSON.stringify(m0) + " counted " + JSON.stringify(c1) + " " + plain + " · the bar at the ask's frame " + immediate + " · its facts " + S1.ok + " (" + S1.text.slice(0, 110) + ", the picture at opacity " + S1.dim + ") · the run it showed kept " + kept + " · the window moved under it: cancelled " + (R.cancels.length - c0) + ", the bar now '" + t2.slice(0, 160) + "' " + followed + " · released, gone " + gone;
+      note = "the ask's words first '" + want + "' " + asked + " ('" + t0.slice(0, 90) + "') · without a count as plain: block " + JSON.stringify(m0) + " counted " + JSON.stringify(c1) + " " + plain + " · the bar at the ask's frame " + immediate + " · its facts " + S1.ok + " (" + S1.text.slice(0, 110) + ", the picture at opacity " + S1.dim + ") · the run it showed kept " + kept + " · the window moved under it: cancelled " + (R.cancels.length - c0) + ", the bar now '" + t2.slice(0, 160) + "' " + followed + " · released, gone " + gone;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { if (R) { R.restore(); } move(wasV); $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); await ownDrop(made); if (!wasOpen) { closePanel("strategy"); } view = viewL; _applyView(); paint(); }
     log(ok, NAME, note);
@@ -2873,12 +2882,13 @@
       const gone = await until(() => { paint(); return !waitText("list") && !$("rankpane").classList.contains("waiting"); }, 120000);
       const plain = oneWaitPlain(m0, c1, [t0, S1.text, t2]);
       ok = immediate && asked && plain && S1.ok && kept && followed && gone;
-      note = "the words first '" + want + "' " + asked + " ('" + t0.slice(0, 90) + "') · without a count as plain: block " + JSON.stringify(m0) + " counted " + JSON.stringify(c1) + " " + plain + " · the bar at the ask's frame " + immediate + " · its facts " + S1.ok + " (" + S1.text.slice(0, 110) + ", the rows at opacity " + S1.dim + ") · the rows kept " + kept + " · a second window under it: cancelled " + (R.cancels.length - c0) + ", the bar now '" + t2.slice(0, 160) + "' " + followed + " · released, gone " + gone;
+      note = "the ask's words first '" + want + "' " + asked + " ('" + t0.slice(0, 90) + "') · without a count as plain: block " + JSON.stringify(m0) + " counted " + JSON.stringify(c1) + " " + plain + " · the bar at the ask's frame " + immediate + " · its facts " + S1.ok + " (" + S1.text.slice(0, 110) + ", the rows at opacity " + S1.dim + ") · the rows kept " + kept + " · a second window under it: cancelled " + (R.cancels.length - c0) + ", the bar now '" + t2.slice(0, 160) + "' " + followed + " · released, gone " + gone;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { if (R) { R.restore(); } sel.value = was; sel.dispatchEvent(new Event("change", { bubbles: true })); for (const [id, v] of Object.entries(ctl)) { setCtl(id, v); } Object.assign(_dockOpen, dockWas); flush(); }
     log(ok, NAME, note);
   });
 
+  // 14b7 — SWITCHING STRATEGIES MUST NOT MOVE THE PANEL. Two mechanisms: the previous
   // result is KEPT on screen (dimmed, and the reserved line names BOTH strategies) while the new one computes —
   // no blank-and-refill; and the panel's skeleton is fixed (the readout block reserves the tallest HUD, the knob
   // rows keep their space when a strategy ignores them), so the equity chart / drawdowns / trades sit at the
@@ -2923,6 +2933,7 @@
         + (inflight ? (kept ? " · previous result kept" : " · previous result WIPED") + (named ? ` · named: "${busy.slice(0, 60)}…"` : ` · NOT named: "${busy.slice(0, 60)}"`) : " · (landed from cache: no in-flight state to read)"));
   });
 
+  // 14b6 — WHERE YOU WERE IN A LIST IS PANEL STATE (2026-08-20: clicking a ledger row with the chart
   // closed opened the chart, the dock rebuilt by parking and re-homing every panel, and the ledger jumped to the
   // top). A dock rebuild must give every scrolled box its position back.
   await step("a dock rebuild keeps every panel's scroll", async () => {
@@ -2950,6 +2961,7 @@
   });
 
 
+  // 14b10 — PICKING A STRATEGY KEEPS THE CHARTED STOCK (2026-08-21): the pin is the CHART's
   // state, the strategy the PANEL's — the old handler nulled selectedTicker on every non-signal pick, so
   // the chart blanked to SPY. Window/period were already kept; now the NAME is too.
   await step("strategy pick: the charted stock stays charted", async () => {
@@ -2998,6 +3010,7 @@
     log(ok, "a window ask is for the view it was asked from: a later write of the view stops it, and its reply, held until after, moves nothing; a cancelled ask's reply never lands, its body read or not", note);
   });
 
+  // 14b8 — THE SESSION UNDER WAY (one rule at every size, 2026-10-11): a window reaching the newest candle asks the server
   // with NO end (it answers through the newest candle it has, the session under way included), draws that candle at the window's right
   // edge and SAYS the window is live; the candle belongs to no settled day (day-indexed overlays never borrow the last settled day's facts);
   // a window in the past asks with an end and never sees it. Rigged: the live ask's reply gets a candle of the session under way appended,
@@ -3205,7 +3218,7 @@
     let threw = null, tiles0 = null;
     _dockOpen.map = true; paint();                   // THE PANE IT READS, SHOWN (2026-11-10): a treemap with no room draws no frame - its last one stays, stamp and tiles (a focused ego crowd, 70 tiles, met a wait on the grouping alone)
     $("mapGroup").value = "ego"; $("mapGroup").dispatchEvent(new Event("input", { bubbles: true })); flush();
-    try { selectedTicker = null; paint(); await mapFrameIs(() => mapStamp("group") === "ego" && mapStamp("focus") === ""); tiles0 = document.querySelectorAll("#map .leaf").length; }
+    try { selectedTicker = null; paint(); await mapFrameIs(() => mapStamp("group") === "ego" && mapStamp("focus") === ""); tiles0 = document.querySelectorAll("#map .leaf").length; }   // the ego grouping's own frame WITH NO FOCUS (2026-11-10: 88 tiles, 1 in 4 - a focused crowd's frame, stamped ego, met a wait on the grouping alone; the focus is in the stamp of the frame drawn)
     catch (e) { threw = e.message; }
     const noFocusOk = threw === null && tiles0 === 0;
     let orderOk = false, note = "no ego crowd to order";
@@ -3280,7 +3293,8 @@
     log(ok && structOk, "clustering pane: the S&P 500 universe lands and draws under the one method", note);
   });
 
-  // the co-move pane should naturally control the level of detail"). Asserts: the camera's cut PARTITIONS
+  // 15f2 - the WORLD HIERARCHY strategy, camera edition (no dial: zooming in
+  // the co-move pane controls the level of detail). Asserts: the camera's cut PARTITIONS
   // the measured atoms at two zoom levels (closed masses account their whole counts; open masses account
   // through their children - the tiling law at world grain); deeper zoom opens MORE rings; the S&P-only
   // controls hide (cut/name/colour-metric) while the colour window stays; scene ownership holds both
@@ -3309,7 +3323,7 @@
       lawOk = v1.accounted === v1.root && v8.accounted === v8.root && v8.k === 8 && v8.rings > v1.rings;
       notes.push("partition " + v1.accounted + "=" + v8.accounted + "=" + v1.root + " atoms @ k=1,8 · rings " + v1.rings + "→" + v8.rings + " · edges " + v8.edges);
       // CARRY, SERVER-SIDE: step the pane one week back; the next tree must arrive with a lineage against the shown window and most masses must continue
-      const cur = +$("cmSlider").value, want = Math.max(0, cur - 5), b0 = comoveWindow("pane").b;
+      const cur = +$("cmSlider").value, want = Math.max(0, cur - 5), b0 = comoveWindow("pane").b;   // THE SHOWN WINDOW'S OWN END (2026-10-26): at the slider's right end the pane follows the live edge - the latest traded moment, not the day's slot end (the live edge's law) - so the lineage is judged against the moment the pane shows, never against the rig's day grid (the grid's slot end read WRONG at the edge; a full run hid it behind the cursor other steps had left in the past)
       $("cmSlider").value = want; $("cmSlider").dispatchEvent(new Event("input")); flush();
       const b1 = comoveWindow("pane").b;         // the stepped-back window's end (a slot's end, five notches back)
       const t2 = spent();
@@ -3319,7 +3333,7 @@
       lawOk = lawOk && linOk;
       notes.push("carry: " + v3.continued + " nodes continue the shown window (server lineage " + v3.prevB + " vs the shown window's end " + b0 + (b0 === _edge ? ", the live edge" : "") + ", wb " + cur + ")" + (linOk ? "" : " WRONG"));   // the moments named: a WRONG without them is undiagnosable
       $("cmSlider").value = cur; $("cmSlider").dispatchEvent(new Event("input")); flush();
-      {
+      {                                            // CLUSTER NODE, three modes: "ring" = every atom drawn inside its cluster's circle, no composite dots, no glue; "none" = atoms only, no cluster ink; and in both the atoms sit exactly where the zoomed layout puts them
         const t3 = spent();
         while (spent() - t3 < 400000) { flush(); if (paneShown.value && paneShown.value.frameAt === slotLabel("pane", cur) && window.__worldVis && window.__worldVis.prevB === b1) break; await new Promise(r => setTimeout(r, 400)); }
         await new Promise(r => setTimeout(r, 500));   // let the step's 380ms tween settle: positions read mid-flight would be a false "moved"
@@ -3367,6 +3381,7 @@
         (ok ? "" : "no world frame in 180s · ") + notes.join(" · ") + " · " + Math.round((spent() - t0w) / 1000) + "s");
   });
 
+  // 15f3 — POINTING: a search / watchlist chip pulses the tile AND the
   // co-move pane; under the world strategy the pane ZOOMS TO REVEAL (camera in until the name's family is
   // open, centred on the atom) and pulses the atom; a pane click charts the name and pulses its tile back.
   // Asserts: the zoom reached the reveal threshold, the atom is centred, the atom circle wears the pulse
@@ -3394,7 +3409,7 @@
         let vid0 = atom.t, hop = atom;             // the object the camera draws for this name right now = the first ancestor in the visible set
         while (!shown0.has(vid0) && hop && hop.par != null) { hop = _cmw.lay.items.get(hop.par); vid0 = hop ? hop.id : vid0; }
         const cam0 = { ..._cmwZ };
-        pointAt(atom.t); flush();
+        pointAt(atom.t); flush();                  // COLLAPSED: the mass that shows it flickers, the camera does not move (zooming in is left to the user); the frame carries the line
         const cM = d3.select(el).selectAll("circle.wnode").filter(d => d && d.vid === vid0);
         const still0 = _cmwZ.k === cam0.k && _cmwZ.tx === cam0.tx && _cmwZ.ty === cam0.ty;
         const pulsedM = !cM.empty() && cM.attr("stroke") === "#fff";
@@ -3447,6 +3462,7 @@
     log(okW && okR && okS, "point-at: search/chip pulses the pane (zoom-to-reveal), a pane click pulses the tile", notes.join(" · ") + " · " + Math.round((spent() - t0p) / 1000) + "s");
   });
 
+  // 15f4 — MACRO MARKS: ink on the macro atoms and on the masses that hold them.
   // In "circle only" mode at k=1 every atom is drawn, so every macro atom the tree holds must wear its
   // family stroke (and no plain atom may), every open ring holding macro atoms carries exactly one tick
   // per family present, the checkbox off removes both, and the S&P paint sweeps the ticks (scene ownership).
@@ -3495,6 +3511,7 @@
     log(okA && okT && okOff && okSp, "macro marks: family strokes on the macro atoms, ticks on the masses that hold them, swept under S&P", notes.join(" · ") + " · " + Math.round((spent() - t0m) / 1000) + "s");
   });
 
+  // 15f7 — CURSOR BOUNDS (scrubbing limited to what can be used): each cursor's legal range is a pure
   // function of its consumer's windows - N-1 sessions of history before it for a trailing window of N, M after it for a
   // forward window of M - carried by the range input's own min/max, so every mover is clamped by the control. Pane: a
   // 1-year clustering window and a +1 month return window; frozen with "since freeze": a session after the freeze date,
@@ -3555,6 +3572,7 @@
     log(okP && okF && okM, "cursor bounds: each cursor's range is its consumer's windows, steps stop at the ends", "pane=" + okP + " frozen=" + okF + " map=" + okM + " · " + notes.join(" · ") + " · " + Math.round((Date.now() - t0b) / 1000) + "s");
   });
 
+  // 15f6 — FREEZE CLUSTERS: the structure date pinned, the colours following the cursor.
   // Freeze at the landed frame, step the pane's cursor back one step: the SAME tree stays adopted, every position is
   // identical, the header says "clusters as of <date>", and the colour signature is the NEW cursor's. Unfreeze: the
   // cursor's own tree is adopted (its window ends at the cursor).
@@ -3597,6 +3615,7 @@
     log(okPin && okPos && okCol && okHdr && okBack, "freeze clusters: structure pinned, positions identical, colours follow the cursor, unfreeze re-adopts", notes.join(" · ") + " · " + Math.round((Date.now() - t0f) / 1000) + "s");
   });
 
+  // 15f5 — THE TREE LAYOUT: a radial tree - children on the next ring OUTWARD inside
   // their parent's wedge, branches parent -> child. Asserts the geometry law on every item (further out than
   // its parent, inside its parent's wedge), the partition, one branch per revealed child under "circle only",
   // no glue chords, the three modes' meaning ("none" = no ink; "zoom" at rest = closed dots, partition kept),
@@ -3620,7 +3639,7 @@
         const inW = p2.par == null ? true : (ang >= p2.a0 - 1e-9 && ang <= p2.a1 + 1e-9);
         if (!(ri > rp + 1e-6) || !inW) { bad += 1; }
       }
-      const overlaps = lay => {
+      const overlaps = lay => {                    // siblings on one sub-ring/column must clear each other by their radii (nodes overlapped)
         const byPar = new Map();
         const tidy2 = lay.kind === "ltr" || lay.kind === "ttb", rad = it => (it.Rr != null ? it.Rr : it.R);   // the tidy trees: every sibling pair, rows included, by the radius each is drawn with (its blob when open); the radial: siblings on one sub-ring
         for (const it of lay.items.values()) { if (it.par == null) { continue; } const k2 = it.par + "|" + (tidy2 ? "" : Math.round(Math.hypot(it.x, it.y))); if (!byPar.has(k2)) { byPar.set(k2, []); } byPar.get(k2).push(it); }
@@ -3660,6 +3679,7 @@
       notes.push("left→right sibling overlaps " + ovT);
       okG = okG && okT;
       notes.push("left→right: " + nT + " items (masses right-of-parent-in-span, atoms inside their blob), " + badT + " violations · branches " + linksT + " = masses " + (ringsT - 1));
+      // THE FIT (2026-09-03: under "circle only" the top -> bottom tree spilled far past the pane): at k = 1 every drawn object of the OPEN tree lies inside the pane, in both orientations. TOP -> BOTTOM keeps the law in its own coordinate (below the parent, inside its breadth) with its fans wrapped into rows
       const inBox = () => { const W2 = $("comovemap").clientWidth, H2 = $("comovemap").clientHeight, Z2 = _cmwZ, v4 = paneVis.value; let out = 0; for (const d of v4.dots) { const sx = Z2.tx + Z2.k * v4.px(d.it), sy = Z2.ty + Z2.k * v4.py(d.it); if (sx < 0 || sx > W2 || sy < 44 || sy > H2) { out += 1; } } return { out, n: v4.dots.length, k: Z2.k, cam: "k=" + +Z2.k.toFixed(3) + " t=" + Math.round(Z2.tx) + "," + Math.round(Z2.ty) + " pane " + W2 + "x" + H2 + " base " + (fitShown() ? fitShown().W + "x" + fitShown().H : "?") }; };   // the camera and both pane sizes in the note: a base change that moves the camera, or a pane resized after the paint, must be diagnosable from the line (2026-09-03)
       const fitL = inBox();
       $("cmLayout").value = "ttb"; $("cmLayout").dispatchEvent(new Event("input")); flush();
@@ -3680,6 +3700,7 @@
       okG = okG && okB2 && okFit;
       notes.push("top→bottom: " + nB + " items (masses below-parent-in-breadth, atoms inside their blob), " + badB + " violations · sibling overlaps " + ovB + " · branches " + linksB + " = masses " + (ringsB - 1) + " · " + clouds + " clouds of 2+ masses");
       notes.push("fit at k=1, everything open: left→right " + fitL.out + "/" + fitL.n + " objects outside the pane (" + fitL.cam + "), top→bottom " + fitB.out + "/" + fitB.n + " (" + fitB.cam + ")");
+      // RIGGED CONTINUITY (the picture anchored on names through the level's own coordinates, nothing discrete between the partition and the positions). (a) PURITY: the same tree placed twice gives the same positions. (b) LIPSCHITZ: nudge ONE root-level mass's level coordinate by 2% of its siblings' spread; every other object moves by at most a small multiple of the nudged mass's own move (its subtree rides with it; a pushed neighbour may move as far; nothing may jump), then restore and re-place. A real one-member hop is the server's arithmetic (a mass at the MEAN of its members moves by 1/n) and is measured on real frames by study.js, not rigged here
       const lay2 = _cmw.lay, W3 = $("comovemap").clientWidth - 40, H3 = $("comovemap").clientHeight - 70;
       const snap2 = () => { const m2 = new Map(); for (const it of lay2.items.values()) { m2.set(it.id, [it.x, it.y]); } return m2; };
       lay2.place(() => 1, W3, H3); const sA = snap2(); lay2.place(() => 1, W3, H3); const sB = snap2();
@@ -3710,16 +3731,19 @@
     log(okG && okB && okM && okBack, "tree layout: children outward inside their parent's wedge, branches when open, modes keep their meaning", notes.join(" · ") + " · " + Math.round((spent() - t0t) / 1000) + "s");
   });
 
-  // treemap"; one clustering algorithm, the treemap draws it). Through the REAL group select. Asserts:
+  // 15g — THE TREE ON THE TREEMAP (the cluster tree translates well to a
+  // treemap; one clustering algorithm, the treemap draws it). Through the REAL group select. Asserts:
   // (a) the partition CONSERVES the universe — every name drawn under sectors is drawn under the tree exactly once,
   //     as a tile or inside ONE collapsed mass (a mass with no room draws as one tile; its members stay in the
   //     hierarchy), and nothing is invented; a name on the day's list that the window's tree never held sits in the
+  //     "not in the tree" container — never dropped;
   // (b) NESTING — every tile lies inside every ancestor's box, every mass's header inside its own box;
   // (c) the collapse law (AREA IS DETAIL) — an open mass is at least 22px both ways, a collapsed one is under it in one;
   // (d) "other" exists exactly when the root has loose atoms, holds exactly them, and is never scored;
   // (e) the map's adopted tree IS the pane store's entry for the same window and universe (agreement by construction);
   // (f) the cursor's legal range includes the clustering window;
   // (g) the legend counts what the frame shows; the saved view carries the select; sectors restore cleanly.
+  // SUPERCLUSTERS: the grouping's boxes are the sets never apart in the top-level circles of any tree of the clustering
   // window so far, as they stand at the cursor's moment; a set is FIXED - standing at an earlier moment, it has the same members and the
   // same birth there; a box is named by its leader with its birth; its header charts its recipe, which the server resolves to
   // exactly the box's names; every name is drawn once, the rest in "alone"; the clustering window is the grouping's own control.
@@ -3736,11 +3760,11 @@
     try {
       if (wasR) { setRank(false); }
       $("mapGroup").value = "super"; $("mapGroup").dispatchEvent(new Event("input")); paint();
-      okCtl = $("cmWinGrp").style.display !== "none" && $("rankNGrp").style.display === "none";
+      okCtl = $("cmWinGrp").style.display !== "none" && $("rankNGrp").style.display === "none";   // the clustering window is the superclusters' own control (a control appears only when it is needed)
       const last = dates.length - 1, cur0 = last - 10, cur1 = cur0 - 60;
       const t0 = performance.now(); const landed0 = await setCur(cur0); paint();
       notes.push("the sets at " + dates[cur0] + " landed=" + landed0 + " in " + Math.round(performance.now() - t0) / 1000 + " s" + (_mapSuper && _mapSuper.err ? " (" + _mapSuper.err + ")" : ""));
-      if ($("mapAlone").checked) { $("mapAlone").click(); paint(); }
+      if ($("mapAlone").checked) { $("mapAlone").click(); paint(); }           // the known state: the alone names off (the default)
       const B0 = boxes(), top0 = topOf(), tilesOff = tilesN();
       okBoxes = mapStamp("group") === "super" && B0.length >= 1 && B0.every(b => b.members.length >= 2 && b.recipe && b.recipe.kind === "super" && typeof b.recipe.as_of === "number" && b.recipe.window >= 2 && !!b.recipe.res
                 && b.members.includes(b.recipe.name) && b.name === tickerOf(b.recipe.name) + " · " + b.members.length + " · since " + b.since && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(b.since));
@@ -3819,6 +3843,7 @@
     const leg = $("legClu").textContent, legN = +((leg.match(/(\d+) masses at the root/) || [])[1]), legC = +((leg.match(/(\d+) mass(?:es)? too small to open/) || [, 0])[1]), legH = +((leg.match(/(\d+) names? not in the tree/) || [, 0])[1]);
     const dayNow = mapFrame.value && _setDayS.at(uSet2, mapFrame.value.i), uniNotHeld = dayNow && dayNow.names ? dayNow.names.filter(t2 => !held.has(t2)).length : -1;   // the legend counts the tree's own fact over the universe's members at the moment, whatever a reading has a value for
     const legOk = /^clusters · /.test(leg) && legN === rootMasses && legC === nodeTiles.length && legH === uniNotHeld;
+    // THE POINT-AT LAW UNDER THE TREE (2026-09-04: a CRCL chip click on the world map raised the red banner - the pulse
     // filtered every g.leaf by its row, and a collapsed mass's tile has none). Through the REAL search box: the object that SHOWS
     // the name pulses - its own tile, or the collapsed mass holding it, said in the status (the pane's "its mass flickers" law).
     const errsP = [], onErrP = e => errsP.push(String(e.message || e.error).slice(0, 80));
@@ -3839,6 +3864,7 @@
     window.removeEventListener("error", onErrP);
     $("search").value = ""; selectedTicker = selWasP; 
     const pointOk = !errsP.length && massPulse && massSaid && tilePulse;
+    // THE CHECKBOX (a control appears only when it is needed): it exists only
     // under the clusters grouping AND when the drawn frame has names not in the tree; unchecked (a REAL click), the container's
     // tiles leave the map and nothing else moves, the legend still counts them and says hidden, a search for one says hidden
     // rather than "not on the map"; re-checked, they return. Under sectors the control does not exist.
@@ -3878,7 +3904,8 @@
         " · saved=" + saved + " · sectors restore=" + off);
   });
 
-  // principles"): the pane's law on the map. The control lives in the clustering-window group (exists only under the clusters
+  // 15g3 — FREEZE CLUSTERS ON THE TREEMAP:
+  // the pane's law on the map. The control lives in the clustering-window group (exists only under the clusters
   // grouping). Freeze at a cursor, move the cursor back: the SAME tree stays adopted (its key), every name keeps its top mass,
   // the colours are the new cursor's, the legend says "clusters as of <date> ... FROZEN". "since <date>" is conjured on the
   // colour window while frozen; selecting it bounds the cursor to the session after the freeze, and the colour legend says
@@ -3936,6 +3963,7 @@
         "control conjured with the clustering window=" + okCtl + " · freeze wrote the date + the option=" + okOpt + " · " + notes.join(" · "));
   });
 
+  // 15g4 — ALL CLUSTERS + CLUSTER ORDER (the measure is about tiles and never orders a cluster; clusters
   // sit by a property of the clustering). All clusters: every circle of the tree as a PEER box holding exactly the atoms it holds
   // directly, no nesting, every name once, containers last. Cluster order (one dropdown under GICS sectors / cluster tree / all
   // clusters, absent under none and ego): "clustering order" = the tree's own order (the server's sibling order in the tree, the
@@ -3986,6 +4014,7 @@
       okTreeOrder = okTreeOrder && bo2 === walkOrder.join();   // and a repaint keeps it
       okArea = boxes.every(c => c.data.scoreV === undefined);   // a box is what it contains: no score is ever attached to a group (node.value itself is re-weighted by the padding-correction pass after layout, so it is not the law here - the 2026-09-05 lesson)
       setOrder("alpha"); paint(); top = topOf(); okAlpha = alphaOk(top.filter(c => c.data.own).map(c => c.data.name)) && /alphabetical/.test($("legClu").textContent);
+      // MEASURE ORDER: every circle against every other by the mean of its atoms' measure values, largest first
       const meanOf = c => { const v = c.leaves().filter(L => L.data.row && L.data.row.sz != null).map(L => L.data.row.sz); return v.length ? d3.mean(v) : -Infinity; };
       const nonInc = arr => arr.every((v, k) => k === 0 || v <= arr[k - 1]);
       setOrder("measure"); paint(); top = topOf();
@@ -4015,6 +4044,7 @@
         "controls conjured=" + okCtl + " · measure order (means, largest first; siblings in the tree)=" + okMeasure + " · " + notes.join(" · "));
   });
 
+  // 15g5 — CLUSTER NAMES BY CONTINUITY: a node matched (mutual largest overlap, a share of the union) to
   // the previously shown window's node keeps that name while the bearer is still inside, else its leader (the largest market cap
   // at the cursor); a newborn is named by its leader; the registry fixes a window's names at first arrival. Chains give places
   // (the continuity order), events give marks (✦ born, ⑂ split, ⋈ merged), follow outlines a chain across frames. Asserts: every
@@ -4098,6 +4128,7 @@
     log(okFlat && okTree && okPane && okHover && okLeg && okStep && okCont2, "cluster names by continuity: kept across a step while the bearer stays, chains keep their slot, marks and follow", notes.join(" · ") + " · legend=" + okLeg);
   });
 
+  // 15g6 - CIRCLE ONLY, SOLID RETURN: every circle filled
   // by its composite return, no atom dots; the header says so; switching back to circle only brings the dots back.
   await step("solid circles: every circle filled by its return, no atom dots", async () => {
     const wasCm = _dockOpen.comove, wasMode = $("cmNode").value;
@@ -4118,6 +4149,7 @@
     log(ok, "solid circles: every circle filled by its return, no atom dots", note);
   });
 
+  // 15g7 - A CLOSED PANE DOES NOTHING: with the treemap dock closed, a cursor step must ask the server for
   // none of the treemap's inputs (members, derive, gderive, world, wderive) and must not put a bar on the status line; opening the
   // dock again asks for them.
   await step("a closed treemap asks for nothing: no metric, membership, score or tree request on a step", async () => {
@@ -4141,6 +4173,7 @@
     log(ok, "a closed treemap asks for nothing: no metric, membership, score or tree request on a step", note);
   });
 
+  // 15g8 - THE PANE'S FIRST FRAME HOLDS UNTIL ITS COLOURS LAND (2026-09-08: all-grey clusters, the return colours a
   // second later): with nothing painted and nothing held, a tree whose colours are in flight shows the wait line alone - never a
   // grey structure. The paint reads paneGate, the play loop's own readiness.
   await step("the pane's first frame holds until its colours land: the wait line, never a grey structure", async () => {
@@ -4171,6 +4204,7 @@
     finally { $("cmColorWin").value = wasWin; $("cmColorWin").dispatchEvent(new Event("change", { bubbles: true })); flush(); $("cmNode").value = wasNode; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); flush(); if (_dockOpen.comove !== wasCm) { click($("dockComove")); } paint(); }
     log(ok, "the pane's first frame holds until its colours land: the wait line, never a grey structure", note);
   });
+  // THE CONTINUITY STUDY RUNS (2026-11-02: rebuilt on moments, kept alive by this step): study.js loaded as /?study=1 loads
   // it, a study of two steps of the pane's own clock on the S&P 500 - each frame landed and named by its window's end, matched by the
   // server against the frame before it (its lineage's moment), its continuing masses' displacement measured; the pane as it was after.
   await step("the continuity study runs: two steps of the clustering pane's own clock, each frame named by its window's end and matched by the server against the frame before it, its continuing masses measured, the pane restored", async () => {
@@ -4187,7 +4221,9 @@
     log(ok, "the continuity study runs: two steps of the clustering pane's own clock, each frame named by its window's end and matched by the server against the frame before it, its continuing masses measured, the pane restored", note);
   });
 
+  // (15g9, the colour lens, retired 2026-09-10 with the control: the clustering pane has no colour-vs menu)
 
+  // 15g10 - THE CLUSTER TILE: "tile only, solid colour" under a clustering grouping draws no member tiles - every
   // visible box (masses at every depth; every box under all clusters) wears the mean of its members' colour values through the
   // metric's own scale, children after parents; the control is conjured only for clustering groupings (GICS untouched).
   await step("cluster tile: solid colour fills every box by its members' mean, no member tiles, children over parents, conjured only for clusterings", async () => {
@@ -4226,6 +4262,7 @@
     log(ok, "cluster tile: solid colour fills every box by its members' mean, no member tiles, children over parents, conjured only for clusterings", note);
   });
 
+  // THE STAGE NEVER RESIZES TO THE FRAME'S WORDS (2026-09-12: a search re-arranged the treemap - the
   // pick's note wrapped the header bar, the map's canvas shrank by a row, the next full render re-laid the tiles into it and the
   // note's expiry moved them back). Rigged: a status line far longer than the header is wide; real: the search's own note.
   await step("status line: one line always - the header and the map's canvas keep their size whatever the frame says, so a search moves no tile", async () => {
@@ -4256,6 +4293,7 @@
     log(ok, "status line: one line always - the header and the map's canvas keep their size whatever the frame says, so a search moves no tile", note);
   });
 
+  // THE SWING CHIP KEEPS ITS THRESHOLD (2026-09-12: a 1 x ATR swing chip was added as 2 x - the
   // add handler floored every parameter at 2, a law for periods in bars applied to a threshold; the box said "thr %" under x ATR).
   await step("chip add: the swing family keeps its threshold - k = 1 x ATR stays 1, 1.5 % stays 1.5, 1 x wiggle stays 1, an empty box takes the server's default, the box names the unit", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
@@ -4273,7 +4311,7 @@
       const d2 = activeInds[activeInds.length - 1];
       $("indUnit").value = "atr"; $("indUnit").dispatchEvent(new Event("change")); flush(); $("indPeriod").value = ""; $("indAdd").click();
       const d3 = activeInds[activeInds.length - 1];
-      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); flush();
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); flush();   // the third unit: the stock's own wiggle, no time window
       const lblWig = $("indPeriodLbl").textContent;
       $("indPeriod").value = "1"; $("indAdd").click();
       const d4 = activeInds[activeInds.length - 1];
@@ -4287,6 +4325,7 @@
     log(ok, "chip add: the swing family keeps its threshold - k = 1 x ATR stays 1, 1.5 % stays 1.5, 1 x wiggle stays 1, an empty box takes the server's default, the box names the unit", note);
   });
 
+  // THE VWAP INPUT: the swings read each candle's regular-session VWAP, built from its minutes; known when the candle
   // ends, so a strategy on it acts at the next open. AND ONE CANDLE DEFINITION: the chart's candles are the engine's at every size (cut from
   // the open), so a strategy's trades sit one bar after the turns of the swings it reads - the 2026-10-01 1h case drew 1 trade for 18 turns.
   const sameSize = (a, b) => !!a && !!b && a.thr === b.thr && a.at === b.at;   // one open swing's size, read at one moment (the server's said_size)
@@ -4379,7 +4418,7 @@
     let ok = false, note = "";
     try {
       const gs = [...$("indType").querySelectorAll("optgroup")], groups = gs.map(g => g.label + ":" + g.querySelectorAll("option").length).join(" ");
-      const savedOf = (own, its) => Object.keys(_savedStrats).some(k => isStrategyRecipe(_savedStrats[k]) === own && _savedMachine.includes(k) === its), wantGroups = ["indicators", "presets", "strategies"].concat(savedOf(false, false) ? ["saved rules"] : [], savedOf(false, true) ? ["saved rules the machine made"] : [], savedOf(true, false) ? ["saved strategies"] : [], savedOf(true, true) ? ["saved strategies the machine made"] : [], Object.keys(_savedMixes).length ? ["saved mixes"] : []);
+      const savedOf = (own, its) => Object.keys(_savedStrats).some(k => isStrategyRecipe(_savedStrats[k]) === own && _savedMachine.includes(k) === its), wantGroups = ["indicators", "presets", "strategies"].concat(savedOf(false, false) ? ["saved rules"] : [], savedOf(false, true) ? ["saved rules the machine made"] : [], savedOf(true, false) ? ["saved strategies"] : [], savedOf(true, true) ? ["saved strategies the machine made"] : [], Object.keys(_savedMixes).length ? ["saved mixes"] : []);   // the picker's groups in order: the registry's three, then the saved rules and the saved strategies (each there when a saved recipe is of its kind, the kind read by the page's isStrategyRecipe; the user's first, the machine's after them in a group of their own - the server's word, _savedMachine), then the saved mixes when there are any (the page's own sets, _savedStrats and _savedMixes, which the server serves)
       const grouped = gs.map(g => g.label).join("|") === wantGroups.join("|") && gs.every(g => g.querySelectorAll("option").length > 0) && !document.getElementById("stratType");   // each group non-empty, no second picker
       $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change")); flush();
       const ind = before("indType", "indInput") && before("indPeriod", "indOn") && before("indOn", "indSres") && before("indSres", "indAdd") && $("indInput").style.display !== "none" && $("indOn").style.display !== "none";
@@ -4388,7 +4427,7 @@
       $("indAdd").click();
       const addedRule = activeInds.length === n0 + 1 && activeInds[activeInds.length - 1].key === "rule";
       _ruleEdId = null; flush();
-      $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change")); flush(); $("indInput").value = [...$("indInput").options].find(o => o.value).value; $("indAdd").click();
+      $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change")); flush(); $("indInput").value = [...$("indInput").options].find(o => o.value).value; $("indAdd").click();   // SEEN: after a rule, swings picked again added the rule (what the swings read chosen here: the page refuses the add until it is, and this step must stand without the ones before it)
       const addedSwings = activeInds.length === n0 + 2 && activeInds[activeInds.length - 1].key === "swings";
       ok = grouped && ind && str && addedRule && addedSwings;
       note = "one picker (" + groups + ")=" + grouped + " · an indicator: its settings, then on / candles, then + add=" + ind + " · a strategy likewise=" + str + " · a rule added=" + addedRule + " · then swings picked and added (not the rule again)=" + addedSwings + (addedSwings ? "" : " [n0 " + n0 + " now " + activeInds.length + ": " + activeInds.slice(-3).map(d => d.key + (d.auto ? "*" : "")).join(",") + " · strategy " + $("strategy").value + "]");
@@ -4436,6 +4475,7 @@
     log(ok, EXTREME_STEP, note);
   });
 
+  // THE ADD ROW REOPENS AS LEFT (it kept resetting to ATR): the row's controls are saved with the layout and
   // restored on load, the indicator's boxes re-conjured for the restored choice.
   await step("the add row reopens as left: indicator, unit and k ride with the saved layout and re-conjure on load; the unit comes before the number", async () => {
     const ids = ["indType", "indUnit", "indPeriod"], was = {};
@@ -4450,7 +4490,7 @@
       const blank = $("indType").value === "atr";
       loadView(keptView());
       const got = { type: $("indType").value, unit: $("indUnit").value, k: $("indPeriod").value };
-      const conjured = $("indPeriodLbl").textContent === "k" && $("indUnit").compareDocumentPosition($("indPeriod")) === Node.DOCUMENT_POSITION_FOLLOWING;
+      const conjured = $("indPeriodLbl").textContent === "k" && $("indUnit").compareDocumentPosition($("indPeriod")) === Node.DOCUMENT_POSITION_FOLLOWING;   // the unit select comes BEFORE the number
       ok = blank && got.type === "swings" && got.unit === "wig" && got.k === "1.5" && conjured;
       note = "reset to atr first=" + blank + " · after load: " + JSON.stringify(got) + " · boxes conjured for it=" + conjured;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
