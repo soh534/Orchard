@@ -325,20 +325,32 @@ def _saved_list():
 def _said_of(e):
     """AN EXCEPTION IN WORDS (2026-11-03: 'ValueError: ...' on the pane and inside a menu): a ValueError is the code refusing in its own words, and those are what is said; anything else is a failure, named by its class."""
     import dataset_query as _dq
-    return str(e) if isinstance(e, (ValueError, _dq.NoSuchSecurity, Passing)) else f"{type(e).__name__}: {e}"
+    return str(e) if isinstance(e, (ValueError, _dq.NoSuchSecurity, Passing)) or getattr(e, "waits_on_person", False) is True else f"{type(e).__name__}: {e}"   # a failure that waits on a person was written for that person
 
 
 class Passing(Exception):
     """A REPLY OF THE MOMENT THE SERVER ITSELF SAYS (a bench waiting on the supervisor's run, no world on disk yet, the compute child unreachable): its
-    words are the server's own sentence, and it passes - asked again (transient)."""
+    words are the server's own sentence, and it passes - asked again (transient). waits_on_person: what it waits on is a person's to mend (the
+    failure it carries was born so), though it is asked again all the same."""
     transient = True
+
+    def __init__(self, words, waits_on_person=False):
+        super().__init__(words)
+        self.waits_on_person = waits_on_person
 
 
 def _failure(e):
     """AN ASK'S ERROR AS THE PAGE READS IT: its words (_said_of) and, when the exception was born of the moment rather than of what was asked (its
     class says so: transient - a lock another process held past its wait), transient, which the page asks again; any other error is the answer
-    to its ask, whatever its status, and stands at the pane until the ask changes."""
-    return {"error": _said_of(e), "transient": True} if getattr(e, "transient", False) is True else {"error": _said_of(e)}
+    to its ask, whatever its status, and stands at the pane until the ask changes. WHO MENDS IT, as it was born: person, when it waits on a
+    person (a setting Missing or Bad, settings.py; a reply of the moment that carries one, _no_dataset) - the page then says it waits on a person,
+    never that nothing needs to be done."""
+    out = {"error": _said_of(e)}
+    if getattr(e, "transient", False) is True:
+        out["transient"] = True
+    if getattr(e, "waits_on_person", False) is True:
+        out["person"] = True
+    return out
 
 
 from derivations import MAKING_WAITS         # THE WAITS THAT ARE A RUN BEING MADE (library/derivations.py): an ask's seconds in them are what the page says at the pane, and are not counted against the standard
@@ -1670,7 +1682,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except Exception:
             st = {"state": "unknown"}
         note = st.get("note") if isinstance(st, dict) else None
-        self._error(Passing(f"no dataset yet: {e}" + (f" - {note}" if note else "")), code=503, status=st)   # born of the moment: asked again until the world is there
+        person = isinstance(st, dict) and (st.get("error") or {}).get("person") is True   # THE WORK WAITS ON A PERSON (the status's error was born so): its cause is said, the absence it leaves is not
+        self._error(Passing(f"no dataset yet: {note}" if person else f"no dataset yet: {e}" + (f" - {note}" if note else ""), waits_on_person=person), code=503, status=st)   # born of the moment: asked again until the world is there
 
     def _error(self, e, code=500, **more):
         """THE ONE DOOR AN ERROR LEAVES THE SERVER BY: the exception `e` as the page reads it (_failure: its words whole, and transient when its
@@ -4059,6 +4072,11 @@ def _selftest():
         lk_f == {"error": "Held: the lock x was not released in 60 s", "transient": True} and _failure(ValueError("no such rule")) == {"error": "no such rule"}
         and _failure(_kp_f.Unkept("k read what no identity of its stage covers: [...]")) == {"error": "Unkept: k read what no identity of its stage covers: [...]"} and _failure(KeyError("x")) == {"error": "KeyError: 'x'"}
         and moment_f == [True, True, True] and _failure(Passing("compute child unreachable: x"))["error"] == "compute child unreachable: x" and _failure(PermissionError("x")) == {"error": "PermissionError: x"}, (lk_f, moment_f))
+    import settings as _st_f
+    person_f = [_failure(e_) for e_ in (_st_f.Missing("the setting X is not given: put X=... in f"), _st_f.Bad("the setting X in f cannot be read: why"), Passing("w", waits_on_person=True))]
+    chk("AN ASK'S ERROR SAYS WHO MENDS IT, AS IT WAS BORN: a setting Missing or Bad is said person, in its own words, and stands (not of the moment); a reply of the moment that carries such a cause is person and transient; any other error carries no person",
+        person_f == [{"error": "the setting X is not given: put X=... in f", "person": True}, {"error": "the setting X in f cannot be read: why", "person": True}, {"error": "w", "transient": True, "person": True}]
+        and "person" not in lk_f and "person" not in _failure(KeyError("x")) and "person" not in _failure(Passing("x")), person_f)
 
     class _Counted(_Server):
         accepted = 0
@@ -4512,6 +4530,13 @@ def _selftest():
             Handler._no_dataset(type("an asker", (), {"_error": lambda self_, e, code=500, **more: said_d.append((_failure(e), code, more.get("status")))})(), FileNotFoundError("no world on disk (rigged)"))
             seen_d["no dataset", verify_d] = said_d[0][2]
             seen_d["no dataset said", verify_d] = said_d[0][:2]
+        served_was_d = _rf_d.served
+        _rf_d.served = lambda: {"state": "failed", "from": "the refresh's file", "note": "sync failed: the setting RIG_KEY is not given: put RIG_KEY=... in a file (rigged)",
+                                "error": {"where": "sync", "msg": "the setting RIG_KEY is not given: put RIG_KEY=... in a file (rigged)", "person": True}}
+        said_d = []
+        Handler._no_dataset(type("an asker", (), {"_error": lambda self_, e, code=500, **more: said_d.append((_failure(e), code))})(), FileNotFoundError("no world on disk (rigged)"))
+        seen_d["no dataset said, a person's", False] = said_d[0]
+        _rf_d.served = served_was_d
     finally:
         globals()["_VERIFY"], _rf_d.reach, _rf_d.served, _rf_d.status, globals()["_alerts"] = was_d
         srv_d.shutdown(); srv_d.server_close()
@@ -4546,6 +4571,10 @@ def _selftest():
         "the words in its one line) and its words carry the status's own note - the data's, how far the work has come being the chip's from the work list - where it has one, and none where it has none",
         seen_d["no dataset said", False] == ({"error": "no dataset yet: no world on disk (rigged) - no dataset yet — the store holds 1500 of 2167 sessions", "transient": True}, 503)
         and seen_d["no dataset said", True] == ({"error": "no dataset yet: no world on disk (rigged)", "transient": True}, 503), str({k: v for k, v in seen_d.items() if "said" in str(k)}))
+    chk("...AND WHERE THE WORK WAITS ON A PERSON, SAYS SO: the status's error born waiting on a person (a setting Missing) makes the reply person, still of the moment "
+        "(asked again, so the page goes on by itself once it is mended), its words that cause alone - never the world's absence it leaves",
+        seen_d["no dataset said, a person's", False] == ({"error": "no dataset yet: sync failed: the setting RIG_KEY is not given: put RIG_KEY=... in a file (rigged)", "transient": True, "person": True}, 503),
+        str(seen_d.get(("no dataset said, a person's", False))))
     # THE LISTEN QUEUE (2026-10-03): a burst of 40 new connections while three threads keep the interpreter busy - none refused
     import threading as _th, socket as _so
     srv4 = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))

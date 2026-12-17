@@ -1749,12 +1749,12 @@ function waitWords(w, ms) {
   const far = w.total ? w.done + " of " + w.total : null, at = w.at ? "up to " + new Date(w.at).toISOString().slice(0, 10) : null;
   const left = w.left != null ? leftWords(w.left) : w.total ? null : Math.round(ms / 1000) + " s so far";
   const held = w.held && w.held.length ? w.held.join(" \u00b7 ") : null;   // HELD: why the server has not begun it, in the server's words - what it waits on, as the server's said is; how far says it is asked again
-  return { what: [w.what, held || w.said].filter(Boolean).join(" \u00b7 "), far: [held ? HELD_AGAIN : null, far, at, left].filter(Boolean).join(" \u00b7 ") };
+  return { what: [w.what, held || w.said].filter(Boolean).join(" \u00b7 "), far: [held ? w.again : null, far, at, left].filter(Boolean).join(" \u00b7 ") };
 }
 const WAIT_PANES = { map: ["mappane", "mapPic", "map"], chart: ["stockpane", "stockBody", "chart"], strategy: ["side", "sideHead", "strategy"], list: ["rankpane", "rankBody", "rank"] };   // a pane: its element (its picture dims while it waits), the picture's room (its bar laid across the top of it), and the waiter its asks name
 function heldWait(pane, w) {                        // A PANE'S WAIT HOLDS WHY ITS READS ARE HELD (heldWords of its waiter): the server's words appear and vanish with the hold, on the line that says what it waits for - and a held read is a wait even where the pane named none
   const held = heldWords(WAIT_PANES[pane][2]);
-  return held.length ? Object.assign({}, w || { what: "what this pane asked for" }, { held }) : w;
+  return held.length ? Object.assign({}, w || { what: "what this pane asked for" }, { held, again: heldAgain(WAIT_PANES[pane][2]) }) : w;
 }
 function waitHost(pane) { const room = $(WAIT_PANES[pane][1]), prev = room && room.previousElementSibling; return prev && prev.classList.contains("wait") ? prev : null; }   // the pane's bar: the box just before its picture's room
 function drawWait(pane, w) {                        // A PANE'S WAIT DRAWN: the bar, its line, the picture under it dimmed - or nothing of it
@@ -9574,17 +9574,22 @@ uiView("the strategy panel's line", () => {        // THE LINE: the legend and t
   if ($("benchHead")) { $("benchHead").textContent = V.empty ? "equity" : V.blank ? $("benchHead").textContent : "equity vs" + (V.signal ? " " + V.bench : ""); }   // the title agrees with the benchmark line
   $("benchPick").style.visibility = (V.empty || V.pickSignal) ? "hidden" : "visible";   // the pick's: the Signal test's benchmark is its own stock held (visibility keeps the row's space)   // the Signal test's benchmark is its own stock held: no choice to make
 });
-uiView("the page's start", () => startOver() ? null : heldWords(), words => {   // THE START IS A POINT OF THE SAME RULE: while the page's start runs no pane is laid to wait in, so its body is the place of every held read (its own, "page", and any pane's) - the words large, where the page will be, gone with the hold or the start's end; nothing polls (the reads themselves are asked again)
+const START_SAYS = {                               // WHAT THE START'S BODY SAYS AROUND THE HELD WORDS, by who mends what holds them (the server said it, as the failure was born: person) - never read from the words
+  moment: ["This page is waiting for its server, and opens by itself when the server answers.", "Every ask is asked again by itself; nothing needs to be done here."],
+  person: ["This page waits on you: what is said below must be done first.", "Once it is done, the page goes on by itself: every ask is asked again."] };
+uiView("the page's start", () => startOver() ? null : { words: heldWords(), says: START_SAYS[heldPerson() ? "person" : "moment"] }, V => {   // THE START IS A POINT OF THE SAME RULE: while the page's start runs no pane is laid to wait in, so its body is the place of every held read (its own, "page", and any pane's) - the words large, where the page will be, gone with the hold or the start's end; nothing polls (the reads themselves are asked again)
   let el = $("startHeld");
-  if (!words || !words.length) { if (el) { el.remove(); } return; }
+  if (!V || !V.words.length) { if (el) { el.remove(); } return; }
   if (!el) {
     el = document.createElement("div");
     el.id = "startHeld";
     el.style.cssText = "position:fixed;top:22vh;left:50%;transform:translateX(-50%);z-index:99998;width:min(760px,90vw);padding:24px 28px;background:var(--warn-bg);color:var(--boot-ink);border:1px solid var(--warn-line);font-size:17px;line-height:1.6";
-    el.innerHTML = '<b>This page is waiting for its server, and opens by itself when the server answers.</b><div class="startWhy" style="margin-top:10px;color:var(--amber)"></div><div style="margin-top:10px;color:var(--boot-ink-2);font-size:14px">Every ask is asked again by itself; nothing needs to be done here.</div>';
+    el.innerHTML = '<b class="startHead"></b><div class="startWhy" style="margin-top:10px;color:var(--amber)"></div><div class="startFoot" style="margin-top:10px;color:var(--boot-ink-2);font-size:14px"></div>';
     document.body.appendChild(el);
   }
-  el.querySelector(".startWhy").textContent = words.join("  ·  ");
+  el.querySelector(".startHead").textContent = V.says[0];
+  el.querySelector(".startWhy").textContent = V.words.join("  ·  ");
+  el.querySelector(".startFoot").textContent = V.says[1];
 });
 uiView("the waits", () => ({ map:heldWait("map", mapWaitOf()), chart: heldWait("chart", chartWaitOf()), strategy: heldWait("strategy", stratWaitOf()), list: heldWait("list", listWaitOf()) }), V => {   // THE ONE WAIT'S ONE OWNER: every pane's wait drawn by drawWait, one pane redrawn only when its own wait moved
   for (const pane of Object.keys(WAIT_PANES)) {

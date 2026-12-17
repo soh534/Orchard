@@ -14317,6 +14317,43 @@
     finally { yielding = false; ownYield = false; if (P) { try { P.close(); } catch (e) {} } sessionStorage.removeItem(TABKEY); }
     log(ok, "a page opened while the server waits on the supervisor's run says why in the server's words where its body will be and in its one line, asks again by itself - its kept view's door too - and comes to life by itself when the run ends, its kept pick under its record's id", note);
   });
+  // A PAGE WHOSE START WAITS ON A PERSON SAYS SO (a machine with no price key: the server's reply of the moment carries person, as its failure
+  // was born - a setting Missing): a second window whose transport answers every read so. While it lasts: the words where its body will be,
+  // start asked again by itself. Answered: alive by itself, the body and the line gone.
+  await step("a page whose start waits on a person says so where its body will be: the server's words, that the page waits on a person and goes on by itself once it is done - never that nothing needs to be done - asked again by itself, and alive by itself once answered", async () => {
+    const NAME = "a page whose start waits on a person says so where its body will be: the server's words, that the page waits on a person and goes on by itself once it is done - never that nothing needs to be done - asked again by itself, and alive by itself once answered";
+    let ok = false, note = "", P = null, holding = true;
+    const words = "no dataset yet: sync failed: the setting RIG_KEY is not given: put RIG_KEY=... in the rig's file (the suite)";
+    const asked = {}, file = /^\/(?:index\.html|core\.js|npm\/|favicon)/;
+    const by = async (f, ms) => { for (const t0 = performance.now(); performance.now() - t0 < ms; await new Promise(r => setTimeout(r, 100))) { try { if (f()) { return true; } } catch (e) {} } return false; };
+    try {
+      P = window.open("/index.html?v=" + Date.now(), "orchard_person_rig");
+      const real = P.fetch.bind(P);
+      P.fetch = (u, o) => {                          // the rig's transport, set before the window's first script: every read answered as a server whose data work waits on a setting
+        const url = new URL(typeof u === "string" ? u : u.url, location.href), method = String((o && o.method) || "GET").toUpperCase();
+        if (holding && url.origin === location.origin && (method === "GET" || method === "HEAD") && url.pathname !== "/ping" && !file.test(url.pathname)) {
+          asked[url.pathname] = (asked[url.pathname] || 0) + 1;
+          return Promise.resolve(new Response(JSON.stringify({ error: words, transient: true, person: true }), { status: 503, headers: { "Content-Type": "application/json" } }));
+        }
+        return real(u, o);
+      };
+      const opened = await by(() => P.location.pathname === "/index.html" && P.eval("typeof pageRelease") === "function" && Object.keys(asked).length >= 1, 60000);
+      if (!opened) { throw new Error("the window did not open on the rig's transport (asked: " + JSON.stringify(asked) + ")"); }
+      const crash = () => (P.document.getElementById("bootErr") || {}).textContent || "";
+      const part = c => { const b = P.document.getElementById("startHeld"), e = b && b.querySelector(c); return e ? e.textContent : ""; };
+      const n0 = Object.values(asked).reduce((a, b) => a + b, 0);
+      const said = await by(() => part(".startWhy").includes(words) && part(".startHead") === P.eval("START_SAYS").person[0] && part(".startFoot") === P.eval("START_SAYS").person[1], 20000);
+      const B = { head: part(".startHead"), why: part(".startWhy").slice(0, 120), foot: part(".startFoot") }, whole = (P.document.getElementById("startHeld") || {}).textContent || "";
+      const notIdle = !/nothing needs to be done/.test(whole) && /waits on you/.test(B.head) && /goes on by itself/.test(B.foot);
+      const again = await by(() => Object.values(asked).reduce((a, b) => a + b, 0) >= n0 + 2, 20000);
+      holding = false;
+      const alive = await by(() => { P.flush(); return !!P._life && P._edge > 0 && P.viewStood() && !P.document.getElementById("askHeld") && !P.document.getElementById("startHeld") && !P.eval("pageRelease()").held.length; }, 90000);
+      ok = said && notIdle && again && alive && !crash();
+      note = "the body says the words, that the page waits on a person and goes on by itself " + said + " (" + JSON.stringify(B) + ") · never that nothing needs to be done " + notIdle + " · asked again by itself " + again + " (" + JSON.stringify(asked) + ") · answered: alive by itself, the body and the line gone " + alive + " · nothing uncaught " + !crash() + (crash() ? " (" + crash().slice(0, 200) + ")" : "");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { holding = false; if (P) { try { P.close(); } catch (e) {} } }
+    log(ok, NAME, note);
+  });
   // A READ THE START DOES NOT WAIT FOR IS ITS READERS', NOT THE PAGE'S: a second window whose transport holds the size words and the machines
   // (two reads boot does not await) for a failure the server says passes while every other read is answered - the page comes to life,
   // and their words stand in the wait line of the panes that read them, until they are answered; never said only in the top line.

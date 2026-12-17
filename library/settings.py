@@ -33,12 +33,16 @@ _NO_DEFAULT = object()
 
 
 class Missing(RuntimeError):
-    """A setting with no default neither in the environment nor in the checkout's .env: the work that needs it cannot be done, and says so."""
+    """A setting with no default neither in the environment nor in the checkout's .env: the work that needs it cannot be done, and says so.
+    IT WAITS ON A PERSON (waits_on_person), not on the moment: nothing mends it but a line written where it says - a fact born here, carried
+    with the error to the place a person reads it (serve._failure, the refresh's error), never found again in its words."""
+    waits_on_person = True
 
 
 class Bad(RuntimeError):
     """A setting given in words its reader cannot read, or a settings file holding a line that is no setting's: named with the place it came from
-    (the file and the line's number), never with its words."""
+    (the file and the line's number), never with its words. It waits on a person, as Missing does."""
+    waits_on_person = True
 
 
 def _as_given(text, root):
@@ -223,6 +227,8 @@ def _selftest():
             check("a setting in neither place is Missing", False, "no error")
         except Missing as e:
             check("a setting in neither place is Missing, naming the setting and both places", "SEC_CONTACT" in str(e) and str(root / ".env") in str(e) and "environment" in str(e), str(e))
+            check("...and it waits on a person, as Bad does: the fact is born with the error, never read from its words",
+                  getattr(e, "waits_on_person", None) is True and getattr(Bad("x"), "waits_on_person", None) is True and getattr(RuntimeError("x"), "waits_on_person", None) is None)
         (root / ".env").write_text("POLYGON_API_KEY=k-file\nSEC_CONTACT=\nOTHER=x\n", encoding="utf-8")
         check("the checkout's .env is read when the environment holds nothing", get("POLYGON_API_KEY", root) == "k-file")
         try:
