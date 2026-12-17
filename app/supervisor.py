@@ -3662,8 +3662,8 @@ def _versions_rig(check, tmp, py):
 
 def _handed_rig(check, tmp, py):
     """THE SETTINGS FILE IS HANDED DOWN WHOLE, READ BACK FROM REAL PROCESSES: a release is started by the supervisor of the version before it, so the
-    first landing of a new setting starts a release from a supervisor with no name for it. An .env with LISTEN (a name this version does not know)
-    and a line no version knows: the release, the one beside it, the warm and the dev server hold both; a candidate's world holds neither. What the
+    first landing of a new setting starts a release from a supervisor with no name for it. An .env with a line no version knows, and LISTEN beside
+    it: the release, the one beside it, the warm and the dev server hold both; a candidate's world holds neither. What the
     supervisor names for a child (its ORCHARD_ words, its standing, its grant) and what its own environment gives are never replaced by a line."""
     live = tmp / "handed"
     live.mkdir(parents=True, exist_ok=True)
@@ -3702,7 +3702,7 @@ def _handed_rig(check, tmp, py):
         seen[what] = json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 and r.stdout.strip() else "exit %d: %s" % (r.returncode, (r.stderr or "")[-200:])
     givers = ("the release on its port", "a release beside it", "the warm", "the dev server")
     worlds = ("a candidate's world read", "a candidate's pass")
-    check("THE SETTINGS FILE IS HANDED DOWN WHOLE: the releases a landing starts, the warm and the dev server hold LISTEN, which this version has no name for, and a line no version knows",
+    check("THE SETTINGS FILE IS HANDED DOWN WHOLE: the releases a landing starts, the warm and the dev server hold a line no version has a name for, and LISTEN beside it",
           all(isinstance(seen[w], dict) and seen[w]["LISTEN"] == "0.0.0.0" and seen[w]["A_SETTING_NO_VERSION_KNOWS"] == "given" for w in givers), {w: seen[w] for w in givers})
     check("A CANDIDATE'S WORLD HOLDS NO LINE OF THE FILE, ONE THIS VERSION HAS NO NAME FOR INCLUDED: it is built from the machine's data alone, not by taking known names out",
           all(isinstance(seen[w], dict) and seen[w]["LISTEN"] is None and seen[w]["A_SETTING_NO_VERSION_KNOWS"] is None and seen[w]["PYTHONUTF8"] == "1" for w in worlds), {w: seen[w] for w in worlds})
@@ -3718,6 +3718,71 @@ def _handed_rig(check, tmp, py):
           "the warm's own words stand over the file's, and a name the supervisor's environment gives is read from there, as settings.get reads it",
           got_ == named_ and all(isinstance(s_, dict) and s_["ORCHARD_NOW"] == os.environ.get("ORCHARD_NOW") and s_["HANDED_RIG_ENV"] == "from-the-environment" for s_ in seen.values())
           and seen["the warm"]["PYTHONUTF8"] == "1", {w: (got_[w], named_[w]) for w in seen if got_[w] != named_[w]} or seen)
+
+
+def _first_landing_rig(check, tmp, py):
+    """THE FIRST LANDING OF A NEW SETTING, AT A REAL SERVER: a release started through Versions.child by a supervisor whose settings module has no name
+    for LISTEN or RING_HOURS (the version before them), from an .env giving LISTEN=0.0.0.0 and RING_HOURS=0, answers at that address - at
+    127.0.0.1 and at the computer's network address - on its own port and on the port a person uses; and its rings' first turn at its start, with nobody
+    posting, leaves nothing of what its state's frame ring and the machine's video ring held. (Its environment is _handed_rig's.)"""
+    import gzip
+    import ring
+    live, data = tmp / "first_landing", tmp / "first_landing_local"
+    live.mkdir(parents=True, exist_ok=True)
+    (live / ".env").write_text("LISTEN=0.0.0.0\nRING_HOURS=0\n", encoding="utf-8")
+
+    class V(Versions):
+        def folder(self, sha):
+            return HERE.parent
+
+        def machine_data(self):
+            return {"ORCHARD_LOCAL": str(data), "ORCHARD_STATE": str(data / "state")}   # the rig's own machine: its data, and a state of its own for the release
+    pidf = sup_dir() / "supervisor.pid"
+    sup_dir().mkdir(parents=True, exist_ok=True)
+    fileio.write_text(pidf, procs.said(procs.me()))                  # this rig stands as the supervisor its pid file names
+    v = V(live, Log("rig"), procs.said(procs.me()), front=a_port())
+    port = a_port()
+    names_was = settings.NAMES
+    settings.NAMES = tuple(n for n in names_was if n not in ("LISTEN", "FOLLOW", "RING_HOURS"))   # the settings module of the version before these settings
+    try:
+        ch = Versions.child(v, "first", port, True)
+    finally:
+        settings.NAMES = names_was
+    ch.argv.append("--compute-off")                                  # the release as Versions.child builds it, its compute children aside
+    at = subprocess.run([py, "-c", "import json, paths; print(json.dumps([str(paths.STATE), str(paths.RING)]))"], cwd=str(ROOT / "library"), env=ch.environ(),
+                        capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace")
+    state, machine_ring = [Path(x_) for x_ in json.loads(at.stdout.strip().splitlines()[-1])]
+    now_ = int(time.time() * 1000)
+    ring.write("brw", gzip.compress(b"{}"), page="p", now_ms=now_ - 60000, state=state, hours=4)          # what the rings held while the machine kept four hours
+    ring.video_write("mch", "%d-10000.mp4" % (now_ - 70000), b"\x00\x00\x00\x18ftypisom" + b"\x00" * 100, now_ms=now_ - 60000, local=machine_ring, hours=4)
+    held_before = sorted(p_.name for p_ in list(ring.root(state).rglob("*")) + list(ring.video_root(machine_ring).rglob("*")) if p_.is_file())
+    try:
+        net = [a_ for a_ in socket.gethostbyname_ex(socket.gethostname())[2] if not a_.startswith("127.")][:1]
+    except OSError:
+        net = []
+
+    def answers_at(host, port_):
+        try:
+            socket.create_connection((host, port_), timeout=2).close()
+            return True
+        except OSError:
+            return False
+    ch.start()
+    try:
+        t0 = time.time()
+        while time.time() - t0 < 120 and landing.ask(port, "/ping", timeout=2).status == 0 and ch.alive():
+            time.sleep(0.3)
+        up = landing.ask(port, "/ping", timeout=5).status == 204
+        at_ = {h_: (answers_at(h_, port), answers_at(h_, v.front)) for h_ in ["127.0.0.1"] + net}
+        check("THE FIRST LANDING OF A NEW SETTING ANSWERS AT ITS ADDRESS: a real release started through Versions.child by a supervisor whose settings have no name for LISTEN, "
+              "from an .env giving LISTEN=0.0.0.0, answers on its own port and on the port a person uses at 127.0.0.1 and at the computer's network address",
+              up and bool(net) and all(a_ == (True, True) for a_ in at_.values()), (up, at_, (logs_dir() / "server.crash.log").read_text(encoding="utf-8", errors="replace")[-400:] if not up and (logs_dir() / "server.crash.log").exists() else ""))
+        left_ = sorted(p_.name for p_ in list(ring.root(state).rglob("*")) + list(ring.video_root(machine_ring).rglob("*")) if p_.is_file())
+        check("A MACHINE SET TO KEEP NOTHING HOLDS NOTHING FROM ITS START: with RING_HOURS=0 handed down and nobody posting, the release's first turn leaves no frame, no segment and no "
+              "browser's or machine's record of what its rings held", len(held_before) == 4 and left_ == [], (held_before, left_))
+    finally:
+        ch.stop()
+        pidf.unlink()
 
 
 def _world_for_rig(check, tmp, py):
@@ -5104,6 +5169,7 @@ def _selftest():
     n_hung = gw.run_nightly(sha_c, 8)
     _versions_rig(check, tmp, py)
     _handed_rig(check, tmp, py)
+    _first_landing_rig(check, tmp, py)
     _world_for_rig(check, tmp, py)
     _fill_rig(check, tmp, py)
     _probe_rig(check, tmp)

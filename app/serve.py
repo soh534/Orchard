@@ -5388,6 +5388,29 @@ def _slo_note(wall, named, code=None):
         by[2] = max(by[2], wall)
 
 
+RING_TURN_S = 60.0                             # s between two turns of the rings this server keeps: a ring holds at most its length and this much more
+
+
+def _ring_turn():
+    """THE RINGS THIS SERVER KEEPS TURN ON ITS CLOCK (library/ring.py turn, video_turn), whether anyone posts or not: its own state's frames always;
+    the machine's video ring while it holds the port a person uses, as the server the recorder posts to - a server beside it (a release not yet
+    answering, the dev server, a proving instance) turns no ring of another's."""
+    import ring as _ring
+    _ring.turn()
+    if _FRONT.get("server") is not None:
+        _ring.video_turn()
+
+
+def _ring_turns():
+    """The rings' turn every RING_TURN_S; one that fails is said in the log and turned again at the next."""
+    while True:
+        time.sleep(RING_TURN_S)
+        try:
+            _ring_turn()
+        except Exception as ex:
+            print("the rings' turn failed: %s: %s" % (type(ex).__name__, str(ex)[:200]), flush=True)
+
+
 def _slo_writer():
     """THE SERVICE LEVEL OF THE ASKS (2026-11-06, standard practice: a service level read from what was served): each minute a person asked anything, how many asks, how many over the standard, the slowest -
     a line of logs/slo.jsonl, naming the release that served them (its commit: the supervisor judges the release answering a person on its own minutes) and the same by route (the path without its
@@ -5595,6 +5618,8 @@ def _serve(mode, opt):
         _front = opt["--front"]
         _free_port(_front)
         _front_open(_front)
+    _ring_turn()                                      # the rings' first turn at the start, before its own port answers: a machine set to keep nothing holds nothing from its start; a setting that cannot be read stops the start, named
+    Thread(target=_ring_turns, name="the rings' turn", daemon=True).start()
     if worker:
         Thread(target=_reload_watch, args=(server,), daemon=True).start()     # code change -> exit _RELOAD_EXIT -> supervisor respawns us on new code
         if XT.frozen():                                                         # THE STANDING PROVING SERVER KEEPS ITSELF WARM (2026-10-31): the suite's warm-up asked of itself once it listens - the first steps after a code change find it warm
