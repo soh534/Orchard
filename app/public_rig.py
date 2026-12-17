@@ -39,8 +39,9 @@ _ACCOUNT = re.compile(r"(?<![\w])(?:U|DU|DF)[A-Z]?\d{6,8}(?![\w])")
 _FOLDER = re.compile(r"(?<![\w])[A-Z]:(?:\\\\|\\|/)+[A-Za-z0-9_][\w.-]"         # a drive's: C:\x, D:/x, E:\\x as a string spells it
                      r"|(?<![\w.~/])/(?:home|Users)/[\w.-]"                     # a user's home
                      r"|(?<![\w.~/])/[a-z]/[A-Za-z][\w.-]+/")                   # a drive as Git's shell spells it: a slash, its letter, a slash, a folder
-_PERSON = re.compile(r"(?<![\w\"'])h(?:is|im|imself|e)(?!\w|\"|'(?!\w))"
-                     r"|\btalk session\b|\bthe researcher\b|\bthe watcher\b|\blaptop's Claude\b|\bFable review\b", re.I)   # the workers by their names
+_PRONOUN = "(?:%s)" % "|".join("h" + w for w in ("is", "im", "imself", "e"))   # put together, so this file names no one
+_PERSON = re.compile((r"(?<![\w\"'])%s(?!\w)|(?<=[\"'])%s(?![\w\"'])" % (_PRONOUN, _PRONOUN))   # a pronoun, at a text's ends too; not a key in quotes nor part of a word
+                     + r"|\btalk session\b|\bthe researcher\b|\bthe watcher\b|\blaptop's Claude\b|\bFable review\b", re.I)   # the workers by their names
 OWED = ("app", "prototyping", "lab", "docs", ".claude/hooks", "README.md")   # THE PLACES NOT YET REWRITTEN (a person in them is counted, not failed): each part of the work empties one
 OWED_MOST = 1760                                      # the lines a person is named on in OWED, at most: lowered as each part lands, never raised
 
@@ -111,7 +112,8 @@ def _selftest():
     check("where, not what: a finding names the file and the line", found({"a/b.py": "x\n\ny = 'U" + "7654321'"}) == [("a/b.py", 3, "an account")])
     h = "h" + "is"                                    # put together here too, so this file names no one
     planted = ["x = 1   # %s call: sums, not means" % h, 'def f():\n    """As h' + 'e said, the open."""', "# the talk " + "session's item 11", "e = 'the research" + "er: 16.7 s'",
-               "# %s 2026-10-08 design" % h.upper(), "y = 2\n# the watch" + "er's trace"]
+               "# %s 2026-10-08 design" % h.upper(), "y = 2\n# the watch" + "er's trace",
+               'chk("normal once it answers h' + 'im", ok)', "raise ValueError('%s page offers no menu')" % h]
     for i, t in enumerate(planted):
         check("a person named in a comment or a text is found (case %d)" % (i + 1), len(persons({"f.py": t})) == 1, persons({"f.py": t}))
     honest = ["# this history: the theme, then the checks", "x = store['%s']" % h, '"""{"%s": what the file holds}"""' % h, 'raise ValueError("unreadable rule spec")',

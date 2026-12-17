@@ -675,7 +675,7 @@ def _selftest():
         class_was = _class_of(pid_b)
         hand_over(port_a, port_b, front)
         time.sleep(0.5)
-        chk("A RELEASE WAITS WHERE ITS STARTER STANDS AND TAKES THE FOREGROUND WITH THE PORT: at the class it was named while it warmed (below normal under the supervisor, which names it the landing's; idle when a session runs this rig and names nothing), normal once it answers a person", class_was == {"background": 0x4000, "session": 0x40}[env.get("ORCHARD_PRIORITY") or "session"] and _class_of(pid_b) == 0x20, (hex(class_was), env.get("ORCHARD_PRIORITY"), hex(_class_of(pid_b))))
+        chk("A RELEASE WAITS WHERE ITS STARTER STANDS AND TAKES THE FOREGROUND WITH THE PORT: at the class it was named while it warmed (below normal under the supervisor, which names it the landing's; idle when a session runs this rig and names nothing), normal once it answers the user", class_was == {"background": 0x4000, "session": 0x40}[env.get("ORCHARD_PRIORITY") or "session"] and _class_of(pid_b) == 0x20, (hex(class_was), env.get("ORCHARD_PRIORITY"), hex(_class_of(pid_b))))
         chk("both hold the port now: neither has gone", srv_a.poll() is None and srv_b.poll() is None)
         set_releases(port_b)
         leave(port_a)

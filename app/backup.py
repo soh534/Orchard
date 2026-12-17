@@ -54,7 +54,7 @@ def copied_set():
     home = paths.LOCAL.parent                            # the machine's checkout: a version's folder is its code alone
     return [("copied/state", paths.STATE / "state", _not_heartbeat, "work", "the books' ledgers and the account's: fills that happened once"),
             ("copied/research", home / "prototyping" / "researcher", None, "work", "the research runs' written results"),
-            ("copied/lab", home / "lab", None, "work", "a person's own workspace"),
+            ("copied/lab", home / "lab", None, "work", "the lab's workspace"),
             ("copied/research_ledger", paths.RESEARCH / "ledger.jsonl", None, "work", "every judgment of a research bench: how many recipes were tried against a moment, which nothing can derive again")]
 
 
