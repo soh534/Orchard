@@ -5,8 +5,8 @@ and so does the gate's suite), else the checkout's .env (NAME=value lines). Two 
     given in neither place it is Missing, an error naming the setting and both places;
   - OPTIONAL, one with a default, stated once in TABLE beside its name: right for a newcomer without an answer, so nobody is asked for it;
     a line of the same .env when given. docs/settings.md describes every setting, the optional ones included.
-The names say what the person gets. Those with a default begin with ORCHARD_, because a setting is read from the process's environment
-first, and a bare common word there may be another program's.
+The names say what the person gets, and none begins with ORCHARD_: that namespace holds a starter's words to its child, read from the
+environment alone (env, paths) and never a setting.
 A value given is read by its setting's reader once per process; one that cannot be read is Bad, an error naming the setting and the place
 it came from. A value is never printed, in an error or anywhere else.
 
@@ -130,26 +130,26 @@ TABLE = {
         "A name and an e-mail address. The SEC requires every program that reads its EDGAR filings to say who is asking.",
         "the companies' filings (their fundamentals) are not read; the prices and everything made of them are.",
         "SEC_CONTACT=Jane Doe jane@example.com"),
-    "ORCHARD_HOST": Setting(
+    "APP_ADDRESS": Setting(
         "127.0.0.1", _address, "the address Orchard's pages answer on",
         "The network address the app and the supervisor's status page answer on. 127.0.0.1 is this computer only. 0.0.0.0 is every network this "
         "computer is on, so a phone or another computer there can open Orchard. Orchard has no sign-in: opening it this way opens the app to "
         "everyone on those networks.",
         "only this computer can open Orchard.",
-        "ORCHARD_HOST=0.0.0.0"),
-    "ORCHARD_UPDATES_FROM": Setting(
+        "APP_ADDRESS=0.0.0.0"),
+    "UPDATES_FROM": Setting(
         None, _remote, "the git remote Orchard updates itself from",
         "The name of a git remote of this checkout, like origin. Every minute Orchard fetches it, tests the work pushed to its candidate branch "
         "and to branches named queue/..., pushes what passes to its main branch and runs it here, and tests the whole once a night. It pushes, "
         "so it must be a repository you may write to.",
         "Orchard runs this checkout's code as it stands: it changes only when you change it.",
-        "ORCHARD_UPDATES_FROM=origin"),
-    "ORCHARD_RECORDING_HOURS": Setting(
+        "UPDATES_FROM=origin"),
+    "RECORDING_HOURS": Setting(
         "0", _hours, "how many hours of use Orchard keeps a recording of",
         "A number of hours, like 4 or 1.5. Orchard keeps what each open page showed, a frame at a time, and a video of the browser window "
         "showing Orchard on this computer, so that a fault can be found after it happened; anything older is removed.",
         "nothing is recorded, and no recorder runs.",
-        "ORCHARD_RECORDING_HOURS=4"),
+        "RECORDING_HOURS=4"),
 }
 NAMES = tuple(TABLE)
 EXAMPLE = ROOT / ".env.example"
@@ -163,7 +163,7 @@ _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 def _lines(env_file):
     """THE FILE'S LINES, ONE READING FOR in_file AND held, so what a process reads and what its starter hands down are one: {name: value or None}
     of every NAME=value line, the first of a name standing, an empty value None. A line is a comment (#), a blank line, or a name and its value
-    with spaces around either read as the line it plainly is (ORCHARD_HOST = 0.0.0.0 is ORCHARD_HOST); any other line is Bad, naming the file and the line's
+    with spaces around either read as the line it plainly is (APP_ADDRESS = 0.0.0.0 is APP_ADDRESS); any other line is Bad, naming the file and the line's
     number, never its words - a line meant as a setting is never quietly no line, which would leave the machine on a default nobody chose."""
     f = Path(env_file)
     out = {}
@@ -291,8 +291,10 @@ def _selftest():
           heads == asked_ + [n for n in NAMES if n not in asked_]
           and all(s.what in page_text and ("Without it, " + s.without) in page_text and ("`%s`" % s.example) in page_text for s in TABLE.values())
           and page_text.count("- Default: ") == len(NAMES), heads)
+    check("NO SETTING'S NAME BEGINS WITH ORCHARD_: that namespace is a starter's words to its child, which the supervisor hands no child from the file",
+          not [n for n in NAMES if n.upper().startswith("ORCHARD_")], [n for n in NAMES if n.upper().startswith("ORCHARD_")])
     check("...and the address's words warn that there is no sign-in, so opening it opens the app to everyone on the network",
-          "no sign-in" in TABLE["ORCHARD_HOST"].what and "everyone" in TABLE["ORCHARD_HOST"].what)
+          "no sign-in" in TABLE["APP_ADDRESS"].what and "everyone" in TABLE["APP_ADDRESS"].what)
     saved = {n: os.environ.pop(n, None) for n in NAMES}
     try:
         root = Path(scratch.folder(prefix="settings-rig-"))
@@ -320,7 +322,7 @@ def _selftest():
         (root / "lines.env").write_bytes("\ufeff# A=comment\n\n  # B=comment\nNEWER = 0.0.0.0\n  SPACED=  x y  \nEMPTY=\nNEWER=second\n".encode("utf-8"))
         check("held: a comment and a blank line are no lines, an empty value none; spaces around a name or its value are the line it plainly is (NEWER = 0.0.0.0 is NEWER); a name's first line stands; in_file reads them as held does",
               held(root / "lines.env") == {"NEWER": "0.0.0.0", "SPACED": "x y"} and in_file(root / "lines.env", "NEWER") == "0.0.0.0" and in_file(root / "lines.env", "EMPTY") is None, held(root / "lines.env"))
-        for k_, bad_line in enumerate(("=no-name-zqzq", "no-line-zqzq", "ORCHARD HOST-zqzq=1", "export ORCHARD_HOST-zqzq=1"), 1):
+        for k_, bad_line in enumerate(("=no-name-zqzq", "no-line-zqzq", "APP ADDRESS-zqzq=1", "export APP_ADDRESS-zqzq=1"), 1):
             (root / "bad.env").write_text("# a comment\n\nOK=1\n%s\n" % bad_line, encoding="utf-8")
             said_ = []
             for read_ in (lambda: held(root / "bad.env"), lambda: in_file(root / "bad.env", "OK")):
@@ -349,37 +351,37 @@ def _selftest():
                 check("%s given unreadable words is Bad, naming the setting and its place and saying %s, never the value" % (name, words),
                       name in str(e) and str(root / ".env") in str(e) and words in str(e) and text not in words_of(str(e)), str(e))
         (root / ".env").write_text("", encoding="utf-8")
-        check("not given, each setting with a default is its default, read: ORCHARD_HOST this computer only, ORCHARD_UPDATES_FROM no remote, ORCHARD_RECORDING_HOURS nothing kept",
-              (get("ORCHARD_HOST", root), get("ORCHARD_UPDATES_FROM", root), get("ORCHARD_RECORDING_HOURS", root)) == ("127.0.0.1", None, 0.0), (get("ORCHARD_HOST", root), get("ORCHARD_UPDATES_FROM", root), get("ORCHARD_RECORDING_HOURS", root)))
-        (root / ".env").write_text("ORCHARD_HOST=0.0.0.0\nORCHARD_RECORDING_HOURS=4\n", encoding="utf-8")
-        check("given, ORCHARD_HOST is the address as the system reads it and ORCHARD_RECORDING_HOURS a number", (get("ORCHARD_HOST", root), get("ORCHARD_RECORDING_HOURS", root)) == ("0.0.0.0", 4.0), (get("ORCHARD_HOST", root), get("ORCHARD_RECORDING_HOURS", root)))
-        (root / ".env").write_text("ORCHARD_HOST=localhost\n", encoding="utf-8")
-        check("ORCHARD_HOST is read as the system reads the address: a name of this computer is its address", get("ORCHARD_HOST", root) == "127.0.0.1", get("ORCHARD_HOST", root))
-        refused("ORCHARD_HOST", "no-such-host-zqzq9.invalid", "not an address this computer can listen on")
-        refused("ORCHARD_HOST", "192.0.2.77", "not an address this computer can listen on")
+        check("not given, each setting with a default is its default, read: APP_ADDRESS this computer only, UPDATES_FROM no remote, RECORDING_HOURS nothing kept",
+              (get("APP_ADDRESS", root), get("UPDATES_FROM", root), get("RECORDING_HOURS", root)) == ("127.0.0.1", None, 0.0), (get("APP_ADDRESS", root), get("UPDATES_FROM", root), get("RECORDING_HOURS", root)))
+        (root / ".env").write_text("APP_ADDRESS=0.0.0.0\nRECORDING_HOURS=4\n", encoding="utf-8")
+        check("given, APP_ADDRESS is the address as the system reads it and RECORDING_HOURS a number", (get("APP_ADDRESS", root), get("RECORDING_HOURS", root)) == ("0.0.0.0", 4.0), (get("APP_ADDRESS", root), get("RECORDING_HOURS", root)))
+        (root / ".env").write_text("APP_ADDRESS=localhost\n", encoding="utf-8")
+        check("APP_ADDRESS is read as the system reads the address: a name of this computer is its address", get("APP_ADDRESS", root) == "127.0.0.1", get("APP_ADDRESS", root))
+        refused("APP_ADDRESS", "no-such-host-zqzq9.invalid", "not an address this computer can listen on")
+        refused("APP_ADDRESS", "192.0.2.77", "not an address this computer can listen on")
         nets = []
         try:
             nets = [a for a in socket.gethostbyname_ex(socket.gethostname())[2] if not a.startswith("127.")]
         except OSError:
             pass
         if nets:
-            refused("ORCHARD_HOST", nets[0], "an ask from 127.0.0.1")
+            refused("APP_ADDRESS", nets[0], "an ask from 127.0.0.1")
         else:
-            check("this computer has a network address to try ORCHARD_HOST on (none found: the check that its asks must arrive is not made)", False)
+            check("this computer has a network address to try APP_ADDRESS on (none found: the check that its asks must arrive is not made)", False)
         for bad_h in ("four", "-1", "nan", "inf"):
-            refused("ORCHARD_RECORDING_HOURS", bad_h, "hours")
+            refused("RECORDING_HOURS", bad_h, "hours")
         g = lambda *a: subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True, timeout=60)
         g("init", "-q")
         g("remote", "add", "upstream", "https://example.invalid/code.git")
-        (root / ".env").write_text("ORCHARD_UPDATES_FROM=upstream\n", encoding="utf-8")
-        check("ORCHARD_UPDATES_FROM is a remote the checkout's git holds, by its name", get("ORCHARD_UPDATES_FROM", root) == "upstream", get("ORCHARD_UPDATES_FROM", root))
-        refused("ORCHARD_UPDATES_FROM", "origin", "no remote of that name")
-        (root / ".env").write_text("ORCHARD_HOST=0.0.0.0\nORCHARD_UPDATES_FROM=upstream\nORCHARD_RECORDING_HOURS=4\nPATH=x\n", encoding="utf-8")
-        check("held: the settings with a default are handed down as given, as the keys are and as any other line is", held(root / ".env") == {"ORCHARD_HOST": "0.0.0.0", "ORCHARD_UPDATES_FROM": "upstream", "ORCHARD_RECORDING_HOURS": "4", "PATH": "x"}, held(root / ".env"))
-        os.environ["ORCHARD_HOST"] = "0.0.0.0"
+        (root / ".env").write_text("UPDATES_FROM=upstream\n", encoding="utf-8")
+        check("UPDATES_FROM is a remote the checkout's git holds, by its name", get("UPDATES_FROM", root) == "upstream", get("UPDATES_FROM", root))
+        refused("UPDATES_FROM", "origin", "no remote of that name")
+        (root / ".env").write_text("APP_ADDRESS=0.0.0.0\nUPDATES_FROM=upstream\nRECORDING_HOURS=4\nPATH=x\n", encoding="utf-8")
+        check("held: the settings with a default are handed down as given, as the keys are and as any other line is", held(root / ".env") == {"APP_ADDRESS": "0.0.0.0", "UPDATES_FROM": "upstream", "RECORDING_HOURS": "4", "PATH": "x"}, held(root / ".env"))
+        os.environ["APP_ADDRESS"] = "0.0.0.0"
         (root / ".env").write_text("", encoding="utf-8")
-        check("a child with no .env reads what its starter handed it: ORCHARD_HOST from the environment", get("ORCHARD_HOST", root) == "0.0.0.0", get("ORCHARD_HOST", root))
-        check("without: none of the new settings is left either", without({"ORCHARD_HOST": "a", "ORCHARD_UPDATES_FROM": "b", "ORCHARD_RECORDING_HOURS": "c", "PATH": "p"}) == {"PATH": "p"})
+        check("a child with no .env reads what its starter handed it: APP_ADDRESS from the environment", get("APP_ADDRESS", root) == "0.0.0.0", get("APP_ADDRESS", root))
+        check("without: none of the new settings is left either", without({"APP_ADDRESS": "a", "UPDATES_FROM": "b", "RECORDING_HOURS": "c", "PATH": "p"}) == {"PATH": "p"})
     finally:
         for n, v in saved.items():
             os.environ.pop(n, None)
