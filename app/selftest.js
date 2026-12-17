@@ -211,15 +211,14 @@
   // function it returns puts back what was there before (the panes, the pick, the chart's window).
   // A PANE A STEP NAMES IS SHOWN, NOT ONLY OPEN: a pane's work runs only while it is shown (paneShows: open, and the tab its stack shows),
   // and the narrow lists share one stack, so a pane opened by its flag behind another pane's tab asks nothing and a step waiting on its
-  // work waits out its budget. Each pane named is opened and asked to the front as the dock's own button asks it (_dockFocusPanel, which
-  // the dock's rule fronts), in the order named - of two named in one stack the later shows; a pane that never comes to the front fails
+  // work waits out its budget. Each pane named is shown by the page's own showPane (present, and asked to the
+  // front of its stack by the dock's rule), in the order named - of two named in one stack the later shows; a pane that never comes to the front fails
   // the stage, naming the pane its stack shows. The function it returns puts back the open set and the layout, each stack's tab with it.
   const showPanes = async pids => {
     const was = { dock: { ..._dockOpen }, panel: panelOpen, tree: _dockTree ? JSON.parse(JSON.stringify(_dockTree)) : null };
     const shows = p => { const f = _dockTree ? dockFind(_dockTree, p) : null; return f ? f.stack.panels[f.stack.active] : null; };
     for (const p of pids) {
-      if (p === "strategy") { panelOpen = true; } else { _dockOpen[p] = true; }
-      _dockFocusPanel = p; paint();
+      showPane(p); paint();
       if (!(await until(() => shows(p) === p, 10000))) { throw new Error("the stage: " + p + " never came to the front of its stack (it shows " + shows(p) + ")"); }
     }
     return () => { Object.assign(_dockOpen, was.dock); panelOpen = was.panel; _dockTree = was.tree; _dockVer++; paint(); };
@@ -867,16 +866,11 @@
     } finally { back(); }
   });
 
-  // 8 — dock panels. The left stack is TABBED: a panel can be OPEN yet parked behind another tab,
-  // so "not visible" must NOT be answered with a dock-button click (that would toggle it CLOSED —
-  // exactly the mistake this suite made on its own first run). Open via the button only when the
-  // panel is closed; when open-but-buried, focus its TAB (tabs activate on mousedown).
-  const showPanel = async (flag, btn, pane, title) => {
-    if (flag && !_dockOpen[flag]) { click($(btn)); paint(); }
-    if (!visible($(pane))) {
-      const tab = [...document.querySelectorAll(".dtab")].find(t => t.textContent.startsWith(title));
-      if (tab) { tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); paint(); }
-    }
+  // 8 — dock panels. A stack is TABBED: a panel can be open yet behind another tab. The dock's button
+  // shows a pane that is closed or behind another tab and closes only the pane on the screen (dockButton),
+  // so a pane not on the screen is answered by its button, whatever state it was in.
+  const showPanel = async (btn, pane) => {
+    if (!visible($(pane))) { click($(btn)); paint(); }
     return visible($(pane));
   };
   // Strategy's contract is different by design: its tab is DISABLED until a strategy is active.
@@ -884,24 +878,20 @@
     await step("dock tab: " + name, async () => {
       if (btn === "dockStrat") {                 // ALWAYS enabled now — the strategy selector LIVES in the panel, so the tab must open it
         const was = panelOpen;                   // even (especially) with no strategy active; the empty state names the next move
-        if (!was) { click($(btn)); paint(); }
-        if (!visible($("strategy"))) {           // OPEN ≠ FRONTED (the audit's missing-focus finding, met in the wild: a saved view with the panel
-          const tab = [...document.querySelectorAll(".dtab")].find(t => t.textContent.startsWith("Strategy"));   // open-but-BURIED made this check fail with no defect anywhere) — front the stack tab like showPanel does
-          if (tab) { tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); paint(); }
-        }
+        if (!visible($("side"))) { click($(btn)); paint(); }   // closed or behind another tab: the button shows it
         const okS = visible($("strategy")) && !$(btn).disabled;
         if (!was) { click($(btn)); paint(); }    // leave as found
         log(okS, "dock tab: " + name, okS ? "opens with the selector inside" + ($("strategy").value === "none" ? " (no strategy: empty state)" : "") : "selector not visible in the panel");
         return;
       }
-      log(await showPanel(flag, btn, pane, name), "dock tab: " + name);
+      log(await showPanel(btn, pane), "dock tab: " + name);
     });
   }
 
   // 9 — Events content: the IPO section must be non-empty (the SK-hynix pagination bug).
   // showPanel first: asserting on a PARKED pane would read stale DOM — a false pass.
   await step("events: IPO rows present", async () => {
-    if (!await showPanel("events", "dockEvents", "eventspane", "Events")) { log(false, "events: IPO rows present", "panel would not show"); return; }
+    if (!await showPanel("dockEvents", "eventspane")) { log(false, "events: IPO rows present", "panel would not show"); return; }
     const ipoRows = () => [...$("eventspane").querySelectorAll(".erow")].filter(r => { const b = r.querySelector("span"); return b && b.textContent.trim() === "IPO"; }).length;   // COUNT real IPO .erow rows — the old /IPO/ substring matched the section label even with ZERO rows, so the empty-list bug it exists for (SK-hynix pagination) passed
     const tEv = Date.now();
     await until(() => !!evFeed(), 180000);   // wait for the feed to actually LAND (not "loading IPOs + dividends…") - three minutes: a fresh verify instance fetches it cold from Polygon (the desktop's gate; 60 s was not enough on 2026-09-28 14:08 UTC with the US session open)
@@ -912,7 +902,7 @@
 
   // 10 — List: every metric × S&P must render rows (or its own loud explainer, never a silent blank)
   await step("list: all metrics render", async () => {
-    if (!await showPanel("rank", "dockRank", "rankpane", "List")) { log(false, "list: all metrics render", "panel would not show"); return; }
+    if (!await showPanel("dockRank", "rankpane")) { log(false, "list: all metrics render", "panel would not show"); return; }
     $("rankUniv").value = "sp"; $("rankUniv").dispatchEvent(new Event("change")); flush();
     const SERVER = ["ret", "rsred", "dvol", "dsurge", "dshift", "vol", "vsurge", "vshift", "cmf", "impact", "depth"];   // piece-5a server rows (one shared /derive, fast): must land to the STAMP — the OLD "rows OR any text" passed on the previous metric's kept rows AND on a "computing…" placeholder, so a metric returning nothing passed
     const bad = [];
@@ -2534,7 +2524,7 @@
   await step("strategy panel: a window change keeps the result, marked stale", async () => {
     const wasSk = $("strategy").value, s = $("bktStart"), wasV = s.value, wasOpen = panelOpen, viewL = { ...view };
     setView({ res: "1D" }, true); paint();                        // the pane runs at the chart's candle size: net flow over the history fits the machine at 1-day candles
-    if (!panelOpen) { click($("dockStrat")); paint(); }
+    showPane("strategy"); paint();
     $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const settled = () => $("chart").childElementCount > 0 && !waitText("strategy");
     const ok0 = await until(settled, 90000);                      // the first run of this config may be a real server compute
@@ -2549,7 +2539,7 @@
     const ok1 = await until(() => !$("side").classList.contains("waiting") && settled(), 90000);
     s.value = wasV; s.dispatchEvent(new Event("input", { bubbles: true })); flush(); s.dispatchEvent(new Event("change", { bubbles: true })); flush();
     $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
-    if (!wasOpen && panelOpen) { click($("dockStrat")); }
+    if (!wasOpen) { closePanel("strategy"); }
     view = viewL; _applyView(); paint();
     const ok = ok0 && ok1 && !lied && !blanked && (inflight ? marked : busy === "");
     log(ok, "strategy panel: a window change keeps the result, marked stale",
@@ -2565,7 +2555,7 @@
   await step("each window owns its slider: strategy handles never move the map", async () => {
     const wasSk = $("strategy").value, sl = $("slider"), wasI = sl.value, wasOpen = panelOpen;
     const bs = $("bktStart"), be = $("bktEnd"), wasBs = bs.value, wasBe = be.value;
-    if (!panelOpen) { click($("dockStrat")); paint(); }
+    showPane("strategy"); paint();
     sl.value = Math.floor(dates.length * 0.55); sl.dispatchEvent(new Event("input", { bubbles: true })); paint();
     const ownRange = () => { const r2 = cursorRange("map"); return +sl.min === r2.lo && +sl.max === r2.hi; };   // THE MAP'S RANGE IS ITS OWN WINDOWS' (cursorRange, 2026-09-04) - never the strategy's window; before the range law it was the whole calendar
     const parked = sl.value, fullRange = ownRange();
@@ -2583,7 +2573,7 @@
     be.value = wasBe; be.dispatchEvent(new Event("change", { bubbles: true })); flush();
     $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
     sl.value = wasI; sl.dispatchEvent(new Event("input", { bubbles: true })); flush();
-    if (!wasOpen && panelOpen) { click($("dockStrat")); }
+    if (!wasOpen) { closePanel("strategy"); }
     paint();
     const still = afterPick === parked && afterStart === parked && afterEnd === parked;
     const ranges = fullRange && rangeAfterPick && rangeAfterEnd;
@@ -2789,7 +2779,7 @@
     const move = v => { s.value = v; s.dispatchEvent(new Event("input", { bubbles: true })); flush(); s.dispatchEvent(new Event("change", { bubbles: true })); paint(); };
     try {
       setView({ res: "1D" }, true); paint();
-      if (!panelOpen) { click($("dockStrat")); paint(); }
+      showPane("strategy"); paint();
       $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
       await until(() => { paint(); return $("chart").childElementCount > 0 && !waitText("strategy"); }, 120000);
       const nodes0 = $("chart").childElementCount;
@@ -2807,7 +2797,7 @@
       ok = immediate && asked && plain && S1.ok && kept && followed && gone;
       note = "the words first '" + want + "' " + asked + " ('" + t0.slice(0, 90) + "') · without a count as plain: block " + JSON.stringify(m0) + " counted " + JSON.stringify(c1) + " " + plain + " · the bar at the ask's frame " + immediate + " · its facts " + S1.ok + " (" + S1.text.slice(0, 110) + ", the picture at opacity " + S1.dim + ") · the run it showed kept " + kept + " · the window moved under it: cancelled " + (R.cancels.length - c0) + ", the bar now '" + t2.slice(0, 160) + "' " + followed + " · released, gone " + gone;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
-    finally { if (R) { R.restore(); } move(wasV); $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); if (!wasOpen && panelOpen) { click($("dockStrat")); } view = viewL; _applyView(); paint(); }
+    finally { if (R) { R.restore(); } move(wasV); $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); if (!wasOpen) { closePanel("strategy"); } view = viewL; _applyView(); paint(); }
     log(ok, NAME, note);
   });
   await step("one wait in the List: a held query shows the List's bar at once with what, how far and the time left over its rows dimmed; a control changed under it cancels and the bar follows; released, it goes", async () => {
@@ -2816,7 +2806,7 @@
     const setCtl = (id, v) => { $(id).value = v; $(id).dispatchEvent(new Event("change", { bubbles: true })); $(id).dispatchEvent(new Event("input", { bubbles: true })); };
     let ok = false, note = "", R = null;
     try {
-      if (!await showPanel("rank", "dockRank", "rankpane", "List")) { throw new Error("the List would not show"); }
+      if (!await showPanel("dockRank", "rankpane")) { throw new Error("the List would not show"); }
       _dockFocusPanel = "rank"; paint();               // its tab fronted: a pane behind a tab asks nothing
       setCtl("rankMetric", "ret"); setCtl("rankUniv", "sp"); setCtl("rankFind", ""); paint();   // the step sets every setting the List's ask reads: its measure, its pool, no filter
       const ready = await until(() => { paint(); return !!listFrame.value && !waitText("list") && $("rankBody").querySelectorAll(".rrow").length > 5; }, 120000);
@@ -2890,7 +2880,7 @@
     try {
       const sc = $("sideTrades"), wasSk = $("strategy").value, wasList = _panelList, wasRight = dockActiveWith("strategy"), viewL = { ...view }; let before = 0, after = 0, rebuilt = false, rows = 0;
       setView(days(0, dates.length - 1, "1D"), true); paint();   // the whole history at one-day candles: a ledger long enough to scroll (its own, not an earlier step's window)                        // the pane runs at the chart's candle size: net flow fits the machine at 1-day candles
-      if (!panelOpen) { click($("dockStrat")); }
+      showPane("strategy");
       $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();   // a REAL served ledger on screen (tall enough to scroll, and durable across renders — a filler div would be wiped by the panel's own blank states)
       _panelList = "ledger"; _dockFocusPanel = "strategy"; paint();          // the strategy tab active in the right stack, so the ledger box is laid out
       await until(() => document.querySelectorAll("#tradesList .trow").length > 50, 30000);
@@ -2914,7 +2904,7 @@
     const wasTk = selectedTicker, wasSk = $("strategy").value;
     exitStack(); selectedTicker = stocks.length ? stocks[0].t : ID.SPY; _dockOpen.chart = true; paint();
     const pinned = selectedTicker;
-    if (!panelOpen) { click($("dockStrat")); paint(); }
+    showPane("strategy"); paint();
     $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const kept = selectedTicker === pinned;
     $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
@@ -12559,7 +12549,7 @@
     const sc = $("sideTrades"), wasSk = $("strategy").value, wasList = _panelList, wasRight = dockActiveWith("strategy"), tkWas = selectedTicker, chartWas = _dockOpen.chart;
     let ok = false, note = "";
     try {
-      if (!panelOpen) { click($("dockStrat")); }
+      showPane("strategy");
       if (!_dockOpen.chart || !selectedTicker) { _dockOpen.chart = true; selectedTicker = ID.AAPL; paint(); }   // a chart open at its span: the click moves ITS window (alone, the step began with no chart and no span to keep)
       setView({ res: "1D" }, true); paint();                      // the pane runs at the chart's candle size: net flow fits the machine at 1-day candles
       $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();   // a single-name strategy: its list IS the trades (in -> out rows); a basket's list is its holdings or its ledger (event rows), never trade rows
@@ -12580,6 +12570,61 @@
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { _panelList = wasList; $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); if (wasRight) { _dockFocusPanel = wasRight; } selectedTicker = tkWas; _dockOpen.chart = chartWas; paint(); }
     log(ok, "trade row click: the chart moves to the trade at the current span and bar size; the backtest window, the scrubber, the list's scroll stay; no back button; the ⟨ button returns", note);
+  });
+
+  // A PANE ASKED FOR IS ON THE SCREEN, WHATEVER STATE IT WAS IN: viewing a strategy shows the Strategy pane's book, so the pane comes to
+  // the front of its stack when it was open behind another tab as when it was closed - through each way the page offers outside the pane
+  // itself (a saved strategy picked in the add row, a saved mix picked there, the strategy viewed by its one owner, the dock's button); and a
+  // dock button shows a pane behind another tab rather than closing a pane the person cannot see
+  await step("a pane asked for comes to the front: the Strategy pane behind another tab is shown by a saved strategy or a saved mix picked in the add row, by viewing a strategy and by its dock button, and the List's button shows the List behind it", async () => {
+    let ok = false, note = "";
+    const pickWas = $("strategy").value, typeWas = $("indType").value, made = { n0: activeInds.length, strategies: [], mixes: [], prefix: "step · front" };
+    let unshow = null;
+    const said = [];
+    try {
+      const h = await holders(["SPY"], "strategy");
+      if (!h.SPY) { throw new Error("SPY is not in this world"); }
+      const r14 = chipOf({ key: "rsi", id: _indSeq++, color: pickIndColor(), period: 14, sres: "1D" });
+      const mid = what => [{ chip: r14.id, what, obj: { num: 50 }, not: false }];
+      const trend = RX(chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: null, while: mid("above") }], sell: [{ when: null, while: mid("below") }] } }), "next_open", "next_open");
+      activeInds.push(r14, trend); flush();
+      const SAVED = made.prefix + " spy", MIX = made.prefix + " mix";
+      await ownSave(made, SAVED, trend, [h.SPY]);
+      activeInds.splice(made.n0); flush();
+      await ownMix(made, MIX, [SAVED], "1D");
+      $("strategy").value = "none"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      unshow = await showPanes(["strategy", "rank"]);                 // the Strategy pane open, the List in front of it in one stack
+      const together = dockFind(_dockTree, "strategy") && dockFind(_dockTree, "strategy").stack === (dockFind(_dockTree, "rank") || {}).stack;
+      if (!together) { throw new Error("the Strategy pane and the List are not in one stack: " + dockShape()); }
+      const bury = async () => { _dockOpen.rank = true; _dockFocusPanel = "rank"; paint(); return await until(() => { paint(); return panelOpen && !visible($("side")) && visible($("rankpane")); }, 5000); };
+      const shown = async () => await until(() => { paint(); return visible($("side")); }, 5000);
+      const pick = v => { if (![...$("indType").options].some(o => o.value === v)) { throw new Error("the add row offers no " + v); } $("indType").value = v; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click(); flush(); };
+      const tryWay = async (name, act) => { const b = await bury(); if (!b) { throw new Error("the Strategy pane would not go behind the List before " + name); } act(); const s2 = await shown(); said.push(name + " " + (s2 ? "fronted" : "stayed behind")); return s2; };
+      const bySaved = await tryWay("a saved strategy in the add row", () => pick("saved:" + SAVED));
+      setStrategy("none"); flush();
+      const byMix = await tryWay("a saved mix in the add row", () => pick("mix:" + MIX));
+      setStrategy("none"); flush();
+      const byView = await tryWay("viewing a strategy", () => viewStrategy(savedChip(SAVED)));
+      setStrategy("none"); flush();
+      const byButton = await tryWay("the dock's Strategy button", () => click($("dockStrat")));
+      click($("dockStrat")); paint();                                  // the pane on the screen: its button closes it
+      const closes = !panelOpen;
+      said.push("its button on the shown pane " + (closes ? "closed it" : "left it open"));
+      await showPanes(["strategy"]);                                   // the List behind the Strategy pane now: its button shows it
+      const rankBehind = await until(() => { paint(); return _dockOpen.rank && !visible($("rankpane")) && visible($("side")); }, 5000);
+      click($("dockRank")); paint();
+      const rankShown = rankBehind && await until(() => { paint(); return _dockOpen.rank && visible($("rankpane")); }, 5000);
+      said.push("the List behind the Strategy pane: its button " + (rankShown ? "fronted it" : _dockOpen.rank ? "left it behind" : "closed it"));
+      ok = bySaved && byMix && byView && byButton && closes && rankShown;
+      note = said.join(" · ");
+    } catch (e) { note = said.concat(["THREW: " + (e && e.message || e)]).join(" · "); }
+    finally {
+      setStrategy("none"); $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush();
+      if (unshow) { unshow(); }
+      await ownDrop(made);
+    }
+    log(ok, "a pane asked for comes to the front: the Strategy pane behind another tab is shown by a saved strategy or a saved mix picked in the add row, by viewing a strategy and by its dock button, and the List's button shows the List behind it", note);
   });
 
   // THE BOOK'S BOXES ARE ITS LIST'S TRADES (the seam of two readers of one book: the Strategy pane's list - the run's own legs - and the stack of
@@ -12638,7 +12683,7 @@
       }
       ok = whole && seen && !bad.length && matched === boxes && boxes > 20 && rows.length === boxes && inStack.length === shownNames.length && traded.every(t => inStack.includes(t)) && saysEnd && whole1 && rowsSay;
       note = (onView.err ? "the run on view: " + onView.err + "; " : "") + matched + " of " + boxes + " boxes match their rows; " + rows.length + " closed rows; the stack holds " + inStack.length + " of the " + traded.length + " funds the rows hold (" + shownNames.length + " panes); " + per.join(", ") + (bad.length ? " · " + bad.slice(0, 6).join(" · ") : "")
-        + " · the head says \"" + svText + "\" (values end " + nyLabel(lastEq) + ", window " + nyLabel(E.t1) + ", " + fillsAfter + " rows with a fill after) " + saysEnd + " · read whole " + whole1 + " (" + (sv ? sv.scrollWidth + " of " + sv.clientWidth + " px" : "no slot") + ")"
+        + " · the head says \"" + svText + "\" (values end " + nyLabel(lastEq) + ", window " + nyLabel(E.t1) + ", " + fillsAfter + " rows with a fill after) " + saysEnd + " · read whole " + whole1 + " (" + (sv ? sv.scrollWidth + " of " + sv.clientWidth + " px" : "no slot") + "; the pane " + $("side").clientWidth + " px in " + dockShape() + ")"
         + " · " + marked.length + " rows marked after the values' end (reply " + E.filledAfter + ", head " + fillsAfter + ", each said " + markSaid + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { setStrategy("none"); panelOpen = panelWas; setView(viewWas, true); activeInds.splice(n0); _ruleEdId = edWas; selectedTicker = tkWas; _tradesByName = byWas; flush(); }
@@ -12653,7 +12698,7 @@
     const wasList = _panelList, wasSk = $("strategy").value, wasRight = _dockFocusPanel, tkWas = selectedTicker, chartWas = _dockOpen.chart, lockWas = barLock;
     const seen = [];
     try {
-      if (!panelOpen) { click($("dockStrat")); }
+      showPane("strategy");
       _dockOpen.chart = true; selectedTicker = ID.AAPL; paint();
       const lock = on => { if (barLock !== on) { click($("barLockBtn")); flush(); } };
       const press = async name => { click(periodBtn(name)); await until(() => lenIs(name), 60000); await settled(); };
@@ -12724,7 +12769,7 @@
       _dockOpen.chart = true; selectedTicker = ID.AAPL;
       const swc = chipOf({ key: "swings", input: "hl", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" }), r1 = chipOf(swRule(swc, "turn")), r2 = chipOf(swRule(swc, "break"));
       activeInds.push(swc, r1, r2); flush();
-      if (!panelOpen) { click($("dockStrat")); }
+      showPane("strategy");
       $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); signalIndId = r1.id; flush(); _dockFocusPanel = "strategy"; paint();
       const rowsNow = () => new Set([...document.querySelectorAll("#priceChart rect.tstrip")].map(el => el.getAttribute("data-src"))).size;
       const rowsUp = await until(() => rowsNow() >= 3, 120000); paint();
@@ -12933,7 +12978,7 @@
     let note = "", ok = false;
     try {
       setView({ res: "1D" }, true); paint();
-      if (!panelOpen) { click($("dockStrat")); }
+      showPane("strategy");
       _dockFocusPanel = "strategy"; paint();
       $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
       const D = _slots[slotKey("1D")], a = D.starts[D.n - 400], b = D.ends[D.n - 1];                  // the window: the last 400 one-day slots, two moments
@@ -12962,7 +13007,7 @@
     let note = "", ok = false;
     try {
       setView({ res: "1D" }, true); paint();
-      if (!panelOpen) { click($("dockStrat")); }
+      showPane("strategy");
       _dockFocusPanel = "strategy"; paint();
       benchSid = null; flush();
       $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
