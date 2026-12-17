@@ -2,6 +2,7 @@
 <meta charset="utf-8">
 <title>Orchard</title>
 <script>
+// FAIL LOUD, THE PAGE'S FIRST SCRIPT (born from a silent black screen in the browser): an uncaught error during
 // boot/render kills the frame mid-draw and the page just sits there dark — a black box wearing a
 // blank face. Every uncaught error paints itself across the top instead: message, source line, the
 // first stack hop. Presentation only — nothing is swallowed (the error still reaches the console). It runs before every other script,
@@ -527,7 +528,7 @@ window.addEventListener("unhandledrejection", e => {
          height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
   #bar { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; flex: 0 0 auto;
          padding: 8px 12px; background: var(--bar); border-bottom: 1px solid var(--border); }
-  /* compact header (a laptop): the controls ate ~a third of the screen height — two control rows,
+  /* compact header (a small screen): the controls ate ~a third of the screen height — two control rows,
      the view tabs, and a find block that wraps to THREE chip lines at 60+ watchlist names. Compact
      keeps navigation (view tabs, find box, freshness) and hides the rest; the charts get the height. */
   #hdrClps { padding: 1px 6px; font-size: 11px; color: var(--ink-5); }
@@ -575,7 +576,7 @@ window.addEventListener("unhandledrejection", e => {
   #mapBar { anchor-name: --map-bar; }
   #sizeMetric { anchor-name: --size-metric; }
   #colorMetric { anchor-name: --color-metric; }
-  #mapMoved { position: absolute; position-anchor: --size-metric; top: calc(anchor(--map-bar bottom) + 2px); left: anchor(left); right: 6px; width: fit-content; box-sizing: border-box; white-space: pre-line; overflow-wrap: anywhere; pointer-events: none; }   /* A MOVE THE PAGE MADE OF THE MEASURE, said at the menu it moved (the first moved, in the bar's order): outside the flow, so the bar and the stage are the same layout with its words or without; placed by the browser under the bar, from the menu's left edge, wrapped whole inside the pane's right edge */
+  #mapMoved { position: absolute; position-anchor: --size-metric; top: calc(anchor(--map-bar bottom) + 2px); left: anchor(left); right: 6px; width: fit-content; box-sizing: border-box; white-space: pre-line; overflow-wrap: anywhere; pointer-events: none; }   /* A MEASURE THE PAGE MOVED, said at the menu it moved (the first moved, in the bar's order): outside the flow, so the bar and the stage are the same layout with its words or without; placed by the browser under the bar, from the menu's left edge, wrapped whole inside the pane's right edge */
   #mapMoved:empty, #mappane.fold #mapMoved { display: none; }
   .gfind { animation: gfindPulse 1.6s ease-in-out infinite; }
   @keyframes gfindPulse { 0%, 100% { stroke-opacity: 0.95; } 50% { stroke-opacity: 0.25; } }
@@ -594,7 +595,7 @@ window.addEventListener("unhandledrejection", e => {
   .wfill { position: absolute; top: 0; left: 0; height: 100%; background: var(--pbar-fill); transition: width .15s; }
   .wfill.moving { width: 34%; animation: wait-slide 1.05s ease-in-out infinite alternate; }   /* no count: the block moves, seen from the first moment */
   @keyframes wait-slide { 0% { left: 0; } 100% { left: 66%; } }
-  .wline { position: relative; display: flex; align-items: baseline; height: 18px; --line: 18px; line-height: 18px; padding: 0 8px; font-size: 12px; font-weight: 600; color: var(--pbar-ink); white-space: nowrap; overflow: hidden; }   /* two parts of one row: what the person asked for shrinks, how far never does */
+  .wline { position: relative; display: flex; align-items: baseline; height: 18px; --line: 18px; line-height: 18px; padding: 0 8px; font-size: 12px; font-weight: 600; color: var(--pbar-ink); white-space: nowrap; overflow: hidden; }   /* two parts of one row: what was asked for shrinks, how far never does */
   .wwhat { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .wfar { flex: 0 0 auto; padding-left: 8px; }
   .waiting .pic { opacity: var(--waiting-opacity); transition: opacity .12s; }
@@ -605,13 +606,13 @@ window.addEventListener("unhandledrejection", e => {
   #tip { position: fixed; pointer-events: none; opacity: 0; transition: opacity .08s; }
   #tip b { color: var(--ink-strong); }
   .muted { color: var(--ink-5); }
-  #side { flex: 1 1 auto; height: 100%; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; box-sizing: border-box;   /* the panel scrolls as a whole (the mix editor pushed the lists out of sight) */
+  #side { flex: 1 1 auto; height: 100%; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; box-sizing: border-box;   /* the panel scrolls as a whole (2026-10-24: the mix editor pushed the lists out of sight) */
           background: var(--bar); padding: 8px 10px; font-size: 12px; }
   #side.on { display: flex; }
   #sideTop { flex: 0 0 auto; }
-  .askAgain { margin-left: 8px; font-size: 11px; padding: 0 6px; cursor: pointer; }   /* ask again, beside the words of an error that stands */
+  .askAgain { margin-left: 8px; font-size: 11px; padding: 0 6px; cursor: pointer; }   /* the ask made again, beside the words of an error that stands */
   .btErrWhole { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--down); padding: 6px 8px; user-select: text; }   /* a refused run's words whole, wrapped, selectable */
-  #sideHead > .hslot { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* THE HEAD IS SIX ONE-LINE SLOTS (2026-11-10): the strategy's line, its gain, gross, what it is valued at, the self-audit, the notes - each one line, cut with an ellipsis and whole in its title, there or empty (an empty slot stands as tall as a full one: its font is its id's). So the head's height is what it holds, the same for every strategy, every state and every width, and switching strategies moves nothing below it (THE PANEL'S SKELETON IS FIXED, 2026-08-20) - by construction, where a measured reserve went stale three times (110, 132, and at the 18 % pane a Signal test's line wrapped and the head stood 142) */
+  #sideHead > .hslot { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* THE HEAD IS SIX ONE-LINE SLOTS: the strategy's line, its gain, gross, what it is valued at, the self-audit, the notes - each one line, cut with an ellipsis and whole in its title, there or empty (an empty slot stands as tall as a full one: its font is its id's). So the head's height is what it holds, the same for every strategy, every state and every width, and switching strategies moves nothing below it (THE PANEL'S SKELETON IS FIXED, 2026-08-20) - by construction, where a measured reserve went stale three times (110, 132, and at the 18 % pane a Signal test's line wrapped and the head stood 142) */
   #sideGross, #sideValued, #stratCheck, #sideNotes { font-size: 11px; }
   #stratCheck { margin-top: 2px; }
   #sideNotes { margin-top: 1px; color: var(--amber-2); }
@@ -635,7 +636,7 @@ window.addEventListener("unhandledrejection", e => {
   .dtab { display: flex; align-items: center; gap: 6px; padding: 2px 9px; font-size: 11px; color: var(--ink-3); cursor: grab; border-right: 1px solid var(--border); user-select: none; white-space: nowrap; }
   .dtab.act { color: var(--ink); background: var(--bar); box-shadow: inset 0 -2px 0 var(--long); }
   .dtab .dx { opacity: .5; font-size: 12px; --lh: 1; cursor: pointer; }
-  /* FOLDED PANES (a laptop: the treemap and the chart stacked left the pictures no height): the fold on a pane's
+  /* FOLDED PANES (2026-10-07, a small screen: the treemap and the chart stacked left the pictures no height): the fold on a pane's
      tab bar hides its controls - the treemap keeps its time controls, the clustering its cursor, the chart its first row */
   #dockGhost { position: fixed; z-index: 50; pointer-events: none; background: var(--long-glow); border: 2px solid var(--long); border-radius: 3px; display: none; }
   body.dockdrag, body.dockdrag * { cursor: grabbing !important; }
@@ -689,7 +690,7 @@ window.addEventListener("unhandledrejection", e => {
   #stockHead .chip .cw { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   #stockHead .chip .ce { margin-left: 4px; opacity: .8; }   /* the pencil on a strategy chip: opens its editor */
   #stockHead .chip.strat { border-style: double; border-width: 3px; padding: 0 5px; }   /* a strategy chip (the rules): the things that trade wear a double border */
-  #stockRoom { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; container-type: size; }   /* THE EDITOR TAKES NOTHING OF THE CHART (2026-11-09): the room below the controls holds the strategy's editor and then the chart area at the room's own height - the height it has with no editor - and scrolls past both; the controls stay put */
+  #stockRoom { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; container-type: size; }   /* THE EDITOR TAKES NOTHING OF THE CHART (2026-11-09: a large strategy could not be edited further, for lack of scrolling): the room below the controls holds the strategy's editor and then the chart area at the room's own height - the height it has with no editor - and scrolls past both; the controls stay put */
   #stockpane.fold #ruleEd { display: none; }   /* folded, the pane shows its first row of controls and the picture: the editor is controls */
   #ruleEd { border: 1px solid var(--rule-line); border-radius: 6px; padding: 6px 8px; margin: 4px 10px 2px; font-size: 11px; color: var(--ink-3); background: var(--editor-bg); }
   #ruleEd .rsec { display: flex; gap: 6px; align-items: flex-start; margin: 3px 0; }
@@ -710,7 +711,7 @@ window.addEventListener("unhandledrejection", e => {
   #stockHead .cx { cursor: pointer; opacity: .7; }
   #stockHead .x { margin-left: auto; cursor: pointer; }
   #stockBody { min-height: 100cqh; display: flex; flex-direction: column; position: relative; }
-  #stockBody > .cpane.held { position: absolute; top: 0; left: 0; right: 0; z-index: 2; background: var(--bar); pointer-events: none; }   /* THE PICTURE THE PERSON HAD: the single chart of the name the person left, laid over the new name's frames until its candles land (the chart pane's wait dims it) */   /* ONE SCROLL FOR THE PANE (2026-11-10): the chart area is as tall as its charts need (a pane the larger of its minimum and its weight's share of the room - 100cqh is the room's), never shorter than the room, the height it has with no editor; the room alone scrolls, the editor and then every chart (the panes keep a readable height, 2026-10-07: what outgrows the room scrolls past in it) */
+  #stockBody > .cpane.held { position: absolute; top: 0; left: 0; right: 0; z-index: 2; background: var(--bar); pointer-events: none; }   /* THE PICTURE LAST SHOWN: the single chart of the name left, laid over the new name's frames until its candles land (the chart pane's wait dims it) */   /* ONE SCROLL FOR THE PANE (two scroll bars in one pane are one too many): the chart area is as tall as its charts need (a pane the larger of its minimum and its weight's share of the room - 100cqh is the room's), never shorter than the room, the height it has with no editor; the room alone scrolls, the editor and then every chart (the panes keep a readable height, 2026-10-07: what outgrows the room scrolls past in it) */
   .cpane { display: flex; flex-direction: column; flex: 0 0 auto; height: auto; border-bottom: 1px solid var(--secpane-line); }   /* A CHART'S BLOCK (THE CHART IS AN OBJECT): header, price, volume, subpanes - ONE SIZING RULE FOR EVERY BLOCK: wherever it stands, a single chart or a row of a stack, its panes share the chart area's own height by their weights and floors (below), so a block is as tall as its panes and the chart area scrolls past it - a stack one name below the next */
   .cpane:not(.shared) { contain: layout paint; }   /* A STACKED BLOCK IS ITS OWN LAYOUT (a frame that drew one chart of the stack laid the whole stack out again): what is drawn inside a row changes nothing outside it; its height is its panes' (the one rule), never its contents' */
   .cpane.lead { border-bottom: 0; }
@@ -828,7 +829,7 @@ window.addEventListener("unhandledrejection", e => {
     <label id="tileWinLbl">tiling window</label>
     <select id="tileWindow" title="the TILING metric's own window, trailing into the cursor (every window owned by ONE visible consumer, anchored at the cursor). Appears only while the tiling metric is windowed. 'today · LIVE' = the current session from the whole-market snapshot (as delayed as the feed)."></select><select id="tileRes" title="the candles the tiling measure runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     <label id="tileCrowdLbl" style="display:none">crowd window</label>
-    <select id="tileCrowdWin" style="display:none" title="the TILING metric's crowd definition (RS vs crowd): who the peers ARE — corr-weighted over this many sessions ending at the cursor. Conjured only while the tiling metric consumes a crowd (no fixed 6-month definition — 126 is only this dropdown's default). The return leg uses the tiling window; this window defines the peer set. −1 month is absent because peer correlations need 30 shared sessions — a 21-session crowd is structurally empty, and a dead option is a lie."></select><select id="tileCrowdRes" title="the candles the tiling crowd runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
+    <select id="tileCrowdWin" style="display:none" title="the TILING metric's crowd definition (RS vs crowd): who the peers ARE — corr-weighted over this many sessions ending at the cursor. Shown only while the tiling metric uses a crowd; 126 is only the default. The return leg uses the tiling window; this window defines the peer set. −1 month is absent because peer correlations need 30 shared sessions — a 21-session crowd is structurally empty, and a dead option is a lie."></select><select id="tileCrowdRes" title="the candles the tiling crowd runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     </span>
     <label><input type="checkbox" id="sizeLog"> log</label>
     <select id="measureAs" title="how the measure shows on a tile: AREA - a tile's area is its value (the treemap's own reading); EQUAL - every tile the same size (was the 'even' checkbox). Inside a box the tiles sit by the measure either way, largest first. Log exists only under area."><option value="area" selected>area</option><option value="rank">equal</option></select>
@@ -836,7 +837,7 @@ window.addEventListener("unhandledrejection", e => {
   </div>
   <div class="grp">
     <label>group</label>
-    <select id="mapGroup" title="how the treemap territories divide. NONE = no grouping at all: one flat plane, every tile placed purely by its size metric — cross-sectional structure with no container imposed. SECTORS = GICS only. SECTORS + SUBSECTORS = each sector divided by the broad co-move clusters. CO-MOVE (BROAD) = the broad clusters ARE the territories, no GICS. CO-MOVE (TIGHT) = only the tight cores — names whose average-linkage correlation held ≥ 0.50; what is REALLY close, everything else honestly 'other'. CO-MOVE (NESTED) = broad territories with the tight cores as blocks inside. All clustering is measured over the co-move window; groups are named by their MEDOID — the member with the highest mean correlation to its groupmates ('CRM group · 0.71 (9)' = 9 names averaging 0.71 to CRM). SUPERCLUSTERS (2026-10-28) = the sets never apart in the top-level circles of ANY tree of the clustering window so far: fixed - a set only splits, never gains; a box per set, named by its leader with its birth; the names in no set sit in 'alone'. No market cap, no GICS in any grouping or naming decision.">
+    <select id="mapGroup" title="how the treemap territories divide. NONE = no grouping at all: one flat plane, every tile placed purely by its size metric — cross-sectional structure with no container imposed. SECTORS = GICS only. SECTORS + SUBSECTORS = each sector divided by the broad co-move clusters. CO-MOVE (BROAD) = the broad clusters ARE the territories, no GICS. CO-MOVE (TIGHT) = only the tight cores — names whose average-linkage correlation held ≥ 0.50; what is REALLY close, everything else honestly 'other'. CO-MOVE (NESTED) = broad territories with the tight cores as blocks inside. All clustering is measured over the co-move window; groups are named by their MEDOID — the member with the highest mean correlation to its groupmates ('CRM group · 0.71 (9)' = 9 names averaging 0.71 to CRM). SUPERCLUSTERS = the sets never apart in the top-level circles of ANY tree of the clustering window so far: fixed - a set only splits, never gains; a box per set, named by its leader with its birth; the names in no set sit in 'alone'. No market cap, no GICS in any grouping or naming decision.">
       <option value="ego">ego — charted stock's crowd</option>
       <option value="sector" selected>GICS sectors</option>
       <option value="tree">cluster tree</option>
@@ -852,10 +853,10 @@ window.addEventListener("unhandledrejection", e => {
   </div>
   <div class="grp" id="cmWinGrp">
     <label id="cmWindowLbl">clustering window</label>
-    <select id="cmWindow" title="the MAP grouping's own clustering window, trailing into the cursor (scrubbed frames cluster AS OF their era — nothing anchored to today behind your back). Appears only for the clusters / ego groupings. The clustering pane's period is its own separate control. No −1 month: pairwise correlations need 40 shared sessions, so a 21-session clustering is structurally EMPTY — a dead option is a lie. (Renamed from 'co-move window'.)"></select><select id="cmWinRes" title="the candles the map's clustering runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
+    <select id="cmWindow" title="the MAP grouping's own clustering window, trailing into the cursor (scrubbed frames cluster AS OF their era — nothing anchored to today behind your back). Appears only for the clusters / ego groupings. The clustering pane's period is its own separate control. No −1 month: pairwise correlations need 40 shared sessions, so a 21-session clustering is structurally EMPTY — so it is not offered."></select><select id="cmWinRes" title="the candles the map's clustering runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     <label id="cmCadLbl" style="font-size:11px;color:var(--ink-3)" title="THE CADENCE, one of the clustering's two settings: none - formed once, at the cursor (a snapshot); or a size - re-formed at the close of each of its slots, each slot's members as known then (a box charts its lifelong cluster). A size finer than the clustering's candles is greyed with the server's words">cadence</label>
     <select id="cmCad" title="how the members are chosen through time: none, formed once at the cursor; or re-formed every this size"><option value="" selected>none (formed once, at the cursor)</option><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D">1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
-    <label title="FREEZE CLUSTERS on the treemap (the clustering pane's law): pin the map's STRUCTURE DATE at the current cursor - the tree stays exactly as it is while the cursor moves; sizes and colours follow the cursor. While frozen the colour window offers 'since <date>': the running return of holding each name since the freeze. Unchecking releases the structure date: the cursor's own tree is adopted again. Leaving the clusters grouping releases it too (nothing left to pin)."><input type="checkbox" id="mapFreeze"> freeze</label>
+    <label title="FREEZE CLUSTERS on the treemap (as on the clustering pane): pin the map's STRUCTURE DATE at the current cursor - the tree stays exactly as it is while the cursor moves; sizes and colours follow the cursor. While frozen the colour window offers 'since <date>': the running return of holding each name since the freeze. Unchecking releases the structure date: the cursor's own tree is adopted again. Leaving the clusters grouping releases it too (nothing left to pin)."><input type="checkbox" id="mapFreeze"> freeze</label>
     <span id="mapFreezeLbl" class="muted" style="font-size:11px"></span><input type="hidden" id="mapFreezeAt">
   </div>
   
@@ -871,25 +872,25 @@ window.addEventListener("unhandledrejection", e => {
     <label title="the names of this moment the clustering window's tree never held (a member on too few of its candles to be measured): checked, they draw as their own container; unchecked, the treemap shows exactly the population the clustering pane shows. The legend counts them either way. This control exists only while the grouping is clusters and the frame has such names."><input type="checkbox" id="mapUnheld"> not in the tree</label>
   </div>
   <div class="grp" id="aloneGrp" style="display:none">
-    <label title="SUPERCLUSTERS (2026-10-29): the names in no set at the cursor's moment. Checked, they draw as their own container, 'alone'; unchecked, the treemap shows the sets alone. The legend counts them either way. OFF unless you turn it on (2026-10-29: what does not belong to the grouping is not drawn by default - the tree's 'not in the tree' box alike); the choice is the view's own."><input type="checkbox" id="mapAlone"> alone names</label>
+    <label title="SUPERCLUSTERS: the names in no set at the cursor's moment. Checked, they draw as their own container, 'alone'; unchecked, the treemap shows the sets alone. The legend counts them either way. OFF unless you turn it on (what does not belong to the grouping is not drawn by default - the tree's 'not in the tree' box alike); the choice is the view's own."><input type="checkbox" id="mapAlone"> alone names</label>
   </div>
   <div class="grp" id="clusterTileGrp" style="display:none">
     <span>cluster tile</span>
-    <select id="clusterTile" title="THE CLUSTER TILE (the pane's 'cluster node' for the map). members = every name its own tile inside its cluster's box. tile only, solid colour = no member tiles: every box wears ONE colour, the mean of its members' values of the colour metric through the same scale a name gets (a cluster's value: an amount its names' sum, a rate their mean); a child box is drawn inside its parent covering its share, the parent's colour stays around it - the pane's nested 'circle only, solid return'. Shown only while the grouping is a clustering (cluster tree | all clusters)."><option value="members" selected>members</option><option value="solid">tile only, solid colour</option></select>
+    <select id="clusterTile" title="THE CLUSTER TILE (the clustering pane's 'cluster node', for the map). members = every name its own tile inside its cluster's box. tile only, solid colour = no member tiles: every box wears ONE colour, the mean of its members' values of the colour metric through the same scale a name gets (a cluster's value: an amount its names' sum, a rate their mean); a child box is drawn inside its parent covering its share, the parent's colour stays around it - the pane's nested 'circle only, solid return'. Shown only while the grouping is a clustering (cluster tree | all clusters)."><option value="members" selected>members</option><option value="solid">tile only, solid colour</option></select>
     <span id="mapPredictLbl" style="display:none">prediction</span>
     <select id="mapPredict" style="display:none" title="THE NET'S ANSWERS on the treemap (the plan's bridge): each cluster box wears the net's answer for its forward return path at the colour offset (+N), or the surprise (realised − answered), or split: the same frame twice. Needs a clustering grouping on the world universe, a + colour offset and a ledger on this machine."><option value="off" selected>off</option><option value="predicted">the net's answer</option><option value="surprise">surprise: realised − answered</option><option value="split">split: actual | the net</option></select>
   </div>
   <div class="grp" id="egoWinGrp" style="display:none">
     <label>crowd window</label>
-    <select id="egoWin" title="the EGO grouping's crowd definition: the charted stock's peers, corr-weighted over this many sessions ending at the cursor (the crowd window is a control, never a hidden constant — 126 is only the default). The chart's ÷pairwise lens keeps its own standing definition. No −1 month: peer correlations need 30 shared sessions."></select><select id="egoRes" title="the candles the ego crowd runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
+    <select id="egoWin" title="the EGO grouping's crowd definition: the charted stock's peers, corr-weighted over this many sessions ending at the cursor (126 is only the default). The chart's ÷pairwise lens keeps its own standing definition. No −1 month: peer correlations need 30 shared sessions."></select><select id="egoRes" title="the candles the ego crowd runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
   </div>
   <div class="grp">
     <label>color</label>
     <select id="colorMetric"></select><span id="colorParam" style="display:none"><span class="glbl" id="colorParamLbl">period</span><input id="colorParamN" type="number" min="1" step="1" value="50" style="width:52px" title="the measure's own number (the SMA's period), as the chart's add row asks it"></span>
     <label id="colWinLbl">color window</label>
-    <select id="colorOffset" title="the COLOR channel's OWN window, signed (separate windows for size and color, past AND future, any metric). −N = an explicit TRAILING window of N, decoupled from the size factor's formation window (size −6mo momentum vs color −1wk return, etc.). +N = LEAD-LAG: the outcome over the gap — the metric evaluated at cursor+N with N as its window (future return, future vol, future beta — ANY metric measured over the next period; window-free metrics = their value at the future date). Size, membership and grouping always stay the cursor's. Past the last settled session a future window falls back to the cursor and the legend says so — the future is unknown, never zero."></select><select id="colRes" title="the candles the colour measure runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
+    <select id="colorOffset" title="the COLOR channel's OWN window, signed (apart from the size's window, past or future, for any metric). −N = an explicit TRAILING window of N, decoupled from the size factor's formation window (size −6mo momentum vs color −1wk return, etc.). +N = LEAD-LAG: the outcome over the gap — the metric evaluated at cursor+N with N as its window (future return, future vol, future beta — ANY metric measured over the next period; window-free metrics = their value at the future date). Size, membership and grouping always stay the cursor's. Past the last settled session a future window falls back to the cursor and the legend says so — the future is unknown, never zero."></select><select id="colRes" title="the candles the colour measure runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     <label id="colCrowdLbl" style="display:none">crowd window</label>
-    <select id="colCrowdWin" style="display:none" title="the COLOR metric's crowd definition (RS vs crowd): who the peers ARE — corr-weighted over this many sessions ending at the cursor. Independent of the tiling axis's crowd window (each axis conjures its own — past and prediction never share). No −1 month: peer correlations need 30 shared sessions."></select><select id="colCrowdRes" title="the candles the colour crowd runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
+    <select id="colCrowdWin" style="display:none" title="the COLOR metric's crowd definition (RS vs crowd): who the peers ARE — corr-weighted over this many sessions ending at the cursor. Independent of the tiling axis's crowd window (each axis has its own — past and prediction never share). No −1 month: peer correlations need 30 shared sessions."></select><select id="colCrowdRes" title="the candles the colour crowd runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     <label><input type="checkbox" id="colorZero" checked> center 0</label>
     <label><input type="checkbox" id="showPrice"> price</label>
   </div>
@@ -914,20 +915,20 @@ window.addEventListener("unhandledrejection", e => {
     <button id="cmBack" title="step this pane back">◁</button>
     <button id="cmPlay" title="play / pause THIS pane (each frame waits for its own clustering to land — server-paced, never a clock)">▶</button>
     <button id="cmFwd" title="step this pane forward">▷</button>
-    <input type="range" id="cmSlider" min="0" max="0" value="0" style="width:190px" title="THIS PANE'S OWN CURSOR (the pane clustered a different era than the treemap and nothing said so). The pane's window ends HERE, exactly as the treemap's clustering ends at the treemap's cursor — every pane owns its clock. Scrubbing the treemap does not move this, and this does not move the treemap; 'sync windows' is the one switch that yokes both to the chart.">
+    <input type="range" id="cmSlider" min="0" max="0" value="0" style="width:190px" title="THIS PANE'S OWN CURSOR (without it the pane could cluster another era than the treemap, unsaid). The pane's window ends HERE, exactly as the treemap's clustering ends at the treemap's cursor — every pane owns its clock. Scrubbing the treemap does not move this, and this does not move the treemap; 'sync windows' is the one switch that yokes both to the chart.">
     <span id="cmAt" class="muted" style="font-size:11px;min-width:74px;display:inline-block"></span><select id="cmCurRes" title="move by: the unit the scrubber, the arrows and play move this cursor by - one candle of this size a step, the slider's notches that size's candles over the kept data. The cursor is a moment; its numbers never change with this menu"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     <label title="FREEZE CLUSTERS: pin the pane's STRUCTURE DATE at the current cursor - the tree stays exactly as it is (members, positions) while the cursor moves and only the colours follow it: the forward test of a partition, the gain/loss progression of groups formed on that date. Unchecking releases the structure date to the cursor again (the cursor's own tree is adopted, from the cache if it was computed before). The header says 'clusters as of <date>' while frozen."><input type="checkbox" id="cmFreeze"> freeze clusters</label>
     <span id="cmFreezeLbl" class="muted" style="font-size:11px"></span><input type="hidden" id="cmFreezeAt">
   </div>
 <div class="grp">
     <label>universe</label>
-    <select id="cmUniverse" title="WHICH UNIVERSE THIS PANE CLUSTERS (one method, one dropdown). The method never changes: raw correlations at the root - nothing above the universe - and every node re-clustered on residuals vs its own composite; the camera is the level of detail. S&amp;P 500 = the index's members at the cursor, survivorship-masked (measured 2026-09-03: in one-mass regimes this reproduces the old S&amp;P residual clusters at 95% overlap; in low-correlation regimes the root splits the index first - twelve masses today - which the old mode erased by subtracting the index mean). World = every liquid US name + ADRs + the single-asset commodity/currency wrappers + the rates ladder.">
+    <select id="cmUniverse" title="WHICH UNIVERSE THIS PANE CLUSTERS (one method; the dropdown picks the universe, never the method). The method never changes: raw correlations at the root - nothing above the universe - and every node re-clustered on residuals vs its own composite; the camera is the level of detail. S&amp;P 500 = the index's members at the cursor, survivorship-masked (measured 2026-09-03: in one-mass regimes this reproduces the old S&amp;P residual clusters at 95% overlap; in low-correlation regimes the root splits the index first - twelve masses today - which the old mode erased by subtracting the index mean). World = every liquid US name + ADRs + the single-asset commodity/currency wrappers + the rates ladder.">
       <option value="sp500" selected>S&amp;P 500</option>
       <option value="sp500macro">S&amp;P 500 + macro</option><option value="sectorfunds">the sector funds</option>
       <option value="world">World (liquid names + macro)</option>
     </select>
     <label id="cmNodeLbl">cluster node</label>
-    <select id="cmNode" title="WHAT A CLUSTER'S NODE IS MADE OF on the world view. ONE NODE UNTIL ZOOMED: a mass is a solid dot coloured by its composite return until the wheel opens it into a circle with its contents (the camera is the level of detail). CIRCLE ONLY, SOLID RETURN: circle only with every circle filled solid by its composite return over the colour window and no dots for the names. CIRCLE ONLY: the S&amp;P look - every cluster wears its outline circle and label at every zoom around its always-visible names; the mass itself paints nothing, no glue lines. NONE: names only, no cluster ink. Positions are the same in all three - only the ink changes.">
+    <select id="cmNode" title="WHAT A CLUSTER'S NODE IS MADE OF on the world view (three modes). ONE NODE UNTIL ZOOMED: a mass is a solid dot coloured by its composite return until the wheel opens it into a circle with its contents (the camera is the level of detail). CIRCLE ONLY, SOLID RETURN: circle only with every circle filled solid by its composite return over the colour window and no dots for the names. CIRCLE ONLY: the S&amp;P look - every cluster wears its outline circle and label at every zoom around its always-visible names; the mass itself paints nothing, no glue lines. NONE: names only, no cluster ink. Positions are the same in all three - only the ink changes.">
       <option value="zoom" selected>one node until zoomed</option>
       <option value="ring">circle only (the S&amp;P look)</option>
       <option value="solid">circle only, solid return</option>
@@ -940,17 +941,17 @@ window.addEventListener("unhandledrejection", e => {
       <option value="ltr">tree (left &rarr; right)</option>
       <option value="ttb">tree (top &rarr; bottom)</option>
     </select>
-    <label id="cmMacroLbl" title="MACRO MARKS on the world view. The 24 macro atoms — the rates ladder, credit, currencies, bitcoin, metals, energy, agriculture — wear a family-coloured outline, their names reveal early, and any mass that CONTAINS them carries one tick per family present, so at every zoom you can see which cluster holds the bonds, the gold, the oil. Ink only: clustering, positions and the colour channel are untouched.">macro marks <input type="checkbox" id="cmMacro"></label>
+    <label id="cmMacroLbl" title="MACRO MARKS on the world view: which cluster holds which macro name, at a glance. The 24 macro atoms — the rates ladder, credit, currencies, bitcoin, metals, energy, agriculture — wear a family-coloured outline, their names reveal early, and any mass that CONTAINS them carries one tick per family present, so at every zoom you can see which cluster holds the bonds, the gold, the oil. Ink only: clustering, positions and the colour channel are untouched.">macro marks <input type="checkbox" id="cmMacro"></label>
   </div>
 <div class="grp">
     <label>clustering window</label>
-    <select id="cmPeriod" title="THIS PANE's window: the residual correlations and clusters drawn here are measured over it, ending at the latest session (the pane's own cursor is coming). The treemap's grouping clusters over its OWN 'clustering window' — the two are independent. Disabled while 'sync windows' derives both from the chart. No 1 month: pairwise correlations need 40 shared sessions, so a 21-session clustering is structurally EMPTY — a dead option is a lie."></select><select id="cmRes" title="the candles this pane's clustering runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
+    <select id="cmPeriod" title="THIS PANE's window: the residual correlations and clusters drawn here are measured over it, ending at the latest session (the pane's own cursor is coming). The treemap's grouping clusters over its OWN 'clustering window' — the two are independent. Disabled while 'sync windows' derives both from the chart. No 1 month: pairwise correlations need 40 shared sessions, so a 21-session clustering is structurally EMPTY — so it is not offered."></select><select id="cmRes" title="the candles this pane's clustering runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
   </div>
 <div class="grp">
     <span id="cmColWinLbl">return window</span>
     <select id="cmColorWin" title="the pane colour's OWN signed window, anchored at THIS pane's cursor: -N = a trailing window ending at the cursor, +N = the outcome over the window after it (the lead-lag read at this pane's clock); the calendar's unit, laid by the server."></select><select id="cmColorRes" title="the candles the pane's return window runs over - the window's own size (every window has one); an option is greyed where the window holds no candle of that size or the candles would not fit the kept budget - hover it for the reason"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
     <span id="cmPredictLbl" style="display:none">prediction</span>
-    <select id="cmPredict" style="display:none" title="THE NET'S ANSWERS (the plan 'The film and the net'): the cluster's forward return path as the net answered it on the day at the cursor, read at this pane's + return window - the ledger written before each day was revealed (learn to X, replay from X). the net's answer: every circle wears the answer; surprise: the realised basket outcome minus the answer (what the net did not know); split: the same frame twice, the actual colours left, the net's right. Needs a + return window (the net answers forward) and a ledger on this machine (python library/deepnet.py --train / --replay)."><option value="off" selected>off</option><option value="predicted">the net's answer</option><option value="surprise">surprise: realised − answered</option><option value="split">split: actual | the net</option></select>
+    <select id="cmPredict" style="display:none" title="THE NET'S ANSWERS: the cluster's forward return path as the net answered it on the day at the cursor, read at this pane's + return window - the ledger written before each day was revealed (learn to X, replay from X). the net's answer: every circle wears the answer; surprise: the realised basket outcome minus the answer (what the net did not know); split: the same frame twice, the actual colours left, the net's right. Needs a + return window (the net answers forward) and a ledger on this machine (python library/deepnet.py --train / --replay)."><option value="off" selected>off</option><option value="predicted">the net's answer</option><option value="surprise">surprise: realised − answered</option><option value="split">split: actual | the net</option></select>
   </div>
 </div>
 <div class="splitwrap"><svg id="comovemap"></svg><svg id="comovemap2" style="display:none"></svg></div>
@@ -968,7 +969,7 @@ window.addEventListener("unhandledrejection", e => {
     <span id="rankInfo" style="color:var(--ink-5);font-size:10px"></span>
   </div>
   <div style="flex:0 0 auto;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:0 8px 4px;border-bottom:1px solid var(--control);font-size:11px;color:var(--ink-3)">
-    <input type="range" id="rankSlider" min="0" max="0" value="0" title="THIS PANE'S OWN CURSOR (the List ranked as of the treemap's cursor and showed no date). The List ranks AS OF this date over its own window; a row click charts at this date. Tick 'sync cursor dates' to move it with the treemap's and the clustering pane's cursors.">
+    <input type="range" id="rankSlider" min="0" max="0" value="0" title="THIS PANE'S OWN CURSOR. The List ranks AS OF this date over its own window; a row click charts at this date. Tick 'sync cursor dates' to move it with the treemap's and the clustering pane's cursors.">
     <span id="rankAt" class="muted" style="font-size:11px;min-width:74px;display:inline-block"></span><select id="rankCurRes" title="move by: the unit the scrubber, the arrows and play move this cursor by - one candle of this size a step, the slider's notches that size's candles over the kept data. The cursor is a moment; its numbers never change with this menu"><option value="1m">1m</option><option value="5m">5m</option><option value="15m">15m</option><option value="1h">1h</option><option value="2h">2h</option><option value="4h">4h</option><option value="1D" selected>1D</option><option value="1W">1W</option><option value="1M">1M</option></select>
   </div>
   <div id="rankBody" class="pic" style="flex:1 1 0;overflow-y:auto;font-size:11px"></div>
@@ -1044,9 +1045,9 @@ window.addEventListener("unhandledrejection", e => {
     </span>
     <span id="indChips"></span><button id="indClear" style="display:none" title="remove every indicator and strategy on the chart">remove all</button>
     <span class="addind">
-      <select id="indType" title="WHAT TO ADD (one picker - an indicator or a strategy; the old two pickers shared one + add and the strategy one won)"><optgroup label="indicators"></optgroup><optgroup label="presets"></optgroup><optgroup label="strategies"></optgroup></select>
+      <select id="indType" title="WHAT TO ADD: an indicator or a strategy"><optgroup label="indicators"></optgroup><optgroup label="presets"></optgroup><optgroup label="strategies"></optgroup></select>
       <span id="addCtl" style="display:contents">   <!-- THE CHOSEN DROPDOWN'S OWN CONTROLS (2026-10-02: a swings indicator's inputs came after the strategy dropdown): moved right after the dropdown that chose them (syncAddRow) -->
-      <select id="indInput" style="font-size:11px;display:none" title="WHAT THE SWINGS READ (the industry's source input): highs and lows, the closes, or each candle's VWAP (its regular-session minutes, volume-weighted) - part of what the swings indicator or the strategy is, chosen when it is added; the chart's view (candles or the close line) only draws the price and changes no swings. On the closes a strategy acts only at the next open: the close is its signal, known only after it."></select>
+      <select id="indInput" style="font-size:11px;display:none" title="WHAT THE SWINGS READ (the usual source input): highs and lows, the closes, or each candle's VWAP (its regular-session minutes, volume-weighted) - part of what the swings indicator or the strategy is, chosen when it is added; the chart's view (candles or the close line) only draws the price and changes no swings. On the closes a strategy acts only at the next open: the close is its signal, known only after it."></select>
       <span id="indDecides" style="font-size:11px;color:var(--ink-5);display:none"></span>
       <select id="indUnit" style="font-size:11px;display:none" title="the swing's turn size: a multiple of the ATR or of the wiggle, or a percent - automatic or a number (an indicator's period has no unit: it is a count of candles of the size set beside it)"></select><span id="indPeriodLbl" style="font-size:11px;color:var(--ink-5)">period</span><input id="indPeriod" type="number" min="1" value="20" title="EMA/SMA/KAMA/RSI/CMF: period in bars · spectrum EMA: the MAX period — the server draws every EMA of its ladder up to it (red = fastest, violet = slowest) · ATR: Wilder smoothing period (14 = the classic, and what the Portfolio pane shows) · VWAP takes no number — each candle's OWN volume-weighted average price (where that bar's business was done; the shelves anchor to the same value)"><label id="indWinLbl" style="display:none;align-items:center;gap:3px;font-size:11px;color:var(--ink-5)" title="THE WIGGLE'S WINDOW: checked = the median of the candles' range over the last N candles of the size in use (63 on 15-minute candles = the last 63 fifteen-minute candles), no wiggle - so no swing - before N candles exist; unchecked = the lifetime median"><input type="checkbox" id="indWinOn">window</label><input id="indWin" type="number" min="2" step="1" value="63" style="width:48px;display:none" title="the window: this many candles of the size in use"><select id="indTol" style="font-size:11px;display:none" title="candle streak: how many OPPOSITE candles may be SKIPPED without resetting the count. 1 = a single red inside a green run is ignored. 0 = strictly consecutive."><option value="1">skip 1</option><option value="0">strict</option><option value="2">skip 2</option></select><select id="indMode" style="font-size:11px;display:none" title="RATIO = the relationship itself (stock ÷ benchmark), parameter-free — its level is arbitrary, its shape and trailing percentile are the content (the gold/silver reading). ROLL % = its N-bar rate of change (the 'roll bars' box), zero = keeping pace."><option value="ratio">ratio</option><option value="roll">roll %</option></select>
       <span id="indFields" style="display:none"></span><span id="indSigmaLbl" style="font-size:11px;color:var(--ink-5);display:none">σ</span><input id="indSigma" type="number" min="0.1" step="0.1" value="2" style="width:40px;display:none" title="BOLLINGER'S WIDTH: the bands sit this many standard deviations of the window's closes above and below their mean; 2 by convention.">
@@ -1083,7 +1084,7 @@ window.addEventListener("unhandledrejection", e => {
     <div class="bktrow"><span class="bklbl">end</span><input type="range" id="bktEnd" min="0" value="0"><input type="date" id="bktEndDate" class="bkdate"></div>
     <label class="bkfix"><input type="checkbox" id="fixPeriod"> fix period</label>
   </div>
-  <div id="chartHead"><span><span id="benchHead">equity vs</span> <select id="benchPick" title="THE BENCHMARK LINE (2026-10-25; 2026-11-10): a security held outright over the same candles - SPY, QQQ, then every name the run held, by what each added; a Signal test's benchmark is its own stock"></select></span><label><input type="checkbox" id="chartLog" checked> log</label></div>
+  <div id="chartHead"><span><span id="benchHead">equity vs</span> <select id="benchPick" title="THE BENCHMARK LINE: a security held outright over the same candles - SPY, QQQ, then every name the run held, by what each added; a Signal test's benchmark is its own stock"></select></span><label><input type="checkbox" id="chartLog" checked> log</label></div>
   <svg id="chart" class="pic"></svg>
   <div id="chartLegend" class="pic"><i class="cs">— strategy</i> &nbsp; <i class="cb">— SPY</i></div>
   <div id="chartSplit" class="hsplit" title="drag to resize the equity chart"></div>
@@ -1133,7 +1134,7 @@ stateRaw({ stocks: undefined, extras: [] });         // THE UNIVERSE AS SERVED (
 stateNames({ _permWatch: new Set() });               // THE WATCHLIST (state: the chart header's button reads it)
 stateShallow({ INSTR: {} });                         // THE INSTRUMENTS THE PAGE KNOWS (a registry: an entry added or replaced is a tracked write, its record read as it is)
 stateNames({ _life: null });                       // THE KEPT DATA'S LIFE [a, b) in ms (/members life): the first kept trading day's start, the last one's end
-stateNames({ _edge: null });
+stateNames({ _edge: null });                       // THE LIVE EDGE: the latest moment the market was trading in the parts shown - the server's fact (/edge), re-asked as the feed may hold a newer candle; every pane's slider walks the slots from the life's start to here, a cursor at its right end stands here and moves with it
 stateRaw({ _clock: null });                        // THE INSTANCE'S CLOCK, AS THE SERVER LAST SAID IT (/edge, asked with the edge): {now - its now then (epoch ms), frozen - whether that now stands still (an instance set to a moment: exchange_time.frozen), seen - the page's elapsed time when it said so (performance.now)}
 function instanceNow() {                           // THE MOMENT IT IS, IN THE WORLD THIS PAGE SHOWS: the instance's now - the wall clock on live, the moment an instance stands at - read from the server and run forward by the time elapsed since, unless it stands still; read before the server has said it, it refuses (clockUnsaid). Every reader of what moment it is in the market (which session has closed, a live window's end, what today is) reads this; the browser's own clock (wallNow, app/core.js) is the person's, never the market's
   const C = _clock;
@@ -1194,7 +1195,7 @@ function dataStatusModel() {                         // THE DATA CHIP'S VIEW-MOD
   // then THE FIRST PIECE named - the first with a count (its count and bar) when one has a count, else the first in the order by its words - then
   // "+N" for the others, so a number always follows a named piece (the hover holds them all); no piece is recognised by its words. A PIECE'S
   // COUNT IS SAID HERE ALONE (the status's note is the data's own, refresh.composed)
-  const unitOf = c => c.unit === "facts" ? "reference fact" + (c.total > 1 ? "s" : "") : c.unit === "sessions" ? "session" + (c.total > 1 ? "s" : "") : c.unit;
+  const unitOf = c => c.unit === "facts" ? "reference fact" + (c.total > 1 ? "s" : "") : c.unit === "sessions" ? "session" + (c.total > 1 ? "s" : "") : c.unit;   // the counts' units, in words: sessions · reference facts · earnings dates · quarterly filings · names
   const counted = work.find(e => e.count && e.count.total);
   const countSaid = e => e.work + ": " + e.count.done + " of " + e.count.total + " " + unitOf(e.count)
     + ' <span style="display:inline-block;width:60px;height:6px;background:var(--rule-line);border-radius:3px;vertical-align:middle"><span style="display:inline-block;vertical-align:top;width:' + Math.round(100 * e.count.done / e.count.total) + '%;height:6px;background:var(--amber-2);border-radius:3px"></span></span>';
@@ -1270,17 +1271,17 @@ uiView("the data chip", dataStatusModel, V => {     // THE DATA CHIP, from its v
   const el = $("dataStatus");
   if (el) { el.innerHTML = V.html; el.title = V.title; el.style.cursor = V.reload ? "pointer" : ""; el.onclick = V.reload ? () => location.reload() : null; }
 });
-uiView("where the instance stands", () => (_clock && _clock.frozen ? nyLabel(_clock.now) : null), at => {
+uiView("where the instance stands", () => (_clock && _clock.frozen ? nyLabel(_clock.now) : null), at => {   // AN INSTANCE SET TO A MOMENT SAYS SO (a proving instance, a research bench): its now stands still at a moment, so the header names it - nothing after it exists here; on live the now is the person's clock and nothing is said
   const el = $("standsAt");
   if (!el) { return; }
   el.hidden = at == null;
   el.textContent = at == null ? "" : "stands at " + at;
   el.title = at == null ? "" : "this app stands at " + at + " New York time: its clock is set to that moment and stands still there - every candle, fill and figure it shows is what was known by then, and nothing after it exists here";
 });
-memory({ _lastInputTs: wallNow() });
+memory({ _lastInputTs: wallNow() });   // for the auto-pickup below: reload out from under the user only when idle (how long since the last input)
 for (const _ev of ["pointerdown", "keydown", "wheel"]) { document.addEventListener(_ev, () => { _lastInputTs = wallNow(); }, { passive: true, capture: true }); }
 memory({ _dsFast: null });   // a quick poll while the server is syncing / building, so the chip's counts move (the 3-min poll resumes when idle)
-uiView("the alert bar", () => (Array.isArray(_alerts) ? _alerts : []).map(a => { const parts = String(a.text || "").split("WHAT RESUMES IT:"); return { key: String(a.key || ""), what: parts[0].trim().slice(0, 240), why: parts[1] ? parts[1].trim() : "" }; }), list => {
+uiView("the alert bar", () => (Array.isArray(_alerts) ? _alerts : []).map(a => { const parts = String(a.text || "").split("WHAT RESUMES IT:"); return { key: String(a.key || ""), what: parts[0].trim().slice(0, 240), why: parts[1] ? parts[1].trim() : "" }; }), list => {                      // THE ALERT BAR (in place of email): the supervisor's alerts while any lasts - what happened, what resumes it; hidden when none. Built from text nodes: an alert's words are never markup
   const el = $("alertBar");
   if (!el) { return; }
   el.hidden = !list.length;
@@ -1341,14 +1342,14 @@ function setMembers(set, at) {                     // ASK AND READ the set's mem
   if (m && !m.loading && !m.err) { _setDayS.ensure(set, at); }
   return setMembersAt(set, at);
 }
-const FUND_METRICS = new Set(["marketcap", "pe", "composite", "leadage"]);
+const FUND_METRICS = new Set(["marketcap", "pe", "composite", "leadage"]);   // metrics a FUND does not have (no shares, no earnings): not selectable while the universe holds funds - unknown is not zero, and nothing on the map is omitted for the lack of a number it cannot have
 function measureNotIn(set, k) {                    // THIS UNIVERSE CANNOT GIVE THIS MEASURE, defined once: the reason in words, else null - read by the measure menus' options, the move off such a measure and the words said about the move. A universe holds funds when it is not the S&P 500 (the world, S&P 500 + macro, the sector funds) - the one test of the universe's fact on the page (its derivation from the members' own records is a follow-up)
   return FUND_METRICS.has(k) && set !== "sp500" ? "not in this universe: it holds funds" : null;
 }
 const MEASURE_SAYS = { sizeMetric: "measure", colorMetric: "color" };   // the two measure menus, by the word the bar labels each with
 const MEASURE_FALLBACK = { sizeMetric: "dollarvol", colorMetric: "return" };   // the measure every atom has, where a menu standing on one the universe cannot give moves
-const MEASURE_MOVED = shallowReactive({ sizeMetric: null, colorMetric: null });
-function measureOptions() {
+const MEASURE_MOVED = shallowReactive({ sizeMetric: null, colorMetric: null });   // A SETTING THE PAGE MOVED, per menu: {from, to} while the menu still stands where it was moved and the universe still cannot give what it left - said at the menu until the next press in the treemap's pane (or a choice, or the universe giving it back)
+function measureOptions() {                        // THE MEASURE MENUS' OPTIONS SAY WHAT THE UNIVERSE CAN GIVE: an option the universe cannot give stays in the list, not selectable, its reason in its own words (nothing selectable undefined; never hidden: it is seen there, and why)
   const set = document.getElementById("mapUniverse").value;   // (run at the script's start too, by metricBoxes: before $ is defined)
   for (const sel of Object.keys(MEASURE_SAYS)) {
     for (const o of document.getElementById(sel).options) {
@@ -1364,12 +1365,12 @@ function applyUniverseMetricOptions() {          // the universe's rule on the m
   for (const sel of Object.keys(MEASURE_SAYS)) {
     const el = $(sel), was = MEASURE_MOVED[sel];
     if (measureNotIn(set, el.value)) { MEASURE_MOVED[sel] = { from: el.value, to: MEASURE_FALLBACK[sel] }; el.value = MEASURE_FALLBACK[sel]; }
-    else if (was && (el.value !== was.to || !measureNotIn(set, was.from))) { MEASURE_MOVED[sel] = null; }
+    else if (was && (el.value !== was.to || !measureNotIn(set, was.from))) { MEASURE_MOVED[sel] = null; }   // a measure chosen, or the universe gives back the one left: the words go
   }
 }
 // ±5% color saturation over one session of the horizon; scales by sqrt(sessions). Fixed so a given color
 // means the same severity on EVERY date -> colors are comparable across time.
-function spreadBand(vals) {
+function spreadBand(vals) {                        // CENTRE 0's BAND: the spread of the values themselves - the 90th percentile of their size - the same at every candle size because the values are (a band of 5 % x sqrt(candles) had paled with every finer window); a lone outlier clamps instead of washing the rest out
   const xs = (Array.isArray(vals) ? vals : Object.values(vals)).map(v => Math.abs(+v)).filter(v => isFinite(v) && v > 0).sort((a, b) => a - b);
   return xs.length ? (d3.quantileSorted(xs, 0.9) || 1e-9) : 1e-9;
 }
@@ -1394,8 +1395,8 @@ const METRICS = {
   price:     { label: "Price", signed: false, winFree: true },
   dollarvol: { label: "Dollar volume (window)", signed: false },
   dvspike: { label: "$vol spike (loudest candle)", signed: false },   // the List screen's exact quantity (derivations._peak_of), served as a size metric: the window's loudest day's $ volume vs the name's own prior-20-day median. The GREEN screen's definition is untouched — greenness stays the screen's business
-  align: { label: "Spectrum alignment (window = max period)", signed: false, zeroOk: true },
-  alignvel: { label: "Alignment slope (candle over candle; window = max period)", signed: true },
+  align: { label: "Spectrum alignment (window = max period)", signed: false, zeroOk: true },   // zeroOk: 0 = no EMA pair aligned bullishly, a FACT of a sell-off, never "no tile" (2026-09-08: whole frames lost 600 names to this and the survivors' tiles ballooned)   // THE ALIGNMENT instrument cross-sectionally: the fraction of the ladder's EMA pairs with the SHORTER period strictly above the LONGER (126 ladder = 171 pairs; the window select IS the max period). Served values mirror the chart's ALIGN indicator op-for-op (parity-rigged); None until every EMA in a name's ladder is seeded — unknown, never zero
+  alignvel: { label: "Alignment slope (candle over candle; window = max period)", signed: true },   // the DAY's change of the level — the instantaneous slope of the chart's alignment curve (2026-08-27); positive = shorter EMAs climbed over longer today. Quantized in 1/171 steps at max 126, so exact zeros and ties are common — that is the data
   alignacc: { label: "Alignment concavity (candle vs prior candle; window = max period)", signed: true },   // today's change minus yesterday's — the instantaneous second difference; positive = the curve bending upward
   cmf:       { label: "Money flow (CMF, window)", signed: true },
   netflow:   { label: "Net flow ($, window)", signed: true },
@@ -1407,13 +1408,14 @@ const METRICS = {
   mom121:    { label: "12-1 momentum (year, skip last month)", signed: true, winFree: true },   // the classic: the year's move excluding the last month, separating momentum from short-term reversal (which the plain window return mixes in)
   vwapdist:  { label: "Price vs window VWAP", signed: true },        // how far the name trades from where the window's volume actually changed hands — extension into thin volume FADES (PAT-L1)
   pocdist:   { label: "Dist from point of control (÷ its volatility)", signed: true },
-  pocpct:    { label: "Dist from point of control (%)", signed: true },
+  pocpct:    { label: "Dist from point of control (%)", signed: true },   // the same node, RAW percent (log points) — dollars of dislocation, not personal units. The strategy comparison: sigma-scaling was right for the LENS, wrong for the SELECTION (bottom-5% weekly book: 26.2%/yr vs 19.5%). Both served, each for its job   // the mean-reversion lens (2026-08-28): log(px ÷ the window's heaviest 2.5% volume-at-price bin) ÷ the spread of its own candle returns over the window — how many of its OWN typical moves the price sits from where the window's money traded. ±: above/below control; the ledger's warning stands — trends STAY stretched; reversion lived in CONDITIONAL stretch (quiet volume, vacuum)
   leadage:   { label: "Leader age (months in top return ⅕)", signed: false, winFree: true, zeroOk: true },   // consecutive 21-session blocks ranked in the universe's top return quintile: 0 = not a leader now (a REAL value — zeroOk draws it), 7 = has led seven straight months. The visual-mining v2 instrument: leadership AGE, not heat, looked like the flip-risk carrier
-  composite: { label: "Ledger composite (mom − stretch − volbreak − ext)", signed: true, winFree: true },
+  composite: { label: "Ledger composite (mom − stretch − volbreak − ext)", signed: true, winFree: true },   // the greens-left score. z(12-1 momentum) − z(5d return) − z(vol regime) − z(px vs 126d VWAP), equal weights DECLARED before testing, clipped ±3; modifiers neutral when unknown (stated in the server docstring). Known blind spot: deep-drawdown rebound months invert every static ranking
   pe:        { label: "P/E (ttm)", signed: true, inv: true, winFree: true },   // ONE P/E entry, two faces (both served as {v,c}): the VALUE everywhere is the raw ttm P/E; the COLOR is log2(P/E ÷ that day's SECTOR-median P/E) — green = cheap FOR ITS SECTOR, red = rich, gray = at the norm; loss-makers null
   rsrsp:     { label: "RS vs RSP (window)", signed: true },          // (1+r_stock)/(1+r_RSP) − 1: equal weight asks "did you beat the TYPICAL stock"
-  rscrowd:   { label: "RS vs crowd (window)", signed: true },
+  rscrowd:   { label: "RS vs crowd (window)", signed: true },    // vs the stock's own pairwise CROWD; the crowd's definition window is the CONJURED "crowd window" dropdown (a control, never a hidden constant nor a label footnote), the return leg is the axis's own window
 };
+// The conjured window's NAME per metric ("tiling window"/"color window" are
 // uninformative — the label carries THE SELECTION's name: pick Return -> "return window", point of
 // control -> "profile window" (the volume-profile formation window). Window-free metrics absent.
 const WIN_NAME = { return: "return", dollarvol: "dollar volume", dvspike: "spike", align: "alignment", alignvel: "alignment", alignacc: "alignment",
@@ -1424,7 +1426,7 @@ METRICS.smadist = { label: "distance to SMA", signed: true, winFree: true, param
 function metricWin(sel) {                          // A MEASURE WITH A NUMBER OWNS ITS WINDOW (2026-10-22): its count is the typed period, its size the standard dropdown beside it - the window sent, the legend's words and the cursor's legal range read this one; null for a measure without a number
   const m = METRICS[document.getElementById(sel).value]; if (!m || !m.param) { return null; }
   const n = Math.round(+document.getElementById(sel === "sizeMetric" ? "sizeParamN" : "colorParamN").value); return "-" + (n >= m.param[2] ? n : m.param[1]);
-}
+}   // DISTANCE TO SMA: the close's distance above its own SMA n as a share; the period asked after the box, as the chart does; the language's close~%~sma:n at the cursor; the share of green IS the breadth
 for (const id of ["sizeParamN", "colorParamN"]) {   // A BOX THE MAP READS SHOWS THE NUMBER THE MAP DRAWS (2026-11-03): one it does not take (blank, below its least) puts the box back to the usual the map then reads, in plain sight
   document.getElementById(id).addEventListener("change", e => {
     const el = e.target, m = METRICS[document.getElementById(id === "sizeParamN" ? "sizeMetric" : "colorMetric").value];
@@ -1432,7 +1434,7 @@ for (const id of ["sizeParamN", "colorParamN"]) {   // A BOX THE MAP READS SHOWS
   });
 }
 METRICS.cmw = { label: "Co-move weight (ego)", signed: false, winFree: true };   // SIZE-only, and NOT a derivation: the value is the SERVER ego frame's per-member share (/ego -> list[].c, the same crowd ÷pairwise subtracts) — no fn/live, no /derive round-trip; outside ego grouping there is no weight, so every tile is equal
-function metricBoxes() {
+function metricBoxes() {                            // THE MAP'S TWO BOXES, ALPHABETICAL by label (the list outgrew its insertion order; restores by VALUE, so saved views are order-blind); said again when the language's words land (ONE WORD FOR ONE FACT, 2026-11-03): each option keeps its place as the box's choice
   for (const sel of ["sizeMetric", "colorMetric"]) {
     const el = document.getElementById(sel), have = new Set([...el.options].map(o => o.value));
     for (const k of Object.keys(METRICS)) {
@@ -1455,16 +1457,17 @@ document.getElementById("colorMetric").value = "return";
 // reason to compute in the client.
 const _pageId = Math.random().toString(36).slice(2, 8);
 const _paneAsks = shallowReactive({});              // pane -> its asks on their channels, queued or in flight: written by the transport where a task is put on or taken off its channel, read by what waits on a pane's pass (paneBusy) - the transport's own record is its memory, which no need can follow (2026-11-11: a pane following the edge held at an old pass after its last ask ended, until the next minute's edge)
-const _chanForget = shallowReactive({});
-const _chanAt = shallowReactive({});
+const _chanForget = shallowReactive({});             // channel -> how THE ASK AGAIN drops the standing answer at its address (the asker's own, handed to task as forget): every error that lands stands - one the server said passes never lands (askServer holds it and asks it again, core.js)
+const _chanAt = shallowReactive({});                // channel -> the waiter of a direct ask's standing error (standsAt): AN ERROR THAT STANDS IS SAID WHERE ITS READ WAITS - at the pane that asked it, else at its waiter, the ask again beside it
 function standsAt(ch, of, words, forget) { _chanErr[ch] = words; _chanForget[ch] = forget; _chanAt[ch] = of; }   // a direct ask's error that stands, at its waiter (the task layer's land on the asking pane's line by themselves)
 const _chanErr = shallowReactive({});               // channel -> the server's own words for an ask it could not honour (the layer that owns the rule raised them; nothing in between rewrote them), cleared when a value lands on the channel
-// immediately, and the calculation for the new input should begin immediately" - one task system on both sides, never a cancel per
-// feature). A CHANNEL is the control state an ask serves (the tiling derive, the colour derive, the List's query, the chart's window,
+// THE TASK SYSTEM (what was computed for the old input is pointless once the input changes: it stops at once and the new one begins at
+// once - one task system on both sides, never a cancel per feature). A CHANNEL is the control state an ask serves (the tiling derive, the colour derive, the List's query, the chart's window,
 // a store's slot ...); ONE task lives on a channel at a time. task(channel, key, url) sends the ask now with a job id the server binds
 // for the request's life (serve._get); a new key on the channel aborts the fetch in flight and tells the server to stop (/cancel: its
 // loop dies at its next check) before the new ask goes out - no settle hold, no grace. A reply {aborted} is the server's word that it
 // stopped: dropped, never kept.
+// THE TRANSPORT KEEPS ITS OWN MEMORY (2026-11-02, state is marked explicitly): its job and task counters, its connections in
 // flight, its queue and its poll live in its own scope - no need, derivation or view can name them; what it serves is its API below and
 // the state it writes (_chanErr, the stores' entries). The pane an ask is for is the asking need's own (app/core.js: asking, needPane).
 const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task, taskLayer, pageOpens } = (() => {
@@ -1496,10 +1499,10 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
     needAsk(channel);
     if (ok && channel in _chanErr) { delete _chanErr[channel]; delete _chanForget[channel]; }
     const t = answered === undefined ? null : tasks[channel];
-    if (t && t.key !== answered) { taskCancel(channel); }
+    if (t && t.key !== answered) { taskCancel(channel); }   // AN ANSWER ALREADY HELD STOPS THE ASK IT MADE POINTLESS (2026-11-04: back on a window already read, a superclusters' ask for the other ran on for 17 minutes): the channel is still asked, so nothing else would stop it
   }
   function next() {                             // a heavy task landed: the next queued one goes out
-    while (heavyN < HEAVY && queue.length) { const t = queue.pop(); if (t.queued) { t.queued = false; t.start(); } }
+    while (heavyN < HEAVY && queue.length) { const t = queue.pop(); if (t.queued) { t.queued = false; t.start(); } }   // the NEWEST queued ask goes first (the new input begins at once; an older ask still wanted follows)
   }
   function taskCancel(channel) {                     // stop the channel's task at once: the browser's fetch and the server's loop (a queued one simply never starts)
     const t = tasks[channel]; if (!t) { return; }
@@ -1528,7 +1531,7 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
         .then(d => {
           if (tasks[channel] !== me) { settle({ aborted: true }); return; }   // A CANCELLED ASK NEVER LANDS (2026-11-10): its body may have been read before the cancel - pointless all the same (only a cancel takes a task off its channel)
           drop(channel);
-          if (d && d.error && !d.aborted) { _chanErr[channel] = String(d.error); errOf[channel] = key; if (o.forget) { _chanForget[channel] = o.forget; } else { delete _chanForget[channel]; } } else if (!(d && d.aborted) && channel in _chanErr) { delete _chanErr[channel]; delete _chanForget[channel]; }
+          if (d && d.error && !d.aborted) { _chanErr[channel] = String(d.error); errOf[channel] = key; if (o.forget) { _chanForget[channel] = o.forget; } else { delete _chanForget[channel]; } } else if (!(d && d.aborted) && channel in _chanErr) { delete _chanErr[channel]; delete _chanForget[channel]; }   // the channel's error: the server's words (one that stands carries the ask again: o.forget), or cleared by a value
           settle((d && d.aborted) ? { aborted: true } : d);
         })
         .catch(e => { if (tasks[channel] === me) { drop(channel); } if (ctrl.signal.aborted) { settle({ aborted: true }); } else { fail(e); } })
@@ -1543,7 +1546,7 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
   return { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task, taskLayer, pageOpens };
 })();
 onUnasked = taskCancel;                            // a channel no need asks any more: its task stopped at once
-function askAgain(channel) {
+function askAgain(channel) {                       // THE ASK AGAIN: an error that stands at its address (the server did not say it passes) is asked again only by the button - its answer dropped (the asker's forget) and the need that reads the address asks it once, through task, cancelled and cancelling like any ask
   const f = _chanForget[channel];
   if (!f) { return false; }
   delete _chanForget[channel]; delete _chanErr[channel]; delete _chanAt[channel];
@@ -1565,7 +1568,7 @@ uiView("the panes' error lines", () => {          // EACH PANE'S ERROR LINE: the
     const msgs = V[pane] || [], host = DOCK_EL[pane](), el = msgs.length ? paneErrLine(pane) : (host && host.querySelector(":scope > .paneErr"));
     if (!el) { continue; }
     el.textContent = "";
-    msgs.forEach((m, j) => { if (j) { el.appendChild(document.createTextNode("  \u00b7  ")); } el.appendChild(document.createTextNode(m.msg)); if (m.again) { el.appendChild(askAgainButton(m.ch)); } });
+    msgs.forEach((m, j) => { if (j) { el.appendChild(document.createTextNode("  \u00b7  ")); } el.appendChild(document.createTextNode(m.msg)); if (m.again) { el.appendChild(askAgainButton(m.ch)); } });   // the words as text, the ask again beside each that stands
     el.style.display = msgs.length ? "" : "none";
   }
 });
@@ -1589,8 +1592,8 @@ uiView("the panels' held lines", () => {           // A PANEL'S HELD LINE (its w
   }
 });
 const _deriveCache = shallowReactive({}), _deriveBusy = {}, _deriveSpy = shallowReactive({}), _deriveLaid = shallowReactive({}), _deriveWhy = shallowReactive({});   // _deriveWhy: the reading's reasons, each name it has no value for with why (the server's words, beside its values)   // reactive: a landing notifies the readers of that address alone (the treemap's model)   // _deriveSpy: the served benchmark anchor that rides beside a values map (return -> SPY over the same window)
-const _deriveErr = shallowReactive({});
-const _deriveRefused = shallowReactive({});
+const _deriveErr = shallowReactive({});                             // address -> {msg}: A FAILURE HOLDS ONLY ITS OWN ADDRESS (2026-11-04: a refusal held the next measure's ask back seconds): an answer the page could not read (a failure the server says passes is held and asked again by askServer, an ask it did not answer waits at the door, core.js). Silent catch was a LIE — the chip said "computing on the server" forever while every fetch failed (2026-08-28); now the line says which, and the address is asked again after ~4 s instead of hammering per render
+const _deriveRefused = shallowReactive({});                         // address -> the server's words: A REFUSAL IS THE REPLY AT ITS ADDRESS (2026-11-04: re-asked every 4 s under 'server not answering'), kept as a value is: said at the pane, never asked again until what it read changes (the language's table, languageLanded)
 function deriveRefusalsDrop() { for (const k of Object.keys(_deriveRefused)) { delete _deriveRefused[k]; } }
 // (the derive channels' flight tracking and settle hold are gone
 function uniLabel(set) { return _universeWords[set] || ""; }   // the universe's short name for every wait label
@@ -1605,8 +1608,8 @@ function readThrough(i, w, res) {                  // HOW FAR A FORWARD WINDOW I
 function deriveKey(name, set, i, w, cw, res, cwres) { const thr = readThrough(i, w, res); return thr == null ? null : name + "|" + set + "|" + curKey(i) + "|" + w + (cw ? "|cw" + cw : "") + "|r" + (res || "") + (cwres ? "|cr" + cwres : "") + (thr === "" ? "" : "|through" + thr); }   // a served measure's address: of what, as of when, over which window, read through which moment (null: not yet nameable)   // a served measure's address: of what, as of when, over which window
 function deriveAt(name, set, i, w, cw, res, cwres) { const k = deriveKey(name, set, i, w, cw, res, cwres), v = k == null ? undefined : _deriveCache[k]; return v === undefined ? null : v; }   // the landed values, or null - a read, never an ask (the view-models read through it)
 function measureWords(name) { return (METRICS[name] || {}).label || specWords(name) || name; }
-function askWords(role, label, w) { return ({ size: "the size", color: "the colour", price: "the price" }[role] || "the measure") + ": " + label + (w ? " " + winWords(w) : ""); }
-function ctlWords(id) { const o = $(id) && $(id).selectedOptions[0]; return o ? o.textContent.trim() : ""; }
+function askWords(role, label, w) { return ({ size: "the size", color: "the colour", price: "the price" }[role] || "the measure") + ": " + label + (w ? " " + winWords(w) : ""); }   // WHAT WAS ASKED FOR, IN THE PAGE'S WORDS FOR THE CONTROL: the channel, its measure, its window - the first words of a wait
+function ctlWords(id) { const o = $(id) && $(id).selectedOptions[0]; return o ? o.textContent.trim() : ""; }   // a control's choice as the page shows it   // A MEASURE IN WORDS, NEVER ITS SPEC (2026-11-03: a wait read 'color close~%~sma:50')
 function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // ASK AND READ: -> {ticker: value|{v,c}} once landed, else null with the ask made (a need's, the suite's). chan = the consumer it serves (size | color | price ...): the task layer holds one ask on it and cancels the one in flight the instant a new key comes. cw = a crowd measure's own window
   const k = deriveKey(name, set, i, w, cw, res, cwres), ch = "derive:" + (chan || name + "|" + set), thr = k == null ? null : readThrough(i, w, res);
   if (k == null) { return null; }                 // its stretch not known yet: asked once the size's slots land
@@ -1615,7 +1618,7 @@ function deriveGet(name, set, i, w, chan, cw, res, cwres) {   // ASK AND READ: -
   taskTouch(ch);   // answered: its words stand on the pane's line while this address is the one asked
   if (_deriveBusy[k] || _deriveErr[k]) { return null; }   // in flight; or a failure standing at this address - asked again when it expires (deriveFailed)
   _deriveBusy[k] = true;
-  const jb = paneJob("map", askWords(chan, measureWords(name), String(w)) + (cw ? " · crowd " + cw : ""), k);
+  const jb = paneJob("map", askWords(chan, measureWords(name), String(w)) + (cw ? " · crowd " + cw : ""), k);   // NAMED (every wait says what it is), its progress the server's own
   task(ch, k, `/derive?name=${encodeURIComponent(name)}&set=${set}&b=${i}${thr === "" ? "" : "&through=" + thr}&${String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)}${cw ? "&cw=" + encodeURIComponent(cw) : ""}${res ? "&res=" + encodeURIComponent(res) : ""}${cwres ? "&cwres=" + encodeURIComponent(cwres) : ""}`, { job: jb.job, of: "map", forget: () => { delete _deriveRefused[k]; } }).promise   /* THE STRETCH: as of the cursor's moment; the window a signed size the server lays by the one cut, or since a moment */
     .then(d => {
       delete _deriveBusy[k]; jb.stop();
@@ -1648,7 +1651,7 @@ function lineagesGet(set, b, win, res, cad) {
     .then(d => {
       if (d && d.aborted) { return; }
       _lineCache[k] = d.error ? { err: d.error, lineages: [] } : d.computing ? { computing: true, done: d.done, total: d.total, left: d.left == null ? null : d.left, lineages: [], retryAt: performance.now() + 5000 } : { lineages: d.lineages || [], b: d.b };
-      lineagesDue(k);
+      lineagesDue(k);                              // THE PAGE ASKS AGAIN BY ITSELF (2026-10-31, the stack at "0 lineages" on a closed market: the reply said computing and nothing redrew the page, so the retry never came)
       
     })
     .catch(e => { _lineCache[k] = { err: "the lineages' reply could not be read (" + String(e && e.message || e) + ")", lineages: [], retryAt: performance.now() + AGAIN_MS }; lineagesDue(k); });   // unread: asked again at the one rhythm
@@ -1661,12 +1664,12 @@ function lineagesDue(k) {                          // a lineages reply on its wa
 }
 function superKey(set, i, win, res) { return [set, curKey(i), win, res].join("|"); }
 function superAt(set, i, win, res) { return _superCache[superKey(set, i, win, res)] || null; }   // the landed sets (or the words of a failure), else null - a read
-function superGet(set, i, win, res) {
+function superGet(set, i, win, res) {              // SUPERCLUSTERS AT THE CURSOR: /superclusters - the sets never apart in the top-level circles of any tree of the clustering window, as they stand at the slot holding the cursor's moment. ASK AND READ
   const k = superKey(set, i, win, res), hit = _superCache[k], ch = "super";
   if (hit) { taskTouch(ch, !hit.err, k); return hit; }
   taskTouch(ch);                                   // one ask at a time: a moved cursor supersedes the one in flight at once
   if (taskFlying(ch, k)) { return null; }
-  const jb = paneJob("map", "the grouping: superclusters over " + ctlWords("cmWindow"), k);
+  const jb = paneJob("map", "the grouping: superclusters over " + ctlWords("cmWindow"), k);   // THE WAIT SAYS WHERE IT STANDS (2026-11-04: 49 minutes with no count, /progress had it): the pane's job, as every other wait of the map
   task(ch, k, `/superclusters?set=${set}&as_of=${i}&window=${encodeURIComponent(win)}&res=${encodeURIComponent(res)}`, { job: jb.job, of: "map", forget: () => { delete _superCache[k]; } }).promise
     .then(d => { jb.stop(); if (d && d.aborted) { return; } _superCache[k] = markRaw(d.error ? { err: d.error, sets: [] } : { sets: d.sets }); })   // superseded: not a failure, nothing kept
     .catch(e => { jb.stop(); cacheFailed(_superCache, k, { err: "the superclusters' reply could not be read (" + String(e && e.message || e) + ")", sets: [] }); });
@@ -1744,7 +1747,7 @@ const $ = id => document.getElementById(id);
 function waitFacts(p) { return { done: p.done, total: p.total, at: p.at || null, said: p.said || null, left: p.left == null ? null : p.left }; }   // what a reply says of its wait: how far, the moment a run reached, what it waits on, the seconds left
 function waitMoved(a, p) { const s = x => x == null ? -1 : Math.round(x); return !a || a.done !== p.done || a.total !== p.total || a.at !== (p.at || null) || a.said !== (p.said || null) || s(a.left) !== s(p.left); }
 function leftWords(s) { const m = Math.round(s / 60); return s < 60 ? "about " + Math.max(1, Math.round(s)) + " s left" : m < 60 ? "about " + m + " min left" : "about " + Math.floor(m / 60) + " h " + (m % 60) + " min left"; }
-function waitWords(w, ms) {
+function waitWords(w, ms) {                         // A WAIT'S LINE IS TWO PARTS: what was asked for (and what is made under it, the server's said), and how far it is - the count, the moment reached, the time left, or the seconds so far while there is no count
   const far = w.total ? w.done + " of " + w.total : null, at = w.at ? "up to " + new Date(w.at).toISOString().slice(0, 10) : null;
   const left = w.left != null ? leftWords(w.left) : w.total ? null : Math.round(ms / 1000) + " s so far";
   const held = w.held && w.held.length ? w.held.join(" \u00b7 ") : null;   // HELD: why the server has not begun it, in the server's words - what it waits on, as the server's said is; how far says it is asked again
@@ -1809,7 +1812,7 @@ function fmt(metricKey, v) {
   if (v == null) return "—";
   if (metricKey === "return" || metricKey === "rsrsp" || metricKey === "rscrowd") return (v * 100).toFixed(1) + "%";
   const lang = languageOf(metricKey);
-  if (lang && (lang.measures === "distance" || lang.measures === "return")) return (v * 100).toFixed(1) + "%";
+  if (lang && (lang.measures === "distance" || lang.measures === "return")) return (v * 100).toFixed(1) + "%";   // A SHARE IS IN PERCENT ON THE MAP AS ON THE CHART (2026-11-03: distance to SMA read -0.40 here and -40.0% on a pane): the server's word for what the measure measures (rules.measures, as paneFmt reads it)
   if (metricKey === "marketcap") return "$" + fmtBig(v);
   if (metricKey === "dollarvol") return "$" + fmtBig(v * 1e6);
   if (metricKey === "dvspike") return v.toFixed(1) + "×";
@@ -1838,7 +1841,7 @@ function fmt(metricKey, v) {
 const CASH = "$CASH";
 stateRaw({ STRATEGIES: { none: { label: "(none)" } } });   // the server's strategy registry (/strategies at boot): {label, basket} - read by the panel's view-models
 function stratOf(sk) { return STRATEGIES[sk] || (typeof sk === "string" && sk.startsWith("mix:") ? STRATEGIES.mix : undefined); }   // the registry's entry for a pick: a saved mix's key is 'mix:<name>' (2026-10-24), its entry the registry's one 'mix'
-stateRaw({ _savedMixes: {} });
+stateRaw({ _savedMixes: {} });                   // YOUR SAVED MIXES (/mixes - library/mix.py): {name: {sleeves, reset, borrowing}}
 stateNames({ _mixEd: null, _mixSay: "" });      // the mix editor's draft (for the pick it was opened on) and what its last save or delete said
 const SAVED_READERS = ["chart", "strategy"];   // THE SAVED LIST'S WAITERS: the chart's add row and the Strategy box read the saved strategies and mixes - a held read of them is said at both
 function mixesLoad() { return askServer("/mixes", { of: SAVED_READERS }).then(r => r.json()).then(j => { if (j && j.mixes) { _savedMixes = j.mixes; populateStrategySelect(); fillSaved(); } }).catch(() => {}); }
@@ -1849,7 +1852,7 @@ const _btS = lazyStore(                             // THE backtest source: one 
   d => ({ bt: d.bt, ledger: d.ledger, check: d.check, t0: d.t0, t1: d.t1, valued: d.valued, filledAfter: d.filledAfter, res: d.res, names: d.names || null, instruments: d.instruments || null, clustering: d.clustering || null, mix: d.mix || null, reads: d.reads || null }),   // names: what the run calls an instrument that is not a security (a lifelong cluster by its cluster, 2026-11-03)
   null,
   { of: "strategy", progress: true, slot: (sk, t0, t1, res, tk) => sk + "|" + (tk || "") });   // a landed run is read by its address (the panel's and the charts' view-models)   // one run per strategy and name: a new window for the same pair supersedes the run in flight, in the browser and on the server
-const _btChartS = lazyStore(
+const _btChartS = lazyStore(                        // A CHART'S TRADES (on fine candles the boxes may keep updating): the same run through the data as it stands, its book at the chart's closes (view=chart) - the boxes, the strip and the read panes; the Strategy pane's own run (_btS) is valued at its own closes
   (...args) => _btS.key(...args) + "&view=chart",
   d => ({ bt: d.bt, names: d.names || null, clustering: d.clustering || null, mix: d.mix || null, reads: d.reads || null }),
   null,
@@ -1861,7 +1864,7 @@ function signalCol(d, spec) {                       // the served column the Sig
   const suf = (bk === "swings") ? ":zig" : (bk === "macd" || bk === "fmacd" || bk === "frate") ? ":hist" : bk === "impact" ? ":impact" : "";
   return base + "~d".repeat(nd) + suf;
 }
-function sigOverUniverse(d) { return !!d && d.key === "strategy"; }
+function sigOverUniverse(d) { return !!d && d.key === "strategy"; }   // A STRATEGY IS TESTED AS ITSELF (2026-11-03: a cluster's chart said 'no record for ...'): the chart's name is not its subject - one run over what it trades, whatever the chart shows
 function sigSubject(d) { return sigOverUniverse(d) ? universeWords(d) : _sigStock ? tickerOf(_sigStock) : null; }   // the test's subject in words
 function sigHoldsStock(sk, id) { return sk === "signal" && !sigOverUniverse(activeInds.find(x => x.id === id)); }   // a test of one stock measures against that stock held; any other run against the chosen benchmark
 function sigIsReader(d) { return !!d && (d.key === "rule" || d.key === "strategy"); }   // a strategy (the buy / sell rules) states its own entry and exits: the Signal test takes its trades as the chart draws them, and the fill box is not conjured
@@ -1891,7 +1894,7 @@ function drawHud(V) {                             // THE HEAD, from its view-mod
   const _ok = _c.viol === 0 && !_churny;
   const _oneDay = _c.oneDay ? ` · ${_churny ? "⚠ " : ""}${_c.oneDay} one-candle` : ``;
   const _at = nyLabel(E.valued);                   // A COUNT SAYS WHAT IT COUNTS: what the run holds is held where its values end (the reply's valued, its last equity point's close) - said with that moment, never read as a count of the window
-  const _open = (bt.legs || []).filter(L => L.why === "open").length;
+  const _open = (bt.legs || []).filter(L => L.why === "open").length;   // the head counts the trades closed, the list every trade: said, so one count never reads as two (2026-11-03: 1416 and 1419)
   const _badge = (_c.has
     ? `<div id="stratCheck" class="hslot" style="color:${_ok ? tone("up") : tone("amber-2")}">`
       + (_c.viol === 0 ? `✓ ${_c.heldDays} held days match ${_name}` : `✗ ${_c.viol}/${_c.heldDays} off-signal (${_name})`)
