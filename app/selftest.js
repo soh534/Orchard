@@ -9843,6 +9843,7 @@
     }
     log(ok, "the Strategy pane lists every saved strategy: one over a universe is a pick, one with none is greyed with why, a save reaches the list at once; on a lifelong chart the editor says how to test it over every one", note);
   });
+  // A SAVED STRATEGY PICKED IN THE STRATEGY PANE RUNS: through the select itself, as the user picks it - its chip made from the saved recipe, its run
   // asked and landed, and no page error on the way (a second declaration of a page function had made every such pick throw, and no step
   // had picked one).
   await step("a saved strategy picked in the Strategy pane runs: chosen through the select itself, its chip is the saved one, its run lands with no error and the page throws nothing", async () => {
@@ -9872,10 +9873,11 @@
   });
   // A STRATEGY BEING MADE SAYS SO WHERE IT WAS ASKED AND CROWDS NOTHING ELSE: a saved strategy over the S&P 500 whose run nothing holds (its own
   // number) picked and on the chart - the chart's wait line says the strategy in the Strategy pane's own words with the names done of total
+  // rising; another name's candles and an indicator on it answer within the ask standard meanwhile (the ask record's own wall); the chip taken
   // off, the wait line has none of it at once
   await step("a strategy being made says so on the chart: its run made on the ask, the chart's wait line says it in the Strategy pane's words with the names done of total rising; another name's candles and an indicator answer within the standard meanwhile; the chip removed, the line is gone at once", async () => {
     const NAME = "a strategy being made says so on the chart: its run made on the ask, the chart's wait line says it in the Strategy pane's words with the names done of total rising; another name's candles and an indicator answer within the standard meanwhile; the chip removed, the line is gone at once";
-    const OWN_S = 3;
+    const ASK_STANDARD_S = 3;                        // landing.ASK_STANDARD_S: any ask from the page answers within about this
     const back = await stage({ chart: ID.AAPL, panels: ["strategy"] });
     let ok = false, note = "";
     const skWas = $("strategy").value, n0 = activeInds.length, nm = "the suite's strategy being made", t0s = Date.now();
@@ -9906,7 +9908,7 @@
       const [rc, ri] = await Promise.all([fetch("/candles?" + q + "&job=" + jc), fetch("/indicators?" + q + "&ind=" + encodeURIComponent("ema:23") + "&job=" + ji)]);
       const okC = rc.ok && !!((await rc.json()).candles || []).length, okI = ri.ok && !((await ri.json()).error);
       const rec = await (await fetch("/asks")).json(), done = (rec.worker || {}).done || [], wallOf = j => { const d = done.filter(a => a.path.includes(j)).pop(); return d ? d.wall : null; };
-      const wc = wallOf(jc), wi = wallOf(ji), light = okC && okI && wc != null && wi != null && wc < OWN_S && wi < OWN_S;
+      const wc = wallOf(jc), wi = wallOf(ji), light = okC && okI && wc != null && wi != null && wc < ASK_STANDARD_S && wi < ASK_STANDARD_S;
       const rose = await until(() => { paint(); const c = count(); if (c && c.total === c1.total && c.done > c1.done) { c2 = c; return true; } return false; }, 300000);
       const stillMade = what("chart").includes(paneWhat);
       await until(() => { paint(); P2 = picture(); return P2.svg && P2.candles > 0 && P2.line; }, 15000); P2 = picture();
@@ -10093,7 +10095,7 @@
       const failed = await until(() => { paint(); return btModel.value.state === "failed"; }, 30000);
       await new Promise(r => setTimeout(r, 12000)); paint();
       const head = $("sideHead").querySelector(".btErr"), slot = head ? head.closest(".hslot") : null, whole = document.querySelector("#tradesList .btErrWhole");
-      const headSays = !!head && head.textContent === words && !!slot && slot.title.includes(words), wholeSays = !!whole && !!whole.firstChild && whole.firstChild.textContent === words;
+      const headSays = !!head && head.textContent === words && !!slot && slot.title.includes(words), wholeSays = !!whole && !!whole.firstChild && whole.firstChild.textContent === words;   // the words, then the ask-again button beside them
       const perAddress = {}; asked.forEach(a => { perAddress[a] = (perAddress[a] || 0) + 1; });
       const once = asked.length > 0 && Object.values(perAddress).every(n => n === 1);
       ok = failed && headSays && wholeSays && once && btModel.value.state === "failed";
@@ -10106,9 +10108,10 @@
     }
     log(ok, "a run the server refused is said at the Strategy pane in its words and asked once: its words untouched in the head's line and whole below it, never asked again by itself", note);
   });
+  // ASK AGAIN: an error the server did not say passes stands at its address, asked by nothing by itself; the words carry "ask again" where
   // they stand (the pane's error line and, in the Strategy pane, the run's words below its head). Pressed, that address's answer is dropped and
   // asked exactly once more, through task; the run lands in its place.
-  await step("the ask again: a run refused by an unmarked 500 stands, asked once; its words carry ask again where they stand; pressed, it is asked exactly once more and the run lands in its place", async () => {
+  await step("ask again: a run refused by an unmarked 500 stands, asked once; its words carry ask again where they stand; pressed, it is asked exactly once more and the run lands in its place", async () => {
     const back = await stage({ chart: ID.SPY, panels: ["strategy"] }), fetch0 = window.fetch, pickWas = $("strategy").value, asked = {}, made = newMade("step · ask again");
     const words = "RuntimeError: the rig's failure, which the server did not say passes";
     let ok = false, note = "";
@@ -10143,7 +10146,7 @@
       for (const S_ of [_btS, _btChartS]) { for (const k of Object.keys(S_.map)) { if (S_.map[k] && S_.map[k].err === words) { delete S_.map[k]; delete _chanErr["store:" + k]; delete _chanForget["store:" + k]; S_.seq++; } } }
       $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); await ownDrop(made); back();
     }
-    log(ok, "the ask again: a run refused by an unmarked 500 stands, asked once; its words carry ask again where they stand; pressed, it is asked exactly once more and the run lands in its place", note);
+    log(ok, "ask again: a run refused by an unmarked 500 stands, asked once; its words carry ask again where they stand; pressed, it is asked exactly once more and the run lands in its place", note);
   });
   // ONE WISH IS ONE ASK (AN ASK IS STOPPED BY ITS ASKER ALONE): a need asks A on a store's slot and keeps asking it; an asker outside every
   // need asks B on the same slot four times a second, as the suite's own reads do; the server answers neither, its progress poll says each
@@ -10445,6 +10448,7 @@
         if (!rc) { bad.push(g + ": a return of its group not added"); } else { set(P, "chip", String(rc.id)); await answered(); same(g + ": read as", el(P, "rank"), K.read_as); }
         set(P, "sec", ""); await answered();
       }
+      // A UNIVERSE: its breadth, no line of its own on the chart
       const chipsU = activeInds.length;
       set(P, "sec", "uni:sp500"); await answered();
       same("a universe: its lines", added(P), lineSet(S.kinds.universe));
@@ -10604,6 +10608,7 @@
     log(ok, NAME, note);
   });
 
+  // THE ATR BREAKOUT'S ENTRY AS WRITTEN: every row built in the editor - the close above SMA 200, SMA 200 above
   // itself 1 back, ATR 1 back below SMA 20 of ATR, the close above the high 1 back over the last 5, the volume greater by 15% than the volume 1
   // back, SMA 30 of volume above 0.5 (M shares); sold once held 5 candles - and every trade the engine makes is where the served columns say,
   // worked by hand
@@ -10667,6 +10672,7 @@
     log(ok, NAME, note);
   });
 
+  // THE ATR BREAKOUT'S EXITS, built in the editor: each line its execution, the target selling half of what is held
   // (resting, from the fill), the stop at the position's entry price + -1.5 x the ATR at entry (the next open), the rest under SMA 10 once some
   // is sold - every part sold at the target is at the entry + 2.25 x the ATR of the close that decided the buy (or the open past it), by hand
   await step("the ATR breakout's exits built in the editor: each line its execution, half sold resting at the entry + 2.25 x the ATR at entry, the stop and the rest at the next open; every part where the served candles say, by hand; the Signal test's trades the chart's", async () => {
@@ -10720,6 +10726,7 @@
       const atTarget = tr => { const pt0 = tr.parts[0], T = tr.p0 + 2.25 * ca[tr.a - 1], c = cs[pt0.b]; return pt0.share === 0.5 && ca[tr.a - 1] != null && Math.abs(pt0.p - (pt0.b > tr.a && c.o >= T ? c.o : T)) < 1e-6; };   // the ATR of the close that decided the buy (the candle before the fill)
       const whole = tr => Math.abs(tr.parts.reduce((t, x) => t + x.share, 0) - 1) < 1e-9 && Math.abs(tr.pct - 100 * tr.parts.reduce((t, x) => t + x.share * (x.p / tr.p0 - 1), 0)) < 1e-6;
       const parts = parted.length >= 3 && parted.every(atTarget) && parted.every(whole);
+      // THE SEAM (one source of trades for every pane): the Signal test of the same strategy on the same stock makes the chart's trades, part for part
       const w0 = cs[Math.floor(cs.length / 3)].t, w1 = cs[cs.length - 10].tEnd;
       const bt = await fetch("/backtest?strategy=signal&t0=" + w0 + "&t1=" + w1 + "&res=1D&ticker=" + encodeURIComponent(ID.AAPL) + "&spec=" + encodeURIComponent(spec) + "&exec=open&side=").then(x => x.json());
       if (bt.error) { throw new Error("the Signal test: " + bt.error); }
@@ -10737,6 +10744,7 @@
     log(ok, NAME, note);
   });
 
+  // A RATIO OF TWO SOURCES AND A UNIVERSE'S LINE (2026-10-22: breadth is a line built in the row, no chip on the chart):
   // XLE's price over QQQ's as one chip (each side its own ticker); a rule reads breadth of the S&P 500 above its own SMA 50 against numbers,
   // built in its rows; the served ratio by hand, breadth's column in 0..1, the trades by hand
   await step("a ratio of two sources and a universe's line: XLE price over QQQ price, the S&P 500's breadth above its own SMA 50 - chips, a rule's words, the served columns and its trades by hand", async () => {
@@ -10759,7 +10767,7 @@
       while (d.rule.buy.length) { click("dell", "buy.0"); }
       while (d.rule.sell.length) { click("dell", "sell.0"); }
       click("addl", "buy"); click("addl", "sell");                                                      // a new line comes with one row
-      const subj = [...el("buy.0.while.0", "sec").options].map(o => o.value), subjOk = subj[0] === "" && subj.includes("uni:sp500") && !subj.includes("line") && el("buy.0.while.0", "sec").options[0].textContent === "ticker";
+      const subj = [...el("buy.0.while.0", "sec").options].map(o => o.value), subjOk = subj[0] === "" && subj.includes("uni:sp500") && !subj.includes("line") && el("buy.0.while.0", "sec").options[0].textContent === "ticker";   // THE SUBJECT FIRST: this ticker, securities, the universes
       set("buy.0.while.0", "sec", "uni:sp500"); set("buy.0.while.0", "period", "50"); set("buy.0.while.0", "res", "1D"); await settle("buy.0.while.0"); set("buy.0.while.0", "what", "below"); set("buy.0.while.0", "num", "0.2"); set("buy.0", "exec", "next_open");
       set("sell.0.while.0", "sec", "uni:sp500"); set("sell.0.while.0", "period", "50"); set("sell.0.while.0", "res", "1D"); await settle("sell.0.while.0"); set("sell.0.while.0", "what", "above"); set("sell.0.while.0", "num", "0.5"); set("sell.0", "exec", "next_open");
       const BR = "breadth:50~usp500~s/1D";
@@ -10780,13 +10788,14 @@
       for (let k = 0; k < settled; k++) { const v = brCol[k]; if (v == null) { continue; } if (!held && v < 0.2) { held = true; a = k + 1; } else if (held && v > 0.5) { held = false; hand.push([a, k + 1]); } }
       const got = (r.rects[spec] || []).filter(x => x.why !== "open" && x.a >= 0).map(x => [x.a, x.b]);
       const sameTrades = JSON.stringify(got) === JSON.stringify(hand) && hand.length >= 3;
-      const noChipOffered = ![...$("indType").options].some(o => o.value === "breadth" || o.value === "rank");
+      const noChipOffered = ![...$("indType").options].some(o => o.value === "breadth" || o.value === "rank");   // many-name facts are not chart chips
       ok = asWritten && ownSpec && said && kept && ratioN > 1000 && ratioOk === ratioN && brRange && sameTrades && noChipOffered;
       note = "as written " + asWritten + " · the ratio chip's own spec kept whole " + ownSpec + " · said " + said + " · the subject first, the recipe keeps it " + kept + " · ratio by hand " + ratioOk + "/" + ratioN + " · breadth in 0..1 over " + brVals.length + " candles " + brRange + " · trades " + JSON.stringify(got.slice(0, 4)) + " by hand " + JSON.stringify(hand.slice(0, 4)) + " same " + sameTrades + " · no breadth / rank chip offered " + noChipOffered;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; }
     log(ok, NAME, note);
   });
+  // DISTANCE TO SMA ON THE TREEMAP (2026-10-22: no 'custom' - a preset whose period is asked after the box, as the chart's add row
   // does): colour by the close's distance above its own SMA 50 - the box, the period box after it, the window's count gone and its size
   // kept, the served values signed (centre 0 offered), AAPL's map value its chart's close~%~sma:50 at the last settled candle
   await step("distance to SMA on the treemap: a preset with its period after the box, the window's count gone and its size kept, the served values signed, AAPL's value its chart's", async () => {
@@ -10914,7 +10923,7 @@
       while (d.rule.buy.length) { click("dell", "buy.0"); }
       while (d.rule.sell.length) { click("dell", "sell.0"); }
       click("addl", "buy"); click("addl", "sell");
-      const readAs = async (p2, what, n) => { set(p2, "chip", String(s50.id)); set(p2, "res", "1D"); set(p2, "rank", "sp500"); await settle(p2); set(p2, "what", what); set(p2, "num", n); };
+      const readAs = async (p2, what, n) => { set(p2, "chip", String(s50.id)); set(p2, "res", "1D"); set(p2, "rank", "sp500"); await settle(p2); set(p2, "what", what); set(p2, "num", n); };   // READ AS its rank in the S&P 500
       await readAs("buy.0.while.0", "top", "5"); set("buy.0", "exec", "next_open");
       await readAs("sell.0.while.0", "nottop", "5"); set("sell.0", "exec", "next_open");
       const RK = "rank~usp500(sma:50(dollars))~s/1D";                                        // the chip's metric read as its rank: the spec the engine reads
@@ -10944,6 +10953,7 @@
     finally { activeInds.splice(n0); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; }
     log(ok, NAME, note);
   });
+  // THE TICKER'S GROUP (2026-10-23: basket = the treemap's ranked box, cluster = an "all clusters" box): a row's
   // subject may be the ticker's cluster / basket / sector, the treemap's own controls mounted after it; READ AS gains 'its rank inside its
   // sector'; the served place equals the place by hand among the sector's members at the last settled candle (the one evaluator's
   // column at the cursor, the world's sectors); the trades by hand from the served column; the recipe keeps the grouping and read-as
@@ -11024,6 +11034,7 @@
     finally { activeInds.splice(n0, activeInds.length - n0); _ruleEdId = edWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); selectedTicker = tkWas; flush(); }
     log(ok, NAME, note);
   });
+  // THE MIX: a saved mix built through its editor - two single-name sleeves from the saved list, allocations 1 and 1, reset
   // monthly, no borrowing - saved, run through the Strategy pane; the mix's equity by hand from the two sleeves' own paths (the research's rule:
   // each sleeve handed its allocation x the base at the first candle of each month, the equity = base + sum of (money - allocation x base));
   // every trade and event names its sleeve; the ledger reconciles; a line per sleeve served; the mix deleted at the end
@@ -11220,13 +11231,14 @@
         set('[data-mf="reset"]', resetPick); set('[data-mf="borrowing"]', "0");
         const order = [...ed.querySelectorAll("[data-mf]")].map(x => x.dataset.mf).join(), orderOk = order === "name,kind,sleeve,allocation,sleeve,allocation,reset,borrowing,bookMode,bookCapital";   // then the paper row: the book's mode (the meaning) before its capital (the number), 2026-10-25
         const pairs = () => [...ed.querySelectorAll('[data-mf="sleeve"]')].map(sel => { const r = sel.getBoundingClientRect(), al = sel.parentElement.querySelector('[data-mf="allocation"]').getBoundingClientRect(), row = sel.parentElement.parentElement, cs = getComputedStyle(row); return { one: Math.abs(r.top - al.top) < 4, wide: al.right - r.left, room: row.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) }; });
-        const atWide = pairs(), rowsOne = atWide.every(p => p.one);
+        const atWide = pairs(), rowsOne = atWide.every(p => p.one);   // a sleeve and its allocation on one row (2026-10-24), each pair's own width measured where it stands whole
         const widthWas = ed.style.width; ed.style.width = "220px"; const atNarrow = pairs(); ed.style.width = widthWas;   // a narrow pane too (the whole suite's stage has one): the row wraps around the pair; a pair wider than its row wraps inside itself, its allocation below its name (A CONTROL SHOWS ITS VALUE)
         const oneRowNarrow = atNarrow.every((p, i) => p.one || atWide[i].wide > p.room);
         const oneRow = rowsOne && oneRowNarrow;
         click("save");
         await until(() => $("strategy").value === "mix:" + MIX && !!_savedMixes[MIX], 10000);
         const saved = _savedMixes[MIX], savedOk = !!saved && saved.reset === resetPick && saved.borrowing === 0 && saved.sleeves.map(x => x.name + ":" + x.allocation).join("|") === names.map(n => n + ":1").join("|");
+        // RENAMING MOVES THE MIX (2026-10-25): the name box changed on the opened mix, the button reads 'rename'; clicked, the old name is gone and the new holds the content; renamed back for the rest of the step
         const MIX2 = MIX + " renamed";
         set('[data-mf="name"]', MIX2);
         const renameBtn = [...ed.querySelectorAll("button")].find(x => x.dataset.mact === "rename"), saysRename = !!renameBtn && renameBtn.textContent.trim() === "rename";
@@ -11309,7 +11321,9 @@
         const capOk = caps.length === 1 && caps[0][0] === "SPY: in while below · out while above" && caps[0][1] === sleeveCol(0);
         const wantLanes = Sl.map((nm2, i) => _btMix.all.some(L => L.sleeve === nm2 && L.ticker === ID.SPY && L.inT < wb && (wa == null || L.outT >= wa)) ? "sleeve" + i : null).filter(Boolean).join(",");   // A NAME'S CHART IS ITS ROW: a lane each sleeve that held SPY in the window
         const drawnLanes = [...document.querySelectorAll('#priceChart text.tstripTot')].map(e => e.getAttribute("data-src")).join(","), rowsOk = !!wantLanes && drawnLanes === wantLanes;
+        // A BOX IS ITS TRADE'S CORNERS (2026-11-07: transparent boxes cornered at the buy and the sell): every box's top and bottom lie at its two fills' prices on the price axis - one scale, linear or log, fits every box within a pixel (a box clamped at the pane's edge aside) - and it is edged in the colour of its sleeve's strip row
         const tboxes = [...document.querySelectorAll("#priceChart rect.tbox")], swatch = row => document.querySelector('#priceChart rect.tstripSrc[data-src="' + row + '"]');
+        // EVERY BOX EXPLAINED: each corner on its axis within a pixel, or clamped exactly at the candles' edge because its price lies beyond the visible range (the scale says so), or, for a box flatter than the 1.5 px minimum, its two prices within it; each side on the time axis at the bar its fill's moment lies on, or at the window's edge because that moment lies outside the window
         const pcEl = document.querySelector("#priceChart"), yTop = 14, yLow = pcEl.clientHeight - 14 - (parseFloat(getComputedStyle(pcEl).getPropertyValue("--strip")) || 0);   // the candles' area: plotPane's 14 px above, its 14 px and the strip's rows below
         const BX = tboxes.map(e => { const [p0, p1] = (e.getAttribute("data-p") || "").split(" ").map(Number), [t0, t1] = (e.getAttribute("data-t") || "").split(" ").map(Number), y0 = +e.getAttribute("y"), h = +e.getAttribute("height"); return { e, hi: Math.max(p0, p1), lo: Math.min(p0, p1), t0, t1, y0, y1: y0 + h, h, x0: +e.getAttribute("x"), x1: +e.getAttribute("x") + +e.getAttribute("width") }; });
         const inside = y => y > yTop + 0.5 && y < yLow - 0.5, fitPts = [];
@@ -11344,7 +11358,7 @@
         const [ind, cn] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.SPY) + "&res=" + res + "&ind=" + sp.map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.SPY) + "&res=" + res + "&opens=1").then(x => x.json())]);   // each candle with the moment its open was set (the matcher's own, 2026-11-07)
         if (ind.error) { throw new Error(ind.error); }
         const C = cn.candles, OP = cn.opens || [], A = ind.cols[sp[0]], B = ind.cols[sp[1]], t0 = E.t0, t1 = E.t1, legs = _btMix.all, after = [];
-        const turns = belowIn => { let st = false; const out = []; for (let e = 0; e < C.length; e++) { if (A[e] == null || B[e] == null) { continue; } const s2 = A[e] === B[e] ? st : (belowIn ? A[e] < B[e] : A[e] > B[e]); if (s2 !== st && e + 1 < C.length && C[e + 1].t >= t0) { if (C[e + 1].t < t1 && OP[e + 1] != null) { out.push((s2 ? "in@" : "out@") + OP[e + 1]); } else if (C[e].tEnd <= t1) { after.push((s2 ? "in@" : "out@") + C[e].tEnd); } } st = s2; } return out; };
+        const turns = belowIn => { let st = false; const out = []; for (let e = 0; e < C.length; e++) { if (A[e] == null || B[e] == null) { continue; } const s2 = A[e] === B[e] ? st : (belowIn ? A[e] < B[e] : A[e] > B[e]); if (s2 !== st && e + 1 < C.length && C[e + 1].t >= t0) { if (C[e + 1].t < t1 && OP[e + 1] != null) { out.push((s2 ? "in@" : "out@") + OP[e + 1]); } else if (C[e].tEnd <= t1) { after.push((s2 ? "in@" : "out@") + C[e].tEnd); } } st = s2; } return out; };   // A TURN AT A CLOSE, ITS LEG AT THE MOMENT THE NEXT CANDLE'S OPEN WAS SET (2026-11-07): a turn on the window's last ended candle has its fill after the window - named, never a leg; a sleeve begins out (in cash until its side first holds)
         const ends = tk => legs.filter(L => L.ticker.split("@")[0] === tk).flatMap(L => (L.inT >= t0 ? ["in@" + L.inT] : []).concat(L.why !== "open" ? ["out@" + L.outT] : []));
         const same = (a, b) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
         const wS = turns(true), gS = ends("SPY"), wD = turns(false), gD = ends("SPDN");
@@ -11512,6 +11526,7 @@
     finally { _stripMerge = mergeWas; $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); _mixEd = null; await ownDrop(made); await back(); }
     log(ok, "the names a strategy traded, stacked by its pick: a row a name held in the shown window in the order first entered, each its candles with its own trade boxes and a lane for each sleeve that held it there, each band's number its box's gain; under each row exactly the reads of the rules that held it, each saying its own side; nothing above the first row; a pair's one line under both its names; each count says what it counts; a click on a name leaves the stack", note);
   });
+  // A STRATEGY OVER ITS UNIVERSE: the editor's 'trades:' control names a list of three; the rule carries it,
   // the words say it; the Signal test of the whole equals the mean of the three names' own runs from the run's start (each its own book,
   // equal shares), its trades their sum, what it holds at the end named among the three
   await step("the strategy itself: a saved strategy over its universe picked in the Strategy box, on any chart - the pick and the head say the strategy, its run is the book's, and every name the trades held is listed, each by hand from the legs, opening its chart", async () => {
@@ -11951,6 +11966,7 @@
       const ch3 = await aaplRow(), legs3 = whole.legs.filter(L => L.ticker === ID.AAPL).length;
       const chartOk = ch3.there && ch3.seen && ch3.ofRun && ch3.boxes.length === legs3 && ch3.run.length === legs3;
       const n = whole.eq.length, sameN = singles.every(s => s.eq.length === n);
+      // THE SLOT BOOK BY HAND: the three names' own trades on one grid, each taking 1/3 of the book's value at the close before when it opens
       // (never more than the cash), marked at its close (the last known one), a part given back at its price; three names, one position each at a time, so no signal is ever skipped
       const closesOf = {};
       for (const tk of ids) { closesOf[tk] = (await fetch("/candles?ticker=" + encodeURIComponent(tk) + "&res=1D&eth=0").then(x => x.json())).candles.map(x => x.c); }
@@ -12322,6 +12338,7 @@
       (O, H, a, j) => { if (j === a) { return O[a] * (1 + -0.03); } const hh = Math.max(...H.slice(a, j)); return hh + -0.03 * hh; });   // the fill alone on its own candle; after it the highest high from the fill's candle through the one before
   });
 
+  // SAVED STRATEGIES: saved by name from the editor, listed in the dropdown's "saved" group in name order; added to a
   // chart it brings the indicators its rows read - reusing one the chart already has - and its lines rebuild exactly; the badge says its
   // name, an edit marks it edited until saved again; a taken name reads "replace"; delete removes it and the chip stays, unnamed
   await step("saved strategies: saved by name from the editor and listed in name order; added to a chart it reuses the indicators there, rebuilds its lines exactly, says its name, is marked edited until saved again; a taken name reads replace; delete removes it", async () => {
@@ -12339,12 +12356,12 @@
       activeInds.push(r2, s200, d); flush(); _ruleEdId = d.id; flush();
       const ed = $("ruleEd"), box = () => ed.querySelector('[data-f="savename"]'), btn = act => ed.querySelector('button[data-act="' + act + '"]');
       const type = v => { box().value = v; box().dispatchEvent(new Event("input", { bubbles: true })); flush(); };
-      type(nm1); await until(() => { flush(); return !btn("save").disabled; }, 15000); btn("save").click(); await until(() => nm1 in _savedStrats && d.saved === nm1, 15000);
+      type(nm1); await until(() => { flush(); return !btn("save").disabled; }, 15000); btn("save").click(); await until(() => nm1 in _savedStrats && d.saved === nm1, 15000);   // the save is offered once the rule has its spec, as the user sees it
       const sr0 = canon(ruleServer(d, 0, 10)), firstSaved = d.saved === nm1;
       type(nm0); const freshSays = btn("save").textContent === "save"; btn("save").click(); await until(() => nm0 in _savedStrats && d.saved === nm0, 15000);
       type(nm1); const takenSays = btn("save").textContent === "replace";
       const group = [...$("indType").querySelectorAll('optgroup[label="saved rules"] option')].map(o => o.textContent);   // a recipe naming no collection is a saved RULE: its group is "saved rules"
-      const ordered = group.join("|") === Object.keys(_savedStrats).filter(k => !isStrategyRecipe(_savedStrats[k]) && !_savedMachine.includes(k)).join("|") && group.indexOf(nm0) >= 0 && group.indexOf(nm0) < group.indexOf(nm1);
+      const ordered = group.join("|") === Object.keys(_savedStrats).filter(k => !isStrategyRecipe(_savedStrats[k]) && !_savedMachine.includes(k)).join("|") && group.indexOf(nm0) >= 0 && group.indexOf(nm0) < group.indexOf(nm1);   // the user's saved rules: the machine's stand in a group of their own
       activeInds.splice(activeInds.indexOf(d), 1); activeInds.splice(activeInds.indexOf(s200), 1); _ruleEdId = null; flush();   // the chart keeps RSI 2; SMA 200 gone
       $("indType").value = "saved:" + nm1; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click();
       const d2 = activeInds[activeInds.length - 1];
@@ -12369,13 +12386,15 @@
   });
 
   // WHO MADE A SAVED STRATEGY: who made an entry is which of the store's two files holds it, the file a save lands in is whose ask it was (the
-  await step("who made a saved strategy: a person's own first and the machine's after them in a group of their own that says so, in the add row and the Strategy box; one of the machine's loads as a person's does; a person's save under the machine's name is refused in its words; with none of the machine's the lists are as before", async () => {
-    const NAME = "who made a saved strategy: a person's own first and the machine's after them in a group of their own that says so, in the add row and the Strategy box; one of the machine's loads as a person's does; a person's save under the machine's name is refused in its words; with none of the machine's the lists are as before";
-    const n0 = activeInds.length, typeWas = $("indType").value, tkWas = selectedTicker, nmOwn = "suite who made it, own", nmIts = "suite who made it, the machine's";
+  // server's reading of X-Orchard-Machine), and /saved says the machine's names. Wherever a saved strategy is picked the user's own come first and the
+  // machine's follow in a group of their own that says so; one of the machine's loads as the user's do; with none of the machine's the lists are as before.
+  await step("who made a saved strategy: the user's own first and the machine's after them in a group of their own that says so, in the add row and the Strategy box; one of the machine's loads as the user's does; a save under the machine's name is refused in its words; with none of the machine's the lists are as before", async () => {
+    const NAME = "who made a saved strategy: the user's own first and the machine's after them in a group of their own that says so, in the add row and the Strategy box; one of the machine's loads as the user's does; a save under the machine's name is refused in its words; with none of the machine's the lists are as before";
+    const n0 = activeInds.length, typeWas = $("indType").value, tkWas = selectedTicker, nmUser = "suite who made it, the user's", nmIts = "suite who made it, the machine's";
     let ok = false, note = "";
     const post = (u, b, machine) => fetch(u, { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, machine ? { "X-Orchard-Machine": "1" } : {}), body: JSON.stringify(b) }).then(r => r.json());   // a machine's ask is marked as landing's and the sessions' pages mark theirs
     const groups = id => [...$(id).querySelectorAll("optgroup")].map(g => ({ label: g.label, names: [...g.querySelectorAll("option")].map(o => o.textContent) }));
-    const asBefore = () => {
+    const asBefore = () => {                         // the lists as the page drew them before the machine's had a group: one "saved strategies" group of the user's strategies in name order, in each box, no group of the machine's
       const own = Object.keys(_savedStrats).filter(k => isStrategyRecipe(_savedStrats[k])).join("|"), of = id => groups(id).filter(g => g.label === "saved strategies").map(g => g.names.join("|")).join();
       return _savedMachine.length === 0 && !groups("indType").concat(groups("strategy")).some(g => / the machine made$/.test(g.label)) && of("indType") === own && of("strategy") === own;
     };
@@ -12385,27 +12404,27 @@
       const SPY = ID.SPY || "SPY@2018-01-02", row = what => ({ src: "close~s/1D", what, obj: { num: 100 }, res: "1D" }), lines = { buy: [{ when: null, exec: "next_open", while: [row("above")] }], sell: [{ when: null, exec: "next_open", while: [row("below")] }] };
       const spec = "rule:" + b64url(JSON.stringify({ buy: [{ exec: "next_open", while: [{ src: "close~s/1D", what: "above", obj: { num: 100 } }] }], sell: [{ exec: "next_open", while: [{ src: "close~s/1D", what: "below", obj: { num: 100 } }] }], universe: { list: [SPY] }, slots: 1 }));
       const recipe = { rule: lines, universe: { list: [SPY] }, slots: 1, spec, key: "rule" };
-      const sIts = await post("/saved?do=save&name=" + encodeURIComponent(nmIts), recipe, true), sOwn = await post("/saved?do=save&name=" + encodeURIComponent(nmOwn), recipe, false);
+      const sIts = await post("/saved?do=save&name=" + encodeURIComponent(nmIts), recipe, true), sUser = await post("/saved?do=save&name=" + encodeURIComponent(nmUser), recipe, false);
       const refused = await post("/saved?do=save&name=" + encodeURIComponent(nmIts), recipe, false);
-      if (sIts.error || sOwn.error) { throw new Error("a save: " + (sIts.error || sOwn.error)); }
+      if (sIts.error || sUser.error) { throw new Error("a save: " + (sIts.error || sUser.error)); }
       await savedLoad(); flush();
-      const marked = sIts.machine.includes(nmIts) && !sOwn.machine.includes(nmOwn) && _savedMachine.includes(nmIts) && !_savedMachine.includes(nmOwn);
-      const apartIn = id => {
+      const marked = sIts.machine.includes(nmIts) && !sUser.machine.includes(nmUser) && _savedMachine.includes(nmIts) && !_savedMachine.includes(nmUser);
+      const apartIn = id => {                        // the user's group, then the machine's straight after it, each holding its own alone
         const gs = groups(id), h = gs.findIndex(g => g.label === "saved strategies"), m = gs.findIndex(g => g.label === "saved strategies the machine made");
-        return h >= 0 && m === h + 1 && gs[h].names.includes(nmOwn) && !gs[h].names.includes(nmIts) && gs[m].names.includes(nmIts) && !gs[m].names.includes(nmOwn);
+        return h >= 0 && m === h + 1 && gs[h].names.includes(nmUser) && !gs[h].names.includes(nmIts) && gs[m].names.includes(nmIts) && !gs[m].names.includes(nmUser);
       };
       const apart = apartIn("indType") && apartIn("strategy");
       const words = !!refused.error && refused.error.includes("the machine's saved strategy") && refused.error.includes("another name");
       const load = nm => { $("indType").value = "saved:" + nm; $("indType").dispatchEvent(new Event("change")); flush(); $("indAdd").click(); flush(); return activeInds.find(x => x.key === "strategy" && x.saved === nm) || null; };
-      const dIts = load(nmIts), dOwn = load(nmOwn);
-      const loaded = !!dIts && !!dOwn && indSpec(dIts, 0, 10) === indSpec(dOwn, 0, 10) && savedEdited(dIts) === savedEdited(dOwn);
+      const dIts = load(nmIts), dUser = load(nmUser);
+      const loaded = !!dIts && !!dUser && indSpec(dIts, 0, 10) === indSpec(dUser, 0, 10) && savedEdited(dIts) === savedEdited(dUser);
       ok = before === true && marked && apart && words && loaded;
-      note = "before, as before " + before + " · the reply and the page say the machine's " + marked + " · a person's first and the machine's apart in the add row and the Strategy box " + apart + " (" + JSON.stringify(groups("strategy").map(g => g.label)) + ")"
-        + " · a person's save under the machine's name refused in words " + words + " (" + refused.error + ") · the machine's loads as a person's does " + loaded;
+      note = "before, as before " + before + " · the reply and the page say the machine's " + marked + " · the user's first and the machine's apart in the add row and the Strategy box " + apart + " (" + JSON.stringify(groups("strategy").map(g => g.label)) + ")"
+        + " · a save under the machine's name refused in words " + words + " (" + refused.error + ") · the machine's loads as the user's does " + loaded;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       activeInds.splice(n0); flush();
-      for (const nm of [nmIts, nmOwn]) { await post("/saved?do=delete&name=" + encodeURIComponent(nm), {}, false).catch(() => {}); }
+      for (const nm of [nmIts, nmUser]) { await post("/saved?do=delete&name=" + encodeURIComponent(nm), {}, false).catch(() => {}); }   // the user's ask deletes either: the list is the user's
       await savedLoad(); flush();
       $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); selectedTicker = tkWas; flush();
     }
@@ -12467,6 +12486,7 @@
     log(ok, NAME, note);
   });
 
+  // THE POSITION HELD (the RSI2 article's 10-bar exit): built in the editor - greyed in a buy line, a sell line's "held at
   // least 5 candles of 1 day" - and every closed trade the engine makes is sold at the open after its fifth close
   await step("the position's candles held: offered in a sell line only; a sell line held at least 5 candles of 1 day (not below 5) sells every trade at the open after its fifth close", async () => {
     const NAME = "the position's candles held: offered in a sell line only; a sell line held at least 5 candles of 1 day (not below 5) sells every trade at the open after its fifth close";
@@ -12508,6 +12528,7 @@
     log(ok, NAME, note);
   });
 
+  // IBS: added through the add row, drawn in its own pane, its served values where each candle closed in its own range,
   // by hand from the chart's candles; a rule reads it against a number
   await step("IBS through the add row: drawn in its own pane, its values (close - low) / (high - low) of the chart's own candles by hand, none where a candle has no range; a rule reads it against a number", async () => {
     const NAME = "IBS through the add row: drawn in its own pane, its values (close - low) / (high - low) of the chart's own candles by hand, none where a candle has no range; a rule reads it against a number";
@@ -12533,6 +12554,7 @@
     log(ok, NAME, note);
   });
 
+  // THE EFFORT HIGHLIGHT IS OFF BY DEFAULT (its two server passes over the history cost every chart): no request while off;
   // a click on its legend entry turns it on and the request appears
   await step("volume pane: the effort highlight is off by default - no request; a click on its legend entry turns it on and the request appears", async () => {
     const NAME = "volume pane: the effort highlight is off by default - no request; a click on its legend entry turns it on and the request appears";
@@ -12558,6 +12580,8 @@
     log(ok, NAME, note);
   });
 
+  // THE SIGNAL TEST TAKES A SWING READER'S OWN FILLS: a reader's trades are the chart's rectangles, so the
+  // "next open / this close" choice does not exist for it (a control appears only when it is needed); a MACD chip still has the choice.
   await step("signal test: a rule on the swings' turns brings its own fills - the fill box is not conjured for it, the request says close, and it stays for a chip that has no fill of its own", async () => {
     const n0 = activeInds.length, sigWas = signalIndId, tkWas = selectedTicker, skWas = $("strategy").value, dockWas = { ..._dockOpen };
     let ok = false, note = "";
@@ -12568,7 +12592,7 @@
       activeInds.push(swc, rd, md); flush();
       signalIndId = rd.id; $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();   // the select starts the test: its stock is the chart's, its request the reader's
       flush(); const cfgR = signalCfg(); const hiddenR = $("sigExec").style.display === "none";
-      const sideHidR = $("sigSide").style.display === "none" && cfgR && cfgR.side === "";
+      const sideHidR = $("sigSide").style.display === "none" && cfgR && cfgR.side === "";   // THE TEST'S SIDE: a reader brings its own side - no box, nothing sent
       signalIndId = md.id; flush(); const cfgM = signalCfg(); const shownM = $("sigExec").style.display !== "none";
       const sideWas = signalSide, sideShown = $("sigSide").style.display !== "none" && $("sigSide").value === signalSide && cfgM && cfgM.side === signalSide;
       const sides = ["short", "both", "long"].map(v => { signalSide = v; const c = signalCfg(); return c && c.side === v && _btS.url(...btArgs("signal", 0, 10, "1D")).includes("&side=" + v); });
@@ -12582,8 +12606,10 @@
     log(ok, "signal test: a rule on the swings' turns brings its own fills - the fill box is not conjured for it, the request says close, and it stays for a chip that has no fill of its own", note);
   });
 
+  // A TRADE ROW CLICK MOVES ONLY THE CHART'S PLACE: the trade's midpoint at the centre of the current span,
   // the bars their size, the backtest window and the scrubber untouched, the list's scroll kept, no selected state, ⟨ returns.
-  // 2026-08: the pin is the CHART state, the strategy is the PANEL state): the real x on the tested chip, and the picker set to none,
+  // LEAVING THE SIGNAL TEST KEEPS THE CHART (2026-09-14: the x on the signal badge closed the chart itself; since
+  // 2026-08 the pin is the CHART state, the strategy is the PANEL state): the real x on the tested chip, and the picker set to none,
   // end the test and leave the charted stock where it was.
   await step("signal test: removing its chip, or picking no signal, ends the test and keeps the chart and its stock", async () => {
     const n0 = activeInds.length, tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId;
@@ -12608,7 +12634,7 @@
     log(ok, "signal test: removing its chip, or picking no signal, ends the test and keeps the chart and its stock", note);
   });
 
-  await step("signal test takes its chip: picking a shown reader chip hides it (kept, faded) and the trades chip is on; picking another chip shows the first again and hides the second; picking none shows it again; closing the strategy pane brings the chip back and its trades row, reopening takes it again", async () => {
+  await step("signal test takes its chip: picking a shown reader chip hides it (kept, faded) and the trades chip is on; picking another chip shows the first again and hides the second; picking none shows it again; closing the strategy pane brings the chip back and its trades row, reopening takes it again", async () => {   // the test's trades ARE the reader's - drawn once; only while the pane is open
     const n0 = activeInds.length, tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId, panelWas = panelOpen;
     let ok = false, note = "";
     try {
@@ -12617,7 +12643,7 @@
       activeInds.push(swc, r1, r2); flush();
       $("sigPick").value = String(r1.id); $("sigPick").dispatchEvent(new Event("change", { bubbles: true })); flush();
       const a1 = r1.hide === true && r2.hide !== true && $("strategy").value === "signal" && signalIndId === r1.id && activeInds.some(x => x.key === "trades" && x.auto && !x.hide);
-      panelOpen = false; sigHideApply();
+      panelOpen = false; sigHideApply();                              // THE PANE CLOSED: the chip comes back, the pick is kept
       const closed = r1.hide !== true && r1.sigHid == null && signalIndId === r1.id && tradesLayer({ n: 5, c: [1, 2, 3, 4, 5] }, [{ inIdx: 0, outIdx: 1 }], []) === null;
       panelOpen = true; sigHideApply();                               // reopened: taken again
       const reopened = r1.hide === true && r1.sigHid === true;
@@ -12632,9 +12658,10 @@
     log(ok, "signal test takes its chip: picking a shown reader chip hides it (kept, faded) and the trades chip is on; picking another chip shows the first again and hides the second; picking none shows it again; closing the strategy pane brings the chip back and its trades row, reopening takes it again", note);
   });
 
+  // ONE PATH FOR EVERY STRATEGY CHANGE (2026-09-14: the trade badge went missing; the whole family of bugs fixed): the
   // trades chip was made by the select alone; now the select, the picker and the tested chip x all sync the strategy auto chips.
   await step("strategy: one path for every change - the Signal test entered through the picker brings the trades chip, the tested chip x ends the test and takes it, a new pick brings it back", async () => {
-    const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId;
+    const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId;   // the chips the user added; the auto ones re-sync with the strategy at the end
     const tradesChip = () => activeInds.some(d => d.key === "trades" && d.auto);
     let ok = false, note = "";
     try {
@@ -12658,6 +12685,7 @@
     log(ok, "strategy: one path for every change - the Signal test entered through the picker brings the trades chip, the tested chip x ends the test and takes it, a new pick brings it back", note);
   });
 
+  // THE BUY / SELL RULES IN THE SIGNAL TEST: the picker offers the rule like the swing strategies, and the test's
   // trades are the chart's own run of the same rule - the same engine call, held equal here trade for trade
   await step("signal test: the buy / sell rules are offered in the picker; picked, the test runs them with no fill or side choice of its own, and its trades are the chart's trades of the same rule, entry and exit day and price", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId, viewWas = { ...view };
@@ -12678,7 +12706,7 @@
       const [bt, ch, cs] = await Promise.all([fetch(_btS.url(...btArgs("signal", a, b, "1D"))).then(r => r.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + win + "&ind=" + encodeURIComponent(cfg.spec)).then(r => r.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + win).then(r => r.json())]);
       if (bt.error || ch.error || cs.error) { throw new Error(bt.error || ch.error || cs.error); }
       const C = cs.candles;                                                       // the chart's candles over the window: a rect's bar -> the candle's moment
-      const at = t => C.findIndex(c => c.t <= t && t < c.tEnd);
+      const at = t => C.findIndex(c => c.t <= t && t < c.tEnd);                 // THE CANDLE A FILL LIES IN (2026-11-10): a leg keeps its fill's own moment (0a4c656), the chart's box its candles - the same trade when the fill lies in the box's candle, at the same price
       const legs = bt.bt.legs.filter(x => x.inT >= C[0].tEnd && x.why !== "open").map(x => at(x.inT) + "|" + at(x.outT) + "|" + x.inPrice.toFixed(6) + "|" + x.outPrice.toFixed(6));   // THE CLOSED TRADES begun inside the window: an open trade is no fill - the test marks it at the window's last candle, the chart draws it to the last settled one, and the two ends part once the newest day is in the data (2026-10-14) - each side says "open" itself
       const rects = ch.rects[cfg.spec].filter(x => x.a > 0 && x.why !== "open").map(x => x.a + "|" + x.b + "|" + x.p0.toFixed(6) + "|" + x.p1.toFixed(6));
       const same = legs.length > 3 && legs.join() === rects.join();   // trades begun inside the window and closed (one held into the window is booked at its first day by the test)
@@ -12689,6 +12717,8 @@
     log(ok, "signal test: the buy / sell rules are offered in the picker; picked, the test runs them with no fill or side choice, and its trades are the chart's trades of the same rule", note);
   });
 
+  // THE SIGNAL TEST'S STOCK IS ITS OWN STATE (2026-09-14: the strategy panel at times saw no stock selected;
+  // no fallbacks): set from the chart when the test starts, moved by a pin while it runs, cleared when it ends; the
   // request, the readout and the chart's follow read it - never the chart's pin at request time.
   await step("signal test: its stock is its own - taken from the chart when the test starts, kept when the chart closes and shown again when it reopens, moved by a pin while the test runs, dropped when the test ends", async () => {
     const back = await stage({ chart: ID.AAPL, panels: ["strategy"] });   // the step's own stage (self-contained)
@@ -12831,6 +12861,7 @@
       const saysEnd = E.valued === lastEq && svText.startsWith("valued through " + nyLabel(lastEq)) && E.filledAfter === fillsAfter
         && (fillsAfter ? E.valued < E.t1 && svText.includes(" · " + fillsAfter + " trade" + (fillsAfter === 1 ? "" : "s") + " filled after it") : !svText.includes("filled after"));
       const whole1 = !!sv && sv.clientWidth > 0 && sv.scrollWidth <= sv.clientWidth;   // not cut: its words fit its slot at the pane's width
+      // EACH ROW AFTER THE VALUES' END SAYS SO, WHERE IT IS READ: the list's marked rows are as many as the reply's count and the head's, each saying it in words
       await until(() => { flush(); return document.querySelectorAll("#tradesList .trow[data-t0]").length === E.bt.legs.length; }, 60000);
       const marked = [...document.querySelectorAll("#tradesList .trow[data-after]")];
       const markSaid = marked.every(r2 => /after the values' end|not yet valued/.test(r2.querySelector(".tmeta").textContent) && (r2.title || "").includes("after the values' end"));
@@ -12916,6 +12947,7 @@
     log(ok, "a trade click keeps the view's width: after a period press, a restored window and a loaded strategy, the size free and locked, the click lays as many slots of the view's size as the view held", note);
   });
 
+  // THE BENCHMARK STARTS WHERE THE NAME STARTS (2026-09-13: buy and hold was at times missing): served,
   // through the same request the panel makes, for a name whose first bar lies inside the window.
   await step("signal test: a name listed after the window's first day still gets its buy & hold line and drawdown, from its first priced day", async () => {
     let ok = false, note = "";
@@ -12934,6 +12966,7 @@
     log(ok, "signal test: a name listed after the window's first day still gets its buy & hold line and drawdown, from its first priced day", note);
   });
 
+  // THE TRADE STRIP, THE FAMILY (the family, not a single case): the band belongs to the
   // trade rectangle, whatever drew it - two reader chips and the Signal test's own trades make three rows; the colour follows the
   // sign; the intensity is relative to each source's largest trade on screen, never below half.
   await step("trade strip: every trade rectangle lays a green or red band along the bottom, one row per source - each reader chip and the Signal test's trades - the intensity relative to the source's largest trade, its percentage above it where it fits", async () => {
@@ -12953,6 +12986,7 @@
       const srcs = new Set(strips.map(st => st.src)), ys = new Set(strips.map(st => st.y));
       const colourOk = strips.every(st => st.fill === (st.pct >= 0 ? "#13c08a" : "#f0455a")), floorOk = strips.every(st => st.op >= 0.5 - 1e-9 && st.op <= 1 + 1e-9);
       const fullOk = [...srcs].every(src => { const g = strips.filter(st => st.src === src); const mx = Math.max(...g.map(st => Math.abs(st.pct))); return g.some(st => Math.abs(Math.abs(st.pct) - mx) < 1e-9 && st.op > 0.999); });   // each source's largest trade is full intensity
+      // THE STRIP'S NUMBER (the room around the band is the gate, not the band's width): every band carries its percentage just above itself, in its colour, centred on it; a number is dropped only when it would overlap the one drawn to its left on the same row; rows stack 14 px apart
       const lbls = [...document.querySelectorAll("#priceChart text.tstripLbl")].map(el => ({ src: el.getAttribute("data-src"), pct: +el.getAttribute("data-pct"), x: +el.getAttribute("x"), y: +el.getAttribute("y"), fill: el.getAttribute("fill"), txt: el.textContent }));
       const fmt = v => (v >= 0 ? "+" : "") + v.toFixed(1) + "%", tw = st => fmt(st.pct).length * 5.4;
       const cxOf = st => { const c = st.x + st.w / 2, w2 = tw(st), W = $("priceChart").getBoundingClientRect().width, totOf = (strips.filter(s2 => s2.src === st.src).reduce((m, s2) => m * (1 + s2.pct / 100), 1) - 1) * 100, totW = ("\u03a3 " + fmt(totOf)).length * 6.2; return Math.min(Math.max(c, PLOT_PL + w2 / 2), W - 3 - totW - 12 - 4 - w2 / 2); };   // where the chart puts a band's number: centred on it, kept inside the pane and short of the row's sum and its 12 px source square (2026-09-21)
@@ -12963,14 +12997,18 @@
       const numOk = perBand && perLbl && txtOk && lbls.length === want.size && wideOk;
       const numWhy = numOk ? "" : " [per band=" + perBand + " per label=" + perLbl + " text=" + txtOk + " wide=" + wideOk + " first miss=" + JSON.stringify((strips.find(st => want.has(st) ? lblOf(st).length < 1 : lblOf(st).some(lb => nearBand(lb) === st)) || lbls.find(lb => !nearBand(lb) || !want.has(nearBand(lb)) || lb.txt !== fmt(lb.pct)) || null)) + "]";   // at least every band that holds its own number
       const ysSorted = [...ys].sort((p2, q2) => q2 - p2), pitchOk = ysSorted.every((v, i) => i === 0 || Math.abs(ysSorted[i - 1] - v - 14) < 1e-6);
+      // THE ROW'S TOTAL: per row, the product of (1 + band %) over the bands drawn, minus one, right of the bands in the price gutter
       const tots = [...document.querySelectorAll("#priceChart text.tstripTot")].map(el => ({ src: el.getAttribute("data-src"), pct: +el.getAttribute("data-pct"), x: +el.getAttribute("x"), y: +el.getAttribute("y"), txt: el.textContent, anchor: el.getAttribute("text-anchor") }));
-      const totOk = tots.filter(t2 => t2.txt !== "no trades here").length === srcs.size && [...srcs].every(src => { const want = (strips.filter(st => st.src === src).reduce((m, st) => m * (1 + st.pct / 100), 1) - 1) * 100; const t = tots.find(t2 => t2.src === src); const rowY = Math.min(...strips.filter(st => st.src === src).map(st => st.y)); return !!t && Math.abs(t.pct - want) < 1e-9 && t.txt === "\u03a3 " + fmt(want) && Math.abs(t.x - ($("priceChart").clientWidth - 3)) < 1e-6 && t.anchor === "end" && Math.abs(t.y - (rowY - 2)) < 1e-6 && lbls.filter(lb => lb.src === src).every(lb => lb.x + fmt(lb.pct).length * 5.4 / 2 <= t.x - t.txt.length * 6.2 - 4 + 1e-6); });   // END-anchored at the pane's edge, every band number of the row ends left of it
+      const totOk = tots.filter(t2 => t2.txt !== "no trades here").length === srcs.size && [...srcs].every(src => { const want = (strips.filter(st => st.src === src).reduce((m, st) => m * (1 + st.pct / 100), 1) - 1) * 100; const t = tots.find(t2 => t2.src === src); const rowY = Math.min(...strips.filter(st => st.src === src).map(st => st.y)); return !!t && Math.abs(t.pct - want) < 1e-9 && t.txt === "\u03a3 " + fmt(want) && Math.abs(t.x - ($("priceChart").clientWidth - 3)) < 1e-6 && t.anchor === "end" && Math.abs(t.y - (rowY - 2)) < 1e-6 && lbls.filter(lb => lb.src === src).every(lb => lb.x + fmt(lb.pct).length * 5.4 / 2 <= t.x - t.txt.length * 6.2 - 4 + 1e-6); });   // END-anchored at the pane's edge (2026-09-16: it was cut off), every band number of the row ends left of it
+      // THE RED RUNS COLLAPSE (consecutive reds merge whether or not they touch): no two neighbouring bands of a row are both red - a streak is one band, its data-n the trades it holds
       const noRedRun = [...srcs].every(src => { const g = strips.filter(st => st.src === src).sort((p2, q2) => p2.x - q2.x); return g.every((st, i) => i === 0 || (g[i - 1].pct < 0) !== (st.pct < 0)); });   // 2026-09-21: gains merge like losses - with the switch on, neighbours in a row always differ in colour
+      // THE SWITCH (on / off, as the gains): a legend checkbox on the price pane; off = every trade its own band, the totals unchanged
+      // WHICH SUM IS WHICH (2026-09-21): every total has a square in its source chip's colour before it and names the chip on hover
       const tots_ = [...document.querySelectorAll("#priceChart text.tstripTot")], sq_ = [...document.querySelectorAll("#priceChart rect.tstripSrc")];
       for (const el of tots_) { el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); }   // HOVERED (2026-11-01): a source's name is read when it is shown (sourceLabel), never baked into the drawing
       const srcOk = tots_.length > 0 && sq_.length === tots_.length && tots_.every(el => { const q2 = sq_.find(r2 => r2.getAttribute("data-src") === el.getAttribute("data-src")), key2 = el.getAttribute("data-src"), chip = activeInds.find(d2 => "chip" + d2.id === key2), ttl = el.parentNode.querySelector("title");
         return !!q2 && !!ttl && ttl.textContent.length > 0 && (!chip || (q2.getAttribute("fill") === chip.color && ttl.textContent === indLabel(chip))) && +q2.getAttribute("x") + 8 <= +el.getAttribute("x") - el.getComputedTextLength() + 2; });
-      const sw_ = () => document.querySelector("#priceChart text.tstripSw");
+      const sw_ = () => document.querySelector("#priceChart text.tstripSw");   // the switch sits by the sum, right-aligned above the top row's total
       const totsOn = [...document.querySelectorAll("#priceChart text.tstripTot")].map(el => el.getAttribute("data-src") + el.textContent).sort().join("|"), nOn = document.querySelectorAll("#priceChart rect.tstrip").length, wasOn = _stripMerge === true && !!sw_() && sw_().textContent.startsWith("\u2611");
       const waitOn = [...document.querySelectorAll("#priceChart text.tstripTot")].filter(el => /\u2026/.test(el.textContent)).map(el => el.getAttribute("data-src") + el.textContent);   // a total on its way at the first read, if any (the note names it)
       sw_().dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
@@ -12991,6 +13029,8 @@
     log(ok, "trade strip: every trade rectangle lays a green or red band along the bottom, one row per source - each reader chip and the Signal test's trades - the intensity relative to the source's largest trade, its percentage above it where it fits", note);
   });
 
+  // THE LEG IS THE ONE TRUTH (2026-09-13: "+1.0% · open" running three months past a window that ended 2023-05-05,
+  // "·stop" on a reader's own exits with no stop set). A leg ends on the day of its fill, at
   // its fill, for a reason (signal / stop / time / open at the window's end); the chart and the list read the leg as it is.
   await step("trades layer: a box ends on the leg's own last day - an open leg at a past window end ends there, not at the chart's last bar - and carries why; the sell mark only for a closed leg", async () => {
     const back = await stage({ panels: ["strategy"] });   // the step's own stage (self-contained)
@@ -13091,6 +13131,7 @@
     log(ok, "prediction: the panes wear the net's answer, the split is the same frame twice, conjured only with a ledger", note);
   });
 
+  // 15g2 — THE WORLD UNIVERSE ON THE TREEMAP (no name omitted by market capital: every atom is there for a reason).
   // Through the REAL universe select. Asserts: (a) every row of the frame is drawn exactly once (tile, or inside a
   // collapsed mass) — the frame's rows are the day's SERVED membership less the names with no value for the
   // tiling/colour metric (the map's standing "null never draws" law), the macro atoms among them; (b) the
@@ -13243,7 +13284,7 @@
     for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
     panelOpen = false; 
     $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); flush();
-    const unheldWas = $("mapUnheld").checked; if (!unheldWas) { $("mapUnheld").click(); }
+    const unheldWas = $("mapUnheld").checked; if (!unheldWas) { $("mapUnheld").click(); }   // THE NOT-IN-THE-TREE BOX ON (off by default): every served atom is drawn when the box is on; off, the names the tree never held are not drawn - the known state for this count, handed back below
     $("sizeMetric").value = "marketcap"; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true })); flush();
     $("mapUniverse").value = "world"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const curWasW = _cur.map; paneSet("map", _calT.post[_KD - 1]); paint();                                                                // the cursor on the last KEPT day: at the live edge during a session the day under way is not yet a kept day (found 2026-10-21 15:11 UTC, the US session open)
@@ -13273,7 +13314,11 @@
         served.length + " served on " + dates[i2] + ", " + rowsN + " with values, " + on.size + " drawn (once each=" + drawnOnce + "; " + legH + " not in the tree this window, the box on for the count) · " + macroOn.length + "/" + macroValued.length + " valued macro atoms drawn" + (macroNull.length ? " (" + macroNull.length + " without a value that day: " + macroNull.join(",") + ")" : "") + " · fundamentals greyed with their reason=" + greyed +
         " · size→dollar volume=" + sizeOk + " · world tree=" + worldTree + " · S&P restores the options=" + back + (stillOn ? " · at the budget's end still waiting on: " + stillOn : ""));
   });
+  // A MEASURE THE UNIVERSE CANNOT GIVE IS SAID, NEVER HIDDEN (2026-12-16: market cap seemed removed): under a universe that
   // holds funds the fundamentals stay in both menus, greyed, each with the universe's reason in its own words; a menu standing on one moves to
+  // the measure every atom has and the move is said at that menu, laid outside the flow; the next press in the pane (a tile) takes the words away
+  // and leaves the menus as they are, a second move says them again; a choice of a measure takes the menu's words away;
+  // back on the S&P 500 the options are as before, the words gone, and the map draws by market cap when it is chosen.
   await step("treemap: a measure the universe cannot give stays in its menu with its reason, and the menu's move off it is said at the menu", async () => {
     let ok = false, note = "";
     const was = { uni: $("mapUniverse").value, grp: $("mapGroup").value, size: $("sizeMetric").value, color: $("colorMetric").value }, dockWas = { ..._dockOpen }, panelWas = panelOpen;
@@ -13295,17 +13340,17 @@
       const stood = said() === words0;   // the frame after: the words stand
       const tile = $("map").querySelector("g.leaf");
       if (tile) { tile.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); } paint();
-      const pressClears = !!tile && said() === "" && $("sizeMetric").value === "dollarvol" && $("colorMetric").value === "return";
+      const pressClears = !!tile && said() === "" && $("sizeMetric").value === "dollarvol" && $("colorMetric").value === "return";   // the next press in the pane takes them away; both menus keep their values
       set("mapUniverse", "sp500"); set("sizeMetric", "marketcap"); set("colorMetric", "pe"); set("mapUniverse", "sp500macro"); paint();
       const again = said() === words0;   // a second move is said again
       set("sizeMetric", "return"); paint();
-      const choseClears = said() === colorWords && Math.abs(box($("mapMoved")).left - box($("colorMetric")).left) < 1;
+      const choseClears = said() === colorWords && Math.abs(box($("mapMoved")).left - box($("colorMetric")).left) < 1;   // a choice takes that menu's words away; the colour's stay, at the colour's menu
       set("mapUniverse", "sp500"); paint();
       const giveBack = [...FUND_METRICS].every(k => optsSay(k, null)) && said() === "" && box($("mapMoved")).height === 0;
       set("sizeMetric", "marketcap");
       const drawn = await mapFrameIs(() => { paint(); return mapStamp("size") === "marketcap" && $("map").querySelectorAll("g.leaf").length > 400; }, 120000);
       ok = inList && moved && saidAt && stood && pressClears && again && choseClears && giveBack && drawn && said() === "";
-      note = "in the list, greyed with the reason=" + inList + " · moved to dollar volume / return=" + moved + " · said at the menu=" + saidAt + " ('" + words0.replace(/\n/g, " | ") + "', left " + Math.round(wb.left) + " vs the menu's " + Math.round(sb.left) + ", top " + Math.round(wb.top) + " vs the bar's bottom " + Math.round(bar.bottom) + ") · they stand=" + stood + " · a press on a tile clears them, the menus kept=" + pressClears + " · a second move says them again=" + again + " · a person's choice clears its words=" + choseClears + " · the S&P 500 gives them back=" + giveBack + " · drawn by market cap=" + drawn + " (" + mapStamp("size") + ", " + $("map").querySelectorAll("g.leaf").length + " tiles)";
+      note = "in the list, greyed with the reason=" + inList + " · moved to dollar volume / return=" + moved + " · said at the menu=" + saidAt + " ('" + words0.replace(/\n/g, " | ") + "', left " + Math.round(wb.left) + " vs the menu's " + Math.round(sb.left) + ", top " + Math.round(wb.top) + " vs the bar's bottom " + Math.round(bar.bottom) + ") · they stand=" + stood + " · a press on a tile clears them, the menus kept=" + pressClears + " · a second move says them again=" + again + " · a choice clears its words=" + choseClears + " · the S&P 500 gives them back=" + giveBack + " · drawn by market cap=" + drawn + " (" + mapStamp("size") + ", " + $("map").querySelectorAll("g.leaf").length + " tiles)";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally {
       set("mapUniverse", was.uni); set("mapGroup", was.grp); set("sizeMetric", was.size); set("colorMetric", was.color);
@@ -13320,6 +13365,7 @@
   // has data; (b) the REAL control — a click on a mass's header <text> under the `clusters` grouping must
   // land a "⌀… clusters" chart, and the watchlist button must hide (a synthetic name must
   // never be offered a path into watchlist.txt).
+  // RANKED BASKETS: the treemap grouped by rank on the measure, every N names one basket; a header charts it.
   await step("ranked baskets: the group option cuts the names by rank on the measure, highest first, every 20 one box (the last what is left); each box's names all rank above the next box's; the basket size box reshapes it; a header charts the basket's members", async () => {
     const gWas = $("mapGroup").value, nWas = $("rankN").value, dockWas = { ..._dockOpen }, selWas = selectedTicker, sliderWas = $("slider").value, sizeWas = $("sizeMetric").value;
     let ok = false, note = "";
@@ -13360,6 +13406,7 @@
     log(ok, "ranked baskets: every 20 names by the measure one box, highest first, the size box reshapes it, a header charts the basket", note);
   });
 
+  // A BASKET'S LINE AT INTRADAY SIZES: its value each minute, closes only, each session's last candle its daily point.
   await step("basket line at intraday sizes: a group average charted at 15 minutes has its close and open alone; bought and held, every 15-minute close is 100 x the mean of each member's own 15-minute close by then / its close on the group's first day (by hand); each session's last 15-minute close is that day's daily point", async () => {
     const tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, avgWas = $("groupAvg").value;
     let ok = false, note = "";
@@ -13383,7 +13430,7 @@
       let n = 0, bad = 0, badM = 0, mSeen = 0, nO = 0, badO = 0;
       const sessions = new Set();
       for (const [kc, c] of G.entries()) {
-        if (c.t >= bought && c.date < today) {
+        if (c.t >= bought && c.date < today) {   // ITS OPEN IS ITS OWN LINE'S, AT EVERY CANDLE (2026-11-04): 100 x the mean over the bought members of each member's open at this candle, or its last close before when it has no candle here, over its close on the group's first day
           const po = M15.map(C => { const own = C.find(x => x.t === c.t); if (own && own.o != null) { return own.o; } let v = null; for (const x of C) { if (x.t < c.t) { v = x.c; } } return v; });
           if (!po.some(v => v == null) && !bp.some(v => v == null)) { const wantO = 100 * po.reduce((acc, v, i) => acc + v / bp[i], 0) / mem.length; nO++; if (c.o == null || Math.abs(c.o - wantO) > 1e-6 * wantO) { badO++; } }
         }
@@ -13406,6 +13453,7 @@
     log(ok, "basket line at intraday sizes: its close and open alone, every 15-minute close by hand from the members' own", note);
   });
 
+  // A GROUP CHARTED AGAIN FROM THE STORE (2026-10-27, an MU circle: the members' lines gone, the generic title): the same recipe under a
   // new record, the reply already held - THE SERVED FACTS ARE THE REPLY'S, so nothing has to land again for the title and the lines.
   await step("a group charted again from the store: the same recipe under a new record draws its served title and its members' lines", async () => {
     const tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
@@ -13434,6 +13482,7 @@
     log(ok, "a group charted again from the store: the same recipe under a new record draws its served title and its members' lines", note);
   });
 
+  // A CIRCLE'S CHART SCROLLS BACK PAST ITS BIRTH (2026-10-29, a drag on the ⌀VLO circle that stopped two days back): the drag's left
   // wall is the series' first candle, SERVED - a ⌀ group's line has its past before its birth, so its first candle is the line's own,
   // never the birth; "start" lands on that candle.
   await step("a circle's chart scrolls back past its birth: the drag's wall is the line's served first candle, and start lands on it", async () => {
@@ -13467,6 +13516,7 @@
     log(ok, "a circle's chart scrolls back past its birth: the drag's wall is the line's served first candle, and start lands on it", note);
   });
 
+  // THE PANE DRAWS THE WINDOW'S SLOTS, LANDED OR NOT (2026-10-29, a window that dilated while a stretch loaded): the bar space is the
   // slots of the size's own list across the stretch asked; a drag past the loaded stretch keeps the window's slot count on screen with
   // the slots still on their way empty, and the landing fills them without moving the axis; every drawn candle sits at its slot's start.
   await step("a window never dilates: dragged past the loaded stretch it keeps its slot count while the candles are on their way, the landing moves no axis, every candle sits at its slot", async () => {
@@ -13502,6 +13552,7 @@
     log(ok, "a window never dilates: dragged past the loaded stretch it keeps its slot count while the candles are on their way, the landing moves no axis, every candle sits at its slot", note);
   });
 
+  // THE AXES AS IBKR SHOWS THEM (right side, all three): the price labels on the right at round steps with two
   // decimals, the window's last close tagged on the axis with a dotted line across in the move's colour, the time axis in tiers - a tick
   // names the smallest unit that turned since the tick before - and the crosshair as tags on both axes.
   await step("the axes as IBKR shows them: price labels on the right at round steps with two decimals, the last close tagged on the axis with its line, the time axis in tiers naming the smallest unit that turned, the crosshair as tags on both axes", async () => {
@@ -13546,6 +13597,7 @@
     log(ok, "the axes as IBKR shows them: price labels on the right at round steps with two decimals, the last close tagged on the axis with its line, the time axis in tiers naming the smallest unit that turned, the crosshair as tags on both axes", note);
   });
 
+  // THE EVENTS FEED IS RESOLVED AT THE EDGE (2026-10-29, the Events pane: Amazon's earnings under whole market, none under S&P 500, the row
   // a plain symbol): the server stamps each earnings and dividend row with the id of the security holding its symbol today; the pane
   // filters by id, labels by the record's name and charts on click.
   await step("events: an S&P name's confirmed earnings show under S&P 500, by its security id, with its name and a chart link", async () => {
@@ -13577,6 +13629,7 @@
     } finally { back(); }
   });
 
+  // A BASKET TRADED AT AN INTRADAY SIZE: a rule on a group average at 15 minutes buys and sells its members together.
   await step("basket traded at an intraday size: a MACD cross rule on a group average at 15 minutes - drawn, no refusal; every entry is the candle after an up-cross of the served MACD on the line, every exit after a down-cross; a trade's % by hand from the members' own 15-minute candles: equal at the entry candle's open, back to equal at every next open it holds through (rebalanced each candle), sold at the exit candle's open", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
     let ok = false, note = "";
@@ -13606,6 +13659,7 @@
         const ta = Lc[x.a].t, tb = Lc[x.b].t, ea = openAt.map(m => m.get(ta)), eb = openAt.map(m => m.get(tb)), ks = [];
         for (let k = x.a; k <= x.b - 2; k++) { ks.push(k); }       // the decisions it holds through: each candle's end from its entry candle's to the one before the exit's
         if (ea.some(v => v == null) || eb.some(v => v == null) || ks.some(k => closeAt.some(m => m.get(Lc[k].t) == null) || openAt.some(m => m.get(Lc[k + 1].t) == null))) { continue; }   // a member with no trade in a candle of the trade: not this check's case
+        // REBALANCED EACH CANDLE (a38e0fd: the trade follows its line): equal by value at the entry candle's open; at each decision it holds
         // through, back to equal at the next open - a buy for the value short of 1/n of its worth at the decision's closes, a sale of the shares over it
         const q = ea.map(v => (1 / mem.length) / v); let cash = 0;
         for (const k of ks) {
@@ -13700,6 +13754,7 @@
       // HIT-TEST: elementFromPoint at the label's center must resolve to the header text, and the
       // click is dispatched ON THE HIT. A synthetic dispatch on the element itself bypasses
       // pointer-events entirely — .sector-label{pointer-events:none} shipped invisible to exactly
+      // that kind of check while eating every human click on depth-1 headers.
       $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
       // LAYOUT NORMALIZATION (2026-08-29): this check asserts header CLICKABILITY, but its pass rode on the
       // INHERITED dock splits — with enough panels open the map narrows until every tight-core block is under
@@ -13734,7 +13789,7 @@
         paint();
         const served = sv.members ? sv.members.slice().sort().join(",") : "";
         const drawn = dat.leaves().filter(L => L.data && L.data.row).map(L => L.data.row.s.t);
-        const same = served.length > 0 && served === want.slice().sort().join(",") && sv.members.length === dat.data.cnt && drawn.every(t => sv.members.includes(t));
+        const same = served.length > 0 && served === want.slice().sort().join(",") && sv.members.length === dat.data.cnt && drawn.every(t => sv.members.includes(t));   // THE SERVED MEMBERS ARE THE BOX'S (2026-10-26: another circle's line under a box's name): the recipe names the tree by its key, the server resolves that tree and no other - its names at the tree's moment, the box's count, every tile it draws
         const titled = /\d+ names as of [^,\u00b7]+, /.test($("stockRange").textContent);   // the title names what was served - N names and the averaging - never the box's label (the header the page drew from the reply)
         const ok = key.startsWith("⌀") && ci && ci.synth && sv.members && sv.members.length >= 2 && ci.name.includes("cluster") && same && titled;   // the mass's FULL membership, named for the window it was cut over
         if (ci) { delete INSTR[key]; }
@@ -13908,6 +13963,7 @@
   // scrubbed map is exactly the ÷cluster badge mistake), and under "co-move weight" the AREA RATIO
   // equals the WEIGHT RATIO (the min-max normalisation every other metric uses would stretch any band
   // onto 100:1 — dramatic and false for a metric whose point is "this is the share being subtracted").
+  // 15k2b - EQUAL TILES DRAW EVERY VALUED NAME (2026-09-08: playing with the spectrum alignment as the measure, whole frames
   // lost most of their names - a 0 alignment (no EMA pair bullish, a sell-off's fact) was treated as "no tile" - and the survivors'
   // tiles ballooned). Law: under equal tiles a zero or a negative is a rank, never a missing tile; the drawn count equals the names
   // with both a measure and a colour value. Alignment also declares zero a real value, so the area mode keeps them too.
@@ -13935,7 +13991,8 @@
     log(okEq && okArea, "equal tiles draw every valued name: a zero measure is a rank, not a missing tile", note);
   });
 
-  // view... i prefer the treemap's old way but i want the tiles to be the same size more or less").
+  // 15k3 - EVEN KEEPS THE MOSAIC (2026-09-01: the whole-column cell grid changed the view too much;
+  // the treemap's old way, its tiles about the same size).
   // Nested squarify territories, each block an internal grid, a feedback pass bending block weights until
   // cell areas agree map-wide. The contract: EXACTLY uniform within each block, uniform ACROSS blocks
   // within a bounded area ratio, and the reach law (every territory's header spans its box, its whole name on hover).
@@ -13958,7 +14015,7 @@
     const areas = [...byBlock.values()].map(ms => (ms[0].x1 - ms[0].x0) * (ms[0].y1 - ms[0].y0));
     const spread = Math.max(...areas) / Math.min(...areas);
     const hdrs = [...$("map").querySelectorAll("g.hdr")].map(g => ({ d: d3.select(g).datum(), tx: g.querySelector("text"), strip: g.querySelector("rect.hdrstrip"), ti: g.querySelector("title") }));
-    const bare = hdrs.filter(h => !h.tx.textContent.trim()).length;
+    const bare = hdrs.filter(h => !h.tx.textContent.trim()).length;                 // the text the room left: number-only is not silent (the number outranks the name in a narrow box)
     const noName = hdrs.filter(h => !(h.tx.querySelector("tspan").textContent || "").trim()).length;
     const reached = hdrs.filter(h => !!h.strip && !!h.ti && Math.abs(+h.strip.getAttribute("width") - (h.d.x1 - h.d.x0)) < 0.5 && +h.strip.getAttribute("height") > 0 && (h.d.data.container || h.ti.textContent.startsWith(String(h.d.data.label != null ? h.d.data.label : h.d.data.name)))).length;
     const owned = hdrs.length > 0 && reached === hdrs.length;                         // WHAT EXISTS IS REACHABLE: every territory's header spans its box and says its whole name on hover, whatever its text had room for
@@ -14018,6 +14075,7 @@
     log(ok, "RS metrics: served, offered, honest nulls", "menu=" + inMenu + " fmt=" + pct + " · rscrowd " + vals.length + " names, " + nulls + " with no crowd (null) · rsrsp " + rvals.length + " values, finite=" + rfin);
   });
 
+  // 15h - SYNC IS A BUTTON (replacing the 2026-09-01 checkbox): every pane keeps its own date; moving one moves no
   // other; the timeline marker follows the last pane touched; pressing sync puts every pane at the date set last; nothing disables.
   await step("sync is a button: each slider its own, sync puts every pane at the date set last", async () => {
     const sldWas = $("slider").value, cmWas = $("cmSlider").value;
@@ -14160,9 +14218,11 @@
     log(ok, "the header at the instance's moment: it says where a still clock stands, and names no moment after it", note);
   });
 
-  // report: the header ate a third of the screen). Asserts in the unit the user sees — dock pixels
+  // 16d — compact header: the REAL toggle must actually give the charts the height (on a laptop
+  // the header ate a third of the screen). Asserts in the unit the user sees — dock pixels
   // gained — not on class names alone; and the flag must reach the save payload (the fund lesson:
   // a persisted key that doesn't round-trip silently undoes itself on every refresh).
+  // THE DOCK, PHASE 2 (Visual Studio-style panes): the tree's moves by hand, then a real drag of a tab.
   await step("dock: the layout's moves by hand (a pane beside another, at the window's edge, taken out with its home, a split of one collapsing); then the Chart tab dragged onto the treemap's right edge sits beside it, the layout saved; the chart closed and reopened comes back there; reset layout restores the treemap above the chart", async () => {
     const treeWas = JSON.parse(JSON.stringify(_dockTree)), openWas = { ..._dockOpen }, tkWas = selectedTicker;
     let ok = false, note = "";
@@ -14226,6 +14286,7 @@
     log(ok, "dock: a pane's tab drags beside another, the layout is saved, a closed pane reopens where it was, reset restores the default", note);
   });
 
+  // FOLDED PANES AND READABLE PANES (2026-10-07, a laptop): a pane's controls fold behind its tab bar; QQQ never a thin strip.
   await step("folded panes: the fold on the Chart tab hides the chart's second control row (its first stays) and the chart's panes gain the height; on the Treemap tab the time controls alone stay and the map gains; both persist; in a short chart QQQ's pane keeps a readable height (110 px), the body scrolling", async () => {
     const dockWas = { ..._dockOpen }, tkWas = selectedTicker, foldWas = { ..._paneFold }, qqqWas = $("showNdq").checked, treeWas = JSON.parse(JSON.stringify(_dockTree));
     let ok = false, note = "";
@@ -14539,9 +14600,10 @@
   });
   // A PAGE WHOSE START WAITS ON A PERSON SAYS SO (a machine with no price key: the server's reply of the moment carries person, as its failure
   // was born - a setting Missing): a second window whose transport answers every read so. While it lasts: the words where its body will be,
+  // above them that the page waits on you and below that it goes on by itself once it is done - never that nothing needs to be done; its
   // start asked again by itself. Answered: alive by itself, the body and the line gone.
-  await step("a page whose start waits on a person says so where its body will be: the server's words, that the page waits on a person and goes on by itself once it is done - never that nothing needs to be done - asked again by itself, and alive by itself once answered", async () => {
-    const NAME = "a page whose start waits on a person says so where its body will be: the server's words, that the page waits on a person and goes on by itself once it is done - never that nothing needs to be done - asked again by itself, and alive by itself once answered";
+  await step("a page whose start waits on a person says so where its body will be: the server's words, that the page waits on you and goes on by itself once it is done - never that nothing needs to be done - asked again by itself, and alive by itself once answered", async () => {
+    const NAME = "a page whose start waits on a person says so where its body will be: the server's words, that the page waits on you and goes on by itself once it is done - never that nothing needs to be done - asked again by itself, and alive by itself once answered";
     let ok = false, note = "", P = null, holding = true;
     const words = "no dataset yet: sync failed: the setting RIG_KEY is not given: put RIG_KEY=... in the rig's file (the suite)";
     const asked = {}, file = /^\/(?:index\.html|core\.js|npm\/|favicon)/;
@@ -14569,7 +14631,7 @@
       holding = false;
       const alive = await by(() => { P.flush(); return !!P._life && P._edge > 0 && P.viewStood() && !P.document.getElementById("askHeld") && !P.document.getElementById("startHeld") && !P.eval("pageRelease()").held.length; }, 90000);
       ok = said && notIdle && again && alive && !crash();
-      note = "the body says the words, that the page waits on a person and goes on by itself " + said + " (" + JSON.stringify(B) + ") · never that nothing needs to be done " + notIdle + " · asked again by itself " + again + " (" + JSON.stringify(asked) + ") · answered: alive by itself, the body and the line gone " + alive + " · nothing uncaught " + !crash() + (crash() ? " (" + crash().slice(0, 200) + ")" : "");
+      note = "the body says the words, that the page waits on you and goes on by itself " + said + " (" + JSON.stringify(B) + ") · never that nothing needs to be done " + notIdle + " · asked again by itself " + again + " (" + JSON.stringify(asked) + ") · answered: alive by itself, the body and the line gone " + alive + " · nothing uncaught " + !crash() + (crash() ? " (" + crash().slice(0, 200) + ")" : "");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { holding = false; if (P) { try { P.close(); } catch (e) {} } }
     log(ok, NAME, note);
