@@ -179,6 +179,10 @@ def _selftest():
     saved = {n: os.environ.pop(n, None) for n in NAMES}
     try:
         root = Path(scratch.folder(prefix="settings-rig-"))
+
+        def words_of(said):
+            """A message's own words: the place it names taken out, so a value looked for is never found in the scratch folder's random name."""
+            return said.replace(str(root), "")
         try:
             get("SEC_CONTACT", root)
             check("a setting in neither place is Missing", False, "no error")
@@ -206,7 +210,7 @@ def _selftest():
                 except Bad as e:
                     said_.append(str(e))
             check("a line that is not NAME=value, a comment or a blank line is refused by held and in_file alike, naming the file and its line's number, never its words (%d)" % k_,
-                  all(str(root / "bad.env") in x and "line 4" in x and "zqzq" not in x for x in said_), said_)
+                  all(str(root / "bad.env") in x and "line 4" in x and "zqzq" not in words_of(x) for x in said_), said_)
         check("held: no file = nothing", held(root / "none.env") == {})
         check("without: no setting is left, everything else is", without({"POLYGON_API_KEY": "a", "SEC_CONTACT": "b", "PATH": "p"}) == {"PATH": "p"})
         try:
@@ -224,7 +228,7 @@ def _selftest():
                 check("%s given unreadable words is Bad (%s)" % (name, words), False, "read as a value: %r" % (got,))
             except Bad as e:
                 check("%s given unreadable words is Bad, naming the setting and its place and saying %s, never the value" % (name, words),
-                      name in str(e) and str(root / ".env") in str(e) and words in str(e) and text not in str(e), str(e))
+                      name in str(e) and str(root / ".env") in str(e) and words in str(e) and text not in words_of(str(e)), str(e))
         (root / ".env").write_text("", encoding="utf-8")
         check("not given, each setting with a default is its default, read: LISTEN this computer only, FOLLOW no remote, RING_HOURS nothing kept",
               (get("LISTEN", root), get("FOLLOW", root), get("RING_HOURS", root)) == ("127.0.0.1", None, 0.0), (get("LISTEN", root), get("FOLLOW", root), get("RING_HOURS", root)))
