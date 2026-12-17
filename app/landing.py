@@ -371,26 +371,26 @@ def _another_address(chk, until, serve, a_dir, b_dir, td, free_ports, answers_at
     """A LANDING WHOSE RELEASE IS GIVEN ANOTHER ADDRESS: started the way the supervisor starts a release (its environment holds what the machine's
     .env gives, settings.held; its folder holds no .env), it answers at that address on its own port; the front port, handed over at the old
     address, is let go and bound anew at the new one - never kept open where the setting no longer says. And the old way of binding every
-    address ("") is the same address as ORCHARD_HOST=0.0.0.0, so the first landing after ORCHARD_HOST was named takes the port with no gap."""
+    address ("") is the same address as APP_ADDRESS=0.0.0.0, so the first landing after APP_ADDRESS was named takes the port with no gap."""
     import socket
     import settings
     import threading
     s_ = socket.socket()
     s_.bind(("", 0))
     (td / "machine").mkdir(exist_ok=True)
-    (td / "machine" / ".env").write_text("ORCHARD_HOST=0.0.0.0\n", encoding="utf-8")
+    (td / "machine" / ".env").write_text("APP_ADDRESS=0.0.0.0\n", encoding="utf-8")
     given = settings.held(td / "machine" / ".env")                   # what Versions.machine_env hands a release
-    os.environ["ORCHARD_HOST"] = given["ORCHARD_HOST"]
+    os.environ["APP_ADDRESS"] = given["APP_ADDRESS"]
     try:
-        chk("a port bound at every address the old way (\"\") is at ORCHARD_HOST=0.0.0.0's address: the first landing after the setting is named shares the port", s_.getsockname()[0] == settings.get("ORCHARD_HOST"), s_.getsockname())
+        chk("a port bound at every address the old way (\"\") is at APP_ADDRESS=0.0.0.0's address: the first landing after the setting is named shares the port", s_.getsockname()[0] == settings.get("APP_ADDRESS"), s_.getsockname())
     finally:
-        os.environ.pop("ORCHARD_HOST")
+        os.environ.pop("APP_ADDRESS")
         s_.close()
     front, port_a, port_b = free_ports(3)
     srv_a = serve(a_dir, port_a, "--front", str(front), log_as="a2")
     srv_b = serve(b_dir, port_b, given=given, log_as="b2")
     code_a, code_b = ask(port_a, "/ping").code, ask(port_b, "/ping").code
-    chk("A RELEASE STARTED FROM A FOLDER WITH NO .ENV ANSWERS AT THE ADDRESS ITS STARTER HANDED IT: given ORCHARD_HOST=0.0.0.0, its own port answers at 127.0.0.1 and at the computer's network address; the old one, given none, at 127.0.0.1 alone",
+    chk("A RELEASE STARTED FROM A FOLDER WITH NO .ENV ANSWERS AT THE ADDRESS ITS STARTER HANDED IT: given APP_ADDRESS=0.0.0.0, its own port answers at 127.0.0.1 and at the computer's network address; the old one, given none, at 127.0.0.1 alone",
         not (b_dir / ".env").exists() and answers_at("127.0.0.1", port_b) and answers_at(net, port_b) and answers_at("127.0.0.1", front) and not answers_at(net, front) and not answers_at(net, port_a))
     replies, stop = [], threading.Event()
 

@@ -6,7 +6,7 @@ page loaded, with the page's clock; the page's first frame carries its open (cor
 end, the page before's unload, its first script, on the machine's clock). The page posts a frame, gzipped, to the server it was loaded
 from (POST /ring) whenever what it shows has changed and settled, never the same picture twice. The server keeps each browser's frames under ITS OWN state (paths.STATE /
 ring / pages / <browser>: the live server's under the live .local, the dev server's under the dev checkout's verify state), named by the
-server's clock and the page life, rolling over the hours the machine's settings give the ring (ORCHARD_RECORDING_HOURS; none given, nothing is kept). A browser is its own id, made once by the page and kept in its storage, so the
+server's clock and the page life, rolling over the hours the machine's settings give the ring (RECORDING_HOURS; none given, nothing is kept). A browser is its own id, made once by the page and kept in its storage, so the
 laptop's and the desktop's rings never mix; the browser's record (browser.json) says whose it is (the user agent, the address it posts
 from, first and last frame). "ring 15:26" is then read here, on the desktop, whichever machine's browser it was: `python ring.py show
 <browser> --at 15:26`, or app/ring.html in a browser, which lays the frame's panes out under the page's own stylesheet, exactly as drawn.
@@ -18,7 +18,7 @@ from, first and last frame). "ring 15:26" is then read here, on the desktop, whi
   turn(state=None)                                     THE RING'S TURN: every browser's frames older than the ring's hours gone, and a
                                                        browser whose ring then holds none gone with its record - run on the clock of the
                                                        server whose state it is (serve.py), whether anyone posts or not
-  length(hours=None) -> ms                             how long the rings keep: the machine's setting ORCHARD_RECORDING_HOURS, or the hours a rig names
+  length(hours=None) -> ms                             how long the rings keep: the machine's setting RECORDING_HOURS, or the hours a rig names
   keep(browser, t0, t1, dest)                          a span's frames - and the one the page stood on as it began - copied out, with their summaries
   summary(frame, prev=None) -> lines                  a frame for a person: when, what is shown, the controls that differ from the frame
                                                        before, the asks in flight, the errors, the panes
@@ -57,9 +57,9 @@ _TURNING = threading.Lock()  # a write and a turn of this process never meet: a 
 
 
 def length(hours=None):
-    """HOW LONG THE RINGS KEEP, ONE LENGTH FOR FRAMES AND VIDEO ALIKE (ms): the hours of use the machine's settings give them (ORCHARD_RECORDING_HOURS,
+    """HOW LONG THE RINGS KEEP, ONE LENGTH FOR FRAMES AND VIDEO ALIKE (ms): the hours of use the machine's settings give them (RECORDING_HOURS,
     0 when not given: nothing is kept), or the hours a rig names for a ring of its own making. A thing is written only while it would be kept."""
-    return (settings.get("ORCHARD_RECORDING_HOURS") if hours is None else hours) * HOUR
+    return (settings.get("RECORDING_HOURS") if hours is None else hours) * HOUR
 
 
 def root(state=None):
@@ -516,8 +516,8 @@ def _selftest():
             fails.append(what)
 
     gz = lambda o: gzip.compress(json.dumps(o).encode("utf-8"))
-    hours_was = os.environ.get("ORCHARD_RECORDING_HOURS")
-    os.environ["ORCHARD_RECORDING_HOURS"] = "4"                     # the machine's setting as this rig hands it to itself: a ring of four hours
+    hours_was = os.environ.get("RECORDING_HOURS")
+    os.environ["RECORDING_HOURS"] = "4"                     # the machine's setting as this rig hands it to itself: a ring of four hours
     with scratch.block() as td:
         now = int(time.time() * 1000)
         old = now - 5 * 60 * MIN
@@ -579,13 +579,13 @@ def _selftest():
                 check(True, "refused: %s (%s)" % (why, ex))
         check(who("127.0.0.1") == "local" and who("::1") == "local" and who("10.200.0.1") == "10.200.0.1", "who: loopback is local, another address itself")
         # THE RING'S LENGTH IS THE MACHINE'S SETTING, ONE FOR FRAMES AND VIDEO: none given, nothing is kept and nothing is written; a length given is the turn of both
-        os.environ.pop("ORCHARD_RECORDING_HOURS")
+        os.environ.pop("RECORDING_HOURS")
         z_ = Path(td) / "zero"
         none_f = write("b0", gz({"t": now}), page="p", now_ms=now, state=z_, ua="UA0", ip="192.0.2.9")
         none_v = video_write("m0", "%d-10000.mp4" % (now - 10000), mp4(100), now_ms=now, local=z_)
         check(length() == 0 and none_f is None and none_v is None and not z_.exists() and browsers(state=z_) == {} and machines(local=z_) == {},
-              "ORCHARD_RECORDING_HOURS not given: the rings keep nothing - no frame, no segment, no browser's or machine's record written (%s, %s)" % (none_f, none_v))
-        os.environ["ORCHARD_RECORDING_HOURS"] = "1.5"
+              "RECORDING_HOURS not given: the rings keep nothing - no frame, no segment, no browser's or machine's record written (%s, %s)" % (none_f, none_v))
+        os.environ["RECORDING_HOURS"] = "1.5"
         one_ = Path(td) / "one"
         for age_ in (2 * hour, hour):
             write("b1", gz({"t": now - age_}), page="p", now_ms=now - age_, state=one_)
@@ -595,11 +595,11 @@ def _selftest():
         turn(now_ms=now, state=one_)
         video_turn(now_ms=now, local=one_)
         check(length() == 1.5 * hour and len(frames("b1", state=one_)) == 2 and len(video_segments("m1", local=one_)) == 2 and length(4) == 4 * hour,
-              "ORCHARD_RECORDING_HOURS=1.5: frames and segments alike are kept an hour and a half - the two-hour-old ones gone, the hour-old and the new kept; a rig names its own hours (%d frames, %d segments)"
+              "RECORDING_HOURS=1.5: frames and segments alike are kept an hour and a half - the two-hour-old ones gone, the hour-old and the new kept; a rig names its own hours (%d frames, %d segments)"
               % (len(frames("b1", state=one_)), len(video_segments("m1", local=one_))))
         # THE TURN AT EVERY LENGTH, FOR A RING NOBODY POSTS TO ANY MORE: kept four hours, then the machine set to 0 - nothing posted after
         still = Path(td) / "still"
-        os.environ["ORCHARD_RECORDING_HOURS"] = "4"
+        os.environ["RECORDING_HOURS"] = "4"
         for b_, age_ in (("gone", 5 * hour), ("kept", hour)):
             write(b_, gz({"t": now - age_}), page="p", now_ms=now - age_, state=still, ua="UA", ip="192.0.2.9")
             video_write(b_, "%d-10000.mp4" % (now - age_ - 10000), mp4(100), ip="192.0.2.5", now_ms=now - age_, local=still)
@@ -609,7 +609,7 @@ def _selftest():
               and len(frames("kept", state=still)) == 1 and len(video_segments("kept", local=still)) == 1,
               "THE TURN RUNS FOR A RING NOBODY POSTS TO: with no write after them, the browser and the machine whose frames and segments are all past the four hours are gone with "
               "their records, the hour-old ones kept (%s, %s)" % (sorted(browsers(state=still)), sorted(machines(local=still))))
-        os.environ.pop("ORCHARD_RECORDING_HOURS")
+        os.environ.pop("RECORDING_HOURS")
         turn(state=still)
         video_turn(local=still)
         check(length() == 0 and browsers(state=still) == {} and machines(local=still) == {} and list(root(still).iterdir()) == [] and list(video_root(still).iterdir()) == [],
@@ -617,9 +617,9 @@ def _selftest():
               % [p_.name for p_ in Path(still).rglob("*") if p_.is_file()])
         never = Path(td) / "never"
         check(turn(state=never) == 0 and video_turn(local=never) == 0 and not never.exists(), "a turn of a ring never written makes nothing")
-    os.environ.pop("ORCHARD_RECORDING_HOURS", None)
+    os.environ.pop("RECORDING_HOURS", None)
     if hours_was is not None:
-        os.environ["ORCHARD_RECORDING_HOURS"] = hours_was
+        os.environ["RECORDING_HOURS"] = hours_was
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

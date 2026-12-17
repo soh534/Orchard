@@ -6,7 +6,7 @@ died with it (the laptop's first push, 2026-09-25 12:00 UTC, never reached the d
 
 Five duties, nothing else:
 
-  code      every minute `git fetch` of the remote the machine follows (settings ORCHARD_UPDATES_FROM; none: the code changes only when its owner
+  code      every minute `git fetch` of the remote the machine follows (settings UPDATES_FROM; none: the code changes only when its owner
             changes it, and nothing here reaches a remote); when its main moved: the GATE, then a fast-forward of the live checkout, then app/provision.py.
             A pull that cannot fast-forward is left alone and recorded (a dirty tracked file is a person's to sort out).
   gate      the pushed commit checked out in a git worktree (.local/supervisor/gate) and every rig in GATE_RIGS run there - no
@@ -22,7 +22,7 @@ Five duties, nothing else:
             leave the stop flag so the loop ends. Its children stop and start with it. Every child's output goes to a
             rolling log under .local/logs/. A server or trader started OUTSIDE the supervisor is never fought: the port or the
             process list says so, the status says "close it", and the child waits.
-  status    http://<the machine's address>:8700/ (settings ORCHARD_HOST: this computer only unless the machine's settings say otherwise) - a page; /status.json for the app and for a laptop's session; /log/<name>?n=200 for any log.
+  status    http://<the machine's address>:8700/ (settings APP_ADDRESS: this computer only unless the machine's settings say otherwise) - a page; /status.json for the app and for a laptop's session; /log/<name>?n=200 for any log.
             The same status goes to .local/supervisor/status.json for the app server's /books.
   notify    a red gate, a child that keeps dying, a halted book, a fetch failing for an hour, a pull that cannot fast-forward:
             one email per event while it lasts (.local/supervisor/notify.json, filled once by --set-notify; absent = recorded,
@@ -603,33 +603,14 @@ def gateway_child(live):
     return Child("gateway", [PY, app / "gateway.py", "--own"], cwd=live, blocked=lambda: foreign_owner(live), probe=lambda: session_fresh(live), probe_every=60.0, probe_misses=5, grant=(paths.BOOKS_KIND,))
 
 
-def settings_read_by(folder):
-    """THE SETTINGS A VERSION READS, ASKED OF ITS OWN CODE: the names its settings module holds (settings.NAMES), asked in a process of its own in
-    its folder - the version a supervisor starts may be newer than the supervisor and read a setting the supervisor has no name for. A folder
-    holding no settings module is a version that reads none. -> a tuple of names."""
-    lib = Path(folder) / "library"
-    if not (lib / "settings.py").exists():
-        return ()
-    r = subprocess.run([PY, "-c", "import json, settings; print(json.dumps(list(settings.NAMES)))"], cwd=str(lib), env=dict(os.environ, PYTHONIOENCODING="utf-8"),
-                       capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
-    if r.returncode != 0 or not (r.stdout or "").strip():
-        raise RuntimeError("the settings the version in %s reads could not be asked (exit %d): %s" % (folder, r.returncode, ((r.stderr or "") + (r.stdout or "")).strip()[-300:]))
-    return tuple(json.loads(r.stdout.strip().splitlines()[-1]))
-
-
-def handed(live, reader):
+def handed(live):
     """THE MACHINE'S SETTINGS AS A CHILD IS HANDED THEM: every line of the live checkout's .env (settings.held: the file whole, since what this
     supervisor starts may be newer than it and read a setting it has no name for) that this supervisor's own environment does not give - so a
     child reads each name as its starter does (settings.get: the environment first, else the file). Its starter lays what it names for the
-    child (its standing, its grant, its ORCHARD_ words) over these, so no line of the file replaces them. The ORCHARD_ namespace holds two kinds:
-    a starter's word to its child, read from the environment alone (env, paths), and a setting whose name begins so (a setting is read from the
-    environment first, so its name carries the program's own prefix). Which of the two a name is, the code that reads it says: an ORCHARD_ line
-    is handed only when the child's own version reads it as a setting (settings_read_by(reader), the folder the child runs), so a setting newer
-    than this supervisor reaches the release made to read it, and a starter's word the supervisor neither holds nor names (a clock pinned, a
-    state moved) cannot reach a child from the file."""
-    held = settings.held(Path(live) / ".env")
-    theirs = settings_read_by(reader) if any(k.upper().startswith("ORCHARD_") for k in held) else ()
-    return {k: v for k, v in held.items() if (not k.upper().startswith("ORCHARD_") or k in theirs) and not (os.environ.get(k) or "").strip()}
+    child (its standing, its grant, its ORCHARD_ words) over these, so no line of the file replaces them; and an ORCHARD_ word is a starter's
+    word to its child, read from the environment alone (env, paths) and never a setting (settings.get refuses it), so a line in that namespace is
+    handed to no child: a word the supervisor neither holds nor names (a clock pinned, a state moved) cannot reach a release from the file."""
+    return {k: v for k, v in settings.held(Path(live) / ".env").items() if not k.upper().startswith("ORCHARD_") and not (os.environ.get(k) or "").strip()}
 
 
 def dev_child(live, sup_pid):
@@ -642,7 +623,7 @@ def dev_child(live, sup_pid):
     if not cfg or not cfg.get("path"):
         return None
     dev, port = Path(cfg["path"]), int(cfg.get("port") or DEV_PORT)
-    kid_env = dict(handed(live, dev), ORCHARD_SUP_PID=str(sup_pid), ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(dev)), ORCHARD_PRIORITY=env.FOREGROUND)   # the machine's settings, as the live checkout gives them and the dev checkout's code reads them; a server a person looks at stands in the foreground, with live
+    kid_env = dict(handed(live), ORCHARD_SUP_PID=str(sup_pid), ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(dev)), ORCHARD_PRIORITY=env.FOREGROUND)
     return Child("dev", [PY, dev / "app" / "serve.py", str(port), "--worker", "--verify"], cwd=dev / "app", env=kid_env, grant=(paths.WORLD_SAID, paths.OWN, paths.KEPT_WORD),
                  blocked=lambda: ("the dev checkout %s is not there (--set-dev)" % dev) if not (dev / "app" / "serve.py").exists()
                  else ("port %d is answered by a server the supervisor did not start - close it" % port) if port_answers(port) else None)
@@ -880,8 +861,8 @@ def default_children(live, sup_pid, server, server_port=SERVER_PORT, trader=True
     pv = proving_child(live, sup_pid)
     if pv is not None:
         kids.append(pv)
-    if settings.get("ORCHARD_RECORDING_HOURS", root=live) > 0:     # the recorder runs while the ring keeps anything (settings ORCHARD_RECORDING_HOURS): with no hours to keep there is nothing to record
-        kids.append(Child("capture", [PY, app / "ring_capture.py", "--to", "http://127.0.0.1:%d" % server_port], cwd=app,   # THE VIDEO RING'S RECORDER (2026-10-28): the browser window that shows Orchard on this machine (nothing else on the screen), ten-second segments posted to the live server, which keeps the hours the machine's ring keeps (library/ring.py)
+    if settings.get("RECORDING_HOURS", root=live) > 0:     # the recorder runs while the ring keeps anything (settings RECORDING_HOURS): with no hours to keep there is nothing to record
+        kids.append(Child("capture", [PY, app / "ring_capture.py", "--to", "http://127.0.0.1:%d" % server_port], cwd=app,
                           blocked=lambda: None if shutil.which("ffmpeg") else "ffmpeg is not on PATH (winget install Gyan.FFmpeg)"))
     return kids
 
@@ -1103,14 +1084,13 @@ class Versions:
         """Where the machine's data stands: the saved work follows from it (paths.DATA_HOME)."""
         return {"ORCHARD_LOCAL": str(paths.LOCAL)}
 
-    def machine_env(self, d):
-        """A version's folder is its code alone: what is the machine's, the supervisor names - its settings (handed, as the code in the folder d
-        reads them) and its data, the data laid over the settings."""
-        return dict(handed(self.live, d), **self.machine_data())
+    def machine_env(self):
+        """A version's folder is its code alone: what is the machine's, the supervisor names - its settings (handed) and its data, the data laid over the settings."""
+        return dict(handed(self.live), **self.machine_data())
 
     def child(self, sha, port, front):
         d = self.folder(sha)
-        kid_env = dict(self.machine_env(d), ORCHARD_SUP_PID=str(self.sup_pid), ORCHARD_SUP_FILE=str(sup_dir() / "supervisor.pid"), ORCHARD_LOG=str(logs_dir() / "server.log"),
+        kid_env = dict(self.machine_env(), ORCHARD_SUP_PID=str(self.sup_pid), ORCHARD_SUP_FILE=str(sup_dir() / "supervisor.pid"), ORCHARD_LOG=str(logs_dir() / "server.log"),
                    ORCHARD_PRIORITY=env.FOREGROUND if front else env.BACKGROUND)   # a release beside the one answering waits in the background until it takes the port
         return Child("server", [PY, d / "app" / "serve.py", str(port), "--worker"] + (["--front", str(self.front)] if front else []), cwd=d / "app", env=kid_env, own_log=True, on_start=self._started, grant=SERVER_GRANT,
                      blocked=(lambda: ("port %d is answered by a server the supervisor did not start - close it" % self.front) if port_answers(self.front) else None) if front else None)
@@ -1233,12 +1213,12 @@ class Versions:
         if r.returncode != 0:
             raise RuntimeError("its provision stopped (exit %d): %s" % (r.returncode, " / ".join(ln.strip() for ln in lines[-3:])))
 
-    def _warm_env(self, d):
-        return landing_env(**dict(self.machine_env(d), ORCHARD_ANSWERING_PORT=str(self.port)))
+    def _warm_env(self):
+        return landing_env(**dict(self.machine_env(), ORCHARD_ANSWERING_PORT=str(self.port)))
 
     def _warm(self, d, port, old_port, glog):
         """The commit's own warm, in its own folder: the commit declares what it is (as it declares its gate). -> its verdict."""
-        kid_env = self._warm_env(d)   # the warm is the landing's, with the settings the code in d reads   # the last hour of asks is asked of the version answering the page; the comparison of the judge
+        kid_env = self._warm_env()
         p = subprocess.Popen([PY, str(d / "app" / "landing.py"), "--warm", str(port), str(old_port)], cwd=str(d / "app"), env=kid_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         last = None
@@ -1510,7 +1490,7 @@ class Versions:
 
 # ---- the code duty --------------------------------------------------------------------------------------------------------------
 class Code:
-    """Fetch, gate, fast-forward, provision - against the live checkout at `live`, following the remote `follow` (settings ORCHARD_UPDATES_FROM, read by the
+    """Fetch, gate, fast-forward, provision - against the live checkout at `live`, following the remote `follow` (settings UPDATES_FROM, read by the
     supervisor and handed in; None: no remote - nothing is fetched, queued, promoted, pulled or run nightly, the checkout's own head is what
     answers). gate_cmds=None runs GATE_RIGS in the worktree (the rig injects its own commands)."""
 
@@ -2312,7 +2292,7 @@ class Supervisor:
         self.pid = os.getpid()
         self.said = procs.said(procs.me())            # this supervisor as its children know it: its pid and its moment (ORCHARD_SUP_PID)
         self.port = port
-        self.code = code if code is not None else Code(self.live, self.log, settings.get("ORCHARD_UPDATES_FROM", root=self.live))
+        self.code = code if code is not None else Code(self.live, self.log, settings.get("UPDATES_FROM", root=self.live))
         if code is None:
             self.code.refresh_heads()                 # a supervisor that MAKES its own code duty reads its checkout's heads here, at its birth; a code duty handed in keeps what its maker gave it
         self.born = self.code.head                    # THE COMMIT THIS PROCESS WAS BORN AT: the head its code duty holds as it is built (none for a duty never read: nothing is then ever marked)
@@ -2729,7 +2709,7 @@ class Supervisor:
         class _Http(ThreadingHTTPServer):
             request_queue_size = socket.SOMAXCONN          # the listen queue at the system's maximum (serve._Server's note, 2026-10-03)
             daemon_threads = True
-        self.http = _Http((settings.get("ORCHARD_HOST", root=self.live), self.port), H)   # at the address the machine answers on: this computer only unless its settings say otherwise
+        self.http = _Http((settings.get("APP_ADDRESS", root=self.live), self.port), H)   # at the address the machine answers on: this computer only unless its settings say otherwise
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
         self.port = self.http.server_address[1]
         return self.port
@@ -2908,7 +2888,7 @@ def run(port=PORT, server_port=SERVER_PORT, trader=True):
     sup = Supervisor(port=port, server_port=server_port, trader=trader)
     sup.code.refresh_heads()
     sup.serve_http()
-    line = "supervisor up (pid %d, code %s, status %s, children: %s)" % (os.getpid(), (sup.code.head or "?")[:7], opens_at(settings.get("ORCHARD_HOST"), sup.port), ", ".join(c.name for c in sup.children))
+    line = "supervisor up (pid %d, code %s, status %s, children: %s)" % (os.getpid(), (sup.code.head or "?")[:7], opens_at(settings.get("APP_ADDRESS"), sup.port), ", ".join(c.name for c in sup.children))
     sup.log.write(line)
     if sys.stdout is not None:                                          # under pythonw there is no console at all
         print(line, flush=True)
@@ -3434,14 +3414,14 @@ def _versions_rig(check, tmp, py):
               stood and names == ["provision", "up", "up", "warm", "hand", "leave"] and said[1:3] == [("up", port_b), ("up", JUDGE_PORT)] and said[3] == ("warm", "bbb", port_b, JUDGE_PORT) and port_b not in (port_a, JUDGE_PORT)
               and new is not old and new.alive() and new.argv[-2:] == ["--front", str(SERVER_PORT)] and v.sha == "bbb", said)
         stood_ = {"the release on its port": _stood(py, Versions.child(v, "fff", a_port(), True).environ()), "a release beside it": _stood(py, Versions.child(v, "fff", a_port(), False).environ()),
-                  "the release once it has taken the port": _stood(py, new.environ()), "the warm": _stood(py, Versions._warm_env(v, v.folder("fff")))}
+                  "the release once it has taken the port": _stood(py, new.environ()), "the warm": _stood(py, Versions._warm_env(v))}
         check("A RELEASE STANDS WHERE ITS PLACE SAYS, READ BACK FROM A REAL PROCESS: started with the environment the supervisor's own code builds, the release on its port and the one that "
               "has taken it stand in the foreground, a release beside it and the warm in the background (env.standing_of)",
               stood_ == {"the release on its port": env.FOREGROUND, "a release beside it": env.BACKGROUND, "the release once it has taken the port": env.FOREGROUND, "the warm": env.BACKGROUND}, stood_)
         pid_v = sup_dir() / "supervisor.pid"
         fileio.write_text(pid_v, procs.said(procs.me()))
         held_ = {"the release on its port": _granted(py, dict(Versions.child(v, "fff", a_port(), True).environ(), ORCHARD_SUP_PID=procs.said(procs.me()))),
-                 "the warm": _granted(py, Versions._warm_env(v, v.folder("fff")))}
+                 "the warm": _granted(py, Versions._warm_env(v))}
         pid_v.unlink()
         check("A RELEASE HOLDS ITS GRANT, THE WARM NONE, READ BACK FROM A REAL PROCESS: the server writes the world's data, the saved work and the books as today and keeps in the machine's kept "
               "root; the warm only asks it (paths.grant)",
@@ -3722,39 +3702,33 @@ def _versions_rig(check, tmp, py):
 
 def _handed_rig(check, tmp, py):
     """THE SETTINGS FILE IS HANDED DOWN WHOLE, READ BACK FROM REAL PROCESSES: a release is started by the supervisor of the version before it, so the
-    first landing of a new setting starts a release from a supervisor with no name for it. An .env with a line no version knows, ORCHARD_HOST, and
-    an ORCHARD_ setting only the child's version reads: the release, the one beside it, the warm and the dev server hold all three; a candidate's
-    world holds none. What the supervisor names for a child (its ORCHARD_ words, its standing, its grant), an ORCHARD_ word no version reads as a
-    setting, and what the supervisor's own environment gives are never replaced or added by a line."""
+    first landing of a new setting starts a release from a supervisor with no name for it. An .env with a line no version knows, and APP_ADDRESS beside
+    it: the release, the one beside it, the warm and the dev server hold both; a candidate's world holds neither. What the
+    supervisor names for a child (its ORCHARD_ words, its standing, its grant) and what its own environment gives are never replaced by a line."""
     live = tmp / "handed"
     live.mkdir(parents=True, exist_ok=True)
-    lines = {"ORCHARD_HOST": "0.0.0.0", "ORCHARD_A_NEWER_SETTING": "given", "A_SETTING_NO_VERSION_KNOWS": "given", "HANDED_RIG_ENV": "from-the-file", "PYTHONUTF8": "0",
+    lines = {"APP_ADDRESS": "0.0.0.0", "A_SETTING_NO_VERSION_KNOWS": "given", "HANDED_RIG_ENV": "from-the-file", "PYTHONUTF8": "0",
              "ORCHARD_LOCAL": "from-the-file", "ORCHARD_SUP_PID": "from-the-file", "ORCHARD_PRIORITY": "from-the-file", "ORCHARD_GRANT": "world,own,books,kept",
              "ORCHARD_ANSWERING_PORT": "from-the-file", "ORCHARD_NOW": "from-the-file"}
     (live / ".env").write_text("# the machine's settings\n\n" + "".join("%s=%s\n" % kv for kv in lines.items()), encoding="utf-8")
     os.environ["HANDED_RIG_ENV"] = "from-the-environment"
     utf8 = os.environ.pop("PYTHONUTF8", None)               # a word the warm names, given by the file and not by this environment
-    newer = "NAMES = %r\n" % (tuple(settings.NAMES) + ("ORCHARD_A_NEWER_SETTING",),)   # the settings module of a version newer than this supervisor
 
     class V(Versions):
         def folder(self, sha):
             d = tmp / "handed_versions" / sha
             (d / "app").mkdir(parents=True, exist_ok=True)
-            (d / "library").mkdir(parents=True, exist_ok=True)
-            (d / "library" / "settings.py").write_text(newer, encoding="utf-8")
             return d
     v = V(live, Log("rig"), 4242)
     v.port = a_port()
     devco = tmp / "handed_dev"
     (devco / "app").mkdir(parents=True, exist_ok=True)
-    (devco / "library").mkdir(parents=True, exist_ok=True)
     (devco / "app" / "serve.py").write_text("# rig\n")
-    (devco / "library" / "settings.py").write_text(newer, encoding="utf-8")
     sup_dir().mkdir(parents=True, exist_ok=True)
     fileio.write_json(sup_dir() / "dev.json", {"path": str(devco), "port": DEV_PORT})
     try:
         envs = {"the release on its port": Versions.child(v, "hhh", a_port(), True).environ(), "a release beside it": Versions.child(v, "hhh", a_port(), False).environ(),
-                "the warm": v._warm_env(v.folder("hhh")), "the dev server": dev_child(live, 4242).environ(), "a candidate's world read": v._world_env(ORCHARD_ANSWERING_PORT=str(v.port)),
+                "the warm": v._warm_env(), "the dev server": dev_child(live, 4242).environ(), "a candidate's world read": v._world_env(ORCHARD_ANSWERING_PORT=str(v.port)),
                 "a candidate's pass": v._fill_env(tmp / "handed_fill")}
     finally:
         (sup_dir() / "dev.json").unlink()
@@ -3768,13 +3742,10 @@ def _handed_rig(check, tmp, py):
         seen[what] = json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 and r.stdout.strip() else "exit %d: %s" % (r.returncode, (r.stderr or "")[-200:])
     givers = ("the release on its port", "a release beside it", "the warm", "the dev server")
     worlds = ("a candidate's world read", "a candidate's pass")
-    check("THE SETTINGS FILE IS HANDED DOWN WHOLE: the releases a landing starts, the warm and the dev server hold a line no version has a name for, ORCHARD_HOST, "
-          "and an ORCHARD_ setting their own version reads and this supervisor has no name for",
-          all(isinstance(seen[w], dict) and seen[w]["ORCHARD_HOST"] == "0.0.0.0" and seen[w]["A_SETTING_NO_VERSION_KNOWS"] == "given" and seen[w]["ORCHARD_A_NEWER_SETTING"] == "given"
-              for w in givers) and "ORCHARD_A_NEWER_SETTING" not in settings.NAMES, {w: seen[w] for w in givers})
+    check("THE SETTINGS FILE IS HANDED DOWN WHOLE: the releases a landing starts, the warm and the dev server hold a line no version has a name for, and APP_ADDRESS beside it",
+          all(isinstance(seen[w], dict) and seen[w]["APP_ADDRESS"] == "0.0.0.0" and seen[w]["A_SETTING_NO_VERSION_KNOWS"] == "given" for w in givers), {w: seen[w] for w in givers})
     check("A CANDIDATE'S WORLD HOLDS NO LINE OF THE FILE, ONE THIS VERSION HAS NO NAME FOR INCLUDED: it is built from the machine's data alone, not by taking known names out",
-          all(isinstance(seen[w], dict) and seen[w]["ORCHARD_HOST"] is None and seen[w]["ORCHARD_A_NEWER_SETTING"] is None and seen[w]["A_SETTING_NO_VERSION_KNOWS"] is None
-              and seen[w]["PYTHONUTF8"] == "1" for w in worlds), {w: seen[w] for w in worlds})
+          all(isinstance(seen[w], dict) and seen[w]["APP_ADDRESS"] is None and seen[w]["A_SETTING_NO_VERSION_KNOWS"] is None and seen[w]["PYTHONUTF8"] == "1" for w in worlds), {w: seen[w] for w in worlds})
     grant = lambda words: ",".join(sorted(words)) if words else None
     named_ = {"the release on its port": (str(paths.LOCAL), "4242", env.FOREGROUND, grant(SERVER_GRANT), None),
               "a release beside it": (str(paths.LOCAL), "4242", env.BACKGROUND, grant(SERVER_GRANT), None),
@@ -3791,14 +3762,14 @@ def _handed_rig(check, tmp, py):
 
 def _first_landing_rig(check, tmp, py):
     """THE FIRST LANDING OF A NEW SETTING, AT A REAL SERVER: a release started through Versions.child by a supervisor whose settings module has no name
-    for ORCHARD_HOST or ORCHARD_RECORDING_HOURS (the version before them), from an .env giving ORCHARD_HOST=0.0.0.0 and ORCHARD_RECORDING_HOURS=0, answers at that address - at
+    for APP_ADDRESS or RECORDING_HOURS (the version before them), from an .env giving APP_ADDRESS=0.0.0.0 and RECORDING_HOURS=0, answers at that address - at
     127.0.0.1 and at the computer's network address - on its own port and on the front port; and its rings' first turn at its start, with nobody
     posting, leaves nothing of what its state's frame ring and the machine's video ring held. (Its environment is _handed_rig's.)"""
     import gzip
     import ring
     live, data = tmp / "first_landing", tmp / "first_landing_local"
     live.mkdir(parents=True, exist_ok=True)
-    (live / ".env").write_text("ORCHARD_HOST=0.0.0.0\nORCHARD_RECORDING_HOURS=0\n", encoding="utf-8")
+    (live / ".env").write_text("APP_ADDRESS=0.0.0.0\nRECORDING_HOURS=0\n", encoding="utf-8")
 
     class V(Versions):
         def folder(self, sha):
@@ -3812,7 +3783,7 @@ def _first_landing_rig(check, tmp, py):
     v = V(live, Log("rig"), procs.said(procs.me()), front=a_port())
     port = a_port()
     names_was = settings.NAMES
-    settings.NAMES = tuple(n for n in names_was if n not in ("ORCHARD_HOST", "ORCHARD_UPDATES_FROM", "ORCHARD_RECORDING_HOURS"))   # the settings module of the version before these settings
+    settings.NAMES = tuple(n for n in names_was if n not in ("APP_ADDRESS", "UPDATES_FROM", "RECORDING_HOURS"))   # the settings module of the version before these settings
     try:
         ch = Versions.child(v, "first", port, True)
     finally:
@@ -3843,11 +3814,11 @@ def _first_landing_rig(check, tmp, py):
             time.sleep(0.3)
         up = landing.ask(port, "/ping", timeout=5).status == 204
         at_ = {h_: (answers_at(h_, port), answers_at(h_, v.front)) for h_ in ["127.0.0.1"] + net}
-        check("THE FIRST LANDING OF A NEW SETTING ANSWERS AT ITS ADDRESS: a real release started through Versions.child by a supervisor whose settings have no name for ORCHARD_HOST, "
-              "from an .env giving ORCHARD_HOST=0.0.0.0, answers on its own port and on the front port at 127.0.0.1 and at the computer's network address",
+        check("THE FIRST LANDING OF A NEW SETTING ANSWERS AT ITS ADDRESS: a real release started through Versions.child by a supervisor whose settings have no name for APP_ADDRESS, "
+              "from an .env giving APP_ADDRESS=0.0.0.0, answers on its own port and on the front port at 127.0.0.1 and at the computer's network address",
               up and bool(net) and all(a_ == (True, True) for a_ in at_.values()), (up, at_, (logs_dir() / "server.crash.log").read_text(encoding="utf-8", errors="replace")[-400:] if not up and (logs_dir() / "server.crash.log").exists() else ""))
         left_ = sorted(p_.name for p_ in list(ring.root(state).rglob("*")) + list(ring.video_root(machine_ring).rglob("*")) if p_.is_file())
-        check("A MACHINE SET TO KEEP NOTHING HOLDS NOTHING FROM ITS START: with ORCHARD_RECORDING_HOURS=0 handed down and nobody posting, the release's first turn leaves no frame, no segment and no "
+        check("A MACHINE SET TO KEEP NOTHING HOLDS NOTHING FROM ITS START: with RECORDING_HOURS=0 handed down and nobody posting, the release's first turn leaves no frame, no segment and no "
               "browser's or machine's record of what its rings held", len(held_before) == 4 and left_ == [], (held_before, left_))
     finally:
         ch.stop()
@@ -3892,7 +3863,7 @@ def _world_for_rig(check, tmp, py):
         def machine_data(self):
             return {"ORCHARD_LOCAL": str(data)}
 
-        def machine_env(self, d):
+        def machine_env(self):
             return dict(self.machine_data(), POLYGON_API_KEY="a-key-the-supervisor-holds", SEC_CONTACT="a-contact-the-supervisor-holds")
     v = V(tmp, Log("rig"), 1)
     v.port = srv.server_address[1]
@@ -4098,7 +4069,7 @@ def _fill_rig(check, tmp, py):
         def machine_data(self):
             return {k_: henv[k_] for k_ in ("ORCHARD_LOCAL", "ORCHARD_DATA", "ORCHARD_COMPUTER")}
 
-        def machine_env(self, d):
+        def machine_env(self):
             return self.machine_data() | {"POLYGON_API_KEY": "a-key-the-supervisor-holds"}
     v = V(tmp, Log("rig"), 1)
     v.port = srv.server_address[1]
@@ -4377,22 +4348,22 @@ def _selftest():
     ibkr_ = LOCAL / "ibkr" / "paper.json"                     # the rig's own state: IBKR configured, so the gateway is one of the children
     ibkr_.parent.mkdir(parents=True, exist_ok=True)
     ibkr_.write_text("{}", encoding="utf-8")
-    hours_was = os.environ.get("ORCHARD_RECORDING_HOURS")
+    hours_was = os.environ.get("RECORDING_HOURS")
     try:
-        os.environ["ORCHARD_RECORDING_HOURS"] = "4"                        # a machine whose ring keeps four hours: the recorder is one of the children
+        os.environ["RECORDING_HOURS"] = "4"                        # a machine whose ring keeps four hours: the recorder is one of the children
         kids_ = default_children(ROOT, os.getpid(), None, trader=True)[1:]
-        os.environ["ORCHARD_RECORDING_HOURS"] = "0"
+        os.environ["RECORDING_HOURS"] = "0"
         kids_none = [k_.name for k_ in default_children(ROOT, os.getpid(), None, trader=True)[1:]]
     finally:
-        os.environ.pop("ORCHARD_RECORDING_HOURS")
+        os.environ.pop("RECORDING_HOURS")
         if hours_was is not None:
-            os.environ["ORCHARD_RECORDING_HOURS"] = hours_was
+            os.environ["RECORDING_HOURS"] = hours_was
         ibkr_.unlink()
         if dev_was is None:
             dev_kept.unlink()
         else:
             dev_kept.write_text(dev_was, encoding="utf-8")
-    check("A RING THAT KEEPS NO HOURS HAS NO RECORDER: with ORCHARD_RECORDING_HOURS=0 the supervisor starts every other child and not the screen recorder",
+    check("A RING THAT KEEPS NO HOURS HAS NO RECORDER: with RECORDING_HOURS=0 the supervisor starts every other child and not the screen recorder",
           kids_none == [k_.name for k_ in kids_ if k_.name != "capture"] and "capture" in [k_.name for k_ in kids_], (kids_none, [k_.name for k_ in kids_]))
     stood_ = {k_.name: _stood(py, k_.environ()) for k_ in kids_}
     check("EVERY CHILD STANDS WHERE ITS KIND SAYS, READ BACK FROM A REAL PROCESS: each child the supervisor starts beside the release, its environment as the supervisor's own code builds it, "
@@ -5047,7 +5018,7 @@ def _selftest():
     lf = loaded_files()
     check("the files this process loaded are derived from sys.modules: supervisor, landing and procs are in, nothing is outside the checkout, no backslash",
           {"app/supervisor.py", "app/landing.py", "library/procs.py"} <= lf and not any("\\" in f_ or f_.startswith("..") or ":" in f_ or f_.startswith("/") for f_ in lf), sorted(lf)[:5])
-    # NO REMOTE FOLLOWED (settings ORCHARD_UPDATES_FROM not given): the remote holds a newer main, a candidate and a queued branch, and a minute's duty reaches
+    # NO REMOTE FOLLOWED (settings UPDATES_FROM not given): the remote holds a newer main, a candidate and a queued branch, and a minute's duty reaches
     # none of them - no git command that speaks to a remote, no gate, no nightly, the checkout where it was; the status says it, and no alert waits for a fetch
     o_nf = tmp / "origin_nf.git"
     g(tmp, "clone", "-q", "--bare", str(origin), str(o_nf))

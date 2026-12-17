@@ -3,7 +3,7 @@ THAT SHOWS ORCHARD - a top-level window of a browser process (chrome, msedge, br
 begins with the page's own title, "Orchard" ("Orchard - Google Chrome"), visible and not minimized; the foreground one when several
 (the title alone once matched the Claude desktop app's own window, named after this project, and recorded it: the process decides) -
 with ffmpeg at a few frames a second, scaled to a readable width, into ten-second segments, and posts each finished segment to an
-Orchard server (POST /ring/video?machine=&name=), which keeps the hours the machine's ring keeps (library/ring.py, settings ORCHARD_RECORDING_HOURS). Nothing else on the
+Orchard server (POST /ring/video?machine=&name=), which keeps the hours the machine's ring keeps (library/ring.py, settings RECORDING_HOURS). Nothing else on the
 screen is recorded, and nothing at all while no Orchard window is open: the recorder watches for one every two seconds, starts when it
 appears, stops when it goes, and starts again when the window moves or is resized (a short gap). Runs on every machine a person looks at the
 app from: on the desktop as the supervisor's `capture` child posting to the live server; on the laptop by hand -
