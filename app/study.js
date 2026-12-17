@@ -1,7 +1,9 @@
-// clustering look more continuous frame to frame" — presentation only, the clustering result is never touched).
+// study.js — THE CONTINUITY STUDY of the co-move pane: how far clusters move from frame to frame, so
+// the drawing can be made more continuous — presentation only, the clustering result is never touched).
 // Loaded by /?study=1 (like selftest.js), driven from the console: await __study.run(26, { layout: "ttb" }).
 //
 // THE RULE, stated before the first run: step the pane's own clock N times (one step = one candle of its move-by size;
+// a frame is named by its window's end, a moment - 2026-11-02, rebuilt on moments); after every frame has LANDED (structure + layout + colours, the pane's one readiness definition) read every
 // object's position in LAYOUT units from the painted layout, everything open ("circle only"); match objects to the
 // previous frame — masses by the SERVER's lineage (shared-member matching, the same map the carry uses), atoms by
 // ticker when their mass continues; report each continuing object's displacement in units of ITS OWN drawn radius.
