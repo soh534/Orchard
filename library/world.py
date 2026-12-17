@@ -781,7 +781,10 @@ def lay(slot_starts, starts, cols, cube_row, fields=FIELDS):
     return int(j[0]), int(j[-1])
 
 
-def _digests(cells, starts, fields):
+DIGEST_PIECE = 1 << 20                                   # bytes of cells hashed at once: the digests' working memory is a few times this, whatever the block's names, slots and fields
+
+
+def _digests(cells, starts, fields, piece=DIGEST_PIECE):
     """THE CELLS' DIGESTS (2026-11-04, what a kept derivation is keyed by): cells (name x slot x field, float64) over the slots beginning at `starts` ->
     name x slot x 2, uint64: for each name and slot a digest of every number of its candles from the block's first slot through that slot.
     What a derivation read is the candles themselves, so nothing needs to list the causes that could move them: a split, a ticker's owner, a logged
@@ -789,21 +792,38 @@ def _digests(cells, starts, fields):
     to a running sum (wrapping, two lanes), so: a digest through slot k depends only on the cells up to k, whatever is laid after; the same
     cells on the same moments give the same digest in any file; a block continues a row by adding the digest it continues from; and the difference
     of two digests of a row is the identity of the stretch between them, a window's key at no cost. The same numbers on other moments, or the same
-    number moved to another field, read as different; every NaN reads as one."""
-    a = np.asarray(cells, dtype=np.float64)
-    bits = a.view(np.uint64).copy()
-    bits[np.isnan(a)] = 0x7FF8000000000000
-    bits ^= bits >> np.uint64(29)
-    at = np.asarray(starts, dtype=np.int64).astype(np.uint64)
-    out = np.empty(a.shape[:2] + (2,), dtype=np.uint64)
-    for lane, gamma in enumerate((0x9E3779B97F4A7C15, 0xD1B54A32D192ED03)):
-        keys = np.array([int.from_bytes(hashlib.sha256(("%d|%s" % (lane, f)).encode()).digest()[:8], "little") | 1 for f in fields], dtype=np.uint64)
-        z = at + np.uint64(gamma)
-        z = (z ^ (z >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
-        z = (z ^ (z >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
-        z = (z ^ (z >> np.uint64(31))) | np.uint64(1)
-        mix = (bits * keys).sum(axis=2, dtype=np.uint64)
-        out[:, :, lane] = np.cumsum((mix ^ (mix >> np.uint64(32))) * z, axis=1, dtype=np.uint64)
+    number moved to another field, read as different; every NaN reads as one.
+    HASHED IN PIECES of at most `piece` bytes of cells (2026-12-18, a block of 108 names x 874860 slots asked 4.93 GiB for one temporary): the rows are
+    independent and a row continues across pieces by that same sum, so the working memory is a few pieces whatever the block's size, the output aside,
+    and the digests are the ones hashed whole, bit for bit. A piece holds as many whole rows as fit, or a part of one row."""
+    cells = np.asarray(cells)
+    n, m, nf = cells.shape
+    at_all = np.asarray(starts, dtype=np.int64).astype(np.uint64)
+    lanes = [(np.array([int.from_bytes(hashlib.sha256(("%d|%s" % (lane, f)).encode()).digest()[:8], "little") | 1 for f in fields], dtype=np.uint64), np.uint64(gamma))
+             for lane, gamma in enumerate((0x9E3779B97F4A7C15, 0xD1B54A32D192ED03))]
+    out = np.empty((n, m, 2), dtype=np.uint64)
+    room = max(1, int(piece) // (8 * max(1, nf)))                                 # the slots of one name one piece holds
+    rows = min(max(1, n), max(1, room // max(1, m)))                              # names a piece holds: as many whole rows as fit, else one
+    span = max(1, room // rows)                                                   # ... and its slots: the whole row, or a part of it
+    for j0 in range(0, m, span):                                                  # the slots outer: each slot's moment mixed once, a row's pieces in order
+        j1 = min(m, j0 + span)
+        zs = []
+        for keys, gamma in lanes:
+            z = at_all[j0:j1] + gamma
+            z = (z ^ (z >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+            z = (z ^ (z >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+            zs.append((z ^ (z >> np.uint64(31))) | np.uint64(1))
+        for r0 in range(0, n, rows):
+            r1 = min(n, r0 + rows)
+            a = np.asarray(cells[r0:r1, j0:j1], dtype=np.float64)
+            bits = a.view(np.uint64).copy()
+            bits[np.isnan(a)] = 0x7FF8000000000000
+            bits ^= bits >> np.uint64(29)
+            for lane, ((keys, gamma), z) in enumerate(zip(lanes, zs)):
+                mix = (bits * keys).sum(axis=2, dtype=np.uint64)
+                np.cumsum((mix ^ (mix >> np.uint64(32))) * z, axis=1, dtype=np.uint64, out=out[r0:r1, j0:j1, lane])
+                if j0:
+                    out[r0:r1, j0:j1, lane] += out[r0:r1, j0 - 1:j0, lane]           # the row continued from the digest of the slot before the piece
     return out
 
 
@@ -1331,8 +1351,13 @@ def read_ids(M, k):
         return got if f is None else got + units_id(f)                                 # the cells read in the units known at now: their identity says so
     hit = M._hashed.get(k)
     if hit is None:
-        block = np.stack([np.asarray(M.vals(f, 0, k, masked=False), dtype=np.float64) for f in M.fields], axis=2)
-        hit = M._hashed[k] = _digests(block, M.starts[:k], M.fields)[:, -1]
+        hit = np.zeros((M.n, 2), dtype=np.uint64)
+        span = max(1, DIGEST_PIECE // (8 * len(M.fields) * M.n))                       # the cells read a piece of slots at a time, never stacked whole beside the matrix: a digest through k is the sum of its pieces' own
+        for j0 in range(0, k, span):
+            j1 = min(k, j0 + span)
+            block = np.stack([np.asarray(M.vals(f, j0, j1, masked=False), dtype=np.float64) for f in M.fields], axis=2)
+            hit += _digests(block, M.starts[j0:j1], M.fields)[:, -1]
+        M._hashed[k] = hit
     return hit
 
 
@@ -4054,6 +4079,10 @@ def _rig_selftest():
     rest = _digests(cells_d[:, 4:], st_d[4:], FIELDS) + cont[:, -1:, :]
     chk("...a block continues a row by adding what it continues from: laid in two pieces equals laid whole, and the difference of two digests is the stretch between them alone, by itself",
         np.array_equal(np.concatenate([cont, rest], axis=1), D0) and np.array_equal(D0[:, 4] - D0[:, 1], _digests(cells_d[:, 2:5], st_d[2:5], FIELDS)[:, -1]))
+    cell_b = 8 * len(FIELDS)
+    by_piece = {p_: _digests(cells_d, st_d, FIELDS, piece=p_) for p_ in (1, 2 * cell_b, 4 * cell_b, 6 * cell_b, 13 * cell_b, 10 ** 9)}
+    chk("...HASHED IN PIECES: a slot, a part of a row, a part over a row's end, one row, two rows and more than the block, each equal to the block hashed in one piece, bit for bit",
+        all(np.array_equal(d_, by_piece[10 ** 9]) for d_ in by_piece.values()) and np.array_equal(by_piece[10 ** 9], D0), [p_ for p_, d_ in by_piece.items() if not np.array_equal(d_, D0)])
     mem_d = np.ones((3, 6), dtype=bool)
     keep_d = np.arange(6)
     hashed = Matrix("rig", 0.0, "1D", EVERY_PART, 100, 700, ["A", "B", "C"], st_d, st_d + 100, FIELDS, cells_d, None, 0, mem_d, keep_d, False)
@@ -4065,6 +4094,14 @@ def _rig_selftest():
     chk("world.cells_id: the digests read and the cells hashed agree at every slot, over a whole matrix and one that begins inside the cube (its first candle is its identity's first); 16 bytes a name; nothing read is nothing; past the end is the end",
         all(np.array_equal(read_ids(mapped, k), read_ids(hashed, k)) for k in range(1, 7)) and all(np.array_equal(read_ids(inside, k), read_ids(inside_h, k)) for k in range(1, 6))
         and set(ids) == {"A", "B", "C"} and all(len(v) == 16 for v in ids.values()) and ids == cells_id(hashed, 4) and not read_ids(mapped, 0).any() and np.array_equal(read_ids(mapped, 99), read_ids(mapped, 6)))
+    piece_was = DIGEST_PIECE
+    try:
+        globals()["DIGEST_PIECE"] = 2 * 8 * len(FIELDS) * 3                           # two slots of the three names a piece: a matrix's own cells read in pieces of slots
+        fresh = hashed.take(np.arange(3))                                              # the same cells, nothing hashed yet
+        chk("...a matrix's own cells hashed a piece of slots at a time read what its digests read, through every slot",
+            all(np.array_equal(read_ids(fresh, k), D0[:, k - 1]) for k in range(1, 7)))
+    finally:
+        globals()["DIGEST_PIECE"] = piece_was
     import dataset_query as _dq3
     member_root = Path(scratch.folder(prefix="orchard-world-members-"))
     kept_was, made_was = paths.KEPT, _members_made
