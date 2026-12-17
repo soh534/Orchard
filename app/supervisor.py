@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""THE SUPERVISOR (2026-09-26, after the follower failed silently): the ONE process a trader machine starts at logon. Before it, every process on the desktop supervised
+"""THE SUPERVISOR (2026-09-26, after the follower failed silently - the fix is in the architecture, not in the follower):
+the ONE process a trader machine starts at logon. Before it, every process on the desktop supervised
 itself - the app server pulled the code (for the trader too) and restarted itself, the trader restarted itself, each had its own
 Startup shortcut and reported only to its own console - so when one died, slept or never woke, its supervision and its reporting
 died with it (the laptop's first push, 2026-09-25 12:00 UTC, never reached the desktop and nothing said why).
@@ -22,7 +23,7 @@ Five duties, nothing else:
             leave the stop flag so the loop ends. Its children stop and start with it. Every child's output goes to a
             rolling log under .local/logs/. A server or trader started OUTSIDE the supervisor is never fought: the port or the
             process list says so, the status says "close it", and the child waits.
-  status    http://<the machine's address>:8700/ (settings APP_ADDRESS: this computer only unless the machine's settings say otherwise) - a page; /status.json for the app and for a laptop's session; /log/<name>?n=200 for any log.
+  status    http://<the machine's address>:8700/ (settings APP_ADDRESS: this computer only unless the machine's settings say otherwise) - a page; /status.json for the app and for the sessions; /log/<name>?n=200 for any log.
             The same status goes to .local/supervisor/status.json for the app server's /books.
   notify    a red gate, a child that keeps dying, a halted book, a fetch failing for an hour, a pull that cannot fast-forward:
             one email per event while it lasts (.local/supervisor/notify.json, filled once by --set-notify; absent = recorded,
@@ -76,9 +77,9 @@ import roles                                          # who said a transcript li
 LOCAL = paths.STATE                                   # the instance's state root (the rig points this at a temp dir)
 HOME = Path.home()                                    # where the app keeps its own folders (~/.claude): the rig points this at a temp dir
 PORT = paths.SUPERVISOR_PORT                          # the status page, and the door's /review (8771-8774 are the app server's compute children - never those)
-SERVER_PORT = 8770
+SERVER_PORT = 8770                                    # the user's port: it belongs to whichever version is fit to answer (app/landing.py)
 QUEUE = "queue/"                                      # THE MERGE QUEUE: origin's queue/<name> branches, landed one at a time, the oldest first (Code._from_queue)
-JUDGE_PORT = 8760
+JUDGE_PORT = 8760                                     # THE OLD CODE'S JUDGE: the version answering, started again beside a warm in the background on its own ports, so the comparison never asks the user's server (2026-11-06)
 DEV_PORT = 8790                                       # THE DEV SERVER (2026-10-08): the dev checkout's code, reloaded on every change - untested, beside the gated live one
 FETCH_EVERY = 60.0
 SAID_EVERY = 5.0                                    # seconds between what a person reads of a candidate's pass under way, whether it says a line or not
@@ -87,7 +88,7 @@ STORM_N, STORM_WINDOW, STORM_PAUSE = 4, 60.0, 600.0
 FETCH_FAILING_AFTER = 3600.0
 RELOAD_EXIT = 3                                       # a child's "code changed - respawn me" (serve.py's _RELOAD_EXIT, the trader's exit between cycles)
 HALT_EXIT = 4                                         # the supervisor's start stopped (its provision), why said on its console: the keeper (launch.bat) waits for the person instead of starting it again
-ENDED_BY_WINDOWS = 0x40010004
+ENDED_BY_WINDOWS = 0x40010004                         # the exit code Windows gives a process it ends while shutting down (2026-11-06, a restart for an update: every child's end at 19:08:34 was logged a crash)
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
 GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/day_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/engine_chart.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "app/serve.py --selftest", "app/refresh.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/holding.py", "library/signal_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/scratch.py", "library/releases.py", "library/sec.py", "library/settings.py", "app/public_rig.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py", "library/keeper.py",
@@ -99,7 +100,7 @@ MODES = {                                             # THE SUPERVISOR RUNS ONLY
     "--run": {"--port": int, "--server-port": int, "--no-trader": None},
     "--selftest": {},
     "--gate-list": {},                                # what this commit's gate runs (the running supervisor asks it of the commit under test)
-    "--gate-rigs": {"<worktree>": str},
+    "--gate-rigs": {"<worktree>": str},               # a builder's proof before its push: the worktree's gate list run exactly as the gate runs it, on one hand state, nothing left (gate_rigs)
     "--wait-alert": {"--from": int},
     "--set-notify": {},
     "--set-dev": {"<path>": str},
@@ -113,7 +114,7 @@ PROVES_LINE = re.compile(r"^Proves:[ \t]*(.*?)[ \t]*$", re.M)
 
 
 def proves(bodies):
-    """THE STEPS A CHANGE PROVES (2026-10-31, the proving rule: a push proves the steps its change touches): each commit's message names the
+    """THE STEPS A CHANGE PROVES (2026-10-31: a push proves the steps its change touches): each commit's message names the
     suite steps it touches in a line `Proves: <a part of a step's name> || <another>`, or `Proves: none` (rigs only); `Proves: all` goes to
     the nightly (gate_suite refuses it). Over the commits' messages: None when no commit says (the gate refuses to guess), "all" when any
     says all, else the parts joined by || (each once, in order) - "" when every line says none."""
@@ -614,7 +615,8 @@ def handed(live):
 
 
 def dev_child(live, sup_pid):
-    """THE DEV SERVER (2026-10-08: the gate takes a quarter of an hour; the dev server we had before was the working copy's
+    """THE DEV SERVER (2026-10-08: a server that takes untested changes at once, so a change is seen without waiting for the gate,
+    which takes a quarter of an hour; the dev server we had before was the working copy's
     own serve.py, reloading on every code change): the dev checkout named in .local/supervisor/dev.json (--set-dev) served on DEV_PORT the
     way the live server is - serve.py --worker, whose reload watch exits 3 on a code change and the supervisor starts it again on the new
     code - as a verify instance (no broker, no trader, no data worker of its own: its own state beside the dev checkout, the live machine's
@@ -623,7 +625,7 @@ def dev_child(live, sup_pid):
     if not cfg or not cfg.get("path"):
         return None
     dev, port = Path(cfg["path"]), int(cfg.get("port") or DEV_PORT)
-    kid_env = dict(handed(live), ORCHARD_SUP_PID=str(sup_pid), ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(dev)), ORCHARD_PRIORITY=env.FOREGROUND)
+    kid_env = dict(handed(live), ORCHARD_SUP_PID=str(sup_pid), ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(dev)), ORCHARD_PRIORITY=env.FOREGROUND)   # the machine's settings, as the live checkout gives them; a server a person looks at stands in the foreground class, with live
     return Child("dev", [PY, dev / "app" / "serve.py", str(port), "--worker", "--verify"], cwd=dev / "app", env=kid_env, grant=(paths.WORLD_SAID, paths.OWN, paths.KEPT_WORD),
                  blocked=lambda: ("the dev checkout %s is not there (--set-dev)" % dev) if not (dev / "app" / "serve.py").exists()
                  else ("port %d is answered by a server the supervisor did not start - close it" % port) if port_answers(port) else None)
@@ -745,7 +747,7 @@ def gate_runs(wt, cmds, suite, kid_env, write, name):
 
 def gate_rigs(wt):
     """A BUILDER PROVES "NOTHING LEFT" AS THE GATE DOES (supervisor.py --gate-rigs <worktree>): the worktree's own gate list, read and run exactly as
-    the gate runs it (gate_runs on rig_env, the suite aside - a builder runs its steps itself), on a fresh hand state inside it. -> the verdict."""
+    the gate runs it (gate_runs on rig_env, the suite aside - a builder runs its suite steps itself), on a fresh hand state inside it. -> the verdict."""
     wt = Path(wt).resolve()
     shutil.rmtree(rig_state(wt), ignore_errors=True)
     kid_env = rig_env(wt)
@@ -850,8 +852,8 @@ def default_children(live, sup_pid, server, server_port=SERVER_PORT, trader=True
         kids.append(Child("trader", [PY, app / "trader.py", "--loop"], cwd=live, blocked=lambda: foreign_trader(live), grant=(paths.BOOKS_KIND, paths.KEPT_WORD),
                           probe=trader_fresh, probe_every=60.0, probe_misses=5))   # THE ROUND MARKER AS THE PROBE (2026-09-29): stale three rounds, missed five minutes running = restarted, said
     if trader:
-        kids.append(Child("backup", [PY, app / "backup.py", "--loop"], cwd=live, env={"ORCHARD_SUP_PID": str(sup_pid)}, grant=(paths.OWN, paths.KEPT_WORD)))
-        kids.append(Child("maker", [PY, app / "maker.py", "--loop"], cwd=app, env={"ORCHARD_SUP_PID": str(sup_pid)}, grant=(paths.KEPT_WORD,)))
+        kids.append(Child("backup", [PY, app / "backup.py", "--loop"], cwd=live, env={"ORCHARD_SUP_PID": str(sup_pid)}, grant=(paths.OWN, paths.KEPT_WORD)))   # the saved work committed; the drill's board run kept as every duty's
+        kids.append(Child("maker", [PY, app / "maker.py", "--loop"], cwd=app, env={"ORCHARD_SUP_PID": str(sup_pid)}, grant=(paths.KEPT_WORD,)))   # THE MACHINE MAKES WHAT A CHANGED WORLD MAKES NEW (2026-11-06): the tables and lines the saved work reads, before anyone asks, in the background   # THE SAVED WORK COPIED AS IT CHANGES (2026-11-05): below normal priority, reading no heavy data
     gw = gateway_child(live)
     if gw is not None:
         kids.append(gw)
@@ -862,29 +864,30 @@ def default_children(live, sup_pid, server, server_port=SERVER_PORT, trader=True
     if pv is not None:
         kids.append(pv)
     if settings.get("RECORDING_HOURS", root=live) > 0:     # the recorder runs while the ring keeps anything (settings RECORDING_HOURS): with no hours to keep there is nothing to record
-        kids.append(Child("capture", [PY, app / "ring_capture.py", "--to", "http://127.0.0.1:%d" % server_port], cwd=app,
+        kids.append(Child("capture", [PY, app / "ring_capture.py", "--to", "http://127.0.0.1:%d" % server_port], cwd=app,   # THE VIDEO RING'S RECORDER (2026-10-28): the browser window that shows Orchard on this machine (nothing else on the screen), ten-second segments posted to the live server, which keeps the hours the machine's ring keeps (library/ring.py)
                           blocked=lambda: None if shutil.which("ffmpeg") else "ffmpeg is not on PATH (winget install Gyan.FFmpeg)"))
     return kids
 
 
+# ---- what the user experiences, measured ---------------------------------------------------------------------------------------
 class Probe:
-    """THE SYNTHETIC PROBE AND THE SERVICE LEVEL (2026-11-06, standard practice: what a person experiences measured where it is experienced). Every PROBE_EVERY seconds one of the things a person can load is asked
-    through the port a person uses, in turn (landing.what_can_load, each exactly as a person asks it), and the answer, its seconds and the code that made it are a line of logs/probe.jsonl. The service level is
-    a person's own asks, as the server counted them minute by minute (serve.py's slo.jsonl): how many stood over three seconds in the last hour, OF THE RELEASE ANSWERING A PERSON (2026-11-06: an
+    """THE SYNTHETIC PROBE AND THE SERVICE LEVEL (2026-11-06, standard practice: what the user experiences measured where it is experienced). Every PROBE_EVERY seconds one of the things the user can load is asked
+    through the user's port, in turn (landing.what_can_load, each exactly as it is asked), and the answer, its seconds and the code that made it are a line of logs/probe.jsonl. The service level is
+    the user's own asks, as the server counted them minute by minute (serve.py's slo.jsonl): how many stood over three seconds in the last hour, OF THE RELEASE ANSWERING (2026-11-06: an
     alert at 15:28 named a /books ask of 14:31, before the release that fixed it landed at 14:48 - a rolling hour over two releases alerted on a cause no longer true). Each minute names the release that
-    served it and its asks by route: an alert is raised only from the answering release's own asks, and AN ALERT STANDING AT A LANDING STAYS UNTIL THE RELEASE ANSWERING A PERSON SERVES ITS ROUTE WITHIN THE
+    served it and its asks by route: an alert is raised only from the answering release's own asks, and AN ALERT STANDING AT A LANDING STAYS UNTIL THE RELEASE ANSWERING SERVES ITS ROUTE WITHIN THE
     STANDARD (judging each release's hour alone cleared a true alert at the 14:21 landing: /books still 16.9 s on the next release, which had served too few asks to judge) - kept across the
-    supervisor's own restarts. A probe that gets no answer, or a server's failure, three times running, and an hour of the asks over the level, are alerts."""
+    supervisor's own restarts. A probe that gets no answer, or a server's failure, three times running, and an hour of the user's asks over the level, are alerts."""
 
     def __init__(self, front=SERVER_PORT, ask=None, things=None, answering=lambda: None, slo=None, kept=None, log=None):
         self.front = front
-        self.answering = answering
+        self.answering = answering                      # the commit of the release answering now (Versions.sha), asked at each judgement
         self.slo = Path(slo) if slo is not None else logs_dir() / "slo.jsonl"
         self.kept = Path(kept) if kept is not None else sup_dir() / "service_level.json"
         self.standing = kept_read(self.kept, {}, log if log is not None else Log("supervisor"))   # the service level's alert standing: {release that raised it, its route, its words}, or {}
         self.ask = ask if ask is not None else (lambda path: landing.ask(self.front, path, timeout=60))
         self.things = things
-        self.reads_list = things is None
+        self.reads_list = things is None                # what the user can load, read again each round of the list; a rig's own list stands
         self.turn = 0
         self.last = None
         self.failing = 0
@@ -905,12 +908,12 @@ class Probe:
         self.log_line(self.last)
 
     def _one(self):
-        """The next thing a person can load, asked through a person's port exactly as a person asks it (a rewritten key is an ask a person never makes, and made a reply nobody reads): its line, the reply read by its names (landing.Reply). A list that cannot be read, or holds
+        """The next thing the user can load, asked through the user's port exactly as the page asks it (a rewritten key is an ask the page never makes, and made a reply nobody reads): its line, the reply read by its names (landing.Reply). A list that cannot be read, or holds
         nothing, is the probe unable to run: it raises, and the tick counts it (no other thing is asked in its place)."""
         if self.reads_list and (not self.things or self.turn % len(self.things) == 0):
             self.things = landing.what_can_load()
         if not self.things:
-            raise RuntimeError("what a person can load holds nothing: no thing to ask")
+            raise RuntimeError("what the user can load holds nothing: no thing to ask")
         kind, name, path = self.things[self.turn % len(self.things)]
         self.turn += 1
         got = self.ask(path)
@@ -923,7 +926,7 @@ class Probe:
             pass
 
     def service_level(self, now=None):
-        """{asks, over, slowest, path, release, routes} of the asks in the hour before `now` served by the release answering a person (slo.jsonl's minutes that name it; routes: {route: [asks, over, slowest]})."""
+        """{asks, over, slowest, path, release, routes} of the user's asks in the hour before `now` served by the release answering (slo.jsonl's minutes that name it; routes: {route: [asks, over, slowest]})."""
         now = time.time() if now is None else now
         release = self.answering()
         path = self.slo
@@ -963,26 +966,26 @@ class Probe:
         raised = sl["asks"] >= SLO_MIN_ASKS and sl["over"] > SLO_OVER * sl["asks"]          # raised only from the answering release's own asks
         if raised or (st and st["release"] == sl["release"] and sl["over"] > 0):          # standing for this release while its hour still holds an ask over the standard: its words as they stand
             st = {"release": sl["release"], "route": sl["path"].split("?", 1)[0][:80],
-                  "text": "%d of the %d asks in the last hour of the release answering a person (%s) stood over %.0f s; the slowest %.1f s: %s" % (sl["over"], sl["asks"], sl["release"][:7], landing.ASK_STANDARD_S, sl["slowest"], sl["path"])}
+                  "text": "%d of the user's %d asks in the last hour of the release answering (%s) stood over %.0f s; the slowest %.1f s: %s" % (sl["over"], sl["asks"], sl["release"][:7], landing.ASK_STANDARD_S, sl["slowest"], sl["path"])}
         elif st and (st["release"] == sl["release"] or self._served(sl, st["route"])):
             st = {}                                                                         # its own release's hour holds no ask over the standard, or the release answering since has served its route within it
         if st != self.standing:
             self.standing = st
             kept_write(self.kept, st)
-        ev.add("the service level", {"service level missed": Alert(st["text"] if st["release"] == sl["release"] else "%s - held: the release answering a person now (%s) has not served %s within %.0f s in its last hour" % (
+        ev.add("the service level", {"service level missed": Alert(st["text"] if st["release"] == sl["release"] else "%s - held: the release answering now (%s) has not served %s within %.0f s in its last hour" % (
             st["text"], (sl["release"] or "none")[:7], st["route"], landing.ASK_STANDARD_S), SESSIONS, "the service level")} if st else {})
         return ev
 
     @staticmethod
     def _served(sl, route):
-        """Has the release answering a person served `route` within the standard in its hour: asked, none over."""
+        """Has the release answering served `route` within the standard in its hour: asked, none over."""
         r = sl["routes"].get(route)
         return r is not None and r[0] > 0 and r[1] == 0
 
 
-PROBE_EVERY = 60.0
+PROBE_EVERY = 60.0                                    # seconds between two probes: one of the things the user can load each time, the whole list in about three hours
 PROBE_FAILS = 3                                       # probes running with no answer before it is an alert: one is a blip, three are an outage
-SLO_OVER = 0.01
+SLO_OVER = 0.01                                       # THE SERVICE LEVEL: 99 % of the user's asks within the standard, over an hour
 SLO_MIN_ASKS = 20                                     # an hour with fewer asks says nothing of a percentage
 
 
@@ -1029,14 +1032,15 @@ class Keeper:
             self.busy = False
 
 
+# ---- the version that answers the user --------------------------------------------------------------------------------------------
 SERVER_GRANT = (paths.WORLD_SAID, paths.OWN, paths.BOOKS_KIND, paths.KEPT_WORD)   # THE RELEASE'S GRANT, named once: what Versions.child names and what an adopted release must say it holds
 
 
 class Versions:
-    """THE VERSION THAT ANSWERS A PERSON (2026-11-05, a landing a person never notices; app/landing.py says what it is). A version is a commit in a folder of its own that no pull ever moves, its server on its own ports,
-    reading the machine's data and kept files. A green commit gets one beside the version answering; it is warmed; when it stands it takes the port a person uses and the one before it leaves. One that does not stand stays
+    """THE VERSION THAT ANSWERS THE USER (2026-11-05, a landing the user never notices; app/landing.py says what it is). A version is a commit in a folder of its own that no pull ever moves, its server on its own ports,
+    reading the machine's data and kept files. A green commit gets one beside the version answering; it is warmed; when it stands it takes the user's port and the one before it leaves. One that does not stand stays
     out, and the alert says why. The server is kept across this supervisor's own restart (releases.json; it writes its own log and reads whose pid stands in supervisor.pid): its own file changing is no landing.
-    THE RELEASES ARE A SET (2026-11-10; library/releases.py): each on a port the system gives - the one answering a person, one warming
+    THE RELEASES ARE A SET (2026-11-10; library/releases.py): each on a port the system gives - the one answering the user, one warming
     beside it, and each that has left the port while a page it served is open (it exits when the last such page goes, serve.py's _leave_port). This
     supervisor is the set's one writer: a release is listed from its start with what it says it is (its page's version, its codes), the current one named,
     and an exited one dropped with its folder. The judge of a warm stays on its own port (JUDGE_PORT)."""
@@ -1056,7 +1060,7 @@ class Versions:
         self.set_lock = threading.Lock()
         self.warm_fn = warm if warm is not None else self._warm
         self.tail_at = None
-        self.waiting = None
+        self.waiting = None                            # {sha, why, since}: a candidate whose world waits (world_for), what a person reads where the status is shown
         self._waited = False
         self.asked = None                              # the code whose world was last asked for (world_for): its folder stays
         self.folder_lock = threading.Lock()            # the version folders made and swept, one at a time - never under set_lock, which a status read takes
@@ -1122,7 +1126,7 @@ class Versions:
             self._write()
 
     def _serving(self):
-        """The release answering a person has started (a machine's first start, or again after a crash): listed once it answers, as it says it is."""
+        """The release answering the user has started (a machine's first start, or again after a crash): listed once it answers, as it says it is."""
         ch, sha, port = self.current, self.sha, self.port
 
         def listed_once_up():
@@ -1134,7 +1138,7 @@ class Versions:
         threading.Thread(target=listed_once_up, name="the release listed", daemon=True).start()
 
     def first(self, head):
-        """The server at this supervisor's start: the release holding the port a person uses, whichever version it is - asked there what it is (its own port, its commit,
+        """The server at this supervisor's start: the release holding the user's port, whichever version it is - asked there what it is (its own port, its commit,
         its process), so nothing kept is trusted for it; the code duty brings it up to the checkout. Else the head started from its own folder. Every other release
         of the set still running (it had left the port while a page it served stayed open) is found too, and goes when it exits."""
         try:
@@ -1147,9 +1151,9 @@ class Versions:
             self.current.found(procs.heard(who["proc"]))
             self._list(self.current, self.sha, self.port, said=who)
             try:
-                landing._landing(self.port, "do=foreground")
+                landing._landing(self.port, "do=foreground")    # it answers the user: it stands in the foreground, whoever started it
             except OSError as ex:
-                self.log.write("the release found could not be told it answers a person: %s" % ex)
+                self.log.write("the release found could not be told it answers the user: %s" % ex)
         else:
             self.sha, self.port = head, a_port()
             self.current = self.child(head, self.port, True)
@@ -1218,7 +1222,7 @@ class Versions:
 
     def _warm(self, d, port, old_port, glog):
         """The commit's own warm, in its own folder: the commit declares what it is (as it declares its gate). -> its verdict."""
-        kid_env = self._warm_env()
+        kid_env = self._warm_env()   # the warm is the landing's   # the user's last hour is asked of the version answering; the comparison of the judge
         p = subprocess.Popen([PY, str(d / "app" / "landing.py"), "--warm", str(port), str(old_port)], cwd=str(d / "app"), env=kid_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         last = None
@@ -1350,7 +1354,7 @@ class Versions:
         return Path(self.current.cwd).parent
 
     def _waits(self, sha, why):
-        """A CANDIDATE WHOSE WORLD WAITS: what a person reads where the person looks (waiting: which code, on what, since when - served in the status and on
+        """A CANDIDATE WHOSE WORLD WAITS: what a person reads where the status is shown (waiting: which code, on what, since when - served in the status and on
         the page beside what is under way and what is held), said once in the log, held by nothing, asked again at the next look; gone when the
         wait ends (world_for)."""
         self._waited = True
@@ -1379,7 +1383,7 @@ class Versions:
         """Is `sha` the version answering, after everything this can do? The one before it answers until the moment it is. `doing`: the
         landing's mark while it runs (Code.doing) - entered only when a version is really stood beside the one answering. A RELEASE THAT HOLDS
         ANOTHER GRANT IS REPLACED BY THE SAME SWITCH: the version answering, on its commit, saying other words than this supervisor names it, has
-        its own commit stood beside it as any landing - it answers a person until the replacement takes the port, which then holds this supervisor's words."""
+        its own commit stood beside it as any landing - it answers the user until the replacement takes the port, which then holds this supervisor's words."""
         if sha == self.sha and self.holds_named():
             return True
         if sha in self.held:
@@ -1407,7 +1411,7 @@ class Versions:
             port = a_port()
             nxt = self.child(sha, port, False)
             nxt.start()
-            judge = self.child(self.sha, JUDGE_PORT, False)
+            judge = self.child(self.sha, JUDGE_PORT, False)   # the old code, in the background like the new, asked instead of the user's server
             judge.start()
             self._wait_up(port)
             self._list(nxt, sha, port)                       # listed from its start: no sweep takes what it makes while it warms
@@ -1439,7 +1443,7 @@ class Versions:
         nxt.blocked = old.blocked
         self.children[self.children.index(old)] = nxt
         self.current, self.sha, self.port = nxt, sha, port
-        self._write()
+        self._write()                                  # the release answering is the new one: the page it serves is the current one from now
         landing.leave(old_port)                        # the old one leaves the port and lives while a page it served is open
         self.retired.append((old, Path(old.cwd).parent, old_port))
         self.refused_once = {sha: {"at": now_s(), "asks": verdict["refused_once"]}} if verdict.get("refused_once") else {}   # what a person reads of a landing that held nothing: its refusals that stopped when asked again
@@ -1499,7 +1503,7 @@ class Code:
         self.log = log
         self.follow = follow                          # the git remote this machine follows and lands, by its name; None: none
         self.gate_cmds = gate_cmds
-        self.versions = None
+        self.versions = None                          # the version answering (Versions); none in a rig of the code duty alone
         self.head = None
         self.reads = 0                                # how many times the heads were read: a failing ask about a head is asked again at the next read, never at every tick
         self.origin = None
@@ -1984,7 +1988,7 @@ class Code:
             return None
 
     def nightly_tick(self, every=900.0):
-        """THE FULL SUITE ONCE PER FROZEN MOMENT (2026-10-31, the proving rule: a push proves the steps it declares; the whole suite runs once a
+        """THE FULL SUITE ONCE PER FROZEN MOMENT (2026-10-31: a push proves the steps it declares; the whole suite runs once a
         night on the frozen world, its failures the next morning's first work): when the live code is current and no candidate waits, the
         moment is read (every `every` seconds) and, moved since the last run, the live code's whole suite runs on it in its own worktree.
         The verdict is kept; a failure is an alert (active_events)."""
@@ -2065,7 +2069,7 @@ class Code:
 
 
 # ---- notify -----------------------------------------------------------------------------------------------------------------------
-OWNER = "own"
+OWNER = "own"                                         # WHO ACTS ON AN ALERT, a fact of its kind: the owner - a book resumes only on the owner's word
 SESSIONS = "the sessions"                             # the sessions do - everything the machine does by itself
 
 
@@ -2076,7 +2080,7 @@ class Alert(str):
 
     def __new__(cls, text, to, source):
         if to not in (OWNER, SESSIONS):
-            raise ValueError("an alert reaches a person or the sessions, not %r" % (to,))
+            raise ValueError("an alert reaches the owner or the sessions, not %r" % (to,))
         if not (isinstance(source, str) and source):
             raise ValueError("an alert names the source that bore it, not %r" % (source,))
         a = super().__new__(cls, text)
@@ -2110,7 +2114,7 @@ class Standing(dict):
 
 
 def toast(title, body):
-    """THE WINDOWS POP-UP: an alert for a person on the desktop, no mail account - a notification through Windows' own toast API, from
+    """THE WINDOWS POP-UP: an alert for the owner on the desktop, no mail account - a notification through Windows' own toast API, from
     Windows PowerShell hidden in the background (nothing to install, no console flashes, never blocks the tick). Returns whether it was
     handed to Windows; not on Windows, False."""
     if os.name != "nt":
@@ -2134,7 +2138,7 @@ def toast(title, body):
 
 class Notifier:
     """One alert per event while it lasts, said to who acts on it (Alert.to): every alert a line of alerts.jsonl (what the waiter wakes
-    on) and of supervisor.log; an alert for a person also pops a Windows notification (toast) and, when a mail account is configured, an
+    on) and of supervisor.log; an alert for the owner also pops a Windows notification (toast) and, when a mail account is configured, an
     email. A key is forgotten when the source that bore it has been read and no longer bears it, so its return is said again; a key whose
     source has not been read since this supervisor was born is kept (Standing.unread). No mail config = no email (the status says "not
     configured"); the pop-up needs none."""
@@ -2223,7 +2227,7 @@ def alerts_file():
 
 
 def wait_alert(start=None, every=5.0):
-    """AN ALERT REACHES THE MAIN SESSION (2026-11-05: a red nightly sat six hours, a stuck script eleven, with nothing telling anyone; 'notify (not configured, recorded only)'): this process does nothing until an
+    """AN ALERT REACHES THE SESSION (2026-11-05: a red nightly sat six hours, a stuck script eleven, with nothing telling anyone; 'notify (not configured, recorded only)'): this process does nothing until an
     alert is first said, prints it and exits, and the session that started it in the background is woken by its exit, at no cost until then. Its last line is how to wait again, from where this one stopped, so nothing said between two waits is lost.
     Its file names the session it runs in, as the app tells its processes (CLAUDE_CODE_HOST_SESSION_ID): the session holding the wait is the operations room, the one session a Fable model may message (.claude/hooks/roles.py)."""
     path = alerts_file()
@@ -2425,14 +2429,14 @@ class Supervisor:
         if key.startswith("queue ") and key.endswith(" does not apply"):
             return "Rebase that work on origin/main, resolve the files named, prove it again and push it to the same queue branch; the queue takes it once its tip moves."
         if key == "probe failing":
-            return "Port 8770 does not answer a person: read server.log and server.crash.log, the supervisor's line for the server child, and releases.json; the release before it is in .local/supervisor/versions while it soaks."
+            return "Port 8770 does not answer: read server.log and server.crash.log, the supervisor's line for the server child, and releases.json; the release before it is in .local/supervisor/versions while it soaks."
         if key == "service level missed":
-            return "The asks are slow: read the [ask] lines over 3 s in server.log for what they spent (cpu, blocked, rest, beside) and what ran beside them; the slowest is named above."
+            return "The user's asks are slow: read the [ask] lines over 3 s in server.log for what they spent (cpu, blocked, rest, beside) and what ran beside them; the slowest is named above."
         if key.startswith("landed refusing once "):
-            return ("Nothing is held: this version answers a person. The asks above were refused by it where the version before it answered, and answered when it was "
+            return ("Nothing is held: this version answers. The asks above were refused by it where the version before it answered, and answered when it was "
                     "asked again - a refusal born of another machine at that second, or the code refusing now and then: read their [ask] lines in server.log at the landing's moment.")
         if key.startswith("landing held "):
-            return "The version answering a person stays; this commit does not land. A new commit on candidate replaces it, or POST /retry-landing once what held it has passed."
+            return "The version answering stays; this commit does not land. A new commit on candidate replaces it, or POST /retry-landing once what held it has passed."
         if key.startswith("book ") and key.endswith(" in trouble"):
             if trouble == "halt":
                 return Supervisor.what_next(key[:-len(" in trouble")] + " halted", text)
@@ -2463,7 +2467,7 @@ class Supervisor:
         if key == "fetch failing":
             return "Nothing new lands while GitHub cannot be reached; the running code is unaffected - check the network."
         if key == "refresh build failing":
-            return ("The world is not rebuilt: the version answering a person reads the facts and the matrix from before the failure. Read refresh.log's "
+            return ("The world is not rebuilt: the version answering reads the facts and the matrix from before the failure. Read refresh.log's "
                     "'refresh build FAILED' lines for the error; a build that ends well clears this.")
         if key == "a served candle is not the vendor's":
             return ("An adjustment stands on a candle it cannot apply to - every chart, map and engine read of the names above is off by the factor "
@@ -2479,7 +2483,7 @@ class Supervisor:
 
     def active_events(self):
         """The conditions that are true right now, by key, each an Alert born with who acts on it - the notifier says each once while it
-        lasts, to them. A person's: a book halted or in trouble (the books resume only on a person's word); every other kind is the machine's, the sessions'.
+        lasts, to them. The owner's: a book halted or in trouble (the books resume only on the owner's word); every other kind is the machine's, the sessions'.
         AN ALERT ENDS WHEN ITS FACT IS KNOWN TO HAVE ENDED: every alert is born of one source, and a source not read since this supervisor
         was born hands None - named in the Standing's unread, never taken for a source that bears nothing. Each source becomes known by
         its own first reading: the heads (read at birth) for the kept verdicts, the code duty's first tick for its look at the candidate,
@@ -2545,9 +2549,9 @@ class Supervisor:
             src = "the book %s" % b["name"]
             key = "book %s %s" % (b["name"], b.get("status"))
             if b.get("status") == "unreadable":
-                ev.add(src, None)
+                ev.add(src, None)                                            # its folder could not be read: whether it waits for the owner's word is not known
             elif b.get("status") in ("halted", "in trouble"):
-                ev.add(src, {key: Alert(b.get("reason", ""), OWNER, src)})
+                ev.add(src, {key: Alert(b.get("reason", ""), OWNER, src)})   # a book resumes only on the owner's word
                 troubles[key] = b.get("trouble")
             else:
                 ev.add(src, {})
@@ -2614,7 +2618,7 @@ class Supervisor:
               "code": self.code.status(), "children": [ch.status() for ch in self.children],
               "experience": {"probe": self.probe.last, "service_level": self.probe.service_level(), "standing": self.probe.standing} if self.probe is not None else None, "gateway": self.gateway, "books": self.books, "trader": trader_round(),
               "notify": {"configured": self.notifier.configured(), "popups": True, "active": sorted(active), "unread": sorted(active.unread),   # the sources not read yet: what they bore is kept as said, neither told again nor forgotten
-                         "own": [{"key": k, "text": str(t)} for k, t in sorted(active.items()) if t.to == OWNER]},
+                         "own": [{"key": k, "text": str(t)} for k, t in sorted(active.items()) if t.to == OWNER]},   # the alerts for the owner with their words as they stand: the page's bar (/datastatus) carries these and nothing else
               "events": self.events[-50:], "logs": sorted(log_files()), "disk": self.disk}
         with self.lock:
             self.status = st
@@ -2800,9 +2804,9 @@ def install_service():
             p.unlink()
             print("removed", p)
     lnk = startup / "Orchard supervisor.lnk"
-    bat = ROOT / "app" / "launch.bat"
+    bat = ROOT / "app" / "launch.bat"                          # ONE CONSOLE FOR EVERYTHING (2026-09-27): one command prompt runs Orchard, started by the launch script
     ps = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut('%s'); $s.TargetPath = '%s'; $s.WorkingDirectory = '%s'; "
-          "$s.WindowStyle = 1; $s.Description = 'Orchard: the supervisor at logon (http://localhost:%d/)'; $s.Save()") % (lnk, bat, ROOT, PORT)
+          "$s.WindowStyle = 1; $s.Description = 'Orchard: the supervisor at logon (http://localhost:%d/)'; $s.Save()") % (lnk, bat, ROOT, PORT)   # a normal window: Orchard's one console visible at logon
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True)
     print("Orchard supervisor ->", lnk if lnk.exists() else "FAILED: " + (r.stderr or r.stdout).strip()[:200])
 
@@ -2905,7 +2909,7 @@ def run(port=PORT, server_port=SERVER_PORT, trader=True):
         sup.log.write("stopping (Ctrl-C)")
         (sup_dir() / "stop").write_text("Ctrl-C %s" % time.strftime("%Y-%m-%d %H:%M:%S"))   # a person at the console: the keeper ends its loop
     finally:
-        sup.shutdown(keep_server=code == RELOAD_EXIT)
+        sup.shutdown(keep_server=code == RELOAD_EXIT)      # this supervisor coming back: the server the user reads stays, and the next one finds it (releases.json)
     sys.exit(code)
 
 
@@ -3035,13 +3039,13 @@ def _granted(py, kid_env):
 
 
 def _probe_rig(check, tmp):
-    """The probe in turn over what a person can load, the alert after three silences, and the service level read from the server's minutes."""
+    """The probe in turn over what the user can load, the alert after three silences, and the service level read from the server's minutes."""
     R = landing.Reply                                  # every hand-made answer is the ask's own kind: no rig hands a shape the real ask does not have
     asked, answers = [], iter([R(secs=0.4, status=200, code="c1", made="0"), R(secs=0.0, status=0), R(secs=0.0, status=0), R(secs=0.0, status=502), R(secs=0.3, status=200, code="c1", made="0", refused=1)])
     p = Probe(front=1, ask=lambda path: (asked.append(path), next(answers))[1], things=[("mix", "a", "/backtest?a&W=126"), ("menu", "b", "/saved")], slo=tmp / "slo_none.jsonl", kept=tmp / "slo_kept_p.json")
     for k_ in range(4):
         p.tick(now=1000.0 + k_ * PROBE_EVERY)
-    check("THE PROBE asks the things a person can load in turn through a person's port, each exactly as a person asks it (nothing asked under a made-up key), and three running with no answer or a server's failure are an alert",
+    check("THE PROBE asks the things the user can load in turn through the user's port, each exactly as the page asks it (nothing asked under a made-up key), and three running with no answer or a server's failure are an alert",
           asked[:2] == ["/backtest?a&W=126", "/saved"] and "probe failing" in p.events(now=0.0), asked)
     p.tick(now=1000.0 + 4 * PROBE_EVERY)
     last_line = json.loads((logs_dir() / "probe.jsonl").read_text(encoding="utf-8").splitlines()[-1])
@@ -3068,7 +3072,7 @@ def _probe_rig(check, tmp):
     finally:
         landing.what_can_load = was_load
     list_line = json.loads((logs_dir() / "probe.jsonl").read_text(encoding="utf-8").splitlines()[-1])
-    check("...A LIST A PERSON CAN LOAD THAT CANNOT BE READ is the probe unable to run: nothing asked in its place, counted three times running into the alert, its line naming why",
+    check("...A LIST THE USER CAN LOAD THAT CANNOT BE READ is the probe unable to run: nothing asked in its place, counted three times running into the alert, its line naming why",
           not asked_l and pl.failing == 3 and "probe failing" in pl.events(now=0.0) and "could not be read" in list_line.get("error", ""), (asked_l, pl.failing, list_line))
     pe = Probe(front=1, ask=lambda path: (asked_l.append(path), R(secs=0.1, status=200, code="c1"))[1], things=[], slo=tmp / "slo_none.jsonl", kept=tmp / "slo_kept_pe.json")
     pe.tick(now=8000.0)
@@ -3086,14 +3090,14 @@ def _probe_rig(check, tmp):
     answering = [now_on]
     q = Probe(front=1, ask=lambda path: R(secs=0.1, status=200, code="c1", made="0"), things=[], answering=lambda: answering[0], slo=slo, kept=tmp / "slo_kept_q.json")
     sl = q.service_level(now=now)
-    check("THE SERVICE LEVEL is the asks of the hour before now served by the release answering a person, by route too: an older hour no part of it, nor the release before it within the hour, nor a minute not yet ended",
+    check("THE SERVICE LEVEL is the user's asks of the hour before now served by the release answering, by route too: an older hour no part of it, nor the release before it within the hour, nor a minute not yet ended",
           (sl["asks"], sl["over"], sl["slowest"], sl["path"], sl["release"], sl["routes"]) == (100, 2, 7.5, "/backtest?x", now_on, {"/backtest": [100, 2, 7.5]}), sl)
     said = q.events(now=now).get("service level missed", "")
     check("...and more than one in a hundred over the standard is an alert, naming the slowest and the release", "/backtest?x" in said and "bbbbbbb" in said, said)
     lines[0].update(over=1, slowest=4.0, routes={"/backtest": [100, 1, 4.0]})
     slo.write_text("\n" + "\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
     check("...one in a hundred raises none, but the alert standing stays while its release's hour still holds an ask over the standard, in its words as they stand",
-          "1 of the 100 asks" in q.events(now=now).get("service level missed", ""), q.events(now=now))
+          "1 of the user's 100 asks" in q.events(now=now).get("service level missed", ""), q.events(now=now))
     lines[0].update(over=0, slowest=2.0, routes={"/backtest": [100, 0, 2.0]})
     slo.write_text("\n" + "\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
     check("...and an hour of the release that raised it holding no ask over the standard ends it", "service level missed" not in q.events(now=now))
@@ -3101,6 +3105,7 @@ def _probe_rig(check, tmp):
     check("...none answering, nothing judged", q.service_level(now=now)["asks"] == 0 and "service level missed" not in q.events(now=now))
     # A DAY REPLAYED (an invented day, made here: the shape of a slow route the probe once let stand): five releases landing one after another,
     # each minute's asks of the server named by the release its process ran, the route of its slowest ask carrying the asks over the standard; the
+    # release answering by the moments each landed. /books stands 17 s on the third from 09:56, still 16.9 s on the fourth at 10:50, and 0.27 s
     # on the fifth from 11:07. Its own asks count: the third's reach 20 in an hour only at 10:01.
     import datetime as _dt
     at = lambda hms: float(_dt.datetime.strptime("2026-01-05 " + hms, "%Y-%m-%d %H:%M:%S").replace(tzinfo=_dt.timezone.utc).timestamp())
@@ -3155,7 +3160,7 @@ def _ends_rig(check, tmp, slog):
     before each source's first reading nothing of it is said and nothing forgotten; after it, what still stands is not said again, what
     ended is forgotten and its return said - the queue's look, the code duty's look, the fetch, the probe, a child's start, a book.
     (b) The service level over a run of minutes: one slow ask is told once while the hour's count rises through a hundred and falls back;
-    a second after the first has left the hour is told again; an hour holding no ask over the standard ends it. (c) A person's alert across a
+    a second after the first has left the hour is told again; an hour holding no ask over the standard ends it. (c) The owner's alert across a
     restart: a halted book standing at birth is not popped again; an unreadable book's folder ends nothing; a new halt pops once."""
     said = lambda: [json.loads(x)["key"] for x in alerts_file().read_text(encoding="utf-8").splitlines()] if alerts_file().exists() else []
     a1, a2, m1, r1 = "a" * 40, "b" * 40, "c" * 40, "e" * 40
@@ -3241,7 +3246,7 @@ def _ends_rig(check, tmp, slog):
     sup.books = sup.read_books()
     sup.notifier.sync(sup.active_events())
     sup.notifier.sync(sup.active_events())
-    check("A PERSON'S ALERT ACROSS A RESTART: a book whose folder cannot be read ends nothing (not known); read again and running, its halt is forgotten; halted again it pops once, and a new halted book pops once",
+    check("THE OWNER'S ALERT ACROSS A RESTART: a book whose folder cannot be read ends nothing (not known); read again and running, its halt is forgotten; halted again it pops once, and a new halted book pops once",
           kept_unread and ended and sorted(popped) == ["Orchard: book rig_new halted", "Orchard: book rig_owner halted"],
           (kept_unread, ended, popped))
     shutil.rmtree(books / "rig_owner", ignore_errors=True)
@@ -3275,7 +3280,7 @@ def _ends_rig(check, tmp, slog):
     check("THE SERVICE LEVEL ENDS WHEN ITS HOUR HOLDS NO ASK OVER THE STANDARD: one slow ask is told once while the hour's count rises through a hundred and falls back, standing all its hour "
           "(its words as they stand), ended once it has left the hour; a second slow ask after it is told again; the calm hour after ends it",
           shape and all(words[n_] for n_ in first) and words[86] is None and n_second == 2 and len(tellings) == 2 and words[101] and words[199] is None
-          and "1 of the" in words[26] and words[26] != words[45], (shape, [n_ for n_ in first if not words[n_]][:5], len(tellings), n_second, words[86], words[199]))
+          and "1 of the user's" in words[26] and words[26] != words[45], (shape, [n_ for n_ in first if not words[n_]][:5], len(tellings), n_second, words[86], words[199]))
 
 
 def _under_way_rig(check, gw, told, sha_c):
@@ -3356,7 +3361,7 @@ def _under_way_rig(check, gw, told, sha_c):
 
 
 def _versions_rig(check, tmp, py):
-    """A LANDING A PERSON NEVER NOTICES, the supervisor's part (the real port handed between two real servers is landing.py's rig). Real processes standing for servers; a real waiter on the alert; a real server outliving the process that started it."""
+    """A LANDING THE USER NEVER NOTICES, the supervisor's part (the real port handed between two real servers is landing.py's rig). Real processes standing for servers; a real waiter on the alert; a real server outliving the process that started it."""
     said, made, saying = [], {}, {}                   # saying: port -> the grant a hand release says it holds (default: the one this supervisor names)
     was_hand, was_leave = landing.hand_over, landing.leave
     landing.hand_over = lambda old, new, front: said.append(("hand", old, new, front))
@@ -3413,19 +3418,19 @@ def _versions_rig(check, tmp, py):
         check("A GREEN COMMIT: its folder, its server beside the one answering on a port the system gave, the warm, the port handed, the old one told to leave, in that order; the new one is the child now and a crash of it binds the port",
               stood and names == ["provision", "up", "up", "warm", "hand", "leave"] and said[1:3] == [("up", port_b), ("up", JUDGE_PORT)] and said[3] == ("warm", "bbb", port_b, JUDGE_PORT) and port_b not in (port_a, JUDGE_PORT)
               and new is not old and new.alive() and new.argv[-2:] == ["--front", str(SERVER_PORT)] and v.sha == "bbb", said)
-        stood_ = {"the release on its port": _stood(py, Versions.child(v, "fff", a_port(), True).environ()), "a release beside it": _stood(py, Versions.child(v, "fff", a_port(), False).environ()),
+        stood_ = {"the release on the user's port": _stood(py, Versions.child(v, "fff", a_port(), True).environ()), "a release beside it": _stood(py, Versions.child(v, "fff", a_port(), False).environ()),
                   "the release once it has taken the port": _stood(py, new.environ()), "the warm": _stood(py, Versions._warm_env(v))}
-        check("A RELEASE STANDS WHERE ITS PLACE SAYS, READ BACK FROM A REAL PROCESS: started with the environment the supervisor's own code builds, the release on its port and the one that "
+        check("A RELEASE STANDS WHERE ITS PLACE SAYS, READ BACK FROM A REAL PROCESS: started with the environment the supervisor's own code builds, the release on the user's port and the one that "
               "has taken it stand in the foreground, a release beside it and the warm in the background (env.standing_of)",
-              stood_ == {"the release on its port": env.FOREGROUND, "a release beside it": env.BACKGROUND, "the release once it has taken the port": env.FOREGROUND, "the warm": env.BACKGROUND}, stood_)
+              stood_ == {"the release on the user's port": env.FOREGROUND, "a release beside it": env.BACKGROUND, "the release once it has taken the port": env.FOREGROUND, "the warm": env.BACKGROUND}, stood_)
         pid_v = sup_dir() / "supervisor.pid"
         fileio.write_text(pid_v, procs.said(procs.me()))
-        held_ = {"the release on its port": _granted(py, dict(Versions.child(v, "fff", a_port(), True).environ(), ORCHARD_SUP_PID=procs.said(procs.me()))),
+        held_ = {"the release on the user's port": _granted(py, dict(Versions.child(v, "fff", a_port(), True).environ(), ORCHARD_SUP_PID=procs.said(procs.me()))),
                  "the warm": _granted(py, Versions._warm_env(v))}
         pid_v.unlink()
         check("A RELEASE HOLDS ITS GRANT, THE WARM NONE, READ BACK FROM A REAL PROCESS: the server writes the world's data, the saved work and the books as today and keeps in the machine's kept "
               "root; the warm only asks it (paths.grant)",
-              held_ == {"the release on its port": "books,kept,own,world|" + str(paths.MACHINE_KEPT), "the warm": "-|" + str(paths.PROVING_KEPT)}, held_)
+              held_ == {"the release on the user's port": "books,kept,own,world|" + str(paths.MACHINE_KEPT), "the warm": "-|" + str(paths.PROVING_KEPT)}, held_)
         rel_ = fileio.read_json(v.kept)
         rb_ = rel_["releases"].get(str(port_b)) or {}
         check("THE RELEASES ARE A SET, KEPT ON DISK so the next supervisor finds them (2026-11-10): the new one answering, listed with what it said it is "
@@ -3589,7 +3594,7 @@ def _versions_rig(check, tmp, py):
         sup_r.probe = Probe(front=1, ask=lambda path: landing.Reply(secs=0.1, status=200, code="c1", made="0"), things=[], answering=lambda: "eeeeeee", slo=slo_r, kept=Path(tmp) / "slo_kept_reach.json")
         server_a = "import sys, json; sys.argv = ['serve.py', '8999', '--verify']; sys.path.insert(0, r'%s'); import serve; print(json.dumps(serve._alerts()))" % str(Path(__file__).resolve().parent)
 
-        def reached(ev_r):
+        def reached(ev_r):                                   # the waiter woken, the pop-up, the server's lines for the owner's bar - after the notifier and the status took ev_r
             wait_was = fileio.stat(sup_dir() / "alerts.wait").st_mtime_ns if (sup_dir() / "alerts.wait").exists() else None
             w_ = subprocess.Popen([py, str(Path(__file__).resolve()), "--wait-alert"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                                   env=dict(os.environ, ORCHARD_STATE=str(LOCAL), PYTHONIOENCODING="utf-8"))
@@ -3607,10 +3612,10 @@ def _versions_rig(check, tmp, py):
         sup_r.books = [{"name": "alpha", "status": "halted", "reason": "IBKR refused the order"}]
         ev_book = sup_r.active_events()
         w_book, pop_book, bar_book = reached(ev_book)
-        check("AN ALERT REACHES WHO ACTS ON IT: a service-level alert wakes the waiter and reaches neither the pop-up nor the bar (the server's lines from the status)",
+        check("AN ALERT REACHES WHO ACTS ON IT: a service-level alert wakes the waiter and reaches neither the pop-up nor the owner's bar (the server's lines from the status)",
               "service level missed" in ev_slow and ev_slow["service level missed"].to == SESSIONS and "ORCHARD ALERT" in w_slow and "service level missed" in w_slow
               and pop_slow == [] and bar_slow == [], (w_slow, pop_slow, bar_slow))
-        check("...a halted book reaches all three: the waiter, the pop-up and the bar, in its words as they stand, saying what resumes it - and the service level, standing beside it, still not the bar",
+        check("...a halted book reaches all three: the waiter, the pop-up and the owner's bar, in its words as they stand, saying what resumes it - and the service level, standing beside it, still not the owner's bar",
               ev_book["book alpha halted"].to == OWNER and "book alpha halted" in w_book and "service level missed" not in w_book and pop_book == ["Orchard: book alpha halted"]
               and [a["key"] for a in bar_book] == ["book alpha halted"] and "IBKR refused the order" in bar_book[0]["text"] and "WHAT RESUMES IT" in bar_book[0]["text"], (w_book, pop_book, bar_book))
         said.clear()
@@ -3674,7 +3679,7 @@ def _versions_rig(check, tmp, py):
     check("A RELEASE KEPT ACROSS A RESTART SAYS THE GRANT IT WAS BORN WITH, AND THE SUPERVISOR THAT ADOPTS IT READS IT: a real server started by a process that named it none (as the "
           "supervisor of the code before this one starts the release of a landing) says it holds none; adopted, it is listed with those words and does not hold what this supervisor names",
           said_.get("grant") == [] and fileio.read_json(v2.kept)["releases"][str(port_)]["grant"] == [] and not v2.holds_named(), said_)
-    check("THE NEXT SUPERVISOR ASKS THE PORT A PERSON USES WHICH RELEASE HOLDS IT (2026-11-10): its own port, its commit and its process as it says them, nothing kept trusted and nothing started; the set written",
+    check("THE NEXT SUPERVISOR ASKS THE USER'S PORT WHICH RELEASE HOLDS IT (2026-11-10): its own port, its commit and its process as it says them, nothing kept trusted and nothing started; the set written",
           v2.port == port_ and v2.sha == said_["commit"] and cur_.alive() and cur_.pid == said_["pid"] and fileio.read_json(v2.kept)["current"] == port_
           and fileio.read_json(v2.kept)["releases"][str(port_)]["page"] == said_["page"], (v2.port, port_, v2.sha, said_))
     # THE ASK OF THE ANSWERING RELEASE'S LOCATIONS IS THE ASK OF ITS LANDING DOOR, ONE DEFINITION: a candidate's pass asks it through paths (its
@@ -3727,7 +3732,7 @@ def _handed_rig(check, tmp, py):
     sup_dir().mkdir(parents=True, exist_ok=True)
     fileio.write_json(sup_dir() / "dev.json", {"path": str(devco), "port": DEV_PORT})
     try:
-        envs = {"the release on its port": Versions.child(v, "hhh", a_port(), True).environ(), "a release beside it": Versions.child(v, "hhh", a_port(), False).environ(),
+        envs = {"the release on the user's port": Versions.child(v, "hhh", a_port(), True).environ(), "a release beside it": Versions.child(v, "hhh", a_port(), False).environ(),
                 "the warm": v._warm_env(), "the dev server": dev_child(live, 4242).environ(), "a candidate's world read": v._world_env(ORCHARD_ANSWERING_PORT=str(v.port)),
                 "a candidate's pass": v._fill_env(tmp / "handed_fill")}
     finally:
@@ -3740,14 +3745,14 @@ def _handed_rig(check, tmp, py):
     for what, kid_env in envs.items():
         r = subprocess.run([py, "-c", ask], cwd=str(tmp), env=kid_env, capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace")
         seen[what] = json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 and r.stdout.strip() else "exit %d: %s" % (r.returncode, (r.stderr or "")[-200:])
-    givers = ("the release on its port", "a release beside it", "the warm", "the dev server")
+    givers = ("the release on the user's port", "a release beside it", "the warm", "the dev server")
     worlds = ("a candidate's world read", "a candidate's pass")
     check("THE SETTINGS FILE IS HANDED DOWN WHOLE: the releases a landing starts, the warm and the dev server hold a line no version has a name for, and APP_ADDRESS beside it",
           all(isinstance(seen[w], dict) and seen[w]["APP_ADDRESS"] == "0.0.0.0" and seen[w]["A_SETTING_NO_VERSION_KNOWS"] == "given" for w in givers), {w: seen[w] for w in givers})
     check("A CANDIDATE'S WORLD HOLDS NO LINE OF THE FILE, ONE THIS VERSION HAS NO NAME FOR INCLUDED: it is built from the machine's data alone, not by taking known names out",
           all(isinstance(seen[w], dict) and seen[w]["APP_ADDRESS"] is None and seen[w]["A_SETTING_NO_VERSION_KNOWS"] is None and seen[w]["PYTHONUTF8"] == "1" for w in worlds), {w: seen[w] for w in worlds})
     grant = lambda words: ",".join(sorted(words)) if words else None
-    named_ = {"the release on its port": (str(paths.LOCAL), "4242", env.FOREGROUND, grant(SERVER_GRANT), None),
+    named_ = {"the release on the user's port": (str(paths.LOCAL), "4242", env.FOREGROUND, grant(SERVER_GRANT), None),
               "a release beside it": (str(paths.LOCAL), "4242", env.BACKGROUND, grant(SERVER_GRANT), None),
               "the warm": (str(paths.LOCAL), os.environ.get("ORCHARD_SUP_PID"), env.BACKGROUND, None, str(v.port)),
               "the dev server": (str(paths.LOCAL), "4242", env.FOREGROUND, grant((paths.WORLD_SAID, paths.OWN, paths.KEPT_WORD)), None),
@@ -3878,7 +3883,7 @@ def _world_for_rig(check, tmp, py):
     srv.shutdown()
     got = json.loads((r.stdout or "[]").strip().splitlines()[-1]) if (r.stdout or "").strip() else (r.stderr or "")[-300:]
     check("A CANDIDATE'S PASS HOLDS ITS OWN WORLD AND NOTHING SHARED, AND NO VENDOR KEY, READ BACK FROM A REAL PROCESS: in a checkout naming another world than the answering "
-          "release says it reads, the fill's environment holds the new world and the kept root - not the store, the archive, the caches, the ledgers or the work - and holds no key "
+          "release says it reads, the fill's environment holds the new world and the kept root - not the store, the archive, the caches, the ledgers or the saved work - and holds no key "
           "to the vendor and no filings contact although the supervisor holds both",
           isinstance(got, list) and got[0] == ["kept", "new"] and got[1] == ["kept root", "world"] and Path(got[2]) == (data / "derived").resolve() and got[3].startswith("none: ") and got[3].count("none: ") == 2, got)
     said_, filled = [], []
@@ -4174,7 +4179,7 @@ def _fill_rig(check, tmp, py):
     check("...and on a store whose files are short of the archive's replies: the store's writer lays them - the pass waits in words and writes none of them",
           r3[0] is False and "the store it reads is behind its writer" in r3[1] and no_facts3 and not r3[2], r3)
     check("...and once all are current, IT STANDS: its world's facts and matrix made, its code says it stands, a quiet stretch past the ledger's last made in memory - "
-          "and every file of the machine outside its world and the kept root (the store, the archive, the caches, the ledger, the work) is as it was; the store's "
+          "and every file of the machine outside its world and the kept root (the store, the archive, the caches, the ledger, the saved work) is as it was; the store's "
           "files and the saved strategies' books are left to their writers, each said once",
           r4[0] is True and st4.get("stands") and facts.exists() and any((root / "local" / "derived" / "world_c").rglob("@world.json")) and not r4[2]
           and "the saved strategies' books: made for the readers of the world that answers" in lines and "the store's files: not this process's to write" in lines, (r4, st4))
@@ -4840,7 +4845,7 @@ def _selftest():
     while time.time() - t0 < 3.0 and cw.restarts < 1:
         cw.tick(slog); time.sleep(0.05)
     cw.stop()
-    check("A CHILD ENDED BY WINDOWS SHUTTING DOWN (exit code 0x40010004, a restart of 2026-11-06) is said so - no crash, none counted toward a storm",
+    check("A CHILD ENDED BY WINDOWS SHUTTING DOWN (exit code 0x40010004, the restart of 2026-11-06) is said so - no crash, none counted toward a storm",
           cw.last is not None and cw.last["code"] == ENDED_BY_WINDOWS and cw.last["kind"] == "ended by Windows shutting down" and cw.exits == [], cw.status())
     check("the child's output landed in its rolling log", any("hi" in ln for ln in tail(c1.log.path, 20)), tail(c1.log.path, 5))
     c1.stop()
@@ -4938,7 +4943,7 @@ def _selftest():
     n = Notifier(slog, send=lambda s, b: sent.append(s), popup=lambda t_, b_: popped.append((t_, b_)) or True)
     halted = Standing({"book x halted": Alert("boom", OWNER, "the book x")})
     n.sync(halted); n.sync(halted)
-    check("an alert for a person is sent once while it lasts - the email and the Windows pop-up, each once", sent == ["Orchard: book x halted"] and popped == [("Orchard: book x halted", "boom")], (sent, popped))
+    check("an alert for the owner is sent once while it lasts - the email and the Windows pop-up, each once", sent == ["Orchard: book x halted"] and popped == [("Orchard: book x halted", "boom")], (sent, popped))
     n.sync(Standing()); n.sync(halted)
     check("an alert that cleared and returned is sent again (and pops again)", len(sent) == 2 and len(popped) == 2, (sent, popped))
     lines_was = len(alerts_file().read_text(encoding="utf-8").splitlines()) if alerts_file().exists() else 0
