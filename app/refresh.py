@@ -292,7 +292,7 @@ def _books_said():
     return "not this pass's: made for the readers of the world that answers, by that world's pass once it answers, after its cubes"
 
 
-CANDLE_SET = "world"
+CANDLE_SET = "world"                # THE NAMES WHOSE 1-MINUTE CANDLES ARE KEPT: THE WHOLE MARKET (since 2026-10-12; the S&P 500 + macros set from 2026-10-08)
 
 
 def candle_stretches():
@@ -305,7 +305,7 @@ def candle_stretches():
     import dataset_query as dq
     ds = dq._load()
     out = []
-    for m in ds["recs"]:
+    for m in ds["recs"]:                                           # THE WHOLE MARKET: every security's whole life, under each ticker it carried
         for lab, a, b in candles.label_stretches(m["t"], None, None, ds):
             out.append((lab.replace("-", "."), a, b))
     return out
@@ -319,7 +319,7 @@ STAGES = {"S&P list": ("cache",),                                       # WHAT E
           "world's derivations": ("world", "kept root"),                     # the memberships kept, the cubes laid
           "the saved strategies' books": ("kept root",),                      # each saved strategy's book kept, after the cubes
           "candles": ("archive",)}
-SERVES = {"the saved strategies' books": "world"}
+SERVES = {"the saved strategies' books": "world"}   # A STAGE MADE FOR THE READERS OF A LOCATION (the first chart opened, the trader's round): it runs where that location is the one answering (paths.answering)
 _UNHELD = set()
 
 
@@ -464,7 +464,7 @@ def _feed():
 def _books(log):
     """THE SAVED STRATEGIES' BOOKS ARE MADE WITH THE WORLD (2026-11-03: a universe strategy's book took minutes at its first ask
     after every world rebuild - the first chart opened waited for it). Every saved strategy over a universe whose words name their own
-    candles (rule_strategy.own_res) is made here once the world stands, in the refresh's own process (this pass stood at 150
+    candles (rule_strategy.own_res) is made here once the world stands, in the refresh's own process (measured: this pass stood at 150
     of 672 in the engine's child, beside the pane's runs and through a gate): kept on disk, the first chart finds it. A strategy whose words
     read the chart's candles has a book per chart: the chart's to ask. A failure is logged, never fatal."""
     import rule_strategy as RS
@@ -500,7 +500,7 @@ def _fetch_wants():
     if not port:
         return {"cubes": {}, "files": []}
     import urllib.request
-    with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%s/wants" % port, headers={"X-Orchard-Machine": "1"}), timeout=10) as r:
+    with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%s/wants" % port, headers={"X-Orchard-Machine": "1"}), timeout=10) as r:   # the machine's ask, never one of the user's
         return _json.loads(r.read())
 
 
@@ -1044,6 +1044,7 @@ def _selftest():
         s = status(now, facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
         if s["state"] != "current" or s["note"] != "" or s["error"] is not None:
             fails.append(f"current: {s}")
+        # THE STATES OF A SESSION AFTER THE LAST HELD (AWAITING THE FEED), said in the one table (ingest.tail_said): each waits, none is a
         # fault - until the refresh could have asked and did not (_overdue), its own fault, said where its faults are
         import ingest
         tail_of = lambda state, at, shown=None: [dict({"session": "2026-08-18", "state": state, "at": at}, **({"shown": shown} if shown else {}))]

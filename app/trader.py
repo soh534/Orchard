@@ -306,7 +306,7 @@ def _model_at(book, sl, sid, src, end, cal):
 
 
 def derive_orders_mix(book, st, t, end, data, ledger, log=say):
-    """A MIX BOOK'S ORDERS FROM A SESSION'S END (2026-10-25: paper-trade a mix from the Strategy pane). The mix's sleeves
+    """A MIX BOOK'S ORDERS FROM A SESSION'S END (2026-10-25: a mix is paper-traded from the Strategy pane). The mix's sleeves
     (mixbook.definition: each a saved strategy with its universe and its slots), each run by the rule engine over every name of its
     universe as the data stood at t's end (mixbook.model, by permanent id through the store's own source - the engine's seat, as the pane
     runs it); the book follows each model out on the sleeve's own lot, a buy sized from the sleeve's money, never a late one (mixbook.orders). The ledger
@@ -409,7 +409,7 @@ def derive_orders(book, st, t, end, data, ledger, log=say):
                         od = dict(od, children=[dict(c, qty=cover[tk]) for c in od["children"]])
                 orders.append(B.Order(**od))
             continue
-        if held is not None and tk not in st.names:
+        if held is not None and tk not in st.names:               # THE DROP RULE: a held name that left the list is sold at the next open; the entrant takes the slot on the rule's own entry
             orders.append(B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=held.qty, why="dropped", coid="%s_%s_%s_dropped" % (book.name, tk, tkey)))
             resize.pop(tk, None)
             continue
@@ -2064,6 +2064,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     want = [x for x in etr if x[0] >= 41]                         # the engine's trades whose entry was decided at or after the book's first close
     chk("THE BOOK ON THE ENGINE: the trader's cycle, day by day through the ledger and the sim broker, makes the engine's own trades whose entry was decided at or after the book's first close, exactly - entry and exit sessions and prices (%d trades%s)" % (len(want), "; the trade the model was already in at that close absent whole" if held40 else ""),
         trades == want and len(want) >= 5, "first difference " + str(next(((a, b) for a, b in zip(trades, want) if a != b), None)) + " got %d want %d" % (len(trades), len(want)))
+    # A WEEKLY BOOK ON THE CLOSES (2026-10-02, a paper book at a 2x turn so the tape trades): cycled every session, the
     # model decides at each week's last close; the trades are the engine's own whose entry was decided from the book's first close on
     bookW = B.validate({"name": "tw", "rule": B.SAVED_RULE + "turn closes weekly 2", "res": "1W", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
     rootW1 = scratch.folder(prefix="orchard-traderW-"); brokersW = {}
@@ -2138,7 +2139,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     chk("every orders record carries the moment it went to the broker: a cycle's the moment it was given (here half an hour after its day's end)",
         all(r.get("at") == _at(r["from"]) for r in orders_recs), [r.get("at") for r in orders_recs[:2]])
     cashC = 100000.0; sized = []; dips = []
-    for f in fills:
+    for f in fills:                                               # A BUY IS SIZED AT THE CLOSE (2026-10-02: the intended number of shares; the cash may go below zero by what the open costs above that close)
         if f["side"] == "BUY":
             px0 = tape[by_date[f["t"]] - 1]["c"]                   # the close the order was sized at (one slot, flat before every buy: the slice is the cash)
             sized.append(f["qty"] == int(cashC // px0) and f["qty"] > 0)
@@ -2828,6 +2829,7 @@ def _rigs(chk, _cmd_at, _at, DAY, tape_of):
     undQ = [r for r in recQ if r["kind"] == "undecided" and r["t"] == td]
     chk("...the next session's round: the halted close, its next open passed, is closed as could not be decided (halted: its reason); the resume then derives from it (the book stands at a day not ended), and a fresh process asking that close again writes nothing",
         stQ.status == "running" and len(undQ) == 1 and undQ[0]["why"].startswith("halted: a rigged veto") and stQ.decided == td and stQ.closed == td and wQ2 == "done already" and len(recQ) == nQ, str((stQ.status, undQ, stQ.decided, wQ2)))
+    # THE PAPER BOOK AT A LATE OPEN (2026-11-04), on a trace of 11-02: IBKR's status for an opening buy at the bell and after it
     REASON_L = "Cancelled by System: At the open order can not be executed."
 
     class _LateBroker:

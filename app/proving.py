@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""THE PROVING WORLD (2026-10-31, the proving rule: the full suite on a frozen world, a push proving the steps it touches). A
+"""THE PROVING WORLD (2026-10-31: the full suite on a frozen world, a push proving the steps it touches). A
 proving instance - the suite's server, the gate's, the standing proving server - reads the machine's data as it stood at one moment and
 writes only its own:
 
@@ -90,16 +90,16 @@ def stands(at):
 
 
 def prepare(state, at):
-    """A proving server's throwaway state, written afresh: copies of the machine's saved strategies (a person's and the machine's halves), mixes, watchlist and books (a test's save or book never reaches them), its own machine ring. -> the environment that names them."""
+    """A proving server's throwaway state, written afresh: copies of the machine's saved strategies (the user's and the machine's halves), mixes, watchlist and books (a test's save or book never reaches them), its own machine ring. -> the environment that names them."""
     state = Path(state)
     state.mkdir(parents=True, exist_ok=True)
     e = named(state)
     strat, mixes, bdefs, lns, wl = Path(e["ORCHARD_STRATEGIES"]), Path(e["ORCHARD_MIXES"]), Path(e["ORCHARD_BOOKS"]), Path(e["ORCHARD_LINES"]), Path(e["ORCHARD_WATCHLIST"])
     strat.write_text(paths.STRATEGIES.read_text(encoding="utf-8") if paths.STRATEGIES.exists() else "{}\n", encoding="utf-8")
-    its = paths.machine_made(strat)
+    its = paths.machine_made(strat)                               # the machine's half of the list, beside the copy of the user's (WHO MADE A SAVED STRATEGY): derived from the copy's place, never the real one
     its.write_text(paths.STRATEGIES_MACHINE.read_text(encoding="utf-8") if paths.STRATEGIES_MACHINE.exists() else "{}\n", encoding="utf-8")
     mixes.write_text(paths.MIXES.read_text(encoding="utf-8") if paths.MIXES.exists() else "{}\n", encoding="utf-8")
-    if paths.LINES.exists():
+    if paths.LINES.exists():                                       # the user's saved lines, as the machine has them; the shipped ones are this code's
         lns.write_text(paths.LINES.read_text(encoding="utf-8"), encoding="utf-8")
     elif lns.exists():
         lns.unlink()
@@ -123,7 +123,7 @@ def named(state):
 
 def bench(state, at=None):
     """A RESEARCH BENCH'S STATE, KEPT (app/research.py): nothing learned after the instance's now exists there, and every saved strategy, mix and
-    line on the machine was made after it knowing what came after - so none is copied in. Made once, empty: a person's half of the saved list and the
+    line on the machine was made after it knowing what came after - so none is copied in. Made once, empty: the user's half of the saved list and the
     machine's beside it hold nothing until the agent saves, no mix, no saved line (the shipped ones are the code's), no watchlist, no book (a
     halted book is the suite's fixture, not a bench's); never rewritten - what the agent saved stays between runs. AN INSTANCE ON A BENCH'S
     STATE YIELDS TO THE SUPERVISOR'S RUNS (supervisor_doing.YIELDS: its server starts no work while a gate, a landing or the nightly runs, and
@@ -432,7 +432,7 @@ def _selftest():
         c3 = (s1 != s2 and s1 == s1b and sorted(p.name for p in (st / "books_defs").glob("*.json")) == [HALTED + ".json", "b1.json"]
               and halted_.status == "halted" and "resume" in _L.takes(halted_.status) and made_ == {"name": HALTED, "mode": "sim"} and len(_L.read(str(paths.books_dir(st)), HALTED)) == 1 and halt_t == "2026-10-30"
               and Path(e2["ORCHARD_STRATEGIES"]).exists() and json.loads(paths.machine_made(e2["ORCHARD_STRATEGIES"]).read_text(encoding="utf-8")) == {"made by the machine": {}} and Path(e2["ORCHARD_MIXES"]).exists() and Path(e2["ORCHARD_WATCHLIST"]).parent == st and e2["ORCHARD_STATE"] == str(st))
-    print(("PASS " if c3 else "FAIL ") + "the code a server runs is named by its files' times (a file touched: another name); a proving server's state is written afresh (a book a test made is gone, the checkout's books copied, the saved lists copied - a person's strategies and the machine's half beside them, a halted book of its own made from the first, its ledger one halt labelled with the day the handed moment stands at)", halt_t)
+    print(("PASS " if c3 else "FAIL ") + "the code a server runs is named by its files' times (a file touched: another name); a proving server's state is written afresh (a book a test made is gone, the checkout's books copied, the saved lists copied - the user's strategies and the machine's half beside them, a halted book of its own made from the first, its ledger one halt labelled with the day the handed moment stands at)", halt_t)
     ok &= c3
     import exchange_time as XT
     cal = XT.Calendar.xnys()

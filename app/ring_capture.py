@@ -1,16 +1,17 @@
-"""THE VIDEO RING'S RECORDER (2026-10-28; the correction the same night: the ring must look at the Orchard app, not the screen). Records THE BROWSER WINDOW
+"""THE VIDEO RING'S RECORDER (2026-10-28: a symptom on the screen is looked into afterwards on video; the ring looks at the Orchard
+app alone, never the rest of the screen). Records THE BROWSER WINDOW
 THAT SHOWS ORCHARD - a top-level window of a browser process (chrome, msedge, brave, firefox, chromium, opera, vivaldi) whose title
 begins with the page's own title, "Orchard" ("Orchard - Google Chrome"), visible and not minimized; the foreground one when several
 (the title alone once matched the Claude desktop app's own window, named after this project, and recorded it: the process decides) -
 with ffmpeg at a few frames a second, scaled to a readable width, into ten-second segments, and posts each finished segment to an
 Orchard server (POST /ring/video?machine=&name=), which keeps the hours the machine's ring keeps (library/ring.py, settings RECORDING_HOURS). Nothing else on the
 screen is recorded, and nothing at all while no Orchard window is open: the recorder watches for one every two seconds, starts when it
-appears, stops when it goes, and starts again when the window moves or is resized (a short gap). Runs on every machine a person looks at the
-app from: on the desktop as the supervisor's `capture` child posting to the live server; on the laptop by hand -
+appears, stops when it goes, and starts again when the window moves or is resized (a short gap). Runs on every machine the app is looked
+at from: on the desktop as the supervisor's `capture` child posting to the live server; on the laptop by hand -
     python ring_capture.py --to http://<the server>:8770
 (needs ffmpeg on PATH: winget install Gyan.FFmpeg).
 
-THE GRAB IS THE DESKTOP DUPLICATION API (ffmpeg's ddagrab, 2026-10-28 05:00): the window's
+THE GRAB IS THE DESKTOP DUPLICATION API (ffmpeg's ddagrab, 2026-10-28 05:00, after the cursor was seen blinking): the window's
 frame is read out of its monitor's own frame buffer, the cursor drawn from the pointer shape the system reports; the first night's
 recorder grabbed with GDI (gdigrab), whose capture blit hides and reshows the real cursor on every frame - the cursor blinked eight
 times a second, sixteen with two grabbers - so GDI is gone. The API captures one monitor at a time: the window is recorded on the

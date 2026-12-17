@@ -1,4 +1,5 @@
-"""THE TRIPWIRE (2026-10-10: a candle is one concept at every size): every piece of code that tells candle sizes apart, names a size specially, or carries a minute or a day as a built-in
+"""THE TRIPWIRE (2026-10-10: a candle is one concept at every size, so no code branches on a candle's duration):
+every piece of code that tells candle sizes apart, names a size specially, or carries a minute or a day as a built-in
 unit of time is a MARK. The marks found today are listed in app/tripwire_known.txt, file by file and rule by rule; the gate
 (app/supervisor.py GATE_RIGS) runs this file and goes red when any count differs from the list - a new mark refuses the change, a
 removed one asks for the list to be lowered (`--shrink`) - so the list only ever shrinks, and "done" is a number: 0 marks left.
@@ -9,7 +10,7 @@ string carries (a rig's description, an error message); a size compared with or 
 strings kept ("1D" in `res == "1D"` is the mark). Exempt, whole files, each with its reason: the RAW LAYER - Polygon's replies kept
 exactly as sent (their two shapes, a session's whole market and a security's month, are Polygon's facts, never ours to reshape).
 
-A DAY STANDING IN FOR A MOMENT (2026-10-11, after a basket's birth was found stamped
+A DAY STANDING IN FOR A MOMENT (2026-10-11: everything is a point in time; found after a basket's birth was found stamped
 as the 16:00 close of a date - hours before the 1-day candle it was chosen from could be known - and no rule here saw it): inside the
 app, time is a moment; a trading day is the calendar's own fact (library/exchange_time.py: its sessions, their opens and closes, the
 one door where a person's date becomes a moment) and a label shown to a person. Everywhere else a day used as time is a mark: the

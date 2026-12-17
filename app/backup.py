@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""THE COPIES OF WHAT CANNOT BE MADE AGAIN (2026-11-05: the work safe, 3-2-1 with a tested restore; a repository of its own for the saved work). Git is the tool: a commit never overwrites an older one, every byte is named by its hash, and a push is the off-machine copy.
+"""THE COPIES OF WHAT CANNOT BE MADE AGAIN (2026-11-05, standard devops practice: the saved work safe, 3-2-1 with a tested restore, in a repository of its own). Git is the tool: a commit never overwrites an older one, every byte is named by its hash, and a push is the off-machine copy.
 
   THE SAVED WORK LIVES IN ITS OWN REPOSITORY (paths.DATA_HOME, OrchardData beside the checkout's folder): the app reads and writes it there. A data pass commits what changed, a line per save and never in a save's way, copies in what lives elsewhere (copied_set) and pushes:
   always to a bare mirror on the other physical disk, and off the machine when SETTINGS says "push": a failed push is an alert, and the save and its commit stand.
-  WHAT IS NOT FOR ANOTHER MACHINE stays on the other disk alone (default_set, the store orchard.git, `latest` the last copy as plain files): the sessions' memory and the exported conversation, the studies' code, and what the vendor and the public tables said at a moment.
+  WHAT IS NOT FOR ANOTHER MACHINE stays on the other disk alone (default_set, the store orchard.git, `latest` the last copy as plain files): the sessions' memory and an exported conversation, the studies' code, and what the vendor and the public tables said at a moment.
   A file is kept because it is named here, so a key, a login or a heavy store cannot arrive by being beside one: not the broker's folder, the world, the candle archive or the ring.
   A FOLDER OF STATEMENTS IS ONE TAR in the copy (statements/<name>.tar, its bytes a function of its files' names and bytes alone): 25,000 small files cost that disk minutes to write and to list, one at a time (measured 2026-11-05: over 570 s and not done), and git deltas a tar well.
   THE DRILL (drill): the data cloned from its farthest copy into a scratch folder against the repository, the other store restored against `latest`, git's own check of every object, and the app's readers and one saved board's run on the clone against the same on the machine's. A copy never restored is a hope. The loop runs one a day.
@@ -30,7 +30,7 @@ import env  # noqa: E402,F401                        # where this process stands
 
 DEST = Path(os.environ.get("ORCHARD_BACKUP") or (Path.home() / "OrchardBackup"))   # the other physical disk than the checkout's and the data's
 STATUS = paths.LOCAL / "supervisor" / "backup.json"     # what the last passes and drill said: read by the alert
-SETTINGS = paths.LOCAL / "supervisor" / "backup_settings.json"
+SETTINGS = paths.LOCAL / "supervisor" / "backup_settings.json"   # {"push": true}: the data goes off the machine to its origin. Set by the machine's owner; absent: nothing leaves
 DATA_EVERY_S = 15                                       # a save reaches its commit within this
 WORK_EVERY_S = 60
 STATEMENTS_EVERY_S = 3600                               # they change with a refresh and are 25,000 files to read
@@ -53,7 +53,7 @@ def copied_set():
     """What lives elsewhere and goes into the data repository as it changes: [(its folder there, the folder on the machine, which of its files, a kind, why it cannot be made again)]."""
     home = paths.LOCAL.parent                            # the machine's checkout: a version's folder is its code alone
     return [("copied/state", paths.STATE / "state", _not_heartbeat, "work", "the books' ledgers and the account's: fills that happened once"),
-            ("copied/research", home / "prototyping" / "researcher", None, "work", "the research agent's written results"),
+            ("copied/research", home / "prototyping" / "researcher", None, "work", "the research runs' written results"),
             ("copied/lab", home / "lab", None, "work", "a person's own workspace"),
             ("copied/research_ledger", paths.RESEARCH / "ledger.jsonl", None, "work", "every judgment of a research bench: how many recipes were tried against a moment, which nothing can derive again")]
 
@@ -61,8 +61,8 @@ def copied_set():
 def default_set():
     """What stays on the other disk alone."""
     return [("studies", paths.LOCAL / "studies", _a_script, "work", "the studies' code and words, outside git"),
-            ("conversation", paths.LOCAL / "investing_conversation.txt", None, "work", "the exported conversation: personal, so no further than this disk until said"),
-            ("memory", Path.home() / ".claude" / "projects" / "E--Code-Orchard" / "memory", None, "work", "the sessions' memory of decisions: personal, the same"),
+            ("conversation", paths.LOCAL / "investing_conversation.txt", None, "work", "an exported conversation: personal, so no further than this disk"),
+            ("memory", Path.home() / ".claude" / "projects" / "E--Code-Orchard" / "memory", None, "work", "the sessions' memory: personal, the same"),
             ("index_list", paths.INDEX_LIST, None, "statements", "the S&P list as the public tables said it, each reply under its revision: a table never says its past again"),
             ("ingest", paths.INGEST, None, "statements", "the split feed and its check as they came"),
             ("reference", paths.REF, None, "statements", "what the vendor said of each name, each statement with its moment: the vendor answers only for today")]
@@ -214,7 +214,7 @@ def _pushes(settings=None):
 
 
 def data_pass(home=None, entries=None, dest=None, settings=None):
-    """One pass of the data repository: what lives elsewhere copied in, what changed committed, the mirror on the other disk brought up, and the origin when a word says so. A failed push is returned, never raised: the save and its commit stand. -> {commit, files, push_error}."""
+    """One pass of the data repository: what lives elsewhere copied in, what changed committed, the mirror on the other disk brought up, and the origin when the settings say push. A failed push is returned, never raised: the save and its commit stand. -> {commit, files, push_error}."""
     home, dest = Path(paths.DATA_HOME if home is None else home), Path(DEST if dest is None else dest)
     if not (home / ".git").exists():
         raise RuntimeError("%s is not the data repository" % home)
@@ -501,6 +501,7 @@ def _selftest():
         chk("compare says what differs and what is only on one side", compare(new, dest / "latest") == ["differs: w/a.json"], compare(new, dest / "latest"))
         chk("git's own check of every object passes", _git(dest, "fsck", "--no-progress", check=False).returncode == 0)
 
+        # the data repository: a save, its commit, the mirror, and the origin only when the settings say push
         origin = t / "origin.git"
         _run(("init", "--bare", "-q", "--initial-branch=main", str(origin)))
         home = t / "OrchardData"
@@ -519,7 +520,7 @@ def _selftest():
         mirror_head = lambda: _run(("--git-dir", str(disk / "orchard_data.git"), "rev-parse", "--verify", "-q", "main"), check=False).stdout.strip()
         d1 = data_pass(home, copied, disk, settings)
         chk("a data pass commits the save and what lives elsewhere, and brings the mirror up", d1["commit"] and mirror_head() == d1["commit"] and (home / "copied" / "state" / "fills.jsonl").exists() and "saved.json" in _in(home, "ls-files").stdout and "lock" not in _in(home, "ls-files").stdout, d1)
-        chk("with no word, nothing goes to the origin", origin_head() == "" and not _pushes(settings), origin_head())
+        chk("with push not set, nothing goes to the origin", origin_head() == "" and not _pushes(settings), origin_head())
         chk("A WRITE UNDER WAY IS NOT COPIED (2026-11-06): a part-written file beside the ledger stays out of the copy and the commit", not (home / "copied" / "state" / "fills.jsonl.77.88.tmp").exists() and ".tmp" not in _in(home, "ls-files").stdout)
         chk("nothing changed, no commit", data_pass(home, copied, disk, settings)["commit"] is None)
         vs, vd = t / "vsrc", t / "vdst"
@@ -535,7 +536,7 @@ def _selftest():
         chk("A FILE GONE BETWEEN THE LISTING AND ITS READ is left for the next pass, the rest copied, nothing failed", (vd / "v" / "a.json").exists() and not (vd / "v" / "b.json").exists() and vgot[3] == ["v/b.json"], vgot)
         settings.write_text(json.dumps({"push": True}), encoding="utf-8")
         d2 = data_pass(home, copied, disk, settings)
-        chk("on a word the commits reach the origin", origin_head() == d1["commit"] and d2["push_error"] is None, (origin_head(), d2))
+        chk("with push set, the commits reach the origin", origin_head() == d1["commit"] and d2["push_error"] is None, (origin_head(), d2))
         (home / "saved.json").write_bytes(b'{"mine": 2}\n')
         moved = t / "origin_away.git"
         origin.rename(moved)

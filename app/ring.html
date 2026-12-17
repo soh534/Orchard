@@ -64,6 +64,7 @@
   host.innerHTML = `<div class="hdr">${link(i - 1, "◀ before")} ${link(i + 1, "after ▶")} · <a href="?">browsers</a> · ${strip}</div>`
     + `<div class="facts">${facts.map(([k, v]) => `<div class="k">${k}</div><div>${v}</div>`).join("")}</div>`;
   // The panes under the page's own stylesheet, in a document of their own: the SVGs' classes and colour tokens resolve exactly as the
+  // page drew them, each at the size it had on the person's screen.
   const page = await fetch("/index.html").then(r => r.text());
   const css = page.slice(page.indexOf("<style>") + 7, page.indexOf("</style>"));
   const panes = Object.entries(f.panes || {}), sizes = f.sizes || {};

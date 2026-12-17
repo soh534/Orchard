@@ -44,7 +44,7 @@ import paths  # noqa: E402
 
 MODES = {"stand": {"--at": int}, "judge": {"<name>": str, "--at": int}, "ledger": {"--at": int}, "publish": {"<name>": str, "--at": int, "--to": int},
          "stop": {"--at": int}, "--selftest": {}}
-FIGURES = ("gainYr", "fall", "medianMonth", "worstMonth", "upShare", "trades", "heldMax", "atWork", "years")
+FIGURES = ("gainYr", "fall", "medianMonth", "worstMonth", "upShare", "trades", "heldMax", "atWork", "years")   # THE REPORT'S FORMAT: the reply's own figures of a window (strategy.year_months, the one arithmetic) - the line above the grid, then the years x months grid itself
 GROSS = "gross: before costs and slippage - the judgment pays no cost model yet"
 KNOWN = ("KNOWN: prices are in the units known at the bench's moment, but company facts are stamped at the world's build (share count, sector, "
          "trailing earnings) - read them as the world's end knows them")
@@ -71,7 +71,7 @@ def home(at):
 
 
 def bench_store(at):
-    """The bench's saved list, a person's file's place in its state (the machine's half beside it: paths.machine_made)."""
+    """The bench's saved list, the user's file's place in its state (the machine's half beside it: paths.machine_made)."""
     import proving
     return Path(proving.named(home(at) / "state")["ORCHARD_STRATEGIES"])
 
@@ -253,7 +253,7 @@ MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", 
 
 
 def said_window(f):
-    """ONE WINDOW IN THE FORMAT (report_format_years_months): the line - gain a year, deepest fall, median month, worst month, months up,
+    """ONE WINDOW IN THE REPORT'S FORMAT: the line - gain a year, deepest fall, median month, worst month, months up,
     trades, names held at once, at work, in the Strategy pane's own words - and under it the grid, one row per year, one column per month,
     the year's total at the right; a month with no value is blank."""
     up = "none" if f["upShare"] is None else "%d %%" % round(100 * f["upShare"])
@@ -414,7 +414,7 @@ def _selftest():
     try:
         paths.RESEARCH, proving.ask = td / "research", hand_ask
         os.environ[SD.YIELDS] = "1"                                          # a starter's environment that names it: an instance it stands yields only by its state's maker
-        paths.MIXES, paths.BOOKS = td / "mixes.json", td / "books"
+        paths.MIXES, paths.BOOKS = td / "mixes.json", td / "books"           # who names a saved strategy (lines.kept_names) reads the rig's own, never the user's
         at = 1_790_000_000_000
         e = proving.bench(home(at) / "state")
         empty = (ss.listing(bench_store(at)) == {"strategies": {}, "machine": []} and not list(Path(e["ORCHARD_BOOKS"]).iterdir()) and not Path(e["ORCHARD_LINES"]).exists())
@@ -451,7 +451,7 @@ def _selftest():
         txt = said_judgment(j1)
         head = "+10.0 % a year · deepest fall -20.0 % · median month +1.2 % · worst month -4.2 % · months up 67 % · 7 trades · up to 3 names at once · at work 50.0 %"
         rows_ = [ln.split() for ln in txt.splitlines() if ln.strip()[:4] in ("2025", "2026")]
-        chk("...PRINTED IN THE FORMAT, AFTER THEN BEFORE: each window's line - gain a year, deepest fall, median month, worst month, months up, trades, names at once, at work - "
+        chk("...PRINTED IN THE REPORT'S FORMAT, AFTER THEN BEFORE: each window's line - gain a year, deepest fall, median month, worst month, months up, trades, names at once, at work - "
             "and its grid, a row per year, a column per month (a month with no value blank), the year's total at the right; said gross",
             txt.count(head) == 1 and txt.count("+30.0 % a year") == 1 and txt.index("AFTER (M ..)") < txt.index(head) < txt.index("BEFORE (.. M)") < txt.index("+30.0 % a year")
             and rows_ == [["2025", "+3.1", "-4.2", "-1.3"], ["2026", "+1.2", "+1.2"]] * 2 and txt.count("Jan     Feb") == 2 and GROSS in txt, txt)
@@ -504,7 +504,7 @@ def _selftest():
             judge(at, "reads the chart", log=said.append, end=at + 10 ** 10, ender=Ender, code=CODE)
         except Refused as ex:
             refused_.append(str(ex))
-        chk("A REFUSAL IS NO JUDGMENT: the server's refusal in its words, a name of a person's (not the machine's), a name the bench lacks, a strategy whose word reads the chart's candles - each refused in words, no line",
+        chk("A REFUSAL IS NO JUDGMENT: the server's refusal in its words, a name of the user's (not the machine's), a name the bench lacks, a strategy whose word reads the chart's candles - each refused in words, no line",
             len(refused_) == 4 and "pin one" in refused_[0] and "holds no strategy the machine saved named 'own'" in refused_[1] and "'nobody'" in refused_[2] and "reads the chart's candles" in refused_[3] and len(read_ledger()) == 4, refused_)
         ss.save("mine", recipe(9), bench_store(at), machine=True)
         try:
