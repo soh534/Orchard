@@ -86,12 +86,13 @@ CRASH_WAIT = 5.0
 STORM_N, STORM_WINDOW, STORM_PAUSE = 4, 60.0, 600.0
 FETCH_FAILING_AFTER = 3600.0
 RELOAD_EXIT = 3                                       # a child's "code changed - respawn me" (serve.py's _RELOAD_EXIT, the trader's exit between cycles)
+HALT_EXIT = 4                                         # the supervisor stopped on what a retry cannot mend, said on its console: the keeper (launch.bat) waits instead of starting it again
 ENDED_BY_WINDOWS = 0x40010004
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
 GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/day_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/engine_chart.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "app/serve.py --selftest", "app/refresh.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/holding.py", "library/signal_strategy.py", "library/netflow_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/scratch.py", "library/releases.py", "library/sec.py", "library/settings.py", "app/public_rig.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py", "library/keeper.py",
              "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/fundq.py", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", "library/modes.py", "library/rounds.py", ".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest", "app/review.py --selftest", "app/machine_page.py --selftest", "app/moment_rig.py --routes", "library/supervisor_doing.py", "app/research.py --selftest",
-             "library/breadth.py", "library/rank.py", "library/answered.py", "library/costs.py", "library/picks.py", "library/tape.py")
+             "library/breadth.py", "library/rank.py", "library/answered.py", "library/costs.py", "library/picks.py", "library/tape.py", "app/provision.py --selftest")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
 PY = str(_VENV) if _VENV.exists() else sys.executable
 MODES = {                                             # THE SUPERVISOR RUNS ONLY WHEN ASKED TO RUN: every word it knows; the real run is --run, never the absence of a word
@@ -1201,11 +1202,16 @@ class Versions:
                 pass
 
     def _provision(self, d):
+        """The commit's own provision, in its folder: what it needs installed in the machine's venv before it is stood, or the landing holds it, said
+        with the provision's last words."""
         plog = Log("provision")
-        r = subprocess.run([PY, str(d / "app" / "provision.py")], cwd=str(d), capture_output=True, text=True, timeout=1800, encoding="utf-8", errors="replace")
-        for ln in ((r.stdout or "") + (r.stderr or "")).splitlines()[-40:]:
+        r = subprocess.run([PY, str(d / "app" / "provision.py"), "--install"], cwd=str(d), capture_output=True, text=True, timeout=1800, encoding="utf-8", errors="replace")
+        lines = ((r.stdout or "") + (r.stderr or "")).splitlines()
+        for ln in lines[-40:]:
             plog.write(ln)
         plog.write("provision -> exit %d" % r.returncode)
+        if r.returncode != 0:
+            raise RuntimeError("its provision stopped (exit %d): %s" % (r.returncode, " / ".join(ln.strip() for ln in lines[-3:])))
 
     def _warm_env(self):
         return landing_env(**dict(self.machine_env(), ORCHARD_ANSWERING_PORT=str(self.port)))
@@ -2802,16 +2808,20 @@ def install_service():
 
 
 def provision(log):
-    """app/provision.py, its output to the provision log: idempotent, a few seconds once satisfied."""
+    """app/provision.py at every start: its words on this console, where the person who started it looks, and in the provision log, as they come.
+    A few seconds once everything is there; the first time, minutes, and it says so. -> True when it is ready, False when it stopped (said)."""
     plog = Log("provision")
-    try:
-        r = subprocess.run([PY, str(ROOT / "app" / "provision.py")], cwd=str(ROOT), capture_output=True, text=True, timeout=1800, encoding="utf-8", errors="replace",
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        for ln in ((r.stdout or "") + (r.stderr or "")).splitlines()[-40:]:
-            plog.write(ln)
-        plog.write("provision -> exit %d" % r.returncode)
-    except Exception as ex:
-        log.write("provision failed: %s" % ex)
+    p = subprocess.Popen([PY, str(ROOT / "app" / "provision.py"), "--install"], cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    for ln in p.stdout:
+        plog.write(ln.rstrip())
+        if sys.stdout is not None:                                      # under pythonw there is no console at all
+            print(ln.rstrip(), flush=True)
+    code = p.wait()
+    plog.write("provision -> exit %d" % code)
+    if code != 0:
+        log.write("provision stopped (exit %d): the start stops here" % code)
+    return code == 0
 
 
 def follow(host):
@@ -2873,7 +2883,8 @@ def run(port=PORT, server_port=SERVER_PORT, trader=True):
     sup_dir().mkdir(parents=True, exist_ok=True)
     pidf = sup_dir() / "supervisor.pid"
     pidf.write_text(procs.said(procs.me()))
-    provision(Log("supervisor"))                                         # the venv follows requirements.txt before anything starts (launch.bat used to do it; a windowless start has no bat)
+    if not provision(Log("supervisor")):                                 # the venv holds what the code needs before anything starts, or nothing starts
+        sys.exit(HALT_EXIT)
     sup = Supervisor(port=port, server_port=server_port, trader=trader)
     sup.code.refresh_heads()
     sup.serve_http()
@@ -2972,6 +2983,35 @@ def _asked_rig(check):
     check("A SECOND SUPERVISOR CANNOT START: while another process listens on its port, --run refuses before anything starts (exit 2) and says who - its pid, birth and command",
           held_code == 2 and held_reached == [] and ("pid %d, born " % lpid) in held_said and "a-supervisor-already-here" in held_said, (held_code, held_reached, held_said[-300:]))
     check("...and with the port free, it goes on to its start (the stand-in reached): the refusal is the holder's, not every start's", free_code == "reached" and reached[-1:] == ["provision"], (free_code, reached))
+    g["provision"], g["Supervisor"] = (lambda log: reached.append("provision stopped") or False), _supervisor
+    try:
+        stopped_code, _stopped_said = ran(a_port())
+    finally:
+        g["provision"], g["Supervisor"] = was
+    check("A PROVISION THAT STOPPED ENDS THE START: --run exits HALT_EXIT, the keeper's word for a stop a retry cannot mend, and nothing else is started",
+          stopped_code == HALT_EXIT and reached[-1:] == ["provision stopped"], (stopped_code, reached))
+    _keeper_rig(check, (ROOT / "app" / "launch.bat").read_bytes())
+
+
+KEEPER_READS_ON_AT = 1321      # the byte where every keeper running on this machine reads its file on when its supervisor exits: the line after the supervisor's
+
+
+def _keeper_rig(check, bat):
+    """THE RUNNING KEEPER READS ITS FILE ON FROM A BYTE OFFSET (app/launch.bat): cmd reads a batch file a line at a time from where it left off,
+    so a keeper running when a landing replaces its file goes on in the new file at the byte after its supervisor's line - measured with copies
+    and stand-ins on 2026-12-17: a file whose bytes before that line are the old count goes on correctly through an exit 3, another exit, an
+    exit 4 and a stop; one 12 bytes shorter read the rest of a line as a command, never set the exit code and did not halt on 4. So: that line
+    ends at KEEPER_READS_ON_AT; the labels a keeper jumps to stand; the codes it reads are the supervisor's; CRLF and ASCII."""
+    text = bat.decode("ascii")
+    run_line = b'"app\\supervisor.py" --run\r\n'
+    at = bat.find(run_line)
+    labels = {ln[1:].strip().lower() for ln in text.split("\r\n") if ln.startswith(":")}
+    check("THE RUNNING KEEPER GOES ON IN THE NEW FILE: launch.bat's line after the supervisor's starts at byte %d, where every running keeper reads on" % KEEPER_READS_ON_AT,
+          at > 0 and at + len(run_line) == KEEPER_READS_ON_AT, at + len(run_line))
+    check("...every label a keeper jumps to stands (again, end, and the new file's own), its endings are CRLF and its bytes ASCII",
+          {"again", "end", "make", "nopython", "halt"} <= labels and text.count("\n") == text.count("\r\n") and "\r" not in text.replace("\r\n", ""), labels)
+    check("...and the codes it reads are the supervisor's: RELOAD_EXIT starts it again at once, HALT_EXIT waits",
+          ('if "%%CODE%%"=="%d" goto again' % RELOAD_EXIT) in text and ('if "%%CODE%%"=="%d" goto halt' % HALT_EXIT) in text)
 
 
 def _stood(py, kid_env):

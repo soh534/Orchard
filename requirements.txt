@@ -1,58 +1,16 @@
-aeventkit==2.1.0
-beautifulsoup4==4.15.0
-certifi==2026.5.20
-cffi==2.0.0
-charset-normalizer==3.4.7
-contourpy==1.3.3
-curl_cffi==0.15.0
-cycler==0.12.1
+# What the app's own code (app, library, .claude/hooks) uses, each at the version proven here. Installed with the pins of everything
+# these need, so an install today and next month are the same:  python -m pip install -r requirements.txt -c constraints.txt
+# (app/provision.py does it at every start). A package used without an import is named with what uses it.
+beautifulsoup4==4.15.0            # no import: the parser pandas.read_html falls back to, with html5lib (library/index_list.py)
 exchange_calendars==4.13.2
-filelock==3.32.6
-fonttools==4.63.0
-fsspec==2026.7.0
-ib_async==2.1.0
-ibind==0.1.23
-idna==3.18
-Jinja2==3.1.6
-kiwisolver==1.5.0
-korean_lunar_calendar==0.4.0
-lxml==6.1.1
-markdown-it-py==4.2.0
-MarkupSafe==3.0.3
+html5lib==1.1
+ibind[oauth]==0.1.23              # the oauth part: the portfolio's read signs its asks (library/brokers/ibkr.py)
+lxml==6.1.1                       # no import: the parser pandas.read_html uses (library/index_list.py)
 matplotlib==3.11.0
-mdurl==0.1.2
-mpmath==1.3.0
-multitasking==0.0.13
-nest-asyncio==1.6.0
-networkx==3.6.1
 numpy==2.4.6
-packaging==26.2
 pandas==3.0.3
-peewee==4.0.7
-pillow==12.2.0
-platformdirs==4.10.0
 playwright==1.63.0
-protobuf==7.35.1
-pyarrow==24.0.0
-pycparser==3.0
-pycryptodome==3.23.0
-Pygments==2.20.0
-pyluach==2.3.0
-pyparsing==3.3.2
-python-dateutil==2.9.0.post0
-pytz==2026.2
+pyarrow==24.0.0                   # no import: the engine pandas keeps every column of text in
 requests==2.34.2
-rich==15.0.0
-scipy==1.18.1
-setuptools==84.0.0
-six==1.17.0
-soupsieve==2.8.4
-sympy==1.14.0
-toolz==1.1.0
-torch
-typing_extensions==4.15.0
-tzdata==2025.3
+torch==2.14.0
 urllib3==2.7.0
-websocket-client==1.9.0
-websockets==16.0
-yfinance==1.4.1
