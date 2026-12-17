@@ -12584,14 +12584,14 @@
     try {
       const h = await holders(["SPY"], "strategy");
       if (!h.SPY) { throw new Error("SPY is not in this world"); }
-      const r14 = chipOf({ key: "rsi", id: _indSeq++, color: pickIndColor(), period: 14, sres: "1D" });
+      const r14 = chipOf({ key: "rsi", id: _indSeq++, color: pickIndColor(), period: 14, sres: view.res });   // the chart's own candle size: the step is about the pane, not the size
       const mid = what => [{ chip: r14.id, what, obj: { num: 50 }, not: false }];
       const trend = RX(chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: null, while: mid("above") }], sell: [{ when: null, while: mid("below") }] } }), "next_open", "next_open");
       activeInds.push(r14, trend); flush();
       const SAVED = made.prefix + " spy", MIX = made.prefix + " mix";
       await ownSave(made, SAVED, trend, [h.SPY]);
       activeInds.splice(made.n0); flush();
-      await ownMix(made, MIX, [SAVED], "1D");
+      await ownMix(made, MIX, [SAVED], view.res);   // reset at the chart's own size, as the mix editor offers it
       $("strategy").value = "none"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
       unshow = await showPanes(["strategy", "rank"]);                 // the Strategy pane open, the List in front of it in one stack
       const together = dockFind(_dockTree, "strategy") && dockFind(_dockTree, "strategy").stack === (dockFind(_dockTree, "rank") || {}).stack;
