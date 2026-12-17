@@ -4501,6 +4501,10 @@
     log(ok, "the add row reopens as left: indicator, unit and k ride with the saved layout and re-conjure on load; the unit comes before the number", note);
   });
 
+  // A TAB THAT RELOADS COMES BACK AS IT LEFT (2026-11-10). The move to a new release
+  // is a reload of the tab (landing.py's rig: real pages on two real releases, the tab hidden, the old version's page reloads into the
+  // current one); so are a 409's reload at the first rest and an F5. What the reload brings back is this: the tab's own view and its unsaved
+  // work - the whole view: the strategy's own chips as they were left (a restore is not a pick), the place in the chart room by the chart it was at.
   // A second window of the page (a tab of its own) is driven on its own controls and reloads hidden while this page - another tab -
   // has saved its own view since (the saved view is every tab's, the newest written): it comes back as itself. Its life is counted by the
   // server before and after.
@@ -4515,7 +4519,7 @@
       if (!await until(booted, 120000)) { throw new Error("the second window did not boot"); }
       const l1 = await lives();
       const $P = id => P.document.getElementById(id), fire = (el, type) => { el.dispatchEvent(new P.Event(type, { bubbles: true })); P.flush(); };
-      $P("chartLog").click(); P.flush();
+      $P("chartLog").click(); P.flush();                                   // the view: the chart's scale
       $P("indType").value = "rule"; fire($P("indType"), "change"); $P("indAdd").click(); P.flush();
       const d = P.activeInds[P.activeInds.length - 1];
       if (!d || d.key !== "rule") { throw new Error("no strategy chip was added: " + (d && d.key)); }
@@ -4530,7 +4534,7 @@
       const mn = $P("mixEd").querySelector('[data-mf="name"]'); mn.value = MIX; fire(mn, "change");
       const own = P.activeInds.find(c => c.auto && c.key === "trades"), ownChip = own && [...$P("indChips").querySelectorAll(".chip")].find(e => P.activeInds[+e.dataset.idx] === own);
       if (!ownChip) { throw new Error("the strategy brought no trades chip"); }
-      ownChip.click(); P.flush();
+      ownChip.click(); P.flush();                                        // the strategy's own chip hidden, the way one is hidden (a click on its body)
       if (!own.hide) { throw new Error("the click did not hide the strategy's chip"); }
       $P("sectorsBtn").click(); P.flush();                               // the stack, scrolled to a chart well down it
       if (!await until(() => { P.flush(); const M = P.eval("chartListModel.value"); return !!M && M.ranked && $P("stockBody").querySelectorAll(".cpane").length >= 12; }, 60000)) { throw new Error("the stack did not rank"); }
@@ -4538,12 +4542,12 @@
       room.scrollTop += at.getBoundingClientRect().top - room.getBoundingClientRect().top + 23; P.flush();
       const read = () => JSON.parse(JSON.stringify({ view: P.viewOf(), drafts: P.draftsOf(), place: P.roomPlace() }));
       let last = "", since = Date.now();
-      if (!await until(() => { const j = JSON.stringify(read()); if (j !== last) { last = j; since = Date.now(); } return booted() && Date.now() - since > 1500; }, 60000)) { throw new Error("the window's view did not settle"); }
+      if (!await until(() => { const j = JSON.stringify(read()); if (j !== last) { last = j; since = Date.now(); } return booted() && Date.now() - since > 1500; }, 60000)) { throw new Error("the window's view did not settle"); }   // the view as it stands once the page has laid what it lays (the pane's window from the chart's)
       const before = read();
       for (const [k, v] of [["visibilityState", "hidden"], ["hidden", true]]) { Object.defineProperty(P.document, k, { configurable: true, get: () => v }); }   // its tab hidden, as the move finds it (a headless tab is never hidden)
-      saveView();
+      saveView();                                                        // ... while another tab is worked in, whose view is the newest saved
       const doc0 = P.document;
-      P.location.reload();
+      P.location.reload();                                               // what the move does (and an F5)
       if (!await until(() => P.document !== doc0 && booted(), 120000)) { throw new Error("the window did not come back"); }
       const shows = () => { const b2 = $P("ruleEd").querySelector('[data-f="savename"]'), m2 = $P("mixEd").querySelector('[data-mf="name"]'); return !!b2 && b2.value === NAME && $P("ruleEd").style.display !== "none" && !!m2 && m2.value === MIX && $P("chartLog").checked === before.view.chartLog; };
       const differ = () => { const a = read(); return Object.keys(before.view).filter(k => JSON.stringify(before.view[k]) !== JSON.stringify(a.view[k])).concat(JSON.stringify(before.drafts) === JSON.stringify(a.drafts) ? [] : ["(the drafts)"], JSON.stringify(before.place) === JSON.stringify(a.place) ? [] : ["(the place " + JSON.stringify(before.place) + " -> " + JSON.stringify(a.place) + ")"]); };
@@ -4553,11 +4557,12 @@
       let l3 = await lives();
       for (let i = 0; i < 50 && l3 !== l0; i++) { await new Promise(r => setTimeout(r, 100)); l3 = await lives(); }   // its life ends with the window
       ok = same && l1 === l0 + 1 && l2 === l0 + 1 && l3 === l0 && !!before.place && before.place.t != null && before.place.off > 0 && before.drafts.ruleEd === d.id && before.drafts.saveName[d.id] === NAME && before.drafts.mixEd && before.drafts.mixEd.name === MIX;
-      note = "the same after the reload=" + same + (same ? "" : " (differs: " + diff.map(k => k + " " + JSON.stringify(before.view[k] === undefined ? before.drafts : before.view[k]).slice(0, 160) + " -> " + JSON.stringify(af.view[k] === undefined ? af.drafts : af.view[k]).slice(0, 160)).join("; ") + "; a person sees the name and the mix " + seen + ")") + " · lives " + [l0, l1, l2, l3].join(" -> ") + " · before: at " + JSON.stringify(before.place) + ", the strategy's chip hidden " + !!(before.view.activeInds.find(c => c.auto && c.key === "trades") || {}).hide + ", editor " + before.drafts.ruleEd + "/" + d.id + ", typed " + JSON.stringify(before.drafts.saveName[d.id]) + ", mix " + JSON.stringify(before.drafts.mixEd && before.drafts.mixEd.name);
+      note = "the same after the reload=" + same + (same ? "" : " (differs: " + diff.map(k => k + " " + JSON.stringify(before.view[k] === undefined ? before.drafts : before.view[k]).slice(0, 160) + " -> " + JSON.stringify(af.view[k] === undefined ? af.drafts : af.view[k]).slice(0, 160)).join("; ") + "; the name and the mix seen " + seen + ")") + " · lives " + [l0, l1, l2, l3].join(" -> ") + " · before: at " + JSON.stringify(before.place) + ", the strategy's chip hidden " + !!(before.view.activeInds.find(c => c.auto && c.key === "trades") || {}).hide + ", editor " + before.drafts.ruleEd + "/" + d.id + ", typed " + JSON.stringify(before.drafts.saveName[d.id]) + ", mix " + JSON.stringify(before.drafts.mixEd && before.drafts.mixEd.name);
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { if (P) { try { P.close(); } catch (e) {} } }
     log(ok, "a tab that reloads comes back as it left - hidden, while another tab saved its own view since: its view, the strategy's own chip hidden as it was hidden, the stack at the chart it was at, the strategy editor open with the name typed in its box, a mix's unsaved draft - and one life on the server before and after (the move to the current release is such a reload)", note);
   });
+  // A PAGE KNOWS ITS LIVE EDGE BEFORE ITS LIFE (2026-11-11: after the move at 23:33:55 a treemap following the market
   // stood at the last ended candle - its first pass was laid at the kept data's end, which stood in for the edge until /edge landed, and a
   // need holding at that pass was not told when its last ask ended). A second window, its store watched from before its life is written: a
   // synchronous effect records what is known at the very write. Then the move (a reload with the tab's record), watched the same way.
@@ -4594,7 +4599,7 @@
       return bad;
     };
     try {
-      for (const k of kinds) { paneSet(k, null); }
+      for (const k of kinds) { paneSet(k, null); }                       // the cursors following the edge, as they were left
       flush(); saveView();
       P = window.open("/index.html?v=" + Date.now(), "orchard_edge_rig");
       const A = await watch(null);
@@ -4671,6 +4676,8 @@
     log(ok, "a forward colour window reaches the candle under way: with '+1' the treemap's cursor and the clustering pane's stand at the start of the newest candle begun by the live edge, its colour asked through the edge and said under way; the size and the groups ask nothing through it", note);
   });
 
+  // A CLICK CHARTS THE NAME, NOTHING ELSE (2026-10-09: the window moved by six rules, one a memory nobody could see, and a
+  // 2-hour chart's window walked three months a click): with the shared date off, only a hand on the chart moves the window
   await step("a click charts the name, nothing else: a basket's header, a stock, another after the treemap's date moved - the window stays; on a 2-hour chart in the past four clicks leave it where it is (each moved it 60 sessions), and a drag then a click keeps the dragged window", async () => {
     const sliderWas = $("slider").value, tkWas = selectedTicker, snap = viewSnap();
     let ok = false, note = "";
@@ -4703,8 +4710,10 @@
     log(ok, "a click charts the name, nothing else: the window stays through a basket's header, stock clicks and a moved treemap date; on a 2-hour chart in the past four clicks leave it in place and a dragged window stays through a click", note);
   });
 
+  // SYNC IS A BUTTON: every pane keeps its own date - a slider moves its own pane, the chart's arrows move the chart,
   // nothing else follows; pressing sync puts every pane at the date set last (a slider's close, or the chart's middle), the chart's length kept
-  // loudly"): every ask that computes stops within a second of its cancel - the one flag read at the lowest call (the accessor, the
+  // THE TASK SYSTEM'S CONTRACT (cooperative cancellation):
+  // every ask that computes stops within a second of its cancel - the one flag read at the lowest call (the accessor, the
   // store read) and in every loop over data already in memory. A heavy endpoint asked fresh, cancelled after 300 ms, must answer
   // {aborted} within 1000 ms of the cancel. A loop added without a check fails here.
   await step("cancel: every heavy ask stops within a second of its cancel - the world tree, a derive, a ranking, a backtest, an indicator run, a group line, a profile", async () => {
@@ -4768,7 +4777,7 @@
 
 
 
-  await step("the view changes no swings: a swings chip reads its own input - highs and lows or closes - and the candles / close line choice changes neither spec; the closes chip's legend says on closes, every pivot sits on a closing price, each chip says its own open swing's turn size; a chip made before the input asks for nothing and says so", async () => {
+  await step("the view changes no swings: a swings chip reads its own input - highs and lows or closes - and the candles / close line choice changes neither spec; the closes chip's legend says on closes, every pivot sits on a closing price, each chip says its own open swing's turn size; a chip made before the input asks for nothing and says so", async () => {   // reversing 2026-09-19's rule that the swings follow the view
     const n0 = activeInds.length, viewWas = $("viewMode").value;
     let ok = false, note = "";
     try {
@@ -4810,6 +4819,7 @@
 
 
 
+  // THE GUTTER IS THE FRAME'S (2026-09-16: price and volume left their axis with the profile on): the profile's right
   // column narrows the bar space of every pane under the price pane, not the price pane alone.
   await step("the profile column is the frame's: with the volume profile on, the volume pane's bars sit on the candles - same divider, same first and last bar x as the price pane", async () => {
     const vpWas = $("showVP").checked, tkWas = selectedTicker;
@@ -4827,6 +4837,7 @@
     log(ok, "the profile column is the frame's: with the volume profile on, the volume pane's bars sit on the candles - same divider, same first and last bar x as the price pane", note);
   });
 
+  // THE LIST'S OWN CURSOR: the List
   // ranks as of its own cursor, shows the date, joins the sync, and the layout carries it.
   await step("the List's own cursor: its slider and date readout rank the rows as of its date while the treemap's cursor stays; sync puts all three at the List's date, a later treemap scrub leaves it; the layout keeps a scrubbed-back List cursor", async () => {
     const sWas = $("slider").value, cWas = $("cmSlider").value, rWas = $("rankSlider").value, curWas = _curTouch;
@@ -4850,6 +4861,7 @@
     log(ok, "the List's own cursor: its slider and date readout rank the rows as of its date while the treemap's cursor stays; sync puts all three at the List's date, a later treemap scrub leaves it; the layout keeps a scrubbed-back List cursor", note);
   });
 
+  // BOLLINGER BANDS: the window box opens at 20, the sigma box exists only for it, the spec carries both, the
   // server's columns are checked against the candles' own closes.
   await step("Bollinger bands: choosing it sets the window to 20 and conjures the sigma box at 2; the chip reads Bollinger 20 · 2σ; the server's bands equal the mean of the last 20 closes +- 2 population sd", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
@@ -4873,6 +4885,7 @@
     log(ok, "Bollinger bands: choosing it sets the window to 20 and conjures the sigma box at 2; the chip reads Bollinger 20 · 2σ; the server's bands equal the mean of the last 20 closes +- 2 population sd", note);
   });
 
+  // THE MEMO AFTER A LOSS: a checkbox for the turn reader only; the served trades reconciled with the plain reader's.
   await step("bar-lock holds against the period buttons: locked on 15-minute bars, pressing 1M changes only the span; unlocked, the same press returns the bar size to auto", async () => {
     const was = { ...view }, lockWas = barLock; let ok = false, note = "";
     try {
@@ -4892,12 +4905,13 @@
     log(ok, "bar-lock holds against the period buttons: locked, a period changes only the span; unlocked, the bar size returns to auto", note);
   });
 
-  // stock"): the map's, the List's and the clustering pane's opening (chartAtCursor) asked for an automatic size whenever the window re-paired
+  // THE BAR-LOCK AGAINST A CHART OPENED ELSEWHERE (2026-10-05: the bar lock went away on a click on a different
+  // stock): the map's, the List's and the clustering pane's opening (chartAtCursor) asked for an automatic size whenever the window re-paired
   await step("bar-lock holds when a chart is opened from the map or the List: locked on daily bars over 2 years, opening another name (at the latest day and at a past cursor) keeps daily; locked weekly, a List open keeps weekly; the size dropdown still changes it; unlocked, an open keeps the size too", async () => {
     const was = { ...view }, lockWas = barLock, tkWas = selectedTicker, dockWas = _dockOpen.chart; let ok = false, note = "";
     try {
       _dockOpen.chart = true; selectedTicker = ID.AAPL;
-      const r0 = "1D", r1 = "1W";
+      const r0 = "1D", r1 = "1W";                                      // the size locked, and the one picked through the lock
       setView(days(dates.length - 504, dates.length - 1, r0), true);
       $("barLockBtn").click();                                         // the real control
       const locked = barLock === true && $("barLockBtn").classList.contains("on");
@@ -4905,7 +4919,7 @@
       const atLive = $("stockInterval").value === r0 && selectedTicker === ID.MSFT;
       chartAtCursor(ID.NVDA, undefined, undefined, dates.length - 300); paint();
       const atPast = $("stockInterval").value === r0 && selectedTicker === ID.NVDA;
-      $("stockInterval").value = r1; $("stockInterval").dispatchEvent(new Event("change")); flush();
+      $("stockInterval").value = r1; $("stockInterval").dispatchEvent(new Event("change")); flush();   // a size picked by hand goes through the lock
       const picked = $("stockInterval").value === r1 && view.res === r1;
       chartAtCursor(ID.AAPL, 126, true, dates.length - 1, true); paint();   // the List's open (a span and daily forced)
       const list = $("stockInterval").value === r1;
@@ -4914,12 +4928,13 @@
       chartAtCursor(ID.MSFT); paint();
       const freed = barLock === false && view.res === r0;     // unlocked, a click keeps the chart's size as well (2026-10-09: a click never changes the chart's settings)
       ok = locked && atLive && atPast && picked && list && freed;
-      note = "locked=" + locked + " · map open at the latest day keeps " + r0 + "=" + atLive + " · at a past cursor=" + atPast + " · a person's pick " + r1 + " goes through=" + picked + " · a List open keeps " + r1 + "=" + list + " · unlocked, a click keeps " + r0 + "=" + freed + " (" + view.res + ")";
+      note = "locked=" + locked + " · map open at the latest day keeps " + r0 + "=" + atLive + " · at a past cursor=" + atPast + " · picking " + r1 + " goes through=" + picked + " · a List open keeps " + r1 + "=" + list + " · unlocked, a click keeps " + r0 + "=" + freed + " (" + view.res + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { barLock = lockWas; $("barLockBtn").classList.toggle("on", lockWas); selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(was, true); }
     log(ok, "bar-lock holds when a chart is opened from the map or the List; the size dropdown still changes it; unlocked, an open keeps the size too", note);
   });
 
+  // THE SAME GESTURE AT EVERY SIZE (2026-10-12, one rule for every size, after a drag past the newest candle stretched the
   // window at some sizes and not others): every gesture on the chart, at every size of the size menu, held to the same result - forty
   // slots on screen at each size; a drag past the newest candle and past the first keeps the forty; the arrows keep them; a wheel notch
   // scales the count by the same factor; a selection is exactly the slots selected; start ends the forty with the first candle; each label
@@ -5234,6 +5249,7 @@
     log(ok, "a paper book from the Strategy pane: 'paper trade' on a saved mix writes the book; the Books pane opens on it; the name taken is refused", note);
   });
 
+  // THE STRATEGY CHIP (2026-10-05: the indicators' own words, library/rules.py): built through the editor's own controls, held to the swing turn chip.
   await step("strategy chip: it opens as the plain turn rule of the swings indicator on the chart and its trades sit on that indicator's own turn marks; a condition added in the editor (the ratio above 1.6) keeps only entries whose ratio at the PREVIOUS close was that high; an OR line and NOT work; the rule reads as text; a removed indicator ends the request", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;
     let ok = false, note = "";
@@ -5281,7 +5297,8 @@
     log(ok, "strategy chip: it opens as the plain turn rule of the swings indicator on the chart and its trades sit on that indicator's own turn marks; a condition added in the editor keeps only entries whose ratio at the PREVIOUS close was that high; an OR line and NOT work; the rule reads as text; a removed indicator ends the request", note);
   });
 
-  // but be indicators, which are able to be used in buy/sell rules"): the add row's strategies group is the buy / sell rules alone; a rule
+  // THE SWINGS ARE AN INDICATOR, A RULE USES THEIR MOMENTS:
+  // the add row's strategies group is the buy / sell rules alone; a rule
   // that buys where the swings turn up (break up) and sells where they turn down (break down), at the next open, trades at the open after
   // a moment the swings indicator itself shows - its turn marks read from the served reply, its breaks worked by hand from those marks and
   // the closes - at two chart sizes; saved through the editor and added on another name's chart, the asked rule is the saved one.
@@ -5444,6 +5461,7 @@
     log(ok, "strategy chip, the indicators' own words: a MACD cross with the price above SMA 20, built in the editor, enters exactly after the served MACD's up-crosses with the close before above SMA 20 and exits after its down-crosses; a moving average offers the price's words, another line's and a number; a beta (it reads a benchmark) is greyed with the engine's reason", note);
   });
 
+  // A LINE AGAINST ANOTHER LINE
   await step("a line against another line: EMA 50 crossing above / below SMA 200, built in the editor - its line menu offers only the lines that measure the same (this chart's price lines at any candle size: SMA 200, its weekly EMA 20 - never RSI 14 or SPY's EMA 50); every entry is the open after the served EMA 50 went from at or below the served SMA 200 to above it, every exit after the reverse; switched to the weekly EMA 20, the same against the served weekly line; RSI 14 offers a number and says no line on the chart measures the same", async () => {
     const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
     try {
@@ -5466,7 +5484,7 @@
         click("addl", "buy"); click("addl", "sell");
         set("buy.0.while.0", "chip", String(e50.id)); set("buy.0.while.0", "what", "cross_up");
         const offAll = [...el("buy.0.when", "obj").options].filter(o => o.value && !o.disabled && o.value !== "line").map(o => o.value);   // 'a line built here' is offered to every row (2026-10-22): not a line of the chart
-        const takesNum = offAll.includes("num");
+        const takesNum = offAll.includes("num");   // an average takes a number too (a floor)
         const offIds = offAll.filter(v => v !== "num" && v !== "candle").map(v => +v), offered = offAll.join();   // the candle beside the lines (2026-10-16): its price parts measure this chart's price
         const PL = ["sma", "ema", "kama", "vwema", "wma", "hull"];   // the chart may hold other indicators (a restored layout): every one offered must be this chart's price line
         const offeredOk = takesNum && offIds.includes(s200.id) && offIds.includes(e20w.id) && !offIds.includes(r14.id) && !offIds.includes(spyE.id) && offIds.includes(e50.id) && offAll.includes("candle")
@@ -5543,6 +5561,7 @@
     log(ok, "strategy chip on a group average: the members bought and sold together at the next open, a trade's % by hand from their own candles - bought and held, each member's share its close over its birth close at the decision, open to open; a rule reading highs and lows refused, saying why; on a stock it trades as before", note);
   });
 
+  // AN INDICATOR ON ANOTHER SOURCE: on QQQ / SPY, at a set candle size - computed there, read at the chart's candles.
   await step("indicator on another source: SMA 3 added on SPY at weekly candles through the add row on AAPL's daily chart - the SPY pane turns on and draws it under its name; each day carries the last COMPLETED SPY week's 3-week average (never a week not over), checked from SPY's own weekly candles; the rule editor offers it", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, spyWas = $("showSpy").checked;
     const ctl = ["indType", "indOn", "indSres", "indPeriod", "indUnit"].map(id => [id, $(id).value]);
@@ -5580,6 +5599,7 @@
     log(ok, "indicator on another source: SMA 3 on SPY at weekly candles, added through the add row, drawn on the SPY pane, each day the last completed week's average, offered to the rule editor", note);
   });
 
+  // A SWING STRATEGY ON ANOTHER SOURCE (the weekly swing turn on QQQ, read for the market, on a daily chart).
   await step("rule on another source's swings: the swings added through the add row on QQQ at weekly candles on VOO's daily chart, a rule buying where they turn up and selling where they turn down - the QQQ pane draws the swings, and every trade is at the open after the day that closed the week of a turn mark of the swings' own reply", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, qqqWas = $("showNdq").checked;
     const ctl = ["indType", "indOn", "indSres", "indPeriod", "indUnit", "indInput", "indWin"].map(id => [id, $(id).value]), winOnWas = $("indWinOn").checked;
@@ -5617,6 +5637,7 @@
     log(ok, "rule on another source's swings: QQQ's weekly swings added through the add row on a daily chart, a rule on their turns, its trades at the open after the day that closed each turn's week", note);
   });
 
+  // ON ANOTHER SOURCE BESIDE A CHART THAT BEGINS MID-HISTORY (2026-10-06: no boxes, marks piled at the left on a ⌀MRNA chart that
   // started in 2022). Since 2026-10-08 a basket's line carries its past, so the chart that begins after its source is a young name: GE Vernova, listed 2024-04.
   await step("on another source beside a chart that begins mid-history: on GEV (listed 2024-04), a rule on QQQ's weekly swings' turns reads QQQ from its start (its trades show from the chart's first months) and QQQ's weekly swings put nothing from before the chart on its first candle", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, qqqWas = $("showNdq").checked;
@@ -5643,6 +5664,7 @@
     log(ok, "on another source beside a chart that begins mid-history: a rule on QQQ's weekly swings reads QQQ from its start, and nothing from before the chart lands on its first candle", note);
   });
 
+  // THE MARKET FILTER IN A RULE: a rule's condition reads an indicator on SPY at weekly candles - as known at each close.
   await step("rule reading another source: MACD's cross on AAPL while SPY is above its own 3-week SMA (an SMA added on SPY at weekly candles), built in the editor - every entry is the open after an up-cross whose close before had SPY's last COMPLETED week above its 3-week average, checked from SPY's own weekly candles; every such cross has its entry", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, edWas = _ruleEdId;
     const ctl = ["indType", "indOn", "indSres", "indPeriod", "indUnit"].map(id => [id, $(id).value]);
@@ -5692,6 +5714,7 @@
     log(ok, "rule reading another source: MACD's cross while SPY is above its own 3-week SMA, built in the editor, entries exactly where SPY's last completed week was above it", note);
   });
 
+  // THE MARKET FILTER ON A CLUSTER (2026-10-06: "not drawn: bad indicator spec" on a cluster chart beginning in 2022).
   await step("rule on a cluster reading QQQ: on a group average chosen at a mid-2022 close, buy when QQQ's daily swings turn up and sell when they turn down - drawn with no refusal, and its trades ARE the same rule's on QQQ's own chart entered from the session after that close (entry and exit days), none before it", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
     let ok = false, note = "";
@@ -5725,6 +5748,7 @@
     log(ok, "rule on a cluster reading QQQ: buy when QQQ's swings turn up, sell when they turn down - drawn, and its trades are the same rule's on QQQ's own chart from the session after the close it was chosen at, day for day", note);
   });
 
+  // AN INTRADAY SOURCE: the candles choice offers 4 hours .. 1 minute; an intraday source reads the regular session,
   // each candle from its end. Judged over the last sessions before today (today's candles may still be forming).
   await step("indicator on another source at an intraday size: SMA 3 added on SPY at 1-hour candles through the add row on AAPL's 15-minute chart - offered beside daily / weekly / monthly, named, the SPY pane on; each 15-minute candle carries SPY's last COMPLETED regular-session hour's 3-hour average (never an hour not over), checked from SPY's own hourly candles; offered to the rule editor", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, spyWas = $("showSpy").checked;
@@ -5742,7 +5766,7 @@
       const d = activeInds[activeInds.length - 1];
       const named = d.key === "sma" && d.on === ID.SPY && d.sres === src && indLabel(d).endsWith(" · SPY · 1 hour") && $("showSpy").checked;
       const drawn = await until(() => { paint(); return !!paneOf(ID.SPY) && paneText(ID.SPY).includes(indLabel(d)); }, 30000);
-      const sp = indSpec(d, 0, 10), q = "&t0=" + _calT.pre[dates.length - 8] + "&eth=0", qh = "&t0=" + _calT.pre[dates.length - 10] + "&eth=0";
+      const sp = indSpec(d, 0, 10), q = "&t0=" + _calT.pre[dates.length - 8] + "&eth=0", qh = "&t0=" + _calT.pre[dates.length - 10] + "&eth=0";   // SPY's hours from two sessions before the chart: an indicator reads as much as it needs, so the chart's first candles carry the true average
       const [r, hr, qd] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()),
                                              fetch("/candles?ticker=" + encodeURIComponent(ID.SPY) + "&res=1h" + qh).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q).then(x => x.json())]);
       if (r.error) { throw new Error(r.error); }
@@ -5900,7 +5924,9 @@
     log(ok, "rule reading another source at an intraday size: in while SPY's price is above its own 3-hour SMA on AAPL's 15-minute chart, every trade where SPY's last completed hour said so - deciding at each hour's close, no candle size of its own, said in the legend", note);
   });
 
-  // lag" - every pick redrew every chart of the stack from nothing). A chart is drawn from its picture alone and again only when its picture
+  // A ROW SWITCHED OFF: every row of the rule editor has an on / off checkbox, on by default.
+  // A PICK REDRAWS WHAT IT CHANGED (2026-11-01, the rule editor on the sectors view lagged at a single
+  // menu's pick - every pick redrew every chart of the stack from nothing). A chart is drawn from its picture alone and again only when its picture
   // changed (THE CHART LIST IS STATE, VIEW-MODELS AND VIEWS): a rule whose rows are not finished asks the server nothing, so no chart's
   // picture changes - its words are read when a strip row is hovered; a finished rule changes every chart's picture (its run is asked)
   await step("a pick in the rule editor redraws no chart while the rule draws nothing - each chart drawn from its picture alone, no draw reading the page besides it; a finished rule's run draws on the charts", async () => {
@@ -5979,8 +6005,11 @@
     log(ok, "rule rows switched off: a condition or a whole line off runs the rule as if it were not written; the rows stay, greyed; back on restores it", note);
   });
 
+  // EVERY DRAWING FOLLOWS ITS BOX (2026-10-07: the price pane stretched after the rule editor closed) - with its control: the
+  // same moves with the size watcher off leave the old picture stretched, so the check can see the bug it guards. No forced paint while waiting.
   // Since 2026-11-09 the editor takes nothing of the chart, so its close moves no box: the box is moved by the browser's layout alone - the
-  await step("every drawing follows its box: the price pane drawn while the chart's controls stand taller, back again - drawn again at its new size by itself (with its watcher off, the same moves leave it stretched)", async () => {
+  // controls standing taller, as a row that wraps does, then back - a change no state of the page's knows of, which only the size watcher sees.
+  await step("every drawing follows its box: the price pane drawn while the chart's controls stand taller, back again - drawn again at its new size by itself (with the size watcher off, the same moves leave it stretched)", async () => {
     const keep = activeInds.slice(), edWas = _ruleEdId, mapWas = _dockOpen.map, tkWas = selectedTicker, typeWas = $("indType").value, padWas = $("stockHead").style.paddingBottom;
     let ok = false, note = "";
     const settle = async (f, ms) => { const s0 = spent(); while (spent() - s0 < ms) { if (f()) { return true; } await new Promise(r => setTimeout(r, 100)); } return false; };   // waits WITHOUT drawing: only the page's own redraw may fix it
@@ -5994,36 +6023,37 @@
       await until(() => { const e = document.querySelector('#priceChart text.tstripTot[data-src="chip' + d.id + '"]'); return vb().height > 0 && e && e.textContent !== "working…" && ![_indS, _candleS].some(st => Object.values(st.map).some(x => x && x.loading)) && !Object.keys(_deriveBusy).length; }, 60000);   // the run and every other reply landed - the indicators' (one request each), the candles' and the treemap's derivations: a late one draws the pane again inside the control   // the run landed: nothing else redraws the chart while the check waits
       _ruleEdId = null; flush();
       const taller = on => { $("stockHead").style.paddingBottom = on ? "48px" : padWas; };   // the controls' box taller by the browser's layout alone
-      const run = async off => {
+      const run = async off => {                   // the controls taller, the chart drawn at that box (by the size watcher), back - with the size watcher off for the way back when `off`; every redraw after it counted: the size watcher's (_sizeRedraws) and any other
         taller(true); await new Promise(r => setTimeout(r, 400));
         flush(); await new Promise(r => setTimeout(r, 400));
         const openH = pc.clientHeight, drawnOpen = vb().height, w0 = _sizeRedraws;
-        _dockDragging = off;
+        _dockDragging = off;                       // THE CONTROL: the size watcher stands aside (as it does through a divider drag) - nothing else may draw the pane again
         taller(false);
         const fixed = await settle(() => vb().height === pc.clientHeight && vb().width === pc.clientWidth, 3000);
         const watcher = _sizeRedraws - w0;
         _dockDragging = false;
-        return { openH, drawnOpen, closedH: pc.clientHeight, drawnClosed: vb().height, fixed, watcher };
+        return { openH, drawnOpen, closedH: pc.clientHeight, drawnClosed: vb().height, fixed, watcher };   // the size watcher's redraws after the controls came back (a control window in which the pane was drawn again by anything else is not quiet: tried again)
       };
       const curWas = { ..._cur }; for (const k of Object.keys(_cur)) { if (_cur[k] == null) { _cur[k] = _life[1]; } }   // every cursor off the live edge: a cursor standing there renders the page as the edge moves (each minute of a session), and the control must see no drawing but its own (2026-10-15)
       flush(); await settled(); await new Promise(r => setTimeout(r, 2000));   // the panes' frames at the parked cursors land and render before the control begins
       let c = null, f = null, tries = 0;
       for (; tries < 5; tries++) {                  // A QUIET WINDOW (2026-10-16, the gate red in a session): the page's own clock draws it too - the slots of a size laid again as the live edge passes their last one (each minute at 1 minute, once any pane laid it) - so a window another redraw fell in proves nothing either way: taken again
         c = await run(true);
-        flush(); await new Promise(r => setTimeout(r, 400));
+        flush(); await new Promise(r => setTimeout(r, 400));   // the size watcher back: the control's picture drawn at its box again
         f = await run(false);
-        if (c.drawnOpen === c.openH && c.closedH !== c.openH && !c.fixed && c.drawnClosed === c.drawnOpen) { break; }
+        if (c.drawnOpen === c.openH && c.closedH !== c.openH && !c.fixed && c.drawnClosed === c.drawnOpen) { break; }   // a quiet window: the taller state drawn at its box, and nothing drew the pane while the size watcher stood aside
       }
       Object.assign(_cur, curWas);
       const control = c.drawnOpen === c.openH && c.closedH !== c.openH && !c.fixed && c.drawnClosed === c.drawnOpen;
       ok = tries < 5 && control && f.closedH !== f.openH && f.fixed && f.watcher > 0;
-      note = "control (watcher off): box " + c.openH + " -> " + c.closedH + "px, drawing stayed " + c.drawnClosed + "px (stretched: " + control + ") | watcher on: box " + f.openH + " -> " + f.closedH + "px, drawn again at " + f.drawnClosed + "px by its watcher: " + (f.fixed && f.watcher > 0) + " | windows another redraw fell in: " + tries + (tries >= 5 ? " - never a quiet one" : "");
+      note = "control (watcher off): box " + c.openH + " -> " + c.closedH + "px, drawing stayed " + c.drawnClosed + "px (stretched: " + control + ") | watcher on: box " + f.openH + " -> " + f.closedH + "px, drawn again at " + f.drawnClosed + "px by the size watcher: " + (f.fixed && f.watcher > 0) + " | windows another redraw fell in: " + tries + (tries >= 5 ? " - never a quiet one" : "");
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { _dockDragging = false; $("stockHead").style.paddingBottom = padWas; activeInds = keep.slice(); _ruleEdId = edWas; flush(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); flush(); _dockOpen.map = mapWas; selectedTicker = tkWas; flush(); }
-    log(ok, "every drawing follows its box: after the chart's controls come back to their height the price pane is drawn again at its new size by itself; with its watcher off the same moves leave it stretched", note);
+    log(ok, "every drawing follows its box: after the chart's controls come back to their height the price pane is drawn again at its new size by itself; with the size watcher off the same moves leave it stretched", note);
   });
 
-  // lack of scrolling" - a tall editor pressed the chart area to nothing and its own last rows ran past the pane, where nothing scrolled)
+  // THE EDITOR TAKES NOTHING OF THE CHART (2026-11-09: a large strategy could not be edited further, for
+  // lack of scrolling - a tall editor pressed the chart area to nothing and its own last rows ran past the pane, where nothing scrolled)
   await step("the editor takes nothing of the chart: a strategy's editor taller than the room below the controls - the room scrolls, the editor's last row scrolled into view is the row under the pointer there, the chart area keeps the height it has with the editor closed and its bottom is reached scrolled to the end; closed, the room scrolls by what the chart needs alone", async () => {
     const keep = activeInds.slice(), edWas = _ruleEdId, tkWas = selectedTicker, foldWas = !!_paneFold.chart;
     let ok = false, note = "";
@@ -6055,7 +6085,8 @@
     log(ok, "the editor takes nothing of the chart: the room scrolls, the editor's last row is reached, the chart keeps its closed height and its bottom is reached; closed, the room scrolls by what the chart needs alone", note);
   });
 
-  // here... one to the right seems it would suffice for the chart pane"): the room under the controls scrolls the editor and every chart; the
+  // ONE SCROLL FOR THE PANE (2026-11-10: a mix's editor open over a stack had two scroll bars
+  // where one at the right suffices for the chart pane): the room under the controls scrolls the editor and every chart; the
   // chart area is as tall as its charts need, never shorter than the room, and scrolls nothing itself.
   await step("the chart pane scrolls as one: with the editor open over a stack one element scrolls - the room under the controls - and at its end it shows the stack's last chart; the chart area keeps the height it has with the editor closed", async () => {
     const keep = activeInds.slice(), edWas = _ruleEdId, tkWas = selectedTicker, foldWas = _paneFold.chart;
@@ -6141,6 +6172,7 @@
   // the panes ask (the view and about a view's length on each side) - is listed by neither pane: no line, no words. Over 126 trading days
   // from the third after its last candle, the stretch asked holds that candle: it is listed, and said in words in the pane - and in the
   // price pane, where the members' lines lie beneath the group's (one reader of a layer's lines, one rule).
+  // AN ENTRY THE SERVER WOULD REFUSE IS GREYED WITH ITS REASON: a group's chart, each member ÷ the others added at 1 day, then the
   // type each member's - the line it would make over that chip, each member's of a line already each member's, is refused by the server; 'on'
   // offers it greyed with the server's words before any click, and an add with it chosen adds nothing and says them.
   await step("an entry the server would refuse is greyed with its reason: on a group's chart with each member ÷ the others at 1 day, the type each member's offers it in 'on' greyed before any click, its reason the server's in words, and an add with it chosen adds nothing and says that reason", async () => {
@@ -6176,6 +6208,7 @@
     finally { activeInds.splice(n0); _dockOpen.chart = dockWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indSres").value = sresWas; $("indOn").value = onWas; flush(); }
     log(ok, "an entry the server would refuse is greyed with its reason: on a group's chart with each member ÷ the others at 1 day, the type each member's offers it in 'on' greyed before any click, its reason the server's in words, and an add with it chosen adds nothing and says that reason", note);
   });
+  // WORDS, ONE OWNER: a group's chart; each member's, on the geometric average of the others; SMA 20 on that chip - its label is the
   // each's words around the whole line; the type net flow - the words beside the add row say the money flow by its words, never its key.
   await step("words, one owner: on a group's chart each member's geometric average of the others with SMA 20 on it reads 'for each member: SMA 20 of the geometric average of the others'; net flow's words beside the add row name the money flow by its words; every part and machine said by its words, never its key", async () => {
     let ok = false, note = "";
@@ -6204,6 +6237,7 @@
     finally { activeInds.splice(n0); _dockOpen.chart = dockWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indSres").value = sresWas; $("indOn").value = onWas; $("indPeriod").value = perWas; flush(); }
     log(ok, "words, one owner: on a group's chart each member's geometric average of the others with SMA 20 on it reads 'for each member: SMA 20 of the geometric average of the others'; net flow's words beside the add row name the money flow by its words; every part and machine said by its words, never its key", note);
   });
+  // THE REST OF THE MENU RULE (the acceptance cases): on the NXPI cluster's chart, cases 1, 2, 4 and 5.
   await step("the rest of the menu rule on the NXPI cluster's chart, with each member ÷ the others at 1 day and its SMA 12, every entry chosen by its words: 1 a rule row's source list holds the candle's facts and the chart's lines once each, no saved line nobody added; 2 the type each member's offers each member ÷ the others · 1 day in 'on' greyed with its reason in words and adds nothing; 4 each member's close and SMA 20 on it read as the server words the whole line; 5 the type menu's indicators, presets and saved strategies in three groups, a greyed reason with no key", async () => {
     let ok = false, note = "";
     const n0 = activeInds.length, chartWas = _dockOpen.chart, typeWas = $("indType").value, sresWas = $("indSres").value, onWas = $("indOn").value, perWas = $("indPeriod").value, edWas = _ruleEdId;
@@ -6555,6 +6589,7 @@
   // that line as its input; then a rule built in the editor - in when the line crosses above its SMA, out when below, at the next open.
   // THE SEAM, as the AAPL step: every entry and exit at the next open after the chart's own crossing, every crossing its trade. The same
   // with the sector as the grouping. Broken on purpose: the cluster's rule read against the sector's chart lines does not hold the seam.
+  // THE FULL COUNT (n candles are n candles that traded; no machine has a minimum of its own): the acceptance cases through the
   // real controls - SNDK charted from its first candle at 1 day, SMA 20 added by the add row, a rule on it built in the editor, its first
   // trade against the Strategy pane's; a thin name at the smallest candle size, its SMA 20 by hand over the candles that traded
   await step("the full count: SNDK from its first candle at 1 day - SMA 20 none over its first 19 traded candles, from the 20th the mean of its last 20 closes, its chip saying nothing wrong; a rule close above / below it enters no earlier than the next open after the 20th, its first trade the Strategy pane's first; a thin name at the smallest size - SMA 20 the mean of its last 20 traded candles, none at a slot that did not trade", async () => {
@@ -6905,7 +6940,7 @@
       const P = activeInds[activeInds.length - 1];
       if (P.key !== "others") { throw new Error("the add row added " + P.key); }
       pick("sma");
-      const words = indLabel(P), byWords = [...$("indOn").options].find(o => o.textContent.trim() === words);
+      const words = indLabel(P), byWords = [...$("indOn").options].find(o => o.textContent.trim() === words);   // chosen under "on" by its words, as the user chooses it
       if (!byWords) { throw new Error("'on' does not offer the line by its words " + JSON.stringify(words) + ": " + JSON.stringify([...$("indOn").options].map(o => o.textContent.trim()))); }
       $("indSres").value = ""; $("indOn").value = byWords.value; $("indOn").dispatchEvent(new Event("change")); $("indPeriod").value = "12"; $("indAdd").click(); flush();
       const S = activeInds[activeInds.length - 1];
@@ -7435,6 +7470,7 @@
   // two members named at the two ends, every one tied for first at an end held with it; every rule's entries and exits the hand's from its
   // own ranks (the bottom's: the rank from the top of the return of the others' average over the member's line - the order turned, every tie kept).
   // A RULE OF THE MEMBER ON A CLUSTER'S CHART: "buy / sell rules", its TRADES row this chart as on every chart, whose row's subject is the member:
+  // the lines drawn for each member are read for the member, as is or as its rank inside the cluster on view; the rule runs for each member the
   // chart shows, its boxes on that member's line. A RANK READS WHAT HAS NO SCALE: on NXPI's cluster the SMA 12 of each member ÷ the others still
   // holds each member's share price, so its rank is greyed in the owner's words; the return over 21 candles of that SMA has a rank, and the rule
   // within the top 1 by it holds, at each candle, the member whose line gained most over its last 21 candles - each rank 1 + the members ranked
@@ -7555,7 +7591,7 @@
       const greyedOk = smaRead.greyed && /share price/.test(smaRead.words + " " + smaRead.why) && /^its rank inside this lifelong cluster/.test(smaRead.words) && !retRead.greyed && retRead.words === "its rank inside this lifelong cluster";
       ok = tradesRow && memberWord === "the member" && greyedOk && bottomWords.every(x => !!x) && bottomWords[0] === "enters the bottom" && bottomWords[1] === "leaves the bottom"
         && ids.length >= 3 && ranked > 100 && handWrong === 0 && seam.length === 0 && untagged === 0 && entries >= 3 && members >= 2 && /the member's/.test(said) && sameMoments;
-      note = "the editor: no TRADES row, no money " + tradesRow + " · a person's lines " + JSON.stringify(lineWords) + " · subject " + JSON.stringify(memberWord) + " · the SMA 12 read as " + JSON.stringify(smaRead) + " · the return read as " + JSON.stringify(retRead) + " · the bottom's words " + JSON.stringify(bottomWords)
+      note = "the editor: no TRADES row, no money " + tradesRow + " · the lines " + JSON.stringify(lineWords) + " · subject " + JSON.stringify(memberWord) + " · the SMA 12 read as " + JSON.stringify(smaRead) + " · the return read as " + JSON.stringify(retRead) + " · the bottom's words " + JSON.stringify(bottomWords)
         + " · the rule: " + said + " · its row reads " + src + " · " + ids.length + " members (" + ids.map(tickerOf).join(" ") + "), " + ranked + " ranks, the hand apart on " + handWrong + " · " + entries + " entries in view over " + members + " members (" + per.join(", ") + ") · every member's entries and exits the hand's, apart on " + JSON.stringify(seam) + " · boxes of no member " + untagged
         + " · at " + runs.map(g_ => g_.res).join(" and ") + " inside the sessions " + lo + " .. " + hi + ": " + said_.map(x => x.length).join(" vs ") + " fills, " + JSON.stringify(notAtOpen) + " not at a session's open, the same " + sameMoments + (sameMoments ? "" : " " + said_.map(x => JSON.stringify(x.slice(0, 6))).join(" vs ")) + " · notes " + JSON.stringify(D.meta.notes || []);
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
@@ -9098,6 +9134,7 @@
     log(ok, "every pane lies on whole pixels: the dock's panes and every room in them that scrolls, their tops and heights, as the suite stands and with a divider at a share no pixel holds", note);
   });
 
+  // UNKNOWN IS NOT ZERO IN THE TRADE STRIP (2026-10-07: "no trades here" where the run had trades): a strategy whose run has not
   // landed says "working..." on its row, then its total once it lands
   await step("the trade strip says working while a strategy's run is on its way, never no trades here; its total once it lands", async () => {
     const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
@@ -9161,6 +9198,7 @@
     log(ok, "strategy chip, a swing's state: in while in an up-swing, out while in a down-swing, built in the editor, trades at the open after the indicator's own turns", note);
   });
 
+  // THE RATIO OF TWO CHIPS and its building blocks: the served numbers against the candles' own arithmetic.
   await step("ratio of two chips: range % opens at 21, wiggle's box is its first candle, the ratio's two pickers exist only for the ratio type and list the chips on the chart; the served range % equals the mean true range / close over the last 21 candles, the ratio equals its two chips divided, and a ratio whose chip was removed asks for nothing", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
     let ok = false, note = "";
@@ -9197,6 +9235,7 @@
   });
 
 
+  // THE CHOPPINESS INDEX: the standard definition, checked against the candles' own highs, lows and closes.
   await step("choppiness index: choosing it sets the window to 14; the chip reads choppiness 14; the server's value equals 100 x log10(sum of true ranges / (highest high - lowest low)) / log10(14) from the candles; the pane carries the 38.2 and 61.8 lines", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
     let ok = false, note = "";
@@ -9218,6 +9257,7 @@
     log(ok, "choppiness index: choosing it sets the window to 14; the chip reads choppiness 14; the server's value equals 100 x log10(sum of true ranges / (highest high - lowest low)) / log10(14) from the candles; the pane carries the 38.2 and 61.8 lines", note);
   });
 
+  // THE ADX: Wilder's definition, re-derived here from the candles' own highs, lows and closes at every bar.
   await step("ADX: choosing it sets the period to 14; the chip reads ADX 14; the server's value equals Wilder's ADX worked from the candles at every bar, the first at the 28th", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
     let ok = false, note = "";
@@ -9251,6 +9291,7 @@
 
 
 
+  // SWING EFFICIENCY (the chart's own clock; picked, it asks which added swing it reads, and its number box appears once one is chosen).
   await step("swing efficiency: selecting it asks for a swings chip on the chart; the pivots-back box appears once one is chosen; the spec reads that chip's unit and size; the served series stays within -1..+1 and matches the chip's own pivots", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value;
     let ok = false, note = "";
@@ -9270,6 +9311,7 @@
       const known = piv.filter(m => m.t <= t).map(m => m.v).slice(-5);   // the latest pivot and the four before it (an odd 3 was lifted to 4)
       let ground = Math.abs(Math.log(cl[t] / known[4])); for (let i = 0; i < 4; i++) { ground += Math.abs(Math.log(known[i + 1] / known[i])); }
       const want = Math.log(cl[t] / known[0]) / ground, matches = Math.abs(eff[t] - want) < 1e-9;
+      // THE PANE'S OWN CHECKBOX (absolute value or not, as for volume): a legend switch on the pane; the chip remembers it and says it
       const dockWas = { ..._dockOpen }, tkWas = selectedTicker; _dockOpen.chart = true; selectedTicker = ID.AAPL; paint();
       const paneOf = () => [...document.querySelectorAll("#stockBody svg.subpane")].find(s2 => s2.dataset.wkey === "ind" + d.id), box = () => paneOf() && [...paneOf().querySelectorAll("text")].find(t2 => t2.textContent.slice(2, 10) === "absolute");   // the legend text also holds its hover title, so match the start: the box glyph, a space, the word
       await until(() => box() && paneOf().querySelector("path"), 20000);
@@ -9288,7 +9330,8 @@
     log(ok, "swing efficiency: selecting it asks for a swings chip on the chart; the pivots-back box appears once one is chosen; the spec reads that chip's unit and size; the served series stays within -1..+1 and matches the chip's own pivots", note);
   });
 
-  // the ui flickers"): while the next window's layer loads the last landed one is drawn; nothing is ever removed for a load.
+  // THE PANES HOLD (2026-09-20: a pane disappeared briefly while time was scrubbed, a flicker):
+  // while the next window's layer loads the last landed one is drawn; nothing is ever removed for a load.
   await step("the panes hold: a pane never disappears while the next window's indicators are on their way - the moment the chart window moves the pane is still there and still drawn; on another stock its frame stays so the layout does not jump", async () => {
     const n0 = activeInds.length, tkWas = selectedTicker, dockWas = { ..._dockOpen }, snap = viewSnap(), compWas = [$("showSpy").checked, $("showNdq").checked];
     $("showSpy").checked = false; $("showNdq").checked = false; exitStack();   // the single chart alone: this step is about its own panes
@@ -9308,7 +9351,7 @@
         const bvBefore = _drawnWin && _drawnWin.bv;
         setView(days(dates.length - 126 - 40 * k, dates.length - 1 - 40 * k)); paint(); held.push(!!(pane() && pane().querySelector("path")));
         inFlight.push(Object.values(_indS.map).some(e => e && e.loading));   // the harness must really have something on its way, or it proves nothing
-        heldOver.push(document.querySelectorAll("#priceChart rect.tstrip").length > 0 || (!!_drawnWin && _drawnWin.bv !== bvBefore));
+        heldOver.push(document.querySelectorAll("#priceChart rect.tstrip").length > 0 || (!!_drawnWin && _drawnWin.bv !== bvBefore));   // THE OVERLAYS HOLD TOO (2026-09-21): the chips' trade bands are still drawn the instant after the move on the same candles; a stretch whose candles were already here is drawn at once and its chips land after (each indicator its own reply, 2026-10-11)
         const pict = [..._charts.values()].find(c => c.lead), saysInstead = !!(pict && pict.view.vmc.value && pict.view.vmc.value.kind === "message");   // a window no landed stretch reaches says its message instead of a picture (chartPicture: 'loading the candles of this window'): there are no rows to keep, whichever stretches earlier steps left
         rowsSame.push(saysInstead || rowsNow() === rows0);   // THE ROWS STAY PUT: the same sources in the same slots, whatever the window holds
         if (!saysInstead && rowsNow() !== rows0) { rowsAt = "move " + k + ": " + rows0 + " became " + rowsNow(); }
@@ -9327,6 +9370,7 @@
     log(ok, "the panes hold: a pane never disappears while the next window's indicators are on their way - the moment the chart window moves the pane is still there and still drawn; on another stock its frame stays so the layout does not jump", note);
   });
 
+  // THE GROUND FROM A FINER ZIGZAG (2026-09-20: the 3x version too slow, the small one uninformative - a scale mismatch): the
   // span from the big swings, the ground walked along a small zigzag across it.
   await step("swing efficiency, ground from a finer zigzag: the ground picker appears with the number box and offers the other swings chips; the spec carries the second chip's unit and size; the served score is never further from 0 than the plain one", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value;
@@ -9351,6 +9395,7 @@
     log(ok, "swing efficiency, ground from a finer zigzag: the ground picker appears with the number box and offers the other swings chips; the spec carries the second chip's unit and size; the served score is never further from 0 than the plain one", note);
   });
 
+  // OFF-EXCHANGE VOLUME IS A CHECKBOX, OFF BY DEFAULT: with the toggle off the chart asks the server for no
   // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
   await step("volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", async () => {
     const back = await stage({ chart: ID.AAPL });   // the step's own stage (self-contained)
@@ -9408,6 +9453,7 @@
     } finally { back(); }
   });
 
+  // AN INDICATOR OF ANOTHER LINE: chosen from the source list through the real controls - SMA 20 of ATR 14 drawn on ATR's
   // pane, SMA 20 of dollar volume on the volume pane - and the served values those of the source's own column, by hand
   await step("an indicator of another line: SMA 20 of ATR 14 and SMA 20 of dollar volume (the preset average dollar volume 20, wearing its words) chosen from the source list, drawn where their line lives, their values the source's own column averaged by hand", async () => {
     const NAME = "an indicator of another line: SMA 20 of ATR 14 and SMA 20 of dollar volume (the preset average dollar volume 20, wearing its words) chosen from the source list, drawn where their line lives, their values the source's own column averaged by hand";
@@ -9455,6 +9501,7 @@
     log(ok, NAME, note);
   });
 
+  // THE CANDLE IN EVERY ROW: the candle offered once beside the indicators; picking it
   // brings its six facts (the money flow is an indicator, no fact of the candle), its subject ("ticker" first) and its candles ("as the chart" first); every line speaks one list; a dollar-volume
   // floor in $M; a dollar-volume line's objects are a number, the candle (its fact measuring dollars - dollar volume; the price facts greyed) and dollar-volume
   // lines, never an average of price; SPY's close says SPY by its ticker; the engine runs the rule
@@ -9536,7 +9583,7 @@
     log(ok, "a ratio row takes a ratio as its side: price over SPY's price, its SMA 50, and the row dividing the one by the other, the rule's words there and the line equal to the hand ratio of the two served closes", note);
   });
 
-  await step("a saved line in every menu: a preset shows every number as a field at its usual value and reads as its definition; a person's own turns up under presets and on the map's two boxes by its name, a rule row reads it once it is a chip on the chart and never before, the map's column the chart's, and leaves them when deleted", async () => {
+  await step("a saved line in every menu: a preset shows every number as a field at its usual value and reads as its definition; a line saved by name turns up under presets and on the map's two boxes by its name, a rule row reads it once it is a chip on the chart and never before, the map's column the chart's, and leaves them when deleted", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, tkWas = selectedTicker, colorWas = $("colorMetric").value, KEY = "suite_volume_sum", edWas = _ruleEdId;
     const reload = async () => { const m = await fetch("/machines").then(x => x.json()); _language = m._language || {}; languageLanded(); flush(); };
     const menuHas = (id, group) => [...$(id).querySelectorAll(group ? 'optgroup[label="' + group + '"] option' : "option")].some(o => o.value === KEY);
@@ -9585,13 +9632,13 @@
       await reload();
       const left = !menuHas("indType") && !menuHas("sizeMetric") && !menuHas("colorMetric");
       ok = fixedOk && inMenus && usual5 && mxSpec === "$" + KEY + ":7" && mxWords === "suite volume sum 7" && sameMap && rowOk && left;
-      note = "a preset's numbers are fields at their usual values " + noNumber + ", " + fxSpec + " '" + fxWords + "', the column its definition's " + fxSame + " · a person's own in the menus " + inMenus + ", usual 5 " + usual5 + " · " + mxSpec + " '" + mxWords + "' · AAPL on the map " + mapV + " vs its chart " + chartV + " same " + sameMap + " · the rule row " + rowOk + " · gone after the delete " + left;
+      note = "a preset's numbers are fields at their usual values " + noNumber + ", " + fxSpec + " '" + fxWords + "', the column its definition's " + fxSame + " · the saved one in the menus " + inMenus + ", usual 5 " + usual5 + " · " + mxSpec + " '" + mxWords + "' · AAPL on the map " + mapV + " vs its chart " + chartV + " same " + sameMap + " · the rule row " + rowOk + " · gone after the delete " + left;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
     finally {
       await fetch("/lines?do=delete&key=" + KEY, { method: "POST" }).catch(() => {});
       $("colorMetric").value = colorWas; $("colorMetric").dispatchEvent(new Event("change")); activeInds.length = n0; $("indType").value = typeWas; selectedTicker = tkWas; _ruleEdId = edWas; await reload();
     }
-    log(ok, "a saved line in every menu: a preset shows every number as a field at its usual value and reads as its definition; a person's own turns up under presets and on the map's two boxes by its name, a rule row reads it once it is a chip on the chart and never before, the map's column the chart's, and leaves them when deleted", note);
+    log(ok, "a saved line in every menu: a preset shows every number as a field at its usual value and reads as its definition; a line saved by name turns up under presets and on the map's two boxes by its name, a rule row reads it once it is a chip on the chart and never before, the map's column the chart's, and leaves them when deleted", note);
   });
 
   await step("an answer already held stops the ask it made pointless: back on an address already read, the ask in flight for another is cancelled at the server at once, on every channel a held answer can stand on", async () => {
