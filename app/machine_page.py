@@ -2,14 +2,14 @@
 _machine: X-Orchard-Machine); landing, refresh and the server's own children mark theirs. A page a session opens in a headless browser
 makes its asks through the page, so this is the one way a session opens it: a browser context whose every ask - the document, its scripts,
 every fetch and write - carries the mark. The server then takes them as the machine's: a strategy saved lands in the machine's half of the
-saved list, never in a person's; none of them is a line of the ask record or of the wait.
+saved list, never in the user's; none of them is a line of the user's ask record or of the user's wait.
 
   with machine_page.opened(port) as page: ...   a headless Chromium page on http://127.0.0.1:<port>/index.html, its context marked
   machine_page.context(browser, **kw)            a context of a browser the session holds, marked (kw: Playwright's own, e.g. viewport)
   python app/machine_page.py --selftest          a page opened here: every ask it makes carries the mark; a bare page's carry none
 
 WHAT THIS CANNOT PREVENT: a page opened any other way - a bare Playwright context, a browser by hand - carries no mark, and the server takes
-its asks, and its saves, for a person's. The mark is the asker's word; nothing on the wire tells a session's browser from a person's."""
+its asks, and its saves, for the user's. The mark is the asker's word; nothing on the wire tells a session's browser from the user's."""
 import contextlib
 import sys
 from pathlib import Path
@@ -90,7 +90,7 @@ def _selftest():
                 b.close()
         bare = [x for x in seen if x[1] != "/favicon.ico"]
         c2 = len(bare) == 4 and all(x[2] is None for x in bare)
-        print(("PASS " if c2 else "FAIL ") + "...and the same page opened bare carries none: the server would take its asks for a person's (what this cannot prevent)", "" if c2 else bare)
+        print(("PASS " if c2 else "FAIL ") + "...and the same page opened bare carries none: the server would take its asks for the user's (what this cannot prevent)", "" if c2 else bare)
         ok = ok and c2
     finally:
         srv.shutdown()

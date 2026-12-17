@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""THE UI SUITE, HEADLESS (2026-09-26, environments: dev/staging on the laptop, production on the trader machine, the
+"""THE UI SUITE, HEADLESS (2026-09-26, the environments: dev/staging on the laptop, production on the trader machine, the
 suite in the gate): a VERIFY instance of the app server on a spare port - its own state, the sim standing in for every IBKR book,
 no data worker - and Playwright's Chromium at 1600 x 1000 on /?selftest=1 (app/selftest.js drives the real controls). The suite's
 own record is read back: one line per step, the exit code the verdict.
@@ -40,7 +40,7 @@ A RED STEP KEEPS WHAT IT SAW: the page records itself at every red verdict, and 
 the frame the page stood on as it began - out of its server's ring beside the run's logs (<run>.red/<n>-<step>/: the frames, frames.txt,
 step.txt) the moment it reads the red, and once more before the server goes. A once-red step is explained by what it saw, never only by
 what it said.
-THE QUARANTINE (2026-11-05: the gate means something): app/suite_known.txt lists steps that fail today, each with its owner, the date it expires and its mechanism. A step in it that fails is printed as
+THE QUARANTINE (2026-11-05: a red gate must mean something): app/suite_known.txt lists steps that fail today, each with its owner, the date it expires and its mechanism. A step in it that fails is printed as
 QUARANTINED and does not fail the run; a step outside it does, and so does one past its date, for a quarantine that never ends is a failure nobody reads. While any stand the gate's line says so and never ALL PASS.
 """
 import json

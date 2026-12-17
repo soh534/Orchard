@@ -8,19 +8,19 @@ lines the saved work reads - every saved strategy over a lifelong clustering, th
 (strategy._lineage_universe) - are asked here: kept and unmoved, a look; moved, made and kept, so the server's next ask reads them made.
 Where the supervisor names the machine's own work, below normal (env.stand_as); a round's own memo makes an unmoved world cost a look.
 
-THE TREES THE PAGE OPENS ON (2026-11-07: the tree at a candle that had just ended took 10.9 s and 12.6 s on the screen, at
+THE TREES THE USER'S PAGE OPENS ON (2026-11-07: the tree at a candle that had just ended took 10.9 s and 12.6 s on the screen, at
 14:02 - the map asked it first): each round, the structures the page opens on - the /world and tree-scored /gderive asks of each browser's
 newest page open (serve's opens.json), or, until the page has opened since the server kept them, the /world asks of the last hour (the ask
 record) - are made at now: a structure's tree is the one of the last candle ended by its moment, so a candle that ended, or a close the
 official record changed, is made here within a round, and an unmoved one is a look.
 
-THE RUNS ARE MADE BEFORE A PERSON ASKS (2026-12-16, the design room: a rule over a long history costs one decision per candle, and a landing that moves
+THE USER'S RUNS ARE MADE BEFORE THEY ARE ASKED (2026-12-16: a rule over a long history costs one decision per candle, and a landing that moves
 the engine drops every kept run, so the first ask after it waited for each whole): a run is a derivation of the world, the rule and the code, like
-a tree, and becomes new when one of them moves. Each round, after the tables and the trees, the runs are made: every /backtest ask of each
+a tree, and becomes new when one of them moves. Each round, after the tables and the trees, the user's runs are made: every /backtest ask of each
 browser's newest page open (a rule on a chart, the Strategy pane) - at each choice of the chart's candle-size menu (index.html's, read where it is defined), the one the ask stands on first, then by the count of
 candles, fewest first - each through the very door the ask reads it by (strategy.served of strategy.asked), so the kept files are the ones the
 ask reads. The saved strategies' books are not among them: the refresh makes each with the world (refresh._books), one maker of one
-fact. THE MACHINE'S WORK GIVES WAY: the maker stands below a person's servers (env), and a making of a key that a process above it asks lets go
+fact. THE MACHINE'S WORK GIVES WAY: the maker stands below the servers that answer the user (env), and a making of a key that a process above it asks lets go
 at its next step, what it crossed kept, the ask going on from there (kept.outranked). A GATE, A LANDING AND THE NIGHTLY ARE NEVER DISTURBED:
 while the supervisor's status on disk says one runs (supervisor_doing.written), no run starts, and the one in hand is let go - the status
 read once as the round's runs begin and by one watch each COUNT_EVERY while they go, so a round of looks reads it once.
@@ -45,7 +45,7 @@ RELOAD_EXIT = 3                                         # the code changed: the 
 
 
 def what_saved_work_reads(saved=None):
-    """[(grouping, averaging)] the saved strategies on the list - a person's and the machine's (WHO MADE A SAVED STRATEGY) - read lifelong clusters by, each once - through strategy._lineage_universe, the function a run reads them by."""
+    """[(grouping, averaging)] the saved strategies on the list - the user's and the machine's (WHO MADE A SAVED STRATEGY) - read lifelong clusters by, each once - through strategy._lineage_universe, the function a run reads them by."""
     import saved_strategies as SS
     import strategy as S
     if saved is None:
@@ -68,15 +68,15 @@ _WORLD_READS = ("set", "floor", "res", "win", "eth", "cad")   # the values of a 
 
 
 def what_the_page_opens_on(now_s=None):
-    """[(set, floor, res, win, eth, cad)]: the structures the page opens on, each once - the /world and tree-scored /gderive asks of each
+    """[(set, floor, res, win, eth, cad)]: the structures the user's page opens on, each once - the /world and tree-scored /gderive asks of each
     browser's newest open (opens.json), else the /world asks of the hour before now_s (logs/asks.jsonl). The moment an ask named is left off."""
     import paths
     from urllib.parse import urlsplit, parse_qs
     now_s = time.time() if now_s is None else now_s
     try:
-        opens = fileio.read_json(paths.STATE / "opens.json")
+        opens = fileio.read_json(paths.STATE / "opens.json")      # ABSENT AND UNREADABLE ARE TWO FACTS (2026-11-10, as af3aeaa made them): read the one way, a replace met mid-read tried again
     except FileNotFoundError:
-        opens = {}
+        opens = {}                                                # the page has not opened since the server kept its opens: the hour's asks stand in; unreadable fails the round, said
     paths_ = [p for o in opens.values() for p in o.get("asks", [])]
     if not any(p.startswith("/world?") or p.startswith("/gderive?") for p in paths_):
         paths_ = []
@@ -155,7 +155,7 @@ def one_round(reads, log=print):
     return made
 
 
-CHART_SIZES = "stockInterval"
+CHART_SIZES = "stockInterval"                           # the chart's candle-size menu: its id in the page (index.html), where its choices are defined
 
 
 def menu_of(select_id, page=None):
@@ -191,9 +191,9 @@ def by_candles(sizes, first, end):
 
 
 def what_the_runs_are(menu=None, first=None, end=None):
-    """[query ({name: [value]})]: the runs, each once - every /backtest ask of each browser's newest page open (opens.json), each at every
+    """[query ({name: [value]})]: the user's runs, each once - every /backtest ask of each browser's newest page open (opens.json), each at every
     choice of the chart's size menu: first every one at the size the ask stands on, then the others, by the count of candles, fewest first.
-    Nothing a person has not opened; the saved strategies' books are the refresh's (refresh._books)."""
+    Nothing the user has not opened; the saved strategies' books are the refresh's (refresh._books)."""
     import paths
     from urllib.parse import urlsplit, parse_qs
     if first is None:
@@ -229,7 +229,7 @@ def what_the_runs_are(menu=None, first=None, end=None):
 
 
 def _served(q):
-    """The run, made through the door the ask reads it by: the server's /backtest reading (strategy.asked) and its reply's run (strategy.served)."""
+    """The user's run, made through the door the ask reads it by: the server's /backtest reading (strategy.asked) and its reply's run (strategy.served)."""
     import strategy as S
     S.served(S.asked(q))
 
@@ -238,7 +238,7 @@ _REFUSED = set()                                         # the runs whose ask is
 
 
 def make_runs(asks, log=print, door=None, doing=None):
-    """Each of the runs made where the world moved it, a look where it did not - none started while the supervisor's status says a gate, a
+    """Each of the user's runs made where the world moved it, a look where it did not - none started while the supervisor's status says a gate, a
     landing or the nightly runs, and the one in hand let go when one begins (its job cancelled: what it crossed is kept). The status is read
     as the runs begin, then by one watch for the round each COUNT_EVERY: a round of looks reads it once. -> what was made, said."""
     import threading
@@ -328,7 +328,7 @@ def loop_round(say, round_=None):
 
 
 def _rig_trees(chk):
-    """THE TREES THE PAGE OPENS ON, on hand files: which structures (the page opens, else the /world asks of the last hour), and a round making
+    """THE TREES THE USER'S PAGE OPENS ON, on hand files: which structures (the page opens, else the /world asks of the last hour), and a round making
     each at now - made once where none was kept, a look the round after."""
     import scratch
     import comove as C
@@ -351,7 +351,7 @@ def _rig_trees(chk):
             "/window?set=sp500", "/world?set=sp500&win=6M&res=1D&b=1&prev=2", "/gderive?name=return&kind=tree&swin=all&sres=1D&sb=1&b=1&win=-1&set=sp500macro&res=1D",
             "/gderive?name=marketcap&kind=sector&swin=1&sres=1D&sb=1&b=1&win=-1&set=sp500&res=1D", "/derive?name=beta&set=sp500&b=1&win=-126&res=1D"]}}), encoding="utf-8")
         from_opens = what_the_page_opens_on(now)
-        chk("THE TREES THE PAGE OPENS ON (2026-11-07, the tree at a candle just ended took 12.6 s on the screen): from the page opens - its /world and tree-scored "
+        chk("THE TREES THE USER'S PAGE OPENS ON (2026-11-07, the tree at a candle just ended took 12.6 s on the screen): from the page opens - its /world and tree-scored "
             "/gderive asks, the moment left off, each once (a sector score and a measure are no tree); with no open kept yet, the /world asks of the last hour alone - "
             "never one whose value read here the record shortened, nor a line that does not say (2026-12-16)",
             from_opens == [("sp500", 50_000_000.0, "1D", "6M", "0", None), ("sp500macro", 50_000_000.0, "1D", "all", "0", None)]
@@ -360,7 +360,7 @@ def _rig_trees(chk):
         good = fileio.read_json(home / "opens.json")
         stop, wrote = threading.Event(), [0]
 
-        def _writer():
+        def _writer():                                    # the serving program keeps the page's opens: the file replaced whole, again and again (fileio, as serve writes it)
             while not stop.is_set():
                 fileio.write_json(home / "opens.json", good)
                 wrote[0] += 1
@@ -410,7 +410,7 @@ def _rig_trees(chk):
 
 
 def _rig_runs(chk):
-    """THE RUNS ARE MADE BEFORE A PERSON ASKS, on a hand page: which runs, in what order; a round makes every one and
+    """THE USER'S RUNS ARE MADE BEFORE THEY ARE ASKED, on a hand page: which runs, in what order; a round makes every one and
     the same asks after it step no decision (an unmoved world, a look); nothing started while the supervisor's work is under way, and the
     run in hand let go when it begins."""
     import scratch
@@ -429,7 +429,7 @@ def _rig_runs(chk):
             "/backtest?strategy=signal&t0=5&t1=9&res=1D&ticker=X&spec=R&view=chart&job=j-2"]}}), encoding="utf-8")
         asks = what_the_runs_are(menu=menu, first=first, end=end)
         said = [(q.get("spec", [""])[0], q["res"][0]) for q in asks]
-        chk("THE RUNS, IN ORDER: every /backtest ask of the page open (the window and the job are the reply's: one run), each at every choice of the chart's "
+        chk("THE USER'S RUNS, IN ORDER: every /backtest ask of the page open (the window and the job are the reply's: one run), each at every choice of the chart's "
             "menu - the size the ask stands on first, then the others by their count of candles, fewest first; nothing else, no saved strategy's book (%s)" % said,
             said == [("R", "1D"), ("R", "1W"), ("R", "1h")], said)
         stepped, runs_ = [0], {}
@@ -448,7 +448,7 @@ def _rig_runs(chk):
         first_round = stepped[0]
         looked[0] = 0
         make_runs(asks, log=lambda *_: None, door=door, doing=free)
-        chk("A ROUND MAKES EVERY ONE OF THE RUNS, and the same asks after it step no decision (an unmoved world: a look) - the supervisor's status read once by "
+        chk("A ROUND MAKES EVERY ONE OF THE USER'S RUNS, and the same asks after it step no decision (an unmoved world: a look) - the supervisor's status read once by "
             "that round of %d looks (%d reads)" % (len(asks), looked[0]),
             len(runs_) == len(asks) and first_round == 10 * len(asks) and stepped[0] == first_round and looked[0] == 1, (len(runs_), first_round, stepped[0], looked[0]))
         called = []
@@ -513,7 +513,7 @@ def _selftest():
         reads = [({"g": "cluster", "set": "sp500", "window": "all", "res": "1D", "cadence": "1W"}, "rebal")]
         L._TABLES.clear(); L._LINES.clear()
         made = one_round(reads, log=lambda *_: None)
-        chk("A ROUND MAKES WHAT SAVED WORK READS: the table and the lines of each grouping the saved strategies trade, kept", made and L._path_of(L.check(reads[0][0])).exists(), made)
+        chk("A ROUND MAKES WHAT THE SAVED WORK READS: the table and the lines of each grouping the saved strategies trade, kept", made and L._path_of(L.check(reads[0][0])).exists(), made)
         L._tree = counting
         L._TABLES.clear(); L._LINES.clear()                # another process: only what was kept
         L.table(reads[0][0]); L.lines(*reads[0])

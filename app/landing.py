@@ -1,21 +1,21 @@
 # -*- coding: utf-8 -*-
-"""A LANDING A PERSON NEVER NOTICES (2026-11-05: the app cannot switch to new code until that code answers as
-fast as the old). What it is in the world: the code answering a person is a version, and a version is fit to answer once it has answered
-everything a person can load; until then the one before it keeps answering. Port 8770 belongs to whichever version is fit.
+"""A LANDING THE USER NEVER NOTICES (2026-11-05: the app cannot switch to new code until that code answers as
+fast as the old). What it is in the world: the code answering the user is a version, and a version is fit to answer once it has answered
+everything the user can load; until then the one before it keeps answering. Port 8770 belongs to whichever version is fit.
 
-  the warm      in the commit's own folder, on its own ports: what a person can load asked through the server's own door - the menus and each page's
-                newest open, no ask that carries a strategy (a strategy's run is made when a person asks it; a landing makes none) - one pass, every ask
-                as a person makes it and as many at once as the release has workers: it
+  the warm      in the commit's own folder, on its own ports: what the user can load asked through the server's own door - the menus and each page's
+                newest open, no ask that carries a strategy (a strategy's run is made when the user asks it; a landing makes none) - one pass, every ask
+                as the user makes it and as many at once as the release has workers: it
                 stands unless the new code refuses what the old one answers (a refusal the old version also gives is an answer; the old
                 one is asked only where the new one refused). How long an ask took is its own [ask] line's, and holds nothing. A version
                 that refuses what the old one answers stays out
   the hand-over the listening socket shared with the new server (a port with no gap and no hop); the old one stops accepting, closes its
                 kept connections, finishes the asks in flight and exits
-  the watch     --watch: the proof of a real landing. It reaches only the port a person uses, so it cannot warm the version it measures; each
+  the watch     --watch: the proof of a real landing. It reaches only the user's port, so it cannot warm the version it measures; each
                 thing a landing holds, its first ask after the switch counts; each reply names the code that made it
 
   python app/landing.py --warm <port> <the old version's port>    the last line is the verdict, as json
-  python app/landing.py --watch <the port a person uses> <out.jsonl>    until the code answering has moved and every saved thing has been read once
+  python app/landing.py --watch <the user's port> <out.jsonl>     until the code answering has moved and every saved thing has been read once
   python app/landing.py --selftest                                the rig: the verdicts on hand asks, and two real servers handing over a port
 """
 import concurrent.futures
@@ -34,15 +34,16 @@ sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 import paths  # noqa: E402                            # the one ask of a landing door (paths.ask_landing)
 
-ASK_STANDARD_S = 3.0
+ASK_STANDARD_S = 3.0                               # THE STANDARD (2026-11-04): any operation answers within about this
 WORKERS = os.cpu_count() or 1                      # HOW MANY AT ONCE, ONE WORD: the pass's asks, as many as a release's compute processes (serve.py's _Pool, capped at the machine's logical cores)
 SAID = ("asks", "secs", "refused_once", "refused_by_both")   # what a warm's verdict says beyond ready and why: the landing's line and its release notes read these
 REPLAY_S = 120                                     # what the old version answered in the last hour, asked of the new one: never a condition, a bound
 
 
+# ---- what the user can load ------------------------------------------------------------------------------------------------------
 def carries_a_strategy(path):
-    """Does an ask carry a strategy: a /backtest, a /book, or an /indicators whose `ind` names a rule (a rule chip is spelled `rule:`)? What a person asks of
-    a strategy is the run it makes, and that run is an ask's to make, never a landing's or a probe's."""
+    """Does an ask carry a strategy: a /backtest, a /book, or an /indicators whose `ind` names a rule (a rule chip is spelled `rule:`)? What the user asks of
+    a strategy is the run it makes, and that run is the user's ask to make, never a landing's or a probe's."""
     parts = urllib.parse.urlsplit(path)
     if parts.path in ("/backtest", "/book"):
         return True
@@ -58,8 +59,8 @@ def what_can_load():
 
 
 def the_page_opens():
-    """[("open", whose, path)]: what each browser's newest page open asked to show the view it restored (serve's opens.json; 2026-11-07, the
-    session: a release is not fit until it answers those within the standard too) - asked as a person asked them, less those that carry a strategy."""
+    """[("open", whose, path)]: what each browser's newest page open asked to show the view it restored (serve's opens.json; 2026-11-07: a
+    release is not fit until it answers those within the standard too) - asked as the user asked them, less those that carry a strategy."""
     import fileio
     import paths
     try:
@@ -70,7 +71,7 @@ def the_page_opens():
 
 
 def answering_port(old_port):
-    """The port of the version answering a person: the one the supervisor names, else the old version's."""
+    """The port of the version answering the user: the one the supervisor names, else the old version's."""
     return int(os.environ.get("ORCHARD_ANSWERING_PORT") or old_port)
 
 
@@ -90,7 +91,7 @@ class Reply:
 def ask(port, path, timeout=None):
     """One ask through a server's own door, as the machine's: -> Reply."""
     import said
-    req = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), headers={"X-Orchard-Machine": "1"})
+    req = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), headers={"X-Orchard-Machine": "1"})   # the machine's own ask: never counted as the user's, said so in its [ask] line
     t0 = time.perf_counter()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -119,7 +120,7 @@ def _as(got):
 
 
 def a_pass(asks, new, old, workers=WORKERS, log=print):
-    """THE PASS, HELD ONLY BY A REFUSAL: every thing a person can load asked of the new version as a person asks it, as many at once as the release has
+    """THE PASS, HELD ONLY BY A REFUSAL: every thing the user can load asked of the new version as the user asks it, as many at once as the release has
     workers. new, old: path -> its Reply. What it is in the world: a version is fit once it answers what the one before it answers; how
     long an ask takes is that ask's own fact, in its [ask] line with its own work, and holds nothing. The old version is asked only where
     the new one refused, the ask unchanged, so it answers from what it keeps and makes nothing for the judgment. A refusal the old one
@@ -147,8 +148,8 @@ def a_pass(asks, new, old, workers=WORKERS, log=print):
 
 
 def replay(port, old_port, log=print):
-    """What the version answering a person answered in the last hour, asked of the new one: the open view, read before a person asks it - less every ask that carries a strategy
-    (carries_a_strategy: its run is made when a person asks it, never by a landing). A bound, never a condition (anything else may stay a slower first read)."""
+    """What the version answering the user answered in the last hour, asked of the new one: the user's open view, read before it is asked - less every ask that carries a strategy
+    (carries_a_strategy: its run is made when the user asks it, never by a landing). A bound, never a condition: anything else may stay a slower first read."""
     try:
         recent = [p for p in _landing(answering_port(old_port), "do=recent")["recent"] if not carries_a_strategy(p)]
     except (OSError, ValueError, KeyError) as ex:
@@ -182,7 +183,7 @@ def _landing(port, what, body=b""):
 
 
 def hand_over(old_port, new_port, front):
-    """The port a person uses, held by the new server from this moment; the old one still holds it until told to leave. A server that is gone gives nothing to share: the new one binds it. The socket is shared with the process the new server says it is (a virtual environment's python.exe is a launcher: the pid a parent holds is not the interpreter's)."""
+    """The user's port, held by the new server from this moment; the old one still holds it until told to leave. A server that is gone gives nothing to share: the new one binds it. The socket is shared with the process the new server says it is (a virtual environment's python.exe is a launcher: the pid a parent holds is not the interpreter's)."""
     try:
         held = _landing(old_port, "do=share&pid=%d" % _landing(new_port, "do=pid")["pid"])["socket"]
     except OSError:
@@ -201,7 +202,7 @@ def leave(old_port):
 
 # ---- the proof of a real landing -------------------------------------------------------------------------------------------------
 def watch(front, out, log=print):
-    """Asks through the port a person uses only, one every second or so, naming what answered; when the code moves, every thing a landing holds (what_can_load: the menus and the page opens, no ask that carries a strategy) is read once, and the verdict is what those first reads took. It cannot warm the new version: until the switch nothing here reaches it."""
+    """Asks through the user's port only, one every second or so, naming what answered; when the code moves, every thing a landing holds (what_can_load: the menus and the page opens, no ask that carries a strategy) is read once, and the verdict is what those first reads took. It cannot warm the new version: until the switch nothing here reaches it."""
     asks = what_can_load()
     rows, seen = [], None
     n = 0
@@ -251,9 +252,9 @@ def _class_of(pid):
 
 
 def _page_half(chk, until, folder, serve, set_releases, lives_of, free_ports, front, port_b, page_b, code_b, srv_b):
-    """THE PAGE'S HALF (2026-11-10; core.js): real pages in a real browser, served by release B through the port a person
-    uses, while B leaves the port for C (another version of the page). Each page names its version on its asks and its life; told to move,
-    it opens its next life before it lets the first go (B never counts fewer than its pages); a page of the old version stays while a person can
+    """THE PAGE'S HALF (2026-11-10; core.js): real pages in a real browser, served by release B through the user's
+    port, while B leaves the port for C (another version of the page). Each page names its version on its asks and its life; told to move,
+    it opens its next life before it lets the first go (B never counts fewer than its pages); a page of the old version stays while the user can
     see it - its reads answered by B, its ring frames taken by C - and moves to C the moment its tab is hidden; a write from it is refused
     and it reloads at its first rest; a page whose release died reloads at its first rest. Hidden is told as the browser tells it (a
     headless tab is never hidden): the document's visibility and its visibilitychange."""
@@ -343,14 +344,14 @@ def _page_half(chk, until, folder, serve, set_releases, lives_of, free_ports, fr
                 end1, open2 = at.get(("end", id(firsts[0]))), at.get(("open", id(firsts[1])))
                 return "ok" if end1 is not None and open2 is not None and open2 < end1 else "the first life ended at %s, the next opened at %s" % (end1, open2)
             orders = [order(g) for g in logs]
-            chk("TOLD TO MOVE, A PAGE OPENS ITS NEXT LIFE THROUGH THE PORT A PERSON USES BEFORE IT LETS THE FIRST GO (the browser's own record: the next life's reply, then the first's end): the old release never counts fewer lives than its open pages, and stays",
+            chk("TOLD TO MOVE, A PAGE OPENS ITS NEXT LIFE THROUGH THE USER'S PORT BEFORE IT LETS THE FIRST GO (the browser's own record: the next life's reply, then the first's end): the old release never counts fewer lives than its open pages, and stays",
                 moved and orders == ["ok"] * 3 and low[0] >= 3 and lives_of(port_b) == 3 and srv_b.poll() is None, (orders, [rel(p) for p in pages], low[0], lives_of(port_b), srv_b.poll()))
             st_, code_, cur_ = ev(p1, "() => fetch('/nosuch-page').then(r => [r.status, r.headers.get('X-Orchard-Code'), r.headers.get('X-Orchard-Page-Current')])") or (None, None, None)
-            chk("A PAGE STAYS ON THE RELEASE THAT SERVED IT while a person can see it: its read is answered by the old code through the port a person uses (its version rides on the ask), the reply names the current page, the page stays",
+            chk("A PAGE STAYS ON THE RELEASE THAT SERVED IT while the user can see it: its read is answered by the old code through the user's port (its version rides on the ask), the reply names the current page, the page stays",
                 code_ == code_b and cur_ == page_c and marked(p1) and (rel(p1) or {}).get("current") == page_c, (st_, code_, cur_, rel(p1)))
             ring_ = ev(p1, "async () => { const gz = await new Response(new Blob(['{}']).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer(); const r = await fetch('/ring?browser=rig&page=p1', { method: 'POST', body: gz }); return [r.status, r.headers.get('X-Orchard-Code')]; }")
             time.sleep(1.0)
-            chk("...what it says of itself (a ring frame) is taken by the release answering a person, and the page stays", ring_ == [200, code_c] and marked(p1), (ring_, rel(p1)))
+            chk("...what it says of itself (a ring frame) is taken by the release answering the user, and the page stays", ring_ == [200, code_c] and marked(p1), (ring_, rel(p1)))
             hide(p1)
             went = until(lambda: (rel(p1) or {}).get("page") == page_c and (rel(p1) or {}).get("life") == 1, 20)
             chk("THE MOVE: its tab hidden, the old version's page reloads into the current one and lives there; the old release counts the two pages left",
@@ -457,7 +458,7 @@ def _selftest():
         globals().update(ask=was_[3], _landing=was_[4])
     want = ["/vocab?subjects=1", "/saved", "/mixes", "/candles?ticker=A", "/indicators?ticker=A&ind=ema%3A20"]
     chk("A LANDING CALCULATES NO STRATEGY: with two saved strategies (one with a universe), a mix, and page opens holding a /candles ask, a /backtest ask, a /book ask, an /indicators ask with a rule chip, one holding "
-        "a rule beside a plain indicator, and one with a plain indicator, what a person can load is the three menus, the /candles ask and the plain /indicators ask - nothing else; the warm of that hand release asks exactly those (each once), "
+        "a rule beside a plain indicator, and one with a plain indicator, what the user can load is the three menus, the /candles ask and the plain /indicators ask - nothing else; the warm of that hand release asks exactly those (each once), "
         "and its verdict has today's keys",
         [p_ for _k, _n, p_ in listed] == want and sorted(asked) == sorted(want) and all(k_ in verdict for k_ in SAID + ("ready", "why", "secs")) and verdict["ready"] and verdict["asks"] == 5,
         ([p_ for _k, _n, p_ in listed], sorted(asked), verdict))
@@ -527,7 +528,7 @@ def _selftest():
     chk("the old version gone too says nothing against the new one", v["stands"], v)
     seen, theirs = [], [("mix", "a", "/backtest?x&W=126"), ("chart", "b", "/indicators?ticker=A&res=1D")]
     a_pass(theirs, lambda p: (seen.append(p), five((0.1, 500)))[1], lambda p: (seen.append(p), five(fast))[1])
-    chk("NOTHING IS ASKED UNDER A MADE-UP KEY: every ask of either version is one a person makes, exactly as a person makes it - the refused one asked of the old version and again of the new",
+    chk("NOTHING IS ASKED UNDER A MADE-UP KEY: every ask of either version is one the user makes, exactly as the user makes it - the refused one asked of the old version and again of the new",
         sorted(set(seen)) == sorted(p for _k, _n, p in theirs) and len(seen) == 6, seen)
     meet, met = threading.Barrier(4, timeout=30), []
 
@@ -605,7 +606,7 @@ def _selftest():
         srv_b = serve(b_dir, port_b)
         code_a, code_b = ask(port_a, "/ping").code, ask(port_b, "/ping").code
         chk("two versions, each reply naming its own", code_a and code_b and code_a != code_b, (code_a, code_b))
-        chk("the port a person uses is the first one's", ask(front, "/ping").code == code_a)
+        chk("the user's port is the first one's", ask(front, "/ping").code == code_a)
         chk("A SERVER GIVEN NO ADDRESS ANSWERS ON THIS COMPUTER ONLY: its own port and the front port answer on 127.0.0.1 and refuse a connection at the computer's network address",
             answers_at("127.0.0.1", port_a) and answers_at("127.0.0.1", front) and not answers_at(net, port_a) and not answers_at(net, front) and not answers_at(net, port_b))
         rel_file = td / "local" / "supervisor" / "releases.json"
@@ -617,7 +618,7 @@ def _selftest():
             tmp_.write_text(json.dumps({"current": current, "releases": {str(p): {"sha": s, "page": g, "at": str(i + 1)} for i, (p, (s, g)) in enumerate(listed.items())}}), encoding="utf-8")
             os.replace(tmp_, rel_file)
 
-        def life(page):
+        def life(page):                                # a page's life as its EventSource opens it, through the user's port: the stream's first words read
             s_ = socket.create_connection(("127.0.0.1", front), timeout=10)
             s_.sendall(("GET /life?orchard_page=%s HTTP/1.1\r\nHost: x\r\nAccept: text/event-stream\r\n\r\n" % page).encode("ascii"))
             got_ = b""
@@ -701,7 +702,7 @@ def _selftest():
         head = answer.decode("latin-1").lower()
         chk("the ask in flight at the switch is answered by the code that took it, and says its connection ends", code_a.lower() in head and "connection: close" in head, head[:300])
         life2, said2 = life(page_a)
-        chk("...the page opens its next life through the port a person uses: the release answering a person relays it to the one the page lives on, which counts both",
+        chk("...the page opens its next life through the user's port: the release answering the user relays it to the one the page lives on, which counts both",
             "text/event-stream" in said2 and until(lambda: lives_of(port_a) == 2), (said2[:200], lives_of(port_a)))
         life1.close()
         chk("...and then lets the first go: the old release counts one and stays, though it has left the port", until(lambda: lives_of(port_a) == 1) and srv_a.poll() is None, lives_of(port_a))
@@ -732,7 +733,7 @@ def _selftest():
             got_late.startswith(b"HTTP/1.1 ") and got_silent == b"" and _sv.FRESH_S - 0.5 <= silent_s <= _sv.FRESH_S + 2, (got_late[:120], got_silent[:120], round(silent_s, 2)))
         s_a, s_b = page_ask("/nosuch-a", page_a), page_ask("/nosuch-b")
         s_x, s_w = page_ask("/nosuch-x", "a-page-no-release-serves"), page_ask("/saved", page_a, "POST")
-        chk("THE DOOR: a read from the old release's page is answered by the old code, through the port a person uses; an ask no page made by the code answering a person; every reply names the page it should be on",
+        chk("THE DOOR: a read from the old release's page is answered by the old code, through the user's port; an ask no page made by the code answering the user; every reply names the page the user should be on",
             s_a[1] == code_a and s_b[1] == code_b and s_a[2] == page_b and s_b[2] == page_b, (s_a[:3], s_b[:3]))
         chk("...a page no release serves is told to reload (409), and so is a write from the old release's page: a release that has left the port makes no write",
             s_x[0] == 409 and json.loads(s_x[3])["reload"] and s_w[0] == 409 and json.loads(s_w[3])["reload"], (s_x, s_w))
