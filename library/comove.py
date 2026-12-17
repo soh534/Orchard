@@ -392,7 +392,7 @@ class Struct:
             slot = XT.ended_by(cal, self.b, self.cad, self.parts)
             if slot is not None:
                 self.b = int(slot[1])
-        last = XT.ended_by(cal, self.b, res, self.parts)
+        last = XT.ended_by(cal, self.b, res, self.parts)              # A STRUCTURE IS MADE OF ENDED CANDLES (2026-10-27): the last candle of its size ended by its moment - a candle under way is not yet a fact, so a structure at a moment inside a session is the structure of the candles ended by then (a session is known at its close), the same at every moment until the next candle ends, and derivable again at any later moment. (Before: the window held the candle under way as it stood at the clock - the feed's tail - so the tree moved every minute at the live edge and a circle chosen there could not be resolved a minute later: 'not the clustering this moment's world gives'.)
         self.end = int(last[1]) if last is not None else self.b     # the structure's last candle's end: its window ends here, its key names it
         if self.all:
             first_ns = int(M.starts[0]) if M is not None else int(dq._load()["matrix"]["starts"][0])
@@ -1870,8 +1870,7 @@ def _world_tree_build(S, key):
 
 # ================================================================ CLUSTER TRACKING BY CONTINUITY =====================
 # ONE identification rule: a circle in one frame IS the circle in the other with the MUTUAL largest member overlap - symmetric,
-# direction-free, no thresholds ("i just want to be clear at first that cluster can be identified if we have two frames, and it
-# doesn't matter if its step forward or backward"). Hung on it, all presentational (the tree is untouched, nothing flows back):
+# direction-free, no thresholds (a cluster is identified from any two frames, the step forward or backward alike). Hung on it, all presentational (the tree is untouched, nothing flows back):
 #   NAMES by continuity - a matched node keeps its name while the bearer is still a member (a cluster can't be named with a kid
 #     who isn't in it), else its leader; a newborn is named by its leader = the member with the largest market cap at the cursor
 #     (price x shares, free), the medoid when no member has a cap (funds); ties by ticker. The rule is ONE declared function.

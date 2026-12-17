@@ -390,7 +390,7 @@ def video_around(t, before_ms=60 * SEC, after_ms=10 * SEC, machine=None, local=N
 
 def review(t, segs, machine, out_dir, before_ms=60 * SEC, after_ms=10 * SEC, local=None, fps=1, tile_w=640, per_sheet=12):
     """The frames once a second over [t - before, t + after] from the machine's segments, each named by the moment it shows, and contact
-    sheets of them (3 across, 12 a sheet) under out_dir - the review I look at; a single frame is read at its full width. Returns (frame paths, sheet paths)."""
+    sheets of them (3 across, 12 a sheet) under out_dir - the review to look at; a single frame is read at its full width. Returns (frame paths, sheet paths)."""
     import shutil
     import subprocess
     if not shutil.which("ffmpeg"):

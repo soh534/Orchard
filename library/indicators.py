@@ -486,7 +486,7 @@ class ADX:
 class CMF:
     """Chaikin Money Flow over N candles: Σ(mfm·v)/Σv, mfm = candles.mfm from the candle's own
     h/l/c/v (the browser's cmfSeries): only VALID bars (h>l, v>0) enter the window; the window drops
-    entries older than its last N candles (a candle is one that traded: Over - a slot with no trade is no step); defined once N candles have traded, as a sum's or an average's, and Σv > 0: no count of its own beside the window's (2026-11-04; it had a 5). THE ONE
+    entries older than its last N candles (a candle is one that traded: Over - a slot with no trade is no step); defined once N candles have traded, as a sum's or an average's, and Σv > 0: no count of its own beside the window's (2026-11-04: it had a 5). THE ONE
     DEFINITION: the map's CMF is this line (the saved line cmf), the List's over its window cmf_of."""
     def __init__(self, n):
         self.n, self.i, self.q = n, -1, []
@@ -621,8 +621,9 @@ def _series_asof(fn, name, ps, cands, i1):
     candle (i1) is read through - candles.known_index, the one cut every reader on a chart reads by - its columns padded back to the
     tape's length. A STRUCTURE IS MADE OF ENDED CANDLES: its unit and its turns run through the last ended candle of what it reads,
     the chart's own candles or another series' alike; a candle under way is drawn on the chart and never read into it (a close not
-    yet set is no close) - so the structure and a strategy reading the same swings say one version. The bars after the viewport are the future, and a turn only they
-    confirm is not yet a turn (a scrubbed chart drew the leg to a high that only the following weeks confirmed)."""
+    yet set is no close) - so the structure and a strategy reading the same swings say one version. Nothing is shown that the visible range cannot
+    know - the bars after the viewport are the future, and a turn only they
+    confirm is not yet a turn (a scrubbed chart once drew the leg to a high that only the following weeks confirmed)."""
     N = len(cands)
     k = _c.known_index(cands, [cands[N - 1 if i1 is None else max(0, min(N - 1, int(i1)))]])[0] if N else None
     k = -1 if k is None else k                                    # the last candle ended by then (-1: none)
@@ -1271,9 +1272,9 @@ class OF_LINE:
         return self.outer.step(_feed(self.inner, self.inner_kind, bar)[self.out])
 
 
-PARAMS = {
+PARAMS = {                                                     # THE NUMBERS A MACHINE TAKES, in order: (what each means, its usual value, its LEAST) - the one place (every number a field,
     "ema": [("candles", 20, 1)], "sma": [("candles", 20, 1)], "wma": [("candles", 20, 1)], "hull": [("candles", 20, 2)], "kama": [("candles", 10, 1)], "vwema": [("candles", 20, 1)],   # one definition); /machines serves it to the page
-    "boll": [("candles", 20, 2), ("sigmas", 2, 0.1)], "spectrum": [("max period", 200, 1)], "align": [("max period", 126, 3)],
+    "boll": [("candles", 20, 2), ("sigmas", 2, 0.1)], "spectrum": [("max period", 200, 1)], "align": [("max period", 126, 3)],   # THE LEAST IS THE MACHINE'S FACT (2026-11-03: 'net flow 1' read 'net flow 2'): where it cannot compute below it - a band needs two values, an alignment a pair of EMAs (its ladder holds two from 3),
     "rsi": [("candles", 14, 1)], "wiggle": [("candles", _sw.WIG_MIN, 1)], "atr": [("candles", 14, 1)], "adx": [("candles", 14, 1)], "chop": [("candles", 14, 2)], "rangepct": [("candles", 21, 1)],   # a choppiness divides by log10(n), a beta regresses over two returns, a quadratic fits five; a sum, a return or an average over one candle is that candle's own. parse_spec refuses below it by name, the page's box carries it as its min
     "beta": [("candles", 252, 2)], "cmf": [("candles", 20, 1)], "cmffine": [("candles", 20, 1)], "streak": [("candles", 2, 1)], "ret": [("candles", 21, 1)], "sum": [("candles", 21, 1)], "lag": [("candles", 21, 1)], "std": [("candles", 21, 2)],
     "macd": [("fast", 12, 1), ("slow", 26, 1), ("signal", 9, 1)], "fmacd": [("fast", 12, 1), ("slow", 26, 1), ("signal", 9, 1)], "frate": [("fast", 12, 1), ("slow", 26, 1), ("signal", 9, 1)],
@@ -1342,7 +1343,7 @@ REGISTRY = {
     "poly":  (_one(lambda ps: POLY(int(ps[0]))), "c", (LINE,), LINE, INPUT),
     "vwema": (_one(lambda ps: VWEMA(int(ps[0]))), "bar", (LINE,), LINE, INPUT),
     "nvwap": (_one(lambda ps: NVWAP()), "bar", (LINE,), LINE, "price"),
-    "beta":  (_one(lambda ps: BETA(int(ps[0]))), "bar", (LINE,), LINE, "beta"),
+    "beta":  (_one(lambda ps: BETA(int(ps[0]))), "bar", (LINE,), LINE, "beta"),       # beta:252b = cov / var of the last 252 daily returns vs SPY
     "rspy":  (_one(lambda ps: RESID("rspy", int(ps[0]) if ps else 0)), "bar", (LINE,), LINE, None),     # rspy:0b = ratio, rspy:21b = rolling 21-bar %
     "rbeta": (_one(lambda ps: RESID("rbeta", int(ps[0]) if ps else 0)), "bar", (LINE,), LINE, None),
     "rsec":  (_one(lambda ps: RESID("rsec", int(ps[0]) if ps else 0)), "bar", (LINE,), LINE, None),
@@ -1364,7 +1365,7 @@ _NAMED = re.compile(r"\$([a-z][a-z0-9_]*)(?::([0-9.]+(?:,[0-9.]+)*))?((?:~d)*)(~
 
 
 def resolve(spec, t=None, _through=()):
-    """THE ONE RESOLVER (2026-11-04, ONE LANGUAGE): a saved line named inside a spec - $key:<numbers>, one number per open hole
+    """THE ONE RESOLVER (ONE LANGUAGE): a saved line named inside a spec - $key:<numbers>, one number per open hole
     (library/lines.py) - expanded to its spec before anything parses it, recursively: a saved line may name another, the store keeps the name,
     so a changed definition changes everything built on it; a cycle is refused by name. A source tag after a name goes where the expansion
     can read it: after it, or on each side of a ratio or a distance. What is kept is kept by this expansion - the facts', the ranks' and the
@@ -1436,7 +1437,7 @@ def spec_name(spec):
     return m.group(0) if m else None
 
 
-RATIO_SEP = "~/~"
+RATIO_SEP = "~/~"                                      # A~/~B = the ratio of two chips' values (a ratio of indicators)
 DIST_SEP = "~%~"                                       # A~%~B = the distance of A above B as a share of B: A / B - 1 (2026-10-21, a value of the language: 'the close's distance above its SMA 50')
 RATIO_SEPS = (RATIO_SEP, DIST_SEP)
 
@@ -1497,7 +1498,7 @@ def _grouped(s):
 
 @functools.lru_cache(maxsize=8192)
 def _parse(spec):
-    """THE LINE BY ITS STRUCTURE (2026-11-04, ONE LANGUAGE: derivations on derivations, by construction; a study's SMA 1 of (close / SPY's close) over SMA 50 of the same ratio
+    """THE LINE BY ITS STRUCTURE (2026-11-04, ONE LANGUAGE: derivations on derivations, by construction; an SMA 1 of (close / SPY's close) over SMA 50 of the same ratio
     was refused because the string was cut at its first separator). The grammar every primitive below reads:
 
         line := term | term ~/~ term | term ~%~ term | ( line )         a ~d after a whole two-line value is that line's change; a side's own change is in parentheses
@@ -1804,14 +1805,14 @@ def _own_cols(rows):
 
 
 def window_gains_of(items, t0, t1):
-    """THE WINDOW'S GAINS OF SEVERAL SERIES, ONE REPLY (2026-10-29, a sector stack re-sorting row by row as twelve replies landed): for
+    """THE WINDOW'S GAINS OF SEVERAL SERIES, ONE REPLY (2026-10-29: a sector stack re-sorted row by row as twelve replies landed): for
     each series (ticker, group, res, eth, own) its gain over the moments [t0, t1) - the candles begun in the window, each whole (the
     accessor hands back the candles overlapping a stretch and builds the candle holding the stretch's end as of that end, the live
     edge's rule; a window's end is a view's boundary, not a moment of knowledge, so the accessor is asked through the end of the slot
     holding b and the candles begun in [t0, t1) are kept) - SPY's gain over the same window, and the excess; one list in the order asked.
     THE GAINS READ COLUMNS (2026-10-30): the accessor's columns (candles.rows for a security, group_line.columns for a group; the
     own-moves lens's candles folded to columns), never the formatted candles - the gain is two numbers. THE BENCHMARK'S GAIN IS ONE
-    FIGURE FOR THE WINDOW (2026-10-30, a read of a different "SPY" on every pane): SPY's gain over its own candles begun in the
+    FIGURE FOR THE WINDOW (2026-10-30: a different "SPY" read on every pane): SPY's gain over its own candles begun in the
     window, computed once per size and parts of the trading day, the same figure beside every series."""
     out = []
     cal = _c._cal()
@@ -2400,7 +2401,7 @@ def _two_views():
 
 
 def _history(cands, ticker, group, res, t0, t1, eth, own):
-    """AN INDICATOR READS AS MUCH AS IT NEEDS (2026-10-11): the series from its first candle through the candles asked, and where
+    """AN INDICATOR READS AS MUCH AS IT NEEDS: the series from its first candle through the candles asked, and where
     the asked ones begin in it - (full, off), cands == full[off:off + len(cands)]. Its value at a candle is the one its whole history
     gives, whatever stretch of it a chart has loaded."""
     if t0 is None:
@@ -2415,7 +2416,7 @@ def _history(cands, ticker, group, res, t0, t1, eth, own):
 
 
 def _kept_values(spec, ticker, res, eth, cands):
-    """A STREAMING INDICATOR KEPT (2026-10-11): its machine fed a security's candles from
+    """A STREAMING INDICATOR KEPT (computed once, then only the new candles added): its machine fed a security's candles from
     its first one, kept as it stood a few trading days before the data's end (library/kept.py: the moment, what it was answered) with its values
     to there, and fed only the newer candles when it is asked again - its values on the candles asked (by their start). Computed to the
     data's end whatever stretch is asked: each value is the whole history's as of its own candle, so nothing past a candle reaches it."""
@@ -2547,7 +2548,7 @@ def universe_line(spec):
 
 
 def split_source(spec):
-    """AN INDICATOR ON ANOTHER SOURCE (2026-10-06: an indicator on SPY or QQQ, or on a set candle size, drawn on the chart):
+    """AN INDICATOR ON ANOTHER SOURCE (an indicator on SPY or QQQ, or on a set candle size, drawn on the chart):
     'sma:200~sSPY@2018-01-02/1W' -> ('sma:200', 'SPY@2018-01-02', '1W') - computed on SPY's weekly candles (the source is the security's permanent id), read at the chart's; '~s/1W' = this series at
     weekly candles; '~sQQQ' = QQQ at the chart's size; '~sSPY/1h' = SPY's hours (2026-10-07: 4h, 2h, 1h, 15m, 5m, 1m - the chart's
     sizes). No source -> (spec, None, None). A RATIO (2026-10-20), at any depth: each side its own source - the base is the bare line, by its structure; the security is the sides' when
@@ -2826,11 +2827,11 @@ def _ratio_on_source(spec_in, rt, s_res, cands, ticker, group, t1, i1, own):
 
 
 def _ratio_at_ends(spec_in, rt, s_res, cands, ticker, group, t1, i1, own):
-    """A RATIO WHOSE SIDES READ ONE CANDLE SIZE (2026-10-24: an indicator's own candle size is set from its source - the SMA
+    """A RATIO WHOSE SIDES READ ONE CANDLE SIZE (an indicator's own candle size is set from its source - the SMA
     of XLE/QQQ at 1-day candles is a 1-day line on any chart): each side computed on its own series at that size (from its first candle
     to the chart's end), the ratio and the indicators of it at those candles (_ratio_of_sources - the engine's rule) - never divided or averaged over the chart's own candles.
     -> (its candles' ends, its values)."""
-    eth = "0"
+    eth = "0"                                                     # a source reads the regular session: the hours the engine trades
     outers = outers_of(reversed(rt[0]))
     sides = []
     for part in rt[1:]:
@@ -2864,9 +2865,9 @@ def _read_on_source(spec_in, base, s_tk, s_res, cands, ticker, group, res, t0, t
     if name is None or name in WINDOW_FN or name in EVENT_FN:
         raise ValueError("%s reads the chart's own series at the chart's candles" % spoken(base))
     s_res_ = s_res or res
-    eth = "0"
+    eth = "0"                                                     # a source reads the regular session: the hours the engine trades
     src = {"ticker": s_tk, "group": None, "own": None} if s_tk else {"ticker": ticker, "group": group, "own": own}
-    sa, sb = None, t1
+    sa, sb = None, t1                                             # from its first candle to the chart's end (an indicator reads as much as it needs - a rule's run reads it so)
     scands = series_candles(src["ticker"], src["group"], s_res_, sa, sb, eth, src["own"])
     K = _c.known_index(scands, cands)
     pick = lambda i: (K[int(i)] if 0 <= int(i) < len(K) else None) if i is not None else None
@@ -2880,7 +2881,7 @@ def _read_on_source(spec_in, base, s_tk, s_res, cands, ticker, group, res, t0, t
 
 
 def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, t0, t1, eth, i1):
-    """A STRATEGY ON ITS SOURCE (2026-10-06: for reading the market): the buy / sell rules run on another ticker's candles and
+    """A STRATEGY ON ITS SOURCE (for reading the market): the buy / sell rules run on another ticker's candles and
     drawn on the chart's candles by its fills' real sessions (engine_chart: its position held between its decisions; a trade's path its
     own prices)."""
     import engine_chart as _ec
@@ -3049,7 +3050,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
             except (ValueError, RuntimeError) as ex_:
                 meta[spec_in] = _said.refused(str(ex_))
             continue
-        if group is not None and split_source(spec_in)[1:] == (None, None) and _facts_value(spec_in):
+        if group is not None and split_source(spec_in)[1:] == (None, None) and _facts_value(spec_in):   # A GROUP'S LINE OF WHOLE CANDLES IS ITS MEMBERS' (amounts add up, rates average) - a value line; a reader (the swings, a strategy) runs on the group's line
             import rules as _rl
             try:
                 how_ = _rl.group_take(spec_in)
@@ -3062,10 +3063,10 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                 meta[spec_in] = _said.refused(str(ex_))
                 continue
         rt = split_ratio(spec_in)
-        if rt is not None:
+        if rt is not None:                                       # THE RATIO OF TWO LINES (each side its own source): each side computed as the chip itself is - where it lives - then divided candle by candle, the outer chain stepped over the ratio
             try:
                 _rb, _rtk, r_res = split_source(spec_in)         # both sides one candle size, or refused
-                if r_res is not None:
+                if r_res is not None:                            # THE RATIO HAS A CANDLE SIZE OF ITS OWN - its sides' (an indicator's candle size is set from its source): the ratio and the indicators of it at that size's candles, placed on the chart's
                     cols[spec_in] = _ratio_on_source(spec_in, rt, r_res, cands, ticker, group, t1, i1, own)
                     continue
                 sides = []
@@ -3112,7 +3113,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                     dst[spec_in] = got[kind][spec_in]
             meta[spec_in] = got["meta"]
             continue
-        if spec_in.startswith("rule:"):
+        if spec_in.startswith("rule:"):                          # THE STRATEGY CHIP IS THE ENGINE'S RUN (library/rule_strategy.py): one run per chart, cut at the visible end, as a swing strategy's
             import engine_chart as _ec
             import matcher as _mt
             import rule_strategy as _rs_m
@@ -3156,7 +3157,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
                 meta[spec], marks[spec], vlines[spec], rects[spec] = _said.refused("the VWAP input reads a security's trades: a group average or an own-moves lens has none"), [], [], []
                 continue
             full, off = history()
-            r = _series_asof(SERIES_FN[name], name, ps, full, None if i1 is None else int(i1) + off)
+            r = _series_asof(SERIES_FN[name], name, ps, full, None if i1 is None else int(i1) + off)   # AS OF THE VISIBLE END: the bars after the last visible bar are the future; from the series' first candle
             r = dict(r, marks=_shift(r["marks"], off, n_), vlines=_shift(r["vlines"], off, n_), rects=_shift(r["rects"], off, n_), ghosts=_shift(r.get("ghosts") or [], off, n_))
             for k, v in r["cols"].items():
                 cols[spec + ":" + k] = win(v)
@@ -3164,7 +3165,7 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
             if cost_model is not None:
                 import costs as _costs
                 rr = _costs.net_rects(rr, cost_model)
-            if group is not None and rr:
+            if group is not None and rr:                         # a group average: the rectangles carry the MEMBERS' numbers, bought and sold at the close
                 rr = basket_rects(rr, cands, dq.member_closes(ds, group["tickers"], group["set"], group["floor"]))
             marks[spec], vlines[spec], rects[spec], meta[spec] = r["marks"], r["vlines"], rr, r["meta"]
             gg = r.get("ghosts") or []
@@ -3481,6 +3482,7 @@ def _selftest():
     chk("the basket's numbers: bought at day 1's closes (11, 20, 5), sold at day 4's (13, 26, 5): the average move +16.06 %, no cost (the basket never dipped below its purchase), three members; a short from day 0 (A and B only, C unpriced) mirrored: -20 %, its cost the whole rise",
         br[0]["members"] == 3 and abs(br[0]["pct"] - ((13 / 11 + 26 / 20 + 1) / 3 - 1) * 100) < 1e-9 and br[0]["cl"] == 0.0
         and br[1]["members"] == 2 and abs(br[1]["pct"] - (-((12 / 10 + 24 / 20) / 2 - 1) * 100)) < 1e-9 and abs(br[1]["cl"] - 30.0) < 1e-9, str(br))
+    # AUTO K (looking further into the future never changes the past swings): a 600-bar tape from a fixed generator - quiet chop, then long clean swings, then chop
     G = {"o": 1, "c": 2}; R = {"o": 2, "c": 1}
     v = _run("streak:2,1,0", [G, R, G, R, R, R]);          chk("streak(2, skip 1): none until its 2 candles, +1 on the 2nd green with one red skipped, -1 after two reds", v == [None, -1, 1, 1, -1, -1], str(v))
     v = _run("streak:2,0,0", [G, R, G, G]);                chk("streak strict: none until its 2 candles; an opposite candle resets the count", v == [None, -1, -1, 1], str(v))
@@ -3491,6 +3493,7 @@ def _selftest():
     chk("~d chain: first and second differences", d1 == [None, 3, 5] and d2 == [None, None, 2])
     # residual family: stock doubles while the bench halves over 2 bars -> geometric ratio 4.0 exactly (the arithmetic form would say 2.5)
     rb = [{"c": 100, "bench_c": 100}, {"c": 141.4213562373095, "bench_c": 70.71067811865476}, {"c": 200, "bench_c": 50}]
+    # BETA: a stock that moves exactly twice the market reads 2.0 once 20 pairs are in; against a hand cov / var on a mixed tape; a bar without the benchmark adds no pair and carries
     mk_ = [100.0]
     for k_ in range(30):
         mk_.append(mk_[-1] * (1 + (0.01 if k_ % 3 else -0.015) * (1 + 0.1 * (k_ % 4))))
@@ -3533,7 +3536,7 @@ def _selftest():
     b6 = bars([1, 2, 3, 4, 5, 6])
     v = _runs("spectrum:5", b6)
     chk("spectrum EMAs == the standalone EMAs, period by period", [x["ema2"] for x in v] == _run("ema:2", b6) and [x["ema5"] for x in v] == _run("ema:5", b6), str(v[-1]))
-    ntape = [{"t": i, "o": 100.0 + i, "h": 101.0 + i, "l": 99.0 + i, "c": 100.5 + i, "v": 1.0 + i, "vw": 100.0 + i} for i in range(12)]
+    ntape = [{"t": i, "o": 100.0 + i, "h": 101.0 + i, "l": 99.0 + i, "c": 100.5 + i, "v": 1.0 + i, "vw": 100.0 + i} for i in range(12)]   # A NUMBER STANDS OR IS REFUSED (2026-11-03: 'net flow 1' read 'net flow 2')
     def _refused(s):
         try:
             parse_spec(s)
@@ -3714,7 +3717,7 @@ def _selftest():
     SP, TG = "~sSPY@2018-01-02/1D", "~s/1D"
     inner_ = "close" + TG + "~/~sma:1" + SP
     R = "sma:1(" + inner_ + ")~/~sma:50(" + inner_ + ")"
-    chk2("A STUDY'S LINE PARSES: SMA 1 of (close / SPY's SMA 1) over SMA 50 of the same ratio is a ratio of two machines, each over a ratio; every side one size; its base bare; the securities it reads both named",
+    chk2("A NESTED RATIO PARSES: SMA 1 of (close / SPY's SMA 1) over SMA 50 of the same ratio is a ratio of two machines, each over a ratio; every side one size; its base bare; the securities it reads both named",
          split_ratio(R) == ([], "sma:1(" + inner_ + ")", "sma:50(" + inner_ + ")") and ratio_sep(R) == RATIO_SEP and split_source(R) == ("sma:1(close~/~sma:1)~/~sma:50(close~/~sma:1)", None, "1D") and securities(R) == {None, "SPY@2018-01-02"},
          (split_ratio(R), split_source(R), securities(R)))
     chk2("the separator is the one at its own level: a distance of two machines over ratios is a distance; a machine over it, the distance still; a fact's parentheses keep their own",
