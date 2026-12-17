@@ -1,4 +1,4 @@
-"""THE REFERENCE STORE - what Polygon said about each name, and when (2026-10-19).
+"""THE REFERENCE STORE - what Polygon said about each name, and when (a share count is a fact on a date).
 
 A reference fact - a listing's share counts, its name, type, filer id (CIK), industry code (SIC), whether the listing is live - is what the
 source stated at a moment. Polygon's ticker reply is a snapshot of the moment it is asked, and it can stop stating a fact it stated
@@ -73,7 +73,7 @@ def derive(said):
 
 
 def listed(rec):
-    """THE LIFE IS OPEN WHILE THE REFERENCE LISTS THE SECURITY ON AN EXCHANGE (2026-11-04): a live reply saying OTC is a move off the exchanges, the end of the life, cash at the last exchange close (the
+    """THE LIFE IS OPEN WHILE THE REFERENCE LISTS THE SECURITY ON AN EXCHANGE: a live reply saying OTC is a move off the exchanges, the end of the life, cash at the last exchange close (the
     whole-market feed this store reads holds no OTC trade, so its last candle is that close). 325 of the 825 lives open with no candle at the end were this: SBNY active on OTC Link since 2023. An exchange not stated says nothing."""
     return rec.get("active") is not False and "OTC" not in str(rec.get("exchange") or "").upper()
 

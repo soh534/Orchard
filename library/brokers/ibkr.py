@@ -165,7 +165,7 @@ def _row_level(r):
     return float(v) if v not in (None, "") else None
 
 
-LATE_OPEN = "At the open order can not be executed"
+LATE_OPEN = "At the open order can not be executed"        # IBKR's paper side, ~30 s after the bell, on an opening order whose name's auction has not printed (the trace of 2026-11-02; 27 of 27 orders fit)
 
 
 def _why(coid):
@@ -603,7 +603,7 @@ OPG_AFTER_CLOSE = 300 * XT.NS                                     # five minutes
 
 
 def opg_open(t, cal):
-    """STAGED NEXT-OPEN ORDERS (2026-10-03, for the industry's staged state): does IBKR take a market-on-open (MKT OPG) at
+    """STAGED NEXT-OPEN ORDERS (the industry's staged state): does IBKR take a market-on-open (MKT OPG) at
     instant t? Not while a regular session is open ("At the open order can not be executed", 2026-10-02 09:50), nor in the minutes just
     after its close ("Exchange is closed"); at any other time yes. The rule of the venue, in one place - a set holding such an order is
     staged until then (place raises NotAcceptedYet; the ledger holds it and the reconcile hands it over again)."""
@@ -658,13 +658,14 @@ def _selftest():
         nonlocal ok
         ok = ok and bool(cond)
         print(("PASS " if cond else "FAIL "), nm, note)
+    # THE TRACE OF 2026-11-02: IBKR's own rows for a paper mix's opening buys at the bell and after it
     trace_row = lambda status, reason=None: dict({"orderId": 1000000001, "order_ref": "alpha_EXO_20261030.s0_follow", "ticker": "EXO", "side": "BUY", "orderType": "Market", "origOrderType": "MARKET", "timeInForce": "OPEN", "filledQuantity": 0.0, "remainingQuantity": 12.0, "totalSize": 12.0, "status": status}, **({"order_cancellation_by_system_reason": reason} if reason else {}))
     fake_w = _FakeClient(); bw = Ibkr(config="paper.json", clock=lambda: 0, client=fake_w, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "w.json", book="alpha")
     words_w = []
     for row_w in (trace_row("PreSubmitted"), trace_row("Submitted"), trace_row("Cancelled", "Cancelled by System:\nAt the open order can not be executed."), trace_row("Cancelled")):
         fake_w.orders_rows = [row_w, dict(row_w, order_ref="beta_EXO_x_follow")]
         words_w.append(bw.order_ends(["alpha_EXO_20261030.s0_follow", "alpha_FERN_20261030.s0_follow"]))
-    chk("IBKR'S WORD ON AN OPENING ORDER, by a trace: working twice; its system's cancel says why and that the auction was late; a cancel with no system's reason (ours) is not; another book's row and an order not listed have no word",
+    chk("IBKR'S WORD ON AN OPENING ORDER, by the trace of 2026-11-02: working twice; its system's cancel says why and that the auction was late; a cancel with no system's reason (ours) is not; another book's row and an order not listed have no word",
         [w["alpha_EXO_20261030.s0_follow"]["status"] for w in words_w] == ["PreSubmitted", "Submitted", "Cancelled", "Cancelled"] and [w["alpha_EXO_20261030.s0_follow"]["late_open"] for w in words_w] == [False, False, True, False]
         and words_w[2]["alpha_EXO_20261030.s0_follow"]["reason"] == "Cancelled by System: At the open order can not be executed." and all(set(w) == {"alpha_EXO_20261030.s0_follow"} for w in words_w), words_w)
     fake_s = _FakeClient(); fake_s.orders_rows = [{"orderId": 7, "order_ref": "alpha_ACME_1_turn", "ticker": "ACME", "side": "SELL", "orderType": "Stop", "status": "Submitted", "remainingQuantity": 5}]

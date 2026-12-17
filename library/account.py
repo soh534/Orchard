@@ -94,8 +94,7 @@ def now_s():
 
 
 def flatten(broker, root, ticker, t, log=print, wait=60, held=None):
-    """Close a position in `ticker` at market. For a BOOK (close the book's positions and restart the same
-    book): `broker` is the book's adapter, `held` the book's ledger position, and the order goes under the book's own client id
+    """Close a position in `ticker` at market. For a BOOK (its positions are closed and the same book restarts): `broker` is the book's adapter, `held` the book's ledger position, and the order goes under the book's own client id
     (book_TICKER_date_flatten) - the fill enters the BOOK's ledger through its own settle, like any other fill, and the book resumes
     flat with its history whole. For the account itself (a position no book's ledger holds): the account's adapter, the net
     position from the broker, the client id under `account`, and the fill recorded here. Returns the record written."""

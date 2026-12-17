@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""THE RELEASES THIS MACHINE RUNS (2026-11-10: a page stays on the release that served it).
+"""THE RELEASES THIS MACHINE RUNS (a page stays on the release that served it).
 
 A release is a commit's server in a folder of its own, started by the supervisor on a port the system gives. Several run at once: the one
-answering a person (it holds the port a person uses), one warming beside it, and each that has left the port while a page it served is still open.
+answering the user (it holds the app's port), one warming beside it, and each that has left the port while a page it served is still open.
 The supervisor keeps the set in its folder (releases.json) and is its one writer:
 
-  {"current": <the port of the release answering a person>,
+  {"current": <the port of the release answering the user>,
    "releases": {<port>: {"sha", "page" (the version of the page files it serves), "pid", "codes" ({name: the code a kind of kept file of
                          its is made by}), "at"}}}
 

@@ -1,4 +1,4 @@
-"""THE CANDLE ARCHIVE (2026-10-08: a candle's size is only a parameter, and nothing downloaded is ever downloaded again for a
+"""THE CANDLE ARCHIVE (a candle's size is only a parameter, and nothing downloaded is ever downloaded again for a
 format change): every reply Polygon sends for candles of ANY size, kept EXACTLY AS SENT - every page's bytes, every field (the trade
 count and whatever else Polygon adds), compressed losslessly - in one append-only pack per (size, scope): `{size}/{scope}.pack` under
 paths.ARCHIVE. Two kinds of reply today: the whole market's 1-day candles of one session (scope polygon_fetch.MARKET) and one
@@ -13,7 +13,7 @@ reported after the close (the exchanges' closing auctions up to about five minut
 late prints - reaches the archive through the hourly re-check of the newest sessions (ingest.candle_work's RECENT kind), as the day
 store's hourly re-settle did. A session the frame's stretch covers with no candles in it (the name did not trade) is held with none.
 
-ASKED AGAIN (2026-10-08: Polygon revises candles after the fact - AAPL, HCA, KHC's minutes of 2026-09-30 changed days later -
+ASKED AGAIN (Polygon revises candles after the fact - AAPL, HCA, KHC's minutes of 2026-09-30 changed days later -
 so the data is checked periodically): a reply whose settled sessions say exactly what the archive already holds for them is kept as a
 CONFIRMATION - a frame with no body ("same"), only what was asked and when - so the archive knows when each session was last asked
 (asked()) without storing the candles twice; a reply that says anything new is a frame.

@@ -1,4 +1,4 @@
-"""THE S&P 500 LIST AS THE PUBLIC TABLES SAID IT (2026-11-04: the public constituents and changes tables, read by the refresh process, each row kept with the moment it was seen).
+"""THE S&P 500 LIST AS THE PUBLIC TABLES SAID IT (the public constituents and changes tables, read by the refresh process, each row kept with the moment it was seen).
 
 WHAT IT IS IN THE WORLD: what a public page said at a moment. So it is a reply: kept as sent under the revision that wrote it, the archive's own law, and every row is derived from replies on every read.
 A row says when a change took effect; the revision says when the page said so; the moment read says when we could know it. All three are kept.

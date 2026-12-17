@@ -1,4 +1,4 @@
-"""THE WATCHLIST (watchlist.txt in a person's own repository, paths.DATA_HOME: every watched name) - one reader and one writer (2026-10-03: five readers with three
+"""THE WATCHLIST (watchlist.txt in the data repository, paths.DATA_HOME: every watched name) - one reader and one writer (2026-10-03: five readers with three
 normalizations before, one of them looking in the wrong folder, so its sweep never saw the list). A name is the dataset's form: upper
 case, a dot as a dash (BRK.B -> BRK-B). A line's # starts a comment; the writer keeps comments and blank lines; a removed name's line
 goes whole.

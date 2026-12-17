@@ -1,4 +1,4 @@
-"""GROUP FACTS - WHAT A NAME'S GROUP SAYS, AT EVERY CANDLE (2026-10-23: a condition reads a metric of a subject - the ticker, its
+"""GROUP FACTS - WHAT A NAME'S GROUP SAYS, AT EVERY CANDLE (a condition reads a metric of a subject - the ticker, its
 basket or its cluster; a group's series is the group AS IT STANDS NOW, looked back). The grouping is groups.py's (the treemap's
 own: a cluster of a window, a ranked box by a line, a sector), tagged '~g<recipe>'; the group a name belongs to at each slot of the cut is
 groups.table. Five facts, each one number per name per candle, the one rule at every candle size:
@@ -552,7 +552,7 @@ def _taken(vals, G, how):
 
 def _among(vals, G, how="mean"):
     """name x slot -> its group's place among the slot's groups - the groups the grouping gives its names there - by the values of the
-    names each holds taken as the line says (rules.group_take: an amount's sum, a rate's mean - 2026-11-02), from each end ->
+    names each holds taken as the line says (rules.group_take: an amount's sum, as the group's amount is its members' together; a rate's mean), from each end ->
     {end: name x slot}; NaN for a group with no member valued."""
     n, m = vals.shape
     out = {e: np.full((n, m), np.nan) for e in ENDS}

@@ -1,4 +1,4 @@
-"""BREADTH - A UNIVERSE'S LINE (2026-10-20): at each candle of a size, the share of a universe's members AS THEY STOOD at that
+"""BREADTH - A UNIVERSE'S LINE: at each candle of a size, the share of a universe's members AS THEY STOOD at that
 candle's trading day whose close is above their own SMA n of that size's candles - each member on its own candles, the one rule at every
 candle size (a 1-hour chart reads each member's 1-hour candles and SMA n of them; a 1-day chart its 1-day candles). The universes are the
 treemap's own (dataset_query.umask: sp500, sp500macro, expanded, world) and their membership per trading day is the one fact
