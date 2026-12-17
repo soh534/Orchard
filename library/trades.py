@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""THE TRADES OF A BOOK (2026-10-18). The engine's books are
+"""THE TRADES OF A BOOK (the chart and the signal test run the same code, one engine, so a bug in one cannot
+make the two disagree). The engine's books are
 the one source of trades: a book's fills make its trades and nothing else does - the chart's trade boxes, the Signal test's equity, its
 trades and its ledger, the engine's own reading of the position it holds and the trade it last closed are all read here.
 
@@ -451,7 +452,7 @@ def _spans(snaps, n):
 
 
 def value_slots(placed, closes, n, slots):
-    """THE BOOK WITH A FIXED SLOT (2026-10-24, after the study on the IBS sleeve's own trades: a fixed slot of 1/40 made 5.6 %/yr at
+    """THE BOOK WITH A FIXED SLOT (2026-10-24, from the study on the IBS sleeve's own trades: a fixed slot of 1/40 made 5.6 %/yr at
     a worst fall of 7.5 %, an equal split among what was held 6.9 % at 49.6 %): ONE book over many names. A trade opening at candle a takes
     a slot - 1/N of the book's value at the close before (1 before any), never more than the cash it has; at most N positions are held at
     once, and a signal with no free slot is NOT TAKEN (it leaves the book - the slots go to the first to open, ties in the dataset's
@@ -518,7 +519,7 @@ def value_slots(placed, closes, n, slots):
 
 
 def value_shares(placed, closes, n):
-    """THE BOOK AT CHOSEN SHARES (2026-11-05, the board): ONE book holding several names at once, each trade the share its opening fill bought - a value order's money, its quantity at its price - of what
+    """THE BOOK AT CHOSEN SHARES (the board): ONE book holding several names at once, each trade the share its opening fill bought - a value order's money, its quantity at its price - of what
     the book is worth at that moment, never more than the cash it has; marked at each close as a slot's position is. In the order things happened inside a candle, so at one open the sales come first and the
     buys share what they gave. A name that could not sell keeps its money in it, marked at its last close, and the others take the cash there is; idle cash earns nothing. -> (value per candle, what is held at
     each close {key: its share of the value, signed} or None (Held)); each trade gets "share" and "e0" (its worth when it opened, in the book's units). Decided in turn at the candles where something happens;
@@ -581,7 +582,7 @@ def strip(bands, merge=True):
     "total": every band's percentage compounded (the same merged or not), None with no bands, "atOnce": the most positions held at once}.
     A ROW WHOSE TRADES OVERLAP HAS NO SUM (2026-11-04, a name held by several pairs of a mix read 'Σ +730.8%' against a whole of x2.15): compounding is one position after
     another; several at once multiply into a number that means nothing, so such a row gives no streaks and no total, only how many it holds. One that ends at the open another begins at is no overlap.
-    WHAT A ROW ADDED TO THE WHOLE (2026-11-05, the board): a band may carry a fourth number, what its trade added to the book in points (strategy.backtest, the ledger's own): -> "added", their sum. Compounding such a row's boxes would only give the fund's own gain."""
+    WHAT A ROW ADDED TO THE WHOLE (the board): a band may carry a fourth number, what its trade added to the book in points (strategy.backtest, the ledger's own): -> "added", their sum. Compounding such a row's boxes would only give the fund's own gain."""
     added = [x[3] for x in bands if len(x) > 3]
     bands = [x[:3] for x in bands]
     said = {"added": sum(added)} if added else {}
