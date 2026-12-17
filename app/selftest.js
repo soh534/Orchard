@@ -79,9 +79,10 @@
   const stackClear = () => { if (typeof _charts !== "undefined") { for (const c of [..._charts.values()]) { chartGone(c); } } };
   let seeSaid = "";                               // what seeEach found that did not land or did not agree (a step says it)
   const inReach = b => { const r = $("stockRoom").getBoundingClientRect(), L = $("stockBody").getBoundingClientRect(), q = b.getBoundingClientRect(), P = $("stockpane").getBoundingClientRect().height, lo = Math.min(Math.max(r.top - L.top, 0), L.height), hi = Math.max(Math.min(r.top - L.top + P, L.height), lo); return q.bottom - L.top >= lo - P && q.top - L.top <= hi + P; };   // a block in view or within a screen of it, by its own place in the list (from the room's top - the pane's one scroll - a pane's height down; a screen the pane's height)
+  // THE BLOCK WAITED FOR IS KEPT IN VIEW (2026-11-10, 'the chart pane scrolls as one' red 1 run in 3 on the standing server, the lineages'
   // step ten minutes silent at 808b663's gate): a stack is ranked by the window's gains, which land while a block is waited for - XLE, in view and
   // asked, was re-ranked 668 px up out of reach and its ask cancelled, and the wait looked a minute at where it had been. Each look scrolls to it.
-  const seeEach = async (landed, ms, only) => {
+  const seeEach = async (landed, ms, only) => {    // A STACK IS READ AS THE USER READS IT (2026-11-10, the chart list asks the charts in view and a screen beyond): each block (or those named) scrolled into view in turn until what the step reads of it has landed, the area back at its top - true when every one's did
     const body = $("stockBody"), blocks = only || [...body.querySelectorAll(".cpane")], tkOf = b => (b._ch ? tickerOf(b._ch.t) : "?");
     let all = blocks.length > 0;
     seeSaid = blocks.length ? "" : "no block";
@@ -102,6 +103,7 @@
   const addSaid = (el, p2, w) => until(() => { flush(); const s_ = el(p2, "obj.addChip"); return !!s_ && [...s_.options].some(o => o.textContent.replace(/\s+/g, " ").trim() === w && !/asking the server/.test(o.title || o.textContent)); }, 15000);   // the add menu's entries are the server's word (rules.add_refused): an entry is picked once it has been said
   const execUI = (set, d, entry, exit) => { d.rule.buy.forEach((_ln, i) => set("buy." + i, "exec", entry)); d.rule.sell.forEach((_ln, i) => set("sell." + i, "exec", exit)); };   // the same through each line's own select in the editor
   // A STEP MAKES WHAT IT STANDS ON: a step that needs a saved strategy or mix makes it in the proving server's own state through the page's controls (the
+  // chips, the Strategy pane's editor and its save button, the mix editor) under a name of its own, and removes it again - what the store already holds is the user's
   // to change, a step never names an item of it. A SLEEVE is a saved strategy: the rule's rows over one list of names, saved by name from its editor.
   const ownSave = async (made, name, rule, list) => {
     const S = strategyChipOf(rule.id, { universe: { list }, slots: list.length > 1 ? 3 : 1 });   // the strategy over the rule: what it trades and its money
@@ -228,6 +230,7 @@
   const visible = el => el && el.offsetParent != null;
   const waitText = p => { const h = waitHost(p); return h && h.style.display !== "none" ? h.title : ""; };   // what a pane's one wait says now, whole (its hover; "" when it waits for nothing)
   const range = () => $("stockRange").textContent;
+  // A STEP STANDS ON WHAT IT NAMES (2026-11-02, self-contained steps): the stage a step needs is set by the step itself - a name
   // charted (its candles drawn: the head names it and the range counts its candles), panels open - never a leftover of another step; the
   // function it returns puts back what was there before (the panes, the pick, the chart's window).
   // A PANE A STEP NAMES IS SHOWN, NOT ONLY OPEN: a pane's work runs only while it is shown (paneShows: open, and the tab its stack shows),
@@ -347,6 +350,7 @@
 
   // 1b — a POSITIVE (lead-lag) color offset must render without throwing. The gap this closes
   // (2026-08-30): a TDZ read of the render cursor hid behind the positive-offset branch — every
+  // trailing-offset render worked, the suite only ever ran trailing offsets, and a saved +1-week
   // view was the first boot in any environment to take the branch (black page, named by the banner).
   // A code path only reachable by a control value the suite never sets is an UNTESTED code path.
   await step("positive color offset renders (lead-lag branch)", async () => {
@@ -354,7 +358,7 @@
     $("colorOffset").value = "+5"; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true })); paint();
     const drew = await until(() => $("legAt").style.display !== "none" && /5 candles forward/.test($("legAt").textContent), 10000);   // the legend says the window as the server words it
     const noBanner = !document.getElementById("bootErr");
-    const bPast = _calT.post[dates.length - 30], d = await fetch("/gderive?name=return&kind=own&swin=126&sres=1D&sb=" + bPast + "&b=" + bPast + "&win=%2B5&set=sp500&res=1D").then(r => r.json()).catch(e => ({ error: String(e) }));
+    const bPast = _calT.post[dates.length - 30], d = await fetch("/gderive?name=return&kind=own&swin=126&sres=1D&sb=" + bPast + "&b=" + bPast + "&win=%2B5&set=sp500&res=1D").then(r => r.json()).catch(e => ({ error: String(e) }));   // A MEASURE PAST THE STRUCTURE'S MOMENT (2026-10-29): the circles' return over the five candles after a past cursor is served with values - read from the world as of the stretch's end, not the structure's moment (the treemap's "cannot reshape array of size 498 into shape (498,2)")
     const served = !d.error && !d.undef && Object.keys(d.values || {}).length >= 5;
     $("colorOffset").value = was; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true })); paint();
     log(drew && noBanner && served, "positive color offset renders (lead-lag branch)",
@@ -444,7 +448,7 @@
       const f = () => dockFind(_dockTree, "rank");
       await until(() => { paint(); return !!f(); }, 10000);
       const placed = f(), together = placed && placed.stack.panels.includes("events");
-      if (!together) {
+      if (!together) {                                                           // the two made one stack, as a drag by hand makes it
         const e = dockFind(_dockTree, "events");
         if (e) { e.stack.panels.splice(e.stack.panels.indexOf("events"), 1); }
         f().stack.panels.push("events"); _dockTree = dockNorm(_dockTree); _dockVer++; paint();
@@ -494,10 +498,10 @@
 
   await step("a watched name kept under an id its security no longer stands under: one chip charting its security, the filled star on its chart, remove removes it, listed once in the watch universe, the S&P member's own record untouched", async () => {
     let ok = false, note = "", P = null;
-    const KEPT = "AVGO@2018-04-05";
+    const KEPT = "AVGO@2018-04-05";                                         // Broadcom as the world before the join named it - as a kept watchlist holds it
     try {
       const NOW = ((await (await fetch("/members?held=AVGO")).json()).held || {}).AVGO;
-      const cleared = NOW && (await (await fetch("/watchlist?remove=" + encodeURIComponent(NOW), { method: "POST" })).json()).ok;
+      const cleared = NOW && (await (await fetch("/watchlist?remove=" + encodeURIComponent(NOW), { method: "POST" })).json()).ok;   // the suite's copy of the list: no line names Broadcom
       const wrote = cleared && (await (await fetch("/watchlist?add=" + encodeURIComponent(KEPT), { method: "POST" })).json()).ok;   // ... then one line, the kept id
       const found = await (await fetch("/members?find=" + encodeURIComponent(KEPT))).json();
       const wl = await (await fetch("/watchlist")).json();
@@ -532,6 +536,7 @@
     log(ok, "a watched name kept under an id its security no longer stands under: one chip charting its security, the filled star on its chart, remove removes it, listed once in the watch universe, the S&P member's own record untouched", note);
   });
 
+  // A PRESS OF A CONTROL THAT WRITES IS SAID AT THAT CONTROL, UNTIL ITS NEXT PRESS (for two months each press of the star was refused and
   // said only on the passing status line). No name the chart offers is one the watchlist's writer refuses, so the step's transport sends the
   // star's one add with the name the writer refuses ('@@@', as the save-list probe asks it) - to the server itself, whose reply is its own.
   // The words at the star are the server's (the step asks the same refusal itself and compares); they are laid over the chart under the
@@ -545,7 +550,7 @@
     const boxes = () => [document.getElementById("stockHead"), ...document.querySelectorAll("#stockHead *")].map(e => { const q = e.getBoundingClientRect(); return (e.id || e.className || e.tagName) + ":" + [q.left, q.top, q.width, q.height].map(x => Math.round(x * 10) / 10).join(","); });
     const layout = () => boxes().join(";");               // every box of the head
     const moved = (a, b) => { const x = a.split(";"), y = b.split(";"); return x.length !== y.length ? x.length + " boxes -> " + y.length : x.map((v, k) => v === y[k] ? null : v + " -> " + y[k].split(":").pop()).filter(Boolean).slice(0, 4).join(" | "); };
-    const placed = () => {
+    const placed = () => {                               // the words as the user reads them: whole, inside the pane, on top of the chart, clear of the star, from its left edge
       const w = slotEl(), q = w.getBoundingClientRect(), P = pane.getBoundingClientRect(), st = btn().getBoundingClientRect();
       const hit = document.elementFromPoint((q.left + q.right) / 2, (q.top + q.bottom) / 2);
       return { whole: q.width > 0 && w.scrollWidth <= w.clientWidth && w.scrollHeight <= w.clientHeight && getComputedStyle(w).textOverflow !== "ellipsis",
@@ -593,7 +598,7 @@
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       window.fetch = was.fetch; pane.style.maxWidth = "";
-      try { if (onList !== await listed()) { await fetch("/watchlist?" + (onList ? "add=" : "remove=") + encodeURIComponent(NAME), { method: "POST" }); } _permWatch = new Set((await (await fetch("/watchlist")).json()).names || []); } catch (e) {}
+      try { if (onList !== await listed()) { await fetch("/watchlist?" + (onList ? "add=" : "remove=") + encodeURIComponent(NAME), { method: "POST" }); } _permWatch = new Set((await (await fetch("/watchlist")).json()).names || []); } catch (e) {}   // the suite's copy of the list as the step found it, and the page's list the server's
       selectedTicker = was.tk; stackMode = was.stack; Object.assign(_dockOpen, was.dock); flush();
     }
     log(ok, "a refused save stays at its button: the star's add refused by the server says the server's own words whole at the star, laid over the chart inside its pane at 1600 and at a narrow pane, the head's layout unmoved, still there after the status line moved on, gone after a press that lands", note);
@@ -667,7 +672,7 @@
     log(ok, "a cancel reaches the work: an ask the page drops (its connection closed, no cancel sent) stops within a member's candles by the server's own stamp, its job given by the worker; a job already cancelled is never started", note);
   });
 
-  await step("at the live edge a pass is superseded only by a landed newer pass or by a person's own move: a pass slower than the clock's step lands, its asks one in flight, the next pass asks where the data reaches then, a hand's move takes over at once", async () => {
+  await step("at the live edge a pass is superseded only by a landed newer pass or by the user's own move: a pass slower than the clock's step lands, its asks one in flight, the next pass asks where the data reaches then, a hand's move takes over at once", async () => {
     let ok = false, note = "";
     const was = { dock: _dockOpen.map, edge: _edge, fetch: window.fetch, cur: _cur.map };
     const asked = [], gate = { hold: true };
@@ -703,7 +708,7 @@
       gate.hold = true;
       const t3 = paneT("map"), mine = t3 - 7 * 24 * 3600 * 1000;
       paneSet("map", mine); paint();
-      const hand = paneT("map") === mine || Math.abs(paneT("map") - mine) < 1000;
+      const hand = paneT("map") === mine || Math.abs(paneT("map") - mine) < 1000;   // the user's own move takes over at once, whatever is on its way
       gate.hold = false;
       ok = moved && held && noneNew && oneMoment && landed && skipped && hand;
       note = "the clock with nothing on its way moves the pass " + moved + " · with the pass on its way it holds " + held + ", no new asks " + noneNew + " (" + n1 + "), all at its one moment " + oneMoment + " · landed, the next asks where the data reaches " + landed + " " + skipped + whyLanded + " · a hand's move takes over " + hand;
@@ -711,7 +716,7 @@
     finally {
       gate.hold = false; window.fetch = was.fetch; if (was.range) { paneRangeT = was.range; } _edge = was.edge; _cur.map = was.cur; _passAt.map = null; _dockOpen.map = was.dock; paint();
     }
-    log(ok, "at the live edge a pass is superseded only by a landed newer pass or by a person's own move: a pass slower than the clock's step lands, its asks one in flight, the next pass asks where the data reaches then, a hand's move takes over at once", note);
+    log(ok, "at the live edge a pass is superseded only by a landed newer pass or by the user's own move: a pass slower than the clock's step lands, its asks one in flight, the next pass asks where the data reaches then, a hand's move takes over at once", note);
   });
 
   await step("6M period: dates + stock & SPY gains", async () => {
@@ -823,6 +828,7 @@
     selectedTicker = tkWas; setView(was, true);
   });
 
+  // 6e — ledger geometry contract: ONE profile row is exactly as thick as ONE candle
   // body, and every row is the same — log bins, coarse step ladders, and axis mismatches each
   // broke this in a different way
   await step("ledger rows == candle body width", async () => {
@@ -864,6 +870,7 @@
     } finally { back(); }
   });
 
+  // 7b — start NEVER changes the period or candle size (only the concerned date moves).
   // From an intraday view it anchors the SAME window at the stock's first bar — the IPO-day tape;
   // eras older than the minute-data horizon show the honest "no intraday data" note instead of
   // silently switching bars.
@@ -942,8 +949,9 @@
     $("rankMetric").value = "ret"; $("rankMetric").dispatchEvent(new Event("change")); paint();   // don't leave the EXPENSIVE setup screen selected for every later step's paints
   });
 
+  // A LIST ROW CHARTS ITS NAME, THE WINDOW STAYS (2026-10-09: a click only swaps what is charted; the window moves by a hand on
   // the chart or, with sync on, by the shared date): the List's own date places the chart when sync is on. A FORWARD drag on an anchored
-  // presumably today"). Drag left = forward.
+  // intraday window walks toward today gradually - never flips to live (a forward drag went to today, seen three times). Drag left = forward.
   await step("a List row charts its name and keeps the window; sync puts the chart at the List's date; a forward drag on a window in the past walks toward today", async () => {
     const iPast = dates.length - 200;
     let ok = false, note = "", unshow = null;
@@ -987,6 +995,7 @@
     log(ok, "a List row charts its name and keeps the window; sync puts the chart at the List's date; a forward drag on a window in the past walks toward today", note);
   });
 
+  // 11 — THE PICK LAW: a watchlist chip click charts the name only where the chart costs the view nothing.
   // (a) treemap showing, Chart closed -> the pick only points: the Chart dock stays closed, the status says so; (b) treemap and
   // clustering pane closed -> the pick opens the chart on the name; (c) the treemap reopened beside the open chart -> a pick charts
   // (nothing reflows) and the treemap stays. Ends with map + chart open.
@@ -1038,8 +1047,10 @@
            : "status " + r.code + " — a reply branch is not flushing (send_response without end_headers?)");
   });
 
+  // 13 — THE LIVE EDGE: a cursor at its right end stands at the latest moment the market was trading; the frame
   // is valued there (during a session the candle under way as it stands, otherwise the last session's); one step back is the end of the
   // last whole candle. No "today" option: live is the cursor at its newest, with whatever windows are set.
+  // THE PANES FOLLOW THE MARKET (the gains on the treemap as the market comes in, as FinViz shows them): a cursor at
   // its right end stands at the newest moment anything is known - the latest traded moment (the live edge) or, past it, the end of the last
   // candle of the pane's size the clock has ended - its tiles valued as far as the data reaches by then; supersedes the 10-30 law (the panes
   // stood at the last candle ended by the clock and valued nothing under way)
@@ -1062,12 +1073,13 @@
     finally { $("slider").value = was; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint(); }
   });
 
+  // THE STACK'S ORDER IS A FACT OF THE WINDOW; NO HELD FIGURE (2026-10-29, seen in the sector view: the rows re-sorted one by one as
   // each ETF's gain landed, and for seconds a header showed the previous window's gain over the new window's candles). The twelve gains and
   // their order come in one reply addressed by the window; until it lands no header shows a figure and the rows stay where they were; then
   // the order and every header change at once, each gain the pane's own candles' first open -> last close.
   await step("sector rotation: a window step shows no previous figure, holds the rows, then lands order and gains at once", async () => {
     const tkWas = selectedTicker;
-    if (!selectedTicker) { _dockOpen.chart = true; selectedTicker = ID.AAPL; paint(); }
+    if (!selectedTicker) { _dockOpen.chart = true; selectedTicker = ID.AAPL; paint(); }   // the view is the chart area's: a name charted, as the user's was
     stackClear();
     if (stackMode !== "sectors") { click($("sectorsBtn")); } paint();
     const hdrs = () => [...$("stockBody").querySelectorAll(".chdr")];
@@ -1149,6 +1161,7 @@
       + (gainOk && exOk ? "" : " " + JSON.stringify(rowsG.filter(r2 => r2.g == null || r2.want == null || Math.abs(r2.g - r2.want) > 0.051 || (r2.shown !== "SPY" && (r2.ex == null || !spyRow || Math.abs(r2.g - spyRow.g - r2.ex) > 0.151))).slice(0, 3))));
   });
 
+  // THE STACK ASKS WHAT IS IN VIEW (2026-11-10: a mix's 110 names cost about 55 s of the server's
   // time asked at once): the charts in view and a screen beyond are asked - their candles and their layers - and no other; scrolled, the
   // charts it reaches are asked and those it left behind are asked no more. The reach is read from the blocks' own places.
   await step("a stack asks the charts in view and a screen beyond it, nothing more: scrolled to its end, the charts it reaches are asked and those it left behind are asked no more", async () => {
@@ -1300,7 +1313,7 @@
       setShare(least);   // the narrowest, six chips: the type picker is under its own centre, and SMA is picked in it
       const it = $("indType"), head = $("stockHead"), outer = [];
       for (let e = head.parentElement; e; e = e.parentElement) { outer.push(e); }
-      it.scrollIntoView({ block: "nearest" }); paint();
+      it.scrollIntoView({ block: "nearest" }); paint();   // the head is scrolled to the add row: the head is the one that scrolls, nothing around it
       const headScrolls = outer.every(e => e.scrollTop === 0 || e === document.scrollingElement), headTop = head.scrollTop;
       const ir = it.getBoundingClientRect(), under = document.elementFromPoint(ir.left + ir.width / 2, ir.top + ir.height / 2), hit = under === it;
       const sma = [...it.options].find(o => o.value === "sma");
@@ -1366,9 +1379,7 @@
     log(ok, "a control shows its value in the panels: the Strategy pane's rows and the mix editor, and the List's cursor row, narrowed from wide to their least width, every control shows its current value whole (or is cut to its row), none overlaps another; the old rules back are red", note);
   });
 
-  // support showing the multiple charts in a more generalized way. When we look at single charts, we are able to see the indicators and buy and sell
-  // rules operate on them, and we are able to see the green and red boxes and any indicators. I believe that shouldn't change whether we are showing
-  // single charts or multiple charts"): every block of a stack is the whole chart, drawn by the one path the single chart is drawn by
+  // THE CHART IS AN OBJECT (2026-10-31): every block of a stack is the whole chart, drawn by the one path the single chart is drawn by
   // THE EQUITY CHART COMPARES THE RESULT WITH ITS COMPARISON: a mix's sleeves are drawn beside the two as context - faint, their widths,
   // colours and order as they were.
   await step("the equity chart reads the result against its comparison: the strategy's line and the comparison's opaque, every sleeve's at the context opacity, no width changed", async () => {
@@ -1408,7 +1419,7 @@
       paneSet("map", t); flush();
       const look = () => { paint(); said.add($("status").textContent.slice(0, 60)); return treemapModel.value; };
       const line = () => (document.getElementById("askHeld") || {}).textContent || "";
-      const own = () => { const h = waitHost("map"), a = h && h.querySelector(".wwhat"); return !!h && h.style.display !== "none" && (h.dataset.held || "").includes(words) && !!a && a.textContent.includes(words); };
+      const own = () => { const h = waitHost("map"), a = h && h.querySelector(".wwhat"); return !!h && h.style.display !== "none" && (h.dataset.held || "").includes(words) && !!a && a.textContent.includes(words); };   // THE MAP'S OWN WAIT LINE: the server's words, at the pane that asked
       let ownSeen = "";
       const waited = await until(() => { const M = look(); const h = waitHost("map"); ownSeen = h ? (h.querySelector(".wwhat") || {}).textContent || "" : ""; return failed > 0 && !!M && !!M.wait && !M.wait.err && pageRelease().waiting.includes(words) && line().includes(words) && own(); }, 30000);
       const drawn = await until(() => { const M = look(); return !!M && !M.wait && M.rows.length > 0; }, 90000);
@@ -1528,8 +1539,8 @@
     finally { if (R) { R.on = false; R.undo(); } selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint(); }
     log(ok, NAME, note);
   });
-  await step("a name's facts answered with an error that stands are said on the chart's error line with its ask again: never asked again by itself, pressed they are asked once more and land, the line gone", async () => {
-    const NAME = "a name's facts answered with an error that stands are said on the chart's error line with its ask again: never asked again by itself, pressed they are asked once more and land, the line gone";
+  await step("a name's facts answered with an error that stands are said on the chart's error line with an ask-again button: never asked again by itself, pressed they are asked once more and land, the line gone", async () => {
+    const NAME = "a name's facts answered with an error that stands are said on the chart's error line with an ask-again button: never asked again by itself, pressed they are asked once more and land, the line gone";
     const fetch0 = window.fetch, id = ID.MU, words = "the rig's name facts refused (an error that stands)", dockWas = { ..._dockOpen };
     let ok = false, note = "", failing = true, n = 0, seen = "";
     try {
@@ -1545,7 +1556,7 @@
       const b = line() && line().querySelector(".askAgain"); if (b) { b.click(); }
       const landed = await until(() => { const f = nameFacts(id); return !!f && !f.error && !!f.groups && !line().textContent.includes(words); }, 15000);
       ok = said && stood && landed && n === 2;
-      note = "the words and its ask again on the chart's error line " + said + " (" + JSON.stringify(seen.slice(0, 140)) + ") · never asked again by itself in 6 s " + stood + " · pressed: asked once more, landed, the line gone " + landed + " (" + n + " asks)";
+      note = "the words and the ask-again button on the chart's error line " + said + " (" + JSON.stringify(seen.slice(0, 140)) + ") · never asked again by itself in 6 s " + stood + " · pressed: asked once more, landed, the line gone " + landed + " (" + n + " asks)";
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { window.fetch = fetch0; failing = false; delete _nameFacts[id]; Object.assign(_dockOpen, dockWas); paint(); }
     log(ok, NAME, note);
@@ -1783,6 +1794,7 @@
     log(ok, "every chart of a stack is the whole chart: an SMA chip, the macro lines, a rule's trade boxes on the swings' turns and the volume pane draw on every block of the sectors stack, as on the single chart", note);
   });
 
+  // THE CLUSTERS STACK (2026-10-30): with the treemap's grouping
   // at all clusters, the clusters button stacks every circle of the treemap's tree - SPY's pane first, then a pane per circle drawing
   // its line alone (no volume pane: a line has no traded volume), each header the circle's gain and its excess vs SPY from the one
   // /gains reply, the rows in order of excess; a circle's header charts it at the cursor; the button exists while the grouping is all
@@ -1849,6 +1861,7 @@
     log(ok, "clusters stack: every circle of the all-clusters tree as a pane of its line, ranked by excess vs SPY; the stack stays under another grouping and is the reader's to close; a header charts the circle", note);
   });
 
+  // THE REFRESH ASKS WHAT CAN HAVE CHANGED (2026-10-30, a clusters stack: eighty-two lines re-asked whole every minute): a landed
   // live entry's refresh asks the server from its first candle under way (else from its last candle's end), keeps the head and takes the
   // reply's tail and facts; a reply of another version of the data refuses the merge and the whole stretch is asked once
   await step("a refresh asks the tail: from the first candle under way, the head kept, the reply's tail taken; another data version asks the whole", async () => {
@@ -1892,6 +1905,7 @@
     log(ok, "a refresh asks the tail: from the first candle under way, the head kept, the reply's tail taken; another data version asks the whole", note);
   });
 
+  // THE SESSION UNDER WAY NOT READ IS SAID AT THE CHART (2026-12-15, an ANT chart three days stale with no word): a candles reply that carries
   // the server's fact (unread: the feed's failed ask, in its words) puts its sentence on the chart's feed line; the next reply without it takes it away
   await step("the feed's failure is said at the chart: a candles reply carrying the server's unread fact shows its words on the chart's feed line, and a reply without it takes them away", async () => {
     const NAME = "the feed's failure is said at the chart: a candles reply carrying the server's unread fact shows its words on the chart's feed line, and a reply without it takes them away";
@@ -1951,7 +1965,7 @@
     log(ok, NAME, note);
   });
 
-  // that cadence ... scrub the cursor on the tree map, and it would give you the clusters which were generated at each alignment")
+  // THE CLUSTERING IN FORCE AT A MOMENT: ITS CADENCE (persistent clusters): a cursor scrubbed on the treemap shows the clusters formed at its alignment
   await step("a clustering's cadence: one control, none (formed once, at the cursor) its first value, the sizes finer than the clustering's candles greyed with the server's words; with a week, every cursor inside a week shows the tree born at the week's start - one key through the week, equal to the plain tree asked at that birth - and the next week's start moves it; the legend says re-formed every week; none, the cursor's own tree again", async () => {
     let ok = false, note = "";
     const grpWas = $("mapGroup").value, cadWas = $("cmCad").value, curWas = _cur.map, dockWas = { ..._dockOpen };
@@ -2001,7 +2015,7 @@
     log(ok, "a clustering's cadence: one control, none (formed once, at the cursor) its first value, the sizes finer than the clustering's candles greyed with the server's words; with a week, every cursor inside a week shows the tree born at the week's start - one key through the week, equal to the plain tree asked at that birth - and the next week's start moves it; the legend says re-formed every week; none, the cursor's own tree again", note);
   });
 
-  // "add them under the group area so that I can look at the results")
+  // THE LIFELONG WINDOW: EVERY CANDLE KNOWN AT THE MOMENT (lifelong clusters for banks, software, utilities, energy ..., offered in the group area)
   await step("clusters over all history: one entry, clusters - its window's last value all history asks the tree over every candle known at the cursor, the legend says both settings (all history, formed once at the cursor), the grouping a rule row would name carries the window all; the menu holds no lifelong entry and a saved page naming it loads as clusters over all history with the cadence none; a count window with a cadence gives a box its lineage, the hover its lineage facts and the stack its lineages", async () => {
     let ok = false, note = "";
     const grpWas = $("mapGroup").value, dockWas = { ..._dockOpen }, stackWas = stackMode;
@@ -2138,6 +2152,7 @@
     log(ok, "an absent value carries its reason: on S&P 500 + macro coloured by RS vs crowd every grey tile's hover names the server's reason, every name the reply has no value for has one, and the legend's grey count is split by reason", note);
   });
 
+  // THE LINEAGE (lifelong clusters on the price chart area): under lifelong clusters with a cadence the
   // stack's subjects are the lineages in force at the tree's birth, each a line through every re-forming
   await step("the lineages in the stack: under lifelong clusters with a cadence the clusters button stacks the lineages in force at the tree's birth - each pane a lineage's recipe with the cadence and the birth, its header saying its names and since its birth, its line's first candle before the period before (continuous through the re-formings); the title counts them", async () => {
     let ok = false, note = "";
@@ -2156,14 +2171,14 @@
       const L = _lineCache[lk] || { lineages: [] };
       await until(() => { paint(); return [...$("stockBody").querySelectorAll(".cpane")].length >= L.lineages.length + 1; }, 60000);
       const panes = [...$("stockBody").querySelectorAll(".cpane")], hdrs = panes.map(pn => pn.querySelector(".chdr").textContent);
-      const boxesOk = await until(() => { paint(); const B = new Map(); for (const el of document.querySelectorAll("#map *")) { const x = el.__data__; if (x && x.data && x.data.L) { B.set(x.data.L.id, x.data); } } return B.size > 0 && [...B.values()].every(b => b.recipe && b.recipe.kind === "lineage" && b.recipe.id === b.L.id && b.recipe.as_of === mT.b && b.cnt === b.L.n && L.lineages.some(x => x.id === b.L.id && x.n === b.cnt)); }, 60000);
+      const boxesOk = await until(() => { paint(); const B = new Map(); for (const el of document.querySelectorAll("#map *")) { const x = el.__data__; if (x && x.data && x.data.L) { B.set(x.data.L.id, x.data); } } return B.size > 0 && [...B.values()].every(b => b.recipe && b.recipe.kind === "lineage" && b.recipe.id === b.L.id && b.recipe.as_of === mT.b && b.cnt === b.L.n && L.lineages.some(x => x.id === b.L.id && x.n === b.cnt)); }, 60000);   // THE CIRCLE IS ITS LINEAGE: a box on the treemap counts and charts the stack's instrument (seen: TMO 9 names on the stack, 10 on the chart its box opened)
       const titleOk = /LIFELONG CLUSTERS/.test($("stockTk").textContent) && $("stockRange").textContent.includes(L.lineages.length + " lineages alive at " + nyLabel(mT.b)) && $("stockRange").textContent.includes("ranked by the gap vs SPY") && $("stockTk").scrollWidth <= $("stockTk").clientWidth;   // the name fits its slot, its words on the window's line (A NAME IN ITS SLOT)
       const tks = panes.map(pn => pn.querySelector("b[data-tk]").dataset.tk).filter(tk0 => tk0 !== held("SPY"));
       const unpack = s => { const b64 = s.replace(/-/g, "+").replace(/_/g, "/"); return JSON.parse(decodeURIComponent(escape(atob(b64 + "=".repeat((4 - b64.length % 4) % 4))))); };
       const recipes = tks.map(tk0 => INSTR[tk0] && INSTR[tk0].recipe ? unpack(INSTR[tk0].recipe) : null);
       const recipeOk = recipes.length === L.lineages.length && recipes.every(r => r && r.kind === "lineage" && r.cadence === cad && r.as_of === mT.b && r.window === "all" && L.lineages.some(x => x.id === r.id));
       const sinceOk = hdrs.length === tks.length + 1 && hdrs.slice(1).every(h => /\d+ names/.test(h) && / since /.test(h));
-      const shownNames = panes.slice(1).map(pn => pn.querySelector("b[data-tk]").textContent.trim());
+      const shownNames = panes.slice(1).map(pn => pn.querySelector("b[data-tk]").textContent.trim());   // A CIRCLE HAS ONE NAME: no two lineages share one, each its own member, its header that name and no id
       const namesApart = new Set(L.lineages.map(x => x.name)).size === L.lineages.length && new Set(shownNames).size === shownNames.length && shownNames.every(x => !x.includes("\u00b7") && !/\br\.\d/.test(x));
       const W1 = await slotsLoad(cad, ethSrv(), null), wk = slotEndedBy(cad, mT.b - 1), prevBirth = W1.ends[Math.max(0, wk - 1)];   // the birth before the one in force
       const want = Math.min(10, tks.length);                                        // continuity is a fact of each line: ten landed lines prove the construction, the rest are the suite's clock (a lifelong half's line lands in seconds on a quiet worker, in a hundred on the suite's busy server)
@@ -2272,9 +2287,10 @@
       }
       if (!distinctOk) { diffs.push("the rows' ids are not distinct or do not map back: " + JSON.stringify(recIds.slice(0, 5))); }
       const traded = Object.keys(byTk), namesOk = traded.length > 0 && traded.every(k => /^\S+ cluster \u00b7 \d+ names \u00b7 since \d{4}-\d\d-\d\d$/.test(names[k] || ""));
+      // THE WHOLE BOOK ON EVERY SURFACE (2026-11-03: the leader could be seen whole nowhere): its Signal test names no stock and draws its trades on a circle's chart; a mix of it runs and names its clusters
       const noStock = !!signalCfg() && signalCfg().tk === "";
       const ranS = await until(() => { paint(); const M2 = btModel.value; return M2.state === "ready" || M2.state === "failed"; }, 900000), M2 = btModel.value, testOk = ranS && M2.state === "ready" && noStock;
-      const chartRun = () => testOk && M2.E._args ? _btChartS.at(...M2.E._args) : null;
+      const chartRun = () => testOk && M2.E._args ? _btChartS.at(...M2.E._args) : null;   // THE CHART'S TRADES ARE THE CHART'S OWN RUN (2026-11-07): the charts' legs (_btLegsBy) are made from it, never from the pane's - so it is what is waited for (2026-11-10: read once the pane's run was ready, they were null while the engine's kept runs were cold)
       const chartIn = testOk && await until(() => { paint(); const C = chartRun(); return !!C && !C.loading; }, 900000), Cr = chartRun(), chartErr = Cr && Cr.err ? String(Cr.err) : (chartIn ? "" : "the chart's run never landed");
       const legsT = testOk ? M2.E.bt.legs : [], tradedT = lins.find(tk => { const r2 = unpack(INSTR[tk].recipe); return legsT.some(x => x.ticker === "\u2300" + r2.id); });
       const onChart = !chartErr && !!tradedT && runKeyOf(tradedT) === "\u2300" + unpack(INSTR[tradedT].recipe).id && (_btLegsBy.get(runKeyOf(tradedT)) || []).length === legsT.filter(x => x.ticker === runKeyOf(tradedT)).length;
