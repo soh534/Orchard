@@ -1,4 +1,4 @@
-"""THE CANDLE STORE (2026-10-08: a candle's size is only a parameter; 2026-10-11, ONE FORMAT AT EVERY SIZE): the prepared form
+"""THE CANDLE STORE (a candle's size is only a parameter; ONE FORMAT AT EVERY SIZE): the prepared form
 of the candle archive - each pack's settled candles as exact integer rows that mean the same thing at every size, built on this machine
 from the archive (candles_archive.py) and nothing else, never downloaded: one file per (size, scope) under paths.DERIVED / "store" /
 {size} / s~{scope}.bin, the size a size value (1m, 1D - exchange_time.size_named of the archive's Polygon size). The archive is the
@@ -21,9 +21,9 @@ that traded in it (a later session appended, a corrected one put in place, a sec
 {size}/@market.json. So every security's candles of every size are the same kind of file, read the same way.
 The session under way of such a size is no file's: it is the market's one reply, {size}/@reply.json and the file it names, every name's candles a slice of it (put_reply, reply).
 
-A KEPT SIZE (2026-10-31): a size Polygon does not publish whose
+A KEPT SIZE (sizes are kept per size, 1 day no special case): a size Polygon does not publish whose
 candles lie inside a part of the trading day (a fixed length - keepable) is a file of this store like any other - reduced by the one
-reducer (candles.reduce_rows) from the security's file of the largest published size that fits inside it (source_of; a
+reducer (candles.reduce_rows) from the security's file of the largest published size that fits inside it (source_of: a
 size from the largest published size that fits), every part of the day, raw (splits and identity are the record's, as for a published
 file), its VWAP the cell's six decimals - made at the first read of (size, security) and brought up to its source as every file is to its
 pack (_refresh_kept, one path): from the first session where what it read differs from what its source holds, reduced again from the kept
@@ -789,7 +789,7 @@ def _tail_path(size, scope, root):
 
 
 def tail(size, scope, session, since, rows, reach, asked_at, root=None, arch=None):
-    """THE SESSION UNDER WAY OF A RECORD ASKED PER NAME, A FILE OF ITS OWN (2026-10-13: the feed's reply received and added to the one format; 2026-11-04, A READER NEVER WRITES A NAME'S FILE: a live read
+    """THE SESSION UNDER WAY OF A RECORD ASKED PER NAME, A FILE OF ITS OWN (the feed's reply received and added to the one format; 2026-11-04, A READER NEVER WRITES A NAME'S FILE: a live read
     wrote it into the name's file under the store's locks): `rows` (encode()d; the candles of the trading day under way so far, none when nothing has traded) with the session, that day's start (`since`), how far the reply reaches and when it was asked,
     replaced whole by the next reply, never read once the session is in the pack. A size kept as whole-market replies has none: its session under way is the market's one reply (put_reply). A frozen instance writes nothing."""
     if market(size, arch):

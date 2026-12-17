@@ -1,5 +1,5 @@
-"""GROUPS - THE GROUP A NAME BELONGS TO, AT EVERY CANDLE (2026-10-23: a condition's subject is a ticker, the ticker's basket or
-the ticker's cluster; the treemap's own controls define a basket or a cluster; basket = the treemap's RANKED BOX, cluster = a
+"""GROUPS - THE GROUP A NAME BELONGS TO, AT EVERY CANDLE (a condition's subject is a ticker, the ticker's basket or
+the ticker's cluster; the treemap's own controls define a basket or a cluster: basket = the treemap's RANKED BOX, cluster = a
 box of the treemap's "all clusters" grouping, a group's series = the group as it stands now, looked back). A GROUPING is the treemap's
 grouping without its moment - a recipe, never a list:
 
@@ -12,7 +12,8 @@ grouping without its moment - a recipe, never a list:
            highest first, ties in the table's order), cut every N names (the treemap's ranked baskets, rankN: the top N one box, the next
            N another, the last taking what is left); a member without a value has no group
   sector   {"g": "sector", "set": kind}  - the set's members on the candle's trading day, by their sector (the world's record)
-  super    {"g": "super", "set": kind, "window": n, "res": size}  - SUPERCLUSTERS (2026-10-28): the names that sat in the same TOP-LEVEL circle (the circle under the root) of the cluster
+  super    {"g": "super", "set": kind, "window": n, "res": size}  - SUPERCLUSTERS (names that have never separated, treated as
+           fixed): the names that sat in the same TOP-LEVEL circle (the circle under the root) of the cluster
            grouping's tree at every measured slot of the cut so far - the running refinement of the trees' partitions (_super): a set can
            only split, never gain; a name the tree does not place at a slot (outside the set, loose at the root, unmeasured) is NOT PLACED
            there - no information; a set of one is no group; the table carries `since` (name x slot: the slot a name's set became itself)
@@ -397,7 +398,8 @@ def _cluster(g, M, kept=None, keys=None):
 
 
 def _super(g, M, kept=None, keys=None):
-    """SUPERCLUSTERS (2026-10-28; together = the same top-level circle; a later listing never joins an older set):
+    """SUPERCLUSTERS (names that have never separated over the history, treated as fixed;
+    together = the same top-level circle; a later listing never joins an older set):
     at every slot, the names whose MARKS agree at every measured slot of the cut so far. A slot is measured when its tree names a circle
     (the cut's first candles, with too few returns behind them, are not: nothing is known there, nothing changes). At a measured slot a
     name's mark is its top-level circle, or NOT PLACED - outside the set that day, among the root's own atoms, or too thin to measure: no
@@ -910,6 +912,7 @@ def _selftest():
         dq._load = load_was
         _TABLES.clear(); _f._TABLES.clear()
         TABLE_DIR = table_dir_was
+    # THE WALK'S NUMBER IS THE WALK'S (2026-11-04: it read 1.3 % for the whole of a superclusters' ask): a pass below it ticks at each slot, as a tree being built does
     import derivations as _dv_c
     marks_real, seen_c = _tree_at, {}
     M_c = _W.hand(ids, st_, en_, F, member)({"matrix": {"starts": st_}, "mtime": 0, "by_t": {}}, "sp500", 0, "1D", int(st_[0]), int(en_[-1]), _c.SESSION)
