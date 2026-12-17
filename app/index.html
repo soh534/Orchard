@@ -1922,7 +1922,7 @@ function drawHud(V) {                             // THE HEAD, from its view-mod
   $("sideHead").innerHTML = _line1 +
     `<div id="sidePnl" class="hslot" style="color:${Math.abs(g) < 0.05 ? tone("ink-3") : (g > 0 ? tone("up") : tone("down"))}">${g > 0.05 ? '+' : ''}${g.toFixed(1)}%</div>` +
     `<div id="sideGross" class="hslot muted">gross: before costs and slip</div>` +
-    `<div id="sideValued" class="hslot muted" data-more="valued at its own closes (${sizeWords(bt.bookRes)} candles) from ${nyLabel(E.t0)}; its trades listed through ${nyLabel(E.t1)}, the window's end; a chart's boxes follow that chart's own candles">valued through ${nyLabel(E.valued)}${E.filledAfter ? ` · ${E.filledAfter} trade${E.filledAfter === 1 ? "" : "s"} filled after it` : ""}</div>` +
+    `<div id="sideValued" class="hslot muted" data-more="valued at its own closes (${sizeWords(bt.bookRes)} candles) from ${nyLabel(E.t0)}; its trades listed through ${nyLabel(E.t1)}, the window's end; a chart's boxes follow that chart's own candles">valued through ${nyLabel(E.valued)}${E.filledAfter ? ` · ${E.filledAfter} trade${E.filledAfter === 1 ? "" : "s"} filled after it` : ""}</div>` +   // THE PANE HAS TWO MOMENTS AND SAYS BOTH, ONCE (2026-12-15): the values end at the run's last own close (the reply's valued), the list runs through the window's end (t1) - the line says where the values end and how many listed trades lie after, whole at the pane's width; the rest behind it (its title)   // A RUN VALUES AT ITS OWN CLOSES   // THE PANE'S FIGURES ARE GROSS until the run nets what its orders would pay: nobody reads them as net
     _badge + _notes;
   headTitles();
   $("monthGrid").innerHTML = monthGridHtml(bt.months);
@@ -1982,7 +1982,8 @@ function renderTradeList(V) {                    // a single name's trades, newe
   $("tradesList").innerHTML = html;
 }
 // ===== LEDGER: every buy and sell in time order, newest first, and the strategy's result
-// result of those trades" — a headline number you cannot rebuild from the trades is a number you
+// RECONSTRUCTED FROM THEM: the end gain/loss is calculated as the
+// result of those trades — a headline number you cannot rebuild from the trades is a number you
 // have to take on faith. The identity that makes it exact: eq[i] = eq[i-1] × Σ(w·r), so ONE name's
 // dollar contribution on candle i is eq[i-1]·w·r, and summing those over every name and candle gives
 // eq[b]-eq[a] with no remainder. A per-trade PERCENTAGE could never do this — a basket re-set at every
@@ -1994,7 +1995,7 @@ function _listToggle(cur) {   // a LABELLED control in the panel header (never a
   const b = (k, t) => `<button class="lstog${k === cur ? " on" : ""}" data-list="${k}" title="${k === "holdings" ? "what the strategy owns at the cursor date" : "every buy and sell in time order, newest first, with the strategy's result rebuilt from them"}">${t}</button>`;
   return b("holdings", "holdings") + b("ledger", "ledger") + " ";
 }
-stateNames({ _ledShow: 400, _ledCap: 10000 });
+stateNames({ _ledShow: 400, _ledCap: 10000 });   // the ledger's events shown (paged), and the notional starting stake (settable, default $10k) - persisted with the view
 function renderLedger(V) {                        // a basket's ledger, newest first, and its result rebuilt from its trades - from the view-model alone
   const E = V.E, lab = t => V.labels[t] || t;                     // the served ledger: every buy/sell/add and the result rebuilt from them, reconciled on the server (resid printed either way)
   const L = E.ledger, CAP = V.show, shown = L.ev.slice(0, CAP);
@@ -2024,7 +2025,7 @@ function renderLedger(V) {                        // a basket's ledger, newest f
           + `<span class="pnl muted">${cost(e)}${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${nyLabel(e.at)}</div></div>`;
     } else {
       const up = e.pnl >= 0;
-      const book = e.book;
+      const book = e.book;                        // the sale in percent of the book the reader OWNED that day, served
       html += `<div class="trow" data-tk="${e.tk}" data-at="${e.at}" title="click: center this ${e.short ? "cover" : "sell"} candle in the chart (period unchanged) — ⟨ returns"><span class="tk" style="color:${e.short ? tone("long") : tone("short")}">${e.short ? "COVER" : "SELL"}</span> <span class="tk">${e.sleeve ? `<span class="muted">${e.sleeve} \u00b7 </span>` : ""}${lab(e.tk)}</span>`
         + `<span class="pnl ${up ? "up" : "down"}">${book != null ? (book >= 0 ? "+" : "−") + Math.abs(book).toFixed(1) + "% of book" : ""} · ${money(e.pnl)}</span>`
         + `<div class="tmeta">${nyLabel(e.at)} ${e.share != null && e.share < 1 ? (e.share * 100).toFixed(0) + "% of the position " : ""}${e.price != null ? "$" + fmtP(e.price) : ""} · ${e.ret != null ? (e.ret >= 0 ? "+" : "") + (e.ret * 100).toFixed(1) + "% on the position" : ""} · ${e.candles} candles of ${sizeWords(E.bt.bookRes)}</div></div>`;   /* a part given back says its share (2026-10-18); the candles are the book's own (2026-10-24) */
@@ -2047,7 +2048,7 @@ function renderHoldings(V) {                      // a basket's holdings at the 
   if (!rows.length) { $("tradesList").innerHTML = `<div class="muted" style="padding:3px 4px">— cash (before the first rebalance / de-risked)</div>`; return; }
   const gainWords = r => r == null ? "" : ` <span class="${r >= 0 ? "up" : "down"}">${(r >= 0 ? "+" : "") + (r * 100).toFixed(1)}%</span>`;
   let html = "";
-  for (const R of rows) {
+  for (const R of rows) {                          // A NAME SEVERAL ACCOUNTS OF A MIX HOLD (2026-11-05: one "in" and one gain read as a single position) has no one entry: each holder is listed with its own
     const cls = R.ret == null ? "" : (R.ret >= 0 ? "up" : "down");
     const pct = R.ret == null ? "—" : (R.ret >= 0 ? "+" : "") + (R.ret * 100).toFixed(1) + "%";
     const one = R.holders.length === 1 ? R.holders[0] : null;
@@ -2165,6 +2166,7 @@ memory({ _endedJump: null });   // { tk, di } while the pane shows the "history 
 memory({ _quizScore: { n: 0, w: 0 } });
 stateNames({ _quiz: null });                         // the quiz (state)     // chart quiz: {t, cut, hzn, revealed, ret, correct, died} + session score
 
+// ===== THE WINDOW IS A STRETCH OF THE MARKET'S TIME (2026-10-09: the window is a length and a place in time, the
 // same at 2 hours and at 5 years; the candle size only says which candles are drawn over it) =====
 // TRADING TIME T: a session's index (dates[]) plus the fraction of its regular session gone (its open = k, its close = k + 1; before the open it
 // is k, from the close to the next open k + 1) - the exchange's own clock, read from the server's calendar (/calendar: each session's open and
@@ -2172,12 +2174,13 @@ stateNames({ _quiz: null });                         // the quiz (state)     // 
 //   mid: the window's middle in T, or "live" (it ends at the newest candle)
 //   len: its length in sessions (2h = 0.31, 1D = 1, 6M = 126), or "max" (the whole history)
 //   res: the candle size, or "auto" (the smallest candles that put at most AUTO_CANDLES on screen)
+// ONE RULE AT EVERY SIZE (2026-10-11, step 7): a candle is drawn when it BEGINS in the window - the candle
 // the window's end cuts is drawn as it stands at that end, live or past, the same candle the measures stand on; every gesture (a drag, a zoom,
 // the arrows, a selection) moves the window itself, and what is drawn follows.
-const DEFAULT_PERIOD = "6M";
-const PLOT_PL = 8, PLOT_PR = 46;
+const DEFAULT_PERIOD = "6M";                          // the chart's default length when nothing explicit is set: 6 months of sessions. ONE constant
+const PLOT_PL = 8, PLOT_PR = 46;                       // THE PRICE AXIS ON THE RIGHT (as a broker's chart shows it): PR is the axis column - the value labels, the last close's tag and the crosshair's price tag; PL a little air on the left. One constant: the plot, the slot beside it and the step that finds a number on the strip read this
 const AUTO_CANDLES = 300;                          // the automatic size: the smallest candles that put at most this many on screen
-stateNames({ view: { a: null, b: "live", res: "1D", period: "max", boot: true } });
+stateNames({ view: { a: null, b: "live", res: "1D", period: "max", boot: true } });   // THE WINDOW IS TWO MOMENTS (2026-10-12): [a, b) epoch ms - a null = from the first candle, b "live" = through the newest candle; res the candle size drawn (always a size: the server picks the automatic one); period the button pressed last, until the window's extent changes; boot: the default period not yet asked
 memory({ _viewSig: "" });   // last applied mid|len|res|name
 // THE PANES ARE VIEWS (the world program's step 4, 2026-10-13): a day-pane's cursor is a SLOT of a candle size - its own size menu
 // (mapCurRes, cmCurRes, rankCurRes) - over the kept data's life, the slots laid by the server's one cut (/slots); its numbers are as of
@@ -2250,8 +2253,8 @@ function slotEndingFrom(res, ms) {                 // the first slot of a size e
 const _nyFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", dateStyle: "short", timeStyle: "short", hourCycle: "h23" });   // the platform's own 'YYYY-MM-DD, HH:MM' in New York time
 function nyLabel(ms) { return _nyFmt.format(new Date(ms)).replace(", ", " "); }   // a moment as the chart labels a candle: 'YYYY-MM-DD HH:MM' in New York time
 const PANES = { map: { slider: "slider", res: "mapCurRes", of: "map" }, pane: { slider: "cmSlider", res: "cmCurRes", of: "comove" }, rank: { slider: "rankSlider", res: "rankCurRes", of: "rank" } };   // each pane's cursor: its slider, its "move by" menu, and the pane it is of (whose asks and jobs are its passes - asking)
-stateNames({ _passAt: { map: null, pane: null, rank: null } });
-stateNames({ _cur: { map: null, pane: null, rank: null } });
+stateNames({ _passAt: { map: null, pane: null, rank: null } });   // AT THE LIVE EDGE A PASS IS SUPERSEDED ONLY BY A LANDED NEWER PASS OR BY THE USER'S OWN MOVE (2026-11-04: a fill over 520 names cancelled by the clock each minute, never landing, the children busy without end): a pane following the edge stands at its pass's moment; its need moves it to where the data reaches once nothing of the pass is on its way - the minutes between skipped, never queued. The clock's step is no input
+stateNames({ _cur: { map: null, pane: null, rank: null } });   // EACH PANE'S CURSOR IS ONE MOMENT (2026-10-13; epoch ms, null = the live edge: the newest moment its windows allow, following new data). The "move by" menu is the unit the scrubber, the arrows and play move it by - the slider's notches are that size's slots and a notch puts the moment at a slot's end; the numbers are as of the moment at every unit, so the menu changes nothing but the grid.
 function paneKindOf(sliderId) { return sliderId === "cmSlider" ? "pane" : sliderId === "rankSlider" ? "rank" : "map"; }
 function paneRes(kind) { return $(PANES[kind].res).value || "1D"; }
 function paneSlots(kind) { return slotsOf(paneRes(kind)); }
@@ -2263,7 +2266,7 @@ function paneT(kind) {                             // THE PANE'S MOMENT, inside 
   const t = _cur[kind] == null ? (_passAt[kind] != null ? _passAt[kind] : R.hi) : _cur[kind];
   return Math.max(R.lo, Math.min(R.hi, t));
 }
-function paneSet(kind, t) { _passAt[kind] = null; _cur[kind] = (t == null || t >= lifeEnd()) ? null : t; }
+function paneSet(kind, t) { _passAt[kind] = null; _cur[kind] = (t == null || t >= lifeEnd()) ? null : t; }     // set the moment; null, or a moment at or past the live edge = FOLLOW the edge (a hand landing on the newest notch keeps following, it never pins the edge's value of that instant)
 function paneCur(kind) { return slotHolding(paneRes(kind), paneT(kind)); }   // the thumb: the slot of the unit the moment stands in - a display of the moment, never its holder
 function thumbSet(kind) { const S = paneSlots(kind); if (S) { paneSet(kind, Math.min(lifeEnd(), S.ends[Math.max(0, Math.min(S.n - 1, +$(PANES[kind].slider).value))])); } }   // the hand on the slider: the moment is the notch's slot end - the live edge inside the slot under way
 function paneStep(kind, dir) {                     // the moment to the end of the next (dir 1) / previous (dir -1) slot of the unit, inside the legal range
@@ -2281,7 +2284,7 @@ function paneLabel(kind, t) { return nyLabel(t == null ? paneT(kind) : t); }   /
 function dayLabel(k) { const S = _slots[slotKey("1D")]; return S ? nyDate(S.starts[Math.max(0, Math.min(S.n - 1, k))]) : ""; }   // a kept trading day by its index, as a person reads it - the Strategy pane's and the backtest's day grid until step 4c
 function dayOf(ms) { if (ms == null || !_life || ms >= _life[1] || !_slots[slotKey("1D")]) { return null; } const k = slotBegunBy("1D", ms); return k < 0 ? null : k; }   // the kept trading day holding a moment; null past the kept days (a forming candle belongs to no settled day) or before the first
 const _sizeWords = shallowReactive({});           // each of the chart's sizes as a person says it (/calendar words) - reactive: a label made before the words landed follows them
-const WINDOWS = [1, 5, 21, 63, 126, 252, 504];
+const WINDOWS = [1, 5, 21, 63, 126, 252, 504];   // THE ONE LIST OF WINDOWS (2026-10-14): A WINDOW IS A COUNT OF CANDLES of the size beside it - the n candles ending at the cursor, the one holding it as it stands there; every window menu offers exactly these (the forward menus the same counts after the cursor)
 const WINDOW_MENUS = { tileWindow: { d: "-21" }, colorOffset: { forward: true, d: "-21" }, cmWindow: { d: "-126", all: true }, cmPeriod: { d: "-126" }, cmColorWin: { forward: true, d: "-21" }, egoWin: { d: "-126" }, tileCrowdWin: { d: "-126" }, colCrowdWin: { d: "-126" }, rankWindow: { d: "-21" } };
 function fillWindows() {                           // every window menu from the one list: the value a signed size, the label the server's words once they land (the conjured since-freeze option stays)
   for (const id in WINDOW_MENUS) {
@@ -2308,7 +2311,7 @@ function momentPos(bv, ms) {                       // a moment as a fractional s
   const k = Math.max(0, _slotBegunBy(bv, ms)), s0 = bv.starts[k], e0 = bv.ends[k];
   return k - 0.5 + (e0 > s0 ? Math.min(1, Math.max(0, (ms - s0) / (e0 - s0))) : 0);
 }
-function eventAt(bv, ms) {
+function eventAt(bv, ms) {                        // AN EVENT IS A MOMENT (2026-10-12): where it is on the drawn slots - { t: its position (the cursor line's rule: on the slot whose time holds it, at its spot, or in the gap between two), on: the slot it belongs to }
   if (!bv || !bv.n) { return null; }
   const t = momentPos(bv, ms);
   if (t == null) { return null; }
@@ -2328,9 +2331,9 @@ function _applyView() {                            // the size the window draws 
   if ($("stockInterval").value !== view.res) { $("stockInterval").value = view.res; }
   _viewSig = (view.a == null ? "first" : view.a) + "|" + view.b + "|" + view.res + "|" + selectedTicker;
 }
-function setView(patch, pick) {
+function setView(patch, pick) {                    // THE single write path for every intent; `pick` = the candle size was chosen, not derived (the size dropdown, a restore of a kept view, the server's pick for a window asked for)
   const p = { ...patch };
-  if (barLock && !pick && "res" in p) { p.res = view.res; }
+  if (barLock && !pick && "res" in p) { p.res = view.res; }   // THE BAR-LOCK, in its one place: while locked only a size picked by hand changes the candle size
   taskCancel("window");                             // A WINDOW ASK IS FOR THE VIEW IT WAS ASKED FROM (2026-11-10, the suite: a 6M press's reply, landing after a later write set a past window, moved the view back to live): any write is a later intent - the ask in flight stops, its reply never lands (a window's own landing writes after its task has ended)
   view = { ...view, ...p };
   _applyView();
@@ -2406,7 +2409,7 @@ function navPush() {
 function navApply(s2) {
   if (s2.tk && s2.tk !== selectedTicker && INSTR[s2.tk]) { exitStack(); selectedTicker = s2.tk; }   // the snapshot may live on another stock — restore the name first
   _viewSig = "";                                   // force a re-derive
-  setView({ ...s2.v }, true);
+  setView({ ...s2.v }, true);                      // a restore of a kept view: its size too
 }
 function navBack() {
   if (!_navBack.length) { return; }
@@ -2421,7 +2424,7 @@ stateNames({ activeInds: [] });
 memory({ _indColorI: 0, _indSeq: 0 });   // user-added indicators (nothing by default); _indSeq = stable ids so derivatives can reference a source
 stateNames({ signalIndId: null, _sigStock: null });
 function setSigStock(tk) { if (tk !== _sigStock) { _sigStock = tk || null; } }   // THE ONE WRITER of the Signal test's stock (2026-09-14): the test is "this rule on this stock" and the stock is the test's own state, never read off the chart's pin at request time
-stateNames({ signalSide: "long" });
+stateNames({ signalSide: "long" });   //   // THE SIGNAL TEST'S SIDE: long | both | short, for a chip with no side of its own; rides with the layout
 stateNames({ signalExec: "open" });   //   // when the Signal test fills: "open" = next-day open (lookahead-free, t+1); "close" = same-day close (acts the moment the signal fires; assumes a market-on-close order)
 const indColors = () => schemeConst("indicators", () => [tone("amber-2"), tone("blue-2"), tone("ind-violet"), tone("ind-green"), tone("ind-pink"), tone("yellow"), tone("ind-teal"), tone("ind-red"), tone("ind-lime"), tone("ind-indigo")]);   // 10 hues, spaced apart
 function pickIndColor() {                          // first color NOT worn by an active chip — the old blind ++ cycle handed the 7th chip the 1st chip's color, and removals never freed one
@@ -2490,7 +2493,7 @@ function lazyStore(urlOf, land, onLand, opts) {
       });
     return entry;
   };
-  st.want = (sl, key) => {
+  st.want = (sl, key) => {                            // THE SLOT'S WANTED SET, FOR ASKS NO NEED OWNS (whatever is in flight for the thing being looked at is superseded by the newer ask): the keys asked outside every need for the slot are noted, and right after (the next tick, no settle hold) every in-flight entry of the slot asked outside every need and not asked again is cancelled at once
     st._want = st._want || {};
     const A = st._want[sl] || (st._want[sl] = { keys: new Set(), timer: null });
     A.keys.add(key);
@@ -2542,7 +2545,7 @@ function seriesQuery(tk, res, a, b, eth, own) {     // the ONE addressing of a s
 // dependent request (indicators for THESE candles) mirrors the candle entry's `_args` slot for slot.
 const _candleS = lazyStore(                           // THE candle source: one ask at every size (tk, res, start, end, eth, own) - the stretch of moments the window needs; a synthetic group (⌀…) asks by its members and universe — the server computes the equal-weight index. An own-moves entry carries the lens's served metadata under .own (betas / peers / vintages for the header badge and the crosshair; .own.none = the lens is undefined for this name, and why)
   (tk, res, a, b, eth, own) => "/candles?" + seriesQuery(tk, res, a, b, eth, own),
-  d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [], newest: !!d.newest, v: d.v != null ? d.v : null, settled: d.settled != null ? d.settled : null, first: d.first != null ? d.first : null, own: d.own || null, recipe: d.recipe || null, members: d.members || null, since: d.since != null ? d.since : null, unshown: d.unshown || null, born: d.born || null, bought: d.bought || null, chosen: d.chosen || null, avg: d.avg || null, others: d.others || null, unread: d.unread || [] }),
+  d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [], newest: !!d.newest, v: d.v != null ? d.v : null, settled: d.settled != null ? d.settled : null, first: d.first != null ? d.first : null, own: d.own || null, recipe: d.recipe || null, members: d.members || null, since: d.since != null ? d.since : null, unshown: d.unshown || null, born: d.born || null, bought: d.bought || null, chosen: d.chosen || null, avg: d.avg || null, others: d.others || null, unread: d.unread || [] }),   // unread: THE SESSION UNDER WAY THE SERVER COULD NOT READ FROM THE FEED (2026-12-15), each fact with its words (candles.unread_said) - said on the chart's feed line   // v: THE DATA'S VERSION the reply was read from (2026-10-30) - a refresh's tail joins its head only while the version holds   // THE SERVED FACTS ARE THE REPLY'S (2026-10-27): a ⌀ group's reply carries what the server computed from its recipe - its members, the close it was chosen at, its birth, the open it is bought at - and the entry keeps them; the name's record holds none (a copy made only when a reply landed left a group charted again, served from the store, with the generic title and no members' lines). Readers: servedGroup(t), or the drawn entry itself; first (2026-10-29): the line's first candle at this size, the server's - never the birth: the line has its past before it
   null,                                                // a landing redraws what read it (A STORE IS DATA AT ADDRESSES, 2026-11-01)
   { of: "chart", progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own),   // one candle load per name (and lens): a new period or bar size for the same name supersedes the old load
     lastKey: (tk, res, a, b, eth, own) => [tk, res, eth, own || ""].join("|"),   // THE SERIES HOLDS ITS LAST LANDED STRETCH (the store's fact): drawn while the next stretch is on its way
@@ -2559,7 +2562,7 @@ const _indS = lazyStore(                              // THE indicator source (L
   null,                                                // a landing redraws what read it (A STORE IS DATA AT ADDRESSES, 2026-11-01)
   { of: "chart", progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own),
     lastKey: (tk, res, a, b, eth, own, specs) => _indSeriesKey([tk, res, a, b, eth, own]) + "|" + specs });   // AN INDICATOR HOLDS ITS LAST REPLY ON THESE CANDLES (the store's fact): a strategy re-asked as the window moves keeps its trades on screen   // CMF fine fetches the minute months under its candles cold — the store shows the server's real months-done bar; one indicator load per name
-const _gainsS = lazyStore(
+const _gainsS = lazyStore(                            // THE WINDOW'S GAINS, ONE REPLY ADDRESSED BY THE WINDOW (2026-10-29: a sector stack re-sorted row by row): the gain of each series asked over the window [a, b) (the first candle's open -> the last close), SPY's over the same candles, the excess, and the order by excess - keyed by the series and the window's moments, never by bar indices into a loaded stretch (the same window on a wider stretch is the same fact); the server computes over the candles the chart draws there
   (series, a, b) => "/gains?series=" + encodeURIComponent(series.join(";")) + (a != null ? "&t0=" + a : "") + (b != null ? "&t1=" + b : ""),
   d => ({ rows: d.rows || [], order: d.order || [] }),
   null,                                                // a landing redraws what read it (A STORE IS DATA AT ADDRESSES, 2026-11-01)
@@ -2597,7 +2600,7 @@ const TAPE_BOXES = [["showConsol", () => "consol"], ["showCoil", () => "coil"], 
 // chip -> server spec. The unit is the chip's: `d` (sessions) or `b` (candles at the shown res) — the
 // server honors it (viz/indicators.py); the client never converts periods. `windowed` specs are ONE value
 // over the visible bars (range VWAP): requested with the visible bar range, refetched as the window moves.
-const _tickersS = lazyStore(
+const _tickersS = lazyStore(                          // THE TICKERS OF THE NAMES A LIST HOLDS (2026-11-05: a saved list read back "QQQ, XLB@2018-01-02"): a saved thing keeps ids, a person reads tickers; the server says each, into the page's LABELS, and whatever showed the id follows
   ids => "/members?tickers=" + encodeURIComponent(ids),
   d => { for (const [id, t] of Object.entries(d.tickers || {})) { if (t) { LABELS[id] = t; } } return {}; },
   null, { of: "chart" });
@@ -2630,6 +2633,7 @@ const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = ne
 //   line = { when: clause | null, while: [cond] }     between lines OR, inside a line AND; a line with no when = in (or out) while its conditions hold
 //   clause = { chip: <an indicator's id>, what: <a word of its family>, obj }     obj = null | { num: x } | { chip: <another line's id> }, as the word takes
 //   cond = clause + { not } | { fact: "lost" | "paid", not } | { fact: "delay", op, r, not }
+// THE EDITOR SHOWS EVERY ROW ALIKE (2026-10-09): `when` is the row whose word is a moment, `while` the rows whose word is a state -
 // the word moves a row between them; a row and the moment carry `off` (switched off), a line `off`
 // THE WORDS ARE THE ENGINE'S (2026-10-05): each indicator's family and words come from /vocab (rule_strategy.vocabulary), never a copy here
 const b64url = str => btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -2641,12 +2645,12 @@ const bookWords = k => ((_subjects ? _subjects.kinds.name.book.find(x => x.key =
 const partRe = () => new RegExp("^(" + _subjects.kinds.name.parts.map(x => x.key).join("|") + ")(?:~s([^/~]*)(?:/([^~]+))?)?$");   // a candle part's spec: its part, its security and its candles
 stateRaw({ _subjects: null });                       // WHAT EACH KIND OF SUBJECT TAKES (library/subjects.py, /vocab?subjects=1): every menu's set, each thing taken or not with the reason, and the rule row's own words. Nothing on the page lists them
 function subjectsAsk() { return askServer("/vocab?subjects=1", { of: "chart" }).then(r => r.json()).then(j => { if (j.error) { throw new Error("/vocab?subjects=1 answered with an error that stands - " + j.error); } _subjects = j; for (const x of j.kinds.tile.measures) { if (x.line && METRICS[x.key]) { METRICS[x.key].label = WIN_NAME[x.key] = x.words; } } metricBoxes(); }); }   // a map measure that is an indicator itself wears the indicator's words (one word for one fact)
-const groupWords = g => (_subjects && _subjects.groupings[g]) || ["...", "..."];
+const groupWords = g => (_subjects && _subjects.groupings[g]) || ["...", "..."];   // a kind of group: its one word, its plural (the ticker's groups: basket = the treemap's ranked box, cluster = an "all clusters" box)
 function menuItem(it, cur) {
   const esc = htmlText;
   return `<option value="${esc(it.key)}"${cur != null && String(it.key) === String(cur) ? " selected" : ""}${it.taken === false ? " disabled" : ""}${it.title ? ` title="${esc(it.title)}"` : ""}>${esc(it.words + (it.taken === false && it.why ? "  (" + it.why + ")" : it.says ? "  (" + it.says + ")" : ""))}</option>`;
 }
-function menu(items, cur, choose) {
+function menu(items, cur, choose) {                  // THE MENU (2026-11-04: nothing a person can select may be meaningless or undefined for its subject): the one maker of a select's options, from items {key, words, taken, why, says} (or a section {label, items}) the server said; what is not taken is greyed with its reason, and `says` is what a defined pick costs. `choose`: the words of the empty first option while nothing is chosen. A choice no longer among them says so, greyed, and is never read as another
   const flat = items.flatMap(it => it.items || [it]), has = cur == null || cur === "" || flat.some(it => String(it.key) === String(cur));
   return (choose && (cur == null || cur === "") ? menuItem({ key: "", words: choose }, "") : "")
     + items.map(it => it.items ? `<optgroup label="${it.label}">` + it.items.map(i2 => menuItem(i2, cur)).join("") + "</optgroup>" : menuItem(it, cur)).join("")
@@ -2658,7 +2662,7 @@ function nameFacts(id) {
     _nameFacts[id] = undefined;
     askServer("/vocab?of_name=" + encodeURIComponent(id), { of: "chart" }).then(r => r.json()).then(j => {
       _nameFacts[id] = j;                          // an error is the answer: said where it was asked, never asked again by itself (a failure that passes never lands: askServer holds it)
-      if (j.error) { standsAt("facts:" + id, "chart", j.error, () => { delete _nameFacts[id]; }); }
+      if (j.error) { standsAt("facts:" + id, "chart", j.error, () => { delete _nameFacts[id]; }); }   // and said on the chart's error line, the ask again beside it: pressed, the name's facts are asked once more
     }).catch(() => { unreadExpires(() => { delete _nameFacts[id]; }); });   // a reply the page could not read: asked again at the one rhythm
   }
   return _nameFacts[id];
@@ -2676,7 +2680,7 @@ function rowKind(r) {                                // the kind of subject a ro
   return r.uni ? "universe" : r.gsub ? ((r.grp || {}).g === "sector" ? "sector" : "group") : r.on ? "name" : chartKind();
 }
 stateRaw({ _language: {}, _universeWords: {} });                                                        // THE TREEMAP'S MEASURES THAT ARE THE LANGUAGE'S OWN LINES (derivations.LANGUAGE_TEMPLATES, served by /machines): {measure: {spec (%d the number), words, usual}} - read by the treemap's presets, the chart's menu, a chip's words and a basket's measure alike (ONE WORD FOR ONE FACT, 2026-11-03)
-function grpDefault(g) {
+function grpDefault(g) {                             // a grouping as the treemap stands now: its universe box, its clustering window (count and size), its tiling measure with its window, its box count - the treemap's controls ARE the definition
   const set = $("mapUniverse").value || "sp500";
   if (g === "cluster" || g === "super") { return { g, set, window: mapWindow(), res: $("cmWinRes").value || "1D", ...(g === "cluster" && $("cmCad").value ? { cadence: $("cmCad").value } : {}) }; }   // the cadence rides a cluster grouping (2026-10-30): the ticker's cluster is the cluster in force   // a supercluster is read over the clustering window's trees (2026-10-28)
   if (g === "basket") { const m = measureLine($("sizeMetric").value, 1) ? $("sizeMetric").value : "return"; return { g, set, measure: m, n: Math.abs(+$("tileWindow").value) || 21, res: $("tileRes").value || "1D", per: Math.round(+$("rankN").value) || 20 }; }
@@ -2748,9 +2752,9 @@ function deriveMember(rule) {                        // A SAVED RULE OF THE MEMB
 }
 function refSpec(r) {                                // A LINE IN A ROW AS THE ENGINE NAMES IT (2026-10-16): the candle's part on its security and candles, or an indicator's spec; null while unfinished
   if (!r || r.chip == null) { return null; }
-  if (r.chip === "breadth") { return r.uni && r.period >= breadthLeast() ? "breadth:" + Math.round(r.period) + "~u" + r.uni + (r.res ? "~s/" + r.res : "") : null; }
+  if (r.chip === "breadth") { return r.uni && r.period >= breadthLeast() ? "breadth:" + Math.round(r.period) + "~u" + r.uni + (r.res ? "~s/" + r.res : "") : null; }   // A UNIVERSE'S METRIC (2026-10-22): the share of its members above their own SMA n, on the row's candles; a fact of many names is the treemap's, never a chart line, so the row names it itself
   const xS = typeof r.chip === "number" ? lineById(r.chip) : null;
-  if (xS && xS.grp) {
+  if (xS && xS.grp) {                                // ANOTHER SUBJECT'S OWN LINE (2026-11-04): what the row reads is what the chart draws, one spec; read as the group's rank among groups
     if (r.rank === "gamong") { const gT = grpTag(xS.grp), base = indSpecLine(xS, 0, 10); return gT && base ? "grank" + gT + "(" + base + ")" + (xS.sres ? "~s/" + xS.sres : "") : null; }
     return indSpec(xS, 0, 10);
   }
@@ -2776,7 +2780,7 @@ stateRaw({ _machines: {} });                                                    
 askServer("/machines", { of: ["map", "chart"] }).then(r => r.json()).then(m => { m = m || {}; _language = m._language || {}; delete m._language; _universeWords = m._universes || {}; delete m._universes; _machines = m; languageLanded(); srcCtl();
 }).catch(() => {});
 savedLoad();                                   // the saved strategies, into the dropdown's "saved" group
-function indSizeOf(d) {
+function indSizeOf(d) {                              // THE CANDLE SIZE AN INDICATOR READS (an indicator's own candle size is set from its source - what the server reads through split_source): its own; else the line it is of's; a ratio's the one size both its sides read (none when they differ: the server refuses that ratio); none = the chart's
   if (!d) { return null; }
   if (d.sres) { return d.sres; }
   if (d.key === "ratio") { const sz = v => ratioFact(v) ? null : indSizeOf(lineById(v)); const a = sz(d.a), b = sz(d.b); return ratioFact(d.a) ? b : ratioFact(d.b) ? a : a && a === b ? a : null; }   // a price side carries the ratio's own size (its sres, read above)
@@ -2791,11 +2795,11 @@ function sizeTagOf(d) {                             // THE SIZE A CHIP'S SPEC SA
   if (d.ofId != null) { return sizeTagOf(lineById(d.ofId)); }
   return null;
 }
-function rowHasOwnSize(r) {
+function rowHasOwnSize(r) {                          // ONE FACT, ONE PLACE (2026-11-04: a row of 'SMA 50 \u00b7 1 day' offered 'as the chart'): a line that names its candles says them in its own words; a row's own size exists only for a line with none, where 'as the chart' is a real choice
   const x = r && typeof r.chip === "number" ? lineById(r.chip) : null;
   return !(x && indSizeOf(x)) || !!(x && x.grp);     // a group's line: its size is the chip's, and the row is where it is set
 }
-function ruleLabel(x) {
+function ruleLabel(x) {                              // AN INDICATOR AS A RULE NAMES IT: always with its candles - a set size (its own or its source's, indSizeOf), or "as the chart" (read at the chart's candles: switching the chart's size runs the rule again there)
   if (!x) { return "(removed)"; }
   return indLabel(x) + (!SRC_NOT.includes(x.key) && !indSizeOf(x) ? " \u00b7 as the chart" : "");
 }
@@ -2819,13 +2823,13 @@ function refWords(r) {                               // A LINE IN A ROW IN WORDS
 }
 function isShortTr(tr) { return tr.side === "short" || tr.short === true; }   // a trade's side as the drawing reads it
 function lineById(id) { return activeInds.find(y => y.id === id) || null; }   // an indicator on the chart a row reads
-stateRaw({ _savedStrats: {}, _savedMachine: [], _savedNameMost: null });
+stateRaw({ _savedStrats: {}, _savedMachine: [], _savedNameMost: null });   // YOUR SAVED STRATEGIES (/saved - library/saved_strategies.py): {name: recipe}, in name order; and the names the machine made (/saved's "machine": the server's word, from which file holds each)
 const _saveName = {}, _saveSay = shallowReactive({});   // the name box as typed stays the box's own (a reactive one would rebuild the editor at every keystroke); what a save said is the editor's to show                 // a strategy chip's name box as typed, and what its last save or delete said (the editor's own, not kept)
 const CHIP_REFS = ["ofId", "src", "gnd", "a", "b"];  // the chip fields that hold another chip's number (an indicator's source line, a derivative's source, swing efficiency's swings, a ratio's sides): a recipe names that chip by what it computes
 function savedLoad() { return askServer("/saved", { of: SAVED_READERS }).then(r => r.json()).then(j => { if (j && j.strategies) { _savedStrats = j.strategies; _savedMachine = j.machine; _savedNameMost = j.name_most; fillSaved(); } }).catch(() => {}); }
-function savedSections(names, machine, label, item) {
-  const its = names.filter(n => machine.includes(n)), own = names.filter(n => !machine.includes(n));
-  return (label ? (own.length ? [{ label, items: own.map(item) }] : []) : own.map(item)).concat(its.length ? [{ label: (label || "saved strategies") + " the machine made", items: its.map(item) }] : []);
+function savedSections(names, machine, label, item) {   // WHO MADE A SAVED STRATEGY: saved names as the one menu's items (`machine`: the names the machine made, the server's word) - those saved by hand first (in the group `label`, or loose with none), then the machine's in a group of their own that says so in words; with none of the machine's, those saved by hand alone
+  const its = names.filter(n => machine.includes(n)), byHand = names.filter(n => !machine.includes(n));
+  return (label ? (byHand.length ? [{ label, items: byHand.map(item) }] : []) : byHand.map(item)).concat(its.length ? [{ label: (label || "saved strategies") + " the machine made", items: its.map(item) }] : []);
 }
 const savedItem = n => ({ key: "saved:" + n, words: n, taken: true });   // a saved rule or strategy as a pick of the add row and the Strategy box
 function groupsInto(sel, html, before) {            // the one menu's groups put into a select beside what it holds (before `before`, else last), each marked as the saved list's so the next fill replaces them
@@ -2839,7 +2843,7 @@ function fillSaved() {                               // THE DROPDOWN'S SAVED GRO
   for (const [label, own] of [["saved rules", false], ["saved strategies", true]]) {   // each there only when something of its kind is saved; told apart from the indicators and the presets at a glance, the mixes last
     groupsInto(sel, menu(savedSections(names.filter(n => isStrategyRecipe(_savedStrats[n]) === own), _savedMachine, label, savedItem)), gm);
   }
-  if (mixes.length && !gm) { gm = document.createElement("optgroup"); gm.label = "saved mixes"; sel.appendChild(gm); }
+  if (mixes.length && !gm) { gm = document.createElement("optgroup"); gm.label = "saved mixes"; sel.appendChild(gm); }   // A SAVED MIX LOADS FROM THE ADD ROW TOO (a result is what can be loaded on the chart and seen in the Strategy pane)
   if (gm) { if (mixes.length) { gm.innerHTML = menu(mixes.map(n => ({ key: "mix:" + n, words: n, taken: true }))); } else { gm.remove(); } }
   if ([...sel.options].some(o => o.value === was)) { sel.value = was; }
 }
@@ -2856,7 +2860,7 @@ function recipeOf(d) {                               // A RULE OR A STRATEGY CHI
     inds.push({ spec: indSpec(x, 0, 10), def });
   };
   const specOf = id => { const x = byId(id); want(x); return x ? indSpec(x, 0, 10) : null; };
-  const refOut = r => {
+  const refOut = r => {                              // a row's side: the spec the engine reads, and - beside it - the subject, candles, universe, period and read-as it was built from (2026-10-22)
     const isChip = r.chip != null && !["candle", "position", "trade", "breadth"].includes(r.chip);
     if (isChip) { specOf(r.chip); }                  // the chip the row reads travels in the recipe's indicators
     const o = { src: refSpec(r) };
@@ -2880,7 +2884,7 @@ function recipeOf(d) {                               // A RULE OR A STRATEGY CHI
 }
 function recipeKey(R) { return canon({ rule: R.board ? null : R.rule, unclear: R.unclear || null, costs: R.costs || null, on: R.on || null, universe: R.universe || null, slots: R.slots || null, board: R.board || null, holding: R.holding || null, specs: R.board ? [] : (R.indicators || []).map(i => i.spec) }); }   // what a rule or a strategy IS - its indicators by what they compute, never by how they are drawn; a board is its heights alone (it reads no rule)
 function savedEdited(d) { const R = d.saved ? _savedStrats[d.saved] : null, mine = R ? recipeOf(d) : null; return !!R && (!mine || recipeKey(mine) !== recipeKey(R)); }   // derived each time: the chip against its saved recipe
-function savedChip(name) {
+function savedChip(name) {                           // ONE SAVED RULE OR STRATEGY, ONE CHIP (2026-11-04, a chart held two of one leader: one hidden, the add row added another beside it; the Strategy pane's pick alone looked first): the one standing as saved, else added. One edited is another definition, and its word says so
   const key = isStrategyRecipe(_savedStrats[name]) ? "strategy" : "rule";
   return activeInds.find(x => x.key === key && x.saved === name && !savedEdited(x)) || addSaved(name);
 }
@@ -2901,7 +2905,7 @@ function addSaved(name) {                            // A SAVED STRATEGY ADDED (
   }
   const refIn = (s, c) => {                          // a line back from what it computes - the candle's part (its security and candles), or the chart's indicator that computes it - and where it is read
     const m = s == null ? null : s.match(partRe()), pm = s == null ? null : s.match(/^(position|group):([a-z]+)(?:~s\/(.+))?$/);
-    const r = c.uni ? { chip: "breadth" } : c.chipSpec ? { chip: idOf(c.chipSpec) } : s == null ? { chip: null } : m ? { chip: "candle", part: m[1] } : pm ? Object.assign({ chip: "position", part: pm[2] }, pm[1] === "group" ? { fam: "group" } : {}) : s.startsWith("trade:") ? { chip: "trade", part: s.slice(6) } : { chip: idOf(s) };
+    const r = c.uni ? { chip: "breadth" } : c.chipSpec ? { chip: idOf(c.chipSpec) } : s == null ? { chip: null } : m ? { chip: "candle", part: m[1] } : pm ? Object.assign({ chip: "position", part: pm[2] }, pm[1] === "group" ? { fam: "group" } : {}) : s.startsWith("trade:") ? { chip: "trade", part: s.slice(6) } : { chip: idOf(s) };   // the subject and read-as come back as saved (2026-10-22)
     for (const k of ["on", "res", "uni", "period", "rank"]) { if (c[k] != null && c[k] !== "") { r[k] = c[k]; } }
     if (c.grp && typeof c.grp === "object") { r.grp = JSON.parse(JSON.stringify(c.grp)); } if (c.gsub) { r.gsub = true; }   // the ticker's group (2026-10-23)
     if (m && m[2]) { r.on = m[2]; }
@@ -2956,7 +2960,7 @@ function recipeWhole(d) {                            // A RECIPE IS SAVED WHOLE 
   const asked = rows.some(c => [c, c.obj, c.obj && c.obj.add].some(r => !!r && !!refSpec(r) && rowVocab(r) === undefined));   // a row's line whose words the server has not said yet
   return { recipe: null, why: asked ? "waits for the server's words for a row" : "waits for the rule to be finished" };
 }
-function savedHtml(d, esc) {
+function savedHtml(d, esc) {                         // SAVE: the name and save at the bottom right, delete below it; "replace" when the name is another saved strategy's
   const nm = _saveName[d.id] != null ? _saveName[d.id] : (d.saved || ""), taken = nm.trim() in _savedStrats && nm.trim() !== d.saved, W = recipeWhole(d);   // offered only when what it saves is whole; until then the button says why it waits
   return `<div class="rsave" style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;margin-top:6px">`
     + `<div>${W.recipe ? "" : `<span class="rword rsavewhy">the save ${esc(W.why)}</span> `}<input data-f="savename" placeholder="name it" style="width:220px" value="${esc(nm)}"${_savedNameMost ? ` maxlength="${_savedNameMost}" title="a name of up to ${_savedNameMost} characters"` : ""}><span class="rword rsavemost">${_savedNameMost ? `up to ${_savedNameMost} characters` : ""}</span> <button data-act="save"${W.recipe ? "" : ` disabled title="the save ${esc(W.why)}"`}>${taken ? "replace" : "save"}</button></div>`
@@ -3006,7 +3010,7 @@ function addWhy(obj, add, act) {                     // + k x LINE: the server's
   return _addWhy[key];
 }
 const _groupWord = shallowReactive({});              // a line's spec -> how a group's row takes it: the server's word (rule_strategy.group_word)
-function ruleGroupWord(spec) {
+function ruleGroupWord(spec) {                       // THE ONE WORD THE GROUP'S MENU READS (2026-11-04: a guess greyed a group's net flow as 'not in the registry'): {take, form} or {refused: the server's words}; undefined while asked
   if (!spec) { return { refused: "it has no line yet" }; }
   if (!(spec in _groupWord)) {
     _groupWord[spec] = undefined;
@@ -3043,7 +3047,7 @@ async function rulePanelAsk(d) {                     // EACH LINE ITS OWN (2026-
     _rulePanels[d.id].key = rulePanelKey(d);
   }
 }
-const UNIVERSES = () => [...document.getElementById("mapUniverse").options].map(o => [o.value, o.textContent]);
+const UNIVERSES = () => [...document.getElementById("mapUniverse").options].map(o => [o.value, o.textContent]);   // THE UNIVERSES, named once (one name each, everywhere): the treemap's own box names them - a strategy's universe, a breadth's, a rank's read the same list
 const uniName = u => { const hit = UNIVERSES().find(([v]) => v === u); return hit ? hit[1] : u; };
 const AVG_WORDS = () => [...document.getElementById("groupAvg").options].map(o => [o.value, o.textContent]);   // a group line's averaging, named once: the chart's own dropdown names them
 function lifeClustering() {                          // THE TREEMAP'S LIFELONG CLUSTERING AS IT STANDS (2026-11-02): its universe, window, size and cadence - the controls are the definition; null without a cadence
@@ -3092,7 +3096,7 @@ function strategyTradesHtml(d, esc) {                // WHAT THE STRATEGY TRADES
     + (uk && !d.board ? `<span class="rword">holding up to</span><input type="number" min="1" step="1" data-p="rule" data-f="slots" value="${d.slots == null ? "" : esc(d.slots)}" style="width:52px" title="THE FIXED SLOT: up to this many names at once, each 1/N of the book's value when it enters; a signal with no free slot is not taken; idle cash earns nothing"><span class="rword">${d.slots === 1 ? "name at a time" : "names" + (d.slots >= 1 ? ", 1/" + esc(d.slots) + " each" : "")}</span>` : "")
     + `</div></div>`;
 }
-function ruleBoardHtml(b, esc) {
+function ruleBoardHtml(b, esc) {                     // THE BOARD'S FIELDS (library/board.py): every number typed, every size the server's
   const sizes = _subjects.kinds.name.sizes.filter(x => x.key);
   return `<span class="rword">SMA</span><input type="number" min="1" step="1" data-p="rule" data-f="boardN" value="${b.n == null ? "" : esc(b.n)}" style="width:52px" title="a name's height is its log close above this SMA of its log close">`
     + `<span class="rword">of the log close at</span><select data-p="rule" data-f="boardSize" title="the candles a height reads">` + menu(sizes, b.size) + `</select>`
@@ -3189,12 +3193,12 @@ function ruleWords(c, part) {                        // one row in words: its li
   const ob = !c.obj ? "" : "chip" in c.obj ? " " + refWords(c.obj) + (ad ? " + " + (ad.k == null ? "?" : ad.k) + " \u00d7 " + refWords(ad) : "") : " " + (c.obj.num == null ? "(a number)" : c.obj.num) + perW;
   return refWords(c) + " " + t + ob + ("each" in c ? " \u00b7 on each of the last " + (c.each == null ? "?" : c.each) + " candles" : "");
 }
-function ruleLineWords(ln, side) {
+function ruleLineWords(ln, side) {                         // ONE LINE AS A SENTENCE (2026-10-09: the word, not the row, says a moment from a state): "at the moment X, if Y and Z" | "whenever Y and Z" - the rows switched off are not said
   const m = ruleMoment(ln), swing = !!m && ruleFamily(m.chip) === "swings";
   const cond = c => (c.not ? "not " : "") + (c.fact === "delay" ? "the moment's delay " + (c.op === "<=" ? "\u2264 " : "\u2265 ") + (c.r == null ? "?" : c.r) + " candles" : ruleWords(c, "while"));
   const cs = ln.while.filter(c => !c.off && (c.fact !== "delay" || swing));
   const it = _subjects ? lineActItem(side, ln) : null, share = !it ? (ln.act || "part" in ln ? "(its act: asking the server ...) " : "") : !Object.keys(it.line).length ? "" : it.said.replace("{pct}", (ln.part == null ? "?" : +(ln.part * 100).toFixed(2)) + "%") + " ";   // A LINE'S ACT in the server's words where it is not its side's first act whole: sells short, buys back, a share as its number
-  const read = c => cond(c) + (c.fact || c.chip === "trade" || c.chip === "position" ? "" : " at the close before");
+  const read = c => cond(c) + (c.fact || c.chip === "trade" || c.chip === "position" ? "" : " at the close before");   // A ROW SAYS WHERE IT IS READ (2026-11-04: 608 trades taken from a rule the header states once): beside a moment a line's rows are read at the close before it (rule_strategy._firing); the book's own facts and the moment's delay are read at the moment
   if (m) { return share + "at the moment " + ruleWords(m, "when") + (cs.length ? ", if " + cs.map(read).join(" and ") : ""); }
   return cs.length ? share + "whenever " + cs.map(cond).join(" and ") : "(an empty line)";
 }
@@ -3207,7 +3211,7 @@ function ruleText(d) {                               // the rule as one line of 
   return (d.universe ? "on " + universeWords(d) + (d.slots === 1 ? " \u00b7 one name at a time" : d.slots >= 1 ? " \u00b7 up to " + d.slots + " names, 1/" + d.slots + " each" : "") + "   \u00b7   " : "") + "buy: " + part("buy") + "   \u00b7   sell: " + part("sell");
 }
 stateNames({ _ruleEdId: null });                   // the strategy chip whose editor is open (state: the editor's view reads it)
-function ruleEditorHtml() {
+function ruleEditorHtml() {                         // THE EDITOR'S MODEL: the open strategy chip's editor as html, "" when none is open - the rule editor's view draws it                            // THE EDITOR (2026-10-09: every row alike - the word says a moment or a state, never the row it sits in): per line a header (its on/off, ✕ line) and its rows, each the same - on/off, not, an indicator, its word (two groups: the moment it… / while it…), the object the word takes; what cannot be chosen is greyed with the reason
   const d = activeInds.find(x => x.id === _ruleEdId && (x.key === "rule" || x.key === "strategy"));
   if (!d) { return ""; }
   const esc = htmlText;
@@ -3255,7 +3259,7 @@ function ruleEditorHtml() {
     const secs = secOpts(); if (r.on && !secs.includes(r.on)) { secs.push(r.on); }
     return sel(p, pre + "sec", menu([{ key: "", words: "the chart on view", taken: true }].concat(secs.map(sv => ({ key: sv, words: tickerOf(sv), taken: true }))), r.on || "")) + resCtl(r, p, pre);
   };
-  const subjectCtl = (r, p, pre) => {
+  const subjectCtl = (r, p, pre) => {              // THE SUBJECT FIRST (2026-10-22): the chart's own, another security, a universe, or the ticker's cluster / basket / sector (2026-10-23) - what the row reads a metric OF; a chart of no ticker has no ticker's group, and a name no set holds has none (the same membership a run reads)
     const kind = chartKind(), facts = kind === "name" ? nameFacts(selectedTicker) : null, secs = secOpts(); if (r.on && !secs.includes(r.on)) { secs.push(r.on); }
     const items = [];
     for (const it of _subjects.kinds[kind].subjects) {
@@ -3266,7 +3270,7 @@ function ruleEditorHtml() {
     return sel(p, pre + "sec", menu(items, r.member ? "member" : r.gsub ? "grp:" + (r.grp || {}).g : r.uni ? "uni:" + r.uni : (r.on || "")));
   };
   const groupSizeCtl = (r, p) => sel(p, "grp.res", menu(_subjects.kinds[(r.grp || {}).g === "sector" ? "sector" : "group"].sizes.filter(x => x.key), (r.grp || {}).res || "", "a candle size ..."));   // a group's own size: part of its recipe, so 'as the chart' means nothing here
-  const groupCtl = (r, p) => {
+  const groupCtl = (r, p) => {                     // THE TREEMAP'S OWN CONTROLS, MOUNTED (2026-10-23: the same controls as the treemap's): the universe box, each set that does not hold the chart's name greyed; a cluster's window as a count and a size; a basket's measure, its number, its size and its box count
     const g = r.grp || {}, pre = "grp.", facts = chartKind() === "name" ? nameFacts(selectedTicker) : null;
     let h = sel(p, pre + "set", menu(_subjects.universes.map(it => facts === null ? it : heldBy(it, facts === undefined ? undefined : facts.error ? { taken: false, why: facts.error } : facts.sets[it.key])), g.set || ""));
     if (g.g === "cluster" || g.g === "super") {
@@ -3312,7 +3316,7 @@ function ruleEditorHtml() {
   const posCtl = (r, p, pre, entryOnly, leaves) => sel(p, pre + "part", menu(posItems(r).filter(x => !entryOnly || x.key === entryOnly).map(x => ({ key: x.spec.startsWith("position:") ? x.key : x.spec, words: x.words, taken: x.taken && !(x.line === "leave" && leaves === false), why: x.taken && x.line === "leave" && leaves === false ? G.reads.find(y => y.key === "entry").why_enter : x.why })), r.part ? (r.fam === "group" ? "group:" : "") + r.part : "", "choose a part ..."))   // THE POSITION'S PART (2026-10-17 / 18): its entry price, its share sold, the candles held - on the chart's candles or a size it names
     + (r.part === "held" ? resCtl(r, p, pre) : "");
   const tradeCtl = (r, p) => sel(p, "part", menu(bookItems("trade"), r.part || ""));   // THE LAST TRADE'S PART (2026-10-18): its gain in percent
-  const spanCtl = (r, p, pre, leaves) => {
+  const spanCtl = (r, p, pre, leaves) => {             // WHERE A SIDE READS ITS LINE (2026-10-18): at one moment - an offset, or at entry (a leaving line's) - or the highest / lowest of a stretch: its last n candles or since entry (a leaving line's), ending at an offset
     const rd = r.at === "entry" ? "entry" : r.take || "at", side = items => items.map(it => it.line === "leave" && !leaves ? { ...it, taken: false, why: it.why_enter } : it);   // at entry, since entry: a leaving line's
     let h = sel(p, pre + "read", menu(side(G.reads), rd));
     if (rd === "entry") { return h; }
@@ -3325,7 +3329,7 @@ function ruleEditorHtml() {
   };
   const eachCtl = (c, p) => `<label title="the row holds on each of its last n candles: both sides step back together, one of their own candles at a time"><input type="checkbox" data-p="${p}" data-f="eachOn"${"each" in c ? " checked" : ""}> on each of the last</label>`
     + ("each" in c ? `<input type="number" step="1" min="2" placeholder="n" data-p="${p}" data-f="each" value="${c.each == null ? "" : esc(c.each)}" style="width:48px"><span class="rword">candles</span>` : "");   // A ROW ON EACH OF ITS LAST n CANDLES (2026-10-18), behind a checkbox
-  const addHtml = (o, p, leaves) => {
+  const addHtml = (o, p, leaves) => {                  // + k x LINE: the object plus k times a line counted in its units, behind a checkbox - the lines offered are the ones the server counts in the object's units
     const a = o.add;
     let h = `<label title="the object plus k times another line counted in its units - a price and a distance in that price (the ATR), a volume and a volume"><input type="checkbox" data-p="${p}" data-f="obj.addOn"${a ? " checked" : ""}> + k \u00d7</label>`;
     if (!a) { return h; }
@@ -3373,10 +3377,10 @@ function ruleEditorHtml() {
     const dim = c.off || (c.fact === "delay" && !swing);   // the moment's delay greys with its swing moment
     let h = `<div class="rline${dim ? " roff" : ""}"><input type="checkbox" data-p="${p}" data-f="on"${c.off ? "" : " checked"} title="this row is part of its line - untick to run the line without it (it stays, greyed)">`
       + `<label${moment ? ' title="a moment cannot be negated"' : ""}><input type="checkbox" data-p="${p}" data-f="not"${c.not ? " checked" : ""}${moment ? " disabled" : ""}> not</label>`;
-    if (!c.fact && c.chip !== "trade") { h += subjectCtl(c, p, ""); }
+    if (!c.fact && c.chip !== "trade") { h += subjectCtl(c, p, ""); }   // THE SUBJECT FIRST (2026-10-22): what the row reads a metric of
     if (!c.fact && c.gsub) { h += groupCtl(c, p); }   // THE TICKER'S GROUP (2026-10-23): the treemap's controls that define it, right after the subject
     h += sel(p, "chip", lineMenu(ln, c, moment, leaves));   // what the row reads: its subject's own, the lines on the chart, every line the set offers for it
-    if (!c.fact && c.chip === "candle") { h += candleCtl(c, p, "", null); }
+    if (!c.fact && c.chip === "candle") { h += candleCtl(c, p, "", null); }   // THE CANDLE: its part and its candles
     if (!c.fact && isBreadth) { h += breadthCtl(c, p, ""); }   // A UNIVERSE'S OR A GROUP'S METRIC (2026-10-22 / 23)
     if (!c.fact && !book && c.chip != null && c.chip !== "candle" && !isBreadth && rowHasOwnSize(c)) { h += resCtl(c, p, ""); }   // a line with no candles of its own, or a group's line, read at the row's candles; one that names them has no second place for them
     if (!c.fact && !book && !c.uni && (c.chip === "candle" || (c.chip != null && !isBreadth && !isGline))) { h += readAsCtl(c, p, ""); }   // READ AS: as is, its rank in a universe or inside its group; a group's rank among groups
@@ -3389,7 +3393,7 @@ function ruleEditorHtml() {
     else if (c.chip != null) { h += wordSel(ln, c, p, moment) + objHtml(c, p, moment ? "when" : "while", leaves) + (!moment && !book && fam && fam !== "swings" ? eachCtl(c, p) : ""); }
     return h + `<button data-act="delc" data-p="${p}" title="remove this row">\u2715</button></div>`;
   };
-  const lineHead = (k, ln, p) => {
+  const lineHead = (k, ln, p) => {                  // EACH LINE ITS OWN EXECUTION (2026-10-17), greyed where the others leave it none (the server's panel); a sell line's share of what is held
     const P = (_rulePanels[d.id] || {}).p, j = d.rule[k].filter(l2 => !ruleLineOff(l2)).indexOf(ln), said = P && !P.error && j >= 0 && P[k] && P[k][j] ? P[k][j] : null;
     const exe = sel(p, "exec", menu([{ key: "", words: "acts ...", taken: true }].concat(G.execs.map(it => { const why = said ? (said.why || {})[it.key] : it.needs_level; return { key: it.key, words: it.words, taken: !why, why }; })), ln.exec || ""));   // what the others leave it, and why not, is the server's; until it has said (the line's rows unfinished), resting needs a level it cannot yet have
     const on = "part" in ln;
