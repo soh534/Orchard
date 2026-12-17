@@ -42,10 +42,9 @@ _FOLDER = re.compile(r"(?<![\w])[A-Z]:(?:\\\\|\\|/)+[A-Za-z0-9_][\w.-]"         
 _PRONOUN = "(?:%s)" % "|".join("h" + w for w in ("is", "im", "imself", "e"))   # put together, so this file names no one
 _PERSON = re.compile((r"(?<![\w\"'])%s(?!\w)|(?<=[\"'])%s(?![\w\"'])" % (_PRONOUN, _PRONOUN))   # a pronoun, at a text's ends too; not a key in quotes nor part of a word
                      + r"|\btalk session\b|\bthe researcher\b|\bthe watcher\b|\blaptop's Claude\b|\bFable review\b", re.I)   # the workers by their names
-OWED = ("app/selftest.js",                                                       # THE PLACES NOT YET REWRITTEN (a person in them is counted, not failed): each part of the work empties one
-        "app/supervisor.py",                                                     # its rigs spell the saved work's grant word (paths.GRANT_WORDS) in their expected lists
+OWED = ("app/supervisor.py",                                                     # THE PLACES NOT YET REWRITTEN (a person in them is counted, not failed): each part of the work empties one; the supervisor's rigs spell the saved work's grant word (paths.GRANT_WORDS) in their expected lists
         "prototyping", "lab", "docs", ".claude/hooks")
-OWED_MOST = 1000                                      # the lines a person is named on in OWED, at most: lowered as each part lands, never raised
+OWED_MOST = 714                                       # the lines a person is named on in OWED, at most: lowered as each part lands, never raised
 
 
 def held(part=PUBLIC):
