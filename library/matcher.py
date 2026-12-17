@@ -1,4 +1,4 @@
-"""THE MATCHER (2026-09-30, step 1 of the engine core): resting orders of any type, filled by ONE price law, read from the
+"""THE MATCHER: resting orders of any type, filled by ONE price law, read from the
 minutes - the finest candle there is - and from a larger candle only where it proves the minutes' answer. A day that cannot is opened
 into its minutes, coarse to fine - an hour or five minutes that no order can reach is cleared in one check, only a block an order can
 reach is opened further; a minute that cannot say what came first follows the `unclear` setting ("stopped" by default - the
@@ -26,7 +26,7 @@ none stops the run.
   one-cancels-all as it always was; the exits of one position, each for its part, never sell more than it holds - a target selling half
   leaves the stop for the half that remains, a sale of all takes the target with it. An order outside the group (a short's entry placed
   beside the long's exit) stands.
-  THE TRAILING STOP (IBKR's: the default trail of the engine): a stop whose line follows the best price traded
+  THE TRAILING STOP (IBKR's, the default trail of the engine): a stop whose line follows the best price traded
   since it went live - a sale's line is its peak (the highest price since its parent's fill, or since the reference it was placed with)
   times one minus its distance, never below its floor; it only rises; it fills at its line, or at the open of a candle that opens through
   it. The peak follows every price a path passes. Inside a candle the path is unknown, and a line that can rise inside the candle AND be
@@ -267,7 +267,7 @@ class Book:
 
 
 def position(book):
-    """THE POSITION THE BOOK HOLDS (2026-10-17, the exits), its open trade read from its own fills (trades.open_trade - the one reading of
+    """THE POSITION THE BOOK HOLDS, its open trade read from its own fills (trades.open_trade - the one reading of
     a book's trades) - None when flat, else {"qty": what it holds (signed), "entry": its entry price, "bought": the quantity taken, "sold":
     the share of that given back since, "decided": the moment the order that opened it was placed (the decision that made it), "filled":
     the moment it filled}. A fact of the fills, kept with them (Fills.fact): read once per fill, never per decision."""
@@ -538,7 +538,7 @@ def close_auction(b, session, day, t_close):
 
 
 def life_end(book, name, e, src, cal):
-    """AN INSTRUMENT'S LIFE ENDS: CASH AT ITS LAST CLOSE (2026-10-06; in the engine 2026-11-02): a name whose life ended at the
+    """AN INSTRUMENT'S LIFE ENDS: CASH AT ITS LAST CLOSE: a name whose life ended at the
     moment e (Source.ended) trades no more - its orders are gone, and a position it holds is closed at its last close: the closing
     auction of the last session at or before e it traded in, read as a session's close is read (the close of the stored candle holding
     the whole session), filled at that close, why "ended". Returns the book."""
@@ -573,7 +573,7 @@ def last_close(src, name, e, cal):
     return None
 
 
-UNCLEAR = ("stopped", "held", "halt")
+UNCLEAR = ("stopped", "held", "halt")       # what an unclear candle of the finest prices does ("stopped" by default)
 
 
 def _value(ev, pos_after, c):
@@ -749,7 +749,7 @@ def _day_cols(rec, k, op, cl):
 
 
 def open_moment(levels, p0):
-    """THE MOMENT A CANDLE'S OPEN PRICE WAS SET (2026-11-07: a next-open fill and the open a reader is shown are one
+    """THE MOMENT A CANDLE'S OPEN PRICE WAS SET (a next-open fill and the open a reader is shown are one
     fact): the start of the first traded record at or after p0 inside the levels' session, in the deepest record holding their day (levels:
     the name's records holding it, largest first; a stored candle with no close is no record) - p0 itself where none holds it. The
     matcher's at-open stamp and the served open (open_moments, /candles?opens=1) are this one function; None where no record holds the day."""
@@ -1252,6 +1252,7 @@ def _selftest():
     o4 = resolve(bc, C(100, 101, 99, 100), ctxm)
     chk("...an order outside the group stands: the long's exit and a short's entry at the same open - the 1 held sold, the short opened",
         o4[0] == "ok" and px(o4) == [("SELL", 100, "exit"), ("SELL", 100, "entry")] and o4[1].pos == -1.0, px(o4) if o4[0] == "ok" else o4[0])
+    # THE MOMENT THE OPEN WAS SET (a next-open fill and the open a reader is shown are one fact): a day whose
     # first traded minute is a minute after the session's open - settled whole on the day's record, or walked on its minutes, a fill at the
     # open takes that minute's start; with no deeper record than the day's, the session's open
     class _R:                                                  # a hand record holding the day: its candles as columns

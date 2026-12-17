@@ -1,14 +1,15 @@
-"""A CLUSTER TRADED ON THE ENGINE (2026-10-06): a strategy over one series - a buy / sell rule (library/rule_strategy.py), unchanged - reads the cluster's line as if it were one security's closes; this strategy turns its buy into a buy of every member and its
+"""A CLUSTER TRADED ON THE ENGINE (a cluster's members bought and sold
+together): a strategy over one series - a buy / sell rule (library/rule_strategy.py), unchanged - reads the cluster's line as if it were one security's closes; this strategy turns its buy into a buy of every member and its
 sell into the sale of every member held. The engine fills each member on its own candles (simulate.run_many, the matcher).
 
   THE LINE. The cluster's line as the chart draws it (candles.group_candles - the one definition), served beside the members by
   LineSource as a series with its closes alone. The rule reads it through the door like any closes: indicators that read closes
   (indicators.REGISTRY kind "c") and swings on the closes; anything reading highs, lows or volume is refused by name (the line has none).
-  THE TRADE FOLLOWS THE LINE (2026-11-02: a box on a cluster's chart is what following the cluster gave): the unit is split by
+  THE TRADE FOLLOWS THE LINE (a box on a cluster's chart is what following the cluster gave): the unit is split by
   the line's own weights at the decision and a held trade trades as the line does - the group's averaging (group_line.AVGS) over its
   members in force (Membership: a group chosen at a moment is one period from its birth, a lifelong cluster one per re-forming); its
   holdings per stretch are its segments, its path their value at each close.
-  THE ORDERS. The line is known at its close, so its members are bought and sold at the next open (2026-10-06: next-open
+  THE ORDERS. The line is known at its close, so its members are bought and sold at the next open (next-open
   orders only for now - any other execution, a resting order or an attached stop is refused by name; a stop judged at a close and
   sold at the next open is a next-open order): at a session's close the next session's opening auction, at an intraday candle's end
   (2026-10-07: the line at intraday sizes) a market order filled at the next minute's open. A buy is one unit split equally over the
@@ -17,7 +18,7 @@ sell into the sale of every member held. The engine fills each member on its own
   what the trade bought of every member that traded by the decision. The long side only (a short side is not built for a cluster yet).
   WHAT THE INNER STRATEGY SEES: its own book on the line - the entry filled at the line's close it was decided on, the exit at that
   times the trade's value (so a stop measured from the entry is measured on the line, and "the last trade lost" is the trade's own).
-  A MEMBER THAT STOPS TRADING (2026-10-06: kept at its last close, as the line keeps it): a held member with no session at the
+  A MEMBER THAT STOPS TRADING (kept at its last close, as the line keeps it): a held member with no session at the
   sell, or no open at the sell's session, is valued at its last close; nothing sells it, and its shares never join another trade.
   A TRADE'S RESULT is the members' real fills: worth 1 at the entry (the unit), at its exit the sales plus the stopped members at their
   last close plus the cash no member took; its path each session the same sum at that session's closes (trade_path).
@@ -46,7 +47,7 @@ class LineSource(TL.Source):
     """The members' data with the cluster's line beside them under the name `line`: its records (candles.group_records - its value each
     trading day and, inside the day, at its members' finest candles; closes alone). The line's data reaches the end of its newest
     trading-day value (candles.Rows.seen): the session under way is not worked out for it yet - it decides on its settled days alone
-    (a call owed)."""
+    (the session under way not yet decided)."""
 
     def __init__(self, inner, line, records, born=None, ended=None):
         self._in, self.line, self._recs = inner, line, [r.named(line) for r in records]   # the line's records answer under its name
@@ -174,7 +175,7 @@ class Membership:
 
 class Basket(S.Strategy):
     """`inner` - a strategy over the cluster's line `line` that buys and sells one unit at the next open - trading the group's members AS
-    THE LINE HOLDS THEM (2026-11-02: a box is what following the cluster gave): `follow` the group's averaging (group_line.AVGS).
+    THE LINE HOLDS THEM (a box is what following the cluster gave): `follow` the group's averaging (group_line.AVGS).
     At the entry the unit is split by the line's own weights at the decision - 'rebal' equal over the members in force; 'members' each
     member's close / its close at the last re-forming (equal there, riding its price since); 'hold' each birth member's close / its birth
     close. While the trade is held it trades as the line does, at the next open after the decision: 'rebal' back to equal at every
@@ -306,7 +307,7 @@ class Basket(S.Strategy):
             self._vpos = 0.0
             self._cur = tr = None
         ended = self.membership.ended
-        if tr is not None and tr["phase"] == "held" and ended is not None and now >= ended:
+        if tr is not None and tr["phase"] == "held" and ended is not None and now >= ended:   # THE CLUSTER ENDED (a life that ends): the trade is cash at the members' closes at the re-forming that ended it
             _k, op_, cl_ = next(XT.sessions_closed_by(cal, ended))     # the last session it lived
             px_ = {n: self._close_at(door, n, ended) for n, q in tr["owned"].items() if q > 1e-15}
             if any(v is None for v in px_.values()):
@@ -522,6 +523,7 @@ def _selftest():
         "the next hour closes at 95, below (100) - sold at 12:30's open (11, 19): (11/10 + 19/20) / 2 - 1 = +2.5 %, the trade's minutes recorded",
         len(ti) == 1 and ((ti[0]["entry_t"] - op) // M_, (ti[0]["exit_t"] - op) // M_) == (120, 180) and abs(ti[0]["value"] - 1.025) < 1e-12
         and fa_ == [(120, "BUY", 10.0), (180, "SELL", 11.0), (120, "BUY", 20.0), (180, "SELL", 19.0)], (ti, fa_))
+    # A BASKET EXISTS FROM THE CLOSE ITS MEMBERS WERE CHOSEN AT (model the world, then make wrong impossible):
     # a steadily rising line and a rule that wants in once the price is above its 4-day average. Without a birth it buys at day 4's open
     # (the average exists from day 3). Born at day 5's close it reads the line's past at its first decision - the average already has its
     # four days - and buys at day 6's open, never before; the door refuses the line at day 3 (the same refusal as a candle not closed)
@@ -542,6 +544,7 @@ def _selftest():
     seen = TL.Door(TL.Clock(XT.stretch(cal, None, days[5])[1]), tape(tapesB, closes_only=(L,), born={L: b5}), cal).candles(L, DAY)
     chk("A BASKET EXISTS FROM THE CLOSE ITS MEMBERS WERE CHOSEN AT: without a birth the rule buys at day 4's open; born at day 5's close it reads the line's past (its 4-day average whole) and buys at day 6's open, never before; the door refuses the line at day 3 and shows all six days once day 5's candle has ended",
         first_buy(oc) == cal.open(days[4]) and first_buy(ob) == cal.open(days[6]) and refused and len(seen) == 6, (first_buy(oc), first_buy(ob), refused))
+    # A CLUSTER THAT CHANGES ITS MEMBERS MID-TRADE (the trade follows the cluster): A and B from day 0's close; at day
     # 5's close it re-forms into A and C. In while the line is above 100.5 (days 3, 4, 5), out after: bought at day 4's open by the line's
     # weights since day 0 (equal: the prices were flat); the re-forming at day 5's close rebalances at day 6's open - B sold, C bought, A back
     # to half of the trade's value at day 5's closes; sold at day 7's open
@@ -568,6 +571,7 @@ def _selftest():
     rebs = sorted({lab(f["session"]) for n in orb["result"].fills for f in orb["result"].fills[n] if f["why"] == "rebalance"})
     chk("...REBALANCED EACH CANDLE it trades back to equal at every decision it holds through where the prices moved apart (day 6's open in the first trade - day 4 closed where it opened -, days 9, 10, 11 in the second), C taken in at the re-forming",
         rebs == [days[6], days[9], days[10], days[11]] and any(f["side"] == "BUY" and f["why"] == "rebalance" for f in orb["result"].fills.get("C", [])), rebs)
+    # A CLUSTER'S TRADE ENDS WITH ITS LIFE (a life that ends): A and B from day 0's close, the cluster
     # ended by the re-forming at day 5's close. In while the line is above 100.5: bought at day 4's open, equal; at day 5's end the trade is
     # cash at day 5's closes (A 10.5, B 19.5), why ended - and nothing is bought after, though the line stays above 100.5 on day 7 on
     MEn = Membership([(dend(days[0]), ["A", "B"])], ended=dend(days[5]))
