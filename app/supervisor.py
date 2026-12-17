@@ -3009,7 +3009,7 @@ def _keeper_rig(check, bat):
     check("THE RUNNING KEEPER GOES ON IN THE NEW FILE: launch.bat's line after the supervisor's starts at byte %d, where every running keeper reads on" % KEEPER_READS_ON_AT,
           at > 0 and at + len(run_line) == KEEPER_READS_ON_AT, at + len(run_line))
     check("...every label a keeper jumps to stands (again, end, and the new file's own), its endings are CRLF and its bytes ASCII",
-          {"again", "end", "make", "nopython", "halt"} <= labels and text.count("\n") == text.count("\r\n") and "\r" not in text.replace("\r\n", ""), labels)
+          {"again", "end", "whole", "make", "nopython", "halt"} <= labels and text.count("\n") == text.count("\r\n") and "\r" not in text.replace("\r\n", ""), labels)
     check("...and the codes it reads are the supervisor's: RELOAD_EXIT starts it again at once, HALT_EXIT waits",
           ('if "%%CODE%%"=="%d" goto again' % RELOAD_EXIT) in text and ('if "%%CODE%%"=="%d" goto halt' % HALT_EXIT) in text)
 
