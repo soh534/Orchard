@@ -6444,7 +6444,7 @@ $("tradesList").addEventListener("click", e => {
   exitStack();
   row.dataset.tk = instrumentKey(row.dataset.tk, btShown.value && btShown.value.E);
   if (row.dataset.at != null) {                        // LEDGER row: an EVENT click — center the row's own candle (the buy's on BUY rows, the sell's on SELL rows) in the
-    const at0 = +row.dataset.at, v = viewAsk();
+    const at0 = +row.dataset.at, v = viewAsk();        // chart, PERIOD AND BARS UNTOUCHED (a click moves only the concerned moment; here:
     if (!v) { return; }
     navPush();                                         // an event deserves context on BOTH sides, so it lands centered rather than at the right edge like the as-of
     selectedTicker = row.dataset.tk; showPane("chart");   // clicks from the map/list). ⟨ returns to where you were.
@@ -6452,7 +6452,8 @@ $("tradesList").addEventListener("click", e => {
     return;
   }
   if (row.classList.contains("hrow")) { selectedTicker = row.dataset.tk; return; }   // basket holding: just pin its chart (no window to zoom)
-  // charts window to that place, without changing candle size or window width"): the same law as the ledger rows above - the trade's
+  // A TRADE ROW: the chart moves to the trade, nothing else moves (the window moves there, its candle size and width
+  // unchanged): the same law as the ledger rows above - the trade's
   // midpoint lands at the centre of the CURRENT span, the bars stay their size, the backtest's window and the scrubber are untouched, and
   // ⟨ returns to where you were. The trade-zoom (its own window, its ↩ back button, Esc) is retired.
   const mid = (+row.dataset.t0 + +row.dataset.t1) / 2, v = viewAsk();       // the view as it stands, before the name moves
@@ -6461,7 +6462,7 @@ $("tradesList").addEventListener("click", e => {
   selectedTicker = row.dataset.tk; showPane("chart");                       // show THIS trade's stock on the chart
   askWindow({ around: mid, ...v }, { auto: false, moved: true });           // the trade's middle moment at the window's middle, as wide as the view; the candle size as it is
 });
-stateNames({ panelOpen: false });
+stateNames({ panelOpen: false });  // the consolidated strategy side panel (readout + drawdowns + trades) — CLOSED by default; opens only by the dock tab, and the open state persists with the layout
 
 function populateStrategySelect() {                // the strategy picker lists the SERVER's registry (labels from /strategies) — filled once the metadata lands at boot, before the saved view restores its pick
   const cur = $("strategy").value; $("strategy").innerHTML = "";
@@ -6474,7 +6475,7 @@ function populateStrategySelect() {                // the strategy picker lists 
     const o = document.createElement("option"); o.value = k; o.textContent = s.label;
     $("strategy").appendChild(o);
   }
-  const own = Object.keys(_savedStrats).filter(n => isStrategyRecipe(_savedStrats[n]));
+  const own = Object.keys(_savedStrats).filter(n => isStrategyRecipe(_savedStrats[n]));   // THE STRATEGY ITSELF (2026-11-04: it only ran as a stock's Signal test, where the stock plays no part): every saved strategy is a pick of its own, on any chart; a saved rule is no strategy - it is added from the add row
   groupsInto($("strategy"), menu(savedSections(own, _savedMachine, "saved strategies", savedItem)), null);
   $("strategy").value = stratOf(cur) && [...$("strategy").options].some(o => o.value === cur) ? cur : "none";
 }
@@ -6485,7 +6486,7 @@ memory({ lastA: 0, lastB: 0 });   // the window before this move (for "fix perio
 stateNames({ _bkt: { t0: null, t1: null, res: "" } });   // the pane's window; res = the size its handles are laid at right now
 function bktRes() { return $("stockInterval").value; }
 function bktSlots() { const S = slotsOf(bktRes()); return S && S.n ? S : null; }   // the chart size's slots, or null while they land
-function bktWindow(S, res) {
+function bktWindow(S, res) {                      // THE PANE'S WINDOW AT A SIZE, FROM ITS MOMENTS (2026-11-03: 6M then Max with the pane open threw, the frame reading a handle laid at the size before: a slot the new size does not have): -> [its first slot, its last slot], both slots of this size, whichever order the page derives in. Until it is first laid it starts as the chart's
   const fresh = _bkt.t0 == null && _bkt.t1 == null && _bkt.res === "" && view && view.a != null;
   const t0 = fresh ? view.a : _bkt.t0, t1 = fresh ? (view.b === "live" ? null : view.b) : _bkt.t1;
   return [t0 == null ? 0 : Math.max(0, slotBegunBy(res, t0)), t1 == null ? S.n - 1 : Math.max(0, slotBegunBy(res, t1 - 1))];
@@ -6545,7 +6546,7 @@ $("fixPeriod").addEventListener("change", () => { lastA = +$("bktStart").value; 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
 const VIEW_IDS = ["sizeParamN", "colorParamN", "cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "tileRes", "colRes", "tileCrowdRes", "colCrowdRes", "egoRes", "rankRes", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmWinRes", "cmCad", "cluOrder", "measureAs", "mapUnheld", "mapAlone", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "cmCurRes", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "showNdq", "showSpy", "volDollar", "volOffex", "volEffort", "viewMode", "ownMode", "groupAvg", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
-  "indType", "indInput", "indWinOn", "indWin", "indCosts", "indCostPS", "indCostMin", "indCostSh", "indCostSlip", "indUnit", "indPeriod", "indSigma", "indTol", "indMode", "mapCurRes", "rankCurRes"];
+  "indType", "indInput", "indWinOn", "indWin", "indCosts", "indCostPS", "indCostMin", "indCostSh", "indCostSlip", "indUnit", "indPeriod", "indSigma", "indTol", "indMode", "mapCurRes", "rankCurRes"];   // THE ADD ROW REOPENS AS LEFT (it kept resetting to ATR - the row was the one control set outside the saved layout, so every refresh restored the select's first option)
 memory({ _viewStamp: 0 });   // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function viewOf() {                                // THE SAVED VIEW: every fact the layout carries across a refresh (the layout's versions read with it: a change made in place is a change)
   const v = {};
@@ -6575,7 +6576,7 @@ function writeView(json) {                         // the saved view written (it
   v._at = wallNow(); _viewStamp = v._at;
   try { localStorage.setItem(VIEWKEY, JSON.stringify(v)); } catch (e) {}
 }
-function saveView() { if (viewStood()) { writeView(JSON.stringify(viewOf())); } }
+function saveView() { if (viewStood()) { writeView(JSON.stringify(viewOf())); } }   // written now (the page hiding; the suite) - a page whose view never stood has none to write (a reload during its boot keeps the one written before)
 memory({ _saveT: null, _saveJ: null });   // the saved view's own memory: the facts waiting to be written, and the wait
 uiView("the saved view", () => viewStood() ? JSON.stringify(viewOf()) : null, J => {   // THE SAVED VIEW IS A VIEW: written half a second after the facts rest (a drag writes once)
   if (!J) { return; }
@@ -6583,9 +6584,11 @@ uiView("the saved view", () => viewStood() ? JSON.stringify(viewOf()) : null, J 
   if (!_saveT) { _saveT = setTimeout(() => { _saveT = null; writeView(_saveJ); }, 500); }
 });
 window.addEventListener("pagehide", () => { try { saveView(); } catch (e) {} });   // flush the debounce on refresh/close — otherwise the last ~500ms of view changes restore stale
+// A TAB THAT RELOADS COMES BACK AS IT LEFT (2026-11-10: a page moves to the release answering the port when its tab
 // goes hidden, and reloads at its first rest when told to): the tab keeps its own view, its place in the chart room and its unsaved work as it
 // leaves - the editor open, the name typed in its box, a mix's draft - and the page it reloads into takes them first (read once: a tab duplicated later opens from the
 // saved view, as a new tab does). The saved view is every tab's (the newest written); a tab's own is its own, so a hidden tab moving while
+// another is in use comes back as it was, not as the other.
 const TABKEY = "orchard.tab";
 function draftsOf() { return { ruleEd: _ruleEdId, saveName: { ..._saveName }, mixEd: _mixEd ? JSON.parse(JSON.stringify(_mixEd)) : null }; }   // the page's unsaved work: the strategy editor open, the name typed in its box, the mix editor's draft
 function draftsTake(d) {
@@ -6593,25 +6596,25 @@ function draftsTake(d) {
   for (const k of Object.keys(d.saveName || {})) { _saveName[k] = d.saveName[k]; }
   if (d.mixEd && d.mixEd.for === $("strategy").value) { _mixEd = d.mixEd; }   // the draft of the mix picked (the need keeps a draft for its pick)
 }
-function roomPlace() {
+function roomPlace() {                              // WHERE THE VIEW IS IN THE CHART ROOM: the chart at the room's top and how far into it (a stack re-ranks and re-lays as it lands - the chart is the fact, not the pixel), or the room's own offset while its top is above the charts (the editor); null at the room's top
   const room = $("stockRoom");
   if (!room || !room.scrollTop) { return null; }
   const top = room.getBoundingClientRect().top;
   for (const ch of _charts.values()) { if (!ch.box.isConnected) { continue; } const r = ch.box.getBoundingClientRect(); if (r.top <= top && r.bottom > top) { return { t: ch.t, off: Math.round(top - r.top) }; } }
   return { t: null, off: room.scrollTop };
 }
-memory({ _placeWant: null });
-frameEnd(() => {
+memory({ _placeWant: null });                       // the place in the room as the tab left it, held until the first move (or the list holds that chart no more)
+frameEnd(() => {                                    // THE PLACE, BACK AND HELD (2026-11-10): once the chart it was at stands in the list's final order (a stack's ranking landed), the room stands as far into it as it was, and stays there until the first move (the charts above it grow as their panes land, later than any rest of the page's: the browser's anchoring did not hold it - an XLE at 60 px came back as XLP at 171, 111 + 60 - and a release at the page's first rest let it slide after other work)
   const w = _placeWant; if (!w) { return; }
   const room = $("stockRoom"), M = chartListModel.value;
   if (w.t == null) { if (room.scrollHeight - room.clientHeight >= w.off && room.scrollTop !== w.off) { room.scrollTop = w.off; } return; }
   if (!M || !M.ranked) { return; }
-  if (!M.ordered.includes(w.t)) { _placeWant = null; return; }
+  if (!M.ordered.includes(w.t)) { _placeWant = null; return; }   // the list left holds that chart no more
   const ch = _charts.get(w.t); if (!ch || !ch.box.isConnected) { return; }
   const by = ch.box.getBoundingClientRect().top - room.getBoundingClientRect().top + w.off;
   if (Math.abs(by) >= 1) { room.scrollTop += by; }
 });
-for (const ev of ["pointerdown", "keydown", "touchstart"]) { document.addEventListener(ev, () => { _placeWant = null; }, { passive: true, capture: true }); }
+for (const ev of ["pointerdown", "keydown", "touchstart"]) { document.addEventListener(ev, () => { _placeWant = null; }, { passive: true, capture: true }); }   // the first move on the page lets it go (a key that scrolls the room, a drag of its bar, a click that charts another name)
 $("stockRoom").addEventListener("wheel", () => { _placeWant = null; }, { passive: true });
 window.addEventListener("pagehide", () => { try { if (viewStood()) { sessionStorage.setItem(TABKEY, JSON.stringify({ view: viewOf(), drafts: draftsOf(), place: roomPlace() })); } } catch (e) {} });
 function viewNow(v) {                              // A SAVED VIEW IN TODAY'S SETTINGS: the old lifelong entry is clusters over all history (the grouping the server reads the same); the cadence box off is the cadence none
@@ -6671,7 +6674,7 @@ function loadView(k) {
     const gone = SWING_STRATEGIES_GONE, left = (v.activeInds || []).filter(d => !gone.includes(d.key));   // SWING TURN AND SWING BREAK ARE A RULE'S MOMENTS (design log): a kept chip of the strategies that went is dropped on load, its reason said once
     if (left.length < (v.activeInds || []).length) { say("a swing turn / swing break chip was dropped: they are a rule's moments now - add the buy / sell rules on the swings indicator"); }
     activeInds = left;
-    for (const d of activeInds) { delete d.leg; delete d.room; delete d.roomBrk; }
+    for (const d of activeInds) { delete d.leg; delete d.room; delete d.roomBrk; }   // the leg gate is removed: a saved chip drops the field, its spec and label no longer carry it
     _indColorI = activeInds.length; _indSeq = activeInds.reduce((m, d) => Math.max(m, (d.id | 0) + 1), _indSeq);   // continue color + id sequence past restored indicators (so new ids don't collide with a saved signalIndId)
     const seen = new Set();                        // HEAL restored collisions: saved layouts carry colors assigned by the old blind cycle, so pickIndColor
     for (const d of activeInds) {                  // alone couldn't fix a refresh ("i just did a browser refresh and i still have two indicators of same
@@ -6694,7 +6697,7 @@ function loadView(k) {
   if ("signalExec" in v) { signalExec = v.signalExec; }
   if ("signalSide" in v) { signalSide = v.signalSide; }
   if (v._dockOpen && typeof v._dockOpen === "object") { _dockOpen = { map: v._dockOpen.map !== false, comove: !!v._dockOpen.comove, chart: !!v._dockOpen.chart, rank: !!v._dockOpen.rank, events: !!v._dockOpen.events, portfolio: !!v._dockOpen.portfolio, books: !!v._dockOpen.books, fund: !!v._dockOpen.fund }; }   // every persisted panel key must be restored here — fund was missing (added after this whitelist), so a saved-open Fundamentals tab silently closed on every refresh
-  if (v._dockTree && dockValid(v._dockTree, new Set())) { _dockTree = v._dockTree; }
+  if (v._dockTree && dockValid(v._dockTree, new Set())) { _dockTree = v._dockTree; }   // the layout as left (a malformed one: the default)
   if (typeof v.vpGutW === "number") { vpGutW = v.vpGutW; }
   if (v.yLock && typeof v.yLock.lo === "number" && v.yLock.tk) { yLock = v.yLock; $("yLockBtn").classList.add("on"); }
   if (v.barLock === true) { barLock = true; $("barLockBtn").classList.add("on"); }
@@ -6709,7 +6712,7 @@ function loadView(k) {
   if (v.chartView && typeof v.chartView === "object" && v.chartView.v && "a" in v.chartView.v && v.chartView.v.res) {   // the chart's window across refreshes ("live" follows new candles); one saved before the window was two moments is not converted - the default
     const s2 = v.chartView.v;
     _viewSig = "";
-    setView({ a: s2.a == null ? null : +s2.a, b: s2.b === "live" ? "live" : +s2.b, res: s2.res, period: s2.period || null, boot: false }, true);
+    setView({ a: s2.a == null ? null : +s2.a, b: s2.b === "live" ? "live" : +s2.b, res: s2.res, period: s2.period || null, boot: false }, true);   // THE VIEW AS LEFT: the default window is not asked (boot false - loadView runs before the boot's ask)
   }
   if (selectedTicker && !INSTR[selectedTicker]) {
     if (selectedTicker.startsWith("⌀")) { selectedTicker = null; }   // a saved ⌀-average can't be re-fetched — its membership was a click-time snapshot of a window; clear it instead of asking the dataset for "⌀…"
@@ -6717,7 +6720,7 @@ function loadView(k) {
   }
   if (typeof v.panelOpen === "boolean") { panelOpen = v.panelOpen; }
   if (typeof v._ledCap === "number" && v._ledCap >= 1) { _ledCap = v._ledCap; }
-  strategyChipsKept(); sigHideApply();
+  strategyChipsKept(); sigHideApply();                                        // the strategy's own chips as left
   lastA = +$("bktStart").value; lastB = +$("bktEnd").value;   // keep fix-period baseline consistent with the restored window (laid again when the slots land)
   if (tab && tab.drafts) { draftsTake(tab.drafts); }
   if (tab && tab.place) { _placeWant = tab.place; }
@@ -6728,14 +6731,14 @@ window.addEventListener("pagehide", () => { try { navigator.sendBeacon("/bye"); 
 
 // ===== Dock: VS-style panels (Phase 1: registry, tree, tabs, splitters, close, persistence) =====
 // ===== Rank panel: leaderboard over ITS OWN window (the rankWindow select — window-ownership design 2026-08-29) — S&P (PIT) + watchlist, or the WHOLE US market / a cap tier. Every row is SERVED (viz/derivations.py rankrows / marketrows / lemarows / offexrows / tape.setup_screen, through the List's one query (listGet)); the browser sorts, filters, formats and draws — it computes no metric. =====
-function rankCursor() { return paneT("rank"); }
+function rankCursor() { return paneT("rank"); }   // THE LIST'S OWN CURSOR: its moment
 function listModelOf() {                         // THE LIST'S MODEL: its rows over its own window as of its own cursor - plain data read from the landed reply, the query it reads declared (its need asks it), or what it waits for
   const F = listFrame.value;
   if (!F) { return null; }
   const { i, W, metric, dir, univ } = F, at = paneLabel("rank", i);
   const MINDV = 5;                                  // $5M/day floor for impact/depth — else "highest impact" is just the thinnest names by definition
   const mlabel = ($("rankMetric").selectedOptions[0] || { textContent: metric }).textContent.trim();
-  const asked = "the List: " + mlabel + " " + winWords(W) + " · " + ctlWords("rankUniv");
+  const asked = "the List: " + mlabel + " " + winWords(W) + " · " + ctlWords("rankUniv");   // WHAT WAS ASKED FOR, in the page's words for the List's controls: its measure, its window, its pool - the first words of its wait
   const inFlight = (what, ask) => ({ wait: { label: what }, ask });   // in flight, NAMED (what is ranked, over what, when): the List keeps its last table and its line says what comes - the server's real bar while the job reports
   const failed = (what, err, ask) => ({ info: what + " failed: " + err, rows: [], metric, asof: at, ask });
   if (metric === "setup") {                         // the SETUP SCREEN: names where the breakout detector is live at the slider date — the SERVER's detector over the same matrix (viz/tape.setup_screen via /setups); "broke" (act at next open) above "press" (actionable now)
@@ -6891,7 +6894,7 @@ uiView("the List's date", () => {                  // THE LIST'S DATE READOUT: t
   else { el.textContent = V.want; el.style.color = ""; }
 });
 uiView("the List's size menu", () => { const F = listFrame.value; return F ? fitAt("rankRes", "rankrows", "sp500", F.i, F.W) : null; }, f => { fitGrey("rankRes", f); });   // greyed where the server refuses the window
-function chartAtCursor(tk) {
+function chartAtCursor(tk) {                       // A CLICK CHARTS THE NAME, NOTHING ELSE (2026-10-09: only a hand on the chart or the shared date moves the window): a tile, a List row, a cluster or a basket's header changes what is charted - its period, its bar size and where it sits in time stay. The window lands on the new name where it is (re-derived from the one view, so loaded bars never move it)
   exitStack();
   selectedTicker = tk; _dockOpen.chart = true;
   _applyView();
@@ -7173,7 +7176,7 @@ uiView("the books", () => _dockOpen.books ? { d: _booksData, sent: _booksSent, e
   const trader = d.trader, traderWords = !trader ? "no trader round is known here - the command is taken when a trader runs" : trader.silent ? "the trader's last round marker is from " + trader.at.slice(11) + " (" + trader.phase + ") - it is not running; the command is taken when it is back" : "";   // THE TRADER'S LAST ROUND (served: its marker, silent by the supervisor's rule)
   const waiting = b => (b.pending || []).map(c => `<div class="bookwait" style="color:var(--amber);padding:2px 0" title="A COMMAND IS ANSWERED WHERE IT IS PRESSED (2026-12-12): given here, taken by the trader when it arrives - within seconds while the trader runs">${_cmdWords(c)} given ${c.at ? c.at.slice(11) : "at a moment not written"} · ${traderWords ? "waiting " + (c.waited_s == null ? "?" : c.waited_s) + " s · " + traderWords : "waiting for the trader, " + (c.waited_s == null ? "?" : c.waited_s) + " s"}</div>`).join("");
   const rowSaid = b => (V.err[b.name] ? `<div class="bookerr" style="color:var(--down);padding:2px 0">${V.err[b.name]}</div>` : "") + (V.taken[b.name] ? `<div class="booktaken" style="color:var(--up);padding:2px 0">${V.taken[b.name]}</div>` : "");
-  const capCtl = b => b.mirror_of ? `<span title="THE MIRROR HAS NO CONTROLS (2026-09-29): its allocation is its book's - a command to the paper book reaches its mirror">capital ${usd(b.capital)} <span style="color:var(--ink-6)">its book's</span></span>` : `<span title="THE ALLOCATION: set it here - it acts within a round (2026-09-29): the resting entries are re-sized now, every held name is resized at the next open; the difference enters or leaves the strategy's cash; the mirror follows">capital <input class="capbox" data-book="${b.name}" type="number" min="1" step="1000" value="${Math.round(b.capital)}" style="width:82px;font-size:11px;background:var(--control);color:var(--ink);border:1px solid var(--control-line);border-radius:3px;padding:0 4px"> <button style="font-size:10px;background:var(--control);color:var(--ink);border:1px solid var(--control-line);border-radius:3px;padding:0 6px;cursor:pointer" ${V.sent[b.name] ? "disabled " : ""}onclick="const v = +this.previousElementSibling.value; if (v > 0 && v !== Math.round(${b.capital})) { bookCmd('${b.name}', 'capital:' + v); }">${V.sent[b.name] && V.sent[b.name].cmd.startsWith("capital") ? "sent…" : "set"}</button></span>`;
+  const capCtl = b => b.mirror_of ? `<span title="THE MIRROR HAS NO CONTROLS (2026-09-29): its allocation is its book's - a command to the paper book reaches its mirror">capital ${usd(b.capital)} <span style="color:var(--ink-6)">its book's</span></span>` : `<span title="THE ALLOCATION: set it here - it acts within a round: the resting entries are re-sized now, every held name is resized at the next open; the difference enters or leaves the strategy's cash; the mirror follows">capital <input class="capbox" data-book="${b.name}" type="number" min="1" step="1000" value="${Math.round(b.capital)}" style="width:82px;font-size:11px;background:var(--control);color:var(--ink);border:1px solid var(--control-line);border-radius:3px;padding:0 4px"> <button style="font-size:10px;background:var(--control);color:var(--ink);border:1px solid var(--control-line);border-radius:3px;padding:0 6px;cursor:pointer" ${V.sent[b.name] ? "disabled " : ""}onclick="const v = +this.previousElementSibling.value; if (v > 0 && v !== Math.round(${b.capital})) { bookCmd('${b.name}', 'capital:' + v); }">${V.sent[b.name] && V.sent[b.name].cmd.startsWith("capital") ? "sent…" : "set"}</button></span>`;
   let html = "";
   for (const b of d.books) {
     const lvl = o => o.level != null ? o.level.toFixed(2) : (o.type === "MOO" ? "the open" : o.type === "MKT" ? "the market" : "from the fill");
@@ -7280,20 +7283,20 @@ setInterval(() => { if (paneShows("portfolio") && document.visibilityState === "
 // "who moves with whom", not "when". (The JS twin of the structure — _cmvCompute / cmvMedoid / _cmvLouvain —
 // was deleted 2026-08-18 after the in-page parity harness matched the served one bit for bit.)
 stateNames({ _cmvHover: -1 });                     // the clustering pane's object under the pointer (its index in the drawn hit list): the picture marks it and says what it is
-memory({ _cmvShown: null });
+memory({ _cmvShown: null });   // the LAST COMPLETE frame this pane painted: {sig, pos: Map(t -> {x,y,fill}), w, h}. THE FRAME ATOM's memory (structure + settled layout + colour paint TOGETHER or not at all, so colour never changes apart from position) and the TWEEN's departure point (dots travel from where they WERE to where they ARE, colour moving with them)
 memory({ _cmvTweenLive: 0 });   // deadline (performance.now() ms) until which a frame-transition tween owns the pixels: same-frame repaints (app renders, hover) must not tear it down into a snap. A DEADLINE, not a flag: rAF (and with it d3 transitions AND their end events) freezes in a hidden tab - a boolean stuck true would wedge the pane's repaints forever; the deadline expires on its own and the next repaint simply lands the final frame.
 function _cmvHash(t) {                             // FNV-1a over the ticker -> [0,1): the seed's jitter source. Same name, same nudge, every visit, every machine.
   let h = 2166136261;
   for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); }
   return ((h >>> 0) % 100000) / 100000;
 }
-derivedNames({ _mapSub: () => _dockOpen.map && (mapKind() === "tree" || mapKind() === "flat") });
-const _gsS = lazyStore(
+derivedNames({ _mapSub: () => _dockOpen.map && (mapKind() === "tree" || mapKind() === "flat") });   // the treemap shown, grouped by the tree: the clustering is the treemap's work only then (2026-09-02: a closed map was still clustering)
+const _gsS = lazyStore(                            // TERRITORY SCORES (every territory is an INSTRUMENT scored by the same
   (kind, sw, metric, j, w, set, res) => "/gderive?name=" + metric + "&kind=" + kind + "&" + structQ(sw) + "&b=" + j + "&" + (String(w)[0] === "@" ? "a=" + String(w).slice(1) : "win=" + encodeURIComponent(w)) + "&set=" + (set || "sp500") + (res ? "&res=" + encodeURIComponent(res) : ""),   // metric as its tiles) — /gderive per (partition = a structure {win, res, b} as structKey writes it, measure window, metric, size): comove.group_scores
   d => ({ undef: !!d.undef, how: d.how || null, values: d.values || {} }),   // how the territories took the measure: the composite, the members' sum or their mean (the legend's word, 2026-11-03)
   null, { of: "map" });                            // a landed score set is read by its address (the treemap's model)              // a landed score set is a frame input: repaint resolves the held frame
 function rawTree(nd) { markRaw(nd); for (const c of (nd.children || [])) { rawTree(c); } }   // a tree's nodes are data: compared by identity, never proxied
-function _cmvPulse(sel) {
+function _cmvPulse(sel) {                          // the pane's flicker = the tile's pulse on a circle (a flicker as the treemap's tile does — no ring, no persistent mark): three white beats, then the paint's own stroke returns
   if (sel.empty()) { return; }
   const s0 = sel.attr("stroke"), w0 = sel.attr("stroke-width");
   sel.raise();
