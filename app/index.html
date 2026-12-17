@@ -5037,7 +5037,7 @@ for (const [id, mode] of [["sectorsBtn", "sectors"], ["clustersBtn", "clusters"]
   $(id).addEventListener("click", () => {
     const off = stackMode === mode;
     stackMode = off ? "" : mode;
-    if (stackMode) { _dockOpen.chart = true; }     // the view lives in the chart area — opening it must SHOW it
+    if (stackMode) { showPane("chart"); }          // the view lives in the chart area — opening it must SHOW it
     _chartFallT = off && !selectedTicker ? held("SPY") : null;   // PRESSED OFF WITH NOTHING CHARTED: the chart area falls through to SPY's chart (the stuck-pane bug: the dead stack stayed on screen) - a fact of the intent, read by the chart's want and the dock alike
     
   });
@@ -5679,7 +5679,7 @@ $("indAdd").addEventListener("click", async () => {
   $("indDecides").style.display = "none";   // a refusal stands until the next add
   const greyed = [$("indType"), $("indInput"), $("indOn")].filter(el => el.style.display !== "none").map(el => el.selectedOptions[0]).find(o => o && o.disabled);
   if (greyed) { $("indDecides").style.display = ""; sayDecides(greyed.textContent.replace(/\s+/g, " ")); $("indDecides").style.color = tone("short"); return; }
-  if (addType().startsWith("mix:")) { if (!panelOpen) { $("dockStrat").click(); } $("strategy").value = addType(); setStrategy(addType()); return; }   // a saved mix: the Strategy pane runs it, and the chart draws its trades on the charted name
+  if (addType().startsWith("mix:")) { showPane("strategy"); $("strategy").value = addType(); setStrategy(addType()); return; }   // a saved mix: the Strategy pane runs it, and the chart draws its trades on the charted name
   if (addType().startsWith("saved:")) { const d = savedChip(addType().slice(6)); if (d.key === "strategy") { viewStrategy(d); } else if (d.hide && !d.sigHid) { d.hide = false; } return; }   // A SAVED RULE: the one on the chart, shown, else added with its indicators (reused where the chart has them) and its lines; A SAVED STRATEGY: its rule and its strategy chip, on view
   if (addType() === "sweff" && !$("indSwSrc").value) { return; }   // no swings chip chosen: nothing to measure
   if (addType() === "ratio" && (!$("indRatA").value || !$("indRatB").value)) { return; }   // a ratio needs both sides
@@ -6015,7 +6015,7 @@ function sigHideApply() {
 }
 function viewStrategy(d) {                         // VIEWING A STRATEGY IS ONE ACT WITH ONE OWNER: added from the add row, a saved one picked in the add row or in the Strategy pane - the Strategy pane shows its book, the chart area the stack of every name it traded in the visible period; one strategy on view at a time
   if (!d) { return; }
-  if (!panelOpen) { $("dockStrat").click(); }
+  showPane("strategy");                            // the pane on the screen whatever it was: closed, behind another tab, in front
   setSignalInd(d.id);
   setStrategy("signal");
 }
@@ -6120,7 +6120,7 @@ $("mixEd").addEventListener("click", async e => {
       const j = await askServer("/books/new?mix=" + encodeURIComponent(m.name.trim()) + "&capital=" + encodeURIComponent(m.bookCapital == null ? 100000 : m.bookCapital) + "&mode=" + encodeURIComponent(m.bookMode || "ibkr-paper"), { method: "POST" }).then(r => r.json());
       if (j.error) { _mixSay = j.error; return; }
       _mixSay = "paper book " + j.name + " - " + j.note;
-      _dockOpen.books = true; _dockFocusPanel = "books"; fetchBooks(true);
+      showPane("books"); fetchBooks(true);
     } catch (ex) { _mixSay = String(ex); }
     return;
   }
@@ -6443,7 +6443,7 @@ $("tradesList").addEventListener("click", e => {
     const at0 = +row.dataset.at, v = viewAsk();
     if (!v) { return; }
     navPush();                                         // an event deserves context on BOTH sides, so it lands centered rather than at the right edge like the as-of
-    selectedTicker = row.dataset.tk; _dockOpen.chart = true;   // clicks from the map/list). ⟨ returns to where you were.
+    selectedTicker = row.dataset.tk; showPane("chart");   // clicks from the map/list). ⟨ returns to where you were.
     askWindow({ around: at0, ...v }, { auto: false, moved: true });   // the event's candle at the window's middle, as wide as the view; the candle size as it is
     return;
   }
@@ -6454,7 +6454,7 @@ $("tradesList").addEventListener("click", e => {
   const mid = (+row.dataset.t0 + +row.dataset.t1) / 2, v = viewAsk();       // the view as it stands, before the name moves
   if (!v) { return; }
   navPush();
-  selectedTicker = row.dataset.tk; _dockOpen.chart = true;                  // show THIS trade's stock on the chart
+  selectedTicker = row.dataset.tk; showPane("chart");                       // show THIS trade's stock on the chart
   askWindow({ around: mid, ...v }, { auto: false, moved: true });           // the trade's middle moment at the window's middle, as wide as the view; the candle size as it is
 });
 stateNames({ panelOpen: false });
@@ -7524,6 +7524,7 @@ bindComove($("comovemap"));
 const DOCK_PANELS = { map: { title: "Treemap", empty: "" }, comove: { title: "Clustering", empty: "" }, chart: { title: "Chart", empty: "click a stock to chart it" }, strategy: { title: "Strategy", empty: "" },
                       rank: { title: "List", empty: "" }, events: { title: "Events", empty: "" }, portfolio: { title: "Portfolio", empty: "" }, books: { title: "Books", empty: "" },
                       fund: { title: "Fundamentals", empty: "click a stock, then Fund — quarterly net-income anatomy" } };
+const DOCK_BTN = { map: "dockMap", comove: "dockComove", chart: "dockChart", rank: "dockRank", events: "dockEvents", portfolio: "dockPort", books: "dockBooks", fund: "dockFund", strategy: "dockStrat" };   // each pane's button in the dock bar
 const DOCK_EL = { map: () => $("mappane"), comove: () => $("comovepane"), chart: () => $("stockpane"), strategy: () => $("side"), rank: () => $("rankpane"), events: () => $("eventspane"), portfolio: () => $("portpane"), books: () => $("bookspane"), fund: () => $("fundpane") };   // map/comove park their whole PANE (control strip + svg travel together)
 stateNames({ _dockOpen: { map: true, comove: false, chart: false, rank: false, events: false, portfolio: false, books: false, fund: false } });     // presence of the dockable panels (strategy presence = showSide); persisted - STATE: the treemap's frame and every pane's view read it
 const FOLDS = { map: "mappane", comove: "comovepane", chart: "stockpane" };   // the panes whose controls fold (2026-10-07)
@@ -7703,10 +7704,26 @@ uiView("the dock", () => {                         // THE DOCK, drawn when the l
   _dockShown = dockVisible(V.tree, V.open); renderDock();
 });
 uiView("the dock's buttons", () => dockPresent.value, V => {   // each view button lit while its pane is present
-  $("dockMap").classList.toggle("on", V.map); $("dockComove").classList.toggle("on", V.comove); $("dockFund").classList.toggle("on", V.fund);
-  $("dockChart").classList.toggle("on", V.chart); $("dockRank").classList.toggle("on", V.rank); $("dockEvents").classList.toggle("on", V.events);
-  $("dockPort").classList.toggle("on", V.portfolio); $("dockBooks").classList.toggle("on", V.books); $("dockStrat").classList.toggle("on", V.strategy);
+  for (const [pid, id] of Object.entries(DOCK_BTN)) { $(id).classList.toggle("on", V[pid]); }
 });
+function paneFront(pid) {                          // THE PANE IS ON THE SCREEN: present, and the tab its stack draws (dockVisible: a stack whose stored tab is closed draws its first open one); a pane not placed yet is placed and drawn by the dock's rule
+  const open = dockPresent.value;
+  if (!open[pid]) { return false; }
+  void _dockVer;                                   // a tab's click moves the stack in place
+  const f = _dockTree ? dockFind(_dockTree, pid) : null;
+  if (!f) { return true; }
+  const v = dockVisible(f.stack, open);
+  return v.panels[v.active] === pid;
+}
+function showPane(pid) {                           // SHOW THIS PANE, THE ONE WRITER OF "A PANE ON THE SCREEN": present and fronted whatever state it was in - closed, behind another tab, in front - and never closed. The act of looking at a pane alone calls it (a dock button, a strategy viewed, a trade's row clicked); a view restored, a poll or a landing never does, so no pane comes to the front by itself
+  if (pid === "strategy") { panelOpen = true; sigHideApply(); }   // the Strategy pane's presence is panelOpen (the test's borrowed chip hides while it is present)
+  else { _dockOpen[pid] = true; }
+  _dockFocusPanel = pid;                           // the dock's rule fronts it (placing it first when it was never placed) and clears the ask
+}
+function dockButton(pid) {                         // A DOCK BUTTON: the pane on the screen -> closed; closed or behind another tab -> shown (a toggle of presence alone closed a pane the person could not see)
+  if (paneFront(pid)) { closePanel(pid); }
+  else { showPane(pid); }
+}
 function layWhole(kids, shares, horiz) {         // A SHARE OF A BOX IS LAID ON WHOLE PIXELS: the kids grow by their shares to fill the space they share, then each takes the whole pixels between its rounded edges - the edges of a box and of what it scrolls are then one number for the browser and the layout alike
   if (!kids.length) { return; }
   kids.forEach((k, i) => { k.style.flex = shares[i] + " 1 0"; });
@@ -7871,17 +7888,10 @@ function closePanel(id) {
   else if (id === "fund") { _dockOpen.fund = false; }
   
 }
-$("dockMap").addEventListener("click", () => { _dockOpen.map = !_dockOpen.map; if (_dockOpen.map) { _dockFocusPanel = "map"; } });
-$("dockComove").addEventListener("click", () => { _dockOpen.comove = !_dockOpen.comove; if (_dockOpen.comove) { _dockFocusPanel = "comove"; } });
-$("dockChart").addEventListener("click", () => { _dockOpen.chart = !_dockOpen.chart; if (!_dockOpen.chart) { selectedTicker = null; } });
-$("dockRank").addEventListener("click", () => { _dockOpen.rank = !_dockOpen.rank; if (_dockOpen.rank) { _dockFocusPanel = "rank"; } });
-$("dockEvents").addEventListener("click", () => { _dockOpen.events = !_dockOpen.events; if (_dockOpen.events) { _dockFocusPanel = "events"; } });
-$("dockPort").addEventListener("click", () => { _dockOpen.portfolio = !_dockOpen.portfolio; if (_dockOpen.portfolio) { _dockFocusPanel = "portfolio"; } });
-$("dockBooks").addEventListener("click", () => { _dockOpen.books = !_dockOpen.books; if (_dockOpen.books) { _dockFocusPanel = "books"; } });
+for (const [pid, id] of Object.entries(DOCK_BTN)) { $(id).addEventListener("click", () => dockButton(pid)); }
 $("booksRefresh").addEventListener("click", () => fetchBooks(true));
 $("dockReset").addEventListener("click", () => { _dockTree = null; _dockVer++; });   // the default layout again
 setInterval(() => { if (paneShows("books") && !document.hidden && !_booksBusy) { if (wallNow() - _booksAt >= 30000) { fetchBooks(true); } else if (_booksWaiting(_booksData)) { fetchBooks(true, true); } } }, 1000);
-$("dockFund").addEventListener("click", () => { _dockOpen.fund = !_dockOpen.fund; if (_dockOpen.fund) { _dockFocusPanel = "fund"; } });
 stateNames({ _hdrCompact: false });               // THE COMPACT HEADER: the charts get the height (see the CSS block for the why)
 $("hdrClps").addEventListener("click", () => { _hdrCompact = !_hdrCompact; });
 uiView("the header's size", () => _hdrCompact, on => {
@@ -7901,12 +7911,6 @@ if (new URLSearchParams(location.search).has("flickertrap")) {   // dev tripwire
     if (m.type === "childList" && (m.target.id === "dock" || (m.target.classList && m.target.classList.contains("dtabs")))) { console.trace("[flickertrap] dock DOM rebuilt (tabs recreated) @" + (performance.now() / 1000).toFixed(1) + "s"); }
   } }).observe($("dock"), { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
 }
-$("dockStrat").addEventListener("click", () => {   // open -> front it; open-but-buried -> front it (blind-toggling here CLOSED a buried panel); front -> close
-  if (!panelOpen) { panelOpen = true; _dockFocusPanel = "strategy"; }
-  else if ($("side").offsetParent == null) { _dockFocusPanel = "strategy"; }   // buried behind another tab: fronted
-  else { panelOpen = false; }
-  sigHideApply(); 
-});
 
 stateNames({ _curTouch: "slider" });              // which pane's cursor was set most recently (by hand or by the play loop): the timeline's mark is its moment
 uiView("the timeline's mark", () => {
