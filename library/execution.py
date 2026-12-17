@@ -1,4 +1,4 @@
-"""HOW A STRATEGY'S WANTS BECOME ORDERS (2026-10-01): entries, exits and stops are concepts apart from any strategy; a strategy
+"""HOW A STRATEGY'S WANTS BECOME ORDERS: entries, exits and stops are concepts apart from any strategy; a strategy
 CHOOSES them, and the choices are part of what the strategy is - the chart draws it, the engine validates it and the paper book trades it
 with the same choices. Their decision times dictate what the strategy may read, and only consistent choices can be made. A strategy
 states ONLY THE CHOICES THAT APPLY TO IT: a choice its other choices settle is not part of its definition.
@@ -29,7 +29,7 @@ Where the candle ends a session, next_open is the next session's opening auction
 market-on-close, sent before the exchange's cutoff); inside a session - an intraday candle - next_open is a market order at the candle's end
 (the next print) and at_close a market order a minute before it.
 
-EACH LINE ITS OWN (2026-10-17): a strategy's buy lines and sell lines each state their
+EACH LINE ITS OWN: a strategy's buy lines and sell lines each state their
 kind - a stop sold at the next open beside a target resting at its level. The law is the same over lines (check_lines): every kind from
 its list, ONE decision moment for the whole strategy (no line at the next open beside one at the close; resting fits either), resting only
 for a line with a level known before the candle trades, an end input only at the next open, the unclear minute stated exactly when an exit
@@ -59,7 +59,7 @@ END_INPUT = "this line reads a candle's end: it acts at the next open only"
 STOPS = ("trailing", "replaced")
 UNCLEARS = ("hit", "missed")
 ENGINE_UNCLEAR = {"hit": "stopped", "missed": "held"}             # the matcher's setting for an unclear candle of the finest prices
-MARGIN = XT.size_of("1m")[1].length
+MARGIN = XT.size_of("1m")[1].length                              # at_close decides a minute before the order must go (15:49 before a 15:50 cutoff: the prices through the minute before)
 
 WORDS = {
     ("entry", "resting"): "resting buy at the level",

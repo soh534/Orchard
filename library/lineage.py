@@ -1,4 +1,5 @@
-"""THE LINEAGE: A CLUSTER FOLLOWED THROUGH THE PERIODS OF ITS CADENCE (2026-10-30). A clustering with a cadence is a sequence of trees, one born at the close of each cadence slot. A LINEAGE is a
+"""THE LINEAGE: A CLUSTER FOLLOWED THROUGH THE PERIODS OF ITS CADENCE (a cluster's own line on the price chart: a calculated QQQ or XLE).
+A clustering with a cadence is a sequence of trees, one born at the close of each cadence slot. A LINEAGE is a
 circle followed through them: at each birth the circle sharing the most members with it continues it - the treemap's own identification
 rule (comove._wt_lineage_match: the mutual largest share of the union; a split's larger fragment keeps the seat, the smaller is born) - so
 a lineage is born at its first period and ends at the first birth where no circle continues it. Its members in a period are the circle's
@@ -11,7 +12,7 @@ the treemap and the stack.
   every candle of the clustering's size - the step from one candle's end to the next is the mean of close / previous close over the
   members of the period IN FORCE WHEN THE CANDLE BEGAN (the last birth at or before its start), priced at both (fewer than two: no step) -
   so the members chosen at a re-forming close take effect from the next candle, never the one that ended at that close (A LINEAGE'S
-  MEMBERS TAKE EFFECT FROM THE CANDLE AFTER THE RE-FORMING, 2026-10-31, the question whether the lines are causal: the engine's own law,
+  MEMBERS TAKE EFFECT FROM THE CANDLE AFTER THE RE-FORMING, so the lines are causal: the engine's own law,
   the orders for candle i from the state at candle i-1's close - a member nobody could have held through a candle earns nothing in it);
   the whole path scaled to 100 at the candle holding its first birth; before the first birth the line
   carries its past with its first members, as a circle's line does (prices before the lineage existed are not forward-looking, only
@@ -200,7 +201,7 @@ def _save(path, T):
 
 class Ahead:
     """THE WALKER OWNS ITS HELPERS (2026-11-16): the trees of the births ahead of a walk are made side by side by processes the walker starts
-    itself, each its child, standing below normal under a walker of the person's or of the landing's and as a session's own under a session's walker (env.at_most),
+    itself, each its child, standing below normal under a walker of the user's or of the landing's and as a session's own under a session's walker (env.at_most),
     each making and keeping a tree by its structure and nothing else (comove.make_trees). THE COUNT FOLLOWS THE WALK, NOT THE MACHINE: one
     helper starts with the walk; one more starts only when the walker has reached a birth whose tree has not landed (it waited), every helper
     started so far has delivered a tree (a start-up is not hunger) and they are fewer than the machine's cores - none while made trees wait
@@ -987,7 +988,7 @@ def member_line(g, lid, spec, X, parts):
 
 
 def rank_table(g, avg, spec, parts=_c.SESSION):
-    """THE LIFELONG CLUSTERS' PLACES BY A LINE (2026-11-02, a strategy that buys and sells lifelong clusters - the QQQ / XLE leader made
+    """THE LIFELONG CLUSTERS' PLACES BY A LINE (for a strategy that buys and sells lifelong clusters - the QQQ / XLE leader made
     general): at each candle of the clustering's size the lineages alive then - born at or before its start, not ended by its end - ordered
     by the latest value of `spec` computed on each one's own line (its closes alone: indicators.line_values); a place is 1 + the count of
     larger values (equals share the better place: 1, 2, 2, 4), from the bottom 1 + the count of smaller (group_facts.place_among); NaN
@@ -1496,7 +1497,7 @@ def _selftest():
               "    print('a line that is no answer'); print('TREE ' + line.strip(), flush=True)\n") % ((os.path.dirname(os.path.abspath(__file__)),) + (hd,) * 4)
     Ahead.CMD = [sys.executable, "-c", helper]
     stood = os.environ.get("ORCHARD_PRIORITY")
-    os.environ["ORCHARD_PRIORITY"] = _env.FOREGROUND
+    os.environ["ORCHARD_PRIORITY"] = _env.FOREGROUND                  # a walker that answers the user: its helpers stand below it all the same
     cores = os.cpu_count() or 1
     T_ = __import__("time")
     try:
@@ -1512,7 +1513,7 @@ def _selftest():
         whole = [q for p in ah.procs for q in _procs.tree(_procs.of(p.pid))]   # each helper and what it started (a venv's python.exe starts the interpreter as its child)
         classes = [open(os.path.join(hd, f)).read() for f in os.listdir(hd) if f.isdigit()]
         ah.stop()
-        chk("THE HELPERS' COUNT FOLLOWS THE WALK: a walker far faster than its helpers grows them one at a time, each after every one before it delivered, to the machine's cores and no further; each below normal under a walker of the person's; stopped, none runs",
+        chk("THE HELPERS' COUNT FOLLOWS THE WALK: a walker far faster than its helpers grows them one at a time, each after every one before it delivered, to the machine's cores and no further; each below normal under a walker of the user's; stopped, none runs",
             len(ah.procs) == cores and all(ah.done[k].is_set() for k in range(b)) and len(classes) == cores and all(c in ("16384", "0") for c in classes) and whole and not _procs.alive(whole),
             (len(ah.procs), cores, b, classes[:3]))
         seen = set(os.listdir(hd))

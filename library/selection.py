@@ -1,9 +1,8 @@
-"""THE SELECTION LAYER (2026-10-08: model the world, then make wrong impossible): a group of names a strategy trades -
+"""THE SELECTION LAYER (model the world, then make wrong impossible): a group of names a strategy trades -
 a ranked basket, a co-move cluster, a GICS sector - is a FACT born at a moment: the top names by a measure, a node of the clustering, a
 sector's members, each of the universe as it stood then. It enters as its RECIPE and is computed here inside the world as of the
 moment it is chosen from (dataset_query.world_at, the world as known then, handed down as a value): nothing after that moment can reach it - not checked, impossible. The page names
-the recipe; it never hands over a list of names. EVERYTHING IS A POINT IN TIME (2026-10-11) AND ONE RULE AT EVERY SIZE
-(2026-10-13, step 4b): the recipe names a MOMENT (`as_of`, epoch ms) and a CANDLE SIZE (`res`, the candles it is chosen from); the
+the recipe; it never hands over a list of names. EVERYTHING IS A POINT IN TIME AND ONE RULE AT EVERY SIZE: the recipe names a MOMENT (`as_of`, epoch ms) and a CANDLE SIZE (`res`, the candles it is chosen from); the
 group is chosen from the candles of that size ENDED by the moment (a candle is known once it has ended - chosen), it exists from that
 moment (born - never stamped at a close), and it is bought at the open of the first candle of that size beginning at or after it (bought).
 
@@ -87,7 +86,7 @@ def check(r):
         except ValueError:
             raise ValueError("a %s recipe's window is a count of candles of its size (21, 126 ..) and its size a candle size: window %r, res %r" % (r["kind"], r["window"], r.get("res")))
     try:
-        XT.size_of(str(r["res"]))
+        XT.size_of(str(r["res"]))                                          # the candles the group is chosen from: the measure's or the clustering's, a sector's the pane's
     except ValueError:
         raise ValueError("a %s recipe's res is a candle size (1D, 15m ..): %r" % (r["kind"], r["res"]))
     if isinstance(r["as_of"], bool) or not isinstance(r["as_of"], int):
@@ -105,7 +104,7 @@ def chosen(recipe):
 
 def bought(recipe):
     """THE START OF THE CANDLE THE GROUP IS BOUGHT AT THE OPEN OF (nanoseconds): the first candle of its size beginning at or after its
-    moment (a candle under way at the
+    moment, whatever candle the basket was built from (a candle under way at the
     moment has opened already). It may lie ahead of the clock: nothing is bought yet."""
     r = check(recipe)
     got = XT.begun_from(XT.Calendar.xnys(), int(r["as_of"]) * 1_000_000, str(r["res"]), _c.SESSION)
@@ -252,7 +251,7 @@ def _members(recipe):
             import comove as cm
             S = cm.Struct(r["set"], dq.FLOOR, r["res"], r["window"], int(r["as_of"]) * 1_000_000)   # the structure the pane showed: its set over its window of its candles ending at the recipe's moment, in the world as it stood then
             tree = cm.world_tree(S)
-            if r.get("tree") is not None and tree.get("key") != r["tree"]:
+            if r.get("tree") is not None and tree.get("key") != r["tree"]:   # A CIRCLE IS (ITS TREE'S KEY, A NODE ID): a node id means nothing outside the tree it was cut in; the key is the hash of the tree's inputs, so another key is another tree
                 raise ValueError("the box's clustering is not the clustering this moment's world gives (the tree's key moved: the world's facts changed under the page) - reload the page")
             nd = _node(tree["root"], r["node"])
             if nd is None:

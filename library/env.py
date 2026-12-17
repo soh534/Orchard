@@ -14,7 +14,7 @@ import os
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 
 FOREGROUND, BACKGROUND, SESSION = "foreground", "background", "session"
-STANDINGS = (FOREGROUND, BACKGROUND, SESSION)
+STANDINGS = (FOREGROUND, BACKGROUND, SESSION)            # THE MACHINE'S WORK STANDS IN AN ORDER: the user's (the servers on screen: the release on the app's port, the dev server), the landing's (the supervisor's own work: gate, warm, refresh, trader), a session's own (anything nobody named)
 _CLASS = {FOREGROUND: 0x20, BACKGROUND: 0x4000, SESSION: 0x40}   # NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS, IDLE_PRIORITY_CLASS
 _MEMORY = {FOREGROUND: 5, BACKGROUND: 5, SESSION: 2}             # MEMORY_PRIORITY_NORMAL, MEMORY_PRIORITY_LOW
 _IO = {FOREGROUND: 2, BACKGROUND: 2, SESSION: 1}                 # IoPriorityNormal, IoPriorityLow (IO_PRIORITY_HINT)
@@ -57,7 +57,7 @@ def _throttling(control=0, state=0):
 def stand_as(standing):
     """THE MACHINE'S WORK STANDS IN AN ORDER, AND THE SYSTEM KEEPS IT. A gate's verdict leans on time, so whatever runs beside it can bend it; a lock would make every
     session wait through every gate, and a one-off measure has no single entry to lock. The machine knows whose work a process is, and Windows enforces an order of
-    classes, so the order is the classes': FOREGROUND, the servers a person looks at - the release on its port and the dev server (normal); BACKGROUND, the landing's and the machine's own - the supervisor, its gate
+    classes, so the order is the classes': FOREGROUND, the servers on screen - the release on the app's port and the dev server (normal); BACKGROUND, the landing's and the machine's own - the supervisor, its gate
     and warm, the refresh, the trader, everything they start (below normal); SESSION, a session's own - every suite, rig, measure, walker and helper
     a session starts, and every process nobody named (idle). A process stands where the one that started it says (ORCHARD_PRIORITY), and says it on to what it
     starts (the variable is set here, so its children stand with it unless they are named otherwise). The system keeps the order on all three of what a process
@@ -70,7 +70,7 @@ def stand_as(standing):
     above what it inherited takes its standing whole. Not Windows' background mode: its very low disk priority made a lineage rig of 2 s take 144 s and the size
     rig 605 s on an idle machine; low is the level beside it, and the idle class yields only to work that is ready.
     A release beside the one answering waits in the background until it takes the port (serve.py's /landing?do=foreground).
-    NOT SLOWED FOR EFFICIENCY: Windows may run a windowless process it judges in the background as EcoQoS - on the efficiency cores, at a lower clock - whatever its class, the release on its port
+    NOT SLOWED FOR EFFICIENCY: Windows may run a windowless process it judges in the background as EcoQoS - on the efficiency cores, at a lower clock - whatever its class, the release on the app's port
     included: a pairs mix's Strategy pane run took 3.3 s of the processor in a server's child and 1.5 s once the child said it was not to be throttled (pinned to the performance cores, 1.85 s), and
     the warm compared a new release's work and the old one's each at whatever speed it was given. So every process says, beside its class, that it runs at full speed: who yields is the class alone.
     WHAT THE ORDER DOES NOT REMOVE: a lower process holding a lock a higher one wants (a sweep's, the standing server's) makes the higher one wait on it
@@ -100,7 +100,7 @@ def stand_as(standing):
 
 
 def at_most(cap):
-    """This process's standing, no higher than `cap` in the order (the person's, the landing's, a session's): what a process names its helpers so they never stand
+    """This process's standing, no higher than `cap` in the order (the user's, the landing's, a session's): what a process names its helpers so they never stand
     above it nor above the cap - a session's walker's helpers are a session's own."""
     me = os.environ.get("ORCHARD_PRIORITY") or SESSION
     return STANDINGS[max(STANDINGS.index(me), STANDINGS.index(cap))]
@@ -255,7 +255,7 @@ def _selftest():
         S, B, F = ["64", "2", "1", "True"], ["16384", "5", "2", "True"], ["32", "5", "2", "True"]
         nobody, landing, own = got(read, bare), got(read, dict(bare, ORCHARD_PRIORITY="background")), got(read, dict(bare, ORCHARD_PRIORITY="foreground"))
         chk("A PROCESS NOBODY NAMED STANDS LOWEST, ON ALL THREE: the idle class, memory priority low, I/O priority low, as the system reads them back; one named the landing's stands below normal "
-            "and one named the person's normal, both with normal memory and I/O; each says it runs at full speed", nobody == S and landing == B and own == F, (nobody, landing, own))
+            "and one named the user's normal, both with normal memory and I/O; each says it runs at full speed", nobody == S and landing == B and own == F, (nobody, landing, own))
         quiet_s, quiet_b = got(under(raw, None), bare), got(under(raw, None), dict(bare, ORCHARD_PRIORITY="background"))
         chk("A SESSION'S WHOLE TREE STANDS WITH IT: what a process nobody named starts, never reading this module (a browser, git, ffmpeg), reads the idle class and the low memory and I/O "
             "priority back (Windows hands all three down); under the landing's it reads below normal and normal", quiet_s == S[:3] and quiet_b == B[:3], (quiet_s, quiet_b))

@@ -14,7 +14,7 @@ THE CALENDAR (2026-10-02): the exchange's own (exchange_time - XNYS: holidays an
 session closed. Whether Polygon has POSTED a session is the feed's own answer, asked when the store fetches it: a session at the end
 the feed has not posted yet is AWAITING THE FEED - it neither blocks a build nor counts as missing, and is asked again after
 UNPOSTED_COOLDOWN; a session the feed has posted but the store lacks, or any hole, is MISSING. THE STATES OF A SESSION THE ARCHIVE DOES
-NOT HOLD are derived from that call (2026-12-15), each from the calendar, the instance's now, the archive and the feed's answer on
+NOT HOLD are derived from that state (2026-12-15), each from the calendar, the instance's now, the archive and the feed's answer on
 record (FEED_ANSWERS) - never from what one process remembers: a session closed and not yet settled (candles_archive.settled_at, the one
 definition) is NOT SETTLED - not expected, nothing asks it; after the last session held, a settled one with no answer on record is NOT
 ASKED YET (due since its settling), one the feed answered "not posted" at T is AWAITING THE FEED - neither blocks a build, which goes
@@ -538,6 +538,7 @@ def _sync(progress, root, fetch, now, target, ref_root, arch):
         if not errs:
             fileio.write_json(root / "settle.json", {"last": now.isoformat(timespec="seconds"), "window": RESETTLE_WINDOW})
 
+    # 3b. ASKED AGAIN, THE WHOLE MARKET'S OLDER SESSIONS (Polygon revises candles after the fact): a session last asked
     #     more than RECHECK_DAYS ago is asked again (candle_work's OLD kind, one ask a session). The newest are step 3's.
     if not rep["aborted"] and held:
         due = [w[1] for w in candle_work("1day", [(pf.MARKET, START, max(held))], arch, kinds=("old",))]
@@ -623,7 +624,7 @@ def _keep_day(fetch, date, arch):
 
 def candle_work(size, stretches, arch=None, now_t=None, cal=None, now_s=None, kinds=("missing", "recent", "old")):
     """WHAT MUST BE ASKED (2026-10-08, the contract the sessions have: expected - present = the work; and candles are checked
-    periodically and updated): for each (scope, first, last) stretch - a security as Polygon names it (or the whole market) and the dates
+    periodically, as Polygon revises them): for each (scope, first, last) stretch - a security as Polygon names it (or the whole market) and the dates
     it carried that name - over its sessions from max(first, START) to last whose data has ended (candles_archive.settled_at):
       1. MISSING - the sessions no reply holds settled, newest months first;
       2. RECENT - the newest RECHECK_RECENT sessions of the calendar, last asked more than RECHECK_RECENT_S ago, asked again as one;
@@ -716,7 +717,7 @@ def live_feed(cal=None, fetch=None, piece=_unasked):
 
 
 def live_tail(size, scope, cal=None, fetch=None):
-    """THE SESSION UNDER WAY INTO THE STORE (2026-10-13: the feed's reply received and added to the one format, read by the
+    """THE SESSION UNDER WAY INTO THE STORE (the feed's reply received and added to the one format, read by the
     lowest level): today's candles of a record asked of the feed by the name's own - and written as the file's tail (candle_store.tail), replaced by the next ask and finally by the settled rows (a record kept as whole-market replies is the market's one
     reply's: live_market, asked here never). The
     reply reaches as far as the ask moment less the feed's delay, or its last candle's end when that is earlier. -> the count of candles laid; the Unread
@@ -1081,6 +1082,7 @@ def _selftest():
         got = sorted(c[1] for c in fk.calls if c[0] == "grouped")
         if [d for d in got if d not in have] != [d for d in S if d not in have] or rep["missing"] != 0:
             fails.append(f"resume requested {got} instead of the {12 - len(have)} remaining")
+        # (d) THE STATES OF A SESSION THE ARCHIVE DOES NOT HOLD (derived from AWAITING THE FEED), the clock set as the rigs pin it (exchange_time._PINNED):
         #     closed and not settled - not expected, not asked, the build through the session before; settled and not asked - due since its
         #     settling, blocking nothing; asked and not posted - the feed's answer on record, read by a SECOND process as awaiting, not re-asked
         #     inside its cooldown; posted later - held, and its "not posted" leaves the record
@@ -1179,6 +1181,7 @@ def _selftest():
         rep = sync_candles("1minute", [("CCC", S2[0], S2[-1])], arch=arch2, fetch=fk)
         if [c[2:] for c in fk.calls if c[0] == "candles"] != [("CCC", S2[-1], S2[-1])]:
             fails.append(f"a session asked inside its hours was not asked again once its data ended: {[c[2:] for c in fk.calls if c[0] == 'candles']}")
+        # (m) ASKED AGAIN (Polygon revises candles after the fact): 31 days on, every month is asked again once, the
         #     unchanged answers kept as confirmations (no candles stored twice) and nothing asked the next pass; the newest sessions of the
         #     calendar are asked again as one ask once an hour has passed, a changed answer kept as a frame
         t_now = time.time()

@@ -1,4 +1,4 @@
-"""THE MIX (2026-10-24; the design accepted 2026-10-20 and the calls of 10-24): several saved strategies run together - each a
+"""THE MIX: several saved strategies run together - each a
 SLEEVE given an ALLOCATION of the mix's equity; RESET to the allocations at the first candle of each month, or never; BORROWING charged on
 the net debit - the money in positions beyond the equity - by the time elapsed, when the allocations sum past one; idle cash earning
 nothing; an allocation applies to the sleeve's own path, so a sleeve not fully invested never moves another's. Seen inside-out through
@@ -7,7 +7,7 @@ sleeve, the ledger reconciled to the curve less the interest) and each sleeve's 
 
   A SAVED MIX (saved_mixes.json beside the saved strategies - paths.MIXES; one reader, one writer, written whole):
   {name: {"sleeves": [{"name": a saved strategy's name, "allocation": 1.0}, ...], "reset": a candle size (1M: each month) | "never", "borrowing": 0.06}}
-  EVERY PAIR OF A SET (2026-11-04): {"pairs": {"universe": a set ({"kind": a universe} or {"list": [ids]}), "n": 50, "size": "1D", "form": "log"}, "reset": ..., "borrowing": ...} in place of
+  EVERY PAIR OF A SET: {"pairs": {"universe": a set ({"kind": a universe} or {"list": [ids]}), "n": 50, "size": "1D", "form": "log"}, "reset": ..., "borrowing": ...} in place of
   "sleeves": each pair of the set is a sleeve, allocation 1 / the pairs, one account always in one of its two names by the pair's rule: the first name while the line is above its SMA n, the other while below, at the next open (pair_rules: two plain rules
   in the language, built from the recipe and never stored; strategy.account's one book: a rotation among names, so the money moves inside the pair). Before the line can be read the account stands in cash. The line ("form"): the log of the ratio, so a pair
   has no top ('A/B above its average' and 'B/A below its average' are one condition), or the ratio itself, the earlier name of the set on top.
@@ -140,7 +140,7 @@ def delete(name, path=None):
 
 
 def rename(old, new, m, path=None):
-    """THE MIX MOVES TO ITS NEW NAME (2026-10-25: a save under a new name kept the old one beside it): the edited content
+    """THE MIX MOVES TO ITS NEW NAME (2026-10-25: a save under a new name had kept the old one beside it): the edited content
     under the new name, the old name gone, one write; a new name already taken, or an old name not saved, refused by name."""
     o, n = _name(old), _name(new)
     check(m)
@@ -345,7 +345,7 @@ def pair_rules(a, b, n, size, form):
 
 
 def pairs_said(universe):
-    """WHAT EVERY PAIR OF A SET COSTS, in the words a menu states it (2026-11-05: S&P 500 offered with no words): its names and its pairs, each pair an account of its own - no number decides what may be picked."""
+    """WHAT EVERY PAIR OF A SET COSTS, in the words a menu states it (2026-11-05: S&P 500 was offered with no words): its names and its pairs, each pair an account of its own - no number decides what may be picked."""
     import selection as SEL
     kept = dq._cache(dq._load(), "pairs_said")                              # a fact of a world, read once in it: the menu states every set's at each ask, and a universe's names walk the world's records
     key = json.dumps(universe, sort_keys=True)
@@ -470,7 +470,7 @@ def served(cfg):
     whole, inside = S.names_read([bk for _sl, _c, books, _h, _o in runs for bk in books], [spy] if spy else [], g0)
     owns = [own for _sl, _c, _b, _h, own in runs]
     own_m = S.own_res(cal, owns)                                             # THE MIX'S OWN CANDLES: the finest of its sleeves'
-    res_b = S.book_res(cal, res, owns) if cfg["view"] == "chart" else own_m
+    res_b = S.book_res(cal, res, owns) if cfg["view"] == "chart" else own_m   # its book's candles: the pane's run its own (its window ends at their last close, strategy.normalize), a chart's trades the finer of those and the chart's (2026-10-24)
     key = ("mix reply", json.dumps(cfg, sort_keys=True, default=str), reads(name), tuple(rkeys),
            S.beside_read(reads_, set(whole) | set(inside) | ({spy} if spy else set()), {res_b} if cfg["view"] == "pane" else {res, res_b}, t1))
     return key, lambda: _reply(cfg, M, name, of_mix, runs, ds, spy, g0, whole, inside, own_m, res_b, res, t0, t1, cal)
@@ -739,6 +739,7 @@ def _selftest():
         finally:
             LN.PATH, SS.PATH = was
         chk("WHAT A MIX'S RUN READS moves with a saved line a sleeve names (the key its reply is kept by: a changed definition is another run)", r0 != r1 and "$" not in r0, (r0, r1))
+    # WHAT A MIX READS (2026-11-06): two sleeves reading one comparison are one unit, each row saying its sleeve; another comparison its own; a mix of every pair none
     RA = "close~sSPDN@x/1D~/~close~sSPY@x/1D"
     sp_a = RL.encode({"buy": [{"while": [{"src": RA, "what": "below", "obj": {"src": "sma:50(" + RA + ")"}}], "exec": "next_open"}], "sell": [{"while": [{"src": RA, "what": "above", "obj": {"src": "sma:50(" + RA + ")"}}], "exec": "next_open"}]})
     sp_b = RL.encode({"buy": [{"while": [{"src": RA, "what": "above", "obj": {"src": "sma:50(" + RA + ")"}}, {"src": "sum:21(flow)", "what": "above", "obj": {"num": 0}}], "exec": "next_open"}], "sell": [{"while": [{"src": RA, "what": "below", "obj": {"src": "sma:50(" + RA + ")"}}], "exec": "next_open"}]})

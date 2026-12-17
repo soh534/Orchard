@@ -1,10 +1,10 @@
-"""WHAT EACH SUBJECT TAKES (2026-11-04, for every menu: nothing a person can select may be meaningless or undefined for its subject). /vocab?subjects=1 serves, for each kind of
+"""WHAT EACH SUBJECT TAKES (for every menu: nothing a person can select may be meaningless or undefined for its subject). /vocab?subjects=1 serves, for each kind of
 subject a person can read a line of (a name, a group, a sector, a lifelong circle, a universe, a tile of the map or the List), every thing the menus can offer - the parts of a candle, the saved lines, the
 machines, what swings read, how a line is read (as is, its rank), the book's lines, what a tile can show - each either taken or not, and for each thing not taken the reason in words. The page builds every menu from this and nothing else. What a
 comparison's object may be depends on the line picked, not the kind: that stays the per-line /vocab?s=<spec> and its measures.
 
 WHAT A SUBJECT IS IN THE WORLD: a name is a security with whole candles of its own. A group (a cluster, a basket, a supercluster), a sector and a lifelong circle have one thing of their own, their line: its
-close and its open; they have no high or low, and every other number is their members', an amount added up and a rate averaged (rules.group_take, the rule of 2026-11-02). A universe has one line, its breadth.
+close and its open; they have no high or low, and every other number is their members', an amount added up and a rate averaged (rules.group_take). A universe has one line, its breadth.
 
 THE SET IS DERIVED FROM THE READERS, NEVER KEPT BESIDE THEM: `taken`, `how` and `why` are what the language says when it is asked (rules.group_take, the vocabulary's refusals), so the server cannot offer what it
 would refuse. Everything the registry and the saved lines hold is here by construction; a machine with no words of its own is named as not offered, so a new one fails the rig until it has them.
@@ -197,7 +197,7 @@ def _cube_says(state):
 
 
 def _sizes(kind, states):
-    """THE CANDLE SIZES THIS SUBJECT CAN BE READ AT (2026-11-04: from what the world holds, never a list), 'as the chart' first, the largest next. A name is read from its own candles; a universe and a group from the universes' cube, and a size with no cube has one meaning all the same: it is offered, and says what the click does."""
+    """THE CANDLE SIZES THIS SUBJECT CAN BE READ AT (from what the world holds, never a list), 'as the chart' first, the largest next. A name is read from its own candles; a universe and a group from the universes' cube, and a size with no cube has one meaning all the same: it is offered, and says what the click does."""
     import exchange_time as XT
     ordered = list(reversed(list(states)))
     cost = {} if kind == "name" else {z: _cube_says(s) for z, s in states.items() if s["state"] != "held"}
@@ -304,7 +304,7 @@ def _ever_held(ds, u):
 
 
 def of_name(t):
-    """WHICH SETS HOLD A NAME (2026-11-04, row 2: 'ticker's sector' on QQQ ran, 0 trades, no word): a group of a set is read from the set's members (groups.table: no member, no group at any candle), so a name no universe holds has no cluster, no basket, no sector and no supercluster, and a set that does not hold it has no group of it. The membership a run reads, said before the run."""
+    """WHICH SETS HOLD A NAME (2026-11-04: 'ticker's sector' on QQQ ran, 0 trades, no word): a group of a set is read from the set's members (groups.table: no member, no group at any candle), so a name no universe holds has no cluster, no basket, no sector and no supercluster, and a set that does not hold it has no group of it. The membership a run reads, said before the run."""
     import dataset_query as dq
     ds = dq._load()
     m = ds["by_t"].get(t)
@@ -406,7 +406,7 @@ def _rig(DQ, WD, GP_WORDS, EX_ENTRIES, DQ_WORDS):
         chk("...an average of the line is the line's; the money flow, an indicator, its members' added up; a rate is its members' mean; an average of each member's own price and the ATR are not taken, each saying why",
             m["sma"]["how"] == "line" and m["ibs"]["how"] == "mean" and by(kind, "lines")["dollarvol"]["how"] == "sum" and m["flow"]["how"] == "sum" and "flow" not in g and not m["vwema"]["taken"] and "own price" in m["vwema"]["why"] and not m["atr"]["taken"] and "price" in m["atr"]["why"], {k: m[k] for k in ("sma", "ibs", "vwema", "atr")})
         ln = by(kind, "lines")
-        chk("...the saved lines as the rule says: net flow and the average dollar volume added up, CMF averaged, a return the line's own", ln["netflow"]["how"] == "sum" and m["cmf"]["how"] == "mean" and m["ret"]["how"] == "line" and ln["dollarvol"]["how"] == "sum", ln)
+        chk("...the saved lines as rules.group_take says: net flow and the average dollar volume added up, CMF averaged, a return the line's own", ln["netflow"]["how"] == "sum" and m["cmf"]["how"] == "mean" and m["ret"]["how"] == "line" and ln["dollarvol"]["how"] == "sum", ln)
         sw = by(kind, "swings")
         chk("...swings read its closes alone", sw["cl"]["taken"] and not sw["hl"]["taken"] and not sw["vw"]["taken"], sw)
         chk("...A RANK READS WHAT HAS NO SCALE: its close and an SMA of it are no place among its kind; net flow, a return, a distance to an average are", g["close"]["rank"] is False and "price level" in g["close"]["why_rank"] and m["sma"]["rank"] is False and ln["netflow"]["rank"] is True and m["ret"]["rank"] is True and ln["smadist"]["rank"] is True, (g["close"], ln["netflow"], m["ret"]))
