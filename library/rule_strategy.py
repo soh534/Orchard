@@ -9,27 +9,26 @@ them. Nothing here prices a fill.
   machine from indicators.REGISTRY fed each candle as it closes - a machine reads its bars in order, so a value is what was known at that
   close; MACD's line and signal; an indicator that reads a benchmark beside the stock is refused by name until the door carries one); a
   swings indicator's STATE (the swing its structure is in: up from the close that confirms an up-turn to the close that confirms the next
-  down-turn, down the reverse, none before its first turn). EACH LINE AT ITS OWN CANDLES (2026-10-16): every value is kept
+  down-turn, down the reverse, none before its first turn). EACH LINE AT ITS OWN CANDLES: every value is kept
   candle by candle at the line's own candles - one per candle of the rule's own size, one per candle a line on another source or size is
   fed (Sourced) - and the decision steps mark where each line stood; a side reads its line AT ONE MOMENT - its OFFSET (-k: the k-th of its
   own candles before the one it stands at) or at entry - OR AS THE HIGHEST / LOWEST OVER A STRETCH - its last n ending at its offset, or
   since entry (every candle from the one the buy filled in) - so "1 back" of a 1-day line read in a 15-minute rule is the trading day
-  before; a row ON EACH OF ITS LAST n CANDLES is read n times, both sides stepped back one of their own candles each time (2026-10-18, the
-  language). A cross read at the close before an event compares it with the close before that. A value not known yet makes a word neither
+  before; a row ON EACH OF ITS LAST n CANDLES is read n times, both sides stepped back one of their own candles each time. A cross read at the close before an event compares it with the close before that. A value not known yet makes a word neither
   true nor false: it satisfies nothing, negated or not.
-  THE EXITS (2026-10-17, the ATR breakout): EACH LINE ACTS BY ITS OWN EXECUTION (lines_of: execution.Lines, the one law) - a stop sold at
+  THE EXITS (an ATR breakout): EACH LINE ACTS BY ITS OWN EXECUTION (lines_of: execution.Lines, the one law) - a stop sold at
   the next open beside a target resting at its level; a decision sells the largest share any firing sell line asks (a line saying none:
   all that remains). THE POSITION IS THE BOOK'S (matcher.position, last_closed): its entry price, the share sold, when the buy was decided
   and filled, the last trade's result - read at each decision, never kept here. AT ENTRY a line reads the last of its own candles ended
   when the buy was decided. A LINE RESTS where one of its rows is the traded security's candle reaching a level - its high above, its low
   below the object as known at the decision; at an entry decision the sell lines are priced for the position it opens (nothing sold, its
   entry price its fill), so a target at the entry + 2.25 x the ATR at entry rests from the fill itself (matcher.Child's delta).
-  A NUMBER PER A CANDLE SIZE (2026-10-18): a row whose line is an amount over its candle's trading time (rules.per_chain) compares
+  A NUMBER PER A CANDLE SIZE: a row whose line is an amount over its candle's trading time (rules.per_chain) compares
   it with its number times the line's SHARE of that size's candle - each candle of the line kept with its own share beside its value (its
   trading minutes over the minutes of the candles of that size it lies in), built through the same averages the line is (an SMA 30 of
   volume against the SMA 30 of the shares): on candles of the size named the share is 1 and the number itself is compared. The share is
   the calendar's fact (exchange_time.share): each candle's computed once in the process, never at a decision.
-  A LINE AGAINST ANOTHER LINE (2026-10-09): a word's object may be another line comparable with it (rules.comparable, judged
+  A LINE AGAINST ANOTHER LINE: a word's object may be another line comparable with it (rules.comparable, judged
   against the chart's security) - read as any value is, at its own candles (another size or source through Sourced), so EMA 50 daily
   crosses above SMA 200 daily when it was at or below it at the last close and above it at this one; the rule checks at the finest of the
   two lines' sizes (both are its words' sizes).
@@ -41,7 +40,8 @@ them. Nothing here prices a fill.
                event was armed - or, a line of conditions alone, when they hold at that close; bought or sold at the next open
     at_close   the same a minute before the close, on the candle so far (the words stepped on a copy with it); at the close
   A strategy decides at one moment: next_open and at_close never mix. A swings chip on the closes or the VWAP: the next open only.
-  THE RULE DECIDES AT THE CLOSES OF THE CANDLES ITS WORDS READ (2026-10-07): a word reads its source's
+  THE RULE DECIDES AT THE CLOSES OF THE CANDLES ITS WORDS READ (a condition decides on the latest candle of its own
+  size, and the next open it acts at is that size's next open): a word reads its source's
   candle size (~s<T>/<RES>) or, without one, the chart's; the rule steps at the finest of them (decision_res - every other size's closes
   are among that one's: candles are cut from their session's open and the session's close ends them all) and reads each line only at the
   closes of its own words' candles (Rule._due). So a sell on SPY's hourly swings decides at the hour's close and sells at the next open
@@ -325,7 +325,7 @@ def _external(src, res, chart_res):
 
 
 class Sourced:
-    """AN INDICATOR ON ANOTHER SOURCE, READ BY A RULE (2026-10-06: the market filter): its
+    """AN INDICATOR ON ANOTHER SOURCE, READ BY A RULE (a market filter, such as "while SPY's weekly swings are up"): its
     own reader (SwingWords / ValueWords on the base spec) fed that source's candles - another ticker's, at a set candle size or the
     rule's - through the door, each once it has ended by the moment the rule steps (candle_strategy.Closed, the one reading of a series:
     a candle once it has ended, never one not over): the one rule the chart draws by (candles.known_index), so the rule reads what the
@@ -960,7 +960,7 @@ class Rule(CS.CandleStrategy):
         return out
 
     def _at_entry(self, k, back):
-        """A line AS IT STOOD WHEN THE POSITION WAS ENTERED (2026-10-17): the last of its own candles ended by the moment the buy was
+        """A line AS IT STOOD WHEN THE POSITION WAS ENTERED: the last of its own candles ended by the moment the buy was
         decided (the position's own fact, matcher.position) - at an entry decision, now: [value], or None when not known."""
         p = self._pos
         if p is FILL or p is None or p.get("decided") is None:
@@ -2647,6 +2647,7 @@ def _selftest():
     got2 = wall_fills(r2)
     chk("A RULE READS ANOTHER SOURCE ONLY WHERE IT IS COMPLETE: S's weekly close against its 2-week SMA (week 2: 12 > 11, week 3: 11 < 11.5, week 4: 13 > 12) on T's daily chart - the rule reads weeks alone, so it decides at each week's last close (2026-10-07) and acts at the next open of a week: bought at the open after week 2, sold after week 3, bought again after week 4; never inside a week",
         got2 == [(wd[10] + " 09:30", "BUY"), (wd[15] + " 09:30", "SELL"), (wd[20] + " 09:30", "BUY")] and r2["strategy"].size == WK, got2)
+    # A RATIO OF TWO SOURCES (such as XLE relative to QQQ): X's close over Y's close, read on T's chart, against its own SMA 2 -
     # each side read where it lives, the ratio at the ends both sides have; Y missing a day = no ratio that day (the SMA steps over the gap);
     # the future of both sides poisoned changes nothing decided before it
     rd = [d for d in cal.dates if d >= "2025-03-03"][:10]
@@ -2675,6 +2676,7 @@ def _selftest():
     want_r = [w_ for w_ in want_r if w_[0] < len(rd)]
     chk("A RATIO OF TWO SOURCES: X's close over Y's close against its SMA 2, read on T's chart - each side where it lives, the ratio at the ends both have (Y missing day 5: no ratio that day, the average steps over the gap); the engine's fills are the ratio's own columns'",
         got_r == want_r and len(want_r) >= 3, (got_r, want_r))
+    # A NESTED RATIO THROUGH THE ENGINE: the ratio's SMA 1 (itself) over its SMA 2, each machine over a ratio of two sources - the sources kept at every depth
     RN = "sma:1(" + RX + ")~/~sma:2(" + RX + ")"
     rule_n = {"buy": [{"while": [W(RN, "above", {"num": 1})]}], "sell": [{"while": [W(RN, "below", {"num": 1})]}]}
     rn_ = run_rule("T", XR(rule_n, "next_open", "next_open"), src_r, cal, end=_rig_end(cal, rd[-1]))[0]
@@ -2897,6 +2899,7 @@ def _selftest():
         got4 == [(hd[4] + " 09:30", "BUY"), (hd[4] + " 10:30", "SELL"), (hd[6] + " 10:30", "BUY")] and r4["strategy"].size == HR, got4)
     chk("...and a decision a minute before each hour's close sees S's hours through the hour before alone (the hour under way is never read): each of those trades one hour later, at the close of the hour after",
         got5 == [(hd[4] + " 10:30", "BUY"), (hd[4] + " 11:30", "SELL"), (hd[6] + " 11:30", "BUY")], got5)
+    # EACH LINE AT ITS OWN WORDS' CLOSES: buy while S's daily close is above its 2-day average, sell while S's hour
     # is below its 2-hour average, on T's daily chart. The rule steps hourly (the sell's size); the buy line is read only at day closes.
     d4 = [d for d in cal.dates if d >= "2025-03-03"][:4]
     s_h = {0: [10] * 7, 1: [12] * 7, 2: [9] + [14] * 6, 3: [14] * 7}           # S's hourly closes; its daily closes 10, 12, 14, 14
@@ -2930,6 +2933,7 @@ def _selftest():
     vs_ = vocabulary("swingsclwig20:2~sSPY/1W")
     chk("the editor's words for an indicator on another source: its family's, read by the engine's own reader on the source - at an intraday size too",
         vs_ and vs_.get("family") == "swings" and [w[0] for w in vs_["while"]] == ["up_swing", "down_swing"] and (vocabulary("sma:3~sSPY/1h") or {}).get("family") == "line", vs_)
+    # A LINE AGAINST ANOTHER LINE (an EMA 50 daily crossing a comparable line)
     cl_ = [c["c"] for c in tape]
     sma_ = lambda n, k: sum(cl_[k - n + 1:k + 1]) / n if k >= n - 1 else None
     xs = {"up": set(), "dn": set()}
@@ -2971,6 +2975,7 @@ def _selftest():
     mv_ = [(sp_, (vocabulary(sp_, "T") or {}).get("measures")) for sp_ in ("sma:20", "ema:5~sS/1W", "rsi:14", "atr:14", "macd:3,6,3", "swings:10")]
     chk("the editor learns what each line measures on the chart: a price line its security's price (the chart's, or its source's), RSI its own kind, the ATR in its security's price; MACD and swings nothing to compare",
         mv_ == [("sma:20", ("price", "T")), ("ema:5~sS/1W", ("price", "S")), ("rsi:14", ("rsi",)), ("atr:14", ("atr", "T")), ("macd:3,6,3", None), ("swings:10", None)], mv_)
+    # THE SESSION UNDER WAY IS A SESSION (2026-10-09: SNDK's EMA 50 crossed below its SMA 200 at 10:00 today on 5-minute candles
     # and the trade stayed open - the schedule held settled days alone): T's 5-minute closes rise all of day A (its trading-day candle
     # stored); day B is under way, its finest candles through 10:44 - 200 .. 205, then 150 in the 10:00 - 10:05 candle
     ub = [d for d in cal.dates if d >= "2025-03-03"][:2]
@@ -3082,6 +3087,7 @@ def _selftest():
     pairs_ = list(zip(hf[0::2], hf[1::2]))
     chk("THE POSITION HELD: bought at day 1's open, held at least 3 candles of 1 day - its closes on days 1, 2, 3 - sold at day 4's open, bought again at day 5's, "
         "sold at day 8's: every trade sold the open after its third close", hf[:4] == [(1, "in"), (4, "out"), (5, "in"), (8, "out")] and all(o[0] - i[0] == 3 for i, o in pairs_), hf)
+    # EVERY LINE AT ANY OF ITS CANDLES: the article's rows by hand, the seams, the future
     hs_, ls_, cs_ = [c_["h"] for c_ in cands_v], [c_["l"] for c_ in cands_v], [c_["c"] for c_ in cands_v]
     brk = {"buy": [{"while": [W("close", "above", {"src": "high", "take": "highest", "n": 3, "offset": -1})]}], "sell": [{"while": [W("close", "below", {"src": "low", "offset": -1})]}]}
     got_brk = [(b, a) for b, a, _px in fills_on(src_v, brk)]
@@ -3189,6 +3195,7 @@ def _selftest():
         "on the fill's own candle there is no such stretch and nothing rests (its low of 93 would reach the fill x 0.92 = 93.84); on bar 3 the stretch ending a candle back still "
         "ends before the fill (bar 3's low of 100 would reach 101.2); on bar 4 it is bar 2 alone (110 x 0.92 = 101.2), reached by bar 4's low of 100",
         f_b == [(2, "in", 102.0), (4, "out", 101.2)], f_b)
+    # THE TWO IDEAS, by hand: a row on each of its last 3 candles is the three rows at offsets 0, -1, -2; the trailing
     # stop - the close below the highest high since entry + -1 x the ATR at entry - from the candle the buy filled in, never before it
 
     def run_t(rule, rows):

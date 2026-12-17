@@ -1,6 +1,5 @@
-"""THE RING (2026-10-27: the video-ring workflow for every machine a person uses - a person works from the laptop's browser as much as the
-desktop's, so a desktop recording would miss the person; THE PAGE RECORDS ITSELF. 2026-10-28: NO MARK - the rings are read by time,
-"ring 02:10", as the video is). A FRAME is what the page shows at one moment: each visible pane's own SVG, every control's value, the
+"""THE RING (the app is used from more than one machine's browser, so a recording on one machine would miss the others; THE PAGE
+RECORDS ITSELF. NO MARK - the rings are read by time, "ring 02:10", as the video is). A FRAME is what the page shows at one moment: each visible pane's own SVG, every control's value, the
 title / range / status / error lines, the window, the cursor, the asks in flight (the task layer's own list) and the errors met since the
 page loaded, with the page's clock; the page's first frame carries its open (core.js pageOpen: when it began, its request, its reply's
 end, the page before's unload, its first script, on the machine's clock). The page posts a frame, gzipped, to the server it was loaded
@@ -23,7 +22,7 @@ from, first and last frame). "ring 15:26" is then read here, on the desktop, whi
   summary(frame, prev=None) -> lines                  a frame for a person: when, what is shown, the controls that differ from the frame
                                                        before, the asks in flight, the errors, the panes
 
-THE VIDEO RING (2026-10-28): see the section below - the machines' Orchard windows, posted by app/ring_capture.py, kept under
+THE VIDEO RING: see the section below - the machines' Orchard windows, posted by app/ring_capture.py, kept under
 paths.RING/video/<machine>, over the same hours, turned by video_turn on the clock of the server that answers the page;
 `python ring.py machines`, `python ring.py video --at HH:MM`.
 
@@ -257,10 +256,11 @@ def keep(browser, t0, t1, dest, state=None):
     return [f["name"] for f in span]
 
 
+# ---- THE VIDEO RING (a symptom is looked at in the video around its moment). Each machine the app is used from records its Orchard browser window (app/ring_capture.py: ffmpeg, ten-second
 # segments) and posts the segments to an Orchard server, which keeps them here, under THE MACHINE'S ring
 # (paths.RING/video/<machine>/<start ms>-<length ms>.mp4, the clock the recorder's): over the ring's hours (length), read by time. The machine's
 # record beside them says who posts (the address it posts from, this machine's own addresses read as "local") and the skew between its
-# clock and ours. The review: the segments around a moment, their frames once a second as contact sheets (ffmpeg) that I look at.
+# clock and ours. The review: the segments around a moment, their frames once a second as contact sheets (ffmpeg) to look at.
 _SEG = re.compile(r"^(\d+)-(\d+)\.mp4$")
 _MACHINE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
 _own_ips = None
