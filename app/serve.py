@@ -25,7 +25,7 @@ from functools import partial
 from pathlib import Path
 from threading import Lock, Thread, Timer, active_count
 
-if "--verify" in sys.argv and not os.environ.get("ORCHARD_BOOKS"):
+if "--verify" in sys.argv and not os.environ.get("ORCHARD_BOOKS"):   # A DEV SERVER'S BOOKS ARE ITS OWN (2026-11-10: the books run on live alone), while the saved strategies, mixes, lines and watchlist are the one list it shares with live (paths.DATA_HOME); a proving instance's are named already (proving.prepare). Set before the first import that reads paths: refresh does, and paths reads the environment once
     os.environ["ORCHARD_BOOKS"] = str(Path(os.environ.get("ORCHARD_STATE") or (Path(__file__).resolve().parent.parent / ".local" / "verify")) / "books_defs")
 
 
@@ -51,7 +51,7 @@ import exchange_time as XT                         # every exchange-time fact
 import said as _said                               # A REFUSAL INSIDE A REPLY: its one form (library/said.py)
 import supervisor_doing as _sd                     # AN INSTANCE THAT YIELDS TO THE SUPERVISOR'S RUNS (a research bench): its environment read once, here; every other instance never reads the supervisor
 import kept                                        # THE KEPT LAYER IS THE PROCESS'S FROM ITS LOAD: every reply names how many runs the process made (kept.MADE), and a module read while another thread imports it is half made - every reply in a new child's first moments answered 500
-_VERIFY = "--verify" in sys.argv
+_VERIFY = "--verify" in sys.argv                    # THE VERIFY INSTANCE (2026-09-26): the same code with its own state (.local/verify unless ORCHARD_STATE says otherwise),
 if _VERIFY:                                         # the sim standing in for every IBKR book, no data worker - dev/staging on the laptop, the suite's target in the supervisor's gate
     os.environ.setdefault("ORCHARD_STATE", str(HERE.parent / ".local" / "verify"))   # paths.verify_state's rule
 PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.get("PORT") or 8765)   # port from argv (launch.json) > PORT env > default 8765
@@ -170,7 +170,7 @@ def _owned_query(query):
 
 
 class _Pool:
-    """THE COMPUTE PROCESSES (2026-11-07; the asks waited on each other inside one interpreter per family - the minute's two
+    """THE COMPUTE PROCESSES (2026-11-07: the user's asks waited on each other inside one interpreter per family - the minute's two
     colour derives about 3 s each where alone they take 1.6 to 2.0 s, a reload's burst 4 to 5.6 s): each family's asks are served by processes of
     its own, each its own interpreter. An ask goes to the process that last served the same work while that one serves nothing else (its memory
     is warm there, and one work is never built twice at once), else to an idle one, else to the one that last served it; when no idle process is
@@ -221,8 +221,8 @@ class _Pool:
         return m[1] is None or m[1].poll() is None
 
     def take(self, family, work, job=None):
-        """The port an ask of `family` doing `work` is served on, counted in flight until give(). A MAKING DOES NOT SHARE ITS PROCESS WITH A PERSON'S
-        OTHER ASKS: a member making a strategy's run (the machine's one count says its pid) is given no other work - only an ask of the very work
+        """The port an ask of `family` doing `work` is served on, counted in flight until give(). A MAKING DOES NOT SHARE ITS PROCESS WITH THE
+        USER'S OTHER ASKS: a member making a strategy's run (the machine's one count says its pid) is given no other work - only an ask of the very work
         it serves, which waits for that same run - and is not counted against the cap; when every member is making, one more is started at once
         and the ask goes to it."""
         grow = False
@@ -310,7 +310,7 @@ _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in 
 from memo import Memo, Replies                # A VALUE KEPT IN MEMORY; A KEPT REPLY IS AN ANSWER (Replies: a whole reply is kept only when it holds no refusal) (2026-10-31): the request threads share what is kept between requests
 def _machine(headers):
     """WHOSE ASK THIS IS, from its headers: the machine's when its asker marked it so (landing, refresh, the sessions' pages - app/machine_page.py -
-    and this server's own children), a person's otherwise. The one reading of it: the record, the wait, and who made a saved strategy all ask here."""
+    and this server's own children), the user's otherwise. The one reading of it: the user's record, the user's wait, and who made a saved strategy all ask here."""
     return bool(headers.get("X-Orchard-Machine"))
 
 
@@ -323,7 +323,7 @@ def _saved_list():
 
 
 def _said_of(e):
-    """AN EXCEPTION IN WORDS (2026-11-03: 'ValueError: ...' on the pane and inside a menu): a ValueError is the code refusing in its own words, and those are what is said; anything else is a failure, named by its class."""
+    """AN EXCEPTION IN WORDS (2026-11-03: 'ValueError: ...' was shown on the pane and inside a menu): a ValueError is the code refusing in its own words, and those are what is said; anything else is a failure, named by its class."""
     import dataset_query as _dq
     return str(e) if isinstance(e, (ValueError, _dq.NoSuchSecurity, Passing)) or getattr(e, "waits_on_person", False) is True else f"{type(e).__name__}: {e}"   # a failure that waits on a person was written for that person
 
@@ -354,7 +354,7 @@ def _failure(e):
 
 
 from derivations import MAKING_WAITS         # THE WAITS THAT ARE A RUN BEING MADE (library/derivations.py): an ask's seconds in them are what the page says at the pane, and are not counted against the standard
-from landing import ASK_STANDARD_S
+from landing import ASK_STANDARD_S            # THE STANDARD (2026-11-04): any operation answers within about this; an ask past it says OVER in the log
 SLOW_ASK_S = 2.0                               # an ask this long says its own time in the log (Handler.handle_one_request)
 _ASKS = {}                                     # thread id -> the ask it is serving in this process: what /asks shows, what an ask's log line says ran beside it
 _ASKS_DONE = collections.deque(maxlen=64)      # the last asks ended in this process: their time, and how long a cancelled one took to stop
@@ -379,7 +379,7 @@ def _beside(t0, t1, me):
 
 
 def _ask_record(line):
-    """EVERY ASK OF A PERSON'S, AS IT WAS SERVED (2026-11-07: replay an hour of the asks and say what share of their time
+    """EVERY ASK OF THE USER'S, AS IT WAS SERVED (2026-11-07: an hour of asks can be replayed to say what share of their time
     waited on another ask): one line of logs/asks.jsonl, a rolling log - when it began, what it asked, where it ran, its time split, the
     time another ask ran beside it, and the child's own split when it was forwarded."""
     import paths as _pt
@@ -400,7 +400,7 @@ def from_others(line):
         rest, beside, queued = line["wall"] - line["queued"] - line["cpu"] - sum(line["blocked"].values()), line["beside"], line["queued"]
     return min(max(0.0, rest), beside) + queued
 _ASK_SEQ = itertools.count(1)
-_SLO = {}
+_SLO = {}                                      # (minute, the commit of the release that answered) -> [the user's asks, over the standard, the slowest, its path, {route: [asks, over, slowest]}]: the service level, read by the supervisor (slo.jsonl)
 _SLO_LOCK = Lock()
 _LIVES = {}                                    # a page life -> its browser, as its ring frames say (POST /ring?browser=&page=)
 _OPENS_LOCK = Lock()
@@ -412,7 +412,7 @@ def _opens_file():
 
 
 def _open_note(job, path):
-    """THE PAGE OPENS, AS THE SERVER SAW THEM (2026-11-07: a release is not fit until it answers what the page asks when it
+    """THE USER'S PAGE OPENS, AS THE SERVER SAW THEM (2026-11-07: a release is not fit until it answers what the page asks when it
     opens - the page marks those asks X-Page-Open): each browser's newest open - its page life, when it began, the asks that showed the view it
     restored (their job left off) - kept in the instance's state across releases (opens.json), so the next release's warm asks them first. A
     page life is known from its own job (the page names each ask's job by its life: a prefix, the life, a count) and its browser from its ring
@@ -457,7 +457,7 @@ def _life_named(browser, life):
 
 
 _RECENT = collections.deque(maxlen=4000)       # (when, the path) of what the page asked here: what a new version reads before it takes the port (landing.replay)
-_RECENT_NOT = ("/ping", "/datastatus", "/progress", "/cancel", "/ring", "/asks", "/landing", "/proving", "/bye", "/life")
+_RECENT_NOT = ("/ping", "/datastatus", "/progress", "/cancel", "/ring", "/asks", "/landing", "/proving", "/bye", "/life")   # the page's ticks and the machine's own: what the user looks at is everything else
 
 
 def _client_gone(sock):
@@ -520,7 +520,7 @@ class _Drops:
 
 
 _DROPS = _Drops()
-ASK_STANDS_S = ASK_STANDARD_S
+ASK_STANDS_S = ASK_STANDARD_S                  # AN ASK PAST THE STANDARD SAYS WHERE IT STANDS (2026-11-10: the sector colour of 14.9 s at 00:00:58 ended before the first look, then at 15 s, and its cause could not be read), then at each doubling
 
 
 def _ask_recorder():
@@ -720,11 +720,11 @@ def _supervisor_status():
 
 
 def _alerts():
-    """THE ALERT BAR'S LINES: the alerts for a person as the supervisor's status names them (notify.own: a book halted or in trouble, each in
+    """THE ALERT BAR'S LINES: the alerts for the owner as the supervisor's status names them (its notify key for the owner: a book halted or in trouble, each in
     its words as they stand, saying what resumes it) - who acts on an alert is stated where it is born, never chosen here; every other
-    alert is the sessions'. A status that cannot be read is a line of its own: whether a book waits for a word is then unknown, and
-    unknown is not none. A status the supervisor wrote before it named a person's (the seconds between a landing's switch and the
-    supervisor's restart on the new code) has none for a person."""
+    alert is the sessions'. A status that cannot be read is a line of its own: whether a book waits for the owner's word is then unknown, and
+    unknown is not none. A status the supervisor wrote before it named the owner's (the seconds between a landing's switch and the
+    supervisor's restart on the new code) has none for the owner."""
     try:
         sv, _age = _supervisor_status()
     except Exception as ex:
@@ -1003,7 +1003,7 @@ def _books_cmd(name, cmd):
     if cmd not in _L.COMMANDS:
         raise ValueError("command %r (%s | capital:<dollars>)" % (cmd, " | ".join(_L.STATE_COMMANDS)))
     if name.endswith(B.MIRROR):
-        raise ValueError("a mirror takes the commands of its book - address %s" % name[:-len(B.MIRROR)])
+        raise ValueError("a mirror takes the commands of its book - address %s" % name[:-len(B.MIRROR)])   # THE MIRROR HAS NO CONTROLS (2026-09-29: only the paper is controlled; the mirror receives it)
     bk = next((b for b in _books_defs() if b.name == name), None)
     if not _re.match(r"^[a-z0-9_\-]{1,40}$", name) or bk is None:
         raise ValueError("no book named %r" % name)
@@ -1337,7 +1337,7 @@ def _stretch(q, res, eth):
     thr = g1("through")
     if thr not in (None, "") and (g1("a") not in (None, "") or not (g1("win") or "").startswith("+")):
         raise ValueError("through=<epoch ms> is a forward window's (win=+n): the moment its stretch is read through")
-    b = _candles.known_by(int(g1("b")) * 1_000_000)[0]
+    b = _candles.known_by(int(g1("b")) * 1_000_000)[0]                # AS FAR AS THE DATA REACHES BY THE CURSOR (2026-11-01, the live tile numbers): a measure as of a moment is the measure as of the market's data's reach by it - the window's newest candle the newest anything is known of, never one nothing of which has come (the feed trails the market); the reply's laid end says it
     if g1("a") not in (None, ""):
         return int(g1("a")) * 1_000_000, b
     win = g1("win") or ""
@@ -1383,10 +1383,13 @@ def _group_avg(q):
     return _gl_.check_avg((q.get("avg") or ["rebal"])[0])
 
 
+# ---- A PAGE STAYS ON THE RELEASE THAT SERVED IT (2026-11-10) ------------------------------------------------------------------------------
 # A page is the version of the page files it was loaded with (page_id), and it names that version on each ask (PAGE_HEADER, or PAGE_QUERY where
+# no header can ride). Several releases run at once (library/releases.py: the supervisor's set): the one answering holds the user's port,
 # and each that has left it lives while a page it served is open. THE DOOR (Handler._door): this release's own page or no page (a machine's ask,
 # a probe's, a warm's) is served here; a read from a page another release serves is answered by that release, forwarded verbatim; a write from
 # another page, or a page no release serves any more, is 409 and the page reloads at its first rest. Every reply names the version of the page
+# the release answering serves (X-Orchard-Page-Current), so a page knows when it is no longer the current one.
 PAGE_HEADER = "X-Orchard-Page"
 PAGE_QUERY = "orchard_page"                    # the page's version where no header can ride: its life's stream (an EventSource) and its own scripts' addresses
 LIFE_BEAT_S = 15.0                             # a life's stream says it stands this often: a page that closed is seen at once (its connection ends), one that vanished (a machine asleep) at the next write
@@ -1471,7 +1474,7 @@ def _listed():
 
 
 def _current_page():
-    """The version of the page the release answering a person serves: the current release's, or this server's own when it is no release of the machine's."""
+    """The version of the page the release answering serves: the current release's, or this server's own when it is no release of the machine's."""
     r = _releases()
     cur = _listed().get(str(r.get("current")))
     return cur["page"] if cur and cur.get("page") else page_id()
@@ -1487,7 +1490,7 @@ def _release_of(page):
     return int(found[-1][1]) if found else None
 
 
-_LIVES_HERE = [0]
+_LIVES_HERE = [0]                              # the lives of pages of this release's own version: each one's stream that reaches here, held here or relayed by the release answering
 _LIVES_LOCK = Lock()
 _HELD = {}                                     # the life streams this process holds on a page's own connection (its own lives or relayed ones): what a server leaving the port tells to move
 _HELD_LOCK = Lock()
@@ -1509,7 +1512,7 @@ class _Held:
             self.wfile.flush()
 
     def move(self):
-        """THE PAGE MOVES ITS LIFE: this server has left the port, so the page opens its next life through the release answering a person (which relays it
+        """THE PAGE MOVES ITS LIFE: this server has left the port, so the page opens its next life through the release answering (which relays it
         to the release the page lives on) and then lets this one go - the page's release never sees its lives at none between the two."""
         with self.lock:
             if self.moved:
@@ -1553,7 +1556,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._ask_code = None
         self._answered_by = None
         self.server.conns[self.connection] = True                     # an ask in flight on this connection: a server leaving the port waits for it
-        if ok and self.command == "GET" and not self.headers.get("X-Ask-Sent") and not _machine(self.headers) and not self.path.startswith(_RECENT_NOT) and self._foreign() is None:
+        if ok and self.command == "GET" and not self.headers.get("X-Ask-Sent") and not _machine(self.headers) and not self.path.startswith(_RECENT_NOT) and self._foreign() is None:   # what the user asked of this release, never what a warm did nor a page of another version (the next warm asks this code's own)
             _RECENT.append((time.time(), re.sub(r"[?&]job=[^&]*", lambda m: "?" if m.group(0)[0] == "?" else "", self.path)))
             if self.headers.get("X-Page-Open"):
                 from urllib.parse import urlparse as _upo, parse_qs as _pqo
@@ -1590,7 +1593,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         cancelled, stopped = self._ask_ended()
         _ASKS_DONE.append(dict(named, wall=round(wall, 3), cancelled=cancelled, stopped_ms=stopped))
         machine = _machine(self.headers)
-        waited = wall if self._ask_cancelled_at is None else max(0.0, min(wall, wall - (time.time() - self._ask_cancelled_at)))
+        waited = wall if self._ask_cancelled_at is None else max(0.0, min(wall, wall - (time.time() - self._ask_cancelled_at)))   # THE USER'S WAIT ENDS AT THE CANCEL (2026-11-07): an ask the page cancelled was waited for up to the cancel, never past it, however long the work ran on
         waited = _counted_wait(waited, self._ask_waits)
         if not machine and not self.headers.get("X-Ask-Sent") and not path.startswith(_RECENT_NOT):
             code = self._answered_by or _CODE_COMMIT                  # the release that answered it: this one, or the one a page of another version was routed to (its minutes are its own)
@@ -1697,7 +1700,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         Content-Length). One path now; body is the already-encoded json bytes."""
         if code >= 400:
             self._said = body[:240].decode("utf-8", "replace")
-        if code >= 500:
+        if code >= 500:                                               # A 500 IS NEVER SILENT (2026-11-03: /backtest's two failures had no line in the log): every endpoint's own answer of failure, in this one path
             sys.stderr.write("%s %s %s ANSWERED %d %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), self.command, ask_named(self.path)["path"], code, body[:400].decode("utf-8", "replace")))
             sys.stderr.flush()
         self.send_response(code)
@@ -1751,7 +1754,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 with urllib.request.urlopen(url, timeout=None if _family(self.path, "/backtest", "/book", "/indicators") else 600) as r:
                     self._ask_code = r.headers.get("X-Orchard-Code"), r.headers.get("X-Orchard-Made"), r.headers.get("X-Orchard-Fell")
                     self._ask_split = json.loads(r.headers.get("X-Ask-Split") or "null")
-                    self._ask_child = (r.headers.get("X-Ask-Work") or 0, r.headers.get("X-Ask-Ended") or time.time())
+                    self._ask_child = (r.headers.get("X-Ask-Work") or 0, r.headers.get("X-Ask-Ended") or time.time())   # A RUN'S LENGTH IS ITS OWN (2026-11-03: the leader's run ended 'compute child unreachable: timed out' at 600 s, its count still moving): the pane counts it and the ask is cancelled by its job; a child that died closes the connection at once
                     body = r.read()
                     _DROPS.forget(self.connection)       # THE CHILD HAS ANSWERED (2026-11-10): from here a closed connection is the page done reading, never an ask to cancel - a cancel sent after the reply ran beside the child's next ask
                     self.send_response(r.status)
@@ -1784,7 +1787,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             gone()                                         # the release that served the page has gone: the page reloads at its first rest
             return
         _Drops._cancel(port, job)
-        self._error(Passing(f"compute child unreachable: {last}"), code=502)
+        self._error(Passing(f"compute child unreachable: {last}"), code=502)   # says nothing of the ask: it is asked again (2026-11-03: a failed window stayed failed until a reload)
 
     def _asked_page(self):
         """The version of the page that asked: its header, or the query where no header can ride; None for an ask no page made."""
@@ -1801,8 +1804,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _door(self):
         """THE DOOR: a page's ask is answered by the release that served the page (see the section above). -> True when the door answered it.
-        What a page says of itself - its ring frames, its goodbye - is no ask of the code: the release answering a person takes it, whatever the
-        page's version (a frame refused would reload a page a person is looking at)."""
+        What a page says of itself - its ring frames, its goodbye - is no ask of the code: the release answering takes it, whatever the
+        page's version (a frame refused would reload a page the user is looking at)."""
         page = self._foreign()
         if page is None or _family(self.path, "/ring", "/bye"):
             return False
@@ -1854,7 +1857,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _life(self):
         """A LIFE OF A PAGE OF THIS RELEASE'S OWN VERSION (2026-11-10): one stream (an EventSource) while the page is open,
-        counted here wherever its connection came (here, or the release answering a person relaying it). Once this release has left the port it exits when
+        counted here wherever its connection came (here, or the release answering relaying it). Once this release has left the port it exits when
         the last ends - with none, at once (_leave_port). The stream says it stands every LIFE_BEAT_S, so a page that went is found at the next write."""
         self._stream_head()
         held = None if self.headers.get("X-Ask-Sent") else _Held(self.wfile)
@@ -2024,7 +2027,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/landing"):
             self._landing()
             return
-        if self.path.startswith("/ring/video"):
+        if self.path.startswith("/ring/video"):            # THE VIDEO RING (2026-10-28): a screen segment the machine's recorder posts (app/ring_capture.py) - MP4 in the body - kept under the machine's ring (library/ring.py video_write); ?machine=<name>&name=<start ms>-<length ms>.mp4
             from urllib.parse import urlparse, parse_qs
             import ring as _ring
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
@@ -2034,7 +2037,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
             return
-        if self.path == "/ring" or self.path.startswith("/ring?"):
+        if self.path == "/ring" or self.path.startswith("/ring?"):   # THE RING (2026-10-27): a frame the page recorded of itself - gzipped JSON in the body - kept under this instance's state for its browser (library/ring.py); ?browser=<id>&page=<id>
             from urllib.parse import urlparse, parse_qs
             import ring as _ring
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
@@ -2096,7 +2099,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
             return
-        if self.path.startswith("/saved"):
+        if self.path.startswith("/saved"):                # YOUR SAVED STRATEGIES (2026-10-15): /saved?do=save&name=<name> with the recipe as the body, /saved?do=delete&name=<name> -> what /saved serves (library/saved_strategies.py: one reader and one writer)
             from urllib.parse import urlparse, parse_qs
             import saved_strategies as _ss
             q = parse_qs(urlparse(self.path).query)
@@ -2112,7 +2115,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
             return
-        if self.path.split("?", 1)[0] == "/lines":
+        if self.path.split("?", 1)[0] == "/lines":        # THE SAVED LINES (2026-11-04, ONE LANGUAGE): /lines?do=save&key=<key> with the definition as the body ({spec, words, holes}), /lines?do=delete&key=<key> -> {"lines": what /machines serves} (library/lines.py: the one store, the server validates)
             from urllib.parse import urlparse, parse_qs
             import lines as _lines
             q = parse_qs(urlparse(self.path).query)
@@ -2128,7 +2131,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
             return
-        if self.path.startswith("/mixes"):
+        if self.path.startswith("/mixes"):                # YOUR SAVED MIXES (2026-10-24): /mixes?do=save&name=<name> with the mix as the body, /mixes?do=delete&name=<name> -> {"mixes": {name: mix}} (library/mix.py: one reader, one writer)
             from urllib.parse import urlparse, parse_qs
             import mix as _mix
             q = parse_qs(urlparse(self.path).query)
@@ -2181,7 +2184,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
     def _get(self):
-        """THE TASK SYSTEM (every input cancels the work it made pointless at once): every request is bound to the job
+        """THE TASK SYSTEM (2026-10-13: every input cancels the work it made pointless at once): every request is bound to the job
         the page named (job=) for its whole life in this one place - every loop that costs time checks it (derivations.tick / check) -
         and a cancelled one answers {"aborted": job}, which the page discards. A proxied request carries its job to the child, whose
         own _get binds it there."""
@@ -2199,7 +2202,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._reply(json.dumps({"aborted": job, "after_ms": self._ask_stopped}).encode(), code=200)   # after_ms: the server's own stamp - from the cancel's arrival to this reply (the contract's number)
         finally:
             _dv.waits_into(None)
-            self._ask_cancelled_at = _dv.cancelled_at(job)
+            self._ask_cancelled_at = _dv.cancelled_at(job)   # read before its end clears it: where the user's wait for this ask ended (_ask_said)
             _dv._progdone(job)                         # the ask's job ends with it (the worker gives every forwarded ask one)
             _dv.bind(None)
 
@@ -2229,7 +2232,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import world as _wd
             cubes, files = dict(_wd.WANTS), set(_cs.WANTED_FILES)
             for _f, _cp in (_POOL.ports() if _POOL is not None else []):
-                _got = json.loads(urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{_cp}/wants", headers={"X-Orchard-Machine": "1"}), timeout=5).read())
+                _got = json.loads(urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{_cp}/wants", headers={"X-Orchard-Machine": "1"}), timeout=5).read())   # the worker's own ask of its member, never one of the user's
                 cubes.update(_got["cubes"])
                 files.update(tuple(x) for x in _got["files"])
             self._reply(json.dumps({"cubes": cubes, "files": sorted(files)}).encode(), code=200)
@@ -2282,7 +2285,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return
             self._reply(json.dumps({"now": XT.now_ns() // 1_000_000, "code": _CODE_STAMP}).encode(), code=200)
             return
-        if self.path.startswith("/edge"):
+        if self.path.startswith("/edge"):                   # THE LIVE EDGE (2026-10-15: a cursor at its right end stands at the latest moment the market was trading in the parts shown - exchange_time.latest_traded, the chart's own live edge, never the clock itself): {"t": epoch ms, "again": ms before the feed may hold a newer candle, "now": THE INSTANCE'S NOW (epoch ms, exchange_time.now: the wall clock, or the moment ORCHARD_NOW pins), "frozen": whether that now stands still} - the page's one source of what moment it is
             from urllib.parse import urlparse, parse_qs
             import exchange_time as _XT
             import candles as _candles
@@ -2354,6 +2357,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._reply(json.dumps({"dates": [cal.dates[k] for k in ks], "pre": [int(pre[k]) for k in ks], "post": [int(post[k]) for k in ks],
                                     "words": {sz: _XT.words(sz) for sz in szs}}).encode(), code=200)   # each size as a person says it (exchange_time.words)
             return
+        # THE WINDOW IS TWO MOMENTS (2026-10-12): the page asks for a window of n slots of a size ending at / starting at / around
         # a moment (end=live: now; first=<ms>: the end of the slot holding the security's first moment), or names its own [a, b), and the server answers with
         # the moments and, given the size menu, THE AUTOMATIC SIZE - the one with the most slots over the window that puts at most `max`
         # there (exchange_time.pick, the real count by the cut). `min`: a window widened to hold at least that many slots of the size.
@@ -2443,6 +2447,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 self._error(e)
             return
+        # WHAT A (WINDOW, SIZE) PAIR WOULD NEED (2026-10-13: the impossible and the too heavy greyed, with the reason):
         # /fit?name=<measure>&set&floor&b=<ms>&win=<signed size>|&a&b&sizes=1m,5m,..&eth[&cw=<size>] -> {size: {slots, names, bytes, ok, why}}
         if self.path.startswith("/fit"):
             from urllib.parse import urlparse, parse_qs
@@ -2613,7 +2618,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # INDICATORS (L2): server-computed values per candle, for the SAME (ticker|group, res, window) as
         # /candles — arrays aligned to the candle index. ind=ema:20b,ema:200d,rsi:14b,atr:14d,macd:12,26,9b
         # (unit b = candles at this res, d = sessions; see viz/indicators.py for the contract).
-        if self.path.startswith("/gains"):
+        if self.path.startswith("/gains"):                 # THE WINDOW'S GAINS, ONE REPLY ADDRESSED BY THE WINDOW (2026-10-29, the sector stack re-sorting row by row as twelve replies landed): series=<address>;<address>... - each series exactly as /candles addresses it (ticker or group recipe, res, eth, own), without a stretch - and the window t0= / t1= in moments; each series' gain over the window's candles (the first candle's open -> the last close), SPY's over the same candles, the excess, and the order of the series by excess (highest first, none last)
             from urllib.parse import urlparse, parse_qs
             import indicators as _ind
             q = parse_qs(urlparse(self.path).query)
@@ -2878,7 +2883,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import rule_strategy as _rs
             q = parse_qs(urlparse(self.path).query)
             try:
-                if (q.get("subjects") or [""])[0]:
+                if (q.get("subjects") or [""])[0]:              # WHAT EACH KIND OF SUBJECT TAKES (2026-11-04: nothing a person can select may be meaningless for its subject): every menu's set, each thing taken or not with its reason (library/subjects.py)
                     import subjects as _subj
                     self._reply(json.dumps(_subj.subjects()).encode(), code=200)
                     return
@@ -3057,7 +3062,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 self._error(e)
             return
-        if self.path.startswith("/superclusters"):
+        if self.path.startswith("/superclusters"):         # SUPERCLUSTERS AT A MOMENT (2026-10-28): the sets never apart in the top-level circles of any tree of the window, as they stand at the slot of their size holding the moment (library/groups.py `super`), each with the moment it became itself; the treemap's boxes are these sets, a box's header charts its recipe
             from urllib.parse import urlparse, parse_qs
             import groups as _g
             q = parse_qs(urlparse(self.path).query)
@@ -3114,7 +3119,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     out = derivations.offexrows(kind, floor, res, a, b, names, tier, job, eth, ds=_dq._load())
                     self._reply(json.dumps({"name": name, **out, **_laid(res, a, b, eth)}).encode(), code=200)
                     return
-                out = derivations.compute(name, kind, floor, res, a, b, job, cw=cw, eth=eth, cwres=cwres, ds=_dq._load())
+                out = derivations.compute(name, kind, floor, res, a, b, job, cw=cw, eth=eth, cwres=cwres, ds=_dq._load())   # the pane's measures in the world as it stands (the tree reads the world as of the cursor's moment - one world for both)
                 extra = {"spy": derivations.bench_ret("SPY", res, a, b, eth, ds=_dq._load())} if name == "return" else {}   # the legend's "SPY +x%" over the SAME stretch, beside the return measure it anchors
                 import lines as _lines
                 if not _lines.holds(name) and name not in derivations._METRICS and name not in derivations._WHOLE:
@@ -3131,6 +3136,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return
             self._reply(json.dumps({"name": name, "set": kind, "values": out["values"], "why": out["why"], **extra, **_laid(res, a, b, eth)}).encode(), code=200)   # the reasons beside the values (facts.reading)
             return
+        # TERRITORY SCORES (2026-08-30: every treemap territory is an INSTRUMENT scored by the
         # same metric as its tiles — comove.group_scores). The partition is a structure's (set, res, win, b: the clustering window
         # the tree is grouped by; for the sector partition the tiling window itself - the set's names over it), each territory
         # measured over the measure window the server lays (b + a signed size, or a / b), at the measure's own size.
@@ -3156,6 +3162,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._reply(json.dumps({"name": g1("name") or "", "kind": g1("kind") or "", "how": out.get("_how"),   # how the territories took the measure (comove.group_scores): the legend's word (2026-11-03)
                                     "undef": bool(out.get("_undef")), "values": ({} if out.get("_undef") else {k: v for k, v in out.items() if k != "_how"}), **_laid(res, a_, b_, eth)}).encode(), code=200)
             return
+        # THE WORLD TREE (world_hierarchy.md, 2026-09-01): the full measured hierarchy of a set at a size over a window -
         # recursive divisive clustering (raw at the root, parent-residual below) + the above-cut merge order per node (agg). The client
         # cuts the tree; the server measures it. /world?set=world&res=<size>&win=<size>&b=<epoch ms>[&prev=<the previously shown window's b, epoch ms>][&floor=&eth=]
         if self.path.startswith("/world"):
@@ -3168,12 +3175,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 out = _cmv.world_tree(S)
                 prev = g1("prev") or ""
                 pb = int(prev) * 1_000_000 if prev.isdigit() else None
-                if pb is not None:
+                if pb is not None:                       # CARRY, SERVER-SIDE (2026-09-02): the client names the previously shown window; the server says which node continues which
                     out = dict(out, lineage=_cmv.world_lineage(S, pb), prevB=int(prev))   # a shallow copy: the cached tree object is never mutated
                 import dataset_query as _dq
                 _by = _dq._load()["by_t"]
                 out = dict(out, b=S.b // 1_000_000, cad=S.cad, labels={t_: (_by.get(t_) or {}).get("label") for t_ in S.ids},   # b: THE MOMENT THE TREE SHOWN WAS BORN (2026-10-30) - the ask's own structure moment (the cursor's, or the end of the last cadence slot ended by it), never the cached tree's first asker's   # the tickers of the securities in the tree (ids inside, tickers on screen)
-                           macro={m["t"]: _dq.macro_family(m) for m in _dq._load()["recs"] if _dq.macro_family(m)}, names=_cmv.cluster_names_resolved(S, pb), events=(_cmv.world_events(S, pb) if pb is not None else {}))
+                           macro={m["t"]: _dq.macro_family(m) for m in _dq._load()["recs"] if _dq.macro_family(m)}, names=_cmv.cluster_names_resolved(S, pb), events=(_cmv.world_events(S, pb) if pb is not None else {}))   # the macro roster's families, every node's NAME + CHAIN (the registry: continuity from the previously shown window, 2026-09-07) and the EVENTS against that window ride with the tree; a shallow copy again
                 hd = _cmv.held(S)                         # THE NAMES EACH CIRCLE HOLDS AT THE TREE'S MOMENT (comove.circle_names): a box's tiles are its own, its count every one under it - the names its click charts
                 out = dict(out, held={nid: own for nid, (own, _whole) in hd.items()}, held_n={nid: len(whole) for nid, (_own, whole) in hd.items()})
                 self._reply(json.dumps(out).encode(), code=200)
@@ -3275,7 +3282,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # headless, no TWS. Fresh on every call — deliberately NO caching of account data.
         if self.path.startswith("/books"):                # THE BOOKS (2026-09-24): every book under books/ with its state replayed from its ledger - read-only; the trader (app/trader.py) is the only writer
             remote = _books_remote()
-            if remote and not self.headers.get("X-Orchard-Forwarded"):
+            if remote and not self.headers.get("X-Orchard-Forwarded"):   # THIS MACHINE IS A VIEWER (2026-09-25: one app, the desktop's books): the pane's requests go to the trader machine; a request that already came from a viewer is never forwarded again (two servers sharing one .local looped to themselves until the timeout, found on the laptop)
                 self._reply(json.dumps(_books_forward(remote, self.path, "GET")).encode(), code=200)
                 return
             self._reply(json.dumps(_books_view(facts=self.path.startswith("/books/facts"))).encode(), code=200)   # /books/facts: THE COMMAND FACTS alone (the pane's each-second read while a command waits) - no broker word, no quote
@@ -3480,11 +3487,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Expires", "0")
         if _LEAVING.is_set():                            # this server has left the port: the page's next ask opens a connection to the version that holds it
             self.send_header("Connection", "close")
-        code, made, fell = getattr(self, "_ask_code", None) or (_CODE_NAME, _kept_made(), kept.FELL[0])
+        code, made, fell = getattr(self, "_ask_code", None) or (_CODE_NAME, _kept_made(), kept.FELL[0])   # EVERY REPLY NAMES THE CODE THAT MADE IT (2026-11-05, a landing the user never notices): the child's when it was forwarded, and how many kept runs that process has had to make whole
         self.send_header("X-Orchard-Code", code)
         self.send_header("X-Orchard-Made", str(made))
         self.send_header("X-Orchard-Fell", str(fell))   # how many kept stages that process found moved by what they read (kept.FELL): a stage falling at every ask is seen
-        self.send_header("X-Orchard-Page-Current", _current_page())
+        self.send_header("X-Orchard-Page-Current", _current_page())   # the version of the page the release answering serves: a page of another moves at its first rest
         if getattr(self, "_ask0", None) is not None:     # THE SERVER'S OWN TIME ON EVERY REPLY (2026-11-04): X-Ask-Work, what the ask cost its thread (ms, the child's when it was forwarded), and X-Ask-Ended, the moment it was ready to go: what the suite's waits spend and a cancel is judged by
             work, ended = self._ask_child or ((time.thread_time() - self._ask0[1]) * 1000, time.time())
             self.send_header("X-Ask-Work", "%.1f" % float(work))
@@ -3516,7 +3523,7 @@ def _open_browser(url):
     fix has since landed at the right layer (end_headers sends no-store on EVERYTHING, plus
     the ?v= cache-bust), and the InPrivate crutch had a real cost: private-window localStorage
     is WIPED when the window closes, so the saved view could never survive a launch.bat
-    restart. Normal profile = the view
+    restart (2026-08-27: the view came back at its defaults). Normal profile = the view
     persists across restarts; freshness is the server's job now, not the window mode's."""
     webbrowser.open(url)
 
@@ -3537,7 +3544,7 @@ def _code_times():
     return d
 
 
-_CODE_TIMES = _code_times()
+_CODE_TIMES = _code_times()                           # THE CODE THIS PROCESS LOADED, read once at its load (2026-11-02): the reload watch starts from these times and the stamp names them
 _CODE_STAMP = _proving.code_stamp(HERE.parent)        # the code this process runs, named at its start (proving.code_stamp)
 _CODE_COMMIT = procs.head(HERE.parent) or "no commit"   # the release this process is: its commit
 _CODE_NAME = "%s %s" % (_CODE_COMMIT, _CODE_STAMP)   # its commit and its files' times: what a reply says made it
@@ -3598,8 +3605,8 @@ def _reload_watch(server):
         return d
 
     base = snap()
-    base.update({f: t for f, t in _CODE_TIMES.items() if f in base})
-    world_of = None
+    base.update({f: t for f, t in _CODE_TIMES.items() if f in base})   # THE RELOAD WATCH STARTS FROM THE CODE THE PROCESS LOADED (2026-11-02): a file changed between the load and this first look is a change (the standing server ran the code before two edits made 2 s after its start, its watch blind to them - its baseline had taken their new times)
+    world_of = None                                  # the world's version, read here only where it matters (a proving instance), and in the loop: a module that cannot be imported this second (an edit half made) must not end the reload watch, or the worker never reloads again (2026-11-04: dev stood two hours on three dead children)
     if XT.frozen():
         def world_of():
             import world as _w_
@@ -3647,7 +3654,7 @@ def _reload_watch(server):
 def _orphan_guard(sup_pid, server):
     """Worker-side leak backstop: if the supervisor dies for ANY reason — including a hard kill that
     runs no cleanup handlers — stop serving, so we can never linger as an orphan holding the port. A server the supervisor keeps across its own restart
-    (ORCHARD_SUP_FILE, 2026-11-05: 24 of 168 commits changed supervisor.py, each ended the server a person reads) reads whose pid stands in that file, and goes only when nobody has stood there for SUP_GRACE_S."""
+    (ORCHARD_SUP_FILE, 2026-11-05: 24 of 168 commits changed supervisor.py, each ended the server the user reads) reads whose pid stands in that file, and goes only when nobody has stood there for SUP_GRACE_S."""
     pidfile = os.environ.get("ORCHARD_SUP_FILE")
     gone = None
     while True:
@@ -3824,7 +3831,7 @@ def _asked_rig(chk):
 
 
 def _rig_making_alone(chk, started):
-    """A MAKING DOES NOT SHARE ITS PROCESS WITH A PERSON'S OTHER ASKS: the pool's choice on members made by hand with the machine's makings handed
+    """A MAKING DOES NOT SHARE ITS PROCESS WITH THE USER'S OTHER ASKS: the pool's choice on members made by hand with the machine's makings handed
     in, then two real engine children - one making a rigged slow run under its turn, a light ask beside it."""
     import http.client
     import subprocess
@@ -3841,7 +3848,7 @@ def _rig_making_alone(chk, started):
     p_same = hm.take("engine", run_w, "j-same")
     hm.give(p_light, "engine", light_w, "j-light")
     p_light2 = hm.take("engine", light_w, "j-light2")
-    chk("A MAKING DOES NOT SHARE ITS PROCESS WITH A PERSON'S OTHER ASKS: a member making a run (the machine's count names its process) is given no other work - a light ask goes to another, "
+    chk("A MAKING DOES NOT SHARE ITS PROCESS WITH THE USER'S OTHER ASKS: a member making a run (the machine's count names its process) is given no other work - a light ask goes to another, "
         "and so does the light work's next ask though the making member is idle of it; an ask of the very work it makes, which waits for that same run, stays with it",
         p_light != p_run and p_same == p_run and p_light2 == p_light, (p_run, p_light, p_same, p_light2))
     n0 = len(started)
@@ -4207,7 +4214,7 @@ def _selftest():
     sys.stderr = cap5 = io.StringIO()
     try:
         for path5 in ("/rig-slow", "/ping"):
-            c5.request("GET", path5, headers={"X-Orchard-Machine": "1"})
+            c5.request("GET", path5, headers={"X-Orchard-Machine": "1"})   # the machine's ask: no line of the user's record
             r = c5.getresponse(); r.read()
         time.sleep(0.2)
         sys.stderr.write("the line after\n")
@@ -4490,6 +4497,7 @@ def _selftest():
     verify_view = sees({"ORCHARD_LOCAL": str(data), "ORCHARD_STATE": str(own)})
     chk("the broker's files are the instance's: the live machine (state = its data folder) finds the keys; a verify instance (its own state) finds none, whatever the data folder holds",
         live_view.startswith("True") and verify_view.startswith("False") and str(own) in verify_view, str((live_view, verify_view)))
+    # THE ALERT BAR: /datastatus carries the alerts the supervisor's status names the owner's, in their words as they stand - never another
     # active alert, never an event's older words; none where there is no supervisor (a verify instance's own state); an unreadable status is a line
     st_on, st_none, st_bad = (Path(scratch.folder(prefix="orchard-alerts-")) for _ in range(3))
     (st_on / "supervisor").mkdir(); (st_bad / "supervisor").mkdir()
@@ -4505,7 +4513,7 @@ def _selftest():
         r = _sp.run([sys.executable, "-c", probe_a], cwd=str(HERE), env=env, capture_output=True, text=True, timeout=120)
         return _json.loads((r.stdout.strip().splitlines() or ["null"])[-1])
     a_on, a_none, a_bad = alerts_in(st_on), alerts_in(st_none), alerts_in(st_bad)
-    chk("the alert bar's lines: the alerts the status names a person's, in their words as they stand (the sessions' alert beside it and an event's older words not shown); none without a supervisor; an unreadable status is a line",
+    chk("the alert bar's lines: the alerts the status names the owner's, in their words as they stand (the sessions' alert beside it and an event's older words not shown); none without a supervisor; an unreadable status is a line",
         a_on == [{"key": "book alpha halted", "text": "IBKR refused. WHAT RESUMES IT: resume from the pane."}] and a_none == []
         and len(a_bad) == 1 and a_bad[0]["key"] == "the supervisor's status cannot be read", str((a_on, a_none, a_bad)))
     # AN INSTANCE THAT DOES NO DATA WORK SAYS WHERE ITS DATA REACHES: a verify instance's /datastatus is refresh.reach (no fact of the work,
@@ -4712,6 +4720,7 @@ def _selftest():
         held_r[0] == 503 and held_r[1].get("transient") is True and held_r[1]["error"].startswith("waiting: the supervisor's gate for bbbbbbb runs")
         and held_r[1]["waiting"]["sha"] == "b" * 40 and held_worked == [] and file_r == 200 and silent_r[0] == 503
         and free_r[0] == 200 and other_r[0] == 200 and _WorkCounted.worked == ["/index.html", "/strategies", "/strategies"], (held_r, held_worked, file_r, silent_r, free_r, other_r, _WorkCounted.worked))
+    # THE USER'S PAGE OPENS (2026-11-07): ring frames naming two browsers' page lives, asks marked X-Page-Open and one not, through a real server; the warm's reading of them
     import gzip as _gz
     import landing as _landing_mod
     import paths as _pto
@@ -4719,7 +4728,7 @@ def _selftest():
 
     rig_lives = ("abc123", "def456", "zz9999", "lzzz9999")
 
-    def _machine_state(st):
+    def _machine_state(st):                                  # the rig's pages in the machine's state: an open of one of its lives, a ring frame of one (the user's own pages write there meanwhile, and are not looked at)
         try:
             opens_ = fileio.read_json(Path(st) / "opens.json")
         except FileNotFoundError:
@@ -4770,7 +4779,7 @@ def _selftest():
         _pto.STATE = state_was
         _LIVES.clear()
     machine_after = _machine_state(state_was)
-    chk("THE PAGE OPENS (2026-11-07: a release is fit only once it answers what the page asks when it opens): each browser's newest open, its marked asks alone "
+    chk("THE USER'S PAGE OPENS (2026-11-07: a release is fit only once it answers what the page asks when it opens): each browser's newest open, its marked asks alone "
         "with their job left off; a new page life replaces the browser's older open; an ask whose life no frame has named yet waits under its job and moves "
         "to its browser when one does; the warm asks exactly those",
         first == {"laptop": {"life": "abc123", "at": (first.get("laptop") or {}).get("at"), "asks": ["/window?set=sp500", "/vocab?subjects=1"]}}
@@ -4796,7 +4805,7 @@ def _selftest():
         hp.give(p_, "clustering", w_, j_)
     p_beta_again = hp.take("clustering", beta)
     hp.give(p_beta_again, "clustering", beta)
-    chk("THE COMPUTE PROCESSES (2026-11-07, the asks waited on each other inside one interpreter per family): two works at once on two processes - the minute's return and beta "
+    chk("THE COMPUTE PROCESSES (2026-11-07, the user's asks waited on each other inside one interpreter per family): two works at once on two processes - the minute's return and beta "
         "side by side; the same work at another moment where it ran (one build, its memory warm); none idle left - one more started; a job's process known while it runs, "
         "forgotten after; a work asked again goes home",
         p_ret != p_beta and p_ret2 == p_ret and grew == ["clustering"] and jobs_in == (p_ret, p_beta) and hp.port_of("j-ret") is None and p_beta_again == p_beta,
@@ -4806,7 +4815,7 @@ def _selftest():
     pane_w = _work_key("/backtest?strategy=mix&name=every%20sector%20pair&mixv=a1&t0=1&t1=2&res=4h&benchmark=QQQ&job=p")
     chart_w = _work_key("/backtest?strategy=mix&name=every%20sector%20pair&mixv=a1&t0=1&t1=2&res=4h&benchmark=QQQ&view=chart&job=c")
     p_pane = hp3.take("engine", pane_w, "j-pane")
-    p_chart = hp3.take("engine", chart_w, "j-chart")
+    p_chart = hp3.take("engine", chart_w, "j-chart")                  # asked at once, as the page asks them when it opens
     p_other = hp3.take("engine", _work_key("/backtest?strategy=mix&name=another&res=4h&view=chart&job=o"), "j-other")
     chk("A STRATEGY'S PANE AND ITS CHART ARE ONE WORK: asked at once they go to one process, where the runs they both read are made once and kept, and another strategy's chart "
         "goes to another (the chart had gone to a process that had never read the mix's runs, 5.1 s against the pane's 0.2 s)",
@@ -4874,6 +4883,8 @@ def _selftest():
             procs.kill_tree(procs.of(m[1].pid))
     _rig_making_alone(chk, started)
     _rig_two_makings(chk)
+    # EVERY ASK OF THE USER'S, AS IT WAS SERVED (2026-11-07): a worker forwarding to a child (both real servers here), the child's work 0.3 s of the
+    # interpreter - two of the user's asks at once share it, one alone does not
     import paths as _pt
 
     pair_in = threading.Barrier(2, timeout=60)        # A AND B ARE IN THE CHILD AT ONCE BY CONSTRUCTION (2026-11-10: a loaded machine ran the two one after the other, and the rig read A beside nobody)
@@ -4936,7 +4947,7 @@ def _selftest():
         x_ask = Thread(target=own, args=("/candles?ticker=X&job=rec-X",))
         x_ask.start()
         x_in.wait(30)
-        _dvc.cancel_job("rec-X")
+        _dvc.cancel_job("rec-X")                      # the user's cancel, as /cancel takes it at the child (one process here: the worker and its child share it)
         x_ask.join(30)
         import refresh as _rf
         was_port = os.environ.get("ORCHARD_SERVER_PORT")
@@ -4954,14 +4965,14 @@ def _selftest():
         busy_child.shutdown()
         front.shutdown()
     recorded = [json.loads(x)["path"] for x in rec.read_text(encoding="utf-8").splitlines()] if rec.exists() else []
-    chk("...THE MACHINE'S OWN ASKS ARE NOT A PERSON'S (2026-11-09: 2,941 of the 6,568 lines of the record on live were /wants): the refresh's /wants of the serving program, and the program's "
-        "of each member, are the machine's where they are asked - answered, and no line of a person's",
+    chk("...THE MACHINE'S OWN ASKS ARE NOT THE USER'S (2026-11-09: 2,941 of the 6,568 lines of the user's record on live were /wants): the refresh's /wants of the serving program, and the program's "
+        "of each member, are the machine's where they are asked - answered, and no line of the user's",
         set(wanted) == {"cubes", "files"} and not [p_ for p_ in recorded if p_.startswith("/wants")], (wanted, recorded))
     lines = {json.loads(x)["path"].split("ticker=")[1][:1]: json.loads(x) for x in rec.read_text(encoding="utf-8").splitlines() if "ticker=" in x} if rec.exists() else {}
     lines.pop("D", None)
     x_line = lines.pop("X", None) or {}
     chk("A FORWARDED ASK'S RECORD CARRIES ITS STOP (2026-12-16: every forwarded ask's stopped_ms was None by construction, and a time until its cancel read as a whole cost): "
-        "an ask cancelled while its work ran at the child is recorded as ended cancelled, with how long after the cancel the child's work stopped; one answered whole as not cancelled, with no stop",
+        "the user's ask cancelled while its work ran at the child is recorded as ended cancelled, with how long after the cancel the child's work stopped; one answered whole as not cancelled, with no stop",
         x_line.get("cancelled") is True and isinstance(x_line.get("stopped_ms"), int) and 0 <= x_line["stopped_ms"] < 5000 and (x_line.get("child") or {}).get("cancelled") is True
         and all(lines[k].get("cancelled") is False and lines[k].get("stopped_ms") is None for k in lines),
         ({k: (v.get("cancelled"), v.get("stopped_ms")) for k, v in lines.items()}, {k: x_line.get(k) for k in ("cancelled", "stopped_ms", "child", "wall")}))
@@ -4974,7 +4985,7 @@ def _selftest():
         "forget" in order and "reply" in order and order.index("forget") < order.index("reply"), order)
     named = lambda k: [p_.split("ticker=")[1][:1] for p_ in ((lines.get(k) or {}).get("child") or {}).get("beside_of", []) if "ticker=" in p_]
     got = {k: (named(k), round(from_others(v), 3), round(v["wall"], 3), (v.get("child") or {}).get("beside")) for k, v in lines.items()}
-    chk("EVERY ASK OF A PERSON'S, AS IT WAS SERVED (2026-11-07): a line each, with the child's own split - of two forwarded at once to one child, each names the other as "
+    chk("EVERY ASK OF THE USER'S, AS IT WAS SERVED (2026-11-07): a line each, with the child's own split - of two forwarded at once to one child, each names the other as "
         "beside it there, and what it waited on the other is its rest while the other ran (above nothing, within its wall); the same ask alone names no one and waited on nothing - "
         "what the record says, never how fast the machine was (the gate red on 137e255: a clock window)",
         sorted(lines) == ["A", "B", "C"] and all(lines[k].get("child") and lines[k]["child"]["pid"] == os.getpid() for k in lines)
@@ -5002,7 +5013,7 @@ def _selftest():
     early = slo_file.exists()
     _slo_flush(slo_file, time.time() + 60)
     said = [json.loads(x) for x in slo_file.read_text(encoding="utf-8").splitlines()]
-    chk("THE SERVICE LEVEL OF THE ASKS: a minute is a line once it has ended - the asks, how many stood over the standard, the slowest and what it was, the release that served them (its commit), and the same by route",
+    chk("THE SERVICE LEVEL OF THE USER'S ASKS: a minute is a line once it has ended - the user's asks, how many stood over the standard, the slowest and what it was, the release that served them (its commit), and the same by route",
         not early and len(said) == 1 and said[0]["asks"] == 3 and said[0]["over"] == 1 and said[0]["slowest"] == 3.5 and said[0]["path"] == "/backtest?slow" and said[0].get("code") == procs.head(HERE.parent)
         and len(said[0].get("code") or "") == 40 and said[0].get("routes") == {"/backtest": [2, 1, 3.5], "/saved": [1, 0, 0.2]}, said)
     import derivations as _dvr
@@ -5041,7 +5052,7 @@ def _selftest():
     _never, work_w = _asked("/derive?name=marketcap&job=waited-whole")
     whole = max((r[4].get("/derive") or [0, 0, 0.0])[2] for r in _SLO.values())
     _SLO.clear()
-    chk("THE WAIT ENDS AT THE CANCEL (2026-11-07: three boot asks the page cancelled a second in were counted 5.6 s, and raised the alert): an ask whose work ran on past "
+    chk("THE USER'S WAIT ENDS AT THE CANCEL (2026-11-07: three boot asks the page cancelled a second in were counted 5.6 s, and raised the alert): an ask whose work ran on past "
         "its cancel is counted from its start to the cancel's arrival, short of its work; one never cancelled for all of its work - what the record says, never how fast the machine was",
         abs(cancelled - to_cancel) <= 0.01 and cancelled < work_c and abs(whole - work_w) <= 0.01, (cancelled, to_cancel, work_c, whole, work_w))
     _SLO.clear()
@@ -5052,7 +5063,7 @@ def _selftest():
     _slo_note(_counted_wait(4.0, {"the names' live tails": 3.9}), ask_named("/chart"))
     by_route = dict(list(_SLO.values())[0][4])
     _SLO.clear()
-    chk("A RUN BEING MADE IS NOT A PERSON'S WAIT (an ask that is the first to need a run waits its making; the page says so at the pane): an ask of 240 s of which 238 s are the run being made is not over, "
+    chk("A RUN BEING MADE IS NOT THE USER'S WAIT (an ask that is the first to need a run waits its making; the page says so at the pane): an ask of 240 s of which 238 s are the run being made is not over, "
         "nor is one split between a run and a book another ask makes, nor one that waited its turn among the strategies being made ('waiting for N strategies being made before it') and then its making; "
         "5 s of anything else is (243 s with 238 s of the making; 4 s of another wait)",
         by_route == {"/backtest": [4, 1, 5.0], "/chart": [1, 1, 4.0]}, by_route)
@@ -5062,6 +5073,7 @@ def _selftest():
         and own.getheader("X-Orchard-Code") == _CODE_NAME and filed.getheader("X-Orchard-Code") == _CODE_NAME and bool(head) and _CODE_NAME.startswith(head), (forwarded.getheader("X-Orchard-Code"), own.getheader("X-Orchard-Code"), head))
     chk("the listen queue: 40 new connections at once while the process is busy - none refused, every one answered (the default 5 refused 109 of 200)",
         not refused and len(done) == 40 and all(d.startswith(b"HTTP/1.1 204") for d in done), str((len(refused), len(done), done[:1])))
+    # AN ASK PAST THE STANDARD SAYS WHERE IT STANDS (2026-11-10: the sector colour of 14.9 s ended before the first look at 15 s)
     held_ = threading.Event()
 
     def _deep_in_its_work():
@@ -5112,7 +5124,7 @@ def _one_saved_work_rig(chk):
     import urllib.request as _uro
     import urllib.error as _ure
     one = Path(scratch.folder(prefix="orchard-one-"))
-    local = one / "machine" / "x" / ".local"
+    local = one / "machine" / "x" / ".local"                 # the machine's data root: the saved work beside it (paths.MACHINE_DATA)
     own = one / "machine" / "OrchardData"
     (own / "books_2").mkdir(parents=True)
     local.mkdir(parents=True)
@@ -5240,7 +5252,7 @@ def _who_made_seam(chk, live_port, dev_port, own, recipe):
     c1, said1 = ask(live_port, "/saved?do=save&name=its%20own", recipe, machine=True)
     c2, said2 = ask(dev_port, "/saved?do=save&name=its%20booked", recipe, machine=True)
     listed = [ask(p_, "/saved")[1] for p_ in (live_port, dev_port)]
-    chk("WHO MADE A SAVED STRATEGY (the seam): a save the machine's ask made, on live and on a dev server, lands in the machine's file beside a person's and that file's bytes do not move; "
+    chk("WHO MADE A SAVED STRATEGY (the seam): a save the machine's ask made, on live and on a dev server, lands in the machine's file beside the user's and the user's file's bytes do not move; "
         "the reply and /saved on each serve both files as they are held, and say the machine's names",
         c1 == c2 == 200 and store.read_bytes() == own_bytes and sorted(held(its_store)) == ["its booked", "its own"]
         and all(x["strategies"] == dict(fileio.read_json(store), **held(its_store)) and list(x["strategies"]) == sorted(x["strategies"], key=str.casefold)
@@ -5249,7 +5261,7 @@ def _who_made_seam(chk, live_port, dev_port, own, recipe):
     its_bytes = bytes_of(its_store)
     r_save, r_del = ask(live_port, "/saved?do=save&name=base", recipe, machine=True), ask(live_port, "/saved?do=delete&name=base", {}, machine=True)
     r_own = ask(live_port, "/saved?do=save&name=its%20own", recipe)
-    chk("...the machine's ask saving or deleting a name a person holds is refused in words, and a person's ask saving under the machine's name is refused in words that say whose it is; neither file moves",
+    chk("...the machine's ask saving or deleting a name the user holds is refused in words, and the user's ask saving under the machine's name is refused in words that say whose it is; neither file moves",
         r_save[0] == r_del[0] == r_own[0] == 400 and "the user's saved strategy" in r_save[1].get("error", "") and "the user's saved strategy" in r_del[1].get("error", "")
         and "the machine's saved strategy" in r_own[1].get("error", "") and "another name" in r_own[1].get("error", "") and store.read_bytes() == own_bytes and bytes_of(its_store) == its_bytes,
         [r_save, r_del, r_own])
@@ -5260,7 +5272,7 @@ def _who_made_seam(chk, live_port, dev_port, own, recipe):
         c_mix == 200 and r_book[0] == r_mix[0] == 400 and "the book 'b'" in r_book[1].get("error", "") and "the mix 'own mix'" in r_mix[1].get("error", "") and bytes_of(its_store) == its_bytes, [c_mix, r_book, r_mix])
     ask(live_port, "/mixes?do=delete&name=own%20mix", {})
     c_del, said_del = ask(dev_port, "/saved?do=delete&name=its%20own", {})
-    chk("...a person's ask deletes the machine's entry: gone from its file and from the reply, a person's file's bytes unchanged",
+    chk("...the user's ask deletes the machine's entry: gone from its file and from the reply, the user's file's bytes unchanged",
         c_del == 200 and "its own" not in held(its_store) and "its own" not in said_del["strategies"] and said_del.get("machine") == ["its booked"] and store.read_bytes() == own_bytes, (c_del, said_del.get("machine")))
 
 
@@ -5388,7 +5400,7 @@ class _Server(http.server.ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
-_FRONT = {}
+_FRONT = {}                                    # "server": this process's listener on the user's port, while it holds it
 _LEAVING = threading.Event()                   # this server has handed the port over
 _OWN = {}                                      # "server": this process's listener on its own port
 DRAIN_S = 600                                  # how long a server that has left the port waits for the asks in flight: a page's cancel ends its ask at once, so this bounds only what nobody cancels
@@ -5396,13 +5408,13 @@ FRESH_S = 5.0                                  # how long a server that has left
 
 
 def _counted_wait(waited, waits):
-    """WHAT A PERSON WAITED THAT THE STANDARD JUDGES: an ask's seconds less those it spent in the making of a run it needs (MAKING_WAITS, named in its [ask] line
+    """WHAT THE USER WAITED THAT THE STANDARD JUDGES: an ask's seconds less those it spent in the making of a run it needs (MAKING_WAITS, named in its [ask] line
     and said at its pane): a run is made once, by the ask that first needs it, and what that ask waits is the making's own time. The rest of the ask is counted."""
     return max(0.0, waited - sum(waits.get(n, 0.0) for n in MAKING_WAITS))
 
 
 def _slo_note(wall, named, code=None):
-    """One ask of a person's into its minute: `named` the ask as ask_named names it (the slowest's path is its person's path, the same as in logs/asks.jsonl)."""
+    """One ask of the user's into its minute: `named` the ask as ask_named names it (the slowest's path is its person's path, the same as in logs/asks.jsonl)."""
     m = int(time.time() // 60)
     over = wall > ASK_STANDARD_S
     with _SLO_LOCK:
@@ -5441,10 +5453,10 @@ def _ring_turns():
 
 
 def _slo_writer():
-    """THE SERVICE LEVEL OF THE ASKS (2026-11-06, standard practice: a service level read from what was served): each minute a person asked anything, how many asks, how many over the standard, the slowest -
-    a line of logs/slo.jsonl, naming the release that served them (its commit: the supervisor judges the release answering a person on its own minutes) and the same by route (the path without its
-    query: an alert held across a landing ends when the release answering a person serves its route within the standard). Every ask the page makes but its ticks; never the machine's own (a warm's, a
-    probe's, a child's ask for a book: X-Orchard-Machine). Each ask is counted for what a person waited (2026-11-07): one the page cancelled, up to its cancel, and less the seconds it spent in the making of a run it needed (_counted_wait)."""
+    """THE SERVICE LEVEL OF THE USER'S ASKS (2026-11-06, standard practice: a service level read from what was served): each minute anything was asked, how many asks, how many over the standard, the slowest -
+    a line of logs/slo.jsonl, naming the release that served them (its commit: the supervisor judges the release answering on its own minutes) and the same by route (the path without its
+    query: an alert held across a landing ends when the release answering serves its route within the standard). Every ask the page makes but its ticks; never the machine's own (a warm's, a
+    probe's, a child's ask for a book: X-Orchard-Machine). Each ask is counted for what the user waited (2026-11-07): one the page cancelled, up to its cancel, and less the seconds it spent in the making of a run it needed (_counted_wait)."""
     import paths as _pt
     while True:
         time.sleep(20)
@@ -5556,7 +5568,7 @@ def _book_from_worker(wport, spec, res):
     job = getattr(_dv._TL, "job", None)
     url = "http://127.0.0.1:%d/book?%s" % (wport, urllib.parse.urlencode(dict({"spec": spec, "res": res}, **({"job": job} if job else {}))))
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"X-Orchard-Machine": "1"}), timeout=3600) as r:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"X-Orchard-Machine": "1"}), timeout=3600) as r:   # a child asking for a book is the machine, not the user
             d = json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", "replace")
@@ -5564,7 +5576,7 @@ def _book_from_worker(wport, spec, res):
             why = json.loads(body).get("error") or body
         except ValueError:
             why = body or str(e.code)
-        raise ValueError(str(why)[:300])
+        raise ValueError(str(why)[:300])                              # the refusal in its own words (2026-11-03: a Python dict was shown on the chart's line)
     if d.get("error"):
         raise ValueError(d["error"])
     return d
@@ -5643,7 +5655,7 @@ def _serve(mode, opt):
     worker = mode == "--worker"
     Thread(target=_ask_recorder, name="the ask recorder", daemon=True).start()
     Thread(target=_slo_writer, name="the service level", daemon=True).start()
-    if "--front" in opt:
+    if "--front" in opt:                              # the user's port, with nobody else holding it: a machine's first start, or after a crash. A new version beside the one answering is started without it and takes it when it is fit (landing.py)
         _front = opt["--front"]
         _free_port(_front)
         _front_open(_front)
