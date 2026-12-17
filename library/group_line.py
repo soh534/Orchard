@@ -2,20 +2,21 @@
 (library/selection.py) - drawn, read by indicators and traded as ONE closes-only series, built from the world matrix by one rule at
 every candle size.
 
-  THE PATH. The group was chosen from candles of its recipe's size (`res`) ended by its moment; THE CIRCLE IS BORN AT ITS CLOSE
-  (2026-10-28): the candle holding that moment, or ending at it - the last one begun before it - is its birth candle, and its
+  THE PATH. The group was chosen from candles of its recipe's size (`res`) ended by its moment; THE CIRCLE IS BORN AT ITS CLOSE:
+  the candle holding that moment, or ending at it - the last one begun before it - is its birth candle, and its
   line is 100 at that candle's end (a day's candle runs to midnight under the cut while its session closes at 16:00: the day the cursor
   stands on is known at its close and is the birth, never the day before). Its line is REBALANCED AT EACH CANDLE
   OF THAT SIZE: at every candle's end the level is the previous end's level times the mean of the members' close / previous close over
   the members priced at both (fewer than two: no value; the next candle compounds from the level held), the whole path scaled so the
   birth candle's end reads 100 (the line carries its whole past: prices before the basket existed are not
-  forward-looking, only trading there would be). THE AVERAGING (`avg`, 2026-11-02: one of AVGS, travelling with the group
+  forward-looking, only trading there would be). THE AVERAGING (`avg`, one of AVGS, travelling with the group
   wherever its line is read): 'rebal' the rebalanced line above; 'members' rebalanced when its members change - equal weights set at each
   re-forming, held between (a group chosen at a moment has its birth for its only re-forming: bought and held); 'hold' BOUGHT AND HELD
   (`hold`): one unit of every member priced at the birth, each worth 100
   there; from the next candle on, 100 times the mean of each member's last price / its birth close (a member that stops trading keeps
   its last close); before and at the birth, the rebalanced past scaled to 100 at the birth. The purchase - the open of the first candle
-  of the recipe's size beginning at or after the moment - is the first TRADE in the instrument, the engine's and the book's, never the line's origin: a circle chosen at
+  of the recipe's size beginning at or after the moment, whatever candle the basket was built
+  from - is the first TRADE in the instrument, the engine's and the book's, never the line's origin: a circle chosen at
   the latest close has its line and its members' lines before any open has traded, and nothing moves when it does.
 
   INSIDE A CANDLE OF THE RECIPE'S SIZE (a chart or a strategy at a finer size): the value at a moment is the level at the last candle of
@@ -386,7 +387,7 @@ def columns(recipe, avg, size, t0=None, t1=None, parts=_c.SESSION):
 
 
 def _line_opens(P, starts, ends, O, C):
-    """A GROUP'S OPEN IS ITS OWN LINE'S (2026-11-04: a group has its close and its open, no high or low), AT EVERY CANDLE: the rule its close follows, over each member's open at that candle, or its last
+    """A GROUP'S OPEN IS ITS OWN LINE'S (a group has its close and its open, no high or low), AT EVERY CANDLE: the rule its close follows, over each member's open at that candle, or its last
     close before it when it has no candle there. Rebalanced: the level before times the mean of open / close before, over the members priced at both, two or no value, as the close's step; held past the birth: 100
     times the mean over the bought members of that price / its birth close."""
     starts_r = P.starts
@@ -446,7 +447,7 @@ def membership(recipe, parts=_c.SESSION):
 
 
 def of_members(recipe, spec, size, starts_ms, ends_ms, parts):
-    """A LINE A GROUP TAKES FROM ITS MEMBERS (2026-11-02: amounts add up, rates average - rules.group_take) at the candles of
+    """A LINE A GROUP TAKES FROM ITS MEMBERS (amounts add up, rates average - rules.group_take) at the candles of
     `size` of `starts_ms` / `ends_ms`: each member's value of the line at each candle - the facts table over the recipe's set, the numbers
     the treemap reads - over the members in force when the candle began (the path's members_at), summed or averaged; None where no member
     has a value."""
@@ -862,7 +863,7 @@ def each_made(R, end="top"):
 
 
 def first_moment(recipe, avg, size, parts=_c.SESSION, rows=None, t0=None):
-    """THE LINE'S FIRST CANDLE OF A SIZE (2026-10-29, a chart that would not scroll back past a circle's birth): the start (epoch ms)
+    """THE LINE'S FIRST CANDLE OF A SIZE (2026-10-29: a chart would not scroll back past a circle's birth): the start (epoch ms)
     of the first candle of `size` with a level - the line's own first candle, by the one rule its candles are laid by (columns from the
     history's start), the same whatever stretch a chart shows. A line has its past before its birth, so its first candle is never the
     birth. Kept per averaging, size and parts by what its members read (members_read), never the world's version. None when the line has no candle of that size.

@@ -1,4 +1,5 @@
-"""THE IDENTITY LEDGER - a ticker is not a security.
+"""THE IDENTITY LEDGER - a ticker is not a security (keying prices by a ticker merges
+the securities that passed it around, a bug; prices are keyed by identity).
 
 THE FAULT. Every price record in the app is keyed by TICKER, and a ticker is a label that securities pass around: GPOR's old
 shares were cancelled in November 2020 and a new company's shares took the letters in May 2021; AI was Arlington Asset until
@@ -28,7 +29,8 @@ evidence only inside an unbroken stretch. Across a gap in the candles where the 
 it is a new record. A split is visible and joined by hand in corrections.json; a stranger glued on is not visible. A gap the ticker stayed listed through (a halt, a thin name) ends nothing.
 
 A CHANGE OF ID INSIDE ONE COMPANY with no absence is its own class (`same_company`): a reverse split Polygon's split feed lacks
-(TRXC 1-for-13: a holder's wealth did not change - a note on splits) or a bankruptcy exchange (WLL, WOLF: old shares swapped for new at a ratio). The id cannot tell them apart and
+(TRXC 1-for-13: a holder's wealth did not change: the price changes, the market value
+does not) or a bankruptcy exchange (WLL, WOLF: old shares swapped for new at a ratio). The id cannot tell them apart and
 the ratio is not in our data: cut by default, to be JOINED WITH AN ADJUSTMENT once the ratio is a confirmed fact.
 
 THIS MODULE CHANGES NO PRICE DATA. It owns the ledger (.local/cache/ident2, the fact-store contract) and the report of every
@@ -258,7 +260,7 @@ _WHEN = re.compile(r"\bwhen[\s\-]+(issued|distributed|i)\b", re.I)
 
 
 def when_issued(ticker, facts):
-    """A WHEN-ISSUED LINE (2026-10-08: a separate market - contracts for shares not yet issued, at their own prices - so its
+    """A WHEN-ISSUED LINE (a separate market - contracts for shares not yet issued, at their own prices - so its
     own security, never joined with the shares it promises, before them or beside them): Polygon marks it two ways, both its own
     facts - the name says so (the Nasdaq lines: "... Common Stock When Issued" FVEVV, "... When-Issued" CEGVV, "... When Distributed"
     XBITV, a name cut at "... When I" FTAIV - never Ameriprise's "... Inc Wi", its own shares) or the symbol ends in Polygon's
@@ -267,7 +269,7 @@ def when_issued(ticker, facts):
 
 
 def permanent_id(pieces):
-    """A SECURITY'S PERMANENT ID (2026-10-08):
+    """A SECURITY'S PERMANENT ID (so data of different securities is never mixed):
     the ticker it carried on its first session on or after ID_EPOCH, @ that session - CPN@2018-01-02 is Calpine, CpN@2018-01-02
     Citigroup's preferred N, a company taking CPN in 2027 is CPN@2027-... Unique by construction (a ticker is one security's on any
     day), derived from the record's own history (every machine derives the same; nothing is stamped), moved by nothing later: a rename
@@ -291,14 +293,14 @@ def unique_ids(recs):
             seen[i] = r
 
 
-CONTINUOUS = 1.5
+CONTINUOUS = 1.5                                   # a new id inside ONE company with the price within x1.5 across it is a legal reorganisation (BlackRock's holding company, Blackstone's conversion): the holder's position carried on, nothing is cut. Beyond it the prices on the two sides are not one series: cut, until the ratio is a confirmed fact
 
 
 def corrections(path=None):
     """THE CONFIRMED FACTS that override what the source says or lacks (library/data/corrections.json, in git): per boundary
     {"ticker", "first": the first session AFTER it, "action": "join" | "cut" | "continues", "factor": the number every price BEFORE the boundary
     is multiplied by (a 1-for-13 reverse split = 13; volumes are divided by it), "of": for "continues", the ticker whose record this piece carries on where no id joins them, "source": where the fact was confirmed}.
-    Nothing is ever inferred into this file (never apply a guessed split)."""
+    Nothing is ever inferred into this file (a guessed split is never applied)."""
     from pathlib import Path
     import paths
     f = Path(path) if path else paths.CORRECTIONS

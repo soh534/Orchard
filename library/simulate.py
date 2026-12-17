@@ -1,4 +1,4 @@
-"""THE RUN LOOP (2026-09-30, step 1 of the engine core). A strategy is run over one name the only way the engine allows:
+"""THE RUN LOOP (a time-step simulation, the core of every study and strategy result in the app). A strategy is run over one name the only way the engine allows:
 
   - the clock moves from one decision instant to the next (a strategy's own: by default each session's close; any instant it names, a
     15:50 decision for a sale at the close included);
@@ -228,7 +228,7 @@ def run_many(strategy, names, source, cal=None, end=None, mode="auto", unclear="
 
 
 class Run:
-    """A RUN THAT CAN BE CONTINUED (2026-10-11): the run loop's state - the strategy,
+    """A RUN THAT CAN BE CONTINUED (computed once, then only the new candles added): the run loop's state - the strategy,
     one matcher book per name, its memory, the last decision - so that more data continues it instead of starting it again (the engine
     never looks ahead: the run to a later moment begins with the run to an earlier one, decision for decision). `one`: the strategy speaks
     one book (run's), else a book per name (run_many's)."""
@@ -336,7 +336,7 @@ class Run:
                     self.shown[n] = len(self.books[n].fills)
             try:
                 d = self.strategy.decide(door, view, self.state)    # its own memory, replaced by the one it returns
-            except TL.NoData as ex:
+            except TL.NoData as ex:                               # NO DATA, NO RESULT: what the strategy must read does not exist - the run stops there, naming it
                 self.halted = {"at": T, "why": str(ex)}
                 break
             self._apply(d, T)
@@ -379,7 +379,7 @@ class Run:
             self.state[n] = d.state
 
     def _lives(self, ends, walk, t0, t1, carry=False):
-        """AN INSTRUMENT'S LIFE ENDS: CASH AT ITS LAST CLOSE (2026-10-06; in the engine 2026-11-02): each name whose life ended
+        """AN INSTRUMENT'S LIFE ENDS: CASH AT ITS LAST CLOSE: each name whose life ended
         inside (t0, t1] (Source.ended; t1 None: no bound) - the market carried to its end first when `carry` (past the run's last
         decision: its resting orders' last fills), then its orders gone and the position it holds closed at its last close
         (matcher.life_end). `walk`: the walk's sessions (matcher.Sessions) - its source the one the life's end is read from."""
@@ -797,6 +797,7 @@ def _selftest():
         seq == want and rot.halted is None, str(seq))
     chk("every fill reaches the strategy: a name sold at an open and flat by the next decision still shows its sale (the strategy saw all %d fills)" % len(seq),
         sorted(hi.seen) == sorted((n, f["t"], f["side"]) for n, fs in rot.fills.items() for f in fs), str(sorted(hi.seen)))
+    # AN INSTRUMENT'S LIFE ENDS: CASH AT ITS LAST CLOSE: T lives through day 5 (its tape
     # ends there; its life's end the end of that trading day). Bought at day 1's open and held, a stop resting far below: closed at day
     # 5's close, why "ended", its orders gone - and the buy placed once flat at day 5's end gone as placed. Cut at day 3 the life is not
     # over: held. A sale at the close placed a minute before the cutoff on day 5 fills first (nothing left to close). Alive: held.

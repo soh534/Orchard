@@ -310,7 +310,7 @@ def _reach_crowd(cal, a, b, res, parts, cw):
     return XT.back(cal, XT.back(cal, last, int(n), unit, parts), 1, res, parts)
 
 
-CROWD_WINDOW = 126
+CROWD_WINDOW = 126                                                     # the crowd window's default - 126 candles of the measure's size (no fixed crowd definition - the dropdown's default alone)
 
 REACH = {                                                              # how far before `a` a measure reads (None: from the series' first candle)
     "rsrsp": _reach_one, "rsdown": _reach_one, "rsup": _reach_one, "beta": _reach_one, "ownvol": _reach_one,
@@ -469,7 +469,7 @@ def _pairs(M, j0, j1, X):
     return sr, r, ok
 
 
-PAIRS_MIN = 10
+PAIRS_MIN = 10                                     # the slope's floor of return pairs (beta, own-news volatility): a name with fewer inside a window is unknown, never zero; a WINDOW with fewer returns than this can give no name a value and is refused by name (the rule raises where it lives)
 
 
 def _window_pairs(M, j0, j1, X, what):
@@ -809,7 +809,7 @@ def _rscrowd(M, j0, j1, X, job=None):
 
 
 _align_cache = {}
-_ALIGN_STEP = 1
+_ALIGN_STEP = 1                                                        # the slope / concavity scale: INSTANTANEOUS, candle over candle (a slope spans one candle, not five days)
 
 
 def _align_matrix(X, wmax, job=None):
@@ -1003,7 +1003,7 @@ def _compute(name, kind, floor, res, a, b, job, cw, eth, cwres, ds, cal, parts, 
         return _cache.put(key, _f.at(_sl.over_window(name, n) if _sl.holds(name) else MEASURE_LINES[name].replace("{n}", str(n)), kind, res, b, parts))   # a reading: the values and the reasons (facts.reading)
     if name not in _WHOLE and name not in _METRICS:
         import facts as _f
-        if _f.value_spec(name):
+        if _f.value_spec(name):                                        # A CUSTOM MEASURE: any value line of the language, its numbers inside it, at the cursor
             return _cache.put(key, _f.at(name, kind, res, b, parts))
         import breadth as _br
         if _br.is_spec(name):
@@ -1013,7 +1013,7 @@ def _compute(name, kind, floor, res, a, b, job, cw, eth, cwres, ds, cal, parts, 
     try:
         M = _world.matrix(ds, kind, floor, res, _reach(name, cal, a, b, res, parts, cw_, ds), b, parts)
         j0, j1 = M.slots(a, b)
-        if j1 <= j0:
+        if j1 <= j0:                                           # THE RULE WHERE IT LIVES (the layer that cannot honour an input raises, the message travels up untouched): a measure over a window no candle of its size lies inside has no value - said, never an empty answer
             raise ValueError("%s over %s .. %s of %s candles: no candle lies inside the window" % (name, XT.wall(a)[:16], XT.wall(b)[:16], XT.words(res)))
         X = _Ctx(cal, kind, floor, res, parts, a, b, M, cw, cwres, ds=ds)
         if name in _WHOLE:

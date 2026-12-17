@@ -1,4 +1,4 @@
-"""THE KEPT RUNS (2026-10-11): a strategy's run, started at its series' first candle,
+"""THE KEPT RUNS (computed once, then only the new candles added): a strategy's run, started at its series' first candle,
 is kept as it stood a few trading days before the data's end and continued from there when it is asked again - the engine never looks
 ahead, so the run to a later moment begins with the run to an earlier one, decision for decision (simulate.Run).
 
@@ -877,7 +877,7 @@ def _go(key, make, source, end, root, store, cal, latest, fl, job):
                 doors.append(r_._door)
         with _LOCK:
             waiting = set(fl["jobs"])
-        if waiting and all(D.is_cancelled(j) for j in waiting):
+        if waiting and all(D.is_cancelled(j) for j in waiting):   # EVERY ask that wanted this run has been cancelled: it stops at this decision, kept as it stands
             raise D.JobCancelled(job, D._CANCELLED.get(job))
         D.note(job, k, n, T)
     seq = cs.fix_seq(store)                                    # noted before anything is read: a fix logged while it runs is after it
@@ -997,7 +997,7 @@ def wanting(path):
 
 
 def above(wants):
-    """THE MACHINE'S WORK GIVES WAY (2026-12-16, THE RUNS ARE MADE BEFORE A PERSON ASKS): does any of these wants (wanting's files), held, say a
+    """THE MACHINE'S WORK GIVES WAY (2026-12-16, A RUN IS MADE BEFORE IT IS ASKED FOR): does any of these wants (wanting's files), held, say a
     standing above this process's (env.STANDINGS, the machine's one order)."""
     mine = env.STANDINGS.index(env.standing())
     for p_ in wants:
@@ -1618,7 +1618,7 @@ print("OUT " + json.dumps({{"secs": time.perf_counter() - t0, "got": got.decode(
 
 
 def _give_way_selftest(chk):
-    """THE MACHINE'S WORK GIVES WAY (2026-12-16, THE RUNS ARE MADE BEFORE A PERSON ASKS), two real processes: a making standing below (a session's
+    """THE MACHINE'S WORK GIVES WAY (2026-12-16, A RUN IS MADE BEFORE IT IS ASKED FOR), two real processes: a making standing below (a session's
     own, at a slow pace) is under way when a process standing above it (the machine's background) asks the same key - the one below lets go at
     its next step, what it crossed kept, and the one above goes on from there: answered no later than alone."""
     import subprocess
@@ -1646,7 +1646,7 @@ def _give_way_selftest(chk):
     with scratch.block() as d:
         alone = out_of(child(d, env.BACKGROUND, 0.02))
     with scratch.block() as d:
-        below = child(d, env.SESSION, 0.25)
+        below = child(d, env.SESSION, 0.25)                      # the slow pace of work below: what an ask from above would wait at
         t0 = time.time()
         while not ((Path(d) / "run.bin.part").exists() and int((Path(d) / "run.bin.part").read_text() or 0) >= n_ // 2):
             if time.time() - t0 > 60:
@@ -3496,6 +3496,7 @@ def _selftest():
         fa = (seen.get("first") or {}).get("at")
         chk("...the run reports the moment it has decided to on its asking job's progress: the last one it made (epoch ms)",
             "first" in got and fa is not None and fa == got["first"].prev // 1_000_000, (fa, got.get("first") and got["first"].prev))
+        # STOPPED BY ITS ASKS (every input cancels the work it made pointless at once): when every ask waiting for a
         # run is cancelled, the run stops at its next decision and is KEPT as it stands; the next ask continues from there
         import simulate as S
         made.clear(); _fresh()

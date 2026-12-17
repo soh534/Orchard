@@ -1,4 +1,5 @@
-"""THE TIMELINE (2026-09-30). The engine's time and its ONE DOOR to prices - one rule at every candle size (2026-10-11: a candle is one concept;
+"""THE TIMELINE (the engine steps through time, so a read of anything not yet known at that time is refused by the function asked).
+The engine's time and its ONE DOOR to prices - one rule at every candle size (a candle is one concept;
 its size is only a parameter value).
 
   Time      a moment is a whole nanosecond since the epoch (UTC) - the exchange calendar's own unit (exchange_time).
@@ -101,7 +102,7 @@ class Source:
         return None
 
     def born(self, name):
-        """THE MOMENT THE SERIES EXISTS (2026-10-08: model the world, then make wrong impossible): the moment from which
+        """THE MOMENT THE SERIES EXISTS (model the world, then make wrong impossible): the moment from which
         `name` is information at all - a basket chosen at a close exists from that close (library/selection.py: its members are a
         fact born there); None: always. The door refuses it before then, as it refuses a candle not ended; the run loop decides only
         from then (simulate). Its past, read from then on, is ordinary history."""
@@ -112,7 +113,7 @@ class Source:
         return False
 
     def ended(self, name):
-        """THE MOMENT A SERIES' LIFE ENDED (2026-11-02, the rule of 2026-10-06 in the engine: a held instrument that stops trading is cash
+        """THE MOMENT A SERIES' LIFE ENDED (a held instrument that stops trading is cash
         at its last close): the end of the last trading day `name` lived - a listing gone inactive (world.facts life), a lifelong cluster
         ended by a re-forming - or None while it lives. Every source answers for itself, no default: a source that could not say would
         hold a dead name's slot to the run's end at a frozen price (the 2026-10-05 book bug). The run closes a position held at it
@@ -916,7 +917,7 @@ class Door:
         s.extend(now)
         pre = XT.day_parts(self._cal)[0]
         miss = [k for k in s.missing if int(pre[k]) < now]
-        if miss:
+        if miss:                                              # NO DATA, NO RESULT: a traded day whose candles of this size cannot be built
             raise NoData("%s %s: no candles of %s can be built - the stored candles they need do not exist" % (name, self._cal.dates[min(miss)], size))
         view = self._viewed[key] = CandleView(s, s.known(now), "%s %s" % (name, size))
         return view
