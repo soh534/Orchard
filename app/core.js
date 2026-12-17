@@ -1,4 +1,5 @@
-// "not some spaghettified architecture"). STATE: one reactive store (Vue's reactivity, the standalone package): every read is tracked,
+// THE PAGE'S CORE (2026-11-01, THE PAGE IS STATE, VIEW-MODELS AND VIEWS: every control, view and derivation reads one store, so none
+// keeps a copy that drifts and nothing redraws that did not change). STATE: one reactive store (Vue's reactivity, the standalone package): every read is tracked,
 // every write - deep, a rule's row edited in place included - notifies exactly its readers. CONTROLS are views of state: a bound
 // control's value IS its field. DATA: a reply is raw (never proxied); a store's map is shallow-reactive, so a landing notifies the
 // readers of that address alone. VIEW-MODELS: pure derivations, memoized by what they read and compared structurally - an input
@@ -31,6 +32,7 @@ function stateShallow(init) {                        // A REGISTRY HELD AS STATE
     Object.defineProperty(window, k, { get() { _leak(k); return S[k]; }, set(v) { S[k] = v && typeof v === "object" ? markRaw(shallowReactive(v)) : v; }, enumerable: true, configurable: false });
   }
 }
+// THE PAGE'S MEMORY (2026-11-02, state is marked explicitly): what a draw, a handler, a gesture or the transport keeps for itself -
 // its hit list, its last painted frame, a timer, a drag under way, a counter. It is not state: nothing derived from state may read it (a
 // view-model, a derivation or a need that read it would not follow it). Each name is an accessor, so such a read is recorded (the suite
 // asserts none); a draw reads its own memory freely. Every top-level name of the page is state, a store, a constant or memory - declared.
@@ -118,7 +120,7 @@ function derive(fn) {                                // A VIEW-MODEL: recomputed
 
 const _pending = new Set();
 let _frame = 0, _frameTo = 0, _viewSeq = 0;
-const PERF = { frames: [], long: [], ring: [] };
+const PERF = { frames: [], long: [], ring: [] };     // THE PAGE RECORDS WHAT IT COSTS (2026-11-03, after the browser reported the page not responding): the slow frames (their time by view family, the slowest views), the browser's long tasks, the ring's own frames - the newest kept, each ring frame carries and clears them
 const PERF_KEEP = 60, PERF_SLOW_MS = 50;
 function pageOpen() {                                // THE PAGE'S OPEN, on the machine's clock (ms), from the browser's own record of it: when it began, its request, its reply's end, the page before's unload (its start and end; none when no page of this origin stood before it), its first script - so a slow open says which side of the page before's leaving it waited on (it rides the page's first frame: ringPost)
   const n = performance.getEntriesByType("navigation")[0];
@@ -133,6 +135,7 @@ function _schedule() {                               // the next frame - or, whe
   if (_frame || _frameTo) { return; }
   _frame = requestAnimationFrame(() => flush(FRAME_BUDGET_MS)); _frameTo = setTimeout(() => flush(FRAME_BUDGET_MS), 100);
 }
+// A FRAME WRITES, READS ONCE, THEN PAINTS (2026-11-03, the page stopped responding; the flight recorder: 86 charts in one task, 92% of it the layouts their size reads forced): what a view can paint only at its box's size - a chart - writes
 // its structure in its draw and leaves here how to measure it and how to paint it. After every view has written, the frame measures all that wait (one layout: no write between the reads) and paints them, those on screen first; a frame on the
 // clock stops at its budget and the next goes on (input is served between); flush() called by hand paints all. A newer paint under a key replaces the one waiting: only the latest picture is drawn.
 const _paints = new Map();                            // key -> {measure, paint, on}
@@ -174,7 +177,9 @@ function uiView(name, vmOf, draw) {                    // A VIEW: draw(vm) runs 
 }
 const _needPending = new Set();
 const NEEDS = new Set();
-// THE PAGE'S VIEW STANDS BEFORE ANYTHING IS ASKED (2026-11-07, talk: every reload booted into the default view, asked the map for it,
+// THE PAGE'S VIEW STANDS BEFORE ANYTHING IS ASKED (2026-11-07: every reload booted into the default view, asked the map for it,
+// and the restore of the kept view then cancelled those asks - the server's child held 5.6 s for nothing). What a need asks is what the
+// page's view requires, and the page has no view of its own until the boot restores the one last left (or takes the default when none
 // was kept): until then no need runs - each stays pending and runs at the first frame after viewStands(), on the view as restored.
 // The views draw meanwhile (the menus the restore lands its picks in); they ask nothing.
 const _stood = shallowReactive({ on: false });      // the page's view stands: read by the needs' pass, and by what may write the view (a page that has none writes none)
@@ -287,12 +292,16 @@ function staleViews() {                             // A VIEW-MODEL IS NEVER STA
 }
 function untracked(fn) { pauseTracking(); try { return fn(); } finally { resetTracking(); } }   // a read that is not a dependency (a handler's look at the state it is about to change)
 
+// A PAGE STAYS ON THE RELEASE THAT SERVED IT (2026-11-10 - the page's half; the server's is serve.py's door, its
 // releases and its lives). The page is the version of the page files it was loaded with: PAGE, the meta the server stamps it with
 // (orchard-page). It names that version on every ask - window.fetch itself is the one way an ask leaves, so none can leave without it; a
 // beacon and its life's stream name it in their address - and the release that served it answers its reads wherever the port has moved.
+// Every reply names the version the release answering the port serves (X-Orchard-Page-Current): a page of another one MOVES - reloads into the
+// current one - when its tab goes hidden, so the user never sees it go, and its view and unsaved work come back with it (index.html: a tab that
 // reloads comes back as it left). A 409 {reload} - a write from a page that is not the current one, a page whose release has gone - is
 // never handed to the ask that met it: nothing lands from it, and the page reloads at its first rest, a frame that ends with no ask of
 // its in flight. THE PAGE'S LIFE is one stream while it is open (/life, an EventSource), counted by its release; told to move (the server
+// holding it has left the port), the page opens its next life through the app's port and lets the first go once the next is open, so
 // its release never counts none between the two; a life refused is a release gone, and the page reloads at its first rest. The life
 // holds one of the browser's six connections to the host (the task layer's heavy asks leave room for it).
 const PAGE = (() => {
@@ -372,7 +381,7 @@ const { pageRelease, askServer, heldWords, heldSay, heldPerson, heldAgain, HELD_
       b.then(() => { signal.removeEventListener("abort", stop); if (!signal.aborted) { res(); } });
     });
   }
-  function moveIfHidden() { if (document.visibilityState === "hidden" && current !== null && current !== PAGE) { reload(); } }
+  function moveIfHidden() { if (document.visibilityState === "hidden" && current !== null && current !== PAGE) { reload(); } }   // THE MOVE: the tab hidden, and the release answering the port serves another version
   function leaveAtRest(why) { if (!leaving) { leaving = why; } _schedule(); }
   frameEnd(() => { if (leaving && !out) { reload(); } });   // the first rest after a refusal: a frame that ends with no ask of the page's in flight
   window.fetch = function (input, init) {
@@ -459,7 +468,7 @@ const { pageRelease, askServer, heldWords, heldSay, heldPerson, heldAgain, HELD_
   function lifeOpen() {
     const es = new EventSource(named("/life"));
     opened++;
-    es.addEventListener("move", () => {
+    es.addEventListener("move", () => {              // the server holding this life has left the port: the next opens through the app's port (relayed to the page's release), then this one goes
       if (es !== life) { return; }
       const next = lifeOpen();
       next.addEventListener("open", () => es.close(), { once: true });
