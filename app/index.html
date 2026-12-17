@@ -7308,7 +7308,7 @@ function _cmvPulse(sel) {                          // the pane's flicker = the t
        .on("end", () => setTimeout(pulse, 60));
   })();
 }
-function worldFind(q) {
+function worldFind(q) {                            // FLICKER ONLY (zooming is the user's own): the camera never moves. The object that SHOWS the name at the current zoom pulses — the atom itself when its family is open, else the collapsed mass that contains it (walk up the parents to the first object the camera currently draws). A name below the liquidity floor or unlisted at this window is not in the tree: say so
   const el = $("comovemap");
   const vis = paneVis.value;
   if (!_cmw.lay || !vis || !el.clientWidth) { return false; }
@@ -7322,11 +7322,11 @@ function worldFind(q) {
   say(tickerOf(q) + " — on the world map" + (par && par.nd ? " · inside " + tickerOf(cluName(par.nd, _cmw.tree)) + " · " + par.cnt : "") + (vid !== q ? " (collapsed at this zoom — its mass flickers)" : ""));
   return true;
 }
-function cluName(nd, tree) {
+function cluName(nd, tree) {                       // A CIRCLE HAS ONE NAME (2026-11-03): the served registry's - its largest member not already bearing another circle's, kept by continuity while the bearer stays (comove.distinct_names) - on the treemap's boxes, the stack's headers, the rule editor's subjects and the trade list; a security, drawn as the ticker it carries (tickerOf). The root has none: the universe's dot wears its medoid
   const r = tree && tree.names && tree.names[nd.id];
   return r ? r.name : nd.medoid;
 }
-function ownCircles(tree) {
+function ownCircles(tree) {                        // ALL CLUSTERS' CIRCLES (one definition 2026-10-30): every circle of the tree with atoms of its own, in the tree's own order (read depth-first) - the treemap's peer boxes and the clusters stack's rows read this one list; a circle of sub-circles alone has no box and no row: its sub-circles carry it
   const out = [];
   const walk = (nd, depth) => { if (depth >= 1 && tree.held[nd.id].length) { out.push(nd); } for (const c2 of (nd.children || [])) { walk(c2, depth + 1); } };
   if (tree && tree.root) { walk(tree.root, 0); }
@@ -7338,7 +7338,7 @@ function cluMark(nd, tree) {                       // the event's glyph on the h
   const ev = cluEvent(nd, tree); if (!ev) { return ""; }
   return !ev.prev ? "\u2726" : ev.split && ev.merged ? "\u2442\u22c8" : ev.split ? "\u2442" : ev.merged ? "\u22c8" : "";
 }
-function cluHover(nd, tree, L) {
+function cluHover(nd, tree, L) {      // the lineage in hover. THE CIRCLE IS ITS LINEAGE (2026-11-03: 27 names on the stack against 44 atoms on the map, two births for LLY): under lifelong clusters with a cadence the circle's facts are the lineage table's - the names in the set now (the row's count), the names the window clustered that left the set, its birth; without lineages the chain's story: continues / born, the shared count, split / merged, and since when the chain has existed
   if (L) { return " \u00b7 lineage since " + nyLabel(L.since); }   /* the birth's label as the stack's header says it */
   const ev = cluEvent(nd, tree), ch = cluChain(nd, tree);
   const since = ch && /^(\d+):/.test(ch) ? nyDate(+ch.split(":")[0]) : null;   // a chain is born at a moment (epoch ms): shown as its trading day
@@ -7364,7 +7364,7 @@ need("the wanted lifelong cluster", () => {        // when the history its click
     else { queueMicrotask(() => say(tickerOf(W.name) + ": its circle is no lifelong cluster of this clustering")); }
   });
 });
-stateNames({ _follow: null });
+stateNames({ _follow: null });                    // FOLLOW (to track one cluster across frames): {nodeId, b, name, how} - shift+click a header pins its NODE; every new frame carries it forward through the served match (its need)
 const _chainSlot = reactive(new Map());           // CONTINUITY ORDER: chain -> slot; a lineage keeps its slot for the session, a newborn takes the next free one (the tree's own order decides among newborns) - written by its need, read by the model
 stateShallow({ _mapTree: { key: "", k: 0, b: 0, born: null, cad: null, win: "", res: "", wlbl: "", set: "", prev: undefined, lastErr: null } });   // the MAP grouping's own adopted structure {win, res, b} (b = the moment its window ends, epoch ms; k = the cursor slot it was laid at, for the readouts) - the pane's _cmw is the PANE's, never shared
 function structKey(w) { return w.win + "|" + w.res + "|" + w.b; }   // a structure as a request argument: its window, its candle size and the moment it ends
@@ -7400,7 +7400,7 @@ function mapCluGate() {                            // SYNCHRONOUS-FRAME gate: is
   return "computing";
 }
 function mapKind() { return $("mapGroup").value; }   // THE GROUPING'S KIND (2026-10-30): lifelong clusters are the cluster tree over the lifelong window - every reader of the kind sees the tree
-function candleWord(r) {
+function candleWord(r) {                             // THE CANDLE SAYS WHOSE IT IS (2026-11-04: a row of a lifelong cluster could not refer to its prices, 'candle' on the menu): a row reading the chart's own group says that group's candle and that it holds its prices
   if (r && r.member) { return "the member's candle (its prices)"; }   // under the member: each member's own candle - what its run reads (a bare part: the member's own)
   const whose = !r || r.on || r.uni ? "ticker" : subjectWord();
   return whose === "ticker" ? "candle" : whose.replace(" (each pane's own)", "") + "'s candle (its prices)";
@@ -7410,14 +7410,14 @@ function chartIsLifelong() {                         // does the chart area show
   const r = INSTR[selectedTicker];
   return !!(r && r.synth && r.kind === "lineage");
 }
-function subjectWord() {
+function subjectWord() {                             // THE ROW'S OWN SUBJECT, NAMED BY WHAT THE AREA SHOWS (2026-11-03: on a cluster's chart a condition reads the cluster): a stack's panes each their own; a single group chart its kind; a stock "ticker"
   if (stackMode === "clusters") { return comoveWindow("map").cad ? "this lifelong cluster (each pane's own)" : "this cluster (each pane's own)"; }
   if (stackMode === "sectors") { return "this sector (each pane's own)"; }
   const r = INSTR[selectedTicker];
   if (r && r.synth) { return { lineage: "this lifelong cluster", sector: "this sector", super: "this supercluster", basket: "this basket" }[r.kind] || "this cluster"; }
   return "ticker";
 }
-function comoveWindow(kind) {
+function comoveWindow(kind) {                      // EVERY consumer of the clustering OWNS its window (2026-08-29):
   let k, b, win, res, wlbl, cad = null;            // kind "map" = the treemap's grouping — its cmWindow select and cmWinRes size, trailing into the CURSOR (scrubbed
   // frames cluster AS OF their era); kind "pane" = the co-move pane — its own cmPeriod and cmRes, ending at the pane's
   // own cursor. THE STRUCTURE IS {win, res, b} (step 3): the window a size (the calendar's unit, laid by the server), its candle
@@ -7425,14 +7425,14 @@ function comoveWindow(kind) {
   if (kind === "map") {
     win = mapWindow(); res = $("cmWinRes").value || "1D";   // THE LIFELONG WINDOW (2026-10-30): every candle known at the moment
     cad = $("cmCad").value || null;   // THE CLUSTERING IN FORCE AT A MOMENT (2026-10-30): with a cadence the server resolves the cursor to the birth of the tree in force; the reply says it
-    const fz = mapFrozen();
-    b = fz ? fz.b : endedBy(res, paneT("map")); k = fz ? fz.k : paneCur("map");
+    const fz = mapFrozen();                        // FROZEN (the pane's law on the map): the structure moment is pinned - the window ends at the freeze whatever the cursor does; sizes and colours follow the cursor
+    b = fz ? fz.b : endedBy(res, paneT("map")); k = fz ? fz.k : paneCur("map");   // A STRUCTURE IS MADE OF ENDED CANDLES, and asked so (2026-11-07: the groups read ended candles): the end of the last candle of its size ended by the cursor - null while that size's slots land
     wlbl = win === "all" ? (fz ? "all history to " + paneLabel("map", fz.b) + " in " + sizeWords(res) + " candles (FROZEN)" : "all history to the cursor (" + paneLabel("map", b) + ") in " + sizeWords(res) + " candles")
          : fz ? "as of " + fz.date + " (" + sizeWords(win) + " of " + sizeWords(res) + " candles into it, FROZEN)"
               : sizeWords(win) + " of " + sizeWords(res) + " candles into the cursor (" + paneLabel("map", b) + ")";
   } else {
     win = backCount($("cmPeriod").value || "-126"); res = $("cmRes").value || "1D";
-    const fz = cmFrozen();
+    const fz = cmFrozen();                         // FROZEN: the structure moment is pinned - the window ends at the freeze, whatever the cursor does; the colours follow the cursor (_cmwColor)
     b = fz ? fz.b : paneT("pane"); k = fz ? fz.k : paneCur("pane");   // THE PANE'S OWN CURSOR — its window ends here, the way the treemap's clustering ends at the treemap's cursor. No "|| latest" fallback: that masked an unset slider, so the readout said 2018 while the pane clustered 2026 — the exact silent mismatch this control exists to end.
     wlbl = fz ? "clusters as of " + fz.date + " (" + sizeWords(win) + " of " + sizeWords(res) + " candles into it, FROZEN)"
               : "clusters over " + sizeWords(win) + " of " + sizeWords(res) + " candles into this pane's cursor (" + paneLabel("pane", b) + ")";
@@ -7517,7 +7517,7 @@ function bindComove(el) {                          // THE PANE'S HAND: pick, pan
     if (k !== _cmvHover) { _cmvHover = k; }
   });
   el.addEventListener("mouseleave", () => { if (!drag && _cmvHover !== -1) { _cmvHover = -1; } });
-  el.addEventListener("wheel", ev => {
+  el.addEventListener("wheel", ev => {           // zoom toward the cursor. S&P: pure camera (labels re-evaluate at the new scale). WORLD: the camera IS the level of detail - every wheel notch repaints through the cursor coalescer so masses open and close UNDER the hand, the cross-fade scrubbed by the zoom itself
     ev.preventDefault();
     const z = paneZ(), k2 = Math.max(0.3, Math.min(800, z.k * Math.pow(1.0015, -ev.deltaY)));
     z.tx = ev.offsetX - (ev.offsetX - z.tx) * (k2 / z.k);
@@ -7537,6 +7537,7 @@ stateNames({ _dockOpen: { map: true, comove: false, chart: false, rank: false, e
 const FOLDS = { map: "mappane", comove: "comovepane", chart: "stockpane" };   // the panes whose controls fold (2026-10-07)
 stateNames({ _paneFold: { map: false, comove: false, chart: false } });
 function applyFolds() { for (const pid in FOLDS) { const el = $(FOLDS[pid]); if (el) { el.classList.toggle("fold", !!_paneFold[pid]); } } }
+// THE DOCK, PHASE 2 (2026-10-07: Visual Studio-style panes). THE LAYOUT IS THE SAVED FACT: a tree of rows and columns of tab
 // stacks ({t: "row" | "col", sizes, kids} | {t: "stack", panels, active}) holding EVERY PANE EVER PLACED - a pane that closes keeps its
 // place, hidden (dockVisible draws the open ones: a split of one is its child, a hidden pane's share goes to its siblings for as long
 // as it is hidden), and reopens exactly there, whatever opened or closed meanwhile (the order cannot matter - nothing is recomputed).
@@ -7549,7 +7550,7 @@ memory({ _dockShown: null });   // the layout drawn: the open panes (dockVisible
 stateNames({ _dockFocusPanel: null });            // a pane to front (a view button, a strategy opening): the dock's rule fronts it and clears it
 stateNames({ _dockVer: 0, _dockLaid: 0 });        // THE LAYOUT'S VERSIONS: a pane placed, moved or fronted, the layout reset (the dock drawn again) - and its shares (a divider dragged: drawn already by the drag); the saved view reads both
 function panelHasContent(id) {                    // false -> show a placeholder instead of the (empty) panel
-  if (id === "chart") { if (stackMode) { return true; } if (selectedTicker && _fetchErr && !chartable(selectedTicker)) { return false; } if (selectedTicker && _fetchWant === selectedTicker) { return true; }   /* a name fetched from the market: the chart the person had stays under the pane's bar */ return chartable(selectedTicker || _shownStock || _chartFallT); }   // the fall-through to SPY is content too (the stack pressed off with nothing charted)
+  if (id === "chart") { if (stackMode) { return true; } if (selectedTicker && _fetchErr && !chartable(selectedTicker)) { return false; } if (selectedTicker && _fetchWant === selectedTicker) { return true; }   /* a name fetched from the market: the chart shown stays under the pane's bar */ return chartable(selectedTicker || _shownStock || _chartFallT); }   // the fall-through to SPY is content too (the stack pressed off with nothing charted)
   return true;                                    // map always draws; strategy is only ever present when it has a backtest
 }
 function dockDefault(open) {                       // THE DEFAULT LAYOUT (the Phase 1 rules): clustering a full-height column at the left, the treemap above the chart, the lists on the right
@@ -7607,7 +7608,7 @@ function dockAnchor(tree, at) {                    // the node a placement stand
   while (paths.every(q => q[k + 1] && q[k + 1].node === paths[0][k + 1].node)) { k++; }
   return paths[0][k];
 }
-function paneShows(pid) {
+function paneShows(pid) {                           // A PANE'S WORK RUNS ONLY WHILE IT IS SHOWN (2026-11-04: a List behind a tab asked its rows every minute, Books every 30 s): open, and the tab its stack shows; a pane not placed yet stands to be shown. Read by what asks the server, never by what draws: the last frame stays for the tab's return
   if (!_dockOpen[pid]) { return false; }
   void _dockVer;                                    // a tab's click moves the stack in place: this is the name that says so
   const f = _dockTree ? dockFind(_dockTree, pid) : null;
@@ -7844,9 +7845,9 @@ function dockStack(node) {
   stack.appendChild(body);
   return stack;
 }
-memory({ _dockDragging: false });
+memory({ _dockDragging: false });   // a divider drag is in progress: a resize is a PROJECTION change, not a data change - panes with expensive fits re-project cheaply per frame and do the true re-fit ONCE on release (2026-08-31: dragging the map/pane divider froze; the pane re-ran its 40-pass O(M^2) screen fit + a full SVG rebuild per mousemove)
 memory({ _mapShownWH: null });   // the treemap's last drawn size, for the divider-drag stretch
-function dragStretch() {
+function dragStretch() {                           // A DIVIDER DRAG IS A PROJECTION CHANGE FOR EVERY PANE (2026-08-31: render() is ~135ms, and the drag ran it per animation frame = ~7fps of solid block). During the gesture NOTHING recomputes: the two big svg panes stretch under one CSS transform each, everything else letterboxes for the fraction of a second, and the ONE true render runs on release (onUp).
   const mapEl = (typeof svg !== "undefined" && svg.node) ? svg.node() : null;
   if (mapEl && _mapShownWH && _mapShownWH.w) {
     mapEl.style.transformOrigin = "0 0";
@@ -7874,7 +7875,7 @@ function dockSplit(node, idx, box) {               // draggable splitter between
       if (kidsEls[idx]) { kidsEls[idx].dataset.share = a; }
       if (kidsEls[idx + 1]) { kidsEls[idx + 1].dataset.share = b; }
       dockWhole();
-      if (!raf) { raf = requestAnimationFrame(() => { raf = null; dragStretch(); }); }
+      if (!raf) { raf = requestAnimationFrame(() => { raf = null; dragStretch(); }); }   // per-move: projection ONLY (a full render() here was ~135ms/frame - the page stopped responding); onUp's render is the one true re-layout
     };
     const onUp = () => {
       if (node.src && node.idx) { const st = node.src, vis = node.idx.reduce((a, j) => a + st.sizes[j], 0); node.idx.forEach((j, k) => { st.sizes[j] = node.sizes[k] * vis; }); }
@@ -7898,7 +7899,7 @@ function closePanel(id) {
 for (const [pid, id] of Object.entries(DOCK_BTN)) { $(id).addEventListener("click", () => dockButton(pid)); }
 $("booksRefresh").addEventListener("click", () => fetchBooks(true));
 $("dockReset").addEventListener("click", () => { _dockTree = null; _dockVer++; });   // the default layout again
-setInterval(() => { if (paneShows("books") && !document.hidden && !_booksBusy) { if (wallNow() - _booksAt >= 30000) { fetchBooks(true); } else if (_booksWaiting(_booksData)) { fetchBooks(true, true); } } }, 1000);
+setInterval(() => { if (paneShows("books") && !document.hidden && !_booksBusy) { if (wallNow() - _booksAt >= 30000) { fetchBooks(true); } else if (_booksWaiting(_booksData)) { fetchBooks(true, true); } } }, 1000);   // THE NUMBERS EVERY 30 s while the pane is open; WHILE A COMMAND IS ON ITS WAY THE COMMAND FACTS EVERY SECOND (2026-12-12): /books/facts reads the ledgers and the queues alone, so the row turns by itself when the trader takes it and the whole read follows once
 stateNames({ _hdrCompact: false });               // THE COMPACT HEADER: the charts get the height (see the CSS block for the why)
 $("hdrClps").addEventListener("click", () => { _hdrCompact = !_hdrCompact; });
 uiView("the header's size", () => _hdrCompact, on => {
@@ -7906,8 +7907,9 @@ uiView("the header's size", () => _hdrCompact, on => {
   $("hdrClps").textContent = on ? "⌄" : "⌃";
   $("hdrClps").title = (on ? "expand the full header (controls, indicators, timeline)" : "compact header — collapse the map/strategy controls and the indicator rows so the charts get the height. The view tabs, find box and data-freshness chip stay.") + " Saved with the layout.";
 });
-if (new URLSearchParams(location.search).has("flickertrap")) {   // dev tripwire for the 2026-08-04 report: "clicking a period sometimes flashes the Fundamentals button cyan".
+if (new URLSearchParams(location.search).has("flickertrap")) {   // dev tripwire for a 2026-08-04 bug: clicking a period sometimes flashed the Fundamentals button cyan.
   // Four hypotheses died in the harness (dock rebuild on key change, layout-shift hover, fetch-state key
+  // transition, tab-act resolution) — the reproduction lives on one machine only, so the trap ships with the page.
   // Open /?flickertrap=1, use the app normally; the moment either cyan state changes, the console logs a
   // stack trace NAMING the code path. Mutation records only fire on REAL class changes (toggle to the
   // same value writes nothing), so a quiet console means the state never changed and the flash is visual.
@@ -7920,12 +7922,13 @@ if (new URLSearchParams(location.search).has("flickertrap")) {   // dev tripwire
 }
 
 stateNames({ _curTouch: "slider" });              // which pane's cursor was set most recently (by hand or by the play loop): the timeline's mark is its moment
-uiView("the timeline's mark", () => {
+uiView("the timeline's mark", () => {             // THE TIMELINE'S WHITE LINE: the moment of the cursor set last (the clustering pane holds this power too; synced, they agree anyway)
   if (!_life) { return null; }
   return (paneT(paneKindOf(_curTouch)) - _life[0]) / (lifeEnd() - _life[0]) * 100;
 }, x => { const mk2 = $("tlmarker"); if (mk2 && x != null) { mk2.style.left = x + "%"; } });
 memory({ _cmvScrub: false, _cmvScrubPend: false });   // THIS FRAME COMES FROM A CONTINUOUS GESTURE (a drag of the pane's cursor, a wheel): drawn without the 380ms frame tween - the hand provides the motion; steps and play keep the glide (a semantic distinction, not a clock). The gesture marks it pending; the frame takes it
 frameRead(() => { _cmvScrub = _cmvScrubPend; _cmvScrubPend = false; });
+// THE DATES ARE EACH PANE'S OWN, AND SYNC IS A BUTTON (2026-10-10): the treemap, the List, the clustering pane and the chart each keep
 // their own date - moving one never moves another, and scrolling the chart never moves a cursor. Each records the moment it was set to; pressing
 // "sync" puts every pane at the moment set last (_lastSet) - one rule, no branches. The chart marks that moment with its cursor line.
 stateNames({ _lastSet: null });                   // { src: "slider" | "cmSlider" | "rankSlider" | "chart", t } - the moment set last (epoch ms), and by which pane
@@ -7937,7 +7940,7 @@ function chartMomentOf() {                         // the moment the chart's win
   if (!W || !W.bv.n) { return instanceNow(); }
   return view.b === "live" ? slotMs(W.bv, W.bv.n - 1)[1] : slotMs(W.bv, W.a + Math.floor((W.b - W.a) / 2))[0];   // the middle slot: the one the server puts a moment in (window around)
 }
-function chartMoved() {
+function chartMoved() {                            // A HAND MOVED THE CHART IN TIME (the arrows, start, now, a drag, a selection, a row, ⟨ ⟩): its middle is the moment set last
   if (!_life || (_quiz && !_quiz.revealed)) { return; }
   _lastSet = { src: "chart", t: chartMomentOf() };
   
@@ -7973,7 +7976,7 @@ function paneCursor(kind, name) {                  // A PANE'S CURSOR: its slide
   });
 }
 paneCursor("map", "the treemap"); paneCursor("rank", "the List"); paneCursor("pane", "the clustering pane");
-function cursorRange(kind) {
+function cursorRange(kind) {                       // THE CURSOR'S LEGAL RANGE (scrubbing is limited to what can be used; no illegal input): a pure function of the windows its consumer OWNS - every window is a need relative to the cursor (a trailing window of N sessions needs N-1 before it, a forward window of M needs M after), the range is the intersection. Before this a cursor short of its clustering window silently clustered over LESS history while the header claimed the full window, and a forward return window past the last session degraded to "at the cursor". Each consumer computes its own: the treemap's from its tiling, colour, clustering / ego, crowd and List windows; the pane's from its clustering window and return window (FROZEN: the structure is pinned, only the return window bounds the cursor; "since freeze" needs a session after the freeze date). -> { lo, hi, text }
   const S = paneSlots(kind), res = paneRes(kind);
   if (!S) { return { lo: 0, hi: 0, text: "the slots of " + sizeWords(res) + " candles are on their way" }; }
   const last = S.n - 1, back = [], fwd = [];       // the bounds as MOMENTS: back = the earliest a cursor may stand (a trailing window laid from the life's first moment ends there), fwd = the latest (a forward window laid to the life's end starts there)
@@ -7999,7 +8002,7 @@ function cursorRange(kind) {
     if (fz && cw === "freeze") { back.push([sinceEnd(fz.b), "since freeze"]); }
     else { fit(cw || "-21", "the return window", $("cmColorRes").value || "1D", "edge"); }
   }
-  const newest = Math.max(lifeEnd(), S.ends[slotEndedBy(res, instanceNow())]);
+  const newest = Math.max(lifeEnd(), S.ends[slotEndedBy(res, instanceNow())]);   // THE PANES FOLLOW THE MARKET (2026-11-01: a market map is expected to show the market's live gains): a cursor at its right end stands at the newest moment anything is known - the latest the market traded (the live edge) or, past it, the end of the last candle of the pane's size the clock has ended (a weekend: Friday's candle, ended at Saturday 00:00 - the 2026-10-31 lesson) - its numbers valued as far as the market's data reaches by then (the server's candles.known_by: a candle nothing of which has come is not laid) and its clustering made of the candles ended by then (A STRUCTURE IS MADE OF ENDED CANDLES); supersedes A PANE'S LIVE EDGE IS THE LAST CANDLE ENDED BY THE CLOCK (2026-10-30)
   const nb = back.reduce((m2, b2) => Math.max(m2, b2[0]), _life[0]), nf = fwd.reduce((m2, f2) => Math.min(m2, f2[0]), newest);
   let loT = Math.min(nb, nf), hiT = nf;             // the range in moments (nothing legal: it collapses to the latest moment rather than locking the control)
   if (loT > hiT) { loT = hiT; }
@@ -8025,6 +8028,7 @@ function winFit(w, res, reads) {                          // -> the moments a cu
   while (W > 0 && (reads === "edge" ? S.starts[W - 1] >= t : S.ends[W - 1] > t)) { W--; }   // A FORWARD WINDOW REACHES WHAT ITS CONSUMER READS: the colour shows how the market moved after the cursor, so it follows the live edge - every candle begun by the edge, the one under way read so far (readThrough); the size and the groups are facts born of ended candles - the candles ended by it
   return { lo: null, hi: S.starts[Math.max(0, W - n)] };
 }
+// ================================================================ THE WORLD HIERARCHY (world_hierarchy.md)
 // One universe of atoms (liquid stocks + ADRs + single-asset wrappers + the rates ladder — atoms by
 // necessity), ONE measured merge tree per clustering window (/world): RAW correlations at the root —
 // nothing above the world, so stock-bond-gold structure survives — and every node re-clustered on
@@ -8032,11 +8036,12 @@ function winFit(w, res, reads) {                          // -> the moments a cu
 // ZOOM = a cut of this tree: the dial asks for ~N objects and the frontier splits the LARGEST object
 // first, undoing that object's loosest measured merge (node.agg = the above-cut merge order, served).
 // Uniform level-of-detail is a construction guarantee: every frontier object is the same KIND of thing,
+// a measured mass of atoms — never a basket imported whole. Colour = the node COMPOSITE's
 // return over the pane's signed window (/wderive), the app's one return encoding.
 stateRaw({ _cmw: { key: null, tree: null, lay: null, uni: null } });   // THE PANE'S ADOPTED TREE {key, uni, k, b, win, res, wlbl, tree, lay} - replaced whole at adoption (its need)
-function cmUniverse() { return ($("cmUniverse") || { value: "sp500" }).value; }
+function cmUniverse() { return ($("cmUniverse") || { value: "sp500" }).value; }   // WHICH UNIVERSE the pane clusters (one method, one dropdown)
 function cmUniverseLabel() { return uniLabel(cmUniverse()); }   // one naming of the universes (S&P 500 | S&P 500 + macro | world)
-const _cmwS = lazyStore((win, res, b, prev, set, cad) => "/world?set=" + (set || "sp500") + "&win=" + encodeURIComponent(win) + "&res=" + encodeURIComponent(res) + "&b=" + b + (prev != null ? "&prev=" + prev : "") + (cad ? "&cad=" + encodeURIComponent(cad) : ""), d => { if (d && d.labels) { Object.assign(LABELS, d.labels); } if (d && d.root) { rawTree(d.root); } return d; }, null, { of: "map" });
+const _cmwS = lazyStore((win, res, b, prev, set, cad) => "/world?set=" + (set || "sp500") + "&win=" + encodeURIComponent(win) + "&res=" + encodeURIComponent(res) + "&b=" + b + (prev != null ? "&prev=" + prev : "") + (cad ? "&cad=" + encodeURIComponent(cad) : ""), d => { if (d && d.labels) { Object.assign(LABELS, d.labels); } if (d && d.root) { rawTree(d.root); } return d; }, null, { of: "map" });   // the structure {win, res, b}; prev = the previously SHOWN window's moment: the server answers with the tree AND its lineage against that window (carry computed server-side)
 stateRaw({ _cmwPrevLay: null });                  // the last PAINTED frame's layout {b, items, kind}: what the next window inherits from (written by the picture's draw, read by the tree's need)
 stateRaw({ _predMeta: null });                    // the ledgers on this machine (/predict?meta=1 at boot): none -> the prediction controls are not conjured
 const _predV = lazyStore((win, res, b, h, set, run) => "/predict?set=" + (set || "world") + "&win=" + encodeURIComponent(win) + "&res=" + encodeURIComponent(res) + "&b=" + b + "&h=" + encodeURIComponent(h) + (run ? "&run=" + run : ""), d => d, null, { of: "map" });   // the net's answers for a structure's nodes over the forward window h (+size): {values: {nodeId: {p, y}}, ...}; the land repaints whichever pane asked
@@ -8057,7 +8062,7 @@ function _predRead(T, co, set, mode) {             // the net's answers for a st
   const raw = e.values || {}, vals = {};
   for (const id of Object.keys(raw)) { const r = raw[id]; vals[id] = mode === "surprise" ? ((r.y != null && r.p != null) ? r.y - r.p : null) : r.p; }
   const hAns = (e.h != null && isFinite(e.h)) ? e.h : 1;   // the horizon the ledger ACTUALLY answered, in its frames: the label and the colour band say that horizon, never the window's
-  const kind = e.target === "relative" ? " ÷ world" : "";
+  const kind = e.target === "relative" ? " ÷ world" : "";   // r8: the net answers the return RELATIVE TO THE WORLD - the label says so
   const label = (mode === "surprise" ? "surprise = realised" + kind + " − the net's answer" : "the net's answer: return" + kind) + " @ +" + hAns + " of its frames (the window " + winWords(co) + ") · run " + run
     + (e.note ? " · " + e.note : (e.exact != null ? " · " + e.exact + " clusters matched" + (e.inexact ? ", " + e.inexact + " by overlap" : "") + (e.unmatched ? ", " + e.unmatched + " without an answer" : "") : ""));
   return { vals, band: spreadBand(vals), sig, label };
@@ -8076,7 +8081,7 @@ function _cmwCo() {                                // the pane colour's signed w
   const sinceF = fz && $("cmColorWin").value === "freeze";
   return sinceF ? "@" + paneSlots("pane").starts[Math.min(paneN("pane") - 1, fz.k + 1)] : ($("cmColorWin").value || "-21");
 }
-function _cmvMirror() {
+function _cmvMirror() {                            // THE SPLIT (the actual result and the prediction side by side): the pane's complete frame copied into the second svg, every circle recoloured by the net's answer - the same structure by construction, colour the only difference
   const el2 = $("comovemap2"); if (!el2) { return; }
   const V = _cmvLastV, split = !!(V && V.split);   // the frame the picture drew last (its view-model)
   el2.style.display = split ? "" : "none";
@@ -8110,7 +8115,7 @@ function paneZ() { return _cmwZ; }                   // the pane's one camera (o
 const famColors = () => schemeConst("families", () => ({ rates: tone("fam-rates"), credit: tone("fam-credit"), fx: tone("fam-fx"), crypto: tone("fam-crypto"), metals: tone("yellow"), energy: tone("fam-energy"), agri: tone("ind-lime") }));   // MACRO FAMILY colours — outlines and ticks only, never a fill (fill is the return channel; these must never be read as a return)
 
 const WT_A1 = 70, WT_A2 = 180;                      // the same cross-fade band for the TREE layout, keyed on the screen ARC a mass's children would get on the next ring (its room to open) instead of a disc radius
-const WT_R1 = 48, WT_R2 = 110;
+const WT_R1 = 48, WT_R2 = 110;                      // THE CROSS-FADE BAND (a mass turns transparent as the camera zooms into it), in screen px of an object's drawn radius: below R1 a mass is a solid composite dot; above R2 it is fully open (ring + contents); between, the dot's fill fades out exactly as its children fade in. Opacity is a PURE FUNCTION of the camera — the wheel scrubs the reveal forward and backward, no timers, deterministic.
 function _cmwLayout(tree, prevLay) {             // prevLay: the last painted frame's layout; tree.lineage (server) says which node continues which - an inherited node SEEDS at its predecessor's position and keeps its lineage key, so it holds its spot and its scene identity across steps (the S&P carry, computed server-side)
   // THE STATIC WORLD LAYOUT (computed once per tree, world units): every node's disc holds its objects'
   // discs plus daylight, bottom-up (FILL 0.50 — half content, half the spacing contract's guarantee);
@@ -8188,7 +8193,7 @@ function _cmwLayout(tree, prevLay) {             // prevLay: the last painted fr
   return { items, rootR: tree.root.__R, kind: "nested" };
 }
 function cmLayoutKind() { return ($("cmLayout") || { value: "nested" }).value; }
-function _cmwLayoutTree(tree) {
+function _cmwLayoutTree(tree) {                  // THE RADIAL TREE (bands of sub-rings per node; the circumference gives depth its room)                  // THE RADIAL TREE (a tree as a layout, with edges from parent to children): the root at the centre; every node's children - masses and loose atoms alike - on the next ring OUTWARD inside the parent's angular WEDGE. Wedges are proportional to the atoms they hold (a mass with more names gets more sky), siblings are ordered by the smooth membership angle (the pane's proven order carrier - adjacent windows move things only as membership moved), and every ring sits far enough out that its widest sibling set has room (2R + GAP per object): daylight is a construction guarantee, and it GROWS with depth by circumference. Position = membership + hierarchy only; no physics, no history.
   const RUNIT = 10, GAP = 8, STEP = 120;         // world units: an atom's radius; daylight between siblings on a ring; the least distance between rings
   const items = new Map();
   const objRad = o => o.t ? RUNIT : Math.max(RUNIT, RUNIT * 0.55 * Math.sqrt(o.cnt));   // a mass's dot grows with the square root of what it holds
