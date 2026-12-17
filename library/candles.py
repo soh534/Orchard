@@ -6,7 +6,7 @@ aggregates NOTHING. This replaces the browser's four render forks (intraday / da
 / sectors), each of which re-sourced and re-bucketed candles differently — the divergence that let
 bugs live in one fork while another looked fine.
 
-ONE ACCESSOR FOR EVERY SIZE (2026-10-11: a candle is one concept; its size is only a parameter value): rows() builds a
+ONE ACCESSOR FOR EVERY SIZE (a candle is one concept; its size is only a parameter value): rows() builds a
 security's candles of any size from the candle store (every stored candle the same row: its start and end in nanoseconds, its numbers)
 - each candle from the largest stored candles that lie inside it and are held for its days, the session under way from the feed - and
 candles() hands them on as the same dict at every size; a line (a basket's, an own-moves path) is records of its own built by the same
@@ -66,7 +66,7 @@ def parts_of_eth(eth):
 FEED_SIZE = arc.FEED_SIZE                            # the size of the candles Polygon's feed sends for the session under way (the raw layer's fact)
 FEED_LEN = arc.FEED_LEN                              # its length: a tail asked longer ago than this may lack the feed's next candle, and is asked again
 
-FINEST = FEED_SIZE
+FINEST = FEED_SIZE                                   # THE FINEST PRICES THERE ARE in our world: Polygon's 1-minute candles (below them unknown) - a fact of
                                                      # the world, whatever records a source holds: a candle above them proves only its opening print and its extremes
 
 
@@ -887,7 +887,7 @@ def days_for(cal, size, t0=None, t1=None):
 
 
 def rows(sid, size, t0=None, t1=None, parts=SESSION, pool=False, flow=False, progress=None, world=None):
-    """THE ONE ACCESSOR (2026-10-11: a candle is one concept at every size): a security's candles of `size` overlapping the
+    """THE ONE ACCESSOR (a candle is one concept at every size): a security's candles of `size` overlapping the
     moments [t0, t1) (nanoseconds; None = open), each built whole by the one reducer from the best stored candles for its days (cover: the
     security's records in the store - its names, its splits; the session under way is the store's own tail, the feed's reply added to
     the one format - 2026-10-13). Columns {start, end (nanoseconds), o h l c, v (shares), vw, n}; `flow`: also mfv, lit (shares) - the
@@ -1153,8 +1153,8 @@ def candles(ticker, res="1D", t0=None, t1=None, eth="0", flow=False, progress=No
     accessor's candles over the moments [t0, t1) (nanoseconds; None = open) as dicts, the same at every size - t, tEnd (start and end,
     the chart's epoch-ms), key (its start), date / dateStart (the trading day it ends / starts in), di / diStart (their index in the
     dataset's calendar, None where it has none), o h l c, v (millions of shares - the candle service's one unit), vw, n, label, forming
-    (A CANDLE UNDER WAY: dicts - drawn with what is known so far and updated until nothing more can come into it, the
-    2026-10-12 call, IBKR's way); `flow`: mfv, lit (millions) and offExchFrac (1 - lit / v: the off-exchange share). eth: the parts of the trading day (parts_of_eth). forming=False: THE SETTLED READ - never the feed, and only the
+    (A CANDLE UNDER WAY: dicts - drawn with what is known so far and updated until nothing more can come into it,
+    IBKR's way); `flow`: mfv, lit (millions) and offExchFrac (1 - lit / v: the off-exchange share). eth: the parts of the trading day (parts_of_eth). forming=False: THE SETTLED READ - never the feed, and only the
     candles whose last trading day the dataset's calendar holds (the engine, the trader and the picks decide on these alone).
     own=rspy|rall|rclu|rpair: the security's OWN-MOVES path under that lens (comove.py) - closes-only candles carrying its raw volume."""
     cal = _cal()
@@ -1293,7 +1293,7 @@ def run_reach(size, parts, t):
 
 
 def known_index(src, dst):
-    """READING ONE SERIES AT ANOTHER'S CANDLES (2026-10-06: an indicator on SPY or QQQ, or on another candle size, drawn on the
+    """READING ONE SERIES AT ANOTHER'S CANDLES (an indicator on SPY or QQQ, or on another candle size, drawn on the
     chart): for each candle of `dst`, the index of the last candle of `src` that ended by the moment it is read through (through: its
     end; a candle under way, what its data has seen) - None while none has. One rule at every size: a candle is complete at its end (a
     week at the midnight after its last trading day), and a candle of `src` still under way is known at none of `dst`'s."""
@@ -1324,7 +1324,7 @@ def dollars_of(bar, where=""):
 
 
 def vwap_of(vw, v, where=""):
-    """A CANDLE'S VWAP IS ITS TRADES' OR NOTHING (one place, 2026-10-03): the value when the candle has one; None
+    """A CANDLE'S VWAP IS ITS TRADES' OR NOTHING: the value when the candle has one; None
     for a candle with no trades (it is passed over); a candle that traded and has no VWAP breaks the data's own law - raised, never
     filled in by its close (none in the dataset: 0 of 24,584 records, 2026-10-03). `where` names the reader in the message."""
     if vw is not None and not (isinstance(vw, float) and math.isnan(vw)):
@@ -1654,8 +1654,8 @@ _MSEEN = {}                                        # the whole market's seen, by
 
 
 def known_by(t):
-    """WHAT THE MARKET'S DATA REACHES BY THE MOMENT t, AND THE REPLY IT WAS READ FROM (2026-11-01, live tile numbers: a pane valued
-    as the market comes in, never blank while the feed is behind it): (reach, stamp), nanoseconds. ONE FACT, THE RECORDS' SEEN (2026-11-09,
+    """WHAT THE MARKET'S DATA REACHES BY THE MOMENT t, AND THE REPLY IT WAS READ FROM (a live tile's numbers: a pane valued
+    as the market comes in, never blank while the feed is behind it): (reach, stamp), nanoseconds. ONE FACT, THE RECORDS' SEEN (2026-11-09:
     the whole-market pack's 'settled' was a second answer beside the records' - Friday called whole at Saturday 00:00 while
     its last ask, 23:37, had seen it through 23:07 - and is deleted): each trading day is seen, by the whole-market packs' own records
     (StoreRecord.seen's rule), up to the moment the archive last asked it less the feed's delay, and - the session under way - as far as the
@@ -1687,9 +1687,9 @@ def known_by(t):
 
 
 def words(end, kb, parts=EVERY_PART, cal=None):
-    """THE TWO WORDS OF A CANDLE, AS FAR AS THE DATA REACHES (2026-11-09: two facts, two words, each from the one fact -
+    """THE TWO WORDS OF A CANDLE, AS FAR AS THE DATA REACHES (two facts, two words, each from the one fact -
     known_by - and the calendar, never the wall clock): FORMING (the market still has trading to come into it) while
-    the data reaches short of the candle's last trading moment in the parts shown; WHOLE (the release rule: its end has passed AND
+    the data reaches short of the candle's last trading moment in the parts shown; WHOLE (its end has passed AND
     the records' seen reaches it) once the data reaches its calendar end - what the engine steps and the seam holds the served candles to.
     Between the two - after its last trade, before its end is seen - neither. `end` the candle's end and `kb` known_by's reach, epoch ns.
     -> (forming, whole)"""
@@ -1721,7 +1721,7 @@ def _ended_windows(cal, now, size, parts):
 
 
 def reached_through(size, sids, ds=None, parts=EVERY_PART, records=None):
-    """THE END OF THE LAST CANDLE OF `size` THE RECORDS REACH (2026-11-07: a candle ends, and is readable, at its calendar end - a
+    """THE END OF THE LAST CANDLE OF `size` THE RECORDS REACH (a candle ends, and is readable, at its calendar end - a
     1-day candle at the next 00:00 - and is a fact once its data has been seen through that end): of the candles of `size` ended by now (the
     slots of the one cut over `parts`), the end of the latest one every name of `sids` has been seen through - each trading day of it before
     its last seen whole, its last up to the candle's end (_reaches) - as each name's records say by what they hold now, nothing asked
@@ -2166,7 +2166,7 @@ def _accessor_selftest(chk):
 
 
 def _reach_selftest(chk):
-    """THE END OF THE LAST CANDLE THE RECORDS REACH (2026-11-07: a candle ends, and is readable, at its calendar end) on a hand
+    """THE END OF THE LAST CANDLE THE RECORDS REACH (a candle ends, and is readable, at its calendar end) on a hand
     store - the whole market's day records and two names' minutes, each reply asked at a moment of the rig's - read at a moment of the rig's."""
     import scratch
     import paths as _p
@@ -2267,7 +2267,7 @@ def _reach_selftest(chk):
         "one that still holds its ticker neither (2026-11-10: the hour candles of a living name beside one whose life ended Monday reach as far as the living one's alone)",
         got.get("day") == end_of(week[1]) and got.get("day_again") == end_of(week[2]) and got.get("day_b") == end_of(week[2])
         and got.get("hour_d") is not None and got.get("hour_d") == got.get("hour"), {k: XT.wall(v) for k, v in got.items()})
-    chk("THE TWO WORDS, FROM THE ONE FACT (2026-11-09): Wednesday's day candle in the session - at 14:00 forming, not whole; at 20:30, "
+    chk("THE TWO WORDS, FROM THE ONE FACT: Wednesday's day candle in the session - at 14:00 forming, not whole; at 20:30, "
         "past its last trade and seen past it (asked 23:36), neither; at Thursday 00:10, its end passed but its records seen only to 23:06, neither - what the "
         "market's data reaches is held there, not the day begun since; once asked again at 00:45, seen past its end: whole; on Friday at 10:00, Friday nothing asked and "
         "Thursday never asked, the reach is Friday's start - a day never asked behind holds nothing back",
@@ -2277,7 +2277,7 @@ def _reach_selftest(chk):
         ({w_: (XT.wall(kb_[0]), kb_[1]) for w_, kb_ in kbs.items()}, said))
     chk("A MOMENT AFTER NOW IS NOW (known_by): on a clock at Thursday 05:00, what the data reaches by Friday 10:00 is what it reaches by Thursday 05:00",
         past_now[0] == past_now[1] and past_now[0][0] is not None, [(XT.wall(r_), s_) for r_, s_ in past_now] if past_now[0][0] is not None else past_now)
-    chk("THE ENGINE STEPS EXACTLY THE SERVED CANDLES THAT ARE WHOLE (2026-11-10): at each state the engine - a Door over the same records - "
+    chk("THE ENGINE STEPS EXACTLY THE SERVED CANDLES THAT ARE WHOLE: at each state the engine - a Door over the same records - "
         "knows Wednesday's day candle exactly when the served words call it whole, and its reach is the served one (known_by): at Thursday 00:10, Wednesday seen to "
         "23:06, both 23:06 - the engine's reach no longer the day begun since (it said Thursday 00:00)",
         set(eng) == set(said) and all(eng[w_][0] == said[w_][1] and eng[w_][1] == kbs[w_][0] for w_ in said),

@@ -29,20 +29,20 @@ DATA = ROOT / "library" / "data"   # THE CURATED FACTS, IN GIT (one home for the
 MACRO = DATA / "macro.json"        # the macro lines' series
 CORRECTIONS = DATA / "corrections.json"   # confirmed corrections the split feed lacks (identity.py)
 SUBSECTORS = DATA / "subsectors.json"     # the curated subsector groups
-MACHINE_DATA = (LOCAL.parent.parent / "OrchardData").resolve()
-DATA_HOME = Path(os.environ.get("ORCHARD_DATA") or MACHINE_DATA).resolve()
+MACHINE_DATA = (LOCAL.parent.parent / "OrchardData").resolve()   # THE USER'S SAVED WORK: its own private repository beside the checkout, committed and pushed as it changes (app/backup.py); the code holds only what it ships
+DATA_HOME = Path(os.environ.get("ORCHARD_DATA") or MACHINE_DATA).resolve()   # THE USER'S ONE SAVED WORK (one list for the machine): live and the dev server read and write the same files, each format its own file, every save under the folder's one lock (fileio.folder_lock); a test server is given throwaway copies by name (proving.prepare)
 WATCHLIST = Path(os.environ.get("ORCHARD_WATCHLIST") or (DATA_HOME / "watchlist.txt")).resolve()   # every watched name (watchlist.py): a live version's folder is its code alone, so the supervisor names the live checkout's file
 def machine_made(store):
-    """WHO MADE A SAVED STRATEGY: the machine's half of a saved list - a file of the same format beside the person's (`store`), holding what an ask marked
-    as the machine's saved. Derived from the person's file's location, never named apart: a throwaway copy of the person's list (a rig's, a proving server's) has
-    its machine's half beside it, so no environment can pair a copy of the person's with the real machine's file, or the reverse."""
+    """WHO MADE A SAVED STRATEGY: the machine's half of a saved list - a file of the same format beside the user's (`store`), holding what an ask marked
+    as the machine's saved. Derived from the user's file's location, never named apart: a throwaway copy of the list (a rig's, a proving server's) has
+    its machine's half beside it, so no environment can pair a copy of the user's with the real machine's file, or the reverse."""
     p = Path(store)
     return p.with_name(p.stem + "_machine" + p.suffix)
 
 
-STRATEGIES = Path(os.environ.get("ORCHARD_STRATEGIES") or (DATA_HOME / "saved_strategies_5.json")).resolve()
-STRATEGIES_MACHINE = machine_made(STRATEGIES)
-LINES = Path(os.environ.get("ORCHARD_LINES") or (DATA_HOME / "saved_lines_own.json")).resolve()
+STRATEGIES = Path(os.environ.get("ORCHARD_STRATEGIES") or (DATA_HOME / "saved_strategies_5.json")).resolve()   # YOUR SAVED STRATEGIES (saved_strategies.py; one list for the machine): the checkout the machine's data root sits in - the live one - beside the watchlist, the dev server sharing it through ORCHARD_LOCAL; a test server is given its own copy (ORCHARD_STRATEGIES, set by the suite). Each format its own location: saved_strategies_4.json holds the rows of 2026-10-18's evening (a number compared with an amount over its candle's trading time says per which candle size); saved_strategies_3.json held the morning's (a side at one moment or the highest / lowest of a stretch, a row on each of its last n candles, the book's lines); saved_strategies_2.json held 2026-10-17's (each line its execution and share, at entry, + k x line); saved_strategies.json held 2026-10-16's (every line at any of its candles), strategies.json the price words
+STRATEGIES_MACHINE = machine_made(STRATEGIES)   # THE MACHINE'S SAVED STRATEGIES (saved_strategies.py): the same format beside the user's, created by the machine's first save; who made an entry is which file holds it
+LINES = Path(os.environ.get("ORCHARD_LINES") or (DATA_HOME / "saved_lines_own.json")).resolve()   # YOUR SAVED LINES (library/lines.py; ONE LANGUAGE): the user's, one store for the machine, untracked, beside the saved strategies (a test server is given a throwaway copy)
 LINES_SEED = DATA / "saved_lines_seed.json"   # the definitions the program ships, in git, read from the code's own checkout
 BOOKS = Path(os.environ.get("ORCHARD_BOOKS") or (DATA_HOME / "books_2")).resolve()
 RING = Path(os.environ.get("ORCHARD_RING") or (LOCAL / "ring")).resolve()   # THE MACHINE'S RING (2026-10-28, ring.py): the video segments of its Orchard windows (video/<machine>) - the machine's, whichever server received them (the dev server shares LOCAL); a test server is given its own (ORCHARD_RING, set by the suite). A server's own frame ring (the pages' frames) is under its STATE
@@ -69,7 +69,7 @@ RING_OUTBOX = scratch.HANDED / "orchard_ring_capture"   # THE SCREEN RECORDER'S 
 RING_REVIEW = scratch.HANDED / "orchard_ring_review"   # A RING REVIEW'S FRAMES AND SHEETS (ring.py review, unless --out names another folder): what a person opens after the review ends, so never the review's scratch; in the temp folder it was handed, where it always stood
 
 
-MIXES = Path(os.environ.get("ORCHARD_MIXES") or (DATA_HOME / "saved_mixes.json")).resolve()
+MIXES = Path(os.environ.get("ORCHARD_MIXES") or (DATA_HOME / "saved_mixes.json")).resolve()   # YOUR SAVED MIXES: beside the saved strategies, the same one-list rule (a test server is given a throwaway copy)
 
 
 def books_dir(state=None):
@@ -112,7 +112,7 @@ SAID, LAID = "said", "laid"   # THE TWO KINDS OF THE WORLD'S LOCATIONS: what an 
 def locations(state=None):
     """EVERY LOCATION A GRANT NAMES, ONE DEFINITION -> {name: (folder, the grant word that writes it, its kind)}. The world's (word "world"): what
     the outside sources said, kept as sent - the candle archive, the ingest's records, the cache's statements (reference, filings, the index's
-    list, the identity ledger) - and what this code lays from it - the store, the archive's index, the world (facts, matrix, cubes). The saved
+    list, the identity ledger) - and what this code lays from it - the store, the archive's index, the world (facts, matrix, cubes). The user's saved
     work (OrchardData); the books' ledgers and the broker's files of an instance's state (default: this instance's); the machine's kept root.
     Each code says its own (python paths.py --locations): two codes name the same location or differ, and a location is one format."""
     st = Path(state or STATE)
