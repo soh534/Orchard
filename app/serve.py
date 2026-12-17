@@ -2011,7 +2011,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 lives = _LIVES_HERE[0]
             import paths as _pg
             self._reply(json.dumps({"page": page_id(), "pid": os.getpid(), "proc": procs.said(procs.me()), "port": PORT, "commit": _CODE_COMMIT, "codes": {"members": _wd.members_code(), "world": _wd.builder()}, "lives": lives,
-                                    "grant": sorted(_pg.grant()), "locations": {n_: str(f_) for n_, (f_, _w, _k) in _pg.locations().items()}}).encode(), code=200)   # the grant it holds, as it read it at its birth: the supervisor that adopts it judges by this
+                                    "grant": sorted(_pg.grant()), "knows": sorted(_pg.GRANT_WORDS), "locations": {n_: str(f_) for n_, (f_, _w, _k) in _pg.locations().items()}}).encode(), code=200)   # the grant it holds, as it read it at its birth, and the words its code knows: the supervisor that adopts it judges by these (it holds the named words its code knows)
         elif do == "share":
             self._reply(json.dumps({"socket": _FRONT["server"].socket.share(int(q["pid"][0])).hex()}).encode(), code=200)
         elif do == "take":
