@@ -1,4 +1,4 @@
-"""RANK - WHERE A NAME STANDS AMONG A UNIVERSE'S MEMBERS, BY A LINE (2026-10-21: a strategy never names a ticker or a list; a
+"""RANK - WHERE A NAME STANDS AMONG A UNIVERSE'S MEMBERS, BY A LINE (a strategy never names a ticker or a list; a
 condition names a place in a measured ordering at that moment and the names are the output). At each candle of a size, the members of
 the universe AS THEY STOOD on that candle's trading day are ordered by the latest value of a line computed on each member's own candles
 of that size (the one builder, indicators.machine - SMA 50 of dollar volume, the return over 20 candles, anything with a candle-by-candle

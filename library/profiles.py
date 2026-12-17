@@ -7,8 +7,8 @@ the ⇄ inversion) and receives the finished bins; plotPane draws them unchanged
 always consumed as opts.profile). Ported verbatim from the browser's computeProfile / computeImpactProfile /
 computeVwapDollarProfile / computeFlowLedger — the parity targets.
 
-The contract: `src` = WHAT to compute, ALWAYS OUT OF THE FINEST CANDLES STORED UNDER the visible candles i0..i1 (2026-10-12:
-one rule, no source to pick: for each trading day the finest record that fits inside the chart's candles and holds the day - the
+The contract: `src` = WHAT to compute, ALWAYS OUT OF THE FINEST CANDLES STORED UNDER the visible candles i0..i1 (one
+rule, no source to pick: for each trading day the finest record that fits inside the chart's candles and holds the day - the
 1-minute candles where they exist, else the day's own candle; a day the store lacks asked as the chart's own read asks):
   src `vol`   volume-at-price (+ buy/sell split from the tick rule; the client's profileDelta flag decides
               whether it draws the split), `dollar` values each bin at its own price
@@ -307,7 +307,7 @@ def _cols(rows):
 
 
 def _under(ticker, res, cands, i0, i1, eth, progress=None):
-    """THE FINEST CANDLES UNDER the chart's candles i0..i1 (2026-10-12: one rule, no source to pick): for each trading day the
+    """THE FINEST CANDLES UNDER the chart's candles i0..i1 (one rule, no source to pick): for each trading day the
     finest the data holds that fits inside the chart's candles (candles.under: the minutes where they exist, else the day's own candle),
     the chart's parts of the trading day - as the {h,l,v,o,c,vw} column lists the profiles bin (volume in millions, the candle service's
     one unit)."""

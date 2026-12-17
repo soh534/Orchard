@@ -167,7 +167,7 @@ SIZES = {"1minute": (1, "minute"), "1day": (1, "day")}   # a candle's size as Po
 
 
 def candles(size, scope, frm, to, key, timeout=90):
-    """THE ONE ASK FOR CANDLES OF ANY SIZE (2026-10-08: a candle's size is only a parameter) -> the REPLY, kept as sent:
+    """THE ONE ASK FOR CANDLES OF ANY SIZE (a candle's size is only a parameter) -> the REPLY, kept as sent:
     {"size", "scope", "url", "asked": {"from", "to"}, "asked_at", "got_at", "pages": [bytes, ...]}. `scope` is a ticker as Polygon
     names it (BRK.B) or MARKET (the whole market's candles of one session: `frm` == `to`). RAW, as traded (adjusted=false): splits are
     applied when read, by the security's identity. Every page's bytes are kept (candles_archive keeps them; results() reads them)."""

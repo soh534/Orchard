@@ -40,7 +40,7 @@ def _selftest():
     chk("the compact and the spaced writing say the same", refusals(json.dumps({"meta": meta}, separators=(",", ":")).encode()) == 1)
     chk("a key error holding nothing is no refusal", refusals(json.dumps({"state": "current", "error": None}).encode()) == 0)
     chk("a refusal holding a record of why is one", refusals(json.dumps({"state": "unknown", "error": {"where": "status", "msg": "x"}}).encode()) == 1)
-    chk("the word inside a string is no key: an escaped quote, a longer key, a value", refusals(json.dumps({"note": 'it said "error": no', "last_error": "x", "kind": "error"}).encode()) == 0)
+    chk("the word inside a string is no key: an escaped quote, a longer key, a value", refusals(json.dumps({"note": 'the reply said "error": no', "last_error": "x", "kind": "error"}).encode()) == 0)
     chk("two refused parts are two", refusals(json.dumps([refused("x"), {"b": refused("y")}]).encode()) == 2)
     chk("a reply that is not JSON holds none, whatever its bytes", refusals(b'"error": 1', "application/octet-stream") == 0)
     print("RESULT:", "ALL PASS" if ok else "FAILURES")

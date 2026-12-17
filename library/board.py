@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""THE BOARD (2026-11-05: a square board, one tile per ticker, the higher tiles getting more money). ONE book over a universe's names,
+"""THE BOARD (a square board, one tile per ticker, the higher tiles getting more money). ONE book over a universe's names,
 held all at once at shares the heights choose. Through the engine's door: a mix's reset moves its money at the close before, so a share read at that close would own the gap to the next open.
 
   THE FACT. A name's share is born at a close, from its height against the other names' heights, and can be acted on only from the next open. A height is two lines of the language

@@ -2,8 +2,7 @@
 CPI / jobs from viz/macro.json; OpEx, quad witching, month-end and Russell days from the calendar). The browser asks for `earn` /
 `macro` on the same series address as /candles.
 
-AN EVENT IS A MOMENT (2026-10-12; every event one from
-its source on, 2026-10-13 step 4b): each one is derived as a moment where its source speaks - a release at its published date and
+AN EVENT IS A MOMENT (shown where it happened, not snapped to a candle): each one is derived as a moment where its source speaks - a release at its published date and
 clock time (CPI and jobs 08:30, the FOMC statement 14:00 - the source names the date, the schedule the hour), an expiration, a
 rebalance or a reconstitution at the close of the session it trades in (the closing auction), an earnings release by the open of the
 first session that trades on it (the source names that session, not the minute) - and goes out as that moment (`at`, epoch ms);

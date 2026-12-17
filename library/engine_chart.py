@@ -1,7 +1,6 @@
 """THE CHART'S STRATEGIES FROM THE ENGINE (2026-10-01, step 3): what a strategy chip (the buy / sell rules) draws on the price chart is
 the engine's run of that strategy - each line's execution, the orders filled by the matcher on real minutes, every line read only
-through the door. The chart shows the run AS OF THE VISIBLE END (the 2026-09-12
-law): the engine is causal (proven: the full and the cut run agree up to the cut), so the run as of any bar IS the full run's beginning -
+through the door. The chart shows the run AS OF THE VISIBLE END: the engine is causal (proven: the full and the cut run agree up to the cut), so the run as of any bar IS the full run's beginning -
 one run per chart, never a second computation. ONE CUT FOR EVERY CHART READER: the moment a reader reads a chart candle through is
 candles.through's (its end; a candle under way, what its data has seen), the one owner the chart's indicators ask too - the run is carried
 through the chart's newest candle's moment, and everything said of it (the drawing, the fills, a halt) is read as of
@@ -527,7 +526,7 @@ def split_rule(spec, chart_res):
         return copy.deepcopy(hit[0]), hit[1]
     if I.tag(spec, "x")[1] is not None:
         raise ValueError("this strategy chip was made before each of its lines stated its execution (2026-10-17) - remove it and add it again")
-    rule = RL.decode(I.split_costs(spec)[0])
+    rule = RL.decode(I.split_costs(spec)[0])                          # a ~c suffix is the chart's cost model, no part of the rule (left on, the rule reads as 'unreadable rule spec')
     lines = RS.lines_of(rule, chart_res)
     if seen is not None:
         seen[(spec, chart_res)] = (copy.deepcopy(rule), lines)

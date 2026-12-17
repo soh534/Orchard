@@ -1,4 +1,4 @@
-"""FACTS - ONE SPEC OF THE LANGUAGE, FOR EVERY MEMBER OF A SET, AT EVERY CANDLE (2026-10-21: one fact, one definition, one
+"""FACTS - ONE SPEC OF THE LANGUAGE, FOR EVERY MEMBER OF A SET, AT EVERY CANDLE (one fact, one definition, one
 place; the chart's indicators, the treemap's measures and the rules' sources are the same specs). The table of a spec over a set at a
 size: name x slot, each cell the spec's value for that member at that candle - its machine (indicators.machine, the one builder) stepped
 once per SLOT OF THE CUT in time order over the member's cells of the set's matrix (world.matrix), so no cell can see past its own
@@ -197,8 +197,8 @@ def table(spec, kind, size, parts=_c.SESSION, matrix=None, upto=None, ids=None):
     membership no part of the ask; the names asked are made and answered, the rest are not (a row reads its own name's candles alone).
     A PAST MOMENT READS NOTHING LIVE (2026-11-04: a run standing in 2019 stood minutes on today's feed): `upto`, the moment
     the reader reads up to - at or before the first candle the store can still write the final piece answers, no reply asked; the rest is read
-    only when a moment past them is. None: all of it. THE SPEC OVER THE SET AT THE SIZE, the whole history as far as the data reaches, in two pieces (2026-11-01, live tile numbers;
-    the system's cost, piece C): the candles the store can no longer write, stepped once a final moment with each member's machine kept
+    only when a moment past them is. None: all of it. THE SPEC OVER THE SET AT THE SIZE, the whole history as far as the data reaches, in two pieces (so a
+    live tile's numbers never step the whole history again): the candles the store can no longer write, stepped once a final moment with each member's machine kept
     after them, and the candles after them, stepped on from copies of those machines for each reply of the market's data (world.matrix
     lays them as far as it reaches; the key names the reply, candles.known_by) - a reply's table costs its own candles, never the history
     again. Before it the whole table was keyed by the end of the slot under way, so the candle under way stood as first stepped until that
@@ -273,8 +273,8 @@ def slot_at(T, b):
 
 
 def _reached(spec, n, kind, size, b, parts, matrix):
-    """THE COLUMN AT THE CANDLE HOLDING b, FROM THE n CANDLES THE LINE CAN REACH (2026-11-04, THREE SECONDS: one column of net flow walked every name over every candle of its history, 36 s
-    per window count; indicators.reach says what a value can depend on): that stretch laid by the one cut, its members' machines stepped over it, the last column read. The candles are the
+    """THE COLUMN AT THE CANDLE HOLDING b, FROM THE n CANDLES THE LINE CAN REACH (2026-11-04: one column of net flow walked every name over every candle of its history, 36 s
+    per window count, far past a pane's three seconds; indicators.reach says what a value can depend on): that stretch laid by the one cut, its members' machines stepped over it, the last column read. The candles are the
     whole table's, as far as the market's data reaches, so the numbers are its numbers - a rig holds them equal. A slot a name did not trade is no step to its line (indicators.Over), so
     a name with one inside the stretch reads back past it: its line is read from the cut's first slot (exact, and only for those names)."""
     ds = dq._load()

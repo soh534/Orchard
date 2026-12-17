@@ -21,7 +21,7 @@ import env  # noqa: E402,F401                        # where this process stands
 MODES = ("sim", "ibkr-paper", "ibkr-live")
 REPICK = ("never", "monthly", "quarterly", "yearly")
 BOOK_KEYS = {"name", "rule", "res", "list", "slots", "capital", "mode", "repick", "costs"}
-MIX_RULE = "mix:"
+MIX_RULE = "mix:"                                             # A BOOK WHOSE RULE IS A SAVED MIX: rule "mix:<name>" - the pane's own key for it; the sleeves, their allocations, the reset and the borrowing are the mix's (library/mix.py), the book names it
 MIX_KEYS = {"name", "rule", "capital", "mode", "costs"}       # a mix book's file: no list, slots or res of its own (each sleeve's rows name their candles; each sleeve its slots)
 SAVED_RULE = "saved:"                                         # A BOOK OF ONE STRATEGY NAMES A SAVED STRATEGY (rule "saved:<name>", the pane's own key for it): the rule is the saved strategy's buy / sell lines, the names, slots and candles the book's
 RES = ("1D", "1W", "1M")                                      # a book's candle size: the trader decides at a session's close (a day, a week's last session, a month's)
@@ -310,7 +310,8 @@ def is_mirror(book):
 
 
 def mirror_of(book):
-    """THE MIRROR OF A PAPER OR LIVE BOOK (2026-09-29): the same rule, list, slots, capital and repick, run by the sim with its OWN state (its own cash
+    """THE MIRROR OF A PAPER OR LIVE BOOK (a sim is never added by itself, only beside a
+    live or paper book): the same rule, list, slots, capital and repick, run by the sim with its OWN state (its own cash
     and positions, so the paths may part - that is how the gap with reality shows), paying the book's costs or IBKR's fixed pricing.
     None for a sim book: a mirror has no mirror."""
     if book.mode not in ("ibkr-paper", "ibkr-live"):
@@ -432,7 +433,7 @@ class Halt(Exception):
 
 
 class Late(Exception):
-    """A DECISION PAST ITS WINDOW (2026-10-02, after a book's first decision went out after the open it was for): orders
+    """A DECISION PAST ITS WINDOW (2026-10-02: a book's first decision went out after the open it was for): orders
     decided at an instant belong to the first session opening after it; once that session has opened they are not sent - none is
     placed, the set placed before is replaced by nothing, and the book decides again at the next close. Not a halt: the book runs on."""
 

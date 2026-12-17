@@ -425,7 +425,7 @@ def held(procs_):
 def port_owners(port):
     """THE PROCESSES LISTENING ON A TCP PORT ([Proc]), from the OS's own table of listeners (iphlpapi.GetExtendedTcpTable, TCP_TABLE_OWNER_PID_LISTENER), IPv4 and
     IPv6 - the OS chooses which sockets listen, never a state read from text (2026-11-07: since the Windows update of 2026-11-06 this build names a
-    listening socket's state wrongly - netstat called 445 FIN_WAIT_1 and 8700 CLOSED and left 0.0.0.0:8770, answering a person, out entirely, so every
+    listening socket's state wrongly - netstat called 445 FIN_WAIT_1 and 8700 CLOSED and left 0.0.0.0:8770, the live app's, out entirely, so every
     port read as nobody's: the gateway's owner, a straggler on a server's port)."""
     pids = []
     for lp, pid in _listeners(socket.AF_INET, 24, 8, 20) + _listeners(socket.AF_INET6, 56, 20, 52):

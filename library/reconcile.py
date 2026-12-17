@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""THE RECONCILE (2026-09-29): pure arithmetic between what a book
+"""THE RECONCILE (the books stay in full sync with the broker): pure arithmetic between what a book
 INTENDS to rest at the broker, what the broker says RESTS, and what the two sides say is HELD. No I/O: the trader reads both sides
 every round and applies what this module says (cancel the extras, re-place a name's set when one of its orders is missing or
 drifted, halt on positions that disagree), then reads the broker back next round.

@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""A VALUE KEPT IN MEMORY (2026-10-31, the treemap one day back on live: "RuntimeError: OrderedDict mutated during iteration"). The server answers every request on its own thread, so whatever a module keeps
+"""A VALUE KEPT IN MEMORY (2026-10-31, the treemap one day back on live raised "RuntimeError: OrderedDict mutated during iteration"). The server answers every request on its own thread, so whatever a module keeps
 between requests is read and written by many threads at once. Each module kept its values by hand - a dict or an OrderedDict, a bound,
 an eviction: 25 copies, most without a lock. The world's matrices summed their bytes by walking the dict while another request's thread
-added one (the error seen, the treemap's colour and sizes asked together); wherever a hit was moved to the end after another thread had
+added one (that error, the treemap's colour and sizes asked together); wherever a hit was moved to the end after another thread had
 evicted it, or two threads evicted the same oldest key, a KeyError waited. Now there is ONE way to keep a value: a Memo - bounded (a count,
 a budget of a weight such as bytes, or both), newest last, and safe across threads by construction: every touch of its entries
 happens under its own lock, the weight is a running sum (nothing ever walks the entries), and no caller reaches the entries. A build is
@@ -193,7 +193,7 @@ def _selftest():
             old.popitem(last=False)
         return held
     caught = hammer(old_way)
-    chk("the hammer catches the old way: an OrderedDict walked while other threads add to it raises (the error seen) - so a pass below means something",
+    chk("the hammer catches the old way: an OrderedDict walked while other threads add to it raises (the error of 2026-10-31) - so a pass below means something",
         any("mutated during iteration" in e or "changed size" in e for e in caught), caught[:2])
     mm = Memo(8, budget=40, weigh=lambda v: v % 7)
 

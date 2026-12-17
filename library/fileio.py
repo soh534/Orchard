@@ -13,7 +13,7 @@ seconds; after that it is a real failure and raises. The temp name carries the p
   said(path)                    what a lock's holder says beside its lock (FileLock.say: a kept build's progress)
   remove(path)                  a file removed, a reader's momentary refusal tried again as a replace is
   held(path)                    whether a lock file is held now, asked without waiting (a kept build's askers in other processes: kept.one)
-  folder_lock(path)           one writer at a time for every store in path's folder, held over a whole read, change and write (saved work)
+  folder_lock(path)           one writer at a time for every store in path's folder, held over a whole read, change and write (the saved work)
 
 Run: python fileio.py"""
 import json
@@ -218,7 +218,7 @@ class FileLock:
 
 
 def folder_lock(path, wait=60.0):
-    """ONE WRITER AT A TIME FOR A FOLDER OF STORES (2026-11-10: live and the dev server write the one saved work - its strategies,
+    """ONE WRITER AT A TIME FOR A FOLDER OF STORES (live and the dev server write the one saved work - its strategies,
     mixes, lines and watchlist - and two saves at once must lose neither): the lock of the folder holding `path`, held over a whole read, change and
     write. One lock for every store in the folder, so a save that checks another store (a mix's sleeves among the saved strategies, a line nothing
     names) checks it as it stands."""
