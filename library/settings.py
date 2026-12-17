@@ -20,6 +20,7 @@ it came from. A value is never printed, in an error or anywhere else.
 Run: python settings.py (the rig)."""
 import math
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -36,7 +37,8 @@ class Missing(RuntimeError):
 
 
 class Bad(RuntimeError):
-    """A setting given in words its reader cannot read: named with the place it came from, never with its value."""
+    """A setting given in words its reader cannot read, or a settings file holding a line that is no setting's: named with the place it came from
+    (the file and the line's number), never with its words."""
 
 
 def _as_given(text, root):
@@ -104,17 +106,25 @@ NAMES = tuple(TABLE)
 _READ = {}                 # (name, text, root) -> its value: a value is read once per process
 
 
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
 def _lines(env_file):
-    """THE FILE'S LINES, ONE READING FOR in_file AND held: {name: value or None} of every NAME=value line, the first of a name standing (a comment,
-    a blank line or a line with no name before its = is no line; an empty value is None)."""
+    """THE FILE'S LINES, ONE READING FOR in_file AND held, so what a process reads and what its starter hands down are one: {name: value or None}
+    of every NAME=value line, the first of a name standing, an empty value None. A line is a comment (#), a blank line, or a name and its value
+    with spaces around either read as the line it plainly is (LISTEN = 0.0.0.0 is LISTEN); any other line is Bad, naming the file and the line's
+    number, never its words - a line meant as a setting is never quietly no line, which would leave the machine on a default nobody chose."""
     f = Path(env_file)
     out = {}
     if not f.exists():
         return out
-    for line in f.read_text(encoding="utf-8").splitlines():
+    for k, line in enumerate(f.read_text(encoding="utf-8-sig").splitlines(), 1):
+        if not line.strip() or line.strip().startswith("#"):
+            continue
         name, eq, value = line.partition("=")
-        if eq and name and not name.startswith("#") and name == name.strip():
-            out.setdefault(name, value.strip() or None)
+        if not eq or not _NAME.fullmatch(name.strip()):
+            raise Bad("the settings file %s holds a line that is not NAME=value, a comment or a blank line: line %d" % (f, k))
+        out.setdefault(name.strip(), value.strip() or None)
     return out
 
 
@@ -184,9 +194,19 @@ def _selftest():
         os.environ["POLYGON_API_KEY"] = " k-env "
         check("the process's environment comes first", get("POLYGON_API_KEY", root) == "k-env")
         check("held: every line the file gives with a value, a setting this version knows or not", held(root / ".env") == {"POLYGON_API_KEY": "k-file", "OTHER": "x"}, held(root / ".env"))
-        (root / "lines.env").write_text("# A=comment\n\nNEWER=0.0.0.0\n=no name\nno line\nEMPTY=\nNEWER=second\n", encoding="utf-8")
-        check("held: a comment, a blank line, a line with no name and an empty value are no lines; a name's first line stands, as in_file reads it",
-              held(root / "lines.env") == {"NEWER": "0.0.0.0"} and in_file(root / "lines.env", "NEWER") == "0.0.0.0" and in_file(root / "lines.env", "EMPTY") is None, held(root / "lines.env"))
+        (root / "lines.env").write_bytes("\ufeff# A=comment\n\n  # B=comment\nNEWER = 0.0.0.0\n  SPACED=  x y  \nEMPTY=\nNEWER=second\n".encode("utf-8"))
+        check("held: a comment and a blank line are no lines, an empty value none; spaces around a name or its value are the line it plainly is (NEWER = 0.0.0.0 is NEWER); a name's first line stands; in_file reads them as held does",
+              held(root / "lines.env") == {"NEWER": "0.0.0.0", "SPACED": "x y"} and in_file(root / "lines.env", "NEWER") == "0.0.0.0" and in_file(root / "lines.env", "EMPTY") is None, held(root / "lines.env"))
+        for k_, bad_line in enumerate(("=no-name-zqzq", "no-line-zqzq", "LIS TEN-zqzq=1", "export LISTEN-zqzq=1"), 1):
+            (root / "bad.env").write_text("# a comment\n\nOK=1\n%s\n" % bad_line, encoding="utf-8")
+            said_ = []
+            for read_ in (lambda: held(root / "bad.env"), lambda: in_file(root / "bad.env", "OK")):
+                try:
+                    said_.append("read: %r" % (read_(),))
+                except Bad as e:
+                    said_.append(str(e))
+            check("a line that is not NAME=value, a comment or a blank line is refused by held and in_file alike, naming the file and its line's number, never its words (%d)" % k_,
+                  all(str(root / "bad.env") in x and "line 4" in x and "zqzq" not in x for x in said_), said_)
         check("held: no file = nothing", held(root / "none.env") == {})
         check("without: no setting is left, everything else is", without({"POLYGON_API_KEY": "a", "SEC_CONTACT": "b", "PATH": "p"}) == {"PATH": "p"})
         try:
@@ -212,7 +232,7 @@ def _selftest():
         check("given, LISTEN is the address as the system reads it and RING_HOURS a number", (get("LISTEN", root), get("RING_HOURS", root)) == ("0.0.0.0", 4.0), (get("LISTEN", root), get("RING_HOURS", root)))
         (root / ".env").write_text("LISTEN=localhost\n", encoding="utf-8")
         check("LISTEN is read as the system reads the address: a name of this computer is its address", get("LISTEN", root) == "127.0.0.1", get("LISTEN", root))
-        refused("LISTEN", "no-such-host-zq9.invalid", "not an address this computer can listen on")
+        refused("LISTEN", "no-such-host-zqzq9.invalid", "not an address this computer can listen on")
         refused("LISTEN", "192.0.2.77", "not an address this computer can listen on")
         nets = []
         try:
