@@ -1352,7 +1352,7 @@ def read_ids(M, k):
     hit = M._hashed.get(k)
     if hit is None:
         hit = np.zeros((M.n, 2), dtype=np.uint64)
-        span = max(1, DIGEST_PIECE // (8 * len(M.fields) * M.n))                       # the cells read a piece of slots at a time, never stacked whole beside the matrix: a digest through k is the sum of its pieces' own
+        span = max(1, DIGEST_PIECE // (8 * len(M.fields) * max(1, M.n)))                     # the cells read a piece of slots at a time, never stacked whole beside the matrix: a digest through k is the sum of its pieces' own
         for j0 in range(0, k, span):
             j1 = min(k, j0 + span)
             block = np.stack([np.asarray(M.vals(f, j0, j1, masked=False), dtype=np.float64) for f in M.fields], axis=2)
@@ -4100,6 +4100,8 @@ def _rig_selftest():
         fresh = hashed.take(np.arange(3))                                              # the same cells, nothing hashed yet
         chk("...a matrix's own cells hashed a piece of slots at a time read what its digests read, through every slot",
             all(np.array_equal(read_ids(fresh, k), D0[:, k - 1]) for k in range(1, 7)))
+        none_ = hashed.take(np.arange(0))                                              # a matrix of no names: its read is empty, never a piece of no width
+        chk("...a matrix of no names reads nothing at every slot", all(read_ids(none_, k).shape == (0, 2) for k in range(0, 7)) and cells_id(none_, 6) == {})
     finally:
         globals()["DIGEST_PIECE"] = piece_was
     import dataset_query as _dq3
