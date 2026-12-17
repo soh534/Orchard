@@ -1,8 +1,12 @@
 """THE RULE LAYER (indicator first): a strategy is BUY lines and SELL lines written in
 what the indicators on the chart can say.
 
+Rules combine freely, as a language: an indicator is picked from a menu and offers what can be said of it, and the engine validates
+every rule, so no rule can read ahead.
+
 THE LANGUAGE. A rule is lines; the lines are alternatives (OR). A line is at most one WHEN (an event: the moment to act) and any number of
-WHILE conditions, all of which must hold (AND); any condition can be negated (NOT). A line of conditions alone means. EACH LINE STATES ITS EXECUTION (2026-10-17: library/execution.check_lines
+WHILE conditions, all of which must hold (AND); any condition can be negated (NOT). A line of conditions alone means "be in whenever
+they hold". EACH LINE STATES ITS EXECUTION (library/execution.check_lines
 holds the law): resting at its level, at the next open, or at the close.
 A LINE MOVES ONE SIGNED POSITION: a strategy's position in a name is one signed quantity - a buy line moves it up, a sell line down. A
 line's ACT says which way it moves it: it ENTERS (from nothing held: a buy line buys, a sell line sells short) or it LEAVES (all, or a
@@ -25,7 +29,8 @@ that enters needs a way out: a leaving line on the other side.
   cond   = clause + {"not": bool}
          | {"fact": "delay", "op": "<=" | ">=", "r": n, "not": bool} the swing event's delay in candles (a line whose when is a swing event)
 
-THE LANGUAGE IS TWO IDEAS. A SIDE - the row's line or its object, or a line added to the object -
+THE LANGUAGE IS TWO IDEAS (a visual language whose few generic words at a low level
+say any condition). A SIDE - the row's line or its object, or a line added to the object -
 READS ITS LINE AT ONE MOMENT: its OFFSET (0, said by saying nothing, the candle the row is read at; -1 the one of ITS OWN candles before it;
 never ahead - the door has no future) or AT ENTRY (as known at the close that decided the buy; a sell line's) - OR AS
 THE HIGHEST / LOWEST OVER A STRETCH of its candles: its LAST n (2 or more) ending at its offset ("the close is above the highest high of the
@@ -36,7 +41,7 @@ entry stays there) - "the close is below the open, on each of the last 3 candles
 another way is a line against itself: SMA 200 above SMA 200 1 back. Deleted with it (2026-10-18): 'last n', whose meaning the word chose
 (every value of one side against every value of the other: the lowest of a subject above, the highest of an object below) - a strategy
 written with it is refused by name, to add again; the position-held and last-trade rows - the book's lines say them.
-A NUMBER PER A CANDLE SIZE (2026-10-18): a line whose value is an AMOUNT
+A NUMBER PER A CANDLE SIZE (the candle duration is set on the per part): a line whose value is an AMOUNT
 OVER ITS CANDLE'S TRADING TIME - volume, dollar volume, a change from one candle to the next, and their linear averages (SMA, EMA, WMA,
 Hull) - is compared with a number only per a candle size: "SMA 30 of volume is above 0.5 M shares per 1-day candle". The engine converts
 the number for each candle the line reads: times the share of that size's candle the candle trades in (a 4h candle its part of the 1-day
@@ -50,7 +55,7 @@ bought back of a short); position:held~s/<size> - the closes of that size's cand
 candle the fill lies in and each after it, once ended) - a leaving line's, an entry being decided while nothing is held; trade:gain - the
 last closed trade's gain in percent (a short gains when the price falls), any line's (not known before the first trade: a row on it then
 satisfies nothing, negated or not). At entry and since entry are a leaving line's too.
-+ k x LINE (2026-10-17): an object plus k times another line counted in its units - a price plus
++ k x LINE (one form covers both cases below): an object plus k times another line counted in its units - a price plus
 a distance in that price ("the entry price + -1.5 x the ATR at entry"), a volume plus a volume ("the volume 1 back + 0.15 x the volume 1
 back" - what 'greater by 15%' said, deleted with it).
 
@@ -66,14 +71,14 @@ THE VOCABULARY - each indicator family's own words (WORDS), the one list the edi
               the close, or of the line it is of: sma:20(dollars)), a level (rsi, connors rsi, ibs, adx, chop, cmf, atr, range %, $
               volume, beta, wiggle), a ratio of two indicators, a line's change per candle (~d), the position's lines.
               when: crosses above / below a number or another line it is comparable with; while: is above / below a number or such a line.
-  A LINE AGAINST ANOTHER LINE (2026-10-09): two
+  A LINE AGAINST ANOTHER LINE (an EMA 50 daily crossing a comparable line): two
   lines are COMPARABLE when they measure the same thing (measures) - the price (the candle's open, high, low, close, an average of them,
   the position's entry price) of the same security (the chart's own, or the same ticker's on another source: SPY's lines with SPY's, never
   with AAPL's price), its volume with its volume, dollar volume with dollar volume, a level with its own kind (RSI 14 with RSI 28 - a level
   in its security's price, the ATR, only on the same security), a change with the change of the same thing; a line with itself (at another
   offset). Each read at its own candles as known at the rule's close (EMA 50 daily against EMA 20 weekly: the week as of its last
   completed one), the rule checking at the finest of them. A line ADDED to an object is in its UNITS (units): the ATR - a distance in its
-  security's price - adds to that security's price but is never compared with it. Not words (2026-10-05): rising / falling - a
+  security's price - adds to that security's price but is never compared with it. Not words: rising / falling - a
   line above itself 1 back says it.
 WHAT THE WORDS MEAN, at a candle's close t, from values known at that close (the candle before t is t-1): above = every value of the
 subject above every value of the object (each plus k x its added line) at t; crosses above = above at t and not at t-1. A value not known
@@ -81,8 +86,8 @@ yet satisfies nothing, negated or not. A line can rest when one of its rows is t
 the candle trades - its high above / its low below the object (the swing events have their own levels): the order rests there.
 
 THE RUNNING IS THE ENGINE'S (library/rule_strategy.py). This module is the language alone: its words, its check (loud on anything it does
-not say) and its spec. A rule written before the vocabulary (lines of "on" / "if") is refused: remove the strategy and add it again (the
-no-scaffolding rule); one written before each line stated its execution likewise.
+not say) and its spec. A rule written before the vocabulary (lines of "on" / "if") is refused: remove the strategy and add it again (no
+backward-compatibility scaffolding); one written before each line stated its execution likewise.
 
 Run the rigs: python library/rules.py --selftest
 """
@@ -336,7 +341,7 @@ def _measured(spec):
 
 
 def group_take(spec):
-    """HOW A GROUP TAKES A LINE (2026-11-02: amounts add up, rates average; 2026-11-04: nothing a person can select may be meaningless for its subject). 'line': a line read from
+    """HOW A GROUP TAKES A LINE (amounts add up, rates average; nothing a person can select may be meaningless for its subject). 'line': a line read from
     prices alone is the group's own line's - its value on the group's path, where the chart draws it (an average, a return, a distance of prices), and so is its OPEN: its close and its open are its
     line's own. A line that reads whole candles is otherwise its MEMBERS': 'sum' for an amount (dollars, volume - what the candles' trading adds up - and their changes), 'mean' for a rate (a level of its
     own kind - IBS, the money flow ratio - a ratio or a distance of two lines). Refused by name: its high and low (its line has none); a price read from each member's own candles (an average of different
@@ -435,7 +440,7 @@ def _number(text):
 
 
 def rank_refusal(spec):
-    """A RANK READS WHAT HAS NO SCALE (2026-11-04, decided under the law - nothing a person can select may be meaningless): why a place among peers by this line means nothing,
+    """A RANK READS WHAT HAS NO SCALE (nothing a person can select may be meaningless): why a place among peers by this line means nothing,
     in words, or None when it means something. A price level, or a machine over one that is itself a level (SMA 50, the ATR), ranks a name by dollars a share, and a group's line is 100 at its own start.
     A PRICE OVER ANOTHER LINE IS STILL A PRICE LEVEL: a ratio has no scale only where its two sides are counted in the same thing, so that it cancels (_scale) - each member ÷ the others (its close over
     the others' line, 100 at the group's birth) and an SMA of it order the members by their share prices. What removes the scale has a rank: a return over n candles, a distance to its own average, a
@@ -632,7 +637,7 @@ def _num(x):
 
 
 def _side_bad(d, act):
-    """WHERE A SIDE READS ITS LINE (2026-10-18): at one moment - an offset (0, or a number of its candles before: the door
+    """WHERE A SIDE READS ITS LINE: at one moment - an offset (0, or a number of its candles before: the door
     has no future) or at entry (a leaving line's) - or the highest / lowest over a stretch: its last n candles (2 or more) ending at an
     offset, or since entry (a leaving line's) ending at one; the book's lines as they stand (the position's a leaving line's; the candles
     held on the chart's candles or a size it names). `act`: the act of the line the side is in."""
@@ -739,7 +744,7 @@ def _clause_ok(c, part, negatable, chart=None, act="enter"):
         return "%r takes %s" % (c["what"], " or ".join(OBJECTS[k] for k in kinds))
     if num:
         timed, chain = per_chain(c["src"], chart)
-        if obj["num"] == 0 and "per" not in obj:
+        if obj["num"] == 0 and "per" not in obj:                       # ZERO IS ZERO AT ANY SCALE (net flow above 0: money came in): no candle's worth to convert
             timed = None
         if timed and chain is None:
             return "%s is an amount over its candle's trading time averaged in a way no number converts exactly - compare it with a line, or with 0" % _ind.spoken(c["src"])
@@ -855,7 +860,7 @@ def _check(rule, chart, execs):
         bad = universe_bad(rule["universe"])
         if bad:
             raise ValueError(bad)
-        if not _whole(rule.get("slots")) or rule["slots"] < 1:
+        if not _whole(rule.get("slots")) or rule["slots"] < 1:            # THE FIXED SLOT: up to N names at once, 1/N of the book each - N typed, never assumed
             raise ValueError("a strategy over a universe holds up to N names, 1/N of its book each: slots (1 or more) is missing: %r" % (rule.get("slots"),))
     elif "slots" in rule and "holding" not in rule:                       # a holding's slots are its positions' (holding.bad)
         raise ValueError("slots belong to a strategy over a universe: this one trades this chart's security alone")
@@ -1065,7 +1070,8 @@ def _short(x, first):
 
 
 def reads(rule):
-    """WHAT A RULE READS, ONE COMPARISON A UNIT (2026-11-06: a strategy shows what it read): every row of every line as the comparison it makes - its line
+    """WHAT A RULE READS, ONE COMPARISON A UNIT (a strategy shows what it read, a complicated one broken down into
+    simpler indicators): every row of every line as the comparison it makes - its line
     and the line or number it is compared with - rows comparing the same two things one unit, in the order first read: [{"lines": [the specs a
     chart draws, the row's line first], "words": [each line in words], "short": [each in the fewest words its pane needs (_short)], "refs": [the numbers it is compared with, in the line's own units],
     "price": every line is the traded security's own price (it belongs on its price), "rows": [{"side": "buy" | "sell", "said": the row in
@@ -1209,6 +1215,7 @@ def _selftest():
         "dollar volume is above SMA 50 of dollar volume; the close crossing above SMA 20 and SMA 20 crossing above the close - accepted. Refused by name: an average of "
         "volume against an average of price, the volume against the close",
         base_ok == [True, True, True] and len(base_bad) == 2 and all("do not measure the same thing" in b for b in base_bad), (base_ok, base_bad))
+    # THE ATR BREAKOUT, A WHOLE STRATEGY: every line its execution, the target selling half, at entry, + k x line
     art = {"buy": [{"exec": "next_open", "while": [{"src": "close~s/1D", "what": "above", "obj": {"src": "sma:200~s/1D"}},
                                                    {"src": "sma:200~s/1D", "what": "above", "obj": {"src": "sma:200~s/1D", "offset": -1}},
                                                    {"src": "atr:14~s/1D", "offset": -1, "what": "below", "obj": {"src": "sma:20(atr:14)~s/1D"}},
@@ -1219,7 +1226,7 @@ def _selftest():
                     {"exec": "resting", "part": 0.5, "while": [{"src": "high~s/1D", "what": "above", "obj": {"src": "position:entry", "add": {"k": 2.25, "src": "atr:14~s/1D", "at": "entry"}}},
                                                                {"src": "position:sold", "what": "above", "obj": {"num": 0}, "not": True}]},
                     {"exec": "next_open", "while": [{"src": "close~s/1D", "what": "below", "obj": {"src": "sma:10~s/1D"}}, {"src": "position:sold", "what": "above", "obj": {"num": 0}}]}]}
-    chk("THE ATR BREAKOUT AS WRITTEN is accepted: its entry (the close above the highest high of the last 5 ending 1 back; the volume above itself 1 back + 0.15 x itself 1 back), the stop (the close below the entry price + -1.5 x the "
+    chk("THE ATR BREAKOUT, A WHOLE STRATEGY, is accepted: its entry (the close above the highest high of the last 5 ending 1 back; the volume above itself 1 back + 0.15 x itself 1 back), the stop (the close below the entry price + -1.5 x the "
         "ATR at entry, at the next open), the target selling half (the high above the entry price + 2.25 x the ATR at entry, resting, while nothing is sold yet), the "
         "rest (the close below SMA 10 once some is sold)", check(art, A) is art)
     off_bad = []

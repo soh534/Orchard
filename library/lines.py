@@ -1,4 +1,4 @@
-"""THE SAVED LINES (2026-11-04, the law of 2026-11-03, ONE LANGUAGE: a single definition for every idea, everything else a derivation of
+"""THE SAVED LINES (ONE LANGUAGE: a single definition for every idea, everything else a derivation of
 the simplest things or of derivations, never duplicated). A line built once is saved under a name and IS A DEFINITION: change it and
 everything that names it changes. One store on the server, one record per name. Inside the language a saved line is named
 `$<key>:<numbers>` (indicators.resolve expands it before any parsing); the store keeps names, never expansions, so a line that names
@@ -10,8 +10,8 @@ another follows it.
                indicators.PARAMS and never stored; shipped: the program's own definition (in the seed), derived, never handed in.
   THE SEED     paths.LINES_SEED, tracked: the definitions the program ships. A shipped line IS THE RUNNING PROGRAM'S: read from the code's own checkout, so its definition reaches a machine with the code that
                ships it, a landing, and no other way. Nothing is copied and nothing is written at a start (2026-11-04: a store holding copies let a dev restart rewrite live's dollar volume).
-  THE STORE    paths.LINES, per machine and untracked like the saved strategies, holds WHAT IS THE PERSON'S: {"lines": {key: record}, "removed": [a deleted shipped key]}, the person's own lines and edits of shipped ones. No store: nothing is the person's yet.
-               The lines are the seed, less what was removed, with what is the person's over it; an edit of a shipped key stands, a deleted shipped key stays deleted.
+  THE STORE    paths.LINES, per machine and untracked like the saved strategies, holds THE USER'S: {"lines": {key: record}, "removed": [a shipped key deleted]}, the user's own lines and edits of shipped ones. No store: nothing is the user's yet.
+               The lines are the seed, less what was removed, with the user's over it; an edit of a shipped key stands, a shipped key deleted stays deleted.
   SAVING       a save under a shipped key is an edit of that definition; a new line may not take a shipped key's name, nor a measure with
                code of its own, nor the words of another line; what is saved, filled with its usual numbers, is a value line
                (facts.value_spec), or each of a line written for one name (indicators.is_each: a line for every member of a group, the
@@ -72,7 +72,7 @@ def _seed(seed=None):
 
 
 def _store(path=None, seed=None):
-    """{"lines": the lines as they stand, "own": what the file holds, "removed"}: the running program's, less what was removed, with what is the person's over them."""
+    """{"lines": the lines as they stand, "own": what the file holds, "removed"}: the running program's, less what was removed, with the user's over them."""
     got = _parsed(_path(path))
     if got is None:
         got = {"lines": {}, "removed": []}
@@ -256,7 +256,7 @@ def _spec_names(x):
 
 
 def kept_names(path=None):
-    """WHO NAMES WHAT, THE ONE READER (2026-11-04: the construction must not be able to hold a name that resolves to nothing): every name kept in every store that can
+    """WHO NAMES WHAT, THE ONE READER (the construction must not be able to hold a name that resolves to nothing): every name kept in every store that can
     carry one, as (the holder in words, what it names): ("line", key) a saved line named inside a spec, ("strategy", name) a mix's sleeve or a book trading a saved strategy, ("mix", name) a book trading a saved mix.
     The stores: the saved lines, the saved strategies, the saved mixes, the books."""
     import books as BK
@@ -385,14 +385,14 @@ def _measure_with_code(key):
 
 
 def save(key, record, path=None, seed=None):
-    """A save under a shipped key is an edit of that definition; a new line may not take a shipped key's name (it was deleted: the name stays
+    """A save under a shipped key is an edit of that definition; a new line may not take a shipped key's name (deleted or not, the name stays
     the program's), a measure's with code of its own, or another line's words. Every line that names it must still read. -> every()."""
     if not isinstance(key, str) or not _KEY.match(key):
         raise ValueError("a saved line's key is a letter, then letters, digits or _ (at most 40): %r" % (key,))
     p = _path(path)
     rec = _checked(key, record)
     sd = _seed(seed)
-    with fileio.folder_lock(p):
+    with fileio.folder_lock(p):                                # ONE WRITER AT A TIME for every store of the user's: the strategies and mixes it is checked against are written under the same lock
         store = _store(p, seed)
         lines = store["lines"]
         new = key not in lines
@@ -404,7 +404,7 @@ def save(key, record, path=None, seed=None):
         if twin is not None:
             raise ValueError("%r already names a line (%s): one word, one definition" % (rec["words"], twin))
         if key in sd:
-            rec["shipped"] = rec["edited"] = True
+            rec["shipped"] = rec["edited"] = True                     # derived: the program's own name, however it was asked; and from here the user's, the program's next definition passing it by
         t = {**lines, key: rec}
         _value_line(key, t)
         for k in t:
@@ -600,6 +600,7 @@ def _selftest():
     finally:
         globals()["PATH"], SS.PATH, PT.MIXES, PT.BOOKS = keep
 
+    # ---- the store holds the user's ----
     seedf, p = home / "seed.json", home / "store" / "lines.json"
     A = {"spec": "sum:{n}(flow)", "words": "a", "holes": [{"hole": "n", "words": "candles", "usual": 21}], "shipped": True}
     B = {"spec": "ret:{n}(open)", "words": "b", "holes": [{"hole": "n", "words": "candles", "usual": 5}], "shipped": True}
@@ -609,25 +610,25 @@ def _selftest():
     edited = {"spec": "sum:{n}(dollars)", "words": "a", "holes": [{"hole": "n", "words": "candles", "usual": 3}]}
     save("a", edited, p)
     own = dict(edited, shipped=True, edited=True)
-    chk("a save under a shipped key is an edit of that definition: still shipped and now the person's, whatever the body said; the store holds the person's alone", every(p)["a"] == own and json.loads(p.read_text(encoding="utf-8")) == {"lines": {"a": own}, "removed": []}, p.read_text(encoding="utf-8"))
+    chk("a save under a shipped key is an edit of that definition: still shipped and now the user's, whatever the body said; the store holds the user's alone", every(p)["a"] == own and json.loads(p.read_text(encoding="utf-8")) == {"lines": {"a": own}, "removed": []}, p.read_text(encoding="utf-8"))
     written = p.stat().st_mtime_ns
     seedf.write_text(json.dumps({"a": A, "b": B}), encoding="utf-8")
-    chk("the program's next line is there at once, with no write; an edit stands", every(p) == {"a": own, "b": B} and p.stat().st_mtime_ns == written, every(p))
+    chk("the program's next line is there at once, with no write; the user's edit stands", every(p) == {"a": own, "b": B} and p.stat().st_mtime_ns == written, every(p))
     B2 = dict(B, spec="ret:{n}(open)~d")
     seedf.write_text(json.dumps({"a": dict(A, spec="sum:{n}(volume)"), "b": B2}), encoding="utf-8")
     chk("A SHIPPED LINE NOT EDITED IS THE RUNNING PROGRAM'S: its new definition is there with the code that ships it, with no write; an edited line passes it by", every(p) == {"a": own, "b": B2} and p.stat().st_mtime_ns == written, every(p))
     other = home / "seed_other_checkout.json"
     other.write_text(json.dumps({"a": A, "b": B}), encoding="utf-8")
-    chk("TWO CHECKOUTS ON ONE STORE: each reads its own program's lines over the person's, so neither can move what the other's lines mean (a dev restart once rewrote live's dollar volume)", every(p, other)["b"] == B and every(p)["b"] == B2 and every(p, other)["a"] == own == every(p)["a"], (every(p, other), every(p)))
+    chk("TWO CHECKOUTS ON ONE STORE: each reads its own program's lines under the user's, so neither can move what the other's lines mean (a dev restart once rewrote live's dollar volume)", every(p, other)["b"] == B and every(p)["b"] == B2 and every(p, other)["a"] == own == every(p)["a"], (every(p, other), every(p)))
     seedf.write_text(json.dumps({"a": A, "b": B}), encoding="utf-8")
     delete("b", p)
-    chk("a shipped key that was deleted is remembered and stays out, whatever the program ships", list(every(p)) == ["a"] and removed(p) == ["b"], (every(p), removed(p)))
+    chk("a shipped key deleted is remembered and stays out, whatever the program ships", list(every(p)) == ["a"] and removed(p) == ["b"], (every(p), removed(p)))
     NEW = {"spec": "ret:{n}(open)", "words": "my return", "holes": [{"hole": "n", "words": "candles", "usual": 9}]}
     said = refused(lambda: save("b", NEW, p))
     chk("a new line may not take a shipped key's name, deleted or not", said is not None and "ships" in said, said)
     save("mine", NEW, p)
     delete("mine", p)
-    chk("a line of the person's own goes when it is deleted, and is not remembered", "mine" not in every(p) and removed(p) == ["b"], removed(p))
+    chk("a line of the user's own goes when deleted, and is not remembered", "mine" not in every(p) and removed(p) == ["b"], removed(p))
     save("spelled", {"spec": "( close )~%~sma:{n}(rsi:{m})", "words": "spelled another way", "holes": [{"hole": "n", "words": "candles", "usual": 9}, {"hole": "m", "words": "candles", "usual": 2}]}, p)
     chk("THE WRITER WRITES EVERY FACT ONE WAY - a saved line's: a definition sent in another spelling is kept as the writer writes it, its open number kept",
         every(p)["spelled"]["spec"] == "close~%~sma:{n}(rsi:{m})", every(p)["spelled"]["spec"])

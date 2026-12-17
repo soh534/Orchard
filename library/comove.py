@@ -59,7 +59,7 @@ CLU_CUT = 0.80
 PAIR_CUT = 0.38
 CLU_MIN_OVERLAP = 30
 CLU_MIN_GROUP = 3
-_WTREE_ID = {}
+_WTREE_ID = {}                              # THE TREE'S IDENTITY, once per process (wtree()): what makes a tree - the measure of 'move together' and the shape it cuts - read from its code; the tree's cache carries it, so a new measure makes its trees again; the names and chains are memory and never carry it (a registry is keyed by the tree's shape, _names_key; the chains by their clustering, Struct.chain_key), so a tree made again the same keeps them (2026-10-26: the old tree's names on the new tree's nodes, shifted one box over; a page's node id refused by the server)
 CMV_MIN_OVERLAP = 40                        # index.html 4457: the co-move MATRIX's overlap floor is the literal 40, not CLU_MIN_OVERLAP (30) — kept apart on purpose
 
 from paths import kept_dir, KEPT_MEMORY
@@ -385,7 +385,7 @@ class Struct:
         if not self.all and (not str(win).lstrip("-").isdigit() or int(str(win).lstrip("-")) < 1):
             raise ValueError("a clustering's window is a count of candles of its size (2026-10-14), or all - every candle known at the moment (2026-10-30): %r" % (win,))
         self.cad = cad or None
-        if self.cad:
+        if self.cad:                                                  # THE CLUSTERING IN FORCE AT A MOMENT (the cadence): a clustering with a cadence is re-formed at the close of each slot of the cadence's size and stands until the next closes - the structure at b is the one born at the end of the last cadence slot ended by b (none ended yet: b itself)
             no = XT.cadence_refused(cal, res, self.cad)                 # never finer than the clustering's candles
             if no:
                 raise ValueError(no)
@@ -613,7 +613,7 @@ def _js_num(x):
     return float(js_tofixed(x, 2))
 
 
-OWN_KINDS = ("rspy", "rpair")
+OWN_KINDS = ("rspy", "rpair")                       # the lenses that need no clustering: ÷SPY and ÷pairwise. ÷cluster comes back on the TREE (the peers = the other atoms in the stock's own circle, from the window ending at the chart's first visible bar) - built after the treemap port; the old ÷cluster / ÷all rode the retired method and died with it
 _OWN = Memo(32)                                            # (dataset, ticker, lens, size, reach) -> own_series result: /candles, /indicators and the Signal test each ask for the same series (rpair is ~0.3s of rolling sums) (memo.py: the request threads share it)
 
 
@@ -999,8 +999,10 @@ def _selftest():
             for nd in allnd if len(nd.get("children", [])) + len(nd.get("atoms", [])) >= 2))
     chk("the tree partitions its measured atoms: the root's members = every node's atoms exactly once",
         sorted(mem[root["id"]]) == sorted(sum((nd.get("atoms", []) for nd in allnd), [])) and len(set(mem[root["id"]])) == len(mem[root["id"]]))
+    # (1a2) NAMES BY CONTINUITY. Birth: the {A,B,C} circle at [0..N-4] is named by its largest market
     # cap (rig shares equal -> the highest price at the cursor). Continuity: the same circle at [3..N-1], matched mutually to the
     # first, KEEPS that name and its chain; asked again with no prev, the registry answers the same; every name is one of the
+    # circle's members and no two circles share one; the root is never named.
     n1 = cluster_names(S(0, N - 4))
     own_a = _wt_own(world_tree(S(0, N - 4))["root"]); mem_a = _wt_members(world_tree(S(0, N - 4))["root"])
     abc1 = next(nid for nid, at in own_a.items() if {"A", "B", "C"} <= set(at))
@@ -1016,6 +1018,7 @@ def _selftest():
         n2[abc2]["name"] == n1[abc1]["name"] and n2[abc2]["chain"] == n1[abc1]["chain"] and world_lineage(S(3, N - 1), b_at(N - 4)).get(abc2) == abc1)
     chk("names: the registry is fixed at the first arrival - asked again without a prev, the same names come back",
         cluster_names(S(3, N - 1)) is n2)
+    # (1a2b) A CIRCLE HAS ONE NAME (2026-11-03: NVDA 53 names since 2018 and NVDA 2 names since 2026-10; the inner reads AVGO): an outer circle and a
     # circle inside it whose largest member is the same name, by hand - the elder keeps it whichever is outer, the younger takes its next member; across a
     # re-forming each keeps its own while it lives; a bearer that left gives way to the next free name, never to the other circle's; three nested circles
     # whose inner two hold the same two names all get one.
@@ -1041,6 +1044,7 @@ def _selftest():
     ev = world_events(S(3, N - 1), b_at(N - 4))
     chk("events: the continued circle says continues (its predecessor, the shared count), not born",
         ev[abc2]["prev"] == abc1 and ev[abc2]["shared"] >= 3 and not ev[abc2]["merged"] and ev[abc2]["absorbed"] == [])
+    # (1a2d) THE SEAM (2026-09-07): a window first reached by a scrub (no prev) registers fresh chains; served later
     # against its neighbour, the matched circle's chain RESOLVES to the older lineage's id - and the neighbour, served against
     # it, agrees. Nothing in the registry's names changes.
     _NAMES.clear(); _CHAIN_ALIAS.clear()
@@ -1111,6 +1115,7 @@ def _selftest():
         _WTREE_ID.clear(); _WTREE_ID.update(_was_m[2])
         _NAMES.clear(); _CHAIN_ALIAS.clear(); _WTREE.clear()
         _shm.rmtree(_tdm, ignore_errors=True)
+    # (1a4) THE COLOUR LENS: "world" measures a node in units of the root's composite, "parent" in units of its
     # parent's - (1+r)/(1+ref)-1, the chart's ÷ form; the root stays raw in every lens (its reference is the numeraire); an atom's
     # parent is the node that owns it; a mass under the parent lens whose parent is the root reads the same as under the world lens
     SL = S(3, N - 1); tL = world_tree(SL); rootId = tL["root"]["id"]; parL = _wt_parents(tL["root"]); tks = {s["t"] for s in U["stocks"]}
@@ -1167,6 +1172,7 @@ def _selftest():
         abs(gs[abc[0]["id"]] - _composite_ret(CL3)) < 1e-12 and abs(gs[abc[0]["id"]] - (by_hand - 1.0)) < 1e-9 and gs.get(root["id"]) is not None and CL3.shape == (3, 11))
     chk("a metric with no territory meaning -> _undef (honest, never a member-sum pretend)", group_scores(S0, "tree", "price", am10, bm10).get("_undef") is True)
     chk("A TERRITORY TAKES A SAVED LINE AS THE LINE SAYS: a CMF box is a mean over its members, as every rate is; net flow a sum; a measure with code of its own has no meaning by this rule", (_take_of("cmf"), _take_of("netflow"), _take_of("price")) == ("mean", "sum", None) and _take_of("dollarvol") == "sum", str((_take_of("cmf"), _take_of("netflow"), _take_of("price"))))
+    # (1b2) ONLY THE COLOUR FOLLOWS THE SESSION UNDER WAY (the tile colour follows the live edge, the tile size and
     # the groups read ended candles), AND A STRUCTURE READS A MEASURE STRETCH ONCE AN ASK (2026-11-11, the tree's 114 s at the open: each
     # of 105 territories read the whole set's matrix again). The rig's last trading day is the session under way; the world is read
     # through the one accessor (world.matrix - here the rig's prices, the newest candle's close moving with the moment), every read counted.
@@ -1411,8 +1417,8 @@ def _selftest():
 
 
 
-# "the strategy we choose for tiling should apply it on the cluster as well, considering the cluster as a
-# financial instrument, and anything inside the cluster also applies the tiling used" — every treemap
+# ================================================================ territory scores ===================
+# A cluster is a financial instrument, tiled by the same strategy as the names inside it: every treemap
 # territory is an INSTRUMENT scored by the SAME metric as the tiles inside it. Membership is FROZEN at the
 # clustering window (snapshot tier — no lineage yet); the metric evaluates at any (i, w) the map asks.
 _GS = Memo(64)                                         # the territory scores per structure, kind, metric and window (memo.py: the request threads share it)
@@ -1489,8 +1495,8 @@ def group_scores(S, kind, metric, am, bm, res=None):
       return   - on the composite (instrument view, never mean-of-member-returns over the window)
       rsrsp    - (1 + composite return) / (1 + RSP's return over the same stretch) - 1
       marketcap - the sum of the SAME per-name values /derive serves (parity by construction)
-      a line of the language (a preset or a custom measure) that reads whole candles - its members' values taken as the line says (2026-11-02,
-      rules.group_take): an amount's sum (net flow, dollar volume), a rate's mean"""
+      a line of the language (a preset or a custom measure) that reads whole candles - its members' values taken as the line says (rules.group_take):
+      an amount's sum (net flow, dollar volume), a rate's mean"""
     import lines as _sl
     am, bm, res = int(am), int(bm), res or S.res
     key = (S.key if kind != "sector" else f"{S.kind}|{S.floor!r}|sector|{hashlib.sha1('|'.join(S.ids).encode()).hexdigest()[:16]}", kind, _sl.stamp(metric), am, bm, res, _c.known_by(bm))   # the reply the window's candles past the final moment were read from (2026-11-01)
@@ -1500,7 +1506,7 @@ def group_scores(S, kind, metric, am, bm, res=None):
     how = "composite" if metric in ("return", "rsrsp") else "sum" if metric == "marketcap" else _take_of(metric)
     if how not in ("composite", "sum", "mean"):                         # no territory meaning -> undef BEFORE the partition: a Price score must never cost a world tree (2026-09-06)
         return _GS.put(key, {"_undef": True})
-    out = {"_how": how}
+    out = {"_how": how}                                                 # HOW THE TERRITORY TOOK IT (2026-11-03: the legend said "mean of the atoms" for a sum): the composite, the members' sum or their mean - the legend's word is this one
     terr = _territories(S, kind)
     if metric in ("return", "rsrsp"):
         rb = None
@@ -1524,6 +1530,7 @@ def group_scores(S, kind, metric, am, bm, res=None):
     return _GS.put(key, out)
 
 
+# ================================================================ THE WORLD TREE =====================
 # world_hierarchy.md: the world as ONE measured hierarchy of co-moving money. A recursive divisive tree:
 # at the ROOT, every atom of the world universe clusters on RAW correlations; WITHIN each node, members
 # re-cluster on residuals vs the NODE's own equal-weight composite (recursive parent-residual — inside
@@ -1693,7 +1700,7 @@ def _wt_edges(C, groups, loose, resid):
     """Signed glue between this level's objects (children-then-atoms index space, the agg convention):
     mean cross-member correlation in THIS level's frame. Kept: each object's top-2 strongest positive
     glues at >= WT_EDGE_POS, plus EVERY pair below the anti-cut - the inverse relationships are the
-    point; a strong negative
+    point (every relationship is caught, an inverse one too); a strong negative
     is maximally informative and must never be dropped by a top-k rule built for positives.
     THE ANTI-CUT IS BIAS-ADJUSTED (measured 2026-09-02: 74 of the top 106 drawn edges came out dashed):
     in a RESIDUAL frame the parent's own mean was removed, which forces sibling correlations negative by
@@ -1770,7 +1777,7 @@ def _wt_node(RF, tk, dv, idx, nid, depth, remove_mkt):
 
 
 def _wt_own(node, out=None, depth=0):
-    """{node id: its OWN atoms} for every non-root node of the tree - the circle's own dots in the pane (the 2026-09-05
+    """{node id: its OWN atoms} for every non-root node of the tree - the circle's own dots in the pane (the
     "all clusters" grouping: every circle a peer box holding exactly the atoms it holds directly; a sub-circle is its own
     box, so every name is drawn once). The root's own atoms are the map's "other" container, never a territory."""
     if out is None:
@@ -1861,6 +1868,7 @@ def _world_tree_build(S, key):
     return _WTREE.put(key, out)
 
 
+# ================================================================ CLUSTER TRACKING BY CONTINUITY =====================
 # ONE identification rule: a circle in one frame IS the circle in the other with the MUTUAL largest member overlap - symmetric,
 # direction-free, no thresholds ("i just want to be clear at first that cluster can be identified if we have two frames, and it
 # doesn't matter if its step forward or backward"). Hung on it, all presentational (the tree is untouched, nothing flows back):
@@ -2007,7 +2015,7 @@ def _chain_merge_ok(young, old, cur_chains, prev_chains):
 
 
 def _chain_unique(raw, alias, size):
-    """THE ONE-NODE LAW in a frame (2026-09-09; the suite's all-clusters order fell on it: a parent and its child both resolved to
+    """THE ONE-NODE LAW in a frame (2026-09-09; a suite's all-clusters order fell on it: a parent and its child both resolved to
     one chain, so two boxes shared a slot): resolve every node's chain through the aliases; where two nodes land on one id, the
     id stays with its DIRECT bearer (the node the forward identification gave it to), else with the larger membership (a split's
     larger fragment keeps the seat), and each other node's last alias link into that id is CUT, so it resolves to the identity it
@@ -2356,7 +2364,7 @@ def world_node_values(S, ids, am, bm, res=None, lens="raw"):
     """{nodeId: return over the stretch [am, bm) at the size `res` (the structure's when none)} for the requested frontier nodes - the
     colour channel at node grain, the same composite law as group_scores (equal-weight, rebalanced every candle, >=2 contributors); a
     single-atom node's composite IS the atom, served as its own return (its last close inside over the close before). THE LENS (the
-    2026-09-08 ask, the conservation picture): "raw" measures against the numeraire (dollars), "world" against the root's composite,
+    conservation picture): "raw" measures against the numeraire (dollars), "world" against the root's composite,
     "parent" against the parent's - (1+r)/(1+ref)-1, the chart's ÷ form. The root's reference is the numeraire in every lens (raw at
     the root, relative within: the tree's own law), a "+" union's parent is its parts' parent, and a reference without a value leaves
     the node without one."""
