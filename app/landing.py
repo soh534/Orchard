@@ -369,28 +369,28 @@ def _page_half(chk, until, folder, serve, set_releases, lives_of, free_ports, fr
 
 def _another_address(chk, until, serve, a_dir, b_dir, td, free_ports, answers_at, net, procs_):
     """A LANDING WHOSE RELEASE IS GIVEN ANOTHER ADDRESS: started the way the supervisor starts a release (its environment holds what the machine's
-    .env gives, settings.held; its folder holds no .env), it answers at that address on its own port; the port a person uses, handed over at the old
+    .env gives, settings.held; its folder holds no .env), it answers at that address on its own port; the front port, handed over at the old
     address, is let go and bound anew at the new one - never kept open where the setting no longer says. And the old way of binding every
-    address ("") is the same address as LISTEN=0.0.0.0, so the first landing after LISTEN was named takes the port with no gap."""
+    address ("") is the same address as ORCHARD_HOST=0.0.0.0, so the first landing after ORCHARD_HOST was named takes the port with no gap."""
     import socket
     import settings
     import threading
     s_ = socket.socket()
     s_.bind(("", 0))
     (td / "machine").mkdir(exist_ok=True)
-    (td / "machine" / ".env").write_text("LISTEN=0.0.0.0\n", encoding="utf-8")
+    (td / "machine" / ".env").write_text("ORCHARD_HOST=0.0.0.0\n", encoding="utf-8")
     given = settings.held(td / "machine" / ".env")                   # what Versions.machine_env hands a release
-    os.environ["LISTEN"] = given["LISTEN"]
+    os.environ["ORCHARD_HOST"] = given["ORCHARD_HOST"]
     try:
-        chk("a port bound at every address the old way (\"\") is at LISTEN=0.0.0.0's address: the first landing after the setting is named shares the port", s_.getsockname()[0] == settings.get("LISTEN"), s_.getsockname())
+        chk("a port bound at every address the old way (\"\") is at ORCHARD_HOST=0.0.0.0's address: the first landing after the setting is named shares the port", s_.getsockname()[0] == settings.get("ORCHARD_HOST"), s_.getsockname())
     finally:
-        os.environ.pop("LISTEN")
+        os.environ.pop("ORCHARD_HOST")
         s_.close()
     front, port_a, port_b = free_ports(3)
     srv_a = serve(a_dir, port_a, "--front", str(front), log_as="a2")
     srv_b = serve(b_dir, port_b, given=given, log_as="b2")
     code_a, code_b = ask(port_a, "/ping").code, ask(port_b, "/ping").code
-    chk("A RELEASE STARTED FROM A FOLDER WITH NO .ENV ANSWERS AT THE ADDRESS ITS STARTER HANDED IT: given LISTEN=0.0.0.0, its own port answers at 127.0.0.1 and at the computer's network address; the old one, given none, at 127.0.0.1 alone",
+    chk("A RELEASE STARTED FROM A FOLDER WITH NO .ENV ANSWERS AT THE ADDRESS ITS STARTER HANDED IT: given ORCHARD_HOST=0.0.0.0, its own port answers at 127.0.0.1 and at the computer's network address; the old one, given none, at 127.0.0.1 alone",
         not (b_dir / ".env").exists() and answers_at("127.0.0.1", port_b) and answers_at(net, port_b) and answers_at("127.0.0.1", front) and not answers_at(net, front) and not answers_at(net, port_a))
     replies, stop = [], threading.Event()
 
@@ -410,7 +410,7 @@ def _another_address(chk, until, serve, a_dir, b_dir, td, free_ports, answers_at
     stop.set()
     th.join(10)
     said = (td / "b2.log").read_text(encoding="utf-8", errors="replace")
-    chk("...once the old one lets it go, the port a person uses is bound anew at the new address: the new code answers there at 127.0.0.1 and at the computer's network address, and its log says the moment nobody answered",
+    chk("...once the old one lets it go, the front port is bound anew at the new address: the new code answers there at 127.0.0.1 and at the computer's network address, and its log says the moment nobody answered",
         up and "handed over at another address" in said and "nobody answered on it for about" in said and any(r[2] == code_a for r in replies) and replies[-1][2] == code_b, (up, said[-400:]))
     for p in (srv_a, srv_b):
         p.kill()
@@ -606,7 +606,7 @@ def _selftest():
         code_a, code_b = ask(port_a, "/ping").code, ask(port_b, "/ping").code
         chk("two versions, each reply naming its own", code_a and code_b and code_a != code_b, (code_a, code_b))
         chk("the port a person uses is the first one's", ask(front, "/ping").code == code_a)
-        chk("A SERVER GIVEN NO ADDRESS ANSWERS ON THIS COMPUTER ONLY: its own port and the port a person uses answer on 127.0.0.1 and refuse a connection at the computer's network address",
+        chk("A SERVER GIVEN NO ADDRESS ANSWERS ON THIS COMPUTER ONLY: its own port and the front port answer on 127.0.0.1 and refuse a connection at the computer's network address",
             answers_at("127.0.0.1", port_a) and answers_at("127.0.0.1", front) and not answers_at(net, port_a) and not answers_at(net, front) and not answers_at(net, port_b))
         rel_file = td / "local" / "supervisor" / "releases.json"
 

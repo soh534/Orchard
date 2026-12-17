@@ -333,7 +333,7 @@ const { pageRelease, askServer, heldWords, heldSay, heldPerson, heldAgain, HELD_
   const heldSaid = h => h.why !== null ? h.why : "the server is not answering since " + new Date(h.since).toLocaleTimeString([], { hour12: false }) + " - asked again when it answers";
   function heldWords(of) { return [...new Set([...held].filter(h => of === undefined || waitsOn(h, of)).map(heldSaid))]; }
   function heldPerson(of) { return [...held].some(h => h.person && (of === undefined || waitsOn(h, of))); }   // WHETHER A READ THAT WAITER WAITS ON WAITS ON A PERSON (the server said so, as the failure was born: person) - every waiter's when none is named
-  function heldAgain(of) { return heldPerson(of) ? HELD_PERSON : HELD_AGAIN; }
+  function heldAgain(of) { return heldPerson(of) ? HELD_PERSON : HELD_AGAIN; }   // what follows a waiter's held words: that they are asked again, and - when one waits on a person - that it goes on once the person has done what they say
   function heldSay(of) { const w = heldWords(of); return w.length ? w.join("  \u00b7  ") + "  \u00b7  " + heldAgain(of) : ""; }   // THE ONE LINE OF A WAITER'S HELD READS: why, in the server's words, and that it is asked again - every place draws this
   const HELD_AGAIN = "asked again by itself", HELD_PERSON = "asked again by itself, and goes on once that is done";
   class NoWaiter extends Error { constructor(url, of) { super("an ask with no waiter: " + url.split("?")[0] + " named " + JSON.stringify(of === undefined ? null : of) + " - every read names the pane, panel or chip that waits on it (askServer's of, or the need's pane)"); this.name = "no waiter"; } }
