@@ -1,21 +1,24 @@
-"""THE MACHINE'S SETTINGS (2026-12-17): what the machine's owner gives the code and no file of the code holds. Each is read one way, here and
+"""THE MACHINE'S SETTINGS: what the person who runs the machine gives the code and no file of the code holds. Each is read one way, here and
 nowhere else: the process's own environment first (a child holds what its starter handed down: a release stands in a folder with no .env,
-and so does the gate's suite), else the checkout's .env (NAME=value lines). Two kinds only:
-  - one with no possible default: the price vendor's key (POLYGON_API_KEY) and the contact the filings service is told who asks
-    (SEC_CONTACT); given in neither place it is Missing, an error naming the setting and both places;
-  - one with a default, stated once in TABLE beside its name: the address the machine's servers answer on (LISTEN, 127.0.0.1: this
-    computer only), the git remote whose code the machine follows and lands (FOLLOW, none: the code changes only when its owner changes
-    it), the hours of use the rings keep (RING_HOURS, 0: nothing is kept).
+and so does the gate's suite), else the checkout's .env (NAME=value lines). Two kinds only, both in TABLE:
+  - ASKED, one with no possible default: only the person can know it, so a newcomer is asked for it (.env.example holds these alone);
+    given in neither place it is Missing, an error naming the setting and both places;
+  - OPTIONAL, one with a default, stated once in TABLE beside its name: right for a newcomer without an answer, so nobody is asked for it;
+    a line of the same .env when given. docs/settings.md describes every setting, the optional ones included.
+The names say what the person gets. Those with a default begin with ORCHARD_, because a setting is read from the process's environment
+first, and a bare common word there may be another program's.
 A value given is read by its setting's reader once per process; one that cannot be read is Bad, an error naming the setting and the place
 it came from. A value is never printed, in an error or anywhere else.
 
   NAMES                    every setting
+  TABLE                    name: Setting(default, read, title, what, without, example) - the one definition every reader below asks
   get(name, root=None)     the value this process uses, read: an address, a remote's name or None, a number of hours, the key's text; or
                            Missing, or Bad
   in_file(env_file, name)  its text in an .env file, or None when the file or the line is not there
   held(env_file)           {name: text} of every NAME=value line the file gives, a setting of this version or not - what the supervisor hands
                            down to the children it starts
   without(environ)         the environment with no setting in it - what a proving instance, a candidate's pass and a rig's bare child get
+  example(), page()        .env.example (the asked settings) and docs/settings.md (every setting), written from TABLE; the rig holds both files to them
 
 Run: python settings.py (the rig)."""
 import math
@@ -25,6 +28,7 @@ import socket
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
@@ -99,25 +103,57 @@ def _hours(text, root):
     return h
 
 
-TABLE = {                  # name: (what it is when it is not given, how its words are read, what it is said to a person: what it is and what is so without it - .env.example's lines)
-    "POLYGON_API_KEY": (_NO_DEFAULT, _as_given,
-                        "The key Orchard asks the price vendor, Polygon.io, with: make one in your account at https://polygon.io/ (its API keys). "
-                        "Without it Orchard holds no prices, and its page says so."),
-    "SEC_CONTACT": (_NO_DEFAULT, _as_given,
-                    "Who asks, as the SEC requires of every program that reads its EDGAR filings: a name and an e-mail address, like "
-                    "SEC_CONTACT=Jane Doe jane@example.com. Without it the companies' filings (their fundamentals) are not read."),
-    "LISTEN": ("127.0.0.1", _address,
-               "The address Orchard's servers answer on: 127.0.0.1 is this computer only; 0.0.0.0 opens the app, with no sign-in, to "
-               "everyone on every network this computer is on. Without it, this computer only."),
-    "FOLLOW": (None, _remote,
-               "The git remote whose code Orchard follows: every minute it fetches it, tests a new commit and runs it. Without it, the "
-               "code changes only when you change it."),
-    "RING_HOURS": ("0", _hours,
-                   "How many hours of the page's use Orchard keeps (what each page showed, a frame at a time, to find a fault after it). "
-                   "Without it, nothing is kept."),
+class Setting(NamedTuple):
+    """ONE SETTING, AS EVERY READER ASKS IT: its default (_NO_DEFAULT: none possible, so it is asked), the reader of its words, and what a person
+    is told of it - a few words naming what it is (in an error and as the page's heading), what it is, what is so without it, and a line
+    that gives it (the page's example)."""
+    default: object
+    read: object
+    title: str
+    what: str
+    without: str
+    example: str
+
+    @property
+    def asked(self):
+        return self.default is _NO_DEFAULT
+
+
+TABLE = {
+    "POLYGON_API_KEY": Setting(
+        _NO_DEFAULT, _as_given, "the key to the price vendor, Polygon.io",
+        "The key Orchard asks Polygon.io for prices with. Make one in your account at https://polygon.io/ (under API keys).",
+        "Orchard holds no prices, and its page says so.",
+        "POLYGON_API_KEY=the-key-from-your-polygon-account"),
+    "SEC_CONTACT": Setting(
+        _NO_DEFAULT, _as_given, "who asks the SEC for the companies' filings",
+        "A name and an e-mail address. The SEC requires every program that reads its EDGAR filings to say who is asking.",
+        "the companies' filings (their fundamentals) are not read; the prices and everything made of them are.",
+        "SEC_CONTACT=Jane Doe jane@example.com"),
+    "ORCHARD_HOST": Setting(
+        "127.0.0.1", _address, "the address Orchard's pages answer on",
+        "The network address the app and the supervisor's status page answer on. 127.0.0.1 is this computer only. 0.0.0.0 is every network this "
+        "computer is on, so a phone or another computer there can open Orchard. Orchard has no sign-in: opening it this way opens the app to "
+        "everyone on those networks.",
+        "only this computer can open Orchard.",
+        "ORCHARD_HOST=0.0.0.0"),
+    "ORCHARD_UPDATES_FROM": Setting(
+        None, _remote, "the git remote Orchard updates itself from",
+        "The name of a git remote of this checkout, like origin. Every minute Orchard fetches it, tests the work pushed to its candidate branch "
+        "and to branches named queue/..., pushes what passes to its main branch and runs it here, and tests the whole once a night. It pushes, "
+        "so it must be a repository you may write to.",
+        "Orchard runs this checkout's code as it stands: it changes only when you change it.",
+        "ORCHARD_UPDATES_FROM=origin"),
+    "ORCHARD_RECORDING_HOURS": Setting(
+        "0", _hours, "how many hours of use Orchard keeps a recording of",
+        "A number of hours, like 4 or 1.5. Orchard keeps what each open page showed, a frame at a time, and a video of the browser window "
+        "showing Orchard on this computer, so that a fault can be found after it happened; anything older is removed.",
+        "nothing is recorded, and no recorder runs.",
+        "ORCHARD_RECORDING_HOURS=4"),
 }
 NAMES = tuple(TABLE)
 EXAMPLE = ROOT / ".env.example"
+PAGE = ROOT / "docs" / "settings.md"
 _READ = {}                 # (name, text, root) -> its value: a value is read once per process
 
 
@@ -127,7 +163,7 @@ _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 def _lines(env_file):
     """THE FILE'S LINES, ONE READING FOR in_file AND held, so what a process reads and what its starter hands down are one: {name: value or None}
     of every NAME=value line, the first of a name standing, an empty value None. A line is a comment (#), a blank line, or a name and its value
-    with spaces around either read as the line it plainly is (LISTEN = 0.0.0.0 is LISTEN); any other line is Bad, naming the file and the line's
+    with spaces around either read as the line it plainly is (ORCHARD_HOST = 0.0.0.0 is ORCHARD_HOST); any other line is Bad, naming the file and the line's
     number, never its words - a line meant as a setting is never quietly no line, which would leave the machine on a default nobody chose."""
     f = Path(env_file)
     out = {}
@@ -152,23 +188,23 @@ def get(name, root=None):
         raise ValueError("not a setting: %r (the settings are %s)" % (name, ", ".join(NAMES)))
     root = Path(ROOT if root is None else root)
     f = root / ".env"
-    default, read, _words = TABLE[name]
+    s = TABLE[name]
     if (os.environ.get(name) or "").strip():
         text, place = os.environ[name].strip(), "this process's environment"
     else:
         text, place = in_file(f, name), str(f)
     if text is None:
-        if default is _NO_DEFAULT:
-            raise Missing("the setting %s is not given: put %s=... in %s, or in this process's environment" % (name, name, f))
-        if default is None:
+        if s.asked:
+            raise Missing("the setting %s (%s) is not given: put %s=... in %s, or in this process's environment" % (name, s.title, name, f))
+        if s.default is None:
             return None
-        text, place = default, "its default"
+        text, place = s.default, "its default"
     key = (name, text, str(root))
     if key not in _READ:
         try:
-            _READ[key] = read(text, root)
+            _READ[key] = s.read(text, root)
         except ValueError as ex:
-            raise Bad("the setting %s in %s cannot be read: %s" % (name, place, ex))
+            raise Bad("the setting %s (%s) in %s cannot be read: %s" % (name, s.title, place, ex))
     return _READ[key]
 
 
@@ -183,24 +219,53 @@ def without(environ):
     return {k: v for k, v in environ.items() if k not in NAMES}
 
 
+def _wrapped(words, width=136):
+    """Words as lines of at most width characters, broken at spaces."""
+    out, line = [], ""
+    for w in words.split(" "):
+        if line and len(line) + len(w) + 1 > width:
+            out.append(line)
+            line = w
+        else:
+            line = w if not line else line + " " + w
+    return out + [line]
+
+
 def example():
-    """THE SETTINGS FILE'S EXAMPLE, WRITTEN FROM TABLE (.env.example, held equal to this by the rig): each setting's words (what it is, what is
-    so without it), its default as TABLE holds it (or none possible), and its line - a
-    setting's line left empty, which is the setting not given, so a copy read as .env is the machine with nothing given and never pins a default."""
-    out = ["# Orchard's settings: copy this file to .env beside it and fill in what you have. Every line is NAME=value; a line starting",
-           "# with # is a note. A setting in the environment of the process comes before this file. (Written from library/settings.py.)"]
-    for name, (default, _read, words) in TABLE.items():
+    """THE SETTINGS FILE'S EXAMPLE, WRITTEN FROM TABLE (.env.example, held equal to this by the rig): the asked settings alone - those with no
+    default, which only the person can know - each with what it is, what is so without it, an example and its line left empty (the setting not
+    given, so a copy read as .env is the machine with nothing given). A setting with a default is not asked: the header says that there are
+    such settings and where they are described (page), so the file a newcomer fills in holds only what only they can give."""
+    out = ["# " + x for x in _wrapped(
+        "Orchard's settings. Copy this file to .env beside it and fill in the lines below: only you can know them. Orchard has optional "
+        "settings too, each already right without an answer; docs/settings.md describes them, and one is given by adding its NAME=value line "
+        "to the same .env. Every line is NAME=value; a line starting with # is a note. A setting in the environment of the process comes "
+        "before this file. (Written from library/settings.py.)")]
+    for name, s in TABLE.items():
+        if not s.asked:
+            continue
         out.append("")
-        line = ""
-        for w in words.split(" "):
-            if len(line) + len(w) + 1 > 138:
-                out.append("# " + line)
-                line = w
-            else:
-                line = w if not line else line + " " + w
-        out.append("# " + line)
-        out.append("# No default" if default is _NO_DEFAULT else "# Default: %s" % ("none" if default is None else default))
+        out += ["# " + x for x in _wrapped("%s Without it, %s For example: %s" % (s.what, s.without, s.example))]
         out.append("%s=" % name)
+    return "\n".join(out) + "\n"
+
+
+def page():
+    """THE SETTINGS' PAGE, WRITTEN FROM TABLE (docs/settings.md, held equal to this by the rig): every setting, the asked ones first, each with
+    what it is, what is so without it, its default and an example line - for a person who has never seen Orchard."""
+    out = ["# Orchard's settings", "",
+           "Orchard reads its settings from a file named `.env` in its folder: one `NAME=value` per line, and a line starting with `#` is a note. "
+           "A setting given in the environment of the process comes before the file. To begin, copy `.env.example` to `.env` and fill in its lines.",
+           "", "*Written from `library/settings.py`: a setting is changed there, and this page is written again from it.*"]
+    for asked, head, said in ((True, "Asked: only you can know these", "`.env.example` holds these. None has a default: without one, the work that needs it stops and says so."),
+                              (False, "Optional: each is already right without an answer", "To choose something else, add the setting's line to the same `.env`.")):
+        out += ["", "## " + head, "", said]
+        for name, s in TABLE.items():
+            if s.asked != asked:
+                continue
+            out += ["", "### %s: %s" % (name, s.title), "", s.what, "",
+                    "- Without it, %s" % s.without, "- Default: %s" % ("none possible" if s.asked else "none" if s.default is None else "`%s`" % s.default),
+                    "- Example: `%s`" % s.example]
     return "\n".join(out) + "\n"
 
 
@@ -212,9 +277,22 @@ def _selftest():
         print(("PASS  " if ok else "FAIL  ") + what, "" if ok else got)
         if not ok:
             fails.append(what)
-    check("THE EXAMPLE IS THE TABLE: .env.example is example(), written from TABLE - every setting there with its words, none missing",
-          EXAMPLE.exists() and EXAMPLE.read_text(encoding="utf-8") == example() and all(("\n%s=" % n) in example() for n in NAMES),
-          "write it again: python -c \"import settings; settings.EXAMPLE.write_text(settings.example(), encoding='utf-8')\" (in library)")
+    again = "write both again: python -c \"import settings; settings.EXAMPLE.write_text(settings.example(), encoding='utf-8'); settings.PAGE.write_text(settings.page(), encoding='utf-8')\" (in library)"
+    ex_text = EXAMPLE.read_text(encoding="utf-8") if EXAMPLE.exists() else ""
+    page_text = PAGE.read_text(encoding="utf-8") if PAGE.exists() else ""
+    asked_ = [n for n, s in TABLE.items() if s.asked]
+    check("THE EXAMPLE IS THE TABLE: .env.example is example(), written from TABLE", ex_text == example(), again)
+    check("...and it asks exactly the settings with no default, each by an empty line of its own; a setting with a default stands in it nowhere, and its header points to the page",
+          [ln[:-1] for ln in ex_text.splitlines() if ln.endswith("=") and not ln.startswith("#")] == asked_ and not any(n in ex_text for n in NAMES if n not in asked_)
+          and "docs/settings.md" in ex_text and "optional" in ex_text, ex_text)
+    check("THE PAGE IS THE TABLE: docs/settings.md is page(), written from TABLE", page_text == page(), again)
+    heads = [ln[4:].split(":")[0] for ln in page_text.splitlines() if ln.startswith("### ")]
+    check("...and it describes every setting and no other, the asked ones first, each with what it is, what is so without it, its default and an example",
+          heads == asked_ + [n for n in NAMES if n not in asked_]
+          and all(s.what in page_text and ("Without it, " + s.without) in page_text and ("`%s`" % s.example) in page_text for s in TABLE.values())
+          and page_text.count("- Default: ") == len(NAMES), heads)
+    check("...and the address's words warn that there is no sign-in, so opening it opens the app to everyone on the network",
+          "no sign-in" in TABLE["ORCHARD_HOST"].what and "everyone" in TABLE["ORCHARD_HOST"].what)
     saved = {n: os.environ.pop(n, None) for n in NAMES}
     try:
         root = Path(scratch.folder(prefix="settings-rig-"))
@@ -242,7 +320,7 @@ def _selftest():
         (root / "lines.env").write_bytes("\ufeff# A=comment\n\n  # B=comment\nNEWER = 0.0.0.0\n  SPACED=  x y  \nEMPTY=\nNEWER=second\n".encode("utf-8"))
         check("held: a comment and a blank line are no lines, an empty value none; spaces around a name or its value are the line it plainly is (NEWER = 0.0.0.0 is NEWER); a name's first line stands; in_file reads them as held does",
               held(root / "lines.env") == {"NEWER": "0.0.0.0", "SPACED": "x y"} and in_file(root / "lines.env", "NEWER") == "0.0.0.0" and in_file(root / "lines.env", "EMPTY") is None, held(root / "lines.env"))
-        for k_, bad_line in enumerate(("=no-name-zqzq", "no-line-zqzq", "LIS TEN-zqzq=1", "export LISTEN-zqzq=1"), 1):
+        for k_, bad_line in enumerate(("=no-name-zqzq", "no-line-zqzq", "ORCHARD HOST-zqzq=1", "export ORCHARD_HOST-zqzq=1"), 1):
             (root / "bad.env").write_text("# a comment\n\nOK=1\n%s\n" % bad_line, encoding="utf-8")
             said_ = []
             for read_ in (lambda: held(root / "bad.env"), lambda: in_file(root / "bad.env", "OK")):
@@ -271,37 +349,37 @@ def _selftest():
                 check("%s given unreadable words is Bad, naming the setting and its place and saying %s, never the value" % (name, words),
                       name in str(e) and str(root / ".env") in str(e) and words in str(e) and text not in words_of(str(e)), str(e))
         (root / ".env").write_text("", encoding="utf-8")
-        check("not given, each setting with a default is its default, read: LISTEN this computer only, FOLLOW no remote, RING_HOURS nothing kept",
-              (get("LISTEN", root), get("FOLLOW", root), get("RING_HOURS", root)) == ("127.0.0.1", None, 0.0), (get("LISTEN", root), get("FOLLOW", root), get("RING_HOURS", root)))
-        (root / ".env").write_text("LISTEN=0.0.0.0\nRING_HOURS=4\n", encoding="utf-8")
-        check("given, LISTEN is the address as the system reads it and RING_HOURS a number", (get("LISTEN", root), get("RING_HOURS", root)) == ("0.0.0.0", 4.0), (get("LISTEN", root), get("RING_HOURS", root)))
-        (root / ".env").write_text("LISTEN=localhost\n", encoding="utf-8")
-        check("LISTEN is read as the system reads the address: a name of this computer is its address", get("LISTEN", root) == "127.0.0.1", get("LISTEN", root))
-        refused("LISTEN", "no-such-host-zqzq9.invalid", "not an address this computer can listen on")
-        refused("LISTEN", "192.0.2.77", "not an address this computer can listen on")
+        check("not given, each setting with a default is its default, read: ORCHARD_HOST this computer only, ORCHARD_UPDATES_FROM no remote, ORCHARD_RECORDING_HOURS nothing kept",
+              (get("ORCHARD_HOST", root), get("ORCHARD_UPDATES_FROM", root), get("ORCHARD_RECORDING_HOURS", root)) == ("127.0.0.1", None, 0.0), (get("ORCHARD_HOST", root), get("ORCHARD_UPDATES_FROM", root), get("ORCHARD_RECORDING_HOURS", root)))
+        (root / ".env").write_text("ORCHARD_HOST=0.0.0.0\nORCHARD_RECORDING_HOURS=4\n", encoding="utf-8")
+        check("given, ORCHARD_HOST is the address as the system reads it and ORCHARD_RECORDING_HOURS a number", (get("ORCHARD_HOST", root), get("ORCHARD_RECORDING_HOURS", root)) == ("0.0.0.0", 4.0), (get("ORCHARD_HOST", root), get("ORCHARD_RECORDING_HOURS", root)))
+        (root / ".env").write_text("ORCHARD_HOST=localhost\n", encoding="utf-8")
+        check("ORCHARD_HOST is read as the system reads the address: a name of this computer is its address", get("ORCHARD_HOST", root) == "127.0.0.1", get("ORCHARD_HOST", root))
+        refused("ORCHARD_HOST", "no-such-host-zqzq9.invalid", "not an address this computer can listen on")
+        refused("ORCHARD_HOST", "192.0.2.77", "not an address this computer can listen on")
         nets = []
         try:
             nets = [a for a in socket.gethostbyname_ex(socket.gethostname())[2] if not a.startswith("127.")]
         except OSError:
             pass
         if nets:
-            refused("LISTEN", nets[0], "an ask from 127.0.0.1")
+            refused("ORCHARD_HOST", nets[0], "an ask from 127.0.0.1")
         else:
-            check("this computer has a network address to try LISTEN on (none found: the check that its asks must arrive is not made)", False)
+            check("this computer has a network address to try ORCHARD_HOST on (none found: the check that its asks must arrive is not made)", False)
         for bad_h in ("four", "-1", "nan", "inf"):
-            refused("RING_HOURS", bad_h, "hours")
+            refused("ORCHARD_RECORDING_HOURS", bad_h, "hours")
         g = lambda *a: subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True, timeout=60)
         g("init", "-q")
         g("remote", "add", "upstream", "https://example.invalid/code.git")
-        (root / ".env").write_text("FOLLOW=upstream\n", encoding="utf-8")
-        check("FOLLOW is a remote the checkout's git holds, by its name", get("FOLLOW", root) == "upstream", get("FOLLOW", root))
-        refused("FOLLOW", "origin", "no remote of that name")
-        (root / ".env").write_text("LISTEN=0.0.0.0\nFOLLOW=upstream\nRING_HOURS=4\nPATH=x\n", encoding="utf-8")
-        check("held: the settings with a default are handed down as given, as the keys are and as any other line is", held(root / ".env") == {"LISTEN": "0.0.0.0", "FOLLOW": "upstream", "RING_HOURS": "4", "PATH": "x"}, held(root / ".env"))
-        os.environ["LISTEN"] = "0.0.0.0"
+        (root / ".env").write_text("ORCHARD_UPDATES_FROM=upstream\n", encoding="utf-8")
+        check("ORCHARD_UPDATES_FROM is a remote the checkout's git holds, by its name", get("ORCHARD_UPDATES_FROM", root) == "upstream", get("ORCHARD_UPDATES_FROM", root))
+        refused("ORCHARD_UPDATES_FROM", "origin", "no remote of that name")
+        (root / ".env").write_text("ORCHARD_HOST=0.0.0.0\nORCHARD_UPDATES_FROM=upstream\nORCHARD_RECORDING_HOURS=4\nPATH=x\n", encoding="utf-8")
+        check("held: the settings with a default are handed down as given, as the keys are and as any other line is", held(root / ".env") == {"ORCHARD_HOST": "0.0.0.0", "ORCHARD_UPDATES_FROM": "upstream", "ORCHARD_RECORDING_HOURS": "4", "PATH": "x"}, held(root / ".env"))
+        os.environ["ORCHARD_HOST"] = "0.0.0.0"
         (root / ".env").write_text("", encoding="utf-8")
-        check("a child with no .env reads what its starter handed it: LISTEN from the environment", get("LISTEN", root) == "0.0.0.0", get("LISTEN", root))
-        check("without: none of the new settings is left either", without({"LISTEN": "a", "FOLLOW": "b", "RING_HOURS": "c", "PATH": "p"}) == {"PATH": "p"})
+        check("a child with no .env reads what its starter handed it: ORCHARD_HOST from the environment", get("ORCHARD_HOST", root) == "0.0.0.0", get("ORCHARD_HOST", root))
+        check("without: none of the new settings is left either", without({"ORCHARD_HOST": "a", "ORCHARD_UPDATES_FROM": "b", "ORCHARD_RECORDING_HOURS": "c", "PATH": "p"}) == {"PATH": "p"})
     finally:
         for n, v in saved.items():
             os.environ.pop(n, None)

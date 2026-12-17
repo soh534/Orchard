@@ -3,7 +3,7 @@
 and the byte the line begins at. The supervisor reads that one line as the door reads it, keeps the pointer only when the line opens the
 door for the commit it names, and answers the words that open it or why it does not: this prints that answer and exits by it. The records
 have that one writer; no state folder is shared by convention, and a session in any checkout or worktree gets the same answer. An accept
-names a commit the supervisor can read (in the live repository's store, or on the remote the machine follows, settings FOLLOW): work from another clone is pushed to its queue
+names a commit the supervisor can read (in the live repository's store, or on the remote the machine follows, settings ORCHARD_UPDATES_FROM): work from another clone is pushed to its queue
 branch first, and held there until its review - the held alert is the review's ask.
 
   python app/review.py accept <sha>   run by the reviewing model in its own session: points at the line of this very call, once the app
@@ -48,7 +48,7 @@ def _git(repo, *a):
 
 
 def _one_commit(prefix, repo):
-    """The one commit a short sha names in this repository (fetched once from the remote the machine follows, settings FOLLOW, when it names
+    """The one commit a short sha names in this repository (fetched once from the remote the machine follows, settings ORCHARD_UPDATES_FROM, when it names
     none), refused when it names more than one; on a machine that follows no remote, refused saying so."""
     for fetched in (False, True):
         r = _git(repo, "rev-parse", "--verify", prefix + "^{commit}")
@@ -57,9 +57,9 @@ def _one_commit(prefix, repo):
         if "ambiguous" in r.stderr:
             raise Refused("%s names more than one commit: write more of its sha" % prefix)
         if not fetched:
-            remote = settings.get("FOLLOW", root=repo)
+            remote = settings.get("ORCHARD_UPDATES_FROM", root=repo)
             if remote is None:
-                raise Refused("%s names no commit in this repository, and this machine follows no remote to fetch it from (settings FOLLOW)" % prefix)
+                raise Refused("%s names no commit in this repository, and this machine follows no remote to fetch it from (settings ORCHARD_UPDATES_FROM)" % prefix)
             _git(repo, "fetch", "-q", remote)
     raise Refused("%s names no commit, even after a fetch" % prefix)
 
@@ -187,16 +187,16 @@ def _selftest():
         _git(other, "push", "-q", "origin", "HEAD:refs/heads/two")
         two = _git(other, "rev-parse", "HEAD").stdout.strip()
         g("remote", "add", "far", str(far))
-        follow_was = os.environ.pop("FOLLOW", None)
+        follow_was = os.environ.pop("ORCHARD_UPDATES_FROM", None)
         try:
             not_followed = _refused(lambda: resolve(two[:9], repo))
-            (repo / ".env").write_text("FOLLOW=far\n", encoding="utf-8")
+            (repo / ".env").write_text("ORCHARD_UPDATES_FROM=far\n", encoding="utf-8")
             followed = resolve(two[:9], repo)
         finally:
             (repo / ".env").unlink(missing_ok=True)
             if follow_was is not None:
-                os.environ["FOLLOW"] = follow_was
-        chk("A COMMIT NOT HERE IS FETCHED FROM THE REMOTE THE MACHINE FOLLOWS: with no FOLLOW the answer says this machine follows no remote, and fetches nothing; with FOLLOW=far it is fetched from far and named",
+                os.environ["ORCHARD_UPDATES_FROM"] = follow_was
+        chk("A COMMIT NOT HERE IS FETCHED FROM THE REMOTE THE MACHINE FOLLOWS: with no ORCHARD_UPDATES_FROM the answer says this machine follows no remote, and fetches nothing; with ORCHARD_UPDATES_FROM=far it is fetched from far and named",
             "follows no remote" in not_followed and followed == two, (not_followed, followed))
         home = tmp / "home"
         tr = home / ".claude" / "projects" / "E--Code-Orchard" / "s1.jsonl"

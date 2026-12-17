@@ -1,6 +1,6 @@
 """THE PUBLIC PART GIVES NOTHING AWAY (2026-12-17: the product's code may be published, and what is public once may be copied for good).
 The public part is every file of the product's code (paths.CODE_FOLDERS), the checkout's settings for the editor (.claude/settings.json),
-its README, the settings' example and the lists its starter installs, that git holds or would take (a new file not yet added is read too: what is published is what is committed, and the rig runs
+its README, the settings' example and page and the lists its starter installs, that git holds or would take (a new file not yet added is read too: what is published is what is committed, and the rig runs
 before the commit); this rig reads each whole, as text, and fails on a shape that would give the machine's owner away:
 
   AN ADDRESS   an e-mail address, unless at a name kept for examples (RFC 2606 and 6761: example.com, .net, .org, and the names under
@@ -25,7 +25,7 @@ import env  # noqa: E402,F401                        # where this process stands
 import paths  # noqa: E402
 
 ROOT = HERE.parent
-PUBLIC = paths.CODE_FOLDERS + (".claude/settings.json", "README.md", ".env.example", ".python-version", "requirements.txt", "constraints.txt")
+PUBLIC = paths.CODE_FOLDERS + (".claude/settings.json", "README.md", ".env.example", "docs/settings.md", ".python-version", "requirements.txt", "constraints.txt")
 INVENTED_ACCOUNT = "DU1234567"                        # the paper account the broker's rig invents (library/brokers/ibkr.py)
 _EXAMPLE = re.compile(r"(?:^|\.)(?:example\.(?:com|net|org)|example|test|invalid|localhost)$", re.I)
 _ADDRESS = re.compile(r"[\w.+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})(?![\w-])")
