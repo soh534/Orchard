@@ -1114,7 +1114,7 @@ class Versions:
     def _list(self, child, sha, port, said=None):
         said = self._said(port) if said is None else said
         with self.set_lock:
-            self.listed[port] = {"sha": sha, "page": said["page"], "pid": said["pid"], "proc": said["proc"], "codes": said["codes"], "grant": said.get("grant"), "at": now_s()}   # the process as it says it is (a virtual environment's python.exe is a launcher)
+            self.listed[port] = {"sha": sha, "page": said["page"], "pid": said["pid"], "proc": said["proc"], "codes": said["codes"], "grant": said.get("grant"), "knows": said.get("knows"), "at": now_s()}   # the process as it says it is (a virtual environment's python.exe is a launcher)
             self.folder_of[port] = Path(child.cwd).parent
         self._write()
 
@@ -1370,14 +1370,22 @@ class Versions:
         self.log.write("landing held %s: %s" % (sha[:7], why))
         return False
 
-    def holds_named(self):
-        """WHETHER THE RELEASE ANSWERING HOLDS THE GRANT THIS SUPERVISOR NAMES IT (SERVER_GRANT), derived from what the release itself said it holds when
-        it was listed (serve.py's /landing?do=page, its grant as read at its birth) - never from who started it. A release kept across a restart holds
-        the words of the supervisor that started it: one started by a supervisor of other code (a landing that changed the words, or the code before
-        the grant was born) says other words. Not yet listed: this supervisor started it moments ago, on its own words."""
+    def owed(self):
+        """THE WORDS THE RELEASE ANSWERING CAN HOLD OF WHAT THIS SUPERVISOR NAMES IT: the words of SERVER_GRANT its own code knows, as it said them when it
+        was listed (serve.py's /landing?do=page: knows) - a process never holds a word its code does not know (paths.grant). None: not yet listed."""
         with self.set_lock:
             said = self.listed.get(self.port)
-        return said is None or said.get("grant") == sorted(SERVER_GRANT)
+        return None if said is None else sorted(set(SERVER_GRANT) & set(said["knows"]))
+
+    def holds_named(self):
+        """WHETHER THE RELEASE ANSWERING HOLDS THE GRANT THIS SUPERVISOR NAMES IT (SERVER_GRANT) - every named word its own code knows (owed) - derived
+        from what the release itself said it holds when it was listed (serve.py's /landing?do=page, its grant as read at its birth) - never from who
+        started it. A release kept across a restart holds the words of the supervisor that started it: one started by a supervisor of other code (a
+        landing that changed the words) says other words; one whose code does not know a named word lacks only that word and is whole. Not yet listed:
+        this supervisor started it moments ago, on its own words."""
+        with self.set_lock:
+            said = self.listed.get(self.port)
+        return said is None or said.get("grant") == self.owed()
 
     def stand(self, sha, doing=contextlib.nullcontext, said=lambda words: None):
         """Is `sha` the version answering, after everything this can do? The one before it answers until the moment it is. `doing`: the
@@ -1389,11 +1397,11 @@ class Versions:
         if sha in self.held:
             return False
         if sha == self.sha:
-            self.log.write("the release answering (%s) says it holds %s, this supervisor names it %s: its own commit is stood beside it" % (sha[:7], (self.listed.get(self.port) or {}).get("grant"), sorted(SERVER_GRANT)))
+            self.log.write("the release answering (%s) says it holds %s, this supervisor names it %s, its code knows %s of them: its own commit is stood beside it" % (sha[:7], (self.listed.get(self.port) or {}).get("grant"), sorted(SERVER_GRANT), self.owed()))
         with doing():
             stood = self._stand(sha, said)
         if stood and not self.holds_named():               # started by this supervisor on its own words and still saying others: a fault of the grant, said once, never stood again in a loop
-            self.held[sha] = {"at": now_s(), "why": "the release this supervisor started says it holds %s, named %s" % ((self.listed.get(self.port) or {}).get("grant"), sorted(SERVER_GRANT))}
+            self.held[sha] = {"at": now_s(), "why": "the release this supervisor started says it holds %s, named %s, its code knows %s of them" % ((self.listed.get(self.port) or {}).get("grant"), sorted(SERVER_GRANT), self.owed())}
             kept_write(self.held_kept, self.held)
             self.log.write("landing held %s: %s" % (sha[:7], self.held[sha]["why"]))
         return stood
@@ -3362,7 +3370,7 @@ def _under_way_rig(check, gw, told, sha_c):
 
 def _versions_rig(check, tmp, py):
     """A LANDING THE USER NEVER NOTICES, the supervisor's part (the real port handed between two real servers is landing.py's rig). Real processes standing for servers; a real waiter on the alert; a real server outliving the process that started it."""
-    said, made, saying = [], {}, {}                   # saying: port -> the grant a hand release says it holds (default: the one this supervisor names)
+    said, made, saying, knowing = [], {}, {}, {}      # saying: port -> the grant a hand release says it holds (default: the one this supervisor names); knowing: port -> the words its code knows (default: this code's)
     was_hand, was_leave = landing.hand_over, landing.leave
     landing.hand_over = lambda old, new, front: said.append(("hand", old, new, front))
     landing.leave = lambda old: said.append(("leave", old))
@@ -3392,13 +3400,15 @@ def _versions_rig(check, tmp, py):
             return ch
 
         def _said(self, port):
-            return {"page": "page-%d" % port, "codes": {"members": "code-%d" % port}, "pid": made[port].pid, "proc": procs.said(procs.of(made[port].pid)), "grant": saying.get(port, saying["*"] if "*" in saying else sorted(SERVER_GRANT))}
+            return {"page": "page-%d" % port, "codes": {"members": "code-%d" % port}, "pid": made[port].pid, "proc": procs.said(procs.of(made[port].pid)), "grant": saying.get(port, saying["*"] if "*" in saying else sorted(SERVER_GRANT)),
+                    "knows": knowing.get(port, knowing["*"] if "*" in knowing else sorted(paths.GRANT_WORDS))}
 
     def warm(d, port, old_port, glog):
         said.append(("warm", Path(d).name, port, old_port))
         return verdicts[Path(d).name]
 
     verdicts = {"bbb": {"ready": True, "asks": 2}, "ccc": {"ready": False, "why": "mix 'a': the new code answers 500, the old one 200"},
+                "ggg": {"ready": True, "asks": 2}, "hhh": {"ready": True, "asks": 2},
                 "ddd": {"ready": True, "asks": 2, "refused_once": ["open \"desktop's page open\": the new code refuses 1 part of its 200 where the old one answers 200; asked again, it answered"]}}
     v = Hand(tmp, Log("rig"), 1, warm=warm)
     port_a = a_port()
@@ -3481,7 +3491,47 @@ def _versions_rig(check, tmp, py):
               churned and said_once == ["provision", "up", "up", "warm", "hand", "leave"] and "says it holds None" in w.held.get("bbb", {}).get("why", "") and not w.stand("bbb") and not said,
               (said_once, w.held.get("bbb")))
         saying.pop("*")
-        for ch_ in [w.current] + [e_[0] for e_ in w.retired] + [cur_w]:
+        # A PROCESS HOLDS ONLY WORDS ITS OWN CODE KNOWS, AND IS JUDGED ON THOSE: a release whose code does not know a word this supervisor names (a word
+        # added, removed or renamed by a landing, either way) lacks only that word and is whole; one whose code knows a named word it does not hold is replaced once
+        u = Hand(tmp, Log("rig"), 1, warm=warm)
+        port_u = a_port()
+        cur_u = u.child("eee", port_u, True)
+        cur_u.start()
+        u.current, u.sha, u.port, u.children = cur_u, "eee", port_u, [cur_u]
+        one_ = sorted(SERVER_GRANT)[0]                                    # any word named: by hand, a code that does not know it
+        not_one = sorted(set(paths.GRANT_WORDS) - {one_})
+        saying[port_u], knowing[port_u] = sorted(set(SERVER_GRANT) - {one_}), not_one
+        u._list(cur_u, "eee", port_u)
+        said.clear()
+        adopted_u = u.stand("eee")
+        check("A RELEASE WHOSE CODE DOES NOT KNOW A NAMED WORD LACKS ONLY THAT WORD AND IS WHOLE: adopted on the commit at the head, holding every named word its code knows, "
+              "it is asked nothing - not stood again, not held",
+              adopted_u and not said and "eee" not in u.held and u.port == port_u and u.holds_named() and u.owed() == sorted(set(SERVER_GRANT) - {one_}), (said, u.held.get("eee"), u.owed()))
+        saying["*"], knowing["*"] = sorted(set(SERVER_GRANT) - {one_}), not_one
+        said.clear()
+        stood_g = u.stand("ggg")
+        names_g = [s_[0] for s_ in said]
+        check("...AND A RELEASE THIS SUPERVISOR STARTS, HANDED A WORD ITS CODE DOES NOT KNOW, holds the rest and is accepted: the landing answers, never held, never stood again",
+              stood_g and names_g == ["provision", "up", "up", "warm", "hand", "leave"] and u.sha == "ggg" and "ggg" not in u.held and u.holds_named(), (names_g, u.held.get("ggg")))
+        saying.pop("*")
+        knowing.pop("*")
+        x = Hand(tmp, Log("rig"), 1, warm=warm)
+        port_x = a_port()
+        cur_x = x.child("hhh", port_x, True)
+        cur_x.start()
+        x.current, x.sha, x.port, x.children = cur_x, "hhh", port_x, [cur_x]
+        saying[port_x] = sorted(set(SERVER_GRANT) - {one_})        # handed by a supervisor of other words: its code knows every word named, it holds one fewer
+        x._list(cur_x, "hhh", port_x)
+        said.clear()
+        replaced_x = x.stand("hhh")
+        names_x = [s_[0] for s_ in said]
+        said.clear()
+        again_x = x.stand("hhh")
+        check("...A RELEASE WHOSE CODE KNOWS A NAMED WORD IT DOES NOT HOLD IS REPLACED ONCE by the same switch, said as one (switch_said); the replacement holds every named word, "
+              "is asked nothing again - never a loop - and nothing is held",
+              replaced_x and names_x == ["provision", "up", "up", "warm", "hand", "leave"] and x.port != port_x and x.holds_named() and again_x and not said and "hhh" not in x.held
+              and "release hhh: answers now - %s" % switch_said("hhh", "hhh", saying[port_x]) in x.log.path.read_text(encoding="utf-8"), (names_x, said, x.held.get("hhh")))
+        for ch_ in [w.current, u.current, x.current] + [e_[0] for e_ in w.retired + u.retired + x.retired] + [cur_w, cur_u, cur_x]:
             if ch_ is not None:
                 ch_.stop()
         vers_ = sup_dir() / "versions"
@@ -3677,8 +3727,10 @@ def _versions_rig(check, tmp, py):
     cur_ = v2.first("not-the-one-answering")
     said_ = landing._landing(port_, "do=page")
     check("A RELEASE KEPT ACROSS A RESTART SAYS THE GRANT IT WAS BORN WITH, AND THE SUPERVISOR THAT ADOPTS IT READS IT: a real server started by a process that named it none (as the "
-          "supervisor of the code before this one starts the release of a landing) says it holds none; adopted, it is listed with those words and does not hold what this supervisor names",
-          said_.get("grant") == [] and fileio.read_json(v2.kept)["releases"][str(port_)]["grant"] == [] and not v2.holds_named(), said_)
+          "supervisor of the code before this one starts the release of a landing) says it holds none and the words its code knows (paths.GRANT_WORDS); adopted, it is listed with "
+          "both and does not hold what this supervisor names",
+          said_.get("grant") == [] and said_.get("knows") == sorted(paths.GRANT_WORDS) and fileio.read_json(v2.kept)["releases"][str(port_)]["grant"] == []
+          and fileio.read_json(v2.kept)["releases"][str(port_)]["knows"] == sorted(paths.GRANT_WORDS) and not v2.holds_named(), said_)
     check("THE NEXT SUPERVISOR ASKS THE USER'S PORT WHICH RELEASE HOLDS IT (2026-11-10): its own port, its commit and its process as it says them, nothing kept trusted and nothing started; the set written",
           v2.port == port_ and v2.sha == said_["commit"] and cur_.alive() and cur_.pid == said_["pid"] and fileio.read_json(v2.kept)["current"] == port_
           and fileio.read_json(v2.kept)["releases"][str(port_)]["page"] == said_["page"], (v2.port, port_, v2.sha, said_))
@@ -4387,6 +4439,15 @@ def _selftest():
           by_duty == {"refresh": "kept,world|" + machine_k, "trader": "books,kept|" + machine_k, "backup": "kept,own|" + machine_k, "maker": "kept|" + machine_k, "gateway": "books|" + proving_k,
                       "dev": "kept,own,world|" + machine_k, "proving": "-|" + proving_k, "capture": "-|" + proving_k}, by_duty)
     refresh_ = next(k_ for k_ in kids_ if k_.name == "refresh")
+    unknown_ = {}
+    for case_, words_ in (("beside known words", "kept,world,nosuchword"), ("alone", "nosuchword,another")):
+        r_ = subprocess.run([py, "-c", "import sys; sys.path.insert(0, %r); import paths; print(','.join(sorted(paths.grant())) or '-')" % str(ROOT / "library")], cwd=str(ROOT),
+                            env=dict(refresh_.environ(), ORCHARD_LOCAL=str(LOCAL), ORCHARD_GRANT=words_), capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace")
+        unknown_[case_] = (r_.returncode, r_.stdout.strip(), [ln_ for ln_ in r_.stderr.splitlines() if "does not know" in ln_])
+    check("A GRANT WORD A PROCESS'S OWN CODE DOES NOT KNOW GRANTS NOTHING, READ BACK FROM A REAL PROCESS: named beside known words, the process is born, holds exactly the known ones and "
+          "says the unknown word once on its stderr (its log); named alone, it holds none and says them once",
+          unknown_ == {"beside known words": (0, "kept,world", ["paths: the grant names nosuchword, which this code does not know (its words: %s): not held" % ", ".join(paths.GRANT_WORDS)]),
+                       "alone": (0, "-", ["paths: the grant names another, nosuchword, which this code does not know (its words: %s): not held" % ", ".join(paths.GRANT_WORDS)])}, unknown_)
     me_ = procs.me()
     wt_ = tmp / "gate_wt"
     none_ = {"a gate's rig": _granted(py, rig_env(wt_)), "the gate's suite and the nightly": _granted(py, landing_env(ORCHARD_LOCAL=str(LOCAL), ORCHARD_STATE=str(suite_state()))),

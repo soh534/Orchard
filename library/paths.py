@@ -226,12 +226,17 @@ def _granted():
     restart vouches for the children it starts while no supervisor runs. Either way this process must be a descendant of who vouches (procs.tree:
     the system's own table), so a copied environment outside that tree holds none; and a frozen process holds none (exchange_time.frozen: a
     proving instance reads the machine's data as it stood, it writes none). A rig, a gate's rig, the gate's suite, the nightly, the standing
-    proving server, a bench and a session's process are named none."""
-    words = frozenset(w for w in (os.environ.get("ORCHARD_GRANT") or "").split(",") if w)
+    proving server, a bench and a session's process are named none. A PROCESS HOLDS ONLY WORDS ITS OWN CODE KNOWS: a word named that this code does
+    not know (GRANT_WORDS) - named by a supervisor of other code, a word added, removed or renamed in either direction - grants nothing, and is
+    said once, here at the process's birth, on its stderr (where a duty's birth lines reach its log)."""
+    named = [w for w in (os.environ.get("ORCHARD_GRANT") or "").split(",") if w]
+    unknown = sorted(set(named) - set(GRANT_WORDS))
+    if unknown:
+        import sys
+        print("paths: the grant names %s, which this code does not know (its words: %s): not held" % (", ".join(unknown), ", ".join(GRANT_WORDS)), file=sys.stderr, flush=True)
+    words = frozenset(named) & frozenset(GRANT_WORDS)
     if not words:
         return frozenset()
-    if not words <= set(GRANT_WORDS):
-        raise ValueError("a grant is words of %s: %r" % (", ".join(GRANT_WORDS), sorted(words)))
     import exchange_time as XT
     import procs
     if XT.frozen():
