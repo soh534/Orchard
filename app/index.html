@@ -3419,7 +3419,7 @@ need("the rule editor's panel", () => {            // THE SERVER'S ANSWER FOR TH
 need("the open editor's chip", () => {             // AN EDITOR WHOSE CHIP IS GONE IS CLOSED
   if (_ruleEdId != null && !activeInds.some(x => x.id === _ruleEdId && (x.key === "rule" || x.key === "strategy"))) { untracked(() => { _ruleEdId = null; }); }
 });
-function rowLine(v, r) {
+function rowLine(v, r) {                             // THE LINE A ROW PICKED, ON THE CHART AS THE LINE OF THE ROW'S SUBJECT (2026-11-04: a row on a sector picking net flow had put the charted name's net flow on the chart while the rule read the sector's): the one on the chart that is this line of this subject, else added at its usual numbers. A row on the chart's own subject adds its own line as before
   const key = String(v).replace(/^part:/, ""), over = r.gsub ? { grp: JSON.parse(JSON.stringify(r.grp)) } : r.on ? { on: r.on } : {}, P = machineParams(key)[0];
   const whose = x => canon({ grp: x.grp || null, on: x.on || null });
   const same = activeInds.find(x => x.key === key && (!P || x.period === P[1]) && whose(x) === whose(over) && x.ofId == null && !x.of && !x.ofLine && !x.sres);
@@ -3483,7 +3483,7 @@ function ruleKeepObj(old, c, part) {                 // a row's word or line cha
   const ov = rowVocab(old);
   return ov === undefined || ov === null || refSpec(old) === refSpec(c) || (!!ov.measures && !!voc.measures && JSON.stringify(ov.measures) === JSON.stringify(voc.measures)) ? old : fresh;
 }
-const IND_WINDOWED = new Set(["rvwap", "cmffine", "swings", "sweff", "rule"]);
+const IND_WINDOWED = new Set(["rvwap", "cmffine", "swings", "sweff", "rule"]);   // window-relative (rvwap), window-fed (cmffine), or AS OF THE VISIBLE END (the swing family: a turn exists from its confirming bar, the bars past the viewport are the future, and nothing is shown that the visible range could not know): requested with the visible bar range, refetched when it moves
 function ruleExecWords(d) {                          // a strategy chip's execution in its label: each side's kind when its lines agree, else each line's (2026-10-17)
   if (d.board) { return ""; }                        // a board has no lines: its orders are the next open's, always
   const side = (k, words) => { const ks = d.rule[k].filter(ln => !ruleLineOff(ln)).map(ln => ln.exec || ""); if (ks.some(x => !x)) { return null; } const u = [...new Set(ks)]; return u.length === 1 ? words[u[0]] : (k === "buy" ? "buys: " : "exits: ") + ks.map(execLine).join(", "); };
@@ -3498,12 +3498,12 @@ function stratNotes(d, meta, lines) {               // WHAT THE ENGINE SAID ABOU
   if (meta.stopped) { lines.push({ name: meta.stopped + (meta.stopped > 1 ? " trades" : " trade") + " held a member that stopped trading - counted at its last close", arr: [], color: d.color, quiet: false }); }   // a cluster's trade (library/basket_strategy.py)
   return false;
 }
-function refusalWords(msg) {
+function refusalWords(msg) {                          // A REFUSAL SAYS THE CHIP'S WORDS, NEVER ITS SPEC (2026-11-03: a refusal read 'sum:21(flow) is an amount ...'): the server knows the spec, the page the words; the longest spec first, so a line inside another is not cut
   let out = String(msg);
   for (const [sp, w] of activeInds.map(d => [indSpecLine(d, 0, 10), indLabel(d)]).filter(x => x[0] && x[1] && !/^[a-z]+$/i.test(x[0])).sort((x, y) => y[0].length - x[0].length)) { out = out.split(sp).join(w); }   // a spec of letters alone (others, group) is a word of the sentence too: the page cannot tell it there, and never replaces it
   return out;
 }
-function onSource(s, tag) {
+function onSource(s, tag) {                           // A LINE WHERE IT LIVES: its tag after it; a distance or a ratio of two lines (close~%~sma:50) has it on each side, both read there (2026-11-03: distance to SMA 50 at a set candle size refused, 'both sides of a ratio read one candle size')
   let depth = 0;
   for (let i = 0; i < s.length; i++) {
     if (s[i] === "(") { depth++; } else if (s[i] === ")") { depth--; }
@@ -3517,7 +3517,7 @@ function chartHasGroup(t, grp) {                     // does this chart's name h
   const facts = nameFacts(t);
   return !!facts && !facts.error && !!facts.groups[grp.g] && facts.groups[grp.g].taken;
 }
-function subjectSpec(d, s) {
+function subjectSpec(d, s) {                         // A GROUP'S OWN LINE (2026-11-04: a group's fact over time is a line on the chart): the sector's net flow as a group line, the group's tag where the server's word on the line puts it. What a row on that group reads is this spec, so what is drawn is what is read
   const size = d.sres ? "~s/" + d.sres : "";
   const gT = grpTag(d.grp); if (!gT) { return null; }
   if (d.key === "gline" || d.key === "breadth") { return s + gT + size; }
@@ -3585,11 +3585,11 @@ function indSpecOwn(d, a, b) {
     return "sweff" + swBasis(src) + un(src) + (gnd ? "g" + (un(gnd) || "pct") : "") + ":" + (src.autoK ? 0 : src.period) + "," + (d.back || 2) + (gnd ? "," + (gnd.autoK ? 0 : gnd.period) : "");
   }   // SWING EFFICIENCY reads the swings chip it points at: the same unit, turn size and view; no chip = no request
   if (d.key === "strategy") { const c = strategyRule(d); return c ? indSpec(c, a, b) : null; }   // A STRATEGY'S SPEC IS ITS RULE'S, COMPOSED BY THE ONE BUILDER with its own collection, money and costs: what a rule over a universe asked
-  if (d.key === "rule") { const sr = ruleServer(d, a, b); return sr ? "rule:" + b64url(JSON.stringify(sr)) + costSuffix(d) : null; }
+  if (d.key === "rule") { const sr = ruleServer(d, a, b); return sr ? "rule:" + b64url(JSON.stringify(sr)) + costSuffix(d) : null; }   // THE STRATEGY CHIP ON THE ENGINE (2026-10-03): the rule, its execution (~x), its costs - the server runs it (library/rule_strategy.py)
   if (d.key === "wiggle") { return d.period == null ? "wiggle" : "wiggle:" + d.period; }   // the lifetime median day's range; its one field, its first candle (a chip made before the field: "wiggle", the field's usual)
   if (d.key === "crsi") { return "crsi"; }
   if (d.key === "ibs") { return "ibs"; }             // internal bar strength: no parameter
-  if (d.key === "ratio") {
+  if (d.key === "ratio") {                         // THE RATIO OF TWO CHIPS: each side is the chip's own spec (or the close), divided by the server bar by bar; a removed chip = no request (the label says so)
     const szOf = v2 => ratioFact(v2) ? (d.sres || null) : indSizeOf(lineById(v2));   // A RATIO'S PRICE SIDE READS AT THE OTHER SIDE'S CANDLES (2026-11-03): price ÷ SMA 50 · 1 day reads the close at 1 day too - a rule's row on the ratio names one size (the rule refused "close reads the chart's size")
     const side = (v, on, col) => { const f = ratioFact(v); if (f) { const s_ = d.sres || szOf(v === d.a ? d.b : d.a) || null; return f + (on || s_ ? "~s" + (on || "") + (s_ ? "/" + s_ : "") : ""); } const x = activeInds.find(y => y.id === v); if (!x) { return null; } const sp = indSpec(x, a, b); return !sp ? null : (sp.includes("~/~") || sp.includes("~%~") ? "(" + sp + ")" : sp) + (col ? ":" + col : ""); };   // A RATIO, EACH SIDE ITS OWN SOURCE (2026-10-20): a fact of any ticker's candle, or a chip where it lives (a column named), a ratio in parentheses
     const A = side(d.a, d.aOn, d.aCol), B = side(d.b, d.bOn, d.bCol);
@@ -3622,7 +3622,7 @@ function indRequests(a, b, forT) {                          // the visible chips
   const out = [];
   for (const d of activeInds) {
     if (d.hide || d.key === "strategy" || !(IND_SERVER[d.key] || d.grp)) { continue; }   // A STRATEGY DRAWS NOTHING ON A CHART: on view, the stack of the names it traded draws its book's trades
-    if (d.grp && !chartHasGroup(forT, d.grp)) { continue; }
+    if (d.grp && !chartHasGroup(forT, d.grp)) { continue; }   // A GROUP'S LINE ON A CHART THAT HAS NO SUCH GROUP (2026-11-04: AAPL's sector's line asked and drawn empty under SPY, which has no sector): nothing to ask, no pane
     if (d.on && d.on !== forT) { continue; }       // A CHIP ON A TICKER DRAWS ON THAT TICKER'S CHART (THE CHART IS AN OBJECT, 2026-10-31): asked by that chart alone, on its own series
     if (d.key === "rspec") {                          // the SPECTRUM = the rolling residual at every horizon at once: seven specs from one chip, one heat pane
       if (daysMade(d)) { continue; }
@@ -3637,16 +3637,16 @@ function indRequests(a, b, forT) {                          // the visible chips
   if (tcR && !tcR.hide && panelOpen) { for (const d of (_btReads || [])) { const said = readSaid(d, forT); if (said) { out.push({ d, spec: d.spec, kind: d.home === d.id ? "pane" : "overlay", windowed: false, said }); } } }   // WHAT THE STRATEGY READ: drawn while its trades are, gone with the next pick - where each unit stands and what it says there, readSaid
   for (const [box, specOf] of TAPE_BOXES) { if ($(box).checked) { out.push({ d: null, spec: specOf(), kind: "tape", windowed: true }); } }
   const dl = $("volDollar").checked ? 1 : 0;         // the volume pane's derivations, server-computed on the pane's own unit (shares or dollars): effort = v vs the prior-20 median, rarity = percentile among the prior 250; the off-exchange split (the minute months under the visible candles, cold ones report progress) rides as its OWN windowed request so the candles and chips never wait for it
-  if ($("volEffort").checked) {
+  if ($("volEffort").checked) {                   // the effort highlight only when its toggle is on (off by default): no request, no tint, no rim otherwise
     out.push({ d: null, spec: "effort:20," + dl, kind: "vol", windowed: false });
     out.push({ d: null, spec: "effpct:250," + dl, kind: "vol", windowed: false });
   }
-  if ($("volOffex").checked) { out.push({ d: null, spec: "offex:20", kind: "flow", windowed: true }); }
+  if ($("volOffex").checked) { out.push({ d: null, spec: "offex:20", kind: "flow", windowed: true }); }   // the off-exchange split only when its toggle is on (off by default): no request, no cap, no note otherwise
   if ($("showEarn").checked) { out.push({ d: null, spec: "earn", kind: "events", windowed: false }); }    // earnings markers + EPS bars, landed on these candles by the server (viz/events.py)
   if ($("showMacro").checked) { out.push({ d: null, spec: "macro", kind: "events", windowed: false }); }  // FOMC / CPI / jobs / OpEx / witching / month-end / Russell lines
   return out;
 }
-stateNames({ _stripMerge: true });
+stateNames({ _stripMerge: true });                            // THE STRIP'S STREAKS merged or not; rides with the layout
 // THE HOLD IS THE STORE'S (2026-11-01): A CHART HOLDS ITS OWN LAYERS (2026-10-31, per-chart maps capped by count) is the indicator store's last landed reply per series and spec - one fact, written at landing, never evicted while its series is held
 function _indSeriesKey(A) {                        // THE SERIES THE HOLD IS KEYED BY: the candle entry's whole address (its stretch included) - the arrays are indexed by its candles, so a layer holds only for the same stretch of the same series
   return JSON.stringify([A[0], A[1], A[2], A[3], A[4], A[5]]);
@@ -3712,7 +3712,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
   reqs = reqs.filter(r => r.kind !== "flow");
   const ia = Math.max(0, bv.candleFrom(a)), ib = Math.max(ia, bv.candleTo(b));   // the window's slots a..b as the entry's candle indices (a windowed ask names candles)
   const holdReqs = reqs;                          // THE CHIPS AS ASKED (2026-09-21): the one list the hold compares and the landed layer records - the list below is narrowed on the way (the volume requests leave it), and recording the narrowed one meant the hold never matched
-  const ent = new Map(), ekey = r => r.spec + (r.windowed ? "|w" : "");
+  const ent = new Map(), ekey = r => r.spec + (r.windowed ? "|w" : "");   // ONE REQUEST PER INDICATOR (2026-10-11): a slow one - a strategy's first run - holds back nothing else
   for (const r of reqs) { if (!ent.has(ekey(r))) { ent.set(ekey(r), (r.windowed ? _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], r.spec, ia, ib) : _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], r.spec)) || { loading: true }); } }   // READ (the charts' need asks them, chartAsks)
   const st3 = offex ? (_indS.at(A[0], A[1], A[2], A[3], A[4], A[5], offex.spec, ia, ib) || { loading: true }) : null;   // THE OFF-EXCHANGE SPLIT IS ONE REQUEST (indRequests asks it once, its toggle on): read as that one
   const E0 = { cols: {}, marks: {}, vlines: {}, rects: {}, ghosts: {}, meta: {}, shades: {}, rays: {}, ribbon: {}, events: {} };
@@ -3756,7 +3756,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       continue;
     }
     const refused = STRATEGY_KEYS.includes(d.key) ? null : ((src(r).meta || {})[r.spec] || {}).error;
-    if (refused) {
+    if (refused) {                                    // AN ERROR IS SHOWN AT THE PANE THAT ASKED (2026-11-05: a group's ATR an empty pane, its reason in the reply): the server's words, where the indicator would draw, nothing else of it; a strategy says its own (stratNotes)
       const said = { word: name, name: name + " · " + refusalWords(refused), arr: [], color: d.color, quiet: false };
       if (r.kind === "pane") { panes.push({ d, opts: { lines: [said] } }); } else if (r.kind === "overlay") { atHome(d, said); } else { lines.push(said); }
       continue;
@@ -3794,8 +3794,8 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
         for (const m of (S.marks || {})[r.spec] || []) { markers.push({ t: m.t, v: m.v, dir: m.dir, lvl: m.lvl, color: d.color, hollow: true, r: 3.5, ind: d.id }); }   // hollow = the bar on which the turn became known; lvl = the confirmation level, drawn as a dotted stem from the triangle
         lines.push({ name: "prior high", arr: C[r.spec + ":ph"] || [], color: tone("up"), w: 1, dash: "5,4" });
         lines.push({ name: "prior low", arr: C[r.spec + ":pl"] || [], color: tone("down"), w: 1, dash: "5,4" });
-        for (const v of (S.vlines || {})[r.spec] || []) { vlines.push({ t: v.t, color: d.color, dash: "3,3", label: v.label, tip: "auto: " + v.label + " " + (meta.wig ? "wiggle" : "ATR") }); }
-        if (C[r.spec + ":autok"]) {
+        for (const v of (S.vlines || {})[r.spec] || []) { vlines.push({ t: v.t, color: d.color, dash: "3,3", label: v.label, tip: "auto: " + v.label + " " + (meta.wig ? "wiggle" : "ATR") }); }   // WHERE AUTO CHANGED SIZE, AND TO WHAT: a dashed line in the chip's colour, labelled at the top
+        if (C[r.spec + ":autok"]) {                 // AUTO K, NO PANE: the rung in force reads in the legend; the stretches with NO rung in force - the reader stood aside - are a faint shade on the price chart
           const ak = C[r.spec + ":autok"]; let run = null, any = false;
           for (let t = 0; t <= ak.length; t++) {
             const off = t < ak.length && ak[t] == null && (C[r.spec + ":zig"] || [])[t] !== undefined;
@@ -3820,7 +3820,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       lines.push({ name: indLabel(d) + " \u00b7 red\u2192violet", arr: [], color: d.color, tip: "EMAs at every period of a geometric ladder up to the max (" + ks.join(", ") + "). Red = shortest, violet = longest. In a trend the colors stack in period order; the rainbow twisting is every crossover at once." });
       continue;
     }
-    if (d.key === "read") {
+    if (d.key === "read") {                         // WHAT THE STRATEGY READ (2026-11-06: a strategy shows what it read, each indicator one unit of information): one pane a comparison - its line, what it is compared with, and each row that reads it in its sleeve's colour
       const ln = { word: name, name, tip: d.long, arr: C[r.spec] || [], color: d.color, w: 1.3 }, said = r.said.map(rw => ({ name: rw.said, arr: [], color: rw.col, quiet: false }));   // what it says on this chart (readSaid)
       if (r.kind === "pane") { panes.push({ d, opts: Object.assign({ lines: [ln].concat(said) }, d.refs && d.refs.length ? { refs: d.refs } : {}) }); }
       else if (d.home === "price") { lines.push(ln, ...said); }
@@ -3838,7 +3838,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       panes.push({ d, floor: [_paneDef("sub"), _paneDef("price")], opts: change ? { lines: ln, log: true, rebase: true, refs: [1], yfmt: { rebased: true } } : { lines: ln, yfmt: paneFmt(r.spec) } });
       continue;
     }
-    if (d.key === "boll") {
+    if (d.key === "boll") {                         // BOLLINGER BANDS: the middle solid, the bands thinner, a faint fill between them; one legend entry
       const up = C[r.spec + ":up"] || [], lo = C[r.spec + ":lo"] || [];
       lines.push({ name, arr: C[r.spec + ":mid"] || [], color: d.color, w: 1.2 });
       lines.push({ word: name, name: name + " upper", arr: up, color: d.color, w: 0.8, quiet: true }); lines.push({ word: name, name: name + " lower", arr: lo, color: d.color, w: 0.8, quiet: true });
@@ -3851,9 +3851,9 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       continue;
     }
     if (d.key === "macd") { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec + ":line"] || [], color: d.color, w: 1.2 }, { name: "signal", arr: C[r.spec + ":sig"] || [], color: tone("ink-4"), w: 1 }], hist: C[r.spec + ":hist"] || [] } }); }
-    else if (d.key === "sweff") {
+    else if (d.key === "sweff") {                     // SWING EFFICIENCY: -1..+1, progress over ground covered since the pivot N back; 0 = a range, the dotted +-0.3 a rough "clearly moving" guide
       const raw = C[r.spec + ":eff"] || [], last0 = ((src(r).meta || {})[r.spec] || {}).effLast, abs = !!d.abs;
-      const arr = abs ? raw.map(v => v == null ? null : Math.abs(v)) : raw, last = (abs && last0 != null) ? Math.abs(last0) : last0;
+      const arr = abs ? raw.map(v => v == null ? null : Math.abs(v)) : raw, last = (abs && last0 != null) ? Math.abs(last0) : last0;   // ABSOLUTE: how clean the move is, whichever way it runs - 0 a range, 1 a straight line; off = signed, up positive
       const tog = { name: "absolute", arr: [], color: d.color, toggle: { on: abs, tip: "absolute value: how clean the move is whichever way it runs (0 = a range, 1 = a straight line). Off: signed, up positive and down negative.", act: "abs:" + d.id } };
       panes.push({ d, opts: { lines: [tog, { word: name, name: name + (last != null ? " \u2192 " + ((!abs && last >= 0) ? "+" : "") + last.toFixed(2) : ""), arr, color: d.color, w: 1.3 }], refs: abs ? [0, 0.3] : [0, 0.3, -0.3] } });
     }
@@ -3871,11 +3871,11 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       if (!ratioPane) { ratioPane = { d, opts: { lines: [], refs: [1] } }; panes.push(ratioPane); }
       ratioPane.opts.lines.push({ name, arr: C[r.spec] || [], color: d.color, w: 1.2 });
     }
-    else if (d.key === "chop") { panes.push({ d, opts: { lines: [{ word: name, name: name + " \u00b7 above 61.8 = a range, below 38.2 = a trend", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [38.2, 61.8] } }); }
+    else if (d.key === "chop") { panes.push({ d, opts: { lines: [{ word: name, name: name + " \u00b7 above 61.8 = a range, below 38.2 = a trend", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [38.2, 61.8] } }); }   // THE CHOPPINESS INDEX: its two usual reading lines
     else if (d.key === "rsi") { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [30, 70] } }); }
-    else if (d.key === "ibs") { panes.push({ d, opts: { lines: [{ word: name, name: name + " \u00b7 0 = closed at its low, 1 = at its high", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [0.2, 0.8] } }); }
-    else if (d.key === "crsi") { panes.push({ d, opts: { lines: [{ word: name, name: name + " \u00b7 Connors reads below 10 as oversold, above 90 as overbought", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [10, 90] } }); }
-    else if (d.key === "adx") { panes.push({ d, opts: { lines: [{ word: name, name: name + " \u00b7 above 25 = a trend, below 20 = none", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [20, 25] } }); }
+    else if (d.key === "ibs") { panes.push({ d, opts: { lines: [{ word: name, name: name + " \u00b7 0 = closed at its low, 1 = at its high", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [0.2, 0.8] } }); }   // IBS: where each candle closed in its range; guides at 0.2 and 0.8
+    else if (d.key === "crsi") { panes.push({ d, opts: { lines: [{ word: name, name: name + " \u00b7 Connors reads below 10 as oversold, above 90 as overbought", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [10, 90] } }); }   // CONNORS RSI: the mean of the close's RSI 3, the streak's RSI 2 and the return's percent rank over 100
+    else if (d.key === "adx") { panes.push({ d, opts: { lines: [{ word: name, name: name + " \u00b7 above 25 = a trend, below 20 = none", arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [20, 25] } }); }   // THE ADX: Wilder's own reading lines
     else if (d.key === "cmf" || d.key === "cmffine") {
       if (!cmfPane) { cmfPane = { d, opts: { lines: [], refs: [0] } }; panes.push(cmfPane); }
       cmfPane.opts.lines.push({ name: (d.key === "cmf" ? "CMF" : "CMF fine ") + d.period, arr: C[r.spec] || [], color: d.color, w: 1.2 });
@@ -3920,7 +3920,7 @@ const ethSrv = () => { const m = $("ethMode").value; return m === "off" ? "0" : 
 // THE normalizer the single render path consumes: any /candles response (1D..1M, 1m..4h) -> the ONE
 // barsView shape (n, bar-space o/h/l/c/v/vw/mfm, labelAt, dateIndexOf->global). Resolution differences
 // live HERE and only here; the chart's picture (chartPlots) is resolution-blind. c = close, v = millions of shares.
-function barsOver(cd, S, k0, k1) {
+function barsOver(cd, S, k0, k1) {                 // THE PANE DRAWS THE WINDOW'S SLOTS, LANDED OR NOT (2026-10-29: a window dilated while a stretch loaded): the bar space is the slots k0..k1 of the size's own list S (the cut's, over the parts shown), each holding the candle the entry has for it or nothing - before a name's first candle, after its last, at a session it did not trade, and where the candles are still on their way, one thing: a slot without a candle. Nothing about the axis depends on what has landed.
   if (cd._bv && cd._bvS === S && cd._bvK0 === k0 && cd._bvK1 === k1) { return cd._bv; }   // memo per entry and span (entries are replaced on land/refresh, never mutated)
   const n = Math.max(0, k1 - k0 + 1), cs = cd.candles || [], starts = S.starts.subarray(k0, k0 + n), ends = S.ends.subarray(k0, k0 + n);
   const o = new Array(n).fill(null), h = new Array(n).fill(null), l = new Array(n).fill(null), c = new Array(n).fill(null), v = new Array(n).fill(null), vw = new Array(n).fill(null), mfm = new Array(n).fill(null), offEx = new Array(n).fill(null);
@@ -3962,6 +3962,7 @@ function barContaining(bv, g) {                    // the bar whose day-span hol
   while (lo <= hi) { const m = (lo + hi) >> 1; const ds = bv.dayStartOf(m); if (ds != null && ds <= g) { res = m; lo = m + 1; } else { hi = m - 1; } }   // ds null = the bar STARTS past the settled calendar (a forming 1D bar, a bucket of only forming days): it can contain no settled day — and null would otherwise coerce to 0 and match EVERYTHING
   return (res >= 0 && (bv.dateIndexOf(res) == null || bv.dateIndexOf(res) >= g)) ? res : -1;   // a FORMING W/M bucket (diStart settled, di null: it reaches past the calendar) contains every settled day from its start — Monday's earn mark must not vanish while the week forms
 }
+// ANYTHING THAT REQUIRES A WAIT REQUIRES A PROGRESS BAR. The chart's frame stands on
 // several server requests — the bars, every indicator chip, the volume profile, the own-moves lens — and only
 // the bars had a loading state, so a pending chip updated the chart silently seconds later (measured: changing
 // the period with the off-exchange chip on left `ind:NVDA|1W|...|offex:20` in flight ~9s with nothing on
@@ -3970,7 +3971,7 @@ function barContaining(bv, g) {                    // the bar whose day-span hol
 // stays up (no flicker); the bar is the cue, and it carries the server's real counts wherever the compute
 // reports them (lazyStore's job poll fills .prog) and an honest elapsed second-counter otherwise.
 const CHART_DEPS = [["bars", () => _candleS], ["indicator", () => _indS], ["volume profile", () => _profS]];
-function chipWords(tk, spec) {
+function chipWords(tk, spec) {                        // THE WAITING LINE SAYS A CHIP'S WORDS (2026-11-04: it still showed "chip rule:eyJ..." for an ask no chip owns any more, one a chip's edit left behind): the chip on this chart whose spec the ask carries, by its words; the tape's asks (shelves, walls) ride the same store with no chip: their kind. An ask no chip owns is nothing this chart waits for: null, and nothing raw reaches the page
   const reqs = indRequests(0, 10, tk), r = reqs.find(x => x.spec === spec) || reqs.find(x => !x.d && spec.split(",").includes(x.spec));   // the flow's asks travel as one
   return r ? (r.d ? indLabel(r.d) : r.kind) : null;
 }
@@ -3978,7 +3979,7 @@ function chipWords(tk, spec) {
 function chartLoading(ch, msg, frames) {           // the one loading/empty state for a chart's panes (candles not here yet - a real message, never a stale frame); frames: its pane chips' named frames (paneFrames, the picture's)
   ch.bv = null; ch.vx = null; ch.subxs = [];
   d3.select(ch.vol).selectAll("*").remove();
-  const want = frames;
+  const want = frames;                             // THE CHIPS' FRAMES STAND (kept by the chart object 2026-10-31): one subpane per pane chip, named, empty, in the chips' order - so the layout stands on a new subject before its candles land
   const have = new Map(ch.subs.map(svg => [svg.dataset.wkey, svg]));
   const subs = [];
   for (const d of want) {
@@ -4008,7 +4009,7 @@ function macdLens(d) {                         // resolve (fast,slow,signal) for
   if (d.mode === "strat") { const W = +$("stratWindow").value; return [Math.max(1, Math.round(W / 8)), Math.max(2, Math.round(W / 3)), Math.max(1, Math.round(W / 10))]; }
   return [12, 26, 9];                          // classic
 }
-const fmtNum = (v, dec) => { const own = Math.abs(v) >= 10 ? 1 : 2; return d3.format(",." + (dec != null ? Math.max(own, dec) : own) + "f")(v); };
+const fmtNum = (v, dec) => { const own = Math.abs(v) >= 10 ? 1 : 2; return d3.format(",." + (dec != null ? Math.max(own, dec) : own) + "f")(v); };   // a price/quantity is WRITTEN OUT (thousands separators), never SI-abbreviated ("1.2k"); `dec`: the digits an axis's tick step needs - a label carries at least them (2026-10-13: 42.00, 42.02 .. over a range two dimes wide, where the magnitude's one decimal read 42.0 four times over)
 const fmtBig = v => Math.abs(v) >= 1e12 ? d3.format(",.2f")(v / 1e12) + "T" : Math.abs(v) >= 1e9 ? d3.format(",.2f")(v / 1e9) + "B" : Math.abs(v) >= 1e6 ? d3.format(",.1f")(v / 1e6) + "M" : d3.format(",.0f")(v);   // dollar MAGNITUDES (market cap, $-volume, net flow): T / B / M as finance writes them, full digits below a million — never "k"
 const fmtDollar = fmtNum;                          // (kept name) dollars print like any number: full digits, no SI
 function candleNet() { const v = $("viewMode").value; return v === "hollow" || v === "gapless"; }   // in these views candles are colored by close-vs-PREVIOUS-close (net move); volume + impact follow suit
@@ -4022,7 +4023,7 @@ function candleColUp(C, O, t) {                    // is bar t "up" per the acti
   if (candleNet()) { for (let k = t - 1; k >= 0; k--) { if (C[k] != null) { return C[t] >= C[k]; } } return (O && O[t] != null) ? C[t] >= O[t] : true; }
   return (O && O[t] != null) ? C[t] >= O[t] : true;
 }
-function yTicks(y, n, log) {
+function yTicks(y, n, log) {                       // the gridlines' values: d3's on a linear axis; on a logarithmic one, inside one decade the round steps between the ends (d3's own log ticks there are few or none: an MU chart showed 100 alone), across decades the 1-2-5 mantissas thinned to about n
   if (!log) { return y.ticks(n); }
   const [lo, hi] = y.domain();
   if (hi / lo < 10) { return d3.ticks(lo, hi, n); }
@@ -4062,7 +4063,7 @@ function outLabelsLay(svg, labels, x, top, bottom) {   // A LABEL NEVER LIES OVE
     laid.push(box);
   }
 }
-function lineEnds(svg, lines, a, b, y, right, top, bottom, opts, x) {
+function lineEnds(svg, lines, a, b, y, right, top, bottom, opts, x) {   // EVERY LINE CARRIES ITS OWN WORD AT ITS RIGHT END (colour alone does not say which line is which): the word its indicator shows, in its colour, at its last value in the window; words that would touch stacked apart in the order of their ends, so none hides another; the price too when others are drawn. One rule at any count of lines: a word that no longer fits inside the pane at a word's height is not drawn, and the cursor names the nearest line (lineNearest). A family's quiet lines carry the family's one word, at its main line
   const ends = [];
   for (const L of lines) {
     if ((L.quiet && !L.word) || !L.arr || !L.arr.length) { continue; }
@@ -4123,7 +4124,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   const svg = d3.select(svgEl), W0 = box.w || 256, H0 = box.h || 80;
   perfPart("sizeRead", performance.now() - tRead);
   drawnAt(svgEl, box.w, box.h);   // drawn again when its box changes (EVERY DRAWING FOLLOWS ITS BOX)
-  const stripH = stripHeight(opts.tradeRows);
+  const stripH = stripHeight(opts.tradeRows);       // THE STRIP UNDER THE CANDLES (2026-11-07: each new row is added below the last, never upward into the price pane): its rows below the candle area, the pane grown by them (stripHeight)
   const pt = 14, pb = 14 + stripH, pl = PLOT_PL, pr = PLOT_PR;
   svg.attr("viewBox", "0 0 " + W0 + " " + H0).attr("preserveAspectRatio", "none").selectAll("*").remove();
   const vals = [];
@@ -4155,7 +4156,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   if (!opts.heat) { const tks = yTicks(y, nyt, !!opts.log), dec = yDec(tks.length > 1 ? d3.precisionFixed(tks[1] - tks[0]) : null); for (const v of tks) {   // y gridlines + value labels, each carrying the digits the tick step needs (d3.precisionFixed; a heat pane's y-axis is its ROW LABELS — numeric ticks would be noise)
     svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(v)).attr("y2", y(v)).attr("stroke", tone("control"));
     if (opts.stretches && Math.abs(y(v) - y(100)) < 11) { continue; }       // the small charts' own 100 is named at the axis below: no second label beside it
-    if (y(v) > H0 - pb - 6 || y(v) < pt + 6) { continue; }
+    if (y(v) > H0 - pb - 6 || y(v) < pt + 6) { continue; }                 // a value label stays inside the axis band: the corner where the time labels run is left empty (as a broker's chart does; otherwise text runs together at the bottom of the axis)
     svg.append("text").attr("class", "ytick").attr("x", W0 - pr + 4).attr("y", y(v) + 3).attr("text-anchor", "start").attr("fill", tone("ink-5")).attr("font-size", 9).text(yfmt(v, dec));
   } }
   const _slot = (xr - pl) / Math.max(1, b - a + 1);    // px per bar (price region only — excludes the profile gutter)
@@ -4163,6 +4164,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     for (let t = a; t <= b; t++) { const xx = x(t); svg.append("line").attr("x1", xx).attr("x2", xx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", tone("grid-1")); }
   }
   const lblAt = t => (opts.xlabels ? opts.xlabels[t] : dayLabel(t));
+  // THE TIME AXIS IN TIERS (as a broker's chart shows it). A tick stands where a unit of the labels' own words turns - the year,
   // the month, the day, the hour, the moment - at the finest tier whose turns fit the width (the finer tier thinned to every k-th turn
   // when the fitting one leaves the axis bare); a tick is named by the smallest unit that turned since the tick drawn before it: "2026"
   // where the year turns, else "Oct", else "28", else "13:30". The labels are the chart's own words (YYYY-MM-DD HH:MM): no clock arithmetic.
@@ -4254,7 +4256,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   }
   if (opts.shades) { for (const sp of opts.shades) { const a2 = Math.max(a, sp.a), b2 = Math.min(b, sp.b); if (a2 > b2) { continue; } svg.append("rect").attr("x", x(a2) - _slot / 2).attr("width", Math.max(1, x(b2) - x(a2) + _slot)).attr("y", pt).attr("height", Math.max(0, H0 - pt - pb)).attr("fill", sp.color || tone("blue-2")).attr("opacity", sp.op || 0.08); } }   // consolidation / absorption shading (under everything)
   if (opts.trades) {
-    if (svg.select("defs.hatch").empty()) {
+    if (svg.select("defs.hatch").empty()) {          // SHORT boxes are hatched (2026-09-14): one pattern per outcome colour
       const defs = svg.append("defs").attr("class", "hatch");
       for (const [id, col] of [["hatch-g", tone("up")], ["hatch-r", tone("down")]]) { defs.append("pattern").attr("id", id).attr("patternUnits", "userSpaceOnUse").attr("width", 6).attr("height", 6).append("path").attr("d", "M0,6 L6,0").attr("stroke", col).attr("stroke-width", 1.6); }
     }
@@ -4265,7 +4267,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     const yT = Math.max(pt, Math.min(H0 - pb, y(Math.max(tr.p0, tr.p1))));   // clamped into the pane: a flip price
     const yB = Math.max(pt, Math.min(H0 - pb, y(Math.min(tr.p0, tr.p1))));   // outside the view's y-domain must not bleed over the axes
     svg.append("rect").attr("x", x(a2)).attr("width", Math.max(1, x(b2) - x(a2))).attr("y", yT).attr("height", Math.max(1.5, yB - yT)).attr("data-p", tr.p0 + " " + tr.p1).attr("data-t", tr.tIn != null ? tr.tIn + " " + tr.tOut : null).attr("data-row", tr.row || null)
-      .attr("class", tr.watched ? "twatched" : "tbox").attr("fill", tr.watched ? "none" : (isShort && known) ? "url(#hatch-" + (gain ? "g" : "r") + ")" : tc).attr("opacity", tr.watched ? 0.9 : 0.52)
+      .attr("class", tr.watched ? "twatched" : "tbox").attr("fill", tr.watched ? "none" : (isShort && known) ? "url(#hatch-" + (gain ? "g" : "r") + ")" : tc).attr("opacity", tr.watched ? 0.9 : 0.52)   // picked twice over: 0.13 -> 0.26 (the look of a reader's box stacked on the Signal test's identical one) -> 0.52; a short: hatched
       .attr("stroke", tr.sleeveCol || tc).attr("stroke-width", tr.watched ? 1.2 : tr.sleeveCol ? 1.6 : 1).attr("stroke-opacity", tr.watched ? 0.85 : tr.sleeveCol ? 0.95 : 0.4).attr("stroke-dasharray", tr.watched ? "2,3" : tr.why === "open" ? "4,3" : null);   // a WATCHED trade (sit out after a loss): an empty dotted box in its would-be colour
   } }
   if (opts.pinSpan) {                              // pinned-bar column (click a candle): the same vertical slice highlighted through EVERY pane — price, SPY, volume, indicators
@@ -4278,13 +4280,13 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   }
   if (opts.ribbon) { for (const rb of opts.ribbon) { if (rb.t < a || rb.t > b) { continue; } svg.append("rect").attr("x", x(rb.t) - _slot / 2).attr("width", Math.max(1, _slot)).attr("y", H0 - pb - 4).attr("height", 3).attr("fill", rb.up ? tone("up") : tone("down")).attr("opacity", 0.75); } }   // trend-state ribbon along the bottom of the pane
   const _stripLbls = [];                           // the strip's numbers: laid with the bands, drawn on the top layer
-  if (opts.trades) {
-    const groups = stripGroups(opts.trades, opts.tradeRows || [], a, b, opts.stretchBands);
+  if (opts.trades) {                               // THE TRADE STRIP (the family, not the case): every trade RECTANGLE, whatever drew it - a reader chip, the Signal test's trades, anything to come - lays a band along the bottom of the pane: green across a win, red across a loss, the intensity relative to its source's largest trade on screen (floor 0.5); one row per source, stacked above the trend ribbon's row
+    const groups = stripGroups(opts.trades, opts.tradeRows || [], a, b, opts.stretchBands);   // the rows and their bands - the same groups the picture asked the figures for   // THE ROWS STAY PUT: every source has its row before a single trade is looked at - rows stack upward, so the LAST chip takes the bottom row and the first chip the top: top to bottom reads as the chip bar reads left to right
     const served = opts.stripServed || null;   // THE STREAKS AND THE TOTALS, served (readers.strip, 2026-10-03): the page sends what is on screen and draws what comes back
-    const pitch = STRIP_PITCH, top0 = H0 - pb + 12;
+    const pitch = STRIP_PITCH, top0 = H0 - pb + 12;   // a row = the 4 px band + its number above it (the percentage drawn above the bar); the first source's row first under the candles, each next below it
     const rowOf = new Map((opts.tradeRows || []).map((r2, i) => [r2.key, i]));
     for (const [key, list0] of groups) {
-      const R = served ? served.rows[key] : null;
+      const R = served ? served.rows[key] : null;       // THE STREAKS (for losses and gains alike, and switchable): with the switch on, consecutive bands of ONE colour are one band spanning the run, its number the run's compounded result; off, every trade keeps its own band; the row's total is the same either way. A row not served yet draws nothing
       const list = R ? R.streaks.map(s => ({ a2: Math.max(a, s[0]), b2: Math.min(b, s[1]), pct: s[2], n: s[3] })).filter(st => st.a2 <= st.b2) : [];   // placed inside the window (a held strip may reach past a moved edge)
       const mx = Math.max(1e-9, ...list.map(st => Math.abs(st.pct)));
       for (const st of list) {
@@ -4294,9 +4296,9 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
         _stripLbls.push({ key, pct: st.pct, cx: bx + bw / 2, y: by - 2, w: bw });   // drawn on the top layer below, where the band is wide enough for the text
       }
       if (R || list0.state !== "ok") {
-        const known = list0.state === "ok", onWay = !!(served && served.held), tot = known && !onWay ? (R.added != null ? R.added : R.total) : null, none = known && !onWay && tot == null;
+        const known = list0.state === "ok", onWay = !!(served && served.held), tot = known && !onWay ? (R.added != null ? R.added : R.total) : null, none = known && !onWay && tot == null;   // THE ROW'S TOTAL (served): the visible trades' percentages multiplied through; nothing taken in this window = the row keeps its place and says so - only once its run is known (2026-10-07)
         const totTxt = list0.state === "working" ? "working\u2026" : list0.state === "refused" ? "not drawn (see the legend)" : onWay ? "\u2026" : R && R.atOnce > 1 ? "held by " + R.atOnce + " trades at once" : list0.ofBoard ? "its part of the whole is in the Strategy pane" : none ? "no trades here" : R && R.added != null ? (tot >= 0 ? "+" : "") + tot.toFixed(1) + " points" : "\u03a3 " + (tot >= 0 ? "+" : "") + tot.toFixed(1) + "%";   // "..." while the moved window's strip is on its way: the total is the window's figure, never the last window's (NO HELD FIGURE, 2026-10-29)
-        _stripLbls.push({ key, pct: tot, total: true, none, txt: totTxt, col: list0.col, x: W0 - 3, left: W0 - 3 - totTxt.length * 6.2 - 12, y: top0 + pitch * rowOf.get(key) - 2 });
+        _stripLbls.push({ key, pct: tot, total: true, none, txt: totTxt, col: list0.col, x: W0 - 3, left: W0 - 3 - totTxt.length * 6.2 - 12, y: top0 + pitch * rowOf.get(key) - 2 });   // END-anchored at the pane's right edge (a 30 px gutter would cut it off); the row's numbers stop short of its left edge
       }
     }
   }
@@ -4327,10 +4329,10 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       }
       if (e != null && e >= 3) { r.attr("stroke", tone("yellow")).attr("stroke-width", 1); }        // record effort: gold rim
     } }
-  if (hist) { const bw = Math.max(1, Math.min(_slot * 0.62, 13)), bwW = Math.max(1, Math.round(bw)), hEff = opts.histEffort;   // same integer width as the candle bodies + volume bars, so impact/MACD bars line up under their candles
+  if (hist) { const bw = Math.max(1, Math.min(_slot * 0.62, 13)), bwW = Math.max(1, Math.round(bw)), effort = opts.histEffort;   // same integer width as the candle bodies + volume bars, so impact/MACD bars line up under their candles
     for (let t = a; t <= b; t++) { const vv = hist[t]; if (vv == null) { continue; }
-      const e = hEff ? hEff[t] : null;                 // when the volume pane's effort is passed (impact pane): mute normal bars so the heavy-volume ones pop, matching the volume highlight
-      const op = hEff ? (e != null && e >= 2 ? 0.95 : 0.55) : 1;   // 0.55 muted / 0.95 highlighted — same contrast as the volume pane's candle-colored bars
+      const e = effort ? effort[t] : null;                 // when the volume pane's effort is passed (impact pane): mute normal bars so the heavy-volume ones pop, matching the volume highlight
+      const op = effort ? (e != null && e >= 2 ? 0.95 : 0.55) : 1;   // 0.55 muted / 0.95 highlighted — same contrast as the volume pane's candle-colored bars
       const r = svg.append("rect").attr("x", Math.round(x(t) - bw / 2)).attr("width", bwW).attr("y", Math.min(y(0), y(vv))).attr("height", Math.abs(y(vv) - y(0))).attr("fill", (opts.histCol && opts.histCol[t]) || (vv >= 0 ? tone("hist-up") : tone("hist-down"))).attr("opacity", op);
       if (e != null && e >= 3) { r.attr("stroke", tone("yellow")).attr("stroke-width", 1); }   // record-effort: same gold rim as the volume pane
     } }
@@ -4426,7 +4428,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     if (mk.t < a || mk.t > b || mk.v == null) { continue; }
     const mx = x(mk.t), my = y(mk.v) + (mk.dy || 0), r = mk.r || 4.5;
     if (mk.dy) { svg.append("line").attr("x1", mx).attr("x2", mx).attr("y1", y(mk.v)).attr("y2", my + (mk.dy > 0 ? -r : r)).attr("stroke", mk.color).attr("stroke-width", 1).attr("opacity", 0.7 * (mk.op || 1)); }   // stem from the bar to the floated glyph
-    if (mk.lvl != null) {
+    if (mk.lvl != null) {                                  // THE CONFIRMATION LEVEL: a dotted stem from the triangle to the price the confirming bar had to reach, a tick at the level - how far the turn had to be paid for
       const ly = y(mk.lvl);
       svg.append("line").attr("x1", mx).attr("x2", mx).attr("y1", my).attr("y2", ly).attr("stroke", mk.color).attr("stroke-width", 1).attr("stroke-dasharray", "1,3").attr("opacity", 0.9);
       svg.append("line").attr("x1", mx - _slot / 2).attr("x2", mx + _slot / 2).attr("y1", ly).attr("y2", ly).attr("stroke", mk.color).attr("stroke-width", 1).attr("opacity", 0.9);
@@ -4440,14 +4442,14 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0 || tr.pct == null) { continue; }   // a trade with no known gain carries no number
     if (x(b2) - x(a2) < 26) { continue; }              // a trade too narrow on screen: the rect still shows, the number waits for zoom
     const pct = tr.pct, gain = pct >= 0;               // the served gain (the real-price % on own-moves charts too)
-    const parts = [tr.share != null ? shareWords(tr.share) : (tr.watched ? "watched \u00b7 " : "") + (tr.re ? "re-entry · " : tr.brk ? "break · " : tr.memo ? "memo · " : "") + (pct >= 0 ? "+" : "") + pct.toFixed(1) + "%" + (tr.why && tr.why !== "signal" ? " · " + tr.why : "") + (tr.members ? " · " + tr.members + " names" : "")];
+    const parts = [tr.share != null ? shareWords(tr.share) : (tr.watched ? "watched \u00b7 " : "") + (tr.re ? "re-entry · " : tr.brk ? "break · " : tr.memo ? "memo · " : "") + (pct >= 0 ? "+" : "") + pct.toFixed(1) + "%" + (tr.why && tr.why !== "signal" ? " · " + tr.why : "") + (tr.members ? " · " + tr.members + " names" : "")];   // "re-entry ·" first when the resting re-entry opened the box   // the label says why the trade ended (open / stop / time; the rule's own exit carries none) and, on a group average, that the number is the members' own, bought and sold at the close; dd/cost only when real; cost hidden when the trade never went underwater
     if (tr.dd != null && tr.dd >= 0.05) { parts.push("dd −" + tr.dd.toFixed(1) + "%"); }
     if (tr.cl != null && tr.cl >= 0.05) { parts.push("against entry −" + tr.cl.toFixed(1) + "%"); }
     const rw = x(b2) - x(a2), est = s2 => s2.length * 5.8 + 8, one = parts.join(" · ");
     const rows = est(one) <= rw ? [one]              // one line when it fits; otherwise STACK — the rects are tall, so narrow boxes carry the numbers
       : [parts[0], ...parts.slice(1).filter(s2 => est(s2) <= rw)];   // vertically instead of dropping them ("when the boxes are narrow, it sometimes doesn't show")
     const ly = Math.min(Math.max((y(Math.max(tr.p0, tr.p1)) + y(Math.min(tr.p0, tr.p1))) / 2, pt + 9), H0 - pb - 5);   // centered in the rect, clamped into the pane
-    for (const pt_ of tr.parts || []) {
+    for (const pt_ of tr.parts || []) {                // SOLD IN PARTS (when 50% is sold, the gain is half of the price's movement): by each part, its share and what it adds
       if (pt_.b < a || pt_.b > b || pt_.share >= 0.9999) { continue; }
       const add = pt_.share * (pt_.p / tr.p0 - 1) * (isShortTr(tr) ? -100 : 100);
       svg.append("text").attr("x", x(pt_.b)).attr("y", Math.max(pt + 9, y(pt_.p) - 8)).attr("text-anchor", "middle").attr("fill", add >= 0 ? tone("up") : tone("down")).attr("font-size", 9)
@@ -4461,10 +4463,10 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
         .text(txt);
     });
   } }
-  {
+  {                                                // THE STRIP'S NUMBER (for every band, space allowing): each band's percentage just above it, in the band's colour, centred on the band and free to extend past it - the room around the band is the gate, not the band's width: a number is dropped only when it would overlap the number already drawn to its left on the same row
     const lastRight = new Map();
     const totRows = _stripLbls.filter(l2 => l2.total);
-    if (totRows.length) {
+    if (totRows.length) {                           // THE STREAK SWITCH SITS BY THE SUM: right-aligned above the top row's total, where the eye already is
       const on = opts.stripMerge !== false, sy = Math.min(...totRows.map(l2 => l2.y)) - 13;
       const st = svg.append("text").attr("class", "tstripSw").attr("x", W0 - 3).attr("y", sy).attr("text-anchor", "end").attr("fill", on ? tone("long") : tone("ink-3")).attr("font-size", 10.5).attr("font-weight", 600)
         .attr("paint-order", "stroke").attr("stroke", tone("halo")).attr("stroke-width", 3).style("cursor", "pointer").text((on ? "☑" : "☐") + " merge streaks");
@@ -4472,7 +4474,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       st.on("click", () => { _stripMerge = !_stripMerge; });
     }
     const totLeft = new Map();                     // per row: where the total begins - the band numbers keep to its left
-    for (const lb of _stripLbls.filter(l2 => l2.total)) {
+    for (const lb of _stripLbls.filter(l2 => l2.total)) {   // the row's compounded gain/loss percentage at the row's right end
       totLeft.set(lb.key, lb.left);
       const tg = svg.append("g").attr("data-tip", lb.key);   // the row's source on hover - on the group, so the sum's own text stays the sum - named when hovered (sourceLabel)
       tg.append("rect").attr("class", "tstripSrc").attr("data-src", lb.key).attr("x", lb.left + 1).attr("y", lb.y - 8).attr("width", 8).attr("height", 8).attr("rx", 1.5).attr("fill", lb.col).attr("stroke", tone("halo")).attr("stroke-width", 1);   // the source chip's own colour, before its sum
@@ -4559,7 +4561,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
         }
         const netL = p.netL, netS = p.netS;       // ONE simple line: what the standing long money is up/down, and the standing short money — marked at the viewing price (served)
         const t = svg.append("text").attr("x", W0 - pr - 2).attr("y", pt + 9).attr("text-anchor", "end").attr("font-size", 9);
-        if (p.both) {
+        if (p.both) {                              // THE DOLLAR VOLUME THAT LOST MONEY — turnover mass sitting on the wrong side of the viewing price (longs above it, shorts below it)
           const uL = p.underL, uS = p.underS;     // served: the buy dollars above the price, the sell dollars below it
           t.append("tspan").attr("fill", tone("amber")).text(`underwater $${fmtDollar(uL + uS)}`);
           t.append("tspan").attr("fill", tone("ink-5")).text("  ·  ");
@@ -4606,8 +4608,8 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     if (L.quiet) { continue; }                      // the spectrum's family lines: drawn, but represented by their one labeled entry
     let nm = L.name, col = L.color;
     if (L.volToggle) { const on = !!PG.volDollar; nm = (on ? "☑ " : "☐ ") + nm; col = on ? tone("long") : tone("ink-3"); }   // the $vol toggle lives ON the volume pane: click the legend to switch share <-> dollar volume (turnover)
-    if (L.offexToggle) { const on = !!PG.volOffex; nm = (on ? "☑ " : "☐ ") + nm; col = on ? tone("amber") : tone("ink-3"); }
-    if (L.toggle) { nm = (L.toggle.on ? "☑ " : "☐ ") + nm; col = L.toggle.on ? tone("long") : tone("ink-3"); }
+    if (L.offexToggle) { const on = !!PG.volOffex; nm = (on ? "☑ " : "☐ ") + nm; col = on ? tone("amber") : tone("ink-3"); }   // the off-exchange toggle beside it: the amber cap (dark pool / block cross / retail internalization) is fetched and drawn only when on - off by default
+    if (L.toggle) { nm = (L.toggle.on ? "☑ " : "☐ ") + nm; col = L.toggle.on ? tone("long") : tone("ink-3"); }   // A PANE'S OWN CHECKBOX (after the volume pane's): a legend entry that is a switch - any pane can carry one
     if (L.impactToggle) { nm = "⇄ " + nm; col = PG.impactInv ? tone("long") : tone("hist-name"); }   // click the impact legend to invert: illiquidity (impact) <-> depth (1/impact)
     const tx = svg.append("text").attr("x", lx).attr("y", pt - 3).attr("fill", col).attr("font-size", 10).text(nm);
     if (L.volToggle) { tx.style("cursor", "pointer"); tx.append("title").text("click to toggle share ↔ dollar volume (turnover, 売買代金)"); tx.on("click", () => { const cb = $("volDollar"); cb.checked = !cb.checked; cb.dispatchEvent(new Event("change")); }); }
@@ -4635,7 +4637,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       if (t >= a && t <= b) { opts.onBarClick(t); }
     });
   }
-  if (opts.last && opts.last.v != null && opts.last.v >= lo && opts.last.v <= hi) {
+  if (opts.last && opts.last.v != null && opts.last.v >= lo && opts.last.v <= hi) {   // THE LAST CLOSE ON THE AXIS (as a broker's chart shows it): the window's last close tagged on the price axis in the move's colour, a dotted line across to it
     const ly = y(opts.last.v), lc = opts.last.up ? tone("up") : tone("down");
     svg.append("line").attr("class", "lastline").attr("x1", pl).attr("x2", W0 - pr).attr("y1", ly).attr("y2", ly).attr("stroke", lc).attr("stroke-dasharray", "2,3").attr("opacity", 0.8);
     svg.append("rect").attr("class", "lasttag").attr("x", W0 - pr + 1).attr("y", ly - 7).attr("width", pr - 2).attr("height", 14).attr("rx", 2).attr("fill", lc);
@@ -4691,11 +4693,11 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     } else {
       const t = Math.max(a, Math.min(b, Math.round(x.invert(ptr[0]))));
       html = `<b>${opts.xlabels ? opts.xlabels[t] : dayLabel(t)}</b>`;
-      if (opts.vlines) { const cv = opts.vlines.find(q => q.t === t && q.tip); if (cv) { html += ` <span style="color:${cv.color}">\u00b7 ${cv.tip}</span>`; } }
+      if (opts.vlines) { const cv = opts.vlines.find(q => q.t === t && q.tip); if (cv) { html += ` <span style="color:${cv.color}">\u00b7 ${cv.tip}</span>`; } }   // the bar auto changed its turn size on
       if (opts.macro) { const mev = opts.macro.find(ev => ev.on === t && ev.label); if (mev) { html += ` <span style="color:${mev.color}">· ${mev.label}</span>`; } }   // name the market-wide event on this bar (Russell recon, witching, OpEx…) so a volume/off-exchange spike explains itself
       if (_earnInfo[t]) { html += ` <span style="color:var(--violet-2)">· ${_earnInfo[t]}</span>`; }   // earnings ride the DEFAULT hover, ONCE (the per-marker <title> popup that fought this box is gone; _earnInfo carries EPS · NI · P/E · reaction)
       if (opts.candles || opts.curves) { const c = opts.candles || opts.curves; if (c.o[t] != null) { html += `<br>O ${fmtNum(c.o[t])} · H ${fmtNum(c.h[t])} · L ${fmtNum(c.l[t])} · C ${fmtNum(c.c[t])}` + (c.vw && c.vw[t] != null ? ` · <span style="color:var(--amber)">vwap ${fmtNum(c.vw[t])}</span>` : ""); } }
-      const told = legendRows(lines, t, y.invert(ptr[1]), H0 - pt - pb);
+      const told = legendRows(lines, t, y.invert(ptr[1]), H0 - pt - pb);   // A LEGEND SHOWS WHAT ITS PANE HOLDS (2026-11-04: a 53-name group's legend covered the page's top controls and passed the pane's bottom)
       for (const L of told.rows) { html += `<br><span style="color:${L.color}">${L.name}: ${fmtNum(L.arr[t])}</span>`; }
       if (told.more) { html += `<br><span style="color:var(--ink-3)">and ${told.more} more, the nearest to the pointer shown</span>`; }
       if (opts.pit && opts.pit.vintOf && opts.pit.vintOf[t] != null && opts.pit.vintOf[t] >= 0) {   // WHICH peer set was in force at THIS bar, and the beta fitted from its past (served metadata, bar-mapped)
@@ -4734,10 +4736,10 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   }).on("mouseleave", () => { tip.style.opacity = 0; tags.attr("opacity", 0); });
   return x;
 }
-function residRollN(d) { return +d.period; }
-function swBasis(d) { return d && (d.input === "cl" || d.input === "vw") ? d.input : ""; }
+function residRollN(d) { return +d.period; }   // the number typed (A TYPED NUMBER STANDS OR IS REFUSED, 2026-11-03)
+function swBasis(d) { return d && (d.input === "cl" || d.input === "vw") ? d.input : ""; }   // WHAT THE SWINGS READ IS THE CHIP'S OWN INPUT (2026-10-01): the view only draws the price - the basis rides IN THE SPEC, so the chips, the Signal test and the caches all follow it
 function swSpecName(d) { return d.key + swBasis(d) + (d.unit === "atr" ? "atr" : d.unit === "wig" ? "wig" + (d.win || "") : ""); }
-function swThrLbl(d) { return (d.autoK ? "auto" : d.period) + (d.unit === "atr" ? "\u00d7ATR" : d.unit === "wig" ? "\u00d7wiggle" + (d.win ? "(" + d.win + ")" : "") : "%"); }
+function swThrLbl(d) { return (d.autoK ? "auto" : d.period) + (d.unit === "atr" ? "\u00d7ATR" : d.unit === "wig" ? "\u00d7wiggle" + (d.win ? "(" + d.win + ")" : "") : "%"); }   // auto = the rung chosen from the past   // the swing family's threshold in its unit
 function sizeWords(r) { return _sizeWords[r] || r; }   // a candle size as a person says it - the server's words (/calendar words: exchange_time.words)
 function eachBody(d) {                               // A LINE OVER A LINE FOR EACH MEMBER, IN WORDS INSIDE THE EACH'S (indicators._each_body, the server's rule): 'SMA 20 of the geometric average of the others' for an SMA over each member's line, at any depth; null when no each chip is under it
   if (d.key === "each") { return indOfLabel(d) || partWords("close"); }
@@ -4885,7 +4887,7 @@ function layoutChartPanes(ch) {                   // THE PANES' STRUCTURE: a dra
   }
 }
 const _hOf = el => el.getBoundingClientRect().height;   // an element's height as laid out, borders in (a pane is an svg: it has no offsetHeight)
-function startPaneDrag(e, ch, a, b) {
+function startPaneDrag(e, ch, a, b) {              // A DRAG MOVES THE DIVIDER WITH THE POINTER (2026-11-07: a divider could not be dragged): the weights are set live, so the panes follow them and no redraw can undo the drag; the drag is a projection - the panes' drawings stretch with them and are drawn again, crisp, at the release
   e.preventDefault();
   const W0 = untracked(() => ({ ...paneWeights })), y0 = e.clientY, wA0 = _paneWeightOf(a, ch, W0), wB0 = _paneWeightOf(b, ch, W0);
   // THE STACK GROWS DOWNWARD: down, the pane above takes the pointer's movement and the one below gives it until its minimum, the block growing past that; up, the pane above gives until its minimum and the one below takes what it gave
