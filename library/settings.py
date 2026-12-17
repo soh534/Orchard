@@ -95,14 +95,25 @@ def _hours(text, root):
     return h
 
 
-TABLE = {                  # name: (what it is when it is not given, how its words are read)
-    "POLYGON_API_KEY": (_NO_DEFAULT, _as_given),
-    "SEC_CONTACT": (_NO_DEFAULT, _as_given),
-    "LISTEN": ("127.0.0.1", _address),
-    "FOLLOW": (None, _remote),
-    "RING_HOURS": ("0", _hours),
+TABLE = {                  # name: (what it is when it is not given, how its words are read, what it is said to a person: .env.example's lines)
+    "POLYGON_API_KEY": (_NO_DEFAULT, _as_given,
+                        "The price vendor's key (Polygon.io): every price and candle the machine holds is asked of it. Without it the machine asks "
+                        "the vendor nothing and holds no prices. A key is made in your account at https://polygon.io/ (its API keys)."),
+    "SEC_CONTACT": (_NO_DEFAULT, _as_given,
+                    "Who asks, as the SEC requires of every program that reads its EDGAR filings: a name and an e-mail address, like "
+                    "SEC_CONTACT=Jane Doe jane@example.com. Without it the companies' filings (their fundamentals) are not read."),
+    "LISTEN": ("127.0.0.1", _address,
+               "The address the machine's servers answer on. 127.0.0.1 is this computer only. 0.0.0.0 opens the app, with no sign-in, to "
+               "everyone on every network this computer is on."),
+    "FOLLOW": (None, _remote,
+               "The git remote whose code the machine follows: every minute it fetches it, gates a new commit and runs it. Not given, the "
+               "code changes only when you change it."),
+    "RING_HOURS": ("0", _hours,
+                   "How many hours of the page's use the machine keeps (the rings: what each page showed, a frame at a time, to find a fault "
+                   "after it). 0 keeps nothing."),
 }
 NAMES = tuple(TABLE)
+EXAMPLE = ROOT / ".env.example"
 _READ = {}                 # (name, text, root) -> its value: a value is read once per process
 
 
@@ -137,7 +148,7 @@ def get(name, root=None):
         raise ValueError("not a setting: %r (the settings are %s)" % (name, ", ".join(NAMES)))
     root = Path(ROOT if root is None else root)
     f = root / ".env"
-    default, read = TABLE[name]
+    default, read, _words = TABLE[name]
     if (os.environ.get(name) or "").strip():
         text, place = os.environ[name].strip(), "this process's environment"
     else:
@@ -168,6 +179,26 @@ def without(environ):
     return {k: v for k, v in environ.items() if k not in NAMES}
 
 
+def example():
+    """THE SETTINGS FILE'S EXAMPLE, WRITTEN FROM TABLE (.env.example, held equal to this by the rig): each setting's words and its line - a
+    setting's line left empty, which is the setting not given, so a copy read as .env is the machine with nothing given and never pins a default."""
+    out = ["# The machine's settings: copy this file to .env beside it and fill in what you have. Every line is NAME=value; a line starting",
+           "# with # is a note. A setting in the environment of the process comes before this file. (Written from library/settings.py.)"]
+    for name, (default, _read, words) in TABLE.items():
+        out.append("")
+        line = ""
+        for w in words.split(" "):
+            if len(line) + len(w) + 1 > 138:
+                out.append("# " + line)
+                line = w
+            else:
+                line = w if not line else line + " " + w
+        out.append("# " + line)
+        out.append("# Not given: %s." % ("nothing works that needs it" if default is _NO_DEFAULT else "none" if default is None else default))
+        out.append("%s=" % name)
+    return "\n".join(out) + "\n"
+
+
 def _selftest():
     import scratch
     fails = []
@@ -176,6 +207,9 @@ def _selftest():
         print(("PASS  " if ok else "FAIL  ") + what, "" if ok else got)
         if not ok:
             fails.append(what)
+    check("THE EXAMPLE IS THE TABLE: .env.example is example(), written from TABLE - every setting there with its words, none missing",
+          EXAMPLE.exists() and EXAMPLE.read_text(encoding="utf-8") == example() and all(("\n%s=" % n) in example() for n in NAMES),
+          "write it again: python -c \"import settings; settings.EXAMPLE.write_text(settings.example(), encoding='utf-8')\" (in library)")
     saved = {n: os.environ.pop(n, None) for n in NAMES}
     try:
         root = Path(scratch.folder(prefix="settings-rig-"))

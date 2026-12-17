@@ -7,5 +7,5 @@ REM A MANUAL run only (2026-09-26): the trader machine starts app\launch.bat at 
 REM the app server and the code (app\supervisor.py --install-service writes that one Startup shortcut).
 REM CRLF + ASCII ONLY in this file (see launch.bat).
 cd /d "%~dp0.."
-".venv\Scripts\python.exe" "app\provision.py"
+".venv\Scripts\python.exe" "app\provision.py" --install || (pause & exit /b 1)
 ".venv\Scripts\python.exe" "app\trader.py" --loop
