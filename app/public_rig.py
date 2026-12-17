@@ -8,14 +8,20 @@ before the commit); this rig reads each whole, as text, and fails on a shape tha
   AN ACCOUNT   a number shaped as a broker's account (U, DU or DF, a letter or none, then digits) other than the one the rigs invent
   A FOLDER     an absolute path into a machine's folders: a drive's, a user's home, a drive as Git's shell spells it - an example
                names a folder relative to the checkout, and a system folder is asked of the system (gateway.java_exe: ProgramFiles)
+  A PERSON     a comment or a text that names or quotes the program's owner or another worker, by a pronoun or by a worker's
+               name (_PERSON): a comment states its reason, never who asked. A word in quotes is a key,
+               and a name in code is code, so a .py file is read in its comments and strings alone. The folders in OWED are not yet
+               rewritten: their lines are counted, not failed, and the count may only fall (OWED_MOST)
 
 It holds no private value itself, and never prints what it found, only where and which shape: a public file cannot carry the list of
 what is private, so it reads shapes, never names. Not the tripwire: that one counts marks of the code against a list that shrinks, in
 the code alone (its reads() is the size hook's too); this reads every text the part holds, and its list is empty for good.
 
   python app/public_rig.py     the rig on made-up texts, then the scan (the gate's command)"""
+import io
 import re
 import subprocess
+import tokenize
 import sys
 from pathlib import Path
 
@@ -33,11 +39,15 @@ _ACCOUNT = re.compile(r"(?<![\w])(?:U|DU|DF)[A-Z]?\d{6,8}(?![\w])")
 _FOLDER = re.compile(r"(?<![\w])[A-Z]:(?:\\\\|\\|/)+[A-Za-z0-9_][\w.-]"         # a drive's: C:\x, D:/x, E:\\x as a string spells it
                      r"|(?<![\w.~/])/(?:home|Users)/[\w.-]"                     # a user's home
                      r"|(?<![\w.~/])/[a-z]/[A-Za-z][\w.-]+/")                   # a drive as Git's shell spells it: a slash, its letter, a slash, a folder
+_PERSON = re.compile(r"(?<![\w\"'])h(?:is|im|imself|e)(?!\w|\"|'(?!\w))"
+                     r"|\btalk session\b|\bthe researcher\b|\bthe watcher\b|\blaptop's Claude\b|\bFable review\b", re.I)   # the workers by their names
+OWED = ("app", "prototyping", "lab", "docs", ".claude/hooks", "README.md")   # THE PLACES NOT YET REWRITTEN (a person in them is counted, not failed): each part of the work empties one
+OWED_MOST = 1760                                      # the lines a person is named on in OWED, at most: lowered as each part lands, never raised
 
 
-def held():
-    """{path: text} of every file of the public part git holds or would take: held, or new and not ignored."""
-    names = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "--"] + list(PUBLIC), cwd=str(ROOT), capture_output=True, text=True, check=True).stdout.splitlines()
+def held(part=PUBLIC):
+    """{path: text} of every file of `part` (the public part) git holds or would take: held, or new and not ignored."""
+    names = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "--"] + list(part), cwd=str(ROOT), capture_output=True, text=True, check=True).stdout.splitlines()
     return {n: (ROOT / n).read_text(encoding="utf-8", errors="replace") for n in sorted(names) if (ROOT / n).is_file()}
 
 
@@ -50,6 +60,33 @@ def found(texts):
         out += [(rel, at(m), "an account") for m in _ACCOUNT.finditer(t) if m.group(0) != INVENTED_ACCOUNT]
         out += [(rel, at(m), "a folder") for m in _FOLDER.finditer(t)]
     return sorted(out)
+
+
+def _prose(rel, t):
+    """[(line, text)] of what a file says in words: a .py file's comments and strings (a name in code is code), any other file whole."""
+    if not rel.endswith(".py"):
+        return [(1, t)]
+    out = []
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(t).readline):
+            if tok.type in (tokenize.COMMENT, tokenize.STRING) or tok.type == getattr(tokenize, "FSTRING_MIDDLE", -1):
+                out.append((tok.start[0], tok.string))
+    except (tokenize.TokenError, SyntaxError, IndentationError):
+        return [(1, t)]
+    return out
+
+
+def persons(texts):
+    """[(path, line)] of every line of {path: text} that names or quotes a person (_PERSON), each line once."""
+    out = set()
+    for rel, t in texts.items():
+        for ln, s in _prose(rel, t):
+            out |= {(rel, ln + s.count("\n", 0, m.start())) for m in _PERSON.finditer(s)}
+    return sorted(out)
+
+
+def owed(rel):
+    return any(rel == o or rel.startswith(o + "/") for o in OWED)
 
 
 def _selftest():
@@ -72,6 +109,17 @@ def _selftest():
     check("what is not one of the shapes is not found: an example's address, the invented account, an escape, a regex, a link, a relative folder, a long number",
           found({"f%d" % i: t for i, t in enumerate(good)}) == [], found({"f%d" % i: t for i, t in enumerate(good)}))
     check("where, not what: a finding names the file and the line", found({"a/b.py": "x\n\ny = 'U" + "7654321'"}) == [("a/b.py", 3, "an account")])
+    h = "h" + "is"                                    # put together here too, so this file names no one
+    planted = ["x = 1   # %s call: sums, not means" % h, 'def f():\n    """As h' + 'e said, the open."""', "# the talk " + "session's item 11", "e = 'the research" + "er: 16.7 s'",
+               "# %s 2026-10-08 design" % h.upper(), "y = 2\n# the watch" + "er's trace"]
+    for i, t in enumerate(planted):
+        check("a person named in a comment or a text is found (case %d)" % (i + 1), len(persons({"f.py": t})) == 1, persons({"f.py": t}))
+    honest = ["# this history: the theme, then the checks", "x = store['%s']" % h, '"""{"%s": what the file holds}"""' % h, 'raise ValueError("unreadable rule spec")',
+              "%s_p, %s = 1, 2   # names in code are code" % (h, h), 'print("the shell", "where")', "# saved_lines_%s.json" % h]
+    check("what names no one is not found: a word inside a word, a key in quotes, an error's words, a name in code",
+          persons({"f%d.py" % i: t for i, t in enumerate(honest)}) == [], persons({"f%d.py" % i: t for i, t in enumerate(honest)}))
+    check("a file not of Python is read whole", persons({"a.md": "x\nas h" + "e asked"}) == [("a.md", 2)])
+    check("where: a person found names the file and the line, in a docstring's second line too", persons({"a/b.py": 'def f():\n    """x\n    %s word"""' % h}) == [("a/b.py", 3)])
     return not fails
 
 
@@ -81,8 +129,15 @@ def main():
         return 1
     texts = held()
     got = found(texts)
-    for rel, ln, shape in got:
+    named = persons(dict(texts, **held(OWED)))
+    got += [(rel, ln, "a person") for rel, ln in named if not owed(rel)]
+    still = [(rel, ln) for rel, ln in named if owed(rel)]
+    for rel, ln, shape in sorted(got):
         print("FOUND  %s:%d  %s" % (rel, ln, shape))
+    print("OWED   %d lines name a person in the folders not yet rewritten (%s), at most %d" % (len(still), ", ".join(OWED), OWED_MOST))
+    if len(still) > OWED_MOST:
+        got.append(("", 0, "more owed lines than OWED_MOST"))
+        print("FOUND  the owed lines rose: %d > %d" % (len(still), OWED_MOST))
     print("RESULT:", "ALL PASS - %d files of the public part read, nothing found" % len(texts) if not got else "FAILURES: %d found in the public part (above)" % len(got))
     return 0 if not got else 1
 
