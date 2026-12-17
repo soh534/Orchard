@@ -17,7 +17,7 @@
   until       the book carried past the last decision to an instant (the matcher alone, no decision): a weekly strategy's book as it
               stands at a Wednesday's close - its Monday open filled, nothing placed since. The paper book's model reads it (books.alpha).
   run_many    the same loop over many names, one matcher book each: a strategy that chooses among stocks or holds several (2026-10-03,
-              engine step 5 - the Strategy pane's Net-flow follow first).
+              engine step 5 - a board, a holding).
   Run         the loop's state, so a run continues when more data comes (2026-10-11): the engine never looks ahead, so the run to a later
               moment begins with the run to an earlier one, decision for decision - Run.go(source) decides from its last decision on, and
               keeps a copy of itself as it stood at a moment (keep_at) to continue from later.

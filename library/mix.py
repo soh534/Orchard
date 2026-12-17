@@ -537,9 +537,9 @@ def _reply(cfg, M, name, of_mix, runs, ds, spy, g0, whole, inside, own_m, res_b,
     out["starts"] = (starts[a:b + 1] // 1_000_000).tolist()
     out["ends"] = (ends[a:b + 1] // 1_000_000).tolist()
     valued = int(ends[b]) // 1_000_000                                       # the pane's two moments (strategy._reply): the window's end t1, the values' last close
-    return {**head, "bt": out, "ledger": ledger, "instruments": S.by_instrument(out["legs"], ledger["pnl"]), "check": chk, "warmup": 0, "t0": t0 // 1_000_000, "t1": t1 // 1_000_000,
+    return {**head, "bt": out, "ledger": ledger, "instruments": S.by_instrument(out["legs"], ledger["pnl"]), "check": chk, "t0": t0 // 1_000_000, "t1": t1 // 1_000_000,
             "valued": valued, "filledAfter": S.filled_after(out["legs"]), "res": res,
-            "label": "mix · " + name, "flags": {"basket": True, "noReb": False, "fillClose": False, "knobN": False}, "reb": None, "names": S.run_names(out["legs"], words, [spy] if spy else [])}
+            "label": "mix · " + name, "names": S.run_names(out["legs"], words, [spy] if spy else [])}
 
 
 # ---------------------------------------------------------------- rigs

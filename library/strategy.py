@@ -3,8 +3,9 @@ returns the `bt` object (held / equity / legs / drawdowns, one entry per candle 
 the panel and the chart draw it and compute nothing ([[server-computes-client-renders]]).
 
 THE TRADES ARE THE ENGINE'S (2026-10-03, engine step 5): every fill the pane shows is the matcher's, from a strategy the engine ran - the
-Signal test's strategy chip (the buy / sell rules: library/rule_strategy.py), its plain indicator held while above zero (library/signal_strategy.py), Net-flow follow over the index's
-members (library/netflow_strategy.py, simulate.run_many). The run reaches the data's end; the pane's window cuts it. THE ACCOUNTING IS
+Signal test's strategy chip (the buy / sell rules: library/rule_strategy.py), its plain indicator held while above zero (library/signal_strategy.py), a saved
+mix (library/mix.py). NO STRATEGY LIVES IN THE CODE (2026-12-17): every strategy is one a person makes, reads, changes and saves in the
+rule editor; the registry holds only how a saved thing is run. The run reaches the data's end; the pane's window cuts it. THE ACCOUNTING IS
 PER CANDLE (2026-10-13, step 4c: one rule at every size): a grid of candles of the window's size over its stretch (the world matrix over
 the names the run traded and the benchmark). THE TRADES ARE THE BOOK'S (2026-10-18, one source for every pane: library/trades.py,
 the chart's boxes read the same): the engine's fills make the trades, the book's value at each close (every trade made with all it is worth,
@@ -338,11 +339,46 @@ def drawdown_tracks(G, eq, a, b):
 
 STRATEGIES = {
     "signal": {"label": "Signal test"},
-    "mix": {"label": "a saved mix", "basket": True},
-    "netflow": {"usesW": True, "label": "Net-flow follow", "warmup": lambda W: W},
+    "mix": {"label": "a saved mix", "basket": True},                 # THE MIX (2026-10-24): several saved strategies with allocations - library/mix.py runs it; the page lists the saved mixes under this entry
 }
 for _k, _v in STRATEGIES.items():
     _v["key"] = _k
+
+WRITTEN = ("rule", "board", "spec")              # what a person writes in the app and a strategy is made from: a rule, a board, a chip's line
+COMPOSED = ("of", "inner")                       # a strategy made of other strategies (simulate.Each's names, a basket's member rule)
+
+
+def strategies_in_code(also=()):
+    """NO STRATEGY LIVES IN THE CODE (2026-12-17): every class that decides trades (simulate.Strategy) a run can reach from the doors a
+    person's run comes through - the Strategy pane's and a chart's (served), a universe strategy's book (book_fills), a mix through them -
+    walked by the code identity's own walk (kept._walk, follow), is made from what a person wrote (WRITTEN: a parameter of its constructor),
+    of other strategies (COMPOSED), or is a base another such class stands on. -> the names of the classes that are none of these (empty:
+    every strategy a run can reach is one a person made). `also`: more roots - a rig's planted door."""
+    import importlib
+    import inspect
+    import kept as KP
+    import simulate as S_
+    _fns, names = KP._walk([served, book_fills] + list(also), True)
+    found = {}
+    for k in names:
+        mod, _, q = k.partition(".")
+        try:
+            obj = importlib.import_module(mod)
+            for part in q.split("."):
+                obj = getattr(obj, part)
+        except (ImportError, AttributeError):
+            continue
+        if inspect.isclass(obj) and issubclass(obj, S_.Strategy):
+            found[k] = obj
+    bases = {b for c in found.values() for b in c.__mro__[1:]}
+    out = []
+    for k, c in sorted(found.items()):
+        if c in bases:
+            continue
+        made_of = set(inspect.signature(c).parameters)
+        if not made_of & set(WRITTEN + COMPOSED):
+            out.append(k)
+    return out
 
 
 def _lineage_universe(rule):
@@ -445,20 +481,6 @@ def _signal_runs(cfg, src, cal, end):
 
 
 RUN_BUDGET = 4_000_000                                           # decisions (a name at a candle) one run may take on this machine: the S&P set over the kept history at 1-day candles is ~1.1 million; a run past it is refused, saying so
-
-
-def _netflow_runs(cfg, src, cal, end):
-    """Net-flow follow's books: [(ticker, fills)] for every member it traded, and the run's halt (or None). A run whose decisions - every
-    member at every candle of the size over the history - would exceed RUN_BUDGET is refused, naming the count."""
-    import derivations
-    import netflow_strategy as NF
-    members = NF.membership()
-    n_c = XT.count(cal, members.first, int(end), cfg["res"], _c.SESSION)   # the candles from the kept data's first moment to the end
-    if len(members.names) * n_c > RUN_BUDGET:
-        raise ValueError("net-flow follow at %s over the history would decide %s times (%d names x %s candles) - more than this machine runs in a session; chart larger candles"
-                         % (XT.words(cfg["res"]), "{:,}".format(len(members.names) * n_c), len(members.names), "{:,}".format(n_c)))
-    r = NF.run_netflow(int(cfg["W"]), src, cal, members=members, size=cfg["res"], end=end, progress=lambda k, n, _t: derivations.tick(k, n) if k % 64 == 0 else None)
-    return list(r.fills.items()), r.halted
 
 
 RUNS_FILLS = 2_000_000                                           # the engine's runs kept in memory, by the fills they hold: about a gigabyte at most
@@ -867,14 +889,10 @@ def own_size(cfg):
 
 
 def _one_reads(cfg):
-    """WHAT A RUN ON ONE CHART READS, as rule_strategy.Reads says it: a rule by its rows; a value held above zero, that line at the chart's candles;
-    net-flow follow, every member's at the chart's, and who was in the set."""
+    """WHAT A RUN ON ONE CHART READS, as rule_strategy.Reads says it: a rule by its rows; a value held above zero, that line at the chart's candles."""
     import indicators as I
     import rule_strategy as RS
     spec, res = str(cfg.get("spec") or ""), cfg["res"]
-    if cfg["strategy"] == "netflow":
-        import netflow_strategy as NF
-        return RS.Reads({"buy": [], "sell": [], "universe": {"kind": "sp500"}}, NF.membership().names, res)
     if spec.startswith("rule:"):
         return RS.Reads(_rule_of(cfg), [cfg["ticker"]], res)
     return RS.Reads({"buy": [{"while": [{"src": I.split_deriv(spec)[0]}]}], "sell": []}, [cfg["ticker"]], res)
@@ -952,7 +970,7 @@ def _keyed_run(cfg, cut):
         kept_as = json.dumps({k_: v_ for k_, v_ in rule_.items() if k_ != "slots"}, sort_keys=True, default=str)
         key = (KP.run_code(), KP.KEPT_AS, run_read_id(rule_, cfg["res"], cut), ("reads", reads_key(cfg)), kept_as, str(cfg.get("own")))   # KEPT BY WHAT IT READ THROUGH THAT MOMENT (2026-11-13): a slot begun with nothing in it moves nothing, a candle it read moving moves it   # A KEPT RUN NAMES THE CODE THAT MADE IT (2026-11-05, proved red: a changed engine read 136 fills its own making has as 1,349, until the next candle moved the cut, and on the frozen world until the world moved)
     else:
-        key = (one_read_id(cfg, cut), ("reads", reads_key(cfg))) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "spec", "own", "ticker", "col", "signalExec", "side"))
+        key = (one_read_id(cfg, cut), ("reads", reads_key(cfg))) + tuple((k, str(cfg.get(k))) for k in ("strategy", "spec", "own", "ticker", "col", "signalExec", "side"))
     answered.kept(key)                                                                     # THE RUN ANSWERS BY ITS KEY (answered.py): what it read is that key's, never the reader's own
     hit = _RUNS.get(key)
     if hit is not None:
@@ -962,8 +980,6 @@ def _keyed_run(cfg, cut):
         src = TL.Truncated(TL.StoreSource(), cal, cut)
         if cfg["strategy"] == "signal":
             return _signal_runs(cfg, src, cal, cut)
-        if cfg["strategy"] == "netflow":
-            return _netflow_runs(cfg, src, cal, cut) + (cfg["res"],)  # net-flow follow decides at the chart's candles
         raise ValueError("unknown strategy %r" % cfg["strategy"])
     if uni:
         return key, _shared_run(key, _run_path(kept_as, reads_key(cfg), KP.run_code() + KP.KEPT_AS), make)
@@ -1311,21 +1327,10 @@ def count(bt, Gb, own):
     return {"has": False, "trades": len(shut), "oneDay": sum(1 for L in shut if at(L["outT"]) - at(L["inT"]) <= 1)}
 
 
-def warmup_of(strat, W):
-    """The earliest candle a strategy can trade at (its warm-up in candles) — 0 when it declares none."""
-    f = strat.get("warmup")
-    return int(f(W)) if f else 0
-
-
 def metadata():
-    """The registry's static facts for the browser's panel: labels, flags, whether the lookback W is consumed (prep arity in the
-    browser: usesW), the basket-size knob, rebalance cadence — the browser keeps NO strategy definitions of its own."""
-    out = {}
-    for k, st in STRATEGIES.items():
-        out[k] = {"label": st.get("label"), "basket": bool(st.get("basket")), "noReb": bool(st.get("noReb")), "fillClose": bool(st.get("fillClose")),
-                  "reb": st.get("reb"), "cadence": st.get("cadence"), "knobN": bool(st.get("knobN")), "usesW": bool(st.get("usesW")),
-                  "warmup": [warmup_of(st, W) for W in (1, 5, 21, 63, 126, 252)], "ind": None}
-    return out
+    """The registry's static facts for the browser's panel: each entry's label and whether it is a mix of several books (basket) - the
+    browser keeps NO strategy definitions of its own."""
+    return {k: {"label": st.get("label"), "basket": bool(st.get("basket"))} for k, st in STRATEGIES.items()}
 
 
 def run_end(cal, t1, own):
@@ -1358,17 +1363,10 @@ def run_start(cal, t0, own):
 
 
 def normalize(cfg):
-    """The window as the pane asks it: t0 / t1 (nanoseconds) at the size `res`, the start held back to the strategy's warm-up (W candles
-    of that size from the data's first) - the SERVER owns the warm-up, so the request carries the raw window; swapped if inverted."""
-    strat = STRATEGIES[cfg["strategy"]]
-    if not strat.get("usesW"):
-        cfg = {k: v for k, v in cfg.items() if k != "W"}      # W LEAVES EVERY KEY THAT DOES NOT READ IT: the lookback is a fact of the ask only where the strategy's own entry reads it (usesW); every run and reply key is made from this cfg, so a W nothing reads cannot make a second run or reply
+    """The window as the pane asks it: t0 / t1 (nanoseconds) at the size `res`, never before the data's first moment; swapped if inverted."""
     cal = XT.Calendar.xnys()
-    mx = dq._load()["matrix"]
-    wu = warmup_of(strat, int(cfg["W"])) if strat.get("usesW") else 0
-    first = int(mx["starts"][0])
-    floor_ = XT.forward(cal, first, wu, cfg["res"]) if wu > 0 else first
-    t0 = max(int(cfg["t0"]) if cfg.get("t0") is not None else first, floor_)
+    first = int(dq._load()["matrix"]["starts"][0])
+    t0 = max(int(cfg["t0"]) if cfg.get("t0") is not None else first, first)
     t1 = int(cfg["t1"]) if cfg.get("t1") is not None else XT.reach(cal, XT.now_ns(), cfg["res"])
     if t0 > t1:
         t0, t1 = t1, t0
@@ -1377,12 +1375,12 @@ def normalize(cfg):
     if cfg.get("view", "pane") not in ("pane", "chart"):
         raise ValueError("a run is the Strategy pane's (view=pane) or a chart's trades (view=chart), not %r" % cfg.get("view"))
     if cfg.get("view") == "chart":
-        return dict(cfg, t0=t0, t1=t1, valued=t1, warmup=wu, view="chart", **named)
+        return dict(cfg, t0=t0, t1=t1, valued=t1, view="chart", **named)
     own = own_size(dict(cfg, **named))
     t0, valued = run_start(cal, t0, own), run_end(cal, t1, own)   # ...and start at the close of the last of them ended by its start, the mirror of its end (2026-11-07): the pane measures from the last value known when the window begins
     if t0 > valued:
         raise ValueError("the window ends before the first close of the %s candles it decides at" % XT.words(own))   # A RUN IS KEPT BY WHAT IT READS (2026-11-04): a saved line's name expanded here, where every key of a run is made from (a column is a line's or a rule's: the rule's own is the spec's)
-    return dict(cfg, t0=t0, t1=t1, valued=valued, warmup=wu, view="pane", **named)   # THE TRADES OF A WINDOW ARE THE FILLS BY ITS END (2026-12-15): t1 the window's end, the one cut every reader's trades are made through (_reply); valued where its values end
+    return dict(cfg, t0=t0, t1=t1, valued=valued, view="pane", **named)   # THE TRADES OF A WINDOW ARE THE FILLS BY ITS END (2026-12-15): t1 the window's end, the one cut every reader's trades are made through (_reply); valued where its values end
 
 
 def _slice(bt, a, b):
@@ -1427,7 +1425,7 @@ def asked(q):
     t0, t1 = XT.window_asked(q)                                     # THE PANE'S WINDOW IS TWO MOMENTS (step 4c): t0= / t1= epoch ms, at the candle size res=
     if not g1("res"):
         raise ValueError("the strategy pane runs at a candle size: res=<size>")
-    cfg = {"strategy": g1("strategy", "none"), "W": int(g1("W", "21")), "t0": t0, "t1": t1,
+    cfg = {"strategy": g1("strategy", "none"), "t0": t0, "t1": t1,
            "ticker": g1("ticker", "") or "", "spec": g1("spec", ""), "col": g1("col", ""), "signalExec": g1("exec", "open"), "side": g1("side", ""),
            "res": g1("res"),                                         # the chart's candle size
            "own": g1("own") or None, "name": g1("name", "") or "",  # name: a saved mix's (strategy=mix, 2026-10-24)
@@ -1527,8 +1525,8 @@ def _reply(cfg, strat, cal, ds, books, halted, own, bench, g0, res_b, whole, ins
     out["starts"] = (starts[a:b + 1] // 1_000_000).tolist()
     out["ends"] = (ends[a:b + 1] // 1_000_000).tolist()
     valued = int(ends[b]) // 1_000_000                              # THE PANE HAS TWO MOMENTS (2026-12-15): t1 the window's end, through which its trades are listed; valued the close its values end at - the last equity point's
-    reply = {"bt": out, "ledger": led, "check": chk, "warmup": cfg["warmup"], "t0": cfg["t0"] // 1_000_000, "t1": cfg["t1"] // 1_000_000, "valued": valued,
-             "filledAfter": filled_after(out["legs"]), "res": cfg["res"], "label": strat.get("label"), "flags": {k: bool(strat.get(k)) for k in ("basket", "noReb", "fillClose", "knobN")}, "reb": strat.get("reb")}
+    reply = {"bt": out, "ledger": led, "check": chk, "t0": cfg["t0"] // 1_000_000, "t1": cfg["t1"] // 1_000_000, "valued": valued,
+             "filledAfter": filled_after(out["legs"]), "res": cfg["res"], "label": strat.get("label")}
     reply["instruments"] = by_instrument(out["legs"], led["pnl"])
     reply["names"] = run_names(out["legs"], instrument_words(cfg, books) if lifelong else None, [bench] if bench else ())
     if lifelong:
@@ -1741,7 +1739,7 @@ def _selftest():
 
     Gc = {"starts": G["starts"][0::2], "ends": G["ends"][1::2], "px": {"X": list(px[1::2])}, "o": {"X": list(px[0::2])}}   # the coarse candles: two fine ones each
     seam_f = [F(3, "BUY", 110.0, "turn"), F(7, "SELL", 108.0, "turn-exit"), F(9, "BUY", 100.0, "turn")]   # each inside a coarse candle
-    cfg_s = {"strategy": "signal", "W": 5, "ticker": "", "spec": ""}
+    cfg_s = {"strategy": "signal", "ticker": "", "spec": ""}
     btF, _af = backtest(G, cfg_s, [("X", seam_f)], 0, N - 1, bench="X")
     btC, _ac = backtest(Gc, cfg_s, [("X", seam_f)], 0, len(Gc["starts"]) - 1, bench="X")
     same = lambda L_: (L_["ticker"], L_["inT"], L_["inPrice"], L_["outT"], L_["outPrice"], [(q["outT"], q["price"], q["share"]) for q in L_.get("parts") or []])
@@ -1751,7 +1749,7 @@ def _selftest():
         len(shut(btC)) == 1 and shut(btC) == shut(btF) and opened(btC) == opened(btF) == [("X", 9000, 100.0)] and shut(btC)[0][1:3] == (3000, 110.0), (shut(btC), shut(btF), opened(btC), opened(btF)))
 
     def run_(fills, a=0, b=N - 1):
-        bt, acct = backtest(G, {"strategy": "signal", "W": 5, "ticker": "", "spec": ""}, [("X", fills)], a, b, bench="X")
+        bt, acct = backtest(G, {"strategy": "signal", "ticker": "", "spec": ""}, [("X", fills)], a, b, bench="X")
         return bt, ledger(G, bt, acct)
     L = lambda bt: [(x["inIdx"], x["outIdx"], round(x["inPrice"], 4), round(x["outPrice"], 4), x["why"]) for x in bt["legs"]]
     near = lambda a2, b2: abs(a2 - b2) < 1e-9
@@ -1764,7 +1762,7 @@ def _selftest():
         acct1 = account(G2, [("X", [F(2, "BUY", 100.0, "turn")]), ("Y", [F(3, "BUY", 50.0, "turn")])], 6, ("slots", 1))
         import base64 as _b64, json as _json
         spec_u = "rule:" + _b64.urlsafe_b64encode(_json.dumps({"buy": [{"exec": "next_open", "while": [{"src": "close", "what": "above", "obj": {"num": 0}}]}], "sell": [{"exec": "next_open", "while": [{"src": "close", "what": "below", "obj": {"num": 0}}]}], "slots": 2, "universe": {"list": ["X", "Y"]}}).encode()).decode().rstrip("=")
-        btE, _a = backtest(G2, {"strategy": "signal", "W": 5, "ticker": "X", "spec": spec_u}, [("X", [F(2, "BUY", 100.0, "turn")]), ("Y", [F(3, "BUY", 50.0, "turn")])], 0, 6, bench="X")
+        btE, _a = backtest(G2, {"strategy": "signal", "ticker": "X", "spec": spec_u}, [("X", [F(2, "BUY", 100.0, "turn")]), ("Y", [F(3, "BUY", 50.0, "turn")])], 0, 6, bench="X")
         chk("THE FIXED SLOT OVER A UNIVERSE (2026-10-24): X bought at 100 (candle 2) takes half the book, Y at 50 (candle 3) half the book's value at candle 2's close - the whole at candle 4 by hand, both names held, their shares of the whole; the pane's record (the rule's slots) the same, two legs; with one slot Y is not taken",
             abs(acctE["value"][4] - want4) < 1e-12 and set(acctE["held"][4]) == {"X", "Y"} and abs(sum(acctE["held"][4].values()) - (0.5 * px[4] / 100.0 + sY) / want4) < 1e-12
             and abs(btE["eq"][4] - want4) < 1e-12 and set(btE["held"][4]) == {"X", "Y"} and len(btE["legs"]) == 2 and acct1["skipped"] == 1 and len(acct1["trades"]) == 1,
@@ -1784,7 +1782,7 @@ def _selftest():
         DAY_, WK_, MO_ = XT.size_named(1, "day"), XT.size_named(1, "week"), XT.size_named(1, "month")
         sp_v = RL_v.encode({"buy": [{"while": [{"src": "close~s/1D", "what": "above", "obj": {"src": "sma:3~s/1D"}}], "exec": "next_open"}], "sell": [{"while": [{"src": "close~s/1D", "what": "below", "obj": {"src": "sma:3~s/1D"}}], "exec": "next_open"}]})
         t_in = 1792000800000000000                                   # Wednesday 2026-10-14 14:00 New York: inside its session
-        own_v = lambda res_: own_size({"strategy": "signal", "W": 21, "ticker": "", "spec": sp_v, "col": sp_v, "signalExec": "open", "side": "", "res": res_, "own": None})
+        own_v = lambda res_: own_size({"strategy": "signal", "ticker": "", "spec": sp_v, "col": sp_v, "signalExec": "open", "side": "", "res": res_, "own": None})
         e_v = XT.ended_by(cal_, t_in, DAY_)
         chk("A RUN VALUES AT ITS OWN CLOSES: a rule reading 1-day candles decides at them on a 1-hour chart and on a 1-day chart; asked to a moment inside a session its window ends at the close of the last 1-day candle ended by it (the calendar's, by hand), and asked to that close, there",
             own_v("1h") == DAY_ == own_v("1D") and run_end(cal_, t_in, DAY_) == int(e_v[1]) and run_end(cal_, int(e_v[1]), DAY_) == int(e_v[1]) and int(e_v[1]) <= t_in < int(e_v[1]) + 86400 * 10 ** 9,
@@ -1814,7 +1812,7 @@ def _selftest():
             said_a(account(full_g(), booksR, N - 1, "one"))[0] != said_a(account(read_g(["Z", "B"]), booksR, N - 1, "one"))[0])
         st3 = np.arange(0, N, 3, dtype=np.int64) * 10 ** 9
         Gv_ = {"starts": st3, "ends": st3 + 3 * 10 ** 9, "px": {"X": [px[k + 2] for k in range(0, N, 3)]}, "o": {"X": [px[k] for k in range(0, N, 3)]}}   # 4 chart candles, each made of 3 book candles
-        btB, acB = backtest(G, {"strategy": "signal", "W": 5, "ticker": "", "spec": ""}, [("X", [F(2, "BUY", 96.0, "turn"), F(5, "SELL", 99.0, "turn-exit"), F(7, "BUY", 100.0, "turn"), F(8, "SELL", 108.0, "turn-exit")])], 0, N - 1, bench="X")
+        btB, acB = backtest(G, {"strategy": "signal", "ticker": "", "spec": ""}, [("X", [F(2, "BUY", 96.0, "turn"), F(5, "SELL", 99.0, "turn-exit"), F(7, "BUY", 100.0, "turn"), F(8, "SELL", 108.0, "turn-exit")])], 0, N - 1, bench="X")
         ldB = ledger(G, btB, acB)
         btV, ldV = view(btB, G, Gv_, ldB)
         want_eq = [btB["eq"][k] for k in (2, 5, 8, 11)]
@@ -1827,20 +1825,20 @@ def _selftest():
         import base64 as _b64b, json as _jsonb
         spec_d = "rule:" + _b64b.urlsafe_b64encode(_jsonb.dumps({"buy": [{"exec": "next_open", "while": [{"src": "close~s/" + DAY_, "what": "above", "obj": {"num": 0}}]}], "sell": [{"exec": "next_open", "while": [{"src": "close~s/" + DAY_, "what": "below", "obj": {"num": 0}}]}]}).encode()).decode()
         rk = lambda sp, r_: reads_key({"strategy": "signal", "spec": sp, "res": r_})
-        chk("THE RUN'S KEY IS WHAT IT READS: a rule whose rows name 1-day candles has one key on a 1-day and on a 1-month chart; a rule reading 'as the chart' has the chart's; another strategy the chart's",
-            rk(spec_d, DAY_) == rk(spec_d, MO_) and rk(spec_u, DAY_) != rk(spec_u, MO_) and reads_key({"strategy": "netflow", "res": MO_}) == MO_, (rk(spec_d, DAY_), rk(spec_d, MO_), rk(spec_u, DAY_), rk(spec_u, MO_)))
+        chk("THE RUN'S KEY IS WHAT IT READS: a rule whose rows name 1-day candles has one key on a 1-day and on a 1-month chart; a rule reading 'as the chart' has the chart's; a value held above zero the chart's",
+            rk(spec_d, DAY_) == rk(spec_d, MO_) and rk(spec_u, DAY_) != rk(spec_u, MO_) and reads_key({"strategy": "signal", "spec": "close", "res": MO_}) == MO_, (rk(spec_d, DAY_), rk(spec_d, MO_), rk(spec_u, DAY_), rk(spec_u, MO_)))
         btI, _l = view(btB, G, G, None)
         chk("the same candles over the same span: the view is the record itself", btI["eq"] == btB["eq"] and btI["legs"] == btB["legs"] and (btI["a"], btI["b"]) == (btB["a"], btB["b"]))
         books_c = [("X", [F(2, "BUY", 96.0, "turn"), F(5, "SELL", 99.0, "turn-exit"), F(7, "BUY", 100.0, "turn"), F(8, "SELL", 108.0, "turn-exit")])]
         chart_l = {sh_: by_moments(window_legs(G, account(G, books_c, N - 1, sh_), 0, N - 1, sh_)) for sh_ in ("one", ("slots", 2))}
-        pane_l = {sh_: by_moments(view(backtest(G, {"strategy": "signal", "W": 5, "ticker": "", "spec": "r" if sh_ != "one" else ""}, books_c, 0, N - 1, bench="X")[0], G, Gv_, None)[0]["legs"]) for sh_ in ("one",)}
+        pane_l = {sh_: by_moments(view(backtest(G, {"strategy": "signal", "ticker": "", "spec": "r" if sh_ != "one" else ""}, books_c, 0, N - 1, bench="X")[0], G, Gv_, None)[0]["legs"]) for sh_ in ("one",)}
         chk("A CHART'S RUN CARRIES WHAT A CHART DRAWS: the legs a chart is answered with are the pane's record's legs read at the chart's candles, by their moments - fills, prices, gains, why - "
             "and carry no index into the book's candles, which no chart holds; one book and a book of slots alike",
             chart_l["one"] == pane_l["one"] and len(chart_l["one"]) == 2 and chart_l[("slots", 2)] == chart_l["one"]
             and not any(k_ in L_ for L_ in chart_l["one"] for k_ in ("inIdx", "outIdx")), (chart_l["one"], pane_l["one"]))
         st2 = np.arange(6, N, 3, dtype=np.int64) * 10 ** 9
         Gv2 = {"starts": st2, "ends": st2 + 3 * 10 ** 9, "px": {"X": [px[k + 2] for k in range(6, N, 3)]}, "o": {"X": [px[k] for k in range(6, N, 3)]}}   # a chart of two candles over the book's last six
-        btH, acH = backtest(G, {"strategy": "signal", "W": 5, "ticker": "", "spec": ""}, [("X", [F(4, "BUY", 100.0, "turn"), F(8, "SELL", 108.0, "turn-exit")])], 6, N - 1, bench="X")
+        btH, acH = backtest(G, {"strategy": "signal", "ticker": "", "spec": ""}, [("X", [F(4, "BUY", 100.0, "turn"), F(8, "SELL", 108.0, "turn-exit")])], 6, N - 1, bench="X")
         btW, ldW = view(btH, G, Gv2, ledger(G, btH, acH))
         chk("THE BOOK BEGINS BEFORE THE CHART (the whole history): its candles before the chart's first are before the chart (-1) - the trade bought at book candle 4 and sold at 8 is "
             "carried in, its entry before the chart, its exit the chart's first candle; the equity at the chart's two closes the book's at candles 8 and 11; the window 0..1; the ledger's buy before the chart",
@@ -1879,7 +1877,7 @@ def _selftest():
         chk("CARRIED INTO THE WINDOW (from candle 3's close): the leg keeps its own entry (100, candle 1) and says carried; only the part sold inside the window is its sale - half from 110 (where the window found it) to 95, in the window's units: -0.15 x 0.5 / 1.1",
             L(btC) == [(1, 5, 100, 95, "stop")] and btC["legs"][0].get("carried") is True and sellC == [(5, round(-0.15 * 0.5 / 1.1, 12))] and abs(ldC["resid"]) < 1e-12 and near(btC["eq"][5], 1.025 / 1.1), (L(btC), sellC))
         G["px"]["Y"] = list(px)
-        btF2, acF2 = backtest(G, {"strategy": "signal", "W": 5, "ticker": "", "spec": ""}, [("X", [F(2, "BUY", 100.0, "turn"), F(5, "SELL", 105.0, "turn-exit")]), ("Y", [F(5, "SELL", 105.0, "turn"), F(8, "BUY", 100.0, "turn-exit")])], 0, N - 1, bench="X")
+        btF2, acF2 = backtest(G, {"strategy": "signal", "ticker": "", "spec": ""}, [("X", [F(2, "BUY", 100.0, "turn"), F(5, "SELL", 105.0, "turn-exit")]), ("Y", [F(5, "SELL", 105.0, "turn"), F(8, "BUY", 100.0, "turn-exit")])], 0, N - 1, bench="X")
         ldF2 = ledger(G, btF2, acF2)
         chk("THE FLIP: the long leaves at 105 at candle 5 and the short opens there with all of it - two legs, one price, the book 1.05 x (1 + (105 - P) / 105) from there",
             L(btF2) == [(2, 5, 100, 105, "signal"), (5, 8, 105, 100, "signal")] and [x["short"] for x in btF2["legs"]] == [False, True] and near(btF2["eq"][5], 1.05 * (1 + 5 / 105))
@@ -1943,21 +1941,21 @@ def _selftest():
     chk("a horizon of a month over six candles from a month's first session (the one rule, 2026-10-14: a month back from a candle is the month holding it as it stands): at the first candle "
         "the horizon is the month before - outside the window, no value; from the second the month lies inside the window from its first session - the running worst drawdown over it, 25% from candle 4",
         m[0] is None and m[1] == 0.0 and abs(m[2] - 1 / 11) < 1e-9 and abs(m[3] - 1 / 11) < 1e-9 and abs(m[4] - 0.25) < 1e-9 and abs(m[5] - 0.25) < 1e-9, str(m))
-    import netflow_strategy as NF
-    real_mem = NF.membership
+    import rules as RL_b
+    import selection as SEL_b
+    real_names, real_load = SEL_b.universe_names, dq._load
+    spec_b = RL_b.encode({"buy": [{"while": [{"src": "close", "what": "above", "obj": {"num": 0}}], "exec": "next_open"}], "sell": [{"while": [{"src": "close", "what": "below", "obj": {"num": 0}}], "exec": "next_open"}], "universe": {"kind": "sp500"}, "slots": 1})
     try:
-        big = lambda t: []
-        big.names = ["N%d" % k for k in range(RUN_BUDGET)]                 # more names than the budget allows even for one candle
-        big.first = int(st_[0])
-        NF.membership = lambda kind="sp500": big
+        SEL_b.universe_names = lambda u: ["N%d" % k for k in range(RUN_BUDGET)]   # more names than the budget allows even for one candle
+        dq._load = lambda: {"matrix": {"starts": np.asarray([int(st_[0])], dtype=np.int64)}}
         refused = False
         try:
-            _netflow_runs({"W": 21, "res": XT.size_named(1, "day")}, None, cal, int(en_[-1]))
+            _signal_runs({"ticker": "", "spec": spec_b, "res": XT.size_named(1, "day")}, None, cal, int(en_[-1]))
         except ValueError as e:
             refused = "would decide" in str(e)
         chk("a run past the machine's budget is refused, naming its decisions", refused)
     finally:
-        NF.membership = real_mem
+        SEL_b.universe_names, dq._load = real_names, real_load
     # THE BOOK IS KEPT, AND RUNS IN THE ENGINE'S CHILD (2026-11-03): a book kept on disk is read back whole under its key and not under
     # another; a child of another family takes the book its hook gives (the engine's child's) and keeps it by the same key, computing nothing
     import scratch
@@ -2035,7 +2033,7 @@ def _selftest():
             paths.KEPT = _td / "by_code"
             globals()["_signal_runs"] = lambda cfg_, src_, cal_, end_: (made_c.append(KP_.run_code()), ([("X", [{"t": 1, "by": KP_.run_code()}])], None, "1D"))[1]
             try:
-                cfg_c = normalize({"strategy": "signal", "W": 21, "t0": None, "t1": None, "ticker": "", "spec": sp, "col": sp, "signalExec": "open", "side": "", "res": "1D", "own": None, "name": "", "benchmark": "X"})
+                cfg_c = normalize({"strategy": "signal", "t0": None, "t1": None, "ticker": "", "spec": sp, "col": sp, "signalExec": "open", "side": "", "res": "1D", "own": None, "name": "", "benchmark": "X"})
                 at_c = reads_through(own_size(cfg_c), XT.now_ns())
                 code_c[0] = "code A"
                 _RUNS.clear()
@@ -2150,6 +2148,7 @@ def _selftest():
             _t.sleep(0.02)
         globals()["RUN_LEFT_S"] = was_left
         chk("no ask left: the making stops, nothing kept", not _RUN_FLIGHT and not path_.exists() and _RUNS.get(("k", 1)) is None, (_RUN_FLIGHT, path_.exists()))
+    _rig_no_strategy_in_code(chk)
     _rig_one_rule_one_key(chk)
     _rig_run_reach(chk)
     _rig_one_cut(chk)
@@ -2232,7 +2231,7 @@ def _rig_one_cut(chk):
         """The Strategy pane's reply and a chart's for one book: {view: reply}."""
         got = {}
         for view_ in ("pane", "chart"):
-            cfg = normalize({"strategy": "signal", "W": 21, "t0": int(P[0][1]), "t1": int(P[3][2]), "ticker": "", "spec": spec_, "col": spec_, "signalExec": "open", "side": "", "res": h4, "own": None, "name": "", "benchmark": None, "view": view_})
+            cfg = normalize({"strategy": "signal", "t0": int(P[0][1]), "t1": int(P[3][2]), "ticker": "", "spec": spec_, "col": spec_, "signalExec": "open", "side": "", "res": h4, "own": None, "name": "", "benchmark": None, "view": view_})
             g0 = XT.back(cal, cfg["t0"], 2, h4 if view_ == "chart" else day)
             res_b = book_res(cal, h4, [day]) if view_ == "chart" else day
             whole, inside = names_read(books_, [], g0)
@@ -2306,7 +2305,7 @@ def _rig_run_reach(chk):
         the chart's made, the book made), the moment each made run's source was cut at in `made`."""
         XT.now_ns = lambda: int(now)
         _c.known_by = lambda t: (int(reach), None)
-        ask = lambda view: normalize({"strategy": "signal", "W": 21, "t0": None, "t1": None, "ticker": "", "spec": sp, "col": sp, "signalExec": "open", "side": "", "res": day, "own": None, "name": "", "benchmark": "X", "view": view})
+        ask = lambda view: normalize({"strategy": "signal", "t0": None, "t1": None, "ticker": "", "spec": sp, "col": sp, "signalExec": "open", "side": "", "res": day, "own": None, "name": "", "benchmark": "X", "view": view})
         n0 = len(made)
         cfg_p = ask("pane")
         _engine_run(cfg_p, reads_through(own_size(cfg_p), now))
@@ -2338,13 +2337,6 @@ def _rig_run_reach(chk):
         cut_f = made[-1]
         world[int(thu[0])] = 5.0                                      # a record changed under the pane's last close, after it ended
         g = at(thu[1] + 2 * hour, thu[1])
-        # W LEAVES EVERY KEY THAT DOES NOT READ IT: a run on one chart asked under two lookbacks its strategy never reads is one run; net-flow, which reads it, two asks
-        sp1 = RL.encode({"buy": rows("above"), "sell": rows("below")})
-        one = lambda strat_, W_: normalize({"strategy": strat_, "W": W_, "t0": None, "t1": None, "ticker": "A@2018-01-02", "spec": sp1, "col": sp1, "signalExec": "open", "side": "", "res": day, "own": None, "name": "", "benchmark": "X", "view": "chart"})
-        n_w = len(made)
-        kw = [_keyed_run(one("signal", W_), thu[1])[0] for W_ in (21, 1088)]
-        w_made = len(made) - n_w
-        nf = [one("netflow", W_) for W_ in (21, 63)]
         # THE REPLY IS KEPT BY WHAT IT READ: served's key against its run's - the run's key stubbed, the world file rewritten under it
         rk = ["run A"]
         keyed_was = globals()["_keyed_run"]
@@ -2352,13 +2344,12 @@ def _rig_run_reach(chk):
         try:
             XT.now_ns = lambda: int(thu[1] + 2 * hour)
             _c.known_by = lambda t: (int(thu[1]), None)
-            q_ = {"strategy": "signal", "W": 21, "t0": None, "t1": None, "ticker": "", "spec": sp, "col": sp, "signalExec": "open", "side": "", "res": day, "own": None, "name": "", "benchmark": None, "view": "pane"}
+            q_ = {"strategy": "signal", "t0": None, "t1": None, "ticker": "", "spec": sp, "col": sp, "signalExec": "open", "side": "", "res": day, "own": None, "name": "", "benchmark": None, "view": "pane"}
             k1 = served(dict(q_))[0]
             dq._load = lambda: {"mtime": ("rig", 5.0), "matrix": {"starts": np.asarray([0], dtype=np.int64)}, "by_t": {}, "recs": []}   # the world file rewritten, nothing it read moved
             k2 = served(dict(q_))[0]
             rk[0] = "run B"                                           # what the run read moved
             k3 = served(dict(q_))[0]
-            k3w = served(dict(q_, W=1088))[0]                         # the same ask under a lookback the signal test never reads
         finally:
             globals()["_keyed_run"] = keyed_was
     finally:
@@ -2379,8 +2370,29 @@ def _rig_run_reach(chk):
         f[:2] == (True, False) and cut_f == int(thu[1]) and g[0] is True, (f, cut_f, g))
     chk("THE REPLY IS KEPT BY WHAT IT READ: the world file rewritten with nothing the run read moved, the reply's key stands; the run's key moved, the reply's moves - its key is its run's, never the world file's version",
         k1 == k2 and k3 != k2, (k1 == k2, k3 != k2))
-    chk("W LEAVES EVERY KEY THAT DOES NOT READ IT: two signal asks differing only in the lookback W are one run (one made, one key) and one reply key; two net-flow asks differing in W, which it reads, are two",
-        kw[0] == kw[1] and w_made == 1 and k3w == k3 and nf[0] != nf[1] and nf[0]["W"] == 21, (kw[0] == kw[1], w_made, k3w == k3, nf[0] != nf[1]))
+
+def _rig_no_strategy_in_code(chk):
+    """NO STRATEGY LIVES IN THE CODE: every class deciding trades that a person's run can reach is made of what a person wrote - and a class
+    written as a strategy of its own, planted where a run reaches it, is found by name."""
+    import simulate as S_
+    got = strategies_in_code()
+
+    class Planted(S_.Strategy):                                  # a strategy written in code: its window and its members are the code's
+        def __init__(self, W, members, size):
+            self.W, self.members, self.size = W, members, size
+    Planted.__module__, Planted.__qualname__ = "simulate", "Planted"
+    S_.Planted = Planted
+
+    def planted_door(cfg):                                       # a door that runs it, as a registry entry's run path did
+        return S_.Planted(21, [], cfg["res"])
+    try:
+        red = strategies_in_code(also=[planted_door])
+    finally:
+        del S_.Planted
+    chk("NO STRATEGY LIVES IN THE CODE: every class deciding trades that the Strategy pane, a chart or a book can reach is made of a rule, a board or a chip's line, or of other strategies",
+        got == [], got)
+    chk("...RED for a strategy written in code where a run reaches it: the planted class is named", red == ["simulate.Planted"], red)
+
 
 def _rig_one_rule_one_key(chk):
     """ONE RULE, ONE KEPT BOOK (THE WRITER WRITES EVERY FACT ONE WAY): a rule sent in the page's key order and in another, its numbers written two

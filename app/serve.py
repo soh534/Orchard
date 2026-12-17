@@ -86,7 +86,7 @@ CHILDREN = (   # THE COMPUTE FAMILIES, ONE TABLE (2026-10-31; their processes a 
     ("engine", lambda p: _family(p, "/backtest", "/book")),   # /book (2026-11-03): a universe strategy's book, made and kept here - a chart's child asks for it instead of computing it under its own lock   # 2026-10-29: a run of the engine over many candles is minutes of Python - in the worker it starved every chart ask beside it
     ("candles", lambda p: _family(p, "/candles", "/gains", "/indicators", "/profile")),   # THE CANDLE FAMILY (2026-10-31, piece E): in the worker under one lock beside the page's ticks, 82 asks at once waited 3-24 s each for 0.3 s of work apiece
 )
-_NOT_THE_WORK = ("job", "b", "sb", "a", "t0", "t1", "prev", "W", "mixv", "view")   # an ask's moment, its own names and the shape of its reply: the same work asked at another moment, or drawn as another view of it (a strategy's pane and its chart read one run), goes where that work's memory is (_work_key)
+_NOT_THE_WORK = ("job", "b", "sb", "a", "t0", "t1", "prev", "mixv", "view")   # an ask's moment, its own names and the shape of its reply: the same work asked at another moment, or drawn as another view of it (a strategy's pane and its chart read one run), goes where that work's memory is (_work_key)
 
 
 def _work_key(path):
@@ -2944,7 +2944,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         # THE STRATEGY PANE'S RESULT (L3): the strategy run by the engine through the window end, its record accounted
         # (library/strategy.py; the panel and the chart draw the returned bt/ledger). Cached per config + dataset mtime.
-        # /backtest?strategy=netflow&W=21&t0=<ms>&t1=<ms>&res=1D | strategy=signal&...&ticker&spec&col&exec&own&side
+        # /backtest?strategy=signal&t0=<ms>&t1=<ms>&res=1D&ticker&spec&col&exec&own&side | strategy=mix&name&mixv&...
         if _family(self.path, "/book"):                    # THE BOOK OF A UNIVERSE STRATEGY (2026-11-03): its taken trades as the fills that made them, per instrument (strategy.book_fills) - made and kept by the engine's child, read by every chart's child and the Strategy pane alike
             from urllib.parse import urlparse, parse_qs
             import strategy as _eng
@@ -4803,8 +4803,8 @@ def _selftest():
         (p_ret, p_beta, p_ret2, grew, jobs_in, p_beta_again))
     hp3 = _Pool(lambda family: (started.append(family), (9200 + len(started), None))[1], 4)
     hp3.add("engine", 1, ready=True); hp3.add("engine", 2, ready=True); hp3.add("engine", 3, ready=True)
-    pane_w = _work_key("/backtest?strategy=mix&name=every%20sector%20pair&mixv=a1&W=126&t0=1&t1=2&res=4h&benchmark=QQQ&job=p")
-    chart_w = _work_key("/backtest?strategy=mix&name=every%20sector%20pair&mixv=a1&W=126&t0=1&t1=2&res=4h&benchmark=QQQ&view=chart&job=c")
+    pane_w = _work_key("/backtest?strategy=mix&name=every%20sector%20pair&mixv=a1&t0=1&t1=2&res=4h&benchmark=QQQ&job=p")
+    chart_w = _work_key("/backtest?strategy=mix&name=every%20sector%20pair&mixv=a1&t0=1&t1=2&res=4h&benchmark=QQQ&view=chart&job=c")
     p_pane = hp3.take("engine", pane_w, "j-pane")
     p_chart = hp3.take("engine", chart_w, "j-chart")
     p_other = hp3.take("engine", _work_key("/backtest?strategy=mix&name=another&res=4h&view=chart&job=o"), "j-other")
