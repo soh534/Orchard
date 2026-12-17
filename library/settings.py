@@ -95,22 +95,22 @@ def _hours(text, root):
     return h
 
 
-TABLE = {                  # name: (what it is when it is not given, how its words are read, what it is said to a person: .env.example's lines)
+TABLE = {                  # name: (what it is when it is not given, how its words are read, what it is said to a person: what it is and what is so without it - .env.example's lines)
     "POLYGON_API_KEY": (_NO_DEFAULT, _as_given,
-                        "The price vendor's key (Polygon.io): every price and candle the machine holds is asked of it. Without it the machine asks "
-                        "the vendor nothing and holds no prices. A key is made in your account at https://polygon.io/ (its API keys)."),
+                        "The key Orchard asks the price vendor, Polygon.io, with: make one in your account at https://polygon.io/ (its API keys). "
+                        "Without it Orchard holds no prices, and its page says so."),
     "SEC_CONTACT": (_NO_DEFAULT, _as_given,
                     "Who asks, as the SEC requires of every program that reads its EDGAR filings: a name and an e-mail address, like "
                     "SEC_CONTACT=Jane Doe jane@example.com. Without it the companies' filings (their fundamentals) are not read."),
     "LISTEN": ("127.0.0.1", _address,
-               "The address the machine's servers answer on. 127.0.0.1 is this computer only. 0.0.0.0 opens the app, with no sign-in, to "
-               "everyone on every network this computer is on."),
+               "The address Orchard's servers answer on: 127.0.0.1 is this computer only; 0.0.0.0 opens the app, with no sign-in, to "
+               "everyone on every network this computer is on. Without it, this computer only."),
     "FOLLOW": (None, _remote,
-               "The git remote whose code the machine follows: every minute it fetches it, gates a new commit and runs it. Not given, the "
+               "The git remote whose code Orchard follows: every minute it fetches it, tests a new commit and runs it. Without it, the "
                "code changes only when you change it."),
     "RING_HOURS": ("0", _hours,
-                   "How many hours of the page's use the machine keeps (the rings: what each page showed, a frame at a time, to find a fault "
-                   "after it). 0 keeps nothing."),
+                   "How many hours of the page's use Orchard keeps (what each page showed, a frame at a time, to find a fault after it). "
+                   "Without it, nothing is kept."),
 }
 NAMES = tuple(TABLE)
 EXAMPLE = ROOT / ".env.example"
@@ -180,9 +180,10 @@ def without(environ):
 
 
 def example():
-    """THE SETTINGS FILE'S EXAMPLE, WRITTEN FROM TABLE (.env.example, held equal to this by the rig): each setting's words and its line - a
+    """THE SETTINGS FILE'S EXAMPLE, WRITTEN FROM TABLE (.env.example, held equal to this by the rig): each setting's words (what it is, what is
+    so without it), its default as TABLE holds it (or none possible), and its line - a
     setting's line left empty, which is the setting not given, so a copy read as .env is the machine with nothing given and never pins a default."""
-    out = ["# The machine's settings: copy this file to .env beside it and fill in what you have. Every line is NAME=value; a line starting",
+    out = ["# Orchard's settings: copy this file to .env beside it and fill in what you have. Every line is NAME=value; a line starting",
            "# with # is a note. A setting in the environment of the process comes before this file. (Written from library/settings.py.)"]
     for name, (default, _read, words) in TABLE.items():
         out.append("")
@@ -194,7 +195,7 @@ def example():
             else:
                 line = w if not line else line + " " + w
         out.append("# " + line)
-        out.append("# Not given: %s." % ("nothing works that needs it" if default is _NO_DEFAULT else "none" if default is None else default))
+        out.append("# No default" if default is _NO_DEFAULT else "# Default: %s" % ("none" if default is None else default))
         out.append("%s=" % name)
     return "\n".join(out) + "\n"
 

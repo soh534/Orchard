@@ -1,10 +1,12 @@
 """PROVISION (2026-09-09; 2026-12-17, a first launch makes its own machine): the Python this runs in holds what the code needs, at the
 versions proven here - requirements.txt (what the code itself uses) installed with constraints.txt (the pins of everything those need) - or
 the start stops, with the package tool's own last words. Run by the supervisor at every start and at every landing, in the venv the
-starter made (app/launch.bat); a few seconds once everything is there, nothing asked of the network.
+starter made (app/launch.bat); once everything is there, pip is not run and nothing is asked of the network.
 
   1. THE PYTHON   its version is the one .python-version names (the one the pins were proven on), or nothing is installed
-  2. THE PACKAGES pip installs both lists; a failure ends here: exit 1, pip's words above it. The first time it says how much and how long
+  2. THE PACKAGES what lacks is derived (every pin of constraints.txt held at its version, which covers all requirements.txt asks: the rig
+                  holds that); nothing lacking, pip is not run at all. Else pip installs both lists; a failure ends here: exit 1, pip's words
+                  above it. The first time it says how much and how long
   3. OPTIONAL     each said as optional by what it is for, its failure said and the start going on: the CUDA build of torch where an NVIDIA
                   card is (the net trains on the CPU without it); the browser Playwright drives (the IBKR gateway's sign-in, a landing's
                   warm, the suite; the app's pages need none)
@@ -76,13 +78,12 @@ def main(root=ROOT):
         return 1
     pinned = pins(root)
     lacking = missing(pinned)
-    if lacking:
+    if lacking:                                                         # WHAT IS INSTALLED IS WHAT LACKS: nothing lacking, pip is not run, so nothing of pip's can stop a start
         say("installing %d of the %d packages Orchard uses - the first time a few minutes (about 900 MB once installed, half of it torch); "
             "later starts take seconds" % (len(lacking), len(pinned)))
-    if pip_install("-r", str(root / "requirements.txt"), "-c", str(root / "constraints.txt")) != 0:
-        say("the packages did not install (pip's words are above): the start stops here")
-        return 1
-    if lacking:
+        if pip_install("-r", str(root / "requirements.txt"), "-c", str(root / "constraints.txt")) != 0:
+            say("the packages did not install (pip's words are above): the start stops here")
+            return 1
         say("the packages are installed")
     _cuda(pinned)
     _browser()
@@ -111,6 +112,31 @@ def _browser():
         last = ((r.stdout or "") + (r.stderr or "")).strip().splitlines()[-5:]
         say("the browser Playwright drives did not install - optional: the IBKR gateway's sign-in, a landing's warm and the suite need it, the "
             "app's pages do not; the start goes on. Its words: %s" % " / ".join(last))
+
+
+def _asked_closure(root, pinned):
+    """The packages requirements.txt asks, with their extras, and all those ask in turn on this machine (markers read against this Python),
+    that constraints.txt does not pin -> [name] (read from the packages this Python holds: the rig's question, never the start's)."""
+    from packaging.requirements import Requirement
+    todo, seen, out = [], set(), []
+    for line in (Path(root) / "requirements.txt").read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line:
+            r = Requirement(line)
+            todo.append((_norm(r.name), tuple(sorted(r.extras))))
+    while todo:
+        name, extras = todo.pop()
+        if (name, extras) in seen:
+            continue
+        seen.add((name, extras))
+        if name not in pinned:
+            out.append(name)
+            continue
+        for spec in importlib.metadata.requires(name) or []:
+            r = Requirement(spec)
+            if r.marker is None or any(r.marker.evaluate({"extra": x}) for x in (extras or ("",))):
+                todo.append((_norm(r.name), tuple(sorted(r.extras))))
+    return sorted(set(out))
 
 
 def _selftest():
@@ -146,8 +172,24 @@ def _selftest():
         globals()["pip_install"] = lambda *words: calls.append(words) or 1
         code = main(root)
         check("an install that fails stops the start (exit 1) before anything optional", code == 1 and len(calls) == 1 and "-c" in calls[0], (code, calls))
+        held_pin = "packaging==%s\n" % importlib.metadata.version("packaging")
+        (root / "requirements.txt").write_text(held_pin, encoding="utf-8")
+        (root / "constraints.txt").write_text(held_pin, encoding="utf-8")
+        calls.clear()
+        optional = []
+        was_opt = globals()["_cuda"], globals()["_browser"]
+        globals()["_cuda"], globals()["_browser"] = (lambda pinned: optional.append("cuda")), (lambda: optional.append("browser"))
+        try:
+            code = main(root)
+        finally:
+            globals()["_cuda"], globals()["_browser"] = was_opt
+        check("NOTHING LACKING, NOTHING RUN: every pin held at its version, pip is not called - a pip that would fail cannot stop the start (exit 0), "
+              "and the optional parts are still looked at", code == 0 and calls == [] and optional == ["cuda", "browser"], (code, calls, optional))
     finally:
         globals()["pip_install"] = was
+    asked = _asked_closure(ROOT, pinned)
+    check("WHAT IS PINNED COVERS WHAT IS ASKED: every package requirements.txt asks, with its extras, and everything those ask on this machine "
+          "(their markers read), is pinned in constraints.txt - so 'every pin held' means nothing requirements.txt asks lacks", asked == [], asked)
     print("RESULT:", "ALL PASS" if not fails else "FAILURES: %s" % fails)
     return not fails
 
