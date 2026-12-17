@@ -86,7 +86,7 @@ CRASH_WAIT = 5.0
 STORM_N, STORM_WINDOW, STORM_PAUSE = 4, 60.0, 600.0
 FETCH_FAILING_AFTER = 3600.0
 RELOAD_EXIT = 3                                       # a child's "code changed - respawn me" (serve.py's _RELOAD_EXIT, the trader's exit between cycles)
-HALT_EXIT = 4                                         # the supervisor stopped on what a retry cannot mend, said on its console: the keeper (launch.bat) waits instead of starting it again
+HALT_EXIT = 4                                         # the supervisor's start stopped (its provision), why said on its console: the keeper (launch.bat) waits for the person instead of starting it again
 ENDED_BY_WINDOWS = 0x40010004
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
 GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/day_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/engine_chart.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
@@ -2988,7 +2988,7 @@ def _asked_rig(check):
         stopped_code, _stopped_said = ran(a_port())
     finally:
         g["provision"], g["Supervisor"] = was
-    check("A PROVISION THAT STOPPED ENDS THE START: --run exits HALT_EXIT, the keeper's word for a stop a retry cannot mend, and nothing else is started",
+    check("A PROVISION THAT STOPPED ENDS THE START: --run exits HALT_EXIT, the keeper's word to wait for the person, and nothing else is started",
           stopped_code == HALT_EXIT and reached[-1:] == ["provision stopped"], (stopped_code, reached))
     _keeper_rig(check, (ROOT / "app" / "launch.bat").read_bytes())
 

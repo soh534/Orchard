@@ -417,8 +417,9 @@ def _worker():
             if runs("candles"):
                 _candles(p)                                         # the dataset is current again: the universe's candles, a budget a pass
         except Exception as e:
-            _w["error"] = {"where": p.step or "refresh", "msg": f"{type(e).__name__}: {str(e)[:280]}", "when": _dt.datetime.now().isoformat(timespec="seconds"),
-                           "behind": getattr(e, "location", None) if isinstance(e, paths.Behind) else None}   # a location read and behind its writer: what the pass waits on
+            person = getattr(e, "waits_on_person", False) is True          # A FAILURE THAT WAITS ON A PERSON (a setting Missing or Bad: settings.py), as the error was born: carried to where a person reads it, in its own words, which were written for that person
+            _w["error"] = {"where": p.step or "refresh", "msg": str(e)[:280] if person else f"{type(e).__name__}: {str(e)[:280]}", "when": _dt.datetime.now().isoformat(timespec="seconds"),
+                           "behind": getattr(e, "location", None) if isinstance(e, paths.Behind) else None, "person": person}   # behind: a location read and behind its writer: what the pass waits on
             failed = "%s: %s: %s" % (p.step or "refresh", type(e).__name__, str(e)[:280])
             print(f"refresh {p.step} FAILED: {e}", flush=True)
         finally:
@@ -1283,11 +1284,20 @@ def _selftest():
         finally:
             ingest.sync = real_sync
         s = status(now, facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
-        if s["state"] != "failed" or "RuntimeError: Polygon 503 (rigged)" not in s["note"] or s["error"]["where"] != "sync":
+        if s["state"] != "failed" or "RuntimeError: Polygon 503 (rigged)" not in s["note"] or s["error"]["where"] != "sync" or s["error"].get("person") is not False:
             fails.append(f"raised failure: {s['state']} {s['note']} {s['error']}")
         said_raised = _rnd.failing().get("refresh", "")
         if "Polygon 503 (rigged)" not in said_raised:
             fails.append(f"A PASS THAT RAISES IS SAID AT ONCE: the refresh's round word is not failing: {_rnd.failing()}")
+        import settings as _st_p
+        ingest.sync = lambda progress=None: (_ for _ in ()).throw(_st_p.Missing("the setting RIG_KEY is not given: put RIG_KEY=... in a file (rigged)"))
+        try:
+            _worker()
+        finally:
+            ingest.sync = real_sync
+        s_p = status(now, facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
+        if s_p["state"] != "failed" or s_p["error"].get("person") is not True or not s_p["note"].startswith("sync failed: the setting RIG_KEY is not given: put RIG_KEY=... in a file (rigged)"):
+            fails.append(f"A FAILURE THAT WAITS ON A PERSON IS SAID SO: a setting Missing in the pass lands in the status with person true, in its own words (no class name): {s_p['state']} {s_p['note']} {s_p['error']}")
         # a stale sync error must not outlive a CLEAN sync: previous pass failed (HTTP 502), this pass's sync is clean but the
         # store has a hole it waits on (the worker returns before build) -> the state is the hole's ('missing'), not the old error's 'failed'
         _w["error"] = {"where": "sync", "msg": "2026-08-18: HTTP 502", "when": now.isoformat()}
