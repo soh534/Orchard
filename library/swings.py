@@ -9,7 +9,7 @@ indicators.py 2026-09-28: the structure here, the spec grammar and the evaluator
 Whole-series functions, not machines: the zigzag is hindsight by nature (drawn between CONFIRMED pivots), so it can only be
 produced over the series; the levels (ph / pl), the marks and the events are lookahead-free by construction - each pivot is used
 from the bar where it became knowable (its confirmation bar), and the level a bar is judged against is the one that could rest
-on the book from the previous close. Every walk ticks the route's job (derivations.tick) so
+on the book from the previous close, so every level could have been placed. Every walk ticks the route's job (derivations.tick) so
 a view abandoned mid-way stops it.
 """
 import math
@@ -70,7 +70,8 @@ def pivots(highs, los, thr, state=None, trace=None):
     given, is filled with the walk's end: the direction and the running extremes - the leg not yet confirmed. `trace`, when
     given (a list), receives the same three facts AFTER EVERY BAR - (direction, running high, running low) - so a reader can
     place an order at the confirmation level the walk itself will judge the next bar against.
-    PLACEABLE BY CONSTRUCTION: the level a bar is judged against is the one that could rest on the book from the previous close - the running
+    PLACEABLE BY CONSTRUCTION (nothing reads the future, and every level could be placed as an order):
+    the level a bar is judged against is the one that could rest on the book from the previous close - the running
     extreme as of the previous bar (a bar never confirms its own extreme). A SWING'S TURN SIZE IS READ AT ITS EXTREME: the size is the
     unit at the candle that made the running extreme (thr[hiI] / thr[loI], known at that candle's close), re-read only when a new
     extreme is made, so a slide's own wide candles never widen the fall it must make. The walk begins at the first candle with a unit:
@@ -87,10 +88,11 @@ def pivots(highs, los, thr, state=None, trace=None):
             continue                                       # a candle with no price or no unit is passed over: nothing without a size can be the extreme of a swing measured by one
         if hiP is None:
             hiI = loI = i; hiP = h; loP = l; hiT = loT = t   # the first candle with a unit starts the walk: its own high and low are the first extremes, its trace written below like any other's
+        # THE ORDER RESTING FROM THE PREVIOUS CLOSE IS JUDGED FIRST (placeable by construction): the extremes as of the
         # previous bar set the level, each at its own extreme's size; a bar that crosses it fills there whatever else the bar did; only
         # a bar that confirms nothing moves the running extremes
         elif d >= 0 and hiI < i and l <= hiP * (1 - hiT):
-            piv.append({"i": hiI, "px": hiP, "hi": True, "conf": i, "lvl": hiP * (1 - hiT), "thr": hiT}); d = -1; loI, loP, loT = i, l, t
+            piv.append({"i": hiI, "px": hiP, "hi": True, "conf": i, "lvl": hiP * (1 - hiT), "thr": hiT}); d = -1; loI, loP, loT = i, l, t   # lvl = the CONFIRMATION LEVEL: the price this bar had to reach
         elif d <= 0 and loI < i and h >= loP * (1 + loT):
             piv.append({"i": loI, "px": loP, "hi": False, "conf": i, "lvl": loP * (1 + loT), "thr": loT}); d = 1; hiI, hiP, hiT = i, h, t
         else:
@@ -124,7 +126,7 @@ def lines(highs, los, thr):
         arr = ph if v["hi"] else pl
         for i in range(v["conf"], N):
             arr[i] = v["px"]
-    tail = [None] * N
+    tail = [None] * N                                  # THE UNCONFIRMED LEG (nothing is shown that the visible range cannot know): from the last confirmed turn to the running extreme as of the last bar - seen, not yet a turn
     if piv and st.get("d"):
         last = piv[-1]
         ci, cp = (st["hiI"], st["hiP"]) if st["d"] > 0 else (st["loI"], st["loP"])
@@ -153,8 +155,8 @@ def fill_down(o, lvl):
 
 
 def turn_events(sw, closes, opens=None):
-    """SWING TURN as RESTING ORDERS ("the confirmation triangles are good places to long and short";
-    2026-09-13: "can't the buy orders and sell orders all be resting? because we already know the level"): +1 from an up-triangle,
+    """SWING TURN as RESTING ORDERS (the confirmation triangles are the places to buy and sell short,
+    and every order can rest, its level known in advance): +1 from an up-triangle,
     filled at the low's confirmation level (or the open through it), until the next down-triangle, filled at the high's level (or
     the open through it). Returns (sig, {bar: fill})."""
     N = len(closes); out = [None] * N; s = -1; fills = {}
@@ -301,7 +303,7 @@ def auto_scale(H, L, cl, opens, unit):
 
 
 STRUCTURES = ("swings", "sweff")                   # the structure, and a measure of it
-BASES = ("", "cl", "vw")
+BASES = ("", "cl", "vw")                           # what the swings read - the chip's own input: the highs and lows (none) | the closes (cl) | each candle's regular-session VWAP (vw)
 UNITS = ("", "atr", "wig")                         # the swing threshold's unit suffix: percent (none), x ATR, x wiggle
 GRAMMAR = "swings[cl|vw][atr|wig[N]] | sweff[cl|vw][atr|wig[N]][g(atr|wig[N]|pct)]"
 
@@ -319,7 +321,7 @@ def basis_unit(rest):
     regular-session VWAP; none = the highs and lows) and the swing's unit (atr | wig; none = percent), a wiggle's window following
     it as digits (wig63 = the last 63 candles; none = lifetime). Returns (basis, sunit, window, the rest)."""
     basis = ""
-    for b in ("cl", "vw"):
+    for b in ("cl", "vw"):                                        # WHAT THE SWINGS READ: the chip's own input
         if rest.startswith(b):
             basis, rest = b, rest[2:]
             break
@@ -383,12 +385,12 @@ def inputs(q, ps, cands):
     k = float(ps[0]) if ps else (2.0 if q["sunit"] else 3.0)
     unit = yardstick(q["sunit"], H, L, cl, q.get("swin"))
     real_hl = hasHL; ropens = [c.get("o") for c in cands]
-    Hr, Lr = H, L
+    Hr, Lr = H, L                                                # THE YARDSTICK STAYS: the wiggle and the ATR come from the real daily ranges in both views - flipping the view changes what the zigzag reads, not the size of a turn
     if q["basis"] == "cl":                                       # THE CLOSES: pivots from closes, events judged on the close (the closes-only path a group average already takes)
         hasHL = False; H = cl; L = cl
-    elif q["basis"] == "vw":
+    elif q["basis"] == "vw":                                     # THE VWAP: the candle's own - Polygon's day figure for a day and up, its trades' for an intraday candle; read like a close
         hasHL = False; cl = [c.get("vw") for c in cands]; H = cl; L = cl   # a candle with no trades has none: the walk passes over it (nothing happened)
-    opens = [c.get("o") for c in cands] if hasHL else list(cl)
+    opens = [c.get("o") for c in cands] if hasHL else list(cl)   # a CLOSES-ONLY series (a group average) fills at the close: an average has no level an order can rest on - the fill is the market-on-close
     return k, unit, H, L, cl, opens, hasHL, real_hl, ropens, Hr, Lr
 
 
@@ -399,7 +401,7 @@ def build(q, ps, cands):
     views (the per-rung views)."""
     kA = raw = rfills = None
     k, unit, H, L, cl, opens, hasHL, real_hl, ropens, Hr, Lr = inputs(q, ps, cands)
-    auto = (k == 0 and unit is not None)
+    auto = (k == 0 and unit is not None)                         # AUTO K: k = 0 on a unit = the rung in force is chosen from the past, bar by bar
     if k == 0 and unit is None:
         raise ValueError("auto k needs a unit (xATR or xwiggle): a percent threshold has no ladder to stand on")
     views = None; exit_only = {}; lisA = None
@@ -435,11 +437,11 @@ def chip(name, ps, cands):
     q = parse(name)
     S = build(q, ps, cands)
     k, cl, opens, H, L, Hr, Lr, auto, views, lisA, kA, sw, meta = (S[x] for x in ("k", "cl", "opens", "H", "L", "Hr", "Lr", "auto", "views", "lisA", "kA", "sw", "meta"))
-    if auto:
+    if auto:                                                 # THE CHIP SHOWS THE SWINGS THE READER USES: on each bar the zigzag of the size the reader listened to ON THAT BAR, stitched - not one size for the whole window (BXP 2019-10..12: a straight 1x line over a strip of losses traded on 0.5x and 0.75x turns); the dashed unconfirmed leg is the current size's
         nb = len(cl); at = lambda nm: [(views[lisA[t]]["sw"][nm][t] if lisA[t] in views else None) for t in range(nb)]
         sw = {"piv": sorted((pv for kk, v in views.items() for pv in v["sw"]["piv"] if lisA[pv["conf"]] == kk), key=lambda pv: pv["conf"]),
               "zig": at("zig"), "ph": at("ph"), "pl": at("pl"), "knownh": at("knownh"), "knownl": at("knownl"), "tail": (views[k]["sw"]["tail"] if k in views else [None] * nb)}
-    if q["entry"] == "sweff":
+    if q["entry"] == "sweff":                                # SWING EFFICIENCY: a measure of the structure just built - the same pivots the swings chip draws
         back = int(ps[1]) if len(ps) > 1 else 2
         back = max(2, back + (back % 2))                     # even, at least 2: an odd span holds an unmatched swing and reads one side of a range as a trend
         if len(ps) > 2:                                       # THE GROUND FROM A FINER ZIGZAG (2026-09-20): its size is the third number, its unit the g token (the chip's own unit without one); 0 on a unit = that zigzag under auto
@@ -459,7 +461,7 @@ def chip(name, ps, cands):
     changes = []
     if auto:
         cols["autok"] = kA                                   # the rung in force per bar; None = no scale pays (stand aside)
-        for t in range(1, len(cl)):
+        for t in range(1, len(cl)):                          # WHERE AUTO CHANGED SIZE, AND TO WHAT: one marker per change of the size the reader listens to
             if lisA[t] is not None and lisA[t - 1] is not None and lisA[t] != lisA[t - 1]:
                 changes.append({"t": t, "from": lisA[t - 1], "to": lisA[t], "label": "%g\u00d7 \u2192 %g\u00d7" % (lisA[t - 1], lisA[t])})
     return {"cols": cols, "marks": marks, "vlines": changes, "rects": [], "meta": meta}
@@ -476,6 +478,7 @@ def _selftest():
     hs = [100, 110, 121, 108, 112, 130]; ls = [99, 109, 120, 107, 111, 129]; cs_ = [100, 110, 121, 108, 112, 130]
     piv = pivots(hs, ls, 0.10)
     chk("swing pivots: bootstrap low@0 (99, conf 1: 110 >= 99*1.1), high@2 (121, conf 3), low@3 (107, conf 5)", [(v["i"], v["px"], v["hi"], v["conf"]) for v in piv] == [(0, 99, False, 1), (2, 121, True, 3), (3, 107, False, 5)], str(piv))
+    # PLACEABLE BY CONSTRUCTION: the level in force during a bar rests from the previous close
     pv_u = pivots([100, 110, 121, 108, 112, 115], [99, 109, 120, 107, 111, 114], [0.10] * 5 + [0.05])
     chk("the size is the extreme's own: with the unit dropping to 5 % ON bar 5, bar 5 (115) does not confirm the 107 low - its size is bar 3's 10 %, the level 117.7, not 112.35; the walk begins at bar 0, the first candle with a unit",
         [(v["i"], v["conf"], v["thr"]) for v in pv_u] == [(0, 1, 0.10), (2, 3, 0.10)], str(pv_u))
@@ -506,6 +509,7 @@ def _selftest():
         [(v["i"], v["px"], v["hi"], v["conf"], round(v["lvl"], 4)) for v in pv_s] == [(0, 99, False, 1, 108.9), (1, 111, True, 2, 99.9)], str(pv_s))
     chk("every pivot carries its CONFIRMATION LEVEL: the low 99 confirmed at 108.9 (+10 %), the high 121 at 108.9 (-10 %), the low 107 at 117.7",
         all(abs(v["lvl"] - w) < 1e-9 for v, w in zip(piv, (108.9, 108.9, 117.7))), str([round(v["lvl"], 3) for v in piv]))
+    # THE WIGGLE (window-free unit): the lifetime median of the day's true range over the close, gaps included
     wh = [101, 103, 102, 106, 104]; wl = [99, 101, 100, 104, 102]; wcl = [100, 102, 101, 105, 103]   # true ranges 2, 3 (103 less the prior close 100), 2, 5, 3 -> 0.02, 0.029412, 0.019802, 0.047619, 0.029126
     wg = wiggle_pct(wh, wl, wcl, min_n=1)
     chk("wiggle: the running median of every day's true range over the close, gaps included, as of each bar",
@@ -568,6 +572,7 @@ def _selftest():
     ch = [dict({"o": 100.5, "h": 101.0, "l": 99.5, "c": 100.0} if t % 2 == 0 else {"o": 101.5, "h": 102.5, "l": 101.0, "c": 102.0}, t=t, tEnd=t + 1) for t in range(300)]
     a_ch = chip("swingswig", [0], ch)
     chk("auto k stands aside when no scale pays: on a gapping chop every rung that turns loses on every swing - no rung is ever in force", all(v is None for v in a_ch["cols"]["autok"]), str(a_ch["meta"]))
+    # SWING EFFICIENCY: pivots 100 (conf bar 1), 120 (bar 3), 112 (bar 5); close 115 on bar 6 -> progress ln(1.15), ground ln(1.2) + ln(120/112) + ln(115/112) -> +0.503; nothing before three pivots are confirmed
     import math as _m
     pv = [{"px": 100, "conf": 1, "hi": False}, {"px": 120, "conf": 3, "hi": True}, {"px": 112, "conf": 5, "hi": False}]
     ef = efficiency(pv, [101, 105, 118, 119, 113, 113.5, 115], 2)
@@ -614,6 +619,7 @@ def _selftest():
     chk("trailing swings are causal: no truncation changes an already-confirmed pivot", causal)
     atr = trail_atr_pct(hs, ls, cs_)
     chk("trailing ATR% needs 5 bars, then = mean(TR/close) — causal", atr[3] is None and atr[4] is not None and abs(atr[5] - sum([(max(hs[i], cs_[i-1]) - min(ls[i], cs_[i-1])) / cs_[i] for i in range(1, 6)] + [(hs[0]-ls[0])/cs_[0]]) / 6) < 1e-12)
+    # THE WINDOWED WIGGLE: the median of true range / close over the last N candles, none until N are in
     hw = [101, 102, 101, 104, 101, 101]; lw = [99, 98, 99, 96, 99, 99]; cw = [100] * 6        # true range / close: 2 %, 4 %, 2 %, 8 %, 2 %, 2 %
     ww = wiggle_pct(hw, lw, cw, window=3)
     lw_ = wiggle_pct(hw, lw, cw, min_n=1)
@@ -629,6 +635,7 @@ def _selftest():
     chk("THE WINDOW IN THE NAME: swingswig63 = the wiggle over the last 63 candles, swingswig = lifetime; sweffwig63gwig20 carries both windows; a window on the ATR or under 2 candles refused",
         parse("swingswig63")["swin"] == 63 and parse("swingswig")["swin"] is None and parse("sweffwig63gwig20")["swin"] == 63 and parse("sweffwig63gwig20")["gwin"] == 20
         and all(bad_w), str(bad_w))
+    # THE VWAP INPUT: the chip reads each candle's own VWAP; the turn size still measures the real ranges; a candle
     # with no trades (no VWAP) is passed over by the walk - nothing happened - never read as its close
     import random as _r
     rg = _r.Random(5)

@@ -5250,7 +5250,7 @@ def _who_made_seam(chk, live_port, dev_port, own, recipe):
     r_save, r_del = ask(live_port, "/saved?do=save&name=base", recipe, machine=True), ask(live_port, "/saved?do=delete&name=base", {}, machine=True)
     r_own = ask(live_port, "/saved?do=save&name=its%20own", recipe)
     chk("...the machine's ask saving or deleting a name a person holds is refused in words, and a person's ask saving under the machine's name is refused in words that say whose it is; neither file moves",
-        r_save[0] == r_del[0] == r_own[0] == 400 and "a person's saved strategy" in r_save[1].get("error", "") and "a person's saved strategy" in r_del[1].get("error", "")
+        r_save[0] == r_del[0] == r_own[0] == 400 and "the user's saved strategy" in r_save[1].get("error", "") and "the user's saved strategy" in r_del[1].get("error", "")
         and "the machine's saved strategy" in r_own[1].get("error", "") and "another name" in r_own[1].get("error", "") and store.read_bytes() == own_bytes and bytes_of(its_store) == its_bytes,
         [r_save, r_del, r_own])
     (own / "books_2" / "b.json").write_text(json.dumps({"name": "b", "rule": "saved:its booked"}), encoding="utf-8")

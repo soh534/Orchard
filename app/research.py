@@ -520,13 +520,13 @@ def _selftest():
         chk("A RESULT IS PUBLISHED ONLY BY ITS DIGEST: a recipe changed since its judgment is refused in words; as judged, it is saved as the machine (the mark, the recipe as the body) and the ledger says it published",
             unjudged is not None and "judge it first" in unjudged and len(sv) == 1 and sv[0][0] == 7002 and sv[0][3].get("X-Orchard-Machine") == "1" and json.loads(sv[0][2]) == held
             and read_ledger()[-1]["kind"] == "published" and read_ledger()[-1]["digest"] == digest(held) and "published 'mine'" in said_published(j_, pub) and "published" in said_ledger(at), (unjudged, sv))
-        replies["/saved"] = (400, {"error": "'mine' is a person's saved strategy: the machine saves under a name of its own"})
+        replies["/saved"] = (400, {"error": "'mine' is the user's saved strategy: the machine saves under a name of its own"})
         try:
             publish(at, "mine", to=7002, log=said.append, end=at + 2 * 10 ** 10, code=CODE2)
             theirs = None
         except Refused as ex:
             theirs = str(ex)
-        chk("...the server's own refusal comes back untouched, and no published line", theirs is not None and "'mine' is a person's saved strategy: the machine saves under a name of its own" in theirs and sum(1 for x in read_ledger() if x["kind"] == "published") == 1, theirs)
+        chk("...the server's own refusal comes back untouched, and no published line", theirs is not None and "'mine' is the user's saved strategy: the machine saves under a name of its own" in theirs and sum(1 for x in read_ledger() if x["kind"] == "published") == 1, theirs)
         import io
         import contextlib
         err = io.StringIO()

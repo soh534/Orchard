@@ -7,7 +7,7 @@ Signal test's strategy chip (the buy / sell rules: library/rule_strategy.py), it
 mix (library/mix.py). NO STRATEGY LIVES IN THE CODE (2026-12-17): every strategy is one a person makes, reads, changes and saves in the
 rule editor; the registry holds only how a saved thing is run. The run reaches the data's end; the pane's window cuts it. THE ACCOUNTING IS
 PER CANDLE (2026-10-13, step 4c: one rule at every size): a grid of candles of the window's size over its stretch (the world matrix over
-the names the run traded and the benchmark). THE TRADES ARE THE BOOK'S (2026-10-18, one source for every pane: library/trades.py,
+the names the run traded and the benchmark). THE TRADES ARE THE BOOK'S (one source for every pane: library/trades.py,
 the chart's boxes read the same): the engine's fills make the trades, the book's value at each close (every trade made with all it is worth,
 one position at a time; a part given back leaves its cash beside what is held), what it holds there, the legs with their candles' moments,
 the ledger (each part its own sale; realized + open = the equity's move, resid ~ 0), the drawdowns over the calendar's units counted back
@@ -138,7 +138,7 @@ def grid(names, res, a, b, lines=None):
 
 
 def book_res(cal, chart_res, owns):
-    """THE CHART'S BOOK'S CANDLES (2026-10-24: a strategy's result is one at any chart size; since 2026-11-07 the chart's trades alone - the
+    """THE CHART'S BOOK'S CANDLES (a strategy's result is one at any chart size; since 2026-11-07 the chart's trades alone - the
     Strategy pane's run is valued at its own closes). A strategy decides at its own candles - the
     engine's walk, the finest its rows read, the chart's when they name none (rule_strategy.decision_res) - and its book is worth
     something at every close the chart can see: the book is kept at the finer of its own candles and the chart's (a mix: the finest of
@@ -211,7 +211,7 @@ def grids(whole, inside, chart_res, own, res_b, g0, first, t1, lines=None):
     once - at a 4-hour chart the 4-hour matrix over the history was fifteen minutes of minute data, twice). g0 is a chart candle's start,
     so a start at both sizes."""
     span = grid(inside, res_b, g0, t1, lines)
-    G = span if res_b == chart_res else chart_candles(chart_res, g0, t1)
+    G = span if res_b == chart_res else chart_candles(chart_res, g0, t1)   # A COARSER CHART READS NO NAME AT ITS SIZE (2026-11-04: 676 names counted again, 8 minutes, for the same run): the book is valued on its own candles, the record read at the chart's by their moments alone
     return G, concat_grids(grid(whole, own, first, g0, lines), span)
 
 
@@ -222,7 +222,7 @@ def window_on(Gb, s, e):
 
 
 def view(bt, Gb, G, led=None):
-    """THE BOOK READ AT THE CHART'S CANDLES (2026-10-24): the record kept on the book's candles (Gb) read at the chart's (G) by
+    """THE BOOK READ AT THE CHART'S CANDLES: the record kept on the book's candles (Gb) read at the chart's (G) by
     the one rule every sourced line is drawn by (candles.known_index: each chart candle carries what the book had completed by its end);
     a trade's candle is the chart candle its book candle completed in; the moments (a leg's, an event's) stay the book's own; a book candle that
     ended before the chart began is before the chart (-1, candles.known_before). The same candles over the same span: the identity.
@@ -257,7 +257,7 @@ def view(bt, Gb, G, led=None):
 
 
 def year_months(ends, eq, held, legs, a, b):
-    """THE YEARS x MONTHS GRID (2026-11-04, R1): the book's value at each month's last candle over the window [a, b] of the book's own candles, so no chart's size moves it: {years: [{year, months: 12 x (share or None), total}], gainYr, fall, medianMonth, worstMonth, upShare, trades, heldMax, heldMean, atWork}. A candle belongs to the month its end falls in, as a label for a person; an unknown value is no month and no fall; the first month is from the window's first known value. Its trades are those the values reach: entered by candle b (a trade the list holds that was opened after the values' last close is none of them - THE TRADES OF A WINDOW ARE THE FILLS BY ITS END)."""
+    """THE YEARS x MONTHS GRID (the return of every year and month): the book's value at each month's last candle over the window [a, b] of the book's own candles, so no chart's size moves it: {years: [{year, months: 12 x (share or None), total}], gainYr, fall, medianMonth, worstMonth, upShare, trades, heldMax, heldMean, atWork}. A candle belongs to the month its end falls in, as a label for a person; an unknown value is no month and no fall; the first month is from the window's first known value. Its trades are those the values reach: entered by candle b (a trade the list holds that was opened after the values' last close is none of them - THE TRADES OF A WINDOW ARE THE FILLS BY ITS END)."""
     last, start, t0, t1, peak, fall, n, work, hmax, hsum = {}, None, None, None, None, 0.0, 0, 0, 0, 0
     for i in range(a, b + 1):
         v = eq[i]
@@ -302,7 +302,7 @@ def drawdown_tracks(G, eq, a, b):
     for lbl, n, unit in HORIZONS:
         val = [None] * N; pk = [None] * N; tr = [None] * N
         run = 0.0; runPk = None; runTr = None
-        if n is None:
+        if n is None:                                                 # THE WHOLE RUN (2026-11-03, R7: on an 8.8-year run the deepest fall was missing, the curve -52.8 %, the table's longest horizon -50.8 %; the report asks for the run's deepest): one pass, its running peak
             hi = -math.inf; hiIdx = a
             for t in range(a, b + 1):
                 v = eq[t]
@@ -328,7 +328,7 @@ def drawdown_tracks(G, eq, a, b):
             while highs and highs[0] < k0:
                 highs.popleft()
             hi, hiIdx = (eq[highs[0]], highs[0]) if highs else (-math.inf, t)
-            dd = (1 - eq[t] / hi) if (eq[t] is not None and hi > 0) else 0.0
+            dd = (1 - eq[t] / hi) if (eq[t] is not None and hi > 0) else 0.0   # UNKNOWN IS NOT ZERO (2026-11-03: buy & hold -100.0% at every horizon: the candle under way has no benchmark value yet, and a null was read as a total loss): an unknown candle is no fall
             if back >= int(starts[a]):                            # the horizon lies whole inside the window
                 if dd > run:
                     run = dd; runPk = hiIdx; runTr = t
@@ -668,7 +668,7 @@ class _Turn:
 
 
 def _above_waits():
-    """A PROCESS STANDING ABOVE THIS ONE WAITS IN THE MAKINGS' COUNT (2026-12-16, THE RUNS ARE MADE BEFORE A PERSON ASKS): its want held on the
+    """A PROCESS STANDING ABOVE THIS ONE WAITS IN THE MAKINGS' COUNT (2026-12-16, A RUN IS MADE BEFORE IT IS ASKED FOR): its want held on the
     turn it waits for (kept.wanting) - for the same run, being made, or for a turn the machine's memory does not hold yet. While one does, a
     making below lets go at its next count (_Turn._say) and none below takes a turn (_turn): one rule for both reasons of a wait."""
     import kept as KP
@@ -1012,7 +1012,8 @@ def _book_keep(path, key, out):
 
 
 def book_fills(spec, chart_res):
-    """THE BOOK'S TRADES, AS THE FILLS THAT MADE THEM, PER INSTRUMENT (2026-11-03: a chart's boxes are the strategy's trades, never a signal it did not take). A strategy over a universe is ONE book: the rule
+    """THE BOOK'S TRADES, AS THE FILLS THAT MADE THEM, PER INSTRUMENT (every trade that happened -
+    a chart's boxes are the strategy's trades, never a signal it did not take). A strategy over a universe is ONE book: the rule
     run on every instrument of it (_engine_run) and the slot account over them all (account / trades.value_slots: a signal with no free slot
     not taken), through the data's end, at the strategy's own candles (rule_strategy.decision_res - the finest its rows read, the chart's
     when they name none - so a rule whose rows name their candles has one book for every chart size). -> {instruments: every name the rule
@@ -1039,7 +1040,7 @@ def book_fills(spec, chart_res):
         return hit
     import derivations as D
     job = D.current()
-    while True:
+    while True:                                                      # ONE BOOK AT A TIME PER KEY (2026-11-03: five asks of one book, each made anew in the engine's child): the first ask makes it, the others wait on it, then read it
         with _FLIGHT_LOCK:
             hit = _BOOKS.get(key)
             if hit is not None:
@@ -1112,7 +1113,7 @@ def account(G, books, b, shares="one"):
     candles through b -> {trades (trades.on_candles, each with its worth when it opened), value (the book's value at each close), held
     (what it holds there), closes (the prices it is marked at), skipped (the signals the book did not take)}. `shares`: "one" - one book,
     one position at a time (a rotation among names is one book); ("slots", N) - one book over a universe holding up to N names, 1/N of its
-    value per position, a signal with no free slot not taken (trades.value_slots); "chosen" - one book holding every name at the share its order was decided at (trades.value_shares, the 2026-11-05 board)."""
+    value per position, a signal with no free slot not taken (trades.value_slots); "chosen" - one book holding every name at the share its order was decided at (trades.value_shares, the board)."""
     n = b + 1
     closes = T.closes_of({tk: G["px"].get(tk) for tk, _f in books}, n)   # each name's closes on the grid, read once as its Closes: the trades, the valuation and the window's results read them
     oc = T.on_candles(books, G["starts"][:n], G["ends"][:n], closes)
@@ -1193,7 +1194,7 @@ def window_legs(G, acct, a, b, shares):
     grid's last candle - the account is the engine's fills cut at the window's end (_reply's one cut), so the Strategy pane's list and a
     chart's boxes are one list - each as the pane and a chart list it (_leg). A trade still held at the end is marked where the VALUES end,
     candle b's close (a mark is a value: A RUN VALUES AT ITS OWN CLOSES); one opened after b has no mark yet. A book at chosen shares adds
-    each row's number (2026-11-05): what the trade added to the whole over the values' window, in points of the book's gain there
+    each row's number: what the trade added to the whole over the values' window, in points of the book's gain there
     (the ledger's own reckoning; nothing for a trade the values do not reach), and the share it held."""
     win = listed(acct, a)
     legs = [_leg(G, _marked_at(x["trade"], acct, b) if x["trade"]["held"] > 0 else x["trade"], a) for x in win]
@@ -1292,6 +1293,7 @@ def ledger(G, bt, acct):
         t_, side = x["trade"], x["trade"]["side"]
         k = row[id(t_)]                                                # a trade the values reach is in the list (in_window over a..b inside a..its end): a miss raises
         L = bt["legs"][k]
+        # WHAT A BUY COMMITTED: all the book was worth when it opened - its share of the portfolio (1, a short -1) and
         # the value that came to, in the ledger's own unit (a share of the starting stake, like `pnl`)
         ev.append({"idx": t_["a"], "kind": "buy", "tk": t_["key"], "at": L["inT"], "price": t_["p0"], "leg": k, "carried": bool(L.get("carried")),
                    "w": float(side), "cost": side * x["e0"], "short": side < 0})
@@ -1334,7 +1336,7 @@ def metadata():
 
 
 def run_end(cal, t1, own):
-    """A RUN'S WINDOW ENDS AT ITS OWN LAST CLOSE (2026-11-07): the end of the last candle of `own` (the size it decides at) ended
+    """A RUN'S WINDOW ENDS AT ITS OWN LAST CLOSE: the end of the last candle of `own` (the size it decides at) ended
     by t1 - by the moment the market's data reaches, when t1 lies past it (candles.under_way: a candle whose end the data has not reached is
     under way) - never the chart's candles, never the candle under way."""
     e = XT.ended_by(cal, min(int(t1), int(_c.known_by(XT.now_ns())[0])), own)
@@ -1374,9 +1376,9 @@ def normalize(cfg):
     named = {k: f(cfg[k]) for k, f in (("spec", I.resolve), ("col", I._named)) if k in cfg}
     if cfg.get("view", "pane") not in ("pane", "chart"):
         raise ValueError("a run is the Strategy pane's (view=pane) or a chart's trades (view=chart), not %r" % cfg.get("view"))
-    if cfg.get("view") == "chart":
+    if cfg.get("view") == "chart":                                # THE CHART'S TRADES (on 1-minute candles the boxes may keep updating): through the data as it stands, the book at the chart's closes (book_res) - its boxes as they were, its values (each box's mark) at the chart's closes through the window's end
         return dict(cfg, t0=t0, t1=t1, valued=t1, view="chart", **named)
-    own = own_size(dict(cfg, **named))
+    own = own_size(dict(cfg, **named))                         # A RUN VALUES AT ITS OWN CLOSES (2026-11-07: the Strategy pane's equity moved more often than its run decides): its values end at the close of the last candle it decides at ended by the window's end (by now, at the live edge) - never the chart's candles, never the candle under way
     t0, valued = run_start(cal, t0, own), run_end(cal, t1, own)   # ...and start at the close of the last of them ended by its start, the mirror of its end (2026-11-07): the pane measures from the last value known when the window begins
     if t0 > valued:
         raise ValueError("the window ends before the first close of the %s candles it decides at" % XT.words(own))   # A RUN IS KEPT BY WHAT IT READS (2026-11-04): a saved line's name expanded here, where every key of a run is made from (a column is a line's or a rule's: the rule's own is the spec's)
@@ -1420,7 +1422,7 @@ def beside_read(reads, names, sizes, through):
 
 def asked(q):
     """A /backtest ASK AS THE RUN READS IT: its parsed query ({name: [values]}) -> the config served() is made from. The one reading of the
-    ask: the server's route and the machine's maker (app/maker.py, the runs made before a person asks) read it here, so both reach one run by one key."""
+    ask: the server's route and the machine's maker (app/maker.py, runs made before they are asked for) read it here, so both reach one run by one key."""
     g1 = lambda k, d=None: (q.get(k) or [d])[0]
     t0, t1 = XT.window_asked(q)                                     # THE PANE'S WINDOW IS TWO MOMENTS (step 4c): t0= / t1= epoch ms, at the candle size res=
     if not g1("res"):
@@ -1473,7 +1475,7 @@ def _served(cfg):
     bench = cfg["ticker"] if cfg["strategy"] == "signal" and cfg["ticker"] else bench_id
     beside = ([cfg["ticker"]] if cfg.get("ticker") else []) + ([bench] if bench else [])
     g0 = XT.back(cal, cfg["t0"], 2, cfg["res"] if cfg["view"] == "chart" else own)   # the candle before the window's first: the position held there is priced from it - the pane's at its own candles, so no candle of its own is cut where the history meets the span
-    res_b = book_res(cal, cfg["res"], [own]) if cfg["view"] == "chart" else own
+    res_b = book_res(cal, cfg["res"], [own]) if cfg["view"] == "chart" else own   # THE BOOK'S CANDLES: the Strategy pane's its own (valued at its own closes, read at the chart's candles by view - flat between them); a chart's trades the finer of its own and the chart's (2026-10-24), its boxes following the chart's candles
     whole, inside = names_read(books, beside, g0)
     key = ("reply", json.dumps(cfg, sort_keys=True, default=str), rkey,
            beside_read([_run_reads(_run_cfg(cfg))], set(whole) | set(inside) | set(beside), {res_b} if cfg["view"] == "pane" else {cfg["res"], res_b}, cfg["t1"]))
@@ -1484,7 +1486,7 @@ def _reply(cfg, strat, cal, ds, books, halted, own, bench, g0, res_b, whole, ins
     """The reply served() keeps, made from its run (served)."""
     G, Gb = grids(whole, inside, cfg["res"], own, res_b, g0, int(ds["matrix"]["starts"][0]), cfg["t1"], _lineage_lines(cfg))   # the chart's candles (the view, the pane's span) and the book's (its own over the history, the finer inside the span)
     if cfg["view"] == "pane":
-        G = Gb
+        G = Gb                                                      # THE PANE'S RUN LIVES IN ITS OWN CANDLES: its record at its own closes, read at no chart's - a chart's candles never complete its last
     starts, ends = G["starts"], G["ends"]
     if not len(starts):
         raise ValueError("no candles of %s in the window" % XT.words(cfg["res"]))
@@ -1535,7 +1537,7 @@ def _reply(cfg, strat, cal, ds, books, halted, own, bench, g0, res_b, whole, ins
 
 
 def by_instrument(legs, pnl):
-    """EVERY NAME THE WINDOW'S TRADES HELD (2026-11-04, R4: the stack shows the clusters alive now, while 266 of the 818 were
+    """EVERY NAME THE WINDOW'S TRADES HELD (2026-11-04: the stack shows the clusters alive now, while 266 of the 818 were
     ever held): per instrument its trades, those still open, those closed with a gain, its trades' gains compounded (%) and what they added
     to the book (% of its value at the window's start: the ledger's own figures, summed), largest first. A trade with no known gain counts
     as a trade and moves neither figure."""
@@ -1569,7 +1571,8 @@ def _lineage_clustering(cfg, legs):
 
 
 def bench_of(cfg, ds):
-    """THE BENCHMARK IS A SECURITY, BY ITS ID (2026-10-25: SPY or QQQ; 2026-11-10): the security the ask names (benchmark=<its id>), held outright over the run's window (held_outright); an ask naming
+    """THE BENCHMARK IS A SECURITY, BY ITS ID (SPY, QQQ or a name
+    the strategy trades): the security the ask names (benchmark=<its id>), held outright over the run's window (held_outright); an ask naming
     none has no benchmark line. A ticker names whoever holds it today - a mix held APC, whose ticker is another security's since
     2026-02-12, and VIAC, whose ticker nobody holds - so the ask carries the id the run's own names are; the page names SPY and QQQ through
     the ids holding them, as every chart. A FIELD NEVER CHANGES WHAT IT MEANS: the id is a field of its own, and the old one (bench=<a
@@ -1584,7 +1587,8 @@ def bench_of(cfg, ds):
 
 def held_outright(G, name, a, b):
     """THE BENCHMARK, A SECURITY HELD OUTRIGHT OVER THE WINDOW (2026-10-25; one line for every run, 2026-11-10): its value per candle of G
-    from the first candle in a..b with its price (a name listed after the window began starts there), each candle's close over that one; a candle beginning once its life has ended stands at its last
+    from the first candle in a..b with its price (a name listed after the window began starts there - 2026-09-13: buy and hold was
+    sometimes missing), each candle's close over that one; a candle beginning once its life has ended stands at its last
     close (cash at the last close: the closing auction the matcher closes a position at, matcher.last_close); a candle
     of its life with no close is not known. -> (the values, the first candle) - (all None, None) when no candle of the window has its price."""
     eq = [None] * len(G["starts"])
@@ -1737,6 +1741,7 @@ def _selftest():
     real_dd = globals()["drawdown_tracks"]
     globals()["drawdown_tracks"] = lambda G_, eq, a, b: {lbl: {"val": [None] * len(eq), "pk": [None] * len(eq), "tr": [None] * len(eq)} for lbl, _n, _u in HORIZONS}   # the rig's candles lie on no calendar: the horizons are rigged apart below
 
+    # THE SEAM OF THE TWO READERS (the pane's run at its own candles, a chart's trades at the chart's - one engine's fills): every leg the coarse book closed equals the fine book's in its moments, prices and parts; an open leg in its entry
     Gc = {"starts": G["starts"][0::2], "ends": G["ends"][1::2], "px": {"X": list(px[1::2])}, "o": {"X": list(px[0::2])}}   # the coarse candles: two fine ones each
     seam_f = [F(3, "BUY", 110.0, "turn"), F(7, "SELL", 108.0, "turn-exit"), F(9, "BUY", 100.0, "turn")]   # each inside a coarse candle
     cfg_s = {"strategy": "signal", "ticker": "", "spec": ""}
@@ -1767,6 +1772,7 @@ def _selftest():
             abs(acctE["value"][4] - want4) < 1e-12 and set(acctE["held"][4]) == {"X", "Y"} and abs(sum(acctE["held"][4].values()) - (0.5 * px[4] / 100.0 + sY) / want4) < 1e-12
             and abs(btE["eq"][4] - want4) < 1e-12 and set(btE["held"][4]) == {"X", "Y"} and len(btE["legs"]) == 2 and acct1["skipped"] == 1 and len(acct1["trades"]) == 1,
             (acctE["value"], acctE["held"][4], btE["eq"][4], btE["held"][4], acct1["skipped"]))
+        # THE BOOK'S OWN CANDLES, READ AT THE CHART'S, by hand
         DAY_, WK_, MO_ = XT.size_named(1, "day"), XT.size_named(1, "week"), XT.size_named(1, "month")
         cal_ = XT.Calendar.xnys()
         refused_b = False
@@ -1777,6 +1783,7 @@ def _selftest():
         chk("THE BOOK'S CANDLES: a strategy deciding at 1-day candles keeps them on a 1-month chart; one deciding at 1-week candles is valued at a 1-day chart's closes; a mix of both at the day; weeks on a month chart refused",
             book_res(cal_, MO_, [DAY_]) == DAY_ and book_res(cal_, DAY_, [WK_]) == DAY_ and book_res(cal_, MO_, [DAY_, WK_]) == DAY_ and refused_b,
             (book_res(cal_, MO_, [DAY_]), book_res(cal_, DAY_, [WK_]), refused_b))
+        # A RUN VALUES AT ITS OWN CLOSES: the Strategy pane's run; the chart's trades keep the book above
         import rules as RL_v
         cal_ = XT.Calendar.xnys()
         DAY_, WK_, MO_ = XT.size_named(1, "day"), XT.size_named(1, "week"), XT.size_named(1, "month")
@@ -1884,6 +1891,7 @@ def _selftest():
             and near(btF2["eq"][6], 1.05 * (1 + 1 / 105)) and abs(ldF2["resid"]) < 1e-12, (L(btF2), btF2["eq"][:9]))
         sl = _slice(btJ, 2, 6)
         chk("the window's slice: arrays cut to the window, the legs' indexes relative, the moments kept", len(sl["eq"]) == 5 and sl["legs"][0]["inIdx"] == 0 and sl["legs"][0]["outIdx"] == 3 and sl["legs"][0]["inT"] == 2000 and sl["a"] == 0 and sl["b"] == 4)
+        # THE SEAM: the chart's boxes and the pane's legs are the same trades - the one source read by both
         import engine_chart as _ec
         acP = account(G, [("X", [F(1, "BUY", 100.0, "turn"), F(3, "SELL", 110.0, "tp1", 0.5), F(5, "SELL", 95.0, "trail", 0.5)])], N - 1)
         box = [_ec.rect_of(t, acP["closes"][t["key"]]) for t in acP["trades"]]
@@ -2540,9 +2548,9 @@ print("OUT " + json.dumps({"secs": secs, "end": time.time(), "pid": os.getpid()}
 
 
 def _rig_gives_way(chk):
-    """THE MACHINE'S WORK GIVES WAY IN THE MAKINGS' COUNT (2026-12-16, THE RUNS ARE MADE BEFORE A PERSON ASKS), two real processes a try, every try
+    """THE MACHINE'S WORK GIVES WAY IN THE MAKINGS' COUNT (2026-12-16, A RUN IS MADE BEFORE IT IS ASKED FOR), two real processes a try, every try
     at once, each on a hand computer of its own (its count, its record, its runs): a making standing below (a session's own, 0.25 s a step)
-    caught with steps left when a process above it (a person's) asks - (a) the same run, (b) another run with the count full (a record whose peak
+    caught with steps left when a process above it (the user's) asks - (a) the same run, (b) another run with the count full (a record whose peak
     no free memory holds) - lets go at its next count, takes no turn while the one above waits, and the one above is answered no later than
     alone (beside the same load) plus one COUNT_EVERY, one poll and the one below's step; (c) of equal standing, nobody gives way."""
     import os
