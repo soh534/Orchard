@@ -5,8 +5,8 @@ the matrix, labels and splits as dates derived from the facts' moments, earn as 
 the one accessor's numbers (real units, every known split applied). Every universe is a FILTER computed here, at query time, and cached;
 the caches start afresh when the matrix changes. The browser is a pure consumer: it asks for a universe's membership, never a price array.
 
-THE WORLD AS IT STOOD AT A MOMENT (2026-10-08: model the world, then make wrong impossible; a moment since 2026-10-12;
-A VALUE since 2026-10-26): world_at(t) is the world as known at the moment t - the sessions CLOSED by t (a trading day's facts are
+THE WORLD AS IT STOOD AT A MOMENT (model the world, then make wrong impossible; a moment, handed
+down as A VALUE): world_at(t) is the world as known at the moment t - the sessions CLOSED by t (a trading day's facts are
 known at its close), a security listed later does not exist, each record's cells end there, only the splits, ticker labels and earnings
 releases known by then apply - a cell is put back in the units of that moment by dividing out the splits after it - and the
 one-tile-per-issuer choice is made from what had traded by then. It is HANDED DOWN as a value by the reader that owns the moment (a
@@ -70,7 +70,7 @@ def _cache(ds, name):
 WORLD_WRAPPERS = {"BIL", "SHY", "IEF", "TLT", "TIP", "LQD", "HYG", "FXY", "FXE", "FXB", "IBIT"}   # rates ladder + credit + currencies + spot BTC: atoms by necessity (world_hierarchy.md)
 WORLD_EXCLUDE = {"DBA", "DBB", "DBC", "PDBC", "IAU"}   # multi-asset baskets + the duplicate gold trust: the aggregate must FORM, never be imported
 SECTOR_FUNDS = {"XLK": "technology", "XLV": "health care", "XLF": "financials", "XLY": "consumer discretionary", "XLC": "communication services", "XLI": "industrials", "XLP": "consumer staples", "XLE": "energy", "XLU": "utilities", "XLRE": "real estate", "XLB": "materials"}   # the eleven Select Sector funds, each one sector of the S&P 500 and its words (the sector stack reads them, 2026-11-05): a name match would also catch their leveraged and income cousins
-MACRO_FAMILY = {
+MACRO_FAMILY = {                                   # the macro atoms' FAMILIES (the reference assets read at a glance) — ink on the co-move pane, never a clustering input; the roster is exactly WORLD_WRAPPERS + the single-asset commodity ETVs
     "BIL": "rates", "SHY": "rates", "IEF": "rates", "TLT": "rates", "TIP": "rates",
     "LQD": "credit", "HYG": "credit",
     "FXE": "fx", "FXY": "fx", "FXB": "fx",
@@ -84,7 +84,7 @@ META_KEYS = ("t", "label", "holder", "name", "sector", "sector_src", "gics", "si
 
 def _load():
     """THE WORLD AS IT STANDS: the whole dataset, every fact the store holds now. A reader that needs the world as known at a moment asks
-    world_at(t) and hands what it is given to everything it reads (2026-10-26: a fact is derived where it is born, never handed
+    world_at(t) and hands what it is given to everything it reads (a fact is derived where it is born, never handed
     in by the room it is called from - the ambient as-of block that once switched this call is gone). THE INSTANCE'S MOMENT BOUNDS EVERY
     READ: the matrix is loaded through now (world.held_through), and when the world laid slots that ended after now - an instance whose
     clock stands before the world's last candle, or that knows a split after now - the world as it stands IS the world as of now
@@ -304,7 +304,7 @@ def _primaries(w):
 
 
 def _view(full, t):
-    """THE WORLD AS OF THE MOMENT t AS A VIEW (2026-10-29): the one world read through the
+    """THE WORLD AS OF THE MOMENT t AS A VIEW (what is seen is what is expected): the one world read through the
     moment. Its slots are those closed by t (a trading day's facts are known at its close); its records are the one world's listed by
     then, each read through the moment (RecordAsOf); its membership is the one world's, truncated (world.members_of); its caches are its
     own. Nothing is copied record by record: a walk over every slot of the cut pays milliseconds a moment, not a fifth of a second (the
@@ -517,7 +517,7 @@ def _loaded(mt):
     return _ds
 
 
-UNIVERSE_WORDS = {"sp500": "S&P 500", "sp500macro": "S&P 500 + macro", "world": "World", "sectorfunds": "the sector funds"}
+UNIVERSE_WORDS = {"sp500": "S&P 500", "sp500macro": "S&P 500 + macro", "world": "World", "sectorfunds": "the sector funds"}   # THE UNIVERSES' WORDS (2026-11-03: a line read 'its book runs on the lifelong clusters of sp500macro'): the server's lines say these; the page's dropdowns the same (a rig at the seam, the suite's S&P 500 + macro step)
 UNIVERSES = ("sp500", "sp500macro", "world", "sectorfunds")        # THE TREEMAP'S UNIVERSES (2026-10-20 in rules; here since 2026-11-03, the one owner): the sets umask decides membership in - what a strategy trades, and the names the universes' cube holds at every size (world.universe_names)
 FLOOR = 50e6                                       # THE UNIVERSE'S DOLLAR-VOLUME FLOOR (one constant, 2026-10-03): a name is a member on a day its trailing dollar volume clears it
 
@@ -601,9 +601,9 @@ def umask(ds, m, kind, floor):
         return np.ones(w, dtype=bool)
     if kind == "sp500":
         return _sp_mask(ds, m)
-    if kind == "sectorfunds":
+    if kind == "sectorfunds":                                    # THE SECTOR FUNDS (for their pairs): a named family, each a member for its whole life
         return np.full(w, listed(m, SECTOR_FUNDS), dtype=bool)
-    if kind == "sp500macro":
+    if kind == "sp500macro":                                     # S&P 500 + MACRO: the index's members on the day, plus the 24 macro instruments (MACRO_FAMILY) for their whole life - the small stock set with the world's reference assets beside it
         return np.ones(w, dtype=bool) if listed(m, MACRO_FAMILY) else _sp_mask(ds, m)
     # expanded = the "what's growing" cross-asset detector universe:
     #   - STOCKS (common stock, ADR): liquid — trailing-63d median $-vol >= floor. The floor is how
@@ -629,9 +629,11 @@ def umask(ds, m, kind, floor):
     if hit is not None:
         return hit
     if kind == "world":
+        # THE WORLD UNIVERSE (world_hierarchy.md): the atoms of the measured
         # macro hierarchy. expanded's members (stocks on the floor + curated single-commodity ETVs)
         # PLUS the non-equity wrappers the type filter excluded (rates ladder, credit, currencies,
         # spot bitcoin — atoms by necessity: no finer US-listed decomposition exists), MINUS the
+        # multi-asset baskets (a basket that averages away independent variation is
         # someone else's precomputed cut — the aggregate should FORM in the clustering, not be
         # imported; IAU is a duplicate wrapper of the same atom GLD).
         if listed(m, WORLD_EXCLUDE):
@@ -811,7 +813,7 @@ def carrier_of(ticker, ds=None):
 
 
 def resolve(text):
-    """THE TYPED NAME (2026-10-08): inside, a security is its permanent id and a ticker is exact - Polygon's are case-sensitive
+    """THE TYPED NAME: inside, a security is its permanent id and a ticker is exact - Polygon's are case-sensitive
     (a lowercase letter marks a kind: CpN is Citigroup's preferred N, CPN was Calpine; r a right, w when-issued) - so text a person
     types becomes a security HERE and nowhere else: a permanent id as itself; else the security holding the ticker typed exactly, else
     its upper case ("aapl" is Apple, "cpn" Calpine, "CpN" Citigroup's); else the one that carried it last (BBBY is Beyond's - a fund holds FB now, so FB is not Meta); None when none

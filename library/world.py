@@ -1,4 +1,5 @@
-"""THE WORLD (2026-10-12, the world program's step 1).
+"""THE WORLD (no assumption about a time duration: clustering on 1-minute or 15-minute candles and colouring 30-minute returns are one
+rule, the world modelled as it is, never by the day).
 
 THE SECURITIES AND THEIR FACTS, BY MOMENT (facts.json): one record per security - its permanent id (identity.permanent_id), the tickers
 it carried as stretches of moments, its splits as moments (the start of the trading day a split applies from), its S&P membership as
@@ -725,7 +726,7 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
         if not holder or ref is None or ref.get("active") is False:            # a security that no longer holds its ticker, or a ticker with no live listing, whose reply is about whoever held it before (AT, Atlantic Power's name on a new ETF): its facts are the ledger's answers, by date; nothing keyed by the ticker is the holder's
             idf = R.get("facts") or {}
             ref = {"name": idf.get("name"), "type": idf.get("type"), "sic": idf.get("sic"), "cik": idf.get("cik"), "weighted_shares": idf.get("wshares"), "class_shares": idf.get("shares")}
-        alive = listed
+        alive = listed                                                         # THE LIFE IS OPEN TO THE RIGHT WHILE THE REFERENCE LISTS THE SECURITY ON AN EXCHANGE (2026-10-13; 2026-11-04: a move off the exchanges ends it, cash at the last exchange close): the reference record's `active` (the newest statement's: the detail endpoint answered - a delisted name's does not; the ingest re-checks an active name every FACTS_REFRESH_DAYS); a holder the store has no statement for is taken as living; a security whose ticker a later one carries has ended
         split_spans = XT.stretches(cal, [(first, first) for first, _f in R["splits"]])
         out.append({"t": t, "holder": holder, "absorbed": R["absorbed"], **_said(label, holder, ref, cal),
                     "gics": str(meta.at[the_set["written"][t].sym, "GICS Sector"]) if t in the_set["written"] else None,
@@ -1626,7 +1627,7 @@ MEMBERS_READ = ("t", "holder", "label", "labels", "kind", "type", "sp", "first",
 
 
 def members_code():
-    """The code a membership is made by: the rule's functions, never the rest of the dataset's module (a function added to it made them all again, 27 s at the first menu ask, 2026-11-05).
+    """The code a membership is made by: the rule's functions, never the rest of the dataset's module (a function added to it made them all again, 27 s at a first menu ask, 2026-11-05).
     A release says it at its start (serve.py's /landing?do=page), so the disk line names the files no release that runs reads (held_files, releases.codes)."""
     import kept
     return kept.code_id(_members_made, follow=True, also=("world", "dataset_query"))
@@ -1773,7 +1774,7 @@ def _members_unread_selftest(chk):
 
 
 def keep_members(log=print):
-    """EVERY UNIVERSE'S MEMBERSHIP MADE BEFORE A READER ASKS (2026-11-05: at 01:38 the first menu ask stood 27 s making them): the refresh's, each time a world stands. Kept already, this only hashes what it read."""
+    """EVERY UNIVERSE'S MEMBERSHIP MADE BEFORE A READER ASKS (2026-11-05: at 01:38 a first menu ask stood 27 s making them): the refresh's, each time a world stands. Kept already, this only hashes what it read."""
     import dataset_query as dq
     ds = dq._load()
     if ds["matrix"] is None:
@@ -1903,7 +1904,7 @@ def _bounding(f, open_):
     return st[:-1] + [s[:2] for s in st[-1:]] if open_ else st
 
 
-MACHINE_ROOM = 100 * 10 ** 9
+MACHINE_ROOM = 100 * 10 ** 9                             # bytes a lay leaves free on the disk: the machine's room to keep writing its store, its logs and the archive. A lay that would leave less is not started. Said here and nowhere else.
 
 
 class NoRoom(Exception):
@@ -2001,7 +2002,7 @@ def _unsaid(work, step=None):
 
 
 def _keep_cube(size, log, hold, said, R):
-    """THE UNIVERSES' CUBE AT A SIZE, KEPT CURRENT (2026-11-03: the market-wide table at every candle size - a lifelong cluster's line at
+    """THE UNIVERSES' CUBE AT A SIZE, KEPT CURRENT (the market-wide table at every candle size - a lifelong cluster's line at
     a size other than the kept matrix's read its members file by file, minutes a stack). Laid once over the slots of the one cut from the
     facts' start through the calendar's end (every part of the trading day; an ask's parts are among them), one row per name the universes
     ever held (universe_names) with room for names that join; then CONTINUED IN PLACE at every call, the json last: the slots settled since
@@ -2610,7 +2611,7 @@ def matrix(ds, kind, floor, size, a, b, parts, ids=None, flow=False):
                 want(size)                                             # no cube at this size yet, and a stretch inside what the world holds with slots asked: the data refresh lays one. A READ FOR NAMED IDS MARKS NOTHING: it needs those names' candles, not the universe
             fields = FIELDS + (("mfv", "lit") if flow else ())
             cells = np.full((len(recs), len(starts), len(fields)), np.nan)
-            in_cube = cube_slots(C, starts, ends, b)
+            in_cube = cube_slots(C, starts, ends, b)                         # A NAME THE CUBE HOLDS IS READ FROM THE CUBE, WHOEVER IS ASKED BESIDE IT (2026-11-04: a kept book's read at 4-hour candles took 161 s): the view is all or nothing, and a book's ask carries its benchmark, which no universe holds - one such name sent all 672 to the accessor, one by one
             tb = {}
             if b > int(mx["ends"][-1]) and len(starts):                    # the stretch reaches the session under way: every name's tail asked at once (candles.live_ahead), then read
                 candles.live_ahead(names, size)

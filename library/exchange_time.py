@@ -23,8 +23,8 @@ stores, the trader, the server). ONE source for every exchange-time fact:
                 candles at once, and for the candle holding one moment, read from the calendar's own table (each candle computed once).
   words         a size as a person says it ('15m' -> '15 minutes').
 
-Nothing else in the code may compute an exchange-time offset, a session's hours, a holiday, a week or a month (the 2026-10-02 rule:
-the layer that owns a fact is extended, never copied beside).
+Nothing else in the code may compute an exchange-time offset, a session's hours, a holiday, a week or a month (the
+layer that owns a fact is extended, never copied beside).
 
 Run: python exchange_time.py"""
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
@@ -93,7 +93,7 @@ class Calendar:
                 for s, r in sch.iterrows():
                     date = s.strftime("%Y-%m-%d")
                     nxt = (dt.date.fromisoformat(date) + dt.timedelta(days=1)).isoformat()
-                    rows.append((date, et(date, "00:00"), inst(r["open"]), inst(r["close"]), et(nxt, "00:00")))
+                    rows.append((date, et(date, "00:00"), inst(r["open"]), inst(r["close"]), et(nxt, "00:00")))   # A TRADING DAY IS ITS WHOLE DATE IN NEW YORK TIME (a 1-day candle's data is there at 00:00:00 the next day): the pre-market from midnight to the open, the after-hours from the close to the next midnight - every trade Polygon reports on a date belongs to it (prints at 03:59 and 20:00-20:12 exist: 39 of 9.9 million minutes)
                 _XNYS.append(Calendar(rows))
             return _XNYS[0]
 
@@ -166,7 +166,7 @@ _SIZE_RX = None
 
 
 class Unit:
-    """ONE UNIT OF THE EXCHANGE'S TIME (2026-10-11: a candle's size is only a parameter value - the units are defined here and
+    """ONE UNIT OF THE EXCHANGE'S TIME (a candle's size is only a parameter value - the units are defined here and
     nowhere else). A unit is either a fixed length counted inside a part of the trading day (`length` nanoseconds) or a stretch of the
     calendar made of whole trading days (`days`: which trading days belong to one unit). `within`: the stretch an n-unit candle's count
     starts from - n units are counted from its start and its end cuts the last one short."""
@@ -333,9 +333,11 @@ def _groups(cal, unit, n):
 
 
 # ---------------------------------------------------------------- the slots of a size: the cut's candles counted and walked -------------------
+# THE WINDOW IS TWO MOMENTS (a period button counts the calendar's own units back from the window's end by the one
 # cut; a drag keeps the candles on screen). A SLOT is a candle the cut lays, whether or not anything traded in it: a fixed length inside a
 # part of the trading day (a pooled part one slot a day), or a stretch of whole trading days. Nothing here averages or guesses - a window
 # of n slots is walked out slot by slot, and how many slots a stretch holds is counted exactly. A SLOT IS IN A STRETCH WHEN IT BEGINS
+# IN IT (the candle a window's end cuts is in the window, as it stands at that end - the chart draws it as the
 # measures stand on it, live or past) - a window laid here begins on a slot boundary and ends at the moment asked.
 EVERY_PART = (True, True, True)
 
@@ -1137,6 +1139,7 @@ def _selftest():
         and wall(session_for_close(cal, et("2024-03-04", "15:51"))[1]) == "2024-03-05 16:00"
         and [wall(x) for x in parts_at(cal, et("2024-03-04", "02:00"))] == ["2024-03-04 00:00", "2024-03-04 09:30", "2024-03-04 16:00", "2024-03-05 00:00"]
         and parts_at(cal, et("2024-03-02", "12:00")) is None)
+    # THE ONE CUT BY HAND (in nanoseconds): a candle of fixed length counted from the start of its part of
     # the day, the part's end cutting the last
     d1 = "2024-03-04"
     op1, cl1 = cal.open(d1), cal.close(d1)
