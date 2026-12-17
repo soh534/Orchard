@@ -113,6 +113,27 @@
     made.strategies.push(name);
     activeInds.splice(activeInds.indexOf(S), 1); _ruleEdId = null; flush();
   };
+  // A STEP'S OWN LEDGER (2026-12-17, NO STRATEGY LIVES IN THE CODE): a step that stands on a strategy with real trades makes one in the proving server's own
+  // state - AAPL, MSFT and NVDA, each held while its RSI 14 stands above 50 and sold below, at the next open, three slots - saved under the step's name (ownSave),
+  // picked in the Strategy box as a person picks it (pickOwn), and removed with what else the step made (ownDrop).
+  const newMade = prefix => ({ n0: activeInds.length, strategies: [], mixes: [], prefix });
+  const ownLedger = async made => {
+    const h = await holders(["AAPL", "MSFT", "NVDA"], "strategy");
+    if (!h.AAPL || !h.MSFT || !h.NVDA) { throw new Error("AAPL, MSFT or NVDA is not in this world"); }
+    const r14 = chipOf({ key: "rsi", id: _indSeq++, color: pickIndColor(), period: 14, sres: "1D" });
+    const mid = what => [{ chip: r14.id, what, obj: { num: 50 }, not: false }];
+    const rule = RX(chipOf({ key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: null, while: mid("above") }], sell: [{ when: null, while: mid("below") }] } }), "next_open", "next_open");
+    activeInds.push(r14, rule); flush();
+    made.ledger = made.prefix + " ledger";
+    await ownSave(made, made.ledger, rule, [h.AAPL, h.MSFT, h.NVDA]);
+    activeInds.splice(made.n0); _ruleEdId = null; flush();   // the chips were the strategy's making: the saved strategy carries its own rows
+    return made.ledger;
+  };
+  const pickOwn = made => {
+    $("strategy").value = "saved:" + made.ledger;
+    if ($("strategy").value !== "saved:" + made.ledger) { throw new Error("the Strategy box does not offer the step's own strategy " + made.ledger); }
+    $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
+  };
   const ownMix = async (made, name, sleeves, reset) => {   // the mix editor's own controls: its name, a sleeve and its allocation each, its reset, saved
     $("strategy").value = "mix:"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
     await until(() => $("mixEd").style.display !== "none" && !!$("mixEd").querySelector('[data-mf="name"]'), 10000);
@@ -454,7 +475,7 @@
     try {
       const r0 = await (await fetch("/members?find=" + encodeURIComponent(GONE))).json();
       const c0 = await (await fetch("/candles?ticker=" + encodeURIComponent(GONE) + "&res=1D&eth=0")).json();
-      const b0 = await (await fetch("/backtest?strategy=signal&W=21&t0=1514869200000&t1=" + _life[1] + "&res=1D&benchmark=" + encodeURIComponent(held("SPY")) + "&spec=sma:50&ticker=" + encodeURIComponent(GONE))).json();
+      const b0 = await (await fetch("/backtest?strategy=signal&t0=1514869200000&t1=" + _life[1] + "&res=1D&benchmark=" + encodeURIComponent(held("SPY")) + "&spec=sma:50&ticker=" + encodeURIComponent(GONE))).json();
       const words = GONE + " is not in the world", served = r0.said === words && c0.error === words && b0.error === words;
       stackMode = false; _dockOpen.chart = true; selectedTicker = GONE; paint();
       const saidGone = await until(() => { paint(); return place().includes(words); }, 30000);
@@ -2223,7 +2244,7 @@
       const seen9 = chartIn0 && await seeEach(b => boxesOf(b).length > 0, 120000, [...$("stockBody").querySelectorAll(".cpane")].slice(0, want)), seenSaid = seeSaid;
       const landed = seen9;
       const spy = await (await fetch("/candles?ticker=" + encodeURIComponent(spyTk) + "&res=" + mT.res + "&eth=0")).json(), lastC = spy.candles[spy.candles.length - 1], t1 = lastC.tEnd || lastC.t + 1;   // through the END of the last candle: the panes draw through it (a window ending at its start left the last day's fills out of the run)
-      const R = await (await fetch("/backtest?strategy=signal&W=21&t0=0&t1=" + t1 + "&res=" + mT.res + "&ticker=" + encodeURIComponent(spyTk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(spec) + "&exec=open")).json();
+      const R = await (await fetch("/backtest?strategy=signal&t0=0&t1=" + t1 + "&res=" + mT.res + "&ticker=" + encodeURIComponent(spyTk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(spec) + "&exec=open")).json();
       if (R.error) { throw new Error("the Strategy run: " + R.error); }
       const legs = R.bt.legs, names = R.names || {};
       const byTk = {}; for (const L_ of legs) { (byTk[L_.ticker] = byTk[L_.ticker] || []).push(L_); }
@@ -2274,7 +2295,7 @@
       const sleeve = "the suite's leader sleeve", post = (u, b2) => fetch(u, { method: "POST", body: JSON.stringify(b2) }).then(r2 => r2.json());
       const savedS = await post("/saved?do=save&name=" + encodeURIComponent(sleeve), { rule: rs, spec, key: "rule" });
       const savedM = await post("/mixes?do=save&name=" + encodeURIComponent(sleeve), { sleeves: [{ name: sleeve, allocation: 1 }], reset: "never", borrowing: 0 });
-      const mixR = await fetch("/backtest?strategy=mix&name=" + encodeURIComponent(sleeve) + "&W=21&t0=0&t1=" + t1 + "&res=" + mT.res + "&benchmark=" + encodeURIComponent(held("SPY"))).then(r2 => r2.json());
+      const mixR = await fetch("/backtest?strategy=mix&name=" + encodeURIComponent(sleeve) + "&t0=0&t1=" + t1 + "&res=" + mT.res + "&benchmark=" + encodeURIComponent(held("SPY"))).then(r2 => r2.json());
       await post("/mixes?do=delete&name=" + encodeURIComponent(sleeve), {}); await post("/saved?do=delete&name=" + encodeURIComponent(sleeve), {});
       const mixOk = !savedS.error && !savedM.error && !mixR.error && !!mixR.bt && mixR.bt.legs.length > 0 && !!mixR.names && mixR.bt.legs.every(x => !!mixR.names[x.ticker]);
       const heldNames = R.instruments || [], someName = heldNames.find(r => String(r.t).startsWith("\u2300"));
@@ -2485,18 +2506,22 @@
   // synchronous ~100ms render per tick — it coalesces to ONE deferred render (the shipped jank:
   // the bktStart thumb froze mid-drag because every mousemove ran a full backtest)
   await step("strategy slider: drag coalesces renders", async () => {
-    $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
-    await until(() => $("bktStart").min !== "0" || +$("bktStart").min > 0 || visible($("chart")), 10000);   // first strategy render (warm-up) must land before timing the burst — dockStrat is never disabled now, so wait on the warmup clamp instead
+    const made = newMade("step · slider"), wasOpen = panelOpen;
+    showPane("strategy");
+    await ownLedger(made); pickOwn(made); flush();
+    await until(() => { paint(); return btModel.value.state === "ready"; }, 30000);   // the first run landed before the burst is timed
     const s = $("bktStart"), viewOf = nm => [...VIEWS].find(v => v.name === nm);
     flush();                                             // the warm-up's frame drawn: the count starts clean
     const asks0 = Object.keys(_btS.map).length, draws0 = viewOf("the strategy's controls").draws;
-    for (let k = 1; k <= 12; k++) { s.value = +s.min + 40 + k * 10; s.dispatchEvent(new Event("input", { bubbles: true })); }   // the ticks alone: no frame between them
+    for (let k = 1; k <= 12; k++) { s.value = 40 + k * 10; s.dispatchEvent(new Event("input", { bubbles: true })); }   // the ticks alone: no frame between them
     const asks1 = Object.keys(_btS.map).length, draws1 = viewOf("the strategy's controls").draws;   // a tick writes the handle's field and nothing else: no run asked, nothing drawn in the event
     flush();                                             // THE FRAME: the window's run asked once (its last value), the panel drawn once
     const asks2 = Object.keys(_btS.map).length, draws2 = viewOf("the strategy's controls").draws;
     s.dispatchEvent(new Event("change", { bubbles: true })); flush();   // release
     const settled = $("bktStartDate").value === nyDate(bktSlots().starts[+s.value]);   // the handle's slot of the chart's size, named by its day
     $("strategy").value = "none"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    await ownDrop(made);
+    if (!wasOpen) { closePanel("strategy"); }
     log(asks1 === asks0 && draws1 === draws0 && asks2 - asks0 <= 1 && draws2 - draws0 <= 1 && settled, "strategy slider: drag coalesces renders",
         `12-tick burst -> ${asks1 - asks0} runs asked and ${draws1 - draws0} draws in the events; the frame asked ${asks2 - asks1} and drew ${draws2 - draws1}` + (settled ? ", settled on release" : " — release didn't settle"));
   });
@@ -2523,13 +2548,14 @@
   // cannot flake: the previous result stays on screen, and while it is stale it SAYS it is stale.
   await step("strategy panel: a window change keeps the result, marked stale", async () => {
     const wasSk = $("strategy").value, s = $("bktStart"), wasV = s.value, wasOpen = panelOpen, viewL = { ...view };
-    setView({ res: "1D" }, true); paint();                        // the pane runs at the chart's candle size: net flow over the history fits the machine at 1-day candles
+    setView({ res: "1D" }, true); paint();
     showPane("strategy"); paint();
-    $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    const made = newMade("step · stale");
+    await ownLedger(made); pickOwn(made); paint();
     const settled = () => $("chart").childElementCount > 0 && !waitText("strategy");
     const ok0 = await until(settled, 90000);                      // the first run of this config may be a real server compute
     const chart0 = $("chart").childElementCount, trades0 = $("tradesList").childElementCount;
-    s.value = Math.max(+s.min, Math.min(+s.max - 200, +wasV + 60 + (Date.now() % 37)));   // an offset unlikely to be already cached -> exercises the in-flight path
+    s.value = Math.max(0, Math.min(+s.max - 200, +wasV + 60 + (Date.now() % 37)));   // an offset unlikely to be already cached -> exercises the in-flight path
     s.dispatchEvent(new Event("input", { bubbles: true })); flush(); s.dispatchEvent(new Event("change", { bubbles: true })); paint();
     paint();
     const head = $("sideHead").textContent, busy = waitText("strategy"), dim = $("side").classList.contains("waiting");
@@ -2539,6 +2565,7 @@
     const ok1 = await until(() => !$("side").classList.contains("waiting") && settled(), 90000);
     s.value = wasV; s.dispatchEvent(new Event("input", { bubbles: true })); flush(); s.dispatchEvent(new Event("change", { bubbles: true })); flush();
     $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+    await ownDrop(made);
     if (!wasOpen) { closePanel("strategy"); }
     view = viewL; _applyView(); paint();
     const ok = ok0 && ok1 && !lied && !blanked && (inflight ? marked : busy === "");
@@ -2558,8 +2585,11 @@
     showPane("strategy"); paint();
     sl.value = Math.floor(dates.length * 0.55); sl.dispatchEvent(new Event("input", { bubbles: true })); paint();
     const ownRange = () => { const r2 = cursorRange("map"); return +sl.min === r2.lo && +sl.max === r2.hi; };   // THE MAP'S RANGE IS ITS OWN WINDOWS' (cursorRange, 2026-09-04) - never the strategy's window; before the range law it was the whole calendar
+    const made = newMade("step · slider owner");
+    await ownLedger(made);
+    sl.value = Math.floor(dates.length * 0.55); sl.dispatchEvent(new Event("input", { bubbles: true })); paint();   // parked again: the making drew frames
     const parked = sl.value, fullRange = ownRange();
-    $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    pickOwn(made); paint();
     const afterPick = sl.value, rangeAfterPick = ownRange();
     bs.value = Math.min(+bs.max - 300, +bs.value + 300); bs.dispatchEvent(new Event("input", { bubbles: true })); flush(); bs.dispatchEvent(new Event("change", { bubbles: true })); paint();
     const afterStart = sl.value;
@@ -2572,6 +2602,7 @@
     bs.value = wasBs; bs.dispatchEvent(new Event("change", { bubbles: true })); flush();
     be.value = wasBe; be.dispatchEvent(new Event("change", { bubbles: true })); flush();
     $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+    await ownDrop(made);
     sl.value = wasI; sl.dispatchEvent(new Event("input", { bubbles: true })); flush();
     if (!wasOpen) { closePanel("strategy"); }
     paint();
@@ -2777,14 +2808,15 @@
     const wasSk = $("strategy").value, s = $("bktStart"), wasV = s.value, wasOpen = panelOpen, viewL = { ...view };
     let ok = false, note = "", R = null;
     const move = v => { s.value = v; s.dispatchEvent(new Event("input", { bubbles: true })); flush(); s.dispatchEvent(new Event("change", { bubbles: true })); paint(); };
+    const made = newMade("step · one wait");
     try {
       setView({ res: "1D" }, true); paint();
       showPane("strategy"); paint();
-      $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      await ownLedger(made); pickOwn(made); paint();
       await until(() => { paint(); return $("chart").childElementCount > 0 && !waitText("strategy"); }, 120000);
       const nodes0 = $("chart").childElementCount;
       R = oneWaitRig(su => su.startsWith("/backtest?"));
-      const base = Math.max(+s.min, Math.min(+s.max - 300, +wasV + 70 + (Date.now() % 41)));   // a window unlikely to be held already
+      const base = Math.max(0, Math.min(+s.max - 300, +wasV + 70 + (Date.now() % 41)));   // a window unlikely to be held already
       move(base);
       const want = "the strategy: " + ctlText("strategy"), t0 = waitText("strategy"), m0 = oneWaitBlock("strategy"), immediate = !!t0;
       const S1 = await oneWaitSays("strategy", "side"), c1 = oneWaitBlock("strategy"), asked = t0.startsWith(want) && S1.text.startsWith(want), kept = $("chart").childElementCount === nodes0;
@@ -2797,7 +2829,7 @@
       ok = immediate && asked && plain && S1.ok && kept && followed && gone;
       note = "the words first '" + want + "' " + asked + " ('" + t0.slice(0, 90) + "') · without a count as plain: block " + JSON.stringify(m0) + " counted " + JSON.stringify(c1) + " " + plain + " · the bar at the ask's frame " + immediate + " · its facts " + S1.ok + " (" + S1.text.slice(0, 110) + ", the picture at opacity " + S1.dim + ") · the run it showed kept " + kept + " · the window moved under it: cancelled " + (R.cancels.length - c0) + ", the bar now '" + t2.slice(0, 160) + "' " + followed + " · released, gone " + gone;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
-    finally { if (R) { R.restore(); } move(wasV); $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); if (!wasOpen) { closePanel("strategy"); } view = viewL; _applyView(); paint(); }
+    finally { if (R) { R.restore(); } move(wasV); $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); await ownDrop(made); if (!wasOpen) { closePanel("strategy"); } view = viewL; _applyView(); paint(); }
     log(ok, NAME, note);
   });
   await step("one wait in the List: a held query shows the List's bar at once with what, how far and the time left over its rows dimmed; a control changed under it cancels and the bar follows; released, it goes", async () => {
@@ -2837,7 +2869,7 @@
   // same pixel before, during and after the switch, whatever each strategy's readout looks like.
   await step("strategy switch: the panel keeps its result and its pixels", async () => {
     const wasSk = $("strategy").value, wasRight = dockActiveWith("strategy"), viewL = { ...view }, treeWas = JSON.parse(JSON.stringify(_dockTree)), openWas = { ..._dockOpen }, panelWas = panelOpen;
-    setView({ res: "1D" }, true); paint();                        // the pane runs at the chart's candle size: net flow fits the machine at 1-day candles
+    setView({ res: "1D" }, true); paint();
     const S_ = (...p) => ({ t: "stack", active: 0, panels: p });  // THE NARROW PANE IS THE STEP'S OWN (2026-11-10, the nightly's one red: at the 18 % Strategy pane a Signal test's line wrapped, the head stood 142 against a reserve of 132, the chart 534 -> 544): the layout the whole suite leaves, set here
     _dockTree = { t: "row", sizes: [0.57, 0.18, 0.25], kids: [{ t: "col", sizes: [0.5, 0.5], kids: [S_("map"), S_("chart")] }, S_("strategy"), S_("rank", "events", "portfolio", "books")] };
     Object.assign(_dockOpen, { map: true, chart: true, rank: true }); panelOpen = true; _dockVer++; paint();
@@ -2847,8 +2879,9 @@
     const same = (p, q) => p.every((v, k) => Math.abs(v - q[k]) <= 1);             // within a pixel: the flex split of the two lists rounds a fraction either way (the jolt this pins was 40-100px)
     const fmt = p => p.map(v => Math.round(v)).join("/");
     const settled = () => $("chart").childElementCount > 0 && !$("side").classList.contains("waiting");
-    const n0 = activeInds.length, sigWas = signalIndId, tkWas = selectedTicker;
-    $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    const sigWas = signalIndId, tkWas = selectedTicker, made = newMade("step · switch");
+    await ownLedger(made); pickOwn(made); paint();
+    const n0 = activeInds.length;
     const ok0 = await until(settled, 90000);
     const p0 = pos(), nodes0 = $("chart").childElementCount, dock0 = dockShape(), sideW = Math.round($("side").getBoundingClientRect().width);
     const hs = () => ["sideHead", "benchHead", "chartLegend", "ddHdr"].map(id => id + " " + ($(id) ? Math.round($(id).getBoundingClientRect().height) + ":" + ($(id).textContent || "").slice(0, 40) : "-")).join(" | "), hs0 = hs();
@@ -2858,12 +2891,13 @@
     paint();
     const busy = waitText("strategy"), kept = $("chart").childElementCount === nodes0;
     const inflight = $("side").classList.contains("waiting");
-    const named = /^the strategy: .+ on .+→/.test(busy);                                       // the pane's bar names what is computing; the Net-flow run's numbers stay under it, dimmed
+    const named = /^the strategy: .+ on .+→/.test(busy);                                       // the pane's bar names what is computing; the step's own strategy's numbers stay under it, dimmed
     const p1 = pos();
     const ok1 = await until(settled, 90000);
     const p2 = pos(), dock2 = dockShape(), hs2 = hs();
     $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
     activeInds.splice(n0); signalIndId = sigWas; selectedTicker = tkWas;
+    await ownDrop(made);
     if (wasRight) { _dockFocusPanel = wasRight; }
     _dockTree = treeWas; Object.assign(_dockOpen, openWas); panelOpen = panelWas; _dockVer++;
     view = viewL; _applyView(); paint();
@@ -2881,7 +2915,8 @@
       const sc = $("sideTrades"), wasSk = $("strategy").value, wasList = _panelList, wasRight = dockActiveWith("strategy"), viewL = { ...view }; let before = 0, after = 0, rebuilt = false, rows = 0;
       setView(days(0, dates.length - 1, "1D"), true); paint();   // the whole history at one-day candles: a ledger long enough to scroll (its own, not an earlier step's window)                        // the pane runs at the chart's candle size: net flow fits the machine at 1-day candles
       showPane("strategy");
-      $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();   // a REAL served ledger on screen (tall enough to scroll, and durable across renders — a filler div would be wiped by the panel's own blank states)
+      const made = newMade("step · scroll");
+      await ownLedger(made); pickOwn(made); flush();   // a REAL served ledger on screen (tall enough to scroll, and durable across renders — a filler div would be wiped by the panel's own blank states)
       _panelList = "ledger"; _dockFocusPanel = "strategy"; paint();          // the strategy tab active in the right stack, so the ledger box is laid out
       await until(() => document.querySelectorAll("#tradesList .trow").length > 50, 30000);
       rows = document.querySelectorAll("#tradesList .trow").length;
@@ -2890,6 +2925,7 @@
       rebuilt = dockV.draws !== key0; after = sc.scrollTop;
       _dockOpen.events = !_dockOpen.events; _panelList = wasList;
       $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+      await ownDrop(made);
       if (wasRight) { _dockFocusPanel = wasRight; }                     // leave the right stack on the tab it was on (a later check reads the strategy panel's visibility)
       view = viewL; _applyView(); paint();
       log(rebuilt && before > 0 && after === before, "a dock rebuild keeps every panel's scroll",
@@ -2903,11 +2939,15 @@
   await step("strategy pick: the charted stock stays charted", async () => {
     const wasTk = selectedTicker, wasSk = $("strategy").value;
     exitStack(); selectedTicker = stocks.length ? stocks[0].t : ID.SPY; _dockOpen.chart = true; paint();
-    const pinned = selectedTicker;
     showPane("strategy"); paint();
-    $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    const made = newMade("step · pin");
+    await ownLedger(made);
+    selectedTicker = stocks.length ? stocks[0].t : ID.SPY; paint();
+    const pinned = selectedTicker;
+    pickOwn(made); paint();
     const kept = selectedTicker === pinned;
     $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+    await ownDrop(made);
     selectedTicker = wasTk; paint();
     log(kept, "strategy pick: the charted stock stays charted",
         kept ? `${pinned} stayed pinned through a strategy change` : `PIN CLEARED: ${pinned} -> ${selectedTicker}`);
@@ -4618,7 +4658,7 @@
       ["world tree (15m)", b => `/world?set=sp500&win=5&res=15m&b=${b}`],
       ["beta derive (15m)", b => `/derive?name=beta&set=sp500&b=${b}&win=-21&res=15m`],
       ["ranking (15m)", b => `/ranking?set=sp500&as_of=${b}&measure=beta&window=21&res=15m`],
-      ["net-flow backtest", b => `/backtest?strategy=netflow&W=21&t0=1500000000000&t1=${b}&res=1D`],
+      ["a backtest of a strategy over the sector funds", b => { const sm = `sma:${20 + (b % 97)}~s/1D`, row = what => ({ src: "close~s/1D", what, obj: { src: sm } }), sp = "rule:" + b64url(JSON.stringify({ buy: [{ while: [row("above")], exec: "next_open" }], sell: [{ while: [row("below")], exec: "next_open" }], universe: { kind: "sectorfunds" }, slots: 3 })); return `/backtest?strategy=signal&t0=1500000000000&t1=${b}&res=1D&spec=${encodeURIComponent(sp)}&col=${encodeURIComponent(sp)}&exec=close`; }],   // an average never asked before: every fund's run over the history is fresh
       ["a rule on the swings' turns (1m) over the history", b => { const sw = `swings:${2 + (b % 7)}`, rule = { buy: [{ when: { src: sw, what: "upturn" }, exec: "next_open" }], sell: [{ when: { src: sw, what: "downturn" }, exec: "next_open" }] }; return `/indicators?ticker=${encodeURIComponent(ID.NVDA)}&res=1m&ind=${encodeURIComponent("rule:" + b64url(JSON.stringify(rule)))}&t0=${b}&t1=${b + 5 * 86400e3}`; }],   // a turn size never asked before: the run over the whole history is fresh
       ["group line (15m)", b => `/candles?group=${encodeURIComponent("⌀ Energy")}&recipe=${b64url(JSON.stringify({ kind: "sector", set: "sp500", as_of: b, name: "Energy", res: "1D" }))}&res=15m&t0=${b}&t1=${b + 30 * 86400e3}`],
       ["profile (1m) over two years", b => `/profile?ticker=${encodeURIComponent(ID.AAPL)}&res=1m&t0=${b - 700 * 86400e3}&t1=${b}&src=volume`],
@@ -6521,7 +6561,7 @@
       const cs = await fetch("/candles?" + seriesQuery(...W1.bv.src._args.slice(0, 6))).then(r => r.json());   // the chart's own candles, the rows its indicator reply is aligned to
       if (cs.error || !(cs.candles || []).length) { throw new Error("the chart's candles: " + (cs.error || "none")); }
       const a = cs.candles.find(c => c && c.t != null).t, b = cs.candles[cs.candles.length - 1].tEnd, cfg = signalCfg();
-      const bt = await fetch(_btS.url(...btArgs("signal", 21, a, b, day))).then(r => r.json());
+      const bt = await fetch(_btS.url(...btArgs("signal", a, b, day))).then(r => r.json());
       if (bt.error) { throw new Error(bt.error); }
       const at = t => cs.candles.findIndex(c => c && c.t <= t && t < c.tEnd), leg0 = (bt.bt.legs || [])[0];
       const paneFirst = leg0 ? (cs.candles[at(leg0.inT)] || {}).date : null, chartFirst = firstIn != null ? (cs.candles[firstIn] || {}).date : null;
@@ -9938,14 +9978,15 @@
   // as text) and whole where the run would be listed, and the run asked once in 12 s; the old door marked it transient and asked it again every
   // few seconds, the head read the words as markup and nothing showed them whole.
   await step("a run the server refused is said at the Strategy pane in its words and asked once: its words untouched in the head's line and whole below it, never asked again by itself", async () => {
-    const back = await stage({ chart: ID.SPY, panels: ["strategy"] }), fetch0 = window.fetch, pickWas = $("strategy").value, asked = [];
+    const back = await stage({ chart: ID.SPY, panels: ["strategy"] }), fetch0 = window.fetch, pickWas = $("strategy").value, asked = [], made = newMade("step · refused");
     const words = "Unkept: ('rule-piece', '{the rule}', 'A@1', '1D') read what no identity of its stage covers: [('line', 'bottom|rank~usp500(ret:5)~sA@1', '1D')] <the rig's words, untouched>";
     let ok = false, note = "";
     try {
       _dockFocusPanel = "strategy"; paint();
+      await ownLedger(made);   // made before the rig: its save is no run
       window.fetch = (u, o) => { const su = String(u); if (su.startsWith("/backtest?")) { asked.push(su.replace(/[?&]job=[^&]*/, "")); return Promise.resolve(new Response(JSON.stringify({ error: words }), { status: 500, headers: { "Content-Type": "application/json" } })); } return fetch0(u, o); };
-      for (const S_ of [_btS, _btChartS]) { for (const k of Object.keys(S_.map)) { if (k.includes("strategy=netflow")) { delete S_.map[k]; S_.seq++; } } }   // a run of it held from an earlier step is asked again, of the rig
-      $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      for (const S_ of [_btS, _btChartS]) { for (const k of Object.keys(S_.map)) { if (k.startsWith("/backtest?strategy=signal&")) { delete S_.map[k]; S_.seq++; } } }   // a run of the same rule held from an earlier step is asked again, of the rig
+      pickOwn(made); paint();
       const failed = await until(() => { paint(); return btModel.value.state === "failed"; }, 30000);
       await new Promise(r => setTimeout(r, 12000)); paint();
       const head = $("sideHead").querySelector(".btErr"), slot = head ? head.closest(".hslot") : null, whole = document.querySelector("#tradesList .btErrWhole");
@@ -9958,19 +9999,20 @@
     finally {
       window.fetch = fetch0;
       for (const S_ of [_btS, _btChartS]) { for (const k of Object.keys(S_.map)) { if (S_.map[k] && S_.map[k].err === words) { delete S_.map[k]; delete _chanErr["store:" + k]; delete _chanForget["store:" + k]; S_.seq++; } } }   // the rig's answer is no answer of the server's: the next ask of that run is made
-      $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); back();
+      $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); await ownDrop(made); back();
     }
     log(ok, "a run the server refused is said at the Strategy pane in its words and asked once: its words untouched in the head's line and whole below it, never asked again by itself", note);
   });
   // they stand (the pane's error line and, in the Strategy pane, the run's words below its head). Pressed, that address's answer is dropped and
   // asked exactly once more, through task; the run lands in its place.
   await step("the ask again: a run refused by an unmarked 500 stands, asked once; its words carry ask again where they stand; pressed, it is asked exactly once more and the run lands in its place", async () => {
-    const back = await stage({ chart: ID.SPY, panels: ["strategy"] }), fetch0 = window.fetch, pickWas = $("strategy").value, asked = {};
+    const back = await stage({ chart: ID.SPY, panels: ["strategy"] }), fetch0 = window.fetch, pickWas = $("strategy").value, asked = {}, made = newMade("step · ask again");
     const words = "RuntimeError: the rig's failure, which the server did not say passes";
     let ok = false, note = "";
     const paneAddr = a => !/[?&]view=chart/.test(a);
     try {
       _dockFocusPanel = "strategy"; paint();
+      await ownLedger(made);   // made before the rig: its save is no run
       window.fetch = (u, o) => {
         const su = String(u);
         if (su.startsWith("/backtest?")) {
@@ -9979,8 +10021,8 @@
         }
         return fetch0(u, o);
       };
-      for (const S_ of [_btS, _btChartS]) { for (const k of Object.keys(S_.map)) { if (k.includes("strategy=netflow")) { delete S_.map[k]; S_.seq++; } } }
-      $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      for (const S_ of [_btS, _btChartS]) { for (const k of Object.keys(S_.map)) { if (k.startsWith("/backtest?strategy=signal&")) { delete S_.map[k]; S_.seq++; } } }
+      pickOwn(made); paint();
       const failed = await until(() => { paint(); return btModel.value.state === "failed"; }, 30000);
       await new Promise(r => setTimeout(r, 6000)); paint();
       const paneAsks = () => Object.entries(asked).filter(([a]) => paneAddr(a)).map(([, n]) => n);
@@ -9996,7 +10038,7 @@
     finally {
       window.fetch = fetch0;
       for (const S_ of [_btS, _btChartS]) { for (const k of Object.keys(S_.map)) { if (S_.map[k] && S_.map[k].err === words) { delete S_.map[k]; delete _chanErr["store:" + k]; delete _chanForget["store:" + k]; S_.seq++; } } }
-      $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); back();
+      $("strategy").value = pickWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); await ownDrop(made); back();
     }
     log(ok, "the ask again: a run refused by an unmarked 500 stands, asked once; its words carry ask again where they stand; pressed, it is asked exactly once more and the run lands in its place", note);
   });
@@ -10576,7 +10618,7 @@
       const whole = tr => Math.abs(tr.parts.reduce((t, x) => t + x.share, 0) - 1) < 1e-9 && Math.abs(tr.pct - 100 * tr.parts.reduce((t, x) => t + x.share * (x.p / tr.p0 - 1), 0)) < 1e-6;
       const parts = parted.length >= 3 && parted.every(atTarget) && parted.every(whole);
       const w0 = cs[Math.floor(cs.length / 3)].t, w1 = cs[cs.length - 10].tEnd;
-      const bt = await fetch("/backtest?strategy=signal&W=21&t0=" + w0 + "&t1=" + w1 + "&res=1D&ticker=" + encodeURIComponent(ID.AAPL) + "&spec=" + encodeURIComponent(spec) + "&exec=open&side=").then(x => x.json());
+      const bt = await fetch("/backtest?strategy=signal&t0=" + w0 + "&t1=" + w1 + "&res=1D&ticker=" + encodeURIComponent(ID.AAPL) + "&spec=" + encodeURIComponent(spec) + "&exec=open&side=").then(x => x.json());
       if (bt.error) { throw new Error("the Signal test: " + bt.error); }
       const day = ms => new Date(ms).toISOString().slice(0, 10), B = bt.bt, bEnd = B.ends[B.ends.length - 1];
       const rk = r => [day(cs[r.a].t), r.p0.toFixed(6), (r.parts || [{ b: r.b, p: r.p1, share: 1 }]).map(q2 => day(cs[q2.b].t) + "@" + q2.p.toFixed(6) + "x" + q2.share).join(","), r.pct.toFixed(9)].join("|");
@@ -10958,7 +11000,7 @@
         const inAddRow = [...$("indType").options].some(o => o.value === "mix:" + MIX);
         const cand = {}; for (const id of ids) { cand[id] = (await fetch("/candles?ticker=" + encodeURIComponent(id) + "&res=1D&eth=0").then(x => x.json())).candles.filter(c => !c.forming); }
         const cs = cand[ids[0]], t0 = cs[0].t, t1 = cs[cs.length - 1].t + 1;
-        const J = await fetch("/backtest?strategy=mix&W=21&t0=" + t0 + "&t1=" + t1 + "&res=1D&name=" + encodeURIComponent(MIX)).then(x => x.json());
+        const J = await fetch("/backtest?strategy=mix&t0=" + t0 + "&t1=" + t1 + "&res=1D&name=" + encodeURIComponent(MIX)).then(x => x.json());
         if (J.error) { throw new Error(J.error); }
         const M = J.bt, n = M.eq.length;
         // BY HAND: each pair's account from its names' own opens and closes: at a candle's end the log of the ratio against its SMA 50 says who holds it from the next open; 1 when the window opens; the whole their mean
@@ -11097,7 +11139,7 @@
         await until(() => !!bktSlots(), 20000); bktLay(); $("bktStart").value = 0; $("bktEnd").value = bktSlots().n - 1; $("bktStart").dispatchEvent(new Event("change", { bubbles: true })); flush();   // the pane's window, the whole run: it starts as the chart's, whichever an earlier step left
         const cs = (await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0").then(x => x.json())).candles;
         const t0 = cs[0].t, t1 = cs[cs.length - 1].t + 1;
-        const bt = (sk, extra) => fetch("/backtest?strategy=" + sk + "&W=21&t0=" + t0 + "&t1=" + t1 + "&res=1D" + extra).then(x => x.json()).then(j => { if (j.error) { throw new Error(j.error); } return j; });
+        const bt = (sk, extra) => fetch("/backtest?strategy=" + sk + "&t0=" + t0 + "&t1=" + t1 + "&res=1D" + extra).then(x => x.json()).then(j => { if (j.error) { throw new Error(j.error); } return j; });
         const J = await bt("mix", "&name=" + encodeURIComponent(MIX));
         const M = J.bt, n = M.eq.length;
         const singles = await Promise.all(names.map(nm => { const R = _savedStrats[nm]; return bt("signal", "&ticker=" + encodeURIComponent(R.universe.list[0]) + "&spec=" + encodeURIComponent(R.spec) + "&col=" + encodeURIComponent(R.spec) + "&exec=open"); }));
@@ -11724,6 +11766,34 @@
     log(ok, NAME, note);
   });
 
+  // A KEPT VIEW THAT NAMES A STRATEGY THE PROGRAM DOES NOT HAVE OPENS WITH NONE ON VIEW (2026-12-17, NO STRATEGY LIVES IN THE CODE): a page kept while a
+  // strategy written as code was on view ('netflow', removed) comes back as a page opens - no strategy on view, no run asked, nothing said on the pane's error line
+  await step("a kept view naming a strategy the program does not have opens with no strategy on view: no run asked, nothing on the pane's error line", async () => {
+    const NAME = "a kept view naming a strategy the program does not have opens with no strategy on view: no run asked, nothing on the pane's error line";
+    const fetch0 = window.fetch, asks = [];
+    let ok = false, note = "", raw0 = null;
+    try {
+      setStrategy("none"); flush();                  // the pick as a page opens: none, until the kept view says one
+      saveView(); raw0 = localStorage.getItem(VIEWKEY);
+      const v = JSON.parse(raw0);
+      v.strategy = "netflow";
+      localStorage.setItem(VIEWKEY, JSON.stringify(v));
+      window.fetch = (u, o) => { const su = String(u); if (su.startsWith("/backtest?")) { asks.push(su); } return fetch0(u, o); };
+      loadView(keptView()); flush();
+      await new Promise(r => setTimeout(r, 1500)); paint();
+      const none = $("strategy").value === "none", empty = btModel.value.state === "empty", offered = [...$("strategy").options].some(o => o.value === "netflow");
+      const errLine = DOCK_EL.strategy() ? DOCK_EL.strategy().querySelector(":scope > .paneErr") : null, said = !!errLine && !!errLine.textContent.trim();
+      ok = none && empty && !offered && asks.length === 0 && !said;
+      note = "the pick '" + $("strategy").value + "' · the pane's run " + btModel.value.state + " · the old name offered " + offered + " · runs asked " + asks.length + " · the pane's error line " + (said ? "'" + errLine.textContent.slice(0, 120) + "'" : "empty");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      window.fetch = fetch0;
+      setStrategy("none");
+      if (raw0 != null) { localStorage.setItem(VIEWKEY, raw0); loadView(keptView()); flush(); }
+    }
+    log(ok, NAME, note);
+  });
+
   await step("a strategy over its universe: close above / below SMA 50 on a list of AAPL, MSFT, NVDA - the control, its slots after it, the words; the whole equals the slot book by hand from the three names' own trades (three slots); one slot leaves trades not taken; AAPL's chart draws the book's trades on it - with one slot fewer than its own signals, said", async () => {
     const NAME = "a strategy over its universe: close above / below SMA 50 on a list of AAPL, MSFT, NVDA - the control, its slots after it, the words; the whole equals the slot book by hand from the three names' own trades (three slots); one slot leaves trades not taken; AAPL's chart draws the book's trades on it - with one slot fewer than its own signals, said";
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tkWas = selectedTicker, panelOn = panelOpen, viewWas = { ...view };
@@ -11763,7 +11833,7 @@
       const specU = indSpec(S, 0, 10);
       const cs = (await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&eth=0").then(x => x.json())).candles;
       const t0 = cs[0].t, t1 = cs[cs.length - 1].t + 1;                                     // from the run's first candle: every book worth 1 there, so the whole is the plain mean
-      const bt = (tk, spec) => fetch("/backtest?strategy=signal&W=21&t0=" + t0 + "&t1=" + t1 + "&res=1D&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(spec) + "&exec=open").then(x => x.json()).then(j => { if (j.error) { throw new Error(j.error); } return j.bt; });
+      const bt = (tk, spec) => fetch("/backtest?strategy=signal&t0=" + t0 + "&t1=" + t1 + "&res=1D&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(spec) + "&exec=open").then(x => x.json()).then(j => { if (j.error) { throw new Error(j.error); } return j.bt; });
       const [whole, ...singles] = await Promise.all([bt(ID.AAPL, specU), ...ids.map(tk => bt(tk, spec1))]);
       // THE STRATEGY ON VIEW IS THE STACK OF THE NAMES IT TRADED: AAPL's row draws the boxes of the run's trades on it - no single chart is asked the book (a strategy draws nothing on a chart)
       const aaplRow = async () => {
@@ -11904,7 +11974,7 @@
       const offers = opts().filter(o => o.value).map(o => +o.value), said = opts().some(o => o.disabled && /only a strategy, which trades its collection/.test(o.textContent));
       const plainGone = !offers.includes(cmf.id) && offers.includes(S.id) && !offers.includes(d.id);   // the strategy is offered, its rule chip (a plain chip) is not
       const cmfSpec = indSpec(cmf, 0, 10), BS = bktSlots();
-      const refused = await fetch("/backtest?strategy=signal&W=21&t0=" + BS.starts[0] + "&t1=" + BS.ends[BS.n - 1] + "&res=" + bktRes() + "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(cmfSpec) + "&col=" + encodeURIComponent(cmfSpec) + "&exec=open").then(r => r.json());
+      const refused = await fetch("/backtest?strategy=signal&t0=" + BS.starts[0] + "&t1=" + BS.ends[BS.n - 1] + "&res=" + bktRes() + "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(cmfSpec) + "&col=" + encodeURIComponent(cmfSpec) + "&exec=open").then(r => r.json());
       const words = /trades one stock/.test(refused.error || "") && !/no record/.test(refused.error || "");
       $("sigPick").value = String(S.id); $("sigPick").dispatchEvent(new Event("change", { bubbles: true })); flush();
       const noStock = !!signalCfg() && signalCfg().tk === "";
@@ -12398,7 +12468,7 @@
       const sideHidR = $("sigSide").style.display === "none" && cfgR && cfgR.side === "";
       signalIndId = md.id; flush(); const cfgM = signalCfg(); const shownM = $("sigExec").style.display !== "none";
       const sideWas = signalSide, sideShown = $("sigSide").style.display !== "none" && $("sigSide").value === signalSide && cfgM && cfgM.side === signalSide;
-      const sides = ["short", "both", "long"].map(v => { signalSide = v; const c = signalCfg(); return c && c.side === v && _btS.url(...btArgs("signal", 21, 0, 10, "1D")).includes("&side=" + v); });
+      const sides = ["short", "both", "long"].map(v => { signalSide = v; const c = signalCfg(); return c && c.side === v && _btS.url(...btArgs("signal", 0, 10, "1D")).includes("&side=" + v); });
       signalSide = sideWas;
       ok = hiddenR && cfgR && cfgR.ex === "close" && /^rule:/.test(cfgR.spec) && shownM && cfgM && cfgM.ex === signalExec && sideHidR && sideShown && sides.every(Boolean);
       note = "side: hidden for the reader=" + sideHidR + ", shown for MACD=" + sideShown + ", each side reaches the request=" + sides.join("/") + " | ";
@@ -12502,7 +12572,7 @@
       const D = _slots[slotKey("1D")], a = D.starts[D.n - 400], b = D.ends[D.n - 1], cfg = signalCfg();   // the window: the last 400 one-day slots, two moments
       const specOk = !!cfg && cfg.res === $("stockInterval").value && specExec(cfg.spec) === "next_open/next_open";
       const win = "&res=1D&t0=" + a + "&t1=" + b;
-      const [bt, ch, cs] = await Promise.all([fetch(_btS.url(...btArgs("signal", 21, a, b, "1D"))).then(r => r.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + win + "&ind=" + encodeURIComponent(cfg.spec)).then(r => r.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + win).then(r => r.json())]);
+      const [bt, ch, cs] = await Promise.all([fetch(_btS.url(...btArgs("signal", a, b, "1D"))).then(r => r.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + win + "&ind=" + encodeURIComponent(cfg.spec)).then(r => r.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + win).then(r => r.json())]);
       if (bt.error || ch.error || cs.error) { throw new Error(bt.error || ch.error || cs.error); }
       const C = cs.candles;                                                       // the chart's candles over the window: a rect's bar -> the candle's moment
       const at = t => C.findIndex(c => c.t <= t && t < c.tEnd);
@@ -12546,13 +12616,13 @@
   });
 
   await step("trade row click: the chart moves to the trade at the current span and bar size; the backtest window, the scrubber, the list's scroll stay; no back button; the ⟨ button returns", async () => {
-    const sc = $("sideTrades"), wasSk = $("strategy").value, wasList = _panelList, wasRight = dockActiveWith("strategy"), tkWas = selectedTicker, chartWas = _dockOpen.chart;
+    const sc = $("sideTrades"), wasSk = $("strategy").value, wasList = _panelList, wasRight = dockActiveWith("strategy"), tkWas = selectedTicker, chartWas = _dockOpen.chart, made = newMade("step · trade row");
     let ok = false, note = "";
     try {
       showPane("strategy");
       if (!_dockOpen.chart || !selectedTicker) { _dockOpen.chart = true; selectedTicker = ID.AAPL; paint(); }   // a chart open at its span: the click moves ITS window (alone, the step began with no chart and no span to keep)
-      setView({ res: "1D" }, true); paint();                      // the pane runs at the chart's candle size: net flow fits the machine at 1-day candles
-      $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();   // a single-name strategy: its list IS the trades (in -> out rows); a basket's list is its holdings or its ledger (event rows), never trade rows
+      setView({ res: "1D" }, true); paint();
+      await ownLedger(made); pickOwn(made); flush();   // a strategy of names: its list IS the trades (in -> out rows); a mix's list is its holdings or its ledger (event rows), never trade rows
       _panelList = "trades"; _dockFocusPanel = "strategy"; paint();
       await until(() => document.querySelectorAll("#tradesList .trow[data-t0]").length > 3, 60000);
       const rows = [...document.querySelectorAll("#tradesList .trow[data-t0]")], row = rows[rows.length - 1];
@@ -12568,7 +12638,7 @@
       note = "trade " + row.dataset.tk + " " + nyLabel(+row.dataset.t0) + " -> " + nyLabel(+row.dataset.t1) + ": centred=" + centred + " · slots " + span0 + " -> " + span1 + ", bars " + res0 + " -> " + $("stockInterval").value + " · untouched=" + untouched + " · no zoom-back button=" + noBtn + " · list scroll kept=" + scrollKept + " · nav grew=" + navGrew;
       if (navGrew) { navBack(); }
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { _panelList = wasList; $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); if (wasRight) { _dockFocusPanel = wasRight; } selectedTicker = tkWas; _dockOpen.chart = chartWas; paint(); }
+    finally { _panelList = wasList; $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); await ownDrop(made); if (wasRight) { _dockFocusPanel = wasRight; } selectedTicker = tkWas; _dockOpen.chart = chartWas; paint(); }
     log(ok, "trade row click: the chart moves to the trade at the current span and bar size; the backtest window, the scrubber, the list's scroll stay; no back button; the ⟨ button returns", note);
   });
 
@@ -12695,7 +12765,7 @@
   // restored as a saved view restores it, after a strategy loaded; the candle size free and locked
   await step("a trade click keeps the view's width: after a period press, a restored window and a loaded strategy, the size free and locked, the click lays as many slots of the view's size as the view held", async () => {
     let ok = false, note = "";
-    const wasList = _panelList, wasSk = $("strategy").value, wasRight = _dockFocusPanel, tkWas = selectedTicker, chartWas = _dockOpen.chart, lockWas = barLock;
+    const wasList = _panelList, wasSk = $("strategy").value, wasRight = _dockFocusPanel, tkWas = selectedTicker, chartWas = _dockOpen.chart, lockWas = barLock, made = newMade("step · trade width");
     const seen = [];
     try {
       showPane("strategy");
@@ -12703,8 +12773,9 @@
       const lock = on => { if (barLock !== on) { click($("barLockBtn")); flush(); } };
       const press = async name => { click(periodBtn(name)); await until(() => lenIs(name), 60000); await settled(); };
       const load = async () => {                                     // the strategy loaded afresh: its list is the trades (in -> out rows)
-        $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
-        $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+        if (!made.ledger) { await ownLedger(made); }
+        $("strategy").value = "none"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush();
+        pickOwn(made); flush();
         _panelList = "trades"; _dockFocusPanel = "strategy"; paint();
         await until(() => document.querySelectorAll("#tradesList .trow[data-t0]").length > 3, 60000);
       };
@@ -12738,7 +12809,7 @@
       ok = outs.length === 7 && outs.every(Boolean) && !!both.error;
       note = seen.join(" · ") + " · a count and a view named at once: " + (both.error ? "refused" : "laid");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + seen.join(" · "); }
-    finally { if (barLock !== lockWas) { click($("barLockBtn")); flush(); } _panelList = wasList; $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); if (wasRight) { _dockFocusPanel = wasRight; } selectedTicker = tkWas; _dockOpen.chart = chartWas; paint(); }
+    finally { if (barLock !== lockWas) { click($("barLockBtn")); flush(); } _panelList = wasList; $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); await ownDrop(made); if (wasRight) { _dockFocusPanel = wasRight; } selectedTicker = tkWas; _dockOpen.chart = chartWas; paint(); }
     log(ok, "a trade click keeps the view's width: after a period press, a restored window and a loaded strategy, the size free and locked, the click lays as many slots of the view's size as the view held", note);
   });
 
@@ -12751,7 +12822,7 @@
       const lateK = dayIx(late.first), a = Math.max(0, lateK - 200), b = dates.length - 1;
       const swc = chipOf({ key: "swings", input: "hl", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" }), rd = chipOf(swRule(swc, "turn"));
       activeInds.push(swc, rd); const spec = indSpec(rd, 0, 10), col = signalCol(rd, spec); activeInds.splice(activeInds.indexOf(swc), 2);   // the rule on the swings chip, as the page writes it
-      const d = await fetch("/backtest?strategy=signal&W=21&t0=" + _calT.pre[a] + "&t1=" + _calT.post[b] + "&res=1D&ticker=" + encodeURIComponent(late.t) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=close").then(r => r.json());   // the window two moments at a size; the record comes back per candle of it
+      const d = await fetch("/backtest?strategy=signal&t0=" + _calT.pre[a] + "&t1=" + _calT.post[b] + "&res=1D&ticker=" + encodeURIComponent(late.t) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=close").then(r => r.json());   // the window two moments at a size; the record comes back per candle of it
       if (d.error) { throw new Error(d.error); }
       const eq = d.bt.benchEq, first = eq.findIndex(v => v != null);
       ok = first >= 0 && d.bt.starts[first] >= late.first && Math.abs(eq[first] - 1) < 1e-9 && eq.slice(first).filter(v => v != null).length > 100 && !!d.bt.ddBench && d.bt.benchStart === first;
@@ -12774,7 +12845,7 @@
       const rowsNow = () => new Set([...document.querySelectorAll("#priceChart rect.tstrip")].map(el => el.getAttribute("data-src"))).size;
       const rowsUp = await until(() => rowsNow() >= 3, 120000); paint();
       const runAtRead = {}; { const M = chartListModel.value, r = M && M.rows[ID.AAPL]; if (r && r.st && r.st._args) { const A = r.st._args, ia = Math.max(0, r.bv.candleFrom(r.a)), ib = Math.max(ia, r.bv.candleTo(r.b)); for (const q of indRequests(r.a, r.b, ID.AAPL).filter(q2 => q2.d && q2.d.key === "rule")) { const e = q.windowed ? _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], q.spec, ia, ib) : _indS.at(A[0], A[1], A[2], A[3], A[4], A[5], q.spec); runAtRead["chip" + q.d.id] = (e && !e.loading && !e.err && e.cols ? "this window's" : e && e.loading ? (_indS.last[_indSeriesKey(A) + "|" + q.spec] ? "on its way, an earlier ask's drawn" : "on its way, nothing drawn") : "none") + " (candles " + ia + ".." + ib + ")"; } } }   // the chip's run as the page held it when the totals were first read
-      const runSaid = rowsUp ? "" : " [the run: " + btModel.value.state + (stratFrame.value.empty ? " (empty)" : "") + " · signal " + signalIndId + " cfg " + !!signalCfg() + " stock " + _sigStock + " · legs for " + (_btLegsBy ? [..._btLegsBy.keys()].join(",") : "none") + " · chart " + selectedTicker + " · legs " + (btModel.value.E ? btModel.value.E.bt.legs.length : "-") + " · window " + stratFrame.value.a + ".." + stratFrame.value.b + " of " + stratFrame.value.n + " (warm-up " + stratFrame.value.warmup + ") · " + String(stratFrame.value.args && _btS.key(...stratFrame.value.args)).slice(0, 200) + "]";
+      const runSaid = rowsUp ? "" : " [the run: " + btModel.value.state + (stratFrame.value.empty ? " (empty)" : "") + " · signal " + signalIndId + " cfg " + !!signalCfg() + " stock " + _sigStock + " · legs for " + (_btLegsBy ? [..._btLegsBy.keys()].join(",") : "none") + " · chart " + selectedTicker + " · legs " + (btModel.value.E ? btModel.value.E.bt.legs.length : "-") + " · window " + stratFrame.value.a + ".." + stratFrame.value.b + " of " + stratFrame.value.n + " · " + String(stratFrame.value.args && _btS.key(...stratFrame.value.args)).slice(0, 200) + "]";
       const strips = [...document.querySelectorAll("#priceChart rect.tstrip")].map(el => ({ src: el.getAttribute("data-src"), pct: +el.getAttribute("data-pct"), x: +el.getAttribute("x"), w: +el.getAttribute("width"), y: +el.getAttribute("y"), op: +el.getAttribute("opacity"), fill: el.getAttribute("fill") }));
       const srcs = new Set(strips.map(st => st.src)), ys = new Set(strips.map(st => st.y));
       const colourOk = strips.every(st => st.fill === (st.pct >= 0 ? "#13c08a" : "#f0455a")), floorOk = strips.every(st => st.op >= 0.5 - 1e-9 && st.op <= 1 + 1e-9);
@@ -12974,18 +13045,18 @@
     log(ok, "a need owns its asks: the server's refusal of a need's ask is on its pane's error line while the need asks it and gone when it stops; an ask in flight that the need no longer asks is stopped at its next run", note);
   });
   await step("the benchmark is a choice: QQQ picked beside 'equity vs', the benchmark line is QQQ held outright over the window (its end equals QQQ's own closes' ratio), the legend names it; SPY picked back, SPY's", async () => {
-    const skWas = $("strategy").value, pickWas = benchSid, viewWas = { ...view };
+    const skWas = $("strategy").value, pickWas = benchSid, viewWas = { ...view }, made = newMade("step · benchmark");
     let note = "", ok = false;
     try {
       setView({ res: "1D" }, true); paint();
       showPane("strategy");
       _dockFocusPanel = "strategy"; paint();
-      $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      await ownLedger(made); pickOwn(made); paint();
       const D = _slots[slotKey("1D")], a = D.starts[D.n - 400], b = D.ends[D.n - 1];                  // the window: the last 400 one-day slots, two moments
       const read = async word => {
         const pick = held(word);
         $("benchPick").value = pick; $("benchPick").dispatchEvent(new Event("change", { bubbles: true })); paint();
-        const A = btArgs("netflow", 21, a, b, "1D"), url = _btS.url(...A);
+        const A = btArgs("signal", a, b, "1D"), url = _btS.url(...A);
         const d = await fetch(url).then(r => r.json());
         if (d.error) { throw new Error(d.error); }
         const eq = d.bt.benchEq, k1 = eq.length - 1;
@@ -12999,18 +13070,18 @@
       ok = q.url && sp.url && near(q.served, q.own) && near(sp.served, sp.own) && q.legend && sp.legend && q.label === "QQQ" && sp.label === "SPY" && q.head === "equity vs" && !near(q.served, sp.served);
       note = "QQQ: served end " + q.served.toFixed(6) + " vs its closes " + q.own.toFixed(6) + " (asked with benchmark=<QQQ's id> " + q.url + ", legend names it " + q.legend + ", head '" + q.head + "') · SPY: " + sp.served.toFixed(6) + " vs " + sp.own.toFixed(6) + " (" + sp.legend + ") · the two differ " + !near(q.served, sp.served);
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { benchSid = pickWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); setView(viewWas, true); paint(); }
+    finally { benchSid = pickWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); await ownDrop(made); setView(viewWas, true); paint(); }
     log(ok, "the benchmark is a choice: QQQ picked beside 'equity vs', the benchmark line is QQQ held outright over the window (its end equals QQQ's own closes' ratio), the legend names it; SPY picked back, SPY's", note);
   });
   await step("the benchmark menu offers SPY, QQQ, then every name the run held by what each added: one of them picked is held outright over the window, named by its ticker", async () => {
-    const skWas = $("strategy").value, pickWas = benchSid, viewWas = { ...view };
+    const skWas = $("strategy").value, pickWas = benchSid, viewWas = { ...view }, made = newMade("step · benchmark");
     let note = "", ok = false;
     try {
       setView({ res: "1D" }, true); paint();
       showPane("strategy");
       _dockFocusPanel = "strategy"; paint();
       benchSid = null; flush();
-      $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      await ownLedger(made); pickOwn(made); paint();
       const landed = await until(() => { paint(); const K = btShown.value, M = btModel.value; return M.state === "ready" && !!(K && K.E && K.E.instruments && K.E.instruments.length); }, 600000);
       const E = btShown.value.E, fixed = [held("SPY"), held("QQQ")], want = fixed.concat(E.instruments.map(r => r.t).filter(t => !fixed.includes(t)));
       const opts = [...$("benchPick").options], offered = opts.map(o => o.value), words = opts.map(o => o.textContent);
@@ -13018,19 +13089,20 @@
       const grouped = opts.slice(2).every(o => o.parentElement.tagName === "OPTGROUP");
       const top = want[2], word = words[2];
       $("benchPick").value = top; $("benchPick").dispatchEvent(new Event("change", { bubbles: true })); paint();
-      const A = E._args.slice(0, 11).concat([top]), url = _btS.url(...A);   // the shown run's own ask, the benchmark the one thing changed
+      const A = E._args.slice(0, 10).concat([top]), url = _btS.url(...A);   // the shown run's own ask, the benchmark the one thing changed
       const d = await fetch(url).then(r => r.json());
       if (d.error) { throw new Error(d.error); }
       const eq = d.bt.benchEq, kN = eq.length - 1, k0 = d.bt.benchStart;
-      const cs = await fetch("/candles?ticker=" + encodeURIComponent(top) + "&res=1D&t1=" + d.t1).then(r => r.json());
-      const C = cs.candles.filter(c => c.c != null), cN = C[C.length - 1], c0 = k0 === 0 ? [...C].reverse().find(c => c.tEnd <= d.t0) : C.find(c => c.tEnd > d.t0);   // its first close: the one ending at t0, or its first inside the window when it began later
+      const cs = await fetch("/candles?ticker=" + encodeURIComponent(top) + "&res=1D&t0=" + (d.t0 - 14 * 86400e3) + "&t1=" + d.t1).then(r => r.json());
+      note = "top " + top + " · window " + d.t0 + " → " + d.t1 + " · bench start " + k0 + " of " + eq.length + " · candles " + (cs.candles || []).length + (cs.error ? " (" + cs.error + ")" : "") + (cs.candles && cs.candles.length ? " from " + cs.candles[0].t + " to " + cs.candles[cs.candles.length - 1].tEnd : "");
+      const C = cs.candles.filter(c => c.c != null), cN = C[C.length - 1], c0 = (k0 === 0 && [...C].reverse().find(c => c.tEnd <= d.t0)) || C.find(c => c.tEnd > d.t0);   // its first close: the one ending at t0, or its first inside the window when it began later or the window starts at its first candle
       const served = eq[kN], own = cN.c / c0.c, near = Math.abs(served - own) < 1e-9;
       const said = await until(() => _benchLabel === word && $("chartLegend").textContent.includes("— " + word), 60000);
       ok = landed && inOrder && byTicker && grouped && opts.length > 3 && url.includes("&benchmark=" + encodeURIComponent(top)) && near && said;
       note = "landed " + landed + " · offered " + opts.length + " (SPY, QQQ, then " + (opts.length - 2) + " held) in the served order " + inOrder + " · by ticker " + byTicker + " ('" + words.slice(0, 5).join("', '") + "') · the held ones grouped " + grouped
         + " · " + word + " picked: served end " + (served == null ? "none" : served.toFixed(6)) + " vs its closes " + own.toFixed(6) + " (" + near + "), the legend names it " + said;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " \u00b7 " + note; }
-    finally { benchSid = pickWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); setView(viewWas, true); paint(); }
+    finally { benchSid = pickWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); flush(); await ownDrop(made); setView(viewWas, true); paint(); }
     log(ok, "the benchmark menu offers SPY, QQQ, then every name the run held by what each added: one of them picked is held outright over the window, named by its ticker", note);
   });
   await step("the page follows the colour scheme: every colour a token - the light scene lands on data-theme (ground light, ink dark, the candle colours and the treemap's ramp rebuilt) and the system's scene returns when it is removed; the stylesheet holds no colour literal outside its token blocks", async () => {

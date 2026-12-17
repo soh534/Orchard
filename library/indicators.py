@@ -1137,7 +1137,7 @@ class DOLLARS:
 
 
 def flow_of(bar):
-    """A CANDLE'S MONEY FLOW (2026-11-02, one definition - the treemap's net flow, the chart's line, a rule's part, the net-flow strategy):
+    """A CANDLE'S MONEY FLOW (2026-11-02, one definition - the treemap's net flow, the chart's line, a rule's part):
     its dollar volume (candles.dollars_of, in millions of dollars) counted as inflow or outflow by where the close sits in its range - the
     money flow multiplier ((close - low) - (high - close)) / (high - low), +1 at the high, -1 at the low; a candle with no range counts
     nothing (0, the multiplier's convention); None for a candle with no trades or without its high, low or close. Net flow over n candles

@@ -425,8 +425,8 @@ def _rig_runs(chk):
     try:
         paths.STATE = home
         (home / "opens.json").write_text(json.dumps({"laptop": {"life": "a", "at": 1, "asks": [
-            "/candles?ticker=X&res=1D&t0=1&eth=off", "/backtest?strategy=signal&W=21&t0=1&t1=2&res=1D&ticker=X&spec=R&view=chart&job=j-1",
-            "/backtest?strategy=signal&W=21&t0=5&t1=9&res=1D&ticker=X&spec=R&view=chart&job=j-2"]}}), encoding="utf-8")
+            "/candles?ticker=X&res=1D&t0=1&eth=off", "/backtest?strategy=signal&t0=1&t1=2&res=1D&ticker=X&spec=R&view=chart&job=j-1",
+            "/backtest?strategy=signal&t0=5&t1=9&res=1D&ticker=X&spec=R&view=chart&job=j-2"]}}), encoding="utf-8")
         asks = what_the_runs_are(menu=menu, first=first, end=end)
         said = [(q.get("spec", [""])[0], q["res"][0]) for q in asks]
         chk("THE RUNS, IN ORDER: every /backtest ask of the page open (the window and the job are the reply's: one run), each at every choice of the chart's "
