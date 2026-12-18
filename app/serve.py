@@ -4768,12 +4768,12 @@ def _selftest():
         before_named = sorted(fileio.read_json(_opens_file()))
         _frame("desktop", "zz9999")
         after = fileio.read_json(_opens_file())
-        warm_reads = _landing_mod.the_page_opens()
+        warm_reads = _landing_mod.newest_page_opens()
         _opens_file().unlink()
-        none_yet = _landing_mod.the_page_opens()
+        none_yet = _landing_mod.newest_page_opens()
         _opens_file().write_text("{not json", encoding="utf-8")
         try:
-            _landing_mod.the_page_opens()
+            _landing_mod.newest_page_opens()
             unreadable = "read as no pages"
         except ValueError as ex_:
             unreadable = "travels up: %s" % type(ex_).__name__
@@ -4922,13 +4922,13 @@ def _selftest():
     rec = _pt.STATE / "logs" / "asks.jsonl"
     rec.unlink(missing_ok=True)
 
-    def own(path):
+    def page_ask(path):
         c_ = http.client.HTTPConnection("127.0.0.1", front.server_address[1], timeout=30)
         c_.request("GET", path)
         c_.getresponse().read()
         c_.close()
     try:
-        pair = [Thread(target=own, args=("/candles?ticker=%s&job=rec-%s" % (t_, t_),)) for t_ in ("A", "B")]
+        pair = [Thread(target=page_ask, args=("/candles?ticker=%s&job=rec-%s" % (t_, t_),)) for t_ in ("A", "B")]
         for t_ in pair:
             t_.start()
         for t_ in pair:
@@ -4936,18 +4936,18 @@ def _selftest():
         t_q = time.time()
         while [a_ for a_ in list(_ASKS.values()) if not a_.get("fwd")] and time.time() - t_q < 60:   # C ALONE BY CONSTRUCTION: nothing else of this process in flight when it is asked
             time.sleep(0.05)
-        own("/candles?ticker=C&job=rec-C")
+        page_ask("/candles?ticker=C&job=rec-C")
         order = []                                    # the worker's own thread, in order: when it stops watching the page's connection, when it relays the reply
         real_forget, real_eh = _DROPS.forget, Handler.end_headers
         _DROPS.forget = lambda s_: (order.append("forget"), real_forget(s_))[1]
         Handler.end_headers = lambda self_: (order.append("reply") if type(self_) is Handler and "ticker=D" in (getattr(self_, "path", "") or "") else None, real_eh(self_))[1]
         try:
-            own("/candles?ticker=D&job=rec-D")
+            page_ask("/candles?ticker=D&job=rec-D")
         finally:
             del _DROPS.forget
             Handler.end_headers = real_eh
         import derivations as _dvc
-        x_ask = Thread(target=own, args=("/candles?ticker=X&job=rec-X",))
+        x_ask = Thread(target=page_ask, args=("/candles?ticker=X&job=rec-X",))
         x_ask.start()
         x_in.wait(30)
         _dvc.cancel_job("rec-X")                      # the user's cancel, as /cancel takes it at the child (one process here: the worker and its child share it)
@@ -5128,13 +5128,13 @@ def _one_saved_work_rig(chk):
     import urllib.error as _ure
     one = Path(scratch.folder(prefix="orchard-one-"))
     local = one / "machine" / "x" / ".local"                 # the machine's data root: the saved work beside it (paths.MACHINE_DATA)
-    own = one / "machine" / "OrchardData"
-    (own / "books_2").mkdir(parents=True)
+    data_home = one / "machine" / "OrchardData"
+    (data_home / "books_2").mkdir(parents=True)
     local.mkdir(parents=True)
     import rules as _RLo
     base_rule = {"buy": [{"exec": "next_open", "while": [{"src": "rsi:2~s/1D", "what": "below", "obj": {"num": 5}}]}], "sell": [{"exec": "next_open", "while": [{"src": "rsi:2~s/1D", "what": "above", "obj": {"num": 70}}]}]}
     base_recipe = {"rule": base_rule, "spec": _RLo.encode(base_rule)}                 # a saved strategy is its rule and its spec
-    fileio.write_json(own / "saved_strategies_5.json", {"base": base_recipe})
+    fileio.write_json(data_home / "saved_strategies_5.json", {"base": base_recipe})
     procs_, ports = {}, []
     for _ in range(2):
         s_ = socket.socket()
@@ -5177,7 +5177,7 @@ def _one_saved_work_rig(chk):
         hand_rule = {"buy": [{"exec": "next_open", "while": [{"src": hand, "what": "above", "obj": {"num": 0}}]}], "sell": [{"exec": "next_open", "while": [{"src": hand, "what": "below", "obj": {"num": 0}}]}]}
         seam = {"rule": {"buy": [{"when": None, "exec": "next_open", "while": [{"src": hand, "chipSpec": hand, "what": "above", "obj": {"num": 0}}]}], "sell": []}, "spec": _RLo.encode(hand_rule),
                 "indicators": [{"spec": hand, "def": {"key": "sma", "period": 20, "of": "dollars", "sres": "1D"}}]}
-        store = own / "saved_strategies_5.json"
+        store = data_home / "saved_strategies_5.json"
         said_save = ask(live_port, "/saved?do=save&name=seam", seam)["strategies"]
         at_save = fileio.read_json(store)
         listed = [ask(port_, "/saved")["strategies"] for port_ in (live_port, dev_port)]
@@ -5198,8 +5198,8 @@ def _one_saved_work_rig(chk):
         try:
             ask(live_port, "/watchlist?add=%40%40%40", {})
             route_ = None
-        except _ure.HTTPError as herr:
-            route_ = (herr.code, json.loads(herr.read().decode("utf-8")))
+        except _ure.HTTPError as refusal_:
+            route_ = (refusal_.code, json.loads(refusal_.read().decode("utf-8")))
         chk("A REFUSED WATCHED NAME IS REFUSED IN THE WRITER'S OWN WORDS: the /watchlist POST of a name watchlist.add refuses answers 400 with that refusal's message untouched - never a phrase of the route's own",
             writer_ is not None and route_ == (400, {"error": writer_}), {"writer": writer_, "route": route_})
         ths = [threading.Thread(target=saver, args=(live_port, "live")), threading.Thread(target=saver, args=(dev_port, "dev"))]
@@ -5224,8 +5224,8 @@ def _one_saved_work_rig(chk):
                            capture_output=True, text=True, timeout=120, cwd=str(HERE), env=dict(base_env, ORCHARD_LOCAL=str(local), **env_more))
             books[name] = Path(got.stdout.strip().splitlines()[-1]) if got.stdout.strip() else got.stderr[-300:]
         chk("...AND ITS BOOKS ARE ITS OWN: live reads the books' definitions, a dev server its state's (the books run on live alone)",
-            books["live"] == (own / "books_2").resolve() and books["dev"] == (one / "devstate" / "books_defs").resolve(), books)
-        _who_made_seam(chk, live_port, dev_port, own, base_recipe)
+            books["live"] == (data_home / "books_2").resolve() and books["dev"] == (one / "devstate" / "books_defs").resolve(), books)
+        _who_made_seam(chk, live_port, dev_port, data_home, base_recipe)
     finally:
         for p_ in procs_.values():
             if p_.poll() is None:
@@ -5234,12 +5234,12 @@ def _one_saved_work_rig(chk):
         _sho.rmtree(one, ignore_errors=True)
 
 
-def _who_made_seam(chk, live_port, dev_port, own, recipe):
+def _who_made_seam(chk, live_port, dev_port, data_home, recipe):
     """WHO MADE A SAVED STRATEGY, through the real handlers of live and a dev server on one machine's data: whose ask a save is comes from the ask's
     own mark (X-Orchard-Machine), the file it lands in from that, and /saved says who made each entry."""
     import urllib.error as _ue
     import urllib.request as _uro
-    store, its_store = own / "saved_strategies_5.json", own / "saved_strategies_5_machine.json"
+    user_store, machine_store = data_home / "saved_strategies_5.json", data_home / "saved_strategies_5_machine.json"
 
     def ask(port, path, body=None, machine=False):
         req = _uro.Request("http://127.0.0.1:%d%s" % (port, path), data=None if body is None else json.dumps(body).encode("utf-8"), method="GET" if body is None else "POST",
@@ -5251,32 +5251,32 @@ def _who_made_seam(chk, live_port, dev_port, own, recipe):
             return e.code, json.loads(e.read().decode("utf-8"))
     bytes_of = lambda p_: p_.read_bytes() if p_.exists() else None
     held = lambda p_: fileio.read_json(p_) if p_.exists() else {}
-    own_bytes = store.read_bytes()
+    user_bytes = user_store.read_bytes()
     c1, said1 = ask(live_port, "/saved?do=save&name=its%20own", recipe, machine=True)
     c2, said2 = ask(dev_port, "/saved?do=save&name=its%20booked", recipe, machine=True)
     listed = [ask(p_, "/saved")[1] for p_ in (live_port, dev_port)]
     chk("WHO MADE A SAVED STRATEGY (the seam): a save the machine's ask made, on live and on a dev server, lands in the machine's file beside the user's and the user's file's bytes do not move; "
         "the reply and /saved on each serve both files as they are held, and say the machine's names",
-        c1 == c2 == 200 and store.read_bytes() == own_bytes and sorted(held(its_store)) == ["its booked", "its own"]
-        and all(x["strategies"] == dict(fileio.read_json(store), **held(its_store)) and list(x["strategies"]) == sorted(x["strategies"], key=str.casefold)
+        c1 == c2 == 200 and user_store.read_bytes() == user_bytes and sorted(held(machine_store)) == ["its booked", "its own"]
+        and all(x["strategies"] == dict(fileio.read_json(user_store), **held(machine_store)) and list(x["strategies"]) == sorted(x["strategies"], key=str.casefold)
                 and x.get("machine") == ["its booked", "its own"] for x in listed + [said2]) and said1.get("machine") == ["its own"],
         {"codes": (c1, c2), "machine": [x.get("machine") for x in listed]})
-    its_bytes = bytes_of(its_store)
+    machine_bytes = bytes_of(machine_store)
     r_save, r_del = ask(live_port, "/saved?do=save&name=base", recipe, machine=True), ask(live_port, "/saved?do=delete&name=base", {}, machine=True)
-    r_own = ask(live_port, "/saved?do=save&name=its%20own", recipe)
+    r_user = ask(live_port, "/saved?do=save&name=its%20own", recipe)
     chk("...the machine's ask saving or deleting a name the user holds is refused in words, and the user's ask saving under the machine's name is refused in words that say whose it is; neither file moves",
-        r_save[0] == r_del[0] == r_own[0] == 400 and "the user's saved strategy" in r_save[1].get("error", "") and "the user's saved strategy" in r_del[1].get("error", "")
-        and "the machine's saved strategy" in r_own[1].get("error", "") and "another name" in r_own[1].get("error", "") and store.read_bytes() == own_bytes and bytes_of(its_store) == its_bytes,
-        [r_save, r_del, r_own])
-    (own / "books_2" / "b.json").write_text(json.dumps({"name": "b", "rule": "saved:its booked"}), encoding="utf-8")
+        r_save[0] == r_del[0] == r_user[0] == 400 and "the user's saved strategy" in r_save[1].get("error", "") and "the user's saved strategy" in r_del[1].get("error", "")
+        and "the machine's saved strategy" in r_user[1].get("error", "") and "another name" in r_user[1].get("error", "") and user_store.read_bytes() == user_bytes and bytes_of(machine_store) == machine_bytes,
+        [r_save, r_del, r_user])
+    (data_home / "books_2" / "b.json").write_text(json.dumps({"name": "b", "rule": "saved:its booked"}), encoding="utf-8")
     c_mix, _m = ask(live_port, "/mixes?do=save&name=own%20mix", {"sleeves": [{"name": "its own", "allocation": 1}], "reset": "never", "borrowing": 0})
     r_book, r_mix = ask(live_port, "/saved?do=save&name=its%20booked", recipe, machine=True), ask(live_port, "/saved?do=save&name=its%20own", recipe, machine=True)
     chk("...the machine's replace of its own entry that a book or a mix names is refused, by the holder's name, and its file does not move",
-        c_mix == 200 and r_book[0] == r_mix[0] == 400 and "the book 'b'" in r_book[1].get("error", "") and "the mix 'own mix'" in r_mix[1].get("error", "") and bytes_of(its_store) == its_bytes, [c_mix, r_book, r_mix])
+        c_mix == 200 and r_book[0] == r_mix[0] == 400 and "the book 'b'" in r_book[1].get("error", "") and "the mix 'own mix'" in r_mix[1].get("error", "") and bytes_of(machine_store) == machine_bytes, [c_mix, r_book, r_mix])
     ask(live_port, "/mixes?do=delete&name=own%20mix", {})
     c_del, said_del = ask(dev_port, "/saved?do=delete&name=its%20own", {})
     chk("...the user's ask deletes the machine's entry: gone from its file and from the reply, the user's file's bytes unchanged",
-        c_del == 200 and "its own" not in held(its_store) and "its own" not in said_del["strategies"] and said_del.get("machine") == ["its booked"] and store.read_bytes() == own_bytes, (c_del, said_del.get("machine")))
+        c_del == 200 and "its own" not in held(machine_store) and "its own" not in said_del["strategies"] and said_del.get("machine") == ["its booked"] and user_store.read_bytes() == user_bytes, (c_del, said_del.get("machine")))
 
 
 def _cold_cancel_rig(slots_file):

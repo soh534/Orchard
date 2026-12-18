@@ -16,7 +16,7 @@ import math
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 
-def trail_atr_pct(highs, los, closes, win=63):
+def trail_atr_pct(highs, lows, closes, win=63):
     """Trailing ATR as a fraction of price per bar, strictly causal: rolling mean of TR/close over the last
     `win` valid bars, defined once >= 5 are in (null before — no threshold, no pivot can confirm)."""
     N = len(closes)
@@ -24,7 +24,7 @@ def trail_atr_pct(highs, los, closes, win=63):
     prev = None
     for i in range(N):
         h = highs[i] if highs is not None and highs[i] is not None else closes[i]
-        l = los[i] if los is not None and los[i] is not None else closes[i]
+        l = lows[i] if lows is not None and lows[i] is not None else closes[i]
         c = closes[i]
         if c is None or h is None or l is None:
             continue
@@ -45,7 +45,7 @@ def trail_atr_pct(highs, los, closes, win=63):
 WIG_MIN = 20                                       # bars needed before the wiggle is defined (a fresh listing has no wiggle yet: no threshold, no pivot can confirm)
 
 
-def wiggle_pct(highs, los, closes, min_n=WIG_MIN, window=None):
+def wiggle_pct(highs, lows, closes, min_n=WIG_MIN, window=None):
     """THE STOCK'S OWN WIGGLE, window-free (a swing unit with no time window): per
     bar, the median of the day's TRUE RANGE as a fraction of the close over the WHOLE history so far - the ATR's meaning (a typical
     day's range, gaps included) with no window: a property of the instrument, not of the last quarter; causal (bars <= t); defined
@@ -56,7 +56,7 @@ def wiggle_pct(highs, los, closes, min_n=WIG_MIN, window=None):
     ONE MACHINE (2026-10-11): the candle-at-a-time WiggleUnit over the whole series (a missing bar carries the unit forward)."""
     import stepwise
     w = stepwise.WiggleUnit(min_n, window)
-    return [w.update(highs[i] if highs is not None else None, los[i] if los is not None else None, closes[i]) for i in range(len(closes))]
+    return [w.update(highs[i] if highs is not None else None, lows[i] if lows is not None else None, closes[i]) for i in range(len(closes))]
 
 
 def tick(i, n):
@@ -65,7 +65,7 @@ def tick(i, n):
     derivations.tick(i, n)
 
 
-def pivots(highs, los, thr, state=None, trace=None):
+def pivots(highs, lows, thr, state=None, trace=None):
     """Backward-looking ZigZag on the wicks; thr = fraction or per-bar list (the unit as of each bar's close). Each pivot: {i, px, hi, conf, lvl, thr}. `state`, when
     given, is filled with the walk's end: the direction and the running extremes - the leg not yet confirmed. `trace`, when
     given (a list), receives the same three facts AFTER EVERY BAR - (direction, running high, running low) - so a reader can
@@ -83,7 +83,7 @@ def pivots(highs, los, thr, state=None, trace=None):
     for i in range(N):
         if i & 2047 == 0:
             tick(i, N)
-        h, l, t = highs[i], los[i], at(i)
+        h, l, t = highs[i], lows[i], at(i)
         if h is None or l is None or t is None:
             continue                                       # a candle with no price or no unit is passed over: nothing without a size can be the extreme of a swing measured by one
         if hiP is None:
@@ -112,9 +112,9 @@ def pivots(highs, los, thr, state=None, trace=None):
     return piv
 
 
-def lines(highs, los, thr):
+def lines(highs, lows, thr):
     st = {}; run = []
-    piv = pivots(highs, los, thr, st, trace=run)             # run[i] = (direction, running high, running low) AS OF bar i's close: what an order placed at that close can be measured from
+    piv = pivots(highs, lows, thr, st, trace=run)             # run[i] = (direction, running high, running low) AS OF bar i's close: what an order placed at that close can be measured from
     N = len(highs)
     zig, ph, pl = [None] * N, [None] * N, [None] * N
     for k in range(1, len(piv)):
@@ -379,9 +379,9 @@ def inputs(q, ps, cands):
     """What every swing computation reads, from a parsed swing name, its params and the candles - ONE place, so the chips and the
     rule layer (library/rules.py, 2026-09-21) stand on the same numbers: k, the unit's yardstick per bar, the highs / lows / closes /
     opens the zigzag reads in this view, whether it reads real ranges, and the real bars kept for the yardstick and the stop."""
-    highs = [c.get("h") for c in cands]; los = [c.get("l") for c in cands]; cl = [c.get("c") for c in cands]
-    hasHL = any(h is not None for h in highs) and any(l is not None for l in los)
-    H = highs if hasHL else cl; L = los if hasHL else cl
+    highs = [c.get("h") for c in cands]; lows = [c.get("l") for c in cands]; cl = [c.get("c") for c in cands]
+    hasHL = any(h is not None for h in highs) and any(l is not None for l in lows)
+    H = highs if hasHL else cl; L = lows if hasHL else cl
     k = float(ps[0]) if ps else (2.0 if q["sunit"] else 3.0)
     unit = yardstick(q["sunit"], H, L, cl, q.get("swin"))
     real_hl = hasHL; ropens = [c.get("o") for c in cands]

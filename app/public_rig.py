@@ -10,8 +10,9 @@ before the commit); this rig reads each whole, as text, and fails on a shape tha
                names a folder relative to the checkout, and a system folder is asked of the system (gateway.java_exe: ProgramFiles)
   A PERSON     a comment or a text that names or quotes the program's owner or another worker, by a pronoun or by a worker's
                name (_PERSON): a comment states its reason, never who asked. A key is a text too: a thing is named as what it
-               is, never by whose it is, so a pronoun in quotes is found as one in words. A name in code is code, so a .py file
-               is read in its comments and strings alone. The folders in OWED are not yet
+               is, never by whose it is, so a pronoun in quotes is found as one in words. A name in code is named the same way: a
+               word of code is split into its parts (snake_case and camelCase alike) and a part that is a pronoun is found - a .py
+               file's code is its names (the tokenizer's), any other file's every word. The folders in OWED are not yet
                rewritten: their lines are counted, not failed, and the count may only fall (OWED_MOST)
 
 It holds no private value itself, and never prints what it found, only where and which shape: a public file cannot carry the list of
@@ -78,12 +79,33 @@ def _prose(rel, t):
     return out
 
 
+_WORD = re.compile(r"[A-Za-z_$][\w$]*")               # a word of code: a name in Python, JS and HTML alike
+_PART = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")    # a word's parts: snake_case's between its underscores, camelCase's at each capital (an acronym one part)
+_PRONOUN_PART = re.compile(_PRONOUN + "$", re.I)
+
+
+def _code_words(rel, t):
+    """[(line, word)] of the words of a file's code: a .py file's names (the tokenizer's), any other file's every word."""
+    if rel.endswith(".py"):
+        try:
+            return [(tok.start[0], tok.string) for tok in tokenize.generate_tokens(io.StringIO(t).readline) if tok.type == tokenize.NAME]
+        except (tokenize.TokenError, SyntaxError, IndentationError):
+            pass
+    return [(ln, m.group(0)) for ln, s in enumerate(t.split("\n"), 1) for m in _WORD.finditer(s)]
+
+
+def names_a_person(word):
+    """Is a part of a word of code a pronoun (_PRONOUN): a whole part, never letters inside one."""
+    return any(_PRONOUN_PART.match(p) for p in _PART.findall(word))
+
+
 def persons(texts):
-    """[(path, line)] of every line of {path: text} that names or quotes a person (_PERSON), each line once."""
+    """[(path, line)] of every line of {path: text} that names or quotes a person (_PERSON) or holds a word of code that does (names_a_person), each line once."""
     out = set()
     for rel, t in texts.items():
         for ln, s in _prose(rel, t):
             out |= {(rel, ln + s.count("\n", 0, m.start())) for m in _PERSON.finditer(s)}
+        out |= {(rel, ln) for ln, w in _code_words(rel, t) if names_a_person(w)}
     return sorted(out)
 
 
@@ -118,10 +140,21 @@ def _selftest():
                "x = store['%s']" % h, '"""{"%s": what the file holds}"""' % h, 'notify = {"%s": []}' % h]
     for i, t in enumerate(planted):
         check("a person named in a comment, a text or a key in quotes is found (case %d)" % (i + 1), len(persons({"f.py": t})) == 1, persons({"f.py": t}))
+    e_ = "h" + "e"
+    named = {"f.py": ["def %s_page_opens():\n    return 1" % h, "def f(a, %s_p):\n    return a" % h, "%s, b = 1, 2" % e_, "x.%s_bytes = 2" % h, "r_%s = f()" % h, "n%s = 3" % h.upper()],
+             "f.js": ["const %sPage = 1;" % h, "let x%s = f(y);" % e_.title(), "function open%sView(a) {}" % h.title()],
+             "f.html": ['<button onclick="show%sRuns()">' % h.title()]}
+    for rel, ts in named.items():
+        for i, t in enumerate(ts):
+            check("a name in code whose part is a pronoun is found: a def, a parameter, a variable, an attribute, camelCase in JS and HTML (%s case %d)" % (rel, i + 1),
+                  persons({rel: t}) == [(rel, 1)], persons({rel: t}))
     honest = ["# this history: the theme, then the checks", "x = store['the%s']" % h, '"""{"%sto": what the file holds}"""' % h, 'raise ValueError("unreadable rule spec")',
-              "%s_p, %s = 1, 2   # names in code are code" % (h, h), 'print("the shell", "where")', "# saved_lines_%s.json" % h]
-    check("what names no one is not found: a word inside a word, in a key too, an error's words, a name in code",
+              'print("the shell", "where")', "# saved_lines_%s.json" % h,
+              "these, other, cache, where, helper, she, theirs = 1, 2, 3, 4, 5, 6, 7", "self.history_p, ahead_s = HTTPHeader, hesitate", "def thereHelper(heading, %sto): pass" % h]
+    check("what names no one is not found: a word inside a word, in a key too, an error's words, a name whose parts are words of their own",
           persons({"f%d.py" % i: t for i, t in enumerate(honest)}) == [], persons({"f%d.py" % i: t for i, t in enumerate(honest)}))
+    honest_js = {"f.js": "const theseHelpers = otherCache.where; let historyOf = sheTheirs, aHeading = HTTPHeader;", "f.html": '<div class="the-header" onclick="this.hesitate()">'}
+    check("...in JS and HTML too: camelCase parts that are words of their own", persons(honest_js) == [], persons(honest_js))
     check("a file not of Python is read whole", persons({"a.md": "x\nas h" + "e asked"}) == [("a.md", 2)])
     check("where: a person found names the file and the line, in a docstring's second line too", persons({"a/b.py": 'def f():\n    """x\n    %s word"""' % h}) == [("a/b.py", 3)])
     return not fails
