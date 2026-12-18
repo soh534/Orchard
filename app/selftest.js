@@ -230,6 +230,10 @@
   const visible = el => el && el.offsetParent != null;
   const waitText = p => { const h = waitHost(p); return h && h.style.display !== "none" ? h.title : ""; };   // what a pane's one wait says now, whole (its hover; "" when it waits for nothing)
   const range = () => $("stockRange").textContent;
+  // A STEP COUNTS ITS OWN PANES (2026-12-18: a step counted every pane on the page that said its words, and the SPY chart a step before had
+  // turned on stood above the name and said them too - six of three): the panes of the chips it names, on the chart of the subject it names
+  // (each chip's pane is its svg, keyed "ind" + its id, of one chart's block) - never whatever else the page holds
+  const panesOn = (t, chips) => { const keys = new Set(chips.map(d => "ind" + d.id)); return [...$("stockBody").querySelectorAll("svg")].filter(s => !!s._ch && s._ch.t === t && keys.has(s.dataset.wkey)); };
   // A STEP STANDS ON WHAT IT NAMES (2026-11-02, self-contained steps): the stage a step needs is set by the step itself - a name
   // charted (its candles drawn: the head names it and the range counts its candles), panels open - never a leftover of another step; the
   // function it returns puts back what was there before (the panes, the pick, the chart's window).
@@ -6139,14 +6143,14 @@
       if (!hdr) { throw new Error("no supercluster of two on the map"); }
       hdr.dispatchEvent(new MouseEvent("click", { bubbles: true })); flush();
       await until(() => { flush(); return !!servedGroup(selectedTicker) && !!opt(); }, 30000);
-      const offered = !!opt() && !opt().disabled, grp = tickerOf(selectedTicker);
+      const offered = !!opt() && !opt().disabled, gT = selectedTicker, grp = tickerOf(gT);
       const order = [...$("cmCad").options].map(o => o.value), own = view.res, after = order[order.indexOf(own) + 1];   // the sizes finest first: the chart's own, and the one after it
       if (!after) { throw new Error("no size after the chart's " + own + " in " + JSON.stringify(order)); }
       const sizes = ["", own, after];
       for (const sz of sizes) { $("indType").value = "others"; $("indType").dispatchEvent(new Event("change")); flush(); $("indSres").value = sz; $("indAdd").click(); flush(); }
-      const asked = activeInds.slice(n0).map(d => d.sres || "");
+      const mine = activeInds.slice(n0), asked = mine.map(d => d.sres || "");
       const pctEnd = e => / [-−]?[\d,]+(\.\d+)?%$/.test(e.textContent);   // the word and its % as the page writes every percent (fmtOf pct)
-      const panesOf = () => [...$("stockBody").querySelectorAll("svg")].filter(s => s.dataset.ylog === "1" && s !== $("priceChart") && [...s.querySelectorAll("text.lineEnd")].filter(pctEnd).length === 2);
+      const panesOf = () => panesOn(gT, mine).filter(s => s.dataset.ylog === "1" && [...s.querySelectorAll("text.lineEnd")].filter(pctEnd).length === 2);
       let panes = [];
       await until(() => { paint(); panes = panesOf(); return panes.length === sizes.length; }, 90000);
       if (panes.length !== sizes.length) { throw new Error("the preset drew " + panes.length + " of its " + sizes.length + " panes, asked at " + JSON.stringify(asked)); }
@@ -6157,10 +6161,13 @@
       });
       selectedTicker = ID.AAPL; flush();                 // the chart moved to a name, the three on
       let saidAt = [];
-      await until(() => { paint(); saidAt = [...$("stockBody").querySelectorAll("svg")].filter(s => s !== $("priceChart") && !!why && s.textContent.includes(why)); return saidAt.length === sizes.length; }, 60000);
+      const says = s => !!why && s.textContent.includes(why);
+      await until(() => { paint(); saidAt = panesOn(ID.AAPL, mine).filter(says); return saidAt.length === sizes.length; }, 60000);
+      await until(() => { paint(); return !waitText("chart"); }, 30000); paint(); saidAt = panesOn(ID.AAPL, mine).filter(says);   // read again once the chart waits for nothing: its picture, not a moment on the way to it
+      const elsewhere = [...$("stockBody").querySelectorAll("svg")].filter(s => says(s) && !saidAt.includes(s)).map(s => s._ch ? tickerOf(s._ch.t) : "?");   // the other charts on the page (a companion's SPY) say them too: theirs, not this step's
       ok = nameGrey && offered && JSON.stringify(asked) === JSON.stringify(sizes) && reads.every(x => x.words.length === 2 && x.zero && x.mirror) && !!why && saidAt.length === sizes.length;
       note = "on a name greyed " + nameGrey + (onName ? " (" + (onName.title || "").slice(0, 80) + ")" : "") + " · on " + grp + " offered " + offered + " · asked at " + JSON.stringify(asked)
-        + " · each pane's words, 0 % the reference, mirror images " + JSON.stringify(reads) + " · moved to " + tickerOf(ID.AAPL) + ", " + saidAt.length + " of " + sizes.length + " panes say " + JSON.stringify(why.slice(0, 60));
+        + " · each pane's words, 0 % the reference, mirror images " + JSON.stringify(reads) + " · moved to " + tickerOf(ID.AAPL) + ", " + saidAt.length + " of " + sizes.length + " of its panes on its chart say " + JSON.stringify(why.slice(0, 60)) + (elsewhere.length ? " (and " + elsewhere.length + " on other charts: " + elsewhere.join(" ") + ")" : "");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.length = n0; $("indSres").value = sresWas; selectedTicker = tkWas; _dockOpen.map = mapWas; $("mapGroup").value = groupWas; $("mapGroup").dispatchEvent(new Event("change", { bubbles: true })); flush(); }
     log(ok, "each member ÷ the others: on a name's chart the add row greys it with its words; on a supercluster of two, charted from its header, it is offered, and at the chart's candles, at a set size equal to the chart's and at the size after it each pane draws the two lines from the view's left edge on a logarithmic axis, each word with its % at its right end, mirror images about 0 %; the chart moved to a name with them on, each pane says those words", note);
@@ -6390,7 +6397,7 @@
       const mem = await groupLanded(key);
       if (!mem || mem.length !== 3) { throw new Error("the group's members: " + JSON.stringify(mem)); }
       const names = mem.map(tickerOf), SAID = " · no candle in this view", pctEnd = e => / [-−]?[\d,]+(\.\d+)?%$/.test(e.textContent);
-      const othersPane = () => [...$("stockBody").querySelectorAll("svg")].find(s => s.dataset.ylog === "1" && s !== $("priceChart"));
+      const gT = selectedTicker, othersPane = () => panesOn(gT, activeInds.slice(n0)).find(s => s.dataset.ylog === "1");
       const drawnIn = sv => [...sv.querySelectorAll("text.lineEnd")].filter(pctEnd).map(e => e.textContent);
       const endOf = (sv, w) => [...sv.querySelectorAll("text.lineEnd")].some(e => e.textContent === w || e.textContent.startsWith(w + " "));
       setView(days(dates.length - 126, dates.length - 1, view.res), true); flush();
@@ -6458,7 +6465,7 @@
       const chips = [preset, sma1, sma2, eOthers, eClose, sClose, sOthers, ratio];
       // AN AVERAGE OF A LINE IS DRAWN ON THAT LINE'S PANE (rules.drawn): the SMAs of the preset and of each member's lines on their line's pane, the rest a pane of their own - each chip's three member lines
       const want = [3 * 1, 3 * 2, 3 * 3];                                // the ratio alone; each member's others' average with its SMA; the preset with its SMA and the SMA of that - each member's close and its SMA are on the candles (the price pane)
-      const panesOf = () => [...$("stockBody").querySelectorAll("svg")].filter(s => s.dataset.ylog === "1" && s !== $("priceChart") && [...s.querySelectorAll("path.pline")].some(p => mem.some(m => (p.dataset.line || "").startsWith(tickerOf(m) + " "))));
+      const gT = selectedTicker, panesOf = () => panesOn(gT, chips).filter(s => s.dataset.ylog === "1" && [...s.querySelectorAll("path.pline")].some(p => mem.some(m => (p.dataset.line || "").startsWith(tickerOf(m) + " "))));
       const counts = () => panesOf().map(s => s.querySelectorAll("path.pline").length).sort((p, q) => p - q);
       let panes = [];
       const homed = () => homeOf(sma1) === preset.id && homeOf(sma2) === preset.id && homeOf(eClose) === "price" && homeOf(sClose) === "price" && homeOf(sOthers) === eOthers.id && [preset, eOthers, ratio].every(d => homeOf(d) === d.id);
@@ -6897,7 +6904,7 @@
       await until(() => { flush(); return [P, E4, S12, R, SR].every(x => drawnOf(x) !== undefined); }, 30000);
       const homes = { line: homeOf(P) === P.id, ema: homeOf(E4) === P.id, sma: homeOf(S12) === P.id, rsi: homeOf(R) === R.id, smaOfRsi: homeOf(SR) === R.id };
       const words = [P, E4, S12, R, SR].map(indLabel), shown = $("indChips").innerText, noDollar = words.every(w => !w.includes("$")) && !shown.includes("$");   // no chip word on the page carries a saved line's $name
-      const pane = () => [...$("stockBody").querySelectorAll("svg")].find(s2 => s2.dataset.ylog === "1" && s2 !== $("priceChart"));
+      const gT = selectedTicker, pane = () => panesOn(gT, [P]).find(s2 => s2.dataset.ylog === "1");
       let paths = [];
       await until(() => { paint(); const p2 = pane(); paths = p2 ? [...p2.querySelectorAll("path.pline")] : []; return ["EMA 4", "SMA 12"].every(w => paths.some(e => (e.getAttribute("data-line") || "").includes(w) && e.getAttribute("data-base") != null)); }, 180000);
       const by = {};
@@ -7008,7 +7015,7 @@
         if (!ready(me) || !ready(oe)) { return null; }
         return { W, M: layerLines(onSlots(me, W.bv), "members", "members"), O: layerLines(onSlots(oe, W.bv), indSpec(d, W.a, W.b), "members") };
       };
-      const pricePane = () => $("priceChart"), presetPane = () => [...$("stockBody").querySelectorAll("svg")].find(s2 => s2.dataset.ylog === "1" && s2 !== $("priceChart"));
+      const pricePane = () => $("priceChart"), gT = selectedTicker, presetPane = () => panesOn(gT, [d]).find(s2 => s2.dataset.ylog === "1");
       await until(() => { paint(); mine = read(); return !!mine && !!presetPane() && presetPane().querySelectorAll("path.outOfForce").length > 0 && pricePane().querySelectorAll("path.outOfForce").length > 0; }, 120000);
       if (!mine) { throw new Error("the two layers did not land"); }
       const { W, M, O } = mine, a = W.a, b = W.b;
@@ -7097,7 +7104,7 @@
           if (p_[id].arr[t] !== wantB) { brokenWrong++; }
         }
       }
-      const panes = [...$("stockBody").querySelectorAll("svg")].filter(s2 => s2 !== $("priceChart") && [...s2.querySelectorAll("text.lineEnd")].length >= Math.min(3, ids.length));
+      const panes = panesOn(selectedTicker, [preset, sma, grow, place, placed]).filter(s2 => [...s2.querySelectorAll("text.lineEnd")].length >= Math.min(3, ids.length));
       note = "members " + ids.map(tickerOf).join(" ") + " · asked " + JSON.stringify(sp) + " · on the group's chart no grouping to choose " + amongHidden + ", the place's input offers the growth " + takesGrow
         + " · " + candles + " candles with places, up to " + most + " placed · each place 1 + the placed whose growth is larger: " + wrong + " wrong · the count those placed: " + countWrong + " wrong"
         + " · BROKEN ON PURPOSE (among every name listed, whoever the group holds): " + brokenWrong + " apart · " + panes.length + " panes";
@@ -9070,27 +9077,41 @@
       const wantOf = H => { const ins = [], outs = []; let on = false; for (let i = 0; i < H.length - 1; i++) { const at1 = H[i] != null && H[i] <= 1; if (!on && at1) { ins.push(i + 1); on = true; } else if (on && !at1) { outs.push(i + 1); on = false; } } return { ins, outs }; };
       const same = (x, y) => JSON.stringify(x.ins) === JSON.stringify(y.ins) && JSON.stringify(x.outs) === JSON.stringify(y.outs);
       const heldAt = (R, k) => R.some(x => x.a >= 0 && x.a <= k && (x.why === "open" || x.b > k));
+      // THE NAMES RANKED TOGETHER ARE THE REPLY'S, AT A MOMENT: a name's chart ranks it inside its own cluster at each candle - the circle
+      // that holds it innermost (library/groups.py; the rank's meta.read: the members from each moment on), not the lifelong cluster above.
+      // Every member of GLW's circle at the candle before the last is asked: each one's own circle lies inside it, so the highest of them all
+      // is first from the top in its own and the lowest first from the bottom - two ends that exist, never a hope that one of a few names
+      // asked is first. Each name's columns are read at that moment by its own candles' times.
       const per = {};
-      for (const id of [...new Set(ids.concat([ID.GLW]))]) {
-        const e = await (await fetch("/indicators?ticker=" + encodeURIComponent(id) + "&res=1D&eth=0&ind=" + [top, hand, count, rB, rT].map(encodeURIComponent).join(","))).json();
+      const ask = async id => {
+        if (per[id]) { return per[id]; }
+        const [e, cj] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(id) + "&res=1D&eth=0&ind=" + [top, hand, count, rB, rT].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(id) + "&res=1D&eth=0").then(x => x.json())]);
         if (!e || e.error || !e.cols) { throw new Error(tickerOf(id) + ": the server's reply: " + (e && e.error)); }
         const err = [top, hand, count, rB, rT].map(s_ => ((e.meta || {})[s_] || {}).error).find(x => x);
         if (err) { throw new Error(tickerOf(id) + ": " + err); }
-        per[id] = { T: e.cols[top] || [], B: e.cols[hand] || [], N: e.cols[count] || [], RB: (e.rects || {})[rB] || [], RT: (e.rects || {})[rT] || [] };
-      }
-      const n = Math.min(...Object.keys(per).map(id => per[id].T.length)), k = n - 2;   // the candle before the last: whoever is first there is held at the last
-      const at = (id, col) => per[id][col][per[id][col].length - n + k];
-      const all = Object.keys(per).filter(id => at(id, "N") >= 2);   // ranked among at least one other: a name alone is first at both ends
+        const ts = ((cj || {}).candles || []).map(c => c.t), T = e.cols[top] || [];
+        if (ts.length !== T.length) { throw new Error(tickerOf(id) + ": " + ts.length + " candles but " + T.length + " ranks"); }
+        per[id] = { T, B: e.cols[hand] || [], N: e.cols[count] || [], RB: (e.rects || {})[rB] || [], RT: (e.rects || {})[rT] || [], ix: new Map(ts.map((t, i) => [t, i])), groups: (((e.meta || {})[top] || {}).read || {})[top] || [] };
+        return per[id];
+      };
+      const groupAt = (p, t) => { let hit = null; for (const x of p.groups) { if (x.t <= t) { hit = x; } } return hit; };
+      const glw = await ask(ID.GLW), times = [...glw.ix.keys()], kT = times[times.length - 2];   // the candle before the last: whoever is first there is held at its next candle
+      const peers = groupAt(glw, kT);
+      if (!peers || peers.ids.length < 2) { throw new Error("GLW is ranked among no others at " + new Date(kT).toISOString() + ": " + JSON.stringify(peers)); }
+      for (const id of [...new Set(ids.concat(peers.ids))]) { await ask(id); }
+      const apart = peers.ids.filter(id => { const g_ = groupAt(per[id], kT); return !g_ || !g_.ids.includes(id) || g_.ids.some(q => !peers.ids.includes(q)); });   // each one ranked inside a circle inside GLW's there, by its own reply
+      const ixAt = id => per[id].ix.get(kT), at = (id, col) => ixAt(id) == null ? null : per[id][col][ixAt(id)];
+      const all = peers.ids.filter(id => at(id, "N") >= 2);   // ranked among at least one other: a name alone is first at both ends
       const firstTop = all.filter(id => at(id, "T") === 1), firstBot = all.filter(id => at(id, "B") === 1);
-      const heldOk = firstTop.length >= 1 && firstBot.length >= 1 && !firstTop.some(id => firstBot.includes(id))
-        && firstTop.every(id => heldAt(per[id].RT, per[id].T.length - 1) && !heldAt(per[id].RB, per[id].T.length - 1))
-        && firstBot.every(id => heldAt(per[id].RB, per[id].T.length - 1) && !heldAt(per[id].RT, per[id].T.length - 1));
+      const heldOk = apart.length === 0 && firstTop.length >= 1 && firstBot.length >= 1 && !firstTop.some(id => firstBot.includes(id))
+        && firstTop.every(id => heldAt(per[id].RT, ixAt(id) + 1) && !heldAt(per[id].RB, ixAt(id) + 1))
+        && firstBot.every(id => heldAt(per[id].RB, ixAt(id) + 1) && !heldAt(per[id].RT, ixAt(id) + 1));
       const seam = Object.keys(per).filter(id => !(same(wantOf(per[id].T), trades(per[id].RT)) && same(wantOf(per[id].B), trades(per[id].RB))));
       const traded = all.filter(id => trades(per[id].RB).ins.length + trades(per[id].RT).ins.length > 0).length;
       const tiesN = [all.filter(id => at(id, "T") != null && all.filter(q => q !== id && at(q, "T") === at(id, "T")).length > 0).length, all.filter(id => at(id, "B") != null && all.filter(q => q !== id && at(q, "B") === at(id, "B")).length > 0).length];
       ok = groupOk && saysBoth && heldOk && seam.length === 0 && traded >= 2;
-      note += " · on the names' charts: " + said + " · rank " + top.slice(0, 60) + "... · at the candle before the last first from the top " + firstTop.map(tickerOf).join(" ") + ", from the bottom " + firstBot.map(tickerOf).join(" ")
-        + " · each held the last candle by its end's rule and not the other's " + heldOk + " · every rule's trades the hand's from its own ranks, apart on " + JSON.stringify(seam.map(tickerOf)) + " · " + traded + " names traded · names sharing a rank there (top, bottom) " + JSON.stringify(tiesN);
+      note += " · on the names' charts: " + said + " · rank " + top.slice(0, 60) + "... · at the candle before the last (" + new Date(kT).toISOString().slice(0, 10) + ") GLW's cluster of " + peers.ids.length + ", " + all.length + " ranked, " + apart.length + " ranked in a circle not inside it" + (apart.length ? " (" + apart.map(tickerOf).join(" ") + ")" : "") + " · first from the top " + firstTop.map(tickerOf).join(" ") + ", from the bottom " + firstBot.map(tickerOf).join(" ")
+        + " · each held its next candle by its end's rule and not the other's " + heldOk + " · every rule's trades the hand's from its own ranks, apart on " + JSON.stringify(seam.map(tickerOf)) + " · " + traded + " names traded · names sharing a rank there (top, bottom) " + JSON.stringify(tiesN);
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       activeInds.splice(n0); _ruleEdId = edWas; flush();
