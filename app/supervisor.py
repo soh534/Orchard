@@ -69,6 +69,7 @@ import landing
 import modes
 import paths
 import settings
+import brokers                                        # the broker's settings: whether this machine runs the gateway (brokers.gateway_here)
 import suite as _suite
 import review                                         # THE DOOR'S RECORDS (app/review.py): pointers at the lines that open the door
 sys.path.insert(0, str(ROOT / ".claude" / "hooks"))
@@ -90,7 +91,7 @@ RELOAD_EXIT = 3                                       # a child's "code changed 
 HALT_EXIT = 4                                         # the supervisor's start stopped (its provision), why said on its console: the keeper (launch.bat) waits for the person instead of starting it again
 ENDED_BY_WINDOWS = 0x40010004                         # the exit code Windows gives a process it ends while shutting down (2026-11-06, a restart for an update: every child's end at 19:08:34 was logged a crash)
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a proving instance of the pushed code - the machine's data as of the frozen world's moment (2026-10-31), its own state under the worktree
-GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/day_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/engine_chart.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
+GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/day_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "app/move_broker_settings.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/engine_chart.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "app/serve.py --selftest", "app/refresh.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/holding.py", "library/signal_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/scratch.py", "library/releases.py", "library/sec.py", "library/settings.py", "app/public_rig.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py", "library/keeper.py",
              "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/fundq.py", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", "library/modes.py", "library/rounds.py", ".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest", "app/review.py --selftest", "app/machine_page.py --selftest", "app/moment_rig.py --routes", "library/supervisor_doing.py", "app/research.py --selftest",
              "library/breadth.py", "library/rank.py", "library/answered.py", "library/costs.py", "library/picks.py", "library/tape.py", "app/provision.py --selftest")
@@ -597,8 +598,9 @@ def gateway_child(live):
     session - the login, the keep-alive, the fact every reader reads (library/brokers/session.py). The Java is the owner's child
     with its console in a file, so it outlives the owner, and the owner that comes next adopts what answers on the port: a supervisor
     restart costs no login. Not started while another owner runs (foreign_owner) - waiting, said, never a crash. The probe is the
-    fact's age; nothing here touches the port. None where IBKR is not configured."""
-    if not (LOCAL / "ibkr" / "paper.json").exists():
+    fact's age; nothing here touches the port. None where the paper account's login is not given (brokers.gateway_here: the settings
+    of the live checkout's .env, or of this supervisor's environment) - given in part, the owner runs and its login says what is missing."""
+    if not brokers.gateway_here(root=live):
         return None
     app = Path(live) / "app"
     return Child("gateway", [PY, app / "gateway.py", "--own"], cwd=live, blocked=lambda: foreign_owner(live), probe=lambda: session_fresh(live), probe_every=60.0, probe_misses=5, grant=(paths.BOOKS_KIND,))
@@ -4402,26 +4404,31 @@ def _selftest():
     dev_was = dev_kept.read_text(encoding="utf-8") if dev_kept.exists() else None
     sup_dir().mkdir(parents=True, exist_ok=True)
     fileio.write_json(dev_kept, {"path": str(ROOT), "port": DEV_PORT})
-    ibkr_ = LOCAL / "ibkr" / "paper.json"                     # the rig's own state: IBKR configured, so the gateway is one of the children
-    ibkr_.parent.mkdir(parents=True, exist_ok=True)
-    ibkr_.write_text("{}", encoding="utf-8")
+    login_was = {n: os.environ.pop(n, None) for n in brokers.PAPER_LOGIN}
+    os.environ.update({"IBKR_PAPER_USERNAME": "rig-user-zq51", "IBKR_PAPER_PASSWORD": "rig-pass-zq52"})   # invented: the paper login given, so the gateway is one of the children
     hours_was = os.environ.get("RECORDING_HOURS")
     try:
         os.environ["RECORDING_HOURS"] = "4"                        # a machine whose ring keeps four hours: the recorder is one of the children
         kids_ = default_children(ROOT, os.getpid(), None, trader=True)[1:]
         os.environ["RECORDING_HOURS"] = "0"
         kids_none = [k_.name for k_ in default_children(ROOT, os.getpid(), None, trader=True)[1:]]
+        served_kids = json.dumps([k_.status() for k_ in kids_])               # what the status page serves of the children, while the login stands in this supervisor's environment
     finally:
         os.environ.pop("RECORDING_HOURS")
         if hours_was is not None:
             os.environ["RECORDING_HOURS"] = hours_was
-        ibkr_.unlink()
+        for n_, v_ in login_was.items():
+            os.environ.pop(n_, None)
+            if v_ is not None:
+                os.environ[n_] = v_
         if dev_was is None:
             dev_kept.unlink()
         else:
             dev_kept.write_text(dev_was, encoding="utf-8")
     check("A RING THAT KEEPS NO HOURS HAS NO RECORDER: with RECORDING_HOURS=0 the supervisor starts every other child and not the screen recorder",
           kids_none == [k_.name for k_ in kids_ if k_.name != "capture"] and "capture" in [k_.name for k_ in kids_], (kids_none, [k_.name for k_ in kids_]))
+    check("THE PAPER LOGIN GIVEN, THE GATEWAY IS A CHILD, and no value of the login is in what the status page serves of the children (their status: name, pid, argv, exits)",
+          "gateway" in [k_.name for k_ in kids_] and not [v_ for v_ in ("rig-user-zq51", "rig-pass-zq52") if v_ in served_kids])
     stood_ = {k_.name: _stood(py, k_.environ()) for k_ in kids_}
     check("EVERY CHILD STANDS WHERE ITS KIND SAYS, READ BACK FROM A REAL PROCESS: each child the supervisor starts beside the release, its environment as the supervisor's own code builds it, "
           "started as a stand-in that loads env: the dev server in the foreground, the standing proving server as a session's own, the refresh, trader, backup, maker, gateway and capture in the background",
@@ -4973,7 +4980,22 @@ def _selftest():
     rj.write_text(json.dumps({"at": "x", "epoch": time.time() - _rn_t.ROUND_SECS * _rn_t.SILENT_ROUNDS - 5, "pid": 5, "code": "abc", "phase": "starting", "t": None, "books": {}}), encoding="utf-8")
     check("a marker older than three rounds: stale, the probe misses, the phrase says SILENT", not trader_fresh() and trader_round()["stale"] and trader_phrase(trader_round()).startswith("TRADER SILENT: round starting"), trader_phrase(trader_round()))
     rj.unlink()
-    check("the gateway child is the session owner, probed by its fact; without a paper config there is none", gateway_child(A) is None)
+    old_pj = LOCAL / "ibkr" / "paper.json"                    # the old connection file, read by nothing: its presence starts no gateway
+    old_pj.parent.mkdir(parents=True, exist_ok=True)
+    old_pj.write_text('{"gateway": true, "port": 5000}', encoding="utf-8")
+    login_was = {n: os.environ.pop(n, None) for n in brokers.PAPER_LOGIN}
+    try:
+        gw_none = gateway_child(A)
+        os.environ["IBKR_PAPER_USERNAME"] = "rig-user-zq53"
+        gw_part = gateway_child(A)
+    finally:
+        old_pj.unlink()
+        for n_, v_ in login_was.items():
+            os.environ.pop(n_, None)
+            if v_ is not None:
+                os.environ[n_] = v_
+    check("the gateway child is the session owner, probed by its fact: none where the paper login is not given, an old paper.json beside read by nothing; "
+          "one where it is given in part, so its login says what is missing", gw_none is None and gw_part is not None and gw_part.argv[-1] == "--own")
     rig_me = procs.me()
     check("a recorded owner whose pid another, younger process holds now (this rig) does not hold ours back, nor does a bare pid",
           foreign_owner(A, {"owner": procs.said(procs.Proc(rig_me.pid, rig_me.born - 10_000_000))}) is None and foreign_owner(A, {"pid": rig_me.pid}) is None)

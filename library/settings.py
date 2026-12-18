@@ -14,6 +14,7 @@ it came from. A value is never printed, in an error or anywhere else.
   TABLE                    name: Setting(default, read, title, what, without, example) - the one definition every reader below asks
   get(name, root=None)     the value this process uses, read: an address, a remote's name or None, a number of hours, the key's text; or
                            Missing, or Bad
+  together(names, what)    settings given together or not at all (a login, keys): every value, or None when none is given, or Missing
   in_file(env_file, name)  its text in an .env file, or None when the file or the line is not there
   held(env_file)           {name: text} of every NAME=value line the file gives, a setting of this version or not - what the supervisor hands
                            down to the children it starts
@@ -150,6 +151,44 @@ TABLE = {
         "showing Orchard on this computer, so that a fault can be found after it happened; anything older is removed.",
         "nothing is recorded, and no recorder runs.",
         "RECORDING_HOURS=4"),
+    "IBKR_PAPER_USERNAME": Setting(
+        None, _as_given, "the username of your IBKR paper account",
+        "The username you log in to your Interactive Brokers paper trading account with (IBKR's Client Portal, under Settings, Paper Trading "
+        "Account). Given with IBKR_PAPER_PASSWORD, it is the paper account's login: the supervisor runs IBKR's Client Portal Gateway on this "
+        "computer and logs in to the paper account with it, and the books in the mode ibkr-paper place their orders there. The paper account "
+        "trades no real money.",
+        "the supervisor runs no gateway, a book in the mode ibkr-paper waits, and the sim books run.",
+        "IBKR_PAPER_USERNAME=your-paper-username"),
+    "IBKR_PAPER_PASSWORD": Setting(
+        None, _as_given, "the password of your IBKR paper account",
+        "The password of the paper account whose username is IBKR_PAPER_USERNAME. The two are given together or not at all.",
+        "the supervisor runs no gateway, a book in the mode ibkr-paper waits, and the sim books run.",
+        "IBKR_PAPER_PASSWORD=your-paper-password"),
+    "IBKR_LIVE_CONSUMER_KEY": Setting(
+        None, _as_given, "the consumer key of your live IBKR account's OAuth keys",
+        "Your live Interactive Brokers account's Self-Service OAuth keys are three settings, given together or not at all: this consumer "
+        "key, IBKR_LIVE_ACCESS_TOKEN and IBKR_LIVE_ACCESS_TOKEN_SECRET, made on IBKR's Self-Service OAuth page for one of your account's "
+        "users, with their key files (dh_prime.txt, private_encryption.pem, private_signature.pem) in .local\\ibkr. With them the Portfolio "
+        "pane reads the live account, and a book in the mode ibkr-live places real orders with real money in it. Nothing in Orchard makes "
+        "these keys read-only: whether they can trade is decided at IBKR, by the user they are made for.",
+        "the Portfolio pane says the keys are not given, and a book in the mode ibkr-live cannot trade: the Books pane says which setting is not given.",
+        "IBKR_LIVE_CONSUMER_KEY=the-consumer-key-from-ibkr"),
+    "IBKR_LIVE_ACCESS_TOKEN": Setting(
+        None, _as_given, "the access token of your live IBKR account's OAuth keys",
+        "The access token IBKR's Self-Service OAuth page gave for IBKR_LIVE_CONSUMER_KEY.",
+        "the Portfolio pane says the keys are not given, and a book in the mode ibkr-live cannot trade: the Books pane says which setting is not given.",
+        "IBKR_LIVE_ACCESS_TOKEN=the-access-token-from-ibkr"),
+    "IBKR_LIVE_ACCESS_TOKEN_SECRET": Setting(
+        None, _as_given, "the access token secret of your live IBKR account's OAuth keys",
+        "The access token secret IBKR's Self-Service OAuth page gave with IBKR_LIVE_ACCESS_TOKEN.",
+        "the Portfolio pane says the keys are not given, and a book in the mode ibkr-live cannot trade: the Books pane says which setting is not given.",
+        "IBKR_LIVE_ACCESS_TOKEN_SECRET=the-access-token-secret-from-ibkr"),
+    "IBKR_LIVE_REALM": Setting(
+        "limited_poa", _as_given, "the realm of your live IBKR account's OAuth keys",
+        "The realm IBKR's Self-Service OAuth page names for IBKR_LIVE_CONSUMER_KEY. A consumer key made on that page for your own account "
+        "has the realm limited_poa.",
+        "the realm is limited_poa.",
+        "IBKR_LIVE_REALM=limited_poa"),
 }
 NAMES = tuple(TABLE)
 EXAMPLE = ROOT / ".env.example"
@@ -206,6 +245,26 @@ def get(name, root=None):
         except ValueError as ex:
             raise Bad("the setting %s (%s) in %s cannot be read: %s" % (name, s.title, place, ex))
     return _READ[key]
+
+
+def together(names, what, root=None, needed=False):
+    """SETTINGS GIVEN TOGETHER OR NOT AT ALL (a login is a username and its password; keys are a key and its tokens), each an optional setting
+    with no default: -> {name: value} when every one is given; None when none is - nothing of what they are for is on this machine - unless
+    `needed`, when that is Missing too; Missing when some are given and some are not, naming `what` they are, the ones not given, the ones
+    given and where to put a line - names alone, never a value."""
+    root = Path(ROOT if root is None else root)
+    got = {n: get(n, root) for n in names}
+    gone = [n for n in names if got[n] is None]
+    if not gone:
+        return got
+    if len(gone) == len(names) and not needed:
+        return None
+    given = [n for n in names if got[n] is not None]
+    put = "put %s in %s, or in this process's environment" % (" and ".join("%s=..." % n for n in gone), root / ".env")
+    if not given:
+        raise Missing("%s: not given - %s" % (what, put))
+    raise Missing("%s: given only in part - %s %s not given (%s %s) - %s" % (
+        what, ", ".join(gone), "is" if len(gone) == 1 else "are", ", ".join(given), "is" if len(given) == 1 else "are", put))
 
 
 def held(env_file):
@@ -382,6 +441,31 @@ def _selftest():
         (root / ".env").write_text("", encoding="utf-8")
         check("a child with no .env reads what its starter handed it: APP_ADDRESS from the environment", get("APP_ADDRESS", root) == "0.0.0.0", get("APP_ADDRESS", root))
         check("without: none of the new settings is left either", without({"APP_ADDRESS": "a", "UPDATES_FROM": "b", "RECORDING_HOURS": "c", "PATH": "p"}) == {"PATH": "p"})
+        del os.environ["APP_ADDRESS"]
+        import brokers
+        check("SETTINGS GIVEN TOGETHER: every name of the broker's groups is a setting with no default (given or not, never a value chosen for the person)",
+              all(n in TABLE and TABLE[n].default is None for n in brokers.PAPER_LOGIN + brokers.LIVE_KEYS), [n for n in brokers.PAPER_LOGIN + brokers.LIVE_KEYS if n not in TABLE or TABLE[n].default is not None])
+        planted = {"IBKR_PAPER_USERNAME": "rig-user-zq91", "IBKR_PAPER_PASSWORD": "rig-pass-zq92"}
+        (root / ".env").write_text("POLYGON_API_KEY=k\n", encoding="utf-8")
+        none_ = together(brokers.PAPER_LOGIN, "the login", root)
+        said_t = []
+        try:
+            together(brokers.PAPER_LOGIN, "the login", root, needed=True)
+        except Missing as e:
+            said_t.append(str(e))
+        (root / ".env").write_text("IBKR_PAPER_USERNAME=%s\n" % planted["IBKR_PAPER_USERNAME"], encoding="utf-8")
+        try:
+            together(brokers.PAPER_LOGIN, "the login", root)
+        except Missing as e:
+            said_t.append(str(e))
+        os.environ["IBKR_PAPER_PASSWORD"] = planted["IBKR_PAPER_PASSWORD"]
+        whole_ = together(brokers.PAPER_LOGIN, "the login", root)
+        del os.environ["IBKR_PAPER_PASSWORD"]
+        check("...none given is None (nothing of it on this machine), or Missing when needed, naming every one and the .env",
+              none_ is None and len(said_t) == 2 and said_t[0].startswith("the login: not given - put IBKR_PAPER_USERNAME=... and IBKR_PAPER_PASSWORD=... in " + str(root / ".env")), said_t[:1])
+        check("...given in part is Missing, naming the one not given and the one given", said_t[1].startswith("the login: given only in part - IBKR_PAPER_PASSWORD is not given (IBKR_PAPER_USERNAME is)"), said_t[1:])
+        check("...given whole (one line in the file, one in the environment) is every value", whole_ == planted, sorted(whole_ or {}))
+        check("...and no planted value is in any word it said", not [w for w in said_t if any(v in words_of(w) for v in planted.values())])
     finally:
         for n, v in saved.items():
             os.environ.pop(n, None)

@@ -23,11 +23,12 @@ Now ONE process owns it: `python app/gateway.py --own`, the supervisor's gateway
                 generation (+1 each time the session becomes authenticated after it was not), since when, the login record, the
                 owner, the gateway and the last launch as procs.said (pid@moment), the last drops. The trader, the app server and the supervisor's page READ it and nothing else.
   its own code  `git rev-parse HEAD` every minute; moved = exit 3 (the supervisor respawns it; the Java and the session stay).
+  the login     the paper account's login is two settings (brokers.paper_login: IBKR_PAPER_USERNAME, IBKR_PAPER_PASSWORD - lines of the
+                checkout's .env, never in git, never in chat), read at each login and never said; not given (or given in part), the login
+                fails naming the settings and .env, and the fact and this log say so. The gateway's port is the code's (brokers.GATEWAY_PORT).
 
   python app/gateway.py --own          run the owner (the supervisor's child)
   python app/gateway.py --status       the fact, and the gateway's live answer
-  python app/gateway.py --set-login    type the paper username and password once (.local/ibkr/paper_login.json - never in git,
-                                       never in chat); writes the adapter's paper config (.local/ibkr/paper.json) if absent
   python app/gateway.py --selftest     the rigs: the owner's decisions on a constructed gateway (a steady session, a drop while
                                        connected, a session that ended, a login that keeps failing, a flapping status, a dead
                                        gateway, adoption, a gateway nobody started, the first start over a record of bare pids,
@@ -52,13 +53,13 @@ import fileio
 import paths
 import procs
 from brokers import session as S
+import brokers
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 IBKR = paths.IBKR
 GW_DIR = IBKR / "clientportal.gw"
 GW_ZIP = IBKR / "clientportal.gw.zip"
 GW_URL = "https://download2.interactivebrokers.com/portal/clientportal.gw.zip"
-LOGIN_FILE = IBKR / "paper_login.json"
 JAVA_LOG = IBKR / "gateway-java.log"                  # the Java's console (its request trace is under clientportal.gw/logs, /log/gateway-own)
 
 CHECK_S = 30.0                                        # the owner looks at the session this often
@@ -78,19 +79,8 @@ def stamp(t):
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
 
 
-def cfg():
-    p = IBKR / "paper.json"
-    if not p.exists():
-        return {"gateway": True, "port": 5000}
-    return json.loads(p.read_text(encoding="utf-8"))
-
-
-def port():
-    return int(cfg().get("port", 5000))
-
-
 def base():
-    return "https://localhost:%d/v1/api/" % port()
+    return "https://localhost:%d/v1/api/" % brokers.GATEWAY_PORT
 
 
 # ---- processes -----------------------------------------------------------------------------------------------------------------
@@ -223,26 +213,13 @@ def tickle(log=say):
         log("gateway: tickle did not answer: %s" % str(ex)[:120])
 
 
-def set_login():
-    import getpass
-    IBKR.mkdir(parents=True, exist_ok=True)
-    u = input("paper username: ").strip(); p = getpass.getpass("paper password: ")
-    LOGIN_FILE.write_text(json.dumps({"username": u, "password": p}), encoding="utf-8")
-    print("stored in", LOGIN_FILE)
-    pj = IBKR / "paper.json"                                     # the adapter's per-machine config: this gateway, this port (a fresh machine had none - desktop 2026-09-25)
-    if not pj.exists():
-        pj.write_text(json.dumps({"gateway": True, "port": 5000}) + "\n", encoding="utf-8")
-        print("paper config written:", pj)
-
-
 def login(log=say):
     """The gateway's login page, driven headless: the Paper switch, the credentials, then "Client login succeeds", then the status
-    saying authenticated. Raises with what the page said when it does not land."""
-    if not LOGIN_FILE.exists():
-        raise RuntimeError("no %s - run `python app/gateway.py --set-login` once and type the paper username and password" % LOGIN_FILE)
-    cred = json.loads(LOGIN_FILE.read_text(encoding="utf-8"))
+    saying authenticated. Raises with what the page said when it does not land; the login's settings not given (or given in part) raise
+    settings.Missing naming them and the .env, before the page is opened - never a value."""
+    cred = brokers.paper_login(needed=True)
     from playwright.sync_api import sync_playwright
-    url = "https://localhost:%d/" % port()
+    url = "https://localhost:%d/" % brokers.GATEWAY_PORT
     with sync_playwright() as pw:
         b = pw.chromium.launch(headless=True)
         pg = b.new_context(ignore_https_errors=True).new_page()
@@ -256,7 +233,7 @@ def login(log=say):
         user = pg.query_selector("input[name=user_name]") or pg.query_selector("input[name=username]") or pg.query_selector("input[type=text]")
         if user is None:
             b.close(); raise RuntimeError("the login page has no username field - IBKR changed the page")
-        user.fill(cred["username"]); pg.fill("input[name=password]", cred["password"])
+        user.fill(cred["IBKR_PAPER_USERNAME"]); pg.fill("input[name=password]", cred["IBKR_PAPER_PASSWORD"])
         btn = pg.query_selector(".xyz-button-login") or pg.query_selector("button[type=submit]") or pg.query_selector("button.btn-primary")
         if btn is None:
             b.close(); raise RuntimeError("the login page has no submit button - IBKR changed the page")
@@ -275,7 +252,7 @@ def login(log=say):
             if skip is not None:
                 skip.click()
             if "Authentication failed" in txt or "Invalid username" in txt:
-                b.close(); raise RuntimeError("IBKR refused the paper login: check %s (the paper password is 6-8 characters with a number)" % LOGIN_FILE)
+                b.close(); raise RuntimeError("IBKR refused the paper login: check the settings %s (the paper password is 6-8 characters with a number)" % " and ".join(brokers.PAPER_LOGIN))
         b.close()
     if not ok:
         raise RuntimeError("the login page did not say 'Client login succeeds' within a minute - it said: %s" % (last_seen or "(nothing readable)"))
@@ -284,6 +261,14 @@ def login(log=say):
         if live_status().get("authenticated"):
             return True
     raise RuntimeError("logged in, but the session did not become authenticated")
+
+
+def _login_said():
+    """Whether the paper login is given, in words naming settings alone (--status)."""
+    try:
+        return "given" if brokers.paper_login() else "not given: put %s in the checkout's .env" % " and ".join("%s=..." % n for n in brokers.PAPER_LOGIN)
+    except Exception as ex:
+        return str(ex)
 
 
 def do_login(log=say):
@@ -508,7 +493,7 @@ def own():
     other = S.other_owner(f)                             # the supervisor does not start us while one runs (its `blocked`); this is the race between its look and our start
     if other is not None:
         say("not started: " + S.owner_words(other)); sys.exit(2)
-    o = Owner(live_status, lambda: (procs.port_owners(port()) or [None])[0], procs.running, procs.born_at, lambda: start_java(say), lambda ends: stop_java(ends, port(), say),
+    o = Owner(live_status, lambda: (procs.port_owners(brokers.GATEWAY_PORT) or [None])[0], procs.running, procs.born_at, lambda: start_java(say), lambda ends: stop_java(ends, brokers.GATEWAY_PORT, say),
               lambda: do_login(say), lambda: reinit(say), lambda: tickle(say), say, fact=f)
     born = procs.head(ROOT)
     o.begin(time.time())
@@ -723,6 +708,34 @@ def _selftest():
         chk("...and the next check that passes clears it", check(o, T0 + CHECK_S, log=said_.append) and "gateway" not in rounds.failing(), rounds.failing())
     finally:
         paths.STATE = was_state
+    # 12. THE LOGIN IS SETTINGS (2026-12-18): read through brokers.paper_login before any page opens; an old login file is read by nothing
+    import settings
+    bare_root = Path(scratch.folder(prefix="orchard-gateway-login-"))            # a checkout whose .env gives nothing: the login reads only what this rig plants
+    planted = {"IBKR_PAPER_USERNAME": "rig-user-zq81", "IBKR_PAPER_PASSWORD": "rig-pass-zq82"}
+    saved_env = {n: os.environ.pop(n, None) for n in settings.NAMES}
+    was_login, was_ibkr = brokers.paper_login, paths.IBKR
+    try:
+        brokers.paper_login = lambda root=None, needed=False: was_login(root=bare_root, needed=needed)
+        paths.IBKR = Path(scratch.folder(prefix="orchard-gateway-ibkr-"))
+        (paths.IBKR / "paper_login.json").write_text(json.dumps({"username": planted["IBKR_PAPER_USERNAME"], "password": planted["IBKR_PAPER_PASSWORD"]}), encoding="utf-8")
+        (paths.IBKR / "paper.json").write_text(json.dumps({"gateway": True, "port": 5000}), encoding="utf-8")
+        none_ok, none_why = do_login(quiet)
+        os.environ["IBKR_PAPER_USERNAME"] = planted["IBKR_PAPER_USERNAME"]
+        part_ok, part_why = do_login(quiet)
+        status_part = _login_said()
+        os.environ.pop("IBKR_PAPER_USERNAME")
+        status_none = _login_said()
+    finally:
+        brokers.paper_login, paths.IBKR = was_login, was_ibkr
+        for n, v in saved_env.items():
+            os.environ.pop(n, None)
+            if v is not None:
+                os.environ[n] = v
+    chk("THE LOGIN IS SETTINGS: none given (an old paper_login.json beside, read by nothing) - the login fails before any page, naming both settings and the .env",
+        none_ok is False and "IBKR_PAPER_USERNAME" in none_why and "IBKR_PAPER_PASSWORD" in none_why and str(bare_root / ".env") in none_why and "login: not given" in none_why, none_why)
+    chk("...given in part: it names the one not given and the one given, and --status says so too",
+        part_ok is False and "IBKR_PAPER_PASSWORD is not given (IBKR_PAPER_USERNAME is)" in part_why and "IBKR_PAPER_PASSWORD" in status_part and status_none.startswith("not given"), (part_why, status_part, status_none))
+    chk("...and no planted value is in any word said", not [w for w in (none_why, part_why, status_part, status_none) if any(v in w for v in planted.values())])
     chk("THE RIG LEFT THE STATE IT WAS STARTED ON UNTOUCHED: its rounds folder (each word's bytes, or its absence) is as it was at the rig's first line",
         rounds.held(started_on) == left, (left, rounds.held(started_on)))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
@@ -732,10 +745,8 @@ def _selftest():
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
         sys.exit(0 if _selftest() else 1)
-    if "--set-login" in sys.argv:
-        set_login(); sys.exit(0)
     if "--status" in sys.argv:
-        print(json.dumps({"fact": S.summary(S.read()), "live": live_status(), "java": java_exe(), "gateway": str(GW_DIR), "login_file": LOGIN_FILE.exists()})); sys.exit(0)
+        print(json.dumps({"fact": S.summary(S.read()), "live": live_status(), "java": java_exe(), "gateway": str(GW_DIR), "login": _login_said()})); sys.exit(0)
     if "--own" in sys.argv:
         own()
     print(__doc__)

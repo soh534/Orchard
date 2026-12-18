@@ -22,9 +22,9 @@ LOCAL = Path(os.environ.get("ORCHARD_LOCAL") or (ROOT / ".local")).resolve()
 STATE = Path(os.environ.get("ORCHARD_STATE") or LOCAL).resolve()      # THE INSTANCE'S OWN STATE (2026-09-26, state vs data): books, ledgers, the broker's memory, the supervisor, logs.
 SUPERVISOR_PORT = 8700                                                  # THE MACHINE'S SUPERVISOR answers here: its page, its status, and the door's /review
                                                                        # ORCHARD_STATE relocates it ALONE - a verify instance keeps its state apart while reading the machine's price data
-IBKR = STATE / "ibkr"          # THE BROKER'S FILES (2026-10-02, one home): the gateway's paper login and config, the live account's
-                                #   read-only OAuth keys, the adapter's memory - the INSTANCE's, so a verify instance has none of the
-                                #   live machine's (its STATE is its own) and can never open a session with them
+IBKR = STATE / "ibkr"          # THE BROKER'S FILES (2026-10-02, one home): the installed gateway and its logs, the live account's OAuth key
+                                #   files, the adapter's memory - the INSTANCE's, so a verify instance has none of the live machine's (its
+                                #   STATE is its own) and can never open a session with them; what a person types for the broker is settings (library/brokers)
 DATA = ROOT / "library" / "data"   # THE CURATED FACTS, IN GIT (one home for their paths, 2026-10-03)
 MACRO = DATA / "macro.json"        # the macro lines' series
 CORRECTIONS = DATA / "corrections.json"   # confirmed corrections the split feed lacks (identity.py)

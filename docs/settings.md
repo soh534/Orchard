@@ -51,3 +51,51 @@ A number of hours, like 4 or 1.5. Orchard keeps what each open page showed, a fr
 - Without it, nothing is recorded, and no recorder runs.
 - Default: `0`
 - Example: `RECORDING_HOURS=4`
+
+### IBKR_PAPER_USERNAME: the username of your IBKR paper account
+
+The username you log in to your Interactive Brokers paper trading account with (IBKR's Client Portal, under Settings, Paper Trading Account). Given with IBKR_PAPER_PASSWORD, it is the paper account's login: the supervisor runs IBKR's Client Portal Gateway on this computer and logs in to the paper account with it, and the books in the mode ibkr-paper place their orders there. The paper account trades no real money.
+
+- Without it, the supervisor runs no gateway, a book in the mode ibkr-paper waits, and the sim books run.
+- Default: none
+- Example: `IBKR_PAPER_USERNAME=your-paper-username`
+
+### IBKR_PAPER_PASSWORD: the password of your IBKR paper account
+
+The password of the paper account whose username is IBKR_PAPER_USERNAME. The two are given together or not at all.
+
+- Without it, the supervisor runs no gateway, a book in the mode ibkr-paper waits, and the sim books run.
+- Default: none
+- Example: `IBKR_PAPER_PASSWORD=your-paper-password`
+
+### IBKR_LIVE_CONSUMER_KEY: the consumer key of your live IBKR account's OAuth keys
+
+Your live Interactive Brokers account's Self-Service OAuth keys are three settings, given together or not at all: this consumer key, IBKR_LIVE_ACCESS_TOKEN and IBKR_LIVE_ACCESS_TOKEN_SECRET, made on IBKR's Self-Service OAuth page for one of your account's users, with their key files (dh_prime.txt, private_encryption.pem, private_signature.pem) in .local\ibkr. With them the Portfolio pane reads the live account, and a book in the mode ibkr-live places real orders with real money in it. Nothing in Orchard makes these keys read-only: whether they can trade is decided at IBKR, by the user they are made for.
+
+- Without it, the Portfolio pane says the keys are not given, and a book in the mode ibkr-live cannot trade: the Books pane says which setting is not given.
+- Default: none
+- Example: `IBKR_LIVE_CONSUMER_KEY=the-consumer-key-from-ibkr`
+
+### IBKR_LIVE_ACCESS_TOKEN: the access token of your live IBKR account's OAuth keys
+
+The access token IBKR's Self-Service OAuth page gave for IBKR_LIVE_CONSUMER_KEY.
+
+- Without it, the Portfolio pane says the keys are not given, and a book in the mode ibkr-live cannot trade: the Books pane says which setting is not given.
+- Default: none
+- Example: `IBKR_LIVE_ACCESS_TOKEN=the-access-token-from-ibkr`
+
+### IBKR_LIVE_ACCESS_TOKEN_SECRET: the access token secret of your live IBKR account's OAuth keys
+
+The access token secret IBKR's Self-Service OAuth page gave with IBKR_LIVE_ACCESS_TOKEN.
+
+- Without it, the Portfolio pane says the keys are not given, and a book in the mode ibkr-live cannot trade: the Books pane says which setting is not given.
+- Default: none
+- Example: `IBKR_LIVE_ACCESS_TOKEN_SECRET=the-access-token-secret-from-ibkr`
+
+### IBKR_LIVE_REALM: the realm of your live IBKR account's OAuth keys
+
+The realm IBKR's Self-Service OAuth page names for IBKR_LIVE_CONSUMER_KEY. A consumer key made on that page for your own account has the realm limited_poa.
+
+- Without it, the realm is limited_poa.
+- Default: `limited_poa`
+- Example: `IBKR_LIVE_REALM=limited_poa`

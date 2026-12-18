@@ -983,7 +983,7 @@ window.addEventListener("unhandledrejection", e => {
 </div>
 <div id="portpane" style="display:flex;flex-direction:column;height:100%;overflow:hidden;background:var(--ground)">
   <div style="flex:0 0 auto;display:flex;gap:8px;align-items:center;padding:4px 8px;border-bottom:1px solid var(--control);font-size:11px;color:var(--ink-3)">
-    <span id="portInfo" style="color:var(--ink-5);font-size:10px" title="live from IBKR over Self-Service OAuth (headless — no TWS). READ-ONLY: registered under a read-only username, and this app contains no order code anyway. Nothing is cached or written to disk; every view is a fresh fetch. Config: .local/ibkr/ (gitignored, never syncs).">live via IBKR OAuth · read-only · nothing cached</span>
+    <span id="portInfo" style="color:var(--ink-5);font-size:10px" title="live from IBKR over Self-Service OAuth (headless — no TWS), with the live account's keys: the settings IBKR_LIVE_CONSUMER_KEY, IBKR_LIVE_ACCESS_TOKEN and IBKR_LIVE_ACCESS_TOKEN_SECRET in this machine's .env, their key files in .local/ibkr. THIS PANE ONLY READS - but the same keys are the ones a book in the mode ibkr-live places real orders with; whether they can trade is decided at IBKR, by the user they are made for. Nothing is cached or written to disk; every view is a fresh fetch.">live via IBKR OAuth · this pane reads · nothing cached</span>
     <button id="portRefresh" style="margin-left:auto;font-size:11px;background:var(--control);color:var(--ink);border:1px solid var(--control-line);border-radius:3px;padding:1px 6px;cursor:pointer">refresh</button>
   </div>
   <div id="portBody" style="flex:1 1 0;overflow-y:auto;font-size:11px"></div>
@@ -7065,7 +7065,7 @@ $("eventsBody").addEventListener("click", e => {
   if (INSTR[tk]) { exitStack(); selectedTicker = tk; _dockOpen.chart = true; } else { fetchTicker(tk); }
 });
 
-// ===== Portfolio panel: LIVE positions + stop orders via IBKR Self-Service OAuth (headless, read-only) =====
+// ===== Portfolio panel: LIVE positions + stop orders via IBKR Self-Service OAuth (headless; the pane only reads - the same keys trade an ibkr-live book) =====
 // Read-only API session (can never place/modify orders); no credentials in this repo (you log into
 // the OAuth keys live in gitignored .local/ibkr/); NOTHING cached — every view is a fresh fetch, auto-polled while the tab is open.
 stateRaw({ _portData: null });                     // the account as IBKR last answered (/portfolio), and when; a fetch in flight
@@ -7242,7 +7242,7 @@ uiView("the portfolio", () => _dockOpen.portfolio ? { d: _portData, at: _portAt,
       (noStop ? ` · <b style="color:var(--down)">${noStop} UNPROTECTED</b>` : "") + `</div>`;
   }
   const sideCol = a => (a || "").toUpperCase().startsWith("B") ? tone("up") : tone("down");
-  html += `<div style="padding:5px 8px 2px;color:var(--blue-2);border-top:1px solid var(--border)">open orders <span style="color:var(--ink-6)">· live from IBKR (read-only — the app can never place or change one)</span></div>`;
+  html += `<div style="padding:5px 8px 2px;color:var(--blue-2);border-top:1px solid var(--border)">open orders <span style="color:var(--ink-6)">· live from IBKR (this pane only reads them)</span></div>`;
   const oo = d.orders || [];
   if (!oo.length) { html += `<div style="padding:2px 8px 6px;color:var(--ink-5)">none working</div>`; }
   for (const o of oo) {

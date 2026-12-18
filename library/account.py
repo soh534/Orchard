@@ -229,7 +229,7 @@ def _selftest():
     said = []
     # (a) FLATTEN: the account is short 640 ACME (no book's) - a BUY 640 at market under the account's own client id, the execution recorded when listed
     fake = _FakeClient(); fake.pos_rows = [{"ticker": "ACME", "position": "-640", "avgCost": "50.10"}]
-    b = Ibkr(config="paper.json", client=fake, store=tmp / "acct.json", book=BOOK); b.client()
+    b = Ibkr(mode="ibkr-paper", client=fake, store=tmp / "acct.json", book=BOOK); b.client()
     rec = flatten(b, root, "ACME", "2026-09-28", log=said.append, wait=0)
     placed = fake.placed[-1]
     chk("flatten: a short of 640 is closed with a BUY 640 MKT under account_ACME_20260928_flatten, recorded before the fill", rec["side"] == "BUY" and rec["qty"] == 640 and rec["was"] == -640 and placed.side == "BUY" and placed.quantity == 640 and placed.order_type == "MKT" and placed.coid == "account_ACME_20260928_flatten" and read(root)[-1]["kind"] == "flatten", str(rec) + str(placed.__dict__))
@@ -243,7 +243,7 @@ def _selftest():
     rec3 = flatten(b, root, "ACME", "2026-09-28", log=said.append, wait=0)
     chk("a long is closed with a SELL, under a client id of its own (the second submission of the day: a2)", rec3["side"] == "SELL" and rec3["qty"] == 10 and fake.placed[-1].coid == "account_ACME_20260928a2_flatten", fake.placed[-1].coid)
     fk0 = _FakeClient(); fk0.pos_rows = [{"ticker": "ACME", "position": "-640", "avgCost": "50.10"}]
-    bs = Ibkr(config="paper.json", client=fk0, store=tmp / "sp.json", book="gamma_book"); bs.client()
+    bs = Ibkr(mode="ibkr-paper", client=fk0, store=tmp / "sp.json", book="gamma_book"); bs.client()
     n_before = len(read(root))
     rec5 = flatten(bs, root, "ACME", "2026-09-28", log=said.append, held=-640)
     chk("a BOOK's flatten: the book's ledger position (-640) closed with a BUY 640 MKT under the book's own client id, recorded as the book's; nothing settled here (the fill is the book's ledger's, through its own settle)",
@@ -259,7 +259,7 @@ def _selftest():
     fk = _FakeClient(); fk.trade_rows = [
         {"execution_id": "k2", "order_ref": "b1_BOLT_20260925_reentry_c0_trail", "trade_time": "20260928-13:31:39", "side": "S", "symbol": "BOLT", "price": "85.75", "size": "10", "commission": "1.04"},
         {"execution_id": "k1", "order_ref": "b1_BOLT_20260925_reentry", "trade_time": "20260928-13:31:27", "side": "B", "symbol": "BOLT", "price": "85.61", "size": "10", "commission": "1.0"}]
-    bb = Ibkr(config="paper.json", client=fk, store=tmp / "b1.json", book=bk); bb.client()
+    bb = Ibkr(mode="ibkr-paper", client=fk, store=tmp / "b1.json", book=bk); bb.client()
     st0 = L.replay(bk, 30000, L.read(books_root, bk))
     chk("before the repair the ledger replays to flat but tells it wrong: a short that never happened, then a buy that covers it (the sell was listed first)", st0.positions == {} and [r["side"] for r in L.read(books_root, bk) if r["kind"] == "fill"] == ["SELL", "BUY"])
     rec4 = repair_order(bb, books_root, root, bk, "2026-09-28", log=said.append)
