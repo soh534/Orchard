@@ -54,13 +54,13 @@ def _held(p):
 
 def _halves(path):
     """(the user's file, the machine's file) and what each holds: a name in both is no list (a name is one strategy) - said, never one chosen."""
-    own_p = _path(path)
-    its_p = paths.machine_made(own_p)
-    own, its = _held(own_p), _held(its_p)
-    both = sorted(set(own) & set(its), key=str.casefold)
+    user_p = _path(path)
+    machine_p = paths.machine_made(user_p)
+    by_user, by_machine = _held(user_p), _held(machine_p)
+    both = sorted(set(by_user) & set(by_machine), key=str.casefold)
     if both:
-        raise ValueError("%s and %s both hold %s: a name is one strategy" % (own_p.name, its_p.name, ", ".join(repr(x) for x in both)))
-    return own_p, own, its_p, its
+        raise ValueError("%s and %s both hold %s: a name is one strategy" % (user_p.name, machine_p.name, ", ".join(repr(x) for x in both)))
+    return user_p, by_user, machine_p, by_machine
 
 
 def _ordered(got):
@@ -68,15 +68,15 @@ def _ordered(got):
 
 
 def every(path=None):
-    _hp, own, _ip, its = _halves(path)
-    return _ordered(dict(own, **its))
+    _up, by_user, _mp, by_machine = _halves(path)
+    return _ordered(dict(by_user, **by_machine))
 
 
 def listing(path=None):
     """WHAT THE SERVER SERVES (/saved, and the reply to a save or a delete), from one reading of both files: {"strategies": every(), "machine": [the names
     the machine's file holds, in name order]} - every reader of {"strategies": {name: recipe}} reads the recipes as the store holds them."""
-    _hp, own, _ip, its = _halves(path)
-    return {"strategies": _ordered(dict(own, **its)), "machine": list(_ordered(its))}
+    _up, by_user, _mp, by_machine = _halves(path)
+    return {"strategies": _ordered(dict(by_user, **by_machine)), "machine": list(_ordered(by_machine))}
 
 
 def written(recipe):
@@ -130,14 +130,14 @@ def save(name, recipe, path=None, *, machine):
         gone = lines.unknown_names(recipe)
         if gone:
             raise ValueError("%s names a saved line that does not exist: %s" % (n, ", ".join(gone)))   # the construction holds no name that resolves to nothing
-        own_p, own, its_p, its = _halves(path)
-        if machine and n in own:
+        user_p, by_user, machine_p, by_machine = _halves(path)
+        if machine and n in by_user:
             raise ValueError("%r is the user's saved strategy: the machine saves under a name of its own" % n)
-        if not machine and n in its:
+        if not machine and n in by_machine:
             raise ValueError("%r is the machine's saved strategy: save yours under another name, and that one is yours" % n)
-        if machine and n in its:
+        if machine and n in by_machine:
             lines.refuse_if_named("strategy", n, "the machine's saved strategy %r" % n, how="changing what they trade is the user's act, never the machine's")
-        p, got = (its_p, its) if machine else (own_p, own)
+        p, got = (machine_p, by_machine) if machine else (user_p, by_user)
         got[n] = recipe
         fileio.write_json(p, _ordered(got), indent=1)
     return every(path)
@@ -147,13 +147,13 @@ def delete(name, path=None, *, machine):
     """The machine deletes only its own; the user deletes either (it is the user's list). A strategy something kept names is not deleted, whoever asks."""
     n = _name(name)
     with fileio.folder_lock(_path(path)):
-        own_p, own, its_p, its = _halves(path)
-        if n not in own and n not in its:
+        user_p, by_user, machine_p, by_machine = _halves(path)
+        if n not in by_user and n not in by_machine:
             raise ValueError("no saved strategy named %r" % n)
-        if machine and n in own:
+        if machine and n in by_user:
             raise ValueError("%r is the user's saved strategy: the machine deletes only its own" % n)
         lines.refuse_if_named("strategy", n, "the saved strategy %r" % n)
-        p, got = (its_p, its) if n in its else (own_p, own)
+        p, got = (machine_p, by_machine) if n in by_machine else (user_p, by_user)
         del got[n]
         fileio.write_json(p, got, indent=1)
     return every(path)
@@ -229,10 +229,10 @@ def _who_made_rig(chk, R):
     import scratch
     global PATH
     w = Path(scratch.folder(prefix="orchard-who-"))
-    hp, ip = w / "strategies.json", paths.machine_made(w / "strategies.json")
+    user_file, machine_file = w / "strategies.json", paths.machine_made(w / "strategies.json")
     (w / "books").mkdir()
     was = PATH, paths.MIXES, paths.BOOKS
-    PATH, paths.MIXES, paths.BOOKS = hp, w / "mixes.json", w / "books"      # who names what (lines.kept_names) reads this folder's list, mixes and books
+    PATH, paths.MIXES, paths.BOOKS = user_file, w / "mixes.json", w / "books"      # who names what (lines.kept_names) reads this folder's list, mixes and books
 
     bytes_of = lambda p: p.read_bytes() if p.exists() else None
     held = lambda p: fileio.read_json(p) if p.exists() else {}
@@ -244,42 +244,42 @@ def _who_made_rig(chk, R):
             return str(e)
         return None
     try:
-        save("a user's", R, hp, machine=False)
-        own_bytes = bytes_of(hp)
-        all_ = save("its", dict(R, exec={"entry": "resting"}), hp, machine=True)
+        save("a user's", R, user_file, machine=False)
+        user_bytes = bytes_of(user_file)
+        all_ = save("its", dict(R, exec={"entry": "resting"}), user_file, machine=True)
         chk("WHO MADE A SAVED STRATEGY: a machine's save of a new name lands in the machine's file beside the user's, the user's file's bytes unchanged; the list is both, in name order, and the machine's names are said",
-            ip.exists() and list(held(ip)) == ["its"] and bytes_of(hp) == own_bytes and list(all_) == ["a user's", "its"] and all_ == every(hp)
-            and listing(hp)["machine"] == ["its"] and all_["its"]["exec"] == {"entry": "resting"}, (all_.keys(), listing(hp)["machine"]))
-        its_bytes = bytes_of(ip)
-        s_ = refused(lambda: save("a user's", dict(R, exec={"entry": "x"}), hp, machine=True))
-        d_ = refused(lambda: delete("a user's", hp, machine=True))
+            machine_file.exists() and list(held(machine_file)) == ["its"] and bytes_of(user_file) == user_bytes and list(all_) == ["a user's", "its"] and all_ == every(user_file)
+            and listing(user_file)["machine"] == ["its"] and all_["its"]["exec"] == {"entry": "resting"}, (all_.keys(), listing(user_file)["machine"]))
+        machine_bytes = bytes_of(machine_file)
+        s_ = refused(lambda: save("a user's", dict(R, exec={"entry": "x"}), user_file, machine=True))
+        d_ = refused(lambda: delete("a user's", user_file, machine=True))
         chk("...a machine's save or delete of a name the user holds is refused, in words, and neither file's bytes move",
-            s_ is not None and "the user's saved strategy" in s_ and d_ is not None and "deletes only its own" in d_ and bytes_of(hp) == own_bytes and bytes_of(ip) == its_bytes, (s_, d_))
-        m_ = refused(lambda: save("its", R, hp, machine=False))
+            s_ is not None and "the user's saved strategy" in s_ and d_ is not None and "deletes only its own" in d_ and bytes_of(user_file) == user_bytes and bytes_of(machine_file) == machine_bytes, (s_, d_))
+        m_ = refused(lambda: save("its", R, user_file, machine=False))
         chk("...the user's save under a name the machine holds is refused with words that say it is the machine's and that another name makes it the user's; neither file moves",
-            m_ is not None and "the machine's saved strategy" in m_ and "another name" in m_ and bytes_of(hp) == own_bytes and bytes_of(ip) == its_bytes, m_)
-        save("its", R, hp, machine=True)
-        save("its book", R, hp, machine=True)
-        save("its mix", R, hp, machine=True)
-        save("a user's book", R, hp, machine=False)
+            m_ is not None and "the machine's saved strategy" in m_ and "another name" in m_ and bytes_of(user_file) == user_bytes and bytes_of(machine_file) == machine_bytes, m_)
+        save("its", R, user_file, machine=True)
+        save("its book", R, user_file, machine=True)
+        save("its mix", R, user_file, machine=True)
+        save("a user's book", R, user_file, machine=False)
         (w / "books" / "b.json").write_text(_json.dumps({"name": "b", "rule": "saved:its book"}), encoding="utf-8")
         (w / "books" / "h.json").write_text(_json.dumps({"name": "h", "rule": "saved:a user's book"}), encoding="utf-8")
         fileio.write_json(w / "mixes.json", {"the mix": {"sleeves": [{"name": "its mix", "allocation": 1.0}], "reset": "never", "borrowing": 0}})
-        its_bytes = bytes_of(ip)
-        b_ = refused(lambda: save("its book", dict(R, exec={"entry": "x"}), hp, machine=True))
-        x_ = refused(lambda: save("its mix", dict(R, exec={"entry": "x"}), hp, machine=True))
+        machine_bytes = bytes_of(machine_file)
+        b_ = refused(lambda: save("its book", dict(R, exec={"entry": "x"}), user_file, machine=True))
+        x_ = refused(lambda: save("its mix", dict(R, exec={"entry": "x"}), user_file, machine=True))
         chk("...a machine's replace of its own entry that a book or a mix names is refused, each holder by its name, and its file does not move; one nothing names it replaces",
-            b_ is not None and "the book 'b'" in b_ and "the user's act" in b_ and x_ is not None and "the mix 'the mix'" in x_ and bytes_of(ip) == its_bytes
-            and every(hp)["its"]["exec"] == R["exec"], (b_, x_))
-        save("a user's book", dict(R, exec={"entry": "resting"}), hp, machine=False)
-        chk("...the user's own replace of their own entry a book names behaves as before: replaced", every(hp)["a user's book"]["exec"] == {"entry": "resting"} and "a user's book" not in listing(hp)["machine"])
-        own_bytes = bytes_of(hp)
-        after = delete("its", hp, machine=False)
-        n_ = refused(lambda: delete("its book", hp, machine=False))
+            b_ is not None and "the book 'b'" in b_ and "the user's act" in b_ and x_ is not None and "the mix 'the mix'" in x_ and bytes_of(machine_file) == machine_bytes
+            and every(user_file)["its"]["exec"] == R["exec"], (b_, x_))
+        save("a user's book", dict(R, exec={"entry": "resting"}), user_file, machine=False)
+        chk("...the user's own replace of their own entry a book names behaves as before: replaced", every(user_file)["a user's book"]["exec"] == {"entry": "resting"} and "a user's book" not in listing(user_file)["machine"])
+        user_bytes = bytes_of(user_file)
+        after = delete("its", user_file, machine=False)
+        n_ = refused(lambda: delete("its book", user_file, machine=False))
         chk("...the user deletes the machine's entry - gone from its file, the user's file's bytes unchanged; what a book names stays, whoever asks",
-            "its" not in after and "its" not in held(ip) and bytes_of(hp) == own_bytes and n_ is not None and "the book 'b'" in n_, n_)
-        fileio.write_json(ip, dict(held(ip), **{"a user's": R}))
-        chk("...a name both files hold is no list: said, never one of them chosen", (refused(lambda: every(hp)) or "").find("a name is one strategy") > 0)
+            "its" not in after and "its" not in held(machine_file) and bytes_of(user_file) == user_bytes and n_ is not None and "the book 'b'" in n_, n_)
+        fileio.write_json(machine_file, dict(held(machine_file), **{"a user's": R}))
+        chk("...a name both files hold is no list: said, never one of them chosen", (refused(lambda: every(user_file)) or "").find("a name is one strategy") > 0)
     finally:
         PATH, paths.MIXES, paths.BOOKS = was
 

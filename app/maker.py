@@ -190,7 +190,7 @@ def by_candles(sizes, first, end):
     return sorted(sizes, key=lambda z: XT.count(cal, int(first), int(end), z, C.SESSION))
 
 
-def what_the_runs_are(menu=None, first=None, end=None):
+def what_the_user_runs(menu=None, first=None, end=None):
     """[query ({name: [value]})]: the user's runs, each once - every /backtest ask of each browser's newest page open (opens.json), each at every
     choice of the chart's size menu: first every one at the size the ask stands on, then the others, by the count of candles, fewest first.
     Nothing the user has not opened; the saved strategies' books are the refresh's (refresh._books)."""
@@ -315,7 +315,7 @@ def loop_round(say, round_=None):
         else:
             one_round(what_saved_work_reads(), log=say)
             make_trees(what_the_page_opens_on(), log=say)
-            make_runs(what_the_runs_are(), log=say)
+            make_runs(what_the_user_runs(), log=say)
     except Exception as ex:
         import traceback
         at = traceback.extract_tb(ex.__traceback__)[-1]                  # the innermost frame: where it rose, in the error's own words
@@ -427,7 +427,7 @@ def _rig_runs(chk):
         (home / "opens.json").write_text(json.dumps({"laptop": {"life": "a", "at": 1, "asks": [
             "/candles?ticker=X&res=1D&t0=1&eth=off", "/backtest?strategy=signal&t0=1&t1=2&res=1D&ticker=X&spec=R&view=chart&job=j-1",
             "/backtest?strategy=signal&t0=5&t1=9&res=1D&ticker=X&spec=R&view=chart&job=j-2"]}}), encoding="utf-8")
-        asks = what_the_runs_are(menu=menu, first=first, end=end)
+        asks = what_the_user_runs(menu=menu, first=first, end=end)
         said = [(q.get("spec", [""])[0], q["res"][0]) for q in asks]
         chk("THE USER'S RUNS, IN ORDER: every /backtest ask of the page open (the window and the job are the reply's: one run), each at every choice of the chart's "
             "menu - the size the ask stands on first, then the others by their count of candles, fewest first; nothing else, no saved strategy's book (%s)" % said,
@@ -573,7 +573,7 @@ if __name__ == "__main__":
         sys.exit(0 if _selftest() else 1)
     if "--once" in sys.argv:
         one_round(what_saved_work_reads())
-        make_runs(what_the_runs_are())
+        make_runs(what_the_user_runs())
         sys.exit(0)
     if "--loop" in sys.argv:
         loop()

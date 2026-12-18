@@ -50,15 +50,15 @@ def carries_a_strategy(path):
     return parts.path == "/indicators" and any("rule:" in v for v in urllib.parse.parse_qs(parts.query).get("ind", []))
 
 
-def what_can_load():
+def what_the_user_can_load():
     """[(kind, name, path)]: what must be held before a switch and what the probe asks - the three menus (what each subject takes, the saved strategies, the saved
     mixes) and each page's newest open, asked as the page asks them, less every ask that carries a strategy (carries_a_strategy: no saved strategy, no mix, no
     page open that is one). A strategy's run is a derivation, made when something asks it; a landing and a probe are not that asker."""
     out = [("menu", "what each subject takes", "/vocab?subjects=1"), ("menu", "the saved strategies", "/saved"), ("menu", "the saved mixes", "/mixes")]
-    return out + the_page_opens()
+    return out + newest_page_opens()
 
 
-def the_page_opens():
+def newest_page_opens():
     """[("open", whose, path)]: what each browser's newest page open asked to show the view it restored (serve's opens.json; 2026-11-07: a
     release is not fit until it answers those within the standard too) - asked as the user asked them, less those that carry a strategy."""
     import fileio
@@ -165,7 +165,7 @@ def replay(port, old_port, log=print):
 def warm(port, old_port, log=print):
     """The whole warm: one pass, the last hour replayed once it stands. -> the verdict {ready, why, asks, secs, refused_once, refused_by_both}."""
     t0 = time.time()
-    asks = what_can_load()
+    asks = what_the_user_can_load()
     t1 = time.time()
     p = a_pass(asks, lambda p_: ask(port, p_), lambda p_: ask(old_port, p_), log=log)
     log("the pass: %d asks in %.0f s, %d at once, %d refused, %d refused by the old version too, %d refused once" % (len(asks), time.time() - t1, WORKERS, len(p["refused"]), len(p["refused_by_both"]), len(p["refused_once"])))
@@ -202,8 +202,8 @@ def leave(old_port):
 
 # ---- the proof of a real landing -------------------------------------------------------------------------------------------------
 def watch(front, out, log=print):
-    """Asks through the user's port only, one every second or so, naming what answered; when the code moves, every thing a landing holds (what_can_load: the menus and the page opens, no ask that carries a strategy) is read once, and the verdict is what those first reads took. It cannot warm the new version: until the switch nothing here reaches it."""
-    asks = what_can_load()
+    """Asks through the user's port only, one every second or so, naming what answered; when the code moves, every thing a landing holds (what_the_user_can_load: the menus and the page opens, no ask that carries a strategy) is read once, and the verdict is what those first reads took. It cannot warm the new version: until the switch nothing here reaches it."""
+    asks = what_the_user_can_load()
     rows, seen = [], None
     n = 0
 
@@ -451,7 +451,7 @@ def _selftest():
     saved_.every = lambda: {"s1": {"spec": "rule:AAA", "universe": {"list": ["XYZ"]}}, "s2": {"spec": "rule:BBB"}}
     mix_.every = lambda: {"m1": {}}
     try:
-        listed = what_can_load()
+        listed = what_the_user_can_load()
         verdict = warm(1, 2, log=lambda *_: None)
     finally:
         fileio_.read_json, saved_.every, mix_.every = was_[:3]

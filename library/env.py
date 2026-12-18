@@ -253,9 +253,9 @@ def _selftest():
             r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env_, timeout=60)
             return r.stdout.strip().split() if r.returncode == 0 else ["exit", str(r.returncode), r.stderr.strip().splitlines()[-1] if r.stderr.strip() else ""]
         S, B, F = ["64", "2", "1", "True"], ["16384", "5", "2", "True"], ["32", "5", "2", "True"]
-        nobody, landing, own = got(read, bare), got(read, dict(bare, ORCHARD_PRIORITY="background")), got(read, dict(bare, ORCHARD_PRIORITY="foreground"))
+        nobody, landing, user = got(read, bare), got(read, dict(bare, ORCHARD_PRIORITY="background")), got(read, dict(bare, ORCHARD_PRIORITY="foreground"))
         chk("A PROCESS NOBODY NAMED STANDS LOWEST, ON ALL THREE: the idle class, memory priority low, I/O priority low, as the system reads them back; one named the landing's stands below normal "
-            "and one named the user's normal, both with normal memory and I/O; each says it runs at full speed", nobody == S and landing == B and own == F, (nobody, landing, own))
+            "and one named the user's normal, both with normal memory and I/O; each says it runs at full speed", nobody == S and landing == B and user == F, (nobody, landing, user))
         quiet_s, quiet_b = got(under(raw, None), bare), got(under(raw, None), dict(bare, ORCHARD_PRIORITY="background"))
         chk("A SESSION'S WHOLE TREE STANDS WITH IT: what a process nobody named starts, never reading this module (a browser, git, ffmpeg), reads the idle class and the low memory and I/O "
             "priority back (Windows hands all three down); under the landing's it reads below normal and normal", quiet_s == S[:3] and quiet_b == B[:3], (quiet_s, quiet_b))

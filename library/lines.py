@@ -609,17 +609,17 @@ def _selftest():
     chk("NO STORE: the lines are what the running program ships, and nothing is written", every(p) == {"a": A} and removed(p) == [] and not p.exists(), every(p))
     edited = {"spec": "sum:{n}(dollars)", "words": "a", "holes": [{"hole": "n", "words": "candles", "usual": 3}]}
     save("a", edited, p)
-    own = dict(edited, shipped=True, edited=True)
-    chk("a save under a shipped key is an edit of that definition: still shipped and now the user's, whatever the body said; the store holds the user's alone", every(p)["a"] == own and json.loads(p.read_text(encoding="utf-8")) == {"lines": {"a": own}, "removed": []}, p.read_text(encoding="utf-8"))
+    user_edit = dict(edited, shipped=True, edited=True)
+    chk("a save under a shipped key is an edit of that definition: still shipped and now the user's, whatever the body said; the store holds the user's alone", every(p)["a"] == user_edit and json.loads(p.read_text(encoding="utf-8")) == {"lines": {"a": user_edit}, "removed": []}, p.read_text(encoding="utf-8"))
     written = p.stat().st_mtime_ns
     seedf.write_text(json.dumps({"a": A, "b": B}), encoding="utf-8")
-    chk("the program's next line is there at once, with no write; the user's edit stands", every(p) == {"a": own, "b": B} and p.stat().st_mtime_ns == written, every(p))
+    chk("the program's next line is there at once, with no write; the user's edit stands", every(p) == {"a": user_edit, "b": B} and p.stat().st_mtime_ns == written, every(p))
     B2 = dict(B, spec="ret:{n}(open)~d")
     seedf.write_text(json.dumps({"a": dict(A, spec="sum:{n}(volume)"), "b": B2}), encoding="utf-8")
-    chk("A SHIPPED LINE NOT EDITED IS THE RUNNING PROGRAM'S: its new definition is there with the code that ships it, with no write; an edited line passes it by", every(p) == {"a": own, "b": B2} and p.stat().st_mtime_ns == written, every(p))
+    chk("A SHIPPED LINE NOT EDITED IS THE RUNNING PROGRAM'S: its new definition is there with the code that ships it, with no write; an edited line passes it by", every(p) == {"a": user_edit, "b": B2} and p.stat().st_mtime_ns == written, every(p))
     other = home / "seed_other_checkout.json"
     other.write_text(json.dumps({"a": A, "b": B}), encoding="utf-8")
-    chk("TWO CHECKOUTS ON ONE STORE: each reads its own program's lines under the user's, so neither can move what the other's lines mean (a dev restart once rewrote live's dollar volume)", every(p, other)["b"] == B and every(p)["b"] == B2 and every(p, other)["a"] == own == every(p)["a"], (every(p, other), every(p)))
+    chk("TWO CHECKOUTS ON ONE STORE: each reads its own program's lines under the user's, so neither can move what the other's lines mean (a dev restart once rewrote live's dollar volume)", every(p, other)["b"] == B and every(p)["b"] == B2 and every(p, other)["a"] == user_edit == every(p)["a"], (every(p, other), every(p)))
     seedf.write_text(json.dumps({"a": A, "b": B}), encoding="utf-8")
     delete("b", p)
     chk("a shipped key deleted is remembered and stays out, whatever the program ships", list(every(p)) == ["a"] and removed(p) == ["b"], (every(p), removed(p)))

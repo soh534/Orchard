@@ -977,7 +977,7 @@ def _selftest():
         bb = Book(); bb.seq = 1
         od = Order("BUY", "STP", 100, why="entry", children=(Child("SELL", "STP", scale=1.0, why="floor"),)); od.id = 1; bb.orders.append(od)
         return walk(bb, fm1, "finest", unclear)
-    st, hd = floor_walk("stopped"), floor_walk("held")
+    st, held = floor_walk("stopped"), floor_walk("held")
     try:
         floor_walk("halt"); halted = None
     except Halt as ex:
@@ -985,7 +985,7 @@ def _selftest():
     chk("THE SETTING, 'stopped' (the default): the unclear minute takes the outcome where the stop fired - bought 100, sold 100 in that minute, the sale labelled assumed, the choice recorded",
         [(f["side"], f["price"], f.get("assumed")) for f in st[0].fills] == [("BUY", 100, None), ("SELL", 100, "stopped")] and st[0].pos == 0 and len(st[1]) == 1 and st[1][0]["chose"] == "stopped", str(st[0].fills))
     chk("THE SETTING, 'held': the other outcome - bought 100 and still holding; the choice recorded with the outcome it passed over",
-        [(f["side"], f["price"]) for f in hd[0].fills] == [("BUY", 100)] and hd[0].pos == 1 and len(hd[1]) == 1 and [(f["side"], f["price"]) for f in hd[1][0]["other"]] == [("BUY", 100), ("SELL", 100)])
+        [(f["side"], f["price"]) for f in held[0].fills] == [("BUY", 100)] and held[0].pos == 1 and len(held[1]) == 1 and [(f["side"], f["price"]) for f in held[1][0]["other"]] == [("BUY", 100), ("SELL", 100)])
     chk("THE SETTING, 'halt': the run stops at that minute and names it", halted is not None and "09:30" in halted and "halt" in halted, str(halted))
     both = one(Order("SELL", "STP", 97, oca="x"), C(100, 106, 96, 101), 1, 100)
     b2 = Book(1, 100); b2.seq = 2; b2.orders = [Order("SELL", "STP", 97, oca="x", id=1), Order("SELL", "LMT", 105, oca="x", id=2)]

@@ -872,7 +872,7 @@ def default_children(live, sup_pid, server, server_port=SERVER_PORT, trader=True
 # ---- what the user experiences, measured ---------------------------------------------------------------------------------------
 class Probe:
     """THE SYNTHETIC PROBE AND THE SERVICE LEVEL (2026-11-06, standard practice: what the user experiences measured where it is experienced). Every PROBE_EVERY seconds one of the things the user can load is asked
-    through the user's port, in turn (landing.what_can_load, each exactly as it is asked), and the answer, its seconds and the code that made it are a line of logs/probe.jsonl. The service level is
+    through the user's port, in turn (landing.what_the_user_can_load, each exactly as it is asked), and the answer, its seconds and the code that made it are a line of logs/probe.jsonl. The service level is
     the user's own asks, as the server counted them minute by minute (serve.py's slo.jsonl): how many stood over three seconds in the last hour, OF THE RELEASE ANSWERING (2026-11-06: an
     alert at 15:28 named a /books ask of 14:31, before the release that fixed it landed at 14:48 - a rolling hour over two releases alerted on a cause no longer true). Each minute names the release that
     served it and its asks by route: an alert is raised only from the answering release's own asks, and AN ALERT STANDING AT A LANDING STAYS UNTIL THE RELEASE ANSWERING SERVES ITS ROUTE WITHIN THE
@@ -911,7 +911,7 @@ class Probe:
         """The next thing the user can load, asked through the user's port exactly as the page asks it (a rewritten key is an ask the page never makes, and made a reply nobody reads): its line, the reply read by its names (landing.Reply). A list that cannot be read, or holds
         nothing, is the probe unable to run: it raises, and the tick counts it (no other thing is asked in its place)."""
         if self.reads_list and (not self.things or self.turn % len(self.things) == 0):
-            self.things = landing.what_can_load()
+            self.things = landing.what_the_user_can_load()
         if not self.things:
             raise RuntimeError("what the user can load holds nothing: no thing to ask")
         kind, name, path = self.things[self.turn % len(self.things)]
@@ -3068,17 +3068,17 @@ def _probe_rig(check, tmp):
     raised_line = json.loads((logs_dir() / "probe.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     check("A PROBE THAT CANNOT RUN IS A FAILING PROBE: an ask that raises three times running is the alert, each tick's line holding why",
           "probe failing" in pr.events(now=0.0) and pr.failing == 3 and "the reply has another shape" in raised_line.get("error", ""), (pr.failing, raised_line))
-    was_load, asked_l = landing.what_can_load, []
+    was_load, asked_l = landing.what_the_user_can_load, []
 
     def unreadable():
         raise OSError("the saved strategies could not be read")
-    landing.what_can_load = unreadable
+    landing.what_the_user_can_load = unreadable
     try:
         pl = Probe(front=1, ask=lambda path: (asked_l.append(path), R(secs=0.1, status=200, code="c1"))[1], slo=tmp / "slo_none.jsonl", kept=tmp / "slo_kept_pl.json")
         for k_ in range(3):
             pl.tick(now=7000.0 + k_ * PROBE_EVERY)
     finally:
-        landing.what_can_load = was_load
+        landing.what_the_user_can_load = was_load
     list_line = json.loads((logs_dir() / "probe.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     check("...A LIST THE USER CAN LOAD THAT CANNOT BE READ is the probe unable to run: nothing asked in its place, counted three times running into the alert, its line naming why",
           not asked_l and pl.failing == 3 and "probe failing" in pl.events(now=0.0) and "could not be read" in list_line.get("error", ""), (asked_l, pl.failing, list_line))
