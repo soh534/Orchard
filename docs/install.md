@@ -123,13 +123,27 @@ pushed to the `origin` remote of `OrchardData`.
 
 ## 5. The broker (optional)
 
-Paper books need no broker. A book in the mode `sim only` is filled by Orchard's own simulated broker from the market's candles.
+Paper books need no broker. A book in the mode `sim` (the page calls it "sim only") is filled by Orchard's own simulated broker from the market's candles.
 
-Interactive Brokers can be connected for two things: books in the mode `IBKR paper` place orders on IBKR's paper account, and the
-Portfolio pane reads your live account's positions and orders through IBKR's read-only OAuth.
+A book has one of three modes ([`library/books.py`](../library/books.py)). Two of them use Interactive Brokers (IBKR) and place
+real orders there ([`library/brokers/ibkr.py`](../library/brokers/ibkr.py), [`app/trader.py`](../app/trader.py)):
 
-Without it, Orchard runs as it does with it, less those two: the supervisor starts no session owner, IBKR books wait, sim books run,
-and the Portfolio pane says what is missing.
+| Mode | Where its orders go | With what |
+|---|---|---|
+| `sim` | Orchard's own simulated broker. No broker, no money. | Nothing. |
+| `ibkr-paper` | IBKR's paper account. | The Client Portal Gateway, logged in as the paper user (`.local\ibkr\paper.json`). |
+| `ibkr-live` | **Your live IBKR account, with real money.** | The Self-Service OAuth keys in `.local\ibkr\config.json`. |
+
+The trader treats an `ibkr-live` book exactly as it treats an `ibkr-paper` one. The app's page makes only `sim` and `ibkr-paper`
+books (the server refuses any other mode there); an `ibkr-live` book exists only if a book's file is written by hand with that mode.
+
+The Portfolio pane shows the live account's positions, open orders, recent trades and summary, read with the same keys in
+`config.json`; the pane itself places no order. Nothing in Orchard makes those keys read-only: they are the keys an `ibkr-live` book
+trades with, and whether they can trade is decided at IBKR, by the user they are made for. **Any keys you put in `config.json` can be
+used by an `ibkr-live` book to trade your live account.**
+
+Without IBKR, Orchard runs as it does with it, less those parts: the supervisor starts no session owner, IBKR books wait, sim books
+run, and the Portfolio pane says what is missing.
 
 How it is set up today. Everything lives in `.local\ibkr`, which is never committed:
 
@@ -137,7 +151,7 @@ How it is set up today. Everything lives in `.local\ibkr`, which is never commit
 |---|---|
 | The paper account's login | `.venv\Scripts\python.exe app\gateway.py --set-login` asks for the paper username and password once. It also writes the paper connection's file, whose presence tells the supervisor to start the session owner. |
 | IBKR's Client Portal Gateway | Downloaded from IBKR by the session owner on its first start; it needs Java, which it installs through winget if none is found. |
-| The account's read-only keys | The Self-Service OAuth keys and tokens from IBKR, written into the folder's config file for the Portfolio pane. |
+| The live account's keys | The Self-Service OAuth keys and tokens from IBKR, written into `config.json` in the folder: the Portfolio pane reads with them, and an `ibkr-live` book trades with them. |
 | Logs and the adapter's memory | Written by the session owner and the trader as they run. |
 
 `app\gateway.py --status` says whether the session is up. The session owner logs in, keeps the session alive and logs in again when
