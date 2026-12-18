@@ -221,6 +221,60 @@ def _manual_rig(check):
     links = [(name, m) for name, t in said.items() for m in re.findall(r"\]\(([^)#:]+)(?:#[^)]*)?\)", t)]
     broken = [(name, m) for name, m in links if not ((ROOT / name).parent / m).resolve().exists()]
     check("...every link it holds to a file of the checkout reaches one", links and not broken, broken)
+    _examples_rig(check, said["README.md"])
+
+
+EXAMPLES = (                                          # THE README'S RULES: invented for it from textbook ideas, written once here in the language's own structure
+    {"buy": [{"exec": "next_open", "when": {"src": "sma:20", "what": "cross_up", "obj": {"src": "sma:50"}}}],
+     "sell": [{"exec": "next_open", "when": {"src": "sma:20", "what": "cross_down", "obj": {"src": "sma:50"}}}]},
+    {"buy": [{"exec": "next_open", "when": {"src": "sma:20", "what": "cross_up", "obj": {"src": "sma:50"}},
+              "while": [{"src": "close", "what": "above", "obj": {"src": "sma:200"}}, {"src": "rsi:14", "what": "above", "obj": {"num": 70}, "not": True}]}],
+     "sell": [{"exec": "next_open", "when": {"src": "sma:20", "what": "cross_down", "obj": {"src": "sma:50"}}},
+              {"exec": "next_open", "part": 0.5, "when": {"src": "close", "what": "cross_up", "obj": {"src": "position:entry", "add": {"k": 3, "src": "atr:14"}}}}]},
+    {"universe": {"kind": "sp500"}, "slots": 10,
+     "buy": [{"exec": "next_open", "when": {"src": "rank~usp500(ret:60)", "what": "enter", "obj": {"num": 10}}}],
+     "sell": [{"exec": "next_open", "when": {"src": "rank~usp500(ret:60)", "what": "leave", "obj": {"num": 20}}}]},
+)
+
+
+def example_said(rule):
+    """A rule as the README shows it: per line its side, its act (rules.act_words) and its execution (execution.LINE_WORDS), then its rows -
+    each in the words the strategy's read rows are shown in (rules.reads) - and over a universe its words (dataset_query.UNIVERSE_WORDS) and
+    its count of names. The layout is the README's; every word in it is the code's."""
+    import dataset_query as dq
+    import execution
+    import rules
+    row = lambda side, part, c: rules.reads({side: [{"when": c} if part == "when" else {"while": [c]}]})[0]["rows"][0]["said"]
+    out = ["over   %s, up to %d names at once" % (dq.UNIVERSE_WORDS[rule["universe"]["kind"]], rule["slots"])] if "universe" in rule else []
+    for side in ("buy", "sell"):
+        for ln in rule[side]:
+            out.append("%-6s %s, %s" % (side, rules.act_words(side, ln), execution.LINE_WORDS[ln["exec"]]))
+            if ln.get("when") is not None:
+                out.append("       when " + row(side, "when", ln["when"]))
+            for c in ln.get("while") or []:
+                out.append("       while " + row(side, "while", c))
+    return "\n".join(out)
+
+
+def _examples_rig(check, readme):
+    """THE README'S RULES ARE THE CODE'S: each example is accepted by the engine's own check (rule_strategy.lines_of: the rows and each line's
+    execution), names no security and no candle size (no source tag on any line it reads), and the README's code blocks are their renderings
+    (example_said), in order, to the character - a word changed in either is red here."""
+    import rule_strategy
+    import rules
+    bad = []
+    for rule in EXAMPLES:
+        try:
+            rule_strategy.lines_of(rule)
+        except ValueError as e:
+            bad.append(str(e))
+    check("THE README'S RULES ARE ACCEPTED by the engine's check, every row and every line's execution", not bad, bad)
+    tagged = [s for rule in EXAMPLES for s in rules.rule_srcs(rule) if "~s" in s]
+    check("...they name no security and no candle size: no line they read carries a source", not tagged, tagged)
+    blocks = re.findall(r"^```\n(.*?)\n```$", readme, flags=re.S | re.M)
+    want = [example_said(rule) for rule in EXAMPLES]
+    check("...the README's code blocks are their renderings in the code's words, in order, to the character", blocks == want,
+          [(b, w) for b, w in zip(blocks + [None] * len(want), want + [None] * len(blocks)) if b != w])
 
 
 if __name__ == "__main__":
