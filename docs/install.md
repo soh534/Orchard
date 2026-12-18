@@ -131,31 +131,34 @@ real orders there ([`library/brokers/ibkr.py`](../library/brokers/ibkr.py), [`ap
 | Mode | Where its orders go | With what |
 |---|---|---|
 | `sim` | Orchard's own simulated broker. No broker, no money. | Nothing. |
-| `ibkr-paper` | IBKR's paper account. | The Client Portal Gateway, logged in as the paper user (`.local\ibkr\paper.json`). |
-| `ibkr-live` | **Your live IBKR account, with real money.** | The Self-Service OAuth keys in `.local\ibkr\config.json`. |
+| `ibkr-paper` | IBKR's paper account. | The Client Portal Gateway, logged in as the paper user with the paper login's settings. |
+| `ibkr-live` | **Your live IBKR account, with real money.** | The live account's Self-Service OAuth keys: settings, with their key files in `.local\ibkr`. |
 
 The trader treats an `ibkr-live` book exactly as it treats an `ibkr-paper` one. The app's page makes only `sim` and `ibkr-paper`
 books (the server refuses any other mode there); an `ibkr-live` book exists only if a book's file is written by hand with that mode.
 
-The Portfolio pane shows the live account's positions, open orders, recent trades and summary, read with the same keys in
-`config.json`; the pane itself places no order. Nothing in Orchard makes those keys read-only: they are the keys an `ibkr-live` book
-trades with, and whether they can trade is decided at IBKR, by the user they are made for. **Any keys you put in `config.json` can be
-used by an `ibkr-live` book to trade your live account.**
+The Portfolio pane shows the live account's positions, open orders, recent trades and summary, read with the same keys; the pane itself
+places no order. Nothing in Orchard makes those keys read-only: they are the keys an `ibkr-live` book trades with, and whether they can
+trade is decided at IBKR, by the user they are made for. **Any keys you give Orchard can be used by an `ibkr-live` book to trade your
+live account.**
 
 Without IBKR, Orchard runs as it does with it, less those parts: the supervisor starts no session owner, IBKR books wait, sim books
 run, and the Portfolio pane says what is missing.
 
-How it is set up today. Everything lives in `.local\ibkr`, which is never committed:
+How it is set up. What you give IBKR's connection is settings, lines of the same `.env` as every other setting
+([`docs/settings.md`](settings.md) says what each is and where it comes from); `.env` is never committed:
 
-| What | How it is made |
+| What | How it is given |
 |---|---|
-| The paper account's login | `.venv\Scripts\python.exe app\gateway.py --set-login` asks for the paper username and password once. It also writes the paper connection's file, whose presence tells the supervisor to start the session owner. |
-| IBKR's Client Portal Gateway | Downloaded from IBKR by the session owner on its first start; it needs Java, which it installs through winget if none is found. |
-| The live account's keys | The Self-Service OAuth keys and tokens from IBKR, written into `config.json` in the folder: the Portfolio pane reads with them, and an `ibkr-live` book trades with them. |
-| Logs and the adapter's memory | Written by the session owner and the trader as they run. |
+| The paper account's login | Two lines: `IBKR_PAPER_USERNAME=...` and `IBKR_PAPER_PASSWORD=...`. Given both, the supervisor starts the session owner, which logs in to the paper account with them; given one, it starts it and its log says which line is missing. |
+| The live account's keys | Three lines: `IBKR_LIVE_CONSUMER_KEY=...`, `IBKR_LIVE_ACCESS_TOKEN=...` and `IBKR_LIVE_ACCESS_TOKEN_SECRET=...`, from IBKR's Self-Service OAuth page (and `IBKR_LIVE_REALM=...` if that page names a realm other than `limited_poa`). Their key files, `dh_prime.txt`, `private_encryption.pem` and `private_signature.pem`, go in `.local\ibkr`. The Portfolio pane reads with them, and an `ibkr-live` book trades with them. |
+| IBKR's Client Portal Gateway | Downloaded from IBKR into `.local\ibkr` by the session owner on its first start; it needs Java, which it installs through winget if none is found. |
+| Logs and the adapter's memory | Written into `.local\ibkr` by the session owner and the trader as they run. |
 
-`app\gateway.py --status` says whether the session is up. The session owner logs in, keeps the session alive and logs in again when
-it ends; nothing else touches the login.
+A line not given, or a login or keys given only in part, is said where you look: the session owner's log and the Books pane for the
+paper login, the Portfolio pane and the Books pane for the live keys - naming the setting and the `.env`, never a value.
+`app\gateway.py --status` says whether the session is up and whether the login is given. The session owner logs in, keeps the session
+alive and logs in again when it ends; nothing else touches the login.
 
 ## Checks
 

@@ -57,10 +57,10 @@ import paths as _paths
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 MODES = {                                                         # THE TRADER RUNS ONLY WHEN ASKED TO: every word it knows; a word it does not know, or none, is refused, named, nothing started
     "--selftest": {},
-    "--ibkr-check": {"<config>": ("paper", "live")},              # a READ of the IBKR account behind that config: the account, its positions, its live orders, SPHB's contract id - no order is placed
+    "--ibkr-check": {"<account>": ("paper", "live")},             # a READ of that IBKR account (the paper one through the gateway, the live one with its keys - settings): the account, its positions, its live orders, SPHB's contract id - no order is placed
     "--once": {},                                                 # one step of every book now: where each stands is its ledger's word, never a date named
     "--replay": {"<date>": str},                                  # the sim, day by day from that date
-    "--loop": {},                                                 # the real run: every round, a new date -> the cycle (the supervisor's child, trader.bat)
+    "--loop": {},                                                 # the real run: every round, a new date -> the cycle (the supervisor's child)
     "--frozen-round": {},                                         # a rig: one round as the loop runs it, on the frozen world (ORCHARD_NOW) over copies of the machine's ledgers in a fresh ORCHARD_STATE, no broker but the simulator
 }
 BOOKS_DIR = _paths.BOOKS                                          # the books' definitions, named once (paths.BOOKS, 2026-10-25)
@@ -152,7 +152,7 @@ def make_broker(book, brokers, root, data=ticker_data):
     if book.mode in ("ibkr-paper", "ibkr-live"):
         from brokers.ibkr import Ibkr
         if book.name not in brokers:
-            brokers[book.name] = Ibkr(config="paper.json" if book.mode == "ibkr-paper" else "config.json", book=book.name)
+            brokers[book.name] = Ibkr(mode=book.mode, book=book.name)
         return brokers[book.name]
     raise ValueError("book %s: mode %r has no adapter" % (book.name, book.mode))
 
@@ -1165,7 +1165,7 @@ def make_account_broker(books_, brokers, root):
         mode = next((b.mode for b in books_ if b.mode in ("ibkr-paper", "ibkr-live")), None)
         if mode is None:
             return None
-        brokers["account"] = Ibkr(config="paper.json" if mode == "ibkr-paper" else "config.json", book=A.BOOK)
+        brokers["account"] = Ibkr(mode=mode, book=A.BOOK)
     return brokers["account"]
 
 
@@ -1473,11 +1473,10 @@ def _asked_rig(chk):
         all(str(reading(a)).startswith("refused") for a in refused_) and olds[("--lo",)] == olds[("--l",)] == "--loop" and olds[("--sel",)] == "--selftest"
         and olds[()] == "no mode, the books loaded" and olds[("--date", named)] == "--once",
         ([(a, reading(a)) for a in refused_ if not str(reading(a)).startswith("refused")], olds))
-    chk("...and every starter's words read to its mode: the supervisor's child and trader.bat (--loop), one step, a replay, the account's read, the frozen round",
+    chk("...and every starter's words read to its mode: the supervisor's child (--loop), one step, a replay, the account's read, the frozen round",
         reading(["--loop"]) == ("--loop", {}) and reading(["--once"]) == ("--once", {})
-        and reading(["--replay", named]) == ("--replay", {"date": named}) and reading(["--ibkr-check", "paper"]) == ("--ibkr-check", {"config": "paper"})
-        and reading(["--frozen-round"]) == ("--frozen-round", {})
-        and '"app\\trader.py" --loop' in (ROOT / "app" / "trader.bat").read_text(encoding="ascii"))
+        and reading(["--replay", named]) == ("--replay", {"date": named}) and reading(["--ibkr-check", "paper"]) == ("--ibkr-check", {"account": "paper"})
+        and reading(["--frozen-round"]) == ("--frozen-round", {}))
 
 
 def _selftest():
@@ -3212,7 +3211,7 @@ if __name__ == "__main__":
         sys.exit(0 if _frozen_round() else 1)
     if mode == "--ibkr-check":
         from brokers.ibkr import Ibkr
-        b = Ibkr(config="paper.json" if opt["config"] == "paper" else "config.json")
+        b = Ibkr(mode="ibkr-paper" if opt["account"] == "paper" else "ibkr-live")
         c = b.client()
         print("account", b.account, "(%s)" % b.mode)
         print("positions", b.positions())

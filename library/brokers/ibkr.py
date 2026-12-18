@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """THE IBKR BROKER (modes ibkr-paper and ibkr-live): the same orders the sim fills, placed for real through IBKR's Web API, the
 fills read back from the account. Two ways in, one code path (ibind either way):
-  - Self-Service OAuth (headless, the Portfolio tab's path): `.local/ibkr/config.json` with the consumer key and tokens - the LIVE
-    login (IBKR offers the self-service console to live logins only; the paper login is sent to an "institutional clients" page,
-    found 2026-09-25)
-  - the CLIENT PORTAL GATEWAY (IBKR's Java program on the trader's machine, logged into ONCE in a browser at https://localhost:5000
-    as the paper user): `.local/ibkr/paper.json` = {"gateway": true, "port": 5000}. THE SESSION HAS ONE OWNER (2026-09-29):
+  - Self-Service OAuth (headless, the Portfolio tab's path), the mode ibkr-live: the live account's keys, settings (brokers.live_keys:
+    the consumer key and tokens) with the key files in the instance's broker folder - the LIVE login (IBKR offers the self-service console
+    to live logins only; the paper login is sent to an "institutional clients" page, found 2026-09-25)
+  - the CLIENT PORTAL GATEWAY (IBKR's Java program on the trader's machine at https://localhost:brokers.GATEWAY_PORT, logged in as the
+    paper user with the paper login's settings), the mode ibkr-paper. THE SESSION HAS ONE OWNER (2026-09-29):
     app/gateway.py --own logs in, keeps it alive and writes its fact (library/brokers/session.py); this adapter only reads the
     fact - not ready = the broker did not answer (BrokerDidNotAnswer) and the round waits - and rebuilds its client when the session's generation moved.
 The account is the one the session sees (a paper account's number starts with DU).
@@ -41,6 +41,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import fileio
 from brokers.base import Broker, BrokerDidNotAnswer, NotAcceptedYet
 from brokers import session as S
+import brokers
 from books import Fill, Order
 import books as B
 
@@ -51,6 +52,7 @@ import env  # noqa: E402,F401                        # where this process stands
 IBKR_DIR = paths.IBKR                              # the instance's own state (2026-09-26): a verify instance never touches the live memory
 
 
+MEMORY_STEM = {"ibkr-paper": "paper", "ibkr-live": "config"}   # THE ADAPTER'S MEMORY FILES' NAMES (book_<stem>_<book>.json), per mode: named when the connection was a file (paper.json, config.json) and kept, since a new name would forget the executions already seen
 ACCOUNTS_FIRST = "Please query /accounts first"   # the gateway's answer to an iserver read in a brokerage session that has not had its accounts call
 
 
@@ -136,26 +138,27 @@ def client_class():
     return Brokerage
 
 
-def oauth_client(cfg, ibkr_dir):
+def oauth_client(keys, ibkr_dir):
     """THE OAUTH CLIENT (2026-10-03, one construction for the adapter's live path and the server's account view): an ibind client signed
-    with the account's consumer key and tokens and the key files in `ibkr_dir`, its keep-alive started once the object exists (ibind
-    would start it inside the constructor, before the session's init - a failure there leaked the thread). The caller owns its lifetime."""
+    with the live account's keys (brokers.live_keys: the settings) and the key files in `ibkr_dir`, its keep-alive started once the object
+    exists (ibind would start it inside the constructor, before the session's init - a failure there leaked the thread). The caller owns
+    its lifetime."""
     from ibind.oauth.oauth1a import OAuth1aConfig
     d = Path(ibkr_dir)
-    oc = OAuth1aConfig(maintain_oauth=False, access_token=cfg["access_token"], access_token_secret=cfg["access_token_secret"], consumer_key=cfg["consumer_key"],
-                       dh_prime=(d / "dh_prime.txt").read_text().strip(), encryption_key_fp=str(d / "private_encryption.pem"),
-                       signature_key_fp=str(d / "private_signature.pem"), realm=cfg.get("realm", "limited_poa"))
+    oc = OAuth1aConfig(maintain_oauth=False, access_token=keys["IBKR_LIVE_ACCESS_TOKEN"], access_token_secret=keys["IBKR_LIVE_ACCESS_TOKEN_SECRET"],
+                       consumer_key=keys["IBKR_LIVE_CONSUMER_KEY"], dh_prime=(d / "dh_prime.txt").read_text().strip(),
+                       encryption_key_fp=str(d / "private_encryption.pem"), signature_key_fp=str(d / "private_signature.pem"), realm=keys["IBKR_LIVE_REALM"])
     c = client_class()(use_oauth=True, oauth_config=oc)
     c.start_tickler()
     return c
 
 
-def _gateway_client(cfg):
-    """One ibind client for the Client Portal Gateway on this machine - no keep-alive thread (the owner ticks for everyone), the
+def _gateway_client(port):
+    """One ibind client for the Client Portal Gateway on this machine, at its port - no keep-alive thread (the owner ticks for everyone), the
     self-signed certificate's warning silenced once here instead of once per request in the log."""
     import urllib3
     urllib3.disable_warnings()
-    return client_class()(host=cfg.get("host", "127.0.0.1"), port=str(cfg.get("port", 5000)), cacert=False)
+    return client_class()(host="127.0.0.1", port=str(port), cacert=False)
 
 
 def _row_level(r):
@@ -200,18 +203,19 @@ def _answers():
 
 class Ibkr(Broker):
     _word_told = False
-    def __init__(self, config="paper.json", client=None, account=None, store=None, book=None, factory=None, session=None, clock=None):
+    def __init__(self, mode="ibkr-paper", client=None, account=None, store=None, book=None, factory=None, session=None, clock=None):
+        if mode not in MEMORY_STEM:
+            raise ValueError("an IBKR adapter's mode is one of %s, not %r" % (", ".join(MEMORY_STEM), mode))
         self.clock = clock or (lambda: XT.inst(XT.now()))       # the moment (the rig injects it): when IBKR takes a next-open order
         self.cal = XT.Calendar.xnys()
-        self.cfg_path = IBKR_DIR / config
-        self.mode = "ibkr-paper" if config.startswith("paper") else "ibkr-live"
+        self.mode = mode
         self._client = client                                    # injected for the rig; built lazily otherwise
         self._factory = factory                                  # the rig's client maker in place of ibind's (the gateway path)
         self._session = session                                  # the rig's session fact in place of the owner's file
         self._gen = None                                         # the session generation the client was built under
         self.account = account
         self.book = book                                         # SEVERAL BOOKS ON ONE ACCOUNT (2026-09-28): this adapter sees only the orders and executions whose client id carries this book's name
-        stem = config.replace(".json", "")
+        stem = MEMORY_STEM[mode]
         if store:
             self.store = Path(store)
         elif book:
@@ -227,38 +231,31 @@ class Ibkr(Broker):
         self.by_t = {}
 
     # ---- the session -------------------------------------------------------------------------------------------------------
-    def _cfg(self):
-        if self.cfg_path.exists():
-            return fileio.read_json(self.cfg_path)
-        return {"gateway": True, "port": 5000}
-
     def client(self):
         """THE CLIENT FOLLOWS THE SESSION (2026-09-29): the owner (app/gateway.py --own) logs in and keeps the session; this adapter
         reads its fact - not ready = the broker cannot be asked (BrokerDidNotAnswer), the round waits, nothing here logs in, tickles or probes - and rebuilds its
         ibind client when the session's generation moved (a new brokerage session forgets the suppressed questions and the accounts
-        call). The OAuth path (the live login's self-service tokens) keeps its own keep-alive: that session is the client's."""
+        call). The OAuth path (the live account's keys, settings) keeps its own keep-alive: that session is the client's; keys not given (or
+        given in part) are settings.Missing, naming the settings and never a value."""
         if self._client is None or self._gen is not None:      # built here, not injected: it follows the session
-            cfg = self._cfg()
-            if cfg.get("gateway"):
+            if self.mode == "ibkr-paper":
                 f = (self._session or S.read)()
                 if not S.ready(f):
                     raise BrokerDidNotAnswer("the broker session is not ready: %s" % S.phrase(f))
                 if self._client is None or self._gen != f.get("generation"):
-                    self._client = (self._factory or _gateway_client)(cfg)
+                    self._client = (self._factory or _gateway_client)(brokers.GATEWAY_PORT)
                     self._gen = f.get("generation")
                     self.account = None                          # a new session: the account it sees
                     self._suppress(self._client)
             elif self._client is None:
-                if not (cfg.get("consumer_key") and cfg.get("access_token") and cfg.get("access_token_secret")):
-                    raise RuntimeError("%s: the consumer key and the two tokens are not filled in" % self.cfg_path)
-                self._client = oauth_client(cfg, IBKR_DIR)
+                self._client = oauth_client(brokers.live_keys(needed=True), IBKR_DIR)
         if self.account is None:
             accts = self._client.accounts()                              # the brokerage session's accounts, its call the client's own (client_class)
             ids = accts.get("accounts") if isinstance(accts, dict) else accts
             ids = [a if isinstance(a, str) else a.get("accountId") or a.get("id") for a in (ids or [])]
             want = [a for a in ids if a and (a.startswith("DU") == (self.mode == "ibkr-paper"))]
             if len(want) != 1:
-                raise RuntimeError("%s: expected one %s account, the consumer sees %s" % (self.cfg_path.name, "paper" if self.mode == "ibkr-paper" else "live", ids))
+                raise RuntimeError("%s: expected one %s account, the consumer sees %s" % (self.mode, "paper" if self.mode == "ibkr-paper" else "live", ids))
             self.account = want[0]
         return self._client
 
@@ -660,7 +657,7 @@ def _selftest():
         print(("PASS " if cond else "FAIL "), nm, note)
     # THE TRACE OF 2026-11-02: IBKR's own rows for a paper mix's opening buys at the bell and after it
     trace_row = lambda status, reason=None: dict({"orderId": 1000000001, "order_ref": "alpha_EXO_20261030.s0_follow", "ticker": "EXO", "side": "BUY", "orderType": "Market", "origOrderType": "MARKET", "timeInForce": "OPEN", "filledQuantity": 0.0, "remainingQuantity": 12.0, "totalSize": 12.0, "status": status}, **({"order_cancellation_by_system_reason": reason} if reason else {}))
-    fake_w = _FakeClient(); bw = Ibkr(config="paper.json", clock=lambda: 0, client=fake_w, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "w.json", book="alpha")
+    fake_w = _FakeClient(); bw = Ibkr(mode="ibkr-paper", clock=lambda: 0, client=fake_w, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "w.json", book="alpha")
     words_w = []
     for row_w in (trace_row("PreSubmitted"), trace_row("Submitted"), trace_row("Cancelled", "Cancelled by System:\nAt the open order can not be executed."), trace_row("Cancelled")):
         fake_w.orders_rows = [row_w, dict(row_w, order_ref="beta_EXO_x_follow")]
@@ -669,12 +666,12 @@ def _selftest():
         [w["alpha_EXO_20261030.s0_follow"]["status"] for w in words_w] == ["PreSubmitted", "Submitted", "Cancelled", "Cancelled"] and [w["alpha_EXO_20261030.s0_follow"]["late_open"] for w in words_w] == [False, False, True, False]
         and words_w[2]["alpha_EXO_20261030.s0_follow"]["reason"] == "Cancelled by System: At the open order can not be executed." and all(set(w) == {"alpha_EXO_20261030.s0_follow"} for w in words_w), words_w)
     fake_s = _FakeClient(); fake_s.orders_rows = [{"orderId": 7, "order_ref": "alpha_ACME_1_turn", "ticker": "ACME", "side": "SELL", "orderType": "Stop", "status": "Submitted", "remainingQuantity": 5}]
-    bs_s = Ibkr(config="paper.json", clock=lambda: 0, client=fake_s, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "s2.json", book="alpha")
+    bs_s = Ibkr(mode="ibkr-paper", clock=lambda: 0, client=fake_s, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "s2.json", book="alpha")
     bs_s.mem["conids"]["ACME"] = 100001
     bs_s.send("2026-11-02", Order(ticker="ACME", side="BUY", type="MKT", level=None, qty=5, why="follow", coid="alpha_ACME_1r_follow"))
     chk("send: one market order for the day, nothing of the name's set cancelled, IBKR's id remembered", fake_s.cancelled == [] and [(r.order_type, r.tif, r.quantity, r.coid) for r in fake_s.placed] == [("MKT", "DAY", 5, "alpha_ACME_1r_follow")] and "alpha_ACME_1r_follow" in bs_s.mem["orders"], (fake_s.cancelled, fake_s.placed))
     fake = _FakeClient(); store = Path(scratch.folder(prefix="orchard-ibkr-")) / "mem.json"
-    b = Ibkr(config="paper.json", clock=_SAT, client=fake, store=store)
+    b = Ibkr(mode="ibkr-paper", clock=_SAT, client=fake, store=store)
     b.client()
     chk("the paper consumer's one DU account is chosen", b.account == "DU1234567" and b.mode == "ibkr-paper")
     buy = Order(ticker="ACME", side="BUY", type="STP", level=52.1493, qty=640, why="re-entry", coid="gamma_ACME_20260923_reentry",
@@ -740,7 +737,7 @@ def _selftest():
     chk("quote(): the last price per name from the snapshot (asked twice - the first primes; a C prefix is the closing price), None for a name IBKR does not know, the memory file untouched",
         q == {"ACME": 53.5, "NOPE": None} and fake.snap_calls == 2 and store.read_text(encoding="utf-8") == mem_before, str(q))
     fake2 = _FakeClient(); st_a = Path(scratch.folder(prefix="orchard-ibkr-")) / "a.json"; st_b = st_a.parent / "b.json"
-    ba = Ibkr(config="paper.json", clock=_SAT, client=fake2, store=st_a, book="alpha"); bb = Ibkr(config="paper.json", clock=_SAT, client=fake2, store=st_b, book="beta")
+    ba = Ibkr(mode="ibkr-paper", clock=_SAT, client=fake2, store=st_a, book="alpha"); bb = Ibkr(mode="ibkr-paper", clock=_SAT, client=fake2, store=st_b, book="beta")
     ba.client(); bb.client()
     ba.place("2026-09-28", [Order(ticker="ACME", side="BUY", type="STP", level=50.0, qty=10, why="turn", coid="alpha_ACME_20260928_turn")], "20260101-16:00:00")
     bb.place("2026-09-28", [Order(ticker="ACME", side="BUY", type="STP", level=51.0, qty=20, why="turn", coid="beta_ACME_20260928_turn")], "20260101-16:00:00")
@@ -770,9 +767,9 @@ def _selftest():
     def fact():
         return {"up": sess["ok"], "authenticated": sess["ok"], "connected": True, "generation": sess["g"], "phase": "authenticated" if sess["ok"] else "lost", "since": "t", "logins": 1, "age_s": 1}
 
-    def factory(cfg):
+    def factory(port):
         made.append(_FakeClient()); return made[-1]
-    bs = Ibkr(config="paper.json", clock=_SAT, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "s.json", factory=factory, session=fact)
+    bs = Ibkr(mode="ibkr-paper", clock=_SAT, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "s.json", factory=factory, session=fact)
     c1 = bs.client(); c1b = bs.client()
     chk("a client is built from the session's generation and kept while it stands; the account is read; no keep-alive thread is started", len(made) == 1 and c1 is c1b and bs.account == "DU1234567" and not getattr(c1, "tickled", False))
     sess["g"] = 2; c2 = bs.client()
@@ -823,14 +820,14 @@ def _selftest():
 
     wires = []
 
-    def wired(cfg):
-        c = _gateway_client(cfg)
+    def wired(port):
+        c = _gateway_client(port)
         c._session = _Wire()
         wires.append(c._session)
         return c
     gen = {"g": 1}
     fact3 = lambda: {"up": True, "authenticated": True, "connected": True, "generation": gen["g"], "phase": "authenticated", "since": "t", "logins": 1, "age_s": 1}
-    bw3 = Ibkr(config="paper.json", clock=_SAT, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "w3.json", factory=wired, session=fact3, book="alpha")
+    bw3 = Ibkr(mode="ibkr-paper", clock=_SAT, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "w3.json", factory=wired, session=fact3, book="alpha")
     got1 = bw3.settle("2026-11-06"); w3 = wires[-1]; n1 = len(w3.asked)
     bw3.positions(); bw3.settle("2026-11-06")
     chk("a session's first iserver read is preceded by the client's own accounts call, made once in it; the account is the session's; a portfolio read asks nothing of it",
@@ -900,7 +897,7 @@ def _selftest():
     chk("a write in a brokerage session made new under the client: the gateway's accounts-first refusal is the broker not answering (it never took the order); the next write first asks the accounts call, and that call unanswered (503) is the broker not answering - the write never sent",
         isinstance(acc_w, BrokerDidNotAnswer) and "accounts call again" in str(acc_w) and isinstance(acc_q, BrokerDidNotAnswer) and "GET iserver/accounts" in str(acc_q) and ws.asked[-1] == "iserver/accounts", (repr(acc_w), repr(acc_q), ws.asked[-3:]))
     # THE CANCEL FOR A BOOK WHOSE NAME CARRIES AN UNDERSCORE (2026-09-29, the double sell's cause)
-    fake4 = _FakeClient(); bu = Ibkr(config="paper.json", clock=_SAT, client=fake4, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "u.json", book="gamma_book"); bu.client()
+    fake4 = _FakeClient(); bu = Ibkr(mode="ibkr-paper", clock=_SAT, client=fake4, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "u.json", book="gamma_book"); bu.client()
     bu.place("2026-09-24", [Order(ticker="ACME", side="BUY", type="STP", level=52.15, qty=640, why="re-entry", coid="gamma_book_ACME_20260924_reentry",
                                   children=[{"side": "SELL", "type": "STP", "level": 50.72, "pct": None, "floor": None, "why": "trail", "qty": 640}])], "20260101-16:00:00")
     fake4.orders_rows = [{"orderId": 91, "order_ref": "gamma_book_ACME_20260924_reentry", "ticker": "ACME", "side": "BUY", "orderType": "STP", "price": "52.15", "totalSize": "640", "filledQuantity": "640", "status": "Filled"},
@@ -921,7 +918,7 @@ def _selftest():
         and opg_open(XT.et("2026-10-03", "12:00"), cal_s) and opg_open(XT.et("2026-10-04", "20:00"), cal_s))
     now_s = [XT.et("2026-10-02", "11:00")]
     fake_s = _FakeClient()
-    bst = Ibkr(config="paper.json", client=fake_s, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "st.json", clock=lambda: now_s[0])
+    bst = Ibkr(mode="ibkr-paper", client=fake_s, store=Path(scratch.folder(prefix="orchard-ibkr-")) / "st.json", clock=lambda: now_s[0])
     moo_s = Order(ticker="ACME", side="BUY", type="MOO", level=None, qty=8, why="follow", coid="alpha_ACME_20261001_follow")
     staged = []
     for hhmm in ("11:00", "16:03"):
@@ -937,7 +934,7 @@ def _selftest():
         staged == [True, True] and untouched and len(fake_s.placed) == 1, str((staged, untouched, len(fake_s.placed))))
     class _InSession(_FakeClient):
         def place_order(self, reqs, answers, account_id=None): return self._R({"error": "BUY 8 ACME NYSEARCA\nAt the open order can not be executed."})
-    bis = Ibkr(config="paper.json", client=_InSession(), store=Path(scratch.folder(prefix="orchard-ibkr-")) / "is.json", clock=_SAT)
+    bis = Ibkr(mode="ibkr-paper", client=_InSession(), store=Path(scratch.folder(prefix="orchard-ibkr-")) / "is.json", clock=_SAT)
     bis.client()
     try:
         bis.place("2026-10-02", [moo_s], "20261003-12:00:00"); got_is = None
@@ -947,7 +944,7 @@ def _selftest():
     # NOT ACCEPTED YET (2026-10-02, the 2026-09-30 halt): IBKR answers next-open orders sent just after the close with "Exchange is closed"
     class _Closed(_FakeClient):
         def place_order(self, reqs, answers, account_id=None): return self._R({"error": "SELL 4 COG NASDAQ.NMS\nExchange is closed."})
-    bc = Ibkr(config="paper.json", clock=_SAT, client=_Closed(), store=Path(scratch.folder(prefix="orchard-ibkr-")) / "mem.json")
+    bc = Ibkr(mode="ibkr-paper", clock=_SAT, client=_Closed(), store=Path(scratch.folder(prefix="orchard-ibkr-")) / "mem.json")
     bc.client()
     got = []
     for od in (Order(ticker="ACME", side="SELL", type="MOO", level=None, qty=120, why="follow", coid="x_ACME_20260930_follow"),

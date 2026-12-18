@@ -684,11 +684,10 @@ def _broker_view(mode, stand_in=None, book=None, beside=None):
     if _VERIFY:                                                        # the verify instance: the sim's word stands in for the broker's (its resting set, its positions)
         return stand_in
     from brokers.ibkr import Ibkr
-    key = "paper.json" if mode == "ibkr-paper" else "config.json"
-    rd = _BROKER_READERS.get((key, book))
+    rd = _BROKER_READERS.get((mode, book))
     if rd is None:
-        rd = _BROKER_READERS[(key, book)] = Ibkr(config=key, book=book)   # one reader per book: it sees the book's own orders and executions (the account's positions are offset by the caller)
-    return _broker_word(("view", key, book), rd.view, beside=beside)
+        rd = _BROKER_READERS[(mode, book)] = Ibkr(mode=mode, book=book)   # one reader per book: it sees the book's own orders and executions (the account's positions are offset by the caller)
+    return _broker_word(("view", mode, book), rd.view, beside=beside)
 
 
 def _broker_said(bv):
@@ -702,9 +701,9 @@ def _broker_quote(tickers):
     if not tickers or _VERIFY:
         return {}
     from brokers.ibkr import Ibkr
-    rd = _BROKER_READERS.get("paper.json")
+    rd = _BROKER_READERS.get("ibkr-paper")
     if rd is None:
-        rd = _BROKER_READERS["paper.json"] = Ibkr(config="paper.json")
+        rd = _BROKER_READERS["ibkr-paper"] = Ibkr(mode="ibkr-paper")
     got = _broker_word(("quote", tuple(tickers)), lambda: rd.quote(list(tickers)))
     return {} if ("pending" in got or "error" in got) else got
 
@@ -825,7 +824,7 @@ def _books_view(facts=False):
                     for tk, pv in (bv.get("positions") or {}).items():
                         if pv.get("mark") is not None and tk in marks:
                             marks[tk] = float(pv["mark"]); mark_at[tk] = "IBKR"
-            elif bk.mode == "sim" and _books_remote() is None and (_ibkr_dir() / "paper.json").exists():
+            elif bk.mode == "sim" and _books_remote() is None and _gateway_here():
                 if not st.positions:
                     out[-1]["equity_now"] = round(st.cash, 2)                   # flat: the cash is the equity, now and at the close
                 else:
@@ -1027,26 +1026,11 @@ def _books_cmd(name, cmd):
 
 
 def _ibkr_dir():
-    """The broker's files: the instance's own (paths.IBKR) - a verify instance's state holds no live keys, so it can never read the
-    live account (2026-10-02: these were read from the code folder's .local, the live machine's, whatever the instance)."""
+    """The broker's files: the instance's own (paths.IBKR) - the live account's key files are there, so an instance with a state of its own (a
+    verify instance) holds none and can never read the live account, whatever its environment gives (2026-10-02: these were read from the code
+    folder's .local, the live machine's, whatever the instance)."""
     import paths
     return paths.IBKR
-
-
-def _oauth_ready():
-    """The Self-Service OAuth config is complete when the three portal values are filled
-    (keys were generated locally into the instance's broker folder - paths.IBKR - gitignored, never leave the machine)."""
-    d = _ibkr_dir()
-    cf = d / "config.json"
-    if not cf.exists():
-        return None
-    try:
-        cfg = fileio.read_json(cf)
-    except Exception:
-        return None
-    if cfg.get("consumer_key") and cfg.get("access_token") and cfg.get("access_token_secret"):
-        return cfg
-    return None
 
 
 _ib_client = None                                  # cached OAuth SESSION (not account data): the token handshake is the slow, 504-prone part — reuse it across fetches, rebuild on failure
@@ -1069,15 +1053,15 @@ def _ib_discard():
             pass                                     # a half-dead client must still be droppable; stop_tickler's event alone ends the thread even when the join times out
 
 
-def _ibkr_client(cfg):
+def _ibkr_client(keys):
     global _ib_client
     if _ib_client is None:
         from brokers.ibkr import oauth_client
-        _ib_client = oauth_client(cfg, _ibkr_dir())        # the one construction (library/brokers/ibkr.py); cached here: exactly ONE keep-alive thread, stopped only by _ib_discard
+        _ib_client = oauth_client(keys, _ibkr_dir())        # the one construction (library/brokers/ibkr.py); cached here: exactly ONE keep-alive thread, stopped only by _ib_discard
     return _ib_client
 
 
-def _ibkr_oauth_snapshot(cfg):
+def _ibkr_oauth_snapshot(keys):
     """Positions + open stop orders + account summary via IBKR's Web API using
     Self-Service OAuth 1.0a (no TWS needed — headless, like the Claude connector).
     Read-only usage: this code only ever GETs account state; nothing cached.
@@ -1088,7 +1072,7 @@ def _ibkr_oauth_snapshot(cfg):
     last_err = None
     for attempt in (0, 1):
         try:
-            snap = _ibkr_snapshot_via(_ibkr_client(cfg))
+            snap = _ibkr_snapshot_via(_ibkr_client(keys))
             if attempt == 0 and snap.get("stopsError"):   # HALF-STALE session (nightly-maintenance aftermath): positions answer but the orders snapshot is dead/empty — only a FRESH brokerage session revives it, so rebuild and retry once before reporting
                 _ib_discard()
                 last_err = RuntimeError(snap["stopsError"])
@@ -1101,6 +1085,29 @@ def _ibkr_oauth_snapshot(cfg):
     if any(code in msg for code in ("502", "503", "504")):
         return _said.refused("IBKR gateway timeout (their side, transient — usually the nightly reset window around 23:45–01:00 ET). Try again in a minute.")
     raise last_err
+
+
+def _gateway_here():
+    """Whether this machine runs the gateway (brokers.gateway_here, the supervisor's one rule): a sim book's live quote is asked of its session."""
+    import brokers
+    return brokers.gateway_here()
+
+
+def _portfolio(root=None):
+    """THE PORTFOLIO PANE'S ANSWER (/portfolio): the live account read with its keys (brokers.live_keys: settings, and the key files in the
+    instance's broker folder) - or, where they are not given or given in part, the refusal naming the settings and the .env, never a value.
+    `root`: the checkout whose .env is read (a rig's, which gives none); this one's otherwise."""
+    import brokers
+    try:
+        keys = brokers.live_keys(root, needed=True)
+    except settings.Missing as e:
+        return {**_said.refused(str(e)), "hint": "The Portfolio pane reads your live IBKR account with its Self-Service OAuth keys: the settings " + ", ".join(brokers.LIVE_KEYS) +
+                " in this machine's .env (docs/settings.md says where each comes from), with their key files in its .local\\ibkr. This pane only reads, but the same "
+                "keys are the ones a book in the mode ibkr-live places real orders with: whether they can trade is decided at IBKR, by the user they are made for."}
+    try:
+        return _ibkr_oauth_snapshot(keys)
+    except Exception as e:
+        return _said.refused("portfolio fetch failed: " + str(e)[:200])
 
 
 def _ibkr_snapshot_via(c):
@@ -3294,15 +3301,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._reply(json.dumps(_said.refused(f"thread tripwire: {active_count()} threads alive — the server is leaking threads; restart it and investigate serve.py's IBKR client lifecycle")).encode(), code=200)
                 return
             with _ib_lock:
-                try:
-                    ocfg = _oauth_ready()
-                    if ocfg:
-                        data = _ibkr_oauth_snapshot(ocfg)
-                    else:
-                        data = {**_said.refused("IBKR OAuth not configured yet"),
-                                "hint": "Fill consumer_key / access_token / access_token_secret in .local/ibkr/config.json (the key files are already generated in that folder). The three values come from the IBKR Self-Service OAuth page — register under the read-only user. This app is read-only by design: it never places or changes orders."}
-                except Exception as e:
-                    data = _said.refused("portfolio fetch failed: " + str(e)[:200])
+                data = _portfolio()
             body = json.dumps(data).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -4273,7 +4272,7 @@ def _selftest():
             return {"at": "read %d" % _SlowIbkr.reads, "orders": [], "fills": [], "positions": {}, "values": {}}
     was_v = globals()["_VERIFY"]
     globals()["_VERIFY"] = False
-    _BROKER_READERS[("paper.json", "rig-slow")] = _SlowIbkr()
+    _BROKER_READERS[("ibkr-paper", "rig-slow")] = _SlowIbkr()
     try:
         ask = lambda: (lambda t0: (_broker_view("ibkr-paper", book="rig-slow"), time.perf_counter() - t0))(time.perf_counter())
         w1, s1 = ask()
@@ -4286,7 +4285,7 @@ def _selftest():
         w5, _s5 = ask()
     finally:
         globals()["_VERIFY"] = was_v
-        _BROKER_READERS.pop(("paper.json", "rig-slow"), None)
+        _BROKER_READERS.pop(("ibkr-paper", "rig-slow"), None)
     chk("THE BROKER'S WORD AS LAST READ (2026-11-06): with IBKR taking 1.5 s, the pane's ask answers at once - before the first word with the moment its read began, "
         "a second ask meanwhile starting no other read; then the last word (its own moment), its next read under way; a failed read said as the word",
         "pending" in w1 and "pending" in w2 and not _broker_said(w1) and w3.get("at") == "read 1" and _broker_said(w3) and w4.get("at") == "read 2" and "the gateway said no" in w5.get("error", "")
@@ -4303,7 +4302,7 @@ def _selftest():
             return {"at": "read %d" % n, "orders": [], "fills": [], "positions": {}, "values": {}}
     was_v = globals()["_VERIFY"]
     globals()["_VERIFY"] = False
-    _BROKER_READERS[("paper.json", "rig-since")] = _CountedIbkr()
+    _BROKER_READERS[("ibkr-paper", "rig-since")] = _CountedIbkr()
     try:
         ask_s = lambda beside: _broker_view("ibkr-paper", book="rig-since", beside=beside)
         ask_s(None)
@@ -4311,7 +4310,7 @@ def _selftest():
         sa = ask_s(None)                                         # (a) read 1 served; read 2 starts, beside nothing
         time.sleep(0.5)
         sb = ask_s("K1")                                         # read 2 was not started beside K1: pending, read 3 starts beside K1
-        sb_reading = _BROKER_WORDS[("view", "paper.json", "rig-since")]["asking"] is not None
+        sb_reading = _BROKER_WORDS[("view", "ibkr-paper", "rig-since")]["asking"] is not None
         time.sleep(0.5)
         sk1 = ask_s("K1")                                        # read 3, beside K1: served; read 4 starts beside K1
         sd1 = ask_s("K2")                                        # (b) the word read beside K1 is not K2's: pending, read 4 under way, no other read
@@ -4322,8 +4321,8 @@ def _selftest():
         sc = ask_s("K2")                                         # (c) read 5, begun beside K2: served to K2
     finally:
         globals()["_VERIFY"] = was_v
-        _BROKER_READERS.pop(("paper.json", "rig-since"), None)
-        _BROKER_WORDS.pop(("view", "paper.json", "rig-since"), None)
+        _BROKER_READERS.pop(("ibkr-paper", "rig-since"), None)
+        _BROKER_WORDS.pop(("view", "ibkr-paper", "rig-since"), None)
     chk("A BOOK'S BROKER WORD IS KEYED BY THE LEDGERS IT IS JUDGED BESIDE (2026-11-28): without beside the last word is served as before; a word read beside K1 is served to K1 "
         "and not to K2 (pending, a read under way); a read begun beside K1 that lands after the ask moved to K2 is still pending; the read begun beside K2 is served to K2",
         sa.get("at") == "read 1" and "pending" in sb and sb_reading and sk1.get("at") == "read 3" and "pending" in sd1 and "pending" in sd2 and sc.get("at") == "read 5" and reads5 == 5,
@@ -4347,8 +4346,8 @@ def _selftest():
     seam = Path(scratch.folder(prefix="orchard-seam-"))
     (seam / "defs").mkdir()
     was_v, was_state, was_books, was_defs, was_others = globals()["_VERIFY"], _pp.STATE, _pp.BOOKS, globals()["_books_defs"], _A.others_holdings
-    _BROKER_READERS[("paper.json", "rig-seam")] = _FlatIbkr()
-    _BROKER_READERS[("paper.json", "rig-mate")] = _FlatIbkr()
+    _BROKER_READERS[("ibkr-paper", "rig-seam")] = _FlatIbkr()
+    _BROKER_READERS[("ibkr-paper", "rig-mate")] = _FlatIbkr()
     globals()["_VERIFY"] = False
     _pp.STATE, _pp.BOOKS = seam, seam / "defs"
     rig_books = [_B.Book(name=nm, rule="saved:rig", res=_B.RES[0], list={"names": []}, slots=1, capital=100000.0, mode="ibkr-paper") for nm in ("rig-seam", "rig-mate")]   # the books' size is read by nothing here: the first the books know
@@ -4388,8 +4387,8 @@ def _selftest():
         _A.others_holdings = was_others
         _pp.STATE, _pp.BOOKS = was_state, was_books
         for nm in ("rig-seam", "rig-mate"):
-            _BROKER_READERS.pop(("paper.json", nm), None)
-            _BROKER_WORDS.pop(("view", "paper.json", nm), None)
+            _BROKER_READERS.pop(("ibkr-paper", nm), None)
+            _BROKER_WORDS.pop(("view", "ibkr-paper", nm), None)
     waits_on = lambda b: "pending" in b["broker"]["view"] and b["broker"]["verdict"] is None and b["equity_now"] is None
     is_judged = lambda b: b["broker"]["verdict"] is not None and b["equity_now"] is not None
     chk("THE SEAM (2026-11-28, A BOOK'S BROKER WORD IS KEYED BY THE LEDGERS IT IS JUDGED BESIDE): through _books_view - the first ask pending, then judged against the fake's word; "
@@ -4482,23 +4481,43 @@ def _selftest():
     chk("THE TRADER'S LAST ROUND (2026-12-12): none served where no marker is written; the marker's moment and phase served as written, not silent at 30 s, with the wait between rounds",
         trader_none is None and trader_w is not None and trader_w.get("at") == "2026-12-12 02:24:10" and trader_w.get("phase") == "fills" and trader_w.get("silent") is False and 25 <= trader_w.get("age_s", 0) <= 40
         and trader_w.get("wait_s") == _rounds_t.ROUND_SECS, (trader_none, trader_w))
-    # THE BROKER'S FILES ARE THE INSTANCE'S (2026-10-02): complete (fake) live keys in a data folder - an instance whose state is that
-    # folder (the live machine: STATE = LOCAL) finds them; an instance with its own state (a verify instance) does not
-    import json as _json, subprocess as _sp, scratch
-    data, own = Path(scratch.folder(prefix="orchard-ibkr-data-")), Path(scratch.folder(prefix="orchard-ibkr-own-"))
+    # THE BROKER'S KEYS ARE SETTINGS, ITS KEY FILES THE INSTANCE'S (2026-10-02; settings 2026-12-18): invented live keys in the environment and
+    # invented key files in a data folder - an instance whose state is that folder (the live machine: STATE = LOCAL) finds the keys whole; an
+    # instance with its own state (a verify instance) finds no key files, whatever its environment and the data folder hold, and its Portfolio
+    # pane says so; an instance given no keys says which settings to give, in a .env of a checkout that gives none. An old config.json beside
+    # the key files is read by nothing. No planted value is in anything a probe printed. No probe reads the account: the pane is asked only
+    # where it cannot open a session.
+    import json as _json, subprocess as _sp, scratch, brokers
+    data, own, bare = (Path(scratch.folder(prefix="orchard-ibkr-%s-" % k)) for k in ("data", "own", "bare"))
     (data / "ibkr").mkdir()
-    (data / "ibkr" / "config.json").write_text(_json.dumps({"consumer_key": "K", "access_token": "T", "access_token_secret": "S"}), encoding="utf-8")
-    probe = "import sys; sys.argv = ['serve.py', '8999', '--verify']; sys.path.insert(0, r'%s'); import serve; print(bool(serve._oauth_ready()), serve._ibkr_dir())" % str(HERE)
+    for f_ in brokers.KEY_FILES:
+        (data / "ibkr" / f_).write_text("rig-not-a-key\n", encoding="utf-8")
+    planted_k = {"IBKR_LIVE_CONSUMER_KEY": "RIGKEYZQ31", "IBKR_LIVE_ACCESS_TOKEN": "rig-token-zq32", "IBKR_LIVE_ACCESS_TOKEN_SECRET": "rig-secret-zq33",
+                 "IBKR_PAPER_USERNAME": "rig-user-zq34", "IBKR_PAPER_PASSWORD": "rig-pass-zq35"}
+    (data / "ibkr" / "config.json").write_text(_json.dumps({"consumer_key": "RIGOLDZQ36", "access_token": "rig-old-zq37", "access_token_secret": "rig-old-zq38"}), encoding="utf-8")
+    probe = ("import sys, json; sys.argv = ['serve.py', '8999', '--verify']; sys.path.insert(0, r'%s'); import serve, brokers, settings\n"
+             "try:\n    k = brokers.live_keys(root=r'%s', needed=True); got = 'whole' if sorted(k) == sorted(brokers.LIVE_KEYS + ('IBKR_LIVE_REALM',)) and k['IBKR_LIVE_CONSUMER_KEY'] == 'RIGKEYZQ31' else 'other'\n"
+             "except settings.Missing as e:\n    got = 'missing: ' + str(e)\n"
+             "pane = None if got == 'whole' else serve._portfolio(root=r'%s')\n"
+             "print(json.dumps([got, pane, brokers.gateway_here(root=r'%s')]))") % (str(HERE), str(bare), str(bare), str(bare))
 
     def sees(env_extra):
-        env = {k: v for k, v in os.environ.items() if k != "ORCHARD_STATE"}
+        env = {k: v for k, v in os.environ.items() if k != "ORCHARD_STATE" and k not in settings.NAMES}
         env.update(env_extra)
         r = _sp.run([sys.executable, "-c", probe], cwd=str(HERE), env=env, capture_output=True, text=True, timeout=120)
-        return (r.stdout.strip().splitlines() or ["?"])[-1]
-    live_view = sees({"ORCHARD_LOCAL": str(data)})
-    verify_view = sees({"ORCHARD_LOCAL": str(data), "ORCHARD_STATE": str(own)})
-    chk("the broker's files are the instance's: the live machine (state = its data folder) finds the keys; a verify instance (its own state) finds none, whatever the data folder holds",
-        live_view.startswith("True") and verify_view.startswith("False") and str(own) in verify_view, str((live_view, verify_view)))
+        return r.stdout + r.stderr, (r.stdout.strip().splitlines() or ["null"])[-1]
+    live_out, live_view = sees(dict(planted_k, ORCHARD_LOCAL=str(data)))
+    verify_out, verify_view = sees(dict(planted_k, ORCHARD_LOCAL=str(data), ORCHARD_STATE=str(own)))
+    none_out, none_view = sees({"ORCHARD_LOCAL": str(data)})
+    lv, vv, nv = (_json.loads(x) if x.startswith("[") else [x, None, None] for x in (live_view, verify_view, none_view))
+    chk("THE BROKER'S KEYS ARE SETTINGS, ITS KEY FILES THE INSTANCE'S: the live machine (state = its data folder) finds the keys whole, from the settings and not the old config.json beside them; it runs the gateway (the paper login given)",
+        lv[0] == "whole" and lv[2] is True, live_out[-400:])
+    chk("...a verify instance (its own state) finds no key files whatever its environment gives: its Portfolio pane refuses, naming the files and its own folder, the hint naming the settings",
+        vv[0].startswith("missing: the live account's keys: given, but dh_prime.txt") and str(own) in vv[0] and (vv[1] or {}).get("error", "").startswith("the live account's keys: given, but")
+        and "IBKR_LIVE_CONSUMER_KEY" in (vv[1] or {}).get("hint", ""), verify_out[-400:])
+    chk("...an instance given none: its Portfolio pane names the three settings and the .env, and it runs no gateway",
+        (nv[1] or {}).get("error", "").startswith("the live account's keys: not given - put IBKR_LIVE_CONSUMER_KEY=... and IBKR_LIVE_ACCESS_TOKEN=... and IBKR_LIVE_ACCESS_TOKEN_SECRET=...") and nv[2] is False, none_out[-400:])
+    chk("...and no planted value, nor an old file's, is in anything a probe printed", not [v for v in list(planted_k.values()) + ["RIGOLDZQ36", "rig-old-zq37", "rig-old-zq38"] if v in live_out + verify_out + none_out])
     # THE ALERT BAR: /datastatus carries the alerts the supervisor's status names the owner's, in their words as they stand - never another
     # active alert, never an event's older words; none where there is no supervisor (a verify instance's own state); an unreadable status is a line
     st_on, st_none, st_bad = (Path(scratch.folder(prefix="orchard-alerts-")) for _ in range(3))
