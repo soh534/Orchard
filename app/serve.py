@@ -720,18 +720,20 @@ def _supervisor_status():
 
 
 def _alerts():
-    """THE ALERT BAR'S LINES: the alerts for the owner as the supervisor's status names them (its notify key for the owner: a book halted or in trouble, each in
-    its words as they stand, saying what resumes it) - who acts on an alert is stated where it is born, never chosen here; every other
-    alert is the sessions'. A status that cannot be read is a line of its own: whether a book waits for the owner's word is then unknown, and
-    unknown is not none. A status the supervisor wrote before it named the owner's (the seconds between a landing's switch and the
-    supervisor's restart on the new code) has none for the owner."""
+    """THE ALERT BAR'S LINES: the alerts for the owner as the supervisor's status names them (its notify key for the owner, the supervisor's own
+    word for who acts on an alert, supervisor.OWNER, read from it and never spelt here: a book halted or in trouble, each in its words as they
+    stand, saying what resumes it) - who acts on an alert is stated where it is born, never chosen here; every other alert is the sessions'. A
+    status that cannot be read is a line of its own: whether a book waits for the owner's word is then unknown, and unknown is not none. A status
+    written by a supervisor of other code - one that named the owner's alerts by another word (the minute between a landing's switch and the
+    supervisor's reload on the new code) - has none under this code's word, so the bar is empty until the new supervisor's next status."""
     try:
         sv, _age = _supervisor_status()
     except Exception as ex:
         return [{"key": "the supervisor's status cannot be read", "text": "%s: %s" % (type(ex).__name__, str(ex)[:160])}]
     if sv is None:
         return []
-    return [{"key": a["key"], "text": a["text"]} for a in (sv.get("notify") or {}).get("own", [])]
+    import supervisor                                  # the word is the supervisor's (it is born there); a status exists only beside a supervisor, so an instance with none never loads it
+    return [{"key": a["key"], "text": a["text"]} for a in (sv.get("notify") or {}).get(supervisor.OWNER, [])]
 
 
 def _pct(x, base):
@@ -4501,7 +4503,8 @@ def _selftest():
     # active alert, never an event's older words; none where there is no supervisor (a verify instance's own state); an unreadable status is a line
     st_on, st_none, st_bad = (Path(scratch.folder(prefix="orchard-alerts-")) for _ in range(3))
     (st_on / "supervisor").mkdir(); (st_bad / "supervisor").mkdir()
-    (st_on / "supervisor" / "status.json").write_text(_json.dumps({"notify": {"active": ["book alpha halted", "service level missed"], "own": [
+    import supervisor as _sup_a                     # the status written under the supervisor's own word for the owner's alerts (supervisor.OWNER), as its build_status writes it
+    (st_on / "supervisor" / "status.json").write_text(_json.dumps({"notify": {"active": ["book alpha halted", "service level missed"], _sup_a.OWNER: [
         {"key": "book alpha halted", "text": "IBKR refused. WHAT RESUMES IT: resume from the pane."}]}, "events": [
         {"at": "01:00", "key": "book alpha halted", "text": "old"}, {"at": "02:00", "key": "service level missed", "text": "25.1 s"}]}), encoding="utf-8")
     (st_bad / "supervisor" / "status.json").write_text("{half", encoding="utf-8")
