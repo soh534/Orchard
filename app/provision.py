@@ -190,8 +190,37 @@ def _selftest():
     asked = _asked_closure(ROOT, pinned)
     check("WHAT IS PINNED COVERS WHAT IS ASKED: every package requirements.txt asks, with its extras, and everything those ask on this machine "
           "(their markers read), is pinned in constraints.txt - so 'every pin held' means nothing requirements.txt asks lacks", asked == [], asked)
+    _manual_rig(check)
     print("RESULT:", "ALL PASS" if not fails else "FAILURES: %s" % fails)
     return not fails
+
+
+MANUAL = ("README.md", "docs/install.md")             # THE FIRST LAUNCH AS A PERSON READS IT: what they install, run and open, held to the code here
+
+
+def _manual_rig(check):
+    """THE MANUAL SAYS THE CODE'S OWN WORDS (README.md and docs/install.md): each fact of the first launch they state is read from its owner and
+    held equal to what they say - an address, a Python, a starter, a folder, a command - so a port moved or a command renamed fails here, never
+    on a newcomer's machine."""
+    import backup
+    import paths
+    import supervisor
+    said = {name: (ROOT / name).read_text(encoding="utf-8") for name in MANUAL}
+    both = "\n".join(said.values())
+    ports = sorted({int(p) for p in re.findall(r"localhost:(\d+)", both)})
+    check("THE MANUAL'S ADDRESSES ARE THE CODE'S PORTS: the app's (supervisor.SERVER_PORT) and the status page's (paths.SUPERVISOR_PORT), and no other",
+          ports == sorted({supervisor.SERVER_PORT, paths.SUPERVISOR_PORT}) and all("localhost:%d/" % p in t for p in ports for t in said.values()), ports)
+    pythons = sorted(set(re.findall(r"Python (\d+\.\d+)", both)))
+    check("...the Python it asks for is the one .python-version names, and no other", pythons == [wanted_python()], (pythons, wanted_python()))
+    check("...the starter it names is the starter there is (app\\launch.bat), in both", all("app\\launch.bat" in t for t in said.values()) and (ROOT / "app" / "launch.bat").is_file())
+    check("...the folders it names are the code's: the saved work's (paths.MACHINE_DATA) and the backup's (backup.DEST_NAME)",
+          paths.MACHINE_DATA.name in said["docs/install.md"] and backup.DEST_NAME in said["docs/install.md"], (paths.MACHINE_DATA.name, backup.DEST_NAME))
+    words = sorted(set(re.findall(r"app[\\/](\w+)\.py (--[\w-]+)", both)))
+    unknown = [(f, w) for f, w in words if not (ROOT / "app" / (f + ".py")).is_file() or ('"%s"' % w) not in (ROOT / "app" / (f + ".py")).read_text(encoding="utf-8")]
+    check("...every command it gives (app\\<file>.py --<word>, either slash) is a file there whose code knows the word", words and not unknown, unknown)
+    links = [(name, m) for name, t in said.items() for m in re.findall(r"\]\(([^)#:]+)(?:#[^)]*)?\)", t)]
+    broken = [(name, m) for name, m in links if not ((ROOT / name).parent / m).resolve().exists()]
+    check("...every link it holds to a file of the checkout reaches one", links and not broken, broken)
 
 
 if __name__ == "__main__":

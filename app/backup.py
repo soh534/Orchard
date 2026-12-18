@@ -28,7 +28,8 @@ import paths
 import scratch  # noqa: E402
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
-DEST = Path(os.environ.get("ORCHARD_BACKUP") or (Path.home() / "OrchardBackup"))   # the other physical disk than the checkout's and the data's
+DEST_NAME = "OrchardBackup"                             # the copies' folder in the home folder, unless ORCHARD_BACKUP names another (docs/install.md says it: app/provision.py's rig holds the two equal)
+DEST = Path(os.environ.get("ORCHARD_BACKUP") or (Path.home() / DEST_NAME))   # the other physical disk than the checkout's and the data's
 STATUS = paths.LOCAL / "supervisor" / "backup.json"     # what the last passes and drill said: read by the alert
 SETTINGS = paths.LOCAL / "supervisor" / "backup_settings.json"   # {"push": true}: the data goes off the machine to its origin. Set by the machine's owner; absent: nothing leaves
 DATA_EVERY_S = 15                                       # a save reaches its commit within this
