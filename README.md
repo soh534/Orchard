@@ -10,39 +10,62 @@ trade with pretend money. It runs on one Windows computer, as a Python server an
 - **See the whole market as a map**: the S&P 500, or the funds that follow its sectors, as boxes sized and coloured by a measure you
   choose over a stretch of time you choose, grouped by sector or by which stocks tend to move together. The index's members are the
   ones it had on the date you look at, not today's.
-- **Write a trading rule in the app**: when to buy and when to sell, made of indicator signals and conditions. Rules are made, read,
+- **Write a rule** for when to buy and when to sell, in a small language of its own (the next section). Rules are made, read,
   changed and saved in the app; none is built into the code.
 - **Test a rule on the past** and see its account value over time, its worst falls and every trade it made.
 - **Let a rule trade on paper**: a separate process trades it with pretend money, against Orchard's own simulated broker or, if you
   connect one, an Interactive Brokers paper account.
 - **Read a company's quarterly figures**, taken from its filings with the SEC.
 
-## What is hard here, and what Orchard does about it
+## The rule language
 
-- **A test of the past must not see the future.** A rule reads prices only through one function that refuses anything not yet known
-  at the moment being tested ([`library/timeline.py`](library/timeline.py)). The test runs a rule step by step and fills its orders
-  only on prices that come after they were placed ([`library/simulate.py`](library/simulate.py)). Checks run calculations on the data
-  cut short and on the full data, and require the two to agree up to the cut.
-- **Tickers change hands, companies leave the market, and the index changes its members.** A ticker can belong to one company and
-  later to another, so prices are kept per security under a permanent id, and who held a ticker on a date is asked of the price vendor
-  ([`library/identity.py`](library/identity.py)). The S&P 500's members are worked out for each date from the public tables of its
-  members and changes ([`library/sp500_universe.py`](library/sp500_universe.py)). A test of the past then trades the stocks that existed then, not only
-  today's survivors.
-- **The price vendor corrects its data after the fact.** Every reply is kept exactly as it was sent, and a later correction is kept
-  beside the earlier reply rather than over it ([`library/candles_archive.py`](library/candles_archive.py)). Everything Orchard
-  prepares is built from those replies on the computer and can be rebuilt from them
-  ([`library/candle_store.py`](library/candle_store.py)).
-- **Prices come in many bar lengths** (each bar, or *candle*, is the open, high, low and close of one stretch of time). Code that
-  handles each length its own way drifts out of step. Orchard prepares every length in one format and reads it through one function
-  ([`library/candles.py`](library/candles.py)); [`app/tripwire.py`](app/tripwire.py) counts each place in the code that still treats
-  a length specially, and refuses a change that adds one.
-- **A number should be computed in one place.** The server computes everything; the page only draws what it is sent. The page once
-  built its own bars in four different ways that disagreed, which is what this replaced.
-- **A running program has to change without breaking.** Most modules carry their own self-test, run by running the module. A browser
-  suite ([`app/suite.py`](app/suite.py)) drives the real page on a frozen copy of the computer's data. When Orchard is set to update
-  itself from a git remote, a pushed change is tested this way before it runs, and the page moves to the new code only once the new code answers
-  everything the old code did, on the same address with no gap ([`app/landing.py`](app/landing.py)). How a change is checked:
-  [docs/install.md](docs/install.md#checks).
+A rule says when to buy and when to sell, in a small language whose few words combine. You do not type code: in the app's editor you
+pick an indicator on the chart, a word it offers and what to compare it with, and each line reads as a sentence.
+
+A rule is **buy** lines and **sell** lines, any one of which can act. A line has at most one **when**, the moment to act, and any
+number of **while** conditions that must all hold then, each of which can be turned around with **not**. It says what it does (buy,
+sell all, or sell a share) and at what price.
+
+Three rules invented for this page, in the code's own words (a *candle* is one bar of a price chart, of any length):
+
+```
+buy    buys, at the next open
+       when SMA 20 crosses above SMA 50
+sell   sells all that remains, at the next open
+       when SMA 20 crosses below SMA 50
+```
+
+Buys when the 20-candle simple moving average (SMA) crosses above the 50-candle one; sells all when it crosses back.
+
+```
+buy    buys, at the next open
+       when SMA 20 crosses above SMA 50
+       while close is above SMA 200
+       while not RSI 14 is above 70
+sell   sells all that remains, at the next open
+       when SMA 20 crosses below SMA 50
+sell   sells 50% of what is held, at the next open
+       when close crosses above position entry + 3 × ATR 14
+```
+
+The same, only while the close is above the 200-candle SMA and the RSI 14 (a 0-100 gauge of recent gains against losses) is not above
+70; it sells half when the close crosses above the entry price plus three ATR 14 (the average range of the last 14 candles).
+
+```
+over   S&P 500, up to 10 names at once
+buy    buys, at the next open
+       when rank in S&P 500 by return 60 enters the top 10
+sell   sells all that remains, at the next open
+       when rank in S&P 500 by return 60 leaves the top 20
+```
+
+Over the S&P 500's members of each day, ranked by their return over 60 candles: buys one entering the top 10, sells it on leaving the
+top 20, up to 10 held at once.
+
+No rule names a stock: it runs on the chart's stock or over a set of stocks. The editor offers only what each indicator can say, and a
+rule that compares unlike things or reads a candle not yet closed is refused, with the reason. Saved rules over a set of stocks can
+run together, each with a share of the money. The language is in [`library/rules.py`](library/rules.py), its engine in
+[`library/rule_strategy.py`](library/rule_strategy.py).
 
 ## What you need
 
@@ -76,6 +99,33 @@ described in [docs/settings.md](docs/settings.md).
 | [`library/brokers/`](library/brokers) | The simulated broker and Interactive Brokers, behind one interface. |
 | [`library/data/`](library/data) | Facts kept by hand because no source gives them, such as how S&P 500 members continued under new records. |
 | [`docs/`](docs) | The install manual and the settings. |
+
+## What is hard here, and what Orchard does about it
+
+- **A test of the past must not see the future.** A rule reads prices only through one function that refuses anything not yet known
+  at the moment being tested ([`library/timeline.py`](library/timeline.py)). The test runs a rule step by step and fills its orders
+  only on prices that come after they were placed ([`library/simulate.py`](library/simulate.py)). Checks run calculations on the data
+  cut short and on the full data, and require the two to agree up to the cut.
+- **Tickers change hands, companies leave the market, and the index changes its members.** A ticker can belong to one company and
+  later to another, so prices are kept per security under a permanent id, and who held a ticker on a date is asked of the price vendor
+  ([`library/identity.py`](library/identity.py)). The S&P 500's members are worked out for each date from the public tables of its
+  members and changes ([`library/sp500_universe.py`](library/sp500_universe.py)). A test of the past then trades the stocks that existed then, not only
+  today's survivors.
+- **The price vendor corrects its data after the fact.** Every reply is kept exactly as it was sent, and a later correction is kept
+  beside the earlier reply rather than over it ([`library/candles_archive.py`](library/candles_archive.py)). Everything Orchard
+  prepares is built from those replies on the computer and can be rebuilt from them
+  ([`library/candle_store.py`](library/candle_store.py)).
+- **Prices come in many candle lengths.** Code that handles each length its own way drifts out of step. Orchard prepares every
+  length in one format and reads it through one function ([`library/candles.py`](library/candles.py));
+  [`app/tripwire.py`](app/tripwire.py) counts each place in the code that still treats a length specially, and refuses a change that
+  adds one.
+- **A number should be computed in one place.** The server computes everything; the page only draws what it is sent. The page once
+  built its own candles in four different ways that disagreed, which is what this replaced.
+- **A running program has to change without breaking.** Most modules carry their own self-test, run by running the module. A browser
+  suite ([`app/suite.py`](app/suite.py)) drives the real page on a frozen copy of the computer's data. When Orchard is set to update
+  itself from a git remote, a pushed change is tested this way before it runs, and the page moves to the new code only once the new code answers
+  everything the old code did, on the same address with no gap ([`app/landing.py`](app/landing.py)). How a change is checked:
+  [docs/install.md](docs/install.md#checks).
 
 ## What kind of project this is
 
