@@ -427,7 +427,7 @@ def _selftest():
         spec = lambda r: "rule:" + base64.urlsafe_b64encode(json.dumps(r).encode("utf-8")).decode("ascii").rstrip("=")
         recipe = lambda n: {"rule": {"buy": [], "sell": []}, "spec": spec(rule(n)), "universe": {"kind": "sp500"}}
         ss.save("mine", recipe(5), bench_store(at), machine=True)
-        ss.save("own", recipe(6), bench_store(at), machine=False)
+        ss.save("by hand", recipe(6), bench_store(at), machine=False)
         proving.bench(home(at) / "state")
         chk("A BENCH STARTS EMPTY AND IS KEPT: nothing saved on the machine copied in - no saved strategy, no book, no saved line; made again, what the machine saved there stays",
             empty and set(ss.listing(bench_store(at))["machine"]) == {"mine"}, ss.listing(bench_store(at)))
@@ -493,7 +493,7 @@ def _selftest():
         replies["/backtest"] = (500, {"error": "the Signal test of an indicator trades one stock: pin one"})
         ss.save("one stock", dict(recipe(3), universe=None), bench_store(at), machine=True)
         refused_ = []
-        for nm in ("one stock", "own", "nobody"):
+        for nm in ("one stock", "by hand", "nobody"):
             try:
                 judge(at, nm, log=said.append, end=at + 10 ** 10, ender=Ender, code=CODE)
             except Refused as ex:
@@ -505,7 +505,7 @@ def _selftest():
         except Refused as ex:
             refused_.append(str(ex))
         chk("A REFUSAL IS NO JUDGMENT: the server's refusal in its words, a name of the user's (not the machine's), a name the bench lacks, a strategy whose word reads the chart's candles - each refused in words, no line",
-            len(refused_) == 4 and "pin one" in refused_[0] and "holds no strategy the machine saved named 'own'" in refused_[1] and "'nobody'" in refused_[2] and "reads the chart's candles" in refused_[3] and len(read_ledger()) == 4, refused_)
+            len(refused_) == 4 and "pin one" in refused_[0] and "holds no strategy the machine saved named 'by hand'" in refused_[1] and "'nobody'" in refused_[2] and "reads the chart's candles" in refused_[3] and len(read_ledger()) == 4, refused_)
         ss.save("mine", recipe(9), bench_store(at), machine=True)
         try:
             publish(at, "mine", to=7002, log=said.append, end=at + 2 * 10 ** 10, code=CODE2)

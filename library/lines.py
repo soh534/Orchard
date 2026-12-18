@@ -72,14 +72,14 @@ def _seed(seed=None):
 
 
 def _store(path=None, seed=None):
-    """{"lines": the lines as they stand, "own": what the file holds, "removed"}: the running program's, less what was removed, with the user's over them."""
+    """{"lines": the lines as they stand, "file": what the file holds, "removed"}: the running program's, less what was removed, with the user's over them."""
     got = _parsed(_path(path))
     if got is None:
         got = {"lines": {}, "removed": []}
     if not isinstance(got, dict) or not isinstance(got.get("lines"), dict) or not isinstance(got.get("removed"), list):
         raise ValueError("%s is not a store of saved lines: {lines, removed}" % _path(path))
     shipped = {k: r for k, r in _seed(seed).items() if k not in got["removed"]}
-    return {"lines": {**shipped, **got["lines"]}, "own": got["lines"], "removed": got["removed"]}
+    return {"lines": {**shipped, **got["lines"]}, "file": got["lines"], "removed": got["removed"]}
 
 
 def table(path=None, seed=None):
@@ -410,7 +410,7 @@ def save(key, record, path=None, seed=None):
         for k in t:
             if k != key and _reads(k, key, t):
                 _value_line(k, t)
-        _write(p, {"lines": {**store["own"], key: rec}, "removed": store["removed"]})
+        _write(p, {"lines": {**store["file"], key: rec}, "removed": store["removed"]})
     return every(path)
 
 
@@ -425,7 +425,7 @@ def delete(key, path=None, seed=None):
         if key not in lines:
             raise ValueError("no saved line named %r" % (key,))
         refuse_if_named("line", key, lines[key]["words"], p)
-        _write(p, {"lines": {k: r for k, r in store["own"].items() if k != key}, "removed": store["removed"] + ([key] if key in sd else [])})
+        _write(p, {"lines": {k: r for k, r in store["file"].items() if k != key}, "removed": store["removed"] + ([key] if key in sd else [])})
     return every(path)
 
 

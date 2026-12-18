@@ -9,8 +9,9 @@ before the commit); this rig reads each whole, as text, and fails on a shape tha
   A FOLDER     an absolute path into a machine's folders: a drive's, a user's home, a drive as Git's shell spells it - an example
                names a folder relative to the checkout, and a system folder is asked of the system (gateway.java_exe: ProgramFiles)
   A PERSON     a comment or a text that names or quotes the program's owner or another worker, by a pronoun or by a worker's
-               name (_PERSON): a comment states its reason, never who asked. A word in quotes is a key,
-               and a name in code is code, so a .py file is read in its comments and strings alone. The folders in OWED are not yet
+               name (_PERSON): a comment states its reason, never who asked. A key is a text too: a thing is named as what it
+               is, never by whose it is, so a pronoun in quotes is found as one in words. A name in code is code, so a .py file
+               is read in its comments and strings alone. The folders in OWED are not yet
                rewritten: their lines are counted, not failed, and the count may only fall (OWED_MOST)
 
 It holds no private value itself, and never prints what it found, only where and which shape: a public file cannot carry the list of
@@ -40,11 +41,10 @@ _FOLDER = re.compile(r"(?<![\w])[A-Z]:(?:\\\\|\\|/)+[A-Za-z0-9_][\w.-]"         
                      r"|(?<![\w.~/])/(?:home|Users)/[\w.-]"                     # a user's home
                      r"|(?<![\w.~/])/[a-z]/[A-Za-z][\w.-]+/")                   # a drive as Git's shell spells it: a slash, its letter, a slash, a folder
 _PRONOUN = "(?:%s)" % "|".join("h" + w for w in ("is", "im", "imself", "e"))   # put together, so this file names no one
-_PERSON = re.compile((r"(?<![\w\"'])%s(?!\w)|(?<=[\"'])%s(?![\w\"'])" % (_PRONOUN, _PRONOUN))   # a pronoun, at a text's ends too; not a key in quotes nor part of a word
+_PERSON = re.compile((r"(?<!\w)%s(?!\w)" % _PRONOUN)   # a pronoun, at a text's ends and as a key in quotes too; not part of a word
                      + r"|\btalk session\b|\bthe researcher\b|\bthe watcher\b|\blaptop's Claude\b|\bFable review\b", re.I)   # the workers by their names
-OWED = ("app/supervisor.py",                                                     # THE PLACES NOT YET REWRITTEN (a person in them is counted, not failed): each part of the work empties one; the supervisor's rigs spell the saved work's grant word (paths.GRANT_WORDS) in their expected lists
-        "prototyping", "lab", "docs", ".claude/hooks")
-OWED_MOST = 714                                       # the lines a person is named on in OWED, at most: lowered as each part lands, never raised
+OWED = ("prototyping", "lab", "docs", ".claude/hooks")   # THE PLACES NOT YET REWRITTEN (a person in them is counted, not failed): each part of the work empties one
+OWED_MOST = 707                                       # the lines a person is named on in OWED, at most: lowered as each part lands, never raised
 
 
 def held(part=PUBLIC):
@@ -114,12 +114,13 @@ def _selftest():
     h = "h" + "is"                                    # put together here too, so this file names no one
     planted = ["x = 1   # %s call: sums, not means" % h, 'def f():\n    """As h' + 'e said, the open."""', "# the talk " + "session's item 11", "e = 'the research" + "er: 16.7 s'",
                "# %s 2026-10-08 design" % h.upper(), "y = 2\n# the watch" + "er's trace",
-               'chk("normal once it answers h' + 'im", ok)', "raise ValueError('%s page offers no menu')" % h]
+               'chk("normal once it answers h' + 'im", ok)', "raise ValueError('%s page offers no menu')" % h,
+               "x = store['%s']" % h, '"""{"%s": what the file holds}"""' % h, 'notify = {"%s": []}' % h]
     for i, t in enumerate(planted):
-        check("a person named in a comment or a text is found (case %d)" % (i + 1), len(persons({"f.py": t})) == 1, persons({"f.py": t}))
-    honest = ["# this history: the theme, then the checks", "x = store['%s']" % h, '"""{"%s": what the file holds}"""' % h, 'raise ValueError("unreadable rule spec")',
+        check("a person named in a comment, a text or a key in quotes is found (case %d)" % (i + 1), len(persons({"f.py": t})) == 1, persons({"f.py": t}))
+    honest = ["# this history: the theme, then the checks", "x = store['the%s']" % h, '"""{"%sto": what the file holds}"""' % h, 'raise ValueError("unreadable rule spec")',
               "%s_p, %s = 1, 2   # names in code are code" % (h, h), 'print("the shell", "where")', "# saved_lines_%s.json" % h]
-    check("what names no one is not found: a word inside a word, a key in quotes, an error's words, a name in code",
+    check("what names no one is not found: a word inside a word, in a key too, an error's words, a name in code",
           persons({"f%d.py" % i: t for i, t in enumerate(honest)}) == [], persons({"f%d.py" % i: t for i, t in enumerate(honest)}))
     check("a file not of Python is read whole", persons({"a.md": "x\nas h" + "e asked"}) == [("a.md", 2)])
     check("where: a person found names the file and the line, in a docstring's second line too", persons({"a/b.py": 'def f():\n    """x\n    %s word"""' % h}) == [("a/b.py", 3)])

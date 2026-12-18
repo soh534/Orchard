@@ -102,8 +102,8 @@ MACHINE_KEPT = DERIVED   # THE MACHINE'S KEPT ROOT: where the supervisor's dutie
 RESEARCH = LOCAL / "research"   # THE RESEARCH HOME (app/research.py): each research bench's kept state and its record, by the moment it stands at, and the ledger of every judgment - beside the proving home; a bench's kept derivations are the proving home's (keyed by what they read)
 KEPT_ROOTS = (MACHINE_KEPT, PROVING_KEPT)   # THE MACHINE'S KEPT ROOTS: the duties' and every other process's - every folder the machine's keeper (keeper.py) walks
 
-WORLD_SAID, OWN, BOOKS_KIND, KEPT_WORD, NEW = "world", "own", "books", "kept", "new"
-GRANT_WORDS = (WORLD_SAID, OWN, BOOKS_KIND, KEPT_WORD, NEW)   # WHAT A DUTY MAY WRITE BEYOND ITS OWN RECORD, word by word (the supervisor names a duty's words where it names the duty)
+WORLD_SAID, SAVED_WORK, BOOKS_KIND, KEPT_WORD, NEW = "world", "saved", "books", "kept", "new"
+GRANT_WORDS = (WORLD_SAID, SAVED_WORK, BOOKS_KIND, KEPT_WORD, NEW)   # WHAT A DUTY MAY WRITE BEYOND ITS OWN RECORD, word by word (the supervisor names a duty's words where it names the duty)
 
 
 SAID, LAID = "said", "laid"   # THE TWO KINDS OF THE WORLD'S LOCATIONS: what an outside source said, kept as sent; what is laid from it by this code
@@ -118,7 +118,7 @@ def locations(state=None):
     st = Path(state or STATE)
     return {"archive": (ARCHIVE, WORLD_SAID, SAID), "ingest": (INGEST, WORLD_SAID, SAID), "cache": (CACHE_ROOT, WORLD_SAID, SAID),
             "store": (DERIVED / "store", WORLD_SAID, LAID), "archive index": (DERIVED / "archive", WORLD_SAID, LAID), "world": (WORLD, WORLD_SAID, LAID),
-            "saved work": (DATA_HOME, OWN, OWN), "ledgers": (books_dir(state), BOOKS_KIND, BOOKS_KIND), "broker": (st / "ibkr", BOOKS_KIND, BOOKS_KIND),
+            "saved work": (DATA_HOME, SAVED_WORK, SAVED_WORK), "ledgers": (books_dir(state), BOOKS_KIND, BOOKS_KIND), "broker": (st / "ibkr", BOOKS_KIND, BOOKS_KIND),
             "kept root": (MACHINE_KEPT, KEPT_WORD, KEPT_WORD)}
 
 

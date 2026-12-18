@@ -626,7 +626,7 @@ def dev_child(live, sup_pid):
         return None
     dev, port = Path(cfg["path"]), int(cfg.get("port") or DEV_PORT)
     kid_env = dict(handed(live), ORCHARD_SUP_PID=str(sup_pid), ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(dev)), ORCHARD_PRIORITY=env.FOREGROUND)   # the machine's settings, as the live checkout gives them; a server a person looks at stands in the foreground class, with live
-    return Child("dev", [PY, dev / "app" / "serve.py", str(port), "--worker", "--verify"], cwd=dev / "app", env=kid_env, grant=(paths.WORLD_SAID, paths.OWN, paths.KEPT_WORD),
+    return Child("dev", [PY, dev / "app" / "serve.py", str(port), "--worker", "--verify"], cwd=dev / "app", env=kid_env, grant=(paths.WORLD_SAID, paths.SAVED_WORK, paths.KEPT_WORD),
                  blocked=lambda: ("the dev checkout %s is not there (--set-dev)" % dev) if not (dev / "app" / "serve.py").exists()
                  else ("port %d is answered by a server the supervisor did not start - close it" % port) if port_answers(port) else None)
 
@@ -852,7 +852,7 @@ def default_children(live, sup_pid, server, server_port=SERVER_PORT, trader=True
         kids.append(Child("trader", [PY, app / "trader.py", "--loop"], cwd=live, blocked=lambda: foreign_trader(live), grant=(paths.BOOKS_KIND, paths.KEPT_WORD),
                           probe=trader_fresh, probe_every=60.0, probe_misses=5))   # THE ROUND MARKER AS THE PROBE (2026-09-29): stale three rounds, missed five minutes running = restarted, said
     if trader:
-        kids.append(Child("backup", [PY, app / "backup.py", "--loop"], cwd=live, env={"ORCHARD_SUP_PID": str(sup_pid)}, grant=(paths.OWN, paths.KEPT_WORD)))   # the saved work committed; the drill's board run kept as every duty's
+        kids.append(Child("backup", [PY, app / "backup.py", "--loop"], cwd=live, env={"ORCHARD_SUP_PID": str(sup_pid)}, grant=(paths.SAVED_WORK, paths.KEPT_WORD)))   # the saved work committed; the drill's board run kept as every duty's
         kids.append(Child("maker", [PY, app / "maker.py", "--loop"], cwd=app, env={"ORCHARD_SUP_PID": str(sup_pid)}, grant=(paths.KEPT_WORD,)))   # THE MACHINE MAKES WHAT A CHANGED WORLD MAKES NEW (2026-11-06): the tables and lines the saved work reads, before anyone asks, in the background   # THE SAVED WORK COPIED AS IT CHANGES (2026-11-05): below normal priority, reading no heavy data
     gw = gateway_child(live)
     if gw is not None:
@@ -1033,7 +1033,7 @@ class Keeper:
 
 
 # ---- the version that answers the user --------------------------------------------------------------------------------------------
-SERVER_GRANT = (paths.WORLD_SAID, paths.OWN, paths.BOOKS_KIND, paths.KEPT_WORD)   # THE RELEASE'S GRANT, named once: what Versions.child names and what an adopted release must say it holds
+SERVER_GRANT = (paths.WORLD_SAID, paths.SAVED_WORK, paths.BOOKS_KIND, paths.KEPT_WORD)   # THE RELEASE'S GRANT, named once: what Versions.child names and what an adopted release must say it holds
 
 
 class Versions:
@@ -2077,7 +2077,7 @@ class Code:
 
 
 # ---- notify -----------------------------------------------------------------------------------------------------------------------
-OWNER = "own"                                         # WHO ACTS ON AN ALERT, a fact of its kind: the owner - a book resumes only on the owner's word
+OWNER = "the owner"                                   # WHO ACTS ON AN ALERT, a fact of its kind: the owner - a book resumes only on the owner's word
 SESSIONS = "the sessions"                             # the sessions do - everything the machine does by itself
 
 
@@ -2185,7 +2185,7 @@ class Notifier:
                 self.notified[k]["source"] = text.source
                 continue
             self.notified[k] = {"at": time.time(), "source": text.source}
-            self.log.write("alert for %s: %s" % ("a person" if text.to == OWNER else text.to, k))
+            self.log.write("alert for %s: %s" % (text.to, k))
             fileio.append_line(alerts_file(), json.dumps({"at": now_s(), "key": k, "to": text.to, "text": str(text)}))
             if text.to == OWNER:
                 if self.popup_fn("Orchard: " + k, text):
@@ -2626,7 +2626,7 @@ class Supervisor:
               "code": self.code.status(), "children": [ch.status() for ch in self.children],
               "experience": {"probe": self.probe.last, "service_level": self.probe.service_level(), "standing": self.probe.standing} if self.probe is not None else None, "gateway": self.gateway, "books": self.books, "trader": trader_round(),
               "notify": {"configured": self.notifier.configured(), "popups": True, "active": sorted(active), "unread": sorted(active.unread),   # the sources not read yet: what they bore is kept as said, neither told again nor forgotten
-                         "own": [{"key": k, "text": str(t)} for k, t in sorted(active.items()) if t.to == OWNER]},   # the alerts for the owner with their words as they stand: the page's bar (/datastatus) carries these and nothing else
+                         OWNER: [{"key": k, "text": str(t)} for k, t in sorted(active.items()) if t.to == OWNER]},   # the alerts for the owner with their words as they stand: the page's bar (/datastatus) carries these and nothing else
               "events": self.events[-50:], "logs": sorted(log_files()), "disk": self.disk}
         with self.lock:
             self.status = st
@@ -3440,7 +3440,7 @@ def _versions_rig(check, tmp, py):
         pid_v.unlink()
         check("A RELEASE HOLDS ITS GRANT, THE WARM NONE, READ BACK FROM A REAL PROCESS: the server writes the world's data, the saved work and the books as today and keeps in the machine's kept "
               "root; the warm only asks it (paths.grant)",
-              held_ == {"the release on the user's port": "books,kept,own,world|" + str(paths.MACHINE_KEPT), "the warm": "-|" + str(paths.PROVING_KEPT)}, held_)
+              held_ == {"the release on the user's port": ",".join(sorted(SERVER_GRANT)) + "|" + str(paths.MACHINE_KEPT), "the warm": "-|" + str(paths.PROVING_KEPT)}, held_)
         rel_ = fileio.read_json(v.kept)
         rb_ = rel_["releases"].get(str(port_b)) or {}
         check("THE RELEASES ARE A SET, KEPT ON DISK so the next supervisor finds them (2026-11-10): the new one answering, listed with what it said it is "
@@ -3469,13 +3469,13 @@ def _versions_rig(check, tmp, py):
         names_w = [s_[0] for s_ in said]
         notes_w = [json.loads(x) for x in (sup_dir() / "releases.jsonl").read_text(encoding="utf-8").splitlines()]
         check("A RELEASE THAT HOLDS ANOTHER GRANT IS REPLACED BY THE SAME SWITCH: the release answering on the commit at the head, saying it holds none where this supervisor names "
-              "it world, own, books and kept, has its own commit stood beside it - warmed, the port handed, the old one told to leave - and the one answering holds the named words",
+              "it its words (SERVER_GRANT), has its own commit stood beside it - warmed, the port handed, the old one told to leave - and the one answering holds the named words",
               replaced and names_w == ["provision", "up", "up", "warm", "hand", "leave"] and said[-1] == ("leave", port_w) and w.sha == "bbb" and w.port != port_w
               and w.children[0] is not cur_w and w.holds_named(), said)
         check("A SWITCH THAT IS NOT A LANDING SAYS WHAT IT IS: its note (and the status that reads it) and its log line says the release on the same commit was replaced to hold its grant - the words it said "
               "and the words named - where a landing's note says none of that",
               notes_w[-1]["sha"] == notes_w[-1]["from"] == "bbb" and notes_w[-1].get("replaced") == switch_said("bbb", "bbb", [])
-              and "it said none, the supervisor names books, kept, own, world" in (notes_w[-1].get("replaced") or "") and w.status()["releases"][-1].get("replaced") == notes_w[-1]["replaced"]
+              and "it said none, the supervisor names " + ", ".join(sorted(SERVER_GRANT)) in (notes_w[-1].get("replaced") or "") and w.status()["releases"][-1].get("replaced") == notes_w[-1]["replaced"]
               and "replaced" not in notes[-1] and switch_said("bbb", "aaa", []) is None
               and "release bbb: answers now - the release on bbb replaced to hold its grant" in w.log.path.read_text(encoding="utf-8"), notes_w[-1])
         said.clear()
@@ -3765,7 +3765,7 @@ def _handed_rig(check, tmp, py):
     live = tmp / "handed"
     live.mkdir(parents=True, exist_ok=True)
     lines = {"APP_ADDRESS": "0.0.0.0", "A_SETTING_NO_VERSION_KNOWS": "given", "HANDED_RIG_ENV": "from-the-file", "PYTHONUTF8": "0",
-             "ORCHARD_LOCAL": "from-the-file", "ORCHARD_SUP_PID": "from-the-file", "ORCHARD_PRIORITY": "from-the-file", "ORCHARD_GRANT": "world,own,books,kept",
+             "ORCHARD_LOCAL": "from-the-file", "ORCHARD_SUP_PID": "from-the-file", "ORCHARD_PRIORITY": "from-the-file", "ORCHARD_GRANT": ",".join(SERVER_GRANT),
              "ORCHARD_ANSWERING_PORT": "from-the-file", "ORCHARD_NOW": "from-the-file"}
     (live / ".env").write_text("# the machine's settings\n\n" + "".join("%s=%s\n" % kv for kv in lines.items()), encoding="utf-8")
     os.environ["HANDED_RIG_ENV"] = "from-the-environment"
@@ -3807,7 +3807,7 @@ def _handed_rig(check, tmp, py):
     named_ = {"the release on the user's port": (str(paths.LOCAL), "4242", env.FOREGROUND, grant(SERVER_GRANT), None),
               "a release beside it": (str(paths.LOCAL), "4242", env.BACKGROUND, grant(SERVER_GRANT), None),
               "the warm": (str(paths.LOCAL), os.environ.get("ORCHARD_SUP_PID"), env.BACKGROUND, None, str(v.port)),
-              "the dev server": (str(paths.LOCAL), "4242", env.FOREGROUND, grant((paths.WORLD_SAID, paths.OWN, paths.KEPT_WORD)), None),
+              "the dev server": (str(paths.LOCAL), "4242", env.FOREGROUND, grant((paths.WORLD_SAID, paths.SAVED_WORK, paths.KEPT_WORD)), None),
               "a candidate's world read": (str(paths.LOCAL), os.environ.get("ORCHARD_SUP_PID"), env.BACKGROUND, None, str(v.port)),
               "a candidate's pass": (str(paths.LOCAL), os.environ.get("ORCHARD_SUP_PID") or procs.said(procs.me()), env.BACKGROUND, grant((paths.NEW, paths.KEPT_WORD)), str(v.port))}
     got_ = {w: (s_["ORCHARD_LOCAL"], s_["ORCHARD_SUP_PID"], s_["ORCHARD_PRIORITY"], s_["ORCHARD_GRANT"], s_["ORCHARD_ANSWERING_PORT"]) if isinstance(s_, dict) else s_ for w, s_ in seen.items()}
@@ -4436,8 +4436,8 @@ def _selftest():
     check("EACH DUTY HOLDS THE GRANT THE SUPERVISOR NAMES WHERE IT NAMES THE DUTY, READ BACK FROM A REAL PROCESS: the refresh the world's data, the trader the books, the backup the saved work, "
           "the maker none of these, the gateway the books, the dev server the world's data and the saved work (more than one writer of the world's data, to be narrowed); every duty that keeps "
           "what it computes keeps it in the machine's kept root; the standing proving server and the capture hold none and keep in the proving home",
-          by_duty == {"refresh": "kept,world|" + machine_k, "trader": "books,kept|" + machine_k, "backup": "kept,own|" + machine_k, "maker": "kept|" + machine_k, "gateway": "books|" + proving_k,
-                      "dev": "kept,own,world|" + machine_k, "proving": "-|" + proving_k, "capture": "-|" + proving_k}, by_duty)
+          by_duty == {"refresh": "kept,world|" + machine_k, "trader": "books,kept|" + machine_k, "backup": ",".join(sorted((paths.SAVED_WORK, paths.KEPT_WORD))) + "|" + machine_k, "maker": "kept|" + machine_k, "gateway": "books|" + proving_k,
+                      "dev": ",".join(sorted((paths.SAVED_WORK, paths.KEPT_WORD, paths.WORLD_SAID))) + "|" + machine_k, "proving": "-|" + proving_k, "capture": "-|" + proving_k}, by_duty)
     refresh_ = next(k_ for k_ in kids_ if k_.name == "refresh")
     unknown_ = {}
     for case_, words_ in (("beside known words", "kept,world,nosuchword"), ("alone", "nosuchword,another")):
@@ -4453,7 +4453,7 @@ def _selftest():
     none_ = {"a gate's rig": _granted(py, rig_env(wt_)), "the gate's suite and the nightly": _granted(py, landing_env(ORCHARD_LOCAL=str(LOCAL), ORCHARD_STATE=str(suite_state()))),
              "a duty frozen": _granted(py, dict(refresh_.environ(), ORCHARD_LOCAL=str(LOCAL), ORCHARD_NOW=str(int(time.time() * 1000) - 86400000))),
              "a stale starter": _granted(py, dict(refresh_.environ(), ORCHARD_LOCAL=str(LOCAL), ORCHARD_SUP_PID="%d@%d" % (me_.pid, me_.born - 1))),
-             "a session's copy of a duty's words": _granted(py, dict(landing_env(ORCHARD_LOCAL=str(LOCAL)), ORCHARD_GRANT="world,own,books,kept"))}
+             "a session's copy of a duty's words": _granted(py, dict(landing_env(ORCHARD_LOCAL=str(LOCAL)), ORCHARD_GRANT=",".join(SERVER_GRANT)))}
     fileio.write_text(pidf_, "%d@%d" % (me_.pid, me_.born - 1))       # the supervisor the pid file names no longer runs
     none_["a duty whose supervisor is gone"] = _granted(py, dict(refresh_.environ(), ORCHARD_LOCAL=str(LOCAL)))
     pidf_.unlink()
