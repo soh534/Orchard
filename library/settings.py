@@ -133,10 +133,11 @@ TABLE = {
         "SEC_CONTACT=Jane Doe jane@example.com"),
     "APP_ADDRESS": Setting(
         "127.0.0.1", _address, "the address Orchard's pages answer on",
-        "The network address the app and the supervisor's status page answer on. 127.0.0.1 is this computer only. 0.0.0.0 is every network this "
-        "computer is on, so a phone or another computer there can open Orchard. Orchard has no sign-in: opening it this way opens the app to "
-        "everyone on those networks.",
-        "only this computer can open Orchard.",
+        "The network address the app and the supervisor's status page listen on. 127.0.0.1 is reached only as 127.0.0.1 or localhost. 0.0.0.0 "
+        "is every network this computer is on, so this computer can also open Orchard by its own name or network address. Whatever the "
+        "address, Orchard answers only this computer's own requests: Orchard has no sign-in, so another device on the network, or another "
+        "site's page in your browser, is refused.",
+        "Orchard is opened at 127.0.0.1 or localhost alone.",
         "APP_ADDRESS=0.0.0.0"),
     "UPDATES_FROM": Setting(
         None, _remote, "the git remote Orchard updates itself from",
@@ -352,8 +353,9 @@ def _selftest():
           and page_text.count("- Default: ") == len(NAMES), heads)
     check("NO SETTING'S NAME BEGINS WITH ORCHARD_: that namespace is a starter's words to its child, which the supervisor hands no child from the file",
           not [n for n in NAMES if n.upper().startswith("ORCHARD_")], [n for n in NAMES if n.upper().startswith("ORCHARD_")])
-    check("...and the address's words warn that there is no sign-in, so opening it opens the app to everyone on the network",
-          "no sign-in" in TABLE["APP_ADDRESS"].what and "everyone" in TABLE["APP_ADDRESS"].what)
+    check("...and the address's words say what is true of every address: there is no sign-in, so only this computer's own requests are answered and another device is refused (library/asker.py)",
+          "no sign-in" in TABLE["APP_ADDRESS"].what and "only this computer's own requests" in TABLE["APP_ADDRESS"].what and "another device" in TABLE["APP_ADDRESS"].what
+          and "everyone" not in TABLE["APP_ADDRESS"].what)
     saved = {n: os.environ.pop(n, None) for n in NAMES}
     try:
         root = Path(scratch.folder(prefix="settings-rig-"))

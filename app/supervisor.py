@@ -69,7 +69,8 @@ import landing
 import modes
 import paths
 import settings
-import brokers                                        # the broker's settings: whether this machine runs the gateway (brokers.gateway_here)
+import asker                                          # WHO ASKS (library/asker.py): the status server's door, the app's own
+import brokers                                     # the broker's settings: whether this machine runs the gateway (brokers.gateway_here)
 import suite as _suite
 import review                                         # THE DOOR'S RECORDS (app/review.py): pointers at the lines that open the door
 sys.path.insert(0, str(ROOT / ".claude" / "hooks"))
@@ -94,7 +95,8 @@ GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE 
 GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/day_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "app/move_broker_settings.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/engine_chart.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "app/serve.py --selftest", "app/refresh.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/holding.py", "library/signal_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/scratch.py", "library/releases.py", "library/sec.py", "library/settings.py", "app/public_rig.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py", "library/keeper.py",
              "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/fundq.py", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", "library/modes.py", "library/rounds.py", ".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest", "app/review.py --selftest", "app/machine_page.py --selftest", "app/moment_rig.py --routes", "library/supervisor_doing.py", "app/research.py --selftest",
-             "library/breadth.py", "library/rank.py", "library/answered.py", "library/costs.py", "library/picks.py", "library/tape.py", "app/provision.py --selftest")
+             "library/breadth.py", "library/rank.py", "library/answered.py", "library/costs.py", "library/picks.py", "library/tape.py", "app/provision.py --selftest",
+             "library/asker.py --selftest", "app/asker_rig.py")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
 PY = str(_VENV) if _VENV.exists() else sys.executable
 MODES = {                                             # THE SUPERVISOR RUNS ONLY WHEN ASKED TO RUN: every word it knows; the real run is --run, never the absence of a word
@@ -2642,9 +2644,12 @@ class Supervisor:
     def serve_http(self):
         sup = self
 
-        class H(BaseHTTPRequestHandler):
+        class H(asker.Own, BaseHTTPRequestHandler):         # asker.Own: who asks is judged at parse_request, before any route below sees the request
             def log_message(self, *a):
                 pass
+
+            def refusal_said(self, line):                  # a request the door refused: its line in the supervisor's own log, once per peer and rule
+                sup.log.write("supervisor: " + line)
 
             def _send(self, body, ctype="text/plain; charset=utf-8", code=200):
                 data = body.encode("utf-8") if isinstance(body, str) else body
@@ -2701,7 +2706,7 @@ class Supervisor:
 
             def do_POST(self):
                 u = urllib.parse.urlparse(self.path)
-                if u.path == "/restart":                       # asked from the page or the laptop: exit 3 at the next tick, the keeper starts the new one
+                if u.path == "/restart":                       # asked from the page or a program on this computer: exit 3 at the next tick, the keeper starts the new one
                     sup.reload = "restart asked by %s" % self.client_address[0]
                     sup.log.write("supervisor: " + sup.reload)
                     self._send(json.dumps({"ok": True, "restarting": True}), "application/json")

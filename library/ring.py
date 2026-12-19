@@ -263,7 +263,6 @@ def keep(browser, t0, t1, dest, state=None):
 # clock and ours. The review: the segments around a moment, their frames once a second as contact sheets (ffmpeg) to look at.
 _SEG = re.compile(r"^(\d+)-(\d+)\.mp4$")
 _MACHINE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
-_own_ips = None
 
 
 def video_root(local=None):
@@ -271,18 +270,10 @@ def video_root(local=None):
 
 
 def who(ip):
-    """A poster's machine as an address: this machine's own addresses (loopback, its interfaces) read as "local"; any other as itself."""
-    global _own_ips
-    if _own_ips is None:
-        import socket
-        own = {"127.0.0.1", "::1", "localhost"}
-        try:
-            own.update(socket.gethostbyname_ex(socket.gethostname())[2])
-        except OSError:
-            pass
-        _own_ips = own
+    """A poster's machine as an address: this machine's own addresses (loopback, its interfaces: asker.is_this_machine, the one reading) read as "local"; any other as itself."""
+    import asker
     ip = str(ip or "")
-    return "local" if ip in _own_ips else ip
+    return "local" if asker.is_this_machine(ip) else ip
 
 
 def _machine(name):

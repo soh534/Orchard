@@ -30,9 +30,9 @@ To choose something else, add the setting's line to the same `.env`.
 
 ### APP_ADDRESS: the address Orchard's pages answer on
 
-The network address the app and the supervisor's status page answer on. 127.0.0.1 is this computer only. 0.0.0.0 is every network this computer is on, so a phone or another computer there can open Orchard. Orchard has no sign-in: opening it this way opens the app to everyone on those networks.
+The network address the app and the supervisor's status page listen on. 127.0.0.1 is reached only as 127.0.0.1 or localhost. 0.0.0.0 is every network this computer is on, so this computer can also open Orchard by its own name or network address. Whatever the address, Orchard answers only this computer's own requests: Orchard has no sign-in, so another device on the network, or another site's page in your browser, is refused.
 
-- Without it, only this computer can open Orchard.
+- Without it, Orchard is opened at 127.0.0.1 or localhost alone.
 - Default: `127.0.0.1`
 - Example: `APP_ADDRESS=0.0.0.0`
 

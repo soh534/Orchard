@@ -620,7 +620,7 @@ def _selftest():
 
         def life(page):                                # a page's life as its EventSource opens it, through the user's port: the stream's first words read
             s_ = socket.create_connection(("127.0.0.1", front), timeout=10)
-            s_.sendall(("GET /life?orchard_page=%s HTTP/1.1\r\nHost: x\r\nAccept: text/event-stream\r\n\r\n" % page).encode("ascii"))
+            s_.sendall(("GET /life?orchard_page=%s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nAccept: text/event-stream\r\n\r\n" % (page, front)).encode("ascii"))
             got_ = b""
             while b"retry:" not in got_:
                 more_ = s_.recv(4096)
@@ -669,7 +669,7 @@ def _selftest():
         got.read()
         kept_was = got.getheader("X-Orchard-Code")
         flying = socket.create_connection(("127.0.0.1", front), timeout=10)    # an ask in flight at the switch: its body still coming, so it cannot finish yet
-        flying.sendall(b"POST /nosuch HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\n")
+        flying.sendall(b"POST /nosuch HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nContent-Length: 5\r\n\r\n" % front)
         time.sleep(0.5)
         pid_b = _landing(port_b, "do=pid")["pid"]
         class_was = _class_of(pid_b)
@@ -726,7 +726,7 @@ def _selftest():
         t_silent = time.time()
         late = socket.create_connection(("127.0.0.1", port_a), timeout=10)     # a relayed read's own connection, its ask sent a few of the sweep's turns after its accept
         time.sleep(0.5)
-        late.sendall(b"GET /ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        late.sendall(b"GET /ping HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n\r\n" % port_a)
         got_late = reply_of(late)
         got_silent, silent_s = reply_of(silent), time.time() - t_silent
         chk("A RELEASE THAT HAS LEFT THE PORT WAITS FOR A CONNECTION'S FIRST ASK FROM THAT CONNECTION'S OWN ACCEPT: one accepted long after the leave and asked half a second later is answered, never closed with no reply (the release holding the port relayed that as 502 'compute child unreachable'); one that never asks is closed once that wait has passed",

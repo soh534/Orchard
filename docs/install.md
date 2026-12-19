@@ -67,8 +67,9 @@ When the supervisor is up, its console says so, with the address of its status p
 | http://localhost:8770/ | The app. |
 | http://localhost:8700/ | The supervisor's status page: each child, its log, the alerts. |
 
-By default only this computer can open them. To open them from another computer on your network, see `APP_ADDRESS` in
-[settings.md](settings.md). Orchard has no sign-in.
+Only this computer can open them. Orchard has no sign-in, so it answers only this computer's own requests: another computer
+on your network, or another site's page in your browser, is refused. `APP_ADDRESS` in [settings.md](settings.md) chooses
+the address they listen on.
 
 The supervisor does not open a browser: open the app's address yourself.
 

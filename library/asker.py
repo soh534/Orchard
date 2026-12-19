@@ -1,0 +1,316 @@
+"""WHO ASKS (2026-12-19; the servers hold the keys of a real brokerage account, and nothing decided who may call them): whether a request is
+this computer's own is ONE fact of the request, decided once, where it enters - every server's handler (app/serve.py's: the app, every
+release, the dev server, a proving and a suite server, a compute child; app/supervisor.py's status server) mixes in Own before its http.server
+handler, so a request that is not this computer's own is answered 403 before any route sees it. There is no sign-in yet, so another device
+has no way in.
+
+THE RULE (refused, in this order; the first that holds is the refusal):
+  1. THE PEER IS THIS MACHINE: the connection's own peer address (the socket's, never a header) is a loopback address or one of this
+     machine's addresses. A local ask through the host name arrives from the machine's network address, not 127.0.0.1 (seen 2026-12-19).
+  2. THE HOST IS THIS MACHINE'S: the Host header names this machine - localhost, a loopback address, its host name (any case, with and
+     without its DNS suffix) or one of its addresses - at the port the connection came to (a page of another name pointed at this machine,
+     DNS rebinding, is refused here).
+  3. NO OTHER SITE SPEAKS THROUGH THE BROWSER: an Origin header is this server's own origin (http, a name of rule 2, the port the connection
+     came to); "null" is no origin of this server's. A Sec-Fetch-Site other than same-origin or none (the person's own typing, a bookmark) is
+     refused, save a top-level navigation - GET, Sec-Fetch-Mode navigate, Sec-Fetch-Dest document: a link on another site that opens the page
+     shows the page to the person and nothing to the site (it cannot read a navigation's reply), and no GET changes anything (the rig).
+     A request carrying neither header (curl, the probe, the trader, the suite's asks, the recorder) is judged by rules 1 and 2 alone.
+THIS MACHINE is derived at the moment from the machine itself: its host name and canonical name (getaddrinfo, AI_CANONNAME) and every
+address its host name resolves to on the machine (its interfaces), and the address the connection arrived at - never a list written by
+hand. Every reply also carries X-Frame-Options: DENY and Cross-Origin-Resource-Policy: same-origin (no other site frames a page of it or
+embeds a reply of it). A refusal is said once: 403, a short plain text, never the request's own words, and one line in the server's log per
+peer and rule every SAID_EVERY_S.
+
+  judged(peer, here, method, headers, machine_now=None) -> None (it passes) or Refused(rule, words)
+  machine(here=None) -> Machine(names, addresses)         this computer at the moment
+  is_this_machine(address, here=None, mach=None)          a loopback address or one of this machine's
+  Own                                                    the handler mixin: the door at parse_request, the headers at end_headers
+
+Run: python asker.py --selftest                           the rule as a table of cases, and the log said once"""
+import ipaddress
+import socket
+import sys
+import threading
+import time
+from collections import namedtuple
+from urllib.parse import urlsplit
+
+SAID_EVERY_S = 300                                     # a refusal's line in the log: at most one per (peer, rule) in this long, so a scanner cannot fill the log
+NOT_HERE = "this Orchard answers only the computer it runs on - another device has no way in until a sign-in exists"
+Refused = namedtuple("Refused", "rule words")
+Machine = namedtuple("Machine", "names addresses")
+REFUSALS = {
+    "peer": Refused("peer", NOT_HERE),
+    "host": Refused("host", "this Orchard answers only by this computer's own names, at the port it was asked at"),
+    "origin": Refused("origin", "another site's page cannot ask this Orchard"),
+    "site": Refused("site", "another site's page cannot ask this Orchard (a link may open its page, and nothing else)"),
+}
+
+
+def _address(text):
+    """An address as the system reads it - its brackets and zone gone, an IPv4 address carried in IPv6 unwrapped - or None for a name."""
+    t = str(text or "").strip()
+    if t.startswith("[") and t.endswith("]"):
+        t = t[1:-1]
+    t = t.split("%", 1)[0]
+    try:
+        a = ipaddress.ip_address(t)
+    except ValueError:
+        return None
+    if a.version == 6 and a.ipv4_mapped is not None:
+        a = a.ipv4_mapped
+    return a
+
+
+def machine(here=None):
+    """THIS COMPUTER AT THE MOMENT: its names - localhost, its host name and its canonical name (with its DNS suffix when it has one), each
+    also without the suffix, in lower case - and its addresses: every address its host name resolves to on the machine (its interfaces, IPv4
+    and IPv6) and `here`, the address a connection arrived at (the machine's by construction). Loopback is judged by the address itself."""
+    host = socket.gethostname()
+    names, addresses = {"localhost", host.lower()}, set()
+    try:
+        for fam, _t, _p, canon, sa in socket.getaddrinfo(host, None, 0, 0, 0, socket.AI_CANONNAME):
+            if canon:
+                names.add(canon.lower().rstrip("."))
+            a = _address(sa[0])
+            if a is not None:
+                addresses.add(a)
+    except OSError:
+        pass
+    names |= {n.split(".", 1)[0] for n in names}
+    a = _address(here)
+    if a is not None:
+        addresses.add(a)
+    return Machine(frozenset(names), frozenset(addresses))
+
+
+def is_this_machine(address, here=None, mach=None):
+    """An address of this computer: a loopback address, or one of its own (machine). A name is no address."""
+    a = _address(address)
+    if a is None:
+        return False
+    if a.is_loopback:
+        return True
+    return a in (mach or machine(here)).addresses
+
+
+def _names_this_machine(name, mach):
+    """A host as a URL names it (no port) names this computer: localhost, a loopback address, one of its names or addresses."""
+    a = _address(name)
+    if a is not None:
+        return a.is_loopback or a in mach.addresses
+    n = str(name or "").strip().lower().rstrip(".")
+    return n != "" and n in mach.names
+
+
+def _host_port(text):
+    """A Host header as (name, port): the port as written, or 80 (http's) when none is; None when it cannot be read."""
+    t = str(text or "").strip()
+    if not t:
+        return None
+    if t.startswith("["):
+        end = t.find("]")
+        if end < 0:
+            return None
+        name, rest = t[:end + 1], t[end + 1:]
+        if rest and not rest.startswith(":"):
+            return None
+        port = rest[1:] if rest else ""
+    elif t.count(":") == 1:
+        name, port = t.split(":")
+    elif ":" in t:
+        return None
+    else:
+        name, port = t, ""
+    if port == "":
+        return name, 80
+    if not port.isdigit():
+        return None
+    return name, int(port)
+
+
+def judged(peer, here, method, headers, machine_now=None):
+    """THE ONE JUDGMENT of who asks: peer the connection's peer address, here (address, port) the connection's own end, method the request's,
+    headers its headers (anything with .get). -> None when it is this computer's own ask, else the Refused of the first rule that holds.
+    machine_now: this computer as a rig gives it; else derived at the moment, and only when an address or a name is not plainly loopback."""
+    here_address, here_port = here[0], int(here[1])
+    seen = {}
+
+    def mach():
+        if "m" not in seen:
+            seen["m"] = machine_now if machine_now is not None else machine(here_address)
+        return seen["m"]
+    p = _address(peer)
+    if p is None or not (p.is_loopback or p in mach().addresses):
+        return REFUSALS["peer"]
+    hp = _host_port(headers.get("Host"))
+    if hp is None or hp[1] != here_port or not _names_this_machine(hp[0], mach()):
+        return REFUSALS["host"]
+    origin = headers.get("Origin")
+    if origin is not None:
+        try:
+            o = urlsplit(origin.strip())
+            o_port = o.port if o.port is not None else 80
+        except ValueError:
+            return REFUSALS["origin"]
+        if o.scheme != "http" or o.path not in ("", "/") or o.query or o.username is not None or o_port != here_port or not _names_this_machine(o.hostname, mach()):
+            return REFUSALS["origin"]
+    site = headers.get("Sec-Fetch-Site")
+    if site is not None and site.strip().lower() not in ("same-origin", "none"):
+        navigation = method == "GET" and (headers.get("Sec-Fetch-Mode") or "").strip().lower() == "navigate" and (headers.get("Sec-Fetch-Dest") or "").strip().lower() == "document"
+        if not navigation:
+            return REFUSALS["site"]
+    return None
+
+
+_SAID = {}                                             # (peer, rule) -> [the moment its line was last said, the refusals not said since]
+_SAID_LOCK = threading.Lock()
+
+
+def said_once(peer, rule, now=None):
+    """Whether a refusal of `peer` by `rule` is said now, and how many were not said since the last: -> (say, unsaid)."""
+    now = time.time() if now is None else now
+    with _SAID_LOCK:
+        if len(_SAID) > 4096:                          # a scanner of many addresses: what has had its say long ago is forgotten
+            for k in [k for k, v in _SAID.items() if now - v[0] >= SAID_EVERY_S]:
+                del _SAID[k]
+        got = _SAID.get((peer, rule))
+        if got is not None and now - got[0] < SAID_EVERY_S:
+            got[1] += 1
+            return False, 0
+        unsaid = got[1] if got is not None else 0
+        _SAID[(peer, rule)] = [now, 0]
+        return True, unsaid
+
+
+class Own:
+    """THE DOOR EVERY REQUEST OF A SERVER PASSES (mixed in before an http.server handler): parse_request reads the request line and the
+    headers, then judges who asks - a refusal is answered here (403, plain words, the connection closed) and parse_request says False, so
+    the request reaches no route: no do_GET, no do_POST, no static file, no HEAD or OPTIONS. Every reply - a page, a JSON answer, an error,
+    a file, a refusal - carries the headers that keep it out of another site's frame and page. A handler says a refusal's line where its
+    server's log is (refusal_said)."""
+
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        got = judged(self.client_address[0], self.connection.getsockname()[:2], self.command, self.headers)
+        if got is None:
+            return True
+        self._refuse(got)
+        return False
+
+    def _refuse(self, got):
+        body = ("refused: %s\n" % got.words).encode("utf-8")
+        self.close_connection = True                   # the request's body, if any, is never read as a next request
+        self.send_response(403)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+        peer = self.client_address[0]
+        say, unsaid = said_once(peer, got.rule)
+        if say:
+            self.refusal_said("refused %s %r from %s by the %s rule: %s%s" % (self.command, (self.path or "")[:120], peer, got.rule, got.words,
+                                                                               " (%d more refused since its last line)" % unsaid if unsaid else ""))
+
+    def send_error(self, code, message=None, explain=None):
+        """The server's own error page (a malformed request, a file not there) in its code's standard words alone: never the request's own text
+        written back as HTML (http.server puts a bad request line or path in its page)."""
+        super().send_error(code)
+
+    def refusal_said(self, line):
+        sys.stderr.write("%s [asker] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), line))
+        sys.stderr.flush()
+
+    def end_headers(self):
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        super().end_headers()
+
+
+def _selftest():
+    fails = []
+
+    def check(name, ok, got=None):
+        print(("  ok   " if ok else "  FAIL ") + name + ("" if ok else "  got: %r" % (got,)))
+        if not ok:
+            fails.append(name)
+    lan, lan6, wsl = "192.168.200.4", "2001:db8::2", "172.31.200.1"
+    m = Machine(frozenset({"localhost", "the-desktop", "the-desktop.home.example"}),
+                frozenset({ipaddress.ip_address(lan), ipaddress.ip_address(lan6), ipaddress.ip_address(wsl)}))
+    here = ("127.0.0.1", 8770)
+    here_lan = (lan, 8770)
+
+    def ask(peer, at, method="GET", **h):
+        return judged(peer, at, method, {k.replace("_", "-"): v for k, v in h.items()}, machine_now=m)
+
+    def rule(got):
+        return None if got is None else got.rule
+    # what each kind of asker sends, as it sends it
+    page_get = dict(Host="localhost:8770", Sec_Fetch_Site="same-origin", Sec_Fetch_Mode="cors", Sec_Fetch_Dest="empty")
+    page_post = dict(page_get, Origin="http://localhost:8770")
+    cases = [
+        ("the machine's own program at 127.0.0.1 (urllib: Host 127.0.0.1:port, no Origin, no Sec-Fetch)", ask("127.0.0.1", here, Host="127.0.0.1:8770"), None),
+        ("the machine's own program through localhost", ask("127.0.0.1", here, Host="localhost:8770"), None),
+        ("an ask over IPv6 loopback", ask("::1", ("::1", 8770), Host="[::1]:8770"), None),
+        ("an IPv4 peer carried in IPv6 (a dual-stack socket)", ask("::ffff:127.0.0.1", here, Host="127.0.0.1:8770"), None),
+        ("the owner's browser through the host name: it arrives from the machine's network address", ask(lan, here_lan, Host="the-desktop:8770", Sec_Fetch_Site="none", Sec_Fetch_Mode="navigate", Sec_Fetch_Dest="document"), None),
+        ("the host name with its DNS suffix and a trailing dot", ask(lan, here_lan, Host="the-desktop.home.example.:8770"), None),
+        ("the machine's network address named as the host", ask(lan, here_lan, Host="192.168.200.4:8770"), None),
+        ("the machine's IPv6 address named as the host, with a zone", ask(lan6, (lan6, 8770), Host="[2001:db8::2%12]:8770"), None),
+        ("the page's own read (fetch, same-origin)", ask("127.0.0.1", here, **page_get), None),
+        ("the page's own write (POST, Origin its own)", ask("127.0.0.1", here, "POST", **page_post), None),
+        ("the page's own write through the host name", ask(lan, here_lan, "POST", Host="the-desktop:8770", Origin="http://the-desktop:8770", Sec_Fetch_Site="same-origin", Sec_Fetch_Mode="cors", Sec_Fetch_Dest="empty"), None),
+        ("a page opened from localhost writing to the host name (same machine, same port)", ask(lan, here_lan, "POST", Host="the-desktop:8770", Origin="http://localhost:8770"), None),
+        ("the person typing the address (Sec-Fetch-Site none)", ask("127.0.0.1", here, Host="localhost:8770", Sec_Fetch_Site="none", Sec_Fetch_Mode="navigate", Sec_Fetch_Dest="document"), None),
+        ("A TOP-LEVEL NAVIGATION from another site (a link that opens the page) passes", ask("127.0.0.1", here, Host="localhost:8770", Sec_Fetch_Site="cross-site", Sec_Fetch_Mode="navigate", Sec_Fetch_Dest="document", Sec_Fetch_User="?1"), None),
+        ("another device on the network", ask("192.168.200.1", here_lan, Host="192.168.200.4:8770"), "peer"),
+        ("another device naming the machine by its host name", ask("192.168.200.1", here_lan, Host="the-desktop:8770"), "peer"),
+        ("another device's IPv6 address", ask("2001:db8::1", (lan6, 8770), Host="[2001:db8::2]:8770"), "peer"),
+        ("a virtual machine beside it (its address is not the machine's own)", ask("172.31.200.2", (wsl, 8770), Host="172.31.200.1:8770"), "peer"),
+        ("a peer that is no address", ask("", here, Host="localhost:8770"), "peer"),
+        ("a header claiming the ask was forwarded from loopback changes nothing", ask("192.168.200.1", here_lan, Host="localhost:8770", X_Forwarded_For="127.0.0.1", X_Orchard_Forwarded="1"), "peer"),
+        ("DNS REBINDING: a local peer whose Host is another site's name", ask("127.0.0.1", here, Host="evil.example:8770"), "host"),
+        ("a Host naming this machine at another port", ask("127.0.0.1", here, Host="localhost:8700"), "host"),
+        ("a Host with no port (http's 80, not this server's)", ask("127.0.0.1", here, Host="localhost"), "host"),
+        ("no Host at all", ask("127.0.0.1", here), "host"),
+        ("a Host that cannot be read", ask("127.0.0.1", here, Host="localhost:87x0"), "host"),
+        ("a Host of another address", ask("127.0.0.1", here, Host="10.200.0.3:8770"), "host"),
+        ("a Host that only begins like localhost", ask("127.0.0.1", here, Host="localhost.evil.example:8770"), "host"),
+        ("CROSS-SITE WRITE: a POST with another site's Origin", ask("127.0.0.1", here, "POST", Host="localhost:8770", Origin="https://evil.example"), "origin"),
+        ("a POST with Origin null (a sandboxed frame, a file page)", ask("127.0.0.1", here, "POST", Host="localhost:8770", Origin="null"), "origin"),
+        ("a POST from this machine's other port (another server's page, same site)", ask("127.0.0.1", here, "POST", Host="localhost:8770", Origin="http://localhost:8700"), "origin"),
+        ("a POST whose Origin is https", ask("127.0.0.1", here, "POST", Host="localhost:8770", Origin="https://localhost:8770"), "origin"),
+        ("a GET with another site's Origin (a cross-origin fetch)", ask("127.0.0.1", here, Host="localhost:8770", Origin="http://evil.example"), "origin"),
+        ("a cross-site POST navigation (a form on another site) - Origin and Sec-Fetch both say so", ask("127.0.0.1", here, "POST", Host="localhost:8770", Origin="https://evil.example", Sec_Fetch_Site="cross-site", Sec_Fetch_Mode="navigate", Sec_Fetch_Dest="document"), "origin"),
+        ("a cross-site POST that carries no Origin but says cross-site", ask("127.0.0.1", here, "POST", Host="localhost:8770", Sec_Fetch_Site="cross-site", Sec_Fetch_Mode="no-cors", Sec_Fetch_Dest="empty"), "site"),
+        ("an image tag on another site (GET, no-cors, image)", ask("127.0.0.1", here, Host="localhost:8770", Sec_Fetch_Site="cross-site", Sec_Fetch_Mode="no-cors", Sec_Fetch_Dest="image"), "site"),
+        ("another site's frame of the page (navigate, iframe)", ask("127.0.0.1", here, Host="localhost:8770", Sec_Fetch_Site="cross-site", Sec_Fetch_Mode="navigate", Sec_Fetch_Dest="iframe"), "site"),
+        ("a same-site page of another port (localhost:8700's page asking :8770)", ask("127.0.0.1", here, Host="localhost:8770", Sec_Fetch_Site="same-site", Sec_Fetch_Mode="cors", Sec_Fetch_Dest="empty"), "site"),
+        ("a POST navigation from another site with no Origin is still no navigation that passes (GET only)", ask("127.0.0.1", here, "POST", Host="localhost:8770", Sec_Fetch_Site="cross-site", Sec_Fetch_Mode="navigate", Sec_Fetch_Dest="document"), "site"),
+        ("a HEAD navigation from another site (GET only)", ask("127.0.0.1", here, "HEAD", Host="localhost:8770", Sec_Fetch_Site="cross-site", Sec_Fetch_Mode="navigate", Sec_Fetch_Dest="document"), "site"),
+    ]
+    for name, got, want in cases:
+        check("%s -> %s" % (name, want or "passes"), rule(got) == want, got)
+    live = machine("127.0.0.1")
+    host = socket.gethostname().lower()
+    check("THIS MACHINE AT THE MOMENT holds localhost and its host name, and an address beside loopback", "localhost" in live.names and host in live.names and len(live.addresses - {ipaddress.ip_address("127.0.0.1")}) > 0, live)
+    check("...and a peer at one of its addresses is this machine's, another is not", all(is_this_machine(str(a), mach=live) for a in live.addresses) and not is_this_machine("192.0.2.77", mach=live) and is_this_machine("127.0.0.5") and is_this_machine("::1"), live)
+    check("a refusal's words never hold the request's own text", all("evil" not in r.words for r in REFUSALS.values()))
+    _SAID.clear()
+    seq = [said_once("10.200.0.1", "peer", now=1000.0), said_once("10.200.0.1", "peer", now=1001.0), said_once("10.200.0.1", "peer", now=1002.0),
+           said_once("10.200.0.1", "host", now=1003.0), said_once("10.200.0.2", "peer", now=1004.0), said_once("10.200.0.1", "peer", now=1000.0 + SAID_EVERY_S)]
+    check("A REFUSAL IS SAID ONCE: one line per peer and rule in SAID_EVERY_S, the next naming how many were not said",
+          seq == [(True, 0), (False, 0), (False, 0), (True, 0), (True, 0), (True, 2)], seq)
+    _SAID.clear()
+    print("RESULT:", "ALL PASS" if not fails else "FAIL: " + ", ".join(fails))
+    return not fails
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["--selftest"]:
+        raise SystemExit("library/asker.py: --selftest (the rule's table)")
+    sys.exit(0 if _selftest() else 1)
