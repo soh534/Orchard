@@ -1297,6 +1297,7 @@ uiView("the alert bar", () => (Array.isArray(_alerts) ? _alerts : []).map(a => {
 });
 function _checkDataStatus() {                        // the GEV July-22 lesson: a completed session must APPEAR without a reload ritual. The server now refreshes itself every 5 min; this poll notices the dataset moved past the page's copy and picks it up — auto-reload when parked at the live edge and idle (the saved view restores, the live edge follows the new session), a loud clickable chip otherwise (never yank the page mid-interaction).
   askServer("/datastatus", { of: "chip" }).then(r => r.json()).then(d => {   // asked as the data chip's: a hold is said on the chip
+    if (d.brokers && JSON.stringify(d.brokers) !== JSON.stringify(_brokerWhy)) { _brokerWhy = d.brokers; }   // what each broker thing needs, as this machine gives it: a setting given later reaches the page with this poll
     _dsSeen = d; if (Array.isArray(d.schedule) && d.schedule.length) { _sched = d.schedule; } _alerts = Array.isArray(d.alerts) ? d.alerts : [];
     const busy = Array.isArray(d.work) && d.work.length > 0;   // fast while any work is under way: what the chip says can move until the list is empty
     if (busy && !_dsFast) { _dsFast = setInterval(_checkDataStatus, 5000); }
@@ -6062,6 +6063,10 @@ function mixWhy(m, strats = _savedStrats) {                                 // w
   if (!m.name.trim()) { return "name it"; }
   return null;
 }
+const BOOK_MODES = [["ibkr-paper", "IBKR paper, a sim mirror beside it"], ["sim", "sim only"]];   // the modes a book is made in from the pane, in their order (a live book is written by hand)
+function bookModeOf(m, whys) {                     // the mode a paper book is made in: the one chosen, else the first whose needs this machine gives
+  return m.bookMode || (BOOK_MODES.find(([v]) => !whys[v]) || BOOK_MODES[0])[0];
+}
 function mixEdDraw(V) {                            // THE MIX EDITOR, from its view-model alone
   const box = $("mixEd");
   if (!V) { box.style.display = "none"; box.innerHTML = ""; return; }
@@ -6087,7 +6092,8 @@ function mixEdDraw(V) {                            // THE MIX EDITOR, from its v
   const opened = m.for.slice(4), renaming = !!(opened && V.saved[opened] && m.name.trim() !== opened);   // the saved mix the editor was opened on; its name changed = a rename (2026-10-25)
   h += `<div class="bktrow"><span class="bklbl"></span><button data-mact="${renaming ? "rename" : "save"}"${why ? " disabled" : ""}>${renaming ? "rename" : V.saved[m.name.trim()] ? "replace" : "save"}</button>${opened && V.saved[opened] ? ` <button data-mact="delete">delete</button>` : ""}<span class="mixnote"> ${esc(V.say)}</span></div>`;
   const whole = !why && !m.pairs && !!V.saved[m.name.trim()] && canon(V.saved[m.name.trim()]) === canon(mixBody(m));   // saved as it stands: what a paper book would trade (2026-10-25); every pair of a set has no paper book yet
-  h += `<div class="bktrow"><span class="bklbl">paper</span><select data-mf="bookMode" style="flex:none">${opt("ibkr-paper", "IBKR paper, a sim mirror beside it", m.bookMode || "ibkr-paper") + opt("sim", "sim only", m.bookMode || "ibkr-paper")}</select><span class="mixnote">capital</span><input type="number" min="1" step="1000" data-mf="bookCapital" value="${esc(m.bookCapital == null ? 100000 : m.bookCapital)}" style="width:72px;flex:none"><button data-mact="trade"${whole ? "" : " disabled"} title="A PAPER BOOK FROM THIS MIX (2026-10-25): books/<name>.json is written for the saved mix as it stands - the trader reads the books every round and trades it from its next round; the Books pane shows it">paper trade</button>${whole ? "" : `<span class="mixnote">${m.pairs ? "every pair of a set has no paper book yet: its accounts are one book's many" : "save the mix as it stands first"}</span>`}</div>`;
+  const mode = bookModeOf(m, V.modes), modeWhy = V.modes[mode], tradable = whole && !modeWhy;   // the mode a book is made in: the one chosen, else the first offered; one whose needs are not given is greyed with its reason by the one menu and makes no book
+  h += `<div class="bktrow"><span class="bklbl">paper</span><select data-mf="bookMode" style="flex:none">${menu(BOOK_MODES.map(([v, t]) => ({ key: v, words: t, taken: !V.modes[v], why: V.modes[v], title: V.modes[v] || "" })), mode)}</select><span class="mixnote">capital</span><input type="number" min="1" step="1000" data-mf="bookCapital" value="${esc(m.bookCapital == null ? 100000 : m.bookCapital)}" style="width:72px;flex:none"><button data-mact="trade"${tradable ? "" : " disabled"} title="A PAPER BOOK FROM THIS MIX (2026-10-25): books/<name>.json is written for the saved mix as it stands - the trader reads the books every round and trades it from its next round; the Books pane shows it">paper trade</button>${!whole ? `<span class="mixnote">${m.pairs ? "every pair of a set has no paper book yet: its accounts are one book's many" : "save the mix as it stands first"}</span>` : modeWhy ? `<span class="mixnote">a book in the mode ${esc(mode)} ${esc(modeWhy)}</span>` : ""}</div>`;
   box.innerHTML = h; box.style.display = "";
 }
 $("mixEd").addEventListener("change", e => {
@@ -6119,7 +6125,7 @@ $("mixEd").addEventListener("click", async e => {
   if (act === "del") { m.sleeves.splice(+e.target.dataset.i, 1); return; }
   if (act === "trade") {                                                                    // A PAPER BOOK FROM THE PANE (2026-10-25): the server writes books/<slug>.json; the Books pane opens on it
     try {
-      const j = await askServer("/books/new?mix=" + encodeURIComponent(m.name.trim()) + "&capital=" + encodeURIComponent(m.bookCapital == null ? 100000 : m.bookCapital) + "&mode=" + encodeURIComponent(m.bookMode || "ibkr-paper"), { method: "POST" }).then(r => r.json());
+      const j = await askServer("/books/new?mix=" + encodeURIComponent(m.name.trim()) + "&capital=" + encodeURIComponent(m.bookCapital == null ? 100000 : m.bookCapital) + "&mode=" + encodeURIComponent(bookModeOf(m, Object.fromEntries(BOOK_MODES.map(([v]) => [v, brokerWhy(v)])))), { method: "POST" }).then(r => r.json());
       if (j.error) { _mixSay = j.error; return; }
       _mixSay = "paper book " + j.name + " - " + j.note;
       showPane("books"); fetchBooks(true);
@@ -7064,16 +7070,24 @@ $("eventsBody").addEventListener("click", e => {
 });
 
 // ===== Portfolio panel: LIVE positions + stop orders via IBKR Self-Service OAuth (headless; the pane only reads - the same keys trade an ibkr-live book) =====
-// Read-only API session (can never place/modify orders); no credentials in this repo (you log into
-// the OAuth keys live in gitignored .local/ibkr/); NOTHING cached — every view is a fresh fetch, auto-polled while the tab is open.
+// The settings are the machine's .env (docs/settings.md); NOTHING cached — every view is a fresh fetch, auto-polled while the tab is open.
+// A BROKER'S THINGS ARE OFFERED ONLY WHERE ITS SETTINGS ARE GIVEN (2026-12-19): what each thing a broker stands behind needs (the Portfolio pane,
+// every mode a book trades in) is the server's one answer (brokers.offered, riding /datastatus): {thing: null when given, else the reason in
+// words}. A thing not given stays in sight, greyed, its reason on it; nothing asks the server for it.
+stateRaw({ _brokerWhy: null });                    // the server's answer; null until it said
+function brokerWhy(thing) {                        // WHY `thing` CANNOT BE PICKED ON THIS MACHINE, in the server's words - null when what it needs is given
+  if (!_brokerWhy) { return "the server has not said yet whether this machine gives what it needs"; }
+  return _brokerWhy[thing] || null;
+}
 stateRaw({ _portData: null });                     // the account as IBKR last answered (/portfolio), and when; a fetch in flight
 stateNames({ _portBusy: false, _portAt: 0 });
-need("the portfolio", () => { if (paneShows("portfolio")) { const have = !!_portData; untracked(() => fetchPortfolio(!have)); } });   // THE PANEL'S NEED: asked when it opens (at once with nothing to show, else when 30 s old); the 45 s poll beside it
-uiView("the portfolio's button", () => _portBusy, on => {   // the OAuth round-trip takes ~10s: the button itself is the feedback (a silent click read as "does nothing")
+need("the portfolio", () => { if (paneShows("portfolio") && !brokerWhy("portfolio")) { const have = !!_portData; untracked(() => fetchPortfolio(!have)); } });   // THE PANEL'S NEED: asked when it opens (at once with nothing to show, else when 30 s old) and its keys are given; the 45 s poll beside it
+uiView("the portfolio's button", () => ({ on: _portBusy, why: brokerWhy("portfolio") }), V => {   // the OAuth round-trip takes ~10s: the button itself is the feedback (a silent click read as "does nothing")
   const b = $("portRefresh");
-  b.disabled = on; b.style.opacity = on ? ".5" : ""; b.textContent = on ? "refreshing…" : "refresh";
+  b.disabled = V.on || !!V.why; b.style.opacity = V.on || V.why ? ".5" : ""; b.textContent = V.on ? "refreshing…" : "refresh"; b.title = V.why || "";
 });
 function fetchPortfolio(force) {
+  if (brokerWhy("portfolio")) { return; }          // THE ONE DOOR OF EVERY ASK (the need, the poll, the button): what can only be refused is never asked
   if (_portBusy || (!force && wallNow() - _portAt < 30000)) { return; }   // clicked while a poll is already in flight: show that it IS refreshing instead of swallowing the click
   _portBusy = true;
   askServer("/portfolio", { of: "portfolio" }).then(r => r.json())
@@ -7191,6 +7205,7 @@ uiView("the books", () => _dockOpen.books ? { d: _booksData, sent: _booksSent, e
         <span style="color:var(--ink-3)" title="${b.rule}">${b.rule_words}</span> ${b.mix ? "" : `<span style="color:var(--ink-5)">on ${b.list.names ? b.list.names.map(n => (b.list_tickers || {})[n] || n).join(", ") : b.list.rule + " top " + b.list.top + " of " + b.list.universe + ", " + b.repick}</span>`}
         ${b.mirror_of ? `<span style="margin-left:auto;color:var(--ink-6)" title="THE MIRROR HAS NO CONTROLS (2026-09-29): pause, resume, remove and capital reach it with the paper book">with its book</span>` : `<span style="margin-left:auto" title="WHAT A BOOK TAKES IS ITS STATE'S FACT (2026-12-11): a command is offered when the server says the book takes it (the ledger's word for its status)">${btn("pause", "pause", b.takes.includes("pause"))} ${btn("resume", "resume", b.takes.includes("resume"))} ${btn("remove", "remove", b.takes.includes("remove"))}</span>`}</div>
       ${b.reason ? `<div style="color:var(--down);padding:2px 0">${b.reason}</div>` : ""}
+      ${b.not_given ? `<div class="booknotgiven" style="color:var(--amber);padding:2px 0">a book in the mode ${b.mode} ${b.not_given}</div>` : ""}
       ${rowSaid(b)}${waiting(b)}
       ${gapLine(b.gap)}
       <div style="display:flex;gap:18px;padding:3px 0;color:var(--ink-3)">${capCtl(b)}<span>${b.equity_now != null ? `equity now <b style="color:${b.ret_now >= 0 ? tone("up") : tone("down")}">${usd(b.equity_now)}</b> (${b.ret_now >= 0 ? "+" : ""}${b.ret_now.toFixed(2)}%) <span style="color:var(--ink-6)">· ${b.equity != null ? usd(b.equity) : "unknown"} at the last close</span>` : b.equity != null ? `equity <b style="color:${b.ret >= 0 ? tone("up") : tone("down")}">${usd(b.equity)}</b> (${b.ret >= 0 ? "+" : ""}${b.ret.toFixed(2)}%) <span style="color:var(--ink-6)">at the last close</span>` : `equity <b style="color:var(--amber)">unknown</b> <span style="color:var(--ink-6)">- a held name has no close yet</span>`}</span><span>cash ${usd(b.cash)}</span>${b.mix ? `<span>${Object.keys(b.sleeves || {}).length || "the"} sleeve${Object.keys(b.sleeves || {}).length === 1 ? "" : "s"}</span>` : `<span>${b.slots} slot${b.slots === 1 ? "" : "s"}</span>`}<span>${b.fills} fills</span><span>max drawdown ${b.maxdd.toFixed(2)}%</span><span>last close ${b.last_t || "—"}</span></div>
@@ -7203,14 +7218,14 @@ uiView("the books", () => _dockOpen.books ? { d: _booksData, sent: _booksSent, e
   }
   el.innerHTML = html;
 });
-uiView("the portfolio", () => _dockOpen.portfolio ? { d: _portData, at: _portAt, theme: _themeVer } : null, V => {   // THE PORTFOLIO PANEL, from its view-model alone: the account as IBKR last answered
+uiView("the portfolio", () => _dockOpen.portfolio ? { d: _portData, at: _portAt, why: brokerWhy("portfolio"), theme: _themeVer } : null, V => {   // THE PORTFOLIO PANEL, from its view-model alone: the account as IBKR last answered - or, where its keys are not given, why
   if (!V) { return; }
   const el = $("portBody"), d = V.d;
+  if (V.why) { $("portInfo").textContent = "not on this machine"; el.innerHTML = ""; const w = document.createElement("div"); w.className = "portwhy"; w.style.cssText = "padding:10px;color:var(--ink-5)"; w.textContent = "The Portfolio pane reads your live IBKR account. It " + V.why; el.appendChild(w); return; }
   if (!d) { el.innerHTML = `<div style="padding:10px;color:var(--ink-5)">connecting to IBKR…</div>`; return; }
   if (d.error) {
     $("portInfo").textContent = "not connected";
-    el.innerHTML = `<div style="padding:10px;color:var(--down)">${d.error}</div>` +
-      (d.hint ? `<div style="padding:0 10px 10px;color:var(--ink-5)">${d.hint}</div>` : "");
+    el.innerHTML = `<div style="padding:10px;color:var(--down)">${d.error}</div>`;
     return;
   }
   $("portInfo").textContent = `${d.account || ""}${d.netLiq != null ? " · net liq " + _usd(d.netLiq) : ""}${d.cash != null ? " · cash " + _usd(d.cash) : ""} · as of ${new Date(V.at).toLocaleTimeString()}`;
@@ -7529,6 +7544,7 @@ bindComove($("comovemap"));
 const DOCK_PANELS = { map: { title: "Treemap", empty: "" }, comove: { title: "Clustering", empty: "" }, chart: { title: "Chart", empty: "click a stock to chart it" }, strategy: { title: "Strategy", empty: "" },
                       rank: { title: "List", empty: "" }, events: { title: "Events", empty: "" }, portfolio: { title: "Portfolio", empty: "" }, books: { title: "Books", empty: "" },
                       fund: { title: "Fundamentals", empty: "click a stock, then Fund — quarterly net-income anatomy" } };
+const PANE_NEEDS = { portfolio: "portfolio" };    // A PANE A BROKER STANDS BEHIND -> the thing it needs (brokers.THINGS): offered only where that is given
 const DOCK_BTN = { map: "dockMap", comove: "dockComove", chart: "dockChart", rank: "dockRank", events: "dockEvents", portfolio: "dockPort", books: "dockBooks", fund: "dockFund", strategy: "dockStrat" };   // each pane's button in the dock bar
 const DOCK_EL = { map: () => $("mappane"), comove: () => $("comovepane"), chart: () => $("stockpane"), strategy: () => $("side"), rank: () => $("rankpane"), events: () => $("eventspane"), portfolio: () => $("portpane"), books: () => $("bookspane"), fund: () => $("fundpane") };   // map/comove park their whole PANE (control strip + svg travel together)
 stateNames({ _dockOpen: { map: true, comove: false, chart: false, rank: false, events: false, portfolio: false, books: false, fund: false } });     // presence of the dockable panels (strategy presence = showSide); persisted - STATE: the treemap's frame and every pane's view read it
@@ -7712,6 +7728,9 @@ uiView("the dock", () => {                         // THE DOCK, drawn when the l
 uiView("the dock's buttons", () => dockPresent.value, V => {   // each view button lit while its pane is present
   for (const [pid, id] of Object.entries(DOCK_BTN)) { $(id).classList.toggle("on", V[pid]); }
 });
+uiView("the dock's buttons a broker stands behind", () => Object.entries(PANE_NEEDS).map(([pid, thing]) => ({ pid, why: brokerWhy(thing), present: dockPresent.value[pid] })), list => {   // greyed with the reason while what the pane needs is not given; a pane a saved layout holds open can still be closed by its button
+  for (const V of list) { const b = $(DOCK_BTN[V.pid]); b.disabled = !!V.why && !V.present; b.title = V.why ? DOCK_PANELS[V.pid].title + ": " + V.why : ""; }
+});
 function paneFront(pid) {                          // THE PANE IS ON THE SCREEN: present, and the tab its stack draws (dockVisible: a stack whose stored tab is closed draws its first open one); a pane not placed yet is placed and drawn by the dock's rule
   const open = dockPresent.value;
   if (!open[pid]) { return false; }
@@ -7722,6 +7741,7 @@ function paneFront(pid) {                          // THE PANE IS ON THE SCREEN:
   return v.panels[v.active] === pid;
 }
 function showPane(pid) {                           // SHOW THIS PANE, THE ONE WRITER OF "A PANE ON THE SCREEN": present and fronted whatever state it was in - closed, behind another tab, in front - and never closed. The act of looking at a pane alone calls it (a dock button, a strategy viewed, a trade's row clicked); a view restored, a poll or a landing never does, so no pane comes to the front by itself
+  if (PANE_NEEDS[pid] && brokerWhy(PANE_NEEDS[pid])) { return; }   // a pane whose needs this machine does not give is never opened (its button greyed, saying why)
   if (pid === "strategy") { panelOpen = true; sigHideApply(); }   // the Strategy pane's presence is panelOpen (the test's borrowed chip hides while it is present)
   else { _dockOpen[pid] = true; }
   _dockFocusPanel = pid;                           // the dock's rule fronts it (placing it first when it was never placed) and clears the ask
@@ -9641,7 +9661,7 @@ uiView("the mix editor", () => {                   // THE MIX EDITOR, for a mix 
   const sk = $("strategy").value;
   if (!sk.startsWith("mix:") || !_mixEd || _mixEd.for !== sk) { return null; }
   const listed = _mixEd.pairs ? (_mixEd.pairs.universe.list || []).map(id => tickerOf(id)) : [];   // the view follows the tickers as they land
-  return { m: JSON.parse(JSON.stringify(_mixEd)), listed, names: Object.keys(_savedStrats).filter(n => _savedStrats[n] && _savedStrats[n].universe), saved: _savedMixes, say: _mixSay, savedStrats: _savedStrats, machine: _savedMachine };
+  return { m: JSON.parse(JSON.stringify(_mixEd)), listed, names: Object.keys(_savedStrats).filter(n => _savedStrats[n] && _savedStrats[n].universe), saved: _savedMixes, say: _mixSay, savedStrats: _savedStrats, machine: _savedMachine, modes: Object.fromEntries(BOOK_MODES.map(([v]) => [v, brokerWhy(v)])) };
 }, V => mixEdDraw(V));
 uiView("the chart's follow note", () => {          // THE FOLLOW NOTE: the chart pinned to a name the strategy does not hold - the held one a click away; nothing in a stack
   const M = btModel.value, h = M.state === "ready" ? M.E.bt.held[M.E.bt.b] : CASH;

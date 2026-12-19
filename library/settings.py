@@ -158,12 +158,12 @@ TABLE = {
         "Account). Given with IBKR_PAPER_PASSWORD, it is the paper account's login: the supervisor runs IBKR's Client Portal Gateway on this "
         "computer and logs in to the paper account with it, and the books in the mode ibkr-paper place their orders there. The paper account "
         "trades no real money.",
-        "the supervisor runs no gateway, a book in the mode ibkr-paper waits, and the sim books run.",
+        "the supervisor runs no gateway; the mode ibkr-paper is greyed where a book is made, saying what is not given, a book already in it says so in the Books pane, and the sim books run.",
         "IBKR_PAPER_USERNAME=your-paper-username"),
     "IBKR_PAPER_PASSWORD": Setting(
         None, _as_given, "the password of your IBKR paper account",
         "The password of the paper account whose username is IBKR_PAPER_USERNAME. The two are given together or not at all.",
-        "the supervisor runs no gateway, a book in the mode ibkr-paper waits, and the sim books run.",
+        "the supervisor runs no gateway; the mode ibkr-paper is greyed where a book is made, saying what is not given, a book already in it says so in the Books pane, and the sim books run.",
         "IBKR_PAPER_PASSWORD=your-paper-password"),
     "IBKR_LIVE_CONSUMER_KEY": Setting(
         None, _as_given, "the consumer key of your live IBKR account's OAuth keys",
@@ -172,17 +172,17 @@ TABLE = {
         "users, with their key files (dh_prime.txt, private_encryption.pem, private_signature.pem) in .local\\ibkr. With them the Portfolio "
         "pane reads the live account, and a book in the mode ibkr-live places real orders with real money in it. Nothing in Orchard makes "
         "these keys read-only: whether they can trade is decided at IBKR, by the user they are made for.",
-        "the Portfolio pane says the keys are not given, and a book in the mode ibkr-live cannot trade: the Books pane says which setting is not given.",
+        "the Portfolio pane's button is greyed, saying which settings are not given, and a book in the mode ibkr-live cannot trade: the Books pane says the same.",
         "IBKR_LIVE_CONSUMER_KEY=the-consumer-key-from-ibkr"),
     "IBKR_LIVE_ACCESS_TOKEN": Setting(
         None, _as_given, "the access token of your live IBKR account's OAuth keys",
         "The access token IBKR's Self-Service OAuth page gave for IBKR_LIVE_CONSUMER_KEY.",
-        "the Portfolio pane says the keys are not given, and a book in the mode ibkr-live cannot trade: the Books pane says which setting is not given.",
+        "the Portfolio pane's button is greyed, saying which settings are not given, and a book in the mode ibkr-live cannot trade: the Books pane says the same.",
         "IBKR_LIVE_ACCESS_TOKEN=the-access-token-from-ibkr"),
     "IBKR_LIVE_ACCESS_TOKEN_SECRET": Setting(
         None, _as_given, "the access token secret of your live IBKR account's OAuth keys",
         "The access token secret IBKR's Self-Service OAuth page gave with IBKR_LIVE_ACCESS_TOKEN.",
-        "the Portfolio pane says the keys are not given, and a book in the mode ibkr-live cannot trade: the Books pane says which setting is not given.",
+        "the Portfolio pane's button is greyed, saying which settings are not given, and a book in the mode ibkr-live cannot trade: the Books pane says the same.",
         "IBKR_LIVE_ACCESS_TOKEN_SECRET=the-access-token-secret-from-ibkr"),
     "IBKR_LIVE_REALM": Setting(
         "limited_poa", _as_given, "the realm of your live IBKR account's OAuth keys",
