@@ -7,15 +7,13 @@ starter made (app/launch.bat); once everything is there, pip is not run and noth
   2. THE PACKAGES what lacks is derived (every pin of constraints.txt held at its version, which covers all requirements.txt asks: the rig
                   holds that); nothing lacking, pip is not run at all. Else pip installs both lists; a failure ends here: exit 1, pip's words
                   above it. The first time it says how much and how long
-  3. OPTIONAL     each said as optional by what it is for, its failure said and the start going on: the CUDA build of torch where an NVIDIA
-                  card is (the net trains on the CPU without it); the browser Playwright drives (the IBKR gateway's sign-in, a landing's
-                  warm, the suite; the app's pages need none)
+  3. OPTIONAL     said as optional by what it is for, its failure said and the start going on: the browser Playwright drives (the IBKR
+                  gateway's sign-in, a landing's warm, the suite; the app's pages need none)
 
 Exit 0: ready; 1: stopped, said. Run: python app/provision.py --install (the supervisor's word); its rig: python app/provision.py --selftest.
 Any other word, or none, is refused named, and nothing is installed (MODES, read by library/modes.py)."""
 import importlib.metadata
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -24,7 +22,6 @@ import env  # noqa: E402,F401                        # where this process stands
 import modes  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-CUDA_INDEX = "https://download.pytorch.org/whl/cu126"
 _PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._\[\]-]*)==(\S+)")
 MODES = {"--install": {}, "--selftest": {}}
 
@@ -57,7 +54,7 @@ def missing(want):
     out = []
     for name, version in sorted(want.items()):
         try:
-            if importlib.metadata.version(name).split("+")[0] != version:   # a build's own label (torch's +cpu, +cu126) is the same version
+            if importlib.metadata.version(name).split("+")[0] != version:   # a build's own label (+local) is the same version
                 out.append(name)
         except importlib.metadata.PackageNotFoundError:
             out.append(name)
@@ -79,30 +76,14 @@ def main(root=ROOT):
     pinned = pins(root)
     lacking = missing(pinned)
     if lacking:                                                         # WHAT IS INSTALLED IS WHAT LACKS: nothing lacking, pip is not run, so nothing of pip's can stop a start
-        say("installing %d of the %d packages Orchard uses - the first time a few minutes (about 900 MB once installed, half of it torch); "
+        say("installing %d of the %d packages Orchard uses - the first time a few minutes (about 400 MB once installed); "
             "later starts take seconds" % (len(lacking), len(pinned)))
         if pip_install("-r", str(root / "requirements.txt"), "-c", str(root / "constraints.txt")) != 0:
             say("the packages did not install (pip's words are above): the start stops here")
             return 1
         say("the packages are installed")
-    _cuda(pinned)
     _browser()
     return 0
-
-
-def _cuda(pinned):
-    """OPTIONAL: an NVIDIA card gets the CUDA build of torch at the pinned version (PyPI's Windows torch is the CPU's)."""
-    if not shutil.which("nvidia-smi"):
-        return
-    try:
-        import torch
-        if torch.version.cuda is not None:
-            return
-    except ImportError:
-        pass
-    say("an NVIDIA card is here: installing the CUDA build of torch %s (optional - the net trains on the CPU without it; about 2.5 GB)" % pinned["torch"])
-    if pip_install("--upgrade", "--force-reinstall", "--no-deps", "torch==%s" % pinned["torch"], "--index-url", CUDA_INDEX) != 0:
-        say("the CUDA build of torch did not install (pip's words are above): torch stays on the CPU, and the start goes on")
 
 
 def _browser():
@@ -177,14 +158,14 @@ def _selftest():
         (root / "constraints.txt").write_text(held_pin, encoding="utf-8")
         calls.clear()
         optional = []
-        was_opt = globals()["_cuda"], globals()["_browser"]
-        globals()["_cuda"], globals()["_browser"] = (lambda pinned: optional.append("cuda")), (lambda: optional.append("browser"))
+        was_opt = globals()["_browser"]
+        globals()["_browser"] = lambda: optional.append("browser")
         try:
             code = main(root)
         finally:
-            globals()["_cuda"], globals()["_browser"] = was_opt
+            globals()["_browser"] = was_opt
         check("NOTHING LACKING, NOTHING RUN: every pin held at its version, pip is not called - a pip that would fail cannot stop the start (exit 0), "
-              "and the optional parts are still looked at", code == 0 and calls == [] and optional == ["cuda", "browser"], (code, calls, optional))
+              "and the optional part is still looked at", code == 0 and calls == [] and optional == ["browser"], (code, calls, optional))
     finally:
         globals()["pip_install"] = was
     asked = _asked_closure(ROOT, pinned)

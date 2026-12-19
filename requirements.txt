@@ -12,5 +12,4 @@ pandas==3.0.3
 playwright==1.63.0
 pyarrow==24.0.0                   # no import: the engine pandas keeps every column of text in
 requests==2.34.2
-torch==2.14.0
 urllib3==2.7.0
