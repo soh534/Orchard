@@ -95,7 +95,6 @@ RECIPES = {
     "/backtest": ("data", "a strategy's run over a window: trades, marks, values", ["/backtest?strategy=signal&W=21&t0={A}&t1={T}&res=1D&benchmark={BENCH}&spec=sma:50&ticker={SID}",
                                                                                      "/backtest?strategy=signal&W=21&t0={A}&t1={T}&res=1D&benchmark={BENCH}&spec=sma:50&ticker={SID}&view=chart"]),
     "/drawdowns": ("data", "the market's drawdowns", ["/drawdowns"]),
-    "/cancel": ("state", "a cancel", ["/cancel?job=moment-rig-none"]),
     "/progress": ("state", "the jobs' progress", ["/progress?jobs=moment-rig-none"]),
     "/lineages": ("data", "the lineages in force at a moment", ["/lineages?set=sp500&win=63&res=1D&cad=1M&b={T}"]),
     "/superclusters": ("data", "the superclusters at a moment", ["/superclusters?set=sp500&as_of={T}&window=63&res=1D"]),

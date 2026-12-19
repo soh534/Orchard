@@ -3800,8 +3800,8 @@ def _versions_rig(check, tmp, py):
     except urllib.error.HTTPError as e_:
         got_get = e_.code
     check("THE ANSWERING RELEASE'S LOCATIONS ARE ASKED AS ITS DOOR ANSWERS, ONE ASK: a real server's /landing?do=page asked through paths (a candidate's pass, its own process) and through "
-          "landing (the supervisor) gives the same locations; the door refuses a GET (%s)" % got_get,
-          by_paths[1] is None and by_paths[0] == said_.get("locations") and bool(said_.get("locations")) and got_get == 404, (by_paths, got_get))
+          "landing (the supervisor) gives the same locations; the door refuses a GET 405, POST alone (%s)" % got_get,
+          by_paths[1] is None and by_paths[0] == said_.get("locations") and bool(said_.get("locations")) and got_get == 405, (by_paths, got_get))
     found.stop()
     t0 = time.time()
     while time.time() - t0 < 15 and port_answers(port_):
@@ -3951,9 +3951,12 @@ def _world_for_rig(check, tmp, py):
     theirs = json.loads(subprocess.run([py, str(HERE.parent / "library" / "paths.py"), "--locations"], capture_output=True, text=True, timeout=60,
                                        env=dict(bare, ORCHARD_LOCAL=str(data))).stdout)              # the answering code's own word
 
-    class Page(http.server.BaseHTTPRequestHandler):                            # THE ANSWERING RELEASE'S PAGE AS serve.py ANSWERS IT: /landing in a POST alone, a GET a 404
+    class Page(http.server.BaseHTTPRequestHandler):                            # THE ANSWERING RELEASE'S PAGE AS serve.py ANSWERS IT: /landing in a POST alone, a GET refused 405 (Allow: POST)
         def do_GET(self):
-            self.send_error(404, "File not found")
+            self.send_response(405)
+            self.send_header("Allow", "POST")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
         def do_POST(self):
             self.rfile.read(int(self.headers.get("Content-Length") or 0))
@@ -4154,9 +4157,12 @@ def _fill_rig(check, tmp, py):
 
     busy = [True]                                         # the answering release's page, first not answering
 
-    class Page(http.server.BaseHTTPRequestHandler):                            # THE ANSWERING RELEASE'S PAGE AS serve.py ANSWERS IT: /landing in a POST alone, a GET a 404
+    class Page(http.server.BaseHTTPRequestHandler):                            # THE ANSWERING RELEASE'S PAGE AS serve.py ANSWERS IT: /landing in a POST alone, a GET refused 405 (Allow: POST)
         def do_GET(self):
-            self.send_error(404, "File not found")
+            self.send_response(405)
+            self.send_header("Allow", "POST")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
         def do_POST(self):
             self.rfile.read(int(self.headers.get("Content-Length") or 0))

@@ -515,7 +515,7 @@ class _Drops:
     def _cancel(port, job):
         import urllib.request
         try:
-            urllib.request.urlopen(f"http://127.0.0.1:{port}/cancel?job={job}", timeout=2).read()
+            urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/cancel?job={job}", data=b"", method="POST"), timeout=2).read()   # a cancel is a write: POST (WRITES)
         except Exception as e:
             sys.stderr.write("%s [ask] the cancel of %s did not reach the child at %s: %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), job, port, e))
 
@@ -1822,17 +1822,59 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
 
     def _door(self):
         """THE DOOR: a page's ask is answered by the release that served the page (see the section above). -> True when the door answered it.
-        What a page says of itself - its ring frames, its goodbye - is no ask of the code: the release answering takes it, whatever the
-        page's version (a frame refused would reload a page the user is looking at)."""
+        Where a write goes is its own (WRITES): what a page says of itself - its ring frames, its goodbye - is no ask of the code: the release
+        answering takes it, whatever the page's version (a frame refused would reload a page the user is looking at); a cancel goes to the
+        page's release, where its work runs; a write of the store from another version's page is never made."""
         page = self._foreign()
-        if page is None or _family(self.path, "/ring", "/bye"):
+        made = WRITES.get(self.path.split("?", 1)[0])
+        goes = made.goes if made is not None and self.command == "POST" else PAGES_RELEASE   # a read goes to the page's release; a write where WRITES says
+        if page is None or goes == ANSWERING:
             return False
-        port = None if self.command != "GET" or self.headers.get("X-Ask-Sent") else _release_of(page)   # no write from another version's page, and never a second hop
+        port = None if goes == CURRENT or self.headers.get("X-Ask-Sent") else _release_of(page)   # no write of the store from another version's page, and never a second hop
         if port is None or port == PORT:
             self._reload(page)
-        else:
+        elif self.command != "POST":
             self._routed(port, page)
+        else:
+            self._routed_write(port, page)
         return True
+
+    def _routed_write(self, port, page):
+        """A write a page of another version makes of its own release (WRITES: PAGES_RELEASE - a cancel of the work that release runs for it):
+        forwarded to it as it came, a POST, its reply relayed; a release that has gone is the page's reload."""
+        import urllib.request
+        import urllib.error
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{self.path}", data=self._body, method="POST", headers={"X-Ask-Sent": repr(time.time()), PAGE_HEADER: page})
+        self._answered_by = (_listed().get(str(port)) or {}).get("sha")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                code, ctype, body = r.status, r.headers.get("Content-Type"), r.read()
+        except urllib.error.HTTPError as e:
+            code, ctype, body = e.code, e.headers.get("Content-Type"), e.read()
+        except urllib.error.URLError as e:
+            if isinstance(getattr(e, "reason", None), ConnectionRefusedError):
+                self._reload(page)                                 # the release has gone
+                return
+            self._error(Passing("the page's release did not take the write: %s" % e), code=502)
+            return
+        self.send_response(code)
+        self.send_header("Content-Type", ctype or "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _not_by_get(self):
+        """A GET CHANGES NOTHING (2026-12-20): a write's route that has no read of its own (WRITES), asked by GET, is answered 405 - POST alone -
+        before any other line of do_GET reads it: no heartbeat, no door, no route."""
+        route = self.path.split("?", 1)[0]
+        body = json.dumps({"error": "%s changes something, and a change is asked by POST alone" % route}).encode()
+        self._said = body[:240].decode("utf-8", "replace")
+        self.send_response(405)
+        self.send_header("Allow", "POST")
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def _reload(self, page):
         self._reply(json.dumps({"reload": True, "page": page, "current": _current_page()}).encode(), code=409)
@@ -1947,6 +1989,10 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             up_sock.close()
 
     def do_GET(self):
+        made = WRITES.get(self.path.split("?", 1)[0])
+        if made is not None and not made.read:              # A GET CHANGES NOTHING: a write is reached by POST alone (WRITES), so a link on any page can open the app and do nothing else
+            self._not_by_get()
+            return
         if _family(self.path, "/life"):                    # a page's life is a stream, not an ask: apart from the heartbeat's count, the timing and the drain
             self._life_door()
             return
@@ -1988,10 +2034,16 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             self._replied = False
             n = int(self.headers.get("Content-Length") or 0)
             self._body = self.rfile.read(n) if n else b""   # a kept connection: the request's body is read before the reply, or it would be taken for the next request; a saved strategy's recipe rides in it
-            if self._door():                               # a write from a page of another version is never made: that page reloads and writes from the current one
+            if self._door():                               # a write from a page of another version goes where WRITES says: to the page's own release, or never made (that page reloads and writes from the current one)
                 return
             self.path = owned_ask(self.path)
-            self._post()
+            made = WRITES.get(self.path.split("?", 1)[0])
+            if made is None:                               # a POST is a change, and the changes are WRITES' alone
+                self.send_response(404)
+                self.send_header("Content-Length", "0")    # a kept connection: every reply states its length
+                self.end_headers()
+                return
+            made.make(self)
         except _ClientGone as gone:
             self._why_close = "the browser went away mid-request: %s" % gone
             self.close_connection = True   # the browser hung up - request over, not an error (see do_GET)
@@ -2039,165 +2091,172 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         else:
             self._reply(json.dumps({"error": "do=recent, foreground, pid, page, share, take or leave"}).encode(), code=400)
 
-    def _post(self):
-        if self.path.startswith("/landing"):
-            self._landing()
+    def _write_ring_video(self):   # THE VIDEO RING (2026-10-28): a screen segment the machine's recorder posts (app/ring_capture.py) - MP4 in the body - kept under the machine's ring (library/ring.py video_write); ?machine=<name>&name=<start ms>-<length ms>.mp4
+        from urllib.parse import urlparse, parse_qs
+        import ring as _ring
+        q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+        try:
+            name = _ring.video_write(q.get("machine", ""), q.get("name", ""), self._body, ip=self.client_address[0])
+            self._reply(json.dumps({"name": name}).encode(), code=200)
+        except ValueError as ex:
+            self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+
+    def _write_ring(self):   # THE RING (2026-10-27): a frame the page recorded of itself - gzipped JSON in the body - kept under this instance's state for its browser (library/ring.py); ?browser=<id>&page=<id>
+        from urllib.parse import urlparse, parse_qs
+        import ring as _ring
+        q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+        _life_named(q.get("browser", ""), q.get("page", ""))
+        try:
+            name = _ring.write(q.get("browser", ""), self._body, page=q.get("page", ""), ua=self.headers.get("User-Agent") or "", ip=self.client_address[0])
+            self._reply(json.dumps({"name": name}).encode(), code=200)
+        except ValueError as ex:
+            self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+
+    def _write_relaunch(self):   # THE MACHINE RESTARTED FROM ELSEWHERE (2026-09-29): a new console runs launch.bat (the keeper), then the old supervisor's tree ends - this server included - and the keeper brings the new one up
+        remote = _books_remote()
+        if remote and not self.headers.get("X-Orchard-Forwarded"):
+            d = _books_forward(remote, self.path, "POST")
+            self._reply(json.dumps(d).encode(), code=400 if d.get("error") else 200)
             return
-        if self.path.startswith("/ring/video"):            # THE VIDEO RING (2026-10-28): a screen segment the machine's recorder posts (app/ring_capture.py) - MP4 in the body - kept under the machine's ring (library/ring.py video_write); ?machine=<name>&name=<start ms>-<length ms>.mp4
-            from urllib.parse import urlparse, parse_qs
-            import ring as _ring
-            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
-            try:
-                name = _ring.video_write(q.get("machine", ""), q.get("name", ""), self._body, ip=self.client_address[0])
-                self._reply(json.dumps({"name": name}).encode(), code=200)
-            except ValueError as ex:
-                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+        try:
+            self._reply(json.dumps(_relaunch()).encode(), code=200)
+        except Exception as ex:
+            self._reply(json.dumps({"error": str(ex)[:300]}).encode(), code=400)
+
+    def _write_account_cmd(self):   # a command for the ACCOUNT LAYER (2026-09-28): flatten a name, repair a book's day - appended to the account's commands.jsonl, acted on at the trader's next round
+        remote = _books_remote()
+        if remote and not self.headers.get("X-Orchard-Forwarded"):
+            d = _books_forward(remote, self.path, "POST")
+            self._reply(json.dumps(d).encode(), code=400 if d.get("error") else 200)
             return
-        if self.path == "/ring" or self.path.startswith("/ring?"):   # THE RING (2026-10-27): a frame the page recorded of itself - gzipped JSON in the body - kept under this instance's state for its browser (library/ring.py); ?browser=<id>&page=<id>
-            from urllib.parse import urlparse, parse_qs
-            import ring as _ring
-            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
-            _life_named(q.get("browser", ""), q.get("page", ""))
-            try:
-                name = _ring.write(q.get("browser", ""), self._body, page=q.get("page", ""), ua=self.headers.get("User-Agent") or "", ip=self.client_address[0])
-                self._reply(json.dumps({"name": name}).encode(), code=200)
-            except ValueError as ex:
-                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+        from urllib.parse import urlparse, parse_qs
+        q = parse_qs(urlparse(self.path).query)
+        try:
+            self._reply(json.dumps(_account_cmd({k: v[0] for k, v in q.items()})).encode(), code=200)
+        except ValueError as ex:
+            self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+
+    def _write_books_new(self):   # A BOOK FROM THE PANE (2026-10-25): books/<slug>.json written for a saved mix; the trader trades it from its next round
+        remote = _books_remote()
+        if remote and not self.headers.get("X-Orchard-Forwarded"):
+            d = _books_forward(remote, self.path, "POST")
+            self._reply(json.dumps(d).encode(), code=400 if d.get("error") else 200)
             return
-        if self.path.startswith("/admin/relaunch"):        # THE MACHINE RESTARTED FROM ELSEWHERE (2026-09-29): a new console runs launch.bat (the keeper), then the old supervisor's tree ends - this server included - and the keeper brings the new one up
-            remote = _books_remote()
-            if remote and not self.headers.get("X-Orchard-Forwarded"):
-                d = _books_forward(remote, self.path, "POST")
-                self._reply(json.dumps(d).encode(), code=400 if d.get("error") else 200)
-                return
-            try:
-                self._reply(json.dumps(_relaunch()).encode(), code=200)
-            except Exception as ex:
-                self._reply(json.dumps({"error": str(ex)[:300]}).encode(), code=400)
+        from urllib.parse import urlparse, parse_qs
+        q = parse_qs(urlparse(self.path).query)
+        try:
+            self._reply(json.dumps(_books_new({k: v[0] for k, v in q.items()})).encode(), code=200)
+        except ValueError as ex:
+            self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+
+    def _write_books_cmd(self):   # a command for the trader: appended to the book's commands.jsonl, acted on at its next cycle (pause / resume / remove)
+        remote = _books_remote()
+        if remote and not self.headers.get("X-Orchard-Forwarded"):
+            d = _books_forward(remote, self.path, "POST")
+            self._reply(json.dumps(d).encode(), code=400 if d.get("error") else 200)
             return
-        if self.path.startswith("/account/cmd"):           # a command for the ACCOUNT LAYER (2026-09-28): flatten a name, repair a book's day - appended to the account's commands.jsonl, acted on at the trader's next round
-            remote = _books_remote()
-            if remote and not self.headers.get("X-Orchard-Forwarded"):
-                d = _books_forward(remote, self.path, "POST")
-                self._reply(json.dumps(d).encode(), code=400 if d.get("error") else 200)
-                return
-            from urllib.parse import urlparse, parse_qs
-            q = parse_qs(urlparse(self.path).query)
-            try:
-                self._reply(json.dumps(_account_cmd({k: v[0] for k, v in q.items()})).encode(), code=200)
-            except ValueError as ex:
-                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
-            return
-        if self.path.startswith("/books/new"):             # A BOOK FROM THE PANE (2026-10-25): books/<slug>.json written for a saved mix; the trader trades it from its next round
-            remote = _books_remote()
-            if remote and not self.headers.get("X-Orchard-Forwarded"):
-                d = _books_forward(remote, self.path, "POST")
-                self._reply(json.dumps(d).encode(), code=400 if d.get("error") else 200)
-                return
-            from urllib.parse import urlparse, parse_qs
-            q = parse_qs(urlparse(self.path).query)
-            try:
-                self._reply(json.dumps(_books_new({k: v[0] for k, v in q.items()})).encode(), code=200)
-            except ValueError as ex:
-                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
-            return
-        if self.path.startswith("/books/cmd"):             # a command for the trader: appended to the book's commands.jsonl, acted on at its next cycle (pause / resume / remove)
-            remote = _books_remote()
-            if remote and not self.headers.get("X-Orchard-Forwarded"):
-                d = _books_forward(remote, self.path, "POST")
-                self._reply(json.dumps(d).encode(), code=400 if d.get("error") else 200)
-                return
-            from urllib.parse import urlparse, parse_qs
-            q = parse_qs(urlparse(self.path).query)
-            name = (q.get("name") or [""])[0].strip(); cmd = (q.get("cmd") or [""])[0].strip()
-            try:
-                self._reply(json.dumps(_books_cmd(name, cmd)).encode(), code=200)
-            except ValueError as ex:
-                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
-            return
-        if self.path.startswith("/saved"):                # YOUR SAVED STRATEGIES (2026-10-15): /saved?do=save&name=<name> with the recipe as the body, /saved?do=delete&name=<name> -> what /saved serves (library/saved_strategies.py: one reader and one writer)
-            from urllib.parse import urlparse, parse_qs
-            import saved_strategies as _ss
-            q = parse_qs(urlparse(self.path).query)
-            do, name = (q.get("do") or [""])[0], (q.get("name") or [""])[0]
-            try:
-                if do == "save":
-                    _ss.save(name, json.loads(self._body.decode("utf-8") or "null"), machine=_machine(self.headers))   # WHO MADE A SAVED STRATEGY: whose ask this is, read here alone - never a field of the recipe
-                elif do == "delete":
-                    _ss.delete(name, machine=_machine(self.headers))
-                else:
-                    raise ValueError("/saved?do=save or do=delete, with a name")
-                self._reply(json.dumps(_saved_list()).encode(), code=200)   # the store as it holds it (A SAVED STRATEGY IS SERVED AS THE STORE HOLDS IT)
-            except ValueError as ex:
-                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
-            return
-        if self.path.split("?", 1)[0] == "/lines":        # THE SAVED LINES (2026-11-04, ONE LANGUAGE): /lines?do=save&key=<key> with the definition as the body ({spec, words, holes}), /lines?do=delete&key=<key> -> {"lines": what /machines serves} (library/lines.py: the one store, the server validates)
-            from urllib.parse import urlparse, parse_qs
-            import lines as _lines
-            q = parse_qs(urlparse(self.path).query)
-            do, key = (q.get("do") or [""])[0], (q.get("key") or [""])[0]
-            try:
-                if do == "save":
-                    _lines.save(key, json.loads(self._body.decode("utf-8") or "null"))
-                elif do == "delete":
-                    _lines.delete(key)
-                else:
-                    raise ValueError("/lines?do=save or do=delete, with a key")
-                self._reply(json.dumps({"lines": _lines.served(), "removed": _lines.removed()}).encode(), code=200)
-            except ValueError as ex:
-                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
-            return
-        if self.path.startswith("/mixes"):                # YOUR SAVED MIXES (2026-10-24): /mixes?do=save&name=<name> with the mix as the body, /mixes?do=delete&name=<name> -> {"mixes": {name: mix}} (library/mix.py: one reader, one writer)
-            from urllib.parse import urlparse, parse_qs
-            import mix as _mix
-            q = parse_qs(urlparse(self.path).query)
-            do, name = (q.get("do") or [""])[0], (q.get("name") or [""])[0]
-            try:
-                if do == "save":
-                    got = _mix.save(name, json.loads(self._body.decode("utf-8") or "null"))
-                elif do == "delete":
-                    got = _mix.delete(name)
-                elif do == "rename":                                                        # the mix moves to its new name, the edited content with it (2026-10-25)
-                    got = _mix.rename((q.get("from") or [""])[0], name, json.loads(self._body.decode("utf-8") or "null"))
-                else:
-                    raise ValueError("/mixes?do=save, do=rename (with from=<the old name>) or do=delete, with a name")
-                self._reply(json.dumps({"mixes": got}).encode(), code=200)
-            except ValueError as ex:
-                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
-            return
+        from urllib.parse import urlparse, parse_qs
+        q = parse_qs(urlparse(self.path).query)
+        name = (q.get("name") or [""])[0].strip(); cmd = (q.get("cmd") or [""])[0].strip()
+        try:
+            self._reply(json.dumps(_books_cmd(name, cmd)).encode(), code=200)
+        except ValueError as ex:
+            self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+
+    def _write_saved(self):   # YOUR SAVED STRATEGIES (2026-10-15): /saved?do=save&name=<name> with the recipe as the body, /saved?do=delete&name=<name> -> what /saved serves (library/saved_strategies.py: one reader and one writer)
+        from urllib.parse import urlparse, parse_qs
+        import saved_strategies as _ss
+        q = parse_qs(urlparse(self.path).query)
+        do, name = (q.get("do") or [""])[0], (q.get("name") or [""])[0]
+        try:
+            if do == "save":
+                _ss.save(name, json.loads(self._body.decode("utf-8") or "null"), machine=_machine(self.headers))   # WHO MADE A SAVED STRATEGY: whose ask this is, read here alone - never a field of the recipe
+            elif do == "delete":
+                _ss.delete(name, machine=_machine(self.headers))
+            else:
+                raise ValueError("/saved?do=save or do=delete, with a name")
+            self._reply(json.dumps(_saved_list()).encode(), code=200)   # the store as it holds it (A SAVED STRATEGY IS SERVED AS THE STORE HOLDS IT)
+        except ValueError as ex:
+            self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+
+    def _write_lines(self):   # THE SAVED LINES (2026-11-04, ONE LANGUAGE): /lines?do=save&key=<key> with the definition as the body ({spec, words, holes}), /lines?do=delete&key=<key> -> {"lines": what /machines serves} (library/lines.py: the one store, the server validates)
+        from urllib.parse import urlparse, parse_qs
+        import lines as _lines
+        q = parse_qs(urlparse(self.path).query)
+        do, key = (q.get("do") or [""])[0], (q.get("key") or [""])[0]
+        try:
+            if do == "save":
+                _lines.save(key, json.loads(self._body.decode("utf-8") or "null"))
+            elif do == "delete":
+                _lines.delete(key)
+            else:
+                raise ValueError("/lines?do=save or do=delete, with a key")
+            self._reply(json.dumps({"lines": _lines.served(), "removed": _lines.removed()}).encode(), code=200)
+        except ValueError as ex:
+            self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+
+    def _write_mixes(self):   # YOUR SAVED MIXES (2026-10-24): /mixes?do=save&name=<name> with the mix as the body, /mixes?do=delete&name=<name> -> {"mixes": {name: mix}} (library/mix.py: one reader, one writer)
+        from urllib.parse import urlparse, parse_qs
+        import mix as _mix
+        q = parse_qs(urlparse(self.path).query)
+        do, name = (q.get("do") or [""])[0], (q.get("name") or [""])[0]
+        try:
+            if do == "save":
+                got = _mix.save(name, json.loads(self._body.decode("utf-8") or "null"))
+            elif do == "delete":
+                got = _mix.delete(name)
+            elif do == "rename":                                                        # the mix moves to its new name, the edited content with it (2026-10-25)
+                got = _mix.rename((q.get("from") or [""])[0], name, json.loads(self._body.decode("utf-8") or "null"))
+            else:
+                raise ValueError("/mixes?do=save, do=rename (with from=<the old name>) or do=delete, with a name")
+            self._reply(json.dumps({"mixes": got}).encode(), code=200)
+        except ValueError as ex:
+            self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+
+    def _write_watchlist(self):
         # Persist a ticker to the watchlist: /watchlist -> library/data/watchlist.txt (every watched name;
         # the monitor list, a second one, was removed 2026-09-13 - it duplicated the watchlist).
         # Store rules: deduped, one per line, git-synced, server-authoritative; writes
         # are ATOMIC (temp+replace) so a crash can't truncate the list — a failure is loud, never silent.
-        if self.path.startswith("/watchlist"):
-            from urllib.parse import urlparse, parse_qs
-            q = parse_qs(urlparse(self.path).query)
-            tk = (q.get("add") or [""])[0]
-            rm = (q.get("remove") or [""])[0]
-            import watchlist as _wl                                     # THE WATCHLIST'S ONE READER AND WRITER (library/watchlist.py, 2026-10-03)
-            import dataset_query
-            try:                                                        # A LINE IS MATCHED BY ITS SECURITY: a security a line names already is not written twice, a remove takes every line naming it; the reply names each security under its record's id (dataset_query.watched)
-                if rm:
-                    _wl.remove(rm, same=dataset_query.own_name)
-                    body = json.dumps({"ok": True, "removed": _wl.norm(rm), "names": dataset_query.watched()}).encode()
-                else:
-                    _wl.add(tk, same=dataset_query.own_name)
-                    body = json.dumps({"ok": True, "added": _wl.norm(tk), "names": dataset_query.watched()}).encode()
-                self._reply(body, code=200)
-            except ValueError as ex:
-                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)   # the writer's own words (watchlist.py: "@@@ is not a name: ..."), shown at the star that asked
-            return
+        from urllib.parse import urlparse, parse_qs
+        q = parse_qs(urlparse(self.path).query)
+        tk = (q.get("add") or [""])[0]
+        rm = (q.get("remove") or [""])[0]
+        import watchlist as _wl                                     # THE WATCHLIST'S ONE READER AND WRITER (library/watchlist.py, 2026-10-03)
+        import dataset_query
+        try:                                                        # A LINE IS MATCHED BY ITS SECURITY: a security a line names already is not written twice, a remove takes every line naming it; the reply names each security under its record's id (dataset_query.watched)
+            if rm:
+                _wl.remove(rm, same=dataset_query.own_name)
+                body = json.dumps({"ok": True, "removed": _wl.norm(rm), "names": dataset_query.watched()}).encode()
+            else:
+                _wl.add(tk, same=dataset_query.own_name)
+                body = json.dumps({"ok": True, "added": _wl.norm(tk), "names": dataset_query.watched()}).encode()
+            self._reply(body, code=200)
+        except ValueError as ex:
+            self._reply(json.dumps({"error": str(ex)}).encode(), code=400)   # the writer's own words (watchlist.py: "@@@ is not a name: ..."), shown at the star that asked
+
+    def _write_bye(self):
         # pagehide beacon: the (last) tab is closing -> arm a short exit fuse.
         # A reload or a surviving tab cancels it with its next request/heartbeat.
-        if self.path.startswith("/bye"):
-            with _hb_lock:
-                _hb["bye"] = time.time() + 25
-            self.send_response(204)
-            self.end_headers()
-            return
-        self.send_response(404)
-        self.send_header("Content-Length", "0")          # a kept connection: every reply states its length
+        with _hb_lock:
+            _hb["bye"] = time.time() + 25
+        self.send_response(204)
         self.end_headers()
+
+    def _write_cancel(self):   # a newer client state superseded a running compute: kill it mid-loop (derivations._prog raises JobCancelled at its next tick). Fire-and-forget from the client; idempotent; a job that already finished is a no-op
+        from urllib.parse import urlparse, parse_qs
+        import derivations
+        q = parse_qs(urlparse(self.path).query)
+        arrived = time.time()                # the moment the cancel arrived: a reply that finished is judged against it (the server's own clock, never the page's)
+        derivations.cancel_job((q.get("job") or [""])[0] or None)
+        _cp = _POOL.port_of((q.get("job") or [""])[0]) if _POOL is not None else None
+        if _cp is not None:                  # the job runs in exactly ONE process, and the pool knows which: the cancel goes there alone, a write as it came
+            try:
+                import urllib.request
+                urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{_cp}{self.path}", data=b"", method="POST"), timeout=2).read()
+            except Exception:
+                pass                         # fire-and-forget end to end: the client never waits on this
+        self._reply(json.dumps({"ok": True, "at": arrived}).encode(), code=200)
 
     def _get(self):
         """THE TASK SYSTEM (2026-10-13: every input cancels the work it made pointless at once): every request is bound to the job
@@ -2206,7 +2265,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         own _get binds it there."""
         import derivations as _dv
         from urllib.parse import urlparse as _up, parse_qs as _pq
-        job = None if _family(self.path, "/cancel", "/progress") else (_pq(_up(self.path).query).get("job") or [None])[0]   # those two NAME another ask's job: it is not theirs (an ask's end clears its job's cancel)
+        job = None if _family(self.path, "/progress") else (_pq(_up(self.path).query).get("job") or [None])[0]   # /progress NAMES other asks' jobs: they are not its own (an ask's end clears its job's cancel); a cancel is a write (WRITES), never a GET
         _dv.bind(job)
         _dv.waits_into(self._ask_waits)
         try:
@@ -2227,7 +2286,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         # interpreter, its own GIL) so a chart/candle request never waits out a treemap build.
         # /progress answers locally for
         # this process's own jobs (cold minute fetches) and falls through to the child otherwise;
-        # /cancel fans out to both (idempotent — the job lives in exactly one of us).
+        # a cancel (a POST, Handler._write_cancel) stops the job here and at the one child the pool names.
         if _family(self.path, "/asks"):                  # WHAT EACH PROCESS IS SERVING NOW AND HOW ITS LAST ASKS ENDED (2026-11-04): this one's, and each child's
             import urllib.request
             now = time.time()
@@ -3010,21 +3069,6 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             return
         # COMPUTE PROGRESS: a concurrent poll (ThreadingHTTPServer) returning {done,total} for a running
         # derivation `job`, so the browser fills a REAL progress bar during a cold compute. /progress?job=
-        if self.path.startswith("/cancel"):      # a newer client state superseded a running compute: kill it mid-loop (derivations._prog raises JobCancelled at its next tick). Fire-and-forget from the client; idempotent; a job that already finished is a no-op
-            from urllib.parse import urlparse, parse_qs
-            import derivations
-            q = parse_qs(urlparse(self.path).query)
-            arrived = time.time()                # the moment the cancel arrived: a reply that finished is judged against it (the server's own clock, never the page's)
-            derivations.cancel_job((q.get("job") or [""])[0] or None)
-            _cp = _POOL.port_of((q.get("job") or [""])[0]) if _POOL is not None else None
-            if _cp is not None:                  # the job runs in exactly ONE process, and the pool knows which: the cancel goes there alone
-                try:
-                    import urllib.request
-                    urllib.request.urlopen(f"http://127.0.0.1:{_cp}{self.path}", timeout=2).read()
-                except Exception:
-                    pass                         # fire-and-forget end to end: the client never waits on this
-            self._reply(json.dumps({"ok": True, "at": arrived}).encode(), code=200)
-            return
         if self.path.startswith("/progress"):      # ONE POLL FOR EVERY JOB (the task layer): /progress?jobs=a,b,c -> {"jobs": {job: {done, total, at} | null}} - ours answered here, the rest asked of each child once (one proxied ask per child, every job at once); the old /progress?job= form answers one
             from urllib.parse import urlparse, parse_qs
             import derivations
@@ -3520,6 +3564,36 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         _wire(line)
 
 
+# A GET CHANGES NOTHING (2026-12-20; a link on any web page may open the app - the door lets a top-level navigation by - so a GET that
+# changed something was a change any page could make: GET /cancel stopped the user's work). WHETHER AN ASK CHANGES SOMETHING is one fact of its
+# route and its method, defined here alone: a POST of a route of this table - it writes a kept thing, stops a job, arms the exit, marks
+# the server to leave or restarts the machine, or appends a command for the trader. do_POST dispatches from this table and from nothing
+# else, so a write's method is reached by POST alone; do_GET answers a route of it that has no read of its own 405 before anything else
+# reads the request; a route that has (its name read by GET: the saved list, the ring) is read by GET and written by POST. A read that
+# keeps what it derived (a kept derivation, a memo, a cache of the vendor's facts keyed by what it read) or a log of the asks changes
+# nothing of the user's in this sense: it is a read. The rig (_writes_selftest) walks this table on a real server and reads Handler._get1.
+# Where a write from a page of another version goes (the door, Handler._door):
+ANSWERING = "the release answering"          # what a page says of itself, taken whatever the page's version
+PAGES_RELEASE = "the page's release"         # the page's own work, where it runs (every read goes there too)
+CURRENT = "the current version's alone"      # a write of the store or the machine: from another version's page, never made (the page reloads)
+Write = collections.namedtuple("Write", "make goes read")   # make: the Handler's method that makes the change; goes: where another version's page's write goes; read: whether the route's name is also a read (GET)
+WRITES = {
+    "/landing": Write(Handler._landing, CURRENT, False),                 # the supervisor's: the port between two versions
+    "/ring/video": Write(Handler._write_ring_video, CURRENT, True),      # the machine's recorder's screen segment (read back by GET)
+    "/ring": Write(Handler._write_ring, ANSWERING, True),                # a frame the page recorded of itself (read back by GET)
+    "/bye": Write(Handler._write_bye, ANSWERING, False),                 # the page's goodbye: the exit fuse armed
+    "/cancel": Write(Handler._write_cancel, PAGES_RELEASE, False),       # a job stopped (the task system's cancel)
+    "/admin/relaunch": Write(Handler._write_relaunch, CURRENT, False),   # the machine restarted
+    "/account/cmd": Write(Handler._write_account_cmd, CURRENT, False),   # a command for the account layer
+    "/books/new": Write(Handler._write_books_new, CURRENT, False),       # a book written
+    "/books/cmd": Write(Handler._write_books_cmd, CURRENT, False),       # a command for the trader
+    "/saved": Write(Handler._write_saved, CURRENT, True),                # a saved strategy saved or deleted (the list read by GET)
+    "/lines": Write(Handler._write_lines, CURRENT, True),                # a saved line saved or deleted (the lines read by GET)
+    "/mixes": Write(Handler._write_mixes, CURRENT, True),                # a saved mix saved, renamed or deleted (the mixes read by GET)
+    "/watchlist": Write(Handler._write_watchlist, CURRENT, True),        # a name watched or not (the watchlist read by GET)
+}
+
+
 def _free_port(port):
     """Kill anything already listening on `port` so launch.bat ALWAYS starts ONE
     fresh server running the current code. Stale instances can otherwise stack
@@ -3735,8 +3809,8 @@ def _adopt_running(opt):
 
 def _one_door_selftest(chk):
     """AN ERROR LEAVES THE SERVER BY ONE DOOR, read from this file's tree: a reply that can be of status 500 or more is written by Handler._error
-    alone (its code a parameter there), a status is sent unread from a number only where a child's own reply is relayed (_forwarded,
-    _relay_life) and in the reply path itself - so no route, catch or wait writes a failure's words its own way, cut or unmarked."""
+    alone (its code a parameter there), a status is sent unread from a number only where a child's or a release's own reply is relayed
+    (_forwarded, _relay_life, _routed_write) and in the reply path itself - so no route, catch or wait writes a failure's words its own way, cut or unmarked."""
     import ast
     tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
     up = {c: n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
@@ -3767,7 +3841,7 @@ def _one_door_selftest(chk):
                 stray.append((n.lineno, home(n), "_reply"))
         elif n.func.attr in ("send_response", "send_error") and n.args:
             got = codes(n.args[0])
-            if got is None and home(n) not in ("send_response", "_reply", "_forwarded", "_relay_life"):
+            if got is None and home(n) not in ("send_response", "_reply", "_forwarded", "_relay_life", "_routed_write"):
                 stray.append((n.lineno, home(n), n.func.attr))
             elif got is not None and max(got) >= 500:
                 stray.append((n.lineno, home(n), n.func.attr))
@@ -4063,6 +4137,69 @@ def _owned_ask_rig(chk):
         and bare == {"AVGO@2018-04-05": "AVGO@2018-04-05", "AVGO": "AVGO"}, str((own, bare)))
 
 
+def _writes_selftest(chk):
+    """A GET CHANGES NOTHING (2026-12-20), on a real server walking the real table (WRITES): each write's method swapped for a recorder,
+    every route of the table asked by GET with the words of its write and then by POST - by GET no write is reached, a route with no read
+    of its own answers 405, the server's own state (the jobs cancelled, the exit fuse, the leaving mark) as it was; by POST each route
+    reaches its own method. The real cancel: a GET of it stops nothing, a POST stops the job and says the server's stamp. And the GET
+    dispatch read from this file: Handler._get1 names no write route that has no read, names every one the table says has, and no line
+    of do_GET, _get or _get1 calls a write's method."""
+    import ast
+    import http.client
+    import derivations as _dv
+    srv = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
+    Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+
+    def ask(method, path):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+        try:
+            c.request(method, path, body=b"" if method == "POST" else None, headers={"Host": "127.0.0.1:%d" % port})
+            r = c.getresponse()
+            return r.status, r.getheader("Allow"), r.read()
+        finally:
+            c.close()
+    words = "do=save&name=writes-rig&key=writes-rig&add=SPY&remove=SPY&cmd=remove&mix=writes-rig&capital=1&machine=writes-rig&browser=writes-rig&page=writes-rig&job=writes-rig-job"
+    held = lambda: (sorted(_dv._CANCELLED), _hb["bye"], _LEAVING.is_set())
+    real, made = dict(WRITES), []
+    try:
+        for r_, w_ in real.items():
+            WRITES[r_] = w_._replace(make=lambda h, r_=r_: (made.append(r_), h._reply(b"{}", code=200)))
+        before = held()
+        by_get = {r_: ask("GET", "%s?%s" % (r_, words)) for r_ in real}
+        reached_by_get, after = list(made), held()
+        by_post = {r_: ask("POST", "%s?%s" % (r_, words))[0] for r_ in real}
+        reached_by_post = made[len(reached_by_get):]
+    finally:
+        WRITES.clear()
+        WRITES.update(real)
+    unread = [r_ for r_, w_ in real.items() if not w_.read]
+    chk("A GET CHANGES NOTHING: each of the %d routes of WRITES asked by GET with its write's words reaches no write, a route with no read of its own answers 405 (POST alone), and the server's state - the jobs cancelled, the exit fuse, the leaving mark - is as it was" % len(real),
+        reached_by_get == [] and all(by_get[r_][0] == 405 and by_get[r_][1] == "POST" for r_ in unread) and after == before,
+        ({r_: v_[0] for r_, v_ in by_get.items()}, reached_by_get, before, after))
+    chk("...AND A POST REACHES EACH WRITE BY THE TABLE: every route of WRITES asked by POST reaches its own method, once",
+        reached_by_post == list(real) and all(v_ == 200 for v_ in by_post.values()), (reached_by_post, by_post))
+    job = "writes-rig-%d" % os.getpid()
+    st_g = ask("GET", "/cancel?job=" + job)[0]
+    stopped_by_get = job in _dv._CANCELLED
+    st_p, _a, body_p = ask("POST", "/cancel?job=" + job)
+    stopped_by_post, at = job in _dv._CANCELLED, json.loads(body_p or b"{}").get("at")
+    _dv._progdone(job)
+    srv.shutdown()
+    srv.server_close()
+    chk("A CANCEL IS A POST: GET /cancel?job= answers 405 and stops nothing; POST /cancel?job= stops the job and says the moment it arrived (the server's own stamp)",
+        st_g == 405 and not stopped_by_get and st_p == 200 and stopped_by_post and isinstance(at, float), (st_g, stopped_by_get, st_p, stopped_by_post, at))
+    tree = ast.parse((HERE / "serve.py").read_text(encoding="utf-8"))
+    handler = next(c for c in tree.body if isinstance(c, ast.ClassDef) and c.name == "Handler")
+    fns = {f.name: f for f in handler.body if isinstance(f, ast.FunctionDef)}
+    named = {n.value.split("?", 1)[0] for st in fns["_get1"].body if isinstance(st, ast.If) for n in ast.walk(st.test) if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.startswith("/")}
+    makers = {w_.make.__name__ for w_ in real.values()}
+    called = sorted({n.attr for f in ("do_GET", "_get", "_get1") for n in ast.walk(fns[f]) if isinstance(n, ast.Attribute) and n.attr in makers})
+    chk("THE GET DISPATCH NAMES NO WRITE: Handler._get1 answers no route of WRITES that has no read (none left to a GET), answers every one the table says is also read, and no line of do_GET, _get or _get1 calls a write's method",
+        not (named & set(unread)) and {r_ for r_, w_ in real.items() if w_.read} <= named and not called,
+        (sorted(named & set(unread)), sorted({r_ for r_, w_ in real.items() if w_.read} - named), called))
+
+
 def _selftest():
     """KEPT CONNECTIONS (2026-10-02): every kind of reply the server gives arrives whole on ONE kept connection - a json reply, the
     heartbeat's bodiless 204, the redirect, a POST with a body (read before its reply), a POST's 404, a static file - and the server
@@ -4081,6 +4218,7 @@ def _selftest():
     _rig_stretch(chk)
     _asked_rig(chk)
     _one_door_selftest(chk)
+    _writes_selftest(chk)
     _owned_ask_rig(chk)
     import fileio as _fio_f
     import kept as _kp_f

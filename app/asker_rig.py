@@ -4,8 +4,8 @@ and the host name (which arrives from the machine's network address), the page's
 site, and the asks another site's page or a rebound name can make - and each refusal seen BEFORE its route runs: the saved work and the
 state as they were, the supervisor not marked to restart, its review door not handed anything. Every reply - a page, a JSON answer, an error,
 a static file, a refusal - carries the headers that keep it out of another site's frame and page. A malformed request, HEAD and OPTIONS pass
-the same door. Rule 4, EVERY CHANGE IS A POST, derived: the routes serve.py's _post answers are read from its own source, and each is asked
-as a GET with the words that would make its write - nothing of the saved work or the state changes.
+the same door. Rule 4, EVERY CHANGE IS A POST, derived: the routes of serve.py's WRITES (the one table do_POST dispatches from) are read
+from its own source, and each is asked as a GET with the words that would make its write - nothing of the saved work or the state changes.
 
 A peer that is not this machine cannot be made with a real socket on one machine: the rule's own table proves it on the function
 (library/asker.py --selftest); here a real socket proves the door is handed the connection's true peer, not a header: an ask through the
@@ -203,14 +203,13 @@ def main():
         check("A REFUSAL IS SAID ONCE: one line in the wire log per peer and rule, however many were refused", len([ln for ln in lines if "from 127.0.0.1 by the origin rule" in ln]) == 1
               and len([ln for ln in lines if "from 127.0.0.1 by the host rule" in ln]) == 1, lines)
 
-        # EVERY CHANGE IS A POST: each route _post answers, asked as a GET with its write's words, changes nothing
+        # EVERY CHANGE IS A POST: each route of serve.py's WRITES (the table do_POST dispatches from), asked as a GET with its write's words, changes nothing
         import ast
         tree_src = ast.parse((HERE / "serve.py").read_text(encoding="utf-8"))
-        post = next(f for c in tree_src.body if isinstance(c, ast.ClassDef) and c.name == "Handler" for f in c.body if isinstance(f, ast.FunctionDef) and f.name == "_post")
-        import re as _re
-        routes = sorted({n.value for n in ast.walk(post) if isinstance(n, ast.Constant) and isinstance(n.value, str) and _re.fullmatch(r"/[a-z][a-z/_.-]*", n.value)})
-        check("the routes serve.py's _post answers, read from its source, hold every write the page makes", {"/saved", "/mixes", "/books/cmd", "/account/cmd", "/admin/relaunch", "/watchlist", "/lines", "/books/new", "/landing", "/ring", "/bye"} <= set(routes), routes)
-        words = "do=save&name=asker-rig&key=asker-rig&add=SPY&remove=SPY&cmd=remove&ticker=SPY&capital=1000&machine=m&browser=b&page=p"
+        table = next(st.value for st in tree_src.body if isinstance(st, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "WRITES" for t in st.targets))
+        routes = sorted(k.value for k in table.keys)
+        check("the routes of serve.py's WRITES, read from its source, hold every write the page makes", {"/saved", "/mixes", "/books/cmd", "/account/cmd", "/admin/relaunch", "/watchlist", "/lines", "/books/new", "/landing", "/ring", "/bye", "/cancel"} <= set(routes), routes)
+        words = "do=save&name=asker-rig&key=asker-rig&add=SPY&remove=SPY&cmd=remove&ticker=SPY&capital=1000&machine=m&browser=b&page=p&job=asker-rig"
         time.sleep(1.0)
         before = tree(state, data, local, but=[state / "logs"])     # an ask that passes is recorded among the asks (its log): the record of an ask, not a change it made
         answered = []
