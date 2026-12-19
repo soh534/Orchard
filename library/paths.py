@@ -29,9 +29,17 @@ DATA = ROOT / "library" / "data"   # THE CURATED FACTS, IN GIT (one home for the
 MACRO = DATA / "macro.json"        # the macro lines' series
 CORRECTIONS = DATA / "corrections.json"   # confirmed corrections the split feed lacks (identity.py)
 SUBSECTORS = DATA / "subsectors.json"     # the curated subsector groups
-MACHINE_DATA = (LOCAL.parent.parent / "OrchardData").resolve()   # THE USER'S SAVED WORK: its own private repository beside the checkout, committed and pushed as it changes (app/backup.py); the code holds only what it ships
+CHECKOUT = LOCAL.parent                                                # THE MACHINE'S CHECKOUT: the one its data root (.local) sits in - the live one, whichever version's folder or worktree a process runs from
+MACHINE_DATA = (CHECKOUT.parent / "OrchardData").resolve()   # THE USER'S SAVED WORK: its own private repository beside the checkout, committed and pushed as it changes (app/backup.py); the code holds only what it ships
 DATA_HOME = Path(os.environ.get("ORCHARD_DATA") or MACHINE_DATA).resolve()   # THE USER'S ONE SAVED WORK (one list for the machine): live and the dev server read and write the same files, each format its own file, every save under the folder's one lock (fileio.folder_lock); a test server is given throwaway copies by name (proving.prepare)
 WATCHLIST = Path(os.environ.get("ORCHARD_WATCHLIST") or (DATA_HOME / "watchlist.txt")).resolve()   # every watched name (watchlist.py): a live version's folder is its code alone, so the supervisor names the live checkout's file
+def sessions_memory(root=None):
+    """THE SESSIONS' MEMORY OF A CHECKOUT (default: the machine's): the folder Claude Code keeps it in, under the home folder's .claude/projects,
+    named by the checkout's absolute path with every character that is not a letter or a digit as "-" - derived, so no machine's drive is
+    written here, and a machine with no sessions has no such folder."""
+    return Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(Path(root or CHECKOUT))) / "memory"
+
+
 def machine_made(store):
     """WHO MADE A SAVED STRATEGY: the machine's half of a saved list - a file of the same format beside the user's (`store`), holding what an ask marked
     as the machine's saved. Derived from the user's file's location, never named apart: a throwaway copy of the list (a rig's, a proving server's) has

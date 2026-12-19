@@ -110,14 +110,11 @@ Inside `.local`:
 
 ### The saved work and its backup
 
-`OrchardData` is made the first time you save something in the app. The backup child, which the supervisor runs, commits it with
-git every few seconds and pushes it to a bare repository in `OrchardBackup`. It also copies the paper books' ledgers into it. For
-that, `OrchardData` must be a git repository with a `main` branch, and git must know your name and e-mail. Until it is one, the
-status page shows the backup's alert. To make it one, from the checkout's folder:
-
-```
-git init -b main ..\OrchardData
-```
+`OrchardData` is made the first time you save something in the app. The backup child, which the supervisor runs, makes it a git
+repository on its `main` branch at its next pass, commits it every few seconds and pushes it to a bare repository in `OrchardBackup`.
+It also copies the paper books' ledgers into it. Its commits are authored as `orchard backup`, so git need not know your name. The
+backup commits and copies `main` alone: if `OrchardData` is on another branch, nothing is committed and the status page shows the
+backup's alert with the command that puts it back on `main`.
 
 Nothing of the saved work leaves this computer unless `.local\supervisor\backup_settings.json` holds `{"push": true}`; then it is also
 pushed to the `origin` remote of `OrchardData`.
