@@ -61,7 +61,8 @@
       rec.browser = _ringId;
     }
     (window.__selftestLog = window.__selftestLog || []).push(rec);   // the FULL record, readable by a probe — the page line is capped for the eye, and a failing sub-assert cut off mid-word is undiagnosable (2026-09-02)
-    lines.push(`<div style="color:${ok ? "#13c08a" : "#f0455a"}" title="${String(note || "").replace(/"/g, "&quot;")}">${ok ? "✓" : "✗"} ${name}${note ? ` <span style="color:#6b7480">— ${String(note).slice(0, 90)}</span>` : ""}</div>`);
+    const esc = v => String(v).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));   // the suite's box shows a step's words as words (a note may quote the page's markup)
+    lines.push(`<div style="color:${ok ? "#13c08a" : "#f0455a"}" title="${esc(note || "")}">${ok ? "✓" : "✗"} ${esc(name)}${note ? ` <span style="color:#6b7480">— ${esc(String(note).slice(0, 90))}</span>` : ""}</div>`);
     if (!ok) { fails.push(name); }
     console.log((ok ? "PASS " : "FAIL ") + name + (note ? " — " + note : ""));
     show();
@@ -294,11 +295,60 @@
       } finally { spent(); __ask.flying--; }
     };
   }
+  // THE PAGE SHOWS ITS WORDS AS WORDS, AFTER EVERY STEP (2026-12-20, the page escapes every word it writes): two facts of every pane and every sink,
+  // so a STANDING CHECK, never a step for some panes - (i) html``'s mark (U+E000-U+E002, app/core.js) is the page's own and reaches nothing but
+  // setHtml: no text, attribute, control's value, the title, storage's keys and values, and - wrapped here for the suite's life - no canvas text
+  // and no request (fetch, XHR, a beacon, an EventSource, the clipboard) carries one; (ii) the code's markup reaches the page only as markup: no
+  // text node shows a closing tag, an opening tag with an attribute or a character reference (a literal html`` was not put on, or a string
+  // escaped twice). A finding reds the step it followed, naming the place and the 80 characters around it. The suite's own box is not the page.
+  const MARK = /[\uE000-\uE002]/, MARKS = /[\uE000-\uE002]/g, SHOWN = /<\/[a-zA-Z][\w:-]*\s*>|<[a-zA-Z][\w:-]*\s+[a-zA-Z_:@][\w:.-]*\s*=|&(?:[a-zA-Z][a-zA-Z0-9]{1,31}|#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6});/;
+  const around = (s, at) => JSON.stringify(s.slice(Math.max(0, at - 40), at + 40).replace(MARKS, c => "\\u" + c.charCodeAt(0).toString(16).toUpperCase()));   // the 80 characters around a finding, the mark written as its code
+  const placeOf = el => { const p = []; for (let e = el; e && e.nodeType === 1 && p.length < 4; e = e.parentElement) { if (e.id) { p.unshift("#" + e.id); break; } p.unshift(e.tagName.toLowerCase() + (typeof e.className === "string" && e.className.trim() ? "." + e.className.trim().split(/\s+/)[0] : "")); } return p.join(" > "); };
+  const marksMet = [];                               // what a wrapped sink was given carrying the mark, since the last check
+  const metIf = (what, v) => { const s = typeof v === "string" ? v : (v instanceof URL || v instanceof URLSearchParams) ? String(v) : v instanceof Request ? v.url : null; if (s !== null && MARK.test(s)) { marksMet.push(what + " " + around(s, s.search(MARK))); } };
+  const wrapSink = (o, k, what, args) => { if (!o || typeof o[k] !== "function") { return; } const f = o[k]; o[k] = function (...a) { for (const i of args) { metIf(what, a[i]); } return f.apply(this, a); }; };
+  { const f = window.fetch; window.fetch = function (input, init) { metIf("a request (fetch)", input); if (init) { metIf("a request's body (fetch)", init.body); } return f.call(this, input, init); }; }
+  wrapSink(XMLHttpRequest.prototype, "open", "a request (XHR)", [1]);
+  wrapSink(XMLHttpRequest.prototype, "send", "a request's body (XHR)", [0]);
+  wrapSink(navigator, "sendBeacon", "a beacon", [0, 1]);
+  if (navigator.clipboard) { wrapSink(navigator.clipboard, "writeText", "the clipboard", [0]); }
+  for (const C of [window.CanvasRenderingContext2D, window.OffscreenCanvasRenderingContext2D]) { if (C) { for (const k of ["fillText", "strokeText", "measureText"]) { wrapSink(C.prototype, k, "canvas text (" + k + ")", [0]); } } }
+  { const ES = window.EventSource; window.EventSource = function (u, o) { metIf("a request (EventSource)", String(u)); return new ES(u, o); }; window.EventSource.prototype = ES.prototype; Object.assign(window.EventSource, { CONNECTING: ES.CONNECTING, OPEN: ES.OPEN, CLOSED: ES.CLOSED }); }
+  const standing = { n: 0, ms: 0, max: 0, maxAt: "", red: [] };
+  const pageShows = () => {                          // -> what the page shows that it must not (a list, [] when nothing), read now
+    const t0 = performance.now(), out = marksMet.splice(0);
+    const roots = [document.head, ...[...document.body.children].filter(c => c !== box)];
+    if (MARK.test(document.title)) { out.push("the title " + around(document.title, document.title.search(MARK))); }
+    for (const st of [localStorage, sessionStorage]) { for (let i = 0; i < st.length; i++) { const k = st.key(i), v = st.getItem(k) || ""; if (MARK.test(k) || MARK.test(v)) { out.push((st === localStorage ? "localStorage " : "sessionStorage ") + JSON.stringify(k.slice(0, 40)) + " " + around(k + "=" + v, (k + "=" + v).search(MARK))); } } }
+    for (const c of document.querySelectorAll("input, textarea, select")) { if (c !== box && !box.contains(c) && MARK.test(c.value)) { out.push("the value of " + placeOf(c) + " " + around(c.value, c.value.search(MARK))); } }
+    if (roots.some(r => MARK.test(r.outerHTML))) {    // a mark in a text or an attribute: found by one serialization, then placed
+      for (const r of roots) { for (const el of [r, ...r.querySelectorAll("*")]) { for (const a of el.attributes) { if (MARK.test(a.value)) { out.push("the attribute " + a.name + " of " + placeOf(el) + " " + around(a.value, a.value.search(MARK))); } } } }
+    }
+    for (const r of roots) {
+      const w = document.createTreeWalker(r, NodeFilter.SHOW_TEXT);
+      for (let t = w.nextNode(); t; t = w.nextNode()) {
+        const s = t.data;
+        if (s.length < 3 || !/[<&\uE000-\uE002]/.test(s)) { continue; }
+        const p = t.parentElement, tag = p ? p.tagName : "";
+        if (tag === "SCRIPT" || tag === "STYLE") { continue; }
+        if (MARK.test(s)) { out.push("the mark in the text of " + placeOf(p) + " " + around(s, s.search(MARK))); }
+        else if (SHOWN.test(s)) { out.push("markup shown as text in " + placeOf(p) + " " + around(s, s.search(SHOWN))); }
+      }
+    }
+    const ms = performance.now() - t0;
+    standing.n++; standing.ms += ms;
+    return { out, ms };
+  };
+  const standingCheck = name => {                    // after a step: its finding reds it
+    const { out, ms } = pageShows();
+    if (ms > standing.max) { standing.max = ms; standing.maxAt = name; }
+    if (out.length) { standing.red.push(name); log(false, name, "THE PAGE SHOWS ITS MARK OR ITS MARKUP AS TEXT after this step (" + out.length + "): " + out.slice(0, 4).join(" · ")); }
+  };
   const only = new URLSearchParams(location.search).get("only"), from = new URLSearchParams(location.search).get("from");   // /?selftest=1&only=<text>: run the steps whose name contains it - one step under the lens (the baseline below still runs; a step that stands on an earlier step's state says so by failing alone); &from=<text>: run from the first step whose name contains it to the end (a failure that needs the steps before it)
   const to = new URLSearchParams(location.search).get("to");   // &to=<text>: stop after the first step whose name contains it (with from=, a window of steps)
   let reached = !from, past = false;
   const onlyAny = only ? only.split("||").map(x => x.trim()).filter(Boolean) : null;   // several steps at once: their names' parts joined by || (2026-10-31: a push proves the steps it touches, in one run)
-  const step = async (name, fn) => { if (from && !reached && name.includes(from)) { reached = true; } if (past || !reached || (onlyAny && !onlyAny.some(x => name.includes(x)))) { return; } if (to && name.includes(to)) { past = true; } const n0 = (window.__selftestLog || []).length, t0s = Date.now(), began = stampNow(); try { await fn(); } catch (e) { log(false, name, e.message || e); } const secs = Math.round((Date.now() - t0s) / 100) / 10; for (const r of (window.__selftestLog || []).slice(n0)) { r.secs = secs; r.began = began; } };   // every step's seconds ride on its records: a run that outlives its budget says where the time went
+  const step = async (name, fn) => { if (from && !reached && name.includes(from)) { reached = true; } if (past || !reached || (onlyAny && !onlyAny.some(x => name.includes(x)))) { return; } if (to && name.includes(to)) { past = true; } const n0 = (window.__selftestLog || []).length, t0s = Date.now(), began = stampNow(); try { await fn(); } catch (e) { log(false, name, e.message || e); } standingCheck(name); const secs = Math.round((Date.now() - t0s) / 100) / 10; for (const r of (window.__selftestLog || []).slice(n0)) { r.secs = secs; r.began = began; } };   // every step's seconds ride on its records: a run that outlives its budget says where the time went
 
   // Probe the save-list POST reply NOW, while the connection pool is still empty, and report it at
   // its narrative position (12b) later. Browsers cap ~6 connections per origin; run mid-suite it
@@ -992,6 +1042,59 @@
     $("strategy").value = was.strat; setStrategy(was.strat); _dockOpen.portfolio = was.port; _portData = was.data; _portAt = was.at; paint();
     log(ok, "broker things given: live, the pane asks and shows the account", note);
   });
+  await step("the page escapes every word it writes: a saved strategy's name, a mix's, a book's name, rule words, mode and words not given, a vendor's company name, the server's error words and a watchlist name holding markup are each shown as their characters - no element born of them, no handler run", async () => {
+    const W = k => `<img src=x onerror="window.__ran=(window.__ran||0)+1"> & '${k}' <b>`;   // a word holding markup, one for each place
+    const words = el => !!el && !el.querySelector("img") && !el.querySelector(".bookrow b b, option b");
+    const said = {}, fetch0 = window.fetch;
+    const was = { saved: _savedStrats, mixes: _savedMixes, strat: $("strategy").value, books: _dockOpen.books, booksData: _booksData, port: _dockOpen.portfolio, portData: _portData, portAt: _portAt, events: _dockOpen.events, watch: extras };
+    let ok = false, note = "", R = null;
+    delete window.__ran;
+    try {
+      const anyRecipe = Object.values(_savedStrats)[0];
+      if (anyRecipe) { _savedStrats = Object.assign({}, _savedStrats, { [W("saved")]: anyRecipe }); }
+      _savedMixes = Object.assign({}, _savedMixes, { [W("mix")]: { sleeves: [], reset: "monthly", borrowing: 0 } });
+      fillSaved(); paint();
+      said.saved = !anyRecipe || [...$("strategy").options, ...$("indType").options].some(o => o.textContent.includes(W("saved")));
+      said.mixMenu = [...$("strategy").options].some(o => o.value === "mix:" + W("mix") && o.textContent.includes(W("mix"))) && words($("strategy")) && words($("indType"));
+      $("strategy").value = "mix:" + W("mix"); setStrategy($("strategy").value); paint();
+      const nm = $("mixEd").querySelector('input[data-mf="name"]');
+      said.mixEditor = !!nm && nm.value === W("mix") && words($("mixEd"));
+      _booksData = { books: [{ name: W("book"), mode: W("mode"), not_given: W("not given"), reason: W("reason"), status: "running", heading: "running", takes: ["pause"], pending: [], rule: W("rule"), rule_words: W("rule words"), list: { names: [W("listed")] }, slots: 1, capital: 1000, cash: 1000, equity: 1000, ret: 0, positions: [{ qty: 1, ticker: W("ticker"), entry: 1, t: "x", why: W("why") }], resting: [], curve: [], tail: [], fills: 0, maxdd: 0, last_t: null }], root: "rig", verify: true };
+      _dockOpen.books = true; paint();
+      const bk = $("booksBody"), row = bk.querySelector(".bookrow");
+      said.book = words(bk) && !!row && row.dataset.book === W("book") && ["book", "mode", "not given", "reason", "rule words", "listed", "ticker", "why"].every(k => bk.textContent.includes(W(k))) && row.querySelector('span[title]') !== null && [...row.querySelectorAll("span[title]")].some(s => s.title === W("rule"));
+      _booksData = { error: W("books error") }; paint();
+      said.booksError = words(bk) && bk.textContent.includes(W("books error"));
+      R = await brokerRig(true);
+      _dockOpen.portfolio = true; _portData = { error: W("portfolio error") }; _portAt = 0; paint();
+      said.portfolioError = words($("portBody")) && $("portBody").textContent.includes(W("portfolio error"));
+      const fetch1 = window.fetch;
+      window.fetch = (u, o) => String(typeof u === "string" ? u : u.url).startsWith("/events") ? Promise.resolve(new Response(JSON.stringify({ macro: [], earnings: [], ipos: [{ date: null, t: "ZZRIG", name: W("vendor") }], divs: [] }), { headers: { "Content-Type": "application/json" } })) : fetch1(u, o);
+      for (const k of Object.keys(_evS.map)) { delete _evS.map[k]; }
+      _evS.seq++;
+      _dockOpen.events = true; _dockFocusPanel = "events"; paint();
+      said.vendor = await until(() => { paint(); return $("eventsBody").textContent.includes(W("vendor")); }, 10000) && words($("eventsBody"));
+      window.fetch = fetch1;
+      extras = extras.concat([{ t: "ZZRIG", session: true, name: W("watch") }]); paint();
+      const chip = $("watchlist").querySelector('.wchip[data-tk="ZZRIG"]');
+      said.watch = words($("watchlist")) && !!chip && chip.title.startsWith(W("watch"));
+      await new Promise(res => setTimeout(res, 50));   // an image's error handler would have run by now
+      said.noHandler = window.__ran === undefined;
+      ok = Object.values(said).every(Boolean);
+      note = Object.entries(said).map(([k, v]) => k + "=" + v).join(" ");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + Object.entries(said).map(([k, v]) => k + "=" + v).join(" "); }
+    finally {
+      window.fetch = fetch0;
+      if (R) { await R.undo(); }
+      extras = was.watch;
+      for (const k of Object.keys(_evS.map)) { delete _evS.map[k]; }
+      _evS.seq++;
+      _savedStrats = was.saved; _savedMixes = was.mixes; fillSaved();
+      _booksData = was.booksData; _portData = was.portData; _portAt = was.portAt; paint();   // the planted words leave the page: each pane draws its own data again while open (a closed pane keeps what it last drew)
+      $("strategy").value = was.strat; setStrategy(was.strat); _dockOpen.books = was.books; _dockOpen.portfolio = was.port; _dockOpen.events = was.events; paint();
+    }
+    log(ok, "the page escapes every word it writes", note);
+  });
 
   // 9 — Events content: the IPO section must be non-empty (the SK-hynix pagination bug).
   // showPanel first: asserting on a PARKED pane would read stale DOM — a false pass.
@@ -1295,7 +1398,7 @@
       const s0 = places(), H0 = room.clientHeight, hd0 = Math.round(_hOf($("stockHead"))), rowsOf = () => [...$("stockHead").querySelectorAll(":scope > .hrow")].map(r => Math.round(_hOf(r))).join("/"), rows0 = rowsOf();
       onUnasked = ch => { if (/\/candles\?|\/indicators\?/.test(ch)) { cut.push(ch.slice(0, 60)); } return un(ch); };
       const longest = " · " + "the longest words a line of the head could say ".repeat(12);
-      const selW = () => ["sigPick", "indType"].map(id => Math.round($(id).getBoundingClientRect().width)).join("/"), selW0 = selW(), opts = ["sigPick", "indType"].map(id => { $(id).insertAdjacentHTML("beforeend", menuItem({ key: "the longest option", words: "an option" + longest })); return $(id).lastElementChild; });   // a select is as wide as what it says now: its longest option, not picked, leaves it as it was (an option of the one builder)
+      const selW = () => ["sigPick", "indType"].map(id => Math.round($(id).getBoundingClientRect().width)).join("/"), selW0 = selW(), opts = ["sigPick", "indType"].map(id => { const one = document.createElement("div"); setHtml(one, menuItem({ key: "the longest option", words: "an option" + longest })); return $(id).appendChild(one.firstElementChild); });   // a select is as wide as what it says now: its longest option, not picked, leaves it as it was (an option of the one builder, written by the one setter into a box that is no select - a select would pick its one option, and the option would come picked)
       rg.innerHTML = rgWas + longest; fl.innerHTML = "following" + longest; dc.style.display = ""; dc.textContent = "the add row's message" + longest; paint(); paint();   // the head's words at their longest
       const H1 = room.clientHeight, hd1 = Math.round(_hOf($("stockHead"))), rows1 = rowsOf(), s1 = places(), cutOf = el => el.scrollWidth > el.clientWidth, cuts = [rg, fl, dc].map(cutOf).concat([selW() === selW0]);   // each line cut to its room; the selects as wide as their values
       const cutRg = cuts.every(Boolean);
@@ -9614,7 +9717,7 @@
       let prev = eq[0], byHand = true;
       for (const [ym, v] of months) { const g = G.years.find(y => y.year === +ym.slice(0, 4)).months[+ym.slice(5, 7) - 1]; if (Math.abs(g - (v / prev - 1)) > 1e-9) { byHand = false; } prev = v; }
       const sameAtSize = !w.error && JSON.stringify(w.bt.months.years) === JSON.stringify(G.years);
-      const html = monthGridHtml(G), box = document.createElement("div"); box.innerHTML = html;
+      const box = document.createElement("div"); setHtml(box, monthGridHtml(G));
       const draws = box.querySelectorAll("tr").length === G.years.length + 1 && box.textContent.includes(G.trades + " trades") && box.textContent.includes((G.years[0].total >= 0 ? "+" : "") + (G.years[0].total * 100).toFixed(1) + "%");
       ok = compounds && byHand && sameAtSize && draws && G.years.length >= 2;
       note = G.years.length + " years · they compound to the run's gain " + compounds + " (" + prod.toFixed(4) + ", " + whole.toFixed(4) + ") · each month by hand from the served values " + byHand + " · the same at a weekly chart " + sameAtSize + " · drawn " + draws;
@@ -9806,7 +9909,7 @@
     let ok = false, note = "";
     const n0 = activeInds.length, edWas = _ruleEdId;
     const sizeCtls = (d, part, line, row) => {         // the row's own size control in the editor as drawn
-      _ruleEdId = d.id; const box = document.createElement("div"); box.innerHTML = ruleEditorHtml();
+      _ruleEdId = d.id; const box = document.createElement("div"); setHtml(box, ruleEditorHtml());
       return [...box.querySelectorAll('select[data-f="res"]')].filter(s => s.dataset.p.startsWith(part + "." + line + ".while." + row)).length;
     };
     const rowsOf = d => ["buy", "sell"].flatMap(pt => d.rule[pt].flatMap((ln, li) => (ln.while || []).map((c, ri) => ({ pt, li, ri, c }))));
@@ -14774,6 +14877,8 @@
   const noWaiter = pageRelease().waiterless.filter(w => !/^\/rig-waiter/.test(w.url));   // EVERY READ OF THE RUN HAD A WAITER: one refused for naming none is a fault of the page, not of the step that met it
   for (const w of noWaiter) { errs.push("a read with no waiter was refused: " + w.url.slice(0, 120) + " (named " + JSON.stringify(w.of) + ")"); }
   log(!errs.length, "no uncaught JS errors", errs.join(" · "));
+  standingCheck("the end of the run");
+  log(!standing.red.length, "the page shows no mark and no markup as text after any step", "checked after " + standing.n + " steps" + (standing.red.length ? ", found after " + standing.red.length + ": " + standing.red.map(x => x.slice(0, 60)).join(" | ") : "") + " · its cost " + (standing.ms / Math.max(1, standing.n)).toFixed(1) + " ms a step on average, " + standing.max.toFixed(1) + " ms at most (after " + standing.maxAt.slice(0, 80) + ")");
 
   window.__noSlide = false;                       // restore the interactive rAF path exactly as a real user has it
   if (savedView != null) { localStorage.setItem(VIEWKEY, savedView); } else { localStorage.removeItem(VIEWKEY); }

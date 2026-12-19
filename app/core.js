@@ -9,6 +9,58 @@ function wallAt(t) { return performance.timeOrigin + t; }   // THE PERSON'S CLOC
 function wallNow() { return wallAt(performance.now()); }   // the person's clock now
 const FIRST_SCRIPT = wallNow();   // THE PAGE'S OPEN: the moment its own first script ran, on the machine's clock (pageOpen)
 const { reactive, shallowReactive, computed, ReactiveEffect, markRaw, toRaw, pauseTracking, resetTracking } = VueReactivity;
+// THE PAGE ESCAPES EVERY WORD IT WRITES (2026-12-20): a value written into the page is text - a saved name, a mix's, a book's words, the
+// vendor's, the server's error, a typed name alike - unless it is the code's own markup. There is ONE way markup is made: the tag html`...`,
+// whose literal text is the code's and whose every interpolated value is text, escaped as it is put in - except a part made by html`` itself.
+// Its result is a string that carries the page's mark around each part it made (a mark no reply can hold: it is born at the page's open), so
+// markup still composes as strings do (+, join, a template) and a word joined to it loose stays a word. ONE SETTER writes markup into the
+// page (setHtml): only the marked parts are written as markup, every other character as text. A value cannot go into an element's handler
+// or an unquoted attribute (refused as the template is first used: escaping cannot keep a word a word there). The tripwire refuses any other
+// write of markup in the page's own code (page-markup, app/tripwire.py).
+const { html, setHtml } = (() => {
+  const r = new Uint32Array(2);
+  crypto.getRandomValues(r);
+  const OPEN = "\uE000" + r[0].toString(36) + r[1].toString(36) + "\uE001", CLOSE = "\uE002";
+  const PART = new RegExp(OPEN + "([^\uE000-\uE002]*)" + CLOSE, "g");
+  const REF = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  const text = s => s.replace(/[&<>"'\uE000-\uE002]/g, c => REF[c] || "&#x" + c.charCodeAt(0).toString(16) + ";");
+  function markupOf(v) {                             // a value as markup: the parts html`` made as they are, every other character as text
+    const s = String(v);
+    if (!s.includes("\uE000")) { return text(s); }
+    let out = "", at = 0;
+    for (const m of s.matchAll(PART)) { out += text(s.slice(at, m.index)) + m[1]; at = m.index + m[0].length; }
+    return out + text(s.slice(at));
+  }
+  function unsafeAt(lit) {                           // the literal text before a value ends inside a tag, in a handler's value or where an unquoted value begins
+    let st = 0, q = "", tagAt = 0, valAt = 0;          // 0 text, 1 inside a tag, 2 inside a quoted value
+    for (let i = 0; i < lit.length; i++) {
+      const c = lit[i];
+      if (st === 0) { if (c === "<" && /[a-zA-Z]/.test(lit[i + 1] || "")) { st = 1; tagAt = i; } }
+      else if (st === 1) { if (c === '"' || c === "'") { st = 2; q = c; valAt = i; } else if (c === ">") { st = 0; } }
+      else if (c === q) { st = 1; }
+    }
+    if (st === 2) { return /\son[a-zA-Z]+\s*=\s*$/.test(lit.slice(tagAt, valAt)); }
+    return st === 1 && /=\s*$/.test(lit);
+  }
+  const checked = new WeakSet();
+  function html(strings, ...vals) {
+    if (!Array.isArray(strings) || !Array.isArray(strings.raw) || !Object.isFrozen(strings)) { throw new Error("html is a template tag: html`...` - markup is the code's own literal text"); }
+    if (!checked.has(strings)) {
+      let lit = "";
+      for (let i = 0; i < vals.length; i++) {
+        lit += strings[i];
+        if (unsafeAt(lit)) { throw new Error("html`` refuses a value inside an element's handler or an unquoted attribute (escaping cannot keep it a word there): " + lit.slice(-80)); }
+        lit += " ";                                  // the value, as a space: it ends no tag and opens no quote
+      }
+      checked.add(strings);
+    }
+    let out = strings[0];
+    for (let i = 0; i < vals.length; i++) { out += markupOf(vals[i]) + strings[i + 1]; }
+    return OPEN + out + CLOSE;
+  }
+  function setHtml(el, v) { el.innerHTML = v == null ? "" : markupOf(v); }   // THE ONE WRITE OF MARKUP INTO THE PAGE
+  return { html, setHtml };
+})();
 
 const S = reactive({});                              // THE PAGE'S STATE: every fact the reader chose or the page decided
 let _drawing = null;                                 // the view drawing now (null outside a draw)
