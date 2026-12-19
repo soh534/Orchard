@@ -199,7 +199,7 @@ def _selftest():
         chk("A COMMIT NOT HERE IS FETCHED FROM THE REMOTE THE MACHINE FOLLOWS: with no UPDATES_FROM the answer says this machine follows no remote, and fetches nothing; with UPDATES_FROM=far it is fetched from far and named",
             "follows no remote" in not_followed and followed == two, (not_followed, followed))
         home = tmp / "home"
-        tr = home / ".claude" / "projects" / "E--Code-Orchard" / "s1.jsonl"
+        tr = home / ".claude" / "projects" / "a-project" / "s1.jsonl"
         tr.parent.mkdir(parents=True)
         prompt = {"type": "user", "turnPosition": {"promptIndex": 4}, "origin": {"kind": "human"}, "clientPlatform": "desktop_app", "timestamp": "2026-01-01T00:00:00Z",
                   "message": {"role": "user", "content": [{"type": "text", "text": "<system-reminder>land %s</system-reminder>" % sha[:7]}, {"type": "text", "text": "review it"}]}}

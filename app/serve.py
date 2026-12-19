@@ -905,7 +905,7 @@ def _relaunch():
     import subprocess, threading, paths as _p
     if os.name != "nt":
         raise ValueError("relaunch: the keeper is launch.bat - a Windows machine's")
-    root = _p.LOCAL.parent; sup = _p.STATE / "supervisor"       # the live checkout, whichever version's folder this server runs from
+    root = _p.CHECKOUT; sup = _p.STATE / "supervisor"       # the live checkout, whichever version's folder this server runs from
     flag = sup / "stop"
     if flag.exists():
         flag.unlink()
