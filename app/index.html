@@ -7282,7 +7282,7 @@ setInterval(() => { if (paneShows("portfolio") && document.visibilityState === "
 // was deleted 2026-08-18 after the in-page parity harness matched the served one bit for bit.)
 stateNames({ _cmvHover: -1 });                     // the clustering pane's object under the pointer (its index in the drawn hit list): the picture marks it and says what it is
 memory({ _cmvShown: null });   // the LAST COMPLETE frame this pane painted: {sig, pos: Map(t -> {x,y,fill}), w, h}. THE FRAME ATOM's memory (structure + settled layout + colour paint TOGETHER or not at all, so colour never changes apart from position) and the TWEEN's departure point (dots travel from where they WERE to where they ARE, colour moving with them)
-memory({ _cmvTweenLive: 0 });   // deadline (performance.now() ms) until which a frame-transition tween owns the pixels: same-frame repaints (app renders, hover) must not tear it down into a snap. A DEADLINE, not a flag: rAF (and with it d3 transitions AND their end events) freezes in a hidden tab - a boolean stuck true would wedge the pane's repaints forever; the deadline expires on its own and the next repaint simply lands the final frame.
+memory({ _cmvTweenLive: 0, _cmvLanding: 0 });   // deadline (performance.now() ms) until which a frame-transition tween owns the pixels: same-frame repaints (app renders, hover) must not tear it down into a snap. A DEADLINE, not a flag: rAF (and with it d3 transitions AND their end events) freezes in a hidden tab - a boolean stuck true would wedge the pane's repaints forever; the deadline expires on its own, and a repaint it held is landed then by its timer (_cmvLanding: the held frame's one pending landing).
 function _cmvHash(t) {                             // FNV-1a over the ticker -> [0,1): the seed's jitter source. Same name, same nudge, every visit, every machine.
   let h = 2166136261;
   for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); }
@@ -8468,7 +8468,10 @@ function drawWorld(V) {                            // THE CLUSTERING PANE, from 
   if (!V.gate.ready) { _cmvHoldNote(svg, [V.gate.why, V.held].filter(Boolean).join(" \u00b7 "), V.st === "err"); return; }   // not ready: the held picture stays, or the wait line stands alone; the header says WHAT it waits for and for how long
   const W = V.w, H = V.h, vis = V.vis, c = V.c, frameSig = V.sig, fill = chanFill(c);
   _cmvLastV = V;
-  if (performance.now() < _cmvTweenLive && _cmvShown && _cmvShown.sig === frameSig && !_cmvScrub) { return; }
+  if (performance.now() < _cmvTweenLive && _cmvShown && _cmvShown.sig === frameSig && !_cmvScrub) {   // the glide owns the pixels: this frame is landed when its deadline passes (a timer, which a hidden tab still runs), never dropped - a cut that changed in the glide (a zoom whose colours landed in it) carries the same sig, and nothing else may ever ask for it again
+    if (!_cmvLanding) { _cmvLanding = setTimeout(() => { _cmvLanding = 0; drawWorld(_cmvLastV); }, Math.max(0, _cmvTweenLive - performance.now())); }
+    return;
+  }
   let world = svg.select("g.cmvworld");
   if (world.empty()) {
     svg.selectAll("*").remove();

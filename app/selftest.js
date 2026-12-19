@@ -3306,26 +3306,27 @@
   await step("clustering pane: world strategy — camera cut partitions, conjured controls", async () => {
     const was = _dockOpen.comove, was2 = $("cmUniverse").value, zWas = { ..._cmwZ }, mWas = $("cmNode").value, lWas = $("cmLayout").value;
     if (!was) { click($("dockComove")); paint(); }
+    await until(() => _cmw.uni === was2 && paneShown.value && $("comovemap").querySelectorAll("circle.wnode").length > 0, 60000);   // the user's universe drawn first, so the world frame glides in from it (the zoom below is made inside that glide)
     $("cmNode").value = "zoom";                    // the ring-growth law below assumes "one node until zoomed"; a saved view may carry another cluster-node mode (first run after the checkbox shipped: rings 0→0 under a persisted probe state)
     $("cmLayout").value = "nested";                // and the "positions identical across modes" law is a FIXED-GEOMETRY law (nested, radial): the tidy left->right tree re-lays as masses open BY DESIGN - a saved view carrying it read 111/111 moved (2026-09-03)
     $("cmUniverse").value = "world"; $("cmUniverse").dispatchEvent(new Event("input")); flush();
     _cmwZ.k = 1; _cmwZ.tx = 0; _cmwZ.ty = 0;
-    let ok = false;                                // PASSIVE poll (15f lesson): the world tree computes on the server; each land repaints and re-enters the gate
+    let ok = false;                                // the world tree computes on the server; each land repaints and re-enters the gate. Read every 20 ms, so the zoom below comes on the heels of the world frame, inside the glide from the S&P frame: the case a hand makes, wheeling as the frame lands
     const t0w = spent();
     while (spent() - t0w < 180000) {
       flush();
       if (_cmw.uni === "world" && _cmvShown && String(_cmvShown.sig).indexOf("w5|world|nested|") === 0 && _cmw.lay && _cmw.lay.kind === "nested" && window.__worldVis && window.__worldVis.k === 1 && $("comovemap").querySelectorAll("circle.wnode").length > 0) { ok = true; break; }   // the NESTED frame it declared, painted - the saved view's tidy frame satisfied the looser check and read as "rings 1→1" (2026-09-03)   // the WORLD universe's frame has painted (one renderer: the previous universe's frame satisfies every other test of "a frame" - 2026-09-03, read 500 S&P atoms as the world)
-      await new Promise(r => setTimeout(r, 400));
+      await new Promise(r => setTimeout(r, 20));
     }
     let notes = [];
     let lawOk = false, cjOk = false, gateOk = false, backOk = false;
     if (ok) {
-      const v1 = { ...window.__worldVis };
+      const v1 = { ...window.__worldVis }, inGlide = performance.now() < _cmvTweenLive;   // A ZOOM IN THE GLIDE: the zoomed cut's colours land while the frame's glide owns the pixels, and that frame must be drawn once the glide ends (2026-12-19: it was dropped, the pane held on 'computing returns' with nothing asked - the nightly's rings n→n)
       _cmvScrubPend = true; _cmwZ.k = 8; paint();   // the WHEEL's path (a scrub-flagged coalesced paint): a direct draw inside the 420ms strategy-switch tween is suppressed by the same-frame guard, exactly as the app intends - the test must zoom the way a hand does
       await until(() => paneFrameReady() && window.__worldVis && window.__worldVis.k === 8, 60000); flush();   // a jump of several levels reveals nodes whose colours are still in flight: the gate holds every paint until they land (2026-09-08), so the frame is read once it IS the frame
       const v8 = { ...window.__worldVis };
-      lawOk = v1.accounted === v1.root && v8.accounted === v8.root && v8.k === 8 && v8.rings > v1.rings;
-      notes.push("partition " + v1.accounted + "=" + v8.accounted + "=" + v1.root + " atoms @ k=1,8 · rings " + v1.rings + "→" + v8.rings + " · edges " + v8.edges);
+      lawOk = inGlide && v1.accounted === v1.root && v8.accounted === v8.root && v8.k === 8 && v8.rings > v1.rings;
+      notes.push("partition " + v1.accounted + "=" + v8.accounted + "=" + v1.root + " atoms @ k=1,8 · rings " + v1.rings + "→" + v8.rings + (v8.rings > v1.rings ? "" : " WRONG") + " · edges " + v8.edges + " · zoomed " + (inGlide ? "inside the world frame's glide" : "after the glide: the case NOT MADE"));
       // CARRY, SERVER-SIDE: step the pane one week back; the next tree must arrive with a lineage against the shown window and most masses must continue
       const cur = +$("cmSlider").value, want = Math.max(0, cur - 5), b0 = comoveWindow("pane").b;   // THE SHOWN WINDOW'S OWN END (2026-10-26): at the slider's right end the pane follows the live edge - the latest traded moment, not the day's slot end (the live edge's law) - so the lineage is judged against the moment the pane shows, never against the rig's day grid (the grid's slot end read WRONG at the edge; a full run hid it behind the cursor other steps had left in the past)
       $("cmSlider").value = want; $("cmSlider").dispatchEvent(new Event("input")); flush();
