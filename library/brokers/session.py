@@ -18,9 +18,12 @@ the session alive on their own, three pollers asked the gateway's status, and tw
                for a decision (the owner derives the gateway from the port at every check).
   launcher     the Java the owner started last (gateway.java_command), said: the next owner waits on it and ends its tree when it
                never bound the port.
-  only_here    what the owner SAW once its gateway answered (gateway.answers_only_here): asked through this machine's other addresses, the
-               gateway refused them ({"seen": true}), or not ({"seen": false}, an alert on the supervisor's page), or the machine has no
-               other address ({"seen": null}); null until this owner has seen its gateway.
+  only_here    can another computer reach the signed-in gateway - its two layers, each its own fact. The gateway's: what the owner SAW once
+               its gateway answered (gateway.answers_only_here): asked through this machine's other addresses, the gateway refused them
+               ({"seen": true}), or not ({"seen": false}), or the machine has no other address ({"seen": null}); null until this owner has
+               seen its gateway. The machine's, while the gateway's says NOT: "machine" {"kept_out": true | false | null, "words", "secs",
+               "read"} - whether this computer's firewall keeps other computers out at the gateway's port (library/let_in.py), read again
+               every gateway.MACHINE_EVERY_S. others(only_here) is the one reading of the two: the supervisor's alert and its page's line.
 
   python library/brokers/session.py     the rig: the readiness rule on constructed facts
 """
@@ -115,10 +118,34 @@ def phrase(f, now=None):
 def summary(f):
     """What a page shows: the keys the pane and the status page read, plus the words."""
     if not f:
-        return {"up": False, "authenticated": False, "phase": None, "generation": None, "word": phrase(f)}
+        return {"up": False, "authenticated": False, "phase": None, "generation": None, "others": others(None), "word": phrase(f)}
     return {"up": bool(f.get("up")) and fresh(f), "authenticated": ready(f), "phase": f.get("phase"), "generation": f.get("generation"),
             "since": f.get("since"), "logins": f.get("logins"), "login": f.get("login"), "owner": f.get("owner"), "gateway": f.get("gateway"),
-            "only_here": f.get("only_here"), "age_s": f.get("age_s"), "word": phrase(f)}
+            "only_here": f.get("only_here"), "others": others(f.get("only_here"), fresh(f)), "age_s": f.get("age_s"), "word": phrase(f)}
+
+
+def others(oh, speaking=True):
+    """CAN ANOTHER COMPUTER REACH THE SIGNED-IN GATEWAY - the one reading of only_here's two layers -> {"kept_out": True | False | None,
+    "words"}. Kept out when EITHER layer keeps others out: the gateway refuses them (seen), or - the gateway's layer NOT - this computer's
+    firewall is derived to keep them out (the machine's layer, kept_out True). False when neither is derived (the machine's layer let in, or
+    not known): the alert. None - not known YET, no alert - when not seen yet, or the gateway's NOT while the machine's layer is not read
+    yet: its first read is under way, and the owner says not known once it runs past let_in.ENDS_WITHIN_S (gateway.Owner._see_machine), so
+    this stands only while the owner speaks (speaking: session.fresh of the fact) - a silent owner's read is not known."""
+    if not oh:
+        return {"kept_out": None, "words": "not seen yet"}
+    if oh.get("seen") is True:
+        return {"kept_out": True, "words": "the gateway refuses other computers (%s)" % oh.get("words")}
+    if oh.get("seen") is None:
+        return {"kept_out": True, "words": oh.get("words")}
+    gw = "the gateway does not refuse other computers (%s)" % str(oh.get("words") or "").replace("NOT - ", "", 1)
+    m = oh.get("machine")
+    if not m and speaking:
+        return {"kept_out": None, "words": gw + "; whether this computer's firewall keeps them out is being read (its first read, under way)"}
+    if not m:
+        return {"kept_out": False, "words": gw + "; whether this computer's firewall keeps them out is not known: the owner went silent before its read ended"}
+    if m.get("kept_out") is True:
+        return {"kept_out": True, "words": "%s; they are kept out by this computer's firewall - %s (read %s)" % (gw, m.get("words"), m.get("read"))}
+    return {"kept_out": False, "words": "%s; NOT kept out by this computer's firewall - %s (read %s)" % (gw, m.get("words"), m.get("read"))}
 
 
 def other_owner(f):
@@ -156,6 +183,22 @@ def _selftest():
     chk("a lost session says when the next login comes", "next login in" in phrase(lost) and "session ended" in phrase(lost), phrase(lost))
     chk("the summary carries the pane's keys and the words", summary(good)["up"] and summary(good)["authenticated"] and summary(good)["generation"] == 3 and "authenticated since" in summary(good)["word"])
     chk("the summary of a stale fact is down", not summary(dict(good, age_s=999))["up"])
+    nt = {"seen": False, "words": "NOT - asked through this computer's other addresses, the gateway did not refuse: the websocket from 192.0.2.6: answered 101"}
+    o_none, o_seen, o_lo = others(None), others({"seen": True, "words": "seen: refused"}), others({"seen": None, "words": "not asked: no address but loopback"})
+    o_unread = others(nt)
+    o_kept = others(dict(nt, machine={"kept_out": True, "words": "on Public networks the rule 'Orchard: this computer only' blocks the port", "read": "t"}))
+    o_let = others(dict(nt, machine={"kept_out": False, "words": "on Public networks the rule 'Java' lets this program in", "read": "t"}))
+    o_unknown = others(dict(nt, machine={"kept_out": None, "words": "this computer's firewall could not be read", "read": "t"}))
+    chk("OTHERS KEPT OUT, ONE READING OF TWO LAYERS: not seen - None; the gateway refuses, or nothing else can reach it - kept out; the gateway's NOT with the "
+        "machine's layer kept out - kept out, saying which layer; let in or not known - NOT, each in its words; not read yet - not known yet (None), no alert",
+        o_none["kept_out"] is None and o_seen["kept_out"] is True and o_lo["kept_out"] is True and o_kept["kept_out"] is True and "kept out by this computer's firewall" in o_kept["words"]
+        and "'Orchard: this computer only'" in o_kept["words"] and "websocket" in o_kept["words"] and o_let["kept_out"] is False and "NOT kept out" in o_let["words"] and "'Java'" in o_let["words"]
+        and o_unknown["kept_out"] is False and "could not be read" in o_unknown["words"] and o_unread["kept_out"] is None and "being read" in o_unread["words"],
+        (o_none, o_seen, o_lo, o_unread, o_kept, o_let, o_unknown))
+    o_silent = summary(dict(good, only_here=nt, age_s=STALE_S + 1))["others"]
+    chk("...NOT READ YET STANDS ONLY WHILE THE OWNER SPEAKS: the owner's fact gone silent with its read under way - NOT, not known, in its words",
+        o_silent["kept_out"] is False and "went silent" in o_silent["words"] and summary(dict(good, only_here=nt, age_s=0))["others"]["kept_out"] is None, o_silent)
+    chk("...the summary carries it", summary(dict(good, only_here=dict(nt, machine={"kept_out": True, "words": "x", "read": "t"})))["others"]["kept_out"] is True and summary(good)["others"]["kept_out"] is None)
     import scratch
     p = Path(scratch.folder(prefix="orchard-session-")) / "s.json"
     w = write({"up": True, "authenticated": True, "phase": "authenticated", "generation": 1}, p)
