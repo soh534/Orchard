@@ -49,6 +49,7 @@ import modes as _modes                                # noqa: E402  (library/mod
 import fileio                                         # noqa: E402  (library/fileio.py: whole-file writes, and the reads of files other processes replace)
 import exchange_time as XT                         # every exchange-time fact
 import said as _said                               # A REFUSAL INSIDE A REPLY: its one form (library/said.py)
+import asker                                       # WHO ASKS (library/asker.py): every request passes its door before any route, and only this computer's own pass
 import supervisor_doing as _sd                     # AN INSTANCE THAT YIELDS TO THE SUPERVISOR'S RUNS (a research bench): its environment read once, here; every other instance never reads the supervisor
 import kept                                        # THE KEPT LAYER IS THE PROCESS'S FROM ITS LOAD: every reply names how many runs the process made (kept.MADE), and a module read while another thread imports it is half made - every reply in a new child's first moments answered 500
 _VERIFY = "--verify" in sys.argv                    # THE VERIFY INSTANCE (2026-09-26): the same code with its own state (.local/verify unless ORCHARD_STATE says otherwise),
@@ -1538,7 +1539,7 @@ class _Held:
             _HELD.pop(id(self), None)
 
 
-class Handler(http.server.SimpleHTTPRequestHandler):
+class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: who asks is judged at parse_request, before any route of this file sees the request
     protocol_version = "HTTP/1.1"   # KEPT CONNECTIONS (2026-10-02): the browser reuses a few connections; under HTTP/1.0 it opened one per request (~2,350 a suite run) and Windows refuses some of Chrome's new connections (10055 / 10061) - the request on it was a "Failed to fetch"
 
     def handle(self):
@@ -1557,6 +1558,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def parse_request(self):
         self._arrived = time.perf_counter()                            # the request line is in: its arrival (the wire log's time begins here)
         ok = super().parse_request()
+        if not ok:                                                     # a request the door refused, or one that could not be read: no ask of anyone's - never recorded, timed or counted as the user's
+            return ok
         self._ask0 = (time.perf_counter(), time.thread_time())        # the ask begins here: a kept connection's wait for its next request is no ask's
         self._ask_waits = {}
         self._ask_cancelled, self._ask_stopped = False, None     # whether the ask ended cancelled in this process, and its work's stop after the cancel (ms; _get)
@@ -1993,11 +1996,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 _hb["active"] -= 1; _hb["posts"] -= 1
 
     def _landing(self):
-        """THE PORT BETWEEN TWO VERSIONS (2026-11-05, app/landing.py; the supervisor's, on this server's own port, from this machine only)."""
+        """THE PORT BETWEEN TWO VERSIONS (2026-11-05, app/landing.py; the supervisor's, on this server's own port - from this machine only, as
+        every request is: asker.Own's door)."""
         from urllib.parse import urlparse, parse_qs
-        if self.client_address[0] != "127.0.0.1":
-            self._reply(json.dumps({"error": "this machine's own"}).encode(), code=403)
-            return
         q = parse_qs(urlparse(self.path).query)
         do = (q.get("do") or [""])[0]
         if do == "recent":
@@ -3508,6 +3509,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):   # quiet
         pass
 
+    def refusal_said(self, line):   # a request the door refused: its line in the server's own wire log (asker.Own says it once per peer and rule)
+        _wire(line)
+
 
 def _free_port(port):
     """Kill anything already listening on `port` so launch.bat ALWAYS starts ONE
@@ -4625,7 +4629,7 @@ def _selftest():
         go.wait()
         try:
             c = _so.create_connection(("127.0.0.1", srv4.server_address[1]), timeout=20)
-            c.sendall(b"GET /ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            c.sendall(b"GET /ping HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n\r\n" % srv4.server_address[1])
             done.append(c.recv(12)); c.close()
         except ConnectionRefusedError:
             refused.append(1)
