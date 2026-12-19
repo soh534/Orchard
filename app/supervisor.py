@@ -2568,6 +2568,9 @@ class Supervisor:
             else:
                 ev.add(src, {})
         import rounds
+        oh = (self.gateway or {}).get("only_here")
+        ev.add("the gateway's door", ({"gateway answers other computers": Alert(oh["words"], SESSIONS, "the gateway's door")} if oh and oh.get("seen") is False else {})
+               if self.gateway is not None else None)   # THE GATEWAY ANSWERS THIS COMPUTER ONLY, seen by its owner (gateway.answers_only_here): a NOT is an alert while the fact says so
         ev.add("the rounds", {"%s failing" % name: Alert(why, SESSIONS, "the rounds") for name, why in rounds.failing().items()})   # A LOOP'S ROUND IS SAID: every looping child's failing round, at once, until one passes (rounds.said)
         import refresh
         why = refresh.failing()
@@ -2788,6 +2791,7 @@ function render(d) {
   document.getElementById("side").innerHTML =
     `<div><span class="k">disk</span> ${d.disk && d.disk.free != null ? (d.disk.free / 1e9).toFixed(0) + ' GB free · ' + (d.disk.need == null ? 'no laying yet' : 'the keeper makes room under ' + (d.disk.need / 1e9).toFixed(1) + ' GB, the last laying\'s') + ' · ' + (d.disk.held / 1e9).toFixed(1) + ' GB of world files no release reads' + (d.disk.files && d.disk.files.length ? ' <small>' + esc(d.disk.files.join(", ")) + '</small>' : '') : esc((d.disk || {}).error || 'not read yet')}</div>` +
     `<div><span class="k">IBKR session</span> ${gw ? '<span class="' + (gw.authenticated ? 'ok' : (gw.up ? 'warn' : 'bad')) + '">' + esc(gw.word || '?') + '</span>' + (gw.error ? ' ' + esc(gw.error) : '') : '?'}</div>` +
+    (gw && gw.owner ? `<div><span class="k">IBKR gateway</span> ${gw.only_here ? '<span class="' + (gw.only_here.seen === false ? 'bad' : 'ok') + '">answers this computer only: ' + esc(gw.only_here.words) + '</span>' : '<span class="warn">answers this computer only: not seen yet</span>'}</div>` : '') +
     `<div><span class="k">trader</span> ${d.trader ? ((d.trader.stale ? '<span class="bad">SILENT - last round ' : '<span class="ok">round ') + esc(d.trader.phase) + ' ' + ago(d.trader.age_s) + ' ago</span> · ' + esc(d.trader.t || '-') + ' · ' + esc(Object.entries(d.trader.books || {}).filter(([k, v]) => !k.endsWith(':sync') || v).map(([k, v]) => k + ' ' + v).join(', ') || 'nothing to say')) : '<span class="warn">no round yet</span>'}</div>` +
     (d.books || []).map(b => `<div><span class="k">book</span> <b>${esc(b.name)}</b> <span class="${b.status === 'running' ? 'ok' : (b.status === 'halted' ? 'bad' : 'warn')}">${esc(b.status)}</span>${b.reason ? ' ' + esc(b.reason) : ''} · through ${esc(b.last_t || '?')} · ${Object.keys(b.positions || {}).length ? Object.entries(b.positions).map(([k, v]) => esc(k) + ' ' + esc(v)).join(", ") : 'flat'}</div>`).join("");
   document.getElementById("kids").innerHTML = "<tr><th>child</th><th>state</th><th>pid</th><th>up</th><th>restarts</th><th>last exit</th></tr>" + d.children.map(k =>
@@ -3208,6 +3212,14 @@ def _ends_rig(check, tmp, slog):
           "a paused child's start): its first sync says nothing and forgets nothing - the halted book, read at once, not popped again",
           said()[n0:] == [] and set(born_keys) <= told() and popped == [] and {"the queue's look", "the code duty's look", "the fetch", "the probe", "rigkid's start"} <= ev0.unread
           and "the book rig_owner" not in ev0.unread and "book rig_owner halted" in ev0, (said()[n0:], sorted(told()), sorted(ev0.unread), popped))
+    sup.gateway = {"owner": "1@2", "only_here": {"seen": False, "words": "NOT - asked through this computer's other addresses, the gateway did not refuse: 192.0.2.6: answered 401"}}
+    ev_g = sup.active_events()
+    sup.gateway = dict(sup.gateway, only_here={"seen": True, "words": "seen: the gateway refused this computer's own asks through 192.0.2.6"})
+    ev_s = sup.active_events()
+    sup.gateway = None
+    check("THE GATEWAY ANSWERS THIS COMPUTER ONLY, SEEN: its owner's NOT is an alert in its words, the machine's; seen, none; the session fact not read yet, its source unread",
+          ev_g.get("gateway answers other computers") is not None and ev_g["gateway answers other computers"].to == SESSIONS and "192.0.2.6: answered 401" in ev_g["gateway answers other computers"]
+          and "gateway answers other computers" not in ev_s and "the gateway's door" not in ev_s.unread and "the gateway's door" in ev0.unread, (sorted(ev_g), sorted(ev_s), sorted(ev0.unread)))
     code.fetch()                                          # one fetch fails: a failure begun before this supervisor was born, of a length not known
     sup.probe.tick(now=1000.0)                            # one silence: the run it continues is not known
     code._from_queue()                                    # THE QUEUE'S FIRST LOOK: both tips still held

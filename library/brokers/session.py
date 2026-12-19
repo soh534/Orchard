@@ -16,8 +16,11 @@ the session alive on their own, three pollers asked the gateway's status, and tw
                another process holds now names no one, and a bare pid (the record before 2026-12-15) is heard as no one.
   gateway      the process listening on the gateway's port at the last check, said - an observation for a person, never read back
                for a decision (the owner derives the gateway from the port at every check).
-  launcher     the launch the owner made last (cmd /c bin\\run.bat), said: the next owner waits on it and ends its tree when its Java
+  launcher     the Java the owner started last (gateway.java_command), said: the next owner waits on it and ends its tree when it
                never bound the port.
+  only_here    what the owner SAW once its gateway answered (gateway.answers_only_here): asked through this machine's other addresses, the
+               gateway refused them ({"seen": true}), or not ({"seen": false}, an alert on the supervisor's page), or the machine has no
+               other address ({"seen": null}); null until this owner has seen its gateway.
 
   python library/brokers/session.py     the rig: the readiness rule on constructed facts
 """
@@ -39,7 +42,7 @@ FIELDS = frozenset((                                     # THE FACT'S FIELDS, na
     "owner", "gateway", "gateway_alive", "launcher", "java_started_epoch",
     "phase", "since", "since_epoch", "why", "up", "authenticated", "connected", "competing", "checked",
     "generation", "logins", "login", "login_epoch", "next_login_epoch", "fails", "misses", "drops",
-    "tickle_epoch", "lost_epoch", "reinit_epoch", "epoch", "at"))
+    "tickle_epoch", "lost_epoch", "reinit_epoch", "only_here", "epoch", "at"))
 
 
 def read(path=None):
@@ -115,7 +118,7 @@ def summary(f):
         return {"up": False, "authenticated": False, "phase": None, "generation": None, "word": phrase(f)}
     return {"up": bool(f.get("up")) and fresh(f), "authenticated": ready(f), "phase": f.get("phase"), "generation": f.get("generation"),
             "since": f.get("since"), "logins": f.get("logins"), "login": f.get("login"), "owner": f.get("owner"), "gateway": f.get("gateway"),
-            "age_s": f.get("age_s"), "word": phrase(f)}
+            "only_here": f.get("only_here"), "age_s": f.get("age_s"), "word": phrase(f)}
 
 
 def other_owner(f):

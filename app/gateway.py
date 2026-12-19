@@ -9,8 +9,13 @@ days, 2,210 unauthorised runs in one day - and every restart touched the session
 
 Now ONE process owns it: `python app/gateway.py --own`, the supervisor's gateway child. Its duties, nothing else:
 
-  the Java      IBKR's Client Portal Gateway (bin\\run.bat root\\conf.yaml, Java on the path; both provisioned here, once) is started
-                with its console in a FILE (.local/ibkr/gateway-java.log), so it outlives this process. THE GATEWAY IS THE PROCESS
+  the Java      IBKR's Client Portal Gateway (Java and the vendor's unpacked zip, both provisioned here, once) is started by the code's own
+                command (java_command) on THE CODE'S SETTINGS (settings_text: the vendor's root\\conf.yaml with the code's port, ips.allow
+                127.0.0.1 alone, and CORS for the gateway's own origin alone), a file of its own name written at that start beside the
+                vendor's (root\\conf.orchard.yaml), with its console in a FILE (.local/ibkr/gateway-java.log), so it outlives this process.
+                A listener not started so - another command line, a settings file other than the code's now, or one written after it was
+                born - is not adopted: it is replaced (not_ours). Once each gateway answers, the owner asks it through every non-loopback
+                address of this machine and the gateway must refuse that peer (answers_only_here): the fact's only_here. THE GATEWAY IS THE PROCESS
                 LISTENING ON ITS PORT, derived at every check and never recorded for a decision: the owner that comes next adopts
                 whatever answers there - a supervisor restart costs no login - and a listener born after the recorded session
                 became authenticated cannot hold that session, so the generation moves. A gateway that answers nothing for
@@ -61,6 +66,10 @@ GW_DIR = IBKR / "clientportal.gw"
 GW_ZIP = IBKR / "clientportal.gw.zip"
 GW_URL = "https://download2.interactivebrokers.com/portal/clientportal.gw.zip"
 JAVA_LOG = IBKR / "gateway-java.log"                  # the Java's console (its request trace is under clientportal.gw/logs, /log/gateway-own)
+VENDOR_CONF = "conf.yaml"                             # the vendor's settings, in the unpacked root folder, as the zip holds them: read, never written
+CONF = "conf.orchard.yaml"                            # THE CODE'S SETTINGS, beside the vendor's: written at every start, the one file the Java is started on
+GW_MAIN = "ibgroup.web.core.clientportal.gw.GatewayStart"
+GW_JAR = Path("dist") / "ibgroup.web.core.iblink.router.clientportal.gw.jar"
 
 CHECK_S = 30.0                                        # the owner looks at the session this often
 TICKLE_S = 60.0                                       # one keep-alive a minute while authenticated (IBKR's own guidance; the session lapses after ~6 quiet minutes)
@@ -125,13 +134,218 @@ def ensure_gateway(log=print):
     return GW_DIR
 
 
+# ---- THE GATEWAY'S SETTINGS ARE THE CODE'S (2026-12-19) ---------------------------------------------------------------------------
+# The vendor's root\conf.yaml lets any 192.* peer use the signed-in session (ips.allow) and any web page read its replies (cors
+# origin.allowed "*"). Read in its jar: the Java has no setting for the address it listens on (Config's keys: listenPort, listenSsl, ips,
+# cors, ...; GatewayVerticle listens on the port alone, every address), so the peer rule (ips) is the lowest layer the vendor offers; and it
+# loads its settings as a classpath resource named by --conf (default conf.yaml) - bin\run.bat takes its argument only for the classpath
+# folder, so `run.bat root\other.yaml` would run on root\conf.yaml. The code therefore starts the Java with its own command line.
+class Unreadable(ValueError):
+    """The vendor's settings file is not one whose blocks the code can read: nothing is written and nothing started."""
+
+
+def own_origin(port):
+    """The gateway's own origin as the vendor's CORS reads it (a regular expression, vert.x's CorsHandler): the login page, served by the
+    gateway at https://localhost:<port>/, posts with that Origin; no other origin is allowed at all (one that is not refused 403)."""
+    return r"https://(localhost|127\.0\.0\.1):%d" % port
+
+
+def settings_text(vendor, port):
+    """THE CODE'S SETTINGS, pure: the vendor's conf.yaml text -> the text the Java is started on. Every line of the vendor's stays as it
+    is but three root blocks, each replaced whole: listenPort (the code's port), cors (the gateway's own origin alone, no credentials) and
+    ips (allow 127.0.0.1 alone, deny an empty list - SEEN 2026-12-19: with no deny key the vendor's validator lets every peer in). Raises Unreadable when the text's root blocks cannot be read:
+    tabs, a line left of the root, a root line that is no key, or listenPort, cors or ips not exactly once (listenPort one line, cors and
+    ips with children)."""
+    lines = str(vendor).replace("\r\n", "\n").split("\n")
+    if lines and lines[-1] == "":
+        lines = lines[:-1]
+
+    def indent(line):
+        return len(line) - len(line.lstrip(" "))
+    body = [i for i, ln in enumerate(lines) if ln.strip() and not ln.lstrip().startswith("#")]
+    if not body:
+        raise Unreadable("the vendor's %s is empty" % VENDOR_CONF)
+    if any("\t" in lines[i][:indent(lines[i]) + 1] for i in body):
+        raise Unreadable("the vendor's %s indents with tabs" % VENDOR_CONF)
+    root = indent(lines[body[0]])
+    keys = []                                             # (name, its line)
+    for i in body:
+        if indent(lines[i]) < root:
+            raise Unreadable("line %d of the vendor's %s stands left of its root" % (i + 1, VENDOR_CONF))
+        if indent(lines[i]) == root:
+            head = lines[i].strip()
+            if ":" not in head or head.startswith("-"):
+                raise Unreadable("line %d of the vendor's %s is no key: %r" % (i + 1, VENDOR_CONF, head[:40]))
+            keys.append((head.split(":", 1)[0].strip(), i))
+    ends = {i: (keys[k + 1][1] if k + 1 < len(keys) else len(lines)) for k, (_n, i) in enumerate(keys)}
+    pad = " " * root
+    blocks = {}
+    for name in ("listenPort", "cors", "ips"):
+        at = [i for n, i in keys if n == name]
+        if len(at) != 1:
+            raise Unreadable("the vendor's %s holds %d root key%s %s, not one" % (VENDOR_CONF, len(at), "" if len(at) == 1 else "s", name))
+        kids = [j for j in range(at[0] + 1, ends[at[0]]) if lines[j].strip() and not lines[j].lstrip().startswith("#")]
+        rest = lines[at[0]].split(":", 1)[1].strip()
+        if name == "listenPort" and (kids or not rest.isdigit()):
+            raise Unreadable("the vendor's %s has a listenPort that is not one number" % VENDOR_CONF)
+        if name != "listenPort" and (rest or not kids):
+            raise Unreadable("the vendor's %s has a %s that is not a block" % (VENDOR_CONF, name))
+        blocks[at[0]] = (name, " " * (indent(lines[kids[0]]) if kids else root + 4))
+    out = []
+    i = 0
+    while i < len(lines):
+        if i in blocks:
+            name, kid = blocks[i]
+            if name == "listenPort":
+                out.append("%slistenPort: %d" % (pad, port))
+            elif name == "cors":
+                out += ["%scors:" % pad, "%sorigin.allowed: '%s'" % (kid, own_origin(port)), "%sallowCredentials: false" % kid]
+            else:
+                out += ["%sips:" % pad, "%sallow:" % kid, "%s  - 127.0.0.1" % kid, "%sdeny: []" % kid]
+            i = ends[i]
+            continue
+        out.append(lines[i])
+        i += 1
+    return "\n".join(out) + "\n"
+
+
+def java_command(java, gw_dir):
+    """THE JAVA'S COMMAND LINE, the code's: the vendor's run.bat's own flags and classpath (the settings' folder first), by absolute paths,
+    and --conf naming the code's file - so which file a running Java was started on is in its own command line, a fact of the process."""
+    gw = Path(gw_dir)
+    cp = os.pathsep.join([str(gw / "root"), str(gw / GW_JAR), str(gw / "build" / "lib" / "runtime" / "*")])
+    return [str(java), "-server", "-Dvertx.disableDnsResolver=true", "-Djava.net.preferIPv4Stack=true",
+            "-Dvertx.logger-delegate-factory-class-name=io.vertx.core.logging.SLF4JLogDelegateFactory", "-classpath", cp, GW_MAIN, "--conf", CONF]
+
+
+def not_ours(command, born, command_now, held, text_now, written):
+    """WHETHER A LISTENER RUNS ON THE CODE'S SETTINGS, pure: None when it does, else why not, in words. command its command line as the
+    system reads it (None: not readable), born its birth and written the code's file's last write (epoch seconds), command_now the code's
+    command line now, held the code's file as it lies (None: not there), text_now what the code writes now (None: the vendor's unreadable)."""
+    if command is None:
+        return "its command line cannot be read"
+    if _arguments(command) != _arguments(command_now):
+        return "it was not started on the code's settings (its command line: %s)" % command[-160:]
+    if held is None:
+        return "the code's settings file %s is not there" % CONF
+    if text_now is None or held != text_now:
+        return "its settings file %s is not what the code writes now" % CONF
+    if written is None or born is None or written > born:
+        return "its settings file %s was written after it was born" % CONF
+    return None
+
+
+def _arguments(command):
+    """A command line's arguments, its program left out and every doubled backslash read as one: the Java on the path (Oracle's javapath)
+    is a stub that starts the JDK's java.exe with the same arguments, its backslashes doubled (seen 2026-12-19) - the listener is that child."""
+    t = str(command or "").replace("\\\\", "\\").strip()
+    if t.startswith('"'):
+        return t[t.find('"', 1) + 1:].strip()
+    return t.partition(" ")[2].strip()
+
+
+def judge(p, gw_dir=None, java=None):
+    """not_ours for the port's listener p, as the machine holds it now."""
+    gw = Path(gw_dir or GW_DIR)
+    conf = gw / "root" / CONF
+    try:
+        held = conf.read_text(encoding="utf-8")
+        written = conf.stat().st_mtime
+    except OSError:
+        held = written = None
+    try:
+        now = settings_text((gw / "root" / VENDOR_CONF).read_text(encoding="utf-8"), brokers.GATEWAY_PORT)
+    except (OSError, Unreadable):
+        now = None
+    j = java or java_exe()
+    return not_ours(procs.command(p), procs.born_at(p), subprocess.list2cmdline(java_command(j, gw)) if j else None, held, now, written)
+
+
+REFUSED = (404, "Access Denied")                      # the vendor's answer to a peer its ips do not allow, SEEN 2026-12-19 (IBKR's own answer to a status asked with no session is 403 "Error 403 - Access Denied": not this)
+
+
+def heard_refusal(code, body):
+    """Whether a reply is the gateway refusing the peer (pure): exactly its answer to a peer outside ips.allow."""
+    return (code, str(body or "").strip()) == REFUSED
+
+
+def answers_only_here(port, mach=None, asks=None):
+    """SEEN: the gateway asked through every address of this machine but loopback and link-local, from that address - its status (an https
+    POST of iserver/auth/status) and its websocket (an upgrade of /v1/api/ws) - and it must refuse that peer every time. -> {"seen": True |
+    False | None, "words"}: True when every ask was refused (the vendor's refusal, or nothing listening there); False naming each that was
+    not (an answer, or an ask ended otherwise: nothing is seen); None when the machine has no address but loopback (nothing to ask from).
+    asks {what: fn(address, port) -> (status, body) or raises}: the rig's; else ASKS."""
+    import asker
+    m = mach or asker.machine()
+    outs = sorted(str(a) for a in m.addresses if not a.is_loopback and not a.is_link_local)
+    if not outs:
+        return {"seen": None, "words": "not asked: this computer has no address but loopback, so nothing else can reach it"}
+    answered = []
+    for a in outs:
+        for what, ask in (asks or ASKS).items():
+            try:
+                code, body = ask(a, port)
+            except ConnectionRefusedError:
+                continue                                  # nothing listens there for that peer
+            except Exception as ex:
+                answered.append("%s from %s: no refusal (%s: %s)" % (what, a, type(ex).__name__, str(ex)[:100]))
+                continue
+            if not heard_refusal(code, body):
+                answered.append("%s from %s: answered %s %s" % (what, a, code, " ".join(str(body or "").split())[:120]))
+    if answered:
+        return {"seen": False, "words": "NOT - asked through this computer's other addresses, the gateway did not refuse: " + "; ".join(answered)}
+    return {"seen": True, "words": "seen: the gateway refused this computer's own asks through %s" % ", ".join(outs)}
+
+
+def _tls():
+    import ssl
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE                       # the gateway's certificate is the vendor's self-signed one
+    return ctx
+
+
+def _ask_from(address, port, timeout=8):
+    """One POST of iserver/auth/status to https://address:port from that same address (its peer is the machine's network address, never loopback)."""
+    import http.client
+    c = http.client.HTTPSConnection(address, port, timeout=timeout, context=_tls(), source_address=(address, 0))
+    try:
+        c.request("POST", "/v1/api/iserver/auth/status", body=b"", headers={"Content-Length": "0"})
+        r = c.getresponse()
+        return r.status, r.read(400).decode("utf-8", "replace")
+    finally:
+        c.close()
+
+
+def _ws_from(address, port, timeout=8):
+    """One websocket upgrade of /v1/api/ws at address:port from that same address, closed at its answer: (status, its words)."""
+    import socket
+    s = socket.create_connection((address, port), timeout=timeout, source_address=(address, 0))
+    with _tls().wrap_socket(s) as t:
+        t.sendall(("GET /v1/api/ws HTTP/1.1\r\nHost: localhost:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                   "Sec-WebSocket-Key: b3JjaGFyZC1zZWVzLWl0IQ==\r\nSec-WebSocket-Version: 13\r\n\r\n" % port).encode("ascii"))
+        head, _, body = t.recv(1000).decode("latin-1").partition("\r\n\r\n")
+    line = head.split("\r\n")[0].split(" ", 2)
+    return int(line[1]), (body if int(line[1]) != 101 else " ".join(line[2:]))
+
+
+ASKS = {"the status": _ask_from, "the websocket": _ws_from}
+
+
+def write_settings(gw_dir=None, port=None):
+    """The code's file written from the vendor's, at a start: the path, or Unreadable raised before anything is written."""
+    gw = Path(gw_dir or GW_DIR)
+    text = settings_text((gw / "root" / VENDOR_CONF).read_text(encoding="utf-8"), port or brokers.GATEWAY_PORT)
+    fileio.write_text(gw / "root" / CONF, text)
+    return gw / "root" / CONF
+
+
 def start_java(log=say):
-    """The Java, started with its console in a file and in its own process group: it outlives this owner (a terminate of the owner
-    leaves it running), and the next owner adopts it from the port. Returns the launch (cmd /c bin\\run.bat) as a Proc, read while
-    the Popen holds its handle; the Java is its child."""
-    ensure_java(log); ensure_gateway(log)
-    env = dict(os.environ)
-    env["PATH"] = str(Path(java_exe()).parent) + os.pathsep + env.get("PATH", "")
+    """The Java, started by the code's command on the settings the code writes at this start, with its console in a file and in its own
+    process group: it outlives this owner (a terminate of the owner leaves it running), and the next owner adopts it from the port when it
+    runs on the code's settings. Returns the Java as a Proc, read while the Popen holds its handle."""
+    java = ensure_java(log); ensure_gateway(log)
+    conf = write_settings()                              # Unreadable: raised here, nothing started
     JAVA_LOG.parent.mkdir(parents=True, exist_ok=True)
     try:
         fileio.roll(JAVA_LOG)
@@ -139,10 +353,10 @@ def start_java(log=say):
         pass
     flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     with open(JAVA_LOG, "ab") as out:
-        out.write(("\n---- started %s by the owner %s ----\n" % (stamp(time.time()), procs.said(procs.me()))).encode("utf-8"))
-        p = subprocess.Popen(["cmd", "/c", "bin\\run.bat", "root\\conf.yaml"], cwd=str(GW_DIR), env=env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=flags)
-    launch = procs.of(p.pid)                             # the Popen holds the handle: the pid is this launch's
-    log("gateway: started (the launch %s, console: %s)" % (procs.said(launch), JAVA_LOG))
+        out.write(("\n---- started %s by the owner %s on %s ----\n" % (stamp(time.time()), procs.said(procs.me()), conf)).encode("utf-8"))
+        p = subprocess.Popen(java_command(java, GW_DIR), cwd=str(GW_DIR), stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=flags)
+    launch = procs.of(p.pid)                             # the Popen holds the handle: the pid is this Java's
+    log("gateway: started on %s (the Java %s, console: %s)" % (conf, procs.said(launch), JAVA_LOG))
     return launch
 
 
@@ -315,11 +529,14 @@ def decide(st, f, now):
 class Owner:
     """The owner's state and effects. Every effect is injected so the rig runs it on a constructed gateway; --own wires the real ones.
     Every process crosses as a Proc: listener_fn() the port's listener (or None), running_fn(p) whether p runs as itself, born_fn(p)
-    its birth on the wall clock (epoch seconds - the clock `now` and since_epoch are read from), start_fn() the launch, stop_fn([Proc])."""
+    its birth on the wall clock (epoch seconds - the clock `now` and since_epoch are read from), start_fn() the launch, stop_fn([Proc]),
+    judge_fn(p) None when the listener runs on the code's settings, else why not (not_ours), seen_fn() what answers_only_here saw."""
 
-    def __init__(self, status_fn, listener_fn, running_fn, born_fn, start_fn, stop_fn, login_fn, reinit_fn, tickle_fn, log=say, fact=None, write_fn=None):
+    def __init__(self, status_fn, listener_fn, running_fn, born_fn, start_fn, stop_fn, login_fn, reinit_fn, tickle_fn, judge_fn, seen_fn, log=say, fact=None, write_fn=None):
         self.status_fn, self.listener_fn, self.running_fn, self.born_fn = status_fn, listener_fn, running_fn, born_fn
         self.start_fn, self.stop_fn, self.login_fn, self.reinit_fn, self.tickle_fn = start_fn, stop_fn, login_fn, reinit_fn, tickle_fn
+        self.judge_fn, self.seen_fn = judge_fn, seen_fn
+        self.judged = None                                # the listener last judged to run on the code's settings (this owner's memory: every owner judges anew)
         self.log = log
         self.write_fn = write_fn or S.write
         self.f = {k: v for k, v in dict(fact or {}).items() if k in S.FIELDS and k not in ("epoch", "at")}   # the fact's own fields: anything else a record holds is no part of it
@@ -329,6 +546,7 @@ class Owner:
         self.f.setdefault("misses", 0)
         self.f.setdefault("drops", [])
         self.f["owner"] = procs.said(procs.me())
+        self.f["only_here"] = None                        # not seen by this owner yet: every owner sees its gateway anew
 
     # -- the fact
     def write(self):
@@ -351,10 +569,36 @@ class Owner:
         self.f["gateway_alive"] = held is not None or (launch is not None and bool(self.running_fn(launch)))   # on the port, or our launch still bringing it up - never a second launch beside it
         return held
 
-    # -- the start: adopt what answers on the port, or the one decision
+    # -- the gateway runs on the code's settings, and is seen to answer this computer only
+    def _replaced_if_not_ours(self, held, st, now):
+        """A listener not judged before is judged: one not running on the code's settings is replaced at once (stopped and started: a new
+        session, its one login) -> True when it was replaced."""
+        if held is None or held == self.judged:
+            return False
+        why = self.judge_fn(held)
+        if why is None:
+            self.judged = held
+            self.f["only_here"] = None                    # a gateway not seen yet
+            return False
+        self.log("owner: the gateway on the port (%s) is not adopted - %s" % (procs.said(held), why))
+        self._apply("restart", "the gateway on the port did not run on the code's settings: " + why, st, now)
+        return True
+
+    def _see(self, st, held):
+        """Once each judged gateway answers: asked through this machine's other addresses, it must refuse them - the fact's only_here, said."""
+        if not st.get("up") or self.f.get("only_here") is not None or self.judged is None or held != self.judged:
+            return
+        seen = dict(self.seen_fn(), gateway=procs.said(self.judged))
+        self.f["only_here"] = seen
+        self.log("owner: the gateway answers this computer only: %s" % seen["words"])
+
+    # -- the start: adopt what answers on the port when it runs on the code's settings, or the one decision
     def begin(self, now):
         st = self.status_fn()
         held = self._observe(st, now)
+        if self._replaced_if_not_ours(held, st, now):
+            self.write()
+            return
         if st.get("up"):
             born = self.born_fn(held) if held is not None else None
             who = ("%s, born %s" % (self.f["gateway"], stamp(born))) if born is not None else "its process not readable"
@@ -376,12 +620,17 @@ class Owner:
             action, why = decide(st, self.f, now)
             self.log("owner: no gateway answers - %s" % (why or action))
             self._apply(action, why, st, now)
+        self._see(st, held)
         self.write()
 
     # -- one check
     def step(self, now):
         st = self.status_fn()
-        self._observe(st, now)
+        held = self._observe(st, now)
+        if self._replaced_if_not_ours(held, st, now):
+            self.write()
+            return "restart"
+        self._see(st, held)
         action = "none"
         for _ in range(3):                                # a lost session is acted on in the same check (reinit or login), not 30 s later
             action, why = decide(st, self.f, now)
@@ -494,7 +743,7 @@ def own():
     if other is not None:
         say("not started: " + S.owner_words(other)); sys.exit(2)
     o = Owner(live_status, lambda: (procs.port_owners(brokers.GATEWAY_PORT) or [None])[0], procs.running, procs.born_at, lambda: start_java(say), lambda ends: stop_java(ends, brokers.GATEWAY_PORT, say),
-              lambda: do_login(say), lambda: reinit(say), lambda: tickle(say), say, fact=f)
+              lambda: do_login(say), lambda: reinit(say), lambda: tickle(say), judge, lambda: answers_only_here(brokers.GATEWAY_PORT), say, fact=f)
     born = procs.head(ROOT)
     o.begin(time.time())
     say("owner up (%s, code %s): %s" % (o.f["owner"], (born or "?")[:7], S.phrase(dict(o.f, age_s=0))))
@@ -511,6 +760,41 @@ def own():
 
 
 # ---- rigs -----------------------------------------------------------------------------------------------------------------------------
+RIG_VENDOR = (                                        # THE VENDOR'S conf.yaml AS ITS ZIP HOLDS IT, by its structure, written by hand (its password invented)
+    '    ip2loc: "US"\n'
+    '    proxyRemoteSsl: true\n'
+    '    proxyRemoteHost: "https://api.ibkr.com"\n'
+    '    listenPort: 5000\n'
+    '    listenSsl: true\n'
+    '    ccp: false\n'
+    '    svcEnvironment: "v1"\n'
+    '    sslCert: "vertx.jks"\n'
+    '    sslPwd: "rig-invented-zq90"\n'
+    '    authDelay: 3000\n'
+    '    portalBaseURL: ""\n'
+    '    serverOptions:\n'
+    '        blockedThreadCheckInterval: 1000000\n'
+    '        eventLoopPoolSize: 20\n'
+    '    cors:\n'
+    '        origin.allowed: "*"\n'
+    '        allowCredentials: false\n'
+    '    webApps:\n'
+    '        - name: "demo"\n'
+    '          index: "index.html"\n'
+    '    ips:\n'
+    '      allow:\n'
+    '        - 192.*\n'
+    '        - 131.216.*\n'
+    '        - 127.0.0.1\n'
+    '      deny:\n'
+    '        - 212.90.324.10\n')
+RIG_JAVA, RIG_GW = r"Java Home\jdk-21\bin\java.exe", r"rig state\ibkr\clientportal.gw"   # folders named relative: the system's are asked of it
+RIG_COMMAND = subprocess.list2cmdline(java_command(RIG_JAVA, RIG_GW))
+RIG_SETTINGS = settings_text(RIG_VENDOR, 5000)
+RIG_VENDOR_COMMAND = ('java  -server -Dvertx.disableDnsResolver=true -Djava.net.preferIPv4Stack=true -Dvertx.logger-delegate-factory-class-name=io.vertx.core.logging.SLF4JLogDelegateFactory '
+                      '-classpath "root\\;dist\\ibgroup.web.core.iblink.router.clientportal.gw.jar;build\\lib\\runtime\\*" ibgroup.web.core.clientportal.gw.GatewayStart')   # what bin\run.bat root\conf.yaml runs
+
+
 class _World:
     """A constructed gateway: what it answers, its processes as Procs (births on the wall clock, epoch seconds), and a count of everything
     done to it. The port's listener stays while it hangs (up False): only a stop or its death takes it."""
@@ -522,6 +806,16 @@ class _World:
         self.ended = []
         self.logins = self.reinits = self.starts = self.stops = self.tickles = 0
         self.login_ok = True; self.reinit_works = True; self.flap = False; self.calls = 0
+        self.commands = {self.listener: RIG_COMMAND} if pid else {}     # each listener's command line; the listener here runs on the code's settings
+        self.held, self.written = RIG_SETTINGS, born - 1                # the code's file as it lies, and its last write
+        self.seen = {"seen": True, "words": "seen: refused"}; self.sees = 0
+
+    def judge(self, p):
+        return not_ours(self.commands.get(p), self.born(p), RIG_COMMAND, self.held, RIG_SETTINGS, self.written)
+
+    def see(self):
+        self.sees += 1
+        return dict(self.seen)
 
     def status(self):
         self.calls += 1
@@ -542,6 +836,8 @@ class _World:
         launch = procs.Proc(9000 + self.starts, 1_900_000_000.0 + self.starts)
         self.listener = procs.Proc((self.listener.pid if self.listener else 100) + 1, 1_900_000_000.0 + self.starts)
         self.running |= {launch, self.listener}
+        self.commands[self.listener] = RIG_COMMAND                      # the code's command, on the file it wrote just before
+        self.held, self.written = RIG_SETTINGS, self.listener.born - 0.5
         self.up = True; self.auth = False; self.conn = False
         return launch
 
@@ -591,7 +887,7 @@ def _selftest():
         written.append(dict(f))
 
     def owner(w, fact=None, running_fn=None):
-        return Owner(w.status, w.port_owner, running_fn or w.alive, w.born, w.start, w.stop, w.login, w.reinit, w.tickle, quiet, fact=fact, write_fn=keep)
+        return Owner(w.status, w.port_owner, running_fn or w.alive, w.born, w.start, w.stop, w.login, w.reinit, w.tickle, w.judge, w.see, quiet, fact=fact, write_fn=keep)
 
     def run(o, w, t0, seconds):
         t = t0
@@ -736,6 +1032,99 @@ def _selftest():
     chk("...given in part: it names the one not given and the one given, and --status says so too",
         part_ok is False and "IBKR_PAPER_PASSWORD is not given (IBKR_PAPER_USERNAME is)" in part_why and "IBKR_PAPER_PASSWORD" in status_part and status_none.startswith("not given"), (part_why, status_part, status_none))
     chk("...and no planted value is in any word said", not [w for w in (none_why, part_why, status_part, status_none) if any(v in w for v in planted.values())])
+    # 13. THE GATEWAY'S SETTINGS ARE THE CODE'S (2026-12-19)
+    import ipaddress
+    out_ = RIG_SETTINGS
+    kept_lines = [ln for ln in RIG_VENDOR.splitlines() if not any(k in ln for k in ("listenPort", "origin.allowed", "192.*", "131.216.*", "deny:", "212.90.324.10"))]
+    chk("THE CODE'S SETTINGS: ips allow 127.0.0.1 alone and deny an empty list (with no deny key the vendor lets every peer in: seen) - no 192.*, no 131.216.*",
+        out_.endswith("    ips:\n      allow:\n        - 127.0.0.1\n      deny: []\n") and "192." not in out_ and "131.216" not in out_ and "212.90" not in out_, out_)
+    chk("...CORS allows the gateway's own origin alone, never a wildcard, no credentials",
+        "        origin.allowed: 'https://(localhost|127\\.0\\.0\\.1):5000'\n        allowCredentials: false\n" in out_ and '"*"' not in out_ and "'*'" not in out_, out_)
+    chk("...the port is the code's, and every other line of the vendor's stays as it is, in its order (its password among them)",
+        "    listenPort: 5055\n" in settings_text(RIG_VENDOR, 5055) and [ln for ln in out_.splitlines() if ln in kept_lines] == kept_lines and 'sslPwd: "rig-invented-zq90"' in out_)
+    chk("...the same from the vendor's text with Windows line ends, and written again from itself it is itself",
+        settings_text(RIG_VENDOR.replace("\n", "\r\n"), 5000) == out_ and settings_text(out_, 5000) == out_)
+    bad = {"no ips block": RIG_VENDOR.replace("    ips:\n", "    ipz:\n"),
+           "two cors blocks": RIG_VENDOR + "    cors:\n        origin.allowed: \"x\"\n",
+           "a cors written inline": RIG_VENDOR.replace("    cors:\n        origin.allowed: \"*\"\n        allowCredentials: false\n", "    cors: {origin.allowed: \"*\"}\n"),
+           "a listenPort that is no number": RIG_VENDOR.replace("listenPort: 5000", "listenPort: \"5000\""),
+           "tabs": RIG_VENDOR.replace("    ccp", "\tccp"),
+           "a line left of the root": RIG_VENDOR.replace("    ccp", "ccp"),
+           "nothing": ""}
+    refused = {}
+    for nm, txt in bad.items():
+        try:
+            settings_text(txt, 5000)
+            refused[nm] = None
+        except Unreadable as ex:
+            refused[nm] = str(ex)
+    chk("...a vendor's file whose blocks cannot be read is refused, loudly and by name: %s" % ", ".join(bad), all(refused.values()), refused)
+    chk("...the command line names the code's file, the gateway's folder it is given first on the classpath",
+        RIG_COMMAND.endswith("%s --conf %s" % (GW_MAIN, CONF)) and ('-classpath "%s\\root;' % RIG_GW) in RIG_COMMAND, RIG_COMMAND)
+    born_ = 1_900_000_000.0
+    verdicts = {"the vendor's run.bat": not_ours(RIG_VENDOR_COMMAND, born_, RIG_COMMAND, RIG_SETTINGS, RIG_SETTINGS, born_ - 5),
+                "the code's, matching": not_ours(RIG_COMMAND, born_, RIG_COMMAND, RIG_SETTINGS, RIG_SETTINGS, born_ - 5),
+                "the JDK's child of the javapath stub": not_ours(('"Java Home\\jdk-17\\bin\\java.EXE" ' + subprocess.list2cmdline(java_command(RIG_JAVA, RIG_GW)[1:])).replace("\\", "\\\\"),
+                                                                 born_, RIG_COMMAND, RIG_SETTINGS, RIG_SETTINGS, born_ - 5),
+                "written after birth": not_ours(RIG_COMMAND, born_, RIG_COMMAND, RIG_SETTINGS, RIG_SETTINGS, born_ + 5),
+                "another content": not_ours(RIG_COMMAND, born_, RIG_COMMAND, RIG_SETTINGS.replace("127.0.0.1", "192.*"), RIG_SETTINGS, born_ - 5),
+                "the file gone": not_ours(RIG_COMMAND, born_, RIG_COMMAND, None, RIG_SETTINGS, None),
+                "unreadable command": not_ours(None, born_, RIG_COMMAND, RIG_SETTINGS, RIG_SETTINGS, born_ - 5),
+                "the vendor's unreadable now": not_ours(RIG_COMMAND, born_, RIG_COMMAND, RIG_SETTINGS, None, born_ - 5)}
+    chk("WHICH FILE A JAVA RUNS ON IS ITS COMMAND LINE'S: the code's file, matching and older than the Java, is ours (also as the JDK's java.exe the javapath stub starts, its backslashes doubled: seen); the vendor's run.bat, a file written after birth, "
+        "another content, no file, an unreadable command line are not",
+        verdicts["the code's, matching"] is None and verdicts["the JDK's child of the javapath stub"] is None and all(v for k, v in verdicts.items() if k not in ("the code's, matching", "the JDK's child of the javapath stub")) and "not started on the code's settings" in verdicts["the vendor's run.bat"]
+        and "written after it was born" in verdicts["written after birth"], verdicts)
+    w = _World(pid=601); w.commands[w.listener] = RIG_VENDOR_COMMAND
+    o = owner(w, fact=rec(generation=4)); o.begin(T0)
+    chk("ADOPTION: an authenticated Java on the vendor's file is not adopted - ended as the Proc the table gave, a gateway started at once, the drop said",
+        w.stops == 1 and w.ended[:1] == [procs.Proc(601, w.ended[0].born)] and w.starts == 1 and o.f["phase"] == "starting" and "did not run on the code's settings" in o.f["drops"][-1]["why"], (w.stops, w.ended, w.starts, o.f["phase"], o.f["drops"][-1:]))
+    run(o, w, T0, START_GRACE_S + CHECK_S * 2)
+    chk("...the new one runs on the code's file: adopted by the next checks, one login, generation 5, seen once", o.f["phase"] == "authenticated" and w.logins == 1 and o.f["generation"] == 5 and w.stops == 1 and w.sees == 1, (o.f["phase"], w.logins, o.f["generation"], w.stops, w.sees))
+    w = _World(pid=602); o = owner(w, fact=rec(generation=4)); o.begin(T0); run(o, w, T0, CHECK_S * 3)
+    chk("...a Java on the code's file, its content what the code writes now, written before its birth: adopted - nothing ended, started or logged in, the generation kept",
+        w.stops == 0 and w.starts == 0 and w.logins == 0 and o.f["generation"] == 4 and w.sees == 1, (w.stops, w.starts, w.logins, o.f["generation"], w.sees))
+    w = _World(pid=603); w.written = w.listener.born + 30; o = owner(w, fact=rec(generation=4)); o.begin(T0)
+    chk("...its file written after the Java was born: not adopted, replaced", w.stops == 1 and w.starts == 1 and "written after it was born" in o.f["drops"][-1]["why"], o.f["drops"][-1:])
+    w = _World(pid=604); w.held = RIG_SETTINGS.replace("        - 127.0.0.1\n", "        - 192.*\n        - 127.0.0.1\n"); o = owner(w, fact=rec(generation=4)); o.begin(T0)
+    chk("...its file not what the code writes now: not adopted, replaced", w.stops == 1 and w.starts == 1 and "not what the code writes now" in o.f["drops"][-1]["why"], o.f["drops"][-1:])
+    w = _World(pid=605); o = owner(w, fact=rec(generation=4)); o.begin(T0); run(o, w, T0, CHECK_S)
+    w.listener = procs.Proc(606, T0 + 10); w.running.add(w.listener); w.commands[w.listener] = RIG_VENDOR_COMMAND
+    run(o, w, T0 + CHECK_S, CHECK_S)
+    chk("...a listener that takes the port later on the vendor's file is replaced at the next check", w.stops == 1 and w.ended[:1] == [procs.Proc(606, T0 + 10)] and w.starts == 1, (w.stops, w.ended, w.starts))
+    # the seen-check: through every address of this machine but loopback, the gateway must refuse the peer
+    m_ = asker_machine = __import__("asker").Machine(frozenset({"localhost"}), frozenset(ipaddress.ip_address(a) for a in ("192.168.200.4", "2001:db8::3", "fe80::1", "127.0.0.1")))
+    asked = []
+
+    def refusing(a, port_):
+        asked.append(a)
+        if ":" in a:
+            raise ConnectionRefusedError(10061, "refused")
+        return REFUSED
+
+    def answering(a, port_):
+        return 401, '{"authenticated":false,"competing":false,"connected":false,"message":"","MAC":"00:00:00:00:00:00"}'
+    s_seen = answers_only_here(5000, mach=m_, asks={"the status": refusing, "the websocket": refusing})
+    asked_seen = list(asked)
+    s_not = answers_only_here(5000, mach=m_, asks={"the status": answering, "the websocket": refusing})
+    s_ws = answers_only_here(5000, mach=m_, asks={"the status": refusing, "the websocket": lambda a, p: (101, "Switching Protocols")})
+    s_ibkr = answers_only_here(5000, mach=m_, asks={"the status": lambda a, p: (403, "Error 403 - Access Denied"), "the websocket": refusing})
+    s_none = answers_only_here(5000, mach=asker_machine._replace(addresses=frozenset({ipaddress.ip_address("127.0.0.1"), ipaddress.ip_address("::1")})), asks={"the status": answering})
+    s_hung = answers_only_here(5000, mach=m_, asks={"the status": lambda a, p: (_ for _ in ()).throw(TimeoutError("timed out"))})
+    chk("SEEN: every non-loopback address asked from itself (link-local and loopback not), the vendor's refusal or no listener there - seen",
+        s_seen["seen"] is True and sorted(asked_seen) == ["192.168.200.4", "192.168.200.4", "2001:db8::3", "2001:db8::3"] and "192.168.200.4" in s_seen["words"], (s_seen, asked_seen))
+    chk("...the gateway answering such a peer (its session's status) - NOT, naming the ask, the address and what answered",
+        s_not["seen"] is False and s_not["words"].startswith("NOT") and "the status from 192.168.200.4: answered 401" in s_not["words"] and "authenticated" in s_not["words"], s_not)
+    chk("...its websocket upgraded for such a peer (the vendor's ips do not guard it: seen 2026-12-19) - NOT", s_ws["seen"] is False and "the websocket from 192.168.200.4: answered 101" in s_ws["words"], s_ws)
+    chk("...IBKR's own refusal of a sessionless status (403 'Error 403 - Access Denied') is the gateway forwarding the ask, never its refusal - NOT", s_ibkr["seen"] is False and "answered 403" in s_ibkr["words"], s_ibkr)
+    chk("...an ask that ends in no refusal (no answer in time) is no seeing - NOT, said", s_hung["seen"] is False and "TimeoutError" in s_hung["words"], s_hung)
+    chk("...the owner's own asks are the status and the websocket, each from the address it asks through", ASKS == {"the status": _ask_from, "the websocket": _ws_from}, ASKS)
+    chk("...no address but loopback on the machine - nothing to ask from, said so", s_none["seen"] is None and "no address but loopback" in s_none["words"], s_none)
+    w = _World(pid=607); w.seen = s_not; o = owner(w, fact=rec(generation=4)); o.begin(T0); run(o, w, T0, CHECK_S * 3)
+    chk("...the owner sees its gateway once and the fact says what it saw, naming the gateway", w.sees == 1 and o.f["only_here"]["seen"] is False and o.f["only_here"]["gateway"] == procs.said(w.listener)
+        and S.summary(dict(o.f, epoch=time.time(), age_s=0))["only_here"]["seen"] is False, o.f.get("only_here"))
+    w = _World(up=False, pid=None); o = owner(w); o.begin(T0)
+    chk("...nothing is seen of a gateway not answering yet", w.sees == 0 and o.f["only_here"] is None, (w.sees, o.f.get("only_here")))
     chk("THE RIG LEFT THE STATE IT WAS STARTED ON UNTOUCHED: its rounds folder (each word's bytes, or its absence) is as it was at the rig's first line",
         rounds.held(started_on) == left, (left, rounds.held(started_on)))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
