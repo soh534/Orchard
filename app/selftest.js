@@ -666,7 +666,7 @@
       while (spent() - s0 < 30000) { const f = await find(); if (!f.running && f.done) { seen = f.done; break; } await new Promise(r => setTimeout(r, 100)); }
       const stopped = seen && seen.stopped_ms != null && seen.stopped_ms <= 1500, gaveJob = seen && /[?&]job=ask-/.test(seen.path);
       const job = "rig-never-" + n;
-      await fetch("/cancel?job=" + job);
+      await cancelJob(job);                              // the page's own cancel (a POST)
       const t0 = performance.now();
       const reply = await (await fetch(q + "&job=" + job)).json();
       const never = reply.aborted === job, fast = performance.now() - t0 < 1500;
@@ -4795,7 +4795,7 @@
   // store read) and in every loop over data already in memory. A heavy endpoint asked fresh, cancelled after 300 ms, must answer
   // {aborted} within 1000 ms of the cancel. A loop added without a check fails here.
   await step("cancel: every heavy ask stops within a second of its cancel - the world tree, a derive, a ranking, a backtest, an indicator run, a group line, a profile", async () => {
-    const results = [];
+    const results = [], trips = [];
     const fresh = () => _life[0] + 400 * 86400e3 + Math.floor(Math.random() * 1200) * 86400e3;   // a moment the server has not answered for: nothing cached
     const asks = [
       ["world tree (15m)", b => `/world?set=sp500&win=5&res=15m&b=${b}`],
@@ -4814,7 +4814,8 @@
       let reply = null, err = null, ended = null;
       const p = fetch(url(b) + "&job=" + job).then(r => { ended = +r.headers.get("X-Ask-Ended"); return r.json(); }).then(d => { reply = d; }).catch(e => { err = String(e && e.message || e); });
       await new Promise(r => setTimeout(r, 300));
-      const cancelled = await (await fetch("/cancel?job=" + job)).json();
+      const sent = Date.now(), cancelled = await (await cancelJob(job)).json();   // the page's own cancel, as the task system sends it
+      trips.push(Math.round(cancelled.at * 1000 - sent));   // the cancel's trip: from its sending to the server's own stamp of its arrival (one machine, one clock)
       const done = await lands(p, 60000);
       const aborted = !!(reply && reply.aborted), finished = !!(reply && !reply.aborted && !reply.error);   // finished before the cancel landed: a quick ask, never a failure
       const srv = aborted ? reply.after_ms : (ended && cancelled.at ? Math.round((ended - cancelled.at) * 1000) : null);   // THE SERVER'S OWN STAMPS, NO SECOND CLOCK: an abort says how long after the cancel's arrival it stopped; a reply that finished or refused says when it ended, against the moment the cancel arrived. A reply with no stamp is a defect of the reply
@@ -4823,7 +4824,7 @@
       results.push({ what, ok, dt, how: (aborted ? "aborted" : finished ? "finished first" : reply && reply.error ? "error: " + String(reply.error).slice(0, 50) : err ? "threw: " + err.slice(0, 40) : "no answer") + (srv == null ? " (NO STAMP from the server: a defect of the reply)" : "") + (srv != null ? " (the server's own " + srv + " ms)" : "") });
     }
     log(results.every(r => r.ok), "cancel: every heavy ask stops within a second of its cancel - the world tree, a derive, a ranking, a backtest, an indicator run, a group line, a profile",
-        results.map(r => r.what + ": " + r.how + " " + r.dt + " ms after the cancel" + (r.ok ? "" : " FAIL")).join(" · "));
+        results.map(r => r.what + ": " + r.how + " " + r.dt + " ms after the cancel" + (r.ok ? "" : " FAIL")).join(" · ") + " · each cancel's trip to the server's stamp: " + trips.join(", ") + " ms");
   });
 
   await step("sync is a button: a slider and the chart's step move only their own pane; sync puts every pane at the date set last, the chart's length kept", async () => {

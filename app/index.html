@@ -1465,13 +1465,13 @@ const _chanErr = shallowReactive({});               // channel -> the server's o
 // THE TASK SYSTEM (what was computed for the old input is pointless once the input changes: it stops at once and the new one begins at
 // once - one task system on both sides, never a cancel per feature). A CHANNEL is the control state an ask serves (the tiling derive, the colour derive, the List's query, the chart's window,
 // a store's slot ...); ONE task lives on a channel at a time. task(channel, key, url) sends the ask now with a job id the server binds
-// for the request's life (serve._get); a new key on the channel aborts the fetch in flight and tells the server to stop (/cancel: its
+// for the request's life (serve._get); a new key on the channel aborts the fetch in flight and tells the server to stop (cancelJob, a POST: its
 // loop dies at its next check) before the new ask goes out - no settle hold, no grace. A reply {aborted} is the server's word that it
 // stopped: dropped, never kept.
 // THE TRANSPORT KEEPS ITS OWN MEMORY (2026-11-02, state is marked explicitly): its job and task counters, its connections in
 // flight, its queue and its poll live in its own scope - no need, derivation or view can name them; what it serves is its API below and
 // the state it writes (_chanErr, the stores' entries). The pane an ask is for is the asking need's own (app/core.js: asking, needPane).
-const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task, taskLayer, pageOpens } = (() => {
+const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task, taskLayer, pageOpens, cancelJob } = (() => {
   let jobN = 0, taskN = 0, heavyN = 0, progTimer = null;   // the page life's job ids and task ids, the heavy asks in flight, the poll's timer
   const progW = new Map();                         // ONE PROGRESS POLL FOR EVERY JOB: job -> handler(p); one fetch every 300 ms asks /progress?jobs= for all of them (a poll per job spent the browser's six connections beside the heavy asks)
   const tasks = {};                                // channel -> { key, job, ctrl, promise, heavy, queued }
@@ -1510,7 +1510,10 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
     drop(channel);
     if (t.queued) { t.queued = false; t.settle({ aborted: true }); return; }
     try { t.ctrl.abort(); } catch (x) {}
-    askServer("/cancel?job=" + t.job, { of: t.of }).catch(() => {});   // waited on by the stopped ask's waiter (a hold of it is said where that ask's was)
+    cancelJob(t.job, t.of).catch(() => {});
+  }
+  function cancelJob(job, of) {                      // THE PAGE'S ONE CANCEL: a write, so a POST (A GET CHANGES NOTHING, serve.py WRITES); kept alive, it arrives even when the page is being left, as its goodbye does -> the server's reply {ok, at: the moment it arrived}
+    return askServer("/cancel?job=" + job, { method: "POST", keepalive: true, of });
   }
   function taskFlying(channel, key) { const t = tasks[channel]; return !!t && t.key === key; }   // this ask already in flight on its channel (its landing is attached once)
   function task(channel, key, url, opts) {           // -> { key, job, ctrl, promise }: the promise lands the reply, or { aborted: true } when superseded (never a throw for our own abort)
@@ -1544,7 +1547,7 @@ const { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task,
     return me;
   }
   function taskLayer() { return { heavy: heavyN, queued: queue.slice(), tasks: { ...tasks } }; }   // the layer as it stands, read: the ring's frame and the suite's notes
-  return { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task, taskLayer, pageOpens };
+  return { newJob, progWatch, progUnwatch, taskTouch, taskCancel, taskFlying, task, taskLayer, pageOpens, cancelJob };
 })();
 onUnasked = taskCancel;                            // a channel no need asks any more: its task stopped at once
 function askAgain(channel) {                       // THE ASK AGAIN: an error that stands at its address (the server did not say it passes) is asked again only by the button - its answer dropped (the asker's forget) and the need that reads the address asks it once, through task, cancelled and cancelling like any ask

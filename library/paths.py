@@ -195,7 +195,7 @@ def why_unknown():
 
 def ask_landing(port, what, body=b""):
     """THE ONE ASK OF A SERVER'S LANDING DOOR (/landing?<what> on the machine's own address): a POST, as serve.py answers it (its do_POST
-    alone - a GET there is a 404). landing._landing is this same ask from the layer above, and asks through it. -> its json."""
+    alone - a GET there is refused 405, Allow: POST). landing._landing is this same ask from the layer above, and asks through it. -> its json."""
     import json
     import urllib.request
     q = urllib.request.Request("http://127.0.0.1:%d/landing?%s" % (int(port), what), method="POST", data=body)
