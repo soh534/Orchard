@@ -15,7 +15,9 @@ Now ONE process owns it: `python app/gateway.py --own`, the supervisor's gateway
                 vendor's (root\\conf.orchard.yaml), with its console in a FILE (.local/ibkr/gateway-java.log), so it outlives this process.
                 A listener not started so - another command line, a settings file other than the code's now, or one written after it was
                 born - is not adopted: it is replaced (not_ours). Once each gateway answers, the owner asks it through every non-loopback
-                address of this machine and the gateway must refuse that peer (answers_only_here): the fact's only_here. THE GATEWAY IS THE PROCESS
+                address of this machine and the gateway must refuse that peer (answers_only_here): the fact's only_here. While it does
+                not, the machine's layer is read behind the checks every MACHINE_EVERY_S (machine_layer: library/let_in.py, whether this
+                computer's firewall keeps other computers out at the port for the program that listens). THE GATEWAY IS THE PROCESS
                 LISTENING ON ITS PORT, derived at every check and never recorded for a decision: the owner that comes next adopts
                 whatever answers there - a supervisor restart costs no login - and a listener born after the recorded session
                 became authenticated cannot hold that session, so the generation moves. A gateway that answers nothing for
@@ -78,6 +80,7 @@ LOGIN_GAP_S = 60.0                                    # never two logins closer 
 BACKOFF_S = (60.0, 120.0, 300.0, 600.0, 900.0)        # after the n-th failed login in a row
 START_GRACE_S = 120.0                                 # a gateway just started gets this long to answer before a miss counts
 DOWN_MISSES = 10                                      # checks in a row with nothing answering before the gateway process is replaced (~5 minutes)
+MACHINE_EVERY_S = 120.0                               # the machine's layer is read again this often while the gateway's own layer says NOT (one read MEASURED 2026-12-19: 4.7-6.6 s, ~5 s of one core in its PowerShell, behind the check)
 
 
 def say(msg):
@@ -332,6 +335,34 @@ def _ws_from(address, port, timeout=8):
 ASKS = {"the status": _ask_from, "the websocket": _ws_from}
 
 
+def machine_layer(listener, asked=None):
+    """THE MACHINE'S LAYER for the gateway: whether this computer lets another computer in at the gateway's port for THE PROGRAM THAT
+    LISTENS there - the listener's own image (procs.program), read as of this read - (library/let_in.py, read-only) -> {"kept_out": True |
+    False | None, "words", "secs"}. No listener, or one whose image cannot be read, is not known: never kept out. asked: the rig's."""
+    import let_in
+    if listener is None:
+        return {"kept_out": None, "words": "no process listens at the gateway's port: the program that listens is not known", "secs": 0.0}
+    prog = procs.program(listener)
+    if not prog:
+        return {"kept_out": None, "words": "the program of the process listening at the gateway's port (%s) could not be read" % procs.said(listener), "secs": 0.0}
+    return (asked or let_in.asked)(brokers.GATEWAY_PORT, prog)
+
+
+def _behind(fn):
+    """fn run on a thread of its own -> a Future: the owner's check never waits on it (a daemon: an owner that exits leaves it)."""
+    import concurrent.futures
+    import threading
+    fut = concurrent.futures.Future()
+
+    def run():
+        try:
+            fut.set_result(fn())
+        except BaseException as ex:
+            fut.set_exception(ex)
+    threading.Thread(target=run, daemon=True, name="the machine's layer").start()
+    return fut
+
+
 def write_settings(gw_dir=None, port=None):
     """The code's file written from the vendor's, at a start: the path, or Unreadable raised before anything is written."""
     gw = Path(gw_dir or GW_DIR)
@@ -530,12 +561,15 @@ class Owner:
     """The owner's state and effects. Every effect is injected so the rig runs it on a constructed gateway; --own wires the real ones.
     Every process crosses as a Proc: listener_fn() the port's listener (or None), running_fn(p) whether p runs as itself, born_fn(p)
     its birth on the wall clock (epoch seconds - the clock `now` and since_epoch are read from), start_fn() the launch, stop_fn([Proc]),
-    judge_fn(p) None when the listener runs on the code's settings, else why not (not_ours), seen_fn() what answers_only_here saw."""
+    judge_fn(p) None when the listener runs on the code's settings, else why not (not_ours), seen_fn() what answers_only_here saw,
+    machine_fn(p) the machine's layer for the listener p (machine_layer), behind(fn) -> a Future of fn run where the check does not wait (_behind)."""
 
-    def __init__(self, status_fn, listener_fn, running_fn, born_fn, start_fn, stop_fn, login_fn, reinit_fn, tickle_fn, judge_fn, seen_fn, log=say, fact=None, write_fn=None):
+    def __init__(self, status_fn, listener_fn, running_fn, born_fn, start_fn, stop_fn, login_fn, reinit_fn, tickle_fn, judge_fn, seen_fn, machine_fn, log=say, fact=None, write_fn=None, behind=None):
         self.status_fn, self.listener_fn, self.running_fn, self.born_fn = status_fn, listener_fn, running_fn, born_fn
         self.start_fn, self.stop_fn, self.login_fn, self.reinit_fn, self.tickle_fn = start_fn, stop_fn, login_fn, reinit_fn, tickle_fn
-        self.judge_fn, self.seen_fn = judge_fn, seen_fn
+        self.judge_fn, self.seen_fn, self.machine_fn, self.behind = judge_fn, seen_fn, machine_fn, behind or _behind
+        self.reading = None                               # THE READ OF THE MACHINE'S LAYER under way or ended and not taken: {"for": the gateway (Proc) it was asked for, "began": the check's clock, "job": its Future}
+        self.last_read = None                             # (the gateway, when) the last read for it began: the next for that gateway begins MACHINE_EVERY_S after
         self.judged = None                                # the listener last judged to run on the code's settings (this owner's memory: every owner judges anew)
         self.log = log
         self.write_fn = write_fn or S.write
@@ -592,6 +626,50 @@ class Owner:
         self.f["only_here"] = seen
         self.log("owner: the gateway answers this computer only: %s" % seen["words"])
 
+    def _see_machine(self, now):
+        """THE MACHINE'S LAYER, read while the gateway's own says NOT (only_here seen False) and only then, for THE GATEWAY ONLY_HERE IS OF
+        (the listener judged): a read is a fact of (the gateway it was asked for, the moment it began), kept together in self.reading, and its
+        answer is taken into only_here's "machine" - stamped with that read's own beginning - only when it was asked for that gateway. Begun
+        behind the check (it never waits on it), at once for a gateway seen anew and then every MACHINE_EVERY_S, one at a time per gateway seen;
+        its answer taken at the first check after it ends - so a firewall rule given clears the alert within MACHINE_EVERY_S + CHECK_S, and one
+        removed raises it again as soon. A read for another gateway (one seen before, under way or ended and not taken) is never this one's
+        answer: it is dropped at once and this gateway's read begins - its thread is left to end beside the new one, which it does within
+        let_in.ENDS_WITHIN_S (its PowerShell is ended at READ_TIMEOUT_S), so at most two reads run, and only while a gateway is replaced: waiting
+        for it instead would hold the new gateway's "not read yet" past its bound. A READ BEGUN ENDS IN AN ANSWER WITHIN let_in.ENDS_WITHIN_S:
+        one still under way then is not known, said (an alert), and no second read for the same gateway begins beside it - so "not read yet"
+        (no "machine") stands at most ENDS_WITHIN_S + CHECK_S, and an answer read before stands at most as long past its next read's begin."""
+        import let_in
+        oh = self.f.get("only_here")
+        if not oh or oh.get("seen") is not False or self.judged is None:
+            return
+        gw = self.judged
+        if self.reading is not None and self.reading["for"] != gw:
+            self.log("owner: a read of this computer's own layer for %s is dropped - the gateway is %s now" % (procs.said(self.reading["for"]), procs.said(gw)))
+            self.reading = None
+        last = self.last_read[1] if self.last_read is not None and self.last_read[0] == gw else None
+        if self.reading is None and (last is None or now - last >= MACHINE_EVERY_S):
+            self.reading = {"for": gw, "began": now, "job": self.behind(lambda: self.machine_fn(gw))}
+            self.last_read = (gw, now)
+        r = self.reading
+        if r is None:
+            return
+        if not r["job"].done():
+            if now - r["began"] >= let_in.ENDS_WITHIN_S and not (oh.get("machine") or {}).get("unended"):
+                oh["machine"] = {"kept_out": None, "unended": True, "read": stamp(r["began"]),
+                                 "words": "this computer's firewall was not read: the read begun %s did not end within %d s" % (stamp(r["began"]), let_in.ENDS_WITHIN_S)}
+                self.log("owner: this computer's own layer: %s" % oh["machine"]["words"])
+            return
+        self.reading = None
+        try:
+            m = dict(r["job"].result())
+        except Exception as ex:
+            m = {"kept_out": None, "words": "this computer's firewall could not be read (%s: %s)" % (type(ex).__name__, str(ex)[:200])}
+        m["read"] = stamp(r["began"])
+        was = oh.get("machine")
+        oh["machine"] = m
+        if was is None or was.get("kept_out") != m.get("kept_out"):
+            self.log("owner: this computer's own layer: %s (read in %ss)" % (m.get("words"), m.get("secs", "?")))
+
     # -- the start: adopt what answers on the port when it runs on the code's settings, or the one decision
     def begin(self, now):
         st = self.status_fn()
@@ -621,6 +699,7 @@ class Owner:
             self.log("owner: no gateway answers - %s" % (why or action))
             self._apply(action, why, st, now)
         self._see(st, held)
+        self._see_machine(now)
         self.write()
 
     # -- one check
@@ -631,6 +710,7 @@ class Owner:
             self.write()
             return "restart"
         self._see(st, held)
+        self._see_machine(now)
         action = "none"
         for _ in range(3):                                # a lost session is acted on in the same check (reinit or login), not 30 s later
             action, why = decide(st, self.f, now)
@@ -743,7 +823,7 @@ def own():
     if other is not None:
         say("not started: " + S.owner_words(other)); sys.exit(2)
     o = Owner(live_status, lambda: (procs.port_owners(brokers.GATEWAY_PORT) or [None])[0], procs.running, procs.born_at, lambda: start_java(say), lambda ends: stop_java(ends, brokers.GATEWAY_PORT, say),
-              lambda: do_login(say), lambda: reinit(say), lambda: tickle(say), judge, lambda: answers_only_here(brokers.GATEWAY_PORT), say, fact=f)
+              lambda: do_login(say), lambda: reinit(say), lambda: tickle(say), judge, lambda: answers_only_here(brokers.GATEWAY_PORT), machine_layer, say, fact=f)
     born = procs.head(ROOT)
     o.begin(time.time())
     say("owner up (%s, code %s): %s" % (o.f["owner"], (born or "?")[:7], S.phrase(dict(o.f, age_s=0))))
@@ -809,6 +889,38 @@ class _World:
         self.commands = {self.listener: RIG_COMMAND} if pid else {}     # each listener's command line; the listener here runs on the code's settings
         self.held, self.written = RIG_SETTINGS, born - 1                # the code's file as it lies, and its last write
         self.seen = {"seen": True, "words": "seen: refused"}; self.sees = 0
+        self.firewall = {"kept_out": False, "words": "on Public networks the rule 'Java(TM) Platform SE binary' lets this program in", "secs": 2.5}
+        self.machine_reads = 0; self.hold = False; self.held_jobs = []; self.machine_for = []
+
+    def machine(self, p):
+        self.machine_reads += 1
+        self.machine_for.append(p)
+        if isinstance(self.firewall, Exception):
+            raise self.firewall
+        return dict(self.firewall)
+
+    def behind(self, fn):                                               # the rig's thread: at once, or held until the rig ends it (hold)
+        import concurrent.futures
+
+        class Held(concurrent.futures.Future):                         # A HELD READ REFUSES TO BE WAITED ON: a check that waits on it fails at once, never hangs the rig
+            def result(self, timeout=None):
+                if not self.done():
+                    raise AssertionError("the check waited on the machine's read while it was under way")
+                return super().result(timeout)
+
+            def exception(self, timeout=None):
+                if not self.done():
+                    raise AssertionError("the check waited on the machine's read while it was under way")
+                return super().exception(timeout)
+        fut = Held() if self.hold else concurrent.futures.Future()
+        if self.hold:
+            self.held_jobs.append((fut, fn))
+            return fut
+        try:
+            fut.set_result(fn())
+        except Exception as ex:
+            fut.set_exception(ex)
+        return fut
 
     def judge(self, p):
         return not_ours(self.commands.get(p), self.born(p), RIG_COMMAND, self.held, RIG_SETTINGS, self.written)
@@ -887,7 +999,7 @@ def _selftest():
         written.append(dict(f))
 
     def owner(w, fact=None, running_fn=None):
-        return Owner(w.status, w.port_owner, running_fn or w.alive, w.born, w.start, w.stop, w.login, w.reinit, w.tickle, w.judge, w.see, quiet, fact=fact, write_fn=keep)
+        return Owner(w.status, w.port_owner, running_fn or w.alive, w.born, w.start, w.stop, w.login, w.reinit, w.tickle, w.judge, w.see, w.machine, quiet, fact=fact, write_fn=keep, behind=w.behind)
 
     def run(o, w, t0, seconds):
         t = t0
@@ -1125,6 +1237,81 @@ def _selftest():
         and S.summary(dict(o.f, epoch=time.time(), age_s=0))["only_here"]["seen"] is False, o.f.get("only_here"))
     w = _World(up=False, pid=None); o = owner(w); o.begin(T0)
     chk("...nothing is seen of a gateway not answering yet", w.sees == 0 and o.f["only_here"] is None, (w.sees, o.f.get("only_here")))
+    # 14. THE MACHINE'S LAYER (2026-12-19): read while the gateway's own says NOT, at MACHINE_EVERY_S, behind the check
+    oth = lambda o_: S.others(o_.f.get("only_here"))
+    w = _World(pid=608); w.seen = s_ws; o = owner(w, fact=rec(generation=4)); o.begin(T0)
+    chk("THE MACHINE'S LAYER: the gateway's NOT and the firewall letting in - read at once, the fact says so, others NOT kept out naming the rule",
+        w.machine_reads == 1 and o.f["only_here"]["machine"]["kept_out"] is False and oth(o)["kept_out"] is False and "'Java(TM) Platform SE binary'" in oth(o)["words"]
+        and o.f["only_here"]["machine"]["read"] == stamp(T0), (w.machine_reads, o.f["only_here"].get("machine"), oth(o)))
+    t = run(o, w, T0, MACHINE_EVERY_S * 3)
+    chk("...each read is asked for the listener of the check that began it", w.machine_for and set(w.machine_for) == {w.listener}, w.machine_for)
+    chk("...read again every MACHINE_EVERY_S, no oftener (%d reads in %ds)" % (w.machine_reads, MACHINE_EVERY_S * 3), w.machine_reads == 4, w.machine_reads)
+    w.firewall = {"kept_out": True, "words": "on Public networks the rule 'Orchard: this computer only' blocks the port", "secs": 2.5}
+    t0_ = t; t = run(o, w, t, MACHINE_EVERY_S + CHECK_S)
+    chk("...the rule given: within one cadence the firewall keeps others out - no alert, the words saying which layer",
+        oth(o)["kept_out"] is True and "kept out by this computer's firewall" in oth(o)["words"] and "'Orchard: this computer only'" in oth(o)["words"], (t - t0_, oth(o)))
+    w.firewall = {"kept_out": False, "words": "on Public networks the rule 'Java(TM) Platform SE binary' lets this program in", "secs": 2.5}
+    t = run(o, w, t, MACHINE_EVERY_S + CHECK_S)
+    chk("...the rule removed: within one cadence NOT again", oth(o)["kept_out"] is False and "NOT kept out" in oth(o)["words"], oth(o))
+    w.firewall = PermissionError("Access is denied")
+    t = run(o, w, t, MACHINE_EVERY_S + CHECK_S)
+    chk("...a read that raises is not known, in its words - never kept out", oth(o)["kept_out"] is False and o.f["only_here"]["machine"]["kept_out"] is None and "Access is denied" in oth(o)["words"], oth(o))
+    w = _World(pid=609); o = owner(w, fact=rec(generation=4)); o.begin(T0); run(o, w, T0, 3600)
+    chk("...the gateway's own layer refusing everyone: the machine's is never read (an hour of checks)", w.machine_reads == 0 and "machine" not in o.f["only_here"] and oth(o)["kept_out"] is True, (w.machine_reads, o.f["only_here"]))
+    import let_in
+    w = _World(pid=610); w.seen = s_ws; w.hold = True; o = owner(w, fact=rec(generation=4)); o.begin(T0)
+    t = run(o, w, T0, (let_in.ENDS_WITHIN_S - 1) // CHECK_S * CHECK_S)     # every check before the bound
+    unread = oth(o)
+    chk("...a read under way never holds the check (its held read fails a check that waits on it): the checks go on (tickles), no second read "
+        "begins beside it, and NOT READ YET is not known yet - no alert", len(w.held_jobs) == 1 and w.machine_reads == 0 and w.tickles >= 1
+        and "machine" not in o.f["only_here"] and unread["kept_out"] is None and "being read" in unread["words"], (len(w.held_jobs), w.tickles, unread, o.f["only_here"]))
+    t = run(o, w, t, CHECK_S)
+    chk("...NOT READ YET CANNOT OUTLAST ITS BOUND: a read still under way at let_in.ENDS_WITHIN_S (%ds) is not known at the first check after it - the alert, "
+        "in its words - and still no second read beside it" % let_in.ENDS_WITHIN_S,
+        oth(o)["kept_out"] is False and o.f["only_here"]["machine"]["kept_out"] is None and "did not end within" in oth(o)["words"] and len(w.held_jobs) == 1, (oth(o), len(w.held_jobs)))
+    w.firewall = {"kept_out": True, "words": "kept out", "secs": 2.5}
+    fut_, fn_ = w.held_jobs.pop(); fut_.set_result(fn_())
+    run(o, w, t, CHECK_S)
+    chk("...its answer taken at the first check after it ends", oth(o)["kept_out"] is True and len(w.held_jobs) == 0, (oth(o), len(w.held_jobs)))
+    # A READ IS OF THE GATEWAY IT WAS ASKED FOR: another listener on the code's command takes the port while a read for the first is held
+    # under way (A) or has ended and is not taken yet (B) - by a check (step) and by the start's own path (begin)
+    def moved_while_read(enter, ended):
+        w = _World(pid=700); w.seen = s_ws; w.hold = True; o = owner(w, fact=rec(generation=4)); o.begin(T0)
+        if ended:
+            w.held_jobs[0][0].set_result({"kept_out": True, "words": "kept out (asked for 700)", "secs": 2.5})
+        w.listener = procs.Proc(701, T0 + 10); w.running |= {w.listener}; w.commands[w.listener] = RIG_COMMAND
+        w.held, w.written = RIG_SETTINGS, w.listener.born - 0.5
+        try:
+            getattr(o, enter)(T0 + 30)
+        except Exception as ex:
+            return w, o, "%s: %s" % (type(ex).__name__, ex)
+        return w, o, None
+    for enter in ("step", "begin"):
+        w, o, crash = moved_while_read(enter, ended=False)
+        oh_ = o.f.get("only_here") or {}
+        chk("A READ IS OF ITS GATEWAY (%s), A: a read for the listener before still under way when another is seen - no crash; the read for the one "
+            "seen begins at once, the one before is dropped; not read yet, no alert" % enter, crash is None and oh_.get("gateway") == procs.said(w.listener)
+            and "machine" not in oh_ and len(w.held_jobs) == 2 and S.others(oh_)["kept_out"] is None, (crash, oh_, len(w.held_jobs)))
+        if crash is None and len(w.held_jobs) == 2:
+            fut_, fn_ = w.held_jobs[1]; fut_.set_result(fn_())
+            o.step(T0 + 60)
+            chk("...the new read was asked for the listener seen, and its answer is taken stamped with its own beginning",
+                w.machine_for == [w.listener] and o.f["only_here"].get("machine", {}).get("read") == stamp(T0 + 30) and S.others(o.f["only_here"])["kept_out"] is False,
+                (w.machine_for, o.f["only_here"].get("machine")))
+        w, o, crash = moved_while_read(enter, ended=True)
+        oh_ = o.f.get("only_here") or {}
+        chk("A READ IS OF ITS GATEWAY (%s), B: a read for the listener before ended and not taken when another is seen - never the new one's "
+            "answer: no 'machine', the read for the one seen begun at once" % enter, crash is None and oh_.get("gateway") == procs.said(w.listener)
+            and "machine" not in oh_ and len(w.held_jobs) == 2 and S.others(oh_)["kept_out"] is None, (crash, oh_, len(w.held_jobs)))
+    me_ = procs.me(); asked_ = []
+    m_me = machine_layer(me_, asked=lambda port, prog: asked_.append((port, prog)) or {"kept_out": True, "words": "x", "secs": 0.0})
+    m_gone, m_none = machine_layer(procs.Proc(me_.pid, me_.born + 1), asked=lambda port, prog: asked_.append(prog)), machine_layer(None, asked=lambda port, prog: asked_.append(prog))
+    chk("THE PROGRAM JUDGED IS THE LISTENER'S OWN IMAGE (procs.program): asked at the gateway's port for that very program; no listener, or one whose "
+        "image cannot be read (its pid under another moment), is not known and nothing is asked", asked_ == [(brokers.GATEWAY_PORT, procs.program(me_))] and m_me["kept_out"] is True
+        and m_gone["kept_out"] is None and "could not be read" in m_gone["words"] and m_none["kept_out"] is None and "no process listens" in m_none["words"], (asked_, m_gone, m_none))
+    w = _World(pid=611); w.seen = s_ws; o = owner(w, fact=rec(generation=4)); o.begin(T0)
+    keep(o.f)
+    chk("...the fact with the machine's layer is one the session fact holds (written as the real write writes it)", written[-1]["only_here"]["machine"]["kept_out"] is False, written[-1].get("only_here"))
     chk("THE RIG LEFT THE STATE IT WAS STARTED ON UNTOUCHED: its rounds folder (each word's bytes, or its absence) is as it was at the rig's first line",
         rounds.held(started_on) == left, (left, rounds.held(started_on)))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")

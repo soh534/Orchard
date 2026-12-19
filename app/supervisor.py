@@ -96,7 +96,7 @@ GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "
              "app/trader.py --selftest", "app/serve.py --selftest", "app/refresh.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/holding.py", "library/signal_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/scratch.py", "library/releases.py", "library/sec.py", "library/settings.py", "app/public_rig.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py", "library/keeper.py",
              "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/fundq.py", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", "library/modes.py", "library/rounds.py", ".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest", "app/review.py --selftest", "app/machine_page.py --selftest", "app/moment_rig.py --routes", "library/supervisor_doing.py", "app/research.py --selftest",
              "library/breadth.py", "library/rank.py", "library/answered.py", "library/costs.py", "library/picks.py", "library/tape.py", "app/provision.py --selftest",
-             "library/asker.py --selftest", "app/asker_rig.py")
+             "library/asker.py --selftest", "app/asker_rig.py", "library/let_in.py")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
 PY = str(_VENV) if _VENV.exists() else sys.executable
 MODES = {                                             # THE SUPERVISOR RUNS ONLY WHEN ASKED TO RUN: every word it knows; the real run is --run, never the absence of a word
@@ -2125,6 +2125,22 @@ class Standing(dict):
         self.unread |= other.unread
 
 
+def firewall_command():
+    """THE ONE COMMAND THAT CLOSES THIS MACHINE'S PORTS TO OTHER COMPUTERS, for the owner to run as administrator: an inbound block rule for
+    every port an Orchard of this machine listens at - the gateway's, the supervisor's, the app's, the standing proving server's, the dev
+    server's - each from its owner. The code never runs it: a firewall rule is the owner's setting alone."""
+    import proving as _pv
+    ports = (brokers.GATEWAY_PORT, paths.SUPERVISOR_PORT, SERVER_PORT, _pv.PORT, DEV_PORT)
+    return 'New-NetFirewallRule -DisplayName "Orchard: this computer only" -Direction Inbound -Protocol TCP -LocalPort %s -Action Block -Profile Any' % ",".join(str(p_) for p_ in ports)
+
+
+def gateway_reached_words(words):
+    """The alert's words: what reaches the gateway, then what to do - the one command, as administrator - and that it clears by itself."""
+    return ("Other computers on this network can reach the signed-in IBKR gateway: %s. The gateway's own settings cannot close its stream; "
+            "only this computer's firewall can. Open PowerShell as administrator (right-click Start, then Terminal (Admin)) and run: %s "
+            "- this alert then clears by itself within a few minutes." % (words, firewall_command()))
+
+
 def toast(title, body):
     """THE WINDOWS POP-UP: an alert for the owner on the desktop, no mail account - a notification through Windows' own toast API, from
     Windows PowerShell hidden in the background (nothing to install, no console flashes, never blocks the tick). Returns whether it was
@@ -2568,9 +2584,9 @@ class Supervisor:
             else:
                 ev.add(src, {})
         import rounds
-        oh = (self.gateway or {}).get("only_here")
-        ev.add("the gateway's door", ({"gateway answers other computers": Alert(oh["words"], SESSIONS, "the gateway's door")} if oh and oh.get("seen") is False else {})
-               if self.gateway is not None else None)   # THE GATEWAY ANSWERS THIS COMPUTER ONLY, seen by its owner (gateway.answers_only_here): a NOT is an alert while the fact says so
+        oth = (self.gateway or {}).get("others")
+        ev.add("the gateway's door", ({"gateway answers other computers": Alert(gateway_reached_words(oth["words"]), OWNER, "the gateway's door")} if oth and oth.get("kept_out") is False else {})
+               if self.gateway is not None else None)   # OTHER COMPUTERS CANNOT REACH THE SIGNED-IN GATEWAY when either layer keeps them out (session.others): neither derived is the owner's alert - only the owner's firewall rule closes it - while the fact says so
         ev.add("the rounds", {"%s failing" % name: Alert(why, SESSIONS, "the rounds") for name, why in rounds.failing().items()})   # A LOOP'S ROUND IS SAID: every looping child's failing round, at once, until one passes (rounds.said)
         import refresh
         why = refresh.failing()
@@ -2791,7 +2807,7 @@ function render(d) {
   document.getElementById("side").innerHTML =
     `<div><span class="k">disk</span> ${d.disk && d.disk.free != null ? (d.disk.free / 1e9).toFixed(0) + ' GB free · ' + (d.disk.need == null ? 'no laying yet' : 'the keeper makes room under ' + (d.disk.need / 1e9).toFixed(1) + ' GB, the last laying\'s') + ' · ' + (d.disk.held / 1e9).toFixed(1) + ' GB of world files no release reads' + (d.disk.files && d.disk.files.length ? ' <small>' + esc(d.disk.files.join(", ")) + '</small>' : '') : esc((d.disk || {}).error || 'not read yet')}</div>` +
     `<div><span class="k">IBKR session</span> ${gw ? '<span class="' + (gw.authenticated ? 'ok' : (gw.up ? 'warn' : 'bad')) + '">' + esc(gw.word || '?') + '</span>' + (gw.error ? ' ' + esc(gw.error) : '') : '?'}</div>` +
-    (gw && gw.owner ? `<div><span class="k">IBKR gateway</span> ${gw.only_here ? '<span class="' + (gw.only_here.seen === false ? 'bad' : 'ok') + '">answers this computer only: ' + esc(gw.only_here.words) + '</span>' : '<span class="warn">answers this computer only: not seen yet</span>'}</div>` : '') +
+    (gw && gw.owner && gw.others ? `<div><span class="k">IBKR gateway</span> <span class="${gw.others.kept_out === true ? 'ok' : (gw.others.kept_out === false ? 'bad' : 'warn')}">other computers ${gw.others.kept_out === true ? 'kept out' : (gw.others.kept_out === false ? 'NOT kept out' : 'kept out? not known yet')}: ${esc(gw.others.words)}</span></div>` : '') +
     `<div><span class="k">trader</span> ${d.trader ? ((d.trader.stale ? '<span class="bad">SILENT - last round ' : '<span class="ok">round ') + esc(d.trader.phase) + ' ' + ago(d.trader.age_s) + ' ago</span> · ' + esc(d.trader.t || '-') + ' · ' + esc(Object.entries(d.trader.books || {}).filter(([k, v]) => !k.endsWith(':sync') || v).map(([k, v]) => k + ' ' + v).join(', ') || 'nothing to say')) : '<span class="warn">no round yet</span>'}</div>` +
     (d.books || []).map(b => `<div><span class="k">book</span> <b>${esc(b.name)}</b> <span class="${b.status === 'running' ? 'ok' : (b.status === 'halted' ? 'bad' : 'warn')}">${esc(b.status)}</span>${b.reason ? ' ' + esc(b.reason) : ''} · through ${esc(b.last_t || '?')} · ${Object.keys(b.positions || {}).length ? Object.entries(b.positions).map(([k, v]) => esc(k) + ' ' + esc(v)).join(", ") : 'flat'}</div>`).join("");
   document.getElementById("kids").innerHTML = "<tr><th>child</th><th>state</th><th>pid</th><th>up</th><th>restarts</th><th>last exit</th></tr>" + d.children.map(k =>
@@ -3212,14 +3228,31 @@ def _ends_rig(check, tmp, slog):
           "a paused child's start): its first sync says nothing and forgets nothing - the halted book, read at once, not popped again",
           said()[n0:] == [] and set(born_keys) <= told() and popped == [] and {"the queue's look", "the code duty's look", "the fetch", "the probe", "rigkid's start"} <= ev0.unread
           and "the book rig_owner" not in ev0.unread and "book rig_owner halted" in ev0, (said()[n0:], sorted(told()), sorted(ev0.unread), popped))
-    sup.gateway = {"owner": "1@2", "only_here": {"seen": False, "words": "NOT - asked through this computer's other addresses, the gateway did not refuse: 192.0.2.6: answered 401"}}
+    from brokers import session as S_
+    nt_ = {"seen": False, "words": "NOT - asked through this computer's other addresses, the gateway did not refuse: the websocket from 192.0.2.6: answered 101 Switching Protocols"}
+    fact_ = lambda oh, age=0: S_.summary({"owner": "1@2", "only_here": oh, "epoch": time.time(), "age_s": age})
+    sup.gateway = fact_(dict(nt_, machine={"kept_out": False, "words": "this computer's firewall lets other computers in at port 5000: on Public networks the rule 'Java(TM) Platform SE binary' lets this program in", "read": "t"}))
     ev_g = sup.active_events()
-    sup.gateway = dict(sup.gateway, only_here={"seen": True, "words": "seen: the gateway refused this computer's own asks through 192.0.2.6"})
+    sup.gateway = fact_(nt_)
+    ev_u = sup.active_events()
+    sup.gateway = fact_(nt_, age=S_.STALE_S + 1)
+    ev_q = sup.active_events()
+    sup.gateway = fact_(dict(nt_, machine={"kept_out": None, "words": "this computer's firewall could not be read", "read": "t"}))
+    ev_n = sup.active_events()
+    sup.gateway = fact_(dict(nt_, machine={"kept_out": True, "words": "on Public networks the rule 'Orchard: this computer only' blocks the port", "read": "t"}))
+    ev_k = sup.active_events()
+    sup.gateway = fact_({"seen": True, "words": "seen: the gateway refused this computer's own asks through 192.0.2.6"})
     ev_s = sup.active_events()
     sup.gateway = None
-    check("THE GATEWAY ANSWERS THIS COMPUTER ONLY, SEEN: its owner's NOT is an alert in its words, the machine's; seen, none; the session fact not read yet, its source unread",
-          ev_g.get("gateway answers other computers") is not None and ev_g["gateway answers other computers"].to == SESSIONS and "192.0.2.6: answered 401" in ev_g["gateway answers other computers"]
-          and "gateway answers other computers" not in ev_s and "the gateway's door" not in ev_s.unread and "the gateway's door" in ev0.unread, (sorted(ev_g), sorted(ev_s), sorted(ev0.unread)))
+    a_ = ev_g.get("gateway answers other computers")
+    check("OTHER COMPUTERS REACH THE GATEWAY - the owner's alert, through the fact's one reading: the gateway's NOT with the firewall letting in, naming the rule, the one command to run as "
+          "administrator in its words; the firewall not known, the alert too, and its first read under way while the owner speaks none (not known yet), once the owner is silent the alert; kept out by the firewall, none; the gateway refusing, none; the session fact not read yet, its source unread",
+          a_ is not None and a_.to == OWNER and "'Java(TM) Platform SE binary'" in a_ and "websocket from 192.0.2.6" in a_ and "administrator" in a_
+          and firewall_command() in a_ and firewall_command() == 'New-NetFirewallRule -DisplayName "Orchard: this computer only" -Direction Inbound -Protocol TCP -LocalPort 5000,8700,8770,8780,8790 -Action Block -Profile Any'
+          and "gateway answers other computers" not in ev_u and "the gateway's door" not in ev_u.unread and "gateway answers other computers" in ev_q and "went silent" in ev_q["gateway answers other computers"]
+          and "gateway answers other computers" in ev_n and "could not be read" in ev_n["gateway answers other computers"]
+          and "gateway answers other computers" not in ev_k and "the gateway's door" not in ev_k.unread and "gateway answers other computers" not in ev_s and "the gateway's door" not in ev_s.unread
+          and "the gateway's door" in ev0.unread, (sorted(ev_g), str(a_), sorted(ev_k), sorted(ev_s), sorted(ev0.unread)))
     code.fetch()                                          # one fetch fails: a failure begun before this supervisor was born, of a length not known
     sup.probe.tick(now=1000.0)                            # one silence: the run it continues is not known
     code._from_queue()                                    # THE QUEUE'S FIRST LOOK: both tips still held

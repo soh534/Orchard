@@ -15,6 +15,7 @@ nothing outside this module can: every fact below takes or gives a Proc, carried
   port_owners(port)    the processes listening on a TCP port (the OS's own table of listeners), [Proc], [] when none or the table cannot be asked
   listens(p)           the TCP ports a process listens on, from the same table - [port], [] when it listens on none or is not running as itself
   command(p)           the command line it was started with, only while it is that process; born_at(p) its birth on the wall clock (epoch seconds)
+  program(p)           the program it runs: the full path of its image, only while it is that process (None for anyone else)
   tree(p)              the process and every descendant, read from the system's own table now (Windows: a ToolHelp snapshot and each
                        process's own creation time; elsewhere: ps) - [Proc], the process first, [] when it is not running
   alive(procs)         those of them still running as themselves; kinds(procs) their program names, counted
@@ -362,6 +363,38 @@ def command(p):
         k.CloseHandle(wintypes.HANDLE(h))
 
 
+def program(p):
+    """THE PROGRAM THE PROCESS RUNS: the full path of its image, only while it is that process (read through its own handle, its birth checked
+    on it); None for anyone else, or where the system will not say (Windows: QueryFullProcessImageNameW; elsewhere: /proc/<pid>/exe)."""
+    if not isinstance(p, Proc) or p.born is None:
+        return None
+    if os.name != "nt":
+        try:
+            path = os.readlink("/proc/%d/exe" % p.pid)
+        except OSError:
+            return None
+        return path if running(p) else None
+    from ctypes import wintypes
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = wintypes.HANDLE
+    h = k.OpenProcess(0x1000, False, int(p.pid))                 # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        if _created(k, h) != p.born:
+            return None
+        q = k.QueryFullProcessImageNameW
+        q.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+        q.restype = wintypes.BOOL
+        size = wintypes.DWORD(32768)
+        buf = ctypes.create_unicode_buffer(size.value)
+        if not q(wintypes.HANDLE(h), 0, buf, ctypes.byref(size)):    # 0: the Win32 path
+            return None
+        return buf.value or None
+    finally:
+        k.CloseHandle(wintypes.HANDLE(h))
+
+
 def free_memory():
     """WHAT THE MACHINE CAN STILL HOLD, NOW, in bytes: the least of its free physical memory and its free commit (Windows:
     GlobalMemoryStatusEx) - private memory is charged to the commit and wants the physical memory to stand in. Elsewhere: MemAvailable."""
@@ -489,7 +522,20 @@ def _selftest():
     held_ = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "the-marker-word"])
     hp = of(held_.pid)
     said_ = command(hp)
+    ran_ = program(hp)
     held_.kill(); held_.wait()
+    # THE PROGRAM A PROCESS RUNS IS ITS OWN: the full path of its image, read through its handle while it is that process - the child's, this
+    # interpreter's own file; the same pid under another moment, an ended process and a bare pid say none
+    if not ran_ or os.path.normcase(os.path.realpath(ran_)) != os.path.normcase(os.path.realpath(sys.executable)) or program(hp) is not None \
+            or program(Proc(me().pid, me().born + 1)) is not None or program(os.getpid()) is not None or not os.path.isabs(program(me()) or ""):
+        fails.append("the program a process runs is its own image, read while it is that process: %r %r %r" % (ran_, sys.executable, program(me())))
+    shell = os.environ.get("ComSpec") if os.name == "nt" else "/bin/sh"           # ...and another program's child says that program, not this interpreter
+    if shell and os.path.exists(shell):
+        other = subprocess.Popen([shell], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)   # waits on its input: a process of its own
+        ran_other = program(of(other.pid))
+        other.kill(); other.wait()
+        if not ran_other or os.path.normcase(os.path.realpath(ran_other)) != os.path.normcase(os.path.realpath(shell)):
+            fails.append("another program's process says that program: %r for %r" % (ran_other, shell))
     if not said_ or "the-marker-word" not in said_ or "procs.py" not in (command(me()) or "") or command(Proc(me().pid, me().born + 1)) is not None \
             or command(hp) is not None or command(os.getpid()) is not None:
         fails.append("a command line is its process's own, read while it is that process: %r %r" % (said_, command(me())))
