@@ -35,6 +35,8 @@ import time
 from collections import namedtuple
 from urllib.parse import urlsplit
 
+import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
+
 SAID_EVERY_S = 300                                     # a refusal's line in the log: at most one per (peer, rule) in this long, so a scanner cannot fill the log
 NOT_HERE = "this Orchard answers only the computer it runs on - another device has no way in until a sign-in exists"
 Refused = namedtuple("Refused", "rule words")
