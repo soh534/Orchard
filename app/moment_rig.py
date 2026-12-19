@@ -59,7 +59,8 @@ WEEK_MS = 7 * 86_400_000
 
 # route -> (kind, why, [templates]). {T}: a moment (the k={T} pair dropped for "no moment"), {A}: a start well before every moment,
 # {B}: a moment before EARLY's now, {RES}: each size, {SID}: each security, {SPEC}: a saved strategy over a universe, {BENCH}: SPY's id,
-# {FID}: each company whose filings the stores learned between EARLY and the world's end, {WKEY}: a dealt case born between them.
+# {FID}: each company whose filings the stores learned between EARLY and the world's end, {WKEY}: a dealt case born between them,
+# {KEPT}: a name kept under a ticker a security took between them (T@D: its day the ask's own words).
 RECIPES = {
     "/asks": ("state", "the process's asks and their wall-clock times", ["/asks"]),
     "/wants": ("state", "the cubes and files this process's reads asked for", ["/wants"]),
@@ -106,7 +107,7 @@ RECIPES = {
     "/wderive": ("data", "a measure over a tree's nodes", ["/wderive?set=sp500&win=63&res=1D&b={T}&mb={T}&mwin=-21&mres=1D"]),
     "/ego": ("data", "a name's neighbours at a moment", ["/ego?ticker={SID}&b={T}&res=1D&set=sp500"]),
     "/watchlist": ("state", "the watchlist", ["/watchlist"]),
-    "/own": ("data", "the page's kept names under their records' ids", ["/own?kept={SID}"]),
+    "/own": ("data", "the page's kept names under their records' ids", ["/own?kept={KEPT}"]),
     "/books": ("account", "the trader's books as their ledgers stand now - the trader machine's when this one views", []),
     "/portfolio": ("account", "the broker's account: asking it calls IBKR", []),
     "/events": ("schedule", "the market's announced events: dated ahead, as the feed was learned", ["/events"]),
@@ -124,7 +125,7 @@ UNSTEADY = {"/asks": "the process's own asks: ports and wall-clock times", "/dat
             "/proving": "the code's digest: the change itself", "/vocab": "the room left on the disk", "/quiz?hzn=21": "a round dealt at random",
             "/wallcase?v1=1&v2=1": "a case dealt at random"}
 STORE = {r: "the world" for r, v in RECIPES.items() if v[0] == "data"}   # THE STORE EACH DATA OR SCHEDULE ROUTE ANSWERS FROM (the candles and the facts in the kept world, unless named)
-STORE.update({"/fin": "the quarters", "/fundamentals": "the quarters", "/guidance": "the guidance", "/events": "the events feed", "/predict": "the films and the ledgers"})
+STORE.update({"/own": "the world's labels", "/fin": "the quarters", "/fundamentals": "the quarters", "/guidance": "the guidance", "/events": "the events feed", "/predict": "the films and the ledgers"})
 
 
 def routes():
@@ -227,6 +228,26 @@ def _world_between(early_ms, end_ms):
     return ("a slot ended %s" % XT.wall(ends[-1])) if ends else None
 
 
+def renamed_between(early_ms, end_ms):
+    """A NAME THE WORLD'S END KNOWS AND EARLY COULD NOT: a ticker a security took after EARLY and by the world's end (its stretch's first
+    moment, the record's own), kept under its first day (T@D, identity.permanent_id) - its record's id is another, so /own answers it with
+    that id where the stretch is known and as written where it is not -> (the kept name, the stretch's first moment in ms), or None. Read
+    from the world's records as they stand: each stretch a ticker carried and its labels, in one order."""
+    import dataset_query as dq
+    for m in dq._load()["recs"]:
+        for (lab, t0, _t1), (_lab, a, _b) in zip(m.get("stretches") or [], m.get("labels") or []):
+            if m["t"] != "%s@%s" % (lab, a) and early_ms * 1_000_000 < t0 <= end_ms * 1_000_000:
+                return "%s@%s" % (lab, a), t0 // 1_000_000
+    return None
+
+
+def _labels_between(early_ms, end_ms):
+    got = renamed_between(early_ms, end_ms)
+    if got is None:
+        return None
+    return "the ticker %s taken on %s" % tuple(got[0].split("@"))
+
+
 def _feed_between(early_ms, end_ms):
     import paths
     ev = paths.CACHE_ROOT / "events.json"
@@ -241,7 +262,7 @@ def _films_between(early_ms, end_ms):
     return written_between(films + ledgers, early_ms, end_ms)
 
 
-PROBES = {"the world": _world_between, "the quarters": quarter_between, "the guidance": guidance_between,   # a store -> what of it was born
+PROBES = {"the world": _world_between, "the world's labels": _labels_between, "the quarters": quarter_between, "the guidance": guidance_between,   # a store -> what of it was born
           "the events feed": _feed_between, "the films and the ledgers": _films_between}                     # between EARLY and the world's end, or None
 
 
@@ -337,14 +358,14 @@ def expand(template, ctx, at_ms):
         for sid in sids:
             for tw in ts:
                 p = template
-                own = [ctx["start"], ctx["before"]]
+                own = [ctx["start"], ctx["before"]] + ([ctx["kept_at"]] if "{KEPT}" in template and ctx["kept"] else [])   # a kept name's first moment: the ask's words
                 if tw == "none":
                     p = re.sub(r"[&?][a-z_0-9]+=\{T\}", "", p)
                 elif tw is not None:
                     t = {"before": ctx["before"], "now": at_ms, "after": ctx["after"], "end": ctx["end"]}[tw]
                     p = p.replace("{T}", str(t))
                     own.append(t)
-                p = (p.replace("{RES}", res or "").replace("{SID}", q(sid or "")).replace("{FID}", q(sid or "")).replace("{WKEY}", q(ctx["wkey"] or "")).replace("{A}", str(ctx["start"])).replace("{B}", str(ctx["before"]))
+                p = (p.replace("{RES}", res or "").replace("{SID}", q(sid or "")).replace("{FID}", q(sid or "")).replace("{WKEY}", q(ctx["wkey"] or "")).replace("{KEPT}", q(ctx["kept"] or "")).replace("{A}", str(ctx["start"])).replace("{B}", str(ctx["before"]))
                      .replace("{SPEC}", q(ctx["spec"])).replace("{BENCH}", q(ctx["bench"])).replace("{GAINS}", q(gains)))
                 words = " ".join(x for x in (res, sid, None if tw is None else "moment:" + tw) if x)
                 out.append((words, p, own, (template, res, sid), tw, None if tw in (None, "none") else own[-1]))
@@ -383,12 +404,13 @@ def run(log=print, keep=None, against=None, only=None):
     spy = dq.holder_of("SPY")
     fids = filed_between(mo["early"], end_ms)
     wkey = case_between(mo["early"], end_ms, [moved, spy] + [m["t"] for m in dq._load()["recs"] if m.get("holder")][:60])
+    kept, kept_at = renamed_between(mo["early"], end_ms) or (None, None)
     if moved is None or spy is None:
         log("FAIL no S&P security split between %s and %s, or no SPY" % (XT.wall(mo["early"] * 1_000_000), XT.wall(end_ms * 1_000_000)))
         return False
     log("EARLY stands at %s (before the newest fact of each store beside the candles: %s), END at %s; split after EARLY: %s; beside it %s; filings "
-        "learned between them: %s; a case dealt between them: %s" % (XT.wall(mo["early"] * 1_000_000), ", ".join("%s %s" % (k, XT.wall(v)) for k, v in stores_newest().items()),
-                                                                       XT.wall(end_ms * 1_000_000), moved, spy, ", ".join(fids) or "none", wkey or "none"))
+        "learned between them: %s; a case dealt between them: %s; a name taken between them: %s" % (XT.wall(mo["early"] * 1_000_000), ", ".join("%s %s" % (k, XT.wall(v)) for k, v in stores_newest().items()),
+                                                                       XT.wall(end_ms * 1_000_000), moved, spy, ", ".join(fids) or "none", wkey or "none", kept or "none"))
     replies = {"EARLY": {}, "END": {}}
     leaks = {}
     count = {}
@@ -399,7 +421,7 @@ def run(log=print, keep=None, against=None, only=None):
         try:
             saved = json.loads(srv.ask("/saved")[1])
             spec = next((r["spec"] for r in saved["strategies"].values() if r.get("spec") and (r.get("universe") or {}).get("kind") == "sectorfunds"), "")
-            ctx = dict(mo, sids=(moved, spy), fids=fids, wkey=wkey, spec=spec, bench=spy)
+            ctx = dict(mo, sids=(moved, spy), fids=fids, wkey=wkey, kept=kept, kept_at=kept_at, spec=spec, bench=spy)
             for route in found:
                 kind, why, temps = RECIPES.get(route, ("", "", []))
                 if only and route not in only:
