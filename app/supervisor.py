@@ -2787,7 +2787,7 @@ small{color:#566070}
 <small>refreshes every 5 s · /status.json · /log/&lt;name&gt;?n=200 · /log/&lt;name&gt;/all</small>
 </main><script>
 let cur = "supervisor";
-const esc = s => String(s == null ? "" : s).replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));   // every word the status page writes is text, in an attribute too
 const ago = s => s == null ? "" : (s < 90 ? s + " s" : s < 5400 ? Math.round(s / 60) + " min" : s < 172800 ? (s / 3600).toFixed(1) + " h" : Math.round(s / 86400) + " d");
 function render(d) {
   const sup = d.supervisor, c = d.code;

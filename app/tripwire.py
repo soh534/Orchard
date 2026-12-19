@@ -70,7 +70,7 @@ DAY_EXEMPT = {   # not read for a day standing in for a moment (the size rules s
 }
 DAY = ("day-api", "day-list", "day-key", "day-word")
 KEPT_EXEMPT = {"library/memo.py": "the one locked memory itself"}   # not read for a value kept by hand
-MENU_ITEM = re.compile(r'^\s*return `<option value="\$\{esc\(it\.key\)\}"')   # menuItem, the one maker of a select's option
+MENU_ITEM = re.compile(r'^\s*return html`<option value="\$\{it\.key\}"')   # menuItem, the one maker of a select's option
 DEFINITION = ("library/exchange_time.py", re.compile(r'^\s*"m": Unit\("minute", "minute", length=60 \* NS,'))   # the unit's own definition: a minute is sixty seconds, said once, where the units are defined
 _CAL = r"(?:\b(?:self\.)?_?cal(?:_[a-z]*|[a-z])?|\b_cal\(\)|\bCalendar\.xnys\(\))\."   # a calendar, as the code names one: cal, cal_, calx, self.cal, self._cal - or asks for one: _cal(), XT.Calendar.xnys()
 _RIG = re.compile(r"^_?(?:selftest|rig|test)|^\w*_selftest$")   # a rig, as the code names one: _selftest, _rig_x, test_x - and a part of one, _accessor_selftest
@@ -128,10 +128,13 @@ RULES = (   # (name, what it is, the pattern, read with the strings kept)
      None, False),   # the page's own code alone (PAGE_OWN): each call of askServer whose arguments name neither `of` nor a method (a write is never held) - waiter_marks
     ("start-read", "a read of the page's start the start does not wait for: the page is the waiter only of the reads boot awaits before its end (startAsk, app/core.js, the one ask that names it; each of its calls awaited, alone or in an awaited Promise.all) - a read named the page and not awaited, held past boot, keeps the start and its block over a page that is laid and working",
      None, False),   # the page's own code alone (PAGE_OWN): a waiter "page" named anywhere but startAsk's definition, and a call of startAsk not awaited - start_marks
+    ("page-markup", "markup written into the page past its one way (html`...` makes it, every value in it text; setHtml, app/core.js, its one write): any other write of markup - innerHTML, outerHTML, insertAdjacentHTML, document.write, a parser, d3's .html - would read a word as markup, so a name holding <img onerror> would run in a page that can post orders",
+     r"\.(?:innerHTML|outerHTML)\s*\+?=(?!=)|\b(?:insertAdjacentHTML|createContextualFragment|setHTMLUnsafe|DOMParser|srcdoc)\b|\bdocument\.write(?:ln)?\s*\(|\.html\s*\(", False),   # the page's own code alone (PAGE_OWN), the one write its own
 )
 PAGE_OWN = ("app/core.js", "app/index.html")   # the page's own code, what a person reads; the suite and the study time their own waits by the clock they like, and rig the server's replies under the page's one way to ask
 CLOCK_DEFINITION = ("app/core.js", re.compile(r"^function wallAt\(t\) \{ return performance\.timeOrigin \+ t; \}"))   # the person's clock, defined once
 ASK_DEFINITION = ("app/core.js", re.compile(r"^\s*const r = await window\.fetch\(input, init\);"))   # the page's one way to ask its server: its one call of the transport
+MARKUP_DEFINITION = ("app/core.js", re.compile(r"^\s*function setHtml\(el, v\) \{ el\.innerHTML = "))   # the page's one write of markup
 SAID_EXEMPT = {"app/selftest.js": "the UI suite: a step's name and note are the suite's own words, not the page's"}
 PAGE = "app/index.html"
 _RX = [(name, re.compile(rx), keep) for name, _what, rx, keep in RULES if rx is not None]
@@ -380,6 +383,8 @@ def marks(name, text):
                 continue                                     # THE PAGE'S NOW IS THE INSTANCE'S: read in the page's own code alone, the person's clock's one definition its own
             if rule == "page-ask" and (name not in PAGE_OWN or (name == ASK_DEFINITION[0] and ASK_DEFINITION[1].match(src[ln - 1]))):
                 continue                                     # THE PAGE HAS ONE WAY TO ASK ITS SERVER: read in the page's own code alone, its one call of the transport its own
+            if rule == "page-markup" and (name not in PAGE_OWN or (name == MARKUP_DEFINITION[0] and MARKUP_DEFINITION[1].match(src[ln - 1]))):
+                continue                                     # THE PAGE ESCAPES EVERY WORD IT WRITES: read in the page's own code alone, its one write of markup its own
             line = views[keep][ln - 1] if ln <= len(views[keep]) else ""
             for m in rx.finditer(line):
                 if any(m.start() < b and a < m.end() for a, b in taken):
@@ -677,6 +682,22 @@ prefetch(x); fetchTicker(t); o.refetch(1);
     got_ak = sorted((r, ln) for r, ln, _ in marks("app/core.js", core_a) if r == "page-ask")
     check("...askServer's one call of the transport in core.js is no mark there, a fetch beside it is; the suite, which rigs the server's replies under it, is not read for it",
           got_ak == [("page-ask", 2)] and not any(r == "page-ask" for r, _ln, _ in marks("app/selftest.js", core_a + asks)), (got_ak, marks("app/selftest.js", core_a + asks)))
+    writes = '''<script>
+setHtml($("a"), html`<b>${name}</b>`); el.textContent = name; const s = "x.innerHTML = y"; // el.innerHTML = z in a comment
+$("b").innerHTML = "<b>" + name + "</b>"; c.outerHTML = w; d.innerHTML += v; if (e.innerHTML == f) { g(); }
+h.insertAdjacentHTML("beforeend", v); d3.select(i).html(v); document.write(v); const j = el.innerHTML;
+</script>
+'''
+    core_m = '''  function setHtml(el, v) { el.innerHTML = v == null ? "" : markupOf(v); }   // the one write
+  other.innerHTML = v;
+'''
+    got_m = sorted((r, ln) for r, ln, _ in marks(PAGE, writes) if r == "page-markup")
+    check("THE PAGE ESCAPES EVERY WORD IT WRITES: a write of markup by the page's own code past setHtml - innerHTML or outerHTML set or added to, insertAdjacentHTML, d3's .html, document.write - "
+          "is a mark; setHtml, textContent, a read of innerHTML, a comparison, a string and a comment are not",
+          got_m == [("page-markup", 3), ("page-markup", 3), ("page-markup", 3), ("page-markup", 4), ("page-markup", 4), ("page-markup", 4)], got_m)
+    got_mk = sorted((r, ln) for r, ln, _ in marks("app/core.js", core_m) if r == "page-markup")
+    check("...setHtml's one write in core.js is no mark there, a write beside it is; the suite, which reads the page as a person would, is not read for it",
+          got_mk == [("page-markup", 2)] and not any(r == "page-markup" for r, _ln, _ in marks("app/selftest.js", core_m + writes)), (got_mk, marks("app/selftest.js", core_m + writes)))
     waits = '''<script>
 askServer("/a", { of: "map" }); askServer("/b").then(r => r.json());
 askServer("/c?x=" + f(y), { method: "POST" }); askServer(u, { of });
@@ -702,7 +723,7 @@ async function boot() {
     check("THE PAGE WAITS ONLY ON THE READS ITS START AWAITS: a call of startAsk not awaited, and a waiter named the page past startAsk, are marks; a call awaited alone or "
           "in an awaited Promise.all, a string and another waiter are not",
           got_s == [("start-read", 3), ("start-read", 6)], got_s)
-    named_ = sorted(set(PAGE_OWN) | {PAGE, CLOCK_DEFINITION[0], ASK_DEFINITION[0]} | set(DAY_EXEMPT) | set(SAID_EXEMPT) | set(KEPT_EXEMPT) | {DEFINITION[0]})
+    named_ = sorted(set(PAGE_OWN) | {PAGE, CLOCK_DEFINITION[0], ASK_DEFINITION[0], MARKUP_DEFINITION[0]} | set(DAY_EXEMPT) | set(SAID_EXEMPT) | set(KEPT_EXEMPT) | {DEFINITION[0]})
     check("THE FILES IT READS ARE ONE DEFINITION (reads, asked by the scan and the editor's hook alike): every file a rule names is read - the page's clock rule's "
           "core.js and page among them; an exempt file, a file outside library/ and app/ and one that is not code are not",
           all(reads(f) for f in named_) and not any(reads(f) for f in list(EXEMPT) + ["docs/design_log.md", "app/tripwire_known.txt", "tools/x.py"]),
