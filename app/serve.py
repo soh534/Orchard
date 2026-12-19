@@ -590,7 +590,7 @@ def _sleeves_view(st, marks):
 
 def _books_new(q):
     """A BOOK FROM THE PANE (2026-10-25: paper trading triggered from the Strategy pane, the book added by itself):
-    /books/new?mix=<a saved mix>&capital=<dollars>&mode=sim|ibkr-paper writes books/<slug>.json - a mix book (rule mix:<name>, the name
+    /books/new?mix=<a saved mix>&capital=<dollars>&mode=sim|ibkr-paper (a mode offered: brokers.offered) writes books/<slug>.json - a mix book (rule mix:<name>, the name
     books.slug_of's) - once the mix is whole (books.validate: the saved mix exists; mixbook.definition: every sleeve a saved strategy with
     a universe, its rows naming their candles); the trader, reading the books every round, trades it from its next round. A name already
     a book is refused: the Books pane removes one."""
@@ -604,9 +604,13 @@ def _books_new(q):
         raise ValueError("capital: a number of dollars")
     if not (0 < capital <= 100_000_000):
         raise ValueError("capital: a positive number of dollars")
-    mode = (q.get("mode") or "ibkr-paper").strip()
+    mode = (q.get("mode") or "").strip()
     if mode not in ("sim", "ibkr-paper"):
         raise ValueError("mode: sim or ibkr-paper (a live book is written by hand)")
+    import brokers
+    why = brokers.offered().get(mode)                    # what the mode needs is given on this machine, or the reason the page greys it by
+    if why is not None:
+        raise ValueError("a book in the mode %s %s" % (mode, why))
     slug = B.slug_of(name)
     d = {"name": slug, "rule": B.MIX_RULE + name, "capital": capital, "mode": mode}
     bk = B.validate(d, mixes=_mix.every())
@@ -765,6 +769,8 @@ def _books_view(facts=False):
     out = []
     fills_by = {}
     served = B.with_mirrors(_books_defs())
+    import brokers
+    offer = brokers.offered() if (not facts and _books_remote() is None) else {}   # WHAT EACH BROKER MODE NEEDS, GIVEN ON THE MACHINE THAT TRADES THESE BOOKS: a book of a mode not given still shows, with the reason beside its broker's own word (a viewer's books are served by the trader machine, which says its own)
     ledgers = lambda: L.version(str(_books_root()), [b.name for b in served])   # A BOOK'S BROKER WORD IS KEYED BY THE LEDGERS IT IS JUDGED BESIDE (2026-11-28): every ledger this ask serves - more than a verdict reads (its own, its account mates'), so the mate rule stays the account layer's
     for bk in served:                                                # every IBKR book with its mirror right after it (2026-09-29)
         try:
@@ -795,6 +801,7 @@ def _books_view(facts=False):
                         "list_tickers": {sid: _dq.ticker_on(sid, XT.today()) for sid in (bk.list.get("names") or []) if sid in _dq._load()["by_t"]},   # the book's list names securities by id; the pane shows the tickers they carry
                         "resting": (last_orders or {}).get("orders", []), "resting_from": (last_orders or {}).get("from"), "opening_ends": L.opening_ends(recs),
                         "curve": curve, "maxdd": L.max_drawdown(curve), "fills": sum(1 for r in recs if r["kind"] == "fill"), "tail": recs[-30:]})
+            out[-1]["not_given"] = offer.get(bk.mode)
             out[-1]["equity_now"] = None                                        # THE HEADLINE IS NOW (2026-09-26): a paper book's from the broker's verdict, a sim book's from its positions at a live quote; None = the pane says "at the last close"
             if bk.mode in ("ibkr-paper", "ibkr-live") and _books_remote() is None:   # THE BROKER'S WORD, intraday (2026-09-26): asked of IBKR by the trader machine's server when the pane asks; the laptop's server forwards the whole /books there
                 bv = _broker_view(bk.mode, stand_in=(_sim_view(_lots_by_ticker(st), [B.Order(**o) for o in (last_orders or {}).get("orders", []) if o.get("coid") not in {r.get("coid") for r in recs if r["kind"] == "fill"}]) if _VERIFY else None), book=bk.name,
@@ -844,7 +851,7 @@ def _books_view(facts=False):
             if facts:
                 out.append(cmd_facts)
                 continue
-            out.append({**cmd_facts, "mode": bk.mode, "rule": bk.rule, "rule_words": _ec_words(bk), "list": bk.list, "slots": bk.slots, "capital": bk.capital, "repick": bk.repick, "costs": getattr(bk, "costs", None), "positions": [], "fills": 0, "cash": None, "equity": None, "curve": [], "resting": [], "last_t": None})
+            out.append({**cmd_facts, "mode": bk.mode, "not_given": offer.get(bk.mode), "rule": bk.rule, "rule_words": _ec_words(bk), "list": bk.list, "slots": bk.slots, "capital": bk.capital, "repick": bk.repick, "costs": getattr(bk, "costs", None), "positions": [], "fills": 0, "cash": None, "equity": None, "curve": [], "resting": [], "last_t": None})
             if bk.mode in ("ibkr-paper", "ibkr-live"):                # THE BROKER'S WORD STANDS WHATEVER THE LEDGER'S STATE: the account's positions, orders and fills for this book are facts the broker holds - the one thing to look at when the ledger cannot be replayed
                 try:
                     out[-1]["broker"] = {"view": _broker_view(bk.mode, stand_in=None, book=bk.name), "verdict": None}
@@ -1096,15 +1103,14 @@ def _gateway_here():
 
 def _portfolio(root=None):
     """THE PORTFOLIO PANE'S ANSWER (/portfolio): the live account read with its keys (brokers.live_keys: settings, and the key files in the
-    instance's broker folder) - or, where they are not given or given in part, the refusal naming the settings and the .env, never a value.
+    instance's broker folder) - or, where what the pane needs is not given (brokers.offered, the answer the page greys the pane by), the
+    refusal in its words: the settings and the key files by name and where each goes, never a value.
     `root`: the checkout whose .env is read (a rig's, which gives none); this one's otherwise."""
     import brokers
-    try:
-        keys = brokers.live_keys(root, needed=True)
-    except settings.Missing as e:
-        return {**_said.refused(str(e)), "hint": "The Portfolio pane reads your live IBKR account with its Self-Service OAuth keys: the settings " + ", ".join(brokers.LIVE_KEYS) +
-                " in this machine's .env (docs/settings.md says where each comes from), with their key files in its .local\\ibkr. This pane only reads, but the same "
-                "keys are the ones a book in the mode ibkr-live places real orders with: whether they can trade is decided at IBKR, by the user they are made for."}
+    why = brokers.offered(root)["portfolio"]
+    if why is not None:
+        return _said.refused(why)                    # the page never asks it so (it greys the pane with these words); an ask that arrives anyway is refused by the same answer
+    keys = brokers.needs("portfolio", root)
     try:
         return _ibkr_oauth_snapshot(keys)
     except Exception as e:
@@ -2499,7 +2505,8 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         if self.path.startswith("/datastatus"):
             try:
                 import candles_archive as _arc
-                body = json.dumps(dict(refresh.reach() if _VERIFY else refresh.served(), alerts=_alerts(), feed_behind=XT.words(_arc.FEED_BEHIND), feed_delay_ms=_arc.FEED_DELAY // 1_000_000, settle_ms=_arc.SETTLED_AFTER // 1_000_000)).encode()   # the alert bar, how far the feed trails the market (the one fact: in words for the reader, in milliseconds for the page's clock) and how long past a part's end its candles keep arriving ride the status poll; the refresh's process derives and writes the status with its work; a verify instance does no data work, so it serves where its data reaches (refresh.reach), derived here
+                import brokers
+                body = json.dumps(dict(refresh.reach() if _VERIFY else refresh.served(), brokers=brokers.offered(), alerts=_alerts(), feed_behind=XT.words(_arc.FEED_BEHIND), feed_delay_ms=_arc.FEED_DELAY // 1_000_000, settle_ms=_arc.SETTLED_AFTER // 1_000_000)).encode()   # what each broker thing needs, given or the reason (brokers.offered: the page greys what is not given, learning a change with this poll), the alert bar, how far the feed trails the market (the one fact: in words for the reader, in milliseconds for the page's clock) and how long past a part's end its candles keep arriving ride the status poll; the refresh's process derives and writes the status with its work; a verify instance does no data work, so it serves where its data reaches (refresh.reach), derived here
             except Exception as e:
                 body = json.dumps({"state": "unknown", **_said.refused({"where": "status", "msg": _said_of(e)})}).encode()
             self._reply(body, code=200)
@@ -4503,7 +4510,9 @@ def _selftest():
              "try:\n    k = brokers.live_keys(root=r'%s', needed=True); got = 'whole' if sorted(k) == sorted(brokers.LIVE_KEYS + ('IBKR_LIVE_REALM',)) and k['IBKR_LIVE_CONSUMER_KEY'] == 'RIGKEYZQ31' else 'other'\n"
              "except settings.Missing as e:\n    got = 'missing: ' + str(e)\n"
              "pane = None if got == 'whole' else serve._portfolio(root=r'%s')\n"
-             "print(json.dumps([got, pane, brokers.gateway_here(root=r'%s')]))") % (str(HERE), str(bare), str(bare), str(bare))
+             "try:\n    serve._books_new({'mix': 'no-such-mix-zq', 'capital': '1000', 'mode': 'ibkr-paper'}); made = 'made'\n"
+             "except ValueError as e:\n    made = str(e)\n"
+             "print(json.dumps([got, pane, brokers.gateway_here(root=r'%s'), brokers.offered(root=r'%s'), made]))") % (str(HERE), str(bare), str(bare), str(bare), str(bare))
 
     def sees(env_extra):
         env = {k: v for k, v in os.environ.items() if k != "ORCHARD_STATE" and k not in settings.NAMES}
@@ -4513,15 +4522,31 @@ def _selftest():
     live_out, live_view = sees(dict(planted_k, ORCHARD_LOCAL=str(data)))
     verify_out, verify_view = sees(dict(planted_k, ORCHARD_LOCAL=str(data), ORCHARD_STATE=str(own)))
     none_out, none_view = sees({"ORCHARD_LOCAL": str(data)})
-    lv, vv, nv = (_json.loads(x) if x.startswith("[") else [x, None, None] for x in (live_view, verify_view, none_view))
+    paper_out, paper_view = sees({"ORCHARD_LOCAL": str(data), "IBKR_PAPER_USERNAME": planted_k["IBKR_PAPER_USERNAME"], "IBKR_PAPER_PASSWORD": planted_k["IBKR_PAPER_PASSWORD"]})
+    half = Path(scratch.folder(prefix="orchard-ibkr-half-"))
+    (half / "ibkr").mkdir()
+    for f_ in brokers.KEY_FILES[:-1]:                # the last key file not there
+        (half / "ibkr" / f_).write_text("rig-not-a-key\n", encoding="utf-8")
+    livek = {k: v for k, v in planted_k.items() if k in brokers.LIVE_KEYS}
+    half_out, half_view = sees(dict(livek, ORCHARD_LOCAL=str(half)))
+    lv, vv, nv, pv, hv = (_json.loads(x) if x.startswith("[") else [x, None, None, {}, None] for x in (live_view, verify_view, none_view, paper_view, half_view))
     chk("THE BROKER'S KEYS ARE SETTINGS, ITS KEY FILES THE INSTANCE'S: the live machine (state = its data folder) finds the keys whole, from the settings and not the old config.json beside them; it runs the gateway (the paper login given)",
         lv[0] == "whole" and lv[2] is True, live_out[-400:])
-    chk("...a verify instance (its own state) finds no key files whatever its environment gives: its Portfolio pane refuses, naming the files and its own folder, the hint naming the settings",
-        vv[0].startswith("missing: the live account's keys: given, but dh_prime.txt") and str(own) in vv[0] and (vv[1] or {}).get("error", "").startswith("the live account's keys: given, but")
-        and "IBKR_LIVE_CONSUMER_KEY" in (vv[1] or {}).get("hint", ""), verify_out[-400:])
-    chk("...an instance given none: its Portfolio pane names the three settings and the .env, and it runs no gateway",
-        (nv[1] or {}).get("error", "").startswith("the live account's keys: not given - put IBKR_LIVE_CONSUMER_KEY=... and IBKR_LIVE_ACCESS_TOKEN=... and IBKR_LIVE_ACCESS_TOKEN_SECRET=...") and nv[2] is False, none_out[-400:])
-    chk("...and no planted value, nor an old file's, is in anything a probe printed", not [v for v in list(planted_k.values()) + ["RIGOLDZQ36", "rig-old-zq37", "rig-old-zq38"] if v in live_out + verify_out + none_out])
+    chk("...a verify instance (its own state) finds no key files whatever its environment gives: its Portfolio pane refuses by the offer's own words, naming the files and its own folder",
+        vv[0].startswith("missing: the live account's keys: given, but dh_prime.txt") and str(own) in vv[0] and (vv[1] or {}).get("error") == vv[3].get("portfolio") and "given, but dh_prime.txt" in (vv[1] or {}).get("error", ""), verify_out[-400:])
+    chk("...an instance given none: its Portfolio pane refuses by the offer's words, naming the three settings, the .env and the page that describes them; it runs no gateway",
+        (nv[1] or {}).get("error") == nv[3].get("portfolio") and (nv[1] or {}).get("error", "").startswith("needs the live account's keys: not given - put IBKR_LIVE_CONSUMER_KEY=... and IBKR_LIVE_ACCESS_TOKEN=... and IBKR_LIVE_ACCESS_TOKEN_SECRET=... in " + str(bare / ".env"))
+        and "docs/settings.md" in nv[1]["error"] and "hint" not in nv[1] and nv[2] is False, none_out[-400:])
+    chk("WHAT EACH BROKER THING NEEDS IS ONE ANSWER (brokers.offered, 2026-12-19): a bare checkout offers sim alone - the Portfolio pane and both IBKR modes say what is not given, by name; /books/new refuses a paper book in those words",
+        set(nv[3]) == {"sim", "portfolio", "ibkr-paper", "ibkr-live"} and nv[3]["sim"] is None and all(nv[3][t] for t in ("portfolio", "ibkr-paper", "ibkr-live"))
+        and "IBKR_PAPER_USERNAME=... and IBKR_PAPER_PASSWORD=..." in nv[3]["ibkr-paper"] and nv[3]["ibkr-live"] == nv[3]["portfolio"] and nv[4].startswith("a book in the mode ibkr-paper needs the paper account's login: not given - put IBKR_PAPER_USERNAME=... and IBKR_PAPER_PASSWORD=..."), (nv[3:], none_out[-400:]))   # (/books/new reads this checkout's .env: its words name that file)
+    chk("...the paper login alone: sim and ibkr-paper offered (/books/new goes on to the mix, refused for its own reason), the Portfolio pane and ibkr-live not",
+        pv[3].get("sim") is None and pv[3].get("ibkr-paper") is None and pv[3].get("portfolio") and pv[3].get("ibkr-live") and "IBKR_LIVE_CONSUMER_KEY" in pv[3]["portfolio"] and "needs" not in str(pv[4]) and pv[4] != "made", (pv[3:], paper_out[-400:]))
+    chk("...the live keys with a key file not there: the Portfolio pane and ibkr-live name that file and the folder it goes in, and only it; ibkr-paper names the login",
+        all(brokers.KEY_FILES[-1] in hv[3].get(t, "") and str(half / "ibkr") in hv[3].get(t, "") and not any(f_ in hv[3].get(t, "") for f_ in brokers.KEY_FILES[:-1]) for t in ("portfolio", "ibkr-live"))
+        and "IBKR_PAPER_USERNAME" in (hv[3].get("ibkr-paper") or "") and hv[3].get("sim") is None, (hv[3:], half_out[-400:]))
+    chk("...the whole (the live machine): every thing offered", lv[3] == {"sim": None, "portfolio": None, "ibkr-paper": None, "ibkr-live": None}, (lv[3:], live_out[-400:]))
+    chk("...and no planted value, nor an old file's, is in anything a probe printed", not [v for v in list(planted_k.values()) + ["RIGOLDZQ36", "rig-old-zq37", "rig-old-zq38"] if v in live_out + verify_out + none_out + paper_out + half_out])
     # THE ALERT BAR: /datastatus carries the alerts the supervisor's status names the owner's, in their words as they stand - never another
     # active alert, never an event's older words; none where there is no supervisor (a verify instance's own state); an unreadable status is a line
     st_on, st_none, st_bad = (Path(scratch.folder(prefix="orchard-alerts-")) for _ in range(3))
@@ -4600,7 +4625,9 @@ def _selftest():
         _paths_d.STATE = st_was_d
         srv_c.shutdown(); srv_c.server_close()
     chk("/datastatus IS THE REFRESH'S COMPOSED STATUS OF ITS TWO FILES: for the same data's facts and work under way it answers what refresh.composed does, and nothing of them besides",
-        {k: v for k, v in got_c.items() if k not in ("alerts", "feed_behind", "feed_delay_ms", "settle_ms")} == _rf_d.composed(data_d, work_d) and got_c.get("state") == "building", str(got_c))
+        {k: v for k, v in got_c.items() if k not in ("brokers", "alerts", "feed_behind", "feed_delay_ms", "settle_ms")} == _rf_d.composed(data_d, work_d) and got_c.get("state") == "building", str(got_c))
+    chk("/datastatus CARRIES WHAT EACH BROKER THING NEEDS: brokers.offered as it stands, every thing in one shape - the page's one list",
+        got_c.get("brokers") == brokers.offered() and set(got_c.get("brokers") or {}) == set(brokers.THINGS), got_c.get("brokers"))
     chk("NO DATASET YET SAYS WHERE THE DATA STANDS, IN ITS WORDS: the reply is born of the moment (503, transient - the page holds its start and asks again, saying "
         "the words in its one line) and its words carry the status's own note - the data's, how far the work has come being the chip's from the work list - where it has one, and none where it has none",
         seen_d["no dataset said", False] == ({"error": "no dataset yet: no world on disk (rigged) - no dataset yet — the store holds 1500 of 2167 sessions", "transient": True}, 503)

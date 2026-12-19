@@ -140,8 +140,9 @@ places no order. Nothing in Orchard makes those keys read-only: they are the key
 trade is decided at IBKR, by the user they are made for. **Any keys you give Orchard can be used by an `ibkr-live` book to trade your
 live account.**
 
-Without IBKR, Orchard runs as it does with it, less those parts: the supervisor starts no session owner, IBKR books wait, sim books
-run, and the Portfolio pane says what is missing.
+Without IBKR, Orchard runs as it does with it, less those parts: the supervisor starts no session owner, sim books run, and what
+needs IBKR stays in sight but greyed, saying what is missing - the Portfolio pane's button (hover it), the IBKR paper choice where a
+paper book is made, and the row of any IBKR book in the Books pane. A setting given later is seen once Orchard is started again.
 
 How it is set up. What you give IBKR's connection is settings, lines of the same `.env` as every other setting
 ([`docs/settings.md`](settings.md) says what each is and where it comes from); `.env` is never committed:
@@ -154,7 +155,8 @@ How it is set up. What you give IBKR's connection is settings, lines of the same
 | Logs and the adapter's memory | Written into `.local\ibkr` by the session owner and the trader as they run. |
 
 A line not given, or a login or keys given only in part, is said where you look: the session owner's log and the Books pane for the
-paper login, the Portfolio pane and the Books pane for the live keys - naming the setting and the `.env`, never a value.
+paper login, the Portfolio pane's button and the Books pane for the live keys - naming the setting, a key file not there and the
+`.env`, never a value.
 `app\gateway.py --status` says whether the session is up and whether the login is given. The session owner logs in, keeps the session
 alive and logs in again when it ends; nothing else touches the login.
 

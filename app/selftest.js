@@ -906,7 +906,7 @@
     return visible($(pane));
   };
   // Strategy's contract is different by design: its tab is DISABLED until a strategy is active.
-  for (const [flag, btn, pane, name] of [["rank", "dockRank", "rankpane", "List"], ["events", "dockEvents", "eventspane", "Events"], [null, "dockStrat", "side", "Strategy"], ["portfolio", "dockPort", "portpane", "Portfolio"], ["books", "dockBooks", "bookspane", "Books"]]) {
+  for (const [flag, btn, pane, name] of [["rank", "dockRank", "rankpane", "List"], ["events", "dockEvents", "eventspane", "Events"], [null, "dockStrat", "side", "Strategy"], ["books", "dockBooks", "bookspane", "Books"]]) {   // the Portfolio pane's button: the broker things' steps below (offered only where its keys are given)
     await step("dock tab: " + name, async () => {
       if (btn === "dockStrat") {                 // ALWAYS enabled now — the strategy selector LIVES in the panel, so the tab must open it
         const was = panelOpen;                   // even (especially) with no strategy active; the empty state names the next move
@@ -919,6 +919,79 @@
       log(await showPanel(btn, pane), "dock tab: " + name);
     });
   }
+
+  // A BROKER'S THINGS ARE OFFERED ONLY WHERE ITS SETTINGS ARE GIVEN (2026-12-19): the server's one answer (brokers.offered, on /datastatus)
+  // greys each thing whose needs this machine does not give, its reason on it, and nothing asks the server for it. A proving server is
+  // given no setting: its state is a newcomer's. The given state is stood in (the server's answers, never a real setting or key).
+  const brokerRig = async (stand) => {                 // the page under a /datastatus answer (the server's own, or stood in) with every /portfolio ask counted (and stood in when standing)
+    const fetch0 = window.fetch, R = { port: 0 };
+    window.fetch = (u, o) => {
+      const su = String(typeof u === "string" ? u : u.url);
+      if (su.startsWith("/portfolio")) { R.port += 1; if (stand) { return Promise.resolve(new Response(JSON.stringify({ account: "U-RIG-STAND-IN", netLiq: 1000, cash: 1000, rows: [], totals: {} }), { headers: { "Content-Type": "application/json" } })); } }
+      if (stand && su.startsWith("/datastatus")) { return fetch0(u, o).then(r => r.json()).then(d => new Response(JSON.stringify(Object.assign(d, { brokers: Object.fromEntries(Object.keys(d.brokers || {}).map(k => [k, null])) })), { headers: { "Content-Type": "application/json" } })); }
+      return fetch0(u, o);
+    };
+    R.undo = async () => { window.fetch = fetch0; _brokerWhy = null; _checkDataStatus(); await until(() => !!_brokerWhy, 30000); };
+    _brokerWhy = null; _checkDataStatus();
+    await until(() => !!_brokerWhy, 30000);
+    return R;
+  };
+  const mixModes = async () => {                       // the saved mix editor's paper row: each mode's option as drawn
+    const mixes = await fetch("/mixes").then(r => r.json());
+    const name = Object.keys(mixes.mixes || {}).find(n => !mixes.mixes[n].pairs);
+    if (!name) { return null; }
+    $("strategy").value = "mix:" + name; setStrategy($("strategy").value); flush();
+    const sel = $("mixEd").querySelector('select[data-mf="bookMode"]');
+    return sel ? Object.fromEntries([...sel.options].map(o => [o.value, { disabled: o.disabled, text: o.textContent, selected: o.selected }])) : null;
+  };
+  await step("broker things not given (a newcomer's machine): the Portfolio button and the paper option are greyed with the reason, a click does nothing, a layout holding the pane open shows the reason, a paper book's row says it, and no /portfolio ask is ever sent", async () => {
+    let ok = false, note = "";
+    const was = { port: _dockOpen.portfolio, books: _dockOpen.books, strat: $("strategy").value, data: _portData, booksData: _booksData };
+    const R = await brokerRig(false);
+    try {
+      const why = brokerWhy("portfolio"), paperWhy = brokerWhy("ibkr-paper");
+      const named = !!why && why.includes("IBKR_LIVE_CONSUMER_KEY") && why.includes(".env") && !!paperWhy && paperWhy.includes("IBKR_PAPER_USERNAME") && brokerWhy("sim") === null;
+      _dockOpen.portfolio = false; paint();
+      const greyed = $("dockPort").disabled && $("dockPort").title.includes(why) && visible($("dockPort"));
+      click($("dockPort")); paint();
+      const stays = !_dockOpen.portfolio;
+      _dockOpen.portfolio = true; paint();             // a layout saved with the pane open
+      const shown = visible($("portpane")) && $("portBody").textContent.includes(why) && $("portRefresh").disabled;
+      fetchPortfolio(true); click($("portRefresh"));   // the poll's and the refresh's door
+      await new Promise(res => setTimeout(res, 300));
+      const modes = await mixModes();
+      const paperGrey = !!modes && modes["ibkr-paper"].disabled && modes["ibkr-paper"].text.includes(paperWhy) && !modes.sim.disabled && modes.sim.selected;
+      const tradeSays = !!$("mixEd").querySelector('button[data-mact="trade"]') && ($("mixEd").textContent.includes(paperWhy) || $("mixEd").textContent.includes("save the mix"));
+      _booksData = { books: [{ name: "rig-paper", mode: "ibkr-paper", not_given: paperWhy, status: "running", heading: "running", takes: [], pending: [], rule: "x", rule_words: "x", list: { names: [] }, slots: 1, capital: 1000, cash: 1000, equity: 1000, ret: 0, positions: [], resting: [], curve: [], tail: [], fills: 0, maxdd: 0, last_t: null }], root: "rig", verify: true }; _dockOpen.books = true; paint();
+      const row = $("booksBody").querySelector('.bookrow[data-book="rig-paper"] .booknotgiven');
+      const rowSays = !!row && row.textContent.includes(paperWhy);
+      ok = named && greyed && stays && shown && R.port === 0 && paperGrey && tradeSays && rowSays;
+      note = "reasons named=" + named + " button greyed with its reason=" + greyed + " a click opens nothing=" + stays + " the open pane shows the reason=" + shown + " /portfolio asks=" + R.port + " paper option greyed, sim chosen=" + paperGrey + " the editor says it=" + tradeSays + " a paper book's row says it=" + rowSays + (ok ? "" : " | why=" + why + " modes=" + JSON.stringify(modes));
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    await R.undo();
+    $("strategy").value = was.strat; setStrategy(was.strat); _dockOpen.portfolio = was.port; _dockOpen.books = was.books; _portData = was.data; _booksData = was.booksData; paint();
+    log(ok, "broker things not given: greyed with the reason, nothing asked", note);
+  });
+  await step("broker things given (stand-in answers): the Portfolio button and the paper option are live; the button opens the pane, which asks /portfolio and shows the account", async () => {
+    let ok = false, note = "";
+    const was = { port: _dockOpen.portfolio, strat: $("strategy").value, data: _portData, at: _portAt };
+    const R = await brokerRig(true);
+    try {
+      const given = brokerWhy("portfolio") === null && brokerWhy("ibkr-paper") === null;
+      _dockOpen.portfolio = false; _portData = null; _portAt = 0; paint();
+      const live = !$("dockPort").disabled && $("dockPort").title === "";
+      click($("dockPort")); paint();
+      await until(() => $("portInfo").textContent.includes("U-RIG-STAND-IN"), 10000);
+      const opened = _dockOpen.portfolio && R.port >= 1 && $("portInfo").textContent.includes("U-RIG-STAND-IN") && !$("portRefresh").disabled;
+      const modes = await mixModes();
+      const paperLive = !!modes && !modes["ibkr-paper"].disabled && modes["ibkr-paper"].selected && !modes.sim.disabled;
+      ok = given && live && opened && paperLive;
+      note = "given=" + given + " button live=" + live + " opens and asks (" + R.port + " asks)=" + opened + " paper option live and chosen=" + paperLive + (ok ? "" : " modes=" + JSON.stringify(modes));
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    await R.undo();
+    $("strategy").value = was.strat; setStrategy(was.strat); _dockOpen.portfolio = was.port; _portData = was.data; _portAt = was.at; paint();
+    log(ok, "broker things given: live, the pane asks and shows the account", note);
+  });
 
   // 9 — Events content: the IPO section must be non-empty (the SK-hynix pagination bug).
   // showPanel first: asserting on a PARKED pane would read stale DOM — a false pass.

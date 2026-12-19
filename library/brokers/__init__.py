@@ -10,7 +10,10 @@ the checkout's .env), never a file of its own:
                 its default): the OAuth client is signed with them and the key files in the instance's broker folder (paths.IBKR)
 What is no person's to give stays the code's: the gateway's port (GATEWAY_PORT, IBKR's own default in the gateway's conf.yaml), the key
 files' names (KEY_FILES) and their folder, the instance's own (paths.IBKR) - so an instance with a state of its own (a verify instance,
-the dev server, a rig) finds no key files and no session fact, whatever its environment holds, and can never open a session."""
+the dev server, a rig) finds no key files and no session fact, whatever its environment holds, and can never open a session.
+WHAT EACH THING A PERSON PICKS NEEDS (THINGS: the Portfolio pane, a book in the mode ibkr-paper, one in ibkr-live) is asked here once
+(needs), and offered() says it for every thing in one shape - the server hands it to the page, which greys what is not given with
+these words, and every route that does a thing refuses by the same needs."""
 import paths
 import settings
 
@@ -38,6 +41,33 @@ def live_keys(root=None, needed=False):
         raise settings.Missing("the live account's keys: given, but %s %s not in %s, this instance's broker folder" % (
             ", ".join(gone), "is" if len(gone) == 1 else "are", paths.IBKR))
     return dict(got, IBKR_LIVE_REALM=settings.get("IBKR_LIVE_REALM", root))
+
+
+THINGS = {                     # WHAT A PERSON CAN PICK THAT A BROKER STANDS BEHIND, and the reader of what each needs (2026-12-19): every mode a book trades in, and the Portfolio pane
+    "sim": lambda root, needed: {},   # a book in the mode sim: the model's own fills, nothing to give
+    "portfolio": live_keys,    # the Portfolio pane: the live account read
+    "ibkr-paper": paper_login,  # a book in the mode ibkr-paper: the paper account traded through the gateway the login runs
+    "ibkr-live": live_keys,    # a book in the mode ibkr-live: the live account traded
+}
+
+
+def needs(thing, root=None):
+    """WHAT `thing` (one of THINGS) NEEDS, GIVEN ON THIS MACHINE: its reader's values; settings.Missing naming exactly what is not given (the
+    settings by name, a key file by name, where each goes) - the one answer the page's offer and every route that does the thing ask."""
+    return THINGS[thing](root, needed=True)
+
+
+def offered(root=None):
+    """EVERY THING OF THINGS AS THE PAGE OFFERS IT: {thing: None when what it needs is given, else the reason in words} - from needs, so an
+    offer and a route's refusal are one answer. A settings file that cannot be read (settings.Bad) is the reason too: it waits on a person."""
+    out = {}
+    for thing in THINGS:
+        try:
+            needs(thing, root)
+            out[thing] = None
+        except (settings.Missing, settings.Bad) as e:
+            out[thing] = "needs %s (%s says what each setting is and where it comes from)" % (e, settings.PAGE.relative_to(settings.ROOT).as_posix())
+    return out
 
 
 def gateway_here(root=None):
