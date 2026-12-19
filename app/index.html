@@ -4108,14 +4108,12 @@ function rebased(lines, a, b, fmt) {               // A LINE FROM THE VIEW'S LEF
     return { ...L, arr, word: (L.word || L.name) + " " + fmt(arr[t1]) };
   });
 }
-function fitWords(el, words, room) {               // A TEXT INSIDE A FRAME IS THE LONGEST OF ITS WORDINGS THAT FITS THE ROOM AS THE BROWSER MEASURES IT: its wordings longest first, each shorter than the one before; the first whose drawn length is within the room is shown, else nothing - no width assumed for a character, no width standing for "it fits"
-  let lo = 0, hi = words.length;                    // the first wording that fits lies in lo..hi, hi = words.length meaning none does
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    el.textContent = words[mid];
-    if (el.getComputedTextLength() <= room) { hi = mid; } else { lo = mid + 1; }
+function fitWords(el, words, room) {               // A TEXT INSIDE A FRAME IS THE LONGEST OF ITS WORDINGS THAT FITS THE ROOM AS THE BROWSER MEASURES IT: its wordings in the order they are preferred; the first whose drawn length is within the room is shown, else nothing - no width assumed for a character, no width standing for "it fits", and no order of their lengths assumed (a word cut by one character with its ellipsis can be longer than the word whole)
+  for (const w of words) {
+    el.textContent = w;
+    if (el.getComputedTextLength() <= room) { return; }
   }
-  el.textContent = lo < words.length ? words[lo] : "";
+  el.textContent = "";
 }
 function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / refs / vol); draws axes + legend + cursor
   const yfmt = fmtOf(opts.yfmt), lines = opts.rebase ? rebased(opts.lines || [], a, b, yfmt) : (opts.lines || []), hist = opts.hist, refs = opts.refs, bars = opts.bars;   // the pane's number format, named in its plot; a rebased pane's lines from the view's left edge
