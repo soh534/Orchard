@@ -83,7 +83,7 @@ def _family(path, *names):
 
 CHILDREN = (   # THE COMPUTE FAMILIES, ONE TABLE (2026-10-31; their processes a pool since 2026-11-07, _Pool): each family's asks served by processes of its own beside the serving worker; a request goes to the family that takes it, the rest stay with the worker (the page, its ticks, the status)
     ("clustering", lambda p: _family(p, "/derive", "/ranking", "/setups", "/comove") or (_family(p, "/gderive") and not _tree_scores(p))),   # 2026-08-27: one lock cannot serve a chart's 6 ms fetch and a whole-universe build (6 ms -> 320 ms behind ONE derive); /gderive + /comove joined 2026-08-30 (a fresh clustering is seconds of Python: on the worker it overflowed the accept backlog)
-    ("world", lambda p: _family(p, "/world", "/wderive", "/predict", "/lineages") or _tree_scores(p)),   # 2026-09-02: a world-tree build is ~15 s of Python, a burst of them starved a 2.5 s clustering ask into 143 s; every consumer of a world tree lives here (2026-09-06: the tree's territory scores)
+    ("world", lambda p: _family(p, "/world", "/wderive", "/lineages") or _tree_scores(p)),   # 2026-09-02: a world-tree build is ~15 s of Python, a burst of them starved a 2.5 s clustering ask into 143 s; every consumer of a world tree lives here (2026-09-06: the tree's territory scores)
     ("engine", lambda p: _family(p, "/backtest", "/book")),   # /book (2026-11-03): a universe strategy's book, made and kept here - a chart's child asks for it instead of computing it under its own lock   # 2026-10-29: a run of the engine over many candles is minutes of Python - in the worker it starved every chart ask beside it
     ("candles", lambda p: _family(p, "/candles", "/gains", "/indicators", "/profile")),   # THE CANDLE FAMILY (2026-10-31, piece E): in the worker under one lock beside the page's ticks, 82 asks at once waited 3-24 s each for 0.3 s of work apiece
 )
@@ -3250,42 +3250,6 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             except Exception as e:
                 self._error(e)
             return
-        # THE NET'S ANSWERS (2026-09-09): /predict?set=&res=&win=&b=<epoch ms>&h=<+size>[&run=] -> {"values": {nodeId: {"p": the answer at h,
-        # "y": the realised target}}, ...} - the ledger's clusters matched to this frame's nodes by their member sets; /predict?meta=1 ->
-        # the ledgers on this machine. The net's film is a frame per trading day until step 5: the structure's window and the horizon
-        # become its day indexes here, at the edge (the days the window's ends lie in; h = the trading days the forward window lays).
-        if self.path.startswith("/predict"):
-            from urllib.parse import urlparse, parse_qs
-            import deepnet as _dn, strategy as _eng
-            q = parse_qs(urlparse(self.path).query)
-            g1 = lambda k, d=None: (q.get(k) or [d])[0]
-            try:
-                if q.get("meta"):
-                    self._reply(json.dumps(_dn.ledger_meta()).encode(), code=200)
-                    return
-                import numpy as _np
-                import dataset_query as _dq
-                import exchange_time as _XT
-                import candles as _candles
-                U = _eng.universe(g1("set") or "world", float(g1("floor") or "50000000"))
-                S = _struct(q, g1("set") or "world", g1("eth") or "0", "res", "win", "b")
-                mx_ = _dq._load()["matrix"]
-                wb_ = int(_np.searchsorted(mx_["ends"], S.b, side="right")) - 1
-                wa_ = int(_np.searchsorted(mx_["ends"], S.a, side="right"))
-                hw = g1("h") or ""
-                if not hw.startswith("+") or not hw[1:].isdigit():
-                    raise ValueError("the net answers forward: h=+<count> (the next whole candles of the structure's size after b)")
-                parts, pool = _candles.parts_of_eth(g1("eth") or "0")
-                cal = _XT.Calendar.xnys()
-                e_ = _XT.forward(cal, S.b, int(hw[1:]), S.res, parts, pool)
-                h_ = max(1, _XT.count(cal, S.b, e_, "1D", parts, pool))
-                out = _dn.predict_values(U, wa_, wb_, h_, run=g1("run"))
-                self._reply(json.dumps(out).encode(), code=200)
-            except (ValueError, KeyError) as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-            except Exception as e:
-                self._error(e)
-            return
         # WORLD NODE VALUES: the colour channel at node grain - each frontier node's composite return over the measure window the server
         # lays (mb + a signed size, or ma / mb) at the measure's own size, the same composite law as /gderive.
         # /wderive?set=&res=&win=&b=<epoch ms>&mb=<epoch ms>&mwin=<signed size>|&ma=<epoch ms>&mres=<size>&ids=r.0,r.1[&lens=&floor=&eth=]
@@ -4401,7 +4365,7 @@ def _selftest():
         named and "outbound" in cap3.getvalue() and "gone" not in cap3.getvalue(), str((named, cap3.getvalue()[-200:])))
     fam = {"/derive?name=beta": "clustering", "/ranking?set=sp500": "clustering", "/setups?x=1": "clustering", "/comove?set=world": "clustering",
            "/gderive?name=dollarvol&kind=sector": "clustering", "/gderive?name=dollarvol&kind=tree": "world", "/world?set=world": "world",
-           "/wderive?x=1": "world", "/predict?x=1": "world", "/lineages?x=1": "world", "/backtest?x=1": "engine", "/book?x=1": "engine", "/candles?ticker=A": "candles",
+           "/wderive?x=1": "world", "/lineages?x=1": "world", "/backtest?x=1": "engine", "/book?x=1": "engine", "/candles?ticker=A": "candles",
            "/gains?series=a": "candles", "/indicators?ind=sma": "candles", "/profile?src=vol": "candles"}
     took = {p: [n for n, t in CHILDREN if t(p)] for p in list(fam) + ["/status", "/progress?jobs=a", "/cancel?job=a", "/index.html", "/events", "/datastatus",
                                                                      "/books", "/books/facts", "/books/new?mix=x&capital=1&mode=sim", "/books/cmd?name=a&cmd=pause"]}   # A ROUTE IS A NAME (2026-11-03): the Books pane's asks are the worker's, not /book's

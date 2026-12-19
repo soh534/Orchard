@@ -14,7 +14,7 @@ the ledger (each part its own sale; realized + open = the equity's move, resid ~
 from each candle, the stock itself or SPY beside it.
 
   universe(kind, floor), raw_rec(tk)   the S&P point-in-time slice and one name's full record over the dataset's days - read by the
-                                       film, cold_rig and the studies until step 5 (nothing of the pane reads them)
+                                       trees' timings, cold_rig and the dataset reader (nothing of the pane reads them)
   grid(names, res, a, b)               the candles of `res` over [a, b) for the names: {starts, ends, px, o} - the accounting's rows
   run(cfg)                             one request: the engine's fills -> bt, ledger, check
 """
@@ -44,7 +44,7 @@ HORIZONS = [("1d", 1, "1D"), ("1mo", 1, "1M"), ("3mo", 3, "1M"), ("6mo", 6, "1M"
 HERE = Path(__file__).resolve().parent
 
 
-# ---------------------------------------------------------------- the universe matrix (the film's, until step 5) --------------------
+# ---------------------------------------------------------------- the universe matrix ---------------------------------------------
 _UNI = Memo(3)                                    # (dataset mtime | a world as of a close, kind, floor) -> the universe: a few kept (2026-10-08: a selection's world as of its date beside the live one, never pushing it out) (memo.py: the request threads share it) - three: the S&P 500 (~270 MB), the world set (~720 MB) and a world as of a selection's date
 _UNI_LOCK = threading.Lock()                     # ONE BUILD (2026-09-06, measured: two requests missing together each built the same universe, 11 s apiece, interleaved on one GIL)
 
@@ -76,7 +76,7 @@ def raw_rec(tk):
 
 
 def universe(kind="sp500", floor=dq.FLOOR):
-    """The film's inputs (step 5 moves it onto the matrix): {dates, stocks: [rec], INSTR: {t: rec}, spy: rec|None} where rec = {t, name,
+    """The universe as records: {dates, stocks: [rec], INSTR: {t: rec}, spy: rec|None} where rec = {t, name,
     sector, gics, sic, shares, eps, earn, first, last, px, o, h, l, vol, vw, mfm} - full-calendar Python lists (None outside the mask).
     Cached per dataset mtime."""
     ds = dq._load()

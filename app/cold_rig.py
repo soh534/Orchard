@@ -128,8 +128,7 @@ def main():
     check(caps and all(v is None for v in caps.values()),
           "MARKET CAP IS NULL WITHOUT A SHARE COUNT - never 0.0", f"{len(caps)} names, {len(zeros)} zeros")
     U = E.universe("full", 0.0)                                  # (the top-cap strategy's own checks went with it, 2026-10-02: no strategy left ranks by market cap; the null law is checked on the derivation above)
-    import film as _film
-    wt = comove.world_tree(_film._struct(U, 0, N - 1))
+    wt = comove.world_tree(comove.Struct(U["kind"], U["floor"], dq.SIZE, N, int(ds["matrix"]["ends"][N - 1])))   # the structure as the product makes it (comove.Struct): the whole history at the kept size
     check(wt["N"] == sum(1 for s2 in U["stocks"] if s2.get("px")) and "root" in wt,
           "the world tree measures every PRICED name - share counts are not its gate (2026-09-04: the tree replaced the share-gated structure)", f"N={wt['N']}")
     exp = json.loads(dq.members("expanded", dq.FLOOR))
@@ -159,7 +158,7 @@ def main():
     live = {t: v for t, v in caps.items() if v}
     check(len(live) >= 4 and all(v > 0 for v in live.values()), "market cap is a real number once shares exist", f"{len(live)} priced")
     U = E.universe("full", 0.0)
-    wt = comove.world_tree(_film._struct(U, 0, len(ds["dates"]) - 1))
+    wt = comove.world_tree(comove.Struct(U["kind"], U["floor"], dq.SIZE, len(ds["dates"]), int(mx["ends"][len(ds["dates"]) - 1])))
     check(wt["N"] == sum(1 for s2 in U["stocks"] if s2.get("px")), "the world tree still measures every priced name once shares exist", f"N={wt['N']}")
 
     # ---------------------------------------------------------------- the store contract's terminal state

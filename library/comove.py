@@ -159,36 +159,6 @@ def _px_matrix(recs):
     return _matrix(recs, "px")
 
 
-def _px_of(U):
-    """The universe's px matrix (its priced names, in order), built once per universe object: the content every tree is a
-    function of, and the content the tree's key is hashed from."""
-    px = U.get("_px")
-    if px is None:
-        px = _px_matrix([s for s in U["stocks"] if s.get("px")])
-        U["_px"] = px
-    return px
-
-
-def _tickers_of(U):
-    tk = U.get("_tk")
-    if tk is None:
-        tk = "|".join(s["t"] for s in U["stocks"] if s.get("px"))
-        U["_tk"] = tk
-    return tk
-
-
-def price_fp(U):
-    """The identity of the universe's whole price content (every priced name, every session): what the film and the wild core
-    are functions of. Two datasets that differ only in facts or in a volume share this fingerprint."""
-    fp = U.get("_price_fp")
-    if fp is None:
-        h = hashlib.sha1(np.ascontiguousarray(_px_of(U)).tobytes())
-        h.update(_tickers_of(U).encode())
-        fp = h.hexdigest()[:16]
-        U["_price_fp"] = fp
-    return fp
-
-
 def _u_key(U):
     """The universe's identity for the memory caches: dataset mtime + universe kind/floor + the universe's shape and tickers (a
     rebuilt dataset of the same shape never reads a stale entry; a different mask over the same tickers is a different universe)."""
@@ -887,12 +857,12 @@ def _selftest():
     # a price inside the window changes it; the chain registry's key names only the universe and the window length
     _Ua = _rig_universe(["A", "B", "C", "D", "E", "F"], [[100 + k + 0.1 * j for j in range(40)] for k in range(6)])
     _Ub = _rig_universe(["A", "B", "C", "D", "E", "F"], [[100 + k + 0.1 * j for j in range(40)] for k in range(6)])
-    _Ub["stocks"][0]["px"][39] += 1.0; _Ub.pop("_px", None)                     # a price OUTSIDE the window [0..30]
+    _Ub["stocks"][0]["px"][39] += 1.0                                            # a price OUTSIDE the window [0..30]
     _Uc = _rig_universe(["A", "B", "C", "D", "E", "F"], [[100 + k + 0.1 * j for j in range(40)] for k in range(6)])
-    _Uc["stocks"][0]["px"][10] += 1.0; _Uc.pop("_px", None)                     # a price INSIDE the window
+    _Uc["stocks"][0]["px"][10] += 1.0                                            # a price INSIDE the window
     chk("a tree's key is its window's content: the same under a change outside the window, another under a change inside; the chain registry's home the set, the size and the window",
         _rig_struct(_Ua, 0, 30).key == _rig_struct(_Ub, 0, 30).key and _rig_struct(_Ua, 0, 30).key != _rig_struct(_Uc, 0, 30).key and _rig_struct(_Ua, 0, 30).key != _rig_struct(_Ua, 0, 31).key
-        and _rig_struct(_Ua, 0, 30).chain_key == _rig_struct(_Uc, 0, 30).chain_key and _rig_struct(_Ua, 0, 30).chain_key != _rig_struct(_Ua, 0, 31).chain_key and price_fp(_Ua) != price_fp(_Ub))
+        and _rig_struct(_Ua, 0, 30).chain_key == _rig_struct(_Uc, 0, 30).chain_key and _rig_struct(_Ua, 0, 30).chain_key != _rig_struct(_Ua, 0, 31).chain_key)
     # THE TREE'S IDENTITY (2026-11-09, in place of wtree1 to wtree14 written by hand): the code the build reaches, read once per process; every registry of a tree carries it.
     # On comove as the server imports it: run as a script its functions are __main__'s, and code_id follows the library's modules
     import comove as _cm

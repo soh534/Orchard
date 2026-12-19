@@ -14,11 +14,10 @@ Orchard is a personal research and trading tool. Nothing in it is investment adv
 | Python 3.13, 64-bit | The version named in [`.python-version`](../.python-version). Get it from python.org (the Windows installer). The starter looks for it through the `py` launcher, then as `python` on the PATH, and says so if it finds neither. |
 | A Polygon.io account and key | Every price comes from Polygon.io. See [the key](#the-price-vendors-key) below. |
 | A name and an e-mail address | The SEC asks every program that reads its EDGAR filings to say who is asking. |
-| Disk space and time | The packages take about 900 MB. The market's history is downloaded on the first launch: it takes a long time and a lot of disk. |
+| Disk space and time | The packages take about 400 MB. The market's history is downloaded on the first launch: it takes a long time and a lot of disk. |
 
 Optional, each installed or asked for only when it is used:
 
-- An NVIDIA card: the first launch then also installs the CUDA build of torch (about 2.5 GB).
 - A broker connection (Interactive Brokers): see [the broker](#5-the-broker-optional). It needs Java, which Orchard installs through winget when the broker part first starts.
 - ffmpeg on the PATH: only if you turn on the screen recording (`RECORDING_HOURS` in [settings.md](settings.md)).
 
@@ -54,7 +53,7 @@ Double-click `app\launch.bat` (or run it from a terminal in the checkout). Each 
 | 1 | The starter makes `.venv`, Orchard's own Python, from the Python 3.13 it finds (about 10 seconds). With no Python 3.13 it says where to get one and waits. | [`app/launch.bat`](../app/launch.bat) |
 | 2 | It runs the supervisor, and starts it again whenever it exits to reload its code. The window stays open: it is the supervisor's console. | [`app/launch.bat`](../app/launch.bat) |
 | 3 | The supervisor refuses to start if another supervisor already holds its port. | [`app/supervisor.py`](../app/supervisor.py) `run` |
-| 4 | It installs the packages at the versions pinned in [`constraints.txt`](../constraints.txt): a few minutes the first time, and nothing after. If the install fails, the start stops and the window says why. Then the optional parts: the CUDA build of torch where an NVIDIA card is, and the browser Playwright drives. | [`app/provision.py`](../app/provision.py) |
+| 4 | It installs the packages at the versions pinned in [`constraints.txt`](../constraints.txt): a few minutes the first time, and nothing after. If the install fails, the start stops and the window says why. Then the optional part: the browser Playwright drives. | [`app/provision.py`](../app/provision.py) |
 | 5 | It starts its children: the app server, the data refresh, the trader, the backup and the maker. The broker's session owner starts only if a broker is set up. | [`app/supervisor.py`](../app/supervisor.py) `default_children` |
 | 6 | The data refresh starts its first pass at once: it downloads every session of the whole market since 2018-01-01, each name's reference facts and the companies' filings, then builds the world from them. A pass resumes where the last one stopped. | [`app/refresh.py`](../app/refresh.py), [`library/ingest.py`](../library/ingest.py) |
 

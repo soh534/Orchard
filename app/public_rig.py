@@ -44,8 +44,8 @@ _FOLDER = re.compile(r"(?<![\w])[A-Z]:(?:\\\\|\\|/)+[A-Za-z0-9_][\w.-]"         
 _PRONOUN = "(?:%s)" % "|".join("h" + w for w in ("is", "im", "imself", "e"))   # put together, so this file names no one
 _PERSON = re.compile((r"(?<!\w)%s(?!\w)" % _PRONOUN)   # a pronoun, at a text's ends and as a key in quotes too; not part of a word
                      + r"|\btalk session\b|\bthe researcher\b|\bthe watcher\b|\blaptop's Claude\b|\bFable review\b", re.I)   # the workers by their names
-OWED = ("prototyping", "lab", "docs", ".claude/hooks")   # THE PLACES NOT YET REWRITTEN (a person in them is counted, not failed): each part of the work empties one
-OWED_MOST = 707                                       # the lines a person is named on in OWED, at most: lowered as each part lands, never raised
+OWED = ("docs", ".claude/hooks")   # THE PLACES NOT YET REWRITTEN (a person in them is counted, not failed): each part of the work empties one
+OWED_MOST = 622                                       # the lines a person is named on in OWED, at most: lowered as each part lands, never raised
 
 
 def held(part=PUBLIC):

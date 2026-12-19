@@ -102,7 +102,6 @@ RECIPES = {
     "/derive": ("data", "a measure over a stretch", ["/derive?name=return&set=sp500&b={T}&win=-21&res={RES}", "/derive?name=return&set=sp500&b={B}&win=%2B21&res=1D", "/derive?name=dollarvol&set=world&b={T}&win=-21&res=1D"]),
     "/gderive": ("data", "a measure over a tree's territories", ["/gderive?name=return&kind=tree&swin=63&sres=1D&sb={T}&b={T}&win=-21&set=sp500&res=1D"]),
     "/world": ("data", "the tree at a moment", ["/world?set=sp500&win=63&res=1D&b={T}"]),
-    "/predict": ("data", "the net's answers over a forward window", ["/predict?set=sp500&win=63&res=1D&b={B}&h=%2B21", "/predict?meta=1"]),
     "/wderive": ("data", "a measure over a tree's nodes", ["/wderive?set=sp500&win=63&res=1D&b={T}&mb={T}&mwin=-21&mres=1D"]),
     "/ego": ("data", "a name's neighbours at a moment", ["/ego?ticker={SID}&b={T}&res=1D&set=sp500"]),
     "/watchlist": ("state", "the watchlist", ["/watchlist"]),
@@ -124,7 +123,7 @@ UNSTEADY = {"/asks": "the process's own asks: ports and wall-clock times", "/dat
             "/proving": "the code's digest: the change itself", "/vocab": "the room left on the disk", "/quiz?hzn=21": "a round dealt at random",
             "/wallcase?v1=1&v2=1": "a case dealt at random"}
 STORE = {r: "the world" for r, v in RECIPES.items() if v[0] == "data"}   # THE STORE EACH DATA OR SCHEDULE ROUTE ANSWERS FROM (the candles and the facts in the kept world, unless named)
-STORE.update({"/own": "the world's labels", "/fin": "the quarters", "/fundamentals": "the quarters", "/guidance": "the guidance", "/events": "the events feed", "/predict": "the films and the ledgers"})
+STORE.update({"/own": "the world's labels", "/fin": "the quarters", "/fundamentals": "the quarters", "/guidance": "the guidance", "/events": "the events feed"})
 
 
 def routes():
@@ -253,16 +252,8 @@ def _feed_between(early_ms, end_ms):
     return written_between([ev] if ev.exists() else [], early_ms, end_ms)
 
 
-def _films_between(early_ms, end_ms):
-    import deepnet
-    import film
-    films = sorted(film.FILM_DIR.glob("film_*.npz")) if film.FILM_DIR.exists() else []
-    ledgers = sorted(deepnet.NET_DIR.glob("ledger_*.npz")) if deepnet.NET_DIR.exists() else []
-    return written_between(films + ledgers, early_ms, end_ms)
-
-
 PROBES = {"the world": _world_between, "the world's labels": _labels_between, "the quarters": quarter_between, "the guidance": guidance_between,   # a store -> what of it was born
-          "the events feed": _feed_between, "the films and the ledgers": _films_between}                     # between EARLY and the world's end, or None
+          "the events feed": _feed_between}                     # between EARLY and the world's end, or None
 
 
 def verdict(route, why, proof, held):

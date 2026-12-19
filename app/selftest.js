@@ -381,7 +381,6 @@
   if ($("colorMetric").value !== "return") { $("colorMetric").value = "return"; $("colorMetric").dispatchEvent(new Event("input", { bubbles: true })); flush(); }
   if ($("cmNode").value !== "zoom") { $("cmNode").value = "zoom"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); flush(); }   // deterministic baseline: a saved "solid" node mode draws no atom dots, and the pane's landing check reads them (2026-09-08)
   if ($("clusterTile").value !== "members") { $("clusterTile").value = "members"; $("clusterTile").dispatchEvent(new Event("input", { bubbles: true })); flush(); }   // deterministic baseline: member tiles (2026-09-08)
-  for (const id of ["cmPredict", "mapPredict"]) { if ($(id) && $(id).value !== "off") { $(id).value = "off"; $(id).dispatchEvent(new Event("input", { bubbles: true })); flush(); } }   // deterministic baseline: no prediction mode (2026-09-09)
   _cur = { map: null, pane: null, rank: null };      // deterministic baseline: the pane's cursor parks at the LIVE EDGE on its next paint (the pane's own init law). The view is re-saved on pagehide/beforeunload, so a storage clear before the navigation never sticks: the last probe's pane cursor (2021-03-01, the COVID year: an S&P root of two masses) became a run's start state (2026-09-08)
   $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); flush();   // deterministic baseline: cluster-grouped treemap tiles change the tile-click checks' geometry (15g exercises the control itself)
   $("colorOffset").value = "-21"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true })); flush();   // deterministic baseline: a persisted FUTURE offset shifts every map color to cursor+offset values, so map-color waits can never settle (the 2026-08-26 hang); −21 trailing evaluates AT the cursor ("now" is gone — color owns its window)
@@ -13272,64 +13271,6 @@
     log(ok, "trade list: the tag says why a leg ended - open, stop, time - and the strategy's own exit carries none", note);
   });
 
-  await step("prediction: the panes wear the net's answer, the split is the same frame twice, conjured only with a ledger", async () => {
-    let ok = false, note = "";
-    const wasCm = _dockOpen.comove, wasMap = _dockOpen.map, wasWin = $("cmColorWin").value, wasNode = $("cmNode").value, wasG = $("mapGroup").value, wasU = $("mapUniverse").value, wasOff = $("colorOffset").value, wasCmU = $("cmUniverse").value;
-    try {
-      if (!_predMeta || !_predMeta.runs || !_predMeta.runs.length) {
-        ok = $("cmPredict").style.display === "none" && $("mapPredict").style.display === "none";
-        note = "no ledger on this machine: the controls stay unconjured=" + ok + " (train and replay the net to test the rest)";
-      } else {
-        if (!_dockOpen.comove) { click($("dockComove")); }
-        $("cmUniverse").value = "world"; $("cmUniverse").dispatchEvent(new Event("change", { bubbles: true })); flush();
-        $("cmNode").value = "solid"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); flush();
-        $("cmColorWin").value = "+5"; $("cmColorWin").dispatchEvent(new Event("change", { bubbles: true })); flush();
-        const run = _predMeta.runs[_predMeta.runs.length - 1];
-        const mid = Math.round((dates.indexOf(run.start_date) + dates.indexOf(run.through_date)) / 2);
-        thumb("cmSlider", mid); paint();
-        $("cmPredict").value = "predicted"; $("cmPredict").dispatchEvent(new Event("input", { bubbles: true })); flush();
-        await until(() => paneFrameReady(), 180000); flush();
-        const ch = _predChannel(_cmw, _cmwCo(), _cmw.uni, "predicted");
-        const vidOf = r => { const d = r.__data__; return d && (d.vid || (d.it && d.it.vid)); };
-        const wearing = f => { const rs = [...$("comovemap").querySelectorAll("circle.wring")]; return rs.length > 3 && rs.every(r => r.getAttribute("fill") === f(vidOf(r))); };
-        await until(() => wearing(chanFill(ch)), 8000);    // the rings' fills TWEEN into the new colour (380 ms): read them once they wear it - a fixed sleep read them mid-tween under a busy server (2026-09-28)
-        const rings = [...$("comovemap").querySelectorAll("circle.wring")];
-        const worn = rings.filter(r => { const d = r.__data__, vid = d && (d.vid || (d.it && d.it.vid)); return vid && r.getAttribute("fill") === chanFill(ch)(vid); }).length;   // a ring's datum carries its node under `it` (the mirror reads it the same way)
-        const colLine = ([...$("comovemap").querySelectorAll("text")].find(t => /^colour:/.test(t.textContent)) || {}).textContent || "";
-        $("cmPredict").value = "split"; $("cmPredict").dispatchEvent(new Event("input", { bubbles: true })); flush();
-        await until(() => paneFrameReady(), 180000); flush();
-        await until(() => wearing(chanFill(_cmwColor(paneVis.value.ids))), 8000); _cmvMirror();   // the actual colours back on every ring (the tween done), then the mirror of that settled frame
-        const r1 = $("comovemap").querySelectorAll("circle.wring").length, r2 = $("comovemap2").querySelectorAll("circle.wring").length;
-        const same = r1 > 3 && r1 === r2 && [...$("comovemap").querySelectorAll("circle.wring")].every((r, i) => { const m = $("comovemap2").querySelectorAll("circle.wring")[i]; return m && m.getAttribute("cx") === r.getAttribute("cx") && m.getAttribute("r") === r.getAttribute("r"); });
-        const differs = [...$("comovemap").querySelectorAll("circle.wring")].some((r, i) => $("comovemap2").querySelectorAll("circle.wring")[i].getAttribute("fill") !== r.getAttribute("fill"));
-        // the map
-        if (!_dockOpen.map) { click($("dockMap")); }
-        $("mapUniverse").value = "world"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); flush();
-        $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); flush();
-        $("colorOffset").value = "+5"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true })); flush();
-        thumb("slider", mid); paint();
-        await until(() => /^\d+ stocks/.test($("status").textContent) && $("mapPredict").style.display !== "none" && /clusters/.test($("legClu").textContent), 400000); paint();
-        $("mapPredict").value = "predicted"; $("mapPredict").dispatchEvent(new Event("input")); paint();
-        await until(() => window.__solidTiles && window.__solidTiles.pred === "predicted" && !mapJobsN() && !_mapWaitSince, 180000); paint();
-        const st = window.__solidTiles, pm = _predChannel(_mapTree, "+5", "world", "predicted");
-        const mapWorn = st ? st.fills.filter(f => f.fill === chanFill(pm)(f.id)).length : 0;
-        $("mapPredict").value = "split"; $("mapPredict").dispatchEvent(new Event("input")); paint();
-        await until(() => window.__mapMirror && window.__mapMirror.boxes > 0 && $("map2").querySelectorAll("g.solidbox").length === window.__mapMirror.boxes, 180000); paint();
-        const b2 = $("map2").querySelectorAll("g.solidbox").length;
-        ok = worn > 3 && worn === rings.length && /the net's answer/.test(colLine) && same && differs && st && mapWorn > 3 && mapWorn === st.boxes && b2 > 3;
-        note = "pane @ " + dates[mid] + ": " + worn + "/" + rings.length + " circles wear the answer · colour line '" + colLine.slice(0, 50) + "' · split: " + r1 + " = " + r2 + " circles, same places=" + same + ", colours differ=" + differs + " · map: " + mapWorn + "/" + (st ? st.boxes : "?") + " boxes wear the answer · split mirror " + b2 + " boxes";
-      }
-    } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally {
-      $("cmPredict").value = "off"; $("cmPredict").dispatchEvent(new Event("input", { bubbles: true })); flush(); $("mapPredict").value = "off"; $("mapPredict").dispatchEvent(new Event("input")); flush();
-      $("cmColorWin").value = wasWin; $("cmColorWin").dispatchEvent(new Event("change", { bubbles: true })); flush(); $("cmNode").value = wasNode; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); flush();
-      $("cmUniverse").value = wasCmU; $("cmUniverse").dispatchEvent(new Event("change", { bubbles: true })); flush();
-      $("colorOffset").value = wasOff; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true })); flush(); $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); flush(); $("mapUniverse").value = wasU; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); flush();
-      if (_dockOpen.map !== wasMap) { click($("dockMap")); } if (_dockOpen.comove !== wasCm) { click($("dockComove")); } paint();
-    }
-    log(ok, "prediction: the panes wear the net's answer, the split is the same frame twice, conjured only with a ledger", note);
-  });
-
   // 15g2 — THE WORLD UNIVERSE ON THE TREEMAP (no name omitted by market capital: every atom is there for a reason).
   // Through the REAL universe select. Asserts: (a) every row of the frame is drawn exactly once (tile, or inside a
   // collapsed mass) — the frame's rows are the day's SERVED membership less the names with no value for the
@@ -14838,33 +14779,33 @@
   // A READ THE START DOES NOT WAIT FOR IS ITS READERS', NOT THE PAGE'S: a second window whose transport holds the size words and the machines
   // (two reads boot does not await) for a failure the server says passes while every other read is answered - the page comes to life,
   // and their words stand in the wait line of the panes that read them, until they are answered; never said only in the top line.
-  await step("a read the start does not wait for is said where its readers wait: a page opened with its size words, its machines and the net's ledgers held for a failure the server says passes comes to life, each one's words in its readers' wait lines until they are answered, then gone", async () => {
+  await step("a read the start does not wait for is said where its readers wait: a page opened with its size words and its machines held for a failure the server says passes comes to life, each one's words in its readers' wait lines until they are answered, then gone", async () => {
     let ok = false, note = "", P = null, holding = true;
-    const words = "a file held past its two seconds (the rig, the size words and the machines)", wordsP = "a lock another process held past its wait (the rig, the net's ledgers)", asked = {};
+    const words = "a file held past its two seconds (the rig, the size words and the machines)", asked = {};
     const by = async (f, ms) => { for (const t0 = performance.now(); performance.now() - t0 < ms; await new Promise(r => setTimeout(r, 100))) { try { if (f()) { return true; } } catch (e) {} } return false; };
     try {
       P = window.open("/index.html?v=" + Date.now(), "orchard_unawaited_rig");
       const real = P.fetch.bind(P);
       P.fetch = (u, o) => {
         const url = new URL(typeof u === "string" ? u : u.url, location.href);
-        if (holding && url.origin === location.origin && (url.pathname === "/words" || url.pathname === "/machines" || (url.pathname === "/predict" && url.searchParams.get("meta") === "1"))) {
+        if (holding && url.origin === location.origin && (url.pathname === "/words" || url.pathname === "/machines")) {
           asked[url.pathname] = (asked[url.pathname] || 0) + 1;
-          return Promise.resolve(new Response(JSON.stringify({ error: url.pathname === "/predict" ? wordsP : words, transient: true }), { status: 503, headers: { "Content-Type": "application/json" } }));
+          return Promise.resolve(new Response(JSON.stringify({ error: words, transient: true }), { status: 503, headers: { "Content-Type": "application/json" } }));
         }
         return real(u, o);
       };
-      const started = await by(() => P.viewStood() && P.eval("startOver()") && (asked["/words"] || 0) >= 1 && (asked["/machines"] || 0) >= 1 && (asked["/predict"] || 0) >= 1, 120000);
-      if (!started) { throw new Error("the window did not come to life with the three reads held (asked: " + JSON.stringify(asked) + ")"); }
+      const started = await by(() => P.viewStood() && P.eval("startOver()") && (asked["/words"] || 0) >= 1 && (asked["/machines"] || 0) >= 1, 120000);
+      if (!started) { throw new Error("the window did not come to life with the two reads held (asked: " + JSON.stringify(asked) + ")"); }
       const waits = () => { P.flush(); return [...P.document.querySelectorAll(".wait")].filter(w => w.style.display !== "none").map(w => w.textContent); };
-      const said = await by(() => [words, wordsP].every(w => waits().some(t => t.includes(w) && t.includes(P.eval("HELD_AGAIN")))), 20000);
-      const seen = waits().filter(t => t.includes(words) || t.includes(wordsP)).map(t => t.slice(0, 160)), noBody = !P.document.getElementById("startHeld");
+      const said = await by(() => waits().some(t => t.includes(words) && t.includes(P.eval("HELD_AGAIN"))), 20000);
+      const seen = waits().filter(t => t.includes(words)).map(t => t.slice(0, 160)), noBody = !P.document.getElementById("startHeld");
       holding = false;
-      const gone = await by(() => !waits().some(t => t.includes(words) || t.includes(wordsP)) && !P.eval("pageRelease()").held.length, 30000);
+      const gone = await by(() => !waits().some(t => t.includes(words)) && !P.eval("pageRelease()").held.length, 30000);
       ok = said && noBody && gone;
-      note = "the window came to life with the three held " + started + " (" + JSON.stringify(asked) + ") · each one's words in its readers' wait lines " + said + " (" + JSON.stringify(seen) + ") · the start over, no body block " + noBody + " · answered: the words gone " + gone;
+      note = "the window came to life with the two held " + started + " (" + JSON.stringify(asked) + ") · each one's words in its readers' wait lines " + said + " (" + JSON.stringify(seen) + ") · the start over, no body block " + noBody + " · answered: the words gone " + gone;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { holding = false; if (P) { try { P.close(); } catch (e) {} } }
-    log(ok, "a read the start does not wait for is said where its readers wait: a page opened with its size words, its machines and the net's ledgers held for a failure the server says passes comes to life, each one's words in its readers' wait lines until they are answered, then gone", note);
+    log(ok, "a read the start does not wait for is said where its readers wait: a page opened with its size words and its machines held for a failure the server says passes comes to life, each one's words in its readers' wait lines until they are answered, then gone", note);
   });
 
   // 17 — no uncaught errors anywhere in the run. DRAIN FIRST: late /derive · /ego · /derivelive · rankrows
