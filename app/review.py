@@ -29,10 +29,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "library"))
-sys.path.insert(0, str(ROOT / ".claude" / "hooks"))
 import paths  # noqa: E402
 import settings  # noqa: E402
-import roles  # noqa: E402
+import transcript_line  # noqa: E402                # THE READING OF A LINE: who said it and the commit it names, the door's own
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 SHA = re.compile(r"[0-9a-f]{7,40}")
@@ -119,10 +118,10 @@ def accept(written, transcript, door=DOOR, bound=None, t0=None):
     if not SHA.fullmatch(written):
         raise Refused("%r is not a commit's sha of seven characters or more" % written)
     print("accept %s: waiting for this call's own line in %s" % (written, transcript), flush=True)
-    holds = lambda d: ("accept", written) in roles.named(d)
+    holds = lambda d: ("accept", written) in transcript_line.named(d)
     try:
-        off, d, _ = roles.await_line(transcript, b"review.py", holds, bound, t0 if t0 is not None else time.time(), "the line of this accept")
-    except roles.Unknown as ex:
+        off, d, _ = transcript_line.await_line(transcript, b"review.py", holds, bound, t0 if t0 is not None else time.time(), "the line of this accept")
+    except transcript_line.Unknown as ex:
         raise Refused(str(ex))
     return _answer(written, transcript, off, door)
 
@@ -132,12 +131,12 @@ def word(written, transcript, door=DOOR):
     written = (written or "").lower()
     if not SHA.fullmatch(written):
         raise Refused("%r is not a commit's sha of seven characters or more" % written)
-    holds = lambda d: ("land", written) in roles.named(d)
+    holds = lambda d: ("land", written) in transcript_line.named(d)
     try:
-        off, d, _ = roles.await_line(transcript, b"queued_command", holds, 0, time.time(), "the owner's word")
-    except roles.Unknown:
+        off, d, _ = transcript_line.await_line(transcript, b"queued_command", holds, 0, time.time(), "the owner's word")
+    except transcript_line.Unknown:
         raise Refused("no line of the owner's own in this turn of %s is the prompt land %s: run this in the turn the owner said it" % (transcript, written))
-    print("the owner's word: %r, said at %s on %s (the line at byte %d of %s)" % (roles.own_text(d).strip(), d.get("timestamp"), roles.said_by(d)[1], off, transcript))
+    print("the owner's word: %r, said at %s on %s (the line at byte %d of %s)" % (transcript_line.own_text(d).strip(), d.get("timestamp"), transcript_line.said_by(d)[1], off, transcript))
     return _answer(written, transcript, off, door)
 
 

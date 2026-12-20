@@ -73,8 +73,7 @@ import asker                                          # WHO ASKS (library/asker.
 import brokers                                     # the broker's settings: whether this machine runs the gateway (brokers.gateway_here)
 import suite as _suite
 import review                                         # THE DOOR'S RECORDS (app/review.py): pointers at the lines that open the door
-sys.path.insert(0, str(ROOT / ".claude" / "hooks"))
-import roles                                          # who said a transcript line and the commit it names: one reading for the hook and the door
+import transcript_line                                # THE READING OF A LINE (library/transcript_line.py): who said it and the commit it names, for the door and the roles guard alike
 
 LOCAL = paths.STATE                                   # the instance's state root (the rig points this at a temp dir)
 HOME = Path.home()                                    # where the app keeps its own folders (~/.claude): the rig points this at a temp dir
@@ -96,7 +95,7 @@ GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "
              "app/trader.py --selftest", "app/serve.py --selftest", "app/refresh.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/holding.py", "library/signal_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/scratch.py", "library/releases.py", "library/sec.py", "library/settings.py", "app/public_rig.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py", "library/keeper.py",
              "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/fundq.py", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", "library/modes.py", "library/rounds.py", ".claude/hooks/flight.py --selftest", "library/polygon_fetch.py", ".claude/hooks/roles.py --selftest", "app/review.py --selftest", "app/machine_page.py --selftest", "app/moment_rig.py --routes", "library/supervisor_doing.py", "app/research.py --selftest",
              "library/breadth.py", "library/rank.py", "library/answered.py", "library/costs.py", "library/picks.py", "library/tape.py", "app/provision.py --selftest",
-             "library/asker.py --selftest", "app/asker_rig.py", "library/let_in.py")
+             "library/asker.py --selftest", "app/asker_rig.py", "library/let_in.py", "library/transcript_line.py")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
 PY = str(_VENV) if _VENV.exists() else sys.executable
 MODES = {                                             # THE SUPERVISOR RUNS ONLY WHEN ASKED TO RUN: every word it knows; the real run is --run, never the absence of a word
@@ -1671,7 +1670,7 @@ class Code:
         commit is acted on: the queue before a build, the promotion before a gate is spent on origin/candidate, the landing before the gate
         of an origin/main the live head is not at. One rule for every commit; the supervisor's own restart, the nightly and the warm read
         nothing of this. It opens when a kept pointer's line names the commit - a Fable model's accept or the owner's land, read from one line
-        of a transcript in the app's own folder for this project by roles.said_by and roles.named, the hook's own reading - or when the commit
+        of a transcript in the app's own folder for this project by transcript_line.said_by and .named, the one reading the hook imports too - or when the commit
         is the queue's own build of a tip it opens for (a kept pointer too, followed to the tip's line each time it is asked; never a verdict
         kept). Returns (the words saying what opened it, None), or (None, [why each record pointing at this commit is no review])."""
         try:
@@ -1776,7 +1775,7 @@ class Code:
                 d = json.loads(f.readline())
         except (OSError, ValueError) as ex:
             return None, "its line cannot be read at byte %s of %s (%s)" % (off, path, ex), None
-        who = roles.said_by(d)
+        who = transcript_line.said_by(d)
         if who is None:
             return None, "its line is neither a model's nor the owner's own typing (a peer, a brief, a task notice, a scheduled prompt, a tool's result)", None
         try:
@@ -1785,7 +1784,7 @@ class Code:
             return None, "its line carries no moment", None
         if moment < since:
             return None, "its line is older than the commit, so it cannot name it", None
-        names = [(how, p_) for how, p_ in roles.named(d) if tip.startswith(p_)]
+        names = [(how, p_) for how, p_ in transcript_line.named(d) if tip.startswith(p_)]
         if not names:
             return None, "its line names no accept and no land of %s" % tip[:7], None
         for how, p_ in names:
@@ -1794,7 +1793,7 @@ class Code:
             except review.Refused as ex:
                 return None, "its line's %s %s: %s" % (how, p_, ex), None
             if how == "accept" and who[0] == "model":
-                if roles.is_fable(who[1]):
+                if transcript_line.is_fable(who[1]):
                     return "accepted by %s at %s" % (who[1], d.get("timestamp")), None, "accept"
                 return None, "its accept was written by %s, not a Fable model" % who[1], None
             if how == "land" and who[0] == "owner":
@@ -2975,10 +2974,9 @@ def _asked_rig(check):
           and reading(["--gate-list"]) == ("--gate-list", {}) and reading(["--wait-alert", "--from", "12"]) == ("--wait-alert", {"--from": 12})
           and reading(["--set-dev", "none"]) == ("--set-dev", {"path": "none"}) and reading(["--follow"]) == ("--follow", {}) and reading(["--follow", "h"]) == ("--follow", {"host": "h"}))
     bat = [ln for ln in (ROOT / "app" / "launch.bat").read_text(encoding="ascii").splitlines() if "supervisor.py" in ln and not ln.lstrip().upper().startswith("REM")]
-    hook = (ROOT / ".claude" / "hooks" / "alert_wait.py").read_text(encoding="utf-8")
-    check("EVERY STARTER SAYS A WORD THE TABLE KNOWS: the keeper's line (launch.bat) reads to --run; the alert wait's hook and the gate's ask read to theirs",
+    check("EVERY STARTER SAYS A WORD THE TABLE KNOWS: the keeper's line (launch.bat) reads to --run; the alert wait and the gate's ask read to theirs (the wait's line in its hook is the roles guard's rig's to hold)",
           len(bat) == 1 and reading(bat[0].split('"app\\supervisor.py"', 1)[1].split()) == ("--run", {})
-          and '"supervisor.py") + " --wait-alert"' in hook and reading(["--wait-alert"])[0] == "--wait-alert" and reading(["--gate-list"])[0] == "--gate-list", bat)
+          and reading(["--wait-alert"])[0] == "--wait-alert" and reading(["--gate-list"])[0] == "--gate-list", bat)
     holder = subprocess.Popen([sys.executable, "-c", "import os, socket, time; s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(1); print(s.getsockname()[1], os.getpid(), flush=True); time.sleep(120)",
                                "a-supervisor-already-here"], stdout=subprocess.PIPE, text=True)
     hp = procs.of(holder.pid)                                            # what was started (a venv's python.exe is a launcher: the listener may be its child)
@@ -4722,9 +4720,9 @@ def _selftest():
           all((seen[k][0] if k in opens else seen[k][1]) and want[k] in (seen[k][0] if k in opens else seen[k][1]) for k in want)
           and all(seen[k][0] is None for k in want if k not in opens), {k: v for k, v in seen.items()})
     seam_at = said_line(accept_line("claude-fable-x", q3, cid="seam1"))
-    seam_model = roles.model_of(door_tr, "seam1", 1.0, time.time())[0]
+    seam_model = transcript_line.model_of(door_tr, "seam1", 1.0, time.time())[0]
     seam_door = code._read_review({"sha": q3, "transcript": str(door_tr), "offset": seam_at}, q3, since)[0] or ""
-    check("...THE SEAM: the hook's model_of and the door read the same line as the same model (both through roles.said_by)", seam_model == "claude-fable-x" and ("by %s at" % seam_model) in seam_door,
+    check("...THE SEAM: the hook's model_of and the door read the same line as the same model - by one definition, transcript_line's said_by, the hook's by import", seam_model == "claude-fable-x" and ("by %s at" % seam_model) in seam_door,
           (seam_model, seam_door))
     opened_by(owner_line("land %s" % q3[:7]), q3)
     code.tick()
