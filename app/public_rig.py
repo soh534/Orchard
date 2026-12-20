@@ -1,5 +1,5 @@
 """THE PUBLIC PART GIVES NOTHING AWAY (2026-12-17: the product's code may be published, and what is public once may be copied for good).
-The public part is every file of the product's code (paths.CODE_FOLDERS), the checkout's settings for the editor (.claude/settings.json),
+The public part is every file of the product's code (paths.CODE_FOLDERS),
 its README and install manual, the settings' example and page and the lists its starter installs, that git holds or would take (a new file not yet added is read too: what is published is what is committed, and the rig runs
 before the commit); this rig reads each whole, as text, and fails on a shape that would give the machine's owner away:
 
@@ -12,14 +12,16 @@ before the commit); this rig reads each whole, as text, and fails on a shape tha
                name (_PERSON): a comment states its reason, never who asked. A key is a text too: a thing is named as what it
                is, never by whose it is, so a pronoun in quotes is found as one in words. A name in code is named the same way: a
                word of code is split into its parts (snake_case and camelCase alike) and a part that is a pronoun is found - a .py
-               file's code is its names (the tokenizer's), any other file's every word. The folders in OWED are not yet
-               rewritten: their lines are counted, not failed, and the count may only fall (OWED_MOST)
+               file's code is its names (the tokenizer's), any other file's every word
   THE GUARDS   the editor's guards' folder (.claude/hooks) put on the import path or read by the product's code (app/, library/): a
                statement of a .py file's code whose string literals name it - ".claude" beside "hooks", or a path holding both - and
                that puts a path on sys.path, imports, opens or reads (guards_reached). The product needs nothing of the guards; the one
-               line that names the folder is its definition among the product's code folders (paths.CODE_FOLDERS), which reaches
+               line that names the folder is its definition in the setup's list (paths.SETUP), which reaches
                nothing. A docstring and a comment are words, not code. The edge: a path kept in a name on one statement and reached on
                another is not seen
+  THE SETUP    a file git holds that is the setup (paths.SETUP: the instructions, the editor's settings and guards, the design
+               log - an installation's own, never the product's) or lies under one of its folders (setup_tracked): ignored by
+               .gitignore, so only a forced add brings one back, and this finds it
 
 It holds no private value itself, and never prints what it found, only where and which shape: a public file cannot carry the list of
 what is private, so it reads shapes, never names. Not the tripwire: that one counts marks of the code against a list that shrinks, in
@@ -40,7 +42,7 @@ import env  # noqa: E402,F401                        # where this process stands
 import paths  # noqa: E402
 
 ROOT = HERE.parent
-PUBLIC = paths.CODE_FOLDERS + (".claude/settings.json", "README.md", "docs/install.md", ".env.example", "docs/settings.md", ".python-version", "requirements.txt", "constraints.txt")
+PUBLIC = paths.CODE_FOLDERS + ("README.md", "docs/install.md", ".env.example", "docs/settings.md", ".python-version", "requirements.txt", "constraints.txt")
 INVENTED_ACCOUNT = "DU1234567"                        # the paper account the broker's rig invents (library/brokers/ibkr.py)
 _EXAMPLE = re.compile(r"(?:^|\.)(?:example\.(?:com|net|org)|example|test|invalid|localhost)$", re.I)
 _ADDRESS = re.compile(r"[\w.+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})(?![\w-])")
@@ -51,14 +53,21 @@ _FOLDER = re.compile(r"(?<![\w])[A-Z]:(?:\\\\|\\|/)+[A-Za-z0-9_][\w.-]"         
 _PRONOUN = "(?:%s)" % "|".join("h" + w for w in ("is", "im", "imself", "e"))   # put together, so this file names no one
 _PERSON = re.compile((r"(?<!\w)%s(?!\w)" % _PRONOUN)   # a pronoun, at a text's ends and as a key in quotes too; not part of a word
                      + r"|\btalk session\b|\bthe researcher\b|\bthe watcher\b|\blaptop's Claude\b|\bFable review\b", re.I)   # the workers by their names
-OWED = ("docs", ".claude/hooks")   # THE PLACES NOT YET REWRITTEN (a person in them is counted, not failed): each part of the work empties one
-OWED_MOST = 622                                       # the lines a person is named on in OWED, at most: lowered as each part lands, never raised
+
+
+def listed(part=()):
+    """[path] of every file of `part` (the whole checkout when empty) git holds or would take: held, or new and not ignored."""
+    return subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "--"] + list(part), cwd=str(ROOT), capture_output=True, text=True, check=True).stdout.splitlines()
 
 
 def held(part=PUBLIC):
-    """{path: text} of every file of `part` (the public part) git holds or would take: held, or new and not ignored."""
-    names = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "--"] + list(part), cwd=str(ROOT), capture_output=True, text=True, check=True).stdout.splitlines()
-    return {n: (ROOT / n).read_text(encoding="utf-8", errors="replace") for n in sorted(names) if (ROOT / n).is_file()}
+    """{path: text} of every file of `part` (the public part) git holds or would take (listed)."""
+    return {n: (ROOT / n).read_text(encoding="utf-8", errors="replace") for n in sorted(listed(part)) if (ROOT / n).is_file()}
+
+
+def setup_tracked(names):
+    """[path] of every path of `names` that is an entry of the setup (paths.SETUP) or lies under one."""
+    return sorted(n for n in names if any(n == e or n.startswith(e + "/") for e in paths.SETUP))
 
 
 def found(texts):
@@ -161,10 +170,6 @@ def guards_reached(texts):
     return sorted(out)
 
 
-def owed(rel):
-    return any(rel == o or rel.startswith(o + "/") for o in OWED)
-
-
 def _selftest():
     fails = []
 
@@ -217,9 +222,14 @@ def _selftest():
         check("the guards' folder put on the import path or read by code is found, at its statement's first line (case %d)" % (i + 1),
               guards_reached({"f.py": t}) == [("f.py", ln)], guards_reached({"f.py": t}))
     words = ['"""the guards under %s/hooks are read by sys.path and open"""' % c_, "x = 1  # sys.path.insert(0, %s/hooks): a comment" % c_, 'p = (HOME / "%s" / "projects").read_text()' % c_,
-             'hooks = ("a", "b")\nsys.path.insert(0, hooks)', 'FOLDERS = ("app", "library", "%s/hooks")' % c_]
+             'hooks = ("a", "b")\nsys.path.insert(0, hooks)', 'SETUP = ("CLAUDE.md", "%s/hooks")' % c_]
     check("what names it in words, reaches another folder of the editor, joins a word alone, or names the folder reaching nothing is not found",
           guards_reached({"f%d.py" % i: t for i, t in enumerate(words)}) == [], guards_reached({"f%d.py" % i: t for i, t in enumerate(words)}))
+    setup_in = ["CLAUDE.md", ".claude/hooks/x.py", ".claude/settings.json", "docs/design_log.md"]
+    setup_out = ["docs/install.md", "app/claude.py", "docs/design_log.md.bak", "app/CLAUDE.md", "README.md"]
+    check("THE SETUP TRACKED IS FOUND: its instructions, a file under its guards' folder, its editor's settings, its design log", setup_tracked(setup_in) == sorted(setup_in), setup_tracked(setup_in))
+    check("...and what is not the setup is not: the install manual, a module named for the editor, a name that only begins as one, the instructions' name in a folder",
+          setup_tracked(setup_out) == [], setup_tracked(setup_out))
     return not fails
 
 
@@ -230,15 +240,10 @@ def main():
     texts = held()
     got = found(texts)
     got += [(rel, ln, "the guards' folder reached by the product's code") for rel, ln in guards_reached({r: t for r, t in texts.items() if r.startswith(("app/", "library/"))})]
-    named = persons(dict(texts, **held(OWED)))
-    got += [(rel, ln, "a person") for rel, ln in named if not owed(rel)]
-    still = [(rel, ln) for rel, ln in named if owed(rel)]
+    got += [(rel, ln, "a person") for rel, ln in persons(texts)]
+    got += [(rel, 0, "the setup tracked (paths.SETUP): an installation's own, never the product's") for rel in setup_tracked(listed())]
     for rel, ln, shape in sorted(got):
         print("FOUND  %s:%d  %s" % (rel, ln, shape))
-    print("OWED   %d lines name a person in the folders not yet rewritten (%s), at most %d" % (len(still), ", ".join(OWED), OWED_MOST))
-    if len(still) > OWED_MOST:
-        got.append(("", 0, "more owed lines than OWED_MOST"))
-        print("FOUND  the owed lines rose: %d > %d" % (len(still), OWED_MOST))
     print("RESULT:", "ALL PASS - %d files of the public part read, nothing found" % len(texts) if not got else "FAILURES: %d found in the public part (above)" % len(got))
     return 0 if not got else 1
 

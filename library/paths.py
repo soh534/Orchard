@@ -17,7 +17,8 @@ from pathlib import Path
 import scratch                                                          # THIS PROCESS'S SCRATCH stands before anything is written: the one place a process writes what is its alone (scratch.py)
 
 ROOT = Path(__file__).resolve().parent.parent
-CODE_FOLDERS = ("app", "library", ".claude/hooks")                     # THE PRODUCT'S CODE: what the gate checks out and the machine runs - where every rig lives (supervisor.rigs_held) and where no file names a temp place of its own (scratch.raw_makers)
+CODE_FOLDERS = ("app", "library")                                       # THE PRODUCT'S CODE: what the gate checks out and the machine runs - where every rig lives (supervisor.rigs_held) and where no file names a temp place of its own (scratch.raw_makers)
+SETUP = ("CLAUDE.md", ".claude/settings.json", ".claude/hooks", "docs/design_log.md")   # THE SETUP: an installation's own files (instructions, editor's settings and guards, design log), never the product's - not in git (.gitignore; app/public_rig.py fails one tracked), kept by the backup (backup.default_set)
 LOCAL = Path(os.environ.get("ORCHARD_LOCAL") or (ROOT / ".local")).resolve()
 STATE = Path(os.environ.get("ORCHARD_STATE") or LOCAL).resolve()      # THE INSTANCE'S OWN STATE (2026-09-26, state vs data): books, ledgers, the broker's memory, the supervisor, logs.
 SUPERVISOR_PORT = 8700                                                  # THE MACHINE'S SUPERVISOR answers here: its page, its status, and the door's /review
