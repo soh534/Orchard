@@ -14,12 +14,19 @@ before the commit); this rig reads each whole, as text, and fails on a shape tha
                word of code is split into its parts (snake_case and camelCase alike) and a part that is a pronoun is found - a .py
                file's code is its names (the tokenizer's), any other file's every word. The folders in OWED are not yet
                rewritten: their lines are counted, not failed, and the count may only fall (OWED_MOST)
+  THE GUARDS   the editor's guards' folder (.claude/hooks) put on the import path or read by the product's code (app/, library/): a
+               statement of a .py file's code whose string literals name it - ".claude" beside "hooks", or a path holding both - and
+               that puts a path on sys.path, imports, opens or reads (guards_reached). The product needs nothing of the guards; the one
+               line that names the folder is its definition among the product's code folders (paths.CODE_FOLDERS), which reaches
+               nothing. A docstring and a comment are words, not code. The edge: a path kept in a name on one statement and reached on
+               another is not seen
 
 It holds no private value itself, and never prints what it found, only where and which shape: a public file cannot carry the list of
 what is private, so it reads shapes, never names. Not the tripwire: that one counts marks of the code against a list that shrinks, in
 the code alone (its reads() is the size hook's too); this reads every text the part holds, and its list is empty for good.
 
   python app/public_rig.py     the rig on made-up texts, then the scan (the gate's command)"""
+import ast
 import io
 import re
 import subprocess
@@ -109,6 +116,51 @@ def persons(texts):
     return sorted(out)
 
 
+_GUARDS = re.compile(r"\.claude[\\/]+hooks|^hooks$")          # the guards' folder in a literal, whole or as the last part a path is joined from
+_REACH = {"open", "read_text", "read_bytes", "import_module", "spec_from_file_location", "run_path", "exec_module", "__import__", "exec", "load_source"}   # a statement's names that read or import
+
+
+def _statements(t):
+    """[(line, [the value of each string literal of the code], {the names})] of each statement of a .py file's code, by the tokenizer: a
+    statement's own line is its first; a string that begins a statement (a docstring) and a comment are words, not code."""
+    out, lits, names, first, start = [], [], set(), None, True
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(t).readline):
+            if tok.type in (tokenize.NEWLINE, tokenize.ENDMARKER):
+                if first is not None:
+                    out.append((first, lits, names))
+                lits, names, first, start = [], set(), None, True
+                continue
+            if tok.type in (tokenize.NL, tokenize.COMMENT, tokenize.INDENT, tokenize.DEDENT):
+                continue
+            if first is None:
+                first = tok.start[0]
+            if tok.type == tokenize.STRING and not start:
+                try:
+                    lits.append(str(ast.literal_eval(tok.string)))
+                except (ValueError, SyntaxError):
+                    lits.append(tok.string)
+            elif tok.type == tokenize.NAME:
+                names.add(tok.string)
+            start = False
+    except (tokenize.TokenError, SyntaxError, IndentationError):
+        return []
+    return out
+
+
+def guards_reached(texts):
+    """[(path, line)] of every statement of the code of {path: text} that names the guards' folder in its literals (".claude" beside "hooks",
+    or a path holding both) and puts a path on the import path, imports, opens or reads."""
+    out = []
+    for rel, t in texts.items():
+        if not rel.endswith(".py"):
+            continue
+        for ln, lits, names in _statements(t):
+            if any(_GUARDS.search(v) for v in lits) and any(".claude" in v for v in lits) and ({"sys", "path"} <= names or names & _REACH):
+                out.append((rel, ln))
+    return sorted(out)
+
+
 def owed(rel):
     return any(rel == o or rel.startswith(o + "/") for o in OWED)
 
@@ -157,6 +209,17 @@ def _selftest():
     check("...in JS and HTML too: camelCase parts that are words of their own", persons(honest_js) == [], persons(honest_js))
     check("a file not of Python is read whole", persons({"a.md": "x\nas h" + "e asked"}) == [("a.md", 2)])
     check("where: a person found names the file and the line, in a docstring's second line too", persons({"a/b.py": 'def f():\n    """x\n    %s word"""' % h}) == [("a/b.py", 3)])
+    c_ = "." + "claude"                               # put together here too, so this file's code names the guards' folder on no line
+    put = [('sys.path.insert(0, str(ROOT / "%s" / "hooks"))' % c_, 1), ('import sys\nsys.path.append("%s/hooks")' % c_, 2),
+           ('x = 1\nf = (ROOT / "%s" / "hooks" / "a.py").read_text()' % c_, 2), ('sys.path.insert(\n    0, str(ROOT / "%s" / "hooks"))' % c_, 1),
+           ('g = open(ROOT / "%s\\\\hooks" / "a.py")' % c_, 1)]
+    for i, (t, ln) in enumerate(put):
+        check("the guards' folder put on the import path or read by code is found, at its statement's first line (case %d)" % (i + 1),
+              guards_reached({"f.py": t}) == [("f.py", ln)], guards_reached({"f.py": t}))
+    words = ['"""the guards under %s/hooks are read by sys.path and open"""' % c_, "x = 1  # sys.path.insert(0, %s/hooks): a comment" % c_, 'p = (HOME / "%s" / "projects").read_text()' % c_,
+             'hooks = ("a", "b")\nsys.path.insert(0, hooks)', 'FOLDERS = ("app", "library", "%s/hooks")' % c_]
+    check("what names it in words, reaches another folder of the editor, joins a word alone, or names the folder reaching nothing is not found",
+          guards_reached({"f%d.py" % i: t for i, t in enumerate(words)}) == [], guards_reached({"f%d.py" % i: t for i, t in enumerate(words)}))
     return not fails
 
 
@@ -166,6 +229,7 @@ def main():
         return 1
     texts = held()
     got = found(texts)
+    got += [(rel, ln, "the guards' folder reached by the product's code") for rel, ln in guards_reached({r: t for r, t in texts.items() if r.startswith(("app/", "library/"))})]
     named = persons(dict(texts, **held(OWED)))
     got += [(rel, ln, "a person") for rel, ln in named if not owed(rel)]
     still = [(rel, ln) for rel, ln in named if owed(rel)]
