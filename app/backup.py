@@ -3,7 +3,7 @@
 
   THE SAVED WORK LIVES IN ITS OWN REPOSITORY (paths.DATA_HOME, OrchardData beside the checkout's folder): the app reads and writes it there, and the first pass after its first save makes the folder a repository on main (_repository), as the mirror is made. A data pass commits what changed, a line per save and never in a save's way, copies in what lives elsewhere (copied_set) and pushes:
   always to a bare mirror on the other physical disk, and off the machine when SETTINGS says "push": a failed push is an alert, and the save and its commit stand.
-  WHAT IS NOT FOR ANOTHER MACHINE stays on the other disk alone (default_set, the store orchard.git, `latest` the last copy as plain files): the sessions' memory and an exported conversation, the studies' code, and what the vendor and the public tables said at a moment.
+  WHAT IS NOT FOR ANOTHER MACHINE stays on the other disk alone (default_set, the store orchard.git, `latest` the last copy as plain files): the sessions' memory and an exported conversation, the setup (paths.SETUP: the instructions, the editor's settings and guards, the design log - outside git), the studies' code, and what the vendor and the public tables said at a moment.
   A file is kept because it is named here, so a key, a login or a heavy store cannot arrive by being beside one: not the broker's folder, the world, the candle archive or the ring.
   A FOLDER OF STATEMENTS IS ONE TAR in the copy (statements/<name>.tar, its bytes a function of its files' names and bytes alone): 25,000 small files cost that disk minutes to write and to list, one at a time (measured 2026-11-05: over 570 s and not done), and git deltas a tar well.
   THE DRILL (drill): the data cloned from its farthest copy into a scratch folder against the repository, the other store restored against `latest`, git's own check of every object, and the app's readers and one saved board's run on the clone against the same on the machine's. A copy never restored is a hope. The loop runs one a day.
@@ -64,7 +64,8 @@ def default_set():
     """What stays on the other disk alone."""
     return [("studies", paths.LOCAL / "studies", _a_script, "work", "the studies' code and words, outside git"),
             ("conversation", paths.LOCAL / "investing_conversation.txt", None, "work", "an exported conversation: personal, so no further than this disk"),
-            ("memory", paths.sessions_memory(), None, "work", "the sessions' memory: personal, the same"),
+            ("memory", paths.sessions_memory(), None, "work", "the sessions' memory: personal, the same")] + [
+            ("setup/" + entry, paths.CHECKOUT / entry, None, "work", "the setup (instructions, the editor's settings and guards, the design log): the installation's own, outside git") for entry in paths.SETUP] + [
             ("index_list", paths.INDEX_LIST, None, "statements", "the S&P list as the public tables said it, each reply under its revision: a table never says its past again"),
             ("ingest", paths.INGEST, None, "statements", "the split feed and its check as they came"),
             ("reference", paths.REF, None, "statements", "what the vendor said of each name, each statement with its moment: the vendor answers only for today")]
@@ -705,6 +706,9 @@ def _selftest():
     chk("THE SESSIONS' MEMORY IS DERIVED FROM THE MACHINE'S CHECKOUT, never written: its folder is named by the checkout's path, each character not a letter or a digit a '-'",
         memory == paths.sessions_memory(paths.CHECKOUT) and paths.sessions_memory("/srv/orchard.v2").parent.name == "-srv-orchard-v2" and paths.sessions_memory("/srv/orchard.v2").parent.parent.name == "projects", memory)
     chk("...and a machine with no such folder copies nothing for it", _files([("memory", paths.sessions_memory("/no/such/checkout"), None, "work", "z")], ("work",)) == {})
+    setup = {e[0]: (e[1], e[3]) for e in default_set() if e[0].startswith("setup/")}
+    chk("THE SETUP IS KEPT HERE, outside git: every entry of paths.SETUP is an item of the set, from the machine's checkout, a work item - and none goes to the origin's set",
+        setup == {"setup/" + entry: (paths.CHECKOUT / entry, "work") for entry in paths.SETUP} and not any(n.startswith("setup/") for n, *_r in copied_set()), setup)
     print("RESULT:", "ALL PASS" if not fails else "FAIL %d" % len(fails))
     return not fails
 

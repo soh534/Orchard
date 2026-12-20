@@ -1,4 +1,4 @@
-# What the app's own code (app, library, .claude/hooks) uses, each at the version proven here. Installed with the pins of everything
+# What the app's own code (app, library) uses, each at the version proven here. Installed with the pins of everything
 # these need, so an install today and next month are the same:  python -m pip install -r requirements.txt -c constraints.txt
 # (app/provision.py does it at every start). A package used without an import is named with what uses it.
 beautifulsoup4==4.15.0            # no import: the parser pandas.read_html falls back to, with html5lib (library/index_list.py)

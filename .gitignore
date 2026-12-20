@@ -40,11 +40,16 @@ app/ohlcv.parquet
 app/.last_refresh
 app/.last_resettle
 
-# Machine-local Claude config (launch.json has absolute paths; settings.local.json is this machine's) - except the project's own
-# settings and their hooks (2026-10-10, the size tripwire at the editor and at each reply): shared through git with both machines
+# The setup: the editor's settings and guards, the instructions and the design log are an installation's own, never the product's
+# (library/paths.py SETUP; kept by the backup)
 .claude/*
-!.claude/settings.json
-!.claude/hooks/
+CLAUDE.md
+CLAUDE.local.md
+docs/design_log.md
+# Keys and secrets by their shape
+*.pem
+*.key
+dh_prime.txt
 app/breakout_trades.js
 # replay blob: regenerate with researchv2/dvolspike_green_study.py --emit-trades
 app/dvolspike_green_trades.js

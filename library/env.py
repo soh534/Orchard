@@ -175,7 +175,7 @@ def missing(src):
 def unstood(src):
     """A file's source -> True if a process can start from it (a __main__ block) and it imports this module neither at its top level nor in that block
     before anything else runs there: that process would stand wherever its starter's class put it, not where it was named (a session's shell is normal).
-    In the block is for a module a Claude hook imports (fileio, procs, the tripwire): the hook is no Orchard process and stays where it is."""
+    In the block is for a module an editor's hook imports (fileio, procs, the tripwire): the hook is no Orchard process and stays where it is."""
     import ast
     tree = ast.parse(src)
     is_env = lambda n: isinstance(n, ast.Import) and any(a.name == "env" for a in n.names)
