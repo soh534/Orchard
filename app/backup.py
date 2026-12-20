@@ -53,10 +53,7 @@ def _a_script(p):
 
 def copied_set():
     """What lives elsewhere and goes into the data repository as it changes: [(its folder there, the folder on the machine, which of its files, a kind, why it cannot be made again)]."""
-    home = paths.CHECKOUT                                # the machine's checkout: a version's folder is its code alone
     return [("copied/state", paths.STATE / "state", _not_heartbeat, "work", "the books' ledgers and the account's: fills that happened once"),
-            ("copied/research", home / "prototyping" / "researcher", None, "work", "the research runs' written results"),
-            ("copied/lab", home / "lab", None, "work", "the lab's workspace"),
             ("copied/research_ledger", paths.RESEARCH / "ledger.jsonl", None, "work", "every judgment of a research bench: how many recipes were tried against a moment, which nothing can derive again")]
 
 
