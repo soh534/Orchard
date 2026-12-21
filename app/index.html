@@ -28,8 +28,8 @@ window.addEventListener("unhandledrejection", e => {
   window.dispatchEvent(new ErrorEvent("error", { message: "unhandled promise rejection: " + String((e.reason && e.reason.message) || e.reason).slice(0, 200), error: e.reason }));   // carry the reason as the error so the banner prints ITS stack — ":0:0" named the crime but not the scene
 });
 </script>
-<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@vue/reactivity@3.5.13/dist/reactivity.global.prod.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@vue/reactivity@3.5.13/dist/reactivity.global.prod.js" crossorigin="anonymous"></script><!-- asked with CORS: an error thrown through a library's frames keeps its own words on the crash line (asked without, the browser hides them as its bare "Script error.") -->
 <script src="core.js"></script><!-- THE PAGE'S CORE (2026-11-01, THE PAGE IS STATE, VIEW-MODELS AND VIEWS): state, view-models, views - app/core.js; the libraries pinned to their versions -->
 <!-- data.js RETIRED: the app boots by querying the server (/members for the universe's membership + metadata, /drawdowns; every price fact is served — /candles, /derive, /backtest…) — see boot() at the bottom of the main script. -->
 <!-- curated subsector peer groups (GICS depth): library/data/subsectors.json — ONE source, read by the browser (boot) and the server (the residual/composite indicators) -->
@@ -9562,6 +9562,9 @@ uiView("the page's start", () => startOver() ? null : { words: heldWords(), says
   el.querySelector(".startHead").textContent = V.says[0];
   el.querySelector(".startWhy").textContent = V.words.join("  ·  ");
   el.querySelector(".startFoot").textContent = V.says[1];
+});
+uiView("the page's picks", () => viewStood(), stood => {   // NOTHING IS PICKED BEFORE THE PAGE'S VIEW STANDS (2026-12-21, a machine with no world: a dock button picked while the start waited opened the Events pane, whose view read the clock the start had not said - the page's crash line): the controls that write the view take no pick and are greyed until the view stands, the start's body saying what it waits on; a page whose start never ends keeps them so
+  for (const id of ["bar", "timeline"]) { $(id).inert = !stood; $(id).style.opacity = stood ? "" : "0.45"; }
 });
 uiView("the waits", () => ({ map:heldWait("map", mapWaitOf()), chart: heldWait("chart", chartWaitOf()), strategy: heldWait("strategy", stratWaitOf()), list: heldWait("list", listWaitOf()) }), V => {   // THE ONE WAIT'S ONE OWNER: every pane's wait drawn by drawWait, one pane redrawn only when its own wait moved
   for (const pane of Object.keys(WAIT_PANES)) {
