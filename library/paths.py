@@ -101,7 +101,7 @@ REF = CACHE_ROOT / "reference2"   # what Polygon said about each name (name / ty
 EARN = CACHE_ROOT / "earn"     # 8-K item-2.02 (earnings-announcement) dates per ticker, from EDGAR
 QUARTERS = CACHE_ROOT / "quarters"  # quarterly filed fundamentals per ticker, ONE source (EDGAR XBRL companyfacts): revenue, net income, diluted EPS, operating income, D&A, interest, tax, other (-> P/E, EPS bars, the Fundamentals panel)
 DERIVED = LOCAL / "derived"    # REBUILT FROM THE STORE, NEVER A SOURCE: the dataset (the per-name view the server slices) and the derived caches — disposable, per machine (state-vs-data: a derived artifact does not live beside the code)
-WORLD = DERIVED / "world3"     # THE WORLD (the world program's step 1): the securities' facts by moment (facts.json) and the matrix of a set at a size ({size}/{set}.bin + .json), built from the store through the one accessor - a new location since a cut became a position that did not carry on (its records and their ids changed), made by the machine's own pass of this code before its gate; derived/world and derived/world2 are read by nothing of this code and are removed by hand once nothing runs the code that read them
+WORLDS = DERIVED / "worlds"    # THE ROOT OF EVERY WORLD (the world program's step 1: the securities' facts by moment and the matrix of a set at a size, built from the store through the one accessor): a world's folder is named by the code that builds it, never by a person - world.location() owns it, the same builder the same folder, another builder another; a code whose world does not stand yet has it made by its own pass before its gate
 INDEX_LIST = CACHE_ROOT / "index_list"   # THE S&P LIST AS THE PUBLIC TABLES SAID IT, each reply as sent under its revision (index_list.py)
 ARCHIVE = LOCAL / "candles_archive"   # THE CANDLE ARCHIVE (2026-10-08): every candle reply Polygon sent, any size, kept as sent (candles_archive.py) - what every derived form is rebuilt from
 INGEST = LOCAL / "ingest"      # THE INGEST'S OWN RECORDS (2026-10-08): the split feed and its check, the re-settle marker - what the ingest keeps beside the candle archive (the per-session day files that lived in .local/days_exact are retired: the candle store holds every security's days, built from the archive)
@@ -123,10 +123,12 @@ def locations(state=None):
     the outside sources said, kept as sent - the candle archive, the ingest's records, the cache's statements (reference, filings, the index's
     list, the identity ledger) - and what this code lays from it - the store, the archive's index, the world (facts, matrix, cubes). The user's saved
     work (OrchardData); the books' ledgers and the broker's files of an instance's state (default: this instance's); the machine's kept root.
-    Each code says its own (python paths.py --locations): two codes name the same location or differ, and a location is one format."""
+    Each code says its own (python paths.py --locations): two codes name the same location or differ, and a location is one format. The world's
+    folder is asked of its owner as this is asked (world.location: named by the code that builds it), never named here a second time."""
+    import world                                                        # the owner of the world's location, asked at the call: it stands above this layer, so it is never imported at this one's load
     st = Path(state or STATE)
     return {"archive": (ARCHIVE, WORLD_SAID, SAID), "ingest": (INGEST, WORLD_SAID, SAID), "cache": (CACHE_ROOT, WORLD_SAID, SAID),
-            "store": (DERIVED / "store", WORLD_SAID, LAID), "archive index": (DERIVED / "archive", WORLD_SAID, LAID), "world": (WORLD, WORLD_SAID, LAID),
+            "store": (DERIVED / "store", WORLD_SAID, LAID), "archive index": (DERIVED / "archive", WORLD_SAID, LAID), "world": (world.location(), WORLD_SAID, LAID),
             "saved work": (DATA_HOME, SAVED_WORK, SAVED_WORK), "ledgers": (books_dir(state), BOOKS_KIND, BOOKS_KIND), "broker": (st / "ibkr", BOOKS_KIND, BOOKS_KIND),
             "kept root": (MACHINE_KEPT, KEPT_WORD, KEPT_WORD)}
 

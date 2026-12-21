@@ -41,7 +41,6 @@ import world as _world
 HERE = Path(__file__).resolve().parent
 SET = _world.SET                                   # the world set: every security the store holds (world.py)
 SIZE = "1D"                                        # THE SIZE THE DATASET'S READS ARE SERVED AT until steps 2-6 ask by size (the matrix exists at every size; this module's callers still think in its slots)
-MAN = _world.matrix_json(SIZE, SET)                              # the matrix's json, naming its cube (dataset_reader's fingerprint)
 FIELD = {"px": "c", "o": "o", "h": "h", "l": "l", "vol": "v", "vw": "vw"}   # the dataset's field names over the matrix's columns (vol in millions of shares, the one unit the readers hold)
 
 LOOK = 63          # trailing sessions for the dollar-volume median

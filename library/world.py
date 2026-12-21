@@ -66,7 +66,7 @@ for _stream in (sys.stdout, sys.stderr):                 # a log line must never
 import fileio
 import paths
 import exchange_time as XT
-from paths import WORLD, fact_file
+from paths import fact_file
 import reference
 import releases
 
@@ -100,6 +100,19 @@ def builder():
     return _facts_code() + "/" + _cube_code()
 
 
+WORLD = None                                             # THIS CODE'S WORLD, as location() read it (None until then): read through location() alone
+
+
+def location():
+    """WHERE THIS CODE'S WORLD IS (A WORLD IS KEYED BY WHAT MADE IT, 2026-12-21): the root of every world (paths.WORLDS) / a short id of the code
+    that builds it (builder) - the same builder names the same folder, another builder another, so two builders never write one folder and no
+    person names it. Read once per process, as its code is one version for its whole life."""
+    global WORLD
+    if WORLD is None:
+        WORLD = paths.WORLDS / hashlib.sha256(builder().encode("utf-8")).hexdigest()[:16]
+    return WORLD
+
+
 _CURATED = []
 
 
@@ -108,8 +121,14 @@ def _curated():
     (sp500_universe) - read once per process, as its code is one version for its whole life."""
     if not _CURATED:
         import sp500_universe as spu
-        _CURATED.append(hashlib.sha256(b"|".join((p.read_bytes() if p.exists() else b"-") for p in (paths.CORRECTIONS, spu.SUCCESSIONS))).hexdigest()[:16])
+        _CURATED.append(_text_id((paths.CORRECTIONS, spu.SUCCESSIONS)))
     return _CURATED[0]
+
+
+def _text_id(files):
+    """THE ID OF FILES' TEXT: their content with its line endings made one (a checkout's line endings are the checkout's fact, as a file's time
+    is: one commit gives one id checked out either way); a file not there is said so -> 16 hex digits."""
+    return hashlib.sha256(b"|".join((p.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n") if p.exists() else b"-") for p in files)).hexdigest()[:16]
 
 
 def _facts_roots():
@@ -126,14 +145,14 @@ def _cube_code():
 
 
 def facts_path():
-    return WORLD / "facts.json"
+    return location() / "facts.json"
 
 
 def facts_file(built):
     """THE FACTS A CUBE WAS BUILT FROM, KEPT UNDER THEIR STAMP (2026-10-14): facts~<built>.json beside facts.json (the builder's newest).
     A reader loads the pair the matrix json names (its facts_built), so a newer facts.json landing minutes before its cube refuses
     nothing: the world a process reads is always one version."""
-    return WORLD / ("facts~" + built.replace("-", "").replace(":", "") + ".json")
+    return location() / ("facts~" + built.replace("-", "").replace(":", "") + ".json")
 
 
 def named_facts():
@@ -141,7 +160,7 @@ def named_facts():
     folders (the matrix of every size and set, the universes' cube at every size) -> the stamped files' names. None when one of them cannot
     be read: what it names is then unknown, and nothing may be swept on a guess."""
     out = set()
-    for j in WORLD.glob("*/*.json"):
+    for j in location().glob("*/*.json"):
         try:
             fb = fileio.read_json(j).get("facts_built")
         except (OSError, ValueError):
@@ -170,7 +189,7 @@ def sweep_unnamed(newest):
 def sweep_facts(keep):
     """The stamped facts files other than `keep` (names), removed; one a process holds open is refused by Windows and left for the next sweep."""
     gone = []
-    for p in WORLD.glob("facts~*.json"):
+    for p in location().glob("facts~*.json"):
         if p.name not in keep:
             try:
                 p.unlink()
@@ -383,7 +402,7 @@ def version(size, set_name=SET):
 # The cube is a memory map written in place, so no reader can hold the cells it read: this clock is how one knows they stood.
 
 def _restated_path():
-    return WORLD / "restated.log"
+    return location() / "restated.log"
 
 
 def _restated_entries():
@@ -430,7 +449,7 @@ def restated():
     began = [e for e in es if "began" in e]
     ended = {e["ended"] for e in es if "ended" in e}
     open_ = [e for e in began if e["seq"] not in ended]
-    got = (len(began), any(fileio.held(WORLD / e["lock"]) or (WORLD / e["began"]).exists() for e in open_))
+    got = (len(began), any(fileio.held(location() / e["lock"]) or (location() / e["began"]).exists() for e in open_))
     if not open_:
         _RESTATED["read"] = (mark, got)
     return got
@@ -442,7 +461,7 @@ _RESTATED = {}                                   # the clock as last read, by it
 def _writes(json_p):
     """THE WRITER A LAYING IS: the json of the cube it writes, as the world folder names it."""
     try:
-        return Path(json_p).relative_to(WORLD).as_posix()
+        return Path(json_p).relative_to(location()).as_posix()
     except ValueError:
         return Path(json_p).as_posix()
 
@@ -469,14 +488,14 @@ class _Restating:
 
     def owed(self):
         """Did a laying of this writer stop after it began restating (its lock let go, its began never ended)?"""
-        return any(e["seq"] != self.seq and not fileio.held(WORLD / e["lock"]) for e in self._open())
+        return any(e["seq"] != self.seq and not fileio.held(location() / e["lock"]) for e in self._open())
 
     def began(self):
         """Said before the first laid cell is written again; once per laying. The writer's lock is taken first, so a reader of the clock tells
         a living writer from a dead one (fileio.held)."""
         if self.seq is not None:
             return
-        self._lock = fileio.FileLock(WORLD / self.lock, wait=None).__enter__()
+        self._lock = fileio.FileLock(location() / self.lock, wait=None).__enter__()
         self.seq = _restated_say({"began": self.what, "lock": self.lock, "at": time.time()})["seq"]
 
     def ended(self):
@@ -485,7 +504,7 @@ class _Restating:
         reading differs from what the store answers now is read again), and a pass that finds nothing to read again has nothing left. A
         stopped one is one whose lock nobody holds, or whose lock is the one this laying holds (began after it stopped: one lock per writer)."""
         for e in self._open():
-            if e["seq"] == self.seq or (self._lock is not None and e["lock"] == self.lock) or not fileio.held(WORLD / e["lock"]):
+            if e["seq"] == self.seq or (self._lock is not None and e["lock"] == self.lock) or not fileio.held(location() / e["lock"]):
                 _restated_say({"ended": e["seq"], "at": time.time()})
         self.let_go()
 
@@ -575,7 +594,7 @@ def _coverage(out, prior):
 
 def _write_facts(facts, asked_at):
     """The facts as the newest and under their stamp, each atomically. Their time is the moment before they were read from the caches, so a cache moved while they were built is still newer than they are."""
-    WORLD.mkdir(parents=True, exist_ok=True)
+    location().mkdir(parents=True, exist_ok=True)
     tmp = facts_path().with_suffix(".json.tmp")
     tmp.write_text(json.dumps(facts))
     fileio.replace(tmp, facts_path())
@@ -1730,7 +1749,7 @@ def held_files():
     release's code reads - each held by a process's map, or the next sweep's to take (a cube), or the machine's keeper's when the disk needs room (a membership). Measured that day: a process lets go of a map only when an ask makes it read the
     world again, or when it exits; an idle one keeps what it mapped. -> [(path, bytes)]."""
     out = []
-    for j in WORLD.glob("*/*.json"):
+    for j in location().glob("*/*.json"):
         try:
             key = (str(j), j.stat().st_mtime_ns)
             keep = _NAMED.get(key)
@@ -1821,7 +1840,7 @@ WANTS = {}                                          # the sizes this process has
 
 def size_folder(size):
     """A SIZE'S FOLDER, ITS NAME TELLING EVERY SIZE APART ON ANY FILESYSTEM (2026-11-05: on a disk that knows no case two sizes' folders were one, so a cube of one could not be laid): <count>-<unit word>."""
-    return WORLD / ("%d-%s" % XT.named(size))
+    return location() / ("%d-%s" % XT.named(size))
 
 
 def cube_json(size):
@@ -1956,7 +1975,7 @@ def last_lay():
     earlier format wrote no reading). A lay allocates its whole room when its files are made,
     so these are the bytes it wrote. -> {"file", "built", "bytes"}, or None while the world holds no cube."""
     best = None
-    for j in WORLD.glob("*/*.json"):
+    for j in location().glob("*/*.json"):
         try:
             key = (str(j), j.stat().st_mtime_ns)
             hit = _LAYS.get(key)
@@ -2231,7 +2250,7 @@ def _size_of_folder(name):
 def _size_folders(world=None):
     """THE ONE WALK OF A WORLD'S FOLDERS (this one's, or `world`), size -> its folder: a folder naming no size is no size's, for whoever walks."""
     out = {}
-    world = WORLD if world is None else Path(world)
+    world = location() if world is None else Path(world)
     for p in world.iterdir() if world.exists() else ():
         z = _size_of_folder(p.name)
         if p.is_dir() and z is not None:
@@ -2248,7 +2267,7 @@ def _bytes_back(q):
 def _cube_work(asked, log):
     """THE WORK THE CUBES ASK FOR, by what each is now: (those whole and current, continued where they stand; those that stand and must be laid anew, the old one served until the new holds its names; first lays, one asked for or one begun, whose json is the fact that it was wanted; folders whose cube files are nobody's). Within each THE FEWEST CANDLES FIRST (2026-11-04: in the alphabet's order a first lay of 47 GB stood fifty minutes in front of lays of a minute): what can come current soonest does."""
     import dataset_query as dq
-    if not WORLD.exists():
+    if not location().exists():
         return [], [], [], []
     mx = dq._load()["matrix"]
     if mx is None:
@@ -2369,7 +2388,7 @@ def cube_states():
         if z in held["cube"] or z in held["laying"]:
             out[z] = {"state": "held" if z in held["cube"] else "laying"}
         else:
-            room = room_for(rows, XT.count(cal, a0, end, z, EVERY_PART), WORLD)
+            room = room_for(rows, XT.count(cal, a0, end, z, EVERY_PART), location())
             out[z] = dict(room, state="would lay" if room["fits"] else "does not fit")
     return out
 
@@ -2760,8 +2779,8 @@ def build(log=print, progress=None, fetch=None, root=None, holds=lambda *names: 
     asks nothing and writes none of it, one that does not hold the store lays none of its files: build_facts). Returns what stands: names (the securities), through, coverage (the
     facts' - the ones built now or the ones on disk), and the matrix built when it was."""
     out = {}
-    WORLD.mkdir(parents=True, exist_ok=True)
-    with fileio.FileLock(WORLD / "build.lock", wait=None):                     # ONE WRITER, wherever this runs: a reader needs none (it finds a new world by the json's stat on its next ask)
+    location().mkdir(parents=True, exist_ok=True)
+    with fileio.FileLock(location() / "build.lock", wait=None):                     # ONE WRITER, wherever this runs: a reader needs none (it finds a new world by the json's stat on its next ask)
         s = stale(root)
         if s is not None and s[0] == "facts" and s[1] == CACHE_MOVED:
             r = restate(log)
@@ -3400,6 +3419,23 @@ def _no_world_selftest(chk):
         isinstance(got, NoWorldYet) and getattr(got, "transient", False) is True and "facts.json" in str(got), repr(got))
 
 
+def _location_selftest(chk):
+    """A WORLD IS KEYED BY WHAT MADE IT (2026-12-21): the curated facts' id is their text's - the same content with either line endings one id,
+    other content another; this code's world is the root of every world / its builder's short id, and the registry of locations says the owner's."""
+    import scratch
+    with scratch.block() as d_:
+        lf, crlf, other = Path(d_) / "lf.json", Path(d_) / "crlf.json", Path(d_) / "other.json"
+        lf.write_bytes(b'{"A": [\n  "2024-01-02"\n]}\n')
+        crlf.write_bytes(b'{"A": [\r\n  "2024-01-02"\r\n]}\r\n')
+        other.write_bytes(b'{"A": [\n  "2024-01-03"\n]}\n')
+        ids = (_text_id((lf, Path(d_) / "absent")), _text_id((crlf, Path(d_) / "absent")), _text_id((other, Path(d_) / "absent")))
+    chk("THE CURATED FACTS ARE KEYED BY THEIR CONTENT, NOT A CHECKOUT'S LINE ENDINGS: the same text with LF and with CRLF one id, other text another",
+        ids[0] == ids[1] and ids[0] != ids[2], ids)
+    at = location()
+    chk("THIS CODE'S WORLD IS THE ROOT OF EVERY WORLD / ITS BUILDER'S SHORT ID, AND THE REGISTRY OF LOCATIONS ASKS IT: one folder for this builder, named by it, never by a person",
+        at.parent == paths.WORLDS and at.name == hashlib.sha256(builder().encode("utf-8")).hexdigest()[:16] and paths.locations()["world"][0] == at, (str(at), builder()[:40]))
+
+
 def _clock_selftest(chk):
     """THE CLOCK read_now SAYS IS THIS CODE'S OWN CUT'S, never a file's word: over a folder holding no matrix, with nothing shared moved, the
     clock a nanosecond before a trading day's candle at CUT ends and at its end - given both times, moved by the end's passing alone, the end
@@ -3901,8 +3937,8 @@ def _rig_selftest():
                 dead_.let_go()
                 with restating(cube_json(CUT[0])) as R2_:
                     R2_.began()
-                    got8["second_during"] = (restated()[1], fileio.held(WORLD / R2_.lock))
-                got8["second_after"] = (restated()[1], (WORLD / R2_.lock).exists(), fileio.held(WORLD / R2_.lock))
+                    got8["second_during"] = (restated()[1], fileio.held(location() / R2_.lock))
+                got8["second_after"] = (restated()[1], (location() / R2_.lock).exists(), fileio.held(location() / R2_.lock))
                 if not had_json:
                     cube_json(CUT[0]).unlink()
             finally:
@@ -4825,6 +4861,7 @@ def _rig_selftest():
         counted(g_, r_).tolist() == [[True, False, True, False], [False, True, False, True]], counted(g_, r_).tolist())
     _newest_selftest(chk)
     _no_world_selftest(chk)
+    _location_selftest(chk)
     _clock_selftest(chk)
     _one_home_selftest(chk)
     _cube_order_selftest(chk)
