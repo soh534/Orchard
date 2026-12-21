@@ -14776,6 +14776,54 @@
     finally { holding = false; if (P) { try { P.close(); } catch (e) {} } }
     log(ok, NAME, note);
   });
+  // A PAGE WHOSE START WAITS TAKES NO PICK (2026-12-21, a machine with no world: a dock button picked while the start waited opened a pane
+  // whose view read the clock the start had not said - the crash line, then in the browser's bare words): a second window whose transport
+  // answers every read as a server with no world, of the moment. While its start waits, every control of the bar and the timeline is picked
+  // where a person points at it - none is under the pointer, both greyed - and nothing is uncaught; answered, the page comes alive by
+  // itself and they are live again.
+  await step("a page whose start waits takes no pick: a window whose every read waits on a world not built yet - its bar and timeline greyed, no control under a person's pointer, nothing uncaught; answered, alive and pickable by itself", async () => {
+    const NAME = "a page whose start waits takes no pick: a window whose every read waits on a world not built yet - its bar and timeline greyed, no control under a person's pointer, nothing uncaught; answered, alive and pickable by itself";
+    let ok = false, note = "", P = null, holding = true;
+    const words = "no world on this machine yet (the rig)", file = /^\/(?:index\.html|core\.js|npm\/|favicon)/;
+    const by = async (f, ms) => { for (const t0 = performance.now(); performance.now() - t0 < ms; await new Promise(r => setTimeout(r, 100))) { try { if (f()) { return true; } } catch (e) {} } return false; };
+    try {
+      P = window.open("/index.html?v=" + Date.now(), "orchard_unstood_rig");
+      const real = P.fetch.bind(P);
+      P.fetch = (u, o) => {                          // the rig's transport, set before the window's first script: every read answered as a server with no world yet, a failure of the moment
+        const url = new URL(typeof u === "string" ? u : u.url, location.href), method = String((o && o.method) || "GET").toUpperCase();
+        if (holding && url.origin === location.origin && (method === "GET" || method === "HEAD") && url.pathname !== "/ping" && !file.test(url.pathname)) {
+          return Promise.resolve(new Response(JSON.stringify({ error: words, transient: true }), { status: 503, headers: { "Content-Type": "application/json" } }));
+        }
+        return real(u, o);
+      };
+      const opened = await by(() => P.location.pathname === "/index.html" && P.eval("typeof pageRelease") === "function" && !!P.document.getElementById("startHeld"), 60000);
+      if (!opened) { throw new Error("the window's start did not wait on the rig's transport"); }
+      const crash = () => (P.document.getElementById("bootErr") || {}).textContent || "";
+      const D = P.document, picked = [];
+      for (let pass = 0; pass < 2; pass++) {          // every control twice, in the bar's order: a pane opened, closed and opened again
+        for (const el of [...D.querySelectorAll("#bar button"), D.getElementById("timeline")]) {
+          const r = el.getBoundingClientRect();
+          if (!r.width || !r.height) { continue; }
+          const hit = D.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);   // A PERSON'S PICK: what is under the pointer at the control
+          if (hit && el.contains(hit)) { picked.push(el.id || el.textContent.trim().slice(0, 12)); hit.click(); }
+          P.flush();
+          await new Promise(res => setTimeout(res, 100));
+        }
+      }
+      await new Promise(res => setTimeout(res, 1000));
+      P.flush();
+      const greyed = ["bar", "timeline"].every(id => D.getElementById(id).inert && D.getElementById(id).style.opacity !== "");
+      const quiet = !crash(), waited = !P.viewStood() && !!D.getElementById("startHeld");
+      holding = false;
+      const alive = await by(() => { P.flush(); return !!P._life && P.viewStood() && !D.getElementById("startHeld") && !P.eval("pageRelease()").held.length; }, 90000);
+      const live = alive && ["bar", "timeline"].every(id => !D.getElementById(id).inert && D.getElementById(id).style.opacity === "");
+      ok = !picked.length && greyed && quiet && waited && alive && live && !crash();
+      note = "under a person's pointer while the start waited: " + (picked.length ? picked.join(", ") : "none") + " · greyed " + greyed + " · the start still waiting " + waited + " · nothing uncaught " + quiet
+        + " · answered: alive by itself " + alive + ", pickable " + live + (crash() ? " · the crash line: " + crash().slice(0, 240) : "");
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally { holding = false; if (P) { try { P.close(); } catch (e) {} } }
+    log(ok, NAME, note);
+  });
   // A READ THE START DOES NOT WAIT FOR IS ITS READERS', NOT THE PAGE'S: a second window whose transport holds the size words and the machines
   // (two reads boot does not await) for a failure the server says passes while every other read is answered - the page comes to life,
   // and their words stand in the wait line of the panes that read them, until they are answered; never said only in the top line.
