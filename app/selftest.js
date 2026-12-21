@@ -14778,14 +14778,16 @@
     finally { yielding = false; ownYield = false; if (P) { try { P.close(); } catch (e) {} } sessionStorage.removeItem(TABKEY); }
     log(ok, "a page opened while the server waits on the supervisor's run says why in the server's words where its body will be and in its one line, asks again by itself - its kept view's door too - and comes to life by itself when the run ends, its kept pick under its record's id", note);
   });
-  // A PAGE WHOSE START WAITS ON A PERSON SAYS SO (a machine with no price key: the server's reply of the moment carries person, as its failure
-  // was born - a setting Missing): a second window whose transport answers every read so. While it lasts: the words where its body will be,
-  // above them that the page waits on you and below that it goes on by itself once it is done - never that nothing needs to be done; its
-  // start asked again by itself. Answered: alive by itself, the body and the line gone.
-  await step("a page whose start waits on a person says so where its body will be: the server's words, that the page waits on you and goes on by itself once it is done - never that nothing needs to be done - asked again by itself, and alive by itself once answered", async () => {
-    const NAME = "a page whose start waits on a person says so where its body will be: the server's words, that the page waits on you and goes on by itself once it is done - never that nothing needs to be done - asked again by itself, and alive by itself once answered";
+  // A PAGE WHOSE START WAITS ON A PERSON IS HEADED BY WHAT THE PERSON MUST DO (a machine with no price key: the server's reply of the moment
+  // carries person and the settings' own sentence - serve._no_dataset, its rig holding the words to settings.sentence): a second window whose
+  // transport answers every read so, but one, answered as a read of the moment. While it lasts: the person's words are the heading where its
+  // body will be, the moment's words under them, and below that it goes on by itself once it is done - never that it opens by itself or that
+  // nothing needs to be done, and no raw error; its start asked again by itself. Answered: alive by itself, the body and the line gone.
+  await step("a page whose start waits on a person is headed by what the person must do where its body will be: the server's sentence as its heading, the other held words under it, that it goes on by itself once it is done - never that it opens by itself or that nothing needs to be done - asked again by itself, and alive by itself once answered", async () => {
+    const NAME = "a page whose start waits on a person is headed by what the person must do where its body will be: the server's sentence as its heading, the other held words under it, that it goes on by itself once it is done - never that it opens by itself or that nothing needs to be done - asked again by itself, and alive by itself once answered";
     let ok = false, note = "", P = null, holding = true;
-    const words = "no dataset yet: sync failed: the setting RIG_KEY is not given: put RIG_KEY=... in the rig's file (the suite)";
+    const words = "Orchard needs the rig's key (RIG_KEY), which is not given: add the line RIG_KEY=the-rigs-key to the file the suite's .env, with your own value, and start Orchard again.";
+    const moment = "no dataset yet: the rig's read of the moment (the suite)", ofMoment = /^\/edge$/;
     const asked = {}, file = /^\/(?:index\.html|core\.js|npm\/|favicon)/;
     const by = async (f, ms) => { for (const t0 = performance.now(); performance.now() - t0 < ms; await new Promise(r => setTimeout(r, 100))) { try { if (f()) { return true; } } catch (e) {} } return false; };
     try {
@@ -14795,7 +14797,8 @@
         const url = new URL(typeof u === "string" ? u : u.url, location.href), method = String((o && o.method) || "GET").toUpperCase();
         if (holding && url.origin === location.origin && (method === "GET" || method === "HEAD") && url.pathname !== "/ping" && !file.test(url.pathname)) {
           asked[url.pathname] = (asked[url.pathname] || 0) + 1;
-          return Promise.resolve(new Response(JSON.stringify({ error: words, transient: true, person: true }), { status: 503, headers: { "Content-Type": "application/json" } }));
+          const said = ofMoment.test(url.pathname) ? { error: moment, transient: true } : { error: words, transient: true, person: true };
+          return Promise.resolve(new Response(JSON.stringify(said), { status: 503, headers: { "Content-Type": "application/json" } }));
         }
         return real(u, o);
       };
@@ -14804,14 +14807,14 @@
       const crash = () => (P.document.getElementById("bootErr") || {}).textContent || "";
       const part = c => { const b = P.document.getElementById("startHeld"), e = b && b.querySelector(c); return e ? e.textContent : ""; };
       const n0 = Object.values(asked).reduce((a, b) => a + b, 0);
-      const said = await by(() => part(".startWhy").includes(words) && part(".startHead") === P.eval("START_SAYS").person[0] && part(".startFoot") === P.eval("START_SAYS").person[1], 20000);
+      const said = await by(() => part(".startHead") === words && part(".startWhy") === moment && part(".startFoot") === P.eval("START_SAYS").person, 20000);
       const B = { head: part(".startHead"), why: part(".startWhy").slice(0, 120), foot: part(".startFoot") }, whole = (P.document.getElementById("startHeld") || {}).textContent || "";
-      const notIdle = !/nothing needs to be done/.test(whole) && /waits on you/.test(B.head) && /goes on by itself/.test(B.foot);
+      const notIdle = !/nothing needs to be done|opens by itself|\[Errno|Traceback|RuntimeError/.test(whole) && /goes on by itself/.test(B.foot);
       const again = await by(() => Object.values(asked).reduce((a, b) => a + b, 0) >= n0 + 2, 20000);
       holding = false;
       const alive = await by(() => { P.flush(); return !!P._life && P._edge > 0 && P.viewStood() && !P.document.getElementById("askHeld") && !P.document.getElementById("startHeld") && !P.eval("pageRelease()").held.length; }, 90000);
       ok = said && notIdle && again && alive && !crash();
-      note = "the body says the words, that the page waits on you and goes on by itself " + said + " (" + JSON.stringify(B) + ") · never that nothing needs to be done " + notIdle + " · asked again by itself " + again + " (" + JSON.stringify(asked) + ") · answered: alive by itself, the body and the line gone " + alive + " · nothing uncaught " + !crash() + (crash() ? " (" + crash().slice(0, 200) + ")" : "");
+      note = "the body is headed by the person's words, the moment's under them, and says it goes on by itself " + said + " (" + JSON.stringify(B) + ") · never that it opens by itself, that nothing needs to be done, or a raw error " + notIdle + " · asked again by itself " + again + " (" + JSON.stringify(asked) + ") · answered: alive by itself, the body and the line gone " + alive + " · nothing uncaught " + !crash() + (crash() ? " (" + crash().slice(0, 200) + ")" : "");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { holding = false; if (P) { try { P.close(); } catch (e) {} } }
     log(ok, NAME, note);

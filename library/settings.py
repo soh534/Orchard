@@ -40,8 +40,14 @@ _NO_DEFAULT = object()
 class Missing(RuntimeError):
     """A setting with no default neither in the environment nor in the checkout's .env: the work that needs it cannot be done, and says so.
     IT WAITS ON A PERSON (waits_on_person), not on the moment: nothing mends it but a line written where it says - a fact born here, carried
-    with the error to the place a person reads it (serve._failure, the refresh's error), never found again in its words."""
+    with the error to the place a person reads it (serve._failure, the refresh's error), never found again in its words. `names`: the settings
+    it is about, as it was born (get, together) - what a person is told is derived from them (told), never from its words; none when what is
+    missing is no setting (a key file not in its folder)."""
     waits_on_person = True
+
+    def __init__(self, words, names=()):
+        super().__init__(words)
+        self.names = tuple(names)
 
 
 class Bad(RuntimeError):
@@ -235,7 +241,7 @@ def get(name, root=None):
         text, place = in_file(f, name), str(f)
     if text is None:
         if s.asked:
-            raise Missing("the setting %s (%s) is not given: put %s=... in %s, or in this process's environment" % (name, s.title, name, f))
+            raise Missing("the setting %s (%s) is not given: put %s=... in %s, or in this process's environment" % (name, s.title, name, f), names=(name,))
         if s.default is None:
             return None
         text, place = s.default, "its default"
@@ -263,9 +269,35 @@ def together(names, what, root=None, needed=False):
     given = [n for n in names if got[n] is not None]
     put = "put %s in %s, or in this process's environment" % (" and ".join("%s=..." % n for n in gone), root / ".env")
     if not given:
-        raise Missing("%s: not given - %s" % (what, put))
+        raise Missing("%s: not given - %s" % (what, put), names=gone)
     raise Missing("%s: given only in part - %s %s not given (%s %s) - %s" % (
-        what, ", ".join(gone), "is" if len(gone) == 1 else "are", ", ".join(given), "is" if len(given) == 1 else "are", put))
+        what, ", ".join(gone), "is" if len(gone) == 1 else "are", ", ".join(given), "is" if len(given) == 1 else "are", put), names=gone)
+
+
+def machine_file():
+    """THE FILE A PERSON GIVES THE MACHINE'S SETTINGS IN: the .env of the machine's checkout (paths.CHECKOUT, the one its data root sits in),
+    whose lines the supervisor hands every child it starts - whichever version's folder the process telling it runs from."""
+    import paths
+    return paths.CHECKOUT / ".env"
+
+
+def sentence(names, env_file):
+    """WHAT A PERSON IS TOLD OF SETTINGS NOT GIVEN, ONE SENTENCE FROM TABLE for any number of them: each by its title and its name, the file
+    to put them in and each one's example line, and the step after it. Names and TABLE's words alone - never a value."""
+    s = [TABLE[n] for n in names]
+    one = len(s) == 1
+    return "Orchard needs %s, which %s not given: add the line%s %s to the file %s, with your own value%s, and start Orchard again." % (
+        " and ".join("%s (%s)" % (x.title, n) for n, x in zip(names, s)), "is" if one else "are", "" if one else "s",
+        " and ".join(x.example for x in s), env_file, "" if one else "s")
+
+
+def told(e):
+    """A FAILURE THAT WAITS ON A PERSON (Missing, Bad), AS THAT PERSON IS TOLD IT: a Missing about settings is the sentence of its names
+    (sentence, naming machine_file); any other in its own words, which were written for that person (a file's line that is no setting's,
+    a key file not in its folder)."""
+    if isinstance(e, Missing) and e.names:
+        return sentence(e.names, machine_file())
+    return str(e)
 
 
 def held(env_file):
@@ -370,6 +402,17 @@ def _selftest():
             check("a setting in neither place is Missing, naming the setting and both places", "SEC_CONTACT" in str(e) and str(root / ".env") in str(e) and "environment" in str(e), str(e))
             check("...and it waits on a person, as Bad does: the fact is born with the error, never read from its words",
                   getattr(e, "waits_on_person", None) is True and getattr(Bad("x"), "waits_on_person", None) is True and getattr(RuntimeError("x"), "waits_on_person", None) is None)
+            check("...and it names the setting it is about, as it was born", e.names == ("SEC_CONTACT",), e.names)
+            told_ = told(e)
+            check("TOLD: a Missing about a setting is one sentence from TABLE - its title and its name, the machine's .env, its example line and the step after it - none of the error's words",
+                  told_ == sentence(("SEC_CONTACT",), machine_file()) and TABLE["SEC_CONTACT"].title in told_ and "(SEC_CONTACT)" in told_ and str(machine_file()) in told_
+                  and TABLE["SEC_CONTACT"].example in told_ and told_.endswith("start Orchard again.") and "this process's environment" not in told_ and told_.count(". ") == 0, told_)
+        two_ = sentence(("POLYGON_API_KEY", "SEC_CONTACT"), Path("X.env"))
+        check("...one rule for any number: two not given are one sentence naming both, the file once",
+              two_ == "Orchard needs %s (POLYGON_API_KEY) and %s (SEC_CONTACT), which are not given: add the lines %s and %s to the file X.env, with your own values, and start Orchard again."
+              % (TABLE["POLYGON_API_KEY"].title, TABLE["SEC_CONTACT"].title, TABLE["POLYGON_API_KEY"].example, TABLE["SEC_CONTACT"].example), two_)
+        check("...and a failure that waits on a person but names no setting is told in its own words (a key file not in its folder, a line that is no setting's)",
+              told(Missing("a key file is not in its folder")) == "a key file is not in its folder" and told(Bad("the settings file f holds a line that is not NAME=value: line 2")).endswith("line 2"))
         (root / ".env").write_text("POLYGON_API_KEY=k-file\nSEC_CONTACT=\nOTHER=x\n", encoding="utf-8")
         check("the checkout's .env is read when the environment holds nothing", get("POLYGON_API_KEY", root) == "k-file")
         try:

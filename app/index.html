@@ -9548,10 +9548,14 @@ uiView("the strategy panel's line", () => {        // THE LINE: the legend and t
 });
 const START_SAYS = {                               // WHAT THE START'S BODY SAYS AROUND THE HELD WORDS, by who mends what holds them (the server said it, as the failure was born: person) - never read from the words
   moment: ["This page is waiting for its server, and opens by itself when the server answers.", "Every ask is asked again by itself; nothing needs to be done here."],
-  person: ["This page waits on you: what is said below must be done first.", "Once it is done, the page goes on by itself: every ask is asked again."] };
-uiView("the page's start", () => startOver() ? null : { words: heldWords(), says: START_SAYS[heldPerson() ? "person" : "moment"] }, V => {   // THE START IS A POINT OF THE SAME RULE: while the page's start runs no pane is laid to wait in, so its body is the place of every held read (its own, "page", and any pane's) - the words large, where the page will be, gone with the hold or the start's end; nothing polls (the reads themselves are asked again)
+  person: "Once it is done, the page goes on by itself: every ask is asked again." };
+uiView("the page's start", () => {                 // A START THAT WAITS ON A PERSON IS HEADED BY WHAT THE PERSON MUST DO (the server's words for it, written for that person: a setting not given is its sentence), the other held words under it; one of the moment by the page's own heading
+  const all = startOver() ? [] : heldWords(), mine = heldWords(undefined, true);
+  if (!all.length) { return null; }
+  return mine.length ? { head: mine.join("  \u00b7  "), words: heldWords(undefined, false), foot: START_SAYS.person } : { head: START_SAYS.moment[0], words: all, foot: START_SAYS.moment[1] };
+}, V => {   // THE START IS A POINT OF THE SAME RULE: while the page's start runs no pane is laid to wait in, so its body is the place of every held read (its own, "page", and any pane's) - the words large, where the page will be, gone with the hold or the start's end; nothing polls (the reads themselves are asked again)
   let el = $("startHeld");
-  if (!V || !V.words.length) { if (el) { el.remove(); } return; }
+  if (!V) { if (el) { el.remove(); } return; }
   if (!el) {
     el = document.createElement("div");
     el.id = "startHeld";
@@ -9559,9 +9563,10 @@ uiView("the page's start", () => startOver() ? null : { words: heldWords(), says
     setHtml(el, html`<b class="startHead"></b><div class="startWhy" style="margin-top:10px;color:var(--amber)"></div><div class="startFoot" style="margin-top:10px;color:var(--boot-ink-2);font-size:14px"></div>`);
     document.body.appendChild(el);
   }
-  el.querySelector(".startHead").textContent = V.says[0];
+  el.querySelector(".startHead").textContent = V.head;
   el.querySelector(".startWhy").textContent = V.words.join("  ·  ");
-  el.querySelector(".startFoot").textContent = V.says[1];
+  el.querySelector(".startWhy").style.display = V.words.length ? "" : "none";
+  el.querySelector(".startFoot").textContent = V.foot;
 });
 uiView("the page's picks", () => viewStood(), stood => {   // NOTHING IS PICKED BEFORE THE PAGE'S VIEW STANDS (2026-12-21, a machine with no world: a dock button picked while the start waited opened the Events pane, whose view read the clock the start had not said - the page's crash line): the controls that write the view take no pick and are greyed until the view stands, the start's body saying what it waits on; a page whose start never ends keeps them so
   for (const id of ["bar", "timeline"]) { $(id).inert = !stood; $(id).style.opacity = stood ? "" : "0.45"; }

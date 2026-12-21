@@ -142,6 +142,13 @@ class Polygon:
             return {}
 
 
+def needs():
+    """WHAT THE WORLD'S MAKING NEEDS A PERSON TO HAVE GIVEN, ASKED NOW AS ITS PASS ASKS IT: the fetcher the pass asks the vendor with, made
+    (Polygon, reading every setting it reads) -> None; settings.Missing naming the settings not given, or settings.Bad. Nothing is asked of
+    the vendor. A setting the making goes on without (the filings' contact: its sweep's error, the prices made all the same) is not here."""
+    Polygon()
+
+
 def latest_expected_session(now_utc=None):
     """The last session whose close has passed by the instance's now (exchange_time.now: the wall clock, or the moment an instance is pinned
     at - a session closing after it has not closed there); holidays and early closes by the exchange's own schedule (2026-10-02 - it was the
