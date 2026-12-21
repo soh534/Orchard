@@ -10276,6 +10276,46 @@
     finally { window.fetch = fetch0; }
     log(ok, "a failure the server says is of the moment is held by the page's one way to ask, its words whole in the page's one line, and asked again until the answer lands in its place - a store's ask and a bare ask alike, a write never sent again; an error it does not mark, a 500 or a 4xx, is the answer to its ask: its words whole, never asked again by itself", note);
   });
+  // THE HELD LINE COVERS NO CONTROL (2026-12-21): while a read is held the page's one line is seen whole in the window, and at every control of
+  // the bar and the timeline a person's pointer meets the control itself - a short sentence and words of several rows, at the suite's width and
+  // at a narrow one (the page's column laid 900 px wide: a bar of more rows); the bar and the stage's head stay where they were.
+  await step("the held line covers no control: while a read is held, a pointer at every control of the bar and the timeline meets the control, at two widths and two lengths of words; the line seen whole, the bar and the stage's head unmoved", async () => {
+    const fetch0 = window.fetch, widthWas = document.body.style.width, notes = [];
+    let ok = true, note = "", words = "", hold = true;
+    const SHORT = "the rig's held read: it answers in a moment", LONG = "the rig's held read, words of several rows: " + Array.from({ length: 14 }, (_, i) => "the reason the server gives, part " + (i + 1)).join(", ");
+    const box = id => { const r = document.getElementById(id).getBoundingClientRect(); return [Math.round(r.top), Math.round(r.left), Math.round(r.width)].join(","); };
+    try {
+      window.fetch = (u, o) => String(u).startsWith("/rig-held-line") ? Promise.resolve(hold ? new Response(JSON.stringify({ error: words, transient: true }), { status: 500 }) : new Response(JSON.stringify({ ok: true }), { status: 200 })) : fetch0(u, o);
+      for (const w of ["", "900px"]) {
+        document.body.style.width = w; flush();
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const bar0 = box("bar"), stage0 = box("stage");
+        for (const say of [SHORT, LONG]) {
+          words = say; hold = true;
+          askServer("/rig-held-line?" + say.length, { of: "chart" }).catch(() => {});
+          const on = await until(() => (document.getElementById("askHeld") || {}).textContent === say, 5000);
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const L = document.getElementById("askHeld"), lr = L ? L.getBoundingClientRect() : null, under = [];
+          for (const el of [...document.querySelectorAll("#bar button, #bar input, #bar select, #bar .wchip"), document.getElementById("timeline")]) {
+            const r = el.getBoundingClientRect();
+            if (!r.width || !r.height) { continue; }
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);   // A PERSON'S POINTER: what is under it at the control
+            if (!hit || !el.contains(hit)) { under.push((el.id || el.textContent.trim().slice(0, 12)) + " under " + (hit ? (hit.id || hit.tagName) : "nothing")); }
+          }
+          const seen = !!lr && lr.height > 0 && lr.top >= 0 && lr.bottom <= window.innerHeight + 0.5 && L.contains(document.elementFromPoint(lr.left + lr.width / 2, lr.top + lr.height / 2));
+          const still = box("bar") === bar0 && box("stage").split(",").slice(0, 2).join() === stage0.split(",").slice(0, 2).join();
+          hold = false;
+          const gone = await until(() => !document.getElementById("askHeld") && !pageRelease().waiting.length, 8000);
+          const good = on && !under.length && seen && still && gone;
+          ok = ok && good;
+          notes.push((w || "the suite's width") + ", " + (say === SHORT ? "short" : "several rows") + ": held " + on + (lr ? " (rows " + Math.round(lr.top) + "-" + Math.round(lr.bottom) + ")" : "") + ", covered " + (under.length ? under.join("; ") : "none") + ", seen whole " + seen + ", bar and stage's head unmoved " + still + ", gone " + gone);
+        }
+      }
+      note = notes.join(" · ");
+    } catch (e) { ok = false; note = "THREW: " + (e && e.message || e) + " · " + notes.join(" · "); }
+    finally { hold = false; window.fetch = fetch0; document.body.style.width = widthWas; flush(); await until(() => !document.getElementById("askHeld"), 8000); }
+    log(ok, "the held line covers no control: while a read is held, a pointer at every control of the bar and the timeline meets the control, at two widths and two lengths of words; the line seen whole, the bar and the stage's head unmoved", note);
+  });
   // A RUN THE SERVER REFUSED IS SAID AT THE STRATEGY PANE IN ITS WORDS, AND ASKED ONCE: the pane's run answered with a 500 holding a refusal
   // and no transient (as a run reading what no identity covers was answered) - its words untouched in the head's line (a < among them read
   // as text) and whole where the run would be listed, and the run asked once in 12 s; the old door marked it transient and asked it again every
