@@ -2,7 +2,7 @@
 
 The pipeline (each stage owns its own truth):
   ingest.sync()          the day store is complete START..newest session (researchv2/ingest.py)
-  world.build()  the securities' facts and the world matrix (paths.WORLD) from the store, when the store or a fact cache moved past them
+  world.build()  the securities' facts and the world matrix (world.location()) from the store, when the store or a fact cache moved past them
   audit_data.run()       the data audit's verdict (audit_data.out())
 The supervisor runs this as a process of its own (--process): a pass (sync -> build -> audit) at its start,
 every RETRY_S and when a page load asks (main(), which never blocks). A cold machine and a machine one
@@ -222,13 +222,13 @@ def stands():
         read = world.read_now()
         cubes = answering_cubes() if s is None else {}
     except Exception as e:
-        return {"stands": False, "why": "the world could not be read: %s: %s" % (type(e).__name__, str(e)[:280]), "world": str(paths.WORLD), "builder": builder, "read": None}
+        return {"stands": False, "why": "the world could not be read: %s: %s" % (type(e).__name__, str(e)[:280]), "world": str(world.location()), "builder": builder, "read": None}
     if s is None and cubes is None:
         s = ("cubes", "the answering release did not say its locations (%s): the cubes its world holds are unknown" % paths.why_unknown())
     unlaid = [(z, c["unlaid"]) for z, c in (cubes or {}).items() if c["unlaid"] is not None]
     if s is None and unlaid:
         s = ("cubes", "; ".join("the universes' cube at %s: %s" % zc for zc in unlaid))
-    return {"stands": s is None, "why": None if s is None else "%s: %s" % s, "world": str(paths.WORLD), "builder": builder, "read": read,
+    return {"stands": s is None, "why": None if s is None else "%s: %s" % s, "world": str(world.location()), "builder": builder, "read": read,
             "cubes": {z: {k: v for k, v in c.items() if k != "unlaid"} for z, c in (cubes or {}).items()}}
 
 
@@ -238,10 +238,11 @@ def their_world():
     (True, the answering world's folder) where it is not - a candidate's; (None, None) when the release named did not say its locations."""
     if not _os.environ.get("ORCHARD_ANSWERING_PORT"):
         return False, None
+    import world
     theirs = paths.answering_location("world")
     if theirs is None:
         return None, None
-    return (False, None) if Path(theirs).resolve() == Path(paths.WORLD).resolve() else (True, Path(theirs))
+    return (False, None) if Path(theirs).resolve() == Path(world.location()).resolve() else (True, Path(theirs))
 
 
 def answering_cubes():
@@ -266,7 +267,7 @@ def fill():
     one rule, on its own read after the pass (supervisor.fill_judged)."""
     threading.Thread(target=_leash, args=({"pass": True},), name="the supervisor's leash", daemon=True).start()
     was = stands()
-    print("making the world this code reads (%s): %s" % (paths.WORLD, "it stands" if was["stands"] else was["why"]), flush=True)
+    print("making the world this code reads (%s): %s" % (was["world"], "it stands" if was["stands"] else was["why"]), flush=True)
     if paths.new_locations() is None:
         print(_json.dumps({"stands": False, "behind": "the answering release did not say its locations (%s): nothing is known to be this pass's to write" % paths.why_unknown(),
                            "error": None, "why": was["why"], "read": was.get("read"), "world": was["world"]}), flush=True)
@@ -1654,23 +1655,27 @@ def _selftest():
           "" if ok else (r_none.returncode, wrote[:8], said_, (r_none.stdout or "")[-400:], (r_none.stderr or "")[-400:]))
     if not ok:
         fails.append("a stage by what the process holds")
-    # EACH CODE SAYS ITS LOCATIONS AND WHETHER ITS WORLD STANDS: two checkouts (this one and a hand copy whose paths names another world) on one data
-    # root name the same locations but the world; this code's world, on a root where nothing stands, does not stand, in the build rule's words
-    other = hand / "other"
-    (other / "library").mkdir(parents=True)
-    src_p = (ROOT / "library" / "paths.py").read_text(encoding="utf-8")
-    for m_ in ("env.py", "scratch.py", "procs.py"):                    # what paths.py runs on: its own imports (the process's scratch stands on procs)
-        (other / "library" / m_).write_text((ROOT / "library" / m_).read_text(encoding="utf-8"), encoding="utf-8")
-    named_here = 'WORLD = DERIVED / "%s"' % paths.WORLD.name             # the world's folder as this code's paths names it (one definition: paths.WORLD)
-    if src_p.count(named_here) != 1:
-        raise AssertionError("the rig cannot find this code's world in paths.py as %r" % named_here)
-    (other / "library" / "paths.py").write_text(src_p.replace(named_here, 'WORLD = DERIVED / "world_other"', 1), encoding="utf-8")
+    # EACH CODE SAYS ITS LOCATIONS AND WHETHER ITS WORLD STANDS, ITS WORLD KEYED BY WHAT MADE IT: on one data root this checkout and a fresh copy of it
+    # (its files dated now, its curated text checked out with the other line endings: the same builder) name every location the same; the copy with
+    # other confirmed corrections (another builder) names every location the same but the world - its own folder under the root of every world.
+    # This code's world, on a root where nothing stands, does not stand, in the build rule's words
+    import shutil as _sh
+    import world as _wo
+    fresh = hand / "fresh"
+    for d_ in ("app", "library"):
+        _sh.copytree(ROOT / d_, fresh / d_, ignore=_sh.ignore_patterns("__pycache__"))
+    cf = fresh / "library" / "data" / "corrections.json"
+    raw_c = cf.read_bytes()
+    cf.write_bytes(raw_c.replace(b"\r\n", b"\n") if b"\r\n" in raw_c else raw_c.replace(b"\n", b"\r\n"))   # the same text, the other line endings
     on = dict(bare, ORCHARD_LOCAL=str(hand / "local"), ORCHARD_STATE=str(hand / "state"), ORCHARD_DATA=str(hand / "data"))
-    named = [_json.loads(subprocess.run([sys.executable, str(c_ / "library" / "paths.py"), "--locations"], capture_output=True, text=True, timeout=60, env=on).stdout or "{}") for c_ in (ROOT, other)]
+    said_at = lambda c_: _json.loads(subprocess.run([sys.executable, str(c_ / "library" / "paths.py"), "--locations"], capture_output=True, text=True, timeout=120, env=on).stdout or "{}")
+    named = [said_at(ROOT), said_at(fresh)]
     r_st = subprocess.run([sys.executable, str(HERE / "refresh.py"), "--stands"], cwd=str(HERE), capture_output=True, text=True, timeout=300, env=on)
     st_ = _json.loads((r_st.stdout or "").strip().splitlines()[-1]) if (r_st.stdout or "").strip() else {}
-    differ = sorted(k_ for k_ in set(named[0]) | set(named[1]) if named[0].get(k_) != named[1].get(k_))
-    ok = differ == ["world"] and named[1]["world"][0].endswith("world_other") and named[0]["world"][1:] == ["world", "laid"] and named[0]["cache"][1:] == ["world", "said"] \
+    differ = lambda a_, b_: sorted(k_ for k_ in set(a_) | set(b_) if a_.get(k_) != b_.get(k_))
+    roots_ = (hand / "local" / paths.WORLDS.relative_to(paths.LOCAL)).resolve()
+    ok = named[0] and differ(named[0], named[1]) == [] and named[0]["world"][1:] == ["world", "laid"] and named[0]["cache"][1:] == ["world", "said"] \
+        and Path(named[0]["world"][0]).parent.resolve() == roots_ and Path(named[0]["world"][0]).name == _wo.location().name and paths.locations()["world"][0] == _wo.location() \
         and st_.get("stands") is False and st_.get("why") == "facts: no facts yet" and Path(st_.get("world", "")) == Path(named[0]["world"][0])
     was_stale = globals()["dataset_stale"]
     try:
@@ -1681,19 +1686,16 @@ def _selftest():
     finally:
         globals()["dataset_stale"] = was_stale
     ok = ok and cur_["stands"] is True and cur_["why"] is None and bad_["stands"] is False and "could not be read: OSError: the facts file is locked" in bad_["why"]
-    print(("PASS  " if ok else "FAIL  ") + "EACH CODE SAYS ITS LOCATIONS AND WHETHER ITS WORLD STANDS, READ BACK FROM REAL PROCESSES: two checkouts on one data root name every location the same but "
-          "the world each lays; where nothing stands this code's world does not stand, in the build rule's words; a current one stands; one that cannot be read does not, in its error",
-          "" if ok else (differ, named[1].get("world"), st_, (r_st.stderr or "")[-300:], cur_, bad_))
+    print(("PASS  " if ok else "FAIL  ") + "EACH CODE SAYS ITS LOCATIONS AND WHETHER ITS WORLD STANDS, READ BACK FROM REAL PROCESSES: two checkouts of one builder on one data root, one with "
+          "the other line endings, name every location the same, the world under the root of every world by the builder's id (paths' word the owner's); where nothing stands this "
+          "code's world does not stand, in the build rule's words; a current one stands; one that cannot be read does not, in its error",
+          "" if ok else (differ(named[0], named[1]) if named[0] else None, named[0].get("world"), named[1].get("world"), str(_wo.location()), st_, (r_st.stderr or "")[-300:], cur_, bad_))
     if not ok:
         fails.append("each code says its locations")
-    # WHAT IS IN GIT IS THE CODE: a fresh checkout of this code (its files dated now) on a hand world whose facts this code built says its facts stand
-    # (it reaches the matrix); the same checkout with other confirmed corrections says the builder changed - never a file's time of the checkout
-    import shutil as _sh
-    import world as _wo
-    fresh = hand / "fresh"
-    for d_ in ("app", "library"):
-        _sh.copytree(ROOT / d_, fresh / d_, ignore=_sh.ignore_patterns("__pycache__"))
-    wf = hand / "local" / paths.WORLD.relative_to(paths.LOCAL) / "facts.json"   # this code's world on the hand root, where its paths name it
+    # WHAT IS IN GIT IS THE CODE, AND A WORLD IS KEYED BY WHAT MADE IT: the fresh checkout (its files dated now) on a hand world whose facts this code
+    # built says its facts stand (it reaches the matrix) - never a file's time of the checkout; the same checkout with other confirmed corrections is
+    # another builder: it names every location the same but the world, its own folder, where nothing stands yet - it never reads this code's world
+    wf = Path(named[0]["world"][0]) / "facts.json"                     # this code's world on the hand root, as its own process named it
     wf.parent.mkdir(parents=True, exist_ok=True)
     wf.write_text(_json.dumps({"built": "2026-01-02T00:00:00", "code": _wo._facts_code(), "securities": [], "span": [0, 1]}), encoding="utf-8")
     _os.utime(wf, (1000.0, 1000.0))
@@ -1702,12 +1704,15 @@ def _selftest():
         r_ = subprocess.run([sys.executable, str(fresh / "app" / "refresh.py"), "--stands"], cwd=str(fresh / "app"), capture_output=True, text=True, timeout=300, env=on)
         return _json.loads((r_.stdout or "").strip().splitlines()[-1]) if (r_.stdout or "").strip() else {"why": (r_.stderr or "")[-300:]}
     same_ = fresh_stands()
-    cf = fresh / "library" / "data" / "corrections.json"
-    cf.write_text(cf.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    cf.write_bytes(cf.read_bytes() + b"\n")
+    named.append(said_at(fresh))
     other_ = fresh_stands()
-    ok = (same_.get("why") or "").startswith("matrix:") and other_.get("why") == "facts: the builder changed"
-    print(("PASS  " if ok else "FAIL  ") + "WHAT IS IN GIT IS THE CODE, READ BACK FROM REAL PROCESSES: a fresh checkout of this code, its files dated now, on a hand world whose facts this code built, "
-          "says its facts stand; the same checkout with other confirmed corrections says the builder changed", "" if ok else (same_, other_))
+    ok = (same_.get("why") or "").startswith("matrix:") and Path(same_.get("world", "")) == wf.parent \
+        and differ(named[0], named[2]) == ["world"] and Path(named[2]["world"][0]).parent.resolve() == roots_ \
+        and other_.get("why") == "facts: no facts yet" and Path(other_.get("world", "")) == Path(named[2]["world"][0])
+    print(("PASS  " if ok else "FAIL  ") + "WHAT IS IN GIT IS THE CODE, AND A WORLD IS KEYED BY WHAT MADE IT, READ BACK FROM REAL PROCESSES: a fresh checkout of this code, its files dated now, "
+          "on a hand world whose facts this code built, says its facts stand; the same checkout with other confirmed corrections names every location the same but the world - "
+          "a folder of its own under the root of every world, where no facts are yet", "" if ok else (same_, other_, named[0].get("world"), named[2].get("world")))
     if not ok:
         fails.append("what is in git is the code")
     # A CANDIDATE'S WORLD STANDS ONLY WITH EVERY CUBE THE ANSWERING WORLD HOLDS LAID HERE (answering_cubes): its readers will read them; a name
@@ -1729,7 +1734,7 @@ def _selftest():
         _w.pop("wants", None)
         got_c["answers asks"] = dict(_asked_cubes(lambda line: None)[0])
         _os.environ["ORCHARD_ANSWERING_PORT"] = "1"
-        paths.answering_location = lambda n: paths.WORLD
+        paths.answering_location = lambda n: world_c.location()
         got_c["same"] = stands()                                   # the release named reads this same world: it answers
         paths.answering_location = lambda n: Path("their-world")
         got_c["unlaid"] = stands()

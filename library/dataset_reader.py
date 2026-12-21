@@ -61,8 +61,10 @@ def _drawdowns():
 def fingerprint():
     """(short hash, built-at) of the world matrix: its json's sha256 (the slots, every record's row and the cube it names - a rebuild
     always changes it) and the json's mtime (written after the cube)."""
-    h = hashlib.sha256(fileio.read_bytes(dq.MAN)).hexdigest()[:12]
-    mt = dt.datetime.fromtimestamp(fileio.stat(dq.MAN).st_mtime).strftime("%Y-%m-%d %H:%M")
+    import world
+    man = world.matrix_json(dq.SIZE, dq.SET)                       # the matrix's json, naming its cube, where this code's world is (world.location)
+    h = hashlib.sha256(fileio.read_bytes(man)).hexdigest()[:12]
+    mt = dt.datetime.fromtimestamp(fileio.stat(man).st_mtime).strftime("%Y-%m-%d %H:%M")
     return h, mt
 
 
