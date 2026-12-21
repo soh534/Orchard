@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""THE UI SUITE, HEADLESS (2026-09-26, the environments: dev/staging on the laptop, production on the trader machine, the
+"""THE UI SUITE, HEADLESS (2026-09-26, the environments: the dev server, the live app, the
 suite in the gate): a VERIFY instance of the app server on a spare port - its own state, the sim standing in for every IBKR book,
 no data worker - and Playwright's Chromium at 1600 x 1000 on /?selftest=1 (app/selftest.js drives the real controls). The suite's
 own record is read back: one line per step, the exit code the verdict.
@@ -7,7 +7,7 @@ own record is read back: one line per step, the exit code the verdict.
   python app/suite.py                      a check before a push: its server on a port the system gives, its state its own (under .local/verify,
                                            named by its process, removed with its server or by a later run once that process
                                            has ended: own_state), the machine's price data
-  python app/suite.py --port 8805          the gate's run on the trader machine, on the gate's own port (the supervisor sets ORCHARD_LOCAL
+  python app/suite.py --port 8805          the gate's run, on the gate's own port (the supervisor sets ORCHARD_LOCAL
                                            to the live data and ORCHARD_STATE to its suites' own, where their logs are kept across gates; the
                                            minute store locks its writes across processes)
 THE SUITE TESTS ONLY THE SERVER IT STARTS (2026-10-02, after a red gate): a server already there would answer the readiness check in its

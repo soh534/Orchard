@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """THE SUPERVISOR (2026-09-26, after the follower failed silently - the fix is in the architecture, not in the follower):
-the ONE process a trader machine starts at logon. Before it, every process on the desktop supervised
+the ONE process the machine starts at logon. Before it, every process on the desktop supervised
 itself - the app server pulled the code (for the trader too) and restarted itself, the trader restarted itself, each had its own
 Startup shortcut and reported only to its own console - so when one died, slept or never woke, its supervision and its reporting
-died with it (the laptop's first push, 2026-09-25 12:00 UTC, never reached the desktop and nothing said why).
+died with it (a push of 2026-09-25 12:00 UTC never reached the live checkout and nothing said why).
 
 Five duties, nothing else:
 
@@ -19,7 +19,7 @@ Five duties, nothing else:
             flight, the trader between cycles), after 5 s on a crash, and after a 10-minute pause when it crashes four times in
             a minute (the pause ends early when a pull lands). A child never restarts itself. THE SUPERVISOR IS KEPT TOO (2026-09-29):
             launch.bat is a loop that starts it again when it exits 3 - which it does by itself when a landed pull changed
-            app/supervisor.py, and when POST /restart is asked (the page's button, or curl from the laptop); Ctrl-C and --stop
+            app/supervisor.py, and when POST /restart is asked (the page's button, or curl); Ctrl-C and --stop
             leave the stop flag so the loop ends. Its children stop and start with it. Every child's output goes to a
             rolling log under .local/logs/. A server or trader started OUTSIDE the supervisor is never fought: the port or the
             process list says so, the status says "close it", and the child waits.
@@ -106,7 +106,7 @@ MODES = {                                             # THE SUPERVISOR RUNS ONLY
     "--wait-alert": {"--from": int},
     "--set-notify": {},
     "--set-dev": {"<path>": str},
-    "--follow": {"[host]": str},
+    "--follow": {},                                  # the running supervisor's stream on this console
     "--stop": {},
     "--install-service": {},
 }
@@ -2862,10 +2862,10 @@ def provision(log):
     return code == 0
 
 
-def follow(host):
-    """Print the supervisor's stream on this console as it happens, reconnecting across its restarts (Ctrl-C ends)."""
+def follow():
+    """Print this machine's supervisor's stream on this console as it happens, reconnecting across its restarts (Ctrl-C ends)."""
     import urllib.request
-    url = "http://%s%s/stream" % (host, "" if ":" in host else ":%d" % PORT)
+    url = "http://127.0.0.1:%d/stream" % PORT
     while True:
         try:
             with urllib.request.urlopen(url, timeout=60) as r:
@@ -2969,10 +2969,10 @@ def _asked_rig(check):
           all(str(reading(a)).startswith("refused") for a in refused_) and all(old(a) == "--run" for a in fell)
           and "'--bogus'" in reading(["--bogus"]) and "'--no-trade' is not a word --run knows" in reading(["--run", "--no-trade"]),
           [(a, reading(a)) for a in refused_ if not str(reading(a)).startswith("refused")])
-    check("...and every word it knows reads to its mode and options: the run with its own, the gate's list, the alert wait from a line, the dev checkout, the follow",
+    check("...and every word it knows reads to its mode and options: the run with its own, the gate's list, the alert wait from a line, the dev checkout, the follow (this machine's own: no host)",
           reading(["--run"]) == ("--run", {}) and reading(["--run", "--port", "8701", "--server-port", "8771", "--no-trader"]) == ("--run", {"--port": 8701, "--server-port": 8771, "--no-trader": True})
           and reading(["--gate-list"]) == ("--gate-list", {}) and reading(["--wait-alert", "--from", "12"]) == ("--wait-alert", {"--from": 12})
-          and reading(["--set-dev", "none"]) == ("--set-dev", {"path": "none"}) and reading(["--follow"]) == ("--follow", {}) and reading(["--follow", "h"]) == ("--follow", {"host": "h"}))
+          and reading(["--set-dev", "none"]) == ("--set-dev", {"path": "none"}) and reading(["--follow"]) == ("--follow", {}) and str(reading(["--follow", "h"])).startswith("refused"))
     bat = [ln for ln in (ROOT / "app" / "launch.bat").read_text(encoding="ascii").splitlines() if "supervisor.py" in ln and not ln.lstrip().upper().startswith("REM")]
     check("EVERY STARTER SAYS A WORD THE TABLE KNOWS: the keeper's line (launch.bat) reads to --run; the alert wait and the gate's ask read to theirs (the wait's line in its hook is the roles guard's rig's to hold)",
           len(bat) == 1 and reading(bat[0].split('"app\\supervisor.py"', 1)[1].split()) == ("--run", {})
@@ -5383,7 +5383,7 @@ if __name__ == "__main__":
         set_dev(opt["path"])
         sys.exit(0)
     if mode == "--follow":
-        follow(opt.get("host", "127.0.0.1"))
+        follow()
         sys.exit(0)
     if mode == "--stop":
         stop()

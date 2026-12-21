@@ -5,9 +5,9 @@ page loaded, with the page's clock; the page's first frame carries its open (cor
 end, the page before's unload, its first script, on the machine's clock). The page posts a frame, gzipped, to the server it was loaded
 from (POST /ring) whenever what it shows has changed and settled, never the same picture twice. The server keeps each browser's frames under ITS OWN state (paths.STATE /
 ring / pages / <browser>: the live server's under the live .local, the dev server's under the dev checkout's verify state), named by the
-server's clock and the page life, rolling over the hours the machine's settings give the ring (RECORDING_HOURS; none given, nothing is kept). A browser is its own id, made once by the page and kept in its storage, so the
-laptop's and the desktop's rings never mix; the browser's record (browser.json) says whose it is (the user agent, the address it posts
-from, first and last frame). "ring 15:26" is then read here, on the desktop, whichever machine's browser it was: `python ring.py show
+server's clock and the page life, rolling over the hours the machine's settings give the ring (RECORDING_HOURS; none given, nothing is kept). A browser is its own id, made once by the page and kept in its storage, so two
+browsers' rings never mix; the browser's record (browser.json) says whose it is (the user agent, the address it posts
+from, first and last frame). "ring 15:26" is then read here, whichever browser it was: `python ring.py show
 <browser> --at 15:26`, or app/ring.html in a browser, which lays the frame's panes out under the page's own stylesheet, exactly as drawn.
 
   write(browser, gz, page, ua, ip) -> name            a frame as received (gzipped JSON); the browser's record updated

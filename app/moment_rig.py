@@ -19,7 +19,7 @@ it is:
   schedule  announced events (earnings, listings, the macro schedule): their dates lie ahead by nature; what may not lie after the
             instance's moment is when the feed was learned (its "date")
   state     the process's own state or a definition (saved lines, a menu, a job's progress): no moment of the market
-  account   the books and the broker's account as they stand now: never asked here (asking calls the broker or the trader machine)
+  account   the books and the broker's account as they stand now: never asked here (asking calls the broker)
 
 and the split check: what EARLY serves of the security that split after its moment must be in the units of its moment, as traded (the
 split not yet known), through the candles route and a measure over the matrix (THE INSTANCE'S MOMENT BOUNDS EVERY READ in docs/design_log.md). AN ASK PROVES A CUT ONLY IF THE SAME ASK ON THE WORLD'S END ANSWERS SOMETHING EARLY COULD NOT KNOW. Whether one
@@ -106,7 +106,7 @@ RECIPES = {
     "/ego": ("data", "a name's neighbours at a moment", ["/ego?ticker={SID}&b={T}&res=1D&set=sp500"]),
     "/watchlist": ("state", "the watchlist", ["/watchlist"]),
     "/own": ("data", "the page's kept names under their records' ids", ["/own?kept={KEPT}"]),
-    "/books": ("account", "the trader's books as their ledgers stand now - the trader machine's when this one views", []),
+    "/books": ("account", "the trader's books as their ledgers stand now", []),
     "/portfolio": ("account", "the broker's account: asking it calls IBKR", []),
     "/events": ("schedule", "the market's announced events: dated ahead, as the feed was learned", ["/events"]),
     "/fin": ("data", "a company's statements", ["/fin?ticker={FID}"]),

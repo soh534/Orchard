@@ -53,7 +53,7 @@ import asker                                       # WHO ASKS (library/asker.py)
 import supervisor_doing as _sd                     # AN INSTANCE THAT YIELDS TO THE SUPERVISOR'S RUNS (a research bench): its environment read once, here; every other instance never reads the supervisor
 import kept                                        # THE KEPT LAYER IS THE PROCESS'S FROM ITS LOAD: every reply names how many runs the process made (kept.MADE), and a module read while another thread imports it is half made - every reply in a new child's first moments answered 500
 _VERIFY = "--verify" in sys.argv                    # THE VERIFY INSTANCE (2026-09-26): the same code with its own state (.local/verify unless ORCHARD_STATE says otherwise),
-if _VERIFY:                                         # the sim standing in for every IBKR book, no data worker - dev/staging on the laptop, the suite's target in the supervisor's gate
+if _VERIFY:                                         # the sim standing in for every IBKR book, no data worker - the dev server, the suites' target in the supervisor's gate
     os.environ.setdefault("ORCHARD_STATE", str(HERE.parent / ".local" / "verify"))   # paths.verify_state's rule
 PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.get("PORT") or 8765)   # port from argv (launch.json) > PORT env > default 8765
 import strategy as _strategy                       # THE MAKINGS' ONE COUNT (strategy.making_procs), read by the pool at every ask it places - loaded with the process, never half made under an ask
@@ -623,34 +623,6 @@ def _books_new(q):
     return {"ok": True, "name": slug, "mode": mode, "capital": capital, "note": "the trader takes it within a round" + (" - its mirror beside it" if mode != "sim" else "")}
 
 
-def _books_remote():
-    """The trader machine this app shows the books OF: `.local/books_remote.json` = {"url": "http://desktop:8770"} on a viewer
-    (the laptop); absent on the trader machine, which serves its own. Per machine, never in git."""
-    import paths
-    p = paths.STATE / "books_remote.json"
-    if not p.exists():
-        return None
-    try:
-        return fileio.read_json(p).get("url", "").rstrip("/") or None
-    except Exception:
-        return None
-
-
-def _books_forward(remote, path, method):
-    """The pane's request, verbatim, to the trader machine; its answer, verbatim - or a loud error naming the machine."""
-    import urllib.request
-    try:
-        req = urllib.request.Request(remote + path, method=method, headers={"X-Orchard-Forwarded": "1"})
-        with urllib.request.urlopen(req, timeout=60) as r:   # a cold trader machine replays ledgers and reads candles on its first answer
-            return json.loads(r.read().decode("utf-8"))
-    except Exception as ex:
-        body = getattr(ex, "read", lambda: b"")()
-        try:
-            return json.loads(body.decode("utf-8"))
-        except Exception:
-            return {"books": [], "root": remote, **_said.refused("the trader machine at %s did not answer: %s" % (remote, str(ex)[:120]))}
-
-
 _BROKER_READERS = {}
 _BROKER_WORDS = {}                                    # what is asked of the broker -> {"word": its last answer, "beside": the key of the ask that started the read that gave it, "asking": the moment a read under way began (in words), or None}
 _BROKER_LOCK = Lock()
@@ -701,7 +673,7 @@ def _broker_said(bv):
 
 
 def _broker_quote(tickers):
-    """A live quote per name through the machine's paper session (the one broker session a trader machine has), as last read (_broker_word):
+    """A live quote per name through the machine's paper session (the one broker session the machine has), as last read (_broker_word):
     {ticker: price or None}, {} before the first read lands; a machine without the gateway answers {} and the headline says so."""
     if not tickers or _VERIFY:
         return {}
@@ -770,7 +742,7 @@ def _books_view(facts=False):
     fills_by = {}
     served = B.with_mirrors(_books_defs())
     import brokers
-    offer = brokers.offered() if (not facts and _books_remote() is None) else {}   # WHAT EACH BROKER MODE NEEDS, GIVEN ON THE MACHINE THAT TRADES THESE BOOKS: a book of a mode not given still shows, with the reason beside its broker's own word (a viewer's books are served by the trader machine, which says its own)
+    offer = brokers.offered() if not facts else {}                 # WHAT EACH BROKER MODE NEEDS, GIVEN ON THIS MACHINE: a book of a mode not given still shows, with the reason beside its broker's own word
     ledgers = lambda: L.version(str(_books_root()), [b.name for b in served])   # A BOOK'S BROKER WORD IS KEYED BY THE LEDGERS IT IS JUDGED BESIDE (2026-11-28): every ledger this ask serves - more than a verdict reads (its own, its account mates'), so the mate rule stays the account layer's
     for bk in served:                                                # every IBKR book with its mirror right after it (2026-09-29)
         try:
@@ -803,7 +775,7 @@ def _books_view(facts=False):
                         "curve": curve, "maxdd": L.max_drawdown(curve), "fills": sum(1 for r in recs if r["kind"] == "fill"), "tail": recs[-30:]})
             out[-1]["not_given"] = offer.get(bk.mode)
             out[-1]["equity_now"] = None                                        # THE HEADLINE IS NOW (2026-09-26): a paper book's from the broker's verdict, a sim book's from its positions at a live quote; None = the pane says "at the last close"
-            if bk.mode in ("ibkr-paper", "ibkr-live") and _books_remote() is None:   # THE BROKER'S WORD, intraday (2026-09-26): asked of IBKR by the trader machine's server when the pane asks; the laptop's server forwards the whole /books there
+            if bk.mode in ("ibkr-paper", "ibkr-live"):                   # THE BROKER'S WORD, intraday (2026-09-26): asked of IBKR by this server when the pane asks
                 bv = _broker_view(bk.mode, stand_in=(_sim_view(_lots_by_ticker(st), [B.Order(**o) for o in (last_orders or {}).get("orders", []) if o.get("coid") not in {r.get("coid") for r in recs if r["kind"] == "fill"}]) if _VERIFY else None), book=bk.name,
                                   beside=judged_at)                     # A BOOK'S BROKER WORD IS KEYED BY THE LEDGERS IT IS JUDGED BESIDE (2026-11-28): a reading begun beside other ledgers is not this book's word - pending until one begun beside these lands
                 waits = None
@@ -832,7 +804,7 @@ def _books_view(facts=False):
                     for tk, pv in (bv.get("positions") or {}).items():
                         if pv.get("mark") is not None and tk in marks:
                             marks[tk] = float(pv["mark"]); mark_at[tk] = "IBKR"
-            elif bk.mode == "sim" and _books_remote() is None and _gateway_here():
+            elif bk.mode == "sim" and _gateway_here():
                 if not st.positions:
                     out[-1]["equity_now"] = round(st.cash, 2)                   # flat: the cash is the equity, now and at the close
                 else:
@@ -875,7 +847,7 @@ def _books_view(facts=False):
             gw = _S.summary(_S.read())
         except Exception as ex:
             gw = {"up": False, **_said.refused(str(ex)[:120])}
-    sv = None                                                          # THE SUPERVISOR'S STATUS (2026-09-26): written every 2 s to .local/supervisor/status.json by app/supervisor.py on the trader machine; the pane's line reads it
+    sv = None                                                          # THE SUPERVISOR'S STATUS (2026-09-26): written every 2 s to .local/supervisor/status.json by app/supervisor.py; the pane's line reads it
     try:
         sv, sv_age = _supervisor_status()
         if sv is not None:
@@ -2112,23 +2084,13 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         except ValueError as ex:
             self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
 
-    def _write_relaunch(self):   # THE MACHINE RESTARTED FROM ELSEWHERE (2026-09-29): a new console runs launch.bat (the keeper), then the old supervisor's tree ends - this server included - and the keeper brings the new one up
-        remote = _books_remote()
-        if remote and not self.headers.get("X-Orchard-Forwarded"):
-            d = _books_forward(remote, self.path, "POST")
-            self._reply(json.dumps(d).encode(), code=400 if d.get("error") else 200)
-            return
+    def _write_relaunch(self):   # THE MACHINE RESTARTED FROM THE PAGE (2026-09-29): a new console runs launch.bat (the keeper), then the old supervisor's tree ends - this server included - and the keeper brings the new one up
         try:
             self._reply(json.dumps(_relaunch()).encode(), code=200)
         except Exception as ex:
             self._reply(json.dumps({"error": str(ex)[:300]}).encode(), code=400)
 
     def _write_account_cmd(self):   # a command for the ACCOUNT LAYER (2026-09-28): flatten a name, repair a book's day - appended to the account's commands.jsonl, acted on at the trader's next round
-        remote = _books_remote()
-        if remote and not self.headers.get("X-Orchard-Forwarded"):
-            d = _books_forward(remote, self.path, "POST")
-            self._reply(json.dumps(d).encode(), code=400 if d.get("error") else 200)
-            return
         from urllib.parse import urlparse, parse_qs
         q = parse_qs(urlparse(self.path).query)
         try:
@@ -2137,11 +2099,6 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
 
     def _write_books_new(self):   # A BOOK FROM THE PANE (2026-10-25): books/<slug>.json written for a saved mix; the trader trades it from its next round
-        remote = _books_remote()
-        if remote and not self.headers.get("X-Orchard-Forwarded"):
-            d = _books_forward(remote, self.path, "POST")
-            self._reply(json.dumps(d).encode(), code=400 if d.get("error") else 200)
-            return
         from urllib.parse import urlparse, parse_qs
         q = parse_qs(urlparse(self.path).query)
         try:
@@ -2150,11 +2107,6 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
 
     def _write_books_cmd(self):   # a command for the trader: appended to the book's commands.jsonl, acted on at its next cycle (pause / resume / remove)
-        remote = _books_remote()
-        if remote and not self.headers.get("X-Orchard-Forwarded"):
-            d = _books_forward(remote, self.path, "POST")
-            self._reply(json.dumps(d).encode(), code=400 if d.get("error") else 200)
-            return
         from urllib.parse import urlparse, parse_qs
         q = parse_qs(urlparse(self.path).query)
         name = (q.get("name") or [""])[0].strip(); cmd = (q.get("cmd") or [""])[0].strip()
@@ -3306,10 +3258,6 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         # Live IBKR portfolio snapshot (positions + stop orders) via Self-Service OAuth —
         # headless, no TWS. Fresh on every call — deliberately NO caching of account data.
         if self.path.startswith("/books"):                # THE BOOKS (2026-09-24): every book under books/ with its state replayed from its ledger - read-only; the trader (app/trader.py) is the only writer
-            remote = _books_remote()
-            if remote and not self.headers.get("X-Orchard-Forwarded"):   # THIS MACHINE IS A VIEWER (2026-09-25: one app, the desktop's books): the pane's requests go to the trader machine; a request that already came from a viewer is never forwarded again (two servers sharing one .local looped to themselves until the timeout, found on the laptop)
-                self._reply(json.dumps(_books_forward(remote, self.path, "GET")).encode(), code=200)
-                return
             self._reply(json.dumps(_books_view(facts=self.path.startswith("/books/facts"))).encode(), code=200)   # /books/facts: THE COMMAND FACTS alone (the pane's each-second read while a command waits) - no broker word, no quote
             return
         if self.path.startswith("/portfolio"):

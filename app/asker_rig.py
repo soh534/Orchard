@@ -13,7 +13,6 @@ host name carrying X-Forwarded-For: 127.0.0.1 and X-Orchard-Forwarded is refused
 
 Run: python asker_rig.py"""
 import http.client
-import json
 import os
 import socket
 import subprocess
@@ -103,7 +102,6 @@ def main():
                PYTHONIOENCODING="utf-8")
     for k in ("ORCHARD_SUP_PID", "ORCHARD_KEPT", "ORCHARD_NOW", "ORCHARD_RING", "ORCHARD_WATCHLIST", "ORCHARD_STRATEGIES", "ORCHARD_LINES", "ORCHARD_BOOKS", "ORCHARD_MIXES"):
         env.pop(k, None)
-    (state / "books_remote.json").write_text(json.dumps({"url": "http://127.0.0.1:1"}), encoding="utf-8")   # the routes that would reach the trader or relaunch the machine answer a refusal of their own here, should one pass the door: never a relaunch
     log_path = td / "serve.log"
     log = open(log_path, "ab")
     srv = subprocess.Popen([sys.executable, str(HERE / "serve.py"), str(port), "--worker", "--compute-off"], cwd=str(HERE), env=env, stdout=log, stderr=subprocess.STDOUT)

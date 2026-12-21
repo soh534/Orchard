@@ -491,7 +491,7 @@ class Ibkr(Broker):
         """WHAT IBKR SAYS RIGHT NOW (2026-09-25: a price above a buy stop, and no fill to say why): every order of the
         account with IBKR's own status, today's executions, and the positions - a READ that touches none of the adapter's memory
         (settle() is the one that marks executions seen; this never does). Intraday the truth about a book lives at the broker,
-        and this is how the trader machine's server asks for it when the laptop asks the server."""
+        and this is how the server asks for it when the pane asks."""
         c = self.client()
         orders = []
         for r in self._live():

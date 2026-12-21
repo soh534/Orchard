@@ -3517,9 +3517,9 @@
         const t3 = spent();
         while (spent() - t3 < 400000) { flush(); if (paneShown.value && paneShown.value.frameAt === slotLabel("pane", cur) && window.__worldVis && window.__worldVis.prevB === b1) break; await new Promise(r => setTimeout(r, 400)); }
         await new Promise(r => setTimeout(r, 500));   // let the step's 380ms tween settle: positions read mid-flight would be a false "moved"
-        const settle = () => { d3.select($("comovemap")).selectAll("*").interrupt("cmtw"); _cmvTweenLive = 0; flush(); drawWorld(paneModel.value); };   // the frame's FINAL positions: a background tab advances d3 transitions at Chrome's throttled pace, so a fixed sleep reads a tween mid-flight (the laptop's "651/651 moved" and the desktop's "1312/1315" on the verification tab - base same, layout same, no drift: two tweens caught at different points, not a layout fact). Interrupt the tween, then a same-frame paint places every element at its target at once
+        const settle = () => { d3.select($("comovemap")).selectAll("*").interrupt("cmtw"); _cmvTweenLive = 0; flush(); drawWorld(paneModel.value); };   // the frame's FINAL positions: a background tab advances d3 transitions at Chrome's throttled pace, so a fixed sleep reads a tween mid-flight (one run's "651/651 moved" and another's "1312/1315" on the verification tab - base same, layout same, no drift: two tweens caught at different points, not a layout fact). Interrupt the tween, then a same-frame paint places every element at its target at once
         const posAt = () => { settle(); const m = new Map(); document.querySelectorAll("#comovemap circle.wnode").forEach(c2 => { if (c2.__data__ && c2.__data__.atom) { m.set(c2.__data__.it.lkey, [+c2.getAttribute("cx"), +c2.getAttribute("cy")]); } }); return m; };
-        const before = posAt(), vZ = { ...window.__worldVis }, baseB = fitShown() && fitShown().key, layB = _cmw.lay;   // identities at the snapshot: a uniform "everything moved" can only be the BASE (pane size) or a relayout — the note must say which (2026-09-02, laptop: 651/651 moved in the suite, 0 in isolation)
+        const before = posAt(), vZ = { ...window.__worldVis }, baseB = fitShown() && fitShown().key, layB = _cmw.lay;   // identities at the snapshot: a uniform "everything moved" can only be the BASE (pane size) or a relayout — the note must say which (2026-09-02: 651/651 moved in the suite, 0 in isolation)
         const tryMode = async (md) => {
           $("cmNode").value = md; $("cmNode").dispatchEvent(new Event("input")); flush();
           const t4 = spent(); let vA = null;
@@ -14358,8 +14358,8 @@
     log(ok, "the header at the instance's moment: it says where a still clock stands, and names no moment after it", note);
   });
 
-  // 16d — compact header: the REAL toggle must actually give the charts the height (on a laptop
-  // the header ate a third of the screen). Asserts in the unit the user sees — dock pixels
+  // 16d — compact header: the REAL toggle must actually give the charts the height (on a small
+  // screen the header ate a third of it). Asserts in the unit the user sees — dock pixels
   // gained — not on class names alone; and the flag must reach the save payload (the fund lesson:
   // a persisted key that doesn't round-trip silently undoes itself on every refresh).
   // THE DOCK, PHASE 2 (Visual Studio-style panes): the tree's moves by hand, then a real drag of a tab.
@@ -14426,7 +14426,7 @@
     log(ok, "dock: a pane's tab drags beside another, the layout is saved, a closed pane reopens where it was, reset restores the default", note);
   });
 
-  // FOLDED PANES AND READABLE PANES (2026-10-07, a laptop): a pane's controls fold behind its tab bar; QQQ never a thin strip.
+  // FOLDED PANES AND READABLE PANES (2026-10-07, a small screen): a pane's controls fold behind its tab bar; QQQ never a thin strip.
   await step("folded panes: the fold on the Chart tab hides the chart's second control row (its first stays) and the chart's panes gain the height; on the Treemap tab the time controls alone stay and the map gains; both persist; in a short chart QQQ's pane keeps a readable height (110 px), the body scrolling", async () => {
     const dockWas = { ..._dockOpen }, tkWas = selectedTicker, foldWas = { ..._paneFold }, qqqWas = $("showNdq").checked, treeWas = JSON.parse(JSON.stringify(_dockTree));
     let ok = false, note = "";

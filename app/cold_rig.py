@@ -1,7 +1,7 @@
 """THE COLD RIG — the app, end to end, on a machine that has nothing, asserting it REFUSES or SAYS SO
 rather than rendering zeros.
 
-WHY THIS EXISTS (2026-08-19, the laptop): parity 133/133 and selftest 41/41 passed GREEN on a machine where
+WHY THIS EXISTS (2026-08-19, a cold machine): parity 133/133 and selftest 41/41 passed GREEN on a machine where
 six of seven views were dead - the treemap empty, co-move empty, the expanded universe silently amputated,
 and the "largest market cap" strategy reporting ~0.00% over 8.6 years as though it were a bad strategy.
 Every rig passed because every rig BUILDS ITS OWN universe with the facts present (comove's rig hands each
