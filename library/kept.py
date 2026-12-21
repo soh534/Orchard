@@ -1597,13 +1597,18 @@ import json, os, sys, time
 sys.path.insert(0, {lib!r})
 from pathlib import Path
 import kept as KP
-path, part, N, DT = Path({path!r}), Path({path!r} + ".part"), {n!r}, float(sys.argv[1])
+path, part, N, DT, HOLD = Path({path!r}), Path({path!r} + ".part"), {n!r}, float(sys.argv[1]), int(sys.argv[2])
+here = path.parent
 def held():
     return path.read_bytes() if path.exists() else None
 def make(step):
     i0 = int(part.read_text()) if part.exists() else 0   # what a making crossed is kept: the next goes on from there
     for i in range(i0, N):
         step(i, N)
+        if i == HOLD:                                    # the making below holds inside a step, HOLD crossed, until the rig has seen the ask from above
+            (here / "holding").write_text("1")
+            while not (here / "go").exists():
+                time.sleep(0.01)
         time.sleep(DT)
         part.write_text(str(i + 1))
         with open({log!r}, "a") as f:
@@ -1620,15 +1625,18 @@ print("OUT " + json.dumps({{"secs": time.perf_counter() - t0, "got": got.decode(
 def _give_way_selftest(chk):
     """THE MACHINE'S WORK GIVES WAY (2026-12-16, A RUN IS MADE BEFORE IT IS ASKED FOR), two real processes: a making standing below (a session's
     own, at a slow pace) is under way when a process standing above it (the machine's background) asks the same key - the one below lets go at
-    its next step, what it crossed kept, and the one above goes on from there: answered no later than alone."""
+    its next step, what it crossed kept, and the one above goes on from there. GIVING WAY IS JUDGED BY STEPS (2026-12-21): the law is about
+    work crossed and by whom, read from the making's own log, never two runs' seconds compared (the machine's load at two moments). EVERY ROLE
+    IS PLACED BY WHAT IS SEEN: the one below holds inside its step `half` (half crossed) until the rig has seen the ask from above (its want,
+    held, saying the background), so at the ask exactly `half` steps are crossed and `n - half` are left."""
     import subprocess
     import scratch
     lib = str(Path(__file__).resolve().parent)
-    n_ = 40
+    n_, half = 40, 20
 
-    def child(d, standing, dt):
+    def child(d, standing, dt, hold):
         code = _GIVE_CHILD.format(lib=lib, path=str(Path(d) / "run.bin"), log=str(Path(d) / "log.txt"), n=n_)
-        return subprocess.Popen([sys.executable, "-c", code, str(dt)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        return subprocess.Popen([sys.executable, "-c", code, str(dt), str(hold)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                 env=dict(os.environ, ORCHARD_PRIORITY=standing))
 
     def out_of(p):
@@ -1636,30 +1644,39 @@ def _give_way_selftest(chk):
         got = [ln_ for ln_ in o.splitlines() if ln_.startswith("OUT ")]
         return json.loads(got[-1][4:]) if got else {"error": (e or o)[-600:]}
 
+    def until(cond, what):
+        t0_ = time.time()
+        while not cond():
+            if time.time() - t0_ > 60:
+                raise RuntimeError("the rig never saw " + what)
+            time.sleep(0.01)
+
     def steps(d):
         f_ = Path(d) / "log.txt"
         rows = [ln_.split() for ln_ in f_.read_text().splitlines()] if f_.exists() else []
         out = {}
         for r_ in rows:
-            out[r_[1]] = out.get(r_[1], 0) + 1
+            out.setdefault(r_[1], []).append(int(r_[2]))
         return out
     with scratch.block() as d:
-        alone = out_of(child(d, env.BACKGROUND, 0.02))
+        alone = out_of(child(d, env.BACKGROUND, 0.02, -1))       # information only: the same making with nothing below it
     with scratch.block() as d:
-        below = child(d, env.SESSION, 0.25)                      # the slow pace of work below: what an ask from above would wait at
-        t0 = time.time()
-        while not ((Path(d) / "run.bin.part").exists() and int((Path(d) / "run.bin.part").read_text() or 0) >= n_ // 2):
-            if time.time() - t0 > 60:
-                raise RuntimeError("the rig never saw the making below half way")
-            time.sleep(0.01)
-        above = out_of(child(d, env.BACKGROUND, 0.02))
-        low = out_of(below)
+        run = Path(d) / "run.bin"
+        below = child(d, env.SESSION, 0.25, half)                # the slow pace of work below: what an ask from above would wait at
+        until((Path(d) / "holding").exists, "the making below holding with half its steps crossed")
+        above_p = child(d, env.BACKGROUND, 0.02, -1)
+        until(lambda: any(fileio.held(w_) and fileio.said(w_) == env.BACKGROUND for w_ in paths.kept_wants(run)), "the ask from above (its want)")
+        (Path(d) / "go").write_text("1")
+        above, low = out_of(above_p), out_of(below)
         st = steps(d)
-    by_above = st.get(str(above.get("pid")), 0)
-    chk("THE MACHINE'S WORK GIVES WAY (two real processes): a making below half way through when a process above asks its key lets go at its next step; the one above goes on "
-        "from what was crossed (%d of %d steps its own) and is answered in %.2f s - no later than alone (%.2f s); the one below then reads what the one above made"
-        % (by_above, n_, above.get("secs", -1), alone.get("secs", -1)),
-        0 < by_above <= n_ // 2 + 2 and above.get("secs", 99) <= alone.get("secs", 0) and above.get("got") == "made by %s" % above.get("pid") and low.get("got") == above.get("got"),
+    mine_above, mine_below = st.get(str(above.get("pid")), []), st.get(str(low.get("pid")), [])
+    after_ask = len(mine_below) - half                           # the one below had crossed exactly `half` when the ask was seen; it held until then
+    chk("THE MACHINE'S WORK GIVES WAY (two real processes), JUDGED BY STEPS: a process above asks a key whose making below has crossed %d of %d steps; "
+        "the one below crosses %d more (at most the one it is in) and lets go; the one above makes %d (at most the %d left, never the %d again); each step made once "
+        "between them; the one below then reads what the one above made (information: answered in %.2f s, the same making alone %.2f s)"
+        % (half, n_, after_ask, len(mine_above), n_ - half, n_, above.get("secs", -1), alone.get("secs", -1)),
+        0 <= after_ask <= 1 and 0 < len(mine_above) <= n_ - half and sorted(mine_below + mine_above) == list(range(n_))
+        and above.get("got") == "made by %s" % above.get("pid") and low.get("got") == above.get("got"),
         (alone, above, low, st))
 
 
