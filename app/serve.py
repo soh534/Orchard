@@ -345,7 +345,12 @@ def _failure(e):
     class says so: transient - a lock another process held past its wait), transient, which the page asks again; any other error is the answer
     to its ask, whatever its status, and stands at the pane until the ask changes. WHO MENDS IT, as it was born: person, when it waits on a
     person (a setting Missing or Bad, settings.py; a reply of the moment that carries one, _no_dataset) - the page then says it waits on the person at it,
-    never that nothing needs to be done."""
+    never that nothing needs to be done. THE WORLD'S ABSENCE (world.NoWorldYet, whichever route met it) while its making waits on a person
+    (refresh.waits_on_person, asked now) is that person's step, in the settings' own sentence alone - as _no_dataset says it."""
+    import world as _w_x
+    why = refresh.waits_on_person() if isinstance(e, _w_x.NoWorldYet) else None
+    if why is not None:
+        return {"error": why, "transient": True, "person": True}
     out = {"error": _said_of(e)}
     if getattr(e, "transient", False) is True:
         out["transient"] = True
@@ -1669,14 +1674,20 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
     def _no_dataset(self, e):
         """No dataset on disk yet (a cold machine mid-setup, or a failed build): answer 503 + the DERIVED status, its note - the data's own words
         (how far the work has come is its work list's, which the chip says beside these words) - said in the reply's words, born of the moment: the page's one way to ask holds its asks, says
-        these words in its one line each time it asks again, and its start goes on by itself once the dataset lands; never a 500 traceback."""
+        these words in its one line each time it asks again, and its start goes on by itself once the dataset lands; never a 500 traceback.
+        WHERE THE MAKING WAITS ON A PERSON (refresh.waits_on_person: a setting it needs not given, asked now), that is the reason, in the
+        settings' own sentence and nothing else - person, still of the moment (asked again, so the page goes on once it is given) - never the
+        world's absence it leaves, nor the status's words of it."""
         try:
             st = refresh.reach() if _VERIFY else refresh.served()
         except Exception:
             st = {"state": "unknown"}
+        why = refresh.waits_on_person()
+        if why is not None:
+            self._error(Passing(why, waits_on_person=True), code=503, status=st)
+            return
         note = st.get("note") if isinstance(st, dict) else None
-        person = isinstance(st, dict) and (st.get("error") or {}).get("person") is True   # THE WORK WAITS ON A PERSON (the status's error was born so): its cause is said, the absence it leaves is not
-        self._error(Passing(f"no dataset yet: {note}" if person else f"no dataset yet: {e}" + (f" - {note}" if note else ""), waits_on_person=person), code=503, status=st)   # born of the moment: asked again until the world is there
+        self._error(Passing(f"no dataset yet: {e}" + (f" - {note}" if note else "")), code=503, status=st)   # born of the moment: asked again until the world is there
 
     def _error(self, e, code=500, **more):
         """THE ONE DOOR AN ERROR LEAVES THE SERVER BY: the exception `e` as the page reads it (_failure: its words whole, and transient when its
@@ -4628,6 +4639,8 @@ def _selftest():
     srv_d = _Counted(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
     Thread(target=srv_d.serve_forever, daemon=True).start()
     seen_d = {}
+    key_was_d, root_was_d = os.environ.pop("POLYGON_API_KEY", None), settings.ROOT
+    os.environ["POLYGON_API_KEY"] = "rig-key-zq70"                           # the world's making has what it needs: the reply is the moment's
     try:
         for verify_d in (True, False):
             globals()["_VERIFY"] = verify_d
@@ -4639,15 +4652,31 @@ def _selftest():
             Handler._no_dataset(type("an asker", (), {"_error": lambda self_, e, code=500, **more: said_d.append((_failure(e), code, more.get("status")))})(), FileNotFoundError("no world on disk (rigged)"))
             seen_d["no dataset", verify_d] = said_d[0][2]
             seen_d["no dataset said", verify_d] = said_d[0][:2]
-        served_was_d = _rf_d.served
-        _rf_d.served = lambda: {"state": "failed", "from": "the refresh's file", "note": "sync failed: the setting RIG_KEY is not given: put RIG_KEY=... in a file (rigged)",
-                                "error": {"where": "sync", "msg": "the setting RIG_KEY is not given: put RIG_KEY=... in a file (rigged)", "person": True}}
-        said_d = []
-        Handler._no_dataset(type("an asker", (), {"_error": lambda self_, e, code=500, **more: said_d.append((_failure(e), code))})(), FileNotFoundError("no world on disk (rigged)"))
-        seen_d["no dataset said, a person's", False] = said_d[0]
-        _rf_d.served = served_was_d
+        _rf_d.served = lambda: {"state": "failed", "from": "the refresh's file", "note": "edgar failed: RuntimeError: [Errno 2] No such file or directory: 'facts.json' (rigged) — retries every 5 min"}
+        os.environ.pop("POLYGON_API_KEY")
+        settings.ROOT = Path(scratch.folder(prefix="orchard-serve-settings-"))   # the settings read from a folder of the rig's own: whatever the checkout's .env gives, only the rig's lines are given here
+
+        def no_dataset_said():
+            said_ = []
+            Handler._no_dataset(type("an asker", (), {"_error": lambda self_, e, code=500, **more: said_.append((_failure(e), code))})(), FileNotFoundError("no world on this machine yet: [Errno 2] No such file or directory: 'facts.json' (rigged)"))
+            import world as _w_nd
+            seen_d.setdefault("the world's absence met on any route", []).append(_failure(_w_nd.NoWorldYet("no world on this machine yet: [Errno 2] No such file or directory: 'facts.json' (rigged)")))
+            return said_[0]
+        seen_d["the key not given"] = no_dataset_said()
+        (settings.ROOT / ".env").write_text("POLYGON_API_KEY=rig-key-zq71\n", encoding="utf-8")
+        seen_d["the key given in the file"] = no_dataset_said()
+        (settings.ROOT / ".env").write_text("", encoding="utf-8")
+        os.environ["POLYGON_API_KEY"] = "rig-key-zq72"
+        seen_d["the key given in the environment"] = no_dataset_said()
+        os.environ.pop("POLYGON_API_KEY")
+        (settings.ROOT / ".env").write_text("POLYGON_API_KEY rig-key-zq73\n", encoding="utf-8")
+        seen_d["the settings file unreadable"] = no_dataset_said()
     finally:
         globals()["_VERIFY"], _rf_d.reach, _rf_d.served, _rf_d.status, globals()["_alerts"] = was_d
+        settings.ROOT = root_was_d
+        os.environ.pop("POLYGON_API_KEY", None)
+        if key_was_d is not None:
+            os.environ["POLYGON_API_KEY"] = key_was_d
         srv_d.shutdown(); srv_d.server_close()
     chk("AN INSTANCE THAT DOES NO DATA WORK SAYS WHERE ITS DATA REACHES: a verify instance's /datastatus and its no-dataset reply are the reach, with no retry; the live server's the refresh's file",
         seen_d[True].get("from") == "the reach" and "retry_s" not in seen_d[True] and seen_d[False].get("from") == "the refresh's file"
@@ -4682,10 +4711,25 @@ def _selftest():
         "the words in its one line) and its words carry the status's own note - the data's, how far the work has come being the chip's from the work list - where it has one, and none where it has none",
         seen_d["no dataset said", False] == ({"error": "no dataset yet: no world on disk (rigged) - no dataset yet — the store holds 1500 of 2167 sessions", "transient": True}, 503)
         and seen_d["no dataset said", True] == ({"error": "no dataset yet: no world on disk (rigged)", "transient": True}, 503), str({k: v for k, v in seen_d.items() if "said" in str(k)}))
-    chk("...AND WHERE THE WORK WAITS ON A PERSON, SAYS SO: the status's error born waiting on a person (a setting Missing) makes the reply person, still of the moment "
-        "(asked again, so the page goes on by itself once it is mended), its words that cause alone - never the world's absence it leaves",
-        seen_d["no dataset said, a person's", False] == ({"error": "no dataset yet: sync failed: the setting RIG_KEY is not given: put RIG_KEY=... in a file (rigged)", "transient": True, "person": True}, 503),
-        str(seen_d.get(("no dataset said, a person's", False))))
+    told_d = settings.sentence(("POLYGON_API_KEY",), settings.machine_file())
+    chk("A MISSING SETTING IS SAID IN A SENTENCE: where the world's making needs a setting not given (refresh.waits_on_person, asked now), the no-dataset reply is person, "
+        "still of the moment (asked again, so the page goes on once it is given), and its words are the settings' own sentence alone - the setting's title and name, the "
+        "machine's .env, its example line - never the world's absence it leaves, the status's words or a raw error",
+        seen_d["the key not given"] == ({"error": told_d, "transient": True, "person": True}, 503)
+        and all(w in told_d for w in (settings.TABLE["POLYGON_API_KEY"].title, "(POLYGON_API_KEY)", str(settings.machine_file()), settings.TABLE["POLYGON_API_KEY"].example))
+        and not any(w in told_d for w in ("[Errno", "Traceback", "RuntimeError", "no dataset yet", "retries every")), str(seen_d.get("the key not given")))
+    chk("...and given - in the settings file or in the process's environment - the reply is the ordinary one of the moment: the world's absence and the status's words, not person, and no value in it",
+        all(seen_d[k] == ({"error": "no dataset yet: no world on this machine yet: [Errno 2] No such file or directory: 'facts.json' (rigged) - edgar failed: RuntimeError: [Errno 2] No such file or directory: 'facts.json' (rigged) — retries every 5 min",
+                           "transient": True}, 503) for k in ("the key given in the file", "the key given in the environment")),
+        str({k: seen_d.get(k) for k in ("the key given in the file", "the key given in the environment")}))
+    raw_nd = "NoWorldYet: no world on this machine yet: [Errno 2] No such file or directory: 'facts.json' (rigged)"
+    chk("...AND ON EVERY ROUTE: the world's absence met anywhere (world.NoWorldYet through the one door, _failure) is the same sentence, person, while the key is not given; "
+        "given, its own words of the moment",
+        seen_d.get("the world's absence met on any route", [None] * 4)[:3] == [{"error": told_d, "transient": True, "person": True}, {"error": raw_nd, "transient": True}, {"error": raw_nd, "transient": True}],
+        str(seen_d.get("the world's absence met on any route")))
+    chk("...and a settings file that cannot be read waits on a person too: its own words (the file and the line's number, never the line), person",
+        seen_d["the settings file unreadable"][0].get("person") is True and "line 1" in seen_d["the settings file unreadable"][0]["error"] and "zq73" not in seen_d["the settings file unreadable"][0]["error"],
+        str(seen_d.get("the settings file unreadable")))
     # THE LISTEN QUEUE (2026-10-03): a burst of 40 new connections while three threads keep the interpreter busy - none refused
     import threading as _th, socket as _so
     srv4 = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))

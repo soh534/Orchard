@@ -361,7 +361,7 @@ const PAGE = (() => {
   if (!m || !m.content) { throw new Error("the page carries no version (its orchard-page meta): it was not served by serve.py"); }
   return m.content;
 })();
-const { pageRelease, askServer, heldWords, heldSay, heldPerson, heldAgain, HELD_AGAIN, waiters, startAsk, bootEnded, startOver, AGAIN_MS } = (() => {   // pageRelease() -> the page's release as it stands: {page, current, out, leaving, life, opened, unanswered (the moment the server stopped answering, or null), held (the addresses of the reads waiting), waiting (the server's words for the reads it said were of the moment)} (the ring's frame, the rigs); askServer: the page's one way to ask its server (below); heldWords / heldSay(of): why the held reads a waiter waits on are held (below); waiters(names), pageStarted(): the waiters the page has and the end of its start (below)
+const { pageRelease, askServer, heldWords, heldSay, heldAgain, HELD_AGAIN, waiters, startAsk, bootEnded, startOver, AGAIN_MS } = (() => {   // pageRelease() -> the page's release as it stands: {page, current, out, leaving, life, opened, unanswered (the moment the server stopped answering, or null), held (the addresses of the reads waiting), waiting (the server's words for the reads it said were of the moment)} (the ring's frame, the rigs); askServer: the page's one way to ask its server (below); heldWords / heldSay(of): why the held reads a waiter waits on are held (below); waiters(names), pageStarted(): the waiters the page has and the end of its start (below)
   const net = window.fetch.bind(window), beacon = navigator.sendBeacon.bind(navigator);
   let out = 0, current = null, leaving = null, gone = false, life = null, opened = 0;   // asks sent and not answered; the version the last reply named current; why the page reloads at its first rest; the life now; lives opened
   const ours = u => { try { return new URL(u, location.href).origin === location.origin; } catch (e) { return false; } };
@@ -392,7 +392,7 @@ const { pageRelease, askServer, heldWords, heldSay, heldPerson, heldAgain, HELD_
   function startAsk(url) { return askServer(url, { of: "page", [START]: true }).then(r => r.json()); }   // THE PAGE'S START ASKS THROUGH THIS ALONE: the page is the waiter of its reads, so boot awaits every one before its end (bootEnded) - each call awaited, alone or in an awaited Promise.all (the tripwire's start-read); a read boot does not await names its readers
   const waitsOn = (h, of) => Array.isArray(h.of) ? h.of.includes(of) : h.of === of;
   const heldSaid = h => h.why !== null ? h.why : "the server is not answering since " + new Date(h.since).toLocaleTimeString([], { hour12: false }) + " - asked again when it answers";
-  function heldWords(of) { return [...new Set([...held].filter(h => of === undefined || waitsOn(h, of)).map(heldSaid))]; }
+  function heldWords(of, person) { return [...new Set([...held].filter(h => (of === undefined || waitsOn(h, of)) && (person === undefined || !!h.person === person)).map(heldSaid))]; }   // person: only the reads that wait on a person (true), or only those that do not (false)
   function heldPerson(of) { return [...held].some(h => h.person && (of === undefined || waitsOn(h, of))); }   // WHETHER A READ THAT WAITER WAITS ON WAITS ON A PERSON (the server said so, as the failure was born: person) - every waiter's when none is named
   function heldAgain(of) { return heldPerson(of) ? HELD_PERSON : HELD_AGAIN; }   // what follows a waiter's held words: that they are asked again, and - when one waits on a person - that it goes on once the person has done what they say
   function heldSay(of) { const w = heldWords(of); return w.length ? w.join("  \u00b7  ") + "  \u00b7  " + heldAgain(of) : ""; }   // THE ONE LINE OF A WAITER'S HELD READS: why, in the server's words, and that it is asked again - every place draws this
@@ -531,7 +531,7 @@ const { pageRelease, askServer, heldWords, heldSay, heldPerson, heldAgain, HELD_
   }
   lifeOpen();
   document.addEventListener("visibilitychange", moveIfHidden);
-  return { pageRelease: () => ({ page: PAGE, current, out, leaving, life: life ? life.readyState : null, opened, unanswered: since, held: [...held].map(h => h.url), waiting: waitingWords(), waiterless: waiterless.slice() }), askServer, heldWords, heldSay, heldPerson, heldAgain, HELD_AGAIN, waiters, startAsk, bootEnded, startOver, AGAIN_MS };
+  return { pageRelease: () => ({ page: PAGE, current, out, leaving, life: life ? life.readyState : null, opened, unanswered: since, held: [...held].map(h => h.url), waiting: waitingWords(), waiterless: waiterless.slice() }), askServer, heldWords, heldSay, heldAgain, HELD_AGAIN, waiters, startAsk, bootEnded, startOver, AGAIN_MS };
 })();
 // A PRESS OF A CONTROL THAT WRITES IS SAID AT THAT CONTROL, UNTIL ITS NEXT PRESS: the outcome of a write is a fact about the last press
 // of the control that sent it, held here as state (WRITES: control -> {url, out, said, refused}) - out: the write on its way; said: why it

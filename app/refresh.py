@@ -418,9 +418,9 @@ def _worker():
             if runs("candles"):
                 _candles(p)                                         # the dataset is current again: the universe's candles, a budget a pass
         except Exception as e:
-            person = getattr(e, "waits_on_person", False) is True          # A FAILURE THAT WAITS ON A PERSON (a setting Missing or Bad: settings.py), as the error was born: carried to where a person reads it, in its own words, which were written for that person
+            person = getattr(e, "waits_on_person", False) is True          # A FAILURE THAT WAITS ON A PERSON (a setting Missing or Bad: settings.py), as the error was born: in its own words, which were written for that person (what the page says of it is the making's own need, waits_on_person)
             _w["error"] = {"where": p.step or "refresh", "msg": str(e)[:280] if person else f"{type(e).__name__}: {str(e)[:280]}", "when": _dt.datetime.now().isoformat(timespec="seconds"),
-                           "behind": getattr(e, "location", None) if isinstance(e, paths.Behind) else None, "person": person}   # behind: a location read and behind its writer: what the pass waits on
+                           "behind": getattr(e, "location", None) if isinstance(e, paths.Behind) else None}   # behind: a location read and behind its writer: what the pass waits on
             failed = "%s: %s: %s" % (p.step or "refresh", type(e).__name__, str(e)[:280])
             print(f"refresh {p.step} FAILED: {e}", flush=True)
         finally:
@@ -738,6 +738,19 @@ def _read_failed(where, e, now):
 
 
 WORK_KEYS = ("work", "first_time", "retry_s", "last_ok", "started", "facts", "edgar", "audit")   # the facts of the data work: said only by the process that does it
+
+
+def waits_on_person():
+    """WHETHER THE WORLD'S MAKING WAITS ON A PERSON, ASKED NOW: what it needs a person to have given (ingest.needs: the settings its pass
+    reads, as this process reads them) -> None when all is given; else the one sentence that person is told (settings.told: each setting
+    not given by its title and its name, the file and the example line) - names and the table's words, never a value. A world's absence
+    with nothing here is a making under way, and says so in its own words."""
+    import ingest
+    try:
+        ingest.needs()
+    except (settings.Missing, settings.Bad) as e:
+        return settings.told(e)
+    return None
 
 
 def reach(now=None, store=None, world_through=_UNSET):
@@ -1286,7 +1299,7 @@ def _selftest():
         finally:
             ingest.sync = real_sync
         s = status(now, facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
-        if s["state"] != "failed" or "RuntimeError: Polygon 503 (rigged)" not in s["note"] or s["error"]["where"] != "sync" or s["error"].get("person") is not False:
+        if s["state"] != "failed" or "RuntimeError: Polygon 503 (rigged)" not in s["note"] or s["error"]["where"] != "sync":
             fails.append(f"raised failure: {s['state']} {s['note']} {s['error']}")
         said_raised = _rnd.failing().get("refresh", "")
         if "Polygon 503 (rigged)" not in said_raised:
@@ -1298,8 +1311,26 @@ def _selftest():
         finally:
             ingest.sync = real_sync
         s_p = status(now, facts=FX, edgar=ED, store=base, world_through="2026-08-17", stale=None)
-        if s_p["state"] != "failed" or s_p["error"].get("person") is not True or not s_p["note"].startswith("sync failed: the setting RIG_KEY is not given: put RIG_KEY=... in a file (rigged)"):
-            fails.append(f"A FAILURE THAT WAITS ON A PERSON IS SAID SO: a setting Missing in the pass lands in the status with person true, in its own words (no class name): {s_p['state']} {s_p['note']} {s_p['error']}")
+        if s_p["state"] != "failed" or not s_p["note"].startswith("sync failed: the setting RIG_KEY is not given: put RIG_KEY=... in a file (rigged)"):
+            fails.append(f"A FAILURE THAT WAITS ON A PERSON IS SAID IN ITS OWN WORDS: a setting Missing in the pass lands in the status in the words written for that person (no class name): {s_p['state']} {s_p['note']} {s_p['error']}")
+        # WHETHER THE WORLD'S MAKING WAITS ON A PERSON, asked now of the settings as this process reads them: the settings' own sentence when the vendor's key is not given, None when it is - in the file or in the environment; the filings' contact is not the making's need
+        key_was_p, contact_was_p, root_was_p = _os.environ.pop("POLYGON_API_KEY", None), _os.environ.pop("SEC_CONTACT", None), _st_p.ROOT
+        _st_p.ROOT = Path(scratch.folder(prefix="orchard-refresh-rig-settings-"))
+        try:
+            w_none = waits_on_person()
+            (_st_p.ROOT / ".env").write_text("POLYGON_API_KEY=rig-key-zq81\n", encoding="utf-8")
+            w_file = waits_on_person()
+            (_st_p.ROOT / ".env").write_text("", encoding="utf-8")
+            _os.environ["POLYGON_API_KEY"] = "rig-key-zq82"
+            w_env = waits_on_person()
+        finally:
+            _st_p.ROOT = root_was_p
+            for n_p, v_p in (("POLYGON_API_KEY", key_was_p), ("SEC_CONTACT", contact_was_p)):
+                _os.environ.pop(n_p, None)
+                if v_p is not None:
+                    _os.environ[n_p] = v_p
+        if w_none != _st_p.sentence(("POLYGON_API_KEY",), _st_p.machine_file()) or w_file is not None or w_env is not None:
+            fails.append(f"THE WORLD'S MAKING WAITS ON A PERSON ONLY WHILE ITS KEY IS NOT GIVEN, said in the settings' sentence (the filings' contact not given all along): not given {w_none!r} · in the file {w_file!r} · in the environment {w_env!r}")
         # a stale sync error must not outlive a CLEAN sync: previous pass failed (HTTP 502), this pass's sync is clean but the
         # store has a hole it waits on (the worker returns before build) -> the state is the hole's ('missing'), not the old error's 'failed'
         _w["error"] = {"where": "sync", "msg": "2026-08-18: HTTP 502", "when": now.isoformat()}
