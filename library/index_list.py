@@ -14,6 +14,7 @@ loudly and kept nowhere, so the last good one stands. The hand-kept successions 
 
 Run the rigs: python library/index_list.py --selftest"""
 import datetime as dt
+import gzip
 import io
 import json
 import re
@@ -41,13 +42,28 @@ def norm(s):
     return str(s).split("|")[0].replace(".", "-").strip()
 
 
+def ask(**params):
+    """The request as a public API expects one: who asks, what it accepts (JSON) and that a compressed reply is welcome, which `reply` then reads."""
+    url = API + "?" + urllib.parse.urlencode(dict(params, format="json", formatversion="2"))
+    return urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept": "application/json", "Accept-Encoding": "gzip"})
+
+
+def reply(r):
+    """A reply's JSON, its body decoded as it says it was sent: gzip or as is; any other encoding is refused loudly."""
+    body, coding = r.read(), (r.headers.get("Content-Encoding") or "identity").strip().lower()
+    if coding == "gzip":
+        body = gzip.decompress(body)
+    elif coding != "identity":
+        raise ValueError("the reply is sent as %r, which this reader does not decode" % coding)
+    return json.loads(body.decode("utf-8"))
+
+
 class Public:
     """The fetcher: revisions(titles) -> {title: (the revision's id, the moment it was written)}, body(revision id) -> the page's HTML as served."""
 
     def _get(self, **params):
-        url = API + "?" + urllib.parse.urlencode(dict(params, format="json", formatversion="2"))
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": AGENT}), timeout=60) as r:
-            return json.loads(r.read().decode("utf-8"))
+        with urllib.request.urlopen(ask(**params), timeout=60) as r:
+            return reply(r)
 
     def revisions(self, titles):
         got = self._get(action="query", prop="revisions", rvprop="ids|timestamp", titles="|".join(titles))["query"]["pages"]
@@ -250,6 +266,26 @@ def _selftest():
         except ValueError:
             chk("A REPLY THAT DOES NOT PARSE IS REFUSED LOUDLY AND KEPT NOWHERE, the last good one standing: " + word, sorted(p.name for p in folder.iterdir()) == names and len(read(folder, at=9000)["changes"]) == 6)
         hand.pages = keep
+    req = ask(action="query", titles="x")
+    chk("THE ASK SAYS WHAT IT ACCEPTS: who asks, JSON, a compressed reply welcome", req.get_header("User-agent") == AGENT and req.get_header("Accept") == "application/json" and req.get_header("Accept-encoding") == "gzip", req.header_items())
+
+    class Sent:
+        """A made-up reply: a body and its headers, as urlopen hands one back."""
+
+        def __init__(self, body, coding):
+            self.body, self.headers = body, ({"Content-Encoding": coding} if coding else {})
+
+        def read(self):
+            return self.body
+    said = {"query": {"pages": [{"title": "T", "revisions": [{"revid": 7}]}]}}
+    raw = json.dumps(said).encode("utf-8")
+    chk("A COMPRESSED REPLY IS READ: a gzip body decoded to the JSON sent", reply(Sent(gzip.compress(raw), "gzip")) == said)
+    chk("a reply sent as is is read as is", reply(Sent(raw, None)) == said and reply(Sent(raw, "identity")) == said)
+    try:
+        reply(Sent(raw, "br"))
+        chk("a reply in an encoding this reader does not decode is refused loudly", False)
+    except ValueError as ex:
+        chk("a reply in an encoding this reader does not decode is refused loudly", "'br'" in str(ex), ex)
     print("index_list selftest: " + ("PASS" if not fails else "FAIL %d" % len(fails)))
     return not fails
 
