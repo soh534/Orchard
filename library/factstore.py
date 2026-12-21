@@ -3,7 +3,7 @@
 The same absence was fixed three times in three days, one store at a time (prices -> company details ->
 quarterly filings): each store re-invented "what do I still owe?", and each got it subtly differently, so a
 name the source can NEVER serve left its store permanently incomplete and the app permanently "waiting"
-(2026-08-19, found on the cold laptop: AET / DISCA / DISCK / FRC / RTN / VOO carry a filer id, EDGAR 404s
+(2026-08-19, found on a cold machine: AET / DISCA / DISCK / FRC / RTN / VOO carry a filer id, EDGAR 404s
 them forever - merged or dissolved companies and a fund - and the chip could never reach "current").
 
 The missing sentence, stated once, here:

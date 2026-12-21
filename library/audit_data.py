@@ -18,7 +18,7 @@ Incident registry -> check:
   BE filer XBRL scale error, EPS -100/379.63 (2026-07-21)   -> eps_plausible
   BKNG split-mixed ttm (pre/post-split quarters summed)     -> eps_splitmix
   GOOG vendor-lag EPS (same number two quarters)            -> fin_freshness
-  laptop cold start: build read a missing session (2026-08-18) -> store (the day store is complete)
+  a cold start: build read a missing session (2026-08-18) -> store (the day store is complete)
 
 Exit code 1 on any FAIL. Writes paths.STATE / data_audit.json for /datastatus surfacing.
 """

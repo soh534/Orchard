@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """THE CLIENT PORTAL GATEWAY AND ITS SESSION HAVE ONE OWNER (2026-09-29).
 
-Before this, the session between the trader machine and IBKR's paper account had no owner: the gateway's Java ran under the
+Before this, the session between this machine and IBKR's paper account had no owner: the gateway's Java ran under the
 supervisor, this module's login ladder ran inside the trader every round, seven ibind clients across the trader and the app
 server each kept the session alive with a thread of their own, three pollers asked the gateway's status, and the supervisor ended
 the gateway it had not started on every restart of its own. One drop became a storm - 1,660 logins to the paper account in four

@@ -218,7 +218,7 @@ def _selftest():
         made.append(1)
         if answer_now["ok"]:
             return {"trades": 3, "meta": {"book": {"fills": 2}}}
-        return {"trades": 3, "meta": {"book": said.refused("the trader machine did not answer")}}
+        return {"trades": 3, "meta": {"book": said.refused("the broker did not answer")}}
     R = Replies(4)
     r1 = R.reply("run", make_backtest)
     r2 = R.reply("run", make_backtest)

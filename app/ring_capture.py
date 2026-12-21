@@ -6,10 +6,8 @@ begins with the page's own title, "Orchard" ("Orchard - Google Chrome"), visible
 with ffmpeg at a few frames a second, scaled to a readable width, into ten-second segments, and posts each finished segment to an
 Orchard server (POST /ring/video?machine=&name=), which keeps the hours the machine's ring keeps (library/ring.py, settings RECORDING_HOURS). Nothing else on the
 screen is recorded, and nothing at all while no Orchard window is open: the recorder watches for one every two seconds, starts when it
-appears, stops when it goes, and starts again when the window moves or is resized (a short gap). Runs on every machine the app is looked
-at from: on the desktop as the supervisor's `capture` child posting to the live server; on the laptop by hand -
-    python ring_capture.py --to http://<the server>:8770
-(needs ffmpeg on PATH: winget install Gyan.FFmpeg).
+appears, stops when it goes, and starts again when the window moves or is resized (a short gap). Runs as the supervisor's `capture`
+child posting to the live server (needs ffmpeg on PATH: winget install Gyan.FFmpeg).
 
 THE GRAB IS THE DESKTOP DUPLICATION API (ffmpeg's ddagrab, 2026-10-28 05:00, after the cursor was seen blinking): the window's
 frame is read out of its monitor's own frame buffer, the cursor drawn from the pointer shape the system reports; the first night's
@@ -23,10 +21,10 @@ recorder is impossible (the first night's recorder left one behind at the 03:04 
 the ring took both their segments).
 
 A segment is named by the wall clock it covers, <start ms>-<length ms>.mp4, read off the file's close time and its own duration
-(ffprobe), so a laptop's clock and the server's compare directly; the server notes the skew. If the server is away, finished segments
+(ffprobe), so the segment's clock and the server's compare directly; the server notes the skew. If the server is away, finished segments
 wait here and go when it answers (at most 120 kept, the oldest dropped). If ffmpeg ends on its own, it is started again.
 
-  --to URL          the server (required)         --machine NAME   this machine's name (default: the computer name)
+  --to URL          the server (required)         --machine NAME   the ring it is kept under (default: the computer name)
   --title TEXT      the window title's beginning to record (default: Orchard)
   --fps 8  --width 1920  --seg 10                 frames a second, the picture's width in pixels, seconds a segment
   --selftest        record the window for three seconds (the primary screen when there is none) into a temporary folder and check a

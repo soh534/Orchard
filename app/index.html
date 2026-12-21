@@ -782,7 +782,7 @@ window.addEventListener("unhandledrejection", e => {
 .paneErr { color: var(--down); font-size: 11px; padding: 2px 8px; background: var(--err-bg); border-bottom: 1px solid var(--err-line); white-space: pre-wrap; }   /* an ask the server could not honour: its own words, at the pane that asked */
 </style>
 
-<div id="alertBar" hidden title="the trader machine's alerts (the supervisor's) - each says what happened and what resumes it; it disappears when the condition ends"></div>
+<div id="alertBar" hidden title="the machine's alerts (the supervisor's) - each says what happened and what resumes it; it disappears when the condition ends"></div>
 <div id="bar">
   <button id="hdrClps" title="compact header — collapse the indicator rows and the timeline so the panes get the height (the treemap's own controls live on its tab now). The view tabs, find box, sync checkbox and data-freshness chip stay. Saved with the layout.">⌃</button>
   <div class="grp">
@@ -7155,7 +7155,7 @@ function bookCmd(name, cmd) {
   }).catch(e => { _booksErr = Object.assign({}, _booksErr, { [name]: cmd + " was not sent: " + String(e && e.message || e) }); _booksSent = _without(_booksSent, name); });
 }
 function brokerBlock(br) {
-  // AT IBKR, RIGHT NOW (2026-09-25: a price above a buy stop, and no fill to say why): what the broker says against what the ledger placed - the trader machine's server asked IBKR when this pane asked the server
+  // AT IBKR, RIGHT NOW (2026-09-25: a price above a buy stop, and no fill to say why): what the broker says against what the ledger placed - the server asked IBKR when this pane asked it
   const col = { filled: tone("up"), resting: tone("ink-3"), held: tone("up"), spent: tone("ink-5"), other: tone("amber"), missing: tone("down"), unknown: tone("down") };   // spent (2026-09-29): an exit whose pair filled, or whose name is no longer held - explained, muted
   if (br.view && br.view.pending) { return html`<div style="padding:2px 0"><span style="color:var(--ink-6)">at IBKR</span> <span style="color:var(--ink-5)">its word is on its way - asked at ${br.view.pending}</span></div>`; }   // THE BROKER'S WORD AS LAST READ (2026-11-06): none read yet by this server - the pane answers now, the word comes with a later read
   if (br.view && br.view.error) { return html`<div style="padding:2px 0"><span style="color:var(--ink-6)">at IBKR</span> <span style="color:var(--amber)">${br.view.error}</span></div>`; }
@@ -7180,7 +7180,7 @@ uiView("the books", () => _dockOpen.books ? { d: _booksData, sent: _booksSent, e
   if (!d) { setHtml(el, html`<div style="padding:10px;color:var(--ink-5)">reading the books…</div>`); return; }
   if (d.error) { $("booksInfo").textContent = "not reachable"; setHtml(el, html`<div style="padding:10px;color:var(--down)">${d.error}</div>`); return; }
   if (!d.books.length) { $("booksInfo").textContent = "no books"; setHtml(el, html`<div style="padding:10px;color:var(--ink-5)">no books - a book is a file under books/ (rule, list, slots, capital, mode)</div>`); return; }
-  $("booksInfo").textContent = d.books.length + " book" + (d.books.length === 1 ? "" : "s") + " · " + (d.root.startsWith("http") ? "on the trader machine " + d.root : "state under " + d.root) + (d.verify ? " · VERIFY instance (the sim stands in for IBKR)" : "") + (d.gateway ? " · IBKR gateway " + (d.gateway.up ? (d.gateway.authenticated ? "logged in" : "up, NOT logged in") : "down") : "") + (d.supervisor ? (d.supervisor.error ? " · supervisor status unreadable: " + d.supervisor.error : d.supervisor.age_s > 30 ? " · supervisor status STALE (written " + d.supervisor.now + ") - is it running?" : " · code " + String(d.supervisor.head || "?").slice(0, 7) + (d.supervisor.behind ? " (origin ahead - NOT landed)" : "") + (d.supervisor.gate === false ? " · gate RED" : "") + " · " + Object.entries(d.supervisor.children).map(([k, v]) => k + " " + v).join(" · ") + (d.supervisor.active.length ? " · " + d.supervisor.active.join(", ") : "") + " · supervisor http://" + d.supervisor.host + ":" + d.supervisor.port + "/") : " · no supervisor") + " · as of " + new Date(_booksAt).toLocaleTimeString();
+  $("booksInfo").textContent = d.books.length + " book" + (d.books.length === 1 ? "" : "s") + " · " + "state under " + d.root + (d.verify ? " · VERIFY instance (the sim stands in for IBKR)" : "") + (d.gateway ? " · IBKR gateway " + (d.gateway.up ? (d.gateway.authenticated ? "logged in" : "up, NOT logged in") : "down") : "") + (d.supervisor ? (d.supervisor.error ? " · supervisor status unreadable: " + d.supervisor.error : d.supervisor.age_s > 30 ? " · supervisor status STALE (written " + d.supervisor.now + ") - is it running?" : " · code " + String(d.supervisor.head || "?").slice(0, 7) + (d.supervisor.behind ? " (origin ahead - NOT landed)" : "") + (d.supervisor.gate === false ? " · gate RED" : "") + " · " + Object.entries(d.supervisor.children).map(([k, v]) => k + " " + v).join(" · ") + (d.supervisor.active.length ? " · " + d.supervisor.active.join(", ") : "") + " · supervisor http://" + d.supervisor.host + ":" + d.supervisor.port + "/") : " · no supervisor") + " · as of " + new Date(_booksAt).toLocaleTimeString();
   const usd = v => v == null ? "—" : "$" + Math.round(v).toLocaleString();
   const badge = (txt, col) => html`<span style="display:inline-block;padding:0 5px;border-radius:3px;background:${col}22;color:${col};border:1px solid ${col}66;font-size:10px">${txt}</span>`;
   const modeCol = { sim: tone("long"), "ibkr-paper": tone("amber"), "ibkr-live": tone("down") };
@@ -10162,14 +10162,13 @@ async function boot() {
     const sy = document.createElement("script"); sy.src = "study.js?v=" + wallNow(); document.body.appendChild(sy);
   }
 }
-// THE RING (2026-10-27: a video ring for every machine - THE PAGE RECORDS ITSELF, so the laptop's browser
-// is recorded as the desktop's is; library/ring.py keeps the frames under the server's own state, app/ring.html lays one out;
+// THE RING (2026-10-27: THE PAGE RECORDS ITSELF, so every browser that opens it is recorded; library/ring.py keeps the frames under the server's own state, app/ring.html lays one out;
 // no mark key - "ring 02:10" is read by time, as the video is). A FRAME is what the page shows at one moment: each
 // visible pane's own SVG (at its size on the screen), every control's value, the title / range / status / rank lines and the panes'
 // error lines, the window, the cursor, the dock, the asks in flight as the task layer holds them and the candle loads under way, the
 // errors met since the page loaded, the theme and the viewport, with the page's clock. It is posted, gzipped here, to the server this
 // page came from once the page has changed and settled (400 ms with no change outside the status line and the crash banner) and never
-// the same picture twice. The browser's own id is made once and kept in its storage, so two machines' rings never mix; the server names
+// the same picture twice. The browser's own id is made once and kept in its storage, so two browsers' rings never mix; the server names
 // each frame by its own clock and this page life (_pageId).
 // THE WATCHED NAMES as the server says them (/watchlist: each line under its security's own id, once) + their chart-only EXTRAS: the
 // names that are not S&P members (RKLB/GLD/NBIS/...) are asked of the one source (/members?names=) and folded into INSTR - the whole
