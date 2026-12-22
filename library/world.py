@@ -26,7 +26,7 @@ through the accessor, kept on this machine as a memory-mapped float64 cube [name
 its ids and each name's first and last slot. BESIDE THE CUBE ITS CELLS' DIGESTS ({set}~<built>.cells, _digests; cells_id reads them): what a kept
 derivation is keyed by, one read at any slot. A NEW LAY WRITES A NEW CUBE FILE and then replaces the json that names it (2026-10-13):
 a reader maps the cube, and Windows refuses to replace a mapped file - the live server maps it in the very process whose worker
-rebuilds it, and the dev server and the gate's suite map the same one; the json is read whole, never mapped, so it is replaced as
+rebuilds it, and the gate's suite maps the same one; the json is read whole, never mapped, so it is replaced as
 before. A cube the json no longer names is swept at the next build; one a process still maps is refused and left for a later sweep.
 A NEW SESSION CONTINUES THE CUBE IN PLACE (2026-11-04, build_matrix): each lay leaves room, and a cell past the slots the json lists is never read.
 The world set at one size is what dataset_query serves to every consumer of the old
@@ -1924,7 +1924,7 @@ def cube_serves(C, names, starts, ends, b):
 
 
 def want(size):
-    """A CUBE ASKED FOR (2026-11-04: three measure scripts reading live's data had marked two cubes nobody read, 47 GB in progress and some 140 GB queued, by a file any process could write): a universe's read at a size with no cube, noted in this process's memory with who asked. The serving program answers /wants from it, the refresh asks that of the live server alone (its own queue), so a suite, a dev server or a script wants nothing, whatever it reads: no mark exists to write. Lost at a restart and born again at the next ask; a lay once begun continues from its json, which is the fact that it was wanted."""
+    """A CUBE ASKED FOR (2026-11-04: three measure scripts reading live's data had marked two cubes nobody read, 47 GB in progress and some 140 GB queued, by a file any process could write): a universe's read at a size with no cube, noted in this process's memory with who asked. The serving program answers /wants from it, the refresh asks that of the live server alone (its own queue), so a suite or a script wants nothing, whatever it reads: no mark exists to write. Lost at a restart and born again at the next ask; a lay once begun continues from its json, which is the fact that it was wanted."""
     if str(size) not in WANTS:
         import derivations as D
         WANTS[str(size)] = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "pid": os.getpid(), "job": D.current(), "argv": " ".join(sys.argv[:3])}

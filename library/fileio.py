@@ -218,7 +218,7 @@ class FileLock:
 
 
 def folder_lock(path, wait=60.0):
-    """ONE WRITER AT A TIME FOR A FOLDER OF STORES (live and the dev server write the one saved work - its strategies,
+    """ONE WRITER AT A TIME FOR A FOLDER OF STORES (every server on the machine's data writes the one saved work - its strategies,
     mixes, lines and watchlist - and two saves at once must lose neither): the lock of the folder holding `path`, held over a whole read, change and
     write. One lock for every store in the folder, so a save that checks another store (a mix's sleeves among the saved strategies, a line nothing
     names) checks it as it stands."""

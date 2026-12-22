@@ -52,7 +52,7 @@ def add(tk, path=None, same=None):
     tk, same = norm(tk), _same(same)
     if not _a_name(tk):
         raise ValueError("%s is not a name: a watched name is a ticker or a security's id" % (tk or "an empty name"))   # said as a person reads it, at the star that asked
-    with fileio.folder_lock(Path(path or PATH)):              # ONE WRITER AT A TIME (2026-11-10): live and the dev server change the one list
+    with fileio.folder_lock(Path(path or PATH)):              # ONE WRITER AT A TIME (2026-11-10): every server on the machine's data changes the one list
         lines = _lines(path)
         if same(tk) not in {same(norm(ln)) for ln in lines if norm(ln)}:
             fileio.write_text(Path(path or PATH), "\n".join(lines + [tk]) + "\n")

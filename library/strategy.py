@@ -994,7 +994,7 @@ def _book_path(key):
 
 def _book_kept(path, key):
     """THE BOOK KEPT ON DISK (2026-11-03): under `path`, made from exactly `key` (the data version, the sizes read, the reach, the
-    strategy) - read whole by every process of this machine (the engine's child after a restart, the standing server, live and dev alike);
+    strategy) - read whole by every process of this machine (the engine's child after a restart, live and every proving instance alike);
     None when there is none or it was made from something else. Read the one way (fileio): a read meeting another process's replace is tried
     again, never taken for no book; a file that cannot be read raises."""
     try:

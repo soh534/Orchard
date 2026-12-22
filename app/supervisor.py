@@ -37,7 +37,6 @@ file it loaded differs at the checkout's head from that commit; a landing that c
   python app/supervisor.py --install-service   one Startup shortcut for launch.bat (one console for everything); the old trader/server shortcuts removed
   python app/supervisor.py --stop              end the running supervisor and everything under it
   python app/supervisor.py --set-notify        smtp host, port, user, password, to -> .local/supervisor/notify.json (never in git)
-  python app/supervisor.py --set-dev PATH      the dev server's checkout -> .local/supervisor/dev.json (never in git); --set-dev none: no dev server
   python app/supervisor.py --selftest          the rigs: a constructed origin and live clone, fake children, the status server
   --run's options: --port N (status, default 8700)  --server-port N (the app server, default 8770)  --no-trader (a machine that serves but does not trade)
 """
@@ -81,7 +80,6 @@ PORT = paths.SUPERVISOR_PORT                          # the status page, and the
 SERVER_PORT = 8770                                    # the user's port: it belongs to whichever version is fit to answer (app/landing.py)
 QUEUE = "queue/"                                      # THE MERGE QUEUE: origin's queue/<name> branches, landed one at a time, the oldest first (Code._from_queue)
 JUDGE_PORT = 8760                                     # THE OLD CODE'S JUDGE: the version answering, started again beside a warm in the background on its own ports, so the comparison never asks the user's server (2026-11-06)
-DEV_PORT = 8790                                       # THE DEV SERVER (2026-10-08): the dev checkout's code, reloaded on every change - untested, beside the gated live one
 FETCH_EVERY = 60.0
 SAID_EVERY = 5.0                                    # seconds between what a person reads of a candidate's pass under way, whether it says a line or not
 CRASH_WAIT = 5.0
@@ -105,7 +103,6 @@ MODES = {                                             # THE SUPERVISOR RUNS ONLY
     "--gate-rigs": {"<worktree>": str},               # a builder's proof before its push: the worktree's gate list run exactly as the gate runs it, on one hand state, nothing left (gate_rigs)
     "--wait-alert": {"--from": int},
     "--set-notify": {},
-    "--set-dev": {"<path>": str},
     "--follow": {},                                  # the running supervisor's stream on this console
     "--stop": {},
     "--install-service": {},
@@ -240,7 +237,7 @@ def now_s():
 
 def log_files():
     """Every log the status page can show: the supervisor's captures and the two the processes write themselves."""
-    d = {n: logs_dir() / (n + ".log") for n in ("supervisor", "server", "refresh", "trader", "gate", "provision", "dev", "capture")}
+    d = {n: logs_dir() / (n + ".log") for n in ("supervisor", "server", "refresh", "trader", "gate", "provision", "capture")}
     d["gateway"] = logs_dir() / "gateway.log"            # the session owner's narration (app/gateway.py --own, the supervisor's child)
     d["gateway-java"] = LOCAL / "ibkr" / "gateway-java.log"   # the Java's console, written by the owner
     d["trader-own"] = LOCAL / "state" / "trader.log"
@@ -364,7 +361,7 @@ class Child:
     """One supervised process: its spec, its log, its restart discipline. `blocked` (optional) answers why the child must NOT
     start right now - a foreign process holding its place - and the child waits, saying so, until that clears."""
 
-    def __init__(self, name, argv, cwd, env=None, blocked=None, probe=None, probe_every=60.0, probe_misses=5, env_fn=None, own_log=False, on_start=None, grant=()):
+    def __init__(self, name, argv, cwd, env=None, blocked=None, probe=None, probe_every=60.0, probe_misses=5, own_log=False, on_start=None, grant=()):
         self.grant = tuple(sorted(grant))             # WHAT THIS DUTY MAY WRITE BEYOND ITS OWN RECORD (paths.GRANT_WORDS), named here where the duty is named: handed in its environment alone (named)
         if not set(self.grant) <= set(paths.GRANT_WORDS):
             raise ValueError("a duty's grant is words of %s: %r" % (", ".join(paths.GRANT_WORDS), self.grant))
@@ -374,7 +371,6 @@ class Child:
         self.argv = [str(a) for a in argv]
         self.cwd = str(cwd)
         self.env = dict(env or {})
-        self.env_fn = env_fn                          # AN ENVIRONMENT MADE AT EACH START (2026-10-31): the standing proving server's moment is the moment as it is when it starts
         self.blocked = blocked
         self.probe = probe                            # THE LIVENESS LADDER (2026-09-28): a callable that says whether the running child answers; asked every probe_every seconds,
         self.probe_every = probe_every                # and only probe_misses misses IN A ROW restart it (a process that is alive but silent for minutes - the gateway hung after
@@ -398,16 +394,15 @@ class Child:
     def alive(self):
         return self.p is not None and self.p.poll() is None
 
-    def environ(self, extra=None):
+    def environ(self):
         """The environment this child is started with: the one start builds, and the one the rig starts a stand-in with."""
         kid_env = dict(os.environ, ORCHARD_PRIORITY=env.BACKGROUND)       # a child stands where this supervisor names it: the machine's own work unless named otherwise (env.stand_as)
         kid_env.update(self.env)
-        kid_env.update(extra or {})
         kid_env.setdefault("PYTHONIOENCODING", "utf-8")
         return named(kid_env, self.grant)
 
-    def start(self, extra=None):
-        kid_env = self.environ(extra)
+    def start(self):
+        kid_env = self.environ()
         flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)   # no console of its own (a console child of a windowless parent would get a fresh window, 2026-09-27)
         if self.own_log:
             logs_dir().mkdir(parents=True, exist_ok=True)
@@ -509,19 +504,7 @@ class Child:
                 self.log.write("supervisor: not started - " + reason)
                 slog.write("%s not started - %s" % (self.name, reason))
             return
-        extra = None
-        if self.env_fn is not None:
-            try:
-                extra = self.env_fn()
-            except Exception as ex:                   # not made: said, and tried again after the crash wait (the world not built yet, a checkout mid-edit)
-                reason = "its environment could not be made: %s" % str(ex)[:200]
-                if reason != self.block_reason:
-                    self.block_reason = reason
-                    self.log.write("supervisor: not started - " + reason)
-                    slog.write("%s not started - %s" % (self.name, reason))
-                self.next_start = now + CRASH_WAIT
-                return
-        self.start(extra)
+        self.start()
 
     def status(self):
         now = time.time()
@@ -615,64 +598,6 @@ def handed(live):
     word to its child, read from the environment alone (env, paths) and never a setting (settings.get refuses it), so a line in that namespace is
     handed to no child: a word the supervisor neither holds nor names (a clock pinned, a state moved) cannot reach a release from the file."""
     return {k: v for k, v in settings.held(Path(live) / ".env").items() if not k.upper().startswith("ORCHARD_") and not (os.environ.get(k) or "").strip()}
-
-
-def dev_child(live, sup_pid):
-    """THE DEV SERVER (2026-10-08: a server that takes untested changes at once, so a change is seen without waiting for the gate,
-    which takes a quarter of an hour; the dev server we had before was the working copy's
-    own serve.py, reloading on every code change): the dev checkout named in .local/supervisor/dev.json (--set-dev) served on DEV_PORT the
-    way the live server is - serve.py --worker, whose reload watch exits 3 on a code change and the supervisor starts it again on the new
-    code - as a verify instance (no broker, no trader, no data worker of its own: its own state beside the dev checkout, the live machine's
-    price data, the live checkout's settings - the vendor's key, the filings contact - as the gate's instance). None without the file - a machine with no dev checkout."""
-    cfg = kept_read(sup_dir() / "dev.json", None, None)
-    if not cfg or not cfg.get("path"):
-        return None
-    dev, port = Path(cfg["path"]), int(cfg.get("port") or DEV_PORT)
-    kid_env = dict(handed(live), ORCHARD_SUP_PID=str(sup_pid), ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(dev)), ORCHARD_PRIORITY=env.FOREGROUND)   # the machine's settings, as the live checkout gives them; a server a person looks at stands in the foreground class, with live
-    return Child("dev", [PY, dev / "app" / "serve.py", str(port), "--worker", "--verify"], cwd=dev / "app", env=kid_env, grant=(paths.WORLD_SAID, paths.SAVED_WORK, paths.KEPT_WORD),
-                 blocked=lambda: ("the dev checkout %s is not there (--set-dev)" % dev) if not (dev / "app" / "serve.py").exists()
-                 else ("port %d is answered by a server the supervisor did not start - close it" % port) if port_answers(port) else None)
-
-
-def proving_child(live, sup_pid):
-    """THE STANDING PROVING SERVER (2026-10-31: an alone-run = the step's seconds, no warm-up): the dev checkout (dev.json)
-    served as a proving instance on proving.PORT the way the dev server is (serve.py --worker: a code change exits 3 and it starts again on
-    the new code; a proving worker exits 3 too when the world is rebuilt), its environment made at each start by the checkout's own
-    proving.py --standing-env (pinned at the moment as it is then, its kept root the proving home's, its state written afresh). None without
-    a dev checkout."""
-    cfg = kept_read(sup_dir() / "dev.json", None, None)
-    if not cfg or not cfg.get("path"):
-        return None
-    dev = Path(cfg["path"])
-    import proving as _pv
-    port = _pv.PORT
-    base = {"ORCHARD_SUP_PID": str(sup_pid), "ORCHARD_LOCAL": str(paths.LOCAL), "ORCHARD_PRIORITY": env.SESSION}   # it proves a session's steps: it stands as a session's own, below the gate
-
-    def made():
-        r = subprocess.run([PY, str(dev / "app" / "proving.py"), "--standing-env"], cwd=str(dev), env=dict(os.environ, PYTHONIOENCODING="utf-8", **base),
-                           capture_output=True, text=True, timeout=300, encoding="utf-8", errors="replace")
-        if r.returncode != 0:
-            raise RuntimeError(((r.stderr or "") + (r.stdout or "")).strip()[-300:] or "exit %d" % r.returncode)
-        return json.loads(r.stdout.strip().splitlines()[-1])
-    return Child("proving", [PY, dev / "app" / "serve.py", str(port), "--worker", "--verify"], cwd=dev / "app", env=base, env_fn=made,
-                 blocked=lambda: ("the dev checkout %s is not there (--set-dev)" % dev) if not (dev / "app" / "proving.py").exists()
-                 else ("port %d is answered by a server the supervisor did not start - close it" % port) if port_answers(port) else None)
-
-
-def set_dev(arg):
-    """--set-dev PATH: the dev server serves that checkout from the supervisor's next start; --set-dev none: no dev server."""
-    p = sup_dir() / "dev.json"
-    if arg.lower() == "none":
-        if p.exists():
-            p.unlink()
-        print("no dev server from the next start")
-        return
-    dev = Path(arg).resolve()
-    if not (dev / "app" / "serve.py").exists():
-        raise SystemExit("%s is not an Orchard checkout (no app/serve.py)" % dev)
-    sup_dir().mkdir(parents=True, exist_ok=True)
-    fileio.write_json(p, {"path": str(dev), "port": DEV_PORT})
-    print("the dev server serves %s on port %d from the supervisor's next start (POST /restart, or the page's button)" % (dev, DEV_PORT))
 
 
 class _Ran:
@@ -860,12 +785,6 @@ def default_children(live, sup_pid, server, server_port=SERVER_PORT, trader=True
     gw = gateway_child(live)
     if gw is not None:
         kids.append(gw)
-    dv = dev_child(live, sup_pid)
-    if dv is not None:
-        kids.append(dv)
-    pv = proving_child(live, sup_pid)
-    if pv is not None:
-        kids.append(pv)
     if settings.get("RECORDING_HOURS", root=live) > 0:     # the recorder runs while the ring keeps anything (settings RECORDING_HOURS): with no hours to keep there is nothing to record
         kids.append(Child("capture", [PY, app / "ring_capture.py", "--to", "http://127.0.0.1:%d" % server_port], cwd=app,   # THE VIDEO RING'S RECORDER (2026-10-28): the browser window that shows Orchard on this machine (nothing else on the screen), ten-second segments posted to the live server, which keeps the hours the machine's ring keeps (library/ring.py)
                           blocked=lambda: None if shutil.which("ffmpeg") else "ffmpeg is not on PATH (winget install Gyan.FFmpeg)"))
@@ -2124,10 +2043,9 @@ class Standing(dict):
 
 def firewall_command():
     """THE ONE COMMAND THAT CLOSES THIS MACHINE'S PORTS TO OTHER COMPUTERS, for the owner to run as administrator: an inbound block rule for
-    every port an Orchard of this machine listens at - the gateway's, the supervisor's, the app's, the standing proving server's, the dev
-    server's - each from its owner. The code never runs it: a firewall rule is the owner's setting alone."""
-    import proving as _pv
-    ports = (brokers.GATEWAY_PORT, paths.SUPERVISOR_PORT, SERVER_PORT, _pv.PORT, DEV_PORT)
+    every port an Orchard of this machine listens at - the gateway's, the supervisor's, the app's - each from its owner. The code never runs
+    it: a firewall rule is the owner's setting alone."""
+    ports = (brokers.GATEWAY_PORT, paths.SUPERVISOR_PORT, SERVER_PORT)
     return 'New-NetFirewallRule -DisplayName "Orchard: this computer only" -Direction Inbound -Protocol TCP -LocalPort %s -Action Block -Profile Any' % ",".join(str(p_) for p_ in ports)
 
 
@@ -2961,16 +2879,16 @@ def _asked_rig(check):
             return "refused: %s" % r
     old = lambda argv: next((m for m in MODES if m in argv), "--run")
     fell = (["--bogus"], ["--rnu"], ["—run"], ["x"], [])
-    refused_ = fell + (["--run", "--no-trade"], ["--selftest", "--port", "1"], ["--run", "--selftest"], ["--set-dev"], ["--run", "--port", "x"])
-    check("THE SUPERVISOR RUNS ONLY WHEN ASKED TO RUN: an unknown word, a mangled flag, a stray character, no word at all, an option of another mode, two modes "
-          "- each refused and named; the reading before started the real run on the first five",
+    refused_ = fell + (["--run", "--no-trade"], ["--selftest", "--port", "1"], ["--run", "--selftest"], ["--set-dev", "none"], ["--run", "--port", "x"])
+    check("THE SUPERVISOR RUNS ONLY WHEN ASKED TO RUN: an unknown word, a mangled flag, a stray character, no word at all, an option of another mode, two modes, "
+          "a retired word with its whole sentence (--set-dev: the dev server is retired) - each refused and named; the reading before started the real run on the first five",
           all(str(reading(a)).startswith("refused") for a in refused_) and all(old(a) == "--run" for a in fell)
-          and "'--bogus'" in reading(["--bogus"]) and "'--no-trade' is not a word --run knows" in reading(["--run", "--no-trade"]),
+          and "'--bogus'" in reading(["--bogus"]) and "'--set-dev' is not a word it knows" in reading(["--set-dev", "none"]) and "'--no-trade' is not a word --run knows" in reading(["--run", "--no-trade"]),
           [(a, reading(a)) for a in refused_ if not str(reading(a)).startswith("refused")])
-    check("...and every word it knows reads to its mode and options: the run with its own, the gate's list, the alert wait from a line, the dev checkout, the follow (this machine's own: no host)",
+    check("...and every word it knows reads to its mode and options: the run with its own, the gate's list, the alert wait from a line, the follow (this machine's own: no host)",
           reading(["--run"]) == ("--run", {}) and reading(["--run", "--port", "8701", "--server-port", "8771", "--no-trader"]) == ("--run", {"--port": 8701, "--server-port": 8771, "--no-trader": True})
           and reading(["--gate-list"]) == ("--gate-list", {}) and reading(["--wait-alert", "--from", "12"]) == ("--wait-alert", {"--from": 12})
-          and reading(["--set-dev", "none"]) == ("--set-dev", {"path": "none"}) and reading(["--follow"]) == ("--follow", {}) and str(reading(["--follow", "h"])).startswith("refused"))
+          and reading(["--follow"]) == ("--follow", {}) and str(reading(["--follow", "h"])).startswith("refused"))
     bat = [ln for ln in (ROOT / "app" / "launch.bat").read_text(encoding="ascii").splitlines() if "supervisor.py" in ln and not ln.lstrip().upper().startswith("REM")]
     check("EVERY STARTER SAYS A WORD THE TABLE KNOWS: the keeper's line (launch.bat) reads to --run; the alert wait and the gate's ask read to theirs (the wait's line in its hook is the roles guard's rig's to hold)",
           len(bat) == 1 and reading(bat[0].split('"app\\supervisor.py"', 1)[1].split()) == ("--run", {})
@@ -3244,7 +3162,7 @@ def _ends_rig(check, tmp, slog):
     check("OTHER COMPUTERS REACH THE GATEWAY - the owner's alert, through the fact's one reading: the gateway's NOT with the firewall letting in, naming the rule, the one command to run as "
           "administrator in its words; the firewall not known, the alert too, and its first read under way while the owner speaks none (not known yet), once the owner is silent the alert; kept out by the firewall, none; the gateway refusing, none; the session fact not read yet, its source unread",
           a_ is not None and a_.to == OWNER and "'Java(TM) Platform SE binary'" in a_ and "websocket from 192.0.2.6" in a_ and "administrator" in a_
-          and firewall_command() in a_ and firewall_command() == 'New-NetFirewallRule -DisplayName "Orchard: this computer only" -Direction Inbound -Protocol TCP -LocalPort 5000,8700,8770,8780,8790 -Action Block -Profile Any'
+          and firewall_command() in a_ and firewall_command() == 'New-NetFirewallRule -DisplayName "Orchard: this computer only" -Direction Inbound -Protocol TCP -LocalPort 5000,8700,8770 -Action Block -Profile Any'
           and "gateway answers other computers" not in ev_u and "the gateway's door" not in ev_u.unread and "gateway answers other computers" in ev_q and "went silent" in ev_q["gateway answers other computers"]
           and "gateway answers other computers" in ev_n and "could not be read" in ev_n["gateway answers other computers"]
           and "gateway answers other computers" not in ev_k and "the gateway's door" not in ev_k.unread and "gateway answers other computers" not in ev_s and "the gateway's door" not in ev_s.unread
@@ -3808,7 +3726,7 @@ def _versions_rig(check, tmp, py):
 def _handed_rig(check, tmp, py):
     """THE SETTINGS FILE IS HANDED DOWN WHOLE, READ BACK FROM REAL PROCESSES: a release is started by the supervisor of the version before it, so the
     first landing of a new setting starts a release from a supervisor with no name for it. An .env with a line no version knows, and APP_ADDRESS beside
-    it: the release, the one beside it, the warm and the dev server hold both; a candidate's world holds neither. What the
+    it: the release, the one beside it and the warm hold both; a candidate's world holds neither. What the
     supervisor names for a child (its ORCHARD_ words, its standing, its grant) and what its own environment gives are never replaced by a line."""
     live = tmp / "handed"
     live.mkdir(parents=True, exist_ok=True)
@@ -3826,17 +3744,11 @@ def _handed_rig(check, tmp, py):
             return d
     v = V(live, Log("rig"), 4242)
     v.port = a_port()
-    devco = tmp / "handed_dev"
-    (devco / "app").mkdir(parents=True, exist_ok=True)
-    (devco / "app" / "serve.py").write_text("# rig\n")
-    sup_dir().mkdir(parents=True, exist_ok=True)
-    fileio.write_json(sup_dir() / "dev.json", {"path": str(devco), "port": DEV_PORT})
     try:
         envs = {"the release on the user's port": Versions.child(v, "hhh", a_port(), True).environ(), "a release beside it": Versions.child(v, "hhh", a_port(), False).environ(),
-                "the warm": v._warm_env(), "the dev server": dev_child(live, 4242).environ(), "a candidate's world read": v._world_env(ORCHARD_ANSWERING_PORT=str(v.port)),
+                "the warm": v._warm_env(), "a candidate's world read": v._world_env(ORCHARD_ANSWERING_PORT=str(v.port)),
                 "a candidate's pass": v._fill_env(tmp / "handed_fill")}
     finally:
-        (sup_dir() / "dev.json").unlink()
         os.environ.pop("HANDED_RIG_ENV", None)
         if utf8 is not None:
             os.environ["PYTHONUTF8"] = utf8
@@ -3845,9 +3757,9 @@ def _handed_rig(check, tmp, py):
     for what, kid_env in envs.items():
         r = subprocess.run([py, "-c", ask], cwd=str(tmp), env=kid_env, capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace")
         seen[what] = json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 and r.stdout.strip() else "exit %d: %s" % (r.returncode, (r.stderr or "")[-200:])
-    givers = ("the release on the user's port", "a release beside it", "the warm", "the dev server")
+    givers = ("the release on the user's port", "a release beside it", "the warm")
     worlds = ("a candidate's world read", "a candidate's pass")
-    check("THE SETTINGS FILE IS HANDED DOWN WHOLE: the releases a landing starts, the warm and the dev server hold a line no version has a name for, and APP_ADDRESS beside it",
+    check("THE SETTINGS FILE IS HANDED DOWN WHOLE: the releases a landing starts and the warm hold a line no version has a name for, and APP_ADDRESS beside it",
           all(isinstance(seen[w], dict) and seen[w]["APP_ADDRESS"] == "0.0.0.0" and seen[w]["A_SETTING_NO_VERSION_KNOWS"] == "given" for w in givers), {w: seen[w] for w in givers})
     check("A CANDIDATE'S WORLD HOLDS NO LINE OF THE FILE, ONE THIS VERSION HAS NO NAME FOR INCLUDED: it is built from the machine's data alone, not by taking known names out",
           all(isinstance(seen[w], dict) and seen[w]["APP_ADDRESS"] is None and seen[w]["A_SETTING_NO_VERSION_KNOWS"] is None and seen[w]["PYTHONUTF8"] == "1" for w in worlds), {w: seen[w] for w in worlds})
@@ -3855,7 +3767,6 @@ def _handed_rig(check, tmp, py):
     named_ = {"the release on the user's port": (str(paths.LOCAL), "4242", env.FOREGROUND, grant(SERVER_GRANT), None),
               "a release beside it": (str(paths.LOCAL), "4242", env.BACKGROUND, grant(SERVER_GRANT), None),
               "the warm": (str(paths.LOCAL), os.environ.get("ORCHARD_SUP_PID"), env.BACKGROUND, None, str(v.port)),
-              "the dev server": (str(paths.LOCAL), "4242", env.FOREGROUND, grant((paths.WORLD_SAID, paths.SAVED_WORK, paths.KEPT_WORD)), None),
               "a candidate's world read": (str(paths.LOCAL), os.environ.get("ORCHARD_SUP_PID"), env.BACKGROUND, None, str(v.port)),
               "a candidate's pass": (str(paths.LOCAL), os.environ.get("ORCHARD_SUP_PID") or procs.said(procs.me()), env.BACKGROUND, grant((paths.NEW, paths.KEPT_WORD)), str(v.port))}
     got_ = {w: (s_["ORCHARD_LOCAL"], s_["ORCHARD_SUP_PID"], s_["ORCHARD_PRIORITY"], s_["ORCHARD_GRANT"], s_["ORCHARD_ANSWERING_PORT"]) if isinstance(s_, dict) else s_ for w, s_ in seen.items()}
@@ -4454,10 +4365,6 @@ def _selftest():
     check("A GATE STANDS AS THE LANDING'S, AND A CHILD AS THE MACHINE'S, WHOEVER RUNS THE SUPERVISOR: from this rig (a session's own when a session runs it: the idle class, low memory and I/O, "
           "which its children inherit) the gate's rig and a child read back below normal with normal memory and I/O - the supervisor names them, nothing is left to inheritance",
           r_st["ok"] and kid_code == 0, (r_st.get("tail"), kid_code, env.standing_read()))
-    dev_kept = sup_dir() / "dev.json"
-    dev_was = dev_kept.read_text(encoding="utf-8") if dev_kept.exists() else None
-    sup_dir().mkdir(parents=True, exist_ok=True)
-    fileio.write_json(dev_kept, {"path": str(ROOT), "port": DEV_PORT})
     login_was = {n: os.environ.pop(n, None) for n in brokers.PAPER_LOGIN}
     os.environ.update({"IBKR_PAPER_USERNAME": "rig-user-zq51", "IBKR_PAPER_PASSWORD": "rig-pass-zq52"})   # invented: the paper login given, so the gateway is one of the children
     hours_was = os.environ.get("RECORDING_HOURS")
@@ -4475,19 +4382,14 @@ def _selftest():
             os.environ.pop(n_, None)
             if v_ is not None:
                 os.environ[n_] = v_
-        if dev_was is None:
-            dev_kept.unlink()
-        else:
-            dev_kept.write_text(dev_was, encoding="utf-8")
     check("A RING THAT KEEPS NO HOURS HAS NO RECORDER: with RECORDING_HOURS=0 the supervisor starts every other child and not the screen recorder",
           kids_none == [k_.name for k_ in kids_ if k_.name != "capture"] and "capture" in [k_.name for k_ in kids_], (kids_none, [k_.name for k_ in kids_]))
     check("THE PAPER LOGIN GIVEN, THE GATEWAY IS A CHILD, and no value of the login is in what the status page serves of the children (their status: name, pid, argv, exits)",
           "gateway" in [k_.name for k_ in kids_] and not [v_ for v_ in ("rig-user-zq51", "rig-pass-zq52") if v_ in served_kids])
     stood_ = {k_.name: _stood(py, k_.environ()) for k_ in kids_}
     check("EVERY CHILD STANDS WHERE ITS KIND SAYS, READ BACK FROM A REAL PROCESS: each child the supervisor starts beside the release, its environment as the supervisor's own code builds it, "
-          "started as a stand-in that loads env: the dev server in the foreground, the standing proving server as a session's own, the refresh, trader, backup, maker, gateway and capture in the background",
-          stood_ == {"refresh": env.BACKGROUND, "trader": env.BACKGROUND, "backup": env.BACKGROUND, "maker": env.BACKGROUND, "gateway": env.BACKGROUND, "dev": env.FOREGROUND,
-                     "proving": env.SESSION, "capture": env.BACKGROUND}, stood_)
+          "started as a stand-in that loads env: the refresh, trader, backup, maker, gateway and capture in the background",
+          stood_ == {"refresh": env.BACKGROUND, "trader": env.BACKGROUND, "backup": env.BACKGROUND, "maker": env.BACKGROUND, "gateway": env.BACKGROUND, "capture": env.BACKGROUND}, stood_)
     # A RIG IS A PROOF ON HAND-MADE THINGS; THE MACHINE'S DATA IS THE OWNER'S: each duty's grant as the supervisor names it, read back from a real process
     # (paths.grant) - and none for every process the supervisor names none, for a frozen one, for a stale starter or a supervisor no longer running
     pidf_ = sup_dir() / "supervisor.pid"
@@ -4495,10 +4397,10 @@ def _selftest():
     machine_k, proving_k = str((LOCAL / "derived").resolve()), str((LOCAL / "proving" / "kept").resolve())
     by_duty = {k_.name: _granted(py, dict(k_.environ(), ORCHARD_LOCAL=str(LOCAL))) for k_ in kids_}
     check("EACH DUTY HOLDS THE GRANT THE SUPERVISOR NAMES WHERE IT NAMES THE DUTY, READ BACK FROM A REAL PROCESS: the refresh the world's data, the trader the books, the backup the saved work, "
-          "the maker none of these, the gateway the books, the dev server the world's data and the saved work (more than one writer of the world's data, to be narrowed); every duty that keeps "
-          "what it computes keeps it in the machine's kept root; the standing proving server and the capture hold none and keep in the proving home",
+          "the maker none of these, the gateway the books; every duty that keeps "
+          "what it computes keeps it in the machine's kept root; the capture holds none and keeps in the proving home",
           by_duty == {"refresh": "kept,world|" + machine_k, "trader": "books,kept|" + machine_k, "backup": ",".join(sorted((paths.SAVED_WORK, paths.KEPT_WORD))) + "|" + machine_k, "maker": "kept|" + machine_k, "gateway": "books|" + proving_k,
-                      "dev": ",".join(sorted((paths.SAVED_WORK, paths.KEPT_WORD, paths.WORLD_SAID))) + "|" + machine_k, "proving": "-|" + proving_k, "capture": "-|" + proving_k}, by_duty)
+                      "capture": "-|" + proving_k}, by_duty)
     refresh_ = next(k_ for k_ in kids_ if k_.name == "refresh")
     unknown_ = {}
     for case_, words_ in (("beside known words", "kept,world,nosuchword"), ("alone", "nosuchword,another")):
@@ -4936,24 +4838,29 @@ def _selftest():
           (red_batch, batch_c[:7], alone_1[:7], alone_2[:7], {k[:7]: v.get("ok") for k, v in code.gate.items() if k not in gates_was}, code.batch))
     code.gate_cmds = green
 
-    # (a2) THE DEV SERVER (2026-10-08): none without its file; with it, the dev checkout's serve.py as the live server is run (a worker
-    # that exits 3 on a code change), a verify instance on the live price data with its own state beside the dev checkout; a checkout
-    # that is not there waits, saying so
-    no_dev = dev_child(A, 4242) is None
-    devco = tmp / "devco"
-    (devco / "app").mkdir(parents=True)
-    (devco / "app" / "serve.py").write_text("# rig\n")
-    sup_dir().mkdir(parents=True, exist_ok=True)
-    fileio.write_json(sup_dir() / "dev.json", {"path": str(devco), "port": DEV_PORT})
-    dvc = dev_child(A, 4242)
-    argv_ok = dvc is not None and dvc.name == "dev" and dvc.argv[1:] == [str(devco / "app" / "serve.py"), str(DEV_PORT), "--worker", "--verify"] and dvc.cwd == str(devco / "app")
-    env_ok = dvc is not None and dvc.env.get("ORCHARD_LOCAL") == str(paths.LOCAL) and dvc.env.get("ORCHARD_STATE") == str(paths.verify_state(devco)) and dvc.env.get("ORCHARD_SUP_PID") == "4242"
-    free = dvc is not None and (dvc.blocked() is None or "answered" in dvc.blocked())
-    fileio.write_json(sup_dir() / "dev.json", {"path": str(tmp / "nowhere"), "port": DEV_PORT})
-    gone = dev_child(A, 4242).blocked()
-    (sup_dir() / "dev.json").unlink()
-    check("the dev server: none without dev.json; with it, the dev checkout's serve.py --worker --verify on its port, the live price data, its own state beside the dev checkout; a checkout that is not there waits, saying so",
-          no_dev and argv_ok and env_ok and free and gone is not None and "not there" in gone and dev_child(A, 4242) is None, (no_dev, dvc.argv if dvc else None, dvc.env if dvc else None, gone))
+    # (a2) A CHILD THE NEXT CODE DOES NOT NAME DOES NOT OUTLIVE THE HANDOVER (2026-12-22, the dev and standing proving servers retired): a
+    # supervisor leaving for the keeper (exit 3) stops every child it started but the server the next one adopts (Versions.first: releases.json),
+    # so a child the new code no longer names is stopped by the supervisor that started it - real stand-ins, each holding a port
+    listen = "import socket, time; s = socket.socket(); s.bind(('127.0.0.1', %d)); s.listen(); time.sleep(120)"
+    p_srv, p_old = a_port(), a_port()
+    srv_k = Child("server", [py, "-c", listen % p_srv], cwd=tmp)
+    old_k = Child("dev", [py, "-c", listen % p_old], cwd=tmp)       # a child the code before named and the next code does not
+    srv_k.start()
+    old_k.start()
+    t0 = time.time()
+    while time.time() - t0 < 20 and not (port_answers(p_srv) and port_answers(p_old)):
+        time.sleep(0.1)
+    up_ = port_answers(p_srv) and port_answers(p_old)
+    leaving = Supervisor(live=tmp, children=[srv_k, old_k], code=code, notifier=Notifier(slog, send=lambda s_, b_: None, popup=lambda t_, b_: True), port=0)
+    leaving.shutdown(keep_server=True)                    # the exit for the keeper, as run() ends it at RELOAD_EXIT
+    t0 = time.time()
+    while time.time() - t0 < 15 and port_answers(p_old):
+        time.sleep(0.1)
+    kept_srv, gone_old = srv_k.alive() and port_answers(p_srv), (not old_k.alive()) and not port_answers(p_old)
+    srv_k.stop()
+    check("A CHILD THE NEXT CODE DOES NOT NAME DOES NOT OUTLIVE THE HANDOVER: a supervisor leaving for the keeper stops every child it started but the server "
+          "the next one adopts - the stand-in no longer named has ended and its port answers nobody; the server still answers",
+          up_ and kept_srv and gone_old, (up_, kept_srv, gone_old, srv_k.status(), old_k.status()))
 
     # (b) children: the restart discipline
     CRASH_WAIT, STORM_WINDOW = 0.05, 60.0
@@ -4993,21 +4900,6 @@ def _selftest():
     c3.tick(slog)
     check("and starts once the block clears", c3.alive() and c3.block_reason is None)
     c3.stop()
-    made_to = tmp / "env_made.txt"
-    c5 = Child("c5", [py, "-c", "import os, pathlib; pathlib.Path(os.environ['ENV_RIG']).write_text(os.environ['ENV_RIG_V'])"], cwd=tmp,
-               env_fn=lambda: {"ENV_RIG": str(made_to), "ENV_RIG_V": "made"})
-    c5.tick(slog)
-    if c5.p is not None:
-        c5.p.wait(10)
-
-    def _no_env():
-        raise RuntimeError("no world yet")
-    c6 = Child("c6", [py, "-c", "print(1)"], cwd=tmp, env_fn=_no_env)
-    before_c6 = time.time()
-    c6.tick(slog)
-    check("AN ENVIRONMENT MADE AT EACH START (2026-10-31): what env_fn makes reaches the child", made_to.exists() and made_to.read_text() == "made", (made_to.exists(), c5.p.returncode if c5.p is not None else "never started"))
-    check("...one not made leaves it unstarted, saying why", (not c6.alive()) and c6.block_reason == "its environment could not be made: no world yet", c6.block_reason)
-    check("...and it is tried again after the crash wait", c6.next_start > before_c6, c6.next_start - before_c6)
     answers = {"ok": False}
     c4 = Child("c4", [py, "-c", "import time; time.sleep(30)"], cwd=tmp, probe=lambda: answers["ok"], probe_every=0.0, probe_misses=3)
     c4.tick(slog); time.sleep(0.3)
@@ -5378,9 +5270,6 @@ if __name__ == "__main__":
         sys.exit(0)
     if mode == "--set-notify":
         set_notify()
-        sys.exit(0)
-    if mode == "--set-dev":
-        set_dev(opt["path"])
         sys.exit(0)
     if mode == "--follow":
         follow()

@@ -3,7 +3,7 @@
 exists, whatever any ask names. A research agent is to work in an instance whose clock stands before the world's last candle and be
 judged on the candles after it, so a read that reaches past the instance's now is the judge's answer leaking into the work.
 
-The rig stands two real proving instances (app/proving.py env: the machine's frozen data, never live, never the dev server) one after
+The rig stands two real proving instances (app/proving.py env: the machine's frozen data, never live) one after
 the other: EARLY, pinned whole weeks before the world's last candle - at least four, and before the newest fact of every store beside
 the candles (moments) - at a moment no stored candle straddles (proving.stands), and END, pinned at the world's last candle end (the
 instance every suite stands on today). It asks EVERY route the page can ask - the routes are read from the server's own handler

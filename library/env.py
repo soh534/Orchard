@@ -14,7 +14,7 @@ import os
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 
 FOREGROUND, BACKGROUND, SESSION = "foreground", "background", "session"
-STANDINGS = (FOREGROUND, BACKGROUND, SESSION)            # THE MACHINE'S WORK STANDS IN AN ORDER: the user's (the servers on screen: the release on the app's port, the dev server), the landing's (the supervisor's own work: gate, warm, refresh, trader), a session's own (anything nobody named)
+STANDINGS = (FOREGROUND, BACKGROUND, SESSION)            # THE MACHINE'S WORK STANDS IN AN ORDER: the user's (the server on screen: the release on the app's port), the landing's (the supervisor's own work: gate, warm, refresh, trader), a session's own (anything nobody named)
 _CLASS = {FOREGROUND: 0x20, BACKGROUND: 0x4000, SESSION: 0x40}   # NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS, IDLE_PRIORITY_CLASS
 _MEMORY = {FOREGROUND: 5, BACKGROUND: 5, SESSION: 2}             # MEMORY_PRIORITY_NORMAL, MEMORY_PRIORITY_LOW
 _IO = {FOREGROUND: 2, BACKGROUND: 2, SESSION: 1}                 # IoPriorityNormal, IoPriorityLow (IO_PRIORITY_HINT)
@@ -57,7 +57,7 @@ def _throttling(control=0, state=0):
 def stand_as(standing):
     """THE MACHINE'S WORK STANDS IN AN ORDER, AND THE SYSTEM KEEPS IT. A gate's verdict leans on time, so whatever runs beside it can bend it; a lock would make every
     session wait through every gate, and a one-off measure has no single entry to lock. The machine knows whose work a process is, and Windows enforces an order of
-    classes, so the order is the classes': FOREGROUND, the servers on screen - the release on the app's port and the dev server (normal); BACKGROUND, the landing's and the machine's own - the supervisor, its gate
+    classes, so the order is the classes': FOREGROUND, the server on screen - the release on the app's port (normal); BACKGROUND, the landing's and the machine's own - the supervisor, its gate
     and warm, the refresh, the trader, everything they start (below normal); SESSION, a session's own - every suite, rig, measure, walker and helper
     a session starts, and every process nobody named (idle). A process stands where the one that started it says (ORCHARD_PRIORITY), and says it on to what it
     starts (the variable is set here, so its children stand with it unless they are named otherwise). The system keeps the order on all three of what a process
@@ -73,7 +73,7 @@ def stand_as(standing):
     NOT SLOWED FOR EFFICIENCY: Windows may run a windowless process it judges in the background as EcoQoS - on the efficiency cores, at a lower clock - whatever its class, the release on the app's port
     included: a pairs mix's Strategy pane run took 3.3 s of the processor in a server's child and 1.5 s once the child said it was not to be throttled (pinned to the performance cores, 1.85 s), and
     the warm compared a new release's work and the old one's each at whatever speed it was given. So every process says, beside its class, that it runs at full speed: who yields is the class alone.
-    WHAT THE ORDER DOES NOT REMOVE: a lower process holding a lock a higher one wants (a sweep's, the standing server's) makes the higher one wait on it
+    WHAT THE ORDER DOES NOT REMOVE: a lower process holding a lock a higher one wants (a sweep's) makes the higher one wait on it
     at the lower one's pace; and the order is of turns on a processor, not a separation: the processors, their caches and the clock stay shared (a gate's
     suite took 163.3 s beside a session's heaviest load against 116.7 and 117.9 s alone)."""
     if standing not in STANDINGS:

@@ -119,7 +119,7 @@ def _sleeves_saved(m):
 def save(name, m, path=None):
     n = _name(name)
     check(m)
-    with fileio.folder_lock(_path(path)):                     # ONE WRITER AT A TIME (2026-11-10): live and the dev server save to the one list
+    with fileio.folder_lock(_path(path)):                     # ONE WRITER AT A TIME (2026-11-10): every server on the machine's data saves to the one list
         _sleeves_saved(m)
         got = every(path)
         got[n] = m

@@ -13,7 +13,7 @@ reading of it for anything on the machine. Reading the gate's log text for it is
 
 AN INSTANCE THAT YIELDS. Whether an instance yields to the supervisor's runs is a fact of the instance, like its moment: born where it is
 stood - its state's maker names YIELDS in its environment (proving.bench: a research bench, and the instance a judgment asks) - and read
-once, at import, by every process of it (serve.py's worker and its compute children inherit it). Live, dev, the standing proving server,
+once, at import, by every process of it (serve.py's worker and its compute children inherit it). Live,
 the gate's and the suite's instances never name it (the gate's would wait on itself), so for them `yields.held()` is None at no cost.
 
   yields.held()            -> the Doing it waits on ("under way", or "does not say"), or None: it may start work. Read through doing()
