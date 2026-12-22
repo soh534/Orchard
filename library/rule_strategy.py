@@ -678,7 +678,7 @@ class Worth:
 
     def step(self, t, fills, price):
         """The value at the close `t`: `fills` {instrument: its book's fills (in order)}, `price(instrument)` its close at t."""
-        start, done, left, changed = self._fill(t, fills)
+        start, done, left, changed = self._fill(t, fills, len(self.vals))
         if not self.legs:
             self.v, self.entry, self.entry_t = None, None, None
         else:
@@ -695,26 +695,43 @@ class Worth:
         """WHAT IS HELD TOGETHER AS KNOWN AT A MOMENT BETWEEN CLOSES (2026-12-22): the stretches as of `t`, the fills since the last close
         stepped up to `t` taken - what is held changes at a fill's moment, which is known when it happens, not at the close of the step it
         fell in. A stretch ended by them has its end (t1) and its result (the value at the leaving fills where all was closed, else its last
-        value); one begun by them is open from its moment (t0) with no close of its own yet (b before a, no values). On a copy: the steps
-        go on as they were."""
-        w = _copy.deepcopy(self)
-        _start, _done, left, changed = w._fill(t, fills)
+        value); one begun by them is open from its moment (t0) with no close of its own yet (b before a, no values). The fills are taken
+        into a Worth holding only what they change - the legs held, the fills seen of their books, the value, the entry - never the
+        history (vals, names, ends): what it costs is the fills since the last close and one shallow dict per stretch, at every count of
+        steps. The steps go on as if it was never asked."""
+        i = len(self.vals)
+        w = Worth()
+        w.v, w.entry, w.entry_t = self.v, self.entry, self.entry_t
+        w.legs = {n: dict(lg) for n, lg in self.legs.items()}
+        w.seen = {n: self.seen.get(n, 0) for n in fills}
+        _start, _done, left, changed = w._fill(t, fills, i)
+        out = [dict(x_) for x_ in self.stretches]
         if changed:
-            i = len(w.vals)
             held = w._held()
-            cur = w.stretches[-1] if w.stretches and w.stretches[-1]["open"] else None
-            if cur is not None and (not held or w.entry == i or held != cur["legs"]):
-                cur.update(open=False, t1=min(changed), result=(100 * left / cur["base"] if left is not None else cur["vals"][-1]) - 100)
-                cur = None
-            if held and cur is None:
-                w.stretches.append({"a": i, "b": i - 1, "legs": held, "base": None, "vals": [], "result": None, "open": True, "t0": max(changed), "t1": None})
-        return w.stretches
+            if Worth._end(out, held, w.entry == i, min(changed), left) is None and held:
+                out.append({"a": i, "b": i - 1, "legs": held, "base": None, "vals": [], "result": None, "open": True, "t0": max(changed), "t1": None})
+        return out
+
+    @staticmethod
+    def _end(stretches, held, new, first, left):
+        """THE END OF A STRETCH, one rule for a close stepped and a moment between closes: the open stretch (the last of `stretches`, where
+        open) ends where what is held now (`held`) is nothing or other than its legs, or a new position began (`new`); it ends at `first`
+        (the first moment that changed what is held) with its result - the value at the leaving fills (`left`) over its base where all was
+        closed, else its last value - less 100. Ended in place; -> the open stretch that goes on, or None."""
+        cur = stretches[-1] if stretches and stretches[-1]["open"] else None
+        if cur is not None and (not held or new or held != cur["legs"]):
+            cur["open"] = False
+            cur["t1"] = first
+            cur["result"] = (100 * left / cur["base"] if left is not None else cur["vals"][-1]) - 100
+            return None
+        return cur
 
     def _held(self):
         return sorted([n, "long" if lg["s"] > 0 else "short"] for n, lg in self.legs.items())
 
-    def _fill(self, t, fills):
-        """The fills since the last step's up to the moment `t` taken into the legs: -> (the legs' equity at the close before, what the legs
+    def _fill(self, t, fills, i):
+        """The fills since the last step's up to the moment `t` taken into the legs, `i` the index of the close they fall before (a position
+        begun by them enters there): -> (the legs' equity at the close before, what the legs
         that left were worth at their leaving fills, the position's value at the fills that closed the last of it or None, the moments
         (trades.moment) of the fills that added or removed a leg)."""
         now = []                                                     # A BOOK'S FILLS COME IN TIME ORDER: those since the last step's, up to this close, each read once (2026-12-16: every fill recounted at every close - a chart's rule over its whole history was quadratic in its candles)
@@ -735,7 +752,7 @@ class Worth:
             if lg is None:
                 changed.append(TRD.moment(f))
                 if not self.legs:                                    # nothing of the subject held: a new position, 100 from this fill
-                    self.v, start, done, self.entry, self.entry_t = 100.0, 0.0, 0.0, len(self.vals), f["t"]
+                    self.v, start, done, self.entry, self.entry_t = 100.0, 0.0, 0.0, i, f["t"]
                 self.legs[n] = {"s": 1 if q > 0 else -1, "p0": f["price"], "q0": abs(q), "held": 1.0, "bank": 0.0, "eq": 1.0}
                 start += 1.0
                 continue
@@ -760,13 +777,8 @@ class Worth:
         next begins (t0) at the last, an open one has no end - its place on any chart's candles is by these moments (trades.candle_of), its values by its steps."""
         i = len(self.vals)
         held = self._held()
-        cur = self.stretches[-1] if self.stretches and self.stretches[-1]["open"] else None
         new = self.entry == i
-        if cur is not None and (not held or new or held != cur["legs"]):
-            cur["open"] = False
-            cur["t1"] = first
-            cur["result"] = (100 * left / cur["base"] if left is not None else cur["vals"][-1]) - 100
-            cur = None
+        cur = Worth._end(self.stretches, held, new, first, left)
         if not held:
             return
         if cur is None:
@@ -1909,6 +1921,40 @@ def _rig_worth(chk, cal, DAY, tape_of):
     kn_good, kn_bad = known_at(lambda w_, t_, f_: w_.through(t_, f_)), known_at(lambda w_, t_, f_: [dict(x_) for x_ in w_.stretches])
     chk("WHAT IS HELD TOGETHER AS KNOWN BETWEEN CLOSES (2026-12-22, the suite's NXPI pair at 4 hours: a leg filled at the day's open, its box drawn, its stretch absent until the day's close): A held from 5 (105, 110 at the closes 10 and 20); at 26 B short has come in at 25 - A's stretch ended at 25 (+10, its last value), A and B open from 25 with no close of its own; at 28 A has left at 27 too - as within a step, A's stretch ends at the first change (25) and B alone is open from the last (27); the steps themselves unmoved; red read from the stepped stretches alone",
         kn_good[0] and not kn_bad[0], (kn_good[1], kn_bad[1]))
+
+    class Unread(list):                                                 # a history whose length is known and whose values cannot be read, iterated or copied
+        def _no(self, *a, **k):
+            raise AssertionError("the history was read")
+        __iter__ = __reversed__ = __getitem__ = __contains__ = __add__ = __mul__ = __copy__ = __deepcopy__ = __reduce__ = __reduce_ex__ = copy = index = count = _no
+
+    def unasked(through):                                               # THE READ BETWEEN CLOSES LEAVES THE WORTH AS IT WAS AND READS NO HISTORY: the case of known_at, one Worth asked and one never
+        bk = {"A": [F(5, "BUY", 1, 100), F(27, "SELL", 1, 121)], "B": [F(25, "SELL", 1, 50)]}
+        asked, never = Worth(), Worth()
+        for w_ in (asked, never):
+            for t_, p_ in ((10, 105), (20, 110)):
+                w_.step(t_, {"A": bk["A"][:1]}, {"A": p_}.get)
+        state = lambda w_: (_copy.deepcopy(w_.legs), dict(w_.seen), w_.v, w_.entry, w_.entry_t, _copy.deepcopy(w_.stretches), list(w_.vals), list(w_.names), list(w_.ends))
+        was = state(asked)
+        through(asked, 26, bk)
+        through(asked, 28, bk)
+        same = state(asked) == was
+        for w_ in (asked, never):
+            w_.step(30, bk, {"A": 0, "B": 45}.get)
+        then = state(asked) == state(never)
+        blind = Worth()
+        for t_, p_ in ((10, 105), (20, 110)):
+            blind.step(t_, {"A": bk["A"][:1]}, {"A": p_}.get)
+        blind.vals, blind.names, blind.ends = Unread(blind.vals), Unread(blind.names), Unread(blind.ends)
+        try:
+            seen_ = through(blind, 28, bk)
+            unread = len(seen_) == 2 and seen_[0]["t1"] == 25 and seen_[1]["legs"] == [["B", "short"]] and seen_[1]["t0"] == 27
+        except AssertionError:
+            unread = False
+        return [same, then, unread]
+    ua_good = unasked(lambda w_, t_, f_: w_.through(t_, f_))
+    ua_bad = [unasked(lambda w_, t_, f_: (w_._fill(t_, f_, len(w_.vals)), [dict(x_) for x_ in w_.stretches])[1]), unasked(lambda w_, t_, f_: _copy.deepcopy(w_).through(t_, f_))]
+    chk("THE READ BETWEEN CLOSES LEAVES THE WORTH AS IT WAS AND READS NO HISTORY (2026-12-22): asked at 26 and 28, the Worth's legs, fills seen, value, entry, stretches and history are as before, and its close at 30 gives what a Worth never asked gives; with a history (values, names held, closes) that raises when read, iterated or copied, it still answers B alone open from 27; red where the fills are taken into the Worth itself, and where the history is copied",
+        ua_good == [True] * 3 and ua_bad[0][:2] == [False, False] and ua_bad[1][2] is False, (ua_good, ua_bad))
 
     def moments(Wc):                                                    # WHAT IS HELD CHANGES AT A FILL'S MOMENT: each stretch's (t0, t1) by hand, for a Worth made by Wc
         sm = lambda w_: [(x_["t0"], x_["t1"]) for x_ in w_.stretches]
