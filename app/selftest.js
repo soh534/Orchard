@@ -2043,7 +2043,7 @@
       stackClear();
       click($("clustersBtn")); paint();
       const treeUp = await until(() => { const T2 = mapTree(); return !!(T2 && T2.tree && T2.tree.root); }, 120000); paint();
-      const T = mapTree(), circles = T ? ownCircles(T.tree) : [], n = circles.length;
+      const T = mapTree(), all = T ? ownCircles(T.tree) : [], circles = all.filter(nd => T.tree.held[nd.id].length >= 2), n = circles.length;   // THE CIRCLES THAT ARE GROUPS, counted here by hand: two or more names of their own (a circle of one is a box on the map, its own step below)
       const okPanes = await until(() => $("stockBody").querySelectorAll(".cpane").length === n + 1, 120000);
       const hdrs = () => [...$("stockBody").querySelectorAll(".chdr")];
       const shown = (txt, lbl) => { const m = new RegExp(lbl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " ([+-]?[0-9.]+)%").exec(txt); return m ? +m[1] : null; };
@@ -2091,6 +2091,58 @@
       stackMode = modeWas; selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint();
     }
     log(ok, "clusters stack: every circle of the all-clusters tree as a pane of its line, ranked by excess vs SPY; the stack stays under another grouping and is the reader's to close; a header charts the circle", note);
+  });
+
+  // A GROUP HAS TWO OR MORE MEMBERS (2026-12-23, the nightly: BAC alone in its circle had a pane with no line, no gain, no excess): a circle with one
+  // name of its own is a box on the map - its name must be drawn - and is offered as a group nowhere. The case is made here, whatever today's
+  // trees are: the tree the map shows, with one of its circles left one of its names, the others moved to the root's own ("other")
+  await step("clusters stack: a circle with one name of its own is a box on the map and no pane of the stack, its box's click charts the name", async () => {
+    let ok = false, note = "", key = null, real = null;
+    const tkWas = selectedTicker, grpWas = $("mapGroup").value, tileWas = $("clusterTile").value, dockWas = { ..._dockOpen }, modeWas = stackMode;
+    const setSel = (id, v) => { $(id).value = v; $(id).dispatchEvent(new Event("input", { bubbles: true })); paint(); };
+    try {
+      _dockOpen.map = true; _dockOpen.chart = true; selectedTicker = ID.AAPL; stackClear(); paint();
+      setSel("clusterTile", "members"); setSel("mapGroup", "flat");
+      await mapFrameIs(() => { paint(); const m = mapTree(); return !!(m && m.now) && mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent) && $("map").querySelectorAll("g.leaf").length > 50; }, 400000);
+      const drawnNow = new Set([...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(d => d && d.data.row).map(d => d.data.row.s.t));
+      real = mapTree().tree; key = Object.keys(_cmwS.map).find(k => _cmwS.map[k] === real);
+      const made = JSON.parse(JSON.stringify(real, (k, v) => k === "__cnt" ? undefined : v));
+      const nd = (made.root.children || []).concat(ownCircles(made)).find(c => !(c.children || []).length && made.held[c.id].length >= 3 && drawnNow.has(made.held[c.id][0]) && made.held[c.id][0] !== ID.AAPL);   // a circle under the root where there is one: its box is as large as they come
+      if (!key || !nd) { throw new Error("no circle to leave one name in"); }
+      const one = made.held[nd.id][0], moved = new Set(made.held[nd.id].slice(1)), root = made.root;
+      nd.atoms = nd.atoms.filter(t => !moved.has(t)); made.held[nd.id] = [one];
+      root.atoms = (root.atoms || []).concat([...moved]); made.held[root.id] = made.held[root.id].concat([...moved]);
+      const whole = c => (c.children || []).reduce((n, x) => n + whole(x), made.held[c.id].length);
+      made.groups = {};
+      const count = c => { made.held_n[c.id] = whole(c); made.groups[c.id] = { own: made.held[c.id].length >= 2, whole: made.held_n[c.id] >= 2 }; (c.children || []).forEach(count); };   // what the server says of such a tree (comove.circle_groups, its own rig)
+      count(root); rawTree(root); made._args = real._args;
+      _cmwS.map[key] = markRaw(made); flush(); paint();
+      const boxOf = () => { const d = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).find(x => x && x.leaves().some(L => L.data.row && L.data.row.s.t === one)); return d && d.data.row ? d.parent : d; };   // the box the name is drawn in: its tile's, or the box itself where it is too small to open and is drawn as one tile
+      const isBox = await until(() => { paint(); const d = boxOf(); return !!d && d.data.id === nd.id && d.data.own === true && d.leaves().length === 1; }, 20000);
+      click($("clustersBtn")); paint();
+      const want = ownCircles(made).filter(c => made.held[c.id].length >= 2).map(c => String(c.id)).sort();
+      const nodes = () => [...$("stockBody").querySelectorAll(".chdr b")].map(b => INSTR[b.dataset.tk]).filter(x => x && x.synth).map(x => String(groupRecipeOf(x).node)).sort();
+      const stackIs = await until(() => { paint(); return want.length > 0 && nodes().join() === want.join(); }, 60000);
+      const got = nodes(), notIn = !got.includes(String(nd.id)), says = $("stockRange").textContent.includes(want.length + " circles ");
+      const clicks = [];
+      for (const g of ["flat", "tree"]) {          // where a box is one tile its click is the box's own: the name's chart, as the name's tile gives, under both groupings
+        stackClear(); selectedTicker = ID.AAPL; setSel("mapGroup", g); setSel("clusterTile", "solid");
+        const box = () => [...$("map").querySelectorAll("g.solidbox")].find(x => x.__data__ && x.__data__.data.id === nd.id);
+        await until(() => { paint(); const b = box(); return !!b && b.__data__.leaves().length === 1 && !!b.__data__.data.own === (g === "flat"); }, 60000);
+        const b = box();
+        if (b) { b.querySelector("rect.solidfill").dispatchEvent(new MouseEvent("click", { bubbles: true })); paint(); }
+        clicks.push(g + " " + (!!b && one !== ID.AAPL && selectedTicker === one && !stackMode));
+      }
+      const clicked = clicks.every(c => / true$/.test(c));
+      ok = isBox && stackIs && notIn && says && clicked;
+      note = "the circle " + nd.id + " left " + tickerOf(one) + " alone: a box of one tile on the map=" + isBox + " · the stack's panes are the " + want.length + " circles of two or more=" + stackIs + " (" + got.length + " panes) · the circle of one among them=" + !notIn + " · the count said=" + says + " · its box's click charts the name: " + clicks.join(", ");
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally {
+      if (key && real) { _cmwS.map[key] = real; }
+      setSel("clusterTile", tileWas); setSel("mapGroup", grpWas);
+      stackMode = modeWas; selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); paint();
+    }
+    log(ok, "clusters stack: a circle with one name of its own is a box on the map and no pane of the stack, its box's click charts the name", note);
   });
 
   // THE REFRESH ASKS WHAT CAN HAVE CHANGED (2026-10-30, a clusters stack: eighty-two lines re-asked whole every minute): a landed
@@ -2263,7 +2315,7 @@
       const asked = _cmwS.key(comoveWindow("map").win, comoveWindow("map").res, comoveWindow("map").b, mapPrev(comoveWindow("map"), set0), set0, comoveWindow("map").cad), askedOk = /[?&]win=all(&|$)/.test(asked);
       await until(() => { paint(); return /^clusters · all history to/.test($("legClu").textContent); }, 60000);
       const legendOk = /^clusters · all history to .* · formed once, at the cursor/.test($("legClu").textContent);
-      const boxes = () => [...$("map").querySelectorAll("g.hdr")].map(g => d3.select(g).datum()).filter(d => d && d.data.nd && !d.data.container);
+      const boxes = () => [...$("map").querySelectorAll("g.hdr")].map(g => d3.select(g).datum()).filter(d => d && d.data.nd && !d.data.container && !d.data.alone);   // the boxes that are groups: a box of one name charts the name
       const noneBoxes = boxes(), noneOk = noneBoxes.length > 0 && noneBoxes.every(d => d.data.recipe && d.data.recipe.kind === "cluster");   // with none a box charts the moment's cluster
       const btnNone = $("clustersBtn").style.display === "none";   // the stack's button rides on the cadence, not on the window
       const grp = grpDefault("cluster"), recipeOk = !!(grp && grp.window === "all" && !grp.cadence && grpRecipe(grp) && grpRecipe(grp).window === "all" && /all history/.test(grpWords(grp)));
@@ -12381,7 +12433,7 @@
       await until(() => S.universe && S.universe.list && S.universe.list.length === 3, 15000); flush();
       set("rule", "slots", "3");
       _ruleEdId = null; flush();
-      const nd = ownCircles(mT.tree)[0], tk = groupInstr(tickerOf(cluName(nd, mT.tree)), { kind: "cluster", set: mT.set, as_of: mT.b, window: mT.win, res: mT.res, node: nd.id, own: true, tree: mT.tree.key });
+      const nd = ownCircles(mT.tree).find(c => circleRecipe(mT, c, true)), tk = groupInstr(tickerOf(cluName(nd, mT.tree)), circleRecipe(mT, nd, true));
       selectedTicker = tk; paint();
       const opts = () => [...$("sigPick").options];
       await until(() => { paint(); return opts().some(o => o.disabled); }, 10000);
@@ -14148,8 +14200,18 @@
       const at = { clientX: r.left + q.x * z.k + z.tx, clientY: r.top + q.y * z.k + z.ty, bubbles: true };
       el.dispatchEvent(new MouseEvent("mousedown", at)); el.dispatchEvent(new MouseEvent("mouseup", at));
       const key = selectedTicker || "", got = await groupLanded(key, 400000), inst = INSTR[key] || {};   // a cluster's members as of a past day are computed cold on the server (minutes for the whole index - the owed cost noted 2026-10-12): the wait the tree itself gets
-      ok = key.startsWith("⌀") && !!got && got.slice().sort().join() === want && sgm(key).born === wbMs;
-      note = "clicked the mass " + q.nm + " (" + q.cnt + ") -> " + key + " | the server's members = the names the mass holds at its moment " + (got ? got.length : "-") + " of its " + _cmwCnt(q.nd) + " clustered" + ": " + (!!got && got.slice().sort().join() === want) + " | born " + sgm(key).born + " = the pane's tree close " + dates[wb];
+      // A MASS OF ONE NAME IS NO GROUP: the same mass said to be none by the tree (comove.circle_groups) charts its name, as the name's own dot does
+      let aloneOk = false, aloneTk = "";
+      await until(() => { flush(); return !!target(); }, 60000);
+      const q1 = target(), G = _cmw.tree.groups[q1.nd.id], wasG = G.whole, first = (function m(n) { let o = [..._cmw.tree.held[n.id]]; for (const c of (n.children || [])) { o = o.concat(m(c)); } return o; })(q1.nd)[0];
+      try {
+        G.whole = false;
+        const z1 = paneZ(), r1 = el.getBoundingClientRect(), at1 = { clientX: r1.left + q1.x * z1.k + z1.tx, clientY: r1.top + q1.y * z1.k + z1.ty, bubbles: true };
+        el.dispatchEvent(new MouseEvent("mousedown", at1)); el.dispatchEvent(new MouseEvent("mouseup", at1));
+        aloneTk = selectedTicker || ""; aloneOk = aloneTk === first;
+      } finally { G.whole = wasG; }
+      ok = key.startsWith("⌀") && !!got && got.slice().sort().join() === want && sgm(key).born === wbMs && aloneOk;
+      note = "clicked the mass " + q.nm + " (" + q.cnt + ") -> " + key + " | the server's members = the names the mass holds at its moment " + (got ? got.length : "-") + " of its " + _cmwCnt(q.nd) + " clustered" + ": " + (!!got && got.slice().sort().join() === want) + " | born " + sgm(key).born + " = the pane's tree close " + dates[wb] + " | the mass the tree calls no group charts its name " + tickerOf(first) + ": " + aloneOk + (aloneOk ? "" : " (" + aloneTk + ")");
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { if (cmUniverse() !== uniWas) { $("cmUniverse").value = uniWas; $("cmUniverse").dispatchEvent(new Event("input")); flush(); } for (const [id, v] of paneWas) { $(id).value = v; } $("cmFreeze").checked = fzWas; Object.assign(_dockOpen, dockWas); selectedTicker = selWas; setView(viewWas, true); paint(); }
     log(ok, "co-move pane: a click on a mass charts its recipe - the server's members are the names the mass holds at its moment (none that left the set), born at the close the pane's tree ends on", note);

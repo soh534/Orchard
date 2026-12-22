@@ -3206,7 +3206,8 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
                 out = dict(out, b=S.b // 1_000_000, cad=S.cad, labels={t_: (_by.get(t_) or {}).get("label") for t_ in S.ids},   # b: THE MOMENT THE TREE SHOWN WAS BORN (2026-10-30) - the ask's own structure moment (the cursor's, or the end of the last cadence slot ended by it), never the cached tree's first asker's   # the tickers of the securities in the tree (ids inside, tickers on screen)
                            macro={m["t"]: _dq.macro_family(m) for m in _dq._load()["recs"] if _dq.macro_family(m)}, names=_cmv.cluster_names_resolved(S, pb), events=(_cmv.world_events(S, pb) if pb is not None else {}))   # the macro roster's families, every node's NAME + CHAIN (the registry: continuity from the previously shown window, 2026-09-07) and the EVENTS against that window ride with the tree; a shallow copy again
                 hd = _cmv.held(S)                         # THE NAMES EACH CIRCLE HOLDS AT THE TREE'S MOMENT (comove.circle_names): a box's tiles are its own, its count every one under it - the names its click charts
-                out = dict(out, held={nid: own for nid, (own, _whole) in hd.items()}, held_n={nid: len(whole) for nid, (_own, whole) in hd.items()})
+                out = dict(out, held={nid: own for nid, (own, _whole) in hd.items()}, held_n={nid: len(whole) for nid, (_own, whole) in hd.items()},
+                           groups=_cmv.circle_groups(hd))   # WHICH CIRCLES ARE GROUPS, by their own names and by every name under them (comove.circle_groups): a circle of one name has no line, and the page offers none
                 self._reply(json.dumps(out).encode(), code=200)
             except (ValueError, KeyError) as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
@@ -4202,6 +4203,7 @@ def _events_rig(chk):
         _pt_e.CACHE_ROOT = td
         late = at + 10 ** 12                                # a quarter of an hour on: the same calendar label, after the cache was written
         first = _events_served(late, False, ask=lambda t: {**a, "at": t, "divs": []})
+        os.utime(_ev.feed_path(), ns=(late, late))          # written at the rig's own moment: a file's time is the machine's clock, and after `late` had passed on it the feed was one learned later than the now asked
         kept = fileio.read_json(_ev.feed_path())
 
         def again(t):

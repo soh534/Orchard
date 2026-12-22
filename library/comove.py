@@ -1011,6 +1011,19 @@ def _selftest():
     cn = circle_names(hand, {"LOOSE", "TMUS", "GEN", "TTWO", "AAPL", "MSFT"})
     chk("the names a circle holds at its moment: those in the set, its own and every one under it - ATVI, CERN, EA and GONE clustered but in none",
         cn == {"r": (["LOOSE"], ["LOOSE", "TMUS", "GEN", "TTWO", "AAPL", "MSFT"]), "r.0": (["TMUS", "GEN"], ["TMUS", "GEN", "TTWO"]), "r.0.0": (["TTWO"], ["TTWO"]), "r.1": (["AAPL", "MSFT"], ["AAPL", "MSFT"])}, str(cn))
+    # WHICH CIRCLES ARE GROUPS, the same hand tree: TTWO alone in r.0.0 (EA left) is a circle and no group; the line's arithmetic, the lineage table's
+    # periods and this answer are three readers of one rule, so they are held to each other here.
+    import group_line as _glr
+    import lineage as _lnr
+    cg = circle_groups(cn)
+    chk("a circle of one name is no group, in either reading: r.0.0 holds TTWO alone; its parent and AAPL MSFT are groups, the root's own LOOSE is none",
+        cg == {"r": {"own": False, "whole": True}, "r.0": {"own": True, "whole": True}, "r.0.0": {"own": False, "whole": False}, "r.1": {"own": True, "whole": True}}, str(cg))
+    hand1 = hand_tree({"A": "r.0", "B": "r.0.0", "C": "r.1", "D": "r.2", "E": "r.2"})
+    cn1 = circle_names(hand1, set("ABCDE")); cg1 = circle_groups(cn1)
+    chk("one name of its own over a sub-circle of one: no group by its own names, a group by every name under it", cg1["r.0"] == {"own": False, "whole": True} and not cg1["r.0.0"]["whole"] and not cg1["r.1"]["whole"], str(cg1))
+    chk("the circles that are groups are the circles the lineage table holds, on both hand trees",
+        all({n for n, g in circle_groups(circle_names(t, i)).items() if g["whole"] and n != t["root"]["id"]} == set(_lnr._nodes(t, i)[1]) for t, i in ((hand, {"LOOSE", "TMUS", "GEN", "TTWO", "AAPL", "MSFT"}), (hand1, set("ABCDE")))))
+    chk("a group is what the line's arithmetic makes a line of: none of 0 or 1 names, one of 2 and 3", [_glr.is_group(n) for n in range(4)] == [False, False, True, True])
     ev = world_events(S(3, N - 1), b_at(N - 4))
     chk("events: the continued circle says continues (its predecessor, the shared count), not born",
         ev[abc2]["prev"] == abc1 and ev[abc2]["shared"] >= 3 and not ev[abc2]["merged"] and ev[abc2]["absorbed"] == [])
@@ -2161,6 +2174,14 @@ def circle_names(tree, inside):
             walk(c)
     walk(tree["root"])
     return out
+
+
+def circle_groups(names):
+    """WHICH CIRCLES ARE GROUPS, over circle_names' answer: {node id: {"own": its own names are a group, "whole": every name under it is}} - by
+    the one rule of a group (group_line.is_group). A circle of one name is a circle of the tree and a box on the map; it is no group, so it has
+    no line and nothing offers one. The one reading: the tree's reply, by which the page offers a circle's chart."""
+    import group_line as _gl
+    return {nid: {"own": _gl.is_group(len(own)), "whole": _gl.is_group(len(whole))} for nid, (own, whole) in names.items()}
 
 
 def circle_parents(tree):

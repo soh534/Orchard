@@ -5405,7 +5405,7 @@ function chartSubjects(t) {                        // THE SUBJECTS (the need's):
     else {
       mT = mapTree() || null;
       if (mT && mT.cad) { lin = lineagesGet(mT.set, mT.b, mT.win, mT.res, mT.cad); }   // THE LINEAGES (2026-10-30): under lifelong clusters with a cadence the subjects are the lineages in force at the tree's birth
-      else { circles = mT ? ownCircles(mT.tree) : []; }
+      else { circles = mT ? ownCircles(mT.tree).filter(nd => circleRecipe(mT, nd, true)) : []; }   // the circles that are groups: a circle with one name of its own is a box on the map and has no line
     }
   }
   const linOn = !!(mT && mT.cad), linRows = lin && lin.lineages ? lin.lineages : [];
@@ -5417,7 +5417,7 @@ function chartSubjects(t) {                        // THE SUBJECTS (the need's):
   for (const nd of circles) {                        // a circle's pane is its RECIPE - the record the treemap's header click registers, through the one construction (groupInstr): the tree's node, as of the tree's moment, over the tree's window
     const nm = tickerOf(cluName(nd, mT.tree));
     const life = (nd.atoms || []).length, now = mT.tree.held[nd.id].length;   // the names it holds at its moment (comove.circle_names), and the circle's life (a VLO circle: three today, five over its life)
-    tail.push([nm, now + " names" + (now !== life ? " · " + life + " over its life" : ""), groupInstr(nm, { kind: "cluster", set: mT.set, as_of: mT.b, window: mT.win, res: mT.res, node: nd.id, own: true, tree: mT.tree.key })]);
+    tail.push([nm, now + " names" + (now !== life ? " · " + life + " over its life" : ""), groupInstr(nm, circleRecipe(mT, nd, true))]);
   }
   head = head.filter(s => s[2]); tail = tail.filter(s => s[2]);
   const subjects = head.concat(tail);
@@ -7354,12 +7354,20 @@ function cluName(nd, tree) {                       // A CIRCLE HAS ONE NAME (202
   const r = tree && tree.names && tree.names[nd.id];
   return r ? r.name : nd.medoid;
 }
-function ownCircles(tree) {                        // ALL CLUSTERS' CIRCLES (one definition 2026-10-30): every circle of the tree with atoms of its own, in the tree's own order (read depth-first) - the treemap's peer boxes and the clusters stack's rows read this one list; a circle of sub-circles alone has no box and no row: its sub-circles carry it
+function ownCircles(tree) {                        // ALL CLUSTERS' CIRCLES (one definition 2026-10-30): every circle of the tree with atoms of its own, in the tree's own order (read depth-first) - the treemap's peer boxes; the clusters stack's rows are those of them that are groups (circleRecipe); a circle of sub-circles alone has no box and no row: its sub-circles carry it
   const out = [];
   const walk = (nd, depth) => { if (depth >= 1 && tree.held[nd.id].length) { out.push(nd); } for (const c2 of (nd.children || [])) { walk(c2, depth + 1); } };
   if (tree && tree.root) { walk(tree.root, 0); }
   return out;
 }
+function circleRecipe(T, nd, own) {                // A CIRCLE AS A GROUP, one place: the recipe of its own names (own) or of every name under it, over the tree shown T {set, b, win, res, tree} - null where those names are no group (the tree's word: comove.circle_groups), so nothing can offer a line that cannot be. The stack, the treemap's boxes and the clustering pane's masses ask here
+  return T.tree.groups[nd.id][own ? "own" : "whole"] ? { kind: "cluster", set: T.set, as_of: T.b, window: T.win, res: T.res, node: nd.id, own: !!own, tree: T.tree.key } : null;
+}
+function circleAlone(T, nd, own) {                 // THE ONE NAME of a circle that is no group (null where it is one, or holds none): what a click on it charts, as a click on the name's tile does
+  const all = n => (n.children || []).reduce((o, c) => o.concat(all(c)), T.tree.held[n.id].slice());
+  return circleRecipe(T, nd, own) ? null : (own ? T.tree.held[nd.id] : all(nd))[0] || null;
+}
+function nNames(n) { return n + (n === 1 ? " name" : " names"); }
 function cluChain(nd, tree) { const r = tree && tree.names && tree.names[nd.id]; return r ? r.chain : null; }   // the lineage's id: a newborn starts one, a continued node inherits it - places and follow hang on it
 function cluEvent(nd, tree) { return (tree && tree.events && tree.events[nd.id]) || null; }   // against the previously shown window: {prev, shared, ofCur, ofPrev, split, merged}; null when nothing was shown before
 function cluMark(nd, tree) {                       // the event's glyph on the header: ✦ born this frame, ⑂ split from its predecessor (fragments were born out of it), ⋈ merged (other lineages ended in it); nothing when it simply continues
@@ -7527,8 +7535,9 @@ function bindComove(el) {                          // THE PANE'S HAND: pick, pan
       const k = pick(ev);
       if (k >= 0) {
         const q2 = (_cmvHit || [])[k];
-        if (q2 && q2.atom) { if (INSTR[q2.t]) { chartAtCursor(q2.t); pulseTile(q2.t); } else { fetchTicker(q2.t); } }   // an atom charts its name AT the pane's date and pulses its tile (the reverse pointing); a name outside the S&P records fetches on demand
-        else if (q2 && q2.nd) { chartGroupAvg(tickerOf(q2.nm) + " \u00b7 " + q2.cnt, { kind: "cluster", set: _cmw.uni || cmUniverse(), as_of: _cmw.b, window: _cmw.win, res: _cmw.res, node: q2.nd.id, own: false, tree: _cmw.tree && _cmw.tree.key }); }   // a MASS charts its RECIPE: the node of the tree the pane shows - its set over its window of its candles ending at that tree's moment
+        const T = { set: _cmw.uni || cmUniverse(), b: _cmw.b, win: _cmw.win, res: _cmw.res, tree: _cmw.tree }, name = !q2 ? null : q2.atom ? q2.t : q2.nd ? circleAlone(T, q2.nd, false) : null;   // the name under the pointer: an atom, or a mass of one name (no group)
+        if (name) { if (INSTR[name]) { chartAtCursor(name); pulseTile(name); } else { fetchTicker(name); } }   // an atom charts its name AT the pane's date and pulses its tile (the reverse pointing); a name outside the S&P records fetches on demand
+        else if (q2 && q2.nd) { chartGroupAvg(tickerOf(q2.nm) + " \u00b7 " + q2.cnt, circleRecipe(T, q2.nd, false)); }   // a MASS charts its RECIPE: the node of the tree the pane shows - its set over its window of its candles ending at that tree's moment
       }   // a still click = select: an atom charts its name AT the pane's date; a MASS charts its equal-weight composite (world-masked) at the same date
     }
   });
@@ -8732,7 +8741,7 @@ function lineByNode(F, mT) {                        // THE LINEAGES OF THE TREE 
   return { by: out, wait: null };
 }
 const MAP_REFORMING = "the map is re-forming under its controls as they stand now: this box's group is on its way";   // A CLICK CHARTS WHAT THE BOX IS NOW: a box of the tree laid under the controls before is never charted as the grouping they replaced
-function clickWords(d) { return d.data.recipe ? "click: chart the " + recipeWords(d.data.recipe) : d.data.wait ? "click: " + d.data.wait : ""; }   // A BOX'S HOVER SAYS WHAT IT WILL CHART: its recipe's own words (recipeWords), or why it charts nothing yet
+function clickWords(d) { return d.data.alone ? "click: chart " + tickerOf(d.data.alone) + ", its one name" : d.data.recipe ? "click: chart the " + recipeWords(d.data.recipe) : d.data.wait ? "click: " + d.data.wait : ""; }   // A BOX'S HOVER SAYS WHAT IT WILL CHART: its recipe's own words (recipeWords), or why it charts nothing yet
 function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain data read from the landed replies - the rows, the groups, the colour scale, the legend and the frame's line; a frame still waiting says what for
   const F = mapFrame.value;
   if (!F) { return null; }
@@ -8866,7 +8875,6 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
   const leafOf = r => ({ value: r.area, row: r });
   const tscoreOf = key => { for (const [gk] of kinds) { const t = gsTile[gk]; if (t && !t.loading && !t.err && !t.undef && t.values[key] != null) { return t.values[key]; } } return null; };   // a territory's own score of the tiling measure (the server's: an amount's sum, a rate's mean - 2026-11-02)
   const groupOf = (o, extra) => Object.assign(o, { label: tickerOf(o.name), score: scoreOf(o.id || o.name), tscore: tscoreOf(o.id || o.name) }, extra || {});
-  const treeRecipe = (nd, own) => ({ kind: "cluster", set: mT.set, as_of: mT.b, window: mT.win, res: mT.res, node: nd.id, own: !!own, tree: mT.tree.key });
   const treeNode = (nd, depth, ord) => {           // THE TREE AS NESTED TERRITORIES: a mass holds its sub-masses and its own atoms; named by its leader
     const nm = cluName(nd, mT.tree);
     const kids = (nd.children || []).map((c2, k2) => treeNode(c2, depth + 1, k2)).filter(Boolean);
@@ -8874,10 +8882,10 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
     for (const a2 of atoms) { circOf.set(a2.row.s.t, nm); }
     if (!kids.length && !atoms.length) { return null; }
     const children = kids.length ? kids.concat(atoms.length ? [{ name: "", flat: true, children: atoms }] : []) : atoms;
-    const L = LN.by[nd.id] || null, cnt = mT.tree.held_n[nd.id], gone = _cmwCnt(nd) - cnt, wait = !mT.now ? MAP_REFORMING : !L && LN.wait ? LN.wait : null;   // ITS COUNT THE NAMES IT HOLDS AT ITS MOMENT (the lineage's count where it has one: the same reading); the clustered names that left the set, the tree's own fact, counted apart
+    const L = LN.by[nd.id] || null, cnt = mT.tree.held_n[nd.id], gone = _cmwCnt(nd) - cnt, alone = circleAlone(mT, nd, false), wait = alone ? null : !mT.now ? MAP_REFORMING : !L && LN.wait ? LN.wait : null;   // ITS COUNT THE NAMES IT HOLDS AT ITS MOMENT (the lineage's count where it has one: the same reading); the clustered names that left the set, the tree's own fact, counted apart
     return groupOf({ name: nm, id: nd.id, nd, clu: true, sub: depth >= 2, ord, chain: cluChain(nd, mT.tree), mark: cluMark(nd, mT.tree), children },
-                   { cnt, gone, L, ownN: mT.tree.held[nd.id].length, hover: (L || mT.tree.held[nd.id].length) ? cluHover(nd, mT.tree, L) : "", recipe: wait ? null : L ? lineageRecipe(mT, L) : treeRecipe(nd, false), wait,
-                     want: mT.now && !L && LN.wait ? { name: nm, node: nd.id, mT: { set: mT.set, b: mT.b, win: mT.win, res: mT.res, cad: mT.cad } } : null });
+                   { cnt, gone, L, ownN: mT.tree.held[nd.id].length, hover: (L || mT.tree.held[nd.id].length) ? cluHover(nd, mT.tree, L) : "", recipe: wait ? null : L ? lineageRecipe(mT, L) : circleRecipe(mT, nd, false), wait, alone,
+                     want: !alone && mT.now && !L && LN.wait ? { name: nm, node: nd.id, mT: { set: mT.set, b: mT.b, win: mT.win, res: mT.res, cad: mT.cad } } : null });
   };
   const withContainers = kids => {                 // the two CONTAINERS after the groups: "other" (the root's own atoms) and "not in the tree" (the day's names the window never held) - never scored, never charted
     const loose = mT.tree.held[mT.tree.root.id].map(t2 => rowOf.get(t2)).filter(Boolean).map(leafOf);
@@ -8932,11 +8940,11 @@ function treemapModelOf() {                        // THE TREEMAP'S MODEL: plain
   } else if (gmode === "flat") {                   // ALL CLUSTERS: every circle a peer box of exactly the atoms it holds directly
     if (mT) {
       const out = [];
-      for (const nd of ownCircles(mT.tree)) {      // the circles, one definition (the clusters stack reads the same list)
-        const own = mT.tree.held[nd.id], atoms = own.map(t2 => rowOf.get(t2)).filter(Boolean).map(leafOf), nm2 = cluName(nd, mT.tree);   // its own names in the set at its moment (comove.circle_names)
+      for (const nd of ownCircles(mT.tree)) {      // every circle with a name of its own, a group or not: each name is drawn once
+        const own = mT.tree.held[nd.id], atoms = own.map(t2 => rowOf.get(t2)).filter(Boolean).map(leafOf), nm2 = cluName(nd, mT.tree), alone = circleAlone(mT, nd, true);   // its own names in the set at its moment (comove.circle_names); alone: its one name, where it is no group
         for (const a2 of atoms) { circOf.set(a2.row.s.t, nm2); }
         if (atoms.length) { out.push(groupOf({ name: nm2, id: nd.id, nd, clu: true, own: true, ord: out.length, chain: cluChain(nd, mT.tree), mark: cluMark(nd, mT.tree), children: atoms },
-                                             { cnt: mT.tree.held_n[nd.id], gone: (nd.atoms || []).length - own.length, ownN: own.length, hover: cluHover(nd, mT.tree), recipe: mT.now ? treeRecipe(nd, true) : null, wait: mT.now ? null : MAP_REFORMING })); }
+                                             { cnt: mT.tree.held_n[nd.id], gone: (nd.atoms || []).length - own.length, ownN: own.length, hover: cluHover(nd, mT.tree), alone, recipe: mT.now ? circleRecipe(mT, nd, true) : null, wait: mT.now || alone ? null : MAP_REFORMING })); }
       }
       top = withContainers(out);
     } else { top = waitingTop(waitNote("all clusters: the tree", _mapTree.lastErr)); }
@@ -9101,7 +9109,8 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
   const secColor = v => colorKey !== "return" ? tone("ink-2") : (v == null || Math.abs(v) < 0.001) ? tone("ink-3") : v > 0 ? tone("up") : tone("down");
   const hdrAvg = d => {                            // a header -> the group's RECIPE charted (a container is no group)
     if (d.data.container || d.data.flat) { return; }
-    if (d.data.recipe) { chartGroupAvg(lab(d), d.data.recipe); }
+    if (d.data.alone) { chartAtCursor(d.data.alone); }   // a box of one name is no group: its click charts the name, as its tile does
+    else if (d.data.recipe) { chartGroupAvg(lab(d), d.data.recipe); }
     else if (d.data.want) { wantGroup(d.data.want); }   // A CLICK ON A LINEAGE STILL BEING MADE IS THE WANTED INPUT: the chart pane says how far, and opens it when made
     else if (d.data.wait) { say(lab(d) + ": " + d.data.wait); }
   };
@@ -9138,7 +9147,7 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
        .attr("x", d => solidInner(d).x).attr("y", d => solidInner(d).y).attr("width", d => solidInner(d).w).attr("height", d => solidInner(d).h)
        .attr("fill", d => solidFill(d))
        .attr("stroke", tone("ground")).attr("stroke-width", 0.6)
-       .on("mousemove", (e, d) => { const v2 = boxValue(d); setHtml(tip, html`<b>${lab(d)}</b> &middot; ${d.data.container ? "a container of " + d.leaves().filter(L => L.data && L.data.row).length + " names, not a cluster" : d.data.own ? "a box of " + d.data.ownN + " names of its own" : "a mass of the tree, " + (d.data.cnt != null ? d.data.cnt : "?") + " names"}<br><span class="muted">${boxLabel}: ${(v2 == null || !isFinite(v2)) ? "no value" : fmt(colorKey, v2)}</span>`); placeTip(e); })
+       .on("mousemove", (e, d) => { const v2 = boxValue(d); setHtml(tip, html`<b>${lab(d)}</b> &middot; ${d.data.container ? "a container of " + d.leaves().filter(L => L.data && L.data.row).length + " names, not a cluster" : d.data.own ? "a box of " + nNames(d.data.ownN) + " of its own" : "a mass of the tree, " + nNames(d.data.cnt != null ? d.data.cnt : "?")}<br><span class="muted">${boxLabel}: ${(v2 == null || !isFinite(v2)) ? "no value" : fmt(colorKey, v2)}</span>`); placeTip(e); })
        .on("mouseleave", () => tip.style.opacity = 0)
        .on("click", onBox);
     solidG.filter(d => (collapsed.has(d) || single1(d)) && solidInner(d).w > 26 && solidInner(d).h > 11).append("text")   // a box with no header of its own wears its name inside
@@ -9149,8 +9158,8 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
   // EVERY TERRITORY HAS ITS HEADER (WHAT EXISTS IS REACHABLE): one header per box at every width - its strip across the box's top, the
   // box's whole name on hover, a click on it charting the group; the text inside is cut to the room the strip has, never the header itself
   const hdrTitle = d => d.depth === 1
-    ? (d.data.name === "other" ? "the names that joined no mass over this window: a container, not a group" : d.data.name === "not in the tree" ? "on the day's list, but a member on too few sessions of the clustering window to be measured (the tree's coverage gate): a container, not a group" : lab(d) + (d.data.own ? " — a circle of the tree, its own " + d.data.ownN + " names" + (d.data.gone ? ", " + d.data.gone + " more clustered that left the set" : "") + " (its sub-circles are boxes of their own)" : d.data.nd ? " — a mass of the tree (" + d.data.cnt + " names" + (d.data.gone ? ", " + d.data.gone + " more clustered that left the set" : "") + ")" : "") + (d.data.hover || "") + " — " + clickWords(d))
-    : lab(d) + " — a mass of the tree at depth " + d.depth + " (" + (d.data.cnt != null ? d.data.cnt : "?") + " names" + (d.data.gone ? ", " + d.data.gone + " more clustered that left the set" : "") + "): its box holds its sub-masses and its own names · measured over " + ((M.tree && M.tree.wlbl) || "") + (d.data.hover || "") + " · " + clickWords(d);   // ONE WORD FOR ONE FACT (2026-11-03): names, as the stack's header says; under lifelong clusters with a cadence the lineage's count and birth
+    ? (d.data.name === "other" ? "the names that joined no mass over this window: a container, not a group" : d.data.name === "not in the tree" ? "on the day's list, but a member on too few sessions of the clustering window to be measured (the tree's coverage gate): a container, not a group" : lab(d) + (d.data.own ? " — a circle of the tree, its own " + nNames(d.data.ownN) + (d.data.gone ? ", " + d.data.gone + " more clustered that left the set" : "") + " (its sub-circles are boxes of their own)" : d.data.nd ? " — a mass of the tree (" + nNames(d.data.cnt) + (d.data.gone ? ", " + d.data.gone + " more clustered that left the set" : "") + ")" : "") + (d.data.hover || "") + " — " + clickWords(d))
+    : lab(d) + " — a mass of the tree at depth " + d.depth + " (" + nNames(d.data.cnt != null ? d.data.cnt : "?") + (d.data.gone ? ", " + d.data.gone + " more clustered that left the set" : "") + "): its box holds its sub-masses and its own names · measured over " + ((M.tree && M.tree.wlbl) || "") + (d.data.hover || "") + " · " + clickWords(d);   // ONE WORD FOR ONE FACT (2026-11-03): names, as the stack's header says; under lifelong clusters with a cadence the lineage's count and birth
   const hdrG = nodes => {                          // the headers of these boxes: each a group holding its strip, its hover and its text - the click is the group's, so the strip and the glyphs answer it alike
     const g = svg.append("g").selectAll("g").data(nodes).join("g").attr("class", "hdr")
        .style("cursor", d => d.data.container ? null : "pointer")
@@ -9240,7 +9249,7 @@ function drawTreemap(V) {                          // THE PICTURE, from its view
        .attr("width", d => Math.max(0, d.x1 - d.x0)).attr("height", d => Math.max(0, d.y1 - d.y0))
        .attr("fill", d => { const v2 = gsAgg(d); return v2 == null ? tone("empty-fill") : color(v2); })
        .attr("stroke", tone("ground")).attr("stroke-width", 0.6)
-       .on("mousemove", (e, d) => { setHtml(tip, html`<b>${lab(d)}</b> &middot; a mass of the tree, ${d.data.cnt != null ? d.data.cnt : "?"} names<br><span class="muted">too small to open at this pane size (${Math.round(d.x1 - d.x0)}×${Math.round(d.y1 - d.y0)}px) — widen the pane or use EVEN to see inside</span><br>${colorLabel}: ${(v2 => v2 == null ? "—" : fmt(colorKey, v2))(gsAgg(d))}`); placeTip(e); })
+       .on("mousemove", (e, d) => { setHtml(tip, html`<b>${lab(d)}</b> &middot; a mass of the tree, ${nNames(d.data.cnt != null ? d.data.cnt : "?")}<br><span class="muted">too small to open at this pane size (${Math.round(d.x1 - d.x0)}×${Math.round(d.y1 - d.y0)}px) — widen the pane or use EVEN to see inside</span><br>${colorLabel}: ${(v2 => v2 == null ? "—" : fmt(colorKey, v2))(gsAgg(d))}`); placeTip(e); })
        .on("mouseleave", () => tip.style.opacity = 0)
        .on("click", onBox);
     nodeG.filter(d => (d.x1 - d.x0) > 26 && (d.y1 - d.y0) > 11).append("text")
