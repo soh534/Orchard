@@ -1807,13 +1807,29 @@
   });
   // THE FRAME'S WORDS NEVER RESIZE THE STAGE: a pane's box changes only when the window or a divider moves. The treemap is made to ask a
   // colour window it holds no reply for (its job's bar on the status line), then the one it showed; every shown pane's box is measured at
-  // every frame of both.
+  // every frame of both. AND A ROW OF THE PAGE THAT COMES AND GOES LEAVES THE SPLITS AS THEY WERE (2026-12-22, a nightly red: the held
+  // line of the step before went in the same task this step read its first boxes, the dock's kids still stretched from the lay made under
+  // the line, and the observer's lay a frame later moved the map and the chart's split by a pixel): a 1 px row joins the page's foot and
+  // leaves it, and every kid of every split is read raw - before, in the same task the row went, and frames after - and must be the same.
   await step("the frame's words never resize the stage: the status line stands one line tall whatever it holds - words or a job's bar - and while the treemap's asks come and go every pane's box keeps its size", async () => {
-    const sel = $("colorOffset"), was = sel.value, mapWas = _dockOpen.map;
-    let ok = false, note = "";
+    const sel = $("colorOffset"), was = sel.value, mapWas = _dockOpen.map, chartWas = _dockOpen.chart;
+    let ok = false, note = "", row = null;
     try {
-      if (!_dockOpen.map) { _dockOpen.map = true; }
+      _dockOpen.map = true; _dockOpen.chart = true;   // the treemap and the chart: a split the step reads, whatever the steps before left open
       flush(); await until(() => { paint(); return !paneBusy("map"); }, 120000);
+      const frame0 = () => new Promise(r => requestAnimationFrame(r));
+      const splits = () => [...$("dock").querySelectorAll(".drow, .dcol")].map(b => [...b.children].filter(c => !c.className.startsWith("dsplit")).map(k => { const r = k.getBoundingClientRect(); return b.classList.contains("drow") ? r.left + "+" + r.width : r.top + "+" + r.height; }).join("/")).join(" | ");
+      const dockAt = () => { const r = $("dock").getBoundingClientRect(); return r.top + "+" + r.height; };
+      await frame0(); await frame0();
+      const laid = splits(), dock0 = dockAt();
+      row = document.createElement("div"); row.style.cssText = "flex:0 0 1px"; document.body.appendChild(row);   // a row at the page's foot, as the held line is
+      await frame0(); await frame0();
+      const under = splits(), dockUnder = dockAt();
+      row.remove(); row = null;
+      const gone = splits();                         // in the task the row went: what any reader of a pane's box reads now
+      await frame0(); await frame0();
+      const after = splits(), rowOk = /\//.test(laid) && gone === laid && after === laid;
+      note = "the splits raw (top+height or left+width) " + laid + " · the dock " + dock0 + " · under a 1 px row " + under + " (the dock " + dockUnder + ") · in the task the row went " + gone + " · frames after " + after + " · " + (rowOk ? "the same" : "MOVED") + " · ";
       const boxes = () => Object.keys(DOCK_EL).filter(pid => paneShows(pid)).map(pid => { const r = DOCK_EL[pid]().getBoundingClientRect(); return pid + " " + Math.round(r.width) + "x" + Math.round(r.height); }).join(", ");
       const box0 = boxes(), heights = new Set(), moved = [];
       let bars = 0, asked = null;
@@ -1830,10 +1846,10 @@
       sel.value = was; sel.dispatchEvent(new Event("change", { bubbles: true })); flush();
       for (const t0 = Date.now(); Date.now() - t0 < 90000 && paneBusy("map"); await frame()) { flush(); sample(); }
       for (let k = 0; k < 5; k++) { await frame(); flush(); sample(); }
-      ok = !!asked && bars > 0 && heights.size === 1 && moved.length === 0;
-      note = "asked the colours over " + asked + " (a job's bar shown in " + bars + " frames) · the status line's heights " + [...heights].join(", ") + " · panes " + box0 + (moved.length ? " · MOVED to " + moved.join(" | ") : " · never moved");
+      ok = rowOk && !!asked && bars > 0 && heights.size === 1 && moved.length === 0;
+      note += "asked the colours over " + asked + " (a job's bar shown in " + bars + " frames) · the status line's heights " + [...heights].join(", ") + " · panes " + box0 + (moved.length ? " · MOVED to " + moved.join(" | ") : " · never moved");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
-    finally { sel.value = was; sel.dispatchEvent(new Event("change", { bubbles: true })); _dockOpen.map = mapWas; flush(); }
+    finally { if (row) { row.remove(); } sel.value = was; sel.dispatchEvent(new Event("change", { bubbles: true })); _dockOpen.map = mapWas; _dockOpen.chart = chartWas; flush(); }
     log(ok, "the frame's words never resize the stage: the status line stands one line tall whatever it holds - words or a job's bar - and while the treemap's asks come and go every pane's box keeps its size", note);
   });
   await step("a frame writes, reads once, then paints: a change of a stack's look draws each chart once, no second pass for its size; a frame on the clock stops at its budget and the next goes on; the page records what it cost", async () => {

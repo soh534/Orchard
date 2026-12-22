@@ -627,10 +627,18 @@ window.addEventListener("unhandledrejection", e => {
   #stockpane.on { display: flex; }
   #vsplit.on { display: block; }
   /* ===== Dock (VS-style panels) ===== */
-  #dock { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; }   /* the dock is what the stage leaves: never sized by what it lays */
+  #dock { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; --divider: 6px; }   /* the dock is what the stage leaves: never sized by what it lays; --divider the one thickness of a divider between two kids */
   #dockPark { display: none; }
-  .drow { display: flex; flex-direction: row; flex: 1 1 0; min-width: 0; min-height: 0; }
-  .dcol { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; min-height: 0; }
+  .drow { display: flex; flex-direction: row; flex: 1 1 0; min-width: 0; min-height: 0; container-type: size; }
+  .dcol { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; min-height: 0; container-type: size; }
+  /* A SHARE OF A BOX IS LAID ON WHOLE PIXELS BY THE LAYOUT ITSELF (2026-12-22): a kid's size is a function of its box's size and the shares
+     alone - the whole pixels between its two rounded edges, each edge the box's room (its size less its dividers) at the kid's cumulative
+     share (--share-from, --share-to; dockWhole writes them from the shares, --dividers the box's count). The browser computes it in the same
+     layout that gives the box its size, so no moment holds an older lay: a size laid by a script after the box had moved (an observer, a
+     frame later) left the kids stretched from the lay before for that moment, and the next lay moved a split by a pixel the box had not.
+     Grow and shrink 1: a room of a fraction (a box off whole pixels) is shared out evenly, still by the box's size alone. */
+  .drow > :not(.dsplit-h) { flex: 1 1 calc(round(nearest, (100cqw - var(--dividers) * var(--divider)) * var(--share-to), 1px) - round(nearest, (100cqw - var(--dividers) * var(--divider)) * var(--share-from), 1px)); }
+  .dcol > :not(.dsplit-v) { flex: 1 1 calc(round(nearest, (100cqh - var(--dividers) * var(--divider)) * var(--share-to), 1px) - round(nearest, (100cqh - var(--dividers) * var(--divider)) * var(--share-from), 1px)); }
   .dstack { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; min-height: 0; background: var(--bar); border: 1px solid var(--border); box-sizing: border-box; overflow: hidden; }
   .dtabs { flex: 0 0 auto; display: flex; align-items: stretch; background: var(--bar-2); border-bottom: 1px solid var(--border); }
   .dtab { display: flex; align-items: center; gap: 6px; padding: 2px 9px; font-size: 11px; color: var(--ink-3); cursor: grab; border-right: 1px solid var(--border); user-select: none; white-space: nowrap; }
@@ -648,8 +656,8 @@ window.addEventListener("unhandledrejection", e => {
   .dtab .dx:hover { opacity: 1; color: var(--down); }
   .dbody { flex: 1 1 0; min-width: 0; min-height: 0; position: relative; overflow: hidden; display: flex; }
   .dbody > * { flex: 1 1 auto; min-width: 0; min-height: 0; width: 100%; height: 100%; }
-  .dsplit-h { flex: 0 0 6px; cursor: col-resize; background: var(--splitter); }
-  .dsplit-v { flex: 0 0 6px; cursor: row-resize; background: var(--splitter); }
+  .dsplit-h { flex: 0 0 var(--divider); cursor: col-resize; background: var(--splitter); }
+  .dsplit-v { flex: 0 0 var(--divider); cursor: row-resize; background: var(--splitter); }
   .dsplit-h:hover, .dsplit-v:hover { background: var(--hover); }
   .dplace { display: flex; align-items: center; justify-content: center; color: var(--ink-6); font-size: 12px; }
   #dockBar { display: inline-flex; gap: 4px; }
@@ -7761,13 +7769,13 @@ function layWhole(kids, shares, horiz) {         // A SHARE OF A BOX IS LAID ON 
   let cum = 0, at = Math.round(first);
   kids.forEach((k, i) => { cum += shares[i]; const edge = Math.round(first + total * cum / sum); const n = Math.max(0, edge - at); k.style.flex = n + " 1 " + n + "px"; at = edge; });   // its whole pixels its basis: exactly them while the box holds their sum (a basis of 0 left a bordered kid its border as a floor: 276.67 for 276), and growing or giving way in proportion at once when the box moves (a size held rigid squeezed the page's other boxes until the box was laid again)
 }
-function dockWhole() {                             // the dock's splits on whole pixels, the outer first: an inner split shares the box its own split gave it
+function dockWhole() {                             // THE DOCK'S SHARES, WRITTEN FOR THE LAYOUT: each kid its cumulative share of its box and the box's count of dividers; the layout lays them on whole pixels at every size of the box (the .drow / .dcol rule), so nothing lays them again when the box moves
   for (const box of $("dock").querySelectorAll(".drow, .dcol")) {
-    const kids = [...box.children].filter(c => !c.className.startsWith("dsplit"));
-    layWhole(kids, kids.map(k => +k.dataset.share || 1), box.classList.contains("drow"));
+    const kids = [...box.children].filter(c => !c.className.startsWith("dsplit")), shares = kids.map(k => +k.dataset.share || 1), sum = shares.reduce((s, x) => s + x, 0);
+    let cum = 0;
+    kids.forEach((k, i) => { k.style.setProperty("--share-from", cum / sum); cum += shares[i]; k.style.setProperty("--share-to", i === kids.length - 1 ? 1 : cum / sum); k.style.setProperty("--dividers", kids.length - 1); });   // the last edge the box's end itself
   }
 }
-new ResizeObserver(() => { dockWhole(); }).observe(document.getElementById("dock"));   // the window or the bars above the dock moved its box: its splits laid again
 function renderDock() {
   const scrolled = [];                             // WHERE YOU WERE IN A LIST IS PANEL STATE: moving a node loses its scroll position (a browser fact), so every scrolled box is recorded before parking and restored after re-homing
   for (const el of $("dock").querySelectorAll("*")) { if (el.scrollTop > 0 || el.scrollLeft > 0) { scrolled.push([el, el.scrollTop, el.scrollLeft]); } }
