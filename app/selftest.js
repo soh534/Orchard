@@ -3279,9 +3279,13 @@
   await step("the page's now is a whole millisecond: with its clock moving, a live window widened before it asks in whole moments, each answered", async () => {
     let readings = 0, fracTicks = 0;
     const broken = [], realFetch = window.fetch, realClock = _clock, asks = [], wasView = { a: view.a, b: view.b, res: view.res }, wasTk = selectedTicker, tk = ID.AAPL;
+    const sk = [tk, "5m", ethSrv(), ""].join("|");
     let k = dates.length - 1;
-    while (k > 0 && Date.parse(dates[k]) - Date.parse(dates[k - 1]) < 3 * 864e5) { k--; }   // the newest trading day after a weekend
     try {
+      for (; k > 0; k--) {                                                   // THE DAY WHOSE STRETCH LANDS BARE ON ITS LEFT (2026-12-22: "the newest day after a weekend" widened only where the page's grid fell inside the weekend - on 2026-12-21 it fell on the Friday): the newest day whose stretch, as the page lays it with the clock at that day's end, begins after the day before it ended, so its first candle is the window's and the page widens it
+        clockSaid({ now: _calT.post[k], frozen: false }); setView({ a: _calT.pre[k], b: "live", period: null, res: "5m" }, true);
+        if (_stretchMs(sk)[0] >= _calT.post[k - 1]) { break; }
+      }
       window.fetch = function (u) {
         const p = realFetch.apply(this, arguments);
         if (typeof u === "string" && u.indexOf("/candles?") === 0 && u.indexOf("ticker=" + encodeURIComponent(tk)) > 0 && u.indexOf("res=5m") > 0) {
@@ -3313,7 +3317,7 @@
     const born = fracTicks > 0 && broken.length === 0;
     const ok = k > 0 && born && asks.length >= 2 && whole && asks.every(r => r.status === 200);
     log(ok, "the page's now is a whole millisecond: with its clock moving, a live window widened before it asks in whole moments, each answered",
-        "from " + (k > 0 ? dates[k] : "NO DAY AFTER A WEEKEND") + " · the now read at " + readings + " ticks, " + fracTicks + " with a fraction elapsed" + (fracTicks ? "" : " (NONE MET: NOTHING PROVEN)") + ", " + (broken.length ? broken.length + " NOT WHOLE, e.g. " + broken.slice(0, 2).join(", ") : "every one whole") + " · " + asks.length + " asks (" + (asks.length >= 2 ? "widened" : "NEVER WIDENED") + "): " + asks.map((r, i) => moments[i].join("..") + " " + r.status).join(", "));
+        "from " + (k > 0 ? dates[k] : "NO DAY WHOSE STRETCH BEGINS AFTER THE DAY BEFORE IT") + " · the now read at " + readings + " ticks, " + fracTicks + " with a fraction elapsed" + (fracTicks ? "" : " (NONE MET: NOTHING PROVEN)") + ", " + (broken.length ? broken.length + " NOT WHOLE, e.g. " + broken.slice(0, 2).join(", ") : "every one whole") + " · " + asks.length + " asks (" + (asks.length >= 2 ? "widened" : "NEVER WIDENED") + "): " + asks.map((r, i) => moments[i].join("..") + " " + r.status).join(", "));
   });
 
   // 15 — earnLine doctrine: every absence EXPLAINED (rigged records with known-by-construction output).
@@ -8788,12 +8792,12 @@
         });
         // 5c. THE STRIP'S BANDS AT THE SECOND SIZE lie from their stretch's first candle to its last: against the frames drawn from the same stretches and against the boxes' own fills (a band begins where a box does and, unless held, ends where one ends)
         _stripMerge = false; paint();
-        const W2 = drawn(), ia2 = Math.max(0, W2.bv.candleFrom(W2.a)), ib2 = Math.max(ia2, W2.bv.candleTo(W2.b)), vis2 = r2.st.filter(s_ => s_.b >= ia2 && s_.a <= ib2);
-        await until(() => { paint(); return bands().length === vis2.length && vis2.length > 0; }, 30000);
+        const W2 = drawn(), ia2 = Math.max(0, W2.bv.candleFrom(W2.a)), ib2 = Math.max(ia2, W2.bv.candleTo(W2.b)), vis2 = r2.st.filter(s_ => s_.b >= ia2 && s_.a <= ib2), banded2 = vis2.filter(s_ => s_.result != null);   // a band is a stretch's result over its candles: one begun since the last close known (no value yet, the newest) lays none
+        await until(() => { paint(); return bands().length === banded2.length && banded2.length > 0; }, 30000);
         const bs2 = bands(), fr2 = [...document.querySelectorAll("g.stretch")].map(g => g.querySelector("rect.stframe")), tb = [...document.querySelectorAll("#priceChart rect.tbox")].map(e => ({ x: +e.getAttribute("x"), r: +e.getAttribute("x") + +e.getAttribute("width") }));
         const bandBad = []; let bandWhole = 0;
         bs2.forEach((b_, i) => {
-          const s_ = vis2[i], f = fr2[i]; if (!s_ || !f) { bandBad.push("band " + i + " has no stretch or frame"); return; }
+          const s_ = banded2[i], f = fr2[i]; if (!s_ || !f) { bandBad.push("band " + i + " has no stretch or frame"); return; }
           const bx = +b_.getAttribute("x"), bw = +b_.getAttribute("width"), fx = +f.getAttribute("x"), fw = +f.getAttribute("width");
           if (Math.abs(bx + 1 - fx) > 0.6 || (fw > 2.01 && Math.abs(bx + bw - 1 - fx - fw) > 0.6)) { bandBad.push("band " + i + " at " + bx.toFixed(1) + "+" + bw.toFixed(1) + " is not under its frame " + fx.toFixed(1) + "+" + fw.toFixed(1)); }
           if (s_.a >= ia2 && s_.b + 1 <= ib2 && !s_.cut) {
@@ -8831,7 +8835,7 @@
         ok = ok && f1.bad.length === 0 && f1.count >= 4 && f2.bad.length === 0 && f2.count >= 4 && f2.count === f1.count && vals2.bad.length === 0 && vals2.counted > 20 && bandBad.length === 0 && bandWhole >= 2 && scroll.ok && end1.bad.length === 0 && end1.bites.length >= 1 && end1.ended >= 1 && end2.bad.length === 0 && end2.bites.length >= 1 && end2.ended >= 1;
         note += " · the line ends at its result, at " + SIZES[0] + ": " + end1.ended + " ended, " + end1.open + " open, apart " + JSON.stringify(end1.bad.slice(0, 3)) + ", biting (last value vs result) " + JSON.stringify(end1.bites.slice(0, 3)) + ", by the pane's scale alone " + JSON.stringify(end1.young) + "; at " + SIZES[1] + ": " + end2.ended + " ended, " + end2.open + " open, apart " + JSON.stringify(end2.bad.slice(0, 3)) + ", biting " + JSON.stringify(end2.bites.slice(0, 3)) + ", by the pane's scale alone " + JSON.stringify(end2.young)
           + " · by the boxes at " + SIZES[0] + ": " + f1.count + " stretches, apart " + JSON.stringify(f1.bad.slice(0, 3)) + "; at " + SIZES[1] + ": " + f2.count + ", apart " + JSON.stringify(f2.bad.slice(0, 3))
-          + " · the values at " + SIZES[1] + " " + vals2.counted + " candles (" + vals2.nones + " none), apart " + JSON.stringify(vals2.bad.slice(0, 3)) + " · its bands " + bs2.length + " of " + vis2.length + " (" + bandWhole + " whole in view), apart " + JSON.stringify(bandBad.slice(0, 3)) + " · scrolled: " + scroll.note;
+          + " · the values at " + SIZES[1] + " " + vals2.counted + " candles (" + vals2.nones + " none), apart " + JSON.stringify(vals2.bad.slice(0, 3)) + " · its bands " + bs2.length + " of " + banded2.length + " (" + bandWhole + " whole in view), apart " + JSON.stringify(bandBad.slice(0, 3)) + " · scrolled: " + scroll.note;
       } finally { _stripMerge = mergeWas; paint(); }
       return { ok, note };
     });
