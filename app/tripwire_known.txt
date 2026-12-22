@@ -14,9 +14,9 @@ app/selftest.js                          colour-literal    77
 app/selftest.js                          size-arg          93
 app/selftest.js                          size-compare       2
 app/selftest.js                          size-word         11
-app/serve.py                             day-api            9
-app/serve.py                             day-list           3
-app/serve.py                             day-word          11
+app/serve.py                             day-api            8
+app/serve.py                             day-list           2
+app/serve.py                             day-word           4
 app/serve.py                             size-arg           5
 app/size_rig.py                          size-arg           5
 app/supervisor.py                        colour-literal    24

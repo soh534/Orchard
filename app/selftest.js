@@ -1102,9 +1102,46 @@
     const ipoRows = () => [...$("eventspane").querySelectorAll(".erow")].filter(r => { const b = r.querySelector("span"); return b && b.textContent.trim() === "IPO"; }).length;   // COUNT real IPO .erow rows — the old /IPO/ substring matched the section label even with ZERO rows, so the empty-list bug it exists for (SK-hynix pagination) passed
     const tEv = Date.now();
     await until(() => !!evFeed(), 180000);   // wait for the feed to actually LAND (not "loading IPOs + dividends…") - three minutes: a fresh verify instance fetches it cold from Polygon (the desktop's gate; 60 s was not enough on 2026-09-28 14:08 UTC with the US session open)
-    const E = evFeed(), declared = (E && E.ipos) ? E.ipos.length : 0, rendered = ipoRows();
-    const ok = !!E && !E.err && (declared === 0 || rendered > 0);   // the BUG: feed HAS ipos but none render (dropped). A genuinely empty upcoming-IPO feed is not a bug -> don't false-fail on it.
-    log(ok, "events: IPO rows present", !E ? "feed never landed in " + Math.round((Date.now() - tEv) / 1000) + " s (still fetching=" + !!(_evS.at() && _evS.at().loading) + "; pane: '" + $("eventspane").textContent.replace(/\s+/g, " ").trim().slice(0, 100) + "')" : declared + " IPOs declared · " + rendered + " rendered" + (declared > 0 && rendered === 0 ? " — RENDER DROPPED THEM" : "") + (E.err ? " · feed error: " + E.err : ""));
+    const E = evFeed(), answered = !!E && Array.isArray(E.ipos), declared = answered ? E.ipos.length : 0, rendered = ipoRows();   // A SOURCE'S ANSWER IS ITS ROWS OR WHY IT GAVE NONE (2026-12-22): a refused IPO source is no empty one
+    const ok = !!E && !E.err && answered && (declared === 0 || rendered > 0);   // the BUG: feed HAS ipos but none render (dropped). A genuinely empty upcoming-IPO feed is not a bug -> don't false-fail on it.
+    log(ok, "events: IPO rows present", !E ? "feed never landed in " + Math.round((Date.now() - tEv) / 1000) + " s (still fetching=" + !!(_evS.at() && _evS.at().loading) + "; pane: '" + $("eventspane").textContent.replace(/\s+/g, " ").trim().slice(0, 100) + "')" : !answered && !E.err ? "the IPO source refused: " + (E.ipos && E.ipos.error) + " - nothing to judge the rows by" : declared + " IPOs declared · " + rendered + " rendered" + (declared > 0 && rendered === 0 ? " — RENDER DROPPED THEM" : "") + (E.err ? " · feed error: " + E.err : ""));
+  });
+
+  // A SOURCE'S ANSWER IS ITS ROWS OR WHY IT GAVE NONE (2026-12-22): the page given a reply whose earnings source refused shows the
+  // source's own words in the pane, never "nothing scheduled"; given one whose sources answered nothing it says nothing is scheduled;
+  // given rows it lists them.
+  await step("events: a refused source says why in the events pane, one that answered nothing says nothing scheduled", async () => {
+    const NAME = "events: a refused source says why in the events pane, one that answered nothing says nothing scheduled";
+    const fetch0 = window.fetch, dockWas = { ..._dockOpen }, univWas = $("evUniv").value;
+    const WHY = "rig.example answered HTTP 403 Forbidden (asked for the calendar of the rig)";
+    const forget = () => { _dockOpen.events = false; flush(); for (const k of Object.keys(_evS.map)) { delete _evS.map[k]; } _evS.seq++; };   // the panel closed and its schedule forgotten: opened again, its need asks anew
+    const serve = reply => {
+      forget();
+      window.fetch = (u, o) => String(typeof u === "string" ? u : u.url).startsWith("/events") ? Promise.resolve(new Response(JSON.stringify(reply), { headers: { "Content-Type": "application/json" } })) : fetch0(u, o);
+      _dockOpen.events = true; _dockFocusPanel = "events"; flush();
+    };
+    const body = () => { paint(); return $("eventsBody").textContent.replace(/\s+/g, " "); };
+    let ok = false, note = "";
+    try {
+      if (!await showPanel("dockEvents", "eventspane")) { throw new Error("panel would not show"); }
+      $("evUniv").value = "market";
+      serve({ macro: [], earnings: { error: WHY }, ipos: [], divs: [] });
+      const refused = await until(() => body().includes("confirmed earnings could not be read: " + WHY), 10000), refusedNotNothing = !body().includes("nothing scheduled");
+      const seenRefused = body().slice(0, 160);
+      serve({ macro: [], earnings: [], ipos: [], divs: [] });
+      const empty = await until(() => body().includes("nothing scheduled in the next 45 days"), 10000), emptyNoWhy = !body().includes("could not be read");
+      serve({ macro: [], earnings: [{ t: "ZZRIG", date: _nyLabel.format(nowState()), time: "" }], ipos: [], divs: [] });
+      const rows = await until(() => body().includes("ZZRIG earnings"), 10000), rowsNoWhy = !body().includes("could not be read") && !body().includes("nothing scheduled");
+      ok = refused && refusedNotNothing && empty && emptyNoWhy && rows && rowsNoWhy;
+      note = "refused: the source's words shown=" + refused + ", not 'nothing scheduled'=" + refusedNotNothing + " (" + JSON.stringify(seenRefused) + ") · answered nothing: 'nothing scheduled' shown=" + empty + ", no refusal=" + emptyNoWhy + " · answered rows: listed=" + rows + ", alone=" + rowsNoWhy;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      forget();
+      window.fetch = fetch0;
+      $("evUniv").value = univWas; Object.assign(_dockOpen, dockWas); paint();
+      if (_dockOpen.events) { await until(() => { paint(); return !!evFeed(); }, 30000); }   // the panel open again asks its own schedule anew: landed before the next step, so no ask of this step's is still on its way
+    }
+    log(ok, NAME, note);
   });
 
   // 10 — List: every metric × S&P must render rows (or its own loud explainer, never a silent blank)
@@ -13810,6 +13847,7 @@
         const d = evFeed();
         if (!d) { throw new Error("the page's schedule never landed"); }
         if (d.err) { throw new Error(d.err); }
+        if (!Array.isArray(d.earnings)) { throw new Error("the earnings source refused, so nothing is known of the window (not the quiet weeks): " + (d.earnings && d.earnings.error)); }   // A SOURCE'S ANSWER IS ITS ROWS OR WHY IT GAVE NONE (2026-12-22)
         const today = _nyLabel.format(instanceNow()), end = new Date(instanceNow() + 45 * 86400e3).toISOString().slice(0, 10);
         const ids = new Set(stocks.map(s => s.t)), rows = (d.earnings || []).filter(r => r.id && ids.has(r.id) && r.date >= today && r.date <= end);
         const stamped = (d.earnings || []).filter(r => r.id).length, total = (d.earnings || []).length;

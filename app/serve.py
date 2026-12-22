@@ -3289,78 +3289,12 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         # ~13k names -> slim rows for the treemap's "today · LIVE" window. In-memory cache
         # 55s so the browser can poll every minute without burning API calls.
         if self.path.startswith("/events"):
-            import datetime as _dt
-            import polygon_fetch as pf
-            from paths import CACHE_ROOT                     # by name: the handler imports paths further down, which would make `paths` its own local here
-            cf = CACHE_ROOT / "events.json"            # THE EVENTS FEED IS THE MACHINE'S (2026-10-31): one day cache for the machine, beside the other fact caches (it lived in each checkout's app folder)
-            today = XT.today()                               # the exchange calendar's today (a fixed UTC-4 was an hour off half the year)
+            import events as _ev                      # the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx): viz/macro.json + the calendar, each row a moment - the panel lists, computes nothing
+            import dataset_query as _dq
             try:
-                cached = fileio.read_json(cf) if cf.exists() else None
-                if cached is not None and int(fileio.stat(cf).st_mtime * 1e9) > XT.now_ns():   # THE INSTANCE'S MOMENT BOUNDS EVERY READ: the feed was written after this instance's now - learned after it, none of it is known here
-                    cached = None
-                if XT.frozen():                              # THE FROZEN WORLD: the feed as it stands, never fetched (no cache = no rows)
-                    cached = cached or {"ipos": [], "divs": [], "earnings": []}
-                elif not cached or cached.get("date") != today or "earnings" not in cached:
-                    key = pf.key()
-
-                    def _ipo_pages(url, cap=4):      # the calendar is PAGINATED — a single page misses dated listings (the SK-hynix bug: default order front-loads hundreds of undated SPAC pendings)
-                        rows = []
-                        for _ in range(cap):
-                            if not url:
-                                break
-                            d = pf.get(url, key)
-                            rows.extend(d.get("results", []) or [])
-                            url = d.get("next_url")
-                        return rows
-                    dated = _ipo_pages(f"https://api.polygon.io/vX/reference/ipos?listing_date.gte={today}&order=asc&sort=listing_date&limit=250")
-                    tba = [r for r in _ipo_pages("https://api.polygon.io/vX/reference/ipos?ipo_status=pending&limit=250")
-                           + _ipo_pages("https://api.polygon.io/vX/reference/ipos?ipo_status=rumor&limit=250")
-                           if not r.get("listing_date")]
-                    tba.sort(key=lambda r: -(r.get("total_offer_size") or 0))   # undated pipeline: biggest offers first — the viz caps the TBA tail, so the SK-hynix-sized ones must lead
-                    ipos, seen_ipo = [], set()
-                    for r in dated + tba:
-                        tk = (r.get("ticker") or "").split(" ")[0]              # "SKHY V" -> SKHY (when-issued suffix)
-                        if not tk or tk in seen_ipo:
-                            continue
-                        seen_ipo.add(tk)
-                        ipos.append({"t": tk, "name": (r.get("issuer_name") or "")[:48], "date": r.get("listing_date"),
-                                     "status": (r.get("ipo_status") or "").lower(), "lo": r.get("lowest_offer_price"), "hi": r.get("highest_offer_price")})
-                    import watchlist as _wl
-                    names = _wl.names()
-                    divs = []
-                    for tk in names:                 # one small call per name, once per day
-                        try:
-                            dd = pf.get(f"https://api.polygon.io/v3/reference/dividends?ticker={tk.replace('-', '.')}"
-                                         f"&ex_dividend_date.gte={today}&limit=2&sort=ex_dividend_date&order=asc", key)
-                            for r in dd.get("results", []) or []:
-                                divs.append({"t": tk, "date": r.get("ex_dividend_date"), "amt": r.get("cash_amount"), "pay": r.get("pay_date")})
-                        except Exception:
-                            pass
-                    import time as _time, urllib.request as _ur   # CONFIRMED upcoming earnings from Nasdaq's public calendar (no key). One call per weekday over the panel's 45-day window, day-cached like the rest. Real announced dates only — no estimation.
-                    _UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Accept": "application/json"}
-                    earnings, d0 = [], _dt.date.fromisoformat(today)
-                    for _k in range(45):
-                        _d = d0 + _dt.timedelta(days=_k)
-                        if _d.weekday() >= 5:                     # skip weekends — the market's closed, no reports
-                            continue
-                        try:
-                            _rows = (json.loads(_ur.urlopen(_ur.Request(
-                                f"https://api.nasdaq.com/api/calendar/earnings?date={_d.isoformat()}", headers=_UA), timeout=20).read()).get("data") or {}).get("rows") or []
-                            for _r in _rows:
-                                _sym = (_r.get("symbol") or "").upper().replace(".", "-").replace("/", "-")   # BRK.B -> BRK-B to match our universe
-                                _t = _r.get("time") or ""
-                                if _sym:
-                                    earnings.append({"t": _sym, "date": _d.isoformat(),
-                                                     "time": "bmo" if "pre-market" in _t else ("amc" if "after-hours" in _t else "")})
-                            _time.sleep(0.25)
-                        except Exception:
-                            pass
-                    cached = {"date": today, "ipos": ipos, "divs": divs, "earnings": earnings}
-                    fileio.write_json(cf, cached)
-                import events as _ev                      # the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx): viz/macro.json + the calendar, each row a moment - the panel lists, computes nothing
-                import dataset_query as _dq
-                with_id = lambda rows: [dict(r, id=_dq.holder_of(r.get("t") or "")) for r in rows]   # THE EVENTS FEED IS RESOLVED AT THE EDGE (2026-10-29): a ticker is not a security - each row names the id of the security holding its symbol today (None: no security holds it), so the page filters and charts by id
-                body = json.dumps({**cached, "earnings": with_id(cached.get("earnings") or []), "divs": with_id(cached.get("divs") or []), "macro": _ev.macro_schedule(XT.now_ns())}).encode()
+                fed = _events_served(XT.now_ns(), XT.frozen())
+                with_id = lambda a: [dict(r, id=_dq.holder_of(r.get("t") or "")) for r in a] if isinstance(a, list) else a   # THE EVENTS FEED IS RESOLVED AT THE EDGE (2026-10-29): a ticker is not a security - each row names the id of the security holding its symbol today (None: no security holds it), so the page filters and charts by id; a source's refusal travels untouched
+                body = json.dumps({**fed, "earnings": with_id(fed["earnings"]), "divs": with_id(fed["divs"]), "macro": _ev.macro_schedule(XT.now_ns())}).encode()
                 self._reply(body, code=200)
             except Exception as e:
                 self._error(e)
@@ -4123,6 +4057,169 @@ def _writes_selftest(chk):
         (sorted(named & set(unread)), sorted({r_ for r_, w_ in real.items() if w_.read} - named), called))
 
 
+def _vendor_get(url):
+    import polygon_fetch as pf
+    return pf.get(url, pf.key())
+
+
+def _calendar_get(url):
+    import urllib.request as _ur
+    return json.loads(_ur.urlopen(_ur.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Accept": "application/json"}), timeout=20).read())
+
+
+def _watched():
+    import watchlist as _wl
+    return _wl.names()
+
+
+def _events_feed(at, vendor_get=_vendor_get, calendar_get=_calendar_get, names=_watched, pause=0.25):
+    """THE EVENTS PANEL'S FEED, asked of its sources at the moment `at` (ns): {at, ipos, divs, earnings} - each source's rows or its
+    refusal (events.answer: a source's answer is its rows or why it gave none, never one for the other; a source asked in parts gives
+    its rows only when every part answered). The sources are asked by the exchange-time calendar label of `at` (XT.wall), their own
+    word. vendor_get / calendar_get: url -> the parsed reply; names: () -> the watched names (a rig gives its own: no ask leaves the machine)."""
+    import datetime as _dt
+    import events as _ev
+    on = XT.wall(at)[:10]
+
+    def _ipos():
+        def _ipo_pages(url, cap=4):      # the calendar is PAGINATED — a single page misses dated listings (the SK-hynix bug: default order front-loads hundreds of undated SPAC pendings)
+            rows = []
+            for _ in range(cap):
+                if not url:
+                    break
+                d = _ev.part("the IPO calendar", lambda u=url: vendor_get(u))
+                rows.extend(d.get("results", []) or [])
+                url = d.get("next_url")
+            return rows
+        listed = _ipo_pages(f"https://api.polygon.io/vX/reference/ipos?listing_date.gte={on}&order=asc&sort=listing_date&limit=250")
+        tba = [r for r in _ipo_pages("https://api.polygon.io/vX/reference/ipos?ipo_status=pending&limit=250")
+               + _ipo_pages("https://api.polygon.io/vX/reference/ipos?ipo_status=rumor&limit=250")
+               if not r.get("listing_date")]
+        tba.sort(key=lambda r: -(r.get("total_offer_size") or 0))   # undated pipeline: biggest offers first — the viz caps the TBA tail, so the SK-hynix-sized ones must lead
+        ipos, seen_ipo = [], set()
+        for r in listed + tba:
+            tk = (r.get("ticker") or "").split(" ")[0]              # "SKHY V" -> SKHY (when-issued suffix)
+            if not tk or tk in seen_ipo:
+                continue
+            seen_ipo.add(tk)
+            ipos.append({"t": tk, "name": (r.get("issuer_name") or "")[:48], "date": r.get("listing_date"),
+                         "status": (r.get("ipo_status") or "").lower(), "lo": r.get("lowest_offer_price"), "hi": r.get("highest_offer_price")})
+        return ipos
+
+    def _divs():
+        divs = []
+        for tk in names():                 # one small call per name, once per calendar label
+            dd = _ev.part("the dividends of " + tk, lambda tk=tk: vendor_get(f"https://api.polygon.io/v3/reference/dividends?ticker={tk.replace('-', '.')}"
+                                                                           f"&ex_dividend_date.gte={on}&limit=2&sort=ex_dividend_date&order=asc"))
+            for r in dd.get("results", []) or []:
+                divs.append({"t": tk, "date": r.get("ex_dividend_date"), "amt": r.get("cash_amount"), "pay": r.get("pay_date")})
+        return divs
+
+    def _earnings():                       # CONFIRMED upcoming earnings from Nasdaq's public calendar (no key). One call per weekday over the panel's 45-day window, kept like the rest. Real announced dates only — no estimation.
+        import time as _time
+        earnings, m0 = [], XT.moment(at)
+        for _k in range(45):
+            m = m0 + _dt.timedelta(_k)              # the wall clock moved on by whole calendar steps (aware arithmetic keeps the wall clock across a clock change)
+            if m.weekday() >= 5:                    # skip weekends — the market's closed, no reports
+                continue
+            label = m.strftime("%Y-%m-%d")
+            _rows = ((_ev.part("the calendar of " + label, lambda label=label: calendar_get(f"https://api.nasdaq.com/api/calendar/earnings?date={label}")) or {}).get("data") or {}).get("rows") or []
+            for _r in _rows:
+                _sym = (_r.get("symbol") or "").upper().replace(".", "-").replace("/", "-")   # BRK.B -> BRK-B to match our universe
+                _t = _r.get("time") or ""
+                if _sym:
+                    earnings.append({"t": _sym, "date": label,
+                                     "time": "bmo" if "pre-market" in _t else ("amc" if "after-hours" in _t else "")})
+            _time.sleep(pause)
+        return earnings
+    return {"at": at, "ipos": _ev.answer(_ipos), "divs": _ev.answer(_divs), "earnings": _ev.answer(_earnings)}
+
+
+def _events_served(now, frozen, ask=_events_feed):
+    """THE FEED AS THIS INSTANCE KNOWS IT at its moment `now` (ns): the machine's cache (THE EVENTS FEED IS THE MACHINE'S, 2026-10-31)
+    when it was asked under the calendar label of `now` and learned by `now`; on a frozen world the cache as it stands, never asked -
+    and with none, every source says it is not held here (never nothing scheduled); else asked again and kept, refusals and all."""
+    import events as _ev
+    cf = _ev.feed_path()
+    kept = fileio.read_json(cf) if cf.exists() else None
+    if kept is not None and int(fileio.stat(cf).st_mtime * 1e9) > now:   # THE INSTANCE'S MOMENT BOUNDS EVERY READ: the feed was written after this instance's now - learned after it, none of it is known here
+        kept = None
+    if frozen:
+        return kept or {"at": None, **_ev.not_held("not held in this world: no events feed was kept on this machine by its moment")}
+    if kept is not None and XT.wall(kept["at"])[:10] == XT.wall(now)[:10]:
+        return kept
+    kept = ask(now)
+    fileio.write_json(cf, kept)
+    return kept
+
+
+def _events_rig(chk):
+    """A SOURCE'S ANSWER IS ITS ROWS OR WHY IT GAVE NONE (2026-12-22), by fakes - no ask leaves the machine: a source that refuses answers
+    its host and status under its key, one that answered nothing an empty list, one with rows its rows; a part refused is the source's
+    answer; the cache keeps all three as they were and gives them back untouched."""
+    import io
+    import shutil
+    import urllib.error
+    import events as _ev
+    import scratch as _scr_e
+    import paths as _pt_e
+
+    def refusing(url):
+        raise urllib.error.HTTPError(url, 403, "Forbidden", {}, io.BytesIO(b""))
+    vendor = lambda url: ({"results": [{"ticker": "ZZ V", "issuer_name": "Zed", "listing_date": "2026-12-23", "ipo_status": "Pending"}]} if "/ipos" in url
+                          else {"results": [{"ex_dividend_date": "2026-12-24", "cash_amount": 0.5}]})
+    rows_cal = lambda url: {"data": {"rows": [{"symbol": "BRK.B", "time": "time-pre-market"}]}}
+    at = XT.inst(__import__("datetime").datetime(2026, 12, 22, 10, 0, tzinfo=XT.ET))   # a Tuesday morning, exchange time
+    a = _events_feed(at, vendor, refusing, lambda: ["AA"], pause=0)
+    chk("events: a refusing source answers its host and status under its key, never an empty list",
+        a["earnings"] == {"error": "api.nasdaq.com answered HTTP 403 Forbidden (asked for the calendar of 2026-12-22)"}, a["earnings"])
+    chk("events: ...beside it the sources that answered give their rows",
+        a["ipos"] == [{"t": "ZZ", "name": "Zed", "date": "2026-12-23", "status": "pending", "lo": None, "hi": None}] and a["divs"] == [{"t": "AA", "date": "2026-12-24", "amt": 0.5, "pay": None}], (a["ipos"], a["divs"]))
+    b = _events_feed(at, vendor, lambda url: {"data": {"rows": []}}, lambda: [], pause=0)
+    chk("events: a source that answered nothing gives an empty list, no refusal", b["earnings"] == [] and b["divs"] == [], b)
+    asked = []
+    c = _events_feed(at, vendor, lambda url: (asked.append(url), rows_cal(url))[1], lambda: [], pause=0)
+    chk("events: a source that answered rows gives them, one ask per weekday of the window", len(asked) == 33 and len(c["earnings"]) == 33 and c["earnings"][0] == {"t": "BRK-B", "date": "2026-12-22", "time": "bmo"}, (len(asked), c["earnings"][:1]))
+    seen = []
+
+    def second_refused(url):
+        seen.append(url)
+        if len(seen) == 2:
+            raise ConnectionResetError("reset by peer")
+        return rows_cal(url)
+    d = _events_feed(at, vendor, second_refused, lambda: [], pause=0)
+    chk("events: a part refused is the source's answer - the rows before it are not shown as the whole, no later part is asked",
+        d["earnings"] == {"error": "ConnectionResetError: reset by peer (asked for the calendar of 2026-12-23)"} and len(seen) == 2, (d["earnings"], len(seen)))
+
+    def nokey(url):
+        raise RuntimeError("POLYGON_API_KEY is not given")
+    e = _events_feed(at, nokey, lambda url: {"data": {"rows": []}}, lambda: ["AA"], pause=0)
+    chk("events: the vendor's failure refuses each of its sources in its words; the calendar's empty answer stands",
+        e["ipos"] == {"error": "RuntimeError: POLYGON_API_KEY is not given (asked for the IPO calendar)"} and e["divs"] == {"error": "RuntimeError: POLYGON_API_KEY is not given (asked for the dividends of AA)"} and e["earnings"] == [], e)
+    was = _pt_e.CACHE_ROOT
+    td = Path(_scr_e.folder(prefix="orchard-events-rig-"))
+    try:
+        _pt_e.CACHE_ROOT = td
+        late = at + 10 ** 12                                # a quarter of an hour on: the same calendar label, after the cache was written
+        first = _events_served(late, False, ask=lambda t: {**a, "at": t, "divs": []})
+        kept = fileio.read_json(_ev.feed_path())
+
+        def again(t):
+            raise AssertionError("asked again")
+        back = _events_served(late, False, ask=again)
+        chk("events: the cache keeps the refusal, the empty list and the rows as they were, and gives them back so",
+            first == kept == back and kept["earnings"] == a["earnings"] and kept["divs"] == [] and kept["ipos"] == a["ipos"], kept)
+        chk("events: ...a frozen world reads the kept feed as it stands", _events_served(late, True, ask=again) == kept)
+        _ev.feed_path().unlink()
+        fileio.write_json(td / "events.json", {"ipos": [], "divs": [], "earnings": []})
+        gone = _events_served(late, True, ask=again)
+        chk("events: a frozen world holding no feed (the old file of lists is no one's) says so at every source, never nothing scheduled",
+            all(_ev.refusal(gone[s]) for s in _ev.SOURCES), gone)
+    finally:
+        _pt_e.CACHE_ROOT = was
+        shutil.rmtree(td, ignore_errors=True)
+
+
 def _selftest():
     """KEPT CONNECTIONS (2026-10-02): every kind of reply the server gives arrives whole on ONE kept connection - a json reply, the
     heartbeat's bodiless 204, the redirect, a POST with a body (read before its reply), a POST's 404, a static file - and the server
@@ -4143,6 +4240,7 @@ def _selftest():
     _one_door_selftest(chk)
     _writes_selftest(chk)
     _owned_ask_rig(chk)
+    _events_rig(chk)
     import fileio as _fio_f
     import kept as _kp_f
     import world as _w_f
