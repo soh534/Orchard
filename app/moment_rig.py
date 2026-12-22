@@ -154,7 +154,7 @@ def moments(end_ms):
 
 def stores_newest():
     """The moment each store beside the candles and the world learned its newest fact (ns): the guidance cache (an entry born with its
-    announcement, fundq.born) and the events feed (when it was written)."""
+    announcement, fundq.born) and the events feed (each list when it was asked)."""
     import fundq
     import fileio
     import paths
@@ -168,9 +168,9 @@ def stores_newest():
     if births:
         out["guidance"] = max(births)
     import events
-    ev = events.feed_path()                          # the events feed's cache (library/events.py: its one name)
-    if ev.exists():
-        out["events"] = int(fileio.stat(ev).st_mtime * 1e9)
+    asked = events.learned(events.held())            # each list's own moment (library/events.py: what the machine holds of the feed)
+    if asked:
+        out["events"] = max(asked)
     return out
 
 
@@ -211,15 +211,6 @@ def filed_between(early_ms, end_ms):
     return tuple(x for x in (quarter_between(early_ms, end_ms), guidance_between(early_ms, end_ms)) if x is not None)
 
 
-def written_between(files, early_ms, end_ms):
-    """The first of `files` written between EARLY and the world's end (its name), or None."""
-    import fileio
-    for f in files:
-        if early_ms * 1_000_000 < int(fileio.stat(f).st_mtime * 1e9) <= end_ms * 1_000_000:
-            return f.name
-    return None
-
-
 def _world_between(early_ms, end_ms):
     import dataset_query as dq
     import exchange_time as XT
@@ -249,8 +240,9 @@ def _labels_between(early_ms, end_ms):
 
 def _feed_between(early_ms, end_ms):
     import events
-    ev = events.feed_path()
-    return written_between([ev] if ev.exists() else [], early_ms, end_ms)
+    import exchange_time as XT
+    asked = [t for t in events.learned(events.held(end_ms * 1_000_000)) if t > early_ms * 1_000_000]
+    return ("a list asked %s" % XT.wall(max(asked))) if asked else None
 
 
 PROBES = {"the world": _world_between, "the world's labels": _labels_between, "the quarters": quarter_between, "the guidance": guidance_between,   # a store -> what of it was born
@@ -567,15 +559,14 @@ def rule_rig(log=print):
         paths.CACHE_ROOT, paths.EARN = td, td / "earn"
         (td / "guid").mkdir()
         (td / "earn").mkdir()
-        ev, gf = __import__("events").feed_path(), td / "guid" / "ZZ.json"
-        fileio.write_json(ev, {"at": end * 1_000_000})
+        gf = td / "guid" / "ZZ.json"
         fileio.write_json(gf, {label(end): {"action": "raise"}})
         holder_was = __import__("dataset_query").holder_of
         __import__("dataset_query").holder_of = lambda tk: tk + "@2018-01-02"
         try:
             for name, at_ms in (("in", (early + end) // 2), ("before", early - 1_000_000)):
-                for f in (ev, gf):
-                    os.utime(f, (at_ms / 1e3, at_ms / 1e3))
+                fileio.write_json(__import__("events").feed_path(), {"earnings": {"lists": {"a": {"at": at_ms * 1_000_000, "rows": []}, "b": {"at": (end + 1) * 1_000_000, "rows": []}}, "refused": None}})   # each list its own moment: the one asked after END is no fact of the stretch
+                os.utime(gf, (at_ms / 1e3, at_ms / 1e3))
                 for route, kind, shown, hidden in (("/events", "schedule", {"at": end * 1_000_000}, {"at": (early - 86_400_000) * 1_000_000}),
                                                    ("/guidance", "data", {"t": "ZZ@2018-01-02", "g": {label(end): {"action": "raise"}}}, {"t": "ZZ@2018-01-02", "g": {}})):
                     held = PROBES[STORE[route]](early, end)
