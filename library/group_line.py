@@ -76,6 +76,13 @@ def _mean_ratio(num, den, ok):
     return np.where(cnt >= 2, r.sum(axis=0) / np.maximum(cnt, 1), np.nan)
 
 
+def is_group(n):
+    """WHETHER n NAMES ARE A GROUP: whether a line can be made of them, asked of the line's own arithmetic (_mean_ratio over n members, every
+    one priced) - so an asker writes no number of its own, and what it offers is what has a line."""
+    one = np.ones((int(n), 1))
+    return bool(np.isfinite(_mean_ratio(one, one, one > 0))[0])
+
+
 AVGS = ("rebal", "members", "hold")                    # A GROUP'S AVERAGING (2026-11-02): rebalanced each candle, rebalanced when its members change, bought and held
 
 
