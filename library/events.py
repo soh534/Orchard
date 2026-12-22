@@ -187,6 +187,85 @@ def macro_schedule(now):
     return ev
 
 
+# ---------------------------------------------------------------- the feed's sources (Events panel) ----------
+# A SOURCE'S ANSWER IS ITS ROWS OR WHY IT GAVE NONE (2026-12-22): each source of the panel's feed (the vendor's IPO calendar, the
+# vendor's dividends of the watched names, the public earnings calendar) is asked once a day; what it gave is its rows (a list, empty
+# when it has nothing scheduled) or the reason it gave none (said.refused: {"error": why}, in the source's own words - its host and
+# its HTTP status). The two are never the same value: a failure is born where the ask fails, kept in the day cache beside the other
+# sources' rows, sent in the reply untouched and shown at the panel. A source asked in parts (a name, a weekday) gives its rows only
+# when every part answered: the first part refused is the source's answer, so a list is never shown as whole while missing a part.
+# The asks themselves are the server's (serve.py _events_feed); this is the one definition of what a source answered.
+
+import said as _said
+import urllib.error
+from urllib.parse import urlsplit
+
+FEED = "events_sources.json"                               # THE FEED'S DAY CACHE, in the machine's cache folder: each source's rows or its refusal (the file of lists alone, events.json, could not tell them apart and is no one's)
+SOURCES = ("ipos", "divs", "earnings")                     # the feed's sources, by the key each answers under
+
+
+def feed_path():
+    """Where the machine keeps the feed (paths.CACHE_ROOT, asked at the call: a rig moves it)."""
+    return paths.CACHE_ROOT / FEED
+
+
+class Refused(Exception):
+    """An ask a source refused, in words already said (the part it was asked for named)."""
+
+
+def why(ex):
+    """The source's own words for a failed ask: the host and the HTTP status it answered, or why it could not be asked."""
+    if isinstance(ex, Refused):
+        return str(ex)
+    if isinstance(ex, urllib.error.HTTPError):
+        return "%s answered HTTP %s %s" % (urlsplit(ex.url or "").netloc or "the source", ex.code, ex.reason or "")
+    if isinstance(ex, urllib.error.URLError):
+        return "the source could not be reached: %s" % (ex.reason,)
+    return "%s: %s" % (type(ex).__name__, str(ex)[:200])
+
+
+def part(label, ask):
+    """One part of a source (a name, a weekday): its reply, or Refused naming the part it was asked for."""
+    try:
+        return ask()
+    except Exception as ex:
+        raise Refused("%s (asked for %s)" % (why(ex), label)) from ex
+
+
+def answer(ask):
+    """ONE SOURCE'S ANSWER: ask() -> its rows (a list), or the refusal saying why it gave none."""
+    try:
+        rows = ask()
+    except Exception as ex:
+        return _said.refused(why(ex))
+    if not isinstance(rows, list):
+        return _said.refused("the source answered %s, not a list of rows" % type(rows).__name__)
+    return rows
+
+
+def refusal(a):
+    """Why a source gave no rows, or None when it gave its rows (an empty list: nothing scheduled)."""
+    return None if isinstance(a, list) else a.get(_said.KEY)
+
+
+def not_held(words):
+    """The feed of an instance that holds none and may not ask: every source says why it is not known here."""
+    return {s: _said.refused(words) for s in SOURCES}
+
+
+def _sources_selftest(chk):
+    import io
+
+    def refusing():
+        raise urllib.error.HTTPError("https://api.nasdaq.com/api/calendar/earnings?x=1", 403, "Forbidden", {}, io.BytesIO(b""))
+    chk("a refusing source answers its host and status, never an empty list", answer(refusing) == {"error": "api.nasdaq.com answered HTTP 403 Forbidden"}, answer(refusing))
+    chk("...a refused part names the part", answer(lambda: part("the calendar of x", refusing)) == {"error": "api.nasdaq.com answered HTTP 403 Forbidden (asked for the calendar of x)"})
+    chk("a source with nothing answers an empty list, which is no refusal", answer(lambda: []) == [] and refusal([]) is None)
+    chk("a source's rows are its answer", answer(lambda: [{"t": "A"}]) == [{"t": "A"}] and refusal([{"t": "A"}]) is None)
+    chk("an answer that is no list of rows is refused, never read as nothing", refusal(answer(lambda: None)) == "the source answered NoneType, not a list of rows")
+    chk("a feed not held refuses every source", all(refusal(v) == "w" for v in not_held("w").values()) and set(not_held("w")) == set(SOURCES))
+
+
 def _selftest():
     """The macro moments by hand: a release at its published hour, a Sunday decision at its own moment, an expiration at the session's
     close (the third Friday; the session before it when that Friday is a holiday), a month's last session, Russell's Friday; the lines
@@ -220,6 +299,7 @@ def _selftest():
     chk("an event says what it is, never how it is drawn: every line and every row names its kind, none a colour (the page's, by its scheme)",
         lines and all(set(e) == {"at", "kind", "letter", "label"} and e["kind"] in kinds for e in lines)
         and sch and all("color" not in r and r["kind"] in kinds for r in sch), (lines[:2], sch[:2]))
+    _sources_selftest(chk)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

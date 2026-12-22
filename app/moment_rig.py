@@ -17,7 +17,7 @@ it is:
             itself names is its own words, not a fact
   calendar  the exchange's calendar laid over a stretch: its sessions are known ahead, so its moments are not facts learned later
   schedule  announced events (earnings, listings, the macro schedule): their dates lie ahead by nature; what may not lie after the
-            instance's moment is when the feed was learned (its "date")
+            instance's moment is when the feed was learned (its "at", the moment its sources were asked)
   state     the process's own state or a definition (saved lines, a menu, a job's progress): no moment of the market
   account   the books and the broker's account as they stand now: never asked here (asking calls the broker)
 
@@ -167,7 +167,8 @@ def stores_newest():
         births += [fundq.born(at.get(k), {"_learned": learned}) for k in fileio.read_json(f)]
     if births:
         out["guidance"] = max(births)
-    ev = paths.CACHE_ROOT / "events.json"
+    import events
+    ev = events.feed_path()                          # the events feed's cache (library/events.py: its one name)
     if ev.exists():
         out["events"] = int(fileio.stat(ev).st_mtime * 1e9)
     return out
@@ -247,8 +248,8 @@ def _labels_between(early_ms, end_ms):
 
 
 def _feed_between(early_ms, end_ms):
-    import paths
-    ev = paths.CACHE_ROOT / "events.json"
+    import events
+    ev = events.feed_path()
     return written_between([ev] if ev.exists() else [], early_ms, end_ms)
 
 
@@ -425,9 +426,9 @@ def run(log=print, keep=None, against=None, only=None):
                         if name != "EARLY" or kind not in ("data", "schedule"):
                             continue
                         if kind == "schedule":
-                            learned = (json.loads(body) if code == 200 else {}).get("date")
-                            if learned is not None and learned > XT.wall((at - 1) * 1_000_000)[:10]:
-                                leaks.setdefault(route, []).append("%s -> learned %s, after the moment" % (path, learned))
+                            learned = (json.loads(body) if code == 200 else {}).get("at")
+                            if learned is not None and learned > at * 1_000_000:
+                                leaks.setdefault(route, []).append("%s -> learned %s, after the moment" % (path, XT.wall(learned)))
                             continue
                         by.setdefault(grp, {})[tw] = (t_, body)
                         try:
@@ -537,9 +538,9 @@ def proves(route, kind, replies, early_ms):
         except Exception:
             continue
         if kind == "schedule":
-            learned = obj.get("date") if isinstance(obj, dict) else None
-            if learned is not None and learned > XT.wall(early_ms * 1_000_000)[:10]:
-                return "%s (learned %s on the world's end)" % (path[:90], learned)
+            learned = obj.get("at") if isinstance(obj, dict) else None
+            if learned is not None and learned > early_ms * 1_000_000:
+                return "%s (learned %s on the world's end)" % (path[:90], XT.wall(learned))
             continue
         got = later(obj, early_ms, owns(own_ms), calendar=CALENDAR.get(route, {}))
         if got:
@@ -566,8 +567,8 @@ def rule_rig(log=print):
         paths.CACHE_ROOT, paths.EARN = td, td / "earn"
         (td / "guid").mkdir()
         (td / "earn").mkdir()
-        ev, gf = td / "events.json", td / "guid" / "ZZ.json"
-        fileio.write_json(ev, {"date": label(end)})
+        ev, gf = __import__("events").feed_path(), td / "guid" / "ZZ.json"
+        fileio.write_json(ev, {"at": end * 1_000_000})
         fileio.write_json(gf, {label(end): {"action": "raise"}})
         holder_was = __import__("dataset_query").holder_of
         __import__("dataset_query").holder_of = lambda tk: tk + "@2018-01-02"
@@ -575,7 +576,7 @@ def rule_rig(log=print):
             for name, at_ms in (("in", (early + end) // 2), ("before", early - 1_000_000)):
                 for f in (ev, gf):
                     os.utime(f, (at_ms / 1e3, at_ms / 1e3))
-                for route, kind, shown, hidden in (("/events", "schedule", {"date": label(end)}, {"date": label(early - 86_400_000)}),
+                for route, kind, shown, hidden in (("/events", "schedule", {"at": end * 1_000_000}, {"at": (early - 86_400_000) * 1_000_000}),
                                                    ("/guidance", "data", {"t": "ZZ@2018-01-02", "g": {label(end): {"action": "raise"}}}, {"t": "ZZ@2018-01-02", "g": {}})):
                     held = PROBES[STORE[route]](early, end)
                     for case, end_reply in ((("shown", shown), ("hidden", hidden)) if name == "in" else (("silent", hidden),)):   # a store with nothing in the stretch gives END nothing later to show

@@ -6921,6 +6921,9 @@ $("rankBody").addEventListener("click", e => {
 // ===== Events panel: upcoming schedule — macro (server, viz/events.py) + CONFIRMED earnings (Nasdaq calendar — real announced dates, NO estimates) + IPOs & dividends (Polygon, day-cached server-side) =====
 const _evS = lazyStore(() => "/events", d => d, null, { of: "events" });   // THE SCHEDULE AS SERVED (/events): macro, confirmed earnings, IPOs, dividends - one entry, asked while the panel is open, kept once landed
 function evFeed() { const e = _evS.at(); return e && !e.loading ? e : null; }   // the landed schedule (or the words of its failure, .err), else null - a read
+const EV_SOURCES = { earnings: "confirmed earnings", ipos: "IPOs", divs: "dividends" };   // the feed's sources, by the key each answers under (library/events.py SOURCES), and the words the panel names each by
+function evRows(E, s) { return E && Array.isArray(E[s]) ? E[s] : []; }   // A SOURCE'S ANSWER IS ITS ROWS OR WHY IT GAVE NONE (2026-12-22): its rows, none while it refused (evRefused says why)
+function evRefused(E) { return E ? Object.keys(EV_SOURCES).filter(s => E[s] && !Array.isArray(E[s])).map(s => EV_SOURCES[s] + " could not be read: " + E[s].error) : []; }   // each refused source in one line, in the source's own words (the server's, untouched)
 need("the events", () => {                         // THE PANEL'S NEED: the schedule while the panel is open (a reply on its way when it closes is stopped; a landed one is kept)
   if (!_dockOpen.events) { return; }
   asking("events"); _evS.ensure(); asking(null);
@@ -7023,7 +7026,7 @@ function eventsModelOf() {                         // THE SCHEDULE AHEAD: the ro
   const past7 = new Date(now - 7 * 86400e3).toISOString().slice(0, 10);      // macro events linger a week after happening (dimmed) — "the minutes were YESTERDAY" must not silently vanish at midnight
   const ev = ((E && E.macro) || []).map(e => ({ ...e, date: nyDate(e.at), color: tone("event-" + e.kind) }));   // the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx) is the server's (library/events.py macro_schedule), each row a MOMENT; the panel groups it under the New York date of that moment
   const cal = {};                                   // CONFIRMED upcoming earnings (Nasdaq calendar, server day-cached) keyed by ticker; earliest date wins
-  for (const r of ((E && E.earnings) || [])) { const k = r.id || r.t; if (k && r.date && (!cal[k] || r.date < cal[k].date)) { cal[k] = r; } }   // THE EVENTS FEED IS RESOLVED AT THE EDGE (2026-10-29): a row carries the id of the security holding its symbol today (the server's); keyed by it, by the symbol when no security holds it
+  for (const r of evRows(E, "earnings")) { const k = r.id || r.t; if (k && r.date && (!cal[k] || r.date < cal[k].date)) { cal[k] = r; } }   // THE EVENTS FEED IS RESOLVED AT THE EDGE (2026-10-29): a row carries the id of the security holding its symbol today (the server's); keyed by it, by the symbol when no security holds it
   const evU = $("evUniv").value;                    // swappable scope, like the List's universe selector
   const wl = () => [..._permWatch].map(t => INSTR[t]).filter(Boolean);
   const uni = evU === "watch" ? wl() : evU === "sp" ? stocks : evU === "both" ? stocks.concat(wl()) : null;   // null = whole market (every confirmed name)
@@ -7036,18 +7039,18 @@ function eventsModelOf() {                         // THE SCHEDULE AHEAD: the ro
   }
   if (E) {
     let tba = 0;
-    for (const r of (E.ipos || [])) {
+    for (const r of evRows(E, "ipos")) {
       if (r.date && (r.date < today || r.date > end)) { continue; }
       if (!r.date && ++tba > 15) { continue; }      // the pending pipeline is hundreds deep — show dated listings fully, cap the undated (TBA) tail
       ev.push({ date: r.date || "TBA", badge: "IPO", color: tone("long"), tk: r.t, label: (r.name || r.t) + (r.lo ? ` · $${r.lo}–$${r.hi}` : "") + (r.status ? " · " + r.status : "") });
     }
-    for (const r of (E.divs || [])) {
+    for (const r of evRows(E, "divs")) {
       if (!r.date || r.date > end) { continue; }
       ev.push({ date: r.date, badge: "DIV", color: tone("amber"), tk: r.id || null, label: (r.id ? "" : r.t + " ") + "ex-dividend $" + r.amt + (r.pay ? " · pays " + r.pay : "") });
     }
   }
   ev.sort((x, y) => x.date === "TBA" ? 1 : y.date === "TBA" ? -1 : x.date.localeCompare(y.date) || x.badge.localeCompare(y.badge));
-  return { landed: !!E, err: (E && E.err) || null, theme: _themeVer, ev: ev.map(e => ({ ...e, shown: e.tk ? tickerOf(e.tk) : "" })) };
+  return { landed: !!E, err: (E && E.err) || null, refused: evRefused(E), theme: _themeVer, ev: ev.map(e => ({ ...e, shown: e.tk ? tickerOf(e.tk) : "" })) };
 }
 uiView("the events", eventsModelOf, V => {          // THE EVENTS PANEL, from its view-model alone
   if (!V) { return; }
@@ -7064,6 +7067,7 @@ uiView("the events", eventsModelOf, V => {          // THE EVENTS PANEL, from it
       (e.tk ? html`<b style="color:var(--ink);margin-right:6px">${e.shown}</b>` : "") + html`<span style="color:var(--ink-3)">${e.label}${e.past ? " · released" : ""}</span></div>`;
   }
   if (V.err) { mk = html`<div style="padding:8px;color:var(--down)">${V.err}</div>` + mk; }
+  mk = V.refused.map(w => html`<div class="evRefused" style="padding:4px 8px;color:var(--down)">${w}</div>`).join("") + mk;   // a source that refused says why above the rows; never read as nothing scheduled
   if (!V.landed) { mk += html`<div style="padding:8px;color:var(--ink-5)">loading IPOs + dividends…</div>`; }
   setHtml($("eventsBody"), mk || html`<div style="padding:10px;color:var(--ink-5)">nothing scheduled in the next 45 days</div>`);
 });
