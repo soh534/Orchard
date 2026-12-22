@@ -1068,7 +1068,7 @@
       _dockOpen.portfolio = true; _portData = { error: W("portfolio error") }; _portAt = 0; paint();
       said.portfolioError = words($("portBody")) && $("portBody").textContent.includes(W("portfolio error"));
       const fetch1 = window.fetch;
-      window.fetch = (u, o) => String(typeof u === "string" ? u : u.url).startsWith("/events") ? Promise.resolve(new Response(JSON.stringify({ macro: [], earnings: [], ipos: [{ date: null, t: "ZZRIG", name: W("vendor") }], divs: [] }), { headers: { "Content-Type": "application/json" } })) : fetch1(u, o);
+      window.fetch = (u, o) => String(typeof u === "string" ? u : u.url).startsWith("/events") ? Promise.resolve(new Response(JSON.stringify({ macro: [], earnings: { rows: [] }, ipos: { rows: [{ date: null, t: "ZZRIG", name: W("vendor") }] }, divs: { rows: [] } }), { headers: { "Content-Type": "application/json" } })) : fetch1(u, o);
       for (const k of Object.keys(_evS.map)) { delete _evS.map[k]; }
       _evS.seq++;
       _dockOpen.events = true; _dockFocusPanel = "events"; paint();
@@ -1097,19 +1097,29 @@
 
   // 9 — Events content: the IPO section must be non-empty (the SK-hynix pagination bug).
   // showPanel first: asserting on a PARKED pane would read stale DOM — a false pass.
+  const ipoRows = () => [...$("eventspane").querySelectorAll(".erow")].filter(r => { const b = r.querySelector("span"); return b && b.textContent.trim() === "IPO"; }).length;   // COUNT real IPO .erow rows — the old /IPO/ substring matched the section label even with ZERO rows, so the empty-list bug it exists for (SK-hynix pagination) passed
+  // THE IPO ROWS JUDGED BY WHAT IS HELD (2026-12-23), from the landed schedule and the pane as it stands: a source holding nothing, or with a
+  // part not known, is not the calendar and is not judged; held lists not refreshed are known, and judged on their rows as fresh ones are.
+  const ipoJudged = E => {
+    const a = E.ipos, answered = !!a && Array.isArray(a.rows) && !(a.missing || []).length;
+    if (!answered) { return { answered, ok: false, note: (a && a.rows ? "the IPO source's " + a.missing.join(", ") + " not known: " : "the IPO source holds nothing: ") + (a && a.error) + " - nothing to judge the rows by" }; }
+    const declared = a.rows.length, rendered = ipoRows();
+    return { answered, ok: declared === 0 || rendered > 0,   // the BUG: feed HAS ipos but none render (dropped). A genuinely empty upcoming-IPO feed is not a bug -> don't false-fail on it.
+      note: declared + " IPOs declared · " + rendered + " rendered" + (declared > 0 && rendered === 0 ? " — RENDER DROPPED THEM" : "") + (a.error ? " · held lists, " + a.stale.join(", ") + " not refreshed: " + a.error : "") };
+  };
   await step("events: IPO rows present", async () => {
     if (!await showPanel("dockEvents", "eventspane")) { log(false, "events: IPO rows present", "panel would not show"); return; }
-    const ipoRows = () => [...$("eventspane").querySelectorAll(".erow")].filter(r => { const b = r.querySelector("span"); return b && b.textContent.trim() === "IPO"; }).length;   // COUNT real IPO .erow rows — the old /IPO/ substring matched the section label even with ZERO rows, so the empty-list bug it exists for (SK-hynix pagination) passed
     const tEv = Date.now();
     await until(() => !!evFeed(), 180000);   // wait for the feed to actually LAND (not "loading IPOs + dividends…") - three minutes: a fresh verify instance fetches it cold from Polygon (the desktop's gate; 60 s was not enough on 2026-09-28 14:08 UTC with the US session open)
-    const E = evFeed(), answered = !!E && Array.isArray(E.ipos), declared = answered ? E.ipos.length : 0, rendered = ipoRows();   // A SOURCE'S ANSWER IS ITS ROWS OR WHY IT GAVE NONE (2026-12-22): a refused IPO source is no empty one
-    const ok = !!E && !E.err && answered && (declared === 0 || rendered > 0);   // the BUG: feed HAS ipos but none render (dropped). A genuinely empty upcoming-IPO feed is not a bug -> don't false-fail on it.
-    log(ok, "events: IPO rows present", !E ? "feed never landed in " + Math.round((Date.now() - tEv) / 1000) + " s (still fetching=" + !!(_evS.at() && _evS.at().loading) + "; pane: '" + $("eventspane").textContent.replace(/\s+/g, " ").trim().slice(0, 100) + "')" : !answered && !E.err ? "the IPO source refused: " + (E.ipos && E.ipos.error) + " - nothing to judge the rows by" : declared + " IPOs declared · " + rendered + " rendered" + (declared > 0 && rendered === 0 ? " — RENDER DROPPED THEM" : "") + (E.err ? " · feed error: " + E.err : ""));
+    const E = evFeed(), judged = E && !E.err ? ipoJudged(E) : null;
+    log(!!judged && judged.ok, "events: IPO rows present", !E ? "feed never landed in " + Math.round((Date.now() - tEv) / 1000) + " s (still fetching=" + !!(_evS.at() && _evS.at().loading) + "; pane: '" + $("eventspane").textContent.replace(/\s+/g, " ").trim().slice(0, 100) + "')" : judged ? judged.note : "feed error: " + E.err);
   });
 
-  // A SOURCE'S ANSWER IS ITS ROWS OR WHY IT GAVE NONE (2026-12-22): the page given a reply whose earnings source refused shows the
-  // source's own words in the pane, never "nothing scheduled"; given one whose sources answered nothing it says nothing is scheduled;
-  // given rows it lists them.
+  // A SOURCE'S ANSWER IS ITS ROWS AND WHAT THEY LACK (2026-12-23): the page given a reply whose earnings source refused shows the
+  // source's own words in the pane, never "nothing scheduled"; given held lists it lists their rows under one line naming what was not
+  // refreshed, since when, and why; given some lists of a window it names the dates not known; given one whose sources answered
+  // nothing it says nothing is scheduled; given rows it lists them alone. The IPO step's own judgment (ipoJudged) is held to the same
+  // replies: held IPO lists not refreshed are judged, on their rows; ones with a page not known, or nothing held, are not.
   await step("events: a refused source says why in the events pane, one that answered nothing says nothing scheduled", async () => {
     const NAME = "events: a refused source says why in the events pane, one that answered nothing says nothing scheduled";
     const fetch0 = window.fetch, dockWas = { ..._dockOpen }, univWas = $("evUniv").value;
@@ -1125,15 +1135,28 @@
     try {
       if (!await showPanel("dockEvents", "eventspane")) { throw new Error("panel would not show"); }
       $("evUniv").value = "market";
-      serve({ macro: [], earnings: { error: WHY }, ipos: [], divs: [] });
+      const none = { rows: [] }, held = [{ t: "ZZRIG", date: _nyLabel.format(nowState()), time: "" }], lines = () => [...$("eventsBody").querySelectorAll(".evRefused")].map(el => el.textContent);
+      serve({ macro: [], earnings: { error: WHY }, ipos: none, divs: none });
       const refused = await until(() => body().includes("confirmed earnings could not be read: " + WHY), 10000), refusedNotNothing = !body().includes("nothing scheduled");
       const seenRefused = body().slice(0, 160);
-      serve({ macro: [], earnings: [], ipos: [], divs: [] });
-      const empty = await until(() => body().includes("nothing scheduled in the next 45 days"), 10000), emptyNoWhy = !body().includes("could not be read");
-      serve({ macro: [], earnings: [{ t: "ZZRIG", date: _nyLabel.format(nowState()), time: "" }], ipos: [], divs: [] });
-      const rows = await until(() => body().includes("ZZRIG earnings"), 10000), rowsNoWhy = !body().includes("could not be read") && !body().includes("nothing scheduled");
-      ok = refused && refusedNotNothing && empty && emptyNoWhy && rows && rowsNoWhy;
-      note = "refused: the source's words shown=" + refused + ", not 'nothing scheduled'=" + refusedNotNothing + " (" + JSON.stringify(seenRefused) + ") · answered nothing: 'nothing scheduled' shown=" + empty + ", no refusal=" + emptyNoWhy + " · answered rows: listed=" + rows + ", alone=" + rowsNoWhy;
+      serve({ macro: [], earnings: { rows: held, error: WHY, missing: [], stale: ["2026-12-23", "2026-12-24"], since: Date.UTC(2026, 11, 22, 15, 0) }, ipos: none, divs: none });
+      const STALE = "confirmed earnings: 2026-12-23, 2026-12-24 not refreshed since 2026-12-22 10:00 New York time: " + WHY;
+      const stale = await until(() => body().includes("ZZRIG earnings"), 10000) && lines().length === 1 && lines()[0] === STALE, seenStale = lines().join(" | ");
+      serve({ macro: [], earnings: { rows: held, error: WHY, missing: ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08"], stale: ["2026-12-23"], since: Date.UTC(2026, 11, 22, 15, 0) }, ipos: none, divs: none });
+      const PART = "confirmed earnings: 2027-01-04, 2027-01-05, 2027-01-06 and 2 more not known; 2026-12-23 not refreshed since 2026-12-22 10:00 New York time: " + WHY;
+      const part = await until(() => body().includes("ZZRIG earnings") && body().includes("not known"), 10000) && lines().length === 1 && lines()[0] === PART, seenPart = lines().join(" | ");
+      serve({ macro: [], earnings: { rows: [], error: WHY, missing: ["2027-01-04"], stale: [], since: null }, ipos: none, divs: none });
+      const lone = await until(() => body().includes("confirmed earnings: 2027-01-04 not known: " + WHY), 10000) && !body().includes("nothing scheduled"), seenLone = body().slice(0, 160);
+      serve({ macro: [], earnings: none, ipos: none, divs: none });
+      const empty = await until(() => body().includes("nothing scheduled in the next 45 days"), 10000), emptyNoWhy = !lines().length;
+      serve({ macro: [], earnings: { rows: held }, ipos: none, divs: { rows: [{ t: "ZZGONE", date: "2026-01-02", amt: 1, pay: null }] } });   // a dividend gone by, still in a list kept from before it: not listed
+      const rows = await until(() => body().includes("ZZRIG earnings"), 10000), rowsNoWhy = !lines().length && !body().includes("nothing scheduled") && !body().includes("ZZGONE");
+      const ipo = { rows: [{ t: "ZZIPO", name: "Rig Offer", date: _nyLabel.format(nowState()), status: "pending", lo: null, hi: null }], error: WHY, missing: [], stale: ["listed, page 1"], since: Date.UTC(2026, 11, 22, 15, 0) };
+      const judgedOn = async ipos => { serve({ macro: [], earnings: none, ipos, divs: none }); await until(() => { paint(); return !!evFeed() && lines().length === 1; }, 10000); return ipoJudged(evFeed()); };
+      const jStale = await judgedOn(ipo), jPart = await judgedOn({ ...ipo, missing: ["listed, page 2"] }), jNone = await judgedOn({ error: WHY });
+      const ipoStale = jStale.answered && jStale.ok && jStale.note.includes("1 IPOs declared · 1 rendered"), ipoPart = !jPart.answered && !jPart.ok && jPart.note.includes("listed, page 2 not known"), ipoNone = !jNone.answered && !jNone.ok && jNone.note.includes("holds nothing");
+      ok = refused && refusedNotNothing && stale && part && lone && empty && emptyNoWhy && rows && rowsNoWhy && ipoStale && ipoPart && ipoNone;
+      note = "the IPO step's judgment: held lists not refreshed judged on their rows=" + ipoStale + " (" + JSON.stringify(jStale.note) + "), a page not known not judged=" + ipoPart + " (" + JSON.stringify(jPart.note) + "), nothing held not judged=" + ipoNone + " (" + JSON.stringify(jNone.note) + ") · held lists not refreshed: listed under the one line=" + stale + " (" + JSON.stringify(seenStale) + ") · some dates not known=" + part + " (" + JSON.stringify(seenPart) + ") · no rows and a date not known, not 'nothing scheduled'=" + lone + " (" + JSON.stringify(seenLone) + ") · " +"refused: the source's words shown=" + refused + ", not 'nothing scheduled'=" + refusedNotNothing + " (" + JSON.stringify(seenRefused) + ") · answered nothing: 'nothing scheduled' shown=" + empty + ", no refusal=" + emptyNoWhy + " · answered rows: listed=" + rows + ", alone=" + rowsNoWhy;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       forget();
@@ -13899,10 +13922,11 @@
         const d = evFeed();
         if (!d) { throw new Error("the page's schedule never landed"); }
         if (d.err) { throw new Error(d.err); }
-        if (!Array.isArray(d.earnings)) { throw new Error("the earnings source refused, so nothing is known of the window (not the quiet weeks): " + (d.earnings && d.earnings.error)); }   // A SOURCE'S ANSWER IS ITS ROWS OR WHY IT GAVE NONE (2026-12-22)
+        const E = d.earnings;
+        if (!E || !Array.isArray(E.rows) || (E.missing || []).length) { throw new Error("the earnings source refused, so the window is not known (not the quiet weeks): " + (E && E.error)); }   // A SOURCE'S ANSWER IS ITS ROWS AND WHAT THEY LACK (2026-12-23): a window with a date not known is not judged; held lists not refreshed are known, and listed
         const today = _nyLabel.format(instanceNow()), end = new Date(instanceNow() + 45 * 86400e3).toISOString().slice(0, 10);
-        const ids = new Set(stocks.map(s => s.t)), rows = (d.earnings || []).filter(r => r.id && ids.has(r.id) && r.date >= today && r.date <= end);
-        const stamped = (d.earnings || []).filter(r => r.id).length, total = (d.earnings || []).length;
+        const ids = new Set(stocks.map(s => s.t)), rows = E.rows.filter(r => r.id && ids.has(r.id) && r.date >= today && r.date <= end);
+        const stamped = E.rows.filter(r => r.id).length, total = E.rows.length;
         if (!rows.length) { ok = stamped > 0; note = total + " confirmed rows, " + stamped + " of them a security's; none of the S&P's in the window - nothing to list (the quiet weeks)"; }
         else {
           $("evUniv").value = "sp"; paint();

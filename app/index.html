@@ -6918,12 +6918,22 @@ $("rankBody").addEventListener("click", e => {
   else { exitStack(); fetchTicker(tk); }         // market-universe names have no record yet — fetch it on demand (shows the fetching placeholder, same as search)
 });
 
-// ===== Events panel: upcoming schedule — macro (server, viz/events.py) + CONFIRMED earnings (Nasdaq calendar — real announced dates, NO estimates) + IPOs & dividends (Polygon, day-cached server-side) =====
+// ===== Events panel: upcoming schedule — macro (server, viz/events.py) + CONFIRMED earnings (Nasdaq calendar — real announced dates, NO estimates) + IPOs & dividends (Polygon), each list kept server-side with the moment it was asked =====
 const _evS = lazyStore(() => "/events", d => d, null, { of: "events" });   // THE SCHEDULE AS SERVED (/events): macro, confirmed earnings, IPOs, dividends - one entry, asked while the panel is open, kept once landed
 function evFeed() { const e = _evS.at(); return e && !e.loading ? e : null; }   // the landed schedule (or the words of its failure, .err), else null - a read
 const EV_SOURCES = { earnings: "confirmed earnings", ipos: "IPOs", divs: "dividends" };   // the feed's sources, by the key each answers under (library/events.py SOURCES), and the words the panel names each by
-function evRows(E, s) { return E && Array.isArray(E[s]) ? E[s] : []; }   // A SOURCE'S ANSWER IS ITS ROWS OR WHY IT GAVE NONE (2026-12-22): its rows, none while it refused (evRefused says why)
-function evRefused(E) { return E ? Object.keys(EV_SOURCES).filter(s => E[s] && !Array.isArray(E[s])).map(s => EV_SOURCES[s] + " could not be read: " + E[s].error) : []; }   // each refused source in one line, in the source's own words (the server's, untouched)
+function evRows(E, s) { return (E && E[s] && E[s].rows) || []; }   // A SOURCE'S ANSWER IS ITS ROWS AND WHAT THEY LACK (2026-12-23, library/events.py answer): the rows it holds, none while nothing of it is known (evRefused says what is lacking and why)
+function evRefused(E) {                            // each source that lacks something, in one line: nothing of it known, or which parts are not known and which were not refreshed since when - and why, in the source's own words (the server's, untouched)
+  const few = parts => parts.slice(0, 3).join(", ") + (parts.length > 3 ? " and " + (parts.length - 3) + " more" : "");
+  return Object.keys(EV_SOURCES).filter(s => E && E[s] && E[s].error).map(s => {
+    const a = E[s];
+    if (!a.rows) { return EV_SOURCES[s] + " could not be read: " + a.error; }
+    const lacks = [];
+    if (a.missing.length) { lacks.push(few(a.missing) + " not known"); }
+    if (a.stale.length) { lacks.push(few(a.stale) + " not refreshed since " + nyLabel(a.since) + " New York time"); }
+    return EV_SOURCES[s] + ": " + lacks.join("; ") + ": " + a.error;
+  });
+}
 need("the events", () => {                         // THE PANEL'S NEED: the schedule while the panel is open (a reply on its way when it closes is stopped; a landed one is kept)
   if (!_dockOpen.events) { return; }
   asking("events"); _evS.ensure(); asking(null);
@@ -7025,27 +7035,28 @@ function eventsModelOf() {                         // THE SCHEDULE AHEAD: the ro
   const end = new Date(now + 45 * 86400e3).toISOString().slice(0, 10);
   const past7 = new Date(now - 7 * 86400e3).toISOString().slice(0, 10);      // macro events linger a week after happening (dimmed) — "the minutes were YESTERDAY" must not silently vanish at midnight
   const ev = ((E && E.macro) || []).map(e => ({ ...e, date: nyDate(e.at), color: tone("event-" + e.kind) }));   // the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx) is the server's (library/events.py macro_schedule), each row a MOMENT; the panel groups it under the New York date of that moment
-  const cal = {};                                   // CONFIRMED upcoming earnings (Nasdaq calendar, server day-cached) keyed by ticker; earliest date wins
+  const cal = {};                                   // CONFIRMED upcoming earnings (Nasdaq calendar, kept by the server) keyed by ticker; earliest date wins
   for (const r of evRows(E, "earnings")) { const k = r.id || r.t; if (k && r.date && (!cal[k] || r.date < cal[k].date)) { cal[k] = r; } }   // THE EVENTS FEED IS RESOLVED AT THE EDGE (2026-10-29): a row carries the id of the security holding its symbol today (the server's); keyed by it, by the symbol when no security holds it
   const evU = $("evUniv").value;                    // swappable scope, like the List's universe selector
   const wl = () => [..._permWatch].map(t => INSTR[t]).filter(Boolean);
   const uni = evU === "watch" ? wl() : evU === "sp" ? stocks : evU === "both" ? stocks.concat(wl()) : null;   // null = whole market (every confirmed name)
   const seenE = new Set();
+  const ahead = r => r.date >= today && r.date <= end;   // THE PANEL'S WINDOW, one test for every source's row: a list kept from an earlier date still holds what has since gone by
   const pushE = (tk, name, c) => { const when = c.time === "amc" ? " · after close" : c.time === "bmo" ? " · before open" : ""; ev.push({ date: c.date, badge: "E", color: tone("violet"), tk, label: (name || tk) + " earnings" + when }); };
   if (uni) {
-    for (const s of uni) { if (!s || seenE.has(s.t)) { continue; } seenE.add(s.t); const c = cal[s.t]; if (!c || c.date < today || c.date > end) { continue; } pushE(s.t, s.name, c); }
+    for (const s of uni) { if (!s || seenE.has(s.t)) { continue; } seenE.add(s.t); const c = cal[s.t]; if (!c || !ahead(c)) { continue; } pushE(s.t, s.name, c); }
   } else {                                           // whole market: every confirmed name in the window (tracked -> click-to-chart, untracked -> plain text)
-    for (const t in cal) { const c = cal[t]; if (c.date < today || c.date > end) { continue; } const inst = c.id ? INSTR[c.id] : null; pushE(inst ? c.id : null, (inst && inst.name) || c.t, c); }
+    for (const t in cal) { const c = cal[t]; if (!ahead(c)) { continue; } const inst = c.id ? INSTR[c.id] : null; pushE(inst ? c.id : null, (inst && inst.name) || c.t, c); }
   }
   if (E) {
     let tba = 0;
     for (const r of evRows(E, "ipos")) {
-      if (r.date && (r.date < today || r.date > end)) { continue; }
+      if (r.date && !ahead(r)) { continue; }
       if (!r.date && ++tba > 15) { continue; }      // the pending pipeline is hundreds deep — show dated listings fully, cap the undated (TBA) tail
       ev.push({ date: r.date || "TBA", badge: "IPO", color: tone("long"), tk: r.t, label: (r.name || r.t) + (r.lo ? ` · $${r.lo}–$${r.hi}` : "") + (r.status ? " · " + r.status : "") });
     }
     for (const r of evRows(E, "divs")) {
-      if (!r.date || r.date > end) { continue; }
+      if (!r.date || !ahead(r)) { continue; }
       ev.push({ date: r.date, badge: "DIV", color: tone("amber"), tk: r.id || null, label: (r.id ? "" : r.t + " ") + "ex-dividend $" + r.amt + (r.pay ? " · pays " + r.pay : "") });
     }
   }

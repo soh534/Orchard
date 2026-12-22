@@ -1,2 +1,3 @@
 # THE QUARANTINE (app/suite.py): steps that fail today, one per line: <a step's name or its beginning> | <its owner> | <the date it expires> | <its mechanism>. A step here that fails does not
 # fail the run, and the gate's line says it stands; past its date it is a red gate like any other. A line enters only with its failure understood and leaves when its step is green or is deleted.
+events: an S&P name's confirmed earnings | the events feed's implementer | 2027-01-31 | the public earnings calendar (api.nasdaq.com) answers HTTP 403 Forbidden to the app's asks since 2026-12-19 at the latest; the source stays by the owner's decision of 2026-12-23; the step is green again when the calendar answers and the machine holds the window's lists
