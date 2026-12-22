@@ -4242,10 +4242,10 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
         g.append("path").attr("class", "stline").attr("d", line).attr("fill", "none").attr("stroke", s.result >= 0 ? tone("up") : tone("down")).attr("stroke-width", 1.4);
       }
       g.append("line").attr("x1", x0).attr("x2", x0 + w).attr("y1", y100).attr("y2", y100).attr("stroke", tone("ink-5")).attr("stroke-width", 0.8);
-      const room = w - 6, num = (s.result >= 0 ? "+" : "") + s.result.toFixed(1) + "%";   // the frame's room for a text: its width less 3 px at either side, where its texts stand
+      const room = w - 6, num = s.result == null ? "\u2014" : (s.result >= 0 ? "+" : "") + s.result.toFixed(1) + "%";   // the frame's room for a text: its width less 3 px at either side, where its texts stand; a stretch begun since the last close known has no value yet: a dash, as a leg with no known gain
       const hd = g.append("text").attr("class", "stheld").attr("x", x0 + 3).attr("y", top + 11).attr("fill", tone("ink-3")).attr("font-size", 9.5);
       fitWords(hd.node(), [held].concat(Array.from({ length: Math.max(0, held.length - 1) }, (_, k) => held.slice(0, held.length - 1 - k) + "…")), room);   // whole, else cut with an ellipsis, else nothing; whole on hover
-      const rs = g.append("text").attr("class", "stresult").attr("x", x0 + w - 3).attr("y", bot - 5).attr("text-anchor", "end").attr("fill", s.result >= 0 ? tone("up") : tone("down")).attr("font-size", 10).attr("font-weight", 600);
+      const rs = g.append("text").attr("class", "stresult").attr("x", x0 + w - 3).attr("y", bot - 5).attr("text-anchor", "end").attr("fill", s.result == null ? tone("ink-5") : s.result >= 0 ? tone("up") : tone("down")).attr("font-size", 10).attr("font-weight", 600);
       fitWords(rs.node(), s.open ? [num + " (open)", num] : [num], room);   // the number with " (open)" where it is open, else the number alone, else nothing
     });
   }
@@ -5132,7 +5132,7 @@ function stripGroups(trades, rowsIn, a, b, bands) {       // THE TRADE STRIP'S R
   }
   for (const st of bands || []) {                  // WHAT IS HELD TOGETHER IS A STRETCH: its own band, (a, b, result), where the source's trades overlap - the stretches follow one another, so the row makes streaks and a total as for any row
     const a2 = Math.max(a, st.a), b2 = Math.min(b, st.b), key = "chip" + st.ind;
-    if (a2 <= b2 && groups.has(key)) { groups.get(key).push([a2, b2, st.pct]); }
+    if (a2 <= b2 && groups.has(key) && st.pct != null) { groups.get(key).push([a2, b2, st.pct]); }   // a stretch begun since the last close known has no value yet: no band, as a trade with no known gain
   }
   return groups;
 }

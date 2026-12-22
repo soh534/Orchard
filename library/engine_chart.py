@@ -201,7 +201,9 @@ def chart_rule(ticker, rule, ex, cands, res, i1, source=None, cal=None, cl=None,
             "decides": run_res, "notes": [note] if note else []}
     cols = {"sig": pos}
     w_ = runs[-1]["strategy"]._worth
-    return {"cols": cols, "marks": marks, "vlines": [], "rects": rects, "meta": meta, "stretches": _stretches(w_.ends, w_.stretches, cands, hi)}
+    stg_ = runs[-1]["strategy"]
+    held_ = w_.through(_c.through(cands[-1]) * 1_000_000, {stg_.name: runs[-1]["result"].fills})   # as known where the run was carried to (_runs' cut): a fill since the last close stepped changes what is held, as its box shows
+    return {"cols": cols, "marks": marks, "vlines": [], "rects": rects, "meta": meta, "stretches": _stretches(w_.ends, held_, cands, hi)}
 
 
 _MEMBER_SRC = Memo(16)                                         # a group's members' lines as a rule reads them: one served source per (group, lines, members, data), so a run's key holds it
@@ -296,7 +298,7 @@ def _members(group, rule, ex, cands, res, i1, source, cal, view):
                 r.go(trunc, cut)
             many = runs[0].result(trunc, cut)
             g_ = runs[0].strategy.group
-            said = _CACHE.put(ck, {"members": {m: RS.member_said(runs[0], m, many) for m in members}, "value": (list(g_.ends), [dict(x_) for x_ in g_.stretches])})
+            said = _CACHE.put(ck, {"members": {m: RS.member_said(runs[0], m, many) for m in members}, "value": (list(g_.ends), g_.through(cut, many.fills))})   # what is held together as known at the cut: a fill since the last close stepped (its boxes drawn) changes it too
         said, worth = said["members"], said["value"]
     for mi, m in enumerate(members):
         scands = I.series_candles(m, None, res, None, t1, "0", None)   # its candles cut where the view ends, as every reader of a view's candles
