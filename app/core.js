@@ -407,7 +407,7 @@ const { pageRelease, askServer, heldWords, heldSay, heldAgain, HELD_AGAIN, waite
     if (!el) {                                       // THE HELD LINE COVERS NO CONTROL (2026-12-21): a row of the page's own column, at its foot under the stage - laid, never laid over, so nothing a person picks is under it at any width or length of its words; the bar, the timeline and every pane's head stay where they are while it comes and goes, only the stage's foot rises by its rows
       el = document.createElement("div");
       el.id = "askHeld";
-      el.style.cssText = "flex:0 0 auto;background:var(--warn-bg);color:var(--amber);border-top:1px solid var(--warn-line);font:12px/1.6 Consolas,monospace;padding:2px 12px;overflow-wrap:anywhere";
+      el.style.cssText = "flex:0 0 auto;background:var(--warn-bg);color:var(--amber);border-top:1px solid var(--warn-line);font:12px/19px Consolas,monospace;padding:2px 12px;overflow-wrap:anywhere";   // its rows on whole pixels (19 px, not 1.6 of 12: 19.2), so the stage it leaves stays whole
       (document.body || document.documentElement).appendChild(el);
     }
     const text = since !== null ? "the server is not answering since " + new Date(since).toLocaleTimeString([], { hour12: false }) + " \u00b7 the page asks again and draws when it answers" : words.join("  \u00b7  ");
