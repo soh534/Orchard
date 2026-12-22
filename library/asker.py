@@ -1,6 +1,6 @@
 """WHO ASKS (2026-12-19; the servers hold the keys of a real brokerage account, and nothing decided who may call them): whether a request is
 this computer's own is ONE fact of the request, decided once, where it enters - every server's handler (app/serve.py's: the app, every
-release, the dev server, a proving and a suite server, a compute child; app/supervisor.py's status server) mixes in Own before its http.server
+release, a proving and a suite server, a compute child; app/supervisor.py's status server) mixes in Own before its http.server
 handler, so a request that is not this computer's own is answered 403 before any route sees it. There is no sign-in yet, so another device
 has no way in.
 

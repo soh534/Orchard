@@ -3,7 +3,7 @@ saved strategy is a recipe that rebuilds itself on any chart: its buy and sell l
 an indicator's, or the candle's part on its security and candles - close~s/1D - and where it is read: at one moment - its offset or at entry - or the highest / lowest of its last n or since entry), each line's execution and a sell line's share, the unclear minute, costs, where it lives (on), and the indicators its
 rows read as the page defines them (each beside its spec - the one identity: adding the recipe reuses a chip on the chart that computes the
 same line). A name is one strategy: saving under a name replaces it. The file is written whole (fileio) and reaches GitHub when it is
-committed by the machine as it changes (app/backup.py). The live server and the dev server read and write the same file (THE USER'S ONE SAVED WORK); a test server (the suite's, the gate's) works on a throwaway copy (proving.prepare).
+committed by the machine as it changes (app/backup.py). Every server on the machine's data reads and writes the same file (THE USER'S ONE SAVED WORK); a test server (the suite's, the gate's) works on a throwaway copy (proving.prepare).
 
 WHO MADE A SAVED STRATEGY: the list is held in two files of one format - the user's (paths.STRATEGIES) and the machine's beside it (paths.machine_made,
 created by the machine's first save). Who made an entry is which file holds it, and which file a save writes is whose ask it was - the server's
@@ -126,7 +126,7 @@ def save(name, recipe, path=None, *, machine):
         raise ValueError("a saved strategy is a recipe with buy and sell lines: %r" % (recipe,))
     if not isinstance(recipe.get("spec"), str) or not recipe["spec"]:
         raise ValueError("%s: a saved strategy carries its spec - the rule as the page asks it, what every run, book and chart of it reads" % n)
-    with fileio.folder_lock(_path(path)):                     # ONE WRITER AT A TIME (2026-11-10): live and the dev server save to the one list; both files are in its folder
+    with fileio.folder_lock(_path(path)):                     # ONE WRITER AT A TIME (2026-11-10): every server on the machine's data saves to the one list; both files are in its folder
         gone = lines.unknown_names(recipe)
         if gone:
             raise ValueError("%s names a saved line that does not exist: %s" % (n, ", ".join(gone)))   # the construction holds no name that resolves to nothing

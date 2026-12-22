@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """THE PROVING WORLD (2026-10-31: the full suite on a frozen world, a push proving the steps it touches). A
-proving instance - the suite's server, the gate's, the standing proving server - reads the machine's data as it stood at one moment and
+proving instance - the suite's server, the gate's - reads the machine's data as it stood at one moment and
 writes only its own:
 
   the moment   the end of the world's last candle, derived from the world on each ask - never a stamp handed in: every run between two
@@ -15,11 +15,7 @@ writes only its own:
   an instance  Instance(at, state=, made=): serve.py on a port the system gives, pinned at `at`, its state made by prepare (a throwaway
                copy of the machine's lists: the moment rig's two) or bench (a research bench's, kept and empty when first made: app/research.py)
 
-  the standing server   the dev checkout's code as a proving instance on PORT, kept warm by the supervisor and started again on a code
-               change and when the world is rebuilt (standing_env: made at each start); suite.py --standing runs steps on it
-
   python app/proving.py                  the frozen moment
-  python app/proving.py --standing-env   the standing server's environment as JSON (its state written afresh, the shared trees linked)
   python app/proving.py --selftest       the rig
 """
 import os
@@ -39,8 +35,6 @@ import scratch
 import supervisor_doing as SD
 
 KEPT = paths.PROVING_KEPT
-STANDING = paths.PROVING / "standing"               # the standing proving server's own state
-PORT = 8780                                         # the standing proving server (its compute children N+1 .. N+3)
 HALTED = "a_halted_book"                            # the halted book a proving instance stands on (prepare): the Books pane's step offers it resume, never pause
 
 
@@ -57,7 +51,7 @@ HOURS_KEPT = "4"                                                # A PROVING INST
 def env(base=None, at=None):
     """A proving instance's environment: base (default this process's) pinned at `at` (epoch ms: an earlier moment the instance stands at,
     refused unless it stands - stands) or, with none named, the moment; its kept root the proving home's, no feed key (an ask it should
-    never make fails loudly instead of fetching). THE ONE ENTRY for an instance at a moment: the suite's server, the standing server, the
+    never make fails loudly instead of fetching). THE ONE ENTRY for an instance at a moment: the suite's server, the
     moment rig's two, a research server."""
     out = dict(os.environ if base is None else base)
     out["ORCHARD_NOW"] = str(moment() if at is None else stands(int(at)))
@@ -175,7 +169,7 @@ def ask(port, path, body=None, headers=None, timeout=1200, log=print):
 
 class Instance:
     """AN INSTANCE STANDING AT A MOMENT, ONE DEFINITION (the moment rig's two, a research bench, a judgment's end): serve.py on a port the
-    system gives (so never live's, dev's, the standing proving server's, the gate's or the suite's), pinned at `at` (env), its state made by
+    system gives (so never live's, the gate's or the suite's), pinned at `at` (env), its state made by
     `made` (prepare: a throwaway copy of the machine's lists; bench: a research bench's, kept) in `state` (None: a throwaway folder, removed
     with the instance). `detached`: it outlives the process that stood it (a research bench), stopped by its proc (stop_proc)."""
 
@@ -254,15 +248,6 @@ def code_stamp(root):
     return h.hexdigest()[:16]
 
 
-def standing_env(root, log=print):
-    """The standing proving server's environment, made at each of its starts: pinned at the moment as it is now, its kept root the proving
-    home's (the shared trees linked in), its state written afresh."""
-    out = env({})
-    link_shared(log)
-    out.update(prepare(STANDING, int(out["ORCHARD_NOW"])))   # the moment the instance is pinned at
-    return out
-
-
 def link_shared(log=print):
     """Link the machine's content-addressed co-move files (the machine's kept root, named: paths.MACHINE_KEPT) into the proving kept root - those
     not there yet. Returns the count linked. Any process may run it: it reads the machine's kept root and writes the proving one alone."""
@@ -289,8 +274,8 @@ TREES_S = 3600                                       # how long a whole suite's 
 
 
 def warm(port, log=print, whole=False):
-    """What the world steps read, asked of a proving server before the steps run (2026-10-24; here since 2026-10-31, one list for the
-    suite's own server and the standing server, which asks it of itself once it listens): the world set's dollar volume and return
+    """What the world steps read, asked of a proving server before the steps run (2026-10-24; here since 2026-10-31, the
+    suite's own server's list): the world set's dollar volume and return
     at the last kept day's close (the page's cursor on a kept day is its 1-day slot's end, the session's close - not the candle's end at
     midnight: the ask must carry the step's own `b` or the server's cache never serves the step), its tree over the clustering window,
     the S&P beta ranking and derive at the ranked-baskets step's cursor (the close 60 kept days back). Each ask lands in the server's own memory (the facts tables) or on disk (the tree), where the steps find it.
@@ -496,8 +481,4 @@ def _selftest():
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
         sys.exit(0 if _selftest() else 1)
-    if "--standing-env" in sys.argv:
-        import json
-        print(json.dumps(standing_env(HERE.parent, log=lambda *_: None)))
-        sys.exit(0)
     print("the frozen moment:", moment())

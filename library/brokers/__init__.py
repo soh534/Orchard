@@ -10,7 +10,7 @@ the checkout's .env), never a file of its own:
                 its default): the OAuth client is signed with them and the key files in the instance's broker folder (paths.IBKR)
 What is no person's to give stays the code's: the gateway's port (GATEWAY_PORT, IBKR's own default in the gateway's conf.yaml), the key
 files' names (KEY_FILES) and their folder, the instance's own (paths.IBKR) - so an instance with a state of its own (a verify instance,
-the dev server, a rig) finds no key files and no session fact, whatever its environment holds, and can never open a session.
+a rig) finds no key files and no session fact, whatever its environment holds, and can never open a session.
 WHAT EACH THING A PERSON PICKS NEEDS (THINGS: the Portfolio pane, a book in the mode ibkr-paper, one in ibkr-live) is asked here once
 (needs), and offered() says it for every thing in one shape - the server hands it to the page, which greys what is not given with
 these words, and every route that does a thing refuses by the same needs."""

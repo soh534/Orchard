@@ -25,7 +25,7 @@ from functools import partial
 from pathlib import Path
 from threading import Lock, Thread, Timer, active_count
 
-if "--verify" in sys.argv and not os.environ.get("ORCHARD_BOOKS"):   # A DEV SERVER'S BOOKS ARE ITS OWN (2026-11-10: the books run on live alone), while the saved strategies, mixes, lines and watchlist are the one list it shares with live (paths.DATA_HOME); a proving instance's are named already (proving.prepare). Set before the first import that reads paths: refresh does, and paths reads the environment once
+if "--verify" in sys.argv and not os.environ.get("ORCHARD_BOOKS"):   # A VERIFY INSTANCE'S BOOKS ARE ITS OWN (2026-11-10: the books run on live alone), while the saved strategies, mixes, lines and watchlist are the one list it shares with live (paths.DATA_HOME); a proving instance's are named already (proving.prepare). Set before the first import that reads paths: refresh does, and paths reads the environment once
     os.environ["ORCHARD_BOOKS"] = str(Path(os.environ.get("ORCHARD_STATE") or (Path(__file__).resolve().parent.parent / ".local" / "verify")) / "books_defs")
 
 
@@ -53,7 +53,7 @@ import asker                                       # WHO ASKS (library/asker.py)
 import supervisor_doing as _sd                     # AN INSTANCE THAT YIELDS TO THE SUPERVISOR'S RUNS (a research bench): its environment read once, here; every other instance never reads the supervisor
 import kept                                        # THE KEPT LAYER IS THE PROCESS'S FROM ITS LOAD: every reply names how many runs the process made (kept.MADE), and a module read while another thread imports it is half made - every reply in a new child's first moments answered 500
 _VERIFY = "--verify" in sys.argv                    # THE VERIFY INSTANCE (2026-09-26): the same code with its own state (.local/verify unless ORCHARD_STATE says otherwise),
-if _VERIFY:                                         # the sim standing in for every IBKR book, no data worker - the dev server, the suites' target in the supervisor's gate
+if _VERIFY:                                         # the sim standing in for every IBKR book, no data worker - the suites' target in the supervisor's gate
     os.environ.setdefault("ORCHARD_STATE", str(HERE.parent / ".local" / "verify"))   # paths.verify_state's rule
 PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.get("PORT") or 8765)   # port from argv (launch.json) > PORT env > default 8765
 import strategy as _strategy                       # THE MAKINGS' ONE COUNT (strategy.making_procs), read by the pool at every ask it places - loaded with the process, never half made under an ask
@@ -2317,7 +2317,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             except ValueError as ex:
                 self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
             return
-        if self.path.startswith("/proving"):              # WHAT A PROVING INSTANCE STANDS ON (2026-10-31): its moment and the code it runs (proving.code_stamp at its start) - the suite runs steps on a standing server only once both are the checkout's and the world's as they are now
+        if self.path.startswith("/proving"):              # WHAT A PROVING INSTANCE STANDS ON (2026-10-31): its moment and the code it runs (proving.code_stamp at its start) - a research bench is taken up again only while both are the checkout's and the world's as they are now
             if not XT.frozen():
                 self._reply(json.dumps({"error": "not a proving instance"}).encode(), code=404)
                 return
@@ -3614,7 +3614,7 @@ def _reload_watch(server):
         return d
 
     base = snap()
-    base.update({f: t for f, t in _CODE_TIMES.items() if f in base})   # THE RELOAD WATCH STARTS FROM THE CODE THE PROCESS LOADED (2026-11-02): a file changed between the load and this first look is a change (the standing server ran the code before two edits made 2 s after its start, its watch blind to them - its baseline had taken their new times)
+    base.update({f: t for f, t in _CODE_TIMES.items() if f in base})   # THE RELOAD WATCH STARTS FROM THE CODE THE PROCESS LOADED (2026-11-02): a file changed between the load and this first look is a change (a server ran the code before two edits made 2 s after its start, its watch blind to them - its baseline had taken their new times)
     world_of = None                                  # the world's version, read here only where it matters (a proving instance), and in the loop: a module that cannot be imported this second (an edit half made) must not end the reload watch, or the worker never reloads again (2026-11-04: dev stood two hours on three dead children)
     if XT.frozen():
         def world_of():
@@ -3825,13 +3825,13 @@ def _asked_rig(chk):
         "the reading before started the reloading parent on the first four",
         all(str(reading(a)).startswith("refused") for a in refused_) and all(old(a) == "--reload" for a in fell) and "'--verfy' is not a word --worker knows" in reading(["8770", "--worker", "--verfy"]),
         [(a, reading(a)) for a in refused_ if not str(reading(a)).startswith("refused")])
-    starters = {"the supervisor's server": ["8770", "--worker", "--front", "8770"], "the dev and proving servers": ["8790", "--worker", "--verify"],
+    starters = {"the supervisor's server": ["8770", "--worker", "--front", "8770"],
                 "a landing's release": ["8761", "--worker", "--compute-off", "--front", "8770"], "a suite's server": ["0", "--verify", "--no-reload"],
                 "a compute child": ["--compute", "51234"], "a preview": ["8770", "--reload", "--open"]}
-    want = {"the supervisor's server": ("--worker", {"port": 8770, "--front": 8770}), "the dev and proving servers": ("--worker", {"port": 8790, "--verify": True}),
+    want = {"the supervisor's server": ("--worker", {"port": 8770, "--front": 8770}),
             "a landing's release": ("--worker", {"port": 8761, "--compute-off": True, "--front": 8770}), "a suite's server": ("--no-reload", {"port": 0, "--verify": True}),
             "a compute child": ("--compute", {"port": 51234}), "a preview": ("--reload", {"port": 8770, "--open": True})}
-    chk("...and every starter's words read to its mode and options: the supervisor's, the dev and proving servers', a landing's, a suite's (port 0 kept), a compute child's, a preview's",
+    chk("...and every starter's words read to its mode and options: the supervisor's, a landing's, a suite's (port 0 kept), a compute child's, a preview's",
         all(reading(starters[k]) == want[k] for k in starters), {k: reading(v) for k, v in starters.items() if reading(v) != want[k]})
     _m, parent = reading(["8770", "--reload", "--verify", "--open", "--front", "8771"])
     worker_ = {k: v for k, v in parent.items() if k != "--open"}
@@ -5262,9 +5262,9 @@ def _selftest():
 
 
 def _one_saved_work_rig(chk):
-    """THE SAVED WORK IS ONE ON THE MACHINE (2026-11-10: a dev server worked on its own copy of it, taken afresh at each start, so a
-    restart put live's list back over whatever dev had saved): two real servers on one machine's data - live's and a dev server (--verify) - each saving
-    strategies, mixes and watched names at the same moments; then the dev server restarted."""
+    """THE SAVED WORK IS ONE ON THE MACHINE (2026-11-10: a verify instance worked on its own copy of it, taken afresh at each start, so a
+    restart put live's list back over whatever it had saved): two real servers on one machine's data - live's and a verify instance (--verify) - each saving
+    strategies, mixes and watched names at the same moments; then the verify instance restarted."""
     import shutil as _sho
     import subprocess as _spo
     import scratch
@@ -5285,7 +5285,7 @@ def _one_saved_work_rig(chk):
         s_.bind(("127.0.0.1", 0))
         ports.append(s_.getsockname()[1])
         s_.close()
-    live_port, dev_port = ports
+    live_port, verify_port = ports
     base_env = {k: v for k, v in os.environ.items() if not k.startswith("ORCHARD_")}
 
     def up(name, port, more, env_more):
@@ -5316,7 +5316,7 @@ def _one_saved_work_rig(chk):
             ask(port, "/watchlist?add=%s%d" % (who.upper(), k), {})
     try:
         up("live", live_port, [], {})
-        up("dev", dev_port, ["--verify"], {"ORCHARD_STATE": str(one / "devstate")})
+        up("verify", verify_port, ["--verify"], {"ORCHARD_STATE": str(one / "verifystate")})
         hand = "sma:20(dollars)~s/1D"                                                   # a formula built by hand that is the average dollar volume's own definition (the shipped line sma:{n}(dollars))
         hand_rule = {"buy": [{"exec": "next_open", "while": [{"src": hand, "what": "above", "obj": {"num": 0}}]}], "sell": [{"exec": "next_open", "while": [{"src": hand, "what": "below", "obj": {"num": 0}}]}]}
         seam = {"rule": {"buy": [{"when": None, "exec": "next_open", "while": [{"src": hand, "chipSpec": hand, "what": "above", "obj": {"num": 0}}]}], "sell": []}, "spec": _RLo.encode(hand_rule),
@@ -5324,11 +5324,11 @@ def _one_saved_work_rig(chk):
         store = data_home / "saved_strategies_5.json"
         said_save = ask(live_port, "/saved?do=save&name=seam", seam)["strategies"]
         at_save = fileio.read_json(store)
-        listed = [ask(port_, "/saved")["strategies"] for port_ in (live_port, dev_port)]
+        listed = [ask(port_, "/saved")["strategies"] for port_ in (live_port, verify_port)]
         said_del = ask(live_port, "/saved?do=delete&name=seam", {})["strategies"]
         texts_ = lambda all_: (lambda r_: (r_["indicators"][0]["spec"], r_["rule"]["buy"][0]["while"][0]["src"], r_["rule"]["buy"][0]["while"][0]["chipSpec"]) if r_ else None)(all_.get("seam"))   # its indicator, its row's line, its chip's
         at_del = fileio.read_json(store)
-        chk("A SAVED STRATEGY IS SERVED AS THE STORE HOLDS IT (the seam, 2026-12-11): through the real handlers of live and of a dev server, the reply to a save, the list on each and the reply to a delete are "
+        chk("A SAVED STRATEGY IS SERVED AS THE STORE HOLDS IT (the seam, 2026-12-11): through the real handlers of live and of a verify instance, the reply to a save, the list on each and the reply to a delete are "
             "the store file's own content - a formula built by hand that is a saved line's definition comes back as the formula in its indicator, its row's line and its chip's, never respelled as the line's name",
             said_save == at_save == listed[0] == listed[1] and said_del == at_del and "seam" not in said_del
             and all(texts_(x) == (hand,) * 3 for x in [said_save] + listed),
@@ -5346,30 +5346,30 @@ def _one_saved_work_rig(chk):
             route_ = (refusal_.code, json.loads(refusal_.read().decode("utf-8")))
         chk("A REFUSED WATCHED NAME IS REFUSED IN THE WRITER'S OWN WORDS: the /watchlist POST of a name watchlist.add refuses answers 400 with that refusal's message untouched - never a phrase of the route's own",
             writer_ is not None and route_ == (400, {"error": writer_}), {"writer": writer_, "route": route_})
-        ths = [threading.Thread(target=saver, args=(live_port, "live")), threading.Thread(target=saver, args=(dev_port, "dev"))]
+        ths = [threading.Thread(target=saver, args=(live_port, "live")), threading.Thread(target=saver, args=(verify_port, "verify"))]
         for th in ths:
             th.start()
         for th in ths:
             th.join(120)
-        want_s = {"base"} | {"%s%d" % (w, k) for w in ("live", "dev") for k in range(6)}
-        want_m = {"%s%d" % (w, k) for w in ("live", "dev") for k in range(6)}
-        want_w = {"%s%d" % (w, k) for w in ("LIVE", "DEV") for k in range(6)}
-        on_live, on_dev = lists(live_port), lists(dev_port)
-        chk("THE SAVED WORK IS ONE ON THE MACHINE (2026-11-10): live and a dev server each saving strategies, mixes and watched names at the "
-            "same moments - each one's saves are on the other's lists at its next read, and none is lost", on_live == on_dev == (want_s, want_m, want_w),
-            ([sorted(x ^ y) for x, y in zip(on_live, (want_s, want_m, want_w))], [sorted(x ^ y) for x, y in zip(on_dev, (want_s, want_m, want_w))]))
-        procs.kill_tree(procs.of(procs_["dev"].pid))
-        procs_["dev"].wait(30)
-        up("dev", dev_port, ["--verify"], {"ORCHARD_STATE": str(one / "devstate")})
-        chk("...A DEV SERVER'S RESTART KEEPS WHAT IT SAVED: no copy is taken over it", lists(dev_port) == (want_s, want_m, want_w), lists(dev_port))
+        want_s = {"base"} | {"%s%d" % (w, k) for w in ("live", "verify") for k in range(6)}
+        want_m = {"%s%d" % (w, k) for w in ("live", "verify") for k in range(6)}
+        want_w = {"%s%d" % (w, k) for w in ("LIVE", "VERIFY") for k in range(6)}
+        on_live, on_verify = lists(live_port), lists(verify_port)
+        chk("THE SAVED WORK IS ONE ON THE MACHINE (2026-11-10): live and a verify instance each saving strategies, mixes and watched names at the "
+            "same moments - each one's saves are on the other's lists at its next read, and none is lost", on_live == on_verify == (want_s, want_m, want_w),
+            ([sorted(x ^ y) for x, y in zip(on_live, (want_s, want_m, want_w))], [sorted(x ^ y) for x, y in zip(on_verify, (want_s, want_m, want_w))]))
+        procs.kill_tree(procs.of(procs_["verify"].pid))
+        procs_["verify"].wait(30)
+        up("verify", verify_port, ["--verify"], {"ORCHARD_STATE": str(one / "verifystate")})
+        chk("...A VERIFY INSTANCE'S RESTART KEEPS WHAT IT SAVED: no copy is taken over it", lists(verify_port) == (want_s, want_m, want_w), lists(verify_port))
         books = {}
-        for name, more, env_more in (("live", [], {}), ("dev", ["--verify"], {"ORCHARD_STATE": str(one / "devstate")})):
+        for name, more, env_more in (("live", [], {}), ("verify", ["--verify"], {"ORCHARD_STATE": str(one / "verifystate")})):
             got = _spo.run([sys.executable, "-c", "import sys; sys.argv = ['serve.py'] + %r; sys.path.insert(0, %r); import serve, paths; print(paths.BOOKS)" % (more, str(HERE))],
                            capture_output=True, text=True, timeout=120, cwd=str(HERE), env=dict(base_env, ORCHARD_LOCAL=str(local), **env_more))
             books[name] = Path(got.stdout.strip().splitlines()[-1]) if got.stdout.strip() else got.stderr[-300:]
-        chk("...AND ITS BOOKS ARE ITS OWN: live reads the books' definitions, a dev server its state's (the books run on live alone)",
-            books["live"] == (data_home / "books_2").resolve() and books["dev"] == (one / "devstate" / "books_defs").resolve(), books)
-        _who_made_seam(chk, live_port, dev_port, data_home, base_recipe)
+        chk("...AND ITS BOOKS ARE ITS OWN: live reads the books' definitions, a verify instance its state's (the books run on live alone)",
+            books["live"] == (data_home / "books_2").resolve() and books["verify"] == (one / "verifystate" / "books_defs").resolve(), books)
+        _who_made_seam(chk, live_port, verify_port, data_home, base_recipe)
     finally:
         for p_ in procs_.values():
             if p_.poll() is None:
@@ -5378,8 +5378,8 @@ def _one_saved_work_rig(chk):
         _sho.rmtree(one, ignore_errors=True)
 
 
-def _who_made_seam(chk, live_port, dev_port, data_home, recipe):
-    """WHO MADE A SAVED STRATEGY, through the real handlers of live and a dev server on one machine's data: whose ask a save is comes from the ask's
+def _who_made_seam(chk, live_port, verify_port, data_home, recipe):
+    """WHO MADE A SAVED STRATEGY, through the real handlers of live and a verify instance on one machine's data: whose ask a save is comes from the ask's
     own mark (X-Orchard-Machine), the file it lands in from that, and /saved says who made each entry."""
     import urllib.error as _ue
     import urllib.request as _uro
@@ -5397,9 +5397,9 @@ def _who_made_seam(chk, live_port, dev_port, data_home, recipe):
     held = lambda p_: fileio.read_json(p_) if p_.exists() else {}
     user_bytes = user_store.read_bytes()
     c1, said1 = ask(live_port, "/saved?do=save&name=its%20own", recipe, machine=True)
-    c2, said2 = ask(dev_port, "/saved?do=save&name=its%20booked", recipe, machine=True)
-    listed = [ask(p_, "/saved")[1] for p_ in (live_port, dev_port)]
-    chk("WHO MADE A SAVED STRATEGY (the seam): a save the machine's ask made, on live and on a dev server, lands in the machine's file beside the user's and the user's file's bytes do not move; "
+    c2, said2 = ask(verify_port, "/saved?do=save&name=its%20booked", recipe, machine=True)
+    listed = [ask(p_, "/saved")[1] for p_ in (live_port, verify_port)]
+    chk("WHO MADE A SAVED STRATEGY (the seam): a save the machine's ask made, on live and on a verify instance, lands in the machine's file beside the user's and the user's file's bytes do not move; "
         "the reply and /saved on each serve both files as they are held, and say the machine's names",
         c1 == c2 == 200 and user_store.read_bytes() == user_bytes and sorted(held(machine_store)) == ["its booked", "its own"]
         and all(x["strategies"] == dict(fileio.read_json(user_store), **held(machine_store)) and list(x["strategies"]) == sorted(x["strategies"], key=str.casefold)
@@ -5418,7 +5418,7 @@ def _who_made_seam(chk, live_port, dev_port, data_home, recipe):
     chk("...the machine's replace of its own entry that a book or a mix names is refused, by the holder's name, and its file does not move",
         c_mix == 200 and r_book[0] == r_mix[0] == 400 and "the book 'b'" in r_book[1].get("error", "") and "the mix 'own mix'" in r_mix[1].get("error", "") and bytes_of(machine_store) == machine_bytes, [c_mix, r_book, r_mix])
     ask(live_port, "/mixes?do=delete&name=own%20mix", {})
-    c_del, said_del = ask(dev_port, "/saved?do=delete&name=its%20own", {})
+    c_del, said_del = ask(verify_port, "/saved?do=delete&name=its%20own", {})
     chk("...the user's ask deletes the machine's entry: gone from its file and from the reply, the user's file's bytes unchanged",
         c_del == 200 and "its own" not in held(machine_store) and "its own" not in said_del["strategies"] and said_del.get("machine") == ["its booked"] and user_store.read_bytes() == user_bytes, (c_del, said_del.get("machine")))
 
@@ -5582,7 +5582,7 @@ RING_TURN_S = 60.0                             # s between two turns of the ring
 def _ring_turn():
     """THE RINGS THIS SERVER KEEPS TURN ON ITS CLOCK (library/ring.py turn, video_turn), whether anyone posts or not: its own state's frames always;
     the machine's video ring while it holds the front port, as the server the recorder posts to - a server beside it (a release not yet
-    answering, the dev server, a proving instance) turns no ring of another's."""
+    answering, a proving instance) turns no ring of another's."""
     import ring as _ring
     _ring.turn()
     if _FRONT.get("server") is not None:
@@ -5810,8 +5810,6 @@ def _serve(mode, opt):
     Thread(target=_ring_turns, name="the rings' turn", daemon=True).start()
     if worker:
         Thread(target=_reload_watch, args=(server,), daemon=True).start()     # code change -> exit _RELOAD_EXIT -> supervisor respawns us on new code
-        if XT.frozen():                                                         # THE STANDING PROVING SERVER KEEPS ITSELF WARM (2026-10-31): the suite's warm-up asked of itself once it listens - the first steps after a code change find it warm
-            Thread(target=lambda: _proving.warm(PORT, log=lambda line: print("standing warm-up: " + line, flush=True)), daemon=True).start()
         sup = procs.starter(os.environ.get("ORCHARD_SUP_PID"))
         if sup is not None:
             Thread(target=_orphan_guard, args=(sup, server), daemon=True).start()   # supervisor gone -> don't leak

@@ -80,7 +80,7 @@
   const stackClear = () => { if (typeof _charts !== "undefined") { for (const c of [..._charts.values()]) { chartGone(c); } } };
   let seeSaid = "";                               // what seeEach found that did not land or did not agree (a step says it)
   const inReach = b => { const r = $("stockRoom").getBoundingClientRect(), L = $("stockBody").getBoundingClientRect(), q = b.getBoundingClientRect(), P = $("stockpane").getBoundingClientRect().height, lo = Math.min(Math.max(r.top - L.top, 0), L.height), hi = Math.max(Math.min(r.top - L.top + P, L.height), lo); return q.bottom - L.top >= lo - P && q.top - L.top <= hi + P; };   // a block in view or within a screen of it, by its own place in the list (from the room's top - the pane's one scroll - a pane's height down; a screen the pane's height)
-  // THE BLOCK WAITED FOR IS KEPT IN VIEW (2026-11-10, 'the chart pane scrolls as one' red 1 run in 3 on the standing server, the lineages'
+  // THE BLOCK WAITED FOR IS KEPT IN VIEW (2026-11-10, 'the chart pane scrolls as one' red 1 run in 3, the lineages'
   // step ten minutes silent at 808b663's gate): a stack is ranked by the window's gains, which land while a block is waited for - XLE, in view and
   // asked, was re-ranked 668 px up out of reach and its ask cancelled, and the wait looked a minute at where it had been. Each look scrolls to it.
   const seeEach = async (landed, ms, only) => {    // A STACK IS READ AS THE USER READS IT (2026-11-10, the chart list asks the charts in view and a screen beyond): each block (or those named) scrolled into view in turn until what the step reads of it has landed, the area back at its top - true when every one's did

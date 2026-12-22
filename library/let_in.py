@@ -310,7 +310,7 @@ def _selftest():
     public2 = [{"alias": "Ethernet", "category": "Public"}, {"alias": "vEthernet (Internal)", "category": "Public"}]
     three = [_prof("Domain"), _prof("Private"), _prof("Public")]
     java_allow = [_rule("Java(TM) Platform SE binary", profiles="Public", protocol="TCP"), _rule("Java(TM) Platform SE binary", profiles="Public", protocol="UDP")]
-    orchard = _rule("Orchard: this computer only", action="Block", program="Any", ports=("5000", "8700", "8770", "8780", "8790"))
+    orchard = _rule("Orchard: this computer only", action="Block", program="Any", ports=("5000", "8700", "8770"))
     J = lambda nets, profs, rules, port=5000, program=JAVA: judged({"networks": nets, "profiles": profs, "rules": rules}, port, program)
     today = J(public2, three, java_allow + [_rule("Unity Editor", action="Block", program=ntpath.join("Z:\\", "Unity", "Unity.exe"))])
     chk("TODAY'S SHAPE: an allow rule for the program on the active profile - let in, the rule named", today["kept_out"] is False and "'Java(TM) Platform SE binary' lets this program in" in today["words"], today)

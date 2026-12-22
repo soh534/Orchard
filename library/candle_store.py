@@ -1542,7 +1542,7 @@ WANTED_FILES = {}                                 # (size, scope) -> True: the f
 
 
 def want_file(size, scope, root=None):
-    """A name's file of a size it has none of, asked for by a read here: a note in this process's memory, as a cube's want is (world.want). The serving program answers /wants from it and the refresh makes the file (bring_up), so a suite, a dev server or a script makes no file of the machine's, whatever it reads: no mark exists to write. It reads through _behind meanwhile."""
+    """A name's file of a size it has none of, asked for by a read here: a note in this process's memory, as a cube's want is (world.want). The serving program answers /wants from it and the refresh makes the file (bring_up), so a suite or a script makes no file of the machine's, whatever it reads: no mark exists to write. It reads through _behind meanwhile."""
     WANTED_FILES[(size, scope)] = True
 
 

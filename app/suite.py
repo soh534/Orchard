@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""THE UI SUITE, HEADLESS (2026-09-26, the environments: the dev server, the live app, the
+"""THE UI SUITE, HEADLESS (2026-09-26, the environments: the live app, the
 suite in the gate): a VERIFY instance of the app server on a spare port - its own state, the sim standing in for every IBKR book,
 no data worker - and Playwright's Chromium at 1600 x 1000 on /?selftest=1 (app/selftest.js drives the real controls). The suite's
 own record is read back: one line per step, the exit code the verdict.
@@ -22,15 +22,10 @@ THE SUITE STANDS ON THE FROZEN WORLD (2026-10-31): its server is a proving insta
 end of the world's last candle, every read cut there, nothing asked of the archive or a feed, its kept derivations in the proving home -
 and the page reads its now from it (instanceNow: the instance's now, standing at that moment). Nothing it reads changes under it and nothing of the live
 server's is held: it waits for nothing, warms nothing from the feed, and runs beside a live session.
-THE STANDING PROVING SERVER (2026-10-31): --standing runs the steps on the server the supervisor keeps warm (app/proving.py PORT: the dev
-checkout's code on the frozen world) - its throwaway state written afresh, and only once it runs the checkout's code as it stands at the
-moment as it is now - so a step alone takes its own seconds, not a server's start and warm-up.
-ONE RUN AT A TIME: each run writes that server's state afresh and its server answers every run's page, so a run holds the lock
-beside its state for the whole run and names itself beside it; a second waits, saying who holds it, or past its cap refuses (standing_held).
-  options: --port N (default: a port the system gives; the gate's own, 8805)  --keep (leave the server and its state up afterwards)  --standing
+  options: --port N (default: a port the system gives; the gate's own, 8805)  --keep (leave the server and its state up afterwards)
            --only "<a>||<b>" (the steps whose name holds any of the parts)
            --timeout S (the suite's budget, default its cap: suite_cap)
-EVERY RUN KEEPS ITS LOGS (2026-11-04: language met two once-reds and could hand over nothing but the step's note, the suite logging only wire failures and the next run taking the server's log with it; a once-red without its log never gets a mechanism): each run's result, every line it said, and its server's whole log with the wire lines among them, under one name in the suite's own state's logs/suite (paths.STATE: the supervisor gives the gate's and the nightly's one folder of its own, suite_state): <moment>-<code>.result.txt and .server.log, the gate's and the nightly's as any other. The last RUNS_KEPT runs stay. A run on the standing server takes its slice of that server's log.
+EVERY RUN KEEPS ITS LOGS (2026-11-04: language met two once-reds and could hand over nothing but the step's note, the suite logging only wire failures and the next run taking the server's log with it; a once-red without its log never gets a mechanism): each run's result, every line it said, and its server's whole log with the wire lines among them, under one name in the suite's own state's logs/suite (paths.STATE: the supervisor gives the gate's and the nightly's one folder of its own, suite_state): <moment>-<code>.result.txt and .server.log, the gate's and the nightly's as any other. The last RUNS_KEPT runs stay.
 THE SUITE'S CAP IS ITS MEASURED LENGTH AND AS LONG AGAIN (2026-11-04, the gate judged by its own clock): the budget was a number typed by hand, 2400 s
 against a whole suite measured at 1253 s on a quiet night and 2076 s on a busy one, and the gate's own limit sat above it where it could never fire. A
 cap only says a run has hung: it is what the last whole suite this machine finished took (the supervisor's nightly run keeps that length) and as long
@@ -171,28 +166,6 @@ def wait_up(port, secs=180):
 
 
 
-def standing_ready(port, log=print, secs=300):
-    """The standing proving server, once it runs the checkout's code as it stands (proving.code_stamp) at the moment as it is now: its
-    moment (epoch ms), or None past `secs` (said)."""
-    import proving
-    want_code, want_now = proving.code_stamp(ROOT), proving.moment()
-    t0, said = time.time(), None
-    while time.time() - t0 < secs:
-        try:
-            got = json.loads(urllib.request.urlopen("http://127.0.0.1:%d/proving" % port, timeout=10).read())
-        except Exception as ex:
-            got = {"error": str(ex)[:120]}
-        if got.get("code") == want_code and got.get("now") == want_now:
-            return want_now
-        line = "waiting for the standing server: %s" % (got.get("error") or "it runs code %s (the checkout's %s) at %s (the moment %s)" % (got.get("code"), want_code, got.get("now"), want_now))
-        if line != said:
-            log(line)
-            said = line
-        time.sleep(3)
-    log("FAIL the standing server did not come to the checkout's code at the moment in %d s - is the supervisor keeping it (%s)?" % (secs, said))
-    return None
-
-
 def run_logs(folder, code):
     """The two files of a run that begins now, (result, server's log), and the oldest runs beyond RUNS_KEPT swept. The moment's in the name, so names sort by when.
     TWO SUITES AT ONCE: the sweep is one at a time across processes (a lock beside the folder - two sweeps removing the same old run met a file
@@ -241,52 +214,6 @@ def keep_red(x, k, state, folder, now_ms=None):
     return kept
 
 
-def slice_of(src, start, dest):
-    """A run on a server that outlives it: what its log took on since `start` (bytes), copied to the run's own. A log that rolled in between is said, and what it holds now is copied."""
-    src, dest = Path(src), Path(dest)
-    size = src.stat().st_size if src.exists() else 0
-    rolled = size < start
-    with open(dest, "wb") as out:
-        if rolled:
-            out.write(b"(the server's log rolled during this run: its earlier lines are in the file beside it)\n")
-        if size:
-            with open(src, "rb") as fh:
-                fh.seek(0 if rolled else start)
-                out.write(fh.read())
-
-
-def standing_held(state, log, wait):
-    """THE STANDING SERVER TAKES ONE RUN AT A TIME: its state is written afresh by each run and its server answers every run's page, so a run holds
-    the lock beside that state for the whole run (fileio.FileLock, released by the system when its process ends however it ends), and names
-    itself in the holder file beside it (procs.said). A run that finds it held waits, saying who holds it and since when, up to `wait` seconds,
-    then refuses in those words (RuntimeError). -> the lock, held; the caller releases it."""
-    import fileio
-    import procs
-    state = Path(state)
-    holder = state.parent / (state.name + ".holder")
-    seen = []
-
-    def who():
-        try:
-            now = fileio.read_text(holder).strip()
-        except OSError:
-            now = ""
-        if not procs.running(procs.heard(now.split(" ")[0])):
-            now = "that has not named itself yet"              # the file still names the run before it, which has ended
-        if not seen or seen[-1] != now:
-            seen.append(now)
-            log("the standing server is held by the run %s - this run waits for it" % now)
-    lock = fileio.FileLock(state.parent / (state.name + ".lock"), wait=wait, check=who)
-    try:
-        lock.__enter__()
-    except RuntimeError:
-        raise RuntimeError("the standing server is held by the run %s, not released in %d s - the standing server takes one run at a time" % (seen[-1] if seen else "?", wait))
-    fileio.write_text(holder, "%s since %s" % (procs.said(procs.me()), time.strftime("%H:%M:%S")))
-    if seen:
-        log("the standing server is this run's now (it waited for %s)" % ", ".join(seen))
-    return lock
-
-
 def own_state(home, lock):
     """A RUN'S STATE FOLDER SAYS WHOSE IT IS: <home>/suite-<the run's process as said>, made afresh, and its file `users` lists every process
     that uses it, as said - the run at its making, then each server it starts (use_state: a server kept with --keep outlives its run, on this
@@ -320,74 +247,47 @@ def use_state(folder, p, lock):
         fileio.write_text(Path(folder) / "users", users + procs.said(p) + "\n")
 
 
-def run(port=None, keep=False, timeout=None, log=print, only=None, standing=False):
+def run(port=None, keep=False, timeout=None, log=print, only=None):
     """THE SUITE, ITS LOGS KEPT (the module's doc): every line said goes to the run's result as it is said, so a run ended from outside keeps what it had."""
     import paths
     import procs
-    import proving
     if timeout is None:
         timeout = suite_cap(measured())
     result, server = run_logs(paths.STATE / "logs" / "suite", procs.head(ROOT))   # THE SUITE'S OWN RECORD: under its state (the gate's and the nightly's: the supervisor's suite_state), never a data root's
-    was_standing = paths.LOCAL / "logs" / "proving.log"
     with open(result, "a", encoding="utf-8") as out:
         def said(line):
             out.write(str(line) + "\n")
             out.flush()
             log(line)
         said("this run's logs: %s and .server.log" % result.with_suffix("").with_suffix(""))
-        held = None
-        if standing:
-            try:
-                held = standing_held(proving.STANDING, said, timeout)
-            except RuntimeError as ex:
-                said("FAIL " + str(ex))
-                return False
-        from_byte = was_standing.stat().st_size if standing and was_standing.exists() else 0
         left = []                                        # the server's processes still running after the run stopped it (stop_whole)
-        try:
-            return _run(port, keep, timeout, said, only, standing, server, left) and not left
-        finally:
-            if standing:
-                slice_of(was_standing, from_byte, server)
-            if held is not None:
-                held.__exit__(None, None, None)
+        return _run(port, keep, timeout, said, only, server, left) and not left
 
 
-def _run(port, keep, timeout, log, only, standing, server_log, left):
+def _run(port, keep, timeout, log, only, server_log, left):
     import proving
     import paths
     import procs
-    made = []                                                    # the state made for this run (own_state), removed with its server
     swept = paths.STATE / "logs" / "suite.sweep.lock"            # the lock its folder's sweep and its users are written under: the suite's own record, beside its logs
     restarted = None                                             # a server started under the open page, its listener not yet read
-    if standing:                                                 # THE STANDING PROVING SERVER: its state written afresh, then the steps on it once it runs this code at this moment
-        port = proving.PORT
-        proving.prepare(proving.STANDING, proving.moment())
-        now_ms = standing_ready(port, log)
-        if now_ms is None:
-            return False
-        srv, slog, start = None, None, None
-        state = proving.STANDING
-    else:
-        held = procs.port_owners(port) if port else []
-        if held:
-            log("FAIL port %d is held by %s - the suite talks only to the server it starts: give no --port (the system gives one) or another" % (port, ", ".join(map(procs.said, held))))
-            return False
-        env = proving.env()                                      # THE FROZEN WORLD: the server a proving instance - nothing to hold, nothing to warm from the feed
-        proving.link_shared(log)
-        now_ms = int(env["ORCHARD_NOW"])
-        made.append(own_state(paths.verify_state(ROOT), swept))  # ITS SERVER'S STATE ITS OWN, beside the checkout it runs: a suite beside another in the same checkout writes nothing the other's server reads, and the suite's own state (its logs) is never its server's
-        env.update(proving.prepare(made[0], now_ms))             # its throwaway state (proving.prepare): a test's save or book never reaches the machine's
-        env["PYTHONIOENCODING"] = "utf-8"
-        state = Path(env["ORCHARD_STATE"])                       # its ring: the frames the page posts are kept there
-        slog = open(server_log, "ab")
-        start = lambda at: subprocess.Popen([sys.executable, str(HERE / "serve.py"), str(at), "--verify", "--no-reload"], cwd=str(HERE), env=env, stdout=slog, stderr=subprocess.STDOUT,
-                                            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
-        srv = start(port or 0)                                   # 0: serve.py binds the port the system gives
-        if made:
-            use_state(made[0], procs.of(srv.pid), swept)
+    held = procs.port_owners(port) if port else []
+    if held:
+        log("FAIL port %d is held by %s - the suite talks only to the server it starts: give no --port (the system gives one) or another" % (port, ", ".join(map(procs.said, held))))
+        return False
+    env = proving.env()                                          # THE FROZEN WORLD: the server a proving instance - nothing to hold, nothing to warm from the feed
+    proving.link_shared(log)
+    now_ms = int(env["ORCHARD_NOW"])
+    made = own_state(paths.verify_state(ROOT), swept)            # ITS SERVER'S STATE ITS OWN, beside the checkout it runs: a suite beside another in the same checkout writes nothing the other's server reads, and the suite's own state (its logs) is never its server's; removed with its server
+    env.update(proving.prepare(made, now_ms))                    # its throwaway state (proving.prepare): a test's save or book never reaches the machine's
+    env["PYTHONIOENCODING"] = "utf-8"
+    state = Path(env["ORCHARD_STATE"])                           # its ring: the frames the page posts are kept there
+    slog = open(server_log, "ab")
+    start = lambda at: subprocess.Popen([sys.executable, str(HERE / "serve.py"), str(at), "--verify", "--no-reload"], cwd=str(HERE), env=env, stdout=slog, stderr=subprocess.STDOUT,
+                                        creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    srv = start(port or 0)                                       # 0: serve.py binds the port the system gives
+    use_state(made, procs.of(srv.pid), swept)
     log("the suite's cap: %d s" % timeout)
-    log("the frozen world: the machine's data as of %s (the end of the world's last candle)%s" % (time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now_ms / 1000)), " - the standing server" if standing else ""))
+    log("the frozen world: the machine's data as of %s (the end of the world's last candle)" % time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now_ms / 1000)))
     fails, reds = [], []
     red_dir = Path(server_log).parent / (Path(server_log).name.split(".")[0] + ".red")
     known = quarantine()
@@ -398,21 +298,19 @@ def _run(port, keep, timeout, log, only, standing, server_log, left):
         except Exception as ex:                                  # what could not be kept is said beside the step's line; the run goes on
             log("    (its frames could not be kept: %s)" % str(ex)[:200])
     try:
-        if srv is not None:                                      # ITS PORT, read from the system: the one asked, or the one the system gave its server
-            got = listener_of(procs.of(srv.pid), port, gone=lambda: srv.poll() is not None)
-            if got is None:
-                log("FAIL the suite's server listened on %s within 180 s (see %s)" % ("port %d" % port if port else "no one port", slog.name))
-                return False
-            log("the suite's server: port %d, %s" % (got[0], "the one asked" if port else "the system's"))
-            port = got[0]
-        if srv is not None and not wait_up(port):
+        got = listener_of(procs.of(srv.pid), port, gone=lambda: srv.poll() is not None)   # ITS PORT, read from the system: the one asked, or the one the system gave its server
+        if got is None:
+            log("FAIL the suite's server listened on %s within 180 s (see %s)" % ("port %d" % port if port else "no one port", slog.name))
+            return False
+        log("the suite's server: port %d, %s" % (got[0], "the one asked" if port else "the system's"))
+        port = got[0]
+        if not wait_up(port):
             log("FAIL the verify server did not answer on port %d (see %s)" % (port, slog.name))
             return False
-        if srv is not None:
-            mine, words = owned(port, procs.of(srv.pid))         # BEFORE THE FIRST STEP: the listener on its port is the server it started
-            log(("" if mine else "FAIL ") + words)
-            if not mine:
-                return False
+        mine, words = owned(port, procs.of(srv.pid))             # BEFORE THE FIRST STEP: the listener on its port is the server it started
+        log(("" if mine else "FAIL ") + words)
+        if not mine:
+            return False
         missed = proving.warm(port, log, whole=not only)          # the world steps' reads, asked before any timed step (2026-10-24); the whole suite's trees too (2026-11-05); an ask that answered no answer fails the run (2026-12-15)
         from playwright.sync_api import sync_playwright
         with sync_playwright() as pw:
@@ -449,16 +347,13 @@ def _run(port, keep, timeout, log, only, standing, server_log, left):
                 ask = rec.get("ask")
                 if ask and ask.get("n") != asked:          # A STEP ASKS THE RUNNER FOR ITS SERVER (an ask the server did not answer waits at the door: the server stopped and started under the open page)
                     asked = ask.get("n")
-                    if srv is None:
-                        said = "refused: the standing server is the supervisor's - this step runs on the suite's own server"
-                    elif ask.get("what") == "stop":
+                    if ask.get("what") == "stop":
                         n_, still, _kinds = stop_whole(srv)
                         said = "stopped" if not still else "refused: %d of its %d processes still run %s" % (len(still), n_, still)
                     elif ask.get("what") == "start":
                         srv = start(port)
                         restarted = procs.of(srv.pid)
-                        if made:
-                            use_state(made[0], restarted, swept)
+                        use_state(made, restarted, swept)
                         said = "started"
                     else:
                         said = "refused: the runner stops and starts its server, nothing else (%r)" % ask.get("what")
@@ -490,15 +385,14 @@ def _run(port, keep, timeout, log, only, standing, server_log, left):
             kept_of(x_, k_)                                      # once more before the server goes: a frame posted after the red was read
         if reds:
             log("the red steps' frames: %s" % red_dir)
-        if srv is not None and not keep:
+        if not keep:
             n_, still, kinds_ = stop_whole(srv)                  # A SUITE'S SERVER IS STOPPED WHOLE: never the root alone (its compute children ran on after every run)
             left.extend(still)
             log(("the suite's server stopped whole: the %d processes it was (%s), none left" % (n_, ", ".join("%s %d" % kv for kv in sorted(kinds_.items())))) if not still
                 else "FAIL the suite's server left %d of its %d processes running: %s" % (len(still), n_, still))
-        if slog is not None:
-            slog.close()
-        if made and not keep:
-            shutil.rmtree(made[0], ignore_errors=True)
+        slog.close()
+        if not keep:
+            shutil.rmtree(made, ignore_errors=True)
 
 
 def _selftest():
@@ -551,33 +445,6 @@ def _selftest():
     own_ok = mine and said_mine.startswith("the listener on port %d is the server this suite started" % a_) and not theirs and procs.said(procs.me()) in said_theirs and "not by the server this suite started" in said_theirs and blind
     print(("PASS " if own_ok else "FAIL ") + "the listener on its port is one process of the tree it started; a port another process holds is refused in words naming it (a check of whatever answers would take it)", (said_mine, said_theirs))
     ok = ok and read_ok and own_ok
-    # THE STANDING SERVER TAKES ONE RUN AT A TIME: another process holds its lock for 3 s; this run waits, saying who, and takes it only once
-    # released; held for 15 s, a run that waits 1 s refuses naming the holder.
-    with scratch.block() as td:
-        st_ = Path(td) / "standing"
-        holds = lambda secs: subprocess.Popen([sys.executable, "-c", "import sys, time; sys.path.insert(0, %r); import suite, procs; lk = suite.standing_held(%r, lambda _l: None, 30); "
-                                                "print(procs.said(procs.me()), flush=True); time.sleep(%d); print(time.time(), flush=True); lk.__exit__(None, None, None); time.sleep(60)" % (str(HERE), str(st_), secs)],
-                                               stdout=subprocess.PIPE, text=True)
-        h_ = holds(3)
-        who_ = h_.stdout.readline().strip()
-        heard_ = []
-        lk_ = standing_held(st_, heard_.append, 30)
-        took_at = time.time()
-        freed_at = float(h_.stdout.readline())
-        lk_.__exit__(None, None, None)
-        procs.kill_tree(procs.of(h_.pid))
-        h_.wait(timeout=30)
-        h_ = holds(15)
-        who2_ = h_.stdout.readline().strip()
-        try:
-            standing_held(st_, lambda _l: None, 1)
-            refusal = ""
-        except RuntimeError as ex:
-            refusal = str(ex)
-        procs.kill_tree(procs.of(h_.pid))
-        h_.wait(timeout=30)
-    one_ok = took_at >= freed_at and any(who_ in ln and "waits" in ln for ln in heard_) and any("this run's now" in ln for ln in heard_) and who2_ in refusal and "one run at a time" in refusal
-    print(("PASS " if one_ok else "FAIL ") + "the standing server takes one run at a time: a second waits, saying who holds it, and takes it once released; held past its wait it refuses naming the holder", (heard_, round(took_at - freed_at, 2), refusal))
     # A RUN'S STATE FOLDER SAYS WHOSE IT IS: a run ended from outside leaves its folder, a living run keeps its own; the next run removes the
     # first, never the second; a folder named by no process is no one's.
     with scratch.block() as td:
@@ -612,7 +479,7 @@ def _selftest():
     kept_ok = while_up and once_down
     print(("PASS " if kept_ok else "FAIL ") + "...a kept server keeps its run's folder: it survives a later run while the server runs, and goes once the server is ended", (while_up, once_down))
     state_ok = state_ok and kept_ok
-    ok = ok and one_ok and state_ok
+    ok = ok and state_ok
     with scratch.block() as td:
         kept = Path(td) / "nightly.json"
         none_yet = measured(kept)
@@ -715,15 +582,7 @@ def _selftest():
         print(("PASS " if red_ok else "FAIL ") + "A RED STEP KEEPS WHAT IT SAW: of the page's frames, those from the step's start through the red and the one the page stood on as it began are copied beside the run's logs, "
               "each summarised with where the page stood in what scrolls and the stack's blocks as laid, and the step's note beside them", (names_, got_, said_[-300:], step_[:200]))
         kept_ok = kept_ok and red_ok
-        src, dst = Path(td) / "standing.log", Path(td) / "run.log"
-        src.write_bytes(b"before\nthis run\n")
-        slice_of(src, 7, dst)
-        sliced = dst.read_bytes() == b"this run\n"
-        src.write_bytes(b"new\n")
-        slice_of(src, 7, dst)
-        rolled = dst.read_bytes().endswith(b"new\n") and b"rolled" in dst.read_bytes()
-        print(("PASS " if sliced and rolled else "FAIL ") + "...a run on the standing server takes its slice of that server's log; a log rolled in between is said", (sliced, rolled))
-        ok = ok and kept_ok and sliced and rolled
+        ok = ok and kept_ok
         qf = Path(td) / "known.txt"
         qf.write_text("# a comment\na step | the serving implementer | 2026-11-19 | its mechanism\nan old step | someone | 2026-11-01 | long ago\n", encoding="utf-8")
         held = quarantine(qf, "2026-11-05")
@@ -762,4 +621,4 @@ if __name__ == "__main__":
     port = int(a[a.index("--port") + 1]) if "--port" in a else None
     tmo = int(a[a.index("--timeout") + 1]) if "--timeout" in a else None
     only = a[a.index("--only") + 1] if "--only" in a else None
-    sys.exit(0 if run(port=port, keep="--keep" in a, timeout=tmo, only=only, standing="--standing" in a) else 1)
+    sys.exit(0 if run(port=port, keep="--keep" in a, timeout=tmo, only=only) else 1)
