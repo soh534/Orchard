@@ -6936,24 +6936,31 @@ $("rankBody").addEventListener("click", e => {
 });
 
 // ===== Events panel: upcoming schedule — macro (server, viz/events.py) + CONFIRMED earnings (Nasdaq calendar — real announced dates, NO estimates) + IPOs & dividends (Polygon), each list kept server-side with the moment it was asked =====
-const _evS = lazyStore(() => "/events", d => d, null, { of: "events" });   // THE SCHEDULE AS SERVED (/events): macro, confirmed earnings, IPOs, dividends - one entry, asked while the panel is open, kept once landed
+const _evS = lazyStore(() => "/events", d => d, null, { of: "events" });   // THE SCHEDULE AS SERVED (/events): macro, confirmed earnings, IPOs, dividends - one entry, asked while the panel is open, read again when the machine has learned more
 function evFeed() { const e = _evS.at(); return e && !e.loading ? e : null; }   // the landed schedule (or the words of its failure, .err), else null - a read
 const EV_SOURCES = { earnings: "confirmed earnings", ipos: "IPOs", divs: "dividends" };   // the feed's sources, by the key each answers under (library/events.py SOURCES), and the words the panel names each by
-function evRows(E, s) { return (E && E[s] && E[s].rows) || []; }   // A SOURCE'S ANSWER IS ITS ROWS AND WHAT THEY LACK (2026-12-23, library/events.py answer): the rows it holds, none while nothing of it is known (evRefused says what is lacking and why)
-function evRefused(E) {                            // each source that lacks something, in one line: nothing of it known, or which parts are not known and which were not refreshed since when - and why, in the source's own words (the server's, untouched)
+function evRows(E, s) { return (E && E[s] && E[s].rows) || []; }   // A SOURCE'S ANSWER IS ITS ROWS AND WHAT THEY LACK (2026-12-23, library/events.py answer): the rows it holds, none while nothing of it is known (evLacks says what is lacking and why)
+function evLacks(E) {                              // each source that lacks something, in one line ({words, refused}): nothing of it known, or which parts are not known and which were not refreshed since when - and why, in the server's words, untouched: the source's refusal (error), or what a list not asked yet waits on (waits: nothing failed)
   const few = parts => parts.slice(0, 3).join(", ") + (parts.length > 3 ? " and " + (parts.length - 3) + " more" : "");
-  return Object.keys(EV_SOURCES).filter(s => E && E[s] && E[s].error).map(s => {
-    const a = E[s];
-    if (!a.rows) { return EV_SOURCES[s] + " could not be read: " + a.error; }
-    const lacks = [];
+  return Object.keys(EV_SOURCES).filter(s => E && E[s] && (E[s].error || E[s].waits)).map(s => {
+    const a = E[s], refused = !!a.error, why = a.error || a.waits, lacks = [];
+    if (!a.rows) { return { refused, words: EV_SOURCES[s] + (refused ? " could not be read: " : " not here yet: ") + why }; }
     if (a.missing.length) { lacks.push(few(a.missing) + " not known"); }
     if (a.stale.length) { lacks.push(few(a.stale) + " not refreshed since " + nyLabel(a.since) + " New York time"); }
-    return EV_SOURCES[s] + ": " + lacks.join("; ") + ": " + a.error;
+    return { refused, words: EV_SOURCES[s] + ": " + lacks.join("; ") + ": " + why };
   });
 }
 need("the events", () => {                         // THE PANEL'S NEED: the schedule while the panel is open (a reply on its way when it closes is stopped; a landed one is kept)
   if (!_dockOpen.events) { return; }
   asking("events"); _evS.ensure(); asking(null);
+});
+need("the events the machine has learned since", () => {   // THE PANEL FOLLOWS THE MACHINE'S FEED (2026-12-24): the status poll carries the moment the feed last learned something (events_at); while the panel is open, a schedule read before that moment is read again, the rows shown until the new ones land - and so is one with a list still to be asked, since what it waits on can change (on its way, or why not). Looked at once a poll (and when the panel opens), never by its own landing, so it is read no more often than the page hears of the feed
+  if (!_dockOpen.events || !_dsSeen) { return; }
+  const at = _dsSeen.events_at || 0;
+  untracked(() => {
+    const E = evFeed();
+    if (E && ((E.at || 0) < at || evLacks(E).some(l => !l.refused))) { asking("events"); _evS.refresh(); asking(null); }
+  });
 });
 // ===== Fund panel: quarterly NET-INCOME ANATOMY for the selected stock — the universal
 // income-statement decomposition (EDGAR XBRL via /fundamentals). Stacked contributions per
@@ -7078,7 +7085,7 @@ function eventsModelOf() {                         // THE SCHEDULE AHEAD: the ro
     }
   }
   ev.sort((x, y) => x.date === "TBA" ? 1 : y.date === "TBA" ? -1 : x.date.localeCompare(y.date) || x.badge.localeCompare(y.badge));
-  return { landed: !!E, err: (E && E.err) || null, refused: evRefused(E), theme: _themeVer, ev: ev.map(e => ({ ...e, shown: e.tk ? tickerOf(e.tk) : "" })) };
+  return { landed: !!E, err: (E && E.err) || null, lacks: evLacks(E), theme: _themeVer, ev: ev.map(e => ({ ...e, shown: e.tk ? tickerOf(e.tk) : "" })) };
 }
 uiView("the events", eventsModelOf, V => {          // THE EVENTS PANEL, from its view-model alone
   if (!V) { return; }
@@ -7095,8 +7102,8 @@ uiView("the events", eventsModelOf, V => {          // THE EVENTS PANEL, from it
       (e.tk ? html`<b style="color:var(--ink);margin-right:6px">${e.shown}</b>` : "") + html`<span style="color:var(--ink-3)">${e.label}${e.past ? " · released" : ""}</span></div>`;
   }
   if (V.err) { mk = html`<div style="padding:8px;color:var(--down)">${V.err}</div>` + mk; }
-  mk = V.refused.map(w => html`<div class="evRefused" style="padding:4px 8px;color:var(--down)">${w}</div>`).join("") + mk;   // a source that refused says why above the rows; never read as nothing scheduled
-  if (!V.landed) { mk += html`<div style="padding:8px;color:var(--ink-5)">loading IPOs + dividends…</div>`; }
+  mk = V.lacks.map(l => html`<div class="${l.refused ? "evRefused" : "evWaits"}" style="padding:4px 8px;color:${l.refused ? "var(--down)" : "var(--ink-4)"}">${l.words}</div>`).join("") + mk;   // a source that refused, or is still to be asked, says so above the rows; never read as nothing scheduled
+  if (!V.landed) { mk += html`<div style="padding:8px;color:var(--ink-5)">loading the schedule…</div>`; }
   setHtml($("eventsBody"), mk || html`<div style="padding:10px;color:var(--ink-5)">nothing scheduled in the next 45 days</div>`);
 });
 $("eventsBody").addEventListener("click", e => {

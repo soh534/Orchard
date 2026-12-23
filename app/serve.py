@@ -2528,7 +2528,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             try:
                 import candles_archive as _arc
                 import brokers
-                body = json.dumps(dict(refresh.reach() if _VERIFY else refresh.served(), brokers=brokers.offered(), alerts=_alerts(), feed_behind=XT.words(_arc.FEED_BEHIND), feed_delay_ms=_arc.FEED_DELAY // 1_000_000, settle_ms=_arc.SETTLED_AFTER // 1_000_000)).encode()   # what each broker thing needs, given or the reason (brokers.offered: the page greys what is not given, learning a change with this poll), the alert bar, how far the feed trails the market (the one fact: in words for the reader, in milliseconds for the page's clock) and how long past a part's end its candles keep arriving ride the status poll; the refresh's process derives and writes the status with its work; a verify instance does no data work, so it serves where its data reaches (refresh.reach), derived here
+                body = json.dumps(dict(refresh.reach() if _VERIFY else refresh.served(), brokers=brokers.offered(), alerts=_alerts(), events_at=_events_at(), feed_behind=XT.words(_arc.FEED_BEHIND), feed_delay_ms=_arc.FEED_DELAY // 1_000_000, settle_ms=_arc.SETTLED_AFTER // 1_000_000)).encode()   # what each broker thing needs, given or the reason (brokers.offered: the page greys what is not given, learning a change with this poll), the alert bar, the moment the events feed last learned something (_events_at: the page reads /events again when it moved), how far the feed trails the market (the one fact: in words for the reader, in milliseconds for the page's clock) and how long past a part's end its candles keep arriving ride the status poll; the refresh's process derives and writes the status with its work; a verify instance does no data work, so it serves where its data reaches (refresh.reach), derived here
             except Exception as e:
                 body = json.dumps({"state": "unknown", **_said.refused({"where": "status", "msg": _said_of(e)})}).encode()
             self._reply(body, code=200)
@@ -3265,8 +3265,6 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             body = json.dumps({"names": dataset_query.watched()}).encode()   # each watched security under its record's id, once - never the lines' spellings (dataset_query.watched)
             self._reply(body, code=200)
             return
-        # Upcoming-events feed: IPO calendar + future dividend ex-dates for the watchlist,
-        # from Polygon; cached for the calendar day (the viz adds macro + earnings estimates).
         # Live IBKR portfolio snapshot (positions + stop orders) via Self-Service OAuth —
         # headless, no TWS. Fresh on every call — deliberately NO caching of account data.
         if self.path.startswith("/books"):                # THE BOOKS (2026-09-24): every book under books/ with its state replayed from its ledger - read-only; the trader (app/trader.py) is the only writer
@@ -3293,7 +3291,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             import events as _ev                      # the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx): viz/macro.json + the calendar, each row a moment - the panel lists, computes nothing
             import dataset_query as _dq
             try:
-                fed = _events_served(XT.frozen())
+                fed = _events_served(_events_waits())
                 with_id = lambda a: _ev.with_rows(a, lambda r: dict(r, id=_dq.holder_of(r.get("t") or "")))   # THE EVENTS FEED IS RESOLVED AT THE EDGE (2026-10-29): a ticker is not a security - each row names the id of the security holding its symbol today (None: no security holds it), so the page filters and charts by id; what a source's answer lacks travels untouched
                 body = json.dumps({**fed, "earnings": with_id(fed["earnings"]), "divs": with_id(fed["divs"]), "macro": _ev.macro_schedule(XT.now_ns())}).encode()
                 self._reply(body, code=200)
@@ -4058,101 +4056,94 @@ def _writes_selftest(chk):
         (sorted(named & set(unread)), sorted({r_ for r_, w_ in real.items() if w_.read} - named), called))
 
 
-def _vendor_get(url):
-    import polygon_fetch as pf
-    return pf.get(url, pf.key())
-
-
-def _calendar_get(url):
-    import urllib.request as _ur
-    return json.loads(_ur.urlopen(_ur.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Accept": "application/json"}), timeout=20).read())
-
-
-def _watched():
-    import watchlist as _wl
-    return _wl.names()
-
-
-def _events_sources(vendor_get=_vendor_get, calendar_get=_calendar_get, names=_watched, pause=0.25):
-    """THE EVENTS PANEL'S SOURCES (events.Source), by the key each answers under: the parts each is asked in - the IPO calendar's pages, a
-    watched name's dividends, a weekday's earnings - and the address of each. How often a part is asked, what is kept of it and what the
-    source answers are events.py's (due, refresh, answer). vendor_get / calendar_get: url -> the parsed reply; names: () -> the watched
-    names (a rig gives its own: no ask leaves the machine)."""
-    import datetime as _dt
+def _events_waits():
+    """WHAT AN EVENTS LIST NOT ASKED YET WAITS ON, in words: nothing in a world that stands still (None: it asks no source); else the machine's asker
+    (refresh.py _events_feed) - on its way, or why it asks nothing: a setting a person has to give, or its rounds failing, each in its own words."""
     import events as _ev
-    flat = lambda lists, now: [r for rows in lists for r in rows]
-
-    def _ipo_page(url, undated):         # undated: a page of the pipeline - its offers with no listing date yet, each with its size (a dated one is the listed pages' own)
-        d = vendor_get(url)
-        rows = []
-        for r in d.get("results", []) or []:
-            tk = (r.get("ticker") or "").split(" ")[0]              # "SKHY V" -> SKHY (when-issued suffix)
-            if tk and not (undated and r.get("listing_date")):
-                rows.append({"t": tk, "name": (r.get("issuer_name") or "")[:48], "date": r.get("listing_date"), "status": (r.get("ipo_status") or "").lower(),
-                             "lo": r.get("lowest_offer_price"), "hi": r.get("highest_offer_price"), **({"size": r.get("total_offer_size") or 0} if undated else {})})
-        return {"rows": rows, "next": d.get("next_url")}
-
-    def _ipo_parts(lists, now):          # the calendar is PAGINATED — a single page misses dated listings (the SK-hynix bug: default order front-loads hundreds of undated SPAC pendings): each page names the next, four at most
-        base = "https://api.polygon.io/vX/reference/ipos?"
-        for asked, url, undated in (("listed", base + "listing_date.gte=" + _ev.label_of(now) + "&order=asc&sort=listing_date&limit=250", False),
-                                    ("pending", base + "ipo_status=pending&limit=250", True), ("rumored", base + "ipo_status=rumor&limit=250", True)):
-            for page in range(1, 5):
-                key = "%s, page %d" % (asked, page)
-                yield _ev.Part(key, 0, "the IPO calendar: " + key, lambda url=url, undated=undated: _ipo_page(url, undated))
-                url = (lists.get(key) or {}).get("next")
-                if not url:
-                    break
-
-    def _ipo_rows(lists, now):
-        first = {}
-        for r in sorted(flat(lists, now), key=lambda r: ("size" in r, -r.get("size", 0))):   # the listed pages in their order, then the undated pipeline, biggest offers first — the viz caps the TBA tail, so the SK-hynix-sized ones must lead
-            first.setdefault(r["t"], {k: v for k, v in r.items() if k != "size"})
-        return list(first.values())
-
-    def _div_list(tk, now):              # one small call per name
-        d = vendor_get(f"https://api.polygon.io/v3/reference/dividends?ticker={tk.replace('-', '.')}&ex_dividend_date.gte={_ev.label_of(now)}&limit=2&sort=ex_dividend_date&order=asc")
-        return {"rows": [{"t": tk, "date": r.get("ex_dividend_date"), "amt": r.get("cash_amount"), "pay": r.get("pay_date")} for r in d.get("results", []) or []]}
-
-    def _div_parts(lists, now):
-        for tk in names():
-            yield _ev.Part(tk, 0, "the dividends of " + tk, lambda tk=tk: _div_list(tk, now))
-
-    def _earnings_list(label):           # CONFIRMED upcoming earnings from Nasdaq's public calendar (no key): the companies reporting on one date. Real announced dates only — no estimation.
-        rows = []
-        for r in ((calendar_get(f"https://api.nasdaq.com/api/calendar/earnings?date={label}") or {}).get("data") or {}).get("rows") or []:
-            sym = (r.get("symbol") or "").upper().replace(".", "-").replace("/", "-")   # BRK.B -> BRK-B to match our universe
-            t = r.get("time") or ""
-            if sym:
-                rows.append({"t": sym, "date": label, "time": "bmo" if "pre-market" in t else ("amc" if "after-hours" in t else "")})
-        return {"rows": rows}
-
-    def _earnings_parts(lists, now):     # one part per weekday over the panel's window
-        for far in range(45):
-            m = XT.moment(now) + _dt.timedelta(far)     # the wall clock moved on by whole calendar steps (aware arithmetic keeps the wall clock across a clock change)
-            if m.weekday() >= 5:                        # skip weekends — the market's closed, no reports
-                continue
-            label = m.strftime("%Y-%m-%d")
-            yield _ev.Part(label, far, "the calendar of " + label, lambda label=label: _earnings_list(label))
-    return {"ipos": _ev.Source(_ipo_parts, _ipo_rows), "divs": _ev.Source(_div_parts, flat), "earnings": _ev.Source(_earnings_parts, flat, pause)}
+    import rounds
+    if XT.frozen():
+        return None
+    stopped = refresh.waits_on_person() or rounds.failing().get(refresh.EVENTS_ROUND)
+    return "the machine cannot ask: " + stopped if stopped else _ev.FETCHING
 
 
-def _events_served(frozen, sources=None, clock=XT.now_ns):
+def _events_served(waits, sources=None, clock=XT.now_ns):
     """THE FEED AS THIS INSTANCE KNOWS IT at its moment (clock(), ns): {at, ipos, divs, earnings} - each source's answer (events.answer)
     from what the machine held at that moment (events.held; THE EVENTS FEED IS THE MACHINE'S, 2026-10-31), `at` the newest moment anything
-    of it was learned. What is due is asked first and each ask kept (events.refresh, events.keep), one asker at a time on the machine, so
-    two panels opened together ask once; a frozen world asks nothing."""
+    of it was learned. A READ, on every instance: no source is asked here (the machine's one asker: refresh.py _events_feed), so nobody's
+    pane waits for a vendor. waits: what a list not asked yet waits on (_events_waits)."""
     import events as _ev
-    sources = sources or _events_sources()
-    if frozen:
-        now = clock()
-        feed = _ev.held(now)
-    else:
-        with fileio.FileLock(_ev.feed_path().with_suffix(".lock"), wait=None):   # held over the asks: the first fill is some 33 of them
-            now = clock()
-            feed = _ev.held(now)
-            for s in _ev.SOURCES:
-                _ev.refresh(sources[s], feed[s], now, clock, lambda ask: _ev.keep(s, sources[s], feed[s], now, ask))
-    return {"at": max(_ev.learned(feed), default=None), **{s: _ev.answer(sources[s], feed[s], now) for s in _ev.SOURCES}}
+    sources = sources or _ev.sources()
+    now = clock()
+    feed = _ev.held(now)
+    return {"at": _ev.newest(feed), **{s: _ev.answer(sources[s], feed[s], now, waits) for s in _ev.SOURCES}}
+
+
+def _events_at():
+    """THE FEED'S OWN MOMENT as /datastatus carries it (events.newest of what is held at this instance's moment): the page that polls the status
+    reads /events again when it has moved. None while nothing is held - and when the feed cannot be read, which its own pane says (/events),
+    and the asker's failing round (the alert): the status of the data does not fall with it."""
+    import events as _ev
+    try:
+        return _ev.newest(_ev.held(XT.now_ns()))
+    except Exception:
+        return None
+
+
+def _events_route_rig(chk, vendor, calendar):
+    """THE ROUTE READS: GET /events and /datastatus of a real server of a live clock on the feed's folder as its caller stands it (nothing held
+    yet), every way to a source replaced by one that counts and refuses: nothing is asked and nothing written, whatever is held; what is not
+    held is said to be on its way, or why it is not; once the machine's asker has looked, the rows are there and both routes say one moment."""
+    import http.client
+    import dataset_query as _dq
+    import events as _ev
+    import paths
+    import rounds
+    import scratch
+    reached = []
+
+    def never(url):
+        reached.append(url)
+        raise AssertionError("the route asked a source")
+    was = (_ev.sources, refresh.waits_on_person, refresh.reach, refresh.served, globals()["_alerts"], paths.STATE, _dq.holder_of)
+    _dq.holder_of = lambda t: t + "@rig"                    # who holds a symbol is the world's fact: a hand's here, no world is asked for
+    paths.STATE = Path(scratch.folder(prefix="orchard-events-route-"))   # the rounds this rig says are its own machine's, never its starter's
+    real = _ev.sources
+    _ev.sources = lambda: real(never, never, lambda: ["AA"], pause=0)
+    refresh.waits_on_person = lambda: None
+    refresh.reach = refresh.served = lambda: {"state": "current"}
+    globals()["_alerts"] = lambda: []
+    srv = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
+    Thread(target=srv.serve_forever, daemon=True).start()
+
+    def got(path):
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=30)
+        c.request("GET", path)
+        d = json.loads(c.getresponse().read())
+        c.close()
+        return d
+    try:
+        a, a_status = got("/events"), got("/datastatus")
+        chk("events: THE ROUTE READS AND NEVER ASKS: nothing held, a GET of /events in a live world asks no source and writes nothing; it answers the macro schedule at once and says of each source that the machine is fetching it, never a refusal",
+            reached == [] and not _ev.feed_path().exists() and all(a.get(s) == {"waits": _ev.FETCHING} for s in _ev.SOURCES) and isinstance(a.get("macro"), list) and len(a["macro"]) > 0 and a["at"] is None and a_status.get("events_at", 0) is None, (reached, a, a_status))
+        refresh.waits_on_person = lambda: "the rig's setting is not given"
+        person = got("/events")
+        refresh.waits_on_person = lambda: None
+        rounds.said(refresh.EVENTS_ROUND, "OSError: the rig's disk is full")
+        failing = got("/events")
+        rounds.said(refresh.EVENTS_ROUND, None)
+        chk("events: ...where the asker asks nothing the reason is said in its own words: a setting a person has to give, its failing round",
+            person["ipos"] == {"waits": "the machine cannot ask: the rig's setting is not given"} and "the rig's disk is full" in failing["ipos"]["waits"] and got("/events")["ipos"] == {"waits": _ev.FETCHING}, (person, failing))
+        now = XT.now_ns()
+        _ev.ask_due(real(vendor, calendar, lambda: ["AA"], pause=0), [], lambda: now)
+        files = {f: f.read_bytes() for f in _ev.feed_path().glob("*/*.json")}
+        b, b_status = got("/events"), got("/datastatus")
+        chk("events: ...after one look of the machine's asker the same GET gives every source's rows, complete, and /datastatus says the moment /events says; still nothing asked, no file touched",
+            reached == [] and len(b["earnings"]["rows"]) > 0 and all("rows" in b[s] and "waits" not in b[s] and "error" not in b[s] for s in _ev.SOURCES) and b["at"] == now == b_status["events_at"]
+            and files == {f: f.read_bytes() for f in _ev.feed_path().glob("*/*.json")}, (reached, b, b_status))
+    finally:
+        _ev.sources, refresh.waits_on_person, refresh.reach, refresh.served, globals()["_alerts"], paths.STATE, _dq.holder_of = was
+        srv.shutdown(); srv.server_close()
 
 
 def _events_rig(chk):
@@ -4177,9 +4168,12 @@ def _events_rig(chk):
     td = Path(_scr_e.folder(prefix="orchard-events-rig-"))
     asked = []                                             # the calendar's asks, counted by the fake
 
-    def served(t, calendar=rows_cal, names=("AA",), vendor_get=vendor, frozen=False):
+    def served(t, calendar=rows_cal, names=("AA",), vendor_get=vendor, frozen=False):   # the feed as answered at t: in a live world after one look of the machine's asker, in a frozen one as it is held
         del asked[:]
-        return _events_served(frozen, _events_sources(vendor_get, lambda url: (asked.append(url.split("date=")[1]), calendar(url))[1], lambda: list(names), pause=0), clock=lambda: t)
+        srcs = _ev.sources(vendor_get, lambda url: (asked.append(url.split("date=")[1]), calendar(url))[1], lambda: list(names), pause=0)
+        if not frozen:
+            _ev.ask_due(srcs, [], lambda: t)
+        return _events_served(None if frozen else _ev.FETCHING, srcs, clock=lambda: t)
 
     def fresh():
         shutil.rmtree(_ev.feed_path(), ignore_errors=True)
@@ -4249,7 +4243,7 @@ def _events_rig(chk):
         chk("events: the listed pages in their order, then the undated offers, the biggest first, each name once, its size not sent",
             [r["t"] for r in q] == ["L1", "BIG", "L2", "HUGE", "SMALL"] and not any("size" in r for r in q), q)
         fresh()
-        earnings = _events_sources(vendor, lambda url: (asked.append(url), rows_cal(url))[1], lambda: [], pause=0)["earnings"]
+        earnings = _ev.sources(vendor, lambda url: (asked.append(url), rows_cal(url))[1], lambda: [], pause=0)["earnings"]
 
         def simulated(start, every):                       # THE CALENDAR ASKED FOR 200 LABELS RUNNING from nothing held: its asks at each label opened, counted by the fake; whatever broke the rule
             k_, counts, broke = _ev.nothing(), [], []
@@ -4274,13 +4268,15 @@ def _events_rig(chk):
         first, *then = simulated(at - step, 2)[0]
         chk("events: ...opened every second label from a Monday: first %d, then most %d (11), mean %.2f (under 8)" % (first, max(then), sum(then) / len(then)), first == 33 and max(then) <= 11 and sum(then) / len(then) < 8, then)
         both = []
-        src = _events_sources(vendor, lambda url: (both.append(url), time.sleep(0.002), rows_cal(url))[2], lambda: [], pause=0)
-        ts = [Thread(target=lambda: _events_served(False, src, clock=lambda: at)) for _ in range(3)]
+        src = _ev.sources(vendor, lambda url: (both.append(url), time.sleep(0.002), rows_cal(url))[2], lambda: [], pause=0)
+        ts = [Thread(target=lambda: _ev.ask_due(src, [], lambda: at)) for _ in range(3)]
         for t in ts:
             t.start()
         for t in ts:
             t.join()
-        chk("events: three panels opened together on nothing held ask each date once", len(both) == 33, len(both))
+        chk("events: three askers at once on nothing held ask each date once", len(both) == 33, len(both))
+        fresh()
+        _events_route_rig(chk, vendor, rows_cal)
         fresh()
         gone = served(at, never, vendor_get=never, frozen=True)
         chk("events: a frozen world holding no lists says so at every source, never nothing scheduled",
@@ -4872,7 +4868,7 @@ def _selftest():
         _paths_d.STATE = st_was_d
         srv_c.shutdown(); srv_c.server_close()
     chk("/datastatus IS THE REFRESH'S COMPOSED STATUS OF ITS TWO FILES: for the same data's facts and work under way it answers what refresh.composed does, and nothing of them besides",
-        {k: v for k, v in got_c.items() if k not in ("brokers", "alerts", "feed_behind", "feed_delay_ms", "settle_ms")} == _rf_d.composed(data_d, work_d) and got_c.get("state") == "building", str(got_c))
+        {k: v for k, v in got_c.items() if k not in ("brokers", "alerts", "events_at", "feed_behind", "feed_delay_ms", "settle_ms")} == _rf_d.composed(data_d, work_d) and got_c.get("state") == "building", str(got_c))
     chk("/datastatus CARRIES WHAT EACH BROKER THING NEEDS: brokers.offered as it stands, every thing in one shape - the page's one list",
         got_c.get("brokers") == brokers.offered() and set(got_c.get("brokers") or {}) == set(brokers.THINGS), got_c.get("brokers"))
     chk("NO DATASET YET SAYS WHERE THE DATA STANDS, IN ITS WORDS: the reply is born of the moment (503, transient - the page holds its start and asks again, saying "

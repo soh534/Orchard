@@ -1110,7 +1110,7 @@
   await step("events: IPO rows present", async () => {
     if (!await showPanel("dockEvents", "eventspane")) { log(false, "events: IPO rows present", "panel would not show"); return; }
     const tEv = Date.now();
-    await until(() => !!evFeed(), 180000);   // wait for the feed to actually LAND (not "loading IPOs + dividends…") - three minutes: a fresh verify instance fetches it cold from Polygon (the desktop's gate; 60 s was not enough on 2026-09-28 14:08 UTC with the US session open)
+    await until(() => !!evFeed(), 30000);   // wait for the feed to actually LAND: a read of what the machine holds, on every instance (2026-12-24: the route asks no vendor)
     const E = evFeed(), judged = E && !E.err ? ipoJudged(E) : null;
     log(!!judged && judged.ok, "events: IPO rows present", !E ? "feed never landed in " + Math.round((Date.now() - tEv) / 1000) + " s (still fetching=" + !!(_evS.at() && _evS.at().loading) + "; pane: '" + $("eventspane").textContent.replace(/\s+/g, " ").trim().slice(0, 100) + "')" : judged ? judged.note : "feed error: " + E.err);
   });
@@ -1163,6 +1163,65 @@
       window.fetch = fetch0;
       $("evUniv").value = univWas; Object.assign(_dockOpen, dockWas); paint();
       if (_dockOpen.events) { await until(() => { paint(); return !!evFeed(); }, 30000); }   // the panel open again asks its own schedule anew: landed before the next step, so no ask of this step's is still on its way
+    }
+    log(ok, NAME, note);
+  });
+
+  // THE PANE FOLLOWS THE MACHINE'S FEED (2026-12-24): opened on a machine that holds nothing yet it shows the macro schedule at once and says
+  // of each source that its list is on its way (no refusal, never "nothing scheduled"); as the status poll says the feed has learned more, the
+  // pane reads it again and the rows land with no reload; a poll that says nothing new asks nothing; a reply that lags what the poll says is
+  // asked for once a poll, never in a loop; the panel closed, no poll asks. The page's own poll is driven here, its reply the server's with the feed's moment planted.
+  await step("events: the pane opened on nothing held shows the macro schedule and what is on its way, and the rows as the machine learns them, with no reload", async () => {
+    const NAME = "events: the pane opened on nothing held shows the macro schedule and what is on its way, and the rows as the machine learns them, with no reload";
+    const fetch0 = window.fetch, dockWas = { ..._dockOpen }, univWas = $("evUniv").value, WAITS = "the machine is fetching what is due (the rig)";
+    const today = _nyLabel.format(nowState()), macro = [{ at: nowState() + 60000, badge: "CPI", kind: "cpi", label: "the rig's release", past: false }], none = { rows: [] };
+    let ok = false, note = "", asks = 0, polls = 0, at = null, reply = null;
+    const body = () => { paint(); return $("eventsBody").textContent.replace(/\s+/g, " "); };
+    const forget = () => { _dockOpen.events = false; flush(); for (const k of Object.keys(_evS.map)) { delete _evS.map[k]; } _evS.seq++; };
+    const poll = async () => { const n = polls, seen = _dsSeen; _checkDataStatus(); await until(() => polls > n && _dsSeen !== seen, 20000); flush(); await new Promise(r => setTimeout(r, 150)); flush(); };   // one poll landed, and what it made the page ask, answered
+    try {
+      if (!await showPanel("dockEvents", "eventspane")) { throw new Error("panel would not show"); }
+      const status = await (await fetch0("/datastatus")).json();
+      const J = d => Promise.resolve(new Response(JSON.stringify(d), { headers: { "Content-Type": "application/json" } }));
+      window.fetch = (u, o) => {
+        const p = String(typeof u === "string" ? u : u.url);
+        if (p.startsWith("/events")) { asks++; return J(reply); }
+        if (p.startsWith("/datastatus")) { polls++; return J({ ...status, events_at: at }); }
+        return fetch0(u, o);
+      };
+      forget(); $("evUniv").value = "market";
+      reply = { at: null, macro, earnings: { waits: WAITS }, ipos: { waits: WAITS }, divs: none };
+      await poll();
+      _dockOpen.events = true; _dockFocusPanel = "events"; flush();
+      const first = await until(() => body().includes("the rig's release"), 10000) && body().includes("confirmed earnings not here yet: " + WAITS) && body().includes("IPOs not here yet: " + WAITS)
+        && !body().includes("nothing scheduled") && !$("eventsBody").querySelector(".evRefused") && $("eventsBody").querySelectorAll(".evWaits").length === 2, seenFirst = body().slice(0, 200);
+      at = 1000; reply = { at: 1000, macro, earnings: { rows: [{ t: "ZZRIG", date: today, time: "" }], waits: WAITS, missing: ["2027-01-04"], stale: [], since: null }, ipos: { waits: WAITS }, divs: none };
+      await poll();
+      const part = await until(() => body().includes("ZZRIG earnings"), 10000) && body().includes("confirmed earnings: 2027-01-04 not known: " + WAITS), seenPart = body().slice(0, 200);
+      at = 2000; reply = { at: 2000, macro, earnings: { rows: [{ t: "ZZRIG", date: today, time: "" }, { t: "ZZMORE", date: today, time: "" }] }, ipos: none, divs: none };
+      await poll();
+      const whole = await until(() => body().includes("ZZMORE earnings"), 10000) && !$("eventsBody").querySelector(".evWaits, .evRefused");
+      let a0 = asks;
+      await poll(); await poll();
+      const still = asks === a0;
+      at = 3000; a0 = asks;
+      const p0 = polls;
+      await poll(); await poll(); await new Promise(r => setTimeout(r, 300)); flush();
+      const lag = asks - a0, lagPolls = polls - p0, noLoop = lag >= 1 && lag <= lagPolls && body().includes("ZZMORE earnings");
+      _dockOpen.events = false; flush(); a0 = asks; at = 4000;
+      await poll();
+      const closed = asks === a0;
+      ok = first && part && whole && still && noLoop && closed;
+      note = "opened on nothing held: the macro row and what is on its way=" + first + " (" + JSON.stringify(seenFirst) + ") · some lists learned: rows beside what is still to come=" + part + " (" + JSON.stringify(seenPart) + ") · all learned, alone=" + whole
+        + " · polls that say nothing new ask nothing=" + still + " · a reply behind the poll asked " + lag + " times in " + lagPolls + " polls=" + noLoop + " · the panel closed, no poll asks=" + closed;
+    } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
+    finally {
+      forget();
+      window.fetch = fetch0;
+      const seen = _dsSeen;
+      _checkDataStatus(); await until(() => _dsSeen !== seen, 20000);   // the server's own status stands again
+      $("evUniv").value = univWas; Object.assign(_dockOpen, dockWas); paint();
+      if (_dockOpen.events) { await until(() => { paint(); return !!evFeed(); }, 30000); }
     }
     log(ok, NAME, note);
   });
@@ -13918,7 +13977,7 @@
       const univWas = $("evUniv").value;
       let ok = false, note = "";
       try {
-        await until(() => !!evFeed(), 180000);   // THE PAGE'S OWN FEED (2026-11-02: the step had fetched the reply itself and handed it to the page - the page's own ask was never tested)
+        await until(() => !!evFeed(), 30000);   // THE PAGE'S OWN FEED (2026-11-02: the step had fetched the reply itself and handed it to the page - the page's own ask was never tested)
         const d = evFeed();
         if (!d) { throw new Error("the page's schedule never landed"); }
         if (d.err) { throw new Error(d.err); }
