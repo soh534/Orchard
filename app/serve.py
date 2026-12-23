@@ -4138,9 +4138,9 @@ def _events_sources(vendor_get=_vendor_get, calendar_get=_calendar_get, names=_w
 
 def _events_served(frozen, sources=None, clock=XT.now_ns):
     """THE FEED AS THIS INSTANCE KNOWS IT at its moment (clock(), ns): {at, ipos, divs, earnings} - each source's answer (events.answer)
-    from the lists the machine holds (THE EVENTS FEED IS THE MACHINE'S, 2026-10-31), `at` the newest moment anything of it was learned.
-    What is due is asked first and kept (events.refresh), one asker at a time on the machine, so two panels opened together ask once; a
-    frozen world reads the lists as they stand by its moment and asks nothing."""
+    from what the machine held at that moment (events.held; THE EVENTS FEED IS THE MACHINE'S, 2026-10-31), `at` the newest moment anything
+    of it was learned. What is due is asked first and each ask kept (events.refresh, events.keep), one asker at a time on the machine, so
+    two panels opened together ask once; a frozen world asks nothing."""
     import events as _ev
     sources = sources or _events_sources()
     if frozen:
@@ -4151,7 +4151,7 @@ def _events_served(frozen, sources=None, clock=XT.now_ns):
             now = clock()
             feed = _ev.held(now)
             for s in _ev.SOURCES:
-                _ev.refresh(sources[s], feed[s], now, clock, lambda: fileio.write_json(_ev.feed_path(), feed))
+                _ev.refresh(sources[s], feed[s], now, clock, lambda ask: _ev.keep(s, sources[s], feed[s], now, ask))
     return {"at": max(_ev.learned(feed), default=None), **{s: _ev.answer(sources[s], feed[s], now) for s in _ev.SOURCES}}
 
 
@@ -4182,7 +4182,7 @@ def _events_rig(chk):
         return _events_served(frozen, _events_sources(vendor_get, lambda url: (asked.append(url.split("date=")[1]), calendar(url))[1], lambda: list(names), pause=0), clock=lambda: t)
 
     def fresh():
-        _ev.feed_path().unlink(missing_ok=True)
+        shutil.rmtree(_ev.feed_path(), ignore_errors=True)
 
     def never(url):
         raise AssertionError("asked")
@@ -4203,16 +4203,20 @@ def _events_rig(chk):
         fresh()
         c = served(at)["earnings"]
         chk("events: a source that answered gives its rows, one ask per weekday of the window", len(asked) == 33 and _ev.refusal(c) is None and c["rows"] == [{"t": "BRK-B", "date": x, "time": "bmo"} for x in asked], (len(asked), c))
-        kept_ = served(at + step, refusing)["earnings"]
+        refused_at = served(at + step, refusing)
+        kept_ = refused_at["earnings"]
         chk("events: A REFUSED REFRESH KEEPS THE HELD LISTS: one ask, every held date's rows shown, the dates due named as not refreshed since they were asked, the date never known as missing, and why",
             asked == ["2026-12-23"] and kept_["rows"] == c["rows"][1:]
             and lacks(kept_) == {"error": forbidden % "2026-12-23", "missing": ["2027-02-05"] if "2027-02-05" in kept_["missing"] else [], "stale": ["2026-12-23", "2026-12-24"], "since": at // 1_000_000}, (asked, lacks(kept_)))
         back = served(at + 2 * step, lambda url: {"data": {"rows": [{"symbol": "NEW"}]}})["earnings"]
         chk("events: ...the source answering again, the dates due are asked and theirs alone change",
             _ev.refusal(back) is None and [r for r in back["rows"] if r["t"] == "NEW"] == [{"t": "NEW", "date": x, "time": ""} for x in asked] and 0 < len(asked) <= 7 and any(r["t"] == "BRK-B" for r in back["rows"]), (asked, back))
-        mid = served(at + step, never, vendor_get=never, frozen=True)
-        chk("events: ...a frozen world between two asks knows each list by its own moment: those asked after it are not known there, the others are, and nothing is asked",
-            mid["at"] is not None and mid["at"] <= at + step and {r["t"] for r in mid["earnings"].get("rows", [])} == {"BRK-B"} and asked == [] and mid["earnings"]["error"] == _ev.UNASKED and "2026-12-24" in mid["earnings"]["missing"], (mid["at"], lacks(mid["earnings"])))
+        turned = served(at + step - 1, never, vendor_get=never, frozen=True)["earnings"]
+        chk("events: A FROZEN WORLD BETWEEN TWO ASKS OF ONE LIST ANSWERS THE EARLIER ONE'S ROWS: under the first label as served then, complete; once the label has turned and before the next ask, the same rows and what is due named; nothing is asked",
+            served(at + step // 2, never, vendor_get=never, frozen=True)["earnings"] == c and turned == {**kept_, "error": _ev.UNASKED} and asked == [], (turned, asked))
+        mid = served(at + 2 * step - 1, never, vendor_get=never, frozen=True)
+        chk("events: ...and after the refusal, before the later answers: the held rows, what they lack and the source's own reason, as served then; nothing is asked",
+            served(at + step, never, vendor_get=never, frozen=True) == refused_at and mid["at"] == at + step and {r["t"] for r in mid["earnings"]["rows"]} == {"BRK-B"} and mid["earnings"]["error"] == kept_["error"] and asked == [], (mid["at"], lacks(mid["earnings"])))
         fresh()
 
         def second_refused(url):
@@ -4248,12 +4252,12 @@ def _events_rig(chk):
         earnings = _events_sources(vendor, lambda url: (asked.append(url), rows_cal(url))[1], lambda: [], pause=0)["earnings"]
 
         def simulated(start, every):                       # THE CALENDAR ASKED FOR 200 LABELS RUNNING from nothing held: its asks at each label opened, counted by the fake; whatever broke the rule
-            k_, counts, broke = {"lists": {}, "refused": None}, [], []
+            k_, counts, broke = _ev.nothing(), [], []
             for n in range(0, 200, every):
                 t = start + n * step
                 for again in (False, True):                # opened twice under each label
                     del asked[:]
-                    _ev.refresh(earnings, k_, t, lambda: t, lambda: None)
+                    _ev.refresh(earnings, k_, t, lambda: t, lambda ask: None)
                     if again:
                         broke += asked
                     else:
@@ -4278,9 +4282,8 @@ def _events_rig(chk):
             t.join()
         chk("events: three panels opened together on nothing held ask each date once", len(both) == 33, len(both))
         fresh()
-        fileio.write_json(td / "events_sources.json", {"at": at, "ipos": [], "divs": [], "earnings": []})
         gone = served(at, never, vendor_get=never, frozen=True)
-        chk("events: a frozen world holding no lists (the file kept before them is no one's) says so at every source, never nothing scheduled",
+        chk("events: a frozen world holding no lists says so at every source, never nothing scheduled",
             all(gone[s] == {"error": _ev.UNASKED} for s in _ev.SOURCES) and gone["at"] is None, gone)
     finally:
         _pt_e.CACHE_ROOT = was
