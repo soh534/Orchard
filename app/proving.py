@@ -12,7 +12,7 @@ writes only its own:
                content-addressed co-move files (a tree, a name registry: the file's name is the key of the content it was built from)
                are linked in - one file, two names; a proving instance never rewrites one, it writes a new key beside it
 
-  an instance  Instance(at, state=, made=): serve.py on a port the system gives, pinned at `at`, its state made by prepare (a throwaway
+  an instance  Instance(at, state=, made=, port=): serve.py on a port the system gives or the free one named, pinned at `at`, its state made by prepare (a throwaway
                copy of the machine's lists: the moment rig's two) or bench (a research bench's, kept and empty when first made: app/research.py)
 
   python app/proving.py                  the frozen moment
@@ -112,7 +112,8 @@ def named(state):
     for every kind of state (prepare's copies, bench's bench)."""
     state = Path(state)
     return {"ORCHARD_STATE": str(state), "ORCHARD_STRATEGIES": str(state / "strategies.json"), "ORCHARD_MIXES": str(state / "mixes.json"), "ORCHARD_LINES": str(state / "lines.json"),
-            "ORCHARD_BOOKS": str(state / "books_defs"), "ORCHARD_WATCHLIST": str(state / "watchlist.txt"), "ORCHARD_RING": str(state / "ring_machine")}
+            "ORCHARD_BOOKS": str(state / "books_defs"), "ORCHARD_WATCHLIST": str(state / "watchlist.txt"), "ORCHARD_RING": str(state / "ring_machine"),
+            "ORCHARD_DATA": str(state / "data")}                  # the saved work's own folder too: what a later reader finds in it and names no file for is this state's, never the machine's
 
 
 def bench(state, at=None):
@@ -168,14 +169,17 @@ def ask(port, path, body=None, headers=None, timeout=1200, log=print):
 
 
 class Instance:
-    """AN INSTANCE STANDING AT A MOMENT, ONE DEFINITION (the moment rig's two, a research bench, a judgment's end): serve.py on a port the
-    system gives (so never live's, the gate's or the suite's), pinned at `at` (env), its state made by
+    """AN INSTANCE STANDING AT A MOMENT, ONE DEFINITION (the moment rig's two, a research bench, a judgment's end, the README's tour): serve.py on
+    a port the system gives (so never live's, the gate's or the suite's) or the free one named (`port`: one held is refused), pinned at `at` (env), its state made by
     `made` (prepare: a throwaway copy of the machine's lists; bench: a research bench's, kept) in `state` (None: a throwaway folder, removed
     with the instance). `detached`: it outlives the process that stood it (a research bench), stopped by its proc (stop_proc)."""
 
-    def __init__(self, at, log=print, state=None, made=None, detached=False):
+    def __init__(self, at, log=print, state=None, made=None, detached=False, port=0):
         import procs
         import suite
+        held = procs.port_owners(port) if port else []
+        if held:
+            raise ValueError("port %d is held by %s: an instance never takes another's port" % (port, ", ".join(map(procs.said, held))))
         self.throwaway = state is None
         if detached and self.throwaway:
             raise ValueError("a detached instance outlives the process that stood it, so it stands on a state it is given: a throwaway one is that process's scratch and ends with it")
@@ -187,9 +191,9 @@ class Instance:
         self.log_path = self.state / "server.log"
         self.slog = open(self.log_path, "ab")
         flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | (getattr(subprocess, "DETACHED_PROCESS", 0) if detached else 0)
-        self.p = subprocess.Popen([sys.executable, str(HERE / "serve.py"), "0", "--verify", "--no-reload"], cwd=str(HERE), env=e, stdout=self.slog,
+        self.p = subprocess.Popen([sys.executable, str(HERE / "serve.py"), str(port), "--verify", "--no-reload"], cwd=str(HERE), env=e, stdout=self.slog,
                                   stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=flags)
-        got = suite.listener_of(procs.of(self.p.pid), None, secs=300, gone=lambda: self.p.poll() is not None)
+        got = suite.listener_of(procs.of(self.p.pid), port or None, secs=300, gone=lambda: self.p.poll() is not None)
         if got is None or not suite.wait_up(got[0], secs=300):
             self.slog.flush()
             said = self.log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-25:]    # WHAT A PERSON READS OF IT: the error carries its log's end, for a throwaway state ends with this instance
@@ -470,10 +474,21 @@ def _selftest():
         first = {k: (Path(v).read_text(encoding="utf-8") if Path(v).is_file() else sorted(os.listdir(v)) if Path(v).is_dir() else None) for k, v in eb.items() if k in named(b_) and k != "ORCHARD_STATE"}
         Path(eb["ORCHARD_STRATEGIES"]).write_text('{"the agent saved this": {}}', encoding="utf-8")
         again = bench(b_)
-        c5 = (again == eb == dict(named(b_), **{SD.YIELDS: "1"}) and set(eb) == set(e2) | {SD.YIELDS} and SD.YIELDS not in e2 and first == {"ORCHARD_STRATEGIES": "{}\n", "ORCHARD_MIXES": "{}\n", "ORCHARD_LINES": None, "ORCHARD_BOOKS": [], "ORCHARD_WATCHLIST": "", "ORCHARD_RING": None}
+        c5 = (again == eb == dict(named(b_), **{SD.YIELDS: "1"}) and set(eb) == set(e2) | {SD.YIELDS} and SD.YIELDS not in e2 and first == {"ORCHARD_STRATEGIES": "{}\n", "ORCHARD_MIXES": "{}\n", "ORCHARD_LINES": None, "ORCHARD_BOOKS": [], "ORCHARD_WATCHLIST": "", "ORCHARD_RING": None, "ORCHARD_DATA": None}
               and not paths.machine_made(eb["ORCHARD_STRATEGIES"]).exists() and json.loads(Path(eb["ORCHARD_STRATEGIES"]).read_text(encoding="utf-8")) == {"the agent saved this": {}})
     print(("PASS " if c5 else "FAIL ") + "A RESEARCH BENCH STARTS EMPTY AND IS KEPT: the same names as a proving state (named) and that it yields to the supervisor's runs (a copied state does not), nothing of the machine's copied - no saved strategy of either half, no mix, no saved line, no book, no watchlist; made again, what was saved there stays", first)
     ok &= c5
+    import socket
+    with socket.socket() as other_:
+        other_.bind(("127.0.0.1", 0))
+        other_.listen(1)
+        try:
+            Instance(0, port=other_.getsockname()[1])
+            c7 = "it was not refused"
+        except ValueError as ex:
+            c7 = str(ex)
+    print(("PASS " if "never takes another's port" in c7 else "FAIL ") + "an instance asked for a port another process holds is refused in words before anything is made", c7)
+    ok &= "never takes another's port" in c7
     print("RESULT:", "ALL PASS" if ok else "FAIL")
     return ok
 
