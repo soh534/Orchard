@@ -4,10 +4,10 @@ Orchard is software for studying the US stock market and testing trading ideas o
 any stock or at the whole market, write a rule for when to buy and when to sell, see how that rule would have done, and then let it
 trade with pretend money. It runs on one Windows computer, as a Python server and one web page.
 
-![The app's page: on the left the S&P 500 as boxes grouped by sector, on the right one stock's chart](docs/media/overview.png)
+![The app's page: the S&P 500 as boxes grouped by sector, below it the same stocks as circles, and on the right one stock's chart](docs/media/overview.png)
 
-*The S&P 500 by sector, each box sized by the company's market value and coloured by its return over 21 trading days, beside one stock's
-chart with two moving averages, its volume and its RSI.*
+*The S&P 500 two ways - by sector, each box sized by the company's market value, and as circles of stocks that moved together, both
+coloured by return over 21 trading days - beside one stock's chart with two moving averages, its volume and its RSI.*
 
 The pictures on this page are made by [`app/tour.py`](app/tour.py), which works the app's own page on a frozen copy of the data; in the
 moving ones the waits are cut and the mouse pointer is drawn in.
@@ -23,13 +23,22 @@ moving ones the waits are cut and the mouse pointer is drawn in.
 
   *The date moved from February to April 2020, and then the boxes grouped by which stocks moved together instead of by sector.*
 
+- **See which stocks move together.** The market is drawn as circles inside circles: the closer two stocks' returns have followed
+  each other, the further in the circle that holds them both. Turn the wheel to go in; click a circle to chart it as a group, or a name
+  to chart the stock.
+
+  ![Zooming into the market's circles until one group fills the pane, then its members' lines on the chart, then one member's candles](docs/media/clusters.gif)
+
+  *Into one group of the S&P 500, then its members' lines on the chart with their average in white, then one of them alone.*
+
 - **Write a rule** for when to buy and when to sell, in a small language of its own (the next section). Rules are made, read,
   changed and saved in the app; none is built into the code.
 - **Test a rule on the past** and see its account value over time, its worst falls and every trade it made.
 
-  ![A finished test: the trades marked on the stock's chart, and beside it the account value, the worst falls and the list of trades](docs/media/test.png)
+  ![A finished test: a trade marked on the stock's chart, and beside it the account value, each month's result and the list of trades](docs/media/test.png)
 
-  *A rule tested on one stock: its trades on the chart, its account value against holding the stock, its worst falls and its trades.*
+  *A rule tested on one stock from 2018: a trade on the chart, sold in parts, the account value against holding the stock, and each
+  month's result.*
 
 - **Let a rule trade on paper**: a separate process trades it with pretend money, against Orchard's own simulated broker or, if you
   connect one, an Interactive Brokers paper account.
@@ -88,9 +97,10 @@ sell   sells all that remains, at the next open
 Over the S&P 500's members of each day, ranked by their return over 60 candles: buys one entering the top 10, sells it on leaving the
 top 20, up to 10 held at once.
 
-![The third rule's test: one of the stocks it traded with the trades marked, and beside it the account value, each month's result and the list of trades](docs/media/universe.png)
+![The third rule's test: one of the stocks it traded with the trades marked, and beside it the account value, the worst falls and the list of trades](docs/media/universe.png)
 
-*This rule's test from 2018: a stock it traded, its account value against the fund SPY, each month's result and its latest trades.*
+*This rule's test from 2018: a stock it traded in the last year, its account value against the fund SPY, its worst falls and its latest
+trades.*
 
 No rule names a stock: it runs on the chart's stock or over a set of stocks. The editor offers only what each indicator can say, and a
 rule that compares unlike things or reads a candle not yet closed is refused, with the reason. Saved rules over a set of stocks can
@@ -161,3 +171,7 @@ described in [docs/settings.md](docs/settings.md).
 
 Orchard is one person's research and trading tool, built for and run on one computer. It has no sign-in and is not a product.
 Nothing in it is investment advice, and trading through it is at your own risk.
+
+## Rights
+
+© 2026 soh534. All rights reserved. This code is published to be read. No licence is granted to use, copy, modify or distribute it.

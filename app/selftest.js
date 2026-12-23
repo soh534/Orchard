@@ -4013,7 +4013,7 @@
       notes.push("top→bottom: " + nB + " items (masses below-parent-in-breadth, atoms inside their blob), " + badB + " violations · sibling overlaps " + ovB + " · branches " + linksB + " = masses " + (ringsB - 1) + " · " + clouds + " clouds of 2+ masses");
       notes.push("fit at k=1, everything open: left→right " + fitL.out + "/" + fitL.n + " objects outside the pane (" + fitL.cam + "), top→bottom " + fitB.out + "/" + fitB.n + " (" + fitB.cam + ")");
       // RIGGED CONTINUITY (the picture anchored on names through the level's own coordinates, nothing discrete between the partition and the positions). (a) PURITY: the same tree placed twice gives the same positions. (b) LIPSCHITZ: nudge ONE root-level mass's level coordinate by 2% of its siblings' spread; every other object moves by at most a small multiple of the nudged mass's own move (its subtree rides with it; a pushed neighbour may move as far; nothing may jump), then restore and re-place. A real one-member hop is the server's arithmetic (a mass at the MEAN of its members moves by 1/n) and is measured on real frames by study.js, not rigged here
-      const lay2 = _cmw.lay, W3 = $("comovemap").clientWidth - 40, H3 = $("comovemap").clientHeight - 70;
+      const lay2 = _cmw.lay, W3 = $("comovemap").clientWidth - 40, H3 = cmvRoom($("comovemap").clientHeight);
       const snap2 = () => { const m2 = new Map(); for (const it of lay2.items.values()) { m2.set(it.id, [it.x, it.y]); } return m2; };
       lay2.place(() => 1, W3, H3); const sA = snap2(); lay2.place(() => 1, W3, H3); const sB = snap2();
       let impure = 0; for (const [id2, p2] of sA) { const p3 = sB.get(id2); if (Math.hypot(p2[0] - p3[0], p2[1] - p3[1]) > 1e-9) { impure += 1; } }
@@ -14258,20 +14258,23 @@
       const noneGone = drawn.length > 0 && drawn.every(t => held.has(t)) && !gone.some(t => drawn.includes(t));
       const counted = masses.length > 0 && masses.every(d => d.cnt === T.held_n[d.vid]) && v.root === T.held_n[T.root.id] && v.atoms === v.root && v.accounted === v.root;
       const el = $("comovemap"), z = paneZ(), r = el.getBoundingClientRect();
-      const q = (_cmvHit || []).filter(h => h && h.nd && _cmwCnt(h.nd) > T.held_n[h.nd.id]).sort((a, b) => a.r - b.r)[0];
-      let hover = "", hoverOk = false, exp = "";
+      const over = h => d3.range(0, 1, 0.05).flatMap(f => d3.range(0, 2 * Math.PI, 0.2).map(a => ({ x: Math.round(z.tx + z.k * (h.x + f * h.r * Math.cos(a))), y: Math.round(z.ty + z.k * (h.y + f * h.r * Math.sin(a))) }))).find(p => { const g = cmvPick(p); return g && g.vid === h.vid; });   // a place of the pane where the pointer is on that mass and on nothing inside it: a whole pixel, for a pointer stands on no other (in a small pane the next one can be another object's)
+      const q = (_cmvHit || []).filter(h => h && h.nd && _cmwCnt(h.nd) > T.held_n[h.nd.id] && over(h)).sort((a, b) => a.r - b.r)[0];
+      let hover = "", hoverOk = false, exp = "", said = "";
       if (q) {
-        _cmvHover = q.k;   /* the hover on that mass (what the pointer over it sets): the step reads what the hover says, not how the pointer finds it */
+        const at = over(q);
+        el.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: r.left + at.x, clientY: r.top + at.y }));
         exp = " · " + (_cmwCnt(q.nd) - T.held_n[q.nd.id]) + " more clustered that left the set";
         await until(() => { _cmvTweenLive = 0; flush(); paint(); return el.textContent.includes(exp); }, 30000);
-        const hq = _cmvHit[_cmvHover] || null;
+        const hq = cmvPick(_cmvPtr);
         hover = el.textContent;
+        said = el.querySelector("g.cm-hg").textContent + ", the pointer sent to " + JSON.stringify(at) + " and at " + JSON.stringify(_cmvPtr);
         hoverOk = !!hq && !!hq.nd && hover.includes(" \u00b7 " + (_cmwCnt(hq.nd) - T.held_n[hq.nd.id]) + " more clustered that left the set") && hover.includes(hq.lbl + " \u00b7 " + T.held_n[hq.nd.id] + " names");
         el.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true })); flush();
       }
       ok = gone.length > 0 && noneGone && counted && hoverOk;
       note = "the tree clustered " + _cmwMembers(T.root).length + ", holds " + T.held_n[T.root.id] + " at its moment, " + gone.length + " left (" + gone.slice(0, 6).map(tickerOf).join(" ") + ") · " + drawn.length + " names drawn, none that left=" + noneGone
-        + " · each of " + masses.length + " masses counts the names it holds, the cut partitions them=" + counted + " (root " + v.root + ", atoms " + v.atoms + ", accounted " + v.accounted + ") · hover says how many left=" + hoverOk + (q ? (hoverOk ? "" : " (hovered " + q.lbl + ": " + JSON.stringify(hover.slice(Math.max(0, hover.lastIndexOf(q.lbl + " 00b7 ") - 5), hover.lastIndexOf(q.lbl + " 00b7 ") + 200)) + " exp " + JSON.stringify(exp) + ")") : " (no mass with a name that left is hit-testable)");
+        + " · each of " + masses.length + " masses counts the names it holds, the cut partitions them=" + counted + " (root " + v.root + ", atoms " + v.atoms + ", accounted " + v.accounted + ") · hover says how many left=" + hoverOk + (q ? (hoverOk ? "" : " (hovered " + q.lbl + ": " + JSON.stringify(said) + " exp " + JSON.stringify(exp) + ")") : " (no mass with a name that left is hit-testable)");
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally {
       $("cmNode").value = nWas; $("cmNode").dispatchEvent(new Event("input")); Object.assign(_cmwZ, zWas);
@@ -14279,6 +14282,84 @@
       flush(); Object.assign(_dockOpen, dockWas); paint();
     }
     log(ok, "co-move pane: it draws the names each circle holds at its moment, none that left the set; each mass counts them, and its hover says how many more its tree clustered that have left", note);
+  });
+
+  // THE WORDS LAID OVER THE CLUSTERING PICTURE (2026-12-23, the README's pictures: a zoom under a still pointer named another object far from it,
+  // the header ran out of the pane, the outermost circle's words stood behind it): the pointer's place is the state, the object under it each frame's own.
+  await step("clustering pane: a zoom under a still pointer names what the frame then holds there, every fact of it, on more lines where one is too long, its box around its words and inside the pane; the header's words fit the pane, all of them on hover; the outermost circle's words stand under the header", async () => {
+    const NAME = "clustering pane: a zoom under a still pointer names what the frame then holds there, every fact of it, on more lines where one is too long, its box around its words and inside the pane; the header's words fit the pane, all of them on hover; the outermost circle's words stand under the header";
+    const dockWas = { ..._dockOpen }, uniWas = cmUniverse(), ctlWas = ["cmNode", "cmLayout"].map(id => [id, $(id).value]), zWas = { ..._cmwZ };
+    const set = (id, v) => { if ($(id).value !== v) { $(id).value = v; $(id).dispatchEvent(new Event("input", { bubbles: true })); flush(); } };
+    let ok = false, note = "";
+    try {
+      _dockOpen.comove = true; paint();
+      set("cmUniverse", "sp500"); set("cmNode", "zoom"); set("cmLayout", "nested");
+      _cmwZ.k = 1; _cmwZ.tx = 0; _cmwZ.ty = 0; _cmvTweenLive = 0; flush();
+      const el = $("comovemap"), landed = () => { _cmvTweenLive = 0; flush(); paint(); const M = paneModel.value; return !!(M && M.gate.ready && _cmw.uni === "sp500" && _cmw.lay && _cmw.lay.kind === "nested") && el.querySelectorAll("circle.wnode").length > 0 && !/^\u23f3/.test(el.querySelector("text.cmvhdr").textContent); };
+      const up = await until(landed, 400000);
+      const r = el.getBoundingClientRect(), W = el.clientWidth, z = paneZ();
+      const hdr = el.querySelector("text.cmvhdr"), all = hdr.querySelector("title").textContent, shown = hdr.textContent.slice(0, -all.length);
+      const hdrOk = shown.length > 0 && all.startsWith(shown) && /dashed = opposed$/.test(all) && hdr.getComputedTextLength() <= W - 10;
+      const band = el.querySelector("g.cm-hdr rect").getBoundingClientRect().bottom, rootLbl = [...el.querySelectorAll("text.wlbl")].find(t => t.textContent.endsWith(" \u00b7 " + _paneCnt(_cmw.tree, _cmw.tree.root)));
+      const rootOk = !!rootLbl && rootLbl.getBoundingClientRect().top >= band - 1;
+      const V0 = paneVis.value, spot = it => ({ x: Math.round(z.tx + z.k * V0.px(it)), y: Math.round(z.ty + z.k * V0.py(it)) });   // a whole pixel: a pointer stands on no other
+      const inIt = it => Math.hypot(spot(it).x - z.tx - z.k * V0.px(it), spot(it).y - z.ty - z.k * V0.py(it)) < 0.8 * z.k * V0.pr(it);   // ...and that pixel is inside the name's own disc, so it stays inside however far the wheel goes
+      const deep = [..._cmw.lay.items.values()].filter(it => it.t && inIt(it)).find(it => { const q = cmvPick(spot(it)); return q && q.nd && !q.atom && q.nd.id !== _cmw.tree.root.id; }), at = spot(deep);   // a name inside a circle still closed: its place holds the circle at first, and the name itself once the wheel has opened it
+      const end = tickerOf(deep.t);
+      const words = () => { const t = el.querySelector("g.cm-hg text"); return t ? t.textContent : ""; };
+      const facts = q => [q.lbl, q.cnt + (q.cnt > 1 ? " names" : " name")].concat(q.nd && !q.atom ? cluHover(q.nd, _cmw.tree).split(" \u00b7 ").slice(1) : [], q.nd && !q.atom && _cmwCnt(q.nd) > q.cnt ? [(_cmwCnt(q.nd) - q.cnt) + " more clustered that left the set"] : []);   // what there is to say of it, however long
+      const says = () => { const q = cmvPick(_cmvPtr), t = words().split(" \u00b7 "); return !!q && t[0] === q.lbl && facts(q).every(f => t.includes(f)); };
+      const boxOk = () => {                         // every line inside the box, the box no wider than the longest and inside the pane
+        const g = el.querySelector("g.cm-hg"), t = g && g.querySelector("text"), b = g && g.querySelector("rect");
+        if (!t || !b) { return false; }
+        const p = el.getBoundingClientRect(), i = t.getBoundingClientRect(), o = b.getBoundingClientRect();
+        return i.left >= o.left && i.right <= o.right && i.top >= o.top && i.bottom <= o.bottom && o.width - i.width < 18 && o.left >= p.left && o.right <= p.right && o.top >= p.top && o.bottom <= p.bottom;
+      };
+      const ev = { bubbles: true, cancelable: true, clientX: r.left + at.x, clientY: r.top + at.y };
+      el.dispatchEvent(new MouseEvent("mousemove", ev));
+      const first = await until(() => landed() && says(), 30000), was = words(), seen = new Set([was.split(" \u00b7 ")[0]]);
+      const drawn = () => el.querySelectorAll("g.cm-hg text tspan").length;
+      let every = first && boxOk(), n = 0, most = drawn();
+      for (let i = 0; i < 12; i++) {                // the wheel alone turned: the pointer sends no move
+        el.dispatchEvent(new WheelEvent("wheel", { ...ev, deltaY: -240 }));
+        const good = await until(() => landed() && says(), 60000);
+        every = every && good && boxOk(); n += good ? 1 : 0; most = Math.max(most, drawn()); seen.add(words().split(" \u00b7 ")[0]);
+      }
+      const opened = words().startsWith(end + " \u00b7 1 name");
+      let lines = 0, told = false;                   // the longest words the pane has to say, in a pane too narrow for one line of them
+      const full = [..._cmw.lay.items.values()].filter(it => it.nd && it.nd.id !== _cmw.tree.root.id).map(it => it.nd).sort((a, b) => cluHover(b, _cmw.tree).length - cluHover(a, _cmw.tree).length)[0];
+      const long = tickerOf(full.id) + cluHover(full, _cmw.tree), probe = d3.select(el).append("text").attr("font-size", 11).text(long), room = Math.ceil(probe.node().getComputedTextLength() / 2);
+      try { const got = wrapWords(probe.node(), long, room); lines = got.n; told = probe.text() === long && got.long <= room && lines > 1; } finally { probe.remove(); }
+      el.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true })); flush(); paint();
+      const gone = words() === "";
+      ok = up && hdrOk && rootOk && every && !was.startsWith(end + " \u00b7 1 name") && opened && told && gone;
+      note = "landed=" + up + " · the header's words fit the " + W + "px pane=" + hdrOk + " (" + shown.length + " of " + all.length + " characters) · the outermost circle's words under the header=" + rootOk + " · the pointer on " + was + ", then the wheel turned 12 times under it: it names what is there " + n + "/12, whole in its box=" + every + ", at last the name " + end + " itself=" + opened + ", " + seen.size + " objects named (" + [...seen].slice(0, 6).join(", ") + ") · up to " + most + " lines · the longest words of the tree in " + room + "px, all said on " + lines + " lines=" + told + " · gone when the pointer leaves=" + gone;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally {
+      for (const [id, v] of ctlWas) { set(id, v); }
+      set("cmUniverse", uniWas); Object.assign(_cmwZ, zWas); flush(); Object.assign(_dockOpen, dockWas); paint();
+    }
+    log(ok, NAME, note);
+  });
+
+  // THE TIP IS OF WHAT IS UNDER THE POINTER (2026-12-23: a pane's tab dropped on the map left a tile's words on the page for good): a thing moved or
+  // taken away under a still pointer is sent no mouseleave - the pointer standing on anything else ends the words, on the same thing they stay.
+  await step("the tip ends when the pointer stands on another thing, its own thing having been sent no leave", async () => {
+    let ok = false, note = "";
+    const dockWas = { ..._dockOpen };
+    try {
+      _dockOpen.map = true; paint();
+      await until(() => { paint(); return $("map").querySelectorAll("g.leaf rect").length > 10; }, 120000);
+      const tile = $("map").querySelector("g.leaf"), rc = tile.querySelector("rect"), b = rc.getBoundingClientRect(), at = { bubbles: true, view: window, clientX: b.left + 2, clientY: b.top + 2 };
+      const shows = () => $("tip").style.opacity === "1";
+      rc.dispatchEvent(new MouseEvent("mousemove", at)); const on = shows() && $("tip").textContent.length > 0;
+      rc.dispatchEvent(new MouseEvent("mouseover", at)); const stays = shows();
+      $("search").dispatchEvent(new MouseEvent("mouseover", { bubbles: true, view: window })); const ends = !shows();
+      ok = on && stays && ends;
+      note = "a tile's words shown=" + on + " · the pointer still on it, they stay=" + stays + " · on the find box with no leave sent, they end=" + ends;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("tip").style.opacity = "0"; Object.assign(_dockOpen, dockWas); paint(); }
+    log(ok, "the tip ends when the pointer stands on another thing, its own thing having been sent no leave", note);
   });
 
   // 15L — ego treemap: the charted stock's own neighbourhood, as of the CURSOR date. Pins the three
@@ -14451,9 +14532,13 @@
         for (const r of st.q) { const tot = r.oi - r.intx - r.tax + r.other;
           if (Math.abs(tot - r.ni) > Math.max(1e6, Math.abs(r.ni) * 0.001)) { sums = false; note = "xbrl " + r.end + " sums " + tot + " vs ni " + r.ni; } }
       } else { note = "no quarters loaded (offline or foreign filer)"; }
+      const said = document.createRange(); said.selectNodeContents($("fundHead"));
+      const legend = svg1 ? $("fundHead").querySelector("div:last-child") : null;
+      if (legend) { said.setEndBefore(legend); }
+      const apart = !svg1 || (!!legend && /GAAP net income/.test(legend.textContent) && legend.getBoundingClientRect().top >= said.getBoundingClientRect().bottom);   // the title's words end before the legend's first mark begins (2026-12-23: the last word ran into it)
       if (!wasOpen) { click($("dockFund")); }        // restore the panel state the user had
-      log(inChartStack && landed && stable && sums && !uncoloured, "Fundamentals: renders in the chart stack, stack sums to NI, no rebuild on render, every colour a value",
-          (landed ? (svg1 ? "svg drawn" : "terminal explainer, no svg") : "NEVER LANDED — stuck fetching?") + " · " + rebuilt + " rebuilds in 6 renders · " + uncoloured + " attributes holding a call's text instead of a colour" + (note ? " · " + note : ""));
+      log(inChartStack && landed && stable && sums && !uncoloured && apart, "Fundamentals: renders in the chart stack, stack sums to NI, no rebuild on render, every colour a value",
+          (landed ? (svg1 ? "svg drawn" : "terminal explainer, no svg") : "NEVER LANDED — stuck fetching?") + " · the legend under the title's words=" + apart + " · " + rebuilt + " rebuilds in 6 renders · " + uncoloured + " attributes holding a call's text instead of a colour" + (note ? " · " + note : ""));
     } finally { back(); }
   });
 
