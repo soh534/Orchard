@@ -1801,7 +1801,12 @@ const svg = d3.select("#map");
 const tip = $("tip");
 memory({ playing: null });
 stateNames({ _scrubLive: false });               // TRUE only while the treemap slider is being DRAGGED (pointer held) - the one gesture that previews with the last tree; every settled cursor obeys the frame law (the treemap's model)
+memory({ _tipOf: null });                     // the drawn thing the tip speaks of
+document.addEventListener("mouseover", e => { // THE TIP IS OF WHAT IS UNDER THE POINTER: a pane moved in the dock or a tile taken away under a still pointer is sent no mouseleave, so the pointer standing on anything else ends the tip
+  if (_tipOf && !_tipOf.contains(e.target)) { _tipOf = null; tip.style.opacity = 0; }
+});
 function placeTip(e) {                        // show #tip near the cursor, flipped to stay on-screen
+  _tipOf = e.currentTarget;
   tip.style.opacity = 1;
   const pad = 12, tw = tip.offsetWidth, th = tip.offsetHeight;
   let x = e.clientX + pad, y = e.clientY + pad;
@@ -4120,6 +4125,18 @@ function fitWords(el, words, room) {               // A TEXT INSIDE A FRAME IS T
   }
   el.textContent = "";
 }
+function wrapWords(el, text, room) {               // A TEXT SAID WHOLE IN A ROOM IS AS MANY LINES AS IT TAKES, each as many words as the browser draws within the room (a separator stays with the word before it): el, a text element, is left holding the lines a line's height apart; -> {n, long} the lines and the longest one's drawn length
+  const wide = s => { el.textContent = s; return el.getComputedTextLength(); }, lines = [];
+  for (const w of text.split(/ (?!\u00b7)/)) {
+    const on = lines.length ? lines[lines.length - 1] + " " + w : null;
+    if (on !== null && wide(on) <= room) { lines[lines.length - 1] = on; } else { lines.push(w); }
+  }
+  const long = Math.max(...lines.map(wide));
+  el.textContent = "";
+  d3.select(el).selectAll("tspan").data(lines).enter().append("tspan").attr("dy", (_l, i) => i ? LINE_H : 0).text((l, i) => l + (i < lines.length - 1 ? " " : ""));
+  return { n: lines.length, long };
+}
+const LINE_H = 14;                                 // px from one line of a wrapped text to the next
 function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / refs / vol); draws axes + legend + cursor
   const yfmt = fmtOf(opts.yfmt), lines = opts.rebase ? rebased(opts.lines || [], a, b, yfmt) : (opts.lines || []), hist = opts.hist, refs = opts.refs, bars = opts.bars;   // the pane's number format, named in its plot; a rebased pane's lines from the view's left edge
   const PG = opts.page || {};                        // the page's switches the pane draws by - part of its plot, never read from the page (A PANE IS DRAWN FROM ITS PLOT ALONE, 2026-11-01)
@@ -7024,7 +7041,7 @@ function drawFund(V) {                             // THE FUNDAMENTALS PANEL, fr
   }
   const leg = SER.map(([name, col]) => html`<span style="display:inline-flex;align-items:center;gap:4px;margin-right:12px"><span style="width:10px;height:10px;border-radius:2px;background:${col};display:inline-block"></span>${name}</span>`).join("")
     + html`<span style="display:inline-flex;align-items:center;gap:4px"><span style="width:16px;border-top:2px dashed var(--ink);display:inline-block"></span>GAAP net income</span>`;
-  setHtml(head, html`<b style="color:var(--ink);font-size:13px">${V.label}</b> · quarterly net-income anatomy · ${mode.note} · every stack sums to the dashed line exactly${banner}<span style="font-size:11px">${leg}</span>`);
+  setHtml(head, html`<b style="color:var(--ink);font-size:13px">${V.label}</b> · quarterly net-income anatomy · ${mode.note} · every stack sums to the dashed line exactly${banner}<div style="font-size:11px;margin-top:4px">${leg}</div>`);
   setHtml(body, html`<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${s}</svg>`);
 }
 function eventsModelOf() {                         // THE SCHEDULE AHEAD: the rows the panel lists - each with its day, badge, colour (the scheme's: the model reads its version), name and words
@@ -7321,7 +7338,7 @@ setInterval(() => { if (paneShows("portfolio") && document.visibilityState === "
 // assumed), the screen fit, hover / find / zoom. Static by design: it does NOT ride the cursor — it answers
 // "who moves with whom", not "when". (The JS twin of the structure — _cmvCompute / cmvMedoid / _cmvLouvain —
 // was deleted 2026-08-18 after the in-page parity harness matched the served one bit for bit.)
-stateNames({ _cmvHover: -1 });                     // the clustering pane's object under the pointer (its index in the drawn hit list): the picture marks it and says what it is
+stateRaw({ _cmvPtr: null });                       // the pointer's place in the clustering pane ({x, y}, its px; null: away, or panning). The object under it is what the frame being drawn holds there (cmvPick) - a zoom, a step or a new tree under a still pointer moves the objects, never the pointer: the picture marks that object and says what it is
 memory({ _cmvShown: null });   // the LAST COMPLETE frame this pane painted: {sig, pos: Map(t -> {x,y,fill}), w, h}. THE FRAME ATOM's memory (structure + settled layout + colour paint TOGETHER or not at all, so colour never changes apart from position) and the TWEEN's departure point (dots travel from where they WERE to where they ARE, colour moving with them)
 memory({ _cmvTweenLive: 0, _cmvLanding: 0 });   // deadline (performance.now() ms) until which a frame-transition tween owns the pixels: same-frame repaints (app renders, hover) must not tear it down into a snap. A DEADLINE, not a flag: rAF (and with it d3 transitions AND their end events) freezes in a hidden tab - a boolean stuck true would wedge the pane's repaints forever; the deadline expires on its own, and a repaint it held is landed then by its timer (_cmvLanding: the held frame's one pending landing).
 function _cmvHash(t) {                             // FNV-1a over the ticker -> [0,1): the seed's jitter source. Same name, same nudge, every visit, every machine.
@@ -7526,14 +7543,15 @@ function mapFreezeOption(on, date) {               // the conjured colour option
   }
   const lbl = $("mapFreezeLbl"); if (lbl) { lbl.textContent = on ? "as of " + date : ""; }
 }
-function bindComove(el) {                          // THE PANE'S HAND: pick, pan (the picture's own camera, applied at once), zoom (state: the level of detail), hover (state) - bound once
-    const pick = ev => {                           // pointer -> WORLD coords through the CURRENT STRATEGY's camera (paneZ); slop stays 3 SCREEN px
-    const z = paneZ(), wx = (ev.offsetX - z.tx) / z.k, wy = (ev.offsetY - z.ty) / z.k;   // bound to the ELEMENT's lifetime: a frame reset must never crash a mouse move
-    let best = -1, bd = 1e9;
-    const hits = _cmvHit || [];   // the hit array carries the strategy's meaning; the hover slot is shared transient UI
-    for (const q of hits) { const d = Math.hypot(wx - q.x, wy - q.y); if (d <= q.r + 3 / z.k && d < bd) { bd = d; best = q.k; } }
-    return best;
-  };
+function cmvPick(at) {                             // THE OBJECT AT A PLACE OF THE PANE ({x, y}, its px), or null: the place -> WORLD coords through the CURRENT STRATEGY's camera (paneZ), read off the hit list of the frame drawn; slop stays 3 SCREEN px
+  if (!at) { return null; }
+  const z = paneZ(), wx = (at.x - z.tx) / z.k, wy = (at.y - z.ty) / z.k;
+  let best = null, bd = 1e9;
+  for (const q of _cmvHit || []) { const d = Math.hypot(wx - q.x, wy - q.y); if (d <= q.r + 3 / z.k && d < bd) { bd = d; best = q; } }
+  return best;
+}
+function bindComove(el) {                          // THE PANE'S HAND: pick, pan (the picture's own camera, applied at once), zoom (state: the level of detail), the pointer's place (state) - bound once
+  const place = ev => ({ x: ev.offsetX, y: ev.offsetY });
   const worldEl = () => el.querySelector(".cmvworld");
   const applyZ = () => { const w = worldEl(), z = paneZ(); if (w) { w.setAttribute("transform", "translate(" + z.tx + "," + z.ty + ") scale(" + z.k + ")"); } };
   let drag = null;                               // {x0,y0,tx0,ty0,moved} — google maps: press+MOVE pans (even from on top of a node); press+RELEASE selects
@@ -7543,12 +7561,11 @@ function bindComove(el) {                          // THE PANE'S HAND: pick, pan
     const wasDrag = drag.moved;
     drag = null;
     if (!wasDrag && ev.target && el.contains(ev.target)) {
-      const k = pick(ev);
-      if (k >= 0) {
-        const q2 = (_cmvHit || [])[k];
-        const T = { set: _cmw.uni || cmUniverse(), b: _cmw.b, win: _cmw.win, res: _cmw.res, tree: _cmw.tree }, name = !q2 ? null : q2.atom ? q2.t : q2.nd ? circleAlone(T, q2.nd, false) : null;   // the name under the pointer: an atom, or a mass of one name (no group)
+      const q2 = cmvPick(place(ev));
+      if (q2) {
+        const T = { set: _cmw.uni || cmUniverse(), b: _cmw.b, win: _cmw.win, res: _cmw.res, tree: _cmw.tree }, name = q2.atom ? q2.t : q2.nd ? circleAlone(T, q2.nd, false) : null;   // the name under the pointer: an atom, or a mass of one name (no group)
         if (name) { if (INSTR[name]) { chartAtCursor(name); pulseTile(name); } else { fetchTicker(name); } }   // an atom charts its name AT the pane's date and pulses its tile (the reverse pointing); a name outside the S&P records fetches on demand
-        else if (q2 && q2.nd) { chartGroupAvg(tickerOf(q2.nm) + " \u00b7 " + q2.cnt, circleRecipe(T, q2.nd, false)); }   // a MASS charts its RECIPE: the node of the tree the pane shows - its set over its window of its candles ending at that tree's moment
+        else if (q2.nd) { chartGroupAvg(tickerOf(q2.nm) + " \u00b7 " + q2.cnt, circleRecipe(T, q2.nd, false)); }   // a MASS charts its RECIPE: the node of the tree the pane shows - its set over its window of its candles ending at that tree's moment
       }   // a still click = select: an atom charts its name AT the pane's date; a MASS charts its equal-weight composite (world-masked) at the same date
     }
   });
@@ -7557,14 +7574,14 @@ function bindComove(el) {                          // THE PANE'S HAND: pick, pan
       if (!drag.moved && Math.hypot(ev.offsetX - drag.x0, ev.offsetY - drag.y0) < 4) { return; }   // 4px threshold separates a shaky click from a pan
       drag.moved = true;
       { const z = paneZ(); z.tx = drag.tx0 + (ev.offsetX - drag.x0); z.ty = drag.ty0 + (ev.offsetY - drag.y0); }
-      if (_cmvHover !== -1) { _cmvHover = -1; }
+      if (_cmvPtr) { _cmvPtr = null; }
       applyZ();                                  // pan = transform only, no rebuild — smooth like a map tile
       return;
     }
-    const k = pick(ev);
-    if (k !== _cmvHover) { _cmvHover = k; }
+    const at = place(ev), q = cmvPick(at);
+    if (_cmvPtr && (q ? q.vid : null) === _cmvHitHover) { Object.assign(_cmvPtr, at); } else { _cmvPtr = at; }   // over the object the picture already names: its place moves on with nothing drawn; over another: a new place, drawn
   });
-  el.addEventListener("mouseleave", () => { if (!drag && _cmvHover !== -1) { _cmvHover = -1; } });
+  el.addEventListener("mouseleave", () => { if (!drag && _cmvPtr) { _cmvPtr = null; } });
   el.addEventListener("wheel", ev => {           // zoom toward the cursor. S&P: pure camera (labels re-evaluate at the new scale). WORLD: the camera IS the level of detail - every wheel notch repaints through the cursor coalescer so masses open and close UNDER the hand, the cross-fade scrubbed by the zoom itself
     ev.preventDefault();
     const z = paneZ(), k2 = Math.max(0.3, Math.min(800, z.k * Math.pow(1.0015, -ev.deltaY)));
@@ -8124,7 +8141,8 @@ function paneZ() { return _cmwZ; }                   // the pane's one camera (o
 const famColors = () => schemeConst("families", () => ({ rates: tone("fam-rates"), credit: tone("fam-credit"), fx: tone("fam-fx"), crypto: tone("fam-crypto"), metals: tone("yellow"), energy: tone("fam-energy"), agri: tone("ind-lime") }));   // MACRO FAMILY colours — outlines and ticks only, never a fill (fill is the return channel; these must never be read as a return)
 
 const WT_A1 = 70, WT_A2 = 180;                      // the same cross-fade band for the TREE layout, keyed on the screen ARC a mass's children would get on the next ring (its room to open) instead of a disc radius
-const WT_R1 = 48, WT_R2 = 110;                      // THE CROSS-FADE BAND (a mass turns transparent as the camera zooms into it), in screen px of an object's drawn radius: below R1 a mass is a solid composite dot; above R2 it is fully open (ring + contents); between, the dot's fill fades out exactly as its children fade in. Opacity is a PURE FUNCTION of the camera — the wheel scrubs the reveal forward and backward, no timers, deterministic.
+const CMV_TOP = 58, CMV_FOOT = 16, cmvRoom = H => H - CMV_TOP - CMV_FOOT - 10;   // the clustering picture's own room in its pane: under the header band with a line of words over the outermost circle, above the foot
+const WT_R1 = 48, WT_R2 = 110;                     // THE CROSS-FADE BAND (a mass turns transparent as the camera zooms into it), in screen px of an object's drawn radius: below R1 a mass is a solid composite dot; above R2 it is fully open (ring + contents); between, the dot's fill fades out exactly as its children fade in. Opacity is a PURE FUNCTION of the camera — the wheel scrubs the reveal forward and backward, no timers, deterministic.
 function _cmwLayout(tree, prevLay) {             // prevLay: the last painted frame's layout; tree.lineage (server) says which node continues which - an inherited node SEEDS at its predecessor's position and keeps its lineage key, so it holds its spot and its scene identity across steps (the S&P carry, computed server-side)
   // THE STATIC WORLD LAYOUT (computed once per tree, world units): every node's disc holds its objects'
   // discs plus daylight, bottom-up (FILL 0.50 — half content, half the spacing contract's guarantee);
@@ -8386,15 +8404,15 @@ const _cmwWalk = (() => { let held = null; return function (W, H) {   // THE CAM
   const bkey = W + "x" + H + "|" + (_cmw.uni || "") + "|" + (_cmw.lay.kind || "nested") + "|" + (alwaysOpen ? "open" : "rest");   // no window in the key: the fit is held while the cursor moves
   if (!held || held.key !== bkey) {
     const R0 = _cmw.lay.rootR || 0;
-    const fitOf = b2 => Math.min((W - 40) / Math.max(1e-9, b2.x1 - b2.x0), (H - 70) / Math.max(1e-9, b2.y1 - b2.y0));
-    let bnd = _cmw.lay.extent ? _cmw.lay.extent(alwaysOpen, W - 40, H - 70) : { x0: -R0, x1: R0, y0: -R0, y1: R0 };   // THE FIT IS WHAT THE INK MODE SHOWS AT REST (2026-09-03, the top -> bottom tree under "circle only": the fit was the closed tree's, the open tree spilled far past the pane and the wheel's floor could not reach it): a layout that grows with openness reports its bounds for the mode - every mass open under the always-open modes, and under "zoom IS detail" the tree AS IT OPENS AT k = 1 (below); the fixed-geometry layouts report their one radius
+    const fitOf = b2 => Math.min((W - 40) / Math.max(1e-9, b2.x1 - b2.x0), cmvRoom(H) / Math.max(1e-9, b2.y1 - b2.y0));
+    let bnd = _cmw.lay.extent ? _cmw.lay.extent(alwaysOpen, W - 40, cmvRoom(H)) : { x0: -R0, x1: R0, y0: -R0, y1: R0 };   // THE FIT IS WHAT THE INK MODE SHOWS AT REST (2026-09-03, the top -> bottom tree under "circle only": the fit was the closed tree's, the open tree spilled far past the pane and the wheel's floor could not reach it): a layout that grows with openness reports its bounds for the mode - every mass open under the always-open modes, and under "zoom IS detail" the tree AS IT OPENS AT k = 1 (below); the fixed-geometry layouts report their one radius
     let F = fitOf(bnd);
     if (_cmw.lay.extent && !alwaysOpen) {        // a big mass's dot can already be past R1 at the closed fit, and this layout grows as it opens - so the rest fit is the FIXED POINT of (fit -> what opens at that fit -> its bounds -> fit): damped steps, then a last conservative step (a smaller fit opens less, so the tree at that fit is inside the pane)
-      const extAt = F2 => _cmw.lay.place(it2 => smooth((it2.R * F2 - WT_R1) / (WT_R2 - WT_R1)), W - 40, H - 70);
+      const extAt = F2 => _cmw.lay.place(it2 => smooth((it2.R * F2 - WT_R1) / (WT_R2 - WT_R1)), W - 40, cmvRoom(H));
       for (let i2 = 0; i2 < 4; i2++) { F = Math.sqrt(F * fitOf(extAt(F))); }
       bnd = extAt(F); F = Math.min(F, fitOf(bnd));
     }
-    const nb = { key: bkey, F, cx: W / 2 - F * (bnd.x0 + bnd.x1) / 2, cy: 44 + (H - 44 - 16) / 2 - F * (bnd.y0 + bnd.y1) / 2, W, H };
+    const nb = { key: bkey, F, cx: W / 2 - F * (bnd.x0 + bnd.x1) / 2, cy: (CMV_TOP + H - CMV_FOOT) / 2 - F * (bnd.y0 + bnd.y1) / 2, W, H };
     const f = nb;                                // an item's place and radius on the pane: functions of the fit, made with it (one fit, one set of functions - the cut compares by them)
     nb.px = it => f.cx + it.x * f.F; nb.py = it => f.cy + it.y * f.F; nb.pr = it => it.R * f.F; nb.prr = it => (it.Rr != null ? it.Rr : it.R) * f.F;   // the tree's bounds centred in the pane AT THIS MOMENT; the origin (the root) then stays where it is while the cursor moves
     held = nb;
@@ -8405,7 +8423,7 @@ const _cmwWalk = (() => { let held = null; return function (W, H) {   // THE CAM
   let accounted = 0;
   const tidy = _cmw.lay.kind === "ltr" || _cmw.lay.kind === "ttb", treeL = _cmw.lay.kind === "tree" || tidy, radial = _cmw.lay.kind === "tree", links = [];   // TREE: branches parent -> child are the structure's ink; the radial keys its level of detail on the room a wedge gives its children, the tidy tree on the closed dot (like nested)
   const R1 = radial ? WT_A1 : WT_R1, R2 = radial ? WT_A2 : WT_R2;
-  if (tidy) { _cmw.lay.place(it2 => alwaysOpen ? 1 : smooth((it2.R * B.F * Z.k - R1) / (R2 - R1)), W - 40, H - 70); }   // the tidy tree of THIS paint's cut: blocks from the same cross-fade the ink uses, rows to the pane's shape
+  if (tidy) { _cmw.lay.place(it2 => alwaysOpen ? 1 : smooth((it2.R * B.F * Z.k - R1) / (R2 - R1)), W - 40, cmvRoom(H)); }   // the tidy tree of THIS paint's cut: blocks from the same cross-fade the ink uses, rows to the pane's shape
   const walk = (nd, vis) => {
     const it = _cmw.lay.items.get(nd.id);
     if (!it) { return; }
@@ -8501,7 +8519,6 @@ function drawWorld(V) {                            // THE CLUSTERING PANE, from 
   const _tw = !!(_cmvShown && _cmvShown.sig !== frameSig && !_cmvScrub);
   const DUR = 380, EASE = d3.easeCubicOut;
   if (_tw) { _cmvTweenLive = performance.now() + 420; svg.transition("cmtwflag").duration(400).on("end interrupt", () => { _cmvTweenLive = 0; }); }   // the glide owns the pixels until its flag ends
-  const hov = V.hover;
   const PX = d => vis.px(d.it), PY = d => vis.py(d.it), PR = d => vis.pr(d.it);
   const marks = V.marks, fam = (marks && V.tree && V.tree.macro) || {};   // MACRO MARKS: the roster's families, served with the tree; ink only
   const prev = (_cmvShown && _cmvShown.pos) || new Map();
@@ -8510,7 +8527,8 @@ function drawWorld(V) {                            // THE CLUSTERING PANE, from 
   _cmvHit = [];
   for (const d of vis.dots) { _cmvHit.push({ k: _cmvHit.length, t: d.atom ? d.vid : null, vid: d.vid, nm: d.nm, lbl: d.lbl, cnt: d.cnt, atom: d.atom, nd: d.it.nd || null, x: PX(d), y: PY(d), r: Math.max(PR(d), 4 / Z.k) }); }
   for (const d of vis.rings) { _cmvHit.push({ k: _cmvHit.length, t: null, vid: d.vid, nm: d.nm, lbl: d.lbl, cnt: d.cnt, atom: false, nd: d.it.nd || null, x: PX(d), y: PY(d), r: PR(d) }); }
-  _cmvHitHover = (hov >= 0 && _cmvHit[hov]) ? _cmvHit[hov].vid : null;   // the hovered object's identity, for the white stroke (pick() returns hit indexes - the entries MUST carry k: their omission broke every world hover and click, 2026-09-02)
+  const over = cmvPick(V.ptr);                     // the object under the pointer, in THIS frame
+  _cmvHitHover = over ? over.vid : null;           // its identity, for the white stroke
   { const sel = eg.selectAll("line.wlink").data(vis.links || [], d => d.key);   // BRANCHES (tree layout): parent -> child, the structure drawn
     sel.exit().remove();
     const ent = sel.enter().append("line").attr("class", "wlink").style("pointer-events", "none");
@@ -8584,19 +8602,22 @@ function drawWorld(V) {                            // THE CLUSTERING PANE, from 
   _cmvShown = { sig: frameSig, pos: _shownAcc, w: W, h: H, wlbl: V.wlbl };
   _cmwPrevLay = { b: V.b, items: V.lay.items, kind: V.kind };   // what the NEXT window inherits from: this painted frame's layout (the server matches against this window; the client only looks positions up)
   hg.selectAll("*").remove();
-  if (hov >= 0 && _cmvHit[hov]) {
-    const q = _cmvHit[hov], v = (c.vals || {})[q.vid];
-    const tx = Math.min(Z.tx + Z.k * q.x + 14, W - 300), ty = Math.max(26, Math.min(H - 26, Z.ty + Z.k * q.y - 10));
+  if (over) {
+    const q = over, v = (c.vals || {})[q.vid];
     const g2 = hg.append("g");
-    const htxt = q.lbl + " · " + q.cnt + (q.cnt > 1 ? " names" : " name") + ((typeof v === "number" && isFinite(v)) ? " · " + (v >= 0 ? "+" : "") + (100 * v).toFixed(1) + "%" : "") + (q.nd && !q.atom ? cluHover(q.nd, V.tree) : "") + (q.nd && !q.atom && _cmwCnt(q.nd) > _paneCnt(V.tree, q.nd) ? " · " + (_cmwCnt(q.nd) - _paneCnt(V.tree, q.nd)) + " more clustered that left the set" : "");   // + the identity's counts (in hover); the names it clustered that have left the set, the tree's own fact, said as the treemap's header says it
-    g2.append("rect").attr("x", tx - 6).attr("y", ty - 15).attr("width", Math.max(296, htxt.length * 6.3 + 12)).attr("height", 22).attr("fill", tone("ground")).attr("stroke", tone("line-3")).attr("rx", 5);
-    g2.append("text").attr("x", tx).attr("y", ty).attr("fill", tone("ink")).attr("font-size", 11)
-      .text(htxt);
+    const htxt = q.lbl + " · " + q.cnt + (q.cnt > 1 ? " names" : " name") + ((typeof v === "number" && isFinite(v)) ? " · " + (v >= 0 ? "+" : "") + (100 * v).toFixed(1) + "%" : "") + (q.nd && !q.atom && _cmwCnt(q.nd) > _paneCnt(V.tree, q.nd) ? " · " + (_cmwCnt(q.nd) - _paneCnt(V.tree, q.nd)) + " more clustered that left the set" : "") + (q.nd && !q.atom ? cluHover(q.nd, V.tree) : "");   // + the identity's counts (in hover); the names it clustered that have left the set, the tree's own fact, said as the treemap's header says it
+    const box = g2.append("rect").attr("fill", tone("ground")).attr("stroke", tone("line-3")).attr("rx", 5);
+    const words = g2.append("text").attr("fill", tone("ink")).attr("font-size", 11);
+    const { n, long } = wrapWords(words.node(), htxt, W - 20), more = (n - 1) * LINE_H;   // every fact, on more lines where the pane is narrower than its words: nothing else on the page says them
+    const tx = Math.max(8, Math.min(V.ptr.x + 16, W - long - 8)), ty = Math.max(CMV_TOP, Math.min(H - 26 - more, V.ptr.y - 12));   // beside the pointer, wherever in the object it stands (a circle's middle can be far from it, over other names); its box is its words' own size as the browser drew them, whole inside the pane
+    words.attr("y", ty).selectAll("tspan").attr("x", tx); box.attr("x", tx - 6).attr("y", ty - 15).attr("width", long + 12).attr("height", 22 + more);
   }
   hdrG.selectAll("*").remove();
   hdrG.append("rect").attr("x", 0).attr("y", 0).attr("width", W).attr("height", marks ? 50 : 40).attr("fill", tone("ground")).attr("opacity", 0.88);
-  hdrG.append("text").attr("class", "cmvhdr").attr("x", 10).attr("y", 16).attr("fill", tone("ink-3")).attr("font-size", 11)
-     .text(V.uniLabel + " · " + V.structLabel + " · " + (vis.mode === "none" ? vis.dots.length + " names, no cluster circles," : vis.mode === "ring" ? vis.dots.length + " names in " + vis.rings.length + " circles," : vis.mode === "solid" ? vis.rings.length + " circles filled by their return, holding " + vis.accounted + " names" : vis.dots.length + " objects (" + vis.rings.length + " open)") + " of " + _paneCnt(V.tree, V.tree.root) + " measured names in the set" + (_cmwCnt(V.tree.root) > _paneCnt(V.tree, V.tree.root) ? " (" + (_cmwCnt(V.tree.root) - _paneCnt(V.tree, V.tree.root)) + " more clustered that left it)" : "") + (V.tree.root.ngate ? " (" + V.tree.root.ngate + " not priced this window)" : "") + " · raw at the root, residual within · wheel = zoom IS detail · dashed = opposed");
+  const hdr = hdrG.append("text").attr("class", "cmvhdr").attr("x", 10).attr("y", 16).attr("fill", tone("ink-3")).attr("font-size", 11).node();
+  const facts = [V.uniLabel, V.structLabel, (vis.mode === "none" ? vis.dots.length + " names, no cluster circles," : vis.mode === "ring" ? vis.dots.length + " names in " + vis.rings.length + " circles," : vis.mode === "solid" ? vis.rings.length + " circles filled by their return, holding " + vis.accounted + " names" : vis.dots.length + " objects (" + vis.rings.length + " open)") + " of " + _paneCnt(V.tree, V.tree.root) + " measured names in the set" + (_cmwCnt(V.tree.root) > _paneCnt(V.tree, V.tree.root) ? " (" + (_cmwCnt(V.tree.root) - _paneCnt(V.tree, V.tree.root)) + " more clustered that left it)" : "") + (V.tree.root.ngate ? " (" + V.tree.root.ngate + " not priced this window)" : ""), "raw at the root, residual within", "wheel = zoom IS detail", "dashed = opposed"];
+  fitWords(hdr, facts.map((_f, i) => facts.slice(0, facts.length - i).join(" · ")), W - 20);   // THE HEADER SAYS AS MANY OF ITS FACTS AS THE PANE HAS ROOM FOR, whole, the first ones first; all of them on hover
+  hdr.appendChild(document.createElementNS(hdr.namespaceURI, "title")).textContent = facts.join(" · ");
   hdrG.append("text").attr("x", 10).attr("y", 30).attr("font-size", 10).attr("fill", c.loading ? tone("amber") : tone("ink-3")).text("colour: " + (c.label || ""));
   if (!c.loading) { _cmvHoldEnd(); }
   if (marks) {                                     // the family legend: what the outlines and ticks mean
@@ -9705,7 +9726,7 @@ const paneModel = derive(() => {                  // THE PICTURE'S VIEW-MODEL: t
   const gate = paneGate.value;
   if (!gate.ready) { return { gate, st: paneTreeState.value.st, held: heldSay("comove") }; }   // held: why its reads are held, in the server's words, on the header that says what it waits for (its waiter's place: HELD_PLACES)
   const vis = paneVis.value, c = _cmwColor(vis.ids);
-  return { gate, vis, c, w: _comoveBox.w, h: _comoveBox.h, hover: _cmvHover, tree: _cmw.tree, lay: _cmw.lay, kind: _cmw.lay.kind || "nested", wlbl: _cmw.wlbl, b: _cmw.b,
+  return { gate, vis, c, w: _comoveBox.w, h: _comoveBox.h, ptr: _cmvPtr, tree: _cmw.tree, lay: _cmw.lay, kind: _cmw.lay.kind || "nested", wlbl: _cmw.wlbl, b: _cmw.b,
            sig: _cmw.key + "|" + (c.sig || "") + "|" + $("cmColorWin").value + "|" + vis.mode + ($("cmMacro").checked ? "|macro" : ""),   // the frame's COMPLETE identity: structure, colour channel, the visible set's mode, the marks
            marks: !!($("cmMacro") && $("cmMacro").checked), uniLabel: cmUniverseLabel(), structLabel: _cmwStructLbl(), frameAt: paneLabel("pane", cmFrozen() ? paneT("pane") : _cmw.b),
            theme: _themeVer };
