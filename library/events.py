@@ -188,10 +188,12 @@ def macro_schedule(now):
 
 
 # ---------------------------------------------------------------- the feed's sources (Events panel) ----------
-# WHAT IS KEPT IS EACH LIST WITH THE MOMENT IT WAS ASKED (2026-12-23): a source of the panel's feed (the vendor's IPO calendar, the
-# vendor's dividends of the watched names, the public earnings calendar) answers in PARTS - a page, a name, a date - and each part's list
-# is its own fact, true as known at the moment it was asked. Three rules, each defined here once and asked by the server, the cache, the
-# page's reply and the rigs:
+# THE FEED IS THE ASKS, EACH KEPT WITH ITS MOMENT (2026-12-23): a source of the panel's feed (the vendor's IPO calendar, the vendor's
+# dividends of the watched names, the public earnings calendar) answers in PARTS - a page, a name, a date - and each ask of a part is its
+# own fact: the list, or the refusal, it met at its moment. A later ask is added beside it, never put in its place, and nothing kept is
+# removed: what the machine knew of a source at any moment is what its asks up to that moment say (held), the newest of each part, and a
+# refusal when the newest ask of the source met one. Three rules, each defined here once and asked by the server, the cache, the page's
+# reply and the rigs:
 #   A KEPT LIST MAY BE AS OLD AS WHAT IT IS ABOUT IS FAR (due): asked when none is held, or when its age has reached the distance left to
 #     its date, and never twice under one calendar label. A list about now (a name's dividends, an IPO page) is at distance 0.
 #   A SOURCE THAT REFUSES IS ASKED NO FURTHER UNDER THAT LABEL (refresh): the asking stops at its first refused part; every held list stays.
@@ -209,7 +211,11 @@ from urllib.parse import urlsplit
 import fileio
 import said as _said
 
-FEED = "events_lists.json"                                 # THE FEED'S CACHE, in the machine's cache folder: source -> {"lists": {part: {"at": the moment asked (ns), "rows", ...}}, "refused": {"at", "why"} or null}
+# WHERE THE ASKS ARE KEPT, in the machine's cache folder: one file per source and calendar label, <source>/<label>.json - written while that
+# label lasts and never after: {"asks": [{"part", "at": the moment asked (ns), "rows", ...} or {"part", "at", "why"}, in the order made],
+# "before": {part: the label its newest list was asked under}, for every part the source still wanted and held when the file was begun}. So
+# a file names every older one a reader needs: what is read is bounded by the parts the source wants, whatever the years kept.
+FEED = "events_asks"
 SOURCES = ("ipos", "divs", "earnings")                     # the feed's sources, by the key each answers under
 UNASKED = "this world stands still and asks no source: it holds only what this machine kept by its moment"
 
@@ -232,8 +238,13 @@ class Source(NamedTuple):
 
 
 def feed_path():
-    """Where the machine keeps the feed (paths.CACHE_ROOT, asked at the call: a rig moves it)."""
+    """The folder the machine keeps the feed in (paths.CACHE_ROOT, asked at the call: a rig moves it)."""
     return paths.CACHE_ROOT / FEED
+
+
+def _asks_path(s, label):
+    """The file of a source's asks made under a calendar label."""
+    return feed_path() / s / (label + ".json")
 
 
 class Refused(Exception):
@@ -268,17 +279,54 @@ def due(at, now, far):
     return age >= 1 and age >= far
 
 
-def held(now=None):
-    """What the machine holds of each source, as known at the moment `now` (None: all of it). THE INSTANCE'S MOMENT BOUNDS EVERY READ, list
-    by list: a list asked, or a refusal met, after `now` is not known there."""
-    cf = feed_path()
-    kept = fileio.read_json(cf) if cf.exists() else {}
-    out = {}
-    for s in SOURCES:
-        k = kept.get(s) or {"lists": {}, "refused": None}
-        by_now = lambda x: now is None or x["at"] <= now
-        out[s] = {"lists": {p: x for p, x in k["lists"].items() if by_now(x)}, "refused": k["refused"] if k["refused"] and by_now(k["refused"]) else None}
-    return out
+def nothing():
+    """What is held of a source never asked: {"lists": {part: {"at", "rows", ...}}, "refused": {"at", "why"} or None}."""
+    return {"lists": {}, "refused": None}
+
+
+def learn(k, ask):
+    """One more ask in what is held of a source (k, changed in place): a list is its part's newest and ends a refusal; a refusal stands
+    beside the lists until the source answers again."""
+    said_ = {x: v for x, v in ask.items() if x != "part"}
+    if "why" in ask:
+        k["refused"] = said_
+    else:
+        k["lists"][ask["part"]], k["refused"] = said_, None
+
+
+def keep(s, src, k, now, ask):
+    """AN ASK IS ADDED TO THE FILE OF THE LABEL IT WAS MADE UNDER, beside the asks there; no other file is touched. The label's first ask
+    begins the file, with where the newest list of each part still wanted at `now` stands (k: what is held before this ask)."""
+    f = _asks_path(s, label_of(ask["at"]))
+    kept = fileio.read_json(f) if f.exists() else {"before": {p.key: label_of(k["lists"][p.key]["at"]) for p in src.parts(k["lists"], now) if p.key in k["lists"]}, "asks": []}
+    kept["asks"].append(ask)
+    fileio.write_json(f, kept)
+
+
+def _held(s, now):
+    """What the machine held of one source at the moment `now`: the newest file with an ask made by then, and the files it names."""
+    k = nothing()
+    for label in sorted((f.stem for f in (feed_path() / s).glob("*.json")), reverse=True):
+        if label > label_of(now):
+            continue
+        kept = fileio.read_json(_asks_path(s, label))
+        asks = [a for a in kept["asks"] if a["at"] <= now]
+        if not asks:                                       # the label's first ask was made after now: the file before it is the newest known
+            continue
+        for older in sorted(set(kept["before"].values())):
+            for a in fileio.read_json(_asks_path(s, older))["asks"]:
+                if kept["before"].get(a["part"]) == older and "why" not in a:
+                    learn(k, a)
+        for a in asks:
+            learn(k, a)
+        break
+    return k
+
+
+def held(now):
+    """What the machine holds of each source, as known at the moment `now`, the clock's or a frozen world's: THE INSTANCE'S MOMENT BOUNDS
+    EVERY READ, ask by ask - of each part the newest list asked by then, and the refusal met by then if no list was answered after it."""
+    return {s: _held(s, now) for s in SOURCES}
 
 
 def learned(feed):
@@ -287,38 +335,31 @@ def learned(feed):
 
 
 def refresh(src, k, now, clock, keep):
-    """ASK A SOURCE FOR WHAT IS DUE at the moment `now`, and nothing else; `k` (one source of held) is changed in place and kept (keep())
-    after every ask, so no ask is made again for a pass that was cut short. clock: () -> the moment an ask is made. The first part refused
-    ends the asking of this source for the label of now: its held lists stand, the refusal beside them."""
-    was = k["refused"]
-    if was is not None and between(was["at"], now) < 1:
+    """ASK A SOURCE FOR WHAT IS DUE at the moment `now`, and nothing else; each ask is kept (keep(ask)) as it is answered and then learned in
+    `k` (one source of held, changed in place), so no ask is made again for a pass that was cut short. clock: () -> the moment an ask is
+    made. The first part refused ends the asking of this source for the label of now: its held lists stand, the refusal beside them."""
+    if k["refused"] is not None and between(k["refused"]["at"], now) < 1:
         return
-    k["refused"] = None
-    asked, wanted = 0, set()
+    asked = 0
     for p in src.parts(k["lists"], now):
-        wanted.add(p.key)
         have = k["lists"].get(p.key)
         if have is not None and not due(have["at"], now, p.far):
             continue
         if asked:
             time.sleep(src.pause)
         asked += 1
-        at = clock()
+        ask = {"part": p.key, "at": clock()}
         try:
             got = p.ask()
             if not isinstance(got["rows"], list):
                 raise Refused("the source answered %s, not a list of rows" % type(got["rows"]).__name__)
+            ask.update(got)
         except Exception as ex:
-            k["refused"] = {"at": at, "why": "%s (asked for %s)" % (why(ex), p.words)}
-            keep()
+            ask["why"] = "%s (asked for %s)" % (why(ex), p.words)
+        keep(ask)
+        learn(k, ask)
+        if "why" in ask:
             return
-        k["lists"][p.key] = {**got, "at": at}
-        keep()
-    gone = set(k["lists"]) - wanted                         # a date gone by, a name no longer watched, a page the calendar no longer has
-    for key in gone:
-        del k["lists"][key]
-    if gone or was is not None:
-        keep()
 
 
 def answer(src, k, now):
@@ -374,9 +415,9 @@ def _sources_selftest(chk):
 
     def passed(src, k, now):
         del asked[:]
-        refresh(src, k, now, lambda: now, lambda: None)
+        refresh(src, k, now, lambda: now, lambda ask: None)
         return answer(src, k, now)
-    k = {"lists": {}, "refused": None}
+    k = nothing()
     said_ = {"error": "api.nasdaq.com answered HTTP 403 Forbidden (asked for the list of a)"}
     chk("nothing held and the first part refused: the refusal alone, and no later part asked", passed(hand({"a": refusing, "b": ["B"]}), k, t0) == said_ and asked == ["a"], (k, asked))
     chk("...under the same label it is not asked again", passed(hand({"a": ["A"], "b": ["B"]}), k, t0 + 1) == said_ and asked == [], asked)
@@ -384,22 +425,66 @@ def _sources_selftest(chk):
     got = passed(hand({"a": ["A2"], "b": refusing, "c": ["C"]}), k, t0 + 2 * step)
     chk("A REFUSED REFRESH KEEPS THE HELD LIST: the rows of the parts that answered and the held one stand, the part never known is missing, the held one is not refreshed since its moment, and why",
         got == {"rows": ["A2", "B"], "error": "api.nasdaq.com answered HTTP 403 Forbidden (asked for the list of b)", "missing": ["c"], "stale": ["b"], "since": (t0 + step) // 1_000_000} and asked == ["a", "b"], (got, asked))
-    chk("a part no longer of the source leaves with its list", passed(hand({"a": ["A3"]}), k, t0 + 3 * step) == {"rows": ["A3"]} and set(k["lists"]) == {"a"}, k)
-    chk("a source with nothing scheduled answers no rows, complete; so does one with no parts", passed(hand({"a": []}), {"lists": {}, "refused": None}, t0) == {"rows": []} == passed(hand({}), {"lists": {}, "refused": None}, t0))
-    chk("an answer that is no list of rows is refused, never kept as nothing", refusal(passed(hand({"a": None}), {"lists": {}, "refused": None}, t0)) == "the source answered NoneType, not a list of rows (asked for the list of a)")
+    chk("a part no longer of the source is not in its answer", passed(hand({"a": ["A3"]}), k, t0 + 3 * step) == {"rows": ["A3"]}, k)
+    chk("a source with nothing scheduled answers no rows, complete; so does one with no parts", passed(hand({"a": []}), nothing(), t0) == {"rows": []} == passed(hand({}), nothing(), t0))
+    chk("an answer that is no list of rows is refused, never kept as nothing", refusal(passed(hand({"a": None}), nothing(), t0)) == "the source answered NoneType, not a list of rows (asked for the list of a)")
     chk("with_rows changes the rows alone", with_rows(got, str.lower) == {**got, "rows": ["a2", "b"]} and with_rows(said_, str.lower) == said_)
     was, td = paths.CACHE_ROOT, scratch.folder(prefix="orchard-events-lists-")
     try:
         import pathlib
         paths.CACHE_ROOT = pathlib.Path(td)
-        empty = {s: {"lists": {}, "refused": None} for s in SOURCES}
-        chk("a machine that kept nothing holds nothing", held() == empty and learned(held()) == [])
-        feed = {**empty, "divs": {"lists": {"a": {"at": t0, "rows": ["A"]}, "b": {"at": t0 + 10, "rows": ["B"]}}, "refused": {"at": t0 + 20, "why": "w"}}}
-        fileio.write_json(feed_path(), feed)
-        src = hand({"a": [], "b": []})
-        chk("THE INSTANCE'S MOMENT BOUNDS EVERY LIST: at a moment between two, the earlier is known, the later and the refusal after it are not",
-            held() == feed and answer(src, held(t0 + 5)["divs"], t0 + 5) == {"rows": ["A"], "error": UNASKED, "missing": ["b"], "stale": [], "since": None} and learned(held(t0 + 5)) == [t0] and max(learned(held())) == t0 + 20, held(t0 + 5))
-        chk("...before them all nothing is held, and it says so", answer(src, held(t0 - 1)["divs"], t0 - 1) == {"error": UNASKED})
+        empty = {s: nothing() for s in SOURCES}
+        chk("a machine that kept nothing holds nothing", held(t0) == empty and learned(held(t0)) == [])
+
+        def kept_pass(s, src, now, clock=None):            # one pass of a source as the server makes it: what is held read back, what is due asked, each ask kept
+            k_ = held(now)[s]
+            refresh(src, k_, now, clock or (lambda: now), lambda ask: keep(s, src, k_, now, ask))
+            return answer(src, k_, now)
+        ticks = iter((t0, t0 + 10, t0 + 20))
+        src = hand({"a": ["A"], "b": ["B"], "c": refusing})
+        kept_pass("divs", src, t0, lambda: next(ticks))
+        chk("THE INSTANCE'S MOMENT BOUNDS EVERY ASK: at a moment between two of one pass the earlier is known, the later and the refusal after it are not",
+            answer(src, held(t0 + 5)["divs"], t0 + 5) == {"rows": ["A"], "error": UNASKED, "missing": ["b", "c"], "stale": [], "since": None} and learned(held(t0 + 5)) == [t0] and max(learned(held(t0 + 20))) == t0 + 20 and held(t0 + 20)["divs"]["refused"] is not None, held(t0 + 5))
+        chk("...before them all nothing is held, and it says so", held(t0 - 1) == empty and answer(src, held(t0 - 1)["divs"], t0 - 1) == {"error": UNASKED})
+        t1, t3 = t0, t0 + step
+        t2 = t1 + step // 2
+        kept_pass("ipos", hand({"a": ["first"], "b": ["B"]}), t1)
+        first = held(t2)["ipos"]
+        begun = {f: f.read_bytes() for f in feed_path().glob("*/*.json")}
+        kept_pass("ipos", hand({"a": ["second"], "b": refusing}), t3)
+        chk("A LATER ASK NEVER TAKES AN EARLIER ONE'S PLACE: a list asked at t1 and again at t3 is t1's at every moment before t3 and t3's from t3; none before t1",
+            held(t2)["ipos"] == first == held(t3 - 1)["ipos"] == {"lists": {"a": {"at": t1, "rows": ["first"]}, "b": {"at": t1, "rows": ["B"]}}, "refused": None}
+            and held(t3)["ipos"]["lists"] == {"a": {"at": t3, "rows": ["second"]}, "b": {"at": t1, "rows": ["B"]}} and held(t1 - 1)["ipos"] == nothing(), (held(t2)["ipos"], held(t3)["ipos"]))
+        chk("...and so a refusal: met at t3 after a clean pass at t1, it stands from t3 and not before",
+            held(t3 - 1)["ipos"]["refused"] is None and held(t3)["ipos"]["refused"] == {"at": t3, "why": "api.nasdaq.com answered HTTP 403 Forbidden (asked for the list of b)"}, held(t3)["ipos"])
+        chk("...an ask under a later label leaves every earlier label's file as it was, byte for byte", begun and all(f.exists() and f.read_bytes() == b for f, b in begun.items()) and len(list(feed_path().glob("*/*.json"))) == len(begun) + 1)
+        kept_pass("ipos", hand({"a": ["third"], "b": ["B3"]}), t3 + step)
+        chk("...the source answering again ends the refusal from that moment, and the refusal still stands at its own", held(t3 + step)["ipos"]["refused"] is None and held(t3 + step - 1)["ipos"]["refused"]["at"] == t3)
+        for n in range(3, 63):                             # sixty labels in which b is refused
+            kept_pass("ipos", hand({"a": ["A%d" % n], "b": refusing}), t0 + n * step)
+        chk("A REFUSED SOURCE'S HELD LIST STANDS HOWEVER LONG: b refused at sixty labels running is still the list it last answered", held(t0 + 62 * step)["ipos"]["lists"]["b"] == {"at": t3 + step, "rows": ["B3"]}, held(t0 + 62 * step)["ipos"])
+        shutil.rmtree(feed_path())
+
+        def dated(lists, now):                             # one part per date, the next twelve; each list says the label it was asked under
+            for far in range(12):
+                name = (XT.moment(now) + dt.timedelta(far)).strftime("%Y-%m-%d")
+                yield Part(name, far, name, lambda: {"rows": [label_of(now)]})
+        src = Source(dated, lambda lists, now: [r for rows in lists for r in rows])
+        said_then = {t: kept_pass("earnings", src, t) for t in (t0 + n * step for n in range(60))}
+        opened, read = [], fileio.read_json
+        try:
+            fileio.read_json = lambda f: (opened.append(pathlib.Path(f).stem), read(f))[1]
+            counts = []
+            for t, then in said_then.items():
+                del opened[:]
+                k = _held("earnings", t + 1)
+                counts.append(len(opened))
+                if answer(src, k, t + 1) != then or min(opened) < label_of(t - 12 * step) or max(opened) > label_of(t):
+                    counts.append("%s: %s, opened %s" % (label_of(t), answer(src, k, t + 1), opened))
+        finally:
+            fileio.read_json = read
+        chk("WHAT IS READ IS BOUNDED BY WHAT THE SOURCE WANTS, NOT BY THE YEARS KEPT: sixty labels of a twelve-date source, each moment read back: every answer the one given then, no file older than the window opened, never more files than its parts and one",
+            all(isinstance(c, int) and c <= 13 for c in counts) and len(counts) == 60, counts)
     finally:
         paths.CACHE_ROOT = was
         shutil.rmtree(td, ignore_errors=True)

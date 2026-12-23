@@ -144,7 +144,7 @@ def moments(end_ms):
     learned by the world's end (stores_newest), so every store has something after EARLY to leak and the asks can prove its cut; refused
     unless an instance stands there - a moment a week before it, a week after it, the world's end, and a start well before them all (ms)."""
     import proving
-    newest = min(t for t in stores_newest().values() if t <= end_ms * 1_000_000)
+    newest = min(stores_newest(end_ms).values(), default=end_ms * 1_000_000)   # no store learned anything by then: nothing to stand before
     k = 4
     while (end_ms - k * WEEK_MS) * 1_000_000 >= newest:
         k += 1
@@ -152,9 +152,9 @@ def moments(end_ms):
     return {"early": early, "before": early - WEEK_MS, "after": early + WEEK_MS, "end": end_ms, "start": early - 17 * WEEK_MS}
 
 
-def stores_newest():
-    """The moment each store beside the candles and the world learned its newest fact (ns): the guidance cache (an entry born with its
-    announcement, fundq.born) and the events feed (each list when it was asked)."""
+def stores_newest(end_ms):
+    """The moment each store beside the candles and the world learned its newest fact by the world's end (ns), a store that learned none by
+    then left out: the guidance cache (an entry born with its announcement, fundq.born) and the events feed (each list when it was asked)."""
     import fundq
     import fileio
     import paths
@@ -164,11 +164,11 @@ def stores_newest():
     for f in (sorted(g.glob("*.json")) if g.exists() else []):
         at = {e["d"]: e["at"] for e in fundq._announced(f.stem, every=True)}
         learned = int(fileio.stat(f).st_mtime * 1e9)
-        births += [fundq.born(at.get(k), {"_learned": learned}) for k in fileio.read_json(f)]
+        births += [b for b in (fundq.born(at.get(k), {"_learned": learned}) for k in fileio.read_json(f)) if b <= end_ms * 1_000_000]
     if births:
         out["guidance"] = max(births)
     import events
-    asked = events.learned(events.held())            # each list's own moment (library/events.py: what the machine holds of the feed)
+    asked = events.learned(events.held(end_ms * 1_000_000))   # each list's own moment (library/events.py: what the machine held of the feed)
     if asked:
         out["events"] = max(asked)
     return out
@@ -392,7 +392,7 @@ def run(log=print, keep=None, against=None, only=None):
         log("FAIL no S&P security split between %s and %s, or no SPY" % (XT.wall(mo["early"] * 1_000_000), XT.wall(end_ms * 1_000_000)))
         return False
     log("EARLY stands at %s (before the newest fact of each store beside the candles: %s), END at %s; split after EARLY: %s; beside it %s; filings "
-        "learned between them: %s; a case dealt between them: %s; a name taken between them: %s" % (XT.wall(mo["early"] * 1_000_000), ", ".join("%s %s" % (k, XT.wall(v)) for k, v in stores_newest().items()),
+        "learned between them: %s; a case dealt between them: %s; a name taken between them: %s" % (XT.wall(mo["early"] * 1_000_000), ", ".join("%s %s" % (k, XT.wall(v)) for k, v in stores_newest(end_ms).items()),
                                                                        XT.wall(end_ms * 1_000_000), moved, spy, ", ".join(fids) or "none", wkey or "none", kept or "none"))
     replies = {"EARLY": {}, "END": {}}
     leaks = {}
@@ -547,9 +547,11 @@ def rule_rig(log=print):
     END's replies by hand - (a) the store holds a fact in the stretch and END shows it: PASS; (b) it holds one and END does not show it:
     FAIL; (c) it holds none: NOT PROVABLE TONIGHT, not red. The same rule for both stores."""
     import os
+    import events
     import fileio
     import paths
     import exchange_time as XT
+    source = events.Source(lambda lists, now: (events.Part(p, 0, p, None) for p in ("a", "b")), None)
     early, end = 1_780_000_000_000, 1_782_000_000_000                       # ms: EARLY and the world's end
     label = lambda ms: XT.wall(ms * 1_000_000)[:10]
     td = Path(scratch.folder(prefix="orchard-moment-rule-"))
@@ -565,7 +567,9 @@ def rule_rig(log=print):
         __import__("dataset_query").holder_of = lambda tk: tk + "@2018-01-02"
         try:
             for name, at_ms in (("in", (early + end) // 2), ("before", early - 1_000_000)):
-                fileio.write_json(__import__("events").feed_path(), {"earnings": {"lists": {"a": {"at": at_ms * 1_000_000, "rows": []}, "b": {"at": (end + 1) * 1_000_000, "rows": []}}, "refused": None}})   # each list its own moment: the one asked after END is no fact of the stretch
+                shutil.rmtree(events.feed_path(), ignore_errors=True)
+                for part, asked_ms in (("a", at_ms), ("b", end + 1)):      # each ask its own moment: the one made after END is no fact of the stretch
+                    events.keep("earnings", source, events.held(asked_ms * 1_000_000)["earnings"], asked_ms * 1_000_000, {"part": part, "at": asked_ms * 1_000_000, "rows": []})
                 os.utime(gf, (at_ms / 1e3, at_ms / 1e3))
                 for route, kind, shown, hidden in (("/events", "schedule", {"at": end * 1_000_000}, {"at": (early - 86_400_000) * 1_000_000}),
                                                    ("/guidance", "data", {"t": "ZZ@2018-01-02", "g": {label(end): {"action": "raise"}}}, {"t": "ZZ@2018-01-02", "g": {}})):
