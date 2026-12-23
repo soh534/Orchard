@@ -4,18 +4,40 @@ Orchard is software for studying the US stock market and testing trading ideas o
 any stock or at the whole market, write a rule for when to buy and when to sell, see how that rule would have done, and then let it
 trade with pretend money. It runs on one Windows computer, as a Python server and one web page.
 
+![The app's page: on the left the S&P 500 as boxes grouped by sector, on the right one stock's chart](docs/media/overview.png)
+
+*The S&P 500 by sector, each box sized by the company's market value and coloured by its return over 21 trading days, beside one stock's
+chart with two moving averages, its volume and its RSI.*
+
+The pictures on this page are made by [`app/tour.py`](app/tour.py), which works the app's own page on a frozen copy of the data; in the
+moving ones the waits are cut and the mouse pointer is drawn in.
+
 ## What you can do with it
 
 - **Look at any US-listed stock's chart**, with indicators drawn over its prices.
 - **See the whole market as a map**: the S&P 500, or the funds that follow its sectors, as boxes sized and coloured by a measure you
   choose over a stretch of time you choose, grouped by sector or by which stocks tend to move together. The index's members are the
   ones it had on the date you look at, not today's.
+
+  ![The S&P 500's boxes turning red and then green as the date moves through the spring of 2020, then regrouped](docs/media/map.gif)
+
+  *The date moved from February to April 2020, and then the boxes grouped by which stocks moved together instead of by sector.*
+
 - **Write a rule** for when to buy and when to sell, in a small language of its own (the next section). Rules are made, read,
   changed and saved in the app; none is built into the code.
 - **Test a rule on the past** and see its account value over time, its worst falls and every trade it made.
+
+  ![A finished test: the trades marked on the stock's chart, and beside it the account value, the worst falls and the list of trades](docs/media/test.png)
+
+  *A rule tested on one stock: its trades on the chart, its account value against holding the stock, its worst falls and its trades.*
+
 - **Let a rule trade on paper**: a separate process trades it with pretend money, against Orchard's own simulated broker or, if you
   connect one, an Interactive Brokers paper account.
 - **Read a company's quarterly figures**, taken from its filings with the SEC.
+
+  ![Bars for twelve quarters of one company, with a dashed line for its net income](docs/media/figures.png)
+
+  *Twelve quarters of one company: what its net income, the dashed line, is made of.*
 
 ## The rule language
 
@@ -51,6 +73,10 @@ sell   sells 50% of what is held, at the next open
 The same, only while the close is above the 200-candle SMA and the RSI 14 (a 0-100 gauge of recent gains against losses) is not above
 70; it sells half when the close crosses above the entry price plus three ATR 14 (the average range of the last 14 candles).
 
+![The rule built line by line in the editor above a stock's chart, then its test beside the chart](docs/media/rule.gif)
+
+*This rule made in the editor on one stock's chart, and then its test.*
+
 ```
 over   S&P 500, up to 10 names at once
 buy    buys, at the next open
@@ -61,6 +87,10 @@ sell   sells all that remains, at the next open
 
 Over the S&P 500's members of each day, ranked by their return over 60 candles: buys one entering the top 10, sells it on leaving the
 top 20, up to 10 held at once.
+
+![The third rule's test: one of the stocks it traded with the trades marked, and beside it the account value, each month's result and the list of trades](docs/media/universe.png)
+
+*This rule's test from 2018: a stock it traded, its account value against the fund SPY, each month's result and its latest trades.*
 
 No rule names a stock: it runs on the chart's stock or over a set of stocks. The editor offers only what each indicator can say, and a
 rule that compares unlike things or reads a candle not yet closed is refused, with the reason. Saved rules over a set of stocks can
