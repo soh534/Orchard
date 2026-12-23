@@ -81,8 +81,8 @@ def holds_events(inst):
     for s in EVENTS:
         a = fed[s]
         if not a.get("rows"):
-            out.append("%s: %s" % (s, "nothing of it is held" if "error" in a else "no row"))
-        elif "error" in a:
+            out.append("%s: %s" % (s, "nothing of it is held" if "rows" not in a else "no row"))
+        elif "missing" in a:
             out.append("%s: %d parts not held, %d not refreshed" % (s, len(a["missing"]), len(a["stale"])))
     if out:
         raise Lacks("; ".join(out))
@@ -511,7 +511,7 @@ def figures(h):
 
 def events(h):
     """What is coming in the market - earnings, listings, dividends, the economy's dates - beside one stock's chart with its past earnings marked.
-    The names whose dividends are listed are the instance's own watchlist's (serve.py _events_sources), and that list is this scene's."""
+    The names whose dividends are listed are the instance's own watchlist's (library/events.py sources), and that list is this scene's."""
     h.dock("Chart")
     for ticker in WATCHED:
         h.find(ticker)

@@ -314,6 +314,7 @@ def candle_stretches():
 
 STAGES = {"S&P list": ("cache",),                                       # WHAT EACH STAGE OF THE PASS WRITES, by the locations paths names (paths.locations)
           "market's reply": ("archive", "store"),
+          "events' sources": ("cache",),                                      # each ask of the IPO calendar, the dividends and the earnings calendar (events.keep)
           "sync": ("archive", "ingest", "cache", "store", "archive index"),
           "build": ("world",),                                               # the facts, the matrix; the identity ledger they read is kept current only where the cache is held (build_world)
           "store's files": ("store",),                                       # the store's files brought up after each pass's replies
@@ -432,7 +433,7 @@ def _worker():
 FEED_LOOK = 5.0                                       # seconds between looks at whether the market's reply is older than the feed's candle length
 
 
-def _feed():
+def _feed(stop=None):
     """THE MARKET'S REPLY KEPT CURRENT (2026-11-04): one thread of the refresh's process and the one asker on the machine; every other process maps the file it lays (ingest.live_feed, candle_store.put_reply). A pass may take minutes and the feed
     does not wait for it. A feed error - the feed's failed ask, its answer (ingest.live_market's Unread: kept beside the reply for every reader), or a
     step that raised - lands in the status once, and the step after the failure's candle length asks again."""
@@ -446,7 +447,7 @@ def _feed():
             import ingest
             import rounds
             said = None
-            while True:
+            while stop is None or not stop():
                 try:
                     got = ingest.live_feed(piece=doing)            # a piece of the work only while the vendor is asked (ingest.live_market)
                     failed = "; ".join("%s: %s" % (sz, a["words"]) for sz, a in got.items() if isinstance(a, cs.Unread))
@@ -460,6 +461,42 @@ def _feed():
         t = threading.Thread(target=run, name="the market's reply", daemon=True)
         _w["feed"] = t
         t.start()
+
+
+EVENTS_ROUND = "refresh events"                       # the events' asker's name among the loops whose rounds are said (rounds): the alert when its look fails, and what the Events pane says then
+
+
+def _events_feed(every=FEED_LOOK, stop=None):
+    """THE EVENTS FEED KEPT CURRENT (2026-12-24): the machine's one asker of the events' sources - the IPO calendar, the watched names' dividends, the
+    earnings calendar - whoever looks at them. Each look asks what is due (events.ask_due: how often is that rule's, never the look's; a
+    look that finds nothing due reads the machine's own files) and keeps it, in a thread of its own: a pass of minutes holds it not, and it holds no pass. It runs where the process keeps what the outside sources say (runs), so a
+    proving instance, a candidate's fill and a session's process start none. While the machine waits on a person for a setting nothing is
+    asked: a refusal would stand for the vendor's word under that label. A look that raised is said (rounds: the alert) and looked again; a source's refusal is
+    no failure of the look - it is kept, and the pane says it."""
+    if not runs("events' sources"):
+        return None
+    import events                                          # before the thread is: a module is loaded here once, never by two threads together
+    import ingest  # noqa: F401                            # waits_on_person asks it
+    import rounds
+
+    def run():
+        srcs, owed = events.sources(), []
+        while stop is None or not stop():
+            failed = None
+            try:
+                if waits_on_person() is None:
+                    events.ask_due(srcs, owed, piece=doing, log=lambda line: print(_dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S ") + line, flush=True))
+            except Exception as e:
+                failed = "%s: %s" % (type(e).__name__, str(e)[:300])
+                print("the events feed's look FAILED: %s" % failed, flush=True)
+            try:
+                rounds.said(EVENTS_ROUND, failed)
+            except OSError as e:                           # a disk that takes no write takes no word either: the asker goes on
+                print("the events feed's round could not be said: %s" % e, flush=True)
+            _time.sleep(every)
+    t = threading.Thread(target=run, name="the events feed", daemon=True)
+    t.start()
+    return t
 
 
 def _books(log):
@@ -715,6 +752,7 @@ def _process():
     A gate never holds it (2026-10-31): the gate's suite reads the frozen world, nothing the data work writes while it runs."""
     state = {"pass": False}
     threading.Thread(target=_leash, args=(state,), name="the supervisor's leash", daemon=True).start()
+    _events_feed()
     _passes(state)
 
 
@@ -913,10 +951,27 @@ def write_data():
         print(f"status write failed: {e}", flush=True)
 
 
+def _on_a_hand_machine():
+    """THE RIG RUNS ON A MACHINE OF ITS OWN (2026-12-24: the rig's passes stand as the refresh's duty does, holding the grant - on whatever data root
+    its starter named. A thread of its feed outlived its hand ask, asked in earnest without a key, and laid that failure in the machine's store,
+    where the live refresh read it and said it as its own alert): its process is given a fresh data root, state, computer's home and saved
+    work, whatever its starter's environment names, so nothing it does, or leaves running, can reach the machine's. -> its exit code."""
+    import scratch
+    home = Path(scratch.folder(prefix="orchard-refresh-machine-"))
+    e = {k: v for k, v in settings.without(_os.environ).items() if not k.startswith("ORCHARD_") or k == "ORCHARD_PRIORITY"}
+    e.update({"ORCHARD_" + k: str(home / k.lower()) for k in ("LOCAL", "STATE", "COMPUTER", "DATA")})
+    for d in ("local", "state", "computer", "data"):
+        (home / d).mkdir()
+    return subprocess.run([sys.executable, str(HERE / "refresh.py"), "--selftest", "--here"], cwd=str(HERE), env=e).returncode
+
+
 def _selftest():
     """Status derivation rig: each state renders the right JSON from injected real-shaped state; a raised
     failure lands as failed with its message; a store read failure is itself a status."""
     import scratch
+    if not (paths.LOCAL.is_relative_to(scratch.HOME) and paths.STATE.is_relative_to(scratch.HOME)):
+        raise RuntimeError("the refresh's rig stands on a machine of its own, never on %s: python app/refresh.py --selftest" % paths.LOCAL)
+    settings.ROOT = Path(scratch.folder(prefix="orchard-refresh-settings-"))   # no setting of the checkout's file: no key an ask of the vendor could carry
     started_on = paths.STATE
 
     def held_whole(folder):
@@ -1171,7 +1226,7 @@ def _selftest():
         # THE MARKET'S REPLY KEPT CURRENT: one thread however many passes; a feed error said once while it lasts; the next step asks again and a later error is said again
         import ingest
         steps, said_f = [], []
-        real_lf, real_ns, real_look = ingest.live_feed, globals()["note_said"], FEED_LOOK
+        real_ns, real_look = globals()["note_said"], FEED_LOOK
         import candle_store as cs_feed
 
         def rig_feed(piece=None):                           # THE FEED'S FAILED ASK IS ITS ANSWER (an Unread, never raised) - and a step that raises is said alike
@@ -1180,21 +1235,56 @@ def _selftest():
                 return {"a size": cs_feed.Unread(session="2026-08-18", asked=0, words="RuntimeError: Polygon 503 (rigged feed)")}
             if len(steps) == 5:
                 raise RuntimeError("the reply's lock (rigged)")
-            if len(steps) >= 6:
-                globals()["FEED_LOOK"] = 1e9                # the rig's feed ends here, between asks: the thread is a daemon and asks nothing more (no ask stands under way)
             return {"a size": ("2026-08-18", 1)}
         ingest.live_feed = rig_feed
+        reached_market = []                                 # THE REAL ASK OF THE MARKET'S REPLY, never made by this rig, to its last line (judged there)
+        ingest.live_market = lambda *a, **k: reached_market.append(a)
         globals().update(note_said=lambda where, words: said_f.append((where, words)), FEED_LOOK=0.01)
-        _feed()
+        _feed(stop=lambda: len(steps) >= 6)
         first_f = _w["feed"]
         _feed()
-        t_end = _time.time() + 20
-        while len(steps) < 6 and _time.time() < t_end:
-            _time.sleep(0.01)
-        if not (len(steps) == 6 and said_f == [("the market's reply", "a size: RuntimeError: Polygon 503 (rigged feed)"), ("the market's reply", "RuntimeError: the reply's lock (rigged)")] and _w["feed"] is first_f):
+        first_f.join(timeout=20)                            # THE RIG'S FEED ENDS, SEEN ENDED, before its hand ask is taken away
+        if not (len(steps) == 6 and not first_f.is_alive() and said_f == [("the market's reply", "a size: RuntimeError: Polygon 503 (rigged feed)"), ("the market's reply", "RuntimeError: the reply's lock (rigged)")] and _w["feed"] is first_f):
             fails.append(f"the feed: {len(steps)} steps, said {said_f}")
-        ingest.live_feed = real_lf
+        ingest.live_feed = lambda piece=None: {}            # the passes below start the feed as the duty does; its ask stays a hand's to the rig's end
         globals().update(note_said=real_ns, FEED_LOOK=real_look)
+        # THE EVENTS FEED HAS ONE ASKER, THE PROCESS THAT KEEPS WHAT THE SOURCES SAY: hand sources, a hand look; no source is reached
+        import events as events_r
+        import rounds as rounds_r
+        real_ev, grant_ev = (events_r.sources, events_r.ask_due, globals()["waits_on_person"]), paths._GRANT
+        looks, words_ev, waiting = [], [], ["a setting is not given (rigged)"]
+
+        def rig_look(srcs, owed, piece=None, log=None):
+            words_ev.append(rounds_r.failing().get(EVENTS_ROUND))
+            looks.append((srcs, owed))
+            if len(looks) == 1:
+                raise OSError("no room on the disk (rigged)")
+        try:
+            events_r.sources, events_r.ask_due = (lambda: "the rig's sources"), rig_look
+            globals()["waits_on_person"] = lambda: waiting.pop() if waiting else None
+            paths._GRANT = frozenset({paths.KEPT_WORD})
+            none_ev = _events_feed(every=0.01, stop=lambda: len(looks) >= 3)
+            reached_ev = []
+            for get in (events_r._vendor_get, events_r._calendar_get):   # the real ways to a source, in a process that does not keep what they say
+                try:
+                    get("https://rig.invalid/")
+                    reached_ev.append("asked")
+                except events_r.NotTheAsker:
+                    reached_ev.append("not asked")
+            paths._GRANT = grant_ev
+            t_ev = _events_feed(every=0.01, stop=lambda: len(looks) >= 3)
+            if t_ev is not None:
+                t_ev.join(timeout=20)
+        finally:
+            events_r.sources, events_r.ask_due, globals()["waits_on_person"] = real_ev
+            paths._GRANT = grant_ev
+        ok = (none_ev is None and reached_ev == ["not asked"] * 2 and t_ev is not None and not t_ev.is_alive() and len(looks) == 3 and all(x[1] is looks[0][1] for x in looks)
+              and words_ev[0] is None and "no room on the disk (rigged)" in (words_ev[1] or "") and words_ev[2] is None and not waiting)
+        print(("PASS  " if ok else "FAIL  ") + "THE EVENTS FEED HAS ONE ASKER: a process that does not hold the machine's cache starts none and cannot reach a source; the one that does looks again and again, "
+              "asks nothing while a setting waits on a person, goes on after a look that raised, its round said failing until one passes, what it owes to the disk held from look to look",
+              "" if ok else (none_ev, reached_ev, t_ev, len(looks), words_ev, waiting))
+        if not ok:
+            fails.append("the events feed")
         # THE MACHINE'S WORK IS NEVER A RIG'S: from here every pass runs over hand layers; the machine's own writers - the memberships, the
         # cubes, the store's files, the world's build, the newest candles' check against the vendor, the archive's candles, the sync - are guarded, and a call that reaches one is a failure
         import world as world_rig
@@ -1624,9 +1714,9 @@ def _selftest():
         paths.STATE = rig_state
     leash = ("import sys, time; import refresh, procs; refresh.RETRY_S = 10 ** 9; heads = iter(['a'] + ['a'] * %d + ['b'] * 1000); procs.head = lambda root: next(heads)\n"
              "n = [0]\n"
-             "def one():\n    import numpy, world, candle_store, ctypes; k = ctypes.WinDLL('kernel32'); k.GetCurrentProcess.restype = ctypes.c_void_p; k.GetPriorityClass.argtypes = [ctypes.c_void_p]; n[0] += 1; print('pass', n[0], hex(k.GetPriorityClass(k.GetCurrentProcess())), flush=True)\n"   # the libraries' first import inside the pass, its threads already running, as in the real process (2026-11-04: a pipe's reader thread had stalled live's first import of numpy; a rig that imported first could not see it)
+             "def one():\n    import numpy, world, candle_store, ctypes; k = ctypes.WinDLL('kernel32'); k.GetCurrentProcess.restype = ctypes.c_void_p; k.GetPriorityClass.argtypes = [ctypes.c_void_p]; n[0] += 1; print('pass', n[0], hex(k.GetPriorityClass(k.GetCurrentProcess())), *n[1:], flush=True)\n"   # the libraries' first import inside the pass, its threads already running, as in the real process (2026-11-04: a pipe's reader thread had stalled live's first import of numpy; a rig that imported first could not see it)
              "refresh._worker = one\n"
-             "import index_list; index_list.refresh = lambda: None; refresh.runs = lambda stage: True\n"   # the pass's first step asks the public tables: never from a rig
+             "import index_list; index_list.refresh = lambda: None; refresh._events_feed = lambda: n.append('beside the events feed'); refresh.runs = lambda stage: True\n"   # the pass's first step asks the public tables, the events' feed its sources: never from a rig (here the feed's start alone is seen)
              "real = refresh._leash\n"
              "refresh._leash = lambda st: real(st, every=0.05, head_every=0.1)\n"
              "refresh._process()\n")
@@ -1646,8 +1736,8 @@ def _selftest():
     except subprocess.TimeoutExpired:
         pr2.kill()
         code2 = None
-    ok = first == "pass 1 %s" % hex(env.priority_class()) and gone == 0 and code2 == RELOAD_EXIT
-    print(("PASS  " if ok else "FAIL  ") + "THE REFRESH IS ITS OWN PROCESS: a real process makes its first pass where its starter stands (the supervisor names it the machine's, below normal), read back from the system, ends when the supervisor is gone, and exits 'code changed' for the supervisor to start it again", (first, gone, code2) if not ok else "")
+    ok = first == "pass 1 %s beside the events feed" % hex(env.priority_class()) and gone == 0 and code2 == RELOAD_EXIT
+    print(("PASS  " if ok else "FAIL  ") + "THE REFRESH IS ITS OWN PROCESS: a real process starts the events feed and makes its first pass where its starter stands (the supervisor names it the machine's, below normal), read back from the system, ends when the supervisor is gone, and exits 'code changed' for the supervisor to start it again", (first, gone, code2) if not ok else "")
     if not ok:
         fails.append("the process")
     # A CANDIDATE'S PASS IS ON ITS STARTER'S LEASH: a real fill() whose pass never ends (its worker held), its supervisor a process the rig kills - it ends
@@ -1806,6 +1896,10 @@ def _selftest():
           "" if list_now == list_was else ("came: %s, went: %s" % (sorted(set(list_now) - set(list_was)), sorted(set(list_was) - set(list_now)))))
     if list_now != list_was:
         fails.append("the machine's S&P list")
+    print(("PASS  " if not reached_market else "FAIL  ") + "THE RIG RAN NO REAL ROUND: from its first pass to its last line the market's reply was never asked for in earnest, the feed's thread that its passes start asking by hand",
+          "" if not reached_market else reached_market[:3])
+    if reached_market:
+        fails.append("a real round of the feed")
     now_held = held_whole(started_on)
     untouched = now_held == left
     print(("PASS  " if untouched else "FAIL  ") + "THE RIG LEFT THE STATE IT WAS STARTED ON UNTOUCHED: every file of that folder (its path, size and moment written) is as it was at the rig's first line - the gate's rigs share one state, and a file left there is read by the next",
@@ -1817,8 +1911,8 @@ def _selftest():
 
 
 if __name__ == "__main__":
-    if "--selftest" in sys.argv:
-        sys.exit(0 if _selftest() else 1)
+    if "--selftest" in sys.argv:                                # the rig, in a process on a machine of its own (--here: that process)
+        sys.exit((0 if _selftest() else 1) if "--here" in sys.argv else _on_a_hand_machine())
     if "--fill" in sys.argv:                                    # the world this code reads made to stand by its own pass (fill)
         sys.exit(0 if fill() else 1)
     if "--stands" in sys.argv:                                  # whether the world this code reads stands current: a read (stands)

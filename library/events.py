@@ -200,9 +200,12 @@ def macro_schedule(now):
 #   A SOURCE'S ANSWER IS ITS ROWS AND WHAT THEY LACK (answer): {"rows"} when every part is held and as fresh as the rule asks; {"rows",
 #     "error": why, "missing": [the parts not known], "stale": [the held parts due and not refreshed], "since": the moment (epoch ms) none
 #     of those was refreshed since} when not; {"error": why} alone when nothing is held. "error" is said.KEY: the reason is a refusal
-#     inside a reply, in the source's own words.
-# The asks themselves are the server's (serve.py _events_sources).
+#     inside a reply, in the source's own words. Where no source refused and the machine's asker is on its way, the reason is "waits" in
+#     its place: what is lacking has not been asked yet, and nothing failed.
+# THE MACHINE ASKS, A READER READS (2026-12-24): asking a source for what is due is the machine's work at a moment, whoever looks. One asker
+# does it (ask_due: the refresh's process, beside the vendor's candles); every instance's /events answers from what is held and asks nothing.
 
+import contextlib
 import time
 import urllib.error
 from typing import NamedTuple
@@ -218,6 +221,7 @@ import said as _said
 FEED = "events_asks"
 SOURCES = ("ipos", "divs", "earnings")                     # the feed's sources, by the key each answers under
 UNASKED = "this world stands still and asks no source: it holds only what this machine kept by its moment"
+FETCHING = "the machine is fetching what is due"          # what a live instance's lists wait on while no source refused and the asker's rounds pass
 
 
 class Part(NamedTuple):
@@ -249,6 +253,10 @@ def _asks_path(s, label):
 
 class Refused(Exception):
     """An ask a source refused, in words already said."""
+
+
+class NotTheAsker(Exception):
+    """A process that does not keep what the outside sources say (paths.holds) reached for one: nothing was asked, so nothing is learned or kept."""
 
 
 def why(ex):
@@ -334,17 +342,29 @@ def learned(feed):
     return [x["at"] for k in feed.values() for x in [*k["lists"].values(), *([k["refused"]] if k["refused"] else [])]]
 
 
-def refresh(src, k, now, clock, keep):
-    """ASK A SOURCE FOR WHAT IS DUE at the moment `now`, and nothing else; each ask is kept (keep(ask)) as it is answered and then learned in
-    `k` (one source of held, changed in place), so no ask is made again for a pass that was cut short. clock: () -> the moment an ask is
-    made. The first part refused ends the asking of this source for the label of now: its held lists stand, the refusal beside them."""
+def newest(feed):
+    """The moment the newest thing in what is held (held) was learned, None when nothing is: THE FEED'S OWN MOMENT. A later one says the machine
+    has learned more since, so a page holding an answer of an earlier one reads the feed again (serve.py: /events and /datastatus)."""
+    return max(learned(feed), default=None)
+
+
+def wanted(src, k, now):
+    """The parts of a source to be asked at `now`, in their order (a generator: a page is known once the page before it is learned in k): those
+    not held or due again (due), and none under a label in which the source refused."""
     if k["refused"] is not None and between(k["refused"]["at"], now) < 1:
         return
-    asked = 0
     for p in src.parts(k["lists"], now):
         have = k["lists"].get(p.key)
-        if have is not None and not due(have["at"], now, p.far):
-            continue
+        if have is None or due(have["at"], now, p.far):
+            yield p
+
+
+def refresh(src, k, now, clock, keep):
+    """ASK A SOURCE FOR WHAT IS DUE at the moment `now` (wanted), and nothing else; each ask is kept (keep(ask)) as it is answered and then learned
+    in `k` (one source of held, changed in place), so no ask is made again for a pass that was cut short. clock: () -> the moment an ask is
+    made. The first part refused ends the asking of this source for the label of now: its held lists stand, the refusal beside them."""
+    asked = 0
+    for p in wanted(src, k, now):
         if asked:
             time.sleep(src.pause)
         asked += 1
@@ -354,6 +374,8 @@ def refresh(src, k, now, clock, keep):
             if not isinstance(got["rows"], list):
                 raise Refused("the source answered %s, not a list of rows" % type(got["rows"]).__name__)
             ask.update(got)
+        except NotTheAsker:
+            raise
         except Exception as ex:
             ask["why"] = "%s (asked for %s)" % (why(ex), p.words)
         keep(ask)
@@ -362,8 +384,50 @@ def refresh(src, k, now, clock, keep):
             return
 
 
-def answer(src, k, now):
-    """A SOURCE'S ANSWER IS ITS ROWS AND WHAT THEY LACK, from what is held of it (k) at the moment `now`: the shapes at the head of this part."""
+def _unsaid(work, step=None):
+    """An ask nobody keeps a list of (a rig's)."""
+    return contextlib.nullcontext()
+
+
+def ask_due(srcs, owed, clock=XT.now_ns, piece=_unsaid, log=lambda line: None):
+    """ONE LOOK OF THE MACHINE'S ASKER: each source of srcs (sources) asked for what is due now (refresh), each ask kept as it is answered (keep),
+    one asker at a time on the machine. A look that finds nothing due asks nothing and is no work (piece: the asker's work under way, begun
+    where a source is asked). A SOURCE THAT CANNOT BE LOOKED AT HOLDS UP NO OTHER: its failure is raised once every source had its look.
+    AN ASK MADE IS NEVER MADE AGAIN BECAUSE IT COULD NOT BE WRITTEN: owed, the asker's own list, holds each ask from its answer until it lies in
+    its file; what is owed is written first, and while any is owed no source is asked."""
+    failed = []
+    with fileio.FileLock(feed_path().with_suffix(".lock"), wait=None):
+        while owed:
+            s, ask = owed[0]
+            keep(s, srcs[s], _held(s, ask["at"]), ask["at"], ask)
+            owed.pop(0)
+        now = clock()
+        for s in SOURCES:
+            asks = []
+
+            def kept(ask):
+                asks.append(ask)
+                owed.append((s, ask))
+                keep(s, srcs[s], k, now, ask)
+                owed.pop()
+            try:
+                k = _held(s, now)
+                if next(wanted(srcs[s], k, now), None) is not None:
+                    with piece("the events feed", s):
+                        refresh(srcs[s], k, now, clock, kept)
+            except Exception as ex:
+                failed.append("%s: %s" % (s, why(ex)))
+            if asks:
+                log("the events feed: %s: %d asked%s" % (s, len(asks), "; refused: " + asks[-1]["why"] if "why" in asks[-1] else ""))
+            if owed:
+                break
+    if failed:
+        raise RuntimeError("; ".join(failed))
+
+
+def answer(src, k, now, waits=None):
+    """A SOURCE'S ANSWER IS ITS ROWS AND WHAT THEY LACK, from what is held of it (k) at the moment `now`: the shapes at the head of this part.
+    waits: what a list not asked yet waits on, in words (a live instance's: FETCHING); None for a world that stands still, which asks nothing."""
     rows, missing, stale = [], [], {}
     for p in src.parts(k["lists"], now):
         have = k["lists"].get(p.key)
@@ -375,20 +439,105 @@ def answer(src, k, now):
             stale[p.key] = have["at"]
     if not missing and not stale:
         return {"rows": src.rows(rows, now)}
-    reason = _said.refused(k["refused"]["why"] if k["refused"] else UNASKED)
+    reason = _said.refused(k["refused"]["why"]) if k["refused"] else _said.refused(UNASKED) if waits is None else {"waits": waits}
     if not rows:
         return reason
     return {"rows": src.rows(rows, now), **reason, "missing": missing, "stale": list(stale), "since": max(stale.values()) // 1_000_000 if stale else None}
 
 
 def refusal(a):
-    """Why a source's answer lacks something (all of it, or some parts), or None when it is complete."""
+    """The refusal by which a source's answer lacks something (all of it, or some parts), or None: complete, or not asked yet."""
     return a.get(_said.KEY)
 
 
 def with_rows(a, fn):
     """The same answer with fn over each of its rows; what it lacks travels untouched."""
     return {**a, "rows": [fn(r) for r in a["rows"]]} if "rows" in a else a
+
+
+def _the_asker():
+    """THE SOURCES ARE ASKED ONLY BY THE PROCESS THAT KEEPS WHAT THEY SAY: the one holding the machine's cache (paths.holds). A server, a frozen
+    instance, a rig and a session's process hold it not, and none of them can send an ask."""
+    if not paths.holds("cache"):
+        raise NotTheAsker("this process does not keep what the events' sources say, so it asks none of them")
+
+
+def _vendor_get(url):
+    _the_asker()
+    import polygon_fetch as pf
+    return pf.get(url, pf.key())
+
+
+def _calendar_get(url):
+    _the_asker()
+    import urllib.request
+    return json.loads(urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Accept": "application/json"}), timeout=20).read())
+
+
+def _watched():
+    import watchlist
+    return watchlist.names()
+
+
+def sources(vendor_get=_vendor_get, calendar_get=_calendar_get, names=_watched, pause=0.25):
+    """THE EVENTS PANEL'S SOURCES (Source), by the key each answers under: the parts each is asked in - the IPO calendar's pages, a watched
+    name's dividends, a weekday's earnings - and the address of each. How often a part is asked, what is kept of it and what the source answers
+    are the rules above (due, refresh, answer). vendor_get / calendar_get: url -> the parsed reply; names: () -> the watched names, the
+    watchlist's own (a rig gives its own three: no ask leaves the machine)."""
+    flat = lambda lists, now: [r for rows in lists for r in rows]
+
+    def _ipo_page(url, undated):         # undated: a page of the pipeline - its offers with no listing date yet, each with its size (a dated one is the listed pages' own)
+        d = vendor_get(url)
+        rows = []
+        for r in d.get("results", []) or []:
+            tk = (r.get("ticker") or "").split(" ")[0]              # "SKHY V" -> SKHY (when-issued suffix)
+            if tk and not (undated and r.get("listing_date")):
+                rows.append({"t": tk, "name": (r.get("issuer_name") or "")[:48], "date": r.get("listing_date"), "status": (r.get("ipo_status") or "").lower(),
+                             "lo": r.get("lowest_offer_price"), "hi": r.get("highest_offer_price"), **({"size": r.get("total_offer_size") or 0} if undated else {})})
+        return {"rows": rows, "next": d.get("next_url")}
+
+    def _ipo_parts(lists, now):          # the calendar is PAGINATED — a single page misses dated listings (the SK-hynix bug: default order front-loads hundreds of undated SPAC pendings): each page names the next, four at most
+        base = "https://api.polygon.io/vX/reference/ipos?"
+        for asked, url, undated in (("listed", base + "listing_date.gte=" + label_of(now) + "&order=asc&sort=listing_date&limit=250", False),
+                                    ("pending", base + "ipo_status=pending&limit=250", True), ("rumored", base + "ipo_status=rumor&limit=250", True)):
+            for page in range(1, 5):
+                key = "%s, page %d" % (asked, page)
+                yield Part(key, 0, "the IPO calendar: " + key, lambda url=url, undated=undated: _ipo_page(url, undated))
+                url = (lists.get(key) or {}).get("next")
+                if not url:
+                    break
+
+    def _ipo_rows(lists, now):
+        first = {}
+        for r in sorted(flat(lists, now), key=lambda r: ("size" in r, -r.get("size", 0))):   # the listed pages in their order, then the undated pipeline, biggest offers first — the viz caps the TBA tail, so the SK-hynix-sized ones must lead
+            first.setdefault(r["t"], {k: v for k, v in r.items() if k != "size"})
+        return list(first.values())
+
+    def _div_list(tk, now):              # one small call per name
+        d = vendor_get(f"https://api.polygon.io/v3/reference/dividends?ticker={tk.replace('-', '.')}&ex_dividend_date.gte={label_of(now)}&limit=2&sort=ex_dividend_date&order=asc")
+        return {"rows": [{"t": tk, "date": r.get("ex_dividend_date"), "amt": r.get("cash_amount"), "pay": r.get("pay_date")} for r in d.get("results", []) or []]}
+
+    def _div_parts(lists, now):
+        for tk in names():
+            yield Part(tk, 0, "the dividends of " + tk, lambda tk=tk: _div_list(tk, now))
+
+    def _earnings_list(label):           # CONFIRMED upcoming earnings from Nasdaq's public calendar (no key): the companies reporting on one date. Real announced dates only — no estimation.
+        rows = []
+        for r in ((calendar_get(f"https://api.nasdaq.com/api/calendar/earnings?date={label}") or {}).get("data") or {}).get("rows") or []:
+            sym = (r.get("symbol") or "").upper().replace(".", "-").replace("/", "-")   # BRK.B -> BRK-B to match our universe
+            t = r.get("time") or ""
+            if sym:
+                rows.append({"t": sym, "date": label, "time": "bmo" if "pre-market" in t else ("amc" if "after-hours" in t else "")})
+        return {"rows": rows}
+
+    def _earnings_parts(lists, now):     # one part per weekday over the panel's window
+        for far in range(45):
+            m = XT.moment(now) + dt.timedelta(far)      # the wall clock moved on by whole calendar steps (aware arithmetic keeps the wall clock across a clock change)
+            if m.weekday() >= 5:                        # skip weekends — the market's closed, no reports
+                continue
+            label = m.strftime("%Y-%m-%d")
+            yield Part(label, far, "the calendar of " + label, lambda label=label: _earnings_list(label))
+    return {"ipos": Source(_ipo_parts, _ipo_rows), "divs": Source(_div_parts, flat), "earnings": Source(_earnings_parts, flat, pause)}
 
 
 def _sources_selftest(chk):
@@ -434,9 +583,49 @@ def _sources_selftest(chk):
         import pathlib
         paths.CACHE_ROOT = pathlib.Path(td)
         empty = {s: nothing() for s in SOURCES}
-        chk("a machine that kept nothing holds nothing", held(t0) == empty and learned(held(t0)) == [])
+        chk("a machine that kept nothing holds nothing, and its feed has no moment", held(t0) == empty and learned(held(t0)) == [] and newest(held(t0)) is None)
+        chk("WHAT IS NOT ASKED YET WAITS, AND IS NO REFUSAL: nothing held in a live world is what it waits on, alone; in one that stands still it is the refusal that says so",
+            answer(hand({"a": ["A"]}), nothing(), t0, FETCHING) == {"waits": FETCHING} and refusal({"waits": FETCHING}) is None and answer(hand({"a": ["A"]}), nothing(), t0) == {"error": UNASKED})
+        works, lines, owed = [], [], []
 
-        def kept_pass(s, src, now, clock=None):            # one pass of a source as the server makes it: what is held read back, what is due asked, each ask kept
+        def piece(work, step=None):
+            works.append(step)
+            return contextlib.nullcontext()
+
+        def look(now, **srcs):                             # one look of the asker, every ask counted; -> what it raised, or None
+            del asked[:], works[:], lines[:]
+            try:
+                ask_due({**{s: hand({}) for s in SOURCES}, **srcs}, owed, lambda: now, piece, lines.append)
+            except Exception as ex:
+                return str(ex)
+
+        def bent(lists, now):
+            raise ValueError("the watched names could not be read")
+        three = {"ipos": hand({"a": refusing}), "divs": Source(bent, None), "earnings": hand({"b": ["B"], "c": ["C"]})}
+        raised = look(t0, **three)
+        chk("THE ASKER'S LOOK: a source that refuses and one that cannot be looked at hold up no other - each is said, the third's lists are kept, and a source with nothing due is no work",
+            raised == "divs: ValueError: the watched names could not be read" and asked == ["a", "b", "c"] and works == ["ipos", "earnings"] and len(lines) == 2 and "ipos: 1 asked; refused: api.nasdaq.com answered HTTP 403 Forbidden" in lines[0]
+            and held(t0)["earnings"]["lists"] == {"b": {"at": t0, "rows": ["B"]}, "c": {"at": t0, "rows": ["C"]}} and held(t0)["ipos"]["refused"] is not None, (raised, asked, works, lines, held(t0)))
+        three["divs"] = hand({})
+        again = [(look(t0 + n * step // 200, **three), list(asked), list(works), list(lines)) for n in range(1, 100)]
+        chk("...looked at a hundred times under one label, a refusing source and a held one are asked no more: no ask, no work, no line", all(x == (None, [], [], []) for x in again), [x for x in again if x != (None, [], [], [])][:3])
+        write, t1_ = fileio.write_json, t0 + step
+        try:
+            def full(f, d):
+                raise OSError("no room on the disk")
+            fileio.write_json = full
+            first_full = look(t1_, ipos=hand({"a": ["A"], "d": ["D"]}), earnings=three["earnings"]), list(asked)
+            later_full = [(look(t1_ + n, ipos=hand({"a": ["A"], "d": ["D"]}), earnings=three["earnings"]), list(asked)) for n in range(1, 20)]
+        finally:
+            fileio.write_json = write
+        nothing_kept = held(t1_ + 20)["ipos"]["lists"]
+        room = look(t1_ + 30, ipos=hand({"a": ["A"], "d": ["D"]}), earnings=three["earnings"]), list(asked)
+        chk("AN ASK MADE IS NEVER MADE AGAIN BECAUSE IT COULD NOT BE WRITTEN: the disk full, one ask is made and owed, and twenty looks make no other; with room again it is written at its own moment and the rest is asked",
+            first_full[1] == ["a"] and "no room on the disk" in first_full[0] and all(a == [] and "no room on the disk" in r for r, a in later_full) and nothing_kept == {}
+            and room == (None, ["d", "b", "c"]) and owed == [] and held(t1_ + 40)["ipos"]["lists"] == {"a": {"at": t1_, "rows": ["A"]}, "d": {"at": t1_ + 30, "rows": ["D"]}} and newest(held(t1_ + 40)) == t1_ + 30, (first_full, later_full[:2], nothing_kept, room, held(t1_ + 40)))
+        shutil.rmtree(feed_path())
+
+        def kept_pass(s, src, now, clock=None):            # one pass of a source as the asker makes it: what is held read back, what is due asked, each ask kept
             k_ = held(now)[s]
             refresh(src, k_, now, clock or (lambda: now), lambda ask: keep(s, src, k_, now, ask))
             return answer(src, k_, now)
