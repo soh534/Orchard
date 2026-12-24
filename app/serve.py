@@ -475,46 +475,63 @@ def _client_gone(sock):
         return True
 
 
+class _Watch:
+    """One forwarded ask's watch: the page's connection it came on, the child's port it runs at, its job. The connection is kept and carries the
+    next ask too, so what is watched is the ask: two asks on one connection are two watches."""
+
+    def __init__(self, sock, port, job):
+        self.sock, self.port, self.job = sock, port, job
+
+    def fileno(self):                                 # select waits on the watch itself
+        return self.sock.fileno()
+
+
 class _Drops:
     """A CANCEL REACHES THE WORK (2026-11-04, the task system's law in the server): while a child works on an ask the worker's thread is
     blocked on the child and nobody reads the page's connection, so a page that dropped its ask left the child working for nobody (a pane's
     moment moved: dozens of whole passes; the machine's map, an ask's 366 s wall for 39 s of work). One thread here watches the connections
-    of the asks being forwarded; one that closes cancels its job at the child, whose next checkpoint stops the work."""
+    of the asks being forwarded; one that closes cancels its job at the child, whose next checkpoint stops the work. A WATCH IS ONE ASK'S
+    (2026-12-24): it is ended by itself alone (_Watch), so neither the thread's older look nor an earlier ask's end takes the watch of the
+    next ask on the same connection."""
 
     def __init__(self):
         self.lock = Lock()
-        self.socks = {}
+        self.watches = set()                          # the asks being forwarded now
         self.thread = None
 
     def watch(self, sock, port, job):
+        """The ask's watch, begun: what forget ends."""
+        w = _Watch(sock, port, job)
         with self.lock:
-            self.socks[sock] = (port, job)
+            self.watches.add(w)
             if self.thread is None:
                 self.thread = Thread(target=self._run, name="dropped-asks", daemon=True)
                 self.thread.start()
+        return w
 
-    def forget(self, sock):
+    def forget(self, w):
         with self.lock:
-            self.socks.pop(sock, None)
+            self.watches.discard(w)
 
     def _run(self):
         while True:
             with self.lock:
-                socks = list(self.socks)
-            if not socks:
+                held = list(self.watches)
+            if not held:
                 time.sleep(0.05)
                 continue
             try:
-                ready, _w, bad = select.select(socks, [], socks, 0.05)
+                ready, _w, bad = select.select(held, [], held, 0.05)
             except (OSError, ValueError):                 # a connection ended since the list was read: its ask forgets it at once
                 time.sleep(0.01)
                 continue
-            for s in set(ready) | set(bad):
-                gone = _client_gone(s)
+            for w in set(ready) | set(bad):
+                gone = _client_gone(w.sock)
                 with self.lock:
-                    ent = self.socks.pop(s, None)         # a next request on the connection (not an end): nothing more to watch either
-                if gone and ent is not None:
-                    Thread(target=self._cancel, args=ent, daemon=True).start()
+                    stood = w in self.watches             # its ask may have ended since the list was read
+                    self.watches.discard(w)               # a next request on the connection (not an end): nothing more to watch either
+                if gone and stood:
+                    Thread(target=self._cancel, args=(w.port, w.job), daemon=True).start()
 
     @staticmethod
     def _cancel(port, job):
@@ -540,7 +557,8 @@ def _ask_recorder():
 
 
 def _where_asks_stand(told, frames, now):
-    """One look at the asks in flight: [a line for each ask that has reached its next age to say where it stands]. `told`: thread -> the age of its next line."""
+    """One look at the asks in flight: [a line for each ask that has reached its next age to say where it stands]. `told`: thread -> (the ask it serves, the age of
+    that ask's next line) - a kept connection's thread serves one ask after another, and each says from its own standard."""
     import traceback
     out = []
     for tid in [t for t in told if t not in _ASKS]:
@@ -548,9 +566,10 @@ def _where_asks_stand(told, frames, now):
     for tid, a in list(_ASKS.items()):
         f = frames.get(tid)
         age = now - a["at"]
-        if f is None or age < told.get(tid, ASK_STANDS_S):
+        said = told.get(tid)
+        if f is None or age < (said[1] if said is not None and said[0] is a else ASK_STANDS_S):
             continue
-        told[tid] = 2 * max(age, ASK_STANDS_S)
+        told[tid] = (a, 2 * max(age, ASK_STANDS_S))
         st = traceback.extract_stack(f)
         if any(x.name == "_forwarded" for x in st):
             continue
@@ -1737,14 +1756,14 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         _ASKS.get(threading.get_ident(), {})["fwd"] = True   # from here it waits on the child and holds nothing of this process (_beside)
         url = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=dict({"X-Ask-Sent": repr(time.time())}, **(headers or {}), **({"X-Orchard-Machine": "1"} if _machine(self.headers) else {})))   # the machine's ask is the machine's in the child's line too
         t0 = time.perf_counter()
-        _DROPS.watch(self.connection, port, job)
+        watch = _DROPS.watch(self.connection, port, job)
         try:
-            self._forwarded(url, port, job, gone)
+            self._forwarded(url, watch, gone)
         finally:
-            _DROPS.forget(self.connection)
+            _DROPS.forget(watch)
             self._ask_waits["the child"] = time.perf_counter() - t0
 
-    def _forwarded(self, url, port, job, gone=None):
+    def _forwarded(self, url, watch, gone=None):
         """The ask's trip to the child and its reply's back (_proxy). AN ASK GIVEN UP IS CANCELLED (2026-11-06, the sector map: the wait on the child ended at 600 s with
         'asked again', and the child worked on for an hour beside each new ask - four or five copies of one pass at once): the answer said unreachable, its job is stopped at the child."""
         import urllib.request
@@ -1757,7 +1776,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
                     self._ask_split = json.loads(r.headers.get("X-Ask-Split") or "null")
                     self._ask_child = (r.headers.get("X-Ask-Work") or 0, r.headers.get("X-Ask-Ended") or time.time())   # A RUN'S LENGTH IS ITS OWN (2026-11-03: the leader's run ended 'compute child unreachable: timed out' at 600 s, its count still moving): the pane counts it and the ask is cancelled by its job; a child that died closes the connection at once
                     body = r.read()
-                    _DROPS.forget(self.connection)       # THE CHILD HAS ANSWERED (2026-11-10): from here a closed connection is the page done reading, never an ask to cancel - a cancel sent after the reply ran beside the child's next ask
+                    _DROPS.forget(watch)                 # THE CHILD HAS ANSWERED (2026-11-10): from here a closed connection is the page done reading, never an ask to cancel - a cancel sent after the reply ran beside the child's next ask
                     self.send_response(r.status)
                     self.send_header("Content-Type", r.headers.get("Content-Type") or "application/json")
                     self.send_header("Content-Length", str(len(body)))
@@ -1769,7 +1788,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
                 self._ask_split = json.loads(e.headers.get("X-Ask-Split") or "null")
                 self._ask_child = (e.headers.get("X-Ask-Work") or 0, e.headers.get("X-Ask-Ended") or time.time())
                 body = e.read()
-                _DROPS.forget(self.connection)
+                _DROPS.forget(watch)
                 self.send_response(e.code)
                 self.send_header("Content-Type", e.headers.get("Content-Type") or "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -1787,7 +1806,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         if gone is not None and isinstance(getattr(last, "reason", None), ConnectionRefusedError):
             gone()                                         # the release that served the page has gone: the page reloads at its first rest
             return
-        _Drops._cancel(port, job)
+        _Drops._cancel(watch.port, watch.job)
         self._error(Passing(f"compute child unreachable: {last}"), code=502)   # says nothing of the ask: it is asked again (2026-11-03: a failed window stayed failed until a reload)
 
     def _asked_page(self):
@@ -4286,6 +4305,59 @@ def _events_rig(chk):
         shutil.rmtree(td, ignore_errors=True)
 
 
+def _drops_rig(chk):
+    """A WATCH IS ONE ASK'S: on a _Drops of its own and real connections. The page's connection here answers the look of _Drops' thread by doing
+    first what the asks' own thread does meanwhile - ask A ends, the next request is read and ask B's watch begins - so an older look is acted
+    on every time, by construction."""
+    import queue
+    sent = queue.Queue()
+    drops = _Drops()
+    drops._cancel = lambda port, job: sent.put((port, job))
+
+    def cancelled():
+        try:
+            return sent.get(timeout=10)                   # the bound of a cancel that never comes
+        except queue.Empty:
+            return None
+
+    class _Kept:
+        def __init__(self, sock):
+            self.sock, self.a, self.looked = sock, None, threading.Event()
+
+        def fileno(self):
+            return self.sock.fileno()
+
+        def recv(self, n, flags=0):
+            got = self.sock.recv(n, flags)
+            if not self.looked.is_set():
+                drops.forget(self.a)
+                self.sock.recv(4096)
+                drops.watch(self, 2, "ask-B")
+                self.looked.set()
+            return got
+    here, page = socket.socketpair()
+    here2, page2 = socket.socketpair()
+    try:
+        kept = _Kept(here)
+        kept.a = drops.watch(kept, 1, "ask-A")
+        page.sendall(b"GET /b HTTP/1.1\r\n\r\n")
+        looked = kept.looked.wait(10)
+        page.close()
+        got = cancelled()
+        chk("A WATCH IS ONE ASK'S (2026-12-24: the next ask on a kept connection came within one look at it, lost its watch to the ask before it, and worked 7.2 s for a page that had "
+            "dropped it): ask A's connection is looked at while A ends and ask B begins on it; the page then drops B, and B's job is cancelled at B's port, A's never",
+            looked and got == (2, "ask-B") and sent.empty(), (looked, got))
+        a = drops.watch(here2, 1, "ask-A")
+        drops.watch(here2, 2, "ask-B")
+        drops.forget(a)
+        page2.close()
+        got = cancelled()
+        chk("...and the end of ask A, however late, ends A's watch alone: B, dropped, is cancelled at its own port", got == (2, "ask-B") and sent.empty(), got)
+    finally:
+        for s_ in (here, page, here2, page2):
+            s_.close()
+
+
 def _selftest():
     """KEPT CONNECTIONS (2026-10-02): every kind of reply the server gives arrives whole on ONE kept connection - a json reply, the
     heartbeat's bodiless 204, the redirect, a POST with a body (read before its reply), a POST's 404, a static file - and the server
@@ -4306,6 +4378,7 @@ def _selftest():
     _one_door_selftest(chk)
     _writes_selftest(chk)
     _owned_ask_rig(chk)
+    _drops_rig(chk)
     _events_rig(chk)
     import fileio as _fio_f
     import kept as _kp_f
@@ -5247,7 +5320,7 @@ def _selftest():
         page_ask("/candles?ticker=C&job=rec-C")
         order = []                                    # the worker's own thread, in order: when it stops watching the page's connection, when it relays the reply
         real_forget, real_eh = _DROPS.forget, Handler.end_headers
-        _DROPS.forget = lambda s_: (order.append("forget"), real_forget(s_))[1]
+        _DROPS.forget = lambda w_: (order.append("forget"), real_forget(w_))[1]
         Handler.end_headers = lambda self_: (order.append("reply") if type(self_) is Handler and "ticker=D" in (getattr(self_, "path", "") or "") else None, real_eh(self_))[1]
         try:
             page_ask("/candles?ticker=D&job=rec-D")
@@ -5398,11 +5471,14 @@ def _selftest():
         first_ = [l_ for l_ in _where_asks_stand(told_, sys._current_frames(), time.time()) if "/rig?stands" in l_]
         again_ = [l_ for l_ in _where_asks_stand(told_, sys._current_frames(), time.time()) if "/rig?stands" in l_]
         later_ = [l_ for l_ in _where_asks_stand(told_, sys._current_frames(), time.time() + ASK_STANDARD_S + 0.2) if "/rig?stands" in l_]
+        _ASKS[th_.ident] = dict(ask_named("/rig?next"), at=time.time() - (ASK_STANDARD_S + 0.1))   # the next ask on the same thread, begun and past the standard between two looks
+        next_ = [l_ for l_ in _where_asks_stand(told_, sys._current_frames(), time.time()) if "/rig?next" in l_]
     finally:
         _ASKS.pop(th_.ident, None)
         held_.set()
     chk("AN ASK PAST THE STANDARD SAYS WHERE IT STANDS: just past the standard, one line naming the function it is in; at the next look none; past twice its age, one more",
         len(first_) == 1 and "_deep_in_its_work" in first_[0] and not again_ and len(later_) == 1, (first_, again_, later_))
+    chk("...the next ask on the same thread says from its own standard, never at the age the one before it had reached", len(next_) == 1, next_)
     import subprocess as _sp
     import scratch
     import candles as _candles
